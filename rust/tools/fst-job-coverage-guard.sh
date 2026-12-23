@@ -3,16 +3,13 @@
 # The ci-fst profile drops the pg-cli tests the default job already runs by name pattern, so a new
 # foma-tools-only pg-cli test that matches no pattern would run nowhere. The guard fails and names each such test.
 # Listing needs only compiled test binaries, so CI lists inside the jobs that already built them:
-#   default-ids <out-dir>   in the build + test job: writes default.ids;
-#                           with DEFAULT_ARCHIVE=<nextest archive> it lists from the archive instead of the build tree
-#   fst-ids <out-dir>       in the FST build job: writes full.ids (all FST-feature tests) and fst.ids (the ci-fst set);
-#                           with FST_ARCHIVE=<nextest archive> it lists from the archive instead of the build tree
+#   default-ids <out-dir>   in the build + test job: writes default.ids
+#   fst-ids <out-dir>       in the FST job: writes full.ids (all FST-feature tests) and fst.ids (the ci-fst set)
 #   compare <dir> [junit-dir]
 #                           in a small job given both artifacts in <dir>: fails on any test in neither.
-#                           With FST_SHARDS=<n> and the shards' JUnit reports under <junit-dir>, it also fails unless
-#                           exactly n reports exist and the tests they record as run are exactly the ci-fst list,
-#                           each once: a shard that ran nothing, a duplicate, or a test no shard ran is a failure;
-#                           it then applies the fuzz sweeps' whole-sweep coverage floors to their parts (fuzz-part-floors.py)
+#                           With the FST run's JUnit report under <junit-dir>, it also fails unless that one report
+#                           records exactly the ci-fst list, each test once, and then applies the fuzz sweeps'
+#                           whole-sweep coverage floors to their parts (fuzz-part-floors.py)
 #   all                     all three in order (a local run builds both feature sets)
 # Run from rust/.
 set -euo pipefail
@@ -34,14 +31,11 @@ print("\n".join(sorted(out)))' "$1"
 
 default_ids() {
   mkdir -p "$1"
-  local src=("${common[@]}")
-  if [ -n "${DEFAULT_ARCHIVE:-}" ]; then src=(--archive-file "$DEFAULT_ARCHIVE" --workspace-remap . --message-format json); fi
-  cargo nextest list "${src[@]}" | ids 0 >"$1/default.ids"
+  cargo nextest list "${common[@]}" | ids 0 >"$1/default.ids"
 }
 fst_ids() {
   mkdir -p "$1"
   local src=("${common[@]}" "${pkgs[@]}")
-  if [ -n "${FST_ARCHIVE:-}" ]; then src=(--archive-file "$FST_ARCHIVE" --workspace-remap . --message-format json); fi
   cargo nextest list "${src[@]}" | ids 0 >"$1/full.ids"
   cargo nextest list --profile ci-fst "${src[@]}" | ids 1 >"$1/fst.ids"
 }
@@ -61,14 +55,13 @@ compare() {
     exit 1
   fi
   echo "ok: every cascade/screen test runs in the default job or the FST job"
-  if [ -n "${FST_SHARDS:-}" ]; then shards_ran "$1" "${2:?junit dir (FST_SHARDS is set)}"; fi
+  if [ -n "${2:-}" ]; then fst_ran "$1" "$2"; fi
 }
-# The ci-fst list against what the shards recorded as run. Reads the JUnit reports the shards wrote, not a second
-# listing, so a partition that dropped or doubled a test shows up here whatever the partition scheme is.
-shards_ran() { # <dir with fst.ids> <dir with one junit.xml per shard>
+# The ci-fst list against what the run recorded. Reads the JUnit report the run wrote, not a second listing.
+fst_ran() { # <dir with fst.ids> <dir with the run's junit.xml>
   local reports ran dup missing extra
   mapfile -t reports < <(find "$2" -name junit.xml | sort)
-  [ "${#reports[@]}" -eq "$FST_SHARDS" ] || { echo "::error::coverage guard: expected $FST_SHARDS shard JUnit reports under $2, found ${#reports[@]}"; exit 1; }
+  [ "${#reports[@]}" -eq 1 ] || { echo "::error::coverage guard: expected one JUnit report under $2, found ${#reports[@]}"; exit 1; }
   ran="$(python3 -I -c '
 import sys
 import xml.etree.ElementTree as ET
@@ -78,15 +71,15 @@ for f in sys.argv[1:]:
   dup="$(uniq -d <<<"$ran")"
   missing="$(comm -23 <(sort "$1/fst.ids") <(sort -u <<<"$ran"))"
   extra="$(comm -13 <(sort "$1/fst.ids") <(sort -u <<<"$ran"))"
-  echo "ci-fst list $(wc -l <"$1/fst.ids"), run by the $FST_SHARDS shards $(wc -l <<<"$ran")"
+  echo "ci-fst list $(wc -l <"$1/fst.ids"), run $(wc -l <<<"$ran")"
   if [ -n "$dup" ] || [ -n "$missing" ] || [ -n "$extra" ]; then
-    [ -z "$dup" ] || { echo "::error::tests that ran in more than one shard:"; sed 's/^/  /' <<<"$dup"; }
-    [ -z "$missing" ] || { echo "::error::tests in the ci-fst list that no shard ran:"; sed 's/^/  /' <<<"$missing"; }
-    [ -z "$extra" ] || { echo "::error::tests a shard ran that are not in the ci-fst list:"; sed 's/^/  /' <<<"$extra"; }
+    [ -z "$dup" ] || { echo "::error::tests that ran more than once:"; sed 's/^/  /' <<<"$dup"; }
+    [ -z "$missing" ] || { echo "::error::tests in the ci-fst list that did not run:"; sed 's/^/  /' <<<"$missing"; }
+    [ -z "$extra" ] || { echo "::error::tests that ran but are not in the ci-fst list:"; sed 's/^/  /' <<<"$extra"; }
     exit 1
   fi
-  echo "ok: every ci-fst test ran in exactly one of the $FST_SHARDS shards"
-  # The W5/W6/W9 fuzz sweeps run as several tests; their whole-sweep floors can only be read from all the shards' reports.
+  echo "ok: every ci-fst test ran once"
+  # The W5/W6/W9 fuzz sweeps run as several tests; their whole-sweep floors are read from the whole run's report.
   python3 -I "$(dirname "${BASH_SOURCE[0]}")/fuzz-part-floors.py" --expect w5,w6,w9,conformance "$2"
 }
 

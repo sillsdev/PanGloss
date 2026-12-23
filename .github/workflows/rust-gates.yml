@@ -42,7 +42,7 @@ on:
         default: true
         type: boolean
       run_test:
-        description: Run the build + test job (and its conformance step). Rust CI passes false when the preflight maps the diff to jobs that do not include it.
+        description: Run the build + test job (and the conformance step). Rust CI passes false when the preflight maps the diff to jobs that do not include it.
         required: false
         default: true
         type: boolean
@@ -57,7 +57,7 @@ on:
         default: true
         type: boolean
       run_conformance:
-        description: Run the conformance suite job (its own job; the `build + test` aggregate waits for it). Rust CI passes false for a pull request whose diff cannot reach the pangloss crates or the suite inputs; the merge queue always passes true.
+        description: Run the conformance suite (a step of the FST job; the `build + test` aggregate reads its outcome). Rust CI passes false for a pull request whose diff cannot reach the pangloss crates or the suite inputs; the merge queue always passes true.
         required: false
         default: true
         type: boolean
@@ -262,7 +262,7 @@ jobs:
         working-directory: rust
         run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen --locked -- -D warnings
       # The foma crates sit outside default-members and pg-cli's screen behind `foma-tools`; the stderr lints must see them too.
-      # Here, not in fst-build: lint is off the critical path, and fst-build's archive is the head of the FST chain.
+      # Here, not in a test job: lint is off the critical path, and the test jobs are on it.
       - name: clippy (cascade/screen crates and feature-gated tools)
         if: ${{ !cancelled() }}
         working-directory: rust
@@ -289,7 +289,7 @@ jobs:
       - name: contract changes record
         if: ${{ !cancelled() }}
         run: bash rust/tools/contract-changes-guard.sh
-      # ADR 0028: warns on the pull request; the queue already runs this test in its test shards.
+      # ADR 0028: warns on the pull request; the queue already runs this test.
       - name: cost bounds
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         working-directory: rust
@@ -332,11 +332,11 @@ jobs:
   # repository is public, so the runner minutes a failed lint wastes cost nothing. A needs list cannot
   # depend on the event, so this holds for pull requests too.
   #
-  # One build, three test shards and one aggregate (`test`): test-build compiles the default workspace test
-  # binaries once, runs doctests, and ships the compiled binaries as a nextest archive; test-shard runs a third
-  # of the tests (a `hash:` partition, so adding a test moves only that test) from that archive on its own runner.
-  test-build:
-    name: build + test (archive)
+  # The queue's Linux tests run in two jobs, one per feature set: each builds once and runs its tests where it built
+  # them. One job for both would take both builds in turn (about 9 and 6 minutes, measured 2026-12-22) and pass the
+  # 16-minute queue run. The FST job also grades conformance, so that the default job stays the shorter chain.
+  linux-tests:
+    name: build + test (Linux)
     needs: preflight
     if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_test }}
     runs-on: ubuntu-latest
@@ -361,24 +361,21 @@ jobs:
           shared-key: gate-test
           # Only main's warm run (cache-warm.yml) saves: pull-request and queue refs write entries no other ref can read.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Match fst-build/fst-shard: 0.9.100 cannot archive with Rust 1.100's build-script output layout (#743).
+      # 0.9.152 since #743; 0.9.100 cannot read Rust 1.100's build-script output layout.
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
           tool: nextest@0.9.152
-      - name: build + test archive
+      - name: nextest (ci profile)
         working-directory: rust
-        run: cargo nextest archive --archive-file "$RUNNER_TEMP/default.tar.zst" --cargo-profile pg-test-opt --locked
-      - name: Archive size
-        run: ls -l "$RUNNER_TEMP/default.tar.zst"
-      # nextest does not run doctests; run them on the builder while target/ is warm.
+        run: cargo nextest run --profile ci --cargo-profile pg-test-opt --no-fail-fast --locked
+      # nextest does not run doctests; run them while target/ is warm.
       - name: doctests
+        if: ${{ !cancelled() }}
         working-directory: rust
         run: cargo test --doc --profile pg-test-opt --no-fail-fast --locked
-      # Lists the tests this job runs, read from the archive (no build), for the coverage guard job.
+      # The tests this job builds, listed from its own build, for the coverage guard job.
       - name: list default-job tests (coverage guard input)
         working-directory: rust
-        env:
-          DEFAULT_ARCHIVE: ${{ runner.temp }}/default.tar.zst
         run: bash tools/fst-job-coverage-guard.sh default-ids target/guard
       - name: Upload coverage guard input
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -386,176 +383,65 @@ jobs:
           name: guard-default
           path: rust/target/guard/default.ids
           if-no-files-found: error
-      # nextest already writes zstd; compressing again only costs time.
-      - name: Upload default test archive
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: default-archive
-          path: ${{ runner.temp }}/default.tar.zst
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
-
-  test-shard:
-    name: build + test shard ${{ matrix.shard }}/3
-    needs: test-build
-    if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_test }}
-    runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.timeout_minutes }}
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    # Fixture discovery refuses an unclaimed run; claim both roots, as `pg.ps1 -Mode test` does.
-    env:
-      PANGLOSS_CONFORMANCE_SCOPE: all
-    steps:
-      # The checkout supplies the fixtures, the conformance suite and the nextest config; the binaries come from the archive.
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.source_sha || github.sha }}
-          submodules: true
-          fetch-depth: 0
-      - name: Fetch the conformance suite
-        uses: ./.github/actions/conformance-suite
-      - uses: ./.github/actions/rust-toolchain
-      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
-        with:
-          tool: nextest@0.9.152
-      - name: Download default test archive
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: default-archive
-          path: ${{ runner.temp }}/default
-      # Tests write scratch files under rust/target/tmp, which a build creates and an archive does not carry.
-      - name: Scratch directory the archive does not carry
-        run: mkdir -p rust/target/tmp
-      # Extract into rust/target, the path the archive was built at: tests bake `env!("CARGO_BIN_EXE_...")`
-      # in at compile time, so binaries must sit at the build-time path.
-      - name: nextest (ci profile, shard ${{ matrix.shard }}/3)
-        working-directory: rust
-        run: >-
-          cargo nextest run --archive-file "$RUNNER_TEMP/default/default.tar.zst" --extract-to . --extract-overwrite --workspace-remap .
-          --profile ci --no-fail-fast --partition hash:${{ matrix.shard }}/3
+          overwrite: true
       - name: Upload JUnit report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: nextest-junit-${{ matrix.shard }}
+          name: nextest-junit
           path: rust/target/nextest/ci/junit.xml
           if-no-files-found: error
           overwrite: true
 
-  # The conformance suite runs beside the nextest job, not inside it: it needs the shipped feature set of `pg-cli`,
-  # which the nextest build (features unified across the workspace) cannot supply, so it builds that binary itself
-  # (about 100 s) and the nextest job no longer waits for it. It restores the same cache as test-build.
-  conformance:
-    name: conformance suite (default engine)
-    needs: preflight
-    if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_test && !inputs.include_release_gates && inputs.run_conformance }}
-    runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.timeout_minutes }}
-    permissions:
-      contents: read
-    # Fixture discovery refuses an unclaimed run; claim both roots, as `pg.ps1 -Mode test` does.
-    env:
-      PANGLOSS_CONFORMANCE_SCOPE: all
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.source_sha || github.sha }}
-          submodules: true
-          fetch-depth: 0
-      - name: Fetch the conformance suite
-        uses: ./.github/actions/conformance-suite
-      - uses: ./.github/actions/rust-toolchain
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-          shared-key: gate-test
-          # Only main's warm run (cache-warm.yml) saves: pull-request and queue refs write entries no other ref can read.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: sccache (workspace crates, restored from main)
-        uses: ./.github/actions/sccache
-        with:
-          key: linux
-      # The engine-agnostic conformance suite, diffed through the suite's own C# driver and the `pangloss batch`
-      # binary (`rust/tools/run-conformance.sh`). nextest reads the same fixtures through the Rust loader but
-      # never runs the driver, so the nextest job does not cover this. A release-only difference is graded by the
-      # nightly workflow and by release-extras, which build release and run the suite themselves, so this job is
-      # skipped for a release.
-      - name: Setup .NET (conformance driver)
-        uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: |
-            10.0.x
-      - name: conformance suite (default engine)
-        env:
-          PANGLOSS_BIN: ${{ github.workspace }}/rust/target/pg-test-opt/pangloss
-        run: |
-          # Build exactly what ships (`-p pg-cli`, default features) in the pg-test-opt profile rather than grading
-          # the binary nextest built: cargo unifies features across a nextest build (pg-ffi turns on pg-parse's
-          # `test-panic-hook`), and a file in the restored cache cannot be told from a fresh one by timestamp
-          # (measured: a marker-file check refused an unchanged cached build). Cargo itself
-          # decides freshness here, so the graded binary is always built from these sources with the shipped
-          # feature set. It costs about 100 s against about 190 s for the release build it replaces.
-          (cd rust && cargo build --profile pg-test-opt -p pg-cli --locked)
-          set +e
-          bash rust/tools/run-conformance.sh
-          exit_code=$?
-          set -e
-          if [ "$exit_code" = 2 ]; then
-            echo "::error::run-conformance.sh exited 2 -- a harness-level error (missing conformance suite or machine submodule, missing pangloss binary, or malformed fixture metadata), NOT a conformance regression. Fix the CI environment; do not re-run to get a different answer."
-          fi
-          exit "$exit_code"
-      - name: sccache stats
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: sccache --show-stats || true
-
   # The required check. Its name is what branch protection reads, so it stays "build + test". It fails unless the
-  # archive build, all three shards, and conformance either succeeded or were legitimately skipped (a pull request
-  # that cannot reach the pangloss crates, or a release); a cancelled or failed job is a failure.
+  # default tests and conformance either succeeded or were legitimately skipped (a pull request that cannot reach the
+  # pangloss crates, or a release); a cancelled or failed job is a failure.
   test:
     name: build + test
-    needs: [test-build, test-shard, conformance]
+    needs: [linux-tests, linux-fst-tests]
     # Runs even when the tests were not selected, so the required check reports success through this aggregate with a
-    # log line naming the rule, rather than as a bare skipped job. Selected, it still fails unless build and shards pass.
+    # log line naming the rule, rather than as a bare skipped job. Selected, it still fails unless the tests pass.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: build, all three shards and conformance passed, or the tests were skipped by a named rule
+      - name: the default tests and conformance passed, or were skipped by a named rule
         env:
           SELECTED: ${{ inputs.run_gates && inputs.run_test }}
           REASON: ${{ inputs.skip_reason }}
-          BUILD: ${{ needs.test-build.result }}
-          SHARDS: ${{ needs.test-shard.result }}
-          CONFORMANCE: ${{ needs.conformance.result }}
+          TESTS: ${{ needs.linux-tests.result }}
+          CONFORMANCE: ${{ needs.linux-fst-tests.outputs.conformance }}
           EXPECT_CONFORMANCE: ${{ inputs.run_gates && inputs.run_test && !inputs.include_release_gates && inputs.run_conformance }}
         run: |
           if [ "$SELECTED" != true ]; then
-            echo "skipped: build + test (${REASON:-not selected for this run}); test-build: $BUILD; test-shard: $SHARDS; conformance: $CONFORMANCE"
-            [ "$BUILD" = skipped ] && [ "$SHARDS" = skipped ] && [ "$CONFORMANCE" = skipped ]
+            echo "skipped: build + test (${REASON:-not selected for this run}); linux-tests: $TESTS"
+            [ "$TESTS" = skipped ]
             exit
           fi
-          echo "test-build: $BUILD; test-shard (3 of 3 expected): $SHARDS; conformance: $CONFORMANCE (expected to run: $EXPECT_CONFORMANCE)"
-          [ "$BUILD" = success ] && [ "$SHARDS" = success ] || exit 1
+          echo "linux-tests: $TESTS; conformance: ${CONFORMANCE:-did not run} (expected to run: $EXPECT_CONFORMANCE)"
+          [ "$TESTS" = success ] || exit 1
           if [ "$EXPECT_CONFORMANCE" = true ]; then [ "$CONFORMANCE" = success ]; fi
 
-  # The FST gate is one build, six test shards and one aggregate. fst-build compiles the FST test binaries once and
-  # ships them as a nextest archive; fst-shard runs a sixth of the tests (a `hash:` partition, so adding a test moves only that test) from that archive on its own runner;
-  # fst-test is the required check. A test binary is never compiled twice.
-  fst-build:
-    name: FST build (archive)
+  linux-fst-tests:
+    name: FST tests and conformance (Linux)
     needs: preflight
-    if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_fst }}
+    if: ${{ !failure() && !cancelled() && inputs.run_gates && (inputs.run_fst || (inputs.run_test && inputs.run_conformance && !inputs.include_release_gates)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
+    outputs:
+      tests: ${{ steps.fst.outcome }}
+      conformance: ${{ steps.conformance.outcome }}
+    env:
+      # Fixture discovery refuses an unclaimed run; claim both roots, as `pg.ps1 -Mode test` does.
+      PANGLOSS_CONFORMANCE_SCOPE: all
+      FST: ${{ inputs.run_fst }}
+      CONFORMANCE: ${{ inputs.run_test && inputs.run_conformance && !inputs.include_release_gates }}
+      # The one fuzz knob (rust/crates/pg-cascade-gates/tests/cascade_fuzz/mod.rs): the merge queue runs every
+      # seed of the cascade fuzz sweeps; a pull request runs one eighth, the window picked by its head commit
+      # so successive pushes cover different seeds. Named, witness, mutation and gate tests never scale.
+      PANGLOSS_FUZZ_SCALE: ${{ github.event_name == 'merge_group' && 'full' || format('small@{0}', github.event.pull_request.head.sha || github.sha) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -575,168 +461,133 @@ jobs:
         with:
           tool: nextest@0.9.152
       # Explicit packages: the three FST crates are outside default-members. pg-cli owns foma-tools.
-      # The archive holds every FST-feature test binary; the ci-fst profile (rust/.config/nextest.toml) picks what runs.
-      - name: FST test archive
+      # The ci-fst profile (rust/.config/nextest.toml) leaves out the pg-cli tests the build + test job already runs.
+      - name: FST nextest (ci-fst profile)
+        id: fst
+        if: ${{ env.FST == 'true' }}
         working-directory: rust
         run: >-
-          cargo nextest archive --archive-file "$RUNNER_TEMP/fst.tar.zst" --cargo-profile pg-test-opt --locked
+          cargo nextest run --profile ci-fst --cargo-profile pg-test-opt --no-fail-fast --locked
           -p pg-foma -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen
-      - name: Archive size
-        run: ls -l "$RUNNER_TEMP/fst.tar.zst"
       - name: FST doctests
+        if: ${{ !cancelled() && env.FST == 'true' }}
         working-directory: rust
         run: >-
           cargo test --doc --profile pg-test-opt --no-fail-fast --locked
           -p pg-foma -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen
-      # The FST feature set's full and ci-fst lists, read from the archive (no build), for the coverage guard job.
+      # The FST feature set's full and ci-fst lists, listed from this job's build, for the coverage guard job.
       - name: list FST-job tests (coverage guard input)
+        if: ${{ env.FST == 'true' }}
         working-directory: rust
-        env:
-          FST_ARCHIVE: ${{ runner.temp }}/fst.tar.zst
         run: bash tools/fst-job-coverage-guard.sh fst-ids target/guard
       - name: Upload coverage guard input
+        if: ${{ env.FST == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: guard-fst
           path: rust/target/guard/*.ids
           if-no-files-found: error
-      # nextest already writes zstd; compressing again only costs time.
-      - name: Upload FST test archive
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: fst-archive
-          path: ${{ runner.temp }}/fst.tar.zst
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
-
-  fst-shard:
-    name: FST test shard ${{ matrix.shard }}/6
-    needs: fst-build
-    if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_fst }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6]
-    env:
-      PANGLOSS_CONFORMANCE_SCOPE: all
-      # The one fuzz knob (rust/crates/pg-cascade-gates/tests/cascade_fuzz/mod.rs): the merge queue runs every
-      # seed of the cascade fuzz sweeps; a pull request runs one eighth, the window picked by its head commit
-      # so successive pushes cover different seeds. Named, witness, mutation and gate tests never scale.
-      PANGLOSS_FUZZ_SCALE: ${{ github.event_name == 'merge_group' && 'full' || format('small@{0}', github.event.pull_request.head.sha || github.sha) }}
-    steps:
-      # The checkout supplies the fixtures, the conformance suite and the nextest config; the binaries come from the archive.
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.source_sha || github.sha }}
-          submodules: true
-          fetch-depth: 0
-      - name: Fetch the conformance suite
-        uses: ./.github/actions/conformance-suite
-      - uses: ./.github/actions/rust-toolchain
-      # Newer than the 0.9.100 the other jobs pin: 0.9.100 cannot archive with Rust 1.100's build-script output layout
-      # ("No such file ... build/pg-cli/<hash>/output", seen on #743). Build and shards must agree on the version.
-      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
-        with:
-          tool: nextest@0.9.152
-      - name: Download FST test archive
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: fst-archive
-          path: ${{ runner.temp }}/fst
-      # Tests write scratch files under rust/target/tmp (cascade_screen_conformance_gate), which a build creates and an archive does not carry.
-      - name: Scratch directory the archive does not carry
-        run: mkdir -p rust/target/tmp
-      # Extract into rust/target, the path the archive was built at: pg-cli tests bake `env!("CARGO_BIN_EXE_pangloss")`
-      # in at compile time, so the binary must sit at the build-time path (a default temp extraction fails them with ENOENT).
-      # The ci-fst profile (rust/.config/nextest.toml) leaves out the pg-cli tests the build + test job already runs.
-      - name: FST nextest (ci-fst profile, shard ${{ matrix.shard }}/6)
-        working-directory: rust
-        run: >-
-          cargo nextest run --archive-file "$RUNNER_TEMP/fst/fst.tar.zst" --extract-to . --extract-overwrite --workspace-remap .
-          --profile ci-fst --no-fail-fast --partition hash:${{ matrix.shard }}/6
+          overwrite: true
       - name: Upload FST JUnit report
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.FST == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: fst-nextest-junit-${{ matrix.shard }}
+          name: fst-nextest-junit
           path: rust/target/nextest/ci-fst/junit.xml
           if-no-files-found: error
           overwrite: true
+      - name: sccache (workspace crates, restored from main)
+        if: ${{ !cancelled() && env.CONFORMANCE == 'true' }}
+        uses: ./.github/actions/sccache
+        with:
+          key: linux
+      # The engine-agnostic conformance suite, diffed through the suite's own C# driver and the `pangloss batch`
+      # binary (`rust/tools/run-conformance.sh`). nextest reads the same fixtures through the Rust loader but
+      # never runs the driver, so nextest does not cover this. A release-only difference is graded by the
+      # nightly workflow and by release-extras, which build release and run the suite themselves, so this step is
+      # skipped for a release.
+      - name: Setup .NET (conformance driver)
+        if: ${{ !cancelled() && env.CONFORMANCE == 'true' }}
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            10.0.x
+      - name: conformance suite (default engine)
+        id: conformance
+        if: ${{ !cancelled() && env.CONFORMANCE == 'true' }}
+        env:
+          PANGLOSS_BIN: ${{ github.workspace }}/rust/target/pg-test-opt/pangloss
+        run: |
+          # Build exactly what ships (`-p pg-cli`, default features) in the pg-test-opt profile rather than grading
+          # the binary nextest built: cargo unifies features across a nextest build (pg-ffi turns on pg-parse's
+          # `test-panic-hook`), and a file in the restored cache cannot be told from a fresh one by timestamp
+          # (measured: a marker-file check refused an unchanged cached build). Cargo itself
+          # decides freshness here, so the graded binary is always built from these sources with the shipped
+          # feature set. It costs about 100 s against about 190 s for the release build it replaces.
+          (cd rust && cargo build --profile pg-test-opt -p pg-cli --locked)
+          set +e
+          bash rust/tools/run-conformance.sh
+          exit_code=$?
+          set -e
+          if [ "$exit_code" = 2 ]; then
+            echo "::error::run-conformance.sh exited 2 -- a harness-level error (missing conformance suite or machine submodule, missing pangloss binary, or malformed fixture metadata), NOT a conformance regression. Fix the CI environment; do not re-run to get a different answer."
+          fi
+          exit "$exit_code"
+      - name: sccache stats
+        if: ${{ !cancelled() && env.CONFORMANCE == 'true' }}
+        continue-on-error: true
+        run: sccache --show-stats || true
 
   # The required check. Its name is what branch protection reads, so it stays "FST build + test (required)". It fails
-  # unless the build and every shard succeeded; a skipped or cancelled shard is a failure, not a pass.
+  # unless the tests passed; a skipped or cancelled run is a failure, not a pass.
   fst-test:
     name: FST build + test (required)
-    needs: [fst-build, fst-shard]
+    needs: [linux-fst-tests]
     # Runs even when FST was not selected, so the required check reports success through this aggregate with a log
-    # line naming the rule, rather than as a bare skipped job. Selected, it still fails unless build and shards pass.
+    # line naming the rule, rather than as a bare skipped job. Selected, it still fails unless the tests pass.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: build and all six shards succeeded, or FST was skipped by a named rule
+      - name: the FST tests passed, or FST was skipped by a named rule
         env:
           SELECTED: ${{ inputs.run_gates && inputs.run_fst }}
           REASON: ${{ inputs.skip_reason }}
-          BUILD: ${{ needs.fst-build.result }}
-          SHARDS: ${{ needs.fst-shard.result }}
+          JOB: ${{ needs.linux-fst-tests.result }}
+          TESTS: ${{ needs.linux-fst-tests.outputs.tests }}
         run: |
           if [ "$SELECTED" != true ]; then
-            echo "skipped: FST build + test (${REASON:-FST not selected for this diff or run}); fst-build: $BUILD"
-            [ "$BUILD" = skipped ]
+            echo "skipped: FST build + test (${REASON:-FST not selected for this diff or run})"
             exit
           fi
-          echo "fst-build: $BUILD; fst-shard (6 of 6 expected): $SHARDS"
-          [ "$BUILD" = success ] && [ "$SHARDS" = success ]
+          echo "linux-fst-tests: $JOB; FST nextest step: ${TESTS:-did not run}"
+          [ "$JOB" = success ] && [ "$TESTS" = success ]
 
   # ci-fst leaves out pg-cli tests by name. This job compares the test lists the build + test and FST jobs wrote after
   # their own builds (seconds, no build of its own) and fails when a foma-tools-only test runs in neither job.
   fst-coverage-guard:
     name: FST job coverage guard
-    # Needs fst-test only: the `guard-default` artifact is uploaded by test-build right after its test build, minutes before
-    # test-shard ends, so waiting for `build + test` put this job on the tail. A failed test-build already fails `build + test`.
-    needs: [fst-test]
-    if: ${{ !cancelled() && inputs.run_gates && inputs.run_fst && inputs.run_test && needs.fst-test.result == 'success' }}
+    needs: [linux-tests, fst-test]
+    if: ${{ !cancelled() && inputs.run_gates && inputs.run_fst && inputs.run_test && needs.fst-test.result == 'success' && needs.linux-tests.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
-      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.source_sha || github.sha }}
-      - name: wait for test-build to publish guard-default
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          for _ in $(seq 1 80); do
-            if [ "$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts?name=guard-default" --jq '.total_count')" -gt 0 ]; then exit 0; fi
-            failed="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" --jq '[.jobs[] | select((.name | contains("build + test (archive)")) and .conclusion != null and .conclusion != "success")] | length')"
-            if [ "$failed" -gt 0 ]; then echo "::error::test-build ended without publishing guard-default"; exit 1; fi
-            sleep 10
-          done
-          echo "::error::guard-default was not published within 800 s"; exit 1
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: guard-*
           path: guard
           merge-multiple: true
-      # What each shard recorded as run: the guard checks the six reports together hold the ci-fst list, each test once.
+      # What the FST job recorded as run: it must be the ci-fst list, each test once.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: fst-nextest-junit-*
+          name: fst-nextest-junit
           path: junit
-      - name: no test runs in neither job, and every FST-job test ran in exactly one shard
-        env:
-          FST_SHARDS: 6
+      - name: no test runs in neither job, and every ci-fst test ran
         run: bash rust/tools/fst-job-coverage-guard.sh compare guard junit
 
   release-extras:
