@@ -70,8 +70,8 @@
                   days -- see Get-ResourceExhaustionEvents in _common.ps1.
     gc            reports (dry-run, the default) or removes (-Apply) managed target directories
                   this repository owns and no longer needs. -WhatIf keeps every cleanup action dry.
-                  Linux also reaps only verified orphan processes, using the build-slot records and
-                  /proc; see _linux_gc.ps1. Target ownership remains marker- and worktree-based.
+                  Target ownership is marker- and worktree-based. It reaps orphan processes on Windows only:
+                  on Linux, stopping a `stile run` ends everything it started.
     run           runs an arbitrary PanGloss binary -- an example, a workspace bin, or an
                   already-built .exe through the same managed process seam as a Cargo launch,
                   instead of an unmanaged direct invocation. Exactly ONE of -Example / -Bin / -Exe is required:
@@ -101,7 +101,7 @@
     rust\tools\pg.ps1 -Mode doctor
     rust\tools\pg.ps1 -Mode gc            # dry run, reports only
     rust\tools\pg.ps1 -Mode gc -WhatIf    # explicit dry run
-    rust\tools\pg.ps1 -Mode gc -Apply     # reaps verified orphans and deletes disposable targets
+    rust\tools\pg.ps1 -Mode gc -Apply     # deletes disposable targets (and, on Windows, reaps orphans)
     rust\tools\pg.ps1 -Mode run -Package pg-foma -Example phonology_probe -- --grammar foo.xml
     rust\tools\pg.ps1 -Mode run -Bin pangloss -- batch --threads 1 --word-timeout-ms 5000
     rust\tools\pg.ps1 -Mode run -Exe C:\path\to\already-built.exe -- --some-flag
@@ -210,7 +210,7 @@ param(
     [switch]$WhatIf,
     # gc only: also reclaim fully-committed worktrees idle this many days; 0 (default) leaves them alone.
     [int]$StaleWorktreeDays = 0,
-    # gc only: disk only. Deletes build output, never a worktree; lists stale worktrees with their `stile worktree remove` command; reaps no process or build-slot holder.
+    # gc only: disk only. Deletes build output, never a worktree; lists stale worktrees with their `stile worktree remove` command; reaps no process or build-slot holder (Linux never does).
     [switch]$DiskOnly,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$ExtraArgs = @()
 )
@@ -690,7 +690,8 @@ if (-not $memCheck.Ok -and $Mode -notin @('gc', 'doctor')) {
         Write-Host '[pg] largest working sets right now:' -ForegroundColor Yellow
         foreach ($p in $top) { Write-Host "  $($p.WorkingSetGB)GB  $($p.ProcessName) (pid $($p.Id))" -ForegroundColor Yellow }
     }
-    Write-Host '[pg] recovery: wait for whatever is holding memory to finish, or reap orphans with pg.ps1 -Mode gc -Apply (it kills only dead-parent processes and never a live build). Do NOT kill a large rustc/cargo blindly -- it may belong to another worktree that is building normally.' -ForegroundColor Yellow
+    $leftover = if ($IsLinux) { "end a run that left processes behind with systemctl --user stop <unit> (systemctl --user list-units 'stile-*' names it)" } else { 'reap orphans with pg.ps1 -Mode gc -Apply (it kills only dead-parent processes and never a live build)' }
+    Write-Host "[pg] recovery: wait for whatever is holding memory to finish, or $leftover. Do NOT kill a large rustc/cargo blindly -- it may belong to another worktree that is building normally." -ForegroundColor Yellow
     Write-Host "[pg] override for one run with PANGLOSS_MIN_FREE_MEM_GB=<gb> if you know the reading is stale, but understand that this gate exists because the machine was taken to zero memory twice." -ForegroundColor DarkGray
     exit $script:ExitCodeLowMemory
 }
@@ -799,27 +800,6 @@ if ($Mode -eq 'gc') {
         if ($procSnapshot.Failures.Count -gt 0 -or $null -eq $procSnapshot.EffectiveUid) {
             $reason = if ($procSnapshot.Failures.Count -gt 0) { $procSnapshot.Failures -join '; ' } else { 'effective UID could not be established' }
             Write-Host "[gc] refused: Linux process census is incomplete: $reason" -ForegroundColor Red
-            exit $script:ExitCodeGcUnsafe
-        }
-        if (-not $DiskOnly) {
-            $processGc = Remove-LinuxOrphanedBuildProcesses -ProcessSnapshot $procSnapshot -Apply:$gcApply
-            Write-Host "[gc] process sweep: killed $($processGc.Killed.Count); would reap $($processGc.WouldKill.Count); refused $($processGc.Refused.Count); other-user processes left untouched $($processGc.OtherUsers.Count)" -ForegroundColor Cyan
-            foreach ($p in $processGc.Killed) { Write-Host "[gc] reaped PID $($p.ProcessId) ($($p.Name))" -ForegroundColor Yellow }
-            foreach ($p in $processGc.WouldKill) { Write-Host "[gc] would reap PID $($p.ProcessId) ($($p.Name))" -ForegroundColor Yellow }
-            foreach ($p in $processGc.Refused) { Write-Host "[gc] left PID $($p.ProcessId) ($($p.Name)): $($p.Reason)" -ForegroundColor DarkYellow }
-            foreach ($p in $processGc.OtherUsers) { Write-Host "[gc] left PID $($p.ProcessId) ($($p.Name)): $($p.Reason)" -ForegroundColor DarkYellow }
-            if ($processGc.SlotFailures.Count -gt 0) {
-                foreach ($failure in $processGc.SlotFailures) { Write-Host "[gc] refused slot ownership: $failure" -ForegroundColor Red }
-                exit $script:ExitCodeGcUnsafe
-            }
-            $slotGc = Get-LinuxAgedBuildSlotRefusals -ProcessSnapshot $procSnapshot
-            Write-Host "[gc] aged live build slots left running: $($slotGc.Refused.Count)" -ForegroundColor Cyan
-            foreach ($p in $slotGc.Refused) { Write-Host "[gc] left build-slot PID $($p.ProcessId): $($p.Reason)" -ForegroundColor DarkYellow }
-        }
-        $procSnapshot = Get-LinuxProcessSnapshot
-        if ($procSnapshot.Failures.Count -gt 0 -or $null -eq $procSnapshot.EffectiveUid) {
-            $reason = if ($procSnapshot.Failures.Count -gt 0) { $procSnapshot.Failures -join '; ' } else { 'effective UID could not be established' }
-            Write-Host "[gc] refused target cleanup: Linux process census is incomplete: $reason" -ForegroundColor Red
             exit $script:ExitCodeGcUnsafe
         }
     } else {

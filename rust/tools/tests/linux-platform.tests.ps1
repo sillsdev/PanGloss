@@ -453,8 +453,19 @@ Committed_AS:   2048 kB
         Assert-True ($pg.IndexOf('ExitCodeLinuxGcUnsupported', [StringComparison]::Ordinal) -lt 0) 'Linux gc must not retain its unconditional unsupported exit'
         Assert-True ($common.IndexOf('ExitCodeGcUnsafe', [StringComparison]::Ordinal) -ge 0) 'Linux gc must retain a refusal code for incomplete ownership evidence'
         Assert-True ($pg.IndexOf('Get-LinuxProcessSnapshot', $gcAt, [StringComparison]::Ordinal) -gt $gcAt) 'Linux gc must use the /proc process census'
-        Assert-True ($pg.IndexOf('Remove-LinuxOrphanedBuildProcesses', $gcAt, [StringComparison]::Ordinal) -gt $gcAt) 'Linux gc must run the ownership-aware orphan selector'
-        Assert-True ($pg.IndexOf('Get-LinuxAgedBuildSlotRefusals', $gcAt, [StringComparison]::Ordinal) -gt $gcAt) 'Linux gc must report aged live slot records rather than terminate their holders'
+    }
+
+    Test-Case 'Rust test binaries are recognized from their Cargo target path and harness arguments' {
+        foreach ($binary in @(
+            '/cache/pangloss/target/debug/deps/pg_cli-0123456789abcdef',
+            '/cache/pangloss/target/x86_64-unknown-linux-gnu/debug/deps/pg_cli-0123456789abcdef'
+        )) {
+            $process = [PSCustomObject]@{
+                Name = 'pg_cli-0123456789'; Argv0 = $binary
+                CommandLine = "$binary --test-threads 2"; Arguments = @($binary, '--test-threads', '2')
+            }
+            Assert-Equal 'rust-test-binary' (Get-LinuxGcProcessKind -Process $process)
+        }
     }
 
     Test-Case 'Linux direct process branch captures child cwd stdout and exit code' {

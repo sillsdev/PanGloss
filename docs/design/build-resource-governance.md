@@ -48,16 +48,11 @@ controls that remain observable and testable.
 ## Garbage collection
 
 `pg.ps1 -Mode gc` uses the same ownership markers, worktree liveness, recent-write
-check, and cache-root containment on both platforms. Linux reads process identity
-and ancestry from `/proc`, then matches live compiler and Pangloss processes
-against build and run slot records, their recorded worktree, and their target
-directory. It kills only a same-user process whose direct parent is a recognized
-reaper after that ownership check: PID 1, a WSL init relay (`Relay(<pid>)` or
-`/init` as the executable or argv0), or `systemd --user`. Reaching one of these
-reapers higher in the ancestry does not make a process orphaned while an ordinary
-parent is still alive. Incomplete process or slot evidence refuses the affected
-cleanup and names the reason. An aged slot holder that is still alive remains
-untouched because Linux cannot prove its full process tree is idle.
+check, and cache-root containment on both platforms. On Linux it reaps no
+process: `stile run` ends everything in a stopped run's scope, and gc reads
+`/proc` only to refuse deleting a target directory a build is using. Stragglers
+of a run that was not stopped that way are ended with
+`systemctl --user stop <unit>`.
 Linux target roots come from `PANGLOSS_SSD_CACHE_ROOT`,
 `PANGLOSS_CARGO_CACHE_ROOT`, and `PANGLOSS_TARGET_ROOT`. An explicit
 `CARGO_TARGET_DIR` is swept only when it is a child of one of those roots; an
@@ -99,7 +94,7 @@ override for narrow reproducible runs.
 
 The cache service is managed independently of the cargo child. The wrapper
 does not need to be present for cache health checks or priority management.
-When a managed operation is abandoned, the orphan scanner considers only
+On Windows, when a managed operation is abandoned, the orphan scanner considers only
 known compiler and linker descendants (`cargo`, `rustc`, `rust-lld`, `link`,
 `cc1`, and the configured C/C++ compiler names). It never kills an unrelated
 process based only on a shared name, and it reports failures to perform a
