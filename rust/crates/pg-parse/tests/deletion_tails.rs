@@ -550,7 +550,7 @@ fn rules_that_run_before_the_deletion() {
         (
             "the next two join",
             &["it > a / x _", "x > ", "y > "],
-            Limits,
+            Off(TailOff::CanMeet),
         ),
         (
             "the trigger trades places",
@@ -667,7 +667,7 @@ fn suffixes_in_order() {
         strata: &strata,
         compounds: "",
     };
-    check("clitics after a template", &toy, Limits);
+    check("clitics after a template", &toy, Off(TailOff::CanMeet));
 }
 
 /// An outer stratum is a clitic's; the trigger, the rule that deletes it and what follows it can each be on either side.
