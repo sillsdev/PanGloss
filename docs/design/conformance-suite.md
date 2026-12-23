@@ -70,10 +70,10 @@ regression in whatever change the worktree was created for. The function returns
 
 **Fail closed, before Cargo starts.** `pg.ps1 -Mode test` and `-Mode corpus-test` both call this in
 preflight and refuse, with exit code **18** (`$script:ExitCodeConformanceSuiteMissing`, distinct from
-every other preflight code: 10 wrong-base, 11 missing-corpus, 12 low-disk, 13 cache-unavailable,
-14 bad-target-ownership, 15 build-slot-timeout, 16 zero-corpus-cases, 17 low-memory), printing the exact
-command. `pg.ps1 -Mode new-worktree` also calls it right after creating the worktree and exits the same
-code if it fails there; the worktree itself is left in place either way. `-Mode doctor` reports the same
+every other preflight code: 11 missing-corpus, 12 low-disk, 13 cache-unavailable,
+15 build-slot-timeout, 16 zero-corpus-cases, 17 low-memory), printing the exact
+command. `stile worktree new` also fetches the suite (`.stile/on-worktree-new`) and reports a failure there;
+the worktree itself is left in place either way. `-Mode doctor` reports the same
 state and folds a failure into its unsafe/exit-code decision.
 
 **The Rust tests never skip.** `pg_conformance_fixtures::discover` (scope `all`) and `require_fixture`

@@ -1,7 +1,7 @@
 <#
   .DESCRIPTION
   Managed entry point for the PanGloss Rust workspace; it resolves its paths from its own location. It owns target-dir
-  placement, sccache, the worktree base check, disk and slot gates, and the corpus and conformance contracts.
+  placement, sccache, disk and slot gates, and the corpus and conformance contracts. Worktrees are `stile worktree`'s job.
 
   Every compile mode first applies rustfmt (commit the reflow), then refuses on comment hygiene (exit 41) and on
   clippy `-D warnings` with CI's flags (exit 40).
@@ -19,9 +19,8 @@
     release           fat-LTO build, then copies the binaries to dist/v<version>/ with .sha256 files (exit 28 if none).
     doc               rustdoc, the only mode that enforces the doc-link deny.
     doctor            prints the preflight record and exits non-zero on an unsafe environment; runs no cargo.
-    gc                lists (default) or removes (-Apply) this repository's disposable target dirs; -WhatIf is dry.
-                      -DiskOnly and -StaleWorktreeDays N are described at the parameters. Orphan processes are reaped
-                      on Windows only: on Linux, stopping a `stile run` ends everything it started.
+    gc                Windows only: lists (default) or ends (-Apply) orphaned build processes and stale build-slot
+                      holders; -WhatIf is dry. It deletes no files. On Linux it refuses and names what to use.
     run               launches exactly one of -Example <name>, -Bin <name> or -Exe <path>; arguments after `--` go to
                       it. It takes a run slot (-MaxConcurrentRuns, default 4), or a build slot with -Heavy.
 
@@ -29,7 +28,7 @@
     pg.ps1 -Mode check
     pg.ps1 -Mode test -FailFast
     pg.ps1 -Mode corpus-test -Package pg-foma -Filter f1_sena
-    pg.ps1 -Mode gc -Apply
+    pg.ps1 -Mode gc -Apply                                 (Windows)
     pg.ps1 -Mode run -Bin pangloss -- batch --threads 1 --word-timeout-ms 5000
 
   -Filter narrows execution only: it matches test names, and every test target is still compiled. -TestTarget <name>
@@ -50,14 +49,10 @@
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('lock-refresh', 'check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc', 'doctor', 'gc', 'run', 'new-worktree', 'remove-worktree')]
+    [ValidateSet('lock-refresh', 'check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc', 'doctor', 'gc', 'run')]
     [string]$Mode,
     # conformance-test only and MANDATORY there; no default by design (see CLAUDE.md).
     [ValidateSet('local', 'all')][string]$Scope = '',
-    # new-worktree only: where to create it, which revision to base it on, and the branch name.
-    [string]$Path = '',
-    [string]$Base = '',
-    [string]$Branch = '',
     [string]$Package = '',
     # Narrows EXECUTION only, by test NAME substring -- never file/target names. See this script's own header.
     [string]$Filter = '',
@@ -96,13 +91,8 @@ param(
     # The stile run priority class heavy modes run under (urgent: work that blocks the release queue).
     [ValidateSet('urgent', 'normal', 'background')][string]$Class = 'normal',
     [switch]$NoSccache,
-    [ValidateSet('strict', 'development', 'off')][string]$BaseMode = 'development',
     [switch]$Apply,
     [switch]$WhatIf,
-    # gc only: also reclaim fully-committed worktrees idle this many days; 0 (default) leaves them alone.
-    [int]$StaleWorktreeDays = 0,
-    # gc only: disk only. Deletes build output, never a worktree; lists stale worktrees with their `stile worktree remove` command; reaps no process or build-slot holder (Linux never does).
-    [switch]$DiskOnly,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$ExtraArgs = @()
 )
 
@@ -134,6 +124,10 @@ function Save-PgRunReceipt {
 if (-not $IsWindows -and -not $IsLinux) {
     Write-Host '[pg] unsupported platform: this tool supports Windows and Linux only.' -ForegroundColor Red
     exit $script:ExitCodeUnsupportedPlatform
+}
+if ($IsLinux -and $Mode -eq 'gc') {
+    Write-Host '[pg] -Mode gc is Windows only: on Linux use `stile worktree remove <path>` for a finished worktree, `stile reap <pid>` for a leftover process, or `cargo clean` for build output.' -ForegroundColor Red
+    exit 2
 }
 if ($WhatIf -and $Mode -ne 'gc') {
     Write-Host '[pg] -WhatIf applies to -Mode gc only.' -ForegroundColor Red
@@ -196,76 +190,8 @@ $inCi = [bool]$env:GITHUB_ACTIONS
 $repoRoot = Get-RepoRoot
 $rustRoot = Get-RustRoot
 
-if ($Mode -eq 'new-worktree') {
-    # The bootstrap half of the exact-base contract: without it, no worktree has metadata and Test-WorktreeBase can only report "unverified".
-    if (-not $Path) { Write-Host '[pg] new-worktree requires -Path' -ForegroundColor Red; exit 2 }
-    if (-not $Base) { Write-Host '[pg] new-worktree requires -Base (a revision: branch, tag, or SHA)' -ForegroundColor Red; exit 2 }
-
-    # Resolve to a full object ID before creating anything: a branch name resolved later is exactly how a worktree ends up on the wrong commit.
-    $resolved = (git rev-parse --verify "$Base^{commit}" 2>$null)
-    if ($LASTEXITCODE -ne 0 -or -not $resolved) {
-        Write-Host "[pg] cannot resolve -Base '$Base' to a commit in this repository." -ForegroundColor Red
-        exit $script:ExitCodeWrongBase
-    }
-    $resolved = $resolved.Trim()
-    if (Test-Path $Path) {
-        Write-Host "[pg] refusing to create a worktree at an existing path: $Path" -ForegroundColor Red
-        exit 2
-    }
-    if (-not $Branch) { $Branch = "worktree-" + (Split-Path $Path -Leaf) }
-
-    Write-Host "[pg] creating worktree at $Path from $Base -> $resolved (branch $Branch)" -ForegroundColor Cyan
-    & git worktree add -b $Branch $Path $resolved
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host '[pg] git worktree add failed; nothing was recorded.' -ForegroundColor Red
-        exit $LASTEXITCODE
-    }
-
-    $newRoot = (Resolve-Path -LiteralPath $Path).ProviderPath
-    $meta = Write-WorktreeMeta -RepoRoot $newRoot -RequestedRevision $Base -ResolvedObjectId $resolved -Branch $Branch
-    Write-Host "[pg] recorded base in $(Get-WorktreeMetaPath -RepoRoot $newRoot)" -ForegroundColor Green
-    Write-Host "[pg] requested '$($meta.requested_revision)' -> resolved $($meta.resolved_object_id)" -ForegroundColor DarkGray
-    Write-Host '[pg] NOTE: private corpora under samples/data/ are gitignored and are NOT copied into a new worktree. Corpus-backed suites read the shared corpus root (PANGLOSS_CORPUS_ROOT, else ~/.cache/pangloss/corpus; see docs/design/shared-corpus.md) and refuse under -Mode corpus-test until it is populated.' -ForegroundColor Yellow
-
-    # Born ready: fetches the suite now rather than leaving every fresh worktree to fail it later.
-    $conformanceResult = Sync-ConformanceSuite -RepoRoot $newRoot
-    if ($conformanceResult.Ok) {
-        Write-Host "[pg] conformance suite ($($conformanceResult.Mode)): $($conformanceResult.Detail)" -ForegroundColor Green
-    } else {
-        Write-Host "[pg] conformance suite fetch FAILED: $($conformanceResult.Detail)" -ForegroundColor Red
-        if ($conformanceResult.RecoveryCommand) {
-            Write-Host "[pg] the worktree was created; run this by hand once fixed: $($conformanceResult.RecoveryCommand)" -ForegroundColor Yellow
-        }
-        exit $script:ExitCodeConformanceSuiteMissing
-    }
-    exit 0
-}
-
-# Before the disk/memory gates deliberately: this mode IS the disk recovery, so gating it would refuse the one command that creates some.
-if ($Mode -eq 'remove-worktree') {
-    if (-not $Path) { Write-Host '[pg] remove-worktree requires -Path' -ForegroundColor Red; exit 2 }
-    $removal = Remove-ManagedWorktree -RepoRoot $repoRoot -Path $Path -Apply:$Apply
-    if (-not $removal.Ok) {
-        Write-Host "[pg] refusing to remove this worktree ($($removal.Refusal)): $($removal.Detail)" -ForegroundColor Red
-        if ($removal.Refusal -eq 'dirty') {
-            Write-Host '[pg] committed work would survive removal because the branch outlives the worktree; uncommitted work would not, so this one is yours to decide.' -ForegroundColor Yellow
-            foreach ($p in ($removal.DirtyPaths | Select-Object -First 10)) { Write-Host "  $p" -ForegroundColor Yellow }
-            if ($removal.DirtyPaths.Count -gt 10) { Write-Host "  ... and $($removal.DirtyPaths.Count - 10) more" -ForegroundColor Yellow }
-        }
-        exit 2
-    }
-    if (-not $Apply) {
-        Write-Host "[pg] $($removal.Detail)" -ForegroundColor Cyan
-        foreach ($t in $removal.Targets) { Write-Host "  would free $($t.SizeGB)GB  $($t.Path)" -ForegroundColor Cyan }
-        Write-Host '[pg] dry run -- pass -Apply to actually remove it.' -ForegroundColor DarkGray
-        exit 0
-    }
-    Write-Host "[pg] removed worktree $($removal.Path) (branch $($removal.Branch) is untouched and still checkoutable)" -ForegroundColor Green
-    foreach ($t in $removal.TargetsRemoved) { Write-Host "  freed $($t.SizeGB)GB  $($t.Path)" -ForegroundColor Green }
-    if ($removal.TargetsRemoved.Count -lt $removal.Targets.Count) {
-        Write-Host "[pg] $($removal.Targets.Count - $removal.TargetsRemoved.Count) target dir(s) were left in place: $($removal.TargetSkipReason)" -ForegroundColor Yellow
-    }
-    exit 0
+function Get-DiskRecoveryHint {
+    'recovery: remove finished worktrees (stile worktree list PanGloss, then stile worktree remove <path>), or run cargo clean in a lane you keep.'
 }
 
 if ($Mode -eq 'run') {
@@ -338,17 +264,6 @@ if ($HygieneBootstrap) {
 }
 if ($targetDir) { $env:CARGO_TARGET_DIR = $targetDir }
 
-$repoId = Get-RepoIdentity -RepoRoot $repoRoot
-
-if ($targetDir) {
-    $ownership = Write-TargetOwnership -TargetDir $targetDir -RepositoryId $repoId -WorktreePath $repoRoot
-    if (-not $ownership.Ok) {
-        Write-Host "[pg] $($ownership.Detail)" -ForegroundColor Red
-        Write-Host '[pg] recovery: point CARGO_TARGET_DIR (or PANGLOSS_SSD_CACHE_ROOT/PANGLOSS_CARGO_CACHE_ROOT) at a target dir this repository actually owns, or remove the stale marker only if you are certain it is safe to reclaim.' -ForegroundColor Yellow
-        exit $script:ExitCodeBadTargetOwnership
-    }
-}
-
 # Linux requires sccache; the only ways around it are explicit and echoed: -NoSccache or PANGLOSS_SCCACHE=off.
 $sccacheOff = $NoSccache -or ($env:PANGLOSS_SCCACHE -eq 'off')
 if ($sccacheOff -and -not $NoSccache) {
@@ -400,8 +315,6 @@ if ($usedSccache) { $env:CARGO_INCREMENTAL = '0' }
 # After the daemon is up: a daemon auto-started inside the namespace would pin its mount.
 $stableNsNote = 'off: mode keeps the real worktree path'
 if ($Mode -in $script:LocalModes -and -not $HygieneBootstrap -and -not $inCi -and $usedSccache) { $stableNsNote = Initialize-StableNamespace -RepoRoot $repoRoot }
-
-$baseCheck = Test-WorktreeBase -Mode $BaseMode -RepoRoot $repoRoot
 
 $freeGB = Get-FreeSpaceGB -Path $(if ($targetDir) { $targetDir } else { $rustRoot })
 $diskCheck = Test-DiskReserve -FreeGB $freeGB
@@ -534,9 +447,8 @@ $profileLabel = switch ($Mode) {
     'build' { if ($DebugProfile) { 'dev' } else { 'release (fat LTO)' } }
     default { if ($DebugProfile) { 'dev' } else { 'release (fat LTO)' } }
 }
-
 Write-Preflight -Mode $Mode -Profile $profileLabel -RepoRoot $repoRoot -TargetDir $targetDir `
-    -BaseCheck $baseCheck -SccacheHealth $sccacheHealth -FreeGB $freeGB -DiskCheck $diskCheck `
+    -SccacheHealth $sccacheHealth -FreeGB $freeGB -DiskCheck $diskCheck `
     -MemoryCheck $memCheck -RunSlots $runSlots `
     -CorpusState $corpusState -ConformanceCheck $conformanceCheck `
     -MaxConcurrent $MaxConcurrent -Jobs $Jobs -JobsExplicit:$jobsExplicit `
@@ -548,28 +460,9 @@ if ($Mode -in $script:LocalModes) {
     Write-Host "stable-path namespace: $stableNsNote"
 }
 
-if ($BaseMode -ne 'off' -and $baseCheck.Checked -and -not $baseCheck.Ok) {
-    Write-Host "[pg] worktree base check FAILED ($BaseMode mode): $($baseCheck.Detail)" -ForegroundColor Red
-    Write-Host '[pg] recovery: this worktree is not at the commit it was created from. Re-create the worktree at the intended base rather than rebasing/checking out automatically -- this tool never does that for you (it can discard context or invalidate a build cache you were relying on).' -ForegroundColor Yellow
-    exit $script:ExitCodeWrongBase
-}
-
 if (-not $diskCheck.Ok) {
     Write-Host "[pg] $($diskCheck.Detail)" -ForegroundColor Red
-    $stale = @(Get-StaleWorktreeCandidates -RepoRoot $repoRoot)
-    if ($stale.Count -gt 0) {
-        Write-Host "[pg] $($stale.Count) worktree(s) look reclaimable -- fully committed, and idle 3+ days:" -ForegroundColor Yellow
-        foreach ($w in ($stale | Select-Object -First 8)) {
-            Write-Host "  $($w.IdleDays)d idle  $($w.Name)  [$($w.Branch)]" -ForegroundColor Yellow
-        }
-        if ($stale.Count -gt 8) { Write-Host "  ... and $($stale.Count - 8) more" -ForegroundColor Yellow }
-        Write-Host '[pg] remove one with: pg.ps1 -Mode remove-worktree -Path <path> -- it also reclaims that worktree''s target dirs, which hold far more than the checkout does.' -ForegroundColor Yellow
-        Write-Host '[pg] plain `git worktree remove` would leave the managed target dirs behind, which hold far more than the checkout does.' -ForegroundColor Yellow
-        Write-Host '[pg] the branch outlives the worktree either way, so committed work stays recoverable by checkout.' -ForegroundColor Yellow
-        Write-Host '[pg] a worktree holding ANY uncommitted or untracked file is never listed above; decide those by hand.' -ForegroundColor Yellow
-    }
-    Write-Host '[pg] also: pg.ps1 -Mode gc -Apply reclaims stale managed target directories this repository owns.' -ForegroundColor Yellow
-    Write-Host '[pg] sibling repositories keep their own worktrees; this list covers only this one.' -ForegroundColor DarkGray
+    Write-Host "[pg] $(Get-DiskRecoveryHint)" -ForegroundColor Yellow
     exit $script:ExitCodeLowDisk
 }
 
@@ -632,9 +525,9 @@ if (($Mode -in @('test', 'corpus-test', 'conformance-test')) -and $conformanceCh
 }
 
 if ($Mode -eq 'doctor') {
-    # Conformance IS folded into $unsafe: it describes the environment RIGHT NOW, same as disk/memory/base/sccache.
+    # Conformance IS folded into $unsafe: it describes the environment RIGHT NOW, same as disk/memory/sccache.
     # docs/research/build-resource-governance.md
-    $unsafe = ($baseCheck.Checked -and -not $baseCheck.Ok) -or (-not $diskCheck.Ok) -or (-not $memCheck.Ok) -or ($usedSccache -and -not $sccacheHealth.Ok) -or ($conformanceCheck -and -not $conformanceCheck.Ok)
+    $unsafe = (-not $diskCheck.Ok) -or (-not $memCheck.Ok) -or ($usedSccache -and -not $sccacheHealth.Ok) -or ($conformanceCheck -and -not $conformanceCheck.Ok)
 
     # Exhaustion HISTORY is deliberately NOT folded into $unsafe: it describes something already recovered from.
     # docs/research/build-resource-governance.md
@@ -666,114 +559,12 @@ if ($Mode -eq 'doctor') {
 }
 
 if ($Mode -eq 'gc') {
+    # Windows only: Linux was refused above.
     $gcApply = $Apply -and -not $WhatIf
-    $gcRootError = ''
-    if ($IsLinux) {
-        try { $gcRoots = @(Get-LinuxGcTargetRoots) } catch { $gcRootError = $_.Exception.Message; $gcRoots = @() }
-    } else {
-        $gcRoots = @($script:SsdCacheRoot, $script:HddCacheRoot)
-    }
-    $unscannedTargetDir = ''
-    if ($IsLinux -and $env:CARGO_TARGET_DIR) {
-        try {
-            if (-not [System.IO.Path]::IsPathRooted($env:CARGO_TARGET_DIR)) { throw 'path is not absolute' }
-            $explicitTargetDir = [System.IO.Path]::GetFullPath($env:CARGO_TARGET_DIR)
-            $insideManagedRoot = @($gcRoots | Where-Object {
-                $normalizedRoot = ([string]$_).TrimEnd('/')
-                $explicitTargetDir.StartsWith($normalizedRoot + '/', [StringComparison]::Ordinal)
-            }).Count -gt 0
-            if (-not $insideManagedRoot) { $unscannedTargetDir = $explicitTargetDir }
-        } catch { $gcRootError = "CARGO_TARGET_DIR is not a usable absolute path ($($env:CARGO_TARGET_DIR)): $($_.Exception.Message)" }
-    }
-    $procSnapshot = $null
-    if ($IsLinux) {
-        $procSnapshot = Get-LinuxProcessSnapshot
-        if ($procSnapshot.Failures.Count -gt 0 -or $null -eq $procSnapshot.EffectiveUid) {
-            $reason = if ($procSnapshot.Failures.Count -gt 0) { $procSnapshot.Failures -join '; ' } else { 'effective UID could not be established' }
-            Write-Host "[gc] refused: Linux process census is incomplete: $reason" -ForegroundColor Red
-            exit $script:ExitCodeGcUnsafe
-        }
-    } else {
-        $procSnapshot = Get-ProcessSnapshot
-        if (-not $DiskOnly) {
-            Remove-OrphanedCargoProcesses -WhatIfOnly:(-not $gcApply) -Snapshot $procSnapshot
-            Remove-OrphanedScanProcesses -WhatIfOnly:(-not $gcApply) -Snapshot $procSnapshot
-            Remove-StaleBuildSlotHolders -WhatIfOnly:(-not $gcApply)
-        }
-    }
-
-    # Worktrees first: a target dir stays `live` while its worktree is registered, so the reverse order would report the dirs this frees as untouchable.
-    if ($StaleWorktreeDays -gt 0 -and $gcRoots.Count -eq 0) {
-        Write-Host '[gc] refused stale worktree cleanup: no managed-target root is available for its target-directory containment check.' -ForegroundColor Red
-        exit $script:ExitCodeGcUnsafe
-    }
-    if ($StaleWorktreeDays -gt 0) {
-        $stale = @(Get-StaleWorktreeCandidates -RepoRoot $repoRoot -IdleDays $StaleWorktreeDays)
-        Write-Host "[gc] $($stale.Count) worktree(s) fully committed and idle $StaleWorktreeDays+ days" -ForegroundColor Cyan
-        foreach ($w in $stale) {
-            if ($DiskOnly) {
-                $o = Remove-WorktreeBuildOutput -Path $w.Path -Apply:$gcApply
-                if ($o.Ok) { Write-Host "[gc] $(if ($gcApply) { 'freed' } else { 'would free' }) $([math]::Round($o.Freed / 1GB, 2))GB of rust/target in worktree $($w.Name) [$($w.Branch)], $($w.IdleDays)d idle" -ForegroundColor Yellow }
-                else { Write-Host "[gc] skipped $($w.Name) rust/target ($($o.Refusal)): $($o.Detail)" -ForegroundColor Yellow }
-                $why = Get-WorktreeRemovalRefusal -Path $w.Path
-                if ($why) { Write-Host "[gc] candidate worktree $($w.Name) not removable now ($($why.Refusal)): $($why.Detail)" -ForegroundColor DarkYellow }
-                else { Write-Host "[gc] candidate worktree $($w.Name) [$($w.Branch)] could go: stile worktree remove $($w.Path)" -ForegroundColor Yellow }
-                continue
-            }
-            $busyWorktreeProcesses = if ($gcApply) { @(Get-LiveBuildProcesses -Snapshot $(if ($IsLinux) { $procSnapshot.Processes } else { $null })) } else { @() }
-            $r = Remove-ManagedWorktree -RepoRoot $repoRoot -Path $w.Path -Apply:$gcApply -RepositoryId $repoId -BusyProcesses $busyWorktreeProcesses -Roots $gcRoots
-            if (-not $r.Ok) {
-                Write-Host "[gc] skipped $($w.Name) ($($r.Refusal)): $($r.Detail)" -ForegroundColor Yellow
-                continue
-            }
-            $verb = if ($gcApply) { 'removed' } else { 'would remove' }
-            Write-Host "[gc] $verb worktree $($w.Name) [$($w.Branch)], $($w.IdleDays)d idle -- $($r.TargetsFreedGB)GB of target dirs" -ForegroundColor Yellow
-        }
-    }
-
-    if ($gcRootError) {
-        $classification = @()
-        Write-Host "[gc] target-directory cleanup refused: $gcRootError" -ForegroundColor Red
-    } elseif ($gcRoots.Count -eq 0) {
-        $classification = @()
-        if ($unscannedTargetDir) {
-        Write-Host "[gc] target-directory cleanup refused: CARGO_TARGET_DIR is not a target-directory child of a configured PanGloss cache root: $unscannedTargetDir" -ForegroundColor DarkYellow
-        } else {
-            Write-Host '[gc] no Linux managed-target roots are configured; target-directory cleanup did not run.' -ForegroundColor DarkYellow
-        }
-    } else {
-        $classification = Get-TargetClassification -RepositoryId $repoId -Roots $gcRoots
-    }
-    foreach ($c in ($classification | Sort-Object Class, Path)) {
-        $color = switch ($c.Class) {
-            'disposable' { 'Yellow' }
-            'unknown' { 'DarkGray' }
-            default { 'Gray' }
-        }
-        Write-Host "[gc] $($c.Class): $($c.Path) ($($c.SizeGB)GB) -- $($c.Detail)" -ForegroundColor $color
-    }
-
-    $busy = @(Get-LiveBuildProcesses -Snapshot $(if ($IsLinux) { $procSnapshot.Processes } else { $null }))
-    $gcResult = if ($gcRoots.Count -gt 0) {
-        Invoke-TargetGc -Classification $classification -Apply:$gcApply -BusyProcesses $busy -Roots $gcRoots
-    } else {
-        [PSCustomObject]@{
-            Disposable = @(); Deleted = @(); SkippedDirs = @(); BytesFreed = [long]0; BytesWouldFree = [long]0
-            Skipped = $true; SkipReason = 'no configured managed-target roots'
-        }
-    }
-    $plural = if ($gcResult.Disposable.Count -eq 1) { 'y' } else { 'ies' }
-    if (-not $gcApply) {
-        Write-Host "[gc] would free $($gcResult.BytesWouldFree) file bytes from $($gcResult.Disposable.Count) disposable director$plural; nothing deleted." -ForegroundColor Cyan
-    } elseif ($gcResult.Skipped) {
-        Write-Host "[gc] $($gcResult.SkipReason) ($($gcResult.Disposable.Count) disposable director$plural found)" -ForegroundColor Red
-    } else {
-        Write-Host "[gc] removed $($gcResult.Deleted.Count) director$plural; freed $($gcResult.BytesFreed) file bytes." -ForegroundColor Yellow
-    }
-    foreach ($skipped in @($gcResult.SkippedDirs)) {
-        Write-Host "[gc] left target directory $($skipped.Path): $($skipped.Reason)" -ForegroundColor DarkYellow
-    }
-    if ($gcRootError -or $unscannedTargetDir) { exit $script:ExitCodeGcUnsafe }
+    $procSnapshot = Get-ProcessSnapshot
+    Remove-OrphanedCargoProcesses -WhatIfOnly:(-not $gcApply) -Snapshot $procSnapshot
+    Remove-OrphanedScanProcesses -WhatIfOnly:(-not $gcApply) -Snapshot $procSnapshot
+    Remove-StaleBuildSlotHolders -WhatIfOnly:(-not $gcApply)
     exit 0
 }
 
@@ -1159,8 +950,7 @@ try {
     $freeAfter = if ($targetDir) { Get-FreeSpaceGB $targetDir } else { $null }
     if ($null -ne $freeAfter -and $freeAfter -lt 15) {
         Write-Host "[pg] WARNING: only ${freeAfter}GB free on the target drive after this run." -ForegroundColor Red
-        Write-Host '[pg] Recover with: pg.ps1 -Mode gc (dry run, then -Apply). It only removes target dirs this repository owns and never touches an unmarked, other-repo, or still-live one.' -ForegroundColor Yellow
-        Write-Host '[pg] If that frees little, the space is likely a LOCAL rust/target from a bare-cargo run, which sits on the system drive because it bypassed target-dir redirection.' -ForegroundColor Yellow
+        Write-Host "[pg] $(Get-DiskRecoveryHint)" -ForegroundColor Yellow
     }
 }
 
@@ -1192,7 +982,7 @@ if ($Mode -eq 'release' -and $code -eq 0 -and $targetDir) {
     # A failed build has no deliverable to export, so this runs only after cargo itself reports success.
     $version = Get-WorkspaceVersion -RustRoot $rustRoot
     if (-not $version) {
-        Write-Host '[pg] release: could not read the workspace version from rust/Cargo.toml -- the binary is NOT exported and stays only in the target dir, which gc may reclaim.' -ForegroundColor Red
+        Write-Host '[pg] release: could not read the workspace version from rust/Cargo.toml -- the binary is NOT exported and stays only in the target dir, which goes with the worktree.' -ForegroundColor Red
         $code = $script:ExitCodeReleaseArtifactNotExported
     } else {
         $export = Export-ReleaseArtifact -TargetDir $targetDir -RepoRoot $repoRoot -Version $version

@@ -1,7 +1,7 @@
 <#
   .DESCRIPTION
   Standalone front end onto Sync-ConformanceSuite (rust/tools/_common.ps1) -- this script exists so the same logic pg.ps1 wires into its
-  own `test`/`corpus-test`/`new-worktree` preflight can also be run directly, on demand, without
+  own `test`/`corpus-test` preflight can also be run directly, on demand, without
   invoking any Cargo mode at all.
 
   Makes `conformance/` (the suite, sillsdev/fieldworks-parser-conformance) a filtered clone at exactly

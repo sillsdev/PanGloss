@@ -126,7 +126,7 @@ The inventory leaves three choices open; the v0.35.0 sweep took these, and the P
   `... sweep-after-<N>` (PR head sha); run through `herdr-x run win` (`~/.claude/skills/herdr/wsl/herdr-x`, not on PATH). `--detach` and `--path` are in `stile worktree new --help`.
 - Build each: `herdr-x run win --cwd <worktree> --wait -- 'pwsh -NoProfile -File rust/tools/pg.ps1 -Mode build -Package pg-cli -Jobs 1'`.
   Every build has the `screen` command. Check each exe before measuring: `& <exe> --describe | Select-String '"screen"'` must print a line.
-  The exe lands at `C:\cargo-targets\<worktree name>\release\pangloss.exe` (11 to 15 min each).
+  The exe lands at `<worktree>\rust\target\release\pangloss.exe` (11 to 15 min each).
 - Make every Windows tree with `stile worktree new`, as above; `git worktree add` skips the registration `stile` keeps and the cleanup it enables.
 - `herdr-x run win` hands the command to PowerShell, so write arrays in PowerShell syntax (`-Grammars a.fwdata,b.fwdata` or `@(...)`), not
   as a bash list and not through a nested `pwsh -File`. `herdr-x run win` also consumes stdin, so never pipe it into or feed it from a loop; run one command per call.

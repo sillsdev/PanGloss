@@ -11,7 +11,7 @@
   NEVER touches the network. The "remote" is a LOCAL source repository reached by overriding
   $script:ConformanceSuiteUrl; the failure shape points it at a nonexistent local path, so git fails
   immediately and deterministically whether or not this machine has internet access. The real
-  github.com clone is exercised by a throwaway `pg.ps1 -Mode new-worktree`, not here.
+  github.com clone is exercised by a throwaway `stile worktree new`, not here.
 #>
 . "$PSScriptRoot\_test-harness.ps1"
 . "$PSScriptRoot\..\_common.ps1"
