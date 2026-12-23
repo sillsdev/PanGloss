@@ -594,7 +594,7 @@ fn ana_compound_subrule_pass(
                     w.shape = head_shape.clone();
                     w.syn_fs = new_syn.clone();
                     w.non_head_unapplied(affixed_nh);
-                    push_remove_duplicates_compound_affixed(&mut sr_out, w, mixed);
+                    push_remove_duplicates_compound_pinned(&mut sr_out, w, mixed);
                 }
             }
         }
@@ -682,12 +682,16 @@ fn push_remove_duplicates_compound(out: &mut Vec<Word>, w: Word) {
     });
 }
 
-/// The root-allomorph-pinned sibling, used once the non-head is resolved: C#'s duplicate key is the head shape plus the same pinned allomorph id, not the non-head shape (which is already shared by construction). Where the input holds stars of different segments (`mixed`), heads holding different stars are not duplicates: `shape_duplicates` skips optional nodes, and the head dropped may be the one that spells a root.
+/// The root-allomorph-pinned sibling, used once the non-head is resolved: C#'s duplicate key is the head shape plus the same pinned allomorph id, not the non-head shape (which is already shared by construction), and one root under different unapplied rules (none for a bare root) is a different reading. Where the input holds stars of different segments (`mixed`), heads holding different stars are not duplicates: `shape_duplicates` skips optional nodes, and the head dropped may be the one that spells a root.
 fn push_remove_duplicates_compound_pinned(out: &mut Vec<Word>, w: Word, mixed: bool) {
-    let allo = w.current_non_head().and_then(|nh| nh.root_allomorph);
     push_keep_longer(out, w, |a, b| {
         shape_duplicates(&a.shape, &b.shape)
-            && b.current_non_head().and_then(|nh| nh.root_allomorph) == allo
+            && match (a.current_non_head(), b.current_non_head()) {
+                (Some(x), Some(y)) => {
+                    x.root_allomorph == y.root_allomorph && x.trail.same_slots(&y.trail)
+                }
+                (x, y) => x.is_none() && y.is_none(),
+            }
             && (!mixed || same_stars(&a.shape, &b.shape))
     });
 }
@@ -700,20 +704,6 @@ fn same_stars(a: &Shape, b: &Shape) -> bool {
             .map(|i| (s.char_def(i), s.node_lanes(i)))
     }
     stars(a).eq(stars(b))
-}
-
-/// `push_remove_duplicates_compound_pinned` for an affixed non-head: the same root allomorph reached by different unapplied rules is a different reading.
-fn push_remove_duplicates_compound_affixed(out: &mut Vec<Word>, w: Word, mixed: bool) {
-    push_keep_longer(out, w, |a, b| {
-        shape_duplicates(&a.shape, &b.shape)
-            && match (a.current_non_head(), b.current_non_head()) {
-                (Some(x), Some(y)) => {
-                    x.root_allomorph == y.root_allomorph && x.trail.same_slots(&y.trail)
-                }
-                _ => false,
-            }
-            && (!mixed || same_stars(&a.shape, &b.shape))
-    });
 }
 
 // Compile-once cache — `crate::cache::RuleCache`'s allomorph/compounding slices.
@@ -750,5 +740,44 @@ pub(crate) fn build_compound_cache(
     CompoundCache {
         subrules,
         affixed: affixed_non_head::build_plans(g, rule),
+    }
+}
+
+#[cfg(test)]
+mod pinned_key_tests {
+    use pg_grammar_model::model::{AllomorphId, MRuleId, StratumId};
+    use pg_shape::Shape;
+
+    use super::push_remove_duplicates_compound_pinned;
+    use crate::word::Word;
+
+    /// A split whose non-head is root allomorph 7, with `affix` unapplied from it.
+    fn split(affix: Option<MRuleId>) -> Word {
+        let mut non_head = Word::new(Shape::default(), StratumId(0));
+        non_head.root_allomorph = Some(AllomorphId(7));
+        if let Some(rule) = affix {
+            non_head.trail.push(Some(rule), None);
+        }
+        let mut word = Word::new(Shape::default(), StratumId(0));
+        word.non_head_unapplied(non_head);
+        word
+    }
+
+    fn kept(pushed: [Option<MRuleId>; 2]) -> usize {
+        let mut out = Vec::new();
+        for affix in pushed {
+            push_remove_duplicates_compound_pinned(&mut out, split(affix), false);
+        }
+        out.len()
+    }
+
+    #[test]
+    fn an_affixed_and_a_bare_member_of_one_root_are_both_kept_in_either_order() {
+        let affix = Some(MRuleId(1));
+        assert_eq!(kept([affix, None]), 2);
+        assert_eq!(kept([None, affix]), 2);
+        // Bare members, the only kind with the options off, still merge.
+        assert_eq!(kept([None, None]), 1);
+        assert_eq!(kept([affix, affix]), 1);
     }
 }
