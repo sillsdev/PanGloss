@@ -220,4 +220,17 @@ exit 0
     Assert-True ($pg.note -match 'no word-by-word join') "expected no-join note, got: $($pg.note)"
 }
 
+Test-Case 'Get-ReleaseAssetSha256 reads the digest GitHub records and refuses an asset without one' {
+    $hex = 'ab' * 32
+    $release = [pscustomobject]@{ tag_name = 'v1.0.0'; assets = @(
+            [pscustomobject]@{ name = 'pangloss-linux-x64'; digest = "sha256:$hex" }
+            [pscustomobject]@{ name = 'pangloss-win-x64.exe'; digest = $null }) }
+    Assert-Equal $hex (Get-ReleaseAssetSha256 $release 'pangloss-linux-x64')
+    foreach ($name in 'pangloss-win-x64.exe', 'pangloss-osx-x64') {
+        $message = ''
+        try { Get-ReleaseAssetSha256 $release $name | Out-Null } catch { $message = "$_" }
+        Assert-True ($message -match 'sha256 digest') "expected a refusal for $name, got: $message"
+    }
+}
+
 Write-TestSummary
