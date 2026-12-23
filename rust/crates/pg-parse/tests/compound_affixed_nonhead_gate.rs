@@ -235,6 +235,21 @@ fn an_option_off_never_enters_the_pass_and_leaves_every_answer_alone() {
     .expect("load");
     let (plain, explicit) = (morpher(plain), morpher(explicit));
     let words = std::fs::read_to_string(format!("{DATA}/words.txt")).expect("words");
+    // What the off path answers is pinned here, so a fault that changes "absent" and "false" alike still shows.
+    let pinned: Vec<String> = words
+        .lines()
+        .chain(["mkal-tum"])
+        .map(|word| format!("{word}={}", parse(&plain, word)))
+        .filter(|row| !row.ends_with("=-"))
+        .collect();
+    assert_eq!(
+        pinned,
+        [
+            "mtum=NCA+TUM|mtum",
+            "nsop=NCB+SOP|nsop",
+            "mkal-tum=NCA+KAL+TUM|mkal-tum"
+        ]
+    );
     let before = affixed_non_head::entries();
     for word in words.lines() {
         let a = plain.parse_word_opts(word, &ParseOptions::default());
