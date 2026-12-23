@@ -50,8 +50,9 @@ controls that remain observable and testable.
 `pg.ps1 -Mode gc` is Windows only: it ends orphaned build processes and stale build-slot holders, and deletes no
 files. On Linux it exits 2 and names what to use: `stile run` ends everything in a stopped run's scope, `stile reap
 <pid>` ends a leftover process, and a run that was not stopped that way is ended with `systemctl --user stop <unit>`.
-A lane's build output goes with the lane (`stile worktree remove`), or `cargo clean` empties it. On Windows it is
-outside the lane (`C:\cargo-targets` or `G:\cargo-build-cache`) and is deleted by hand.
+A lane's build output is its `rust/target` on every platform, so it goes with the lane (`stile worktree remove`), or
+`cargo clean` empties it; whoever sets `CARGO_TARGET_DIR` cleans that folder up. Old folders under `C:\cargo-targets` and
+`G:\cargo-build-cache` (not its `sccache` folder) are not used any more and can be deleted by hand once.
 
 ## Why the wrapper was removed
 

@@ -13,12 +13,8 @@
 
 $ErrorActionPreference = 'Stop'
 
-# SSD preferred for an active target-dir (scattered small-file I/O); HDD for sccache's cache (blob reads).
-# docs/research/build-resource-governance.md
-$script:SsdCacheRoot = if ($env:PANGLOSS_SSD_CACHE_ROOT) { $env:PANGLOSS_SSD_CACHE_ROOT } else { 'C:\cargo-targets' }
-$script:HddCacheRoot = if ($env:PANGLOSS_CARGO_CACHE_ROOT) { $env:PANGLOSS_CARGO_CACHE_ROOT } else { 'G:\cargo-build-cache' }
-# The guard against refilling the disk-space crisis that motivated moving target-dirs off C: at all.
-$script:MinFreeGBOnSsd = if ($env:PANGLOSS_MIN_FREE_SSD_GB) { [double]$env:PANGLOSS_MIN_FREE_SSD_GB } else { 35 }
+# Windows only: the folder that holds sccache's cache when neither the caller nor stile names SCCACHE_DIR.
+$script:SccacheCacheRoot = if ($env:PANGLOSS_CARGO_CACHE_ROOT) { $env:PANGLOSS_CARGO_CACHE_ROOT } else { 'G:\cargo-build-cache' }
 
 # Logical processors left unclaimed by compiler work, machine-wide, so latency-sensitive daemons (sshd,
 # Chrome Remote Desktop) keep headroom. docs/research/build-resource-governance.md
@@ -884,36 +880,16 @@ function Resolve-TargetDir {
         if ($PSBoundParameters.ContainsKey('DirectoryCreator')) { $args.DirectoryCreator = $DirectoryCreator }
         return Resolve-LinuxTargetDir @args
     }
-    # Never fight a choice already made on purpose: an explicit CARGO_TARGET_DIR or worktree-local config wins outright.
+    return Resolve-WindowsTargetDir -RustRoot $RustRoot
+}
+
+function Resolve-WindowsTargetDir {
+    <# .DESCRIPTION An explicit CARGO_TARGET_DIR, else the worktree's own rust/target; $null leaves a worktree-local cargo config in charge. #>
+    param([Parameter(Mandatory)][string]$RustRoot)
     if ($env:CARGO_TARGET_DIR) { return $env:CARGO_TARGET_DIR }
-    $cfg = Join-Path $RustRoot '.cargo\config.toml'
-    if (Test-Path $cfg) {
-        $text = Get-Content $cfg -Raw
-        if ($text -match 'target-dir\s*=') { return $null }  # let cargo read its own config
-    }
-    $slug = Get-WorktreeSlug -RustRoot $RustRoot
-
-    # SSD preferred while it has headroom; HDD fallback so many worktrees building at once can't refill the crisis.
-    # docs/research/build-resource-governance.md
-    $ssdFree = Get-FreeSpaceGB $script:SsdCacheRoot
-    if ($null -ne $ssdFree -and $ssdFree -ge $script:MinFreeGBOnSsd) {
-        $target = Join-Path $script:SsdCacheRoot $slug
-        New-Item -ItemType Directory -Force -Path $target | Out-Null
-        return $target
-    }
-    if ($null -ne $ssdFree) {
-        Write-Host "[build-env] $($script:SsdCacheRoot)'s drive has ${ssdFree}GB free (< $($script:MinFreeGBOnSsd)GB reserve) -- using HDD cache root instead" -ForegroundColor Yellow
-    }
-
-    # Defensive: a machine without the HDD cache drive at all must degrade to a local target/, not crash on New-Item.
-    $driveRoot = [System.IO.Path]::GetPathRoot($script:HddCacheRoot)
-    if ($driveRoot -and -not (Test-Path $driveRoot)) {
-        Write-Host "[build-env] cache drive '$driveRoot' not found on this machine -- falling back to local target/ (not redirecting CARGO_TARGET_DIR)" -ForegroundColor Yellow
-        return $null
-    }
-    $target = Join-Path $script:HddCacheRoot $slug
-    New-Item -ItemType Directory -Force -Path $target | Out-Null
-    return $target
+    $cfg = Join-Path $RustRoot '.cargo/config.toml'
+    if ((Test-Path -LiteralPath $cfg) -and ((Get-Content -LiteralPath $cfg -Raw) -match 'target-dir\s*=')) { return $null }
+    return Join-Path $RustRoot 'target'
 }
 
 function Resolve-SccacheExecutable {
@@ -990,8 +966,7 @@ function Use-Sccache {
     $env:RUSTC_WRAPPER = $sccacheExe
     # Keep the shared server alive during slot waits so clients do not start duplicate daemons.
     if (-not $env:SCCACHE_IDLE_TIMEOUT) { $env:SCCACHE_IDLE_TIMEOUT = '0' }
-    # Deliberately on the HDD root: a cache hit is one blob read, so capacity matters more than seek time here.
-    if (-not $env:SCCACHE_DIR) { $env:SCCACHE_DIR = Join-Path $script:HddCacheRoot 'sccache' }
+    if (-not $env:SCCACHE_DIR) { $env:SCCACHE_DIR = Join-Path $script:SccacheCacheRoot 'sccache' }
     New-Item -ItemType Directory -Force -Path $env:SCCACHE_DIR | Out-Null
     return $true
 }

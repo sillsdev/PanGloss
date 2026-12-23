@@ -11,9 +11,8 @@ prose prohibition is exactly the thing that gets bypassed under pressure (see bl
 own docstring for the general argument for a hook over a rule).
 
 IGNORE FILES CANNOT SOLVE THIS
-`find` honours no `.gitignore` or `.ignore`, and the directories that actually dominate disk usage
-on this machine (`C:\\cargo-targets`, `G:\\cargo-build-cache`) sit outside the repository entirely,
-so an ignore file would never even see them. Refusing the unscoped invocation is the only lever.
+`find` honours no `.gitignore` or `.ignore`, so it walks the build output (each worktree's `rust/target`) that dominates disk
+usage on this machine. Refusing the unscoped invocation is the only lever.
 
 WHAT IS ALLOWED
 A `find` whose first argument is a real path -- `.`, `./rust`, `rust/crates`, `"$HOME/foo"` --
@@ -75,8 +74,7 @@ def main() -> int:
         f"35 minutes for 2110 CPU-seconds, and two more burned 1009 and 514 CPU-seconds -- all "
         f"writing to a pipe whose reader had already exited, and all outside every resource "
         f"control pg.ps1 provides, since those only govern Cargo.\n\n"
-        f"Ignore files do not help here: `find` honours no `.gitignore`, and the directories that "
-        f"actually dominate disk (C:\\cargo-targets, G:\\cargo-build-cache) sit outside the repo "
+        f"Ignore files do not help here: `find` honours no `.gitignore`, so it walks every build output folder "
         f"anyway.\n\n"
         f"Scope the search instead -- these all answer in under a second: `rg --files`, a scoped "
         f"Glob, or `git ls-files`.\n\n"

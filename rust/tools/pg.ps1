@@ -191,7 +191,6 @@ $repoRoot = Get-RepoRoot
 $rustRoot = Get-RustRoot
 
 function Get-DiskRecoveryHint {
-    if ($IsWindows) { return "recovery: build output is outside the worktree, by default under C:\cargo-targets or G:\cargo-build-cache; neither cargo clean nor removing a worktree frees it. Delete the folders of finished worktrees by hand." }
     'recovery: remove finished worktrees (stile worktree list PanGloss, then stile worktree remove <path>), or run cargo clean in a lane you keep.'
 }
 

@@ -58,7 +58,7 @@ from an sccache hit.
 
 A test run (`-Mode test|conformance-test`) holds a build slot only while it compiles
 (`cargo nextest run --no-run`), then takes a run-pool slot for the tests, so a long fuzz or `-Full` run does not
-pin one of the two build slots; the doctest step runs under the run slot too. Heavy modes re-run themselves under `stile run --class <class> --name pg-<Mode>` (`-Class`, default normal). Do not wrap `pg.ps1` in `stile run` yourself: stile then records the run under the wrapper's name (`pwsh`), and `pg.ps1` can only say so. The wrap waits for host load, memory and the disk floor; free disk by removing finished lanes (`stile worktree remove <path>`), or `cargo clean` in one you keep (on Windows, delete finished lanes' folders under `C:\cargo-targets` or `G:\cargo-build-cache` by hand).
+pin one of the two build slots; the doctest step runs under the run slot too. Heavy modes re-run themselves under `stile run --class <class> --name pg-<Mode>` (`-Class`, default normal). Do not wrap `pg.ps1` in `stile run` yourself: stile then records the run under the wrapper's name (`pwsh`), and `pg.ps1` can only say so. The wrap waits for host load, memory and the disk floor; free disk by removing finished lanes (`stile worktree remove <path>`), or `cargo clean` in one you keep.
 
 Record the exact command, target directory, Cargo time, wrapper time, and relevant cache counters.
 A mechanism is accepted only by its observed effect.
