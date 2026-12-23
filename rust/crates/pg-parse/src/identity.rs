@@ -13,21 +13,15 @@
 //! results". Two analyses whose identities match but whose `guessed` differs are the same analysis
 //! observed differently.
 //!
-//! # Why this module lives in `pg-parse` and not in `pg-assess`
+//! # Why this module lives in `pg-parse`
 //!
-//! It was written for `pg-assess` and lived there until the backend runtime needed the SAME
-//! projection to express its parity relation. `pg-foma` is the engine and `pg-assess` is the
-//! assessment/reporting layer, so `pg-foma -> pg-assess` is a backwards dependency and forking the
-//! projection into `pg-foma` would leave two definitions of "the same analysis" free to drift —
-//! the one failure this module exists to prevent. This module imports only `pg_grammar_model::model` and
-//! this crate's own `crate::WordAnalysis`, which it is the natural owner of, and BOTH `pg-foma`
-//! and `pg-assess` already depend on `pg-parse`. `pg-assess` re-exports it (`pub use
-//! pg_parse::identity`), so its public API, schemas, and call sites are unchanged.
+//! It projects this crate's own `crate::WordAnalysis`, so the engine crates that compare analyses
+//! share one definition of "the same analysis" instead of forking it. It imports only
+//! `pg_grammar_model::model` and `crate::WordAnalysis`.
 
 use crate::WordAnalysis;
 use pg_grammar_model::model::{Grammar, MorphemeId, SynFeatureKind};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// One morpheme slot of an identity: its stable source key, or `None` for the fabricated root of a
 /// guessed analysis, which by construction has no authored source (`MorphemeId::GUESSED` has no
@@ -38,10 +32,6 @@ pub type MorphemeKey = Option<String>;
 pub const IDENTITY_PROFILE: &str = "pangloss.machine-word-analysis/v1";
 
 /// A complete structured analysis identity.
-///
-/// The serde representation and `Self::to_canonical_value` are deliberately the same shape: a
-/// suite's expectations are deserialized identities, and they must digest identically to identities
-/// the parser produced or every expectation would silently miss.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AnalysisIdentity {
@@ -111,14 +101,6 @@ impl AnalysisIdentity {
             root_index: analysis.root_morpheme_index,
             category,
         })
-    }
-
-    /// The canonical JSON form hashed by `identity_digest` and embedded in every projection.
-    ///
-    /// Produced through serde rather than hand-built, so a deserialized expectation and a projected
-    /// analysis cannot drift into digesting differently.
-    pub fn to_canonical_value(&self) -> Value {
-        serde_json::to_value(self).expect("an identity is strings, an integer, and nulls")
     }
 }
 

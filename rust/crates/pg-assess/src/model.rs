@@ -3,7 +3,7 @@
 //!
 //! `sourceSha256` identifies **the file**: exact bytes, no normalization. `modelFingerprint`
 //! identifies **what was analyzed**: the source's canonical content together with the compiler that
-//! turned it into a model. §17.9 requires both, and requires that formatting-only differences may
+//! turned it into a model. Formatting-only differences may
 //! move the first without moving the second — line endings being the everyday example, since
 //! `core.autocrlf` hands Windows and Linux checkouts of one committed grammar different bytes.
 //!
@@ -12,8 +12,8 @@
 //! The obvious implementation is to walk the compiled `pg_grammar_model::model::Grammar` and hash every
 //! analysis-relevant field. It is also the one that fails quietly: `Grammar` has eighteen fields,
 //! several of them deep, and a fingerprint that forgets one is a fingerprint that says "nothing
-//! changed" when something did. Because `semanticDigest` rests entirely on this value (design D3a),
-//! that failure would be invisible and load-bearing at the same time.
+//! changed" when something did. Callers compare this value to decide whether two runs
+//! analyzed the same grammar, so that failure would be invisible and load-bearing at the same time.
 //!
 //! Hashing the canonical source instead is complete by construction. Compilation is deterministic,
 //! so the canonical source plus the compiler version determines the model exactly, and no field can
@@ -74,7 +74,7 @@ pub fn model_fingerprint(
             return snapshot_value_fingerprint(&value, compiler_version);
         }
     }
-    // Failed Snapshot assessments still fingerprint the original text with normalized line endings.
+    // An unparsable Snapshot still fingerprints the original text with normalized line endings.
     let normalized = normalize_line_endings(source);
     fingerprint_of_canonical(kind, compiler_version, |out| {
         jcs::write_string(&normalized, out);

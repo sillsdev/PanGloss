@@ -16,7 +16,7 @@ never linked into either runtime. Hosts query capabilities and receive a typed
 The distributions are **PanGloss Runtime** (`pangloss-runtime`) and the additive **PanGloss SDK**,
 which supplies `pangloss-build` beside and dependent on the exact same runtime library. A build may
 remain in memory for word assessment or optionally serialize one data-only `.pgpack` PanGloss
-Language Pack. Build reports and word-assessment reports are separate immutable artifacts.
+Language Pack. Build reports are separate from word results.
 
 ## Layout (crate map — plan §5.1)
 
