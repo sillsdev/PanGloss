@@ -1788,8 +1788,6 @@ function Enter-PgRunTempRoot {
 
 # Comment hygiene found violations or could not run; CI's release gate would refuse the same tree.
 $script:ExitCodeCommentHygiene = 41
-# A root-level tests/*.rs is missing from rust/tools/_test-inventory.ps1 or its harness; CI's test-harness consolidation gate would fail the same tree.
-$script:ExitCodeTestInventory = 44
 # A Rust file is over its line limit without an allowlist entry, or an entry did not shrink with it (#975); CI's lint job fails the same tree.
 $script:ExitCodeOversizedFile = 45
 

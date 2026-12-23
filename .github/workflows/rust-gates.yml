@@ -289,10 +289,11 @@ jobs:
       - name: contract changes record
         if: ${{ !cancelled() }}
         run: bash rust/tools/contract-changes-guard.sh
-      # Root-level test files must be registered in a harness; the Windows job sees this only in the merge queue.
-      - name: test-harness consolidation (PowerShell)
+      # ADR 0028: a cost over its bound prints a warning here; only a test file that no program includes fails.
+      - name: cost bounds
         if: ${{ !cancelled() }}
-        run: pwsh -NoProfile -File rust/tools/tests/test-harness-consolidation.tests.ps1
+        working-directory: rust
+        run: cargo test --locked -p pg-repo-guards --test source_guards cost_bounds -- --nocapture
       # Selection soundness: a crate may read another crate's files only when it depends on that crate, or crate-graph selection skips it when the data changes.
       - name: test-data ownership (PowerShell)
         if: ${{ !cancelled() }}

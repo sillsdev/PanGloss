@@ -236,7 +236,6 @@ param(
 . "$PSScriptRoot\_warm.ps1"
 . "$PSScriptRoot\_timings.ps1"
 . "$PSScriptRoot\_late-seed.ps1"
-. "$PSScriptRoot\_test-inventory.ps1"
 
 # Run receipt (rust/tools/_timings.ps1): one JSON line per run; never changes the run's result.
 $script:PgRunClock = [Diagnostics.Stopwatch]::StartNew()
@@ -784,18 +783,6 @@ if (-not $memCheck.Ok -and $Mode -notin @('gc', 'doctor')) {
     Write-Host '[pg] recovery: wait for whatever is holding memory to finish, or reap orphans with pg.ps1 -Mode gc -Apply (it kills only dead-parent processes and never a live build). Do NOT kill a large rustc/cargo blindly -- it may belong to another worktree that is building normally.' -ForegroundColor Yellow
     Write-Host "[pg] override for one run with PANGLOSS_MIN_FREE_MEM_GB=<gb> if you know the reading is stale, but understand that this gate exists because the machine was taken to zero memory twice." -ForegroundColor DarkGray
     exit $script:ExitCodeLowMemory
-}
-
-# Skipped on a warm hit: the stamp key hashes every tracked, changed and untracked file, so a hit proves the inventory is unchanged.
-if (-not $warmHit -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release')) {
-    $inventoryProblems = @(Get-TestSourceCrateSpecs -RepoRoot $repoRoot | ForEach-Object {
-        Get-TestSourceMappingProblems -Spec $_ -InventoryPath 'rust/tools/_test-inventory.ps1'
-    })
-    if ($inventoryProblems.Count -gt 0) {
-        foreach ($problem in $inventoryProblems) { Write-Host "[pg] $problem" -ForegroundColor Red }
-        Write-Host '[pg] refused BEFORE starting cargo: CI test-harness consolidation (rust/tools/tests/test-harness-consolidation.tests.ps1) fails this tree.' -ForegroundColor Red
-        exit $script:ExitCodeTestInventory
-    }
 }
 
 # The seed producer builds a commit CI already gated; rustfmt would also rewrite the tree it must save clean.
