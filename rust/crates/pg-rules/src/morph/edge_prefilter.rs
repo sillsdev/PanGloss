@@ -92,6 +92,7 @@ mod tests {
             captured: HashMap::default(),
             modify: HashMap::default(),
             merged: HashMap::default(),
+            consuming: Default::default(),
         }
     }
     fn c(bits: u64) -> CompileNode {

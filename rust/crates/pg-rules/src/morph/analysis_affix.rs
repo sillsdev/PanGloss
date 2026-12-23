@@ -25,6 +25,7 @@ use pg_grammar_model::model::{
 };
 use pg_shape::{EffectiveCdSet, NodeKind, Shape, NO_CHAR_DEF};
 use rustc_hash::FxHashMap as HashMap;
+use rustc_hash::FxHashSet as HashSet;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ana_affix_cached_traced<const COLLECT_STATS: bool>(
@@ -133,6 +134,8 @@ pub(crate) struct AnalysisLhs {
     pub(super) modify: HashMap<String, (usize, SimpleContext)>,
     /// Runs of adjacent plain copies folded into one capture group, keyed by their first part's name; see `merge_captures`.
     pub(super) merged: HashMap<String, MergedRun>,
+    /// The capture groups whose pattern must consume a segment.
+    pub(super) consuming: HashSet<String>,
 }
 
 /// Consecutive input parts captured by one group: `generate_shape` emits the group's nodes where the first part would go and nothing for the others.
@@ -153,6 +156,28 @@ pub(crate) struct InsertedMaterial {
 }
 
 impl AnalysisLhs {
+    /// The segment positions `group` read, or `None` when it captured nothing. A group that must consume a segment yet closed with no width read the deletion star before it again, after another group (divergence 141); `get_offsets` gives that as an empty span, or as none at the end of the input.
+    pub(super) fn read_span(
+        &self,
+        fst: &Fst,
+        group: &str,
+        result: &FstResult,
+    ) -> Option<(i32, i32)> {
+        let span = fst.get_offsets(group, &result.registers);
+        if span.is_some_and(|(start, end)| start != end) || !self.consuming.contains(group) {
+            return span;
+        }
+        let at = match span {
+            Some((at, _)) => at,
+            None => fst.empty_capture_offset(group, &result.registers)?,
+        };
+        if at > 0 {
+            Some((at - 1, at))
+        } else {
+            span
+        }
+    }
+
     /// The inserted segments' constraints: the only top-level constraints, since copied and modified parts are capture groups.
     pub(crate) fn inserted_material(&self) -> InsertedMaterial {
         let is_part = |n: &CompileNode| !matches!(n, CompileNode::Constraint(_));
@@ -332,6 +357,7 @@ pub(super) fn build_analysis_lhs(
         captured: HashMap::default(),
         modify: HashMap::default(),
         merged: HashMap::default(),
+        consuming: HashSet::default(),
     };
     let runs = if merge_adjacent_copies {
         merge_captures::runs(g, table, lhs_parts, rhs)
@@ -444,6 +470,13 @@ pub(super) fn build_analysis_lhs(
                     }
                 }
                 lhs.nodes.push(CompileNode::Constraint(lanes));
+            }
+        }
+    }
+    for node in &lhs.nodes {
+        if let CompileNode::Group { name, children } = node {
+            if !nullable(children) {
+                lhs.consuming.insert(name.clone());
             }
         }
     }

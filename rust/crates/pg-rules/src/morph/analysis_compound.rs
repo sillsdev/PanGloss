@@ -5,7 +5,7 @@ use super::analysis_non_head::{
 };
 use super::analysis_syntactic::ana_syn_fs;
 use super::lanes::{group_name, group_name_into};
-use super::transfer::{compile_parts, freeze_out, generate_shape, segs_of};
+use super::transfer::{compile_parts, freeze_out, generate_shape, is_star, mixed_stars, segs_of};
 use super::{
     record_analysis_reach, record_analysis_segs_of, record_mrule_invocation_end,
     record_mrule_none_residual,
@@ -479,6 +479,7 @@ fn ana_compound_subrule_pass(
     if let Some(ends) = prefix_ends {
         transduce = transduce.group_end_mask(&group_name("n0", 0), ends);
     }
+    let mixed = mixed_stars(&word.shape, node_of);
     for result in transduce.all_matches() {
         if !pg_fst::work::consume() {
             return Vec::new();
@@ -486,15 +487,16 @@ fn ana_compound_subrule_pass(
         // Acceptable only if at least one head part was captured.
         let head_captured = head_parts.iter().any(|(name, _)| {
             (0..*lhs.captured.get(name).unwrap_or(&0)).any(|idx| {
-                fst.get_offsets(group_name_into(&mut group, name, idx), &result.registers)
-                    .is_some()
+                let group = group_name_into(&mut group, name, idx);
+                lhs.read_span(fst, group, &result).is_some()
             })
         });
         if !head_captured {
             continue;
         }
-        let first_member =
-            prefix_ends.and_then(|ends| first_member_span(fst, &result, segs, ends.len()));
+        let first_member = prefix_ends.and_then(|ends| {
+            first_member_span(lhs, fst, &result, segs, &word.shape, node_of, ends.len())
+        });
         if prefix_ends
             .zip(first_member)
             .is_some_and(|(ends, (_, end))| !ends[end])
@@ -563,7 +565,7 @@ fn ana_compound_subrule_pass(
                     w.shape = head_shape.clone();
                     w.syn_fs = new_syn.clone();
                     w.non_head_unapplied(resolved_nh);
-                    push_remove_duplicates_compound_pinned(&mut sr_out, w);
+                    push_remove_duplicates_compound_pinned(&mut sr_out, w, mixed);
                 }
             }
         }
@@ -593,7 +595,9 @@ fn record_masked_splits(
     let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
     let mut group = String::new();
     for result in Transduce::new(fst, segs).anchored(true, true).all_matches() {
-        let Some((_, end)) = first_member_span(fst, &result, segs, ends.len()) else {
+        let Some((_, end)) =
+            first_member_span(lhs, fst, &result, segs, &word.shape, node_of, ends.len())
+        else {
             continue;
         };
         if ends[end] {
@@ -605,8 +609,8 @@ fn record_masked_splits(
             .filter(|(name, _)| name.starts_with('h'))
             .any(|(name, count)| {
                 (0..*count).any(|idx| {
-                    fst.get_offsets(group_name_into(&mut group, name, idx), &result.registers)
-                        .is_some()
+                    let group = group_name_into(&mut group, name, idx);
+                    lhs.read_span(fst, group, &result).is_some()
                 })
             });
         if !head_captured {
@@ -649,13 +653,24 @@ fn push_remove_duplicates_compound(out: &mut Vec<Word>, w: Word) {
     });
 }
 
-/// The root-allomorph-pinned sibling, used once the non-head is resolved: C#'s duplicate key is the head shape plus the same pinned allomorph id, not the non-head shape (which is already shared by construction).
-fn push_remove_duplicates_compound_pinned(out: &mut Vec<Word>, w: Word) {
+/// The root-allomorph-pinned sibling, used once the non-head is resolved: C#'s duplicate key is the head shape plus the same pinned allomorph id, not the non-head shape (which is already shared by construction). Where the input holds stars of different segments (`mixed`), heads holding different stars are not duplicates: `shape_duplicates` skips optional nodes, and the head dropped may be the one that spells a root.
+fn push_remove_duplicates_compound_pinned(out: &mut Vec<Word>, w: Word, mixed: bool) {
     let allo = w.current_non_head().and_then(|nh| nh.root_allomorph);
     push_keep_longer(out, w, |a, b| {
         shape_duplicates(&a.shape, &b.shape)
             && b.current_non_head().and_then(|nh| nh.root_allomorph) == allo
+            && (!mixed || same_stars(&a.shape, &b.shape))
     });
+}
+
+/// Whether two shapes hold the same deletion stars in the same order.
+fn same_stars(a: &Shape, b: &Shape) -> bool {
+    fn stars(s: &Shape) -> impl Iterator<Item = (u32, &[u64])> {
+        (0..s.len())
+            .filter(|&i| is_star(s, i))
+            .map(|i| (s.char_def(i), s.node_lanes(i)))
+    }
+    stars(a).eq(stars(b))
 }
 
 // Compile-once cache — `crate::cache::RuleCache`'s allomorph/compounding slices.
