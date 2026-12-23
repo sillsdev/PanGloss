@@ -333,7 +333,7 @@ function Get-AffectedScope {
     <#
       .DESCRIPTION
       Maps changed repo paths to packages. Global: the change can alter any test. Test: the changed packages, plus the
-      conformance package when built from one. Dependents are left to the merge queue.
+      conformance package when built from one. Dependents are neither linted nor tested locally.
     #>
     param([string[]]$ChangedPaths = @(), [Parameter(Mandatory)]$Packages)
     $globalPrefixes = @('rust/Cargo.toml', 'rust/Cargo.lock', 'rust/rust-toolchain.toml', 'rust/.config/', 'rust/.cargo/', '.cargo/',
@@ -649,9 +649,9 @@ function Get-ExampleFeaturePackages {
     }
 }
 function Get-ClippyInvocation {
-    <# .DESCRIPTION The clippy command of rust-gates.yml's clippy job; -Package narrows it to one crate. #>
+    <# .DESCRIPTION The clippy command of rust-gates.yml's clippy job; -Package narrows it to the named crates. #>
     param(
-        [string]$Package = '',
+        [string[]]$Package = @(),
         [string]$TestTarget = '',
         [string[]]$ExtraArgs = @(),
         [string[]]$ExamplePackages = @()
@@ -661,9 +661,9 @@ function Get-ClippyInvocation {
     # A run that names no package lints every member, as CI does: two of them are outside default-members.
     $whole = -not $Package -and -not ($ExtraArgs | Where-Object { $_ -match '^(-p|--package(=.*)?|--workspace)$' })
     if ($whole) { $cargoArgs += '--workspace' }
-    $features = @($ExamplePackages | Where-Object { -not $Package -or $_ -eq $Package } | ForEach-Object { "$_/examples" })
+    $features = @($ExamplePackages | Where-Object { -not $Package -or $_ -in $Package } | ForEach-Object { "$_/examples" })
     if ($features.Count -gt 0) { $cargoArgs += @('--features', ($features -join ',')) }
-    if ($Package) { $cargoArgs += @('-p', $Package) }
+    foreach ($name in $Package) { if ($name) { $cargoArgs += @('-p', $name) } }
     if ($TestTarget -eq 'lib') { $cargoArgs += '--lib' } elseif ($TestTarget) { $cargoArgs += @('--test', $TestTarget) }
     if ($ExtraArgs) { $cargoArgs += $ExtraArgs }
     $cargoArgs + @('--', '-D', 'warnings')

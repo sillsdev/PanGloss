@@ -77,7 +77,7 @@ param(
     # test only: compile exactly what the mode would run and stop before running anything.
     [switch]$CompileOnly,
     [switch]$NoNextest,
-    # test only: run just the tests of crates changed since -AffectedBase (and the conformance package when it is built from one); shared paths fall back to the full suite.
+    # test only: lint and run just the tests of crates changed since -AffectedBase (and the conformance package when it is built from one); shared paths fall back to the full suite.
     [switch]$Affected,
     [string]$AffectedBase = 'origin/main',
     # Stop at the first failing test. Off by default -- see the header block.
@@ -798,6 +798,7 @@ if ($TestTarget -and $Package) {
         $harnessModule = $absorbed.Module
     }
 }
+$lintPackages = @($Package)
 if ($Affected) {
     try {
         $wsPackages = @(Get-WorkspacePackages -RustRoot $rustRoot -RepoRoot $repoRoot)
@@ -812,8 +813,10 @@ if ($Affected) {
         Write-Host "[pg] -Affected: no Rust crate changed since $AffectedBase; nothing to run." -ForegroundColor Green
         exit 0
     } elseif ($affScope) {
-        Write-Host "[pg] -Affected: changed $($affScope.Changed -join ', '); testing $($affScope.Test -join ', ')." -ForegroundColor Cyan
+        Write-Host "[pg] -Affected: changed $($affScope.Changed -join ', '); linting and testing $($affScope.Test -join ', ')." -ForegroundColor Cyan
+        Write-Host '[pg] Crates that only depend on a change are not compiled by an -Affected run; the PR lint job checks them once the PR is ready, and pwsh -NoProfile -File rust/tools/pg.ps1 -Mode check checks them locally now.' -ForegroundColor Yellow
         $callerArgs = @($ExtraArgs).Count
+        $lintPackages = @($affScope.Test)
         $ExtraArgs = @($ExtraArgs) + @($affScope.Test | ForEach-Object { '-p'; $_ })
         # A changed crate may have no tests of its own, which nextest otherwise reports as a failure; a caller's own filter matching nothing must still fail.
         if ($useNextest -and $callerArgs -eq 0) { $ExtraArgs += '--no-tests=warn' }
@@ -860,7 +863,7 @@ if ($Mode -in @('test', 'corpus-test', 'conformance-test')) {
 # Every other compile mode runs the same clippy first, so a tree CI's clippy job would refuse stops here.
 $lintArgs = $null
 if ($Mode -in @('build', 'test', 'corpus-test', 'conformance-test', 'release') -and -not $HygieneBootstrap) {
-    $lintArgs = @(Get-ClippyInvocation -Package $Package -ExtraArgs @((Split-CargoFeatureArgs -ExtraArgs $ExtraArgs).CargoArgs))
+    $lintArgs = @(Get-ClippyInvocation -Package $lintPackages -ExtraArgs @((Split-CargoFeatureArgs -ExtraArgs $ExtraArgs).CargoArgs))
 }
 
 } # end: if ($Mode -ne 'run')

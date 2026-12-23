@@ -23,6 +23,34 @@ Test-Case 'a narrowed clippy run keeps only that package''s examples feature' {
     Assert-Equal '-D' $inv[-2] 'extra args must not displace -D warnings from the end'
 }
 
+Test-Case 'a clippy run narrowed to several packages names each and keeps only their features' {
+    $inv = @(Get-ClippyInvocation -Package @('pg-cli', 'pg-service') -ExamplePackages @('pg-foma', 'pg-cli'))
+    Assert-Contains $inv 'pg-cli/examples' 'only the named packages'' features'
+    Assert-False ($inv -contains '--workspace') 'a narrowed run must not lint the whole workspace'
+    Assert-Equal 'pg-cli pg-service' (($inv | Select-String -SimpleMatch '-p' -Context 0, 1 | ForEach-Object { $_.Context.PostContext }) -join ' ')
+}
+
+Test-Case 'pg.ps1 lints the affected packages on an -Affected run and the whole workspace otherwise' {
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($pgScript, [ref]$null, [ref]$null)
+    $code = foreach ($start in @('$lintPackages = @($Package)', 'if ($Affected) {', "if (`$Mode -in @('build', 'test'")) {
+        $ast.Find({ param($n) $n -is [System.Management.Automation.Language.StatementAst] -and $n.Extent.Text.StartsWith($start) }, $true).Extent.Text
+    }
+    $lint = {
+        param([bool]$Affected, $Scope)
+        function Get-WorkspacePackages { }
+        function Get-ChangedPaths { }
+        function Get-AffectedScope { $Scope }
+        $Mode = 'test'; $Package = ''; $ExtraArgs = @(); $useNextest = $true; $HygieneBootstrap = $false
+        . ([scriptblock]::Create($code -join "`n")) 6>$null
+        $lintArgs -join ' '
+    }
+    $narrow = [pscustomobject]@{ Global = $false; Changed = @('pg-cli'); Test = @('pg-cli', 'pg-service') }
+    Assert-True ((& $lint $true $narrow) -match '-p pg-cli -p pg-service') 'an -Affected run lints what it tests'
+    foreach ($whole in @((& $lint $false $null), (& $lint $true ([pscustomobject]@{ Global = $true })))) {
+        Assert-True ($whole -match '--workspace' -and $whole -notmatch ' -p ') "a full run lints the workspace: $whole"
+    }
+}
+
 Test-Case 'extra args go before the -- separator so they reach cargo, not clippy' {
     $inv = @(Get-ClippyInvocation -ExtraArgs @('--locked') -ExamplePackages @())
     Assert-True ([array]::IndexOf($inv, '--locked') -lt [array]::IndexOf($inv, '--')) '--locked must precede --'
