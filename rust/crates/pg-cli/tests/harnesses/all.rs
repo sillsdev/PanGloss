@@ -100,6 +100,8 @@ mod serve_transcripts;
 mod speller_measure;
 #[path = "../spelling_marks_cli.rs"]
 mod spelling_marks_cli;
+#[path = "../stats_manifest_roundtrip.rs"]
+mod stats_manifest_roundtrip;
 #[cfg(target_os = "linux")]
 #[path = "../stats_memory.rs"]
 mod stats_memory;

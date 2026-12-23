@@ -14,10 +14,6 @@ path = "src/main.rs"
 name = "all"
 path = "tests/harnesses/all.rs"
 
-[[test]]
-name = "stats_manifest_roundtrip"
-path = "tests/stats_manifest_roundtrip.rs"
-
 [features]
 examples = []
 # `pangloss screen`: the lazy cascade, which needs foma. Released builds carry it.

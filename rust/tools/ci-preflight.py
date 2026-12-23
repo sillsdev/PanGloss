@@ -22,13 +22,16 @@ Usage: ci-preflight.py [--map .github/ci-path-map.yml] < paths      ci-preflight
 The map is parsed here, not with PyYAML, so the runner needs nothing installed; only the subset shown in the map's
 own header is accepted and any other line is an error (the caller then runs everything).
 """
+import contextlib
+import io
 import os
 import re
 import sys
+import tempfile
 
 JOBS = ("lint", "test", "fst", "conformance", "containment", "wasm", "windows")
 
-# A match here runs everything, whatever the map says; ci-path-map-guard.py fails a map rule that matches one.
+# A match here runs everything, whatever the map says.
 ALWAYS = (
     "rust/Cargo.toml",
     "rust/Cargo.lock",
@@ -50,7 +53,6 @@ ALWAYS = (
     ".github/workflows/rust-gates.yml",
     ".github/workflows/windows-gates.yml",
     "rust/tools/ci-*.py",
-    "rust/tools/test_ci_*.py",
 )
 
 # Prose a test or a lint reads is code. docs-only is every other *.md, docs/media, changes/ and LICENSE*.
@@ -286,6 +288,31 @@ def self_test():
     assert glob_re("rust/tools/_calibration-*.ps1").match("rust/tools/_calibration-set.ps1")
     assert not glob_re("rust/tools/*.ps1").match("rust/tools/tests/a.ps1")
     assert glob_re("rust/tools/**").match("rust/tools/tests/a.ps1")
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../.github/ci-path-map.yml"), encoding="utf-8") as f:
+        real = parse_map(f.read())
+    assert validate_shape(real) == [], validate_shape(real)
+    for path in ("rust/tools/pg.ps1", "rust/tools/_common.ps1", "rust/tools/tests/run-all.ps1"):
+        assert classify([path], real)[0] == "all", f"a rule in ci-path-map.yml is too broad: it skips jobs for {path}"
+    with tempfile.NamedTemporaryFile("w", suffix=".yml") as bad:
+        bad.write("rules:\n  - id: a\n    why: w\n    paths:\n      - x\n    jobs: [lint, nope]\n")
+        bad.flush()
+        out, err = io.StringIO(), io.StringIO()
+        stdin, sys.stdin = sys.stdin, io.StringIO("x\n")
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                main(["ci-preflight.py", "--map", bad.name])
+        finally:
+            sys.stdin = stdin
+        assert "scope=all" in out.getvalue() and "mapped skips are off" in err.getvalue(), (out.getvalue(), err.getvalue())
+    stdin, sys.stdin = sys.stdin, io.StringIO("")
+    try:
+        main(["ci-preflight.py"])
+    except SystemExit as e:
+        assert "no changed paths" in str(e), e
+    else:
+        raise AssertionError("accepted an empty path list")
+    finally:
+        sys.stdin = stdin
     print("ci-preflight self-test: ok")
 
 

@@ -1,68 +1,68 @@
 <#
   .DESCRIPTION
-  Verifies the permanent macOS CI cost guard (ci-macos-workflow-guard.py), its Python unit tests,
-  that rust-gates.yml invokes it in lint, and that a synthetic macOS PR workflow violation fails.
+  Protects the macOS runner bill: only macos-smoke.yml (nightly or by hand) and release.yml (v* tags or by hand) may name a macOS runner.
+  Misses a label assembled at run time (`macos-${{ matrix.v }}`, `vars.X`) and a bare `macOS` self-hosted label on its own list line.
 #>
 . "$PSScriptRoot\_test-harness.ps1"
 
-function Get-GuardPython {
-    $names = if ($IsWindows) { @('python', 'python3') } else { @('python3', 'python') }
-    foreach ($name in $names) {
-        $cmd = Get-Command $name -ErrorAction SilentlyContinue
-        if ($cmd) { return $cmd.Source }
+# Every violation in a workflow folder. A workflow it cannot read, or whose `on:` it cannot parse, throws or counts.
+function Get-MacosViolation([string]$Dir) {
+    $files = @(Get-ChildItem -LiteralPath $Dir -ErrorAction Stop | Where-Object Name -match '\.ya?ml$')
+    if (-not $files) { "no workflow found in $Dir" }
+    foreach ($file in $files) {
+        $lines = @(Get-Content -LiteralPath $file.FullName -ErrorAction Stop) -replace '(^|\s)#.*$'
+        if (-not ($lines -match '\bmacos-(\d|latest)|runs-on:.*\bmacos\b')) { continue }
+        $allowed = @{ 'macos-smoke.yml' = 'schedule', 'workflow_dispatch'; 'release.yml' = 'push', 'workflow_dispatch' }[$file.Name]
+        if (-not $allowed) { "$($file.Name): names a macOS runner"; continue }
+        $text = $lines -join "`n"
+        $on = [regex]::Match($text, '(?m)^on:[ \t]*\n((?:(?:[ \t].*)?\n)+)').Groups[1].Value
+        $indent = [regex]::Match($on, '(?m)^([ \t]+)\S').Groups[1].Value
+        $triggers = @([regex]::Matches($on, "(?m)^$indent([^ \t\n][^:\n]*):") | ForEach-Object { $_.Groups[1].Value })
+        if (-not $triggers) { "$($file.Name): cannot read its `on:` block" }
+        $triggers | Where-Object { $_ -notin $allowed } | ForEach-Object { "$($file.Name): trigger $_" }
+        if ($file.Name -eq 'release.yml' -and 'push' -in $triggers) {
+            $push = [regex]::Match($on, "(?m)^${indent}push:[ \t]*\n((?:$indent[ \t]+.*\n?)+)").Groups[1].Value
+            if ($push -notmatch '\btags:\s*(-\s*|\[\s*)?[''"]?v' -or $push -match '\b(branches|paths)(-ignore)?:') { 'release.yml: push must be by v* tag only' }
+        }
+        $crons = @([regex]::Matches($text, '(?m)\bcron:\s*(.+?)[\s}\]]*$') | ForEach-Object { $_.Groups[1].Value.Trim('''"') })
+        if ($crons.Count -gt 1 -or ($crons -and $crons[0] -notmatch '^\d+ \d+ \S+ \S+ \S+$')) { "$($file.Name): schedule must fire at most once a day" }
     }
-    throw 'no working python on PATH'
 }
 
-$script:Python = Get-GuardPython
-$script:GuardScript = Join-Path $PSScriptRoot '..\ci-macos-workflow-guard.py'
-$script:GuardUnitTests = Join-Path $PSScriptRoot '..\test_ci_macos_workflow_guard.py'
-$script:WorkflowsDir = Join-Path $PSScriptRoot '..\..\..\.github\workflows'
-$script:RustGatesWorkflow = Join-Path $PSScriptRoot '..\..\..\.github\workflows\rust-gates.yml'
-$script:MacosSmokeWorkflow = Join-Path $PSScriptRoot '..\..\..\.github\workflows\macos-smoke.yml'
-
-Test-Case 'ci-macos-workflow-guard self-test and unittest suite pass' {
-    $selfOut = & $script:Python -I $script:GuardScript --self-test 2>&1 | Out-String
-    Assert-Equal 0 $LASTEXITCODE "self-test failed: $selfOut"
-
-    $unitOut = & $script:Python -I $script:GuardUnitTests 2>&1 | Out-String
-    Assert-Equal 0 $LASTEXITCODE "unit tests failed: $unitOut"
-}
-
-Test-Case 'the repository workflows pass the macOS workflow cost guard' {
-    $out = & $script:Python -I $script:GuardScript --dir $script:WorkflowsDir 2>&1 | Out-String
-    Assert-Equal 0 $LASTEXITCODE "workflow guard failed: $out"
-}
-
-Test-Case 'a synthetic macOS workflow with a pull_request trigger fails the guard' {
+function Get-PlantedViolation([string]$Name, [string]$Body) {
     $dir = New-TestTempDir -Prefix 'macos-guard'
-    $bad = Join-Path $dir 'macos-pr.yml'
-    Set-Content -LiteralPath $bad -Value @"
-name: bad
-on:
-  pull_request:
-    branches: [main]
-jobs:
-  smoke:
-    runs-on: macos-15
-"@
-    $out = & $script:Python -I $script:GuardScript --dir $dir 2>&1 | Out-String
-    Assert-True ($LASTEXITCODE -ne 0) 'guard must fail when a macOS workflow triggers on pull_request'
-    Assert-True ($out -match 'macos-pr\.yml') "error output must name the offending file: $out"
+    Set-Content -LiteralPath (Join-Path $dir $Name) -Value $Body
+    Get-MacosViolation $dir
+    Remove-Item -Recurse -Force $dir
 }
 
-Test-Case 'macos-smoke.yml has only nightly schedule and workflow_dispatch with defense-in-depth' {
-    $text = Get-Content -Raw -LiteralPath $script:MacosSmokeWorkflow
-    Assert-False ($text -match '(?m)^\s*pull_request\s*:') 'macos-smoke.yml must never have a pull_request trigger'
-    Assert-False ($text -match '(?m)^\s*merge_group\s*:') 'macos-smoke.yml must never have a merge_group trigger'
-    Assert-False ($text -match '(?m)^\s*push\s*:') 'macos-smoke.yml must never have a push trigger'
-    Assert-True ($text -match "github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'") 'changed job must restrict event_name'
+Test-Case 'the repository workflows keep macOS runners to the nightly smoke and the release' {
+    Assert-Equal '' (@(Get-MacosViolation (Join-Path $PSScriptRoot '..\..\..\.github\workflows')) -join '; ')
 }
 
-Test-Case 'rust-gates.yml lint-run enforces ci-macos-workflow-guard.py' {
-    $gates = Get-Content -Raw -LiteralPath $script:RustGatesWorkflow
-    Assert-True ($gates.Contains('rust/tools/ci-macos-workflow-guard.py')) 'rust-gates.yml must invoke ci-macos-workflow-guard.py'
-    Assert-True ($gates.Contains('rust/tools/test_ci_macos_workflow_guard.py')) 'rust-gates.yml must run test_ci_macos_workflow_guard.py'
+Test-Case 'a macOS job is caught in the forms the workflows use' {
+    foreach ($job in "runs-on: macos-15", "runs-on: `${{ matrix.runner }}`n    strategy:`n      matrix:`n        include:`n          - runner: macos-15-intel", "runs-on: [self-hosted, macOS]") {
+        Assert-True (@(Get-PlantedViolation 'ci.yml' "on:`n  pull_request:`njobs:`n  a:`n    $job").Count -eq 1) "not caught: $job"
+    }
+}
+
+Test-Case 'the two allowed workflows are refused a wider trigger' {
+    $job = "jobs:`n  a:`n    runs-on: macos-15"
+    foreach ($on in "  pull_request:", "  schedule:`n    - cron: '0 * * * *'", "  schedule:`n    - {cron: '*/5 * * * *'}", "  schedule:`n    - cron: '1 2 * * *'`n    - cron: '1 3 * * *'") {
+        Assert-True (@(Get-PlantedViolation 'macos-smoke.yml' "on:`n$on`n$job").Count -gt 0) "accepted: $on"
+    }
+    Assert-True (@(Get-PlantedViolation 'release.yml' "on:`n  push:`n    branches: [main]`n$job").Count -gt 0) 'release.yml accepted a branch push'
+    Assert-True (@(Get-PlantedViolation 'release.yml' "on:`n  push:`n    tags: ['*']`n$job").Count -gt 0) 'release.yml accepted every tag'
+    Assert-True (@(Get-PlantedViolation 'macos-smoke.yml' "on: [pull_request]`n$job").Count -gt 0) 'an unparsed on: must count'
+}
+
+Test-Case 'a workflow that cannot be read fails the check' {
+    $dir = New-TestTempDir -Prefix 'macos-guard'
+    New-Item -ItemType Directory -Path (Join-Path $dir 'unreadable.yml') | Out-Null
+    $threw = $false
+    try { Get-MacosViolation $dir } catch { $threw = $true }
+    Assert-True $threw 'an unreadable workflow passed'
+    Remove-Item -Recurse -Force $dir
 }
 
 Write-TestSummary
