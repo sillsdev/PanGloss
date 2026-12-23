@@ -96,6 +96,10 @@
       "description": "Present only, and true, on a word batch --screen-first skip did not parse because the screen rejected it.",
       "const": true
     },
+    "notParsed": {
+      "description": "Present only, and true, on a word past the batch --max-words limit: it was not parsed, so it is neither a pass nor a failure.",
+      "const": true
+    },
     "readingCount": {
       "description": "Present only with batch --query-fields: analyses plus unavailable readings.",
       "type": "integer",

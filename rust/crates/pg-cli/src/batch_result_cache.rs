@@ -108,7 +108,8 @@ fn plan(parsed: &crate::cli_args::Parsed) -> Result<Plan<'_>, String> {
                 });
             }
             "--analyses" => analyses = Some(flag.arg().to_string()),
-            "--out" => {}
+            // A limit is refused before this; `all` is a run without the flag, so it is not keyed.
+            "--out" | "--max-words" => {}
             "--threads" | "--no-flush" => inner.push(flag.token()),
             name => {
                 if REFUSED.iter().any(|p| name.starts_with(p)) {

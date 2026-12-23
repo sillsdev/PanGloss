@@ -30,7 +30,7 @@ idx  word  elapsed_ms  status  signature  [guessed]  [partials]  [completion]  [
 | `idx` | 0-based position of the word in `words.txt` (blank lines are skipped and not counted) |
 | `word` | the word, trimmed |
 | `elapsed_ms` | wall-clock milliseconds for this word: time on this computer, which varies with load and thread count |
-| `status` | `ok`, `CAP` (stopped at the work cap `--work-cap`), `MEMCAP` (stopped at a memory ceiling; the signature is partial, like `CAP`), `TIMEOUT` (stopped by `--word-timeout-ms`), `SKIPPED` (the word did not segment), or `SCREENED` (only with `--screen-first skip`: not parsed, because the screen rejected it) |
+| `status` | `ok`, `CAP` (stopped at the work cap `--work-cap`), `MEMCAP` (stopped at a memory ceiling; the signature is partial, like `CAP`), `TIMEOUT` (stopped by `--word-timeout-ms`), `SKIPPED` (the word did not segment), `SCREENED` (only with `--screen-first skip`: not parsed, because the screen rejected it), or `NOTPARSED` (only with `--max-words N`: past the limit, so nothing is known about it) |
 | `signature` | the sorted, `;`-joined analyses, or `-` when there are none |
 | `guessed` | `true` when the analyses were guessed from a lexical pattern, else `false`; present **only** when `--guess` or `--guess=true` was passed |
 | `partials` | JSON array of up to K rejection summaries; present only with `--partials=K` (1..3). See below |
@@ -87,6 +87,8 @@ fails to build writes one `warning: --screen-first: ...` line on stderr and ever
 
 `--cache-dir <dir>` (only with `--screen-first`) is the layer cache of `screen --cache-dir`, shared with it
 ([screen.md](screen.md)).
+With `--max-words N` the screen does not cover the whole list: see [Word limit](#word-limit).
+
 `--threads` threads both the screen and the parse. The screen uses the same default budgets as
 `pangloss screen`.
 
@@ -99,6 +101,36 @@ The flag is refused (`usage`, exit 2, nothing written) with: `--partials`, `--gu
 parsed, and without one guessing changes no row. A `--start` run screens from that word on.
 
 The screen build costs CPU once per run, so a short list is faster without the flag.
+
+## Word limit
+
+`--max-words N|all` sets how many words a run may parse, so a normal run does not parse a whole corpus
+by accident. `N` is 1 or more. Leaving the flag out means `all`, and `all` changes nothing. A host
+checks `--describe` for the flag under `batch`.
+
+- The first `N` words of `words.txt` are parsed, in file order; the caller chooses the order. Every word
+  given to the parser counts, including one that ends `SKIPPED`, `TIMEOUT` or `CAP`.
+- With `--screen-first skip` a `SCREENED` word does not count. The screen works in blocks of at least
+  1,024 words and stops once `N` words wait to be parsed. Every word after the `N`th of those is
+  `NOTPARSED`, not screened, even one the screen would reject.
+- Every input word still has a row. A word past the limit has status `NOTPARSED`, signature `-` and
+  `elapsed_ms` 0, and no `STARTED` line. Its optional columns are empty values that say nothing about the
+  word: `guessed` `false`, partials `[]`, every `completion` flag `false`. It is not a pass or a failure: leave it out of every total and
+  percentage. `readings-histogram` lists it under `notOk`.
+- In `--analyses` its row has empty `analyses` and `unavailable`, false flags, `"notParsed": true`, and
+  none of the `--query-fields` members.
+- The rows are the same at any `--threads`.
+- `--start N` counts the limit from the first word of the list, not from word `N`, so a resumed run
+  writes the rows an uninterrupted run writes.
+- stderr ends with `MAXWORDS<TAB>limit=N<TAB>words=W<TAB>parsed=P<TAB>screened=S<TAB>notParsed=R`, where
+  `W = P + S + R` is the number of words from `--start` on. `SCREENFIRST`'s `words=` and `screened=` count
+  only the words before the limit.
+- The exit code is 0 when words were left unparsed.
+
+A limit `N` is refused (`usage`, exit 2, nothing written) with `--screen-first check`,
+`--trace-rejections`, `--stats`, `--stats-profile`, `--stats-compact`, `--stats-manifest`, `--cache`,
+`--cache-pack`, `--retire`, `--retire-out`, `--result-cache`, `--cost-column` and `--work-columns`. `all`
+is accepted with each of them.
 
 ## Engine selection
 

@@ -15,12 +15,13 @@ use crate::alloc_trace;
 use crate::output_paths::{
     path_key, reject_analysis_path_collisions, reject_frozen_stats_path_collisions, same_path,
 };
-use crate::parse_analysis_row::{write_parse_analysis_row_spans, RowReports};
+use crate::parse_analysis_row::{write_not_parsed_row, write_parse_analysis_row_spans, RowReports};
 use crate::{
-    batch_facts, batch_query, batch_result_cache, batch_rules, batch_screen, batch_stream,
-    cli_args, diagnostic, engine, engine_config, grammar_health, load_diagnostic_grammar,
-    load_grammar_impl, parse_capture_cap, parse_word_mem_cap, parse_work_cap, retire, stats_cmd,
-    stats_manifest, LoadedGrammar, LoadedStatsIdentity, StatsIdentityRequest, DEFAULT_WORK_CAP,
+    batch_facts, batch_limit, batch_query, batch_result_cache, batch_rules, batch_screen,
+    batch_stream, cli_args, diagnostic, engine, engine_config, grammar_health,
+    load_diagnostic_grammar, load_grammar_impl, parse_capture_cap, parse_word_mem_cap,
+    parse_work_cap, retire, stats_cmd, stats_manifest, LoadedGrammar, LoadedStatsIdentity,
+    StatsIdentityRequest, DEFAULT_WORK_CAP,
 };
 
 #[derive(Clone, Default)]
@@ -331,11 +332,12 @@ pub(crate) fn run_batch_with_counter(
     let parsed = cli_args::parse("batch", args)?;
     // Before any side effect: a refused combination writes nothing.
     let screen_first = batch_screen::mode(&parsed)?;
+    let max_words = batch_limit::max_words(&parsed)?;
     if parsed.has("--result-cache") {
         return batch_result_cache::run(&parsed, parse_counter);
     }
     diagnostic::with_options(&parsed, |parsed, diagnostic| {
-        run_batch_impl(parsed, parse_counter, diagnostic, screen_first)
+        run_batch_impl(parsed, parse_counter, diagnostic, screen_first, max_words)
     })
 }
 
@@ -344,6 +346,7 @@ fn run_batch_impl(
     parse_counter: &BatchParseCounter,
     diagnostic: Option<diagnostic::Options<'_>>,
     screen_first: Option<batch_screen::Mode>,
+    max_words: Option<usize>,
 ) -> Result<(), String> {
     let mut engine = None;
     let mut work_cap: WorkCap = DEFAULT_WORK_CAP;
@@ -673,7 +676,7 @@ fn run_batch_impl(
             format!("read {words_path}: {e}")
         }
     })?;
-    let words: Vec<String> = source
+    let mut words: Vec<String> = source
         .lines()
         .map(|w| w.trim().to_string())
         .filter(|w| !w.is_empty())
@@ -840,8 +843,8 @@ fn run_batch_impl(
     grammar_health::echo_note(&format!("LOADTIME\tengine={timing_engine}\tgrammar_load_ms={grammar_load_ms:.3}\tmorpher_build_ms={morpher_build_ms:.3}\ttotal_ms={:.3}",
         grammar_load_ms + morpher_build_ms));
     // After the grammar edits of `--without`, so the screen and the parser read one grammar; the screen is dropped before the parse.
-    let prescreen = screen_first.map_or_else(Default::default, |mode| {
-        batch_screen::prescreen(
+    let prescreen = match screen_first {
+        Some(mode) => batch_screen::prescreen(
             mode,
             batch_screen::Build {
                 grammar: &grammar,
@@ -851,8 +854,12 @@ fn run_batch_impl(
             },
             &words,
             start_idx,
-        )
-    });
+            max_words,
+        ),
+        None => batch_screen::Prescreen::unscreened(words.len(), max_words),
+    };
+    // Past the limit nothing is parsed; those words get their rows after the parse.
+    let past_limit = words.split_off(prescreen.cut());
     let opts = morpher
         .project_parse_options()
         .with_partials(partials)
@@ -1154,11 +1161,7 @@ fn run_batch_impl(
         }
     } else {
         // Parallel path: hc_parse_batch parallelizes internally and returns results already reindexed to original word order; buffered and written once, no STARTED lines, so --start only skips work with no per-word crash-resume in this mode.
-        let start = if diagnostic_run.is_some() {
-            start_idx.min(words.len())
-        } else {
-            start_idx
-        };
+        let start = start_idx.min(words.len());
         let remaining = &words[start..];
         let ordered = batch_stream::OrderedRows::new(&mut w, start, flush_each_word);
         // The parse paths below that take this hook write each row as its word finishes; `--stats` finish all words first and write in the loop after.
@@ -1329,6 +1332,25 @@ fn run_batch_impl(
         }
         counts.add(&batch_stream::OrderedRows::finish(ordered)?);
     }
+    let first_past_limit = start_idx.max(words.len());
+    for (index, word) in (words.len()..).zip(&past_limit) {
+        if index < start_idx {
+            continue;
+        }
+        write_batch_row(
+            &mut w,
+            index,
+            word,
+            0,
+            batch_stream::NOT_PARSED,
+            "-",
+            BatchRowTail::new(row_flags, &not_searched().outcome),
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(analyses_w) = analyses_w.as_mut() {
+            write_not_parsed_row(analyses_w, index, word, engine).map_err(|e| e.to_string())?;
+        }
+    }
     let parse_elapsed_ms = t_parse.elapsed().as_secs_f64() * 1e3;
     w.flush().map_err(|e| e.to_string())?;
     if let Some(analyses_w) = analyses_w.as_mut() {
@@ -1348,6 +1370,16 @@ fn run_batch_impl(
         counts.timed_out,
         threads,));
     let screen_result = prescreen.finish();
+    let max_words_note = max_words.map(|limit| {
+        let total = words.len() + past_limit.len();
+        let not_parsed = total.saturating_sub(first_past_limit);
+        let screened = prescreen.skipped();
+        let parsed = total - start_idx - not_parsed - screened;
+        format!(
+            "MAXWORDS\tlimit={limit}\twords={}\tparsed={parsed}\tscreened={screened}\tnotParsed={not_parsed}",
+            total - start_idx
+        )
+    });
     if let Some((stats_cache, manifest_path)) = stats_cache {
         if let Some(manifest_path) = manifest_path {
             let LoadedStatsIdentity::Frozen(source) = stats_identity else {
@@ -1374,6 +1406,9 @@ fn run_batch_impl(
         } else {
             let _ = stats_cmd::finish_batch_stats_hc(stats_cache)?;
         }
+    }
+    if let Some(note) = max_words_note {
+        grammar_health::echo_note(&note);
     }
     screen_result
 }

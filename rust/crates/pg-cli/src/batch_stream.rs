@@ -168,6 +168,9 @@ pub(super) fn record(
 /// The status of a word `--screen-first skip` did not parse.
 pub(crate) const SCREENED: &str = "SCREENED";
 
+/// The status of a word past the `--max-words` limit.
+pub(crate) const NOT_PARSED: &str = "NOTPARSED";
+
 /// The row's status and signature columns, and the stderr line a timeout or cap earns; counts the word in `tally`, except a screened word, which was not parsed.
 pub(super) fn classify(
     outcome: &pg_parse::ParseOutcome,
