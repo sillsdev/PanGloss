@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use pangloss_ffi::*;
 
+#[path = "../../pg-service/tests/support/session_record.rs"]
+mod session_record;
 #[path = "../../pg-service/tests/support/transcript.rs"]
 mod transcript;
 
@@ -151,6 +153,18 @@ fn every_service_transcript_replays_through_the_c_abi() {
         replayed += 1;
     }
     assert!(replayed >= 8, "only {replayed} transcripts replayed");
+}
+
+#[test]
+fn the_c_abi_gives_the_marks_record_of_its_session() {
+    let mut ffi = Ffi::open_with(
+        &session_record::record_grammar(),
+        &session_record::record_sources(),
+    );
+    assert_eq!(
+        session_record::adapter_record(&mut ffi),
+        session_record::session_record(pg_parse::EngineConfig::native_abi())
+    );
 }
 
 #[test]

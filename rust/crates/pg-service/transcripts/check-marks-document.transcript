@@ -15,3 +15,17 @@
 > {"id":"3","op":"suggest","word":"zzzz"}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"3","op":"suggest","word":"zzzz","screen":"$any","maxEditsApplied":"$any","results":[{"source":"fieldworks","maxEditsApplied":"$any","status":"accepted","suggestions":[],"complete":true,"candidatesTried":0,"verified":0,"screenedOut":0,"language":"$any","weights":{"language":"default","sha":"$str"}}]}
 # end
+
+# a parse asks the grammar, whatever the marks say
+> {"id":"4","op":"parse","word":"fom"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4","op":"parse","status":"ok","result":"fom\tFOM|fom\n","guessed":false,"exitCode":0,"workSteps":"$any"}
+
+# the refusals every adapter makes
+> {"id":"5","op":"no-such-op"}
+< {"code":"unknown_op","id":"5","message":"unknown op: no-such-op","type":"error"}
+
+> {"id":"6","op":"check"}
+< {"configHash":"$str","grammarId":"$str","id":"6","inputsStamp":"$str","op":"check","results":[],"type":"result","wordforms":0}
+
+> {
+< {"code":"malformed_json","id":null,"message":"EOF while parsing an object at line 1 column 1","type":"error"}
