@@ -78,11 +78,12 @@ def main() -> int:
         "nextest run": "test",
         "run": "run",
     }.get(verb, "build")
+    target = "-Package <crate> -Bin <name>" if mode == "run" else "[-Package <crate>]"
 
     reason = (
         f"Bare `cargo {verb}` is prohibited in agent workflows (CLAUDE.md). Use the managed entry "
         f"point instead:\n\n"
-        f"    pwsh -NoProfile -File rust/tools/pg.ps1 -Mode {mode} [-Package <crate>]\n\n"
+        f"    pwsh -NoProfile -File rust/tools/pg.ps1 -Mode {mode} {target}\n\n"
         f"It is not a style preference. Bare cargo bypasses the cross-worktree build-slot semaphore "
         f"(max 2 concurrent), the disk-reserve gate, target-dir redirection off the system drive, "
         f"and process-tree cleanup on interruption. Skipping them once took this machine from 46 GB "
