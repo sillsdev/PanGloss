@@ -59,7 +59,7 @@ Full wire contract and TypeScript definitions: [`formats/serve-protocol.md`](for
 Call `hc_abi_version()` before trusting a loaded DLL/shared library:
 
 ```c
-int32_t hc_abi_version(void); /* currently returns 6 */
+int32_t hc_abi_version(void); /* currently returns 7 */
 ```
 
 Return codes: `HC_OK` (`0`), `HC_ERR_UTF8` (`1`), `HC_ERR_GRAMMAR_LOAD` (`2`), `HC_ERR_NULL_ARG` (`3`), `HC_ERR_PANIC` (`4`), `HC_ERR_INVALID_ARG` (`5`).
@@ -158,6 +158,25 @@ const finalJson = configured.call(
 ---
 
 ## 4. Common integration patterns
+
+### A host's first LexiconDocument
+
+The `lexicon` op takes the whole document ([Op `lexicon`](formats/serve-protocol.md#op-lexicon-replace-the-sessions-added-stems)). A host with none yet writes one:
+
+1. Send `inventory`. `grammarName` is the document's `grammarName`, and each row of `stemClasses` is a class a stem can be stored in.
+2. Put each class an entry uses in `signatures`: its row without `info` and `properNoun` (the document refuses them), with `entryCount` kept. An entry's `signatures` are the rows' `id`s.
+3. Make each entry's `id`: `pgl_` followed by 16 random bytes as base64url without padding (22 characters).
+4. Write `dateCreated` and `dateModified` as UTC `yyyy-MM-dd HH:mm:ss.fff` (23 characters, for example `2026-12-23 09:15:00.000`).
+
+```json
+{"schemaVersion":2,"grammarName":"<inventory grammarName>","sourceGrammarFingerprint":"","glossLanguage":"en",
+ "signatures":["<a stemClasses row without info and properNoun>"],
+ "entries":[{"id":"pgl_BwcHBwcHBwcHBwcHBwcHBw","stem":"pani","gloss":"water","signatures":["<that row's id>"],
+   "dateCreated":"2026-12-23 09:15:00.000","dateModified":"2026-12-23 09:15:00.000","authority":"supplied","state":"active"}]}
+```
+
+The answer's `grammarFingerprint` is the value to store as `sourceGrammarFingerprint`, and its `revision` is what the next request can send as `expectedRevision`. A `gloss` that is not empty needs a `glossLanguage`; a `stem` of nothing but spaces refuses the document.
+
 
 ### `inputsStamp` and caching
 

@@ -617,6 +617,10 @@ export type Request =
        */
       document?: LexiconDocument | null;
       /**
+       * The `revision` of the last answer the host saw. When sent and the lexicon has moved on, the document is refused with `revision_conflict` and nothing changes; absent, the document replaces whatever is there.
+       */
+      expectedRevision?: string | null;
+      /**
        * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
        */
       grammarId?: string | null;
@@ -1360,6 +1364,7 @@ export type ErrorCode =
   | "lexicon_unreadable"
   | "lexicon_schema_unsupported"
   | "lexicon_invalid"
+  | "revision_conflict"
   | "lexicon_grammar_mismatch"
   | "internal";
 
@@ -2208,6 +2213,10 @@ export interface InventoryAnswer {
    */
   featureAbbreviations: FeatureAbbreviations;
   features: FeatureEntry[];
+  /**
+   * The `grammarName` a LexiconDocument for this grammar carries. Absent for a grammar with no name, which holds no added stems.
+   */
+  grammarName?: string | null;
   /**
    * Only with `includeRootClasses`: the classes a parsed root can have that `stemClasses` does not list, because no added stem can be stored in them (every class of a bound root, a partial entry and the like). Same rows; `entryCount` counts the grammar's entries in the class.
    */

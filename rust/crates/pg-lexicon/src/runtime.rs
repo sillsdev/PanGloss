@@ -165,6 +165,42 @@ pub struct SuppliedLexiconRuntime {
     force_next_mutation_panic: AtomicBool,
 }
 
+/// The `grammarName` a LexiconDocument for `grammar` carries: the grammar's name, trimmed; `None` when it has none.
+pub fn lexicon_grammar_name(grammar: &Grammar) -> Option<String> {
+    let name = grammar.name.as_deref()?.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+fn check_stem(stem: &str) -> Result<(), StructuredError> {
+    if stem.trim().is_empty() {
+        return Err(error("invalid_stem", "stem cannot be empty"));
+    }
+    Ok(())
+}
+
+/// The rules one entry must meet whatever the grammar says of its shape and classes.
+fn check_entry(
+    stem: &str,
+    gloss: &str,
+    signatures: &[crate::SignatureId],
+    gloss_language: Option<&str>,
+) -> Result<(), StructuredError> {
+    check_stem(stem)?;
+    if !gloss.is_empty() && gloss_language.is_none() {
+        return Err(error(
+            "gloss_language_required",
+            "a nonblank gloss requires a gloss language",
+        ));
+    }
+    if signatures.is_empty() {
+        return Err(error(
+            "invalid_signatures",
+            "at least one signature is required",
+        ));
+    }
+    Ok(())
+}
+
 /// A stem that keeps a segment a deletion rule may reinsert is tried only when it ends in a character at least this share of the grammar's roots end in.
 const HIDDEN_FINAL_SHARE: f64 = 0.05;
 
@@ -213,14 +249,12 @@ impl SuppliedLexiconRuntime {
     {
         let catalog = ClassCatalog::from_grammar(&grammar)
             .map_err(|message| error("invalid_catalog", message))?;
-        let grammar_name = grammar
-            .name
-            .clone()
-            .ok_or_else(|| error("missing_grammar_name", "grammar has no name"))?;
-        let grammar_name = grammar_name.trim().to_string();
-        if grammar_name.is_empty() {
-            return Err(error("missing_grammar_name", "grammar name is blank"));
-        }
+        let grammar_name = lexicon_grammar_name(&grammar).ok_or_else(|| {
+            error(
+                "missing_grammar_name",
+                "grammar has no name, or a blank one",
+            )
+        })?;
         let snapshot = LexiconSnapshot {
             revision: Revision::new(0),
             entries: Vec::new(),
@@ -308,9 +342,7 @@ impl SuppliedLexiconRuntime {
         let snapshot = self.snapshot();
         let mut roots: Vec<SuppliedRoot> = snapshot.roots.values().cloned().collect();
         for (index, candidate) in candidates.iter().enumerate() {
-            if candidate.stem.is_empty() {
-                return Err(error("invalid_stem", "stem cannot be empty"));
-            }
+            check_stem(candidate.stem)?;
             crate::validate_shape(&self.grammar, candidate.stem)
                 .map_err(|message| error("invalid_shape", message))?;
             if candidate.signatures.is_empty() {
@@ -602,44 +634,32 @@ impl SuppliedLexiconRuntime {
 
     fn check_revision(&self, expected: &Option<Revision>) -> Result<(), StructuredError> {
         let current = self.snapshot();
-        if expected
-            .as_ref()
-            .is_some_and(|revision| revision != current.revision())
-        {
-            Err(error(
-                "revision_conflict",
-                "expected revision does not match",
-            ))
-        } else {
-            Ok(())
+        match expected {
+            Some(revision) if revision != current.revision() => Err(StructuredError {
+                details: serde_json::json!({ "current": current.revision() }),
+                ..error("revision_conflict", "expected revision does not match")
+            }),
+            _ => Ok(()),
         }
     }
 
+    /// What `add` would have refused is refused by the whole-document import too: the same function, not a copy.
     fn validate_active_entry(
         &self,
         stem: &str,
         gloss: &str,
         signatures: &mut Vec<crate::SignatureId>,
     ) -> Result<(), StructuredError> {
-        if stem.is_empty() {
-            return Err(error("invalid_stem", "stem cannot be empty"));
-        }
-        if !gloss.is_empty() && self.snapshot().gloss_language.is_none() {
-            return Err(error(
-                "gloss_language_required",
-                "set gloss language before adding a gloss",
-            ));
-        }
+        check_entry(
+            stem,
+            gloss,
+            signatures,
+            self.snapshot().gloss_language.as_deref(),
+        )?;
         crate::validate_shape(&self.grammar, stem)
             .map_err(|message| error("invalid_shape", message))?;
         signatures.sort();
         signatures.dedup();
-        if signatures.is_empty() {
-            return Err(error(
-                "invalid_signatures",
-                "at least one signature is required",
-            ));
-        }
         if signatures
             .iter()
             .any(|signature| self.catalog.resolved(signature).is_none())
@@ -676,7 +696,17 @@ impl SuppliedLexiconRuntime {
         &self,
         document: LexiconDocument,
     ) -> Result<ReconciliationReport, StructuredError> {
+        self.import_document_expecting(document, None)
+    }
+
+    /// [`Self::import_document`], refused with `revision_conflict` when `expected` is sent and is not the lexicon's revision.
+    pub fn import_document_expecting(
+        &self,
+        document: LexiconDocument,
+        expected: Option<Revision>,
+    ) -> Result<ReconciliationReport, StructuredError> {
         let _mutation = self.begin_mutation();
+        self.check_revision(&expected)?;
         self.import_document_locked(document)
     }
 
@@ -716,12 +746,12 @@ impl SuppliedLexiconRuntime {
             if !ids.insert(entry.id.clone()) {
                 return Err(error("duplicate_entry_id", "duplicate supplied entry ID"));
             }
-            if entry.signatures.is_empty() {
-                return Err(error(
-                    "invalid_signatures",
-                    "at least one signature is required",
-                ));
-            }
+            check_entry(
+                &entry.stem,
+                &entry.gloss,
+                &entry.signatures,
+                document.gloss_language.as_deref(),
+            )?;
             let unique_signatures: BTreeSet<_> = entry.signatures.iter().collect();
             if unique_signatures.len() != entry.signatures.len() {
                 return Err(error(
@@ -733,12 +763,6 @@ impl SuppliedLexiconRuntime {
                 return Err(error(
                     "missing_signature_mapping",
                     "entry references an unmapped signature",
-                ));
-            }
-            if !entry.gloss.is_empty() && document.gloss_language.is_none() {
-                return Err(error(
-                    "gloss_language_required",
-                    "a nonblank gloss requires a gloss language",
                 ));
             }
             if let EntryAuthority::SuppliedOverride {

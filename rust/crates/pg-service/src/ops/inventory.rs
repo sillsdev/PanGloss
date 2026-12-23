@@ -113,6 +113,9 @@ pub struct FeatureEntry {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct InventoryAnswer {
+    /// The `grammarName` a LexiconDocument for this grammar carries. Absent for a grammar with no name, which holds no added stems.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grammar_name: Option<String>,
     pub complete: bool,
     pub stop_reason: Option<StopReason>,
     pub classes: Vec<ClassEntry>,
@@ -138,7 +141,7 @@ pub fn describe() -> Value {
         "classKinds": CLASS_KINDS,
         "classFields": ["token", "name", "fullName", "id", "kind"],
         "featureFields": ["name", "id", "values"],
-        "answer": ["complete", "stopReason", "classes", "features", "stemClasses", "rootClasses", "featureAbbreviations"],
+        "answer": ["grammarName", "complete", "stopReason", "classes", "features", "stemClasses", "rootClasses", "featureAbbreviations"],
         "stemClassFields": ["id", "pos", "features", "mpr", "canonicalEncoding", "entryCount", "properNoun", "info"],
         "featureAbbreviationFields": ["standard", "grammar", "undefined"],
         "classToken": "the text between the brackets of [token] in a match pattern: the class name, else its XML id when the name is empty, repeated by an earlier class, or not writable in brackets; null when neither spelling reaches the class",
@@ -280,6 +283,7 @@ pub(crate) fn run_slot(
     };
 
     Ok(InventoryAnswer {
+        grammar_name: pg_lexicon::lexicon_grammar_name(g),
         complete: meter.stop.is_none(),
         stop_reason: meter.stop,
         classes,

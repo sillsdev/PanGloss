@@ -1962,6 +1962,7 @@
               },
               "inventory": {
                 "answer": [
+                  "grammarName",
                   "complete",
                   "stopReason",
                   "classes",
@@ -2323,6 +2324,7 @@
                   "lexicon_schema_unsupported",
                   "lexicon_invalid",
                   "lexicon_grammar_mismatch",
+                  "revision_conflict",
                   "internal"
                 ],
                 "inactive": [
@@ -2338,6 +2340,7 @@
                 "request": [
                   "document",
                   "path",
+                  "expectedRevision",
                   "language",
                   "grammarId"
                 ],

@@ -10,3 +10,5 @@ breaking: true
   `removeSuppliedEntry`, `clearSuppliedEntries`, `setGlossLanguage`, `setEntryAuthority`, `exportSuppliedLexicon` and
   `importSuppliedLexicon`. The host keeps the LexiconDocument and sends the whole of it with `lexicon`; `inventory`
   lists the classes (`stemClasses`).
+- `lexicon` takes an optional `expectedRevision` and answers `revision_conflict` when it is stale. It refuses a stem of nothing
+  but spaces (`reason` `invalid_stem`). `inventory` answers `grammarName`, and the grammar mismatch error carries it.
