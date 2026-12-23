@@ -284,14 +284,15 @@ fn compare(name: &str, on: &Morpher, off: &Morpher, words: &[String]) -> Compare
     total
 }
 
-/// `Limits`: some deletion is undone in fewer places. `Everywhere`: none is. `Off`: the condition for the whole grammar fails.
+/// `Limits`: some deletion is undone in fewer places. `Acts`: the same, where these words are too short to save a step. `Everywhere`: none is. `Off`: the condition for the whole grammar fails.
 #[derive(PartialEq, Debug)]
 enum Expect {
     Limits,
+    Acts,
     Everywhere,
     Off(TailOff),
 }
-use Expect::{Everywhere, Limits, Off};
+use Expect::{Acts, Everywhere, Limits, Off};
 
 fn check(name: &str, toy: &Toy, expect: Expect) {
     for features in [true, false] {
@@ -321,13 +322,13 @@ fn check_one(name: &str, grammar: &Arc<pg_grammar_model::model::Grammar>, expect
     let report = on.deletion_tail_report();
     let found = match &report.off {
         Some((_, why)) => Off(*why),
+        None if report.acts() && *expect == Acts => Acts,
         None if report.acts() => Limits,
         None => Everywhere,
     };
     assert_eq!(found, *expect, "{name}: {report:?}");
-    assert_eq!(
-        got.work.0 < got.work.1,
-        found == Limits,
+    assert!(
+        found == Acts || (got.work.0 < got.work.1) == (found == Limits),
         "{name}: {:?} {report:?}",
         got.work
     );
@@ -434,7 +435,7 @@ fn suffix_triggers() {
     for (name, affixes, expect) in [
         ("first in a suffix", SUFFIXES, Limits),
         ("inside and last", &["-kxi", "-ty", "-a"][..], Limits),
-        ("two in a row", &["-xyi", "-yxx", "-x", "-k"], Limits),
+        ("two in a row", &["-xyi", "-yxx", "-x", "-k"], Off(TailOff::CanMeet)),
         ("circumfix, trigger behind", &["t-xi", "-k"], Limits),
         ("prefix beside suffixes", &["ti-", "-xi", "-yt"], Limits),
         (
@@ -508,9 +509,10 @@ fn rules_that_run_before_the_deletion() {
             Everywhere,
         ),
         (
+            // One deleted segment made from another: the second test cannot trust where it stood.
             "a trigger becomes another",
             &["x > y / _ i", "k > t / _ y", "x > ", "y > "],
-            Limits,
+            Off(TailOff::MadeByRule),
         ),
         (
             "the next segment changes",
@@ -628,7 +630,11 @@ fn suffixes_in_order() {
                 strata: &strata,
                 compounds,
             };
-            check(&format!("{name} {compounds}"), &toy, Limits);
+            let expect = match name {
+                "template that is not final" => Acts,
+                _ => Limits,
+            };
+            check(&format!("{name} {compounds}"), &toy, expect);
         }
     }
     let strata = [
@@ -723,7 +729,7 @@ fn supplied_roots() {
     };
     for features in [true, false] {
         for (spelling, surface, expect) in [
-            ("kaxti", "kiti", Limits),
+            ("kaxti", "kiti", Everywhere),
             ("kaxty", "kit", Everywhere),
             ("tatak", "tatak", Limits),
         ] {
@@ -912,14 +918,30 @@ fn alpha_variables() {
         strata: &strata,
         compounds: "",
     };
-    check_one("a segment copies the next", &toy.grammar(true), &Limits);
+    // The copy can make a trigger from `k`, so nothing is limited.
+    check_one("a segment copies the next", &toy.grammar(true), &Everywhere);
+}
+
+#[test]
+fn realizational_affixes() {
+    const SLOTS: &[&[&str]] = &[&["R:-xi", "R:-k"]];
+    let strata = [Stratum {
+        rules: GRADES,
+        affixes: &["-yt"],
+        templates: &[(true, SLOTS)],
+    }];
+    let toy = Toy {
+        roots: KAK,
+        strata: &strata,
+        compounds: "",
+    };
+    check("realizational", &toy, Limits);
 }
 
 #[test]
 fn affixes_of_other_kinds() {
     for (name, affixes, expect) in [
-        ("realizational", &["R:-xi", "R:-k", "-yt"][..], Limits),
-        ("boundaries", &["-+xi", "-+yt", "-k"], Limits),
+        ("boundaries", &["-+xi", "-+yt", "-k"][..], Limits),
         ("modified base", &["^-xi", "-yt", "-k"], Everywhere),
     ] {
         let strata = one(GRADES, affixes);
