@@ -12,6 +12,9 @@ web-time.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+pg-test-features.workspace = true
+# Features the full test build turns on, so a `-p` build matches it (tools/tests/test-features.tests.ps1).
+pg-grammar = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

@@ -6,7 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-default = ["foma-gzip-check"]
 foma-gzip-check = ["dep:flate2"]
 
 [dependencies]
@@ -34,3 +33,8 @@ pg-health.workspace = true
 # Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
 [lints]
 workspace = true
+
+[dev-dependencies]
+pg-test-features.workspace = true
+# Features the full test build turns on, so a `-p` build matches it (tools/tests/test-features.tests.ps1).
+pg-pack = { path = ".", features = ["foma-gzip-check"] }

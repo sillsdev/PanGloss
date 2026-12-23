@@ -23,6 +23,11 @@ Test-Case 'a narrowed clippy run keeps only that package''s examples feature' {
     Assert-Equal '-D' $inv[-2] 'extra args must not displace -D warnings from the end'
 }
 
+Test-Case 'a clippy run narrowed to pg-service keeps the screen feature the full run gives it' {
+    $inv = @(Get-ClippyInvocation -Package 'pg-service' -ExamplePackages @())
+    Assert-Contains $inv 'pg-service/screen' 'a narrowed lint must not compile pg-service a second way'
+}
+
 Test-Case 'extra args go before the -- separator so they reach cargo, not clippy' {
     $inv = @(Get-ClippyInvocation -ExtraArgs @('--locked') -ExamplePackages @())
     Assert-True ([array]::IndexOf($inv, '--locked') -lt [array]::IndexOf($inv, '--')) '--locked must precede --'

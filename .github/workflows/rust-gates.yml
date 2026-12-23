@@ -268,10 +268,11 @@ jobs:
         working-directory: rust
         run: cargo clippy -p pg-foma -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --all-targets --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen,pg-foma/examples --locked -- -D warnings
       # wasm and ffi load through pg-load without its FieldWorks importer; the workspace build always has the importer on, so this is the only build that sees that configuration (#972).
+      # Library target only: pg-load's dev-dependency on itself turns the importer on for its test targets.
       - name: clippy (pg-load without the importer)
         if: ${{ !cancelled() }}
         working-directory: rust
-        run: cargo clippy -p pg-load --no-default-features --all-targets --locked -- -D warnings
+        run: cargo clippy -p pg-load --locked -- -D warnings
       # `cargo metadata` unifies features, so no test can see that the wasm build alone avoids the importer; `cargo tree` resolves per package. It must find no pg-fwdata and say so.
       - name: pg-wasm graph has no FieldWorks importer
         if: ${{ !cancelled() }}
