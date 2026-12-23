@@ -553,7 +553,7 @@ fn ana_compound_subrule_pass(
                     filter.search(word.stratum, &nh_shape, mstats.map(|m| m.stats))
                 });
                 // A rule that sets `inflectBeforeCompounding` or `deriveBeforeCompounding` also gives the split one bounded pass for an affixed non-head (#905, divergence 143), whether or not a bare root has the same shape: the two readings are different analyses.
-                let affixed = if rule_takes_affixed_non_head(rule) {
+                let affixed = rule_takes_affixed_non_head(rule).then(|| {
                     affixed_non_head::resolve_affixed_non_head(
                         g,
                         rule,
@@ -566,9 +566,8 @@ fn ana_compound_subrule_pass(
                             .zip(first_member)
                             .map(|(affixed, (_, end))| &affixed.outermost[end]),
                     )
-                } else {
-                    std::rc::Rc::default()
-                };
+                });
+                let affixed: &[Word] = affixed.as_deref().unwrap_or_default();
                 if let Some(observe) = observe.filter(|_| found.is_empty() && affixed.is_empty()) {
                     observe.not_root(&nh_shape);
                 }
