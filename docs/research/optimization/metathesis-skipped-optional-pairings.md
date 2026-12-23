@@ -124,7 +124,7 @@ Ledger entry (format: `.claude/skills/optimization-research/references/ledger-fo
   - `rust/crates/pg-rules/src/word.rs`: `pairing_world`.
   - C#: `AnalysisMetathesisRuleSpec.ApplyRhs`.
 - **Issues:** PanGloss #392, #393, PR #614; sillsdev/machine#649.
-- **Next step:** run restoration (machine#635) enumerates the placements of skipped optional nodes directly; grade it with `generation_truth.py` against #614 (exact on the stress grammar, +114% work). The worlds design is kept here as measured prior art; its code is not in the tree.
+- **Next step:** run restoration (machine#635) enumerates the placements of skipped optional nodes directly; grade it with `generation_truth.py` (deleted in #1623; take it from git at 28370712b) against #614 (exact on the stress grammar, +114% work). The worlds design is kept here as measured prior art; its code is not in the tree.
 - **History:**
   - 2026-12-02: decomposed and measured #614.
   - 2026-12-02: built and measured the exact pairing-worlds prototype: +22.4% and +20.0%, misses +10%. Found that hc.dll's pairing depends on the matcher's direction.

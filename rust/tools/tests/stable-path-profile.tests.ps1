@@ -10,7 +10,7 @@ $repo = '/home/u/work/PanGloss.worktrees/x'
 $stable = '/home/u/.cache/pangloss/stable-worktree'
 
 Test-Case 'a local Linux check/test run uses pg-test-local' {
-    foreach ($m in 'check', 'quick', 'test', 'corpus-test', 'conformance-test') {
+    foreach ($m in 'check', 'test', 'corpus-test', 'conformance-test') {
         $p = Get-PgTestProfile -Mode $m -IsLinuxHost $true -InCi $false -DebugProfile $false
         Assert-Equal 'pg-test-local' $p.Profile
         Assert-True $p.Local

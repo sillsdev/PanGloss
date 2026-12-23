@@ -81,10 +81,9 @@ cargo clippy -- -D warnings
 Requires the MSVC toolchain (`x86_64-pc-windows-msvc`); the linker is auto-located via
 Visual Studio's vswhere.
 
-On a machine running many parallel worktrees (e.g. `.claude/worktrees/*`), prefer
-`rust/tools/build.ps1` and `rust/tools/test.ps1` over calling `cargo` directly: they redirect
-`CARGO_TARGET_DIR` off the system drive, wire in `sccache`/`cargo-nextest` when installed, and
-gate concurrent builds across worktrees. See the doc comment at the top of each script.
+On a machine running many parallel worktrees, use `rust/tools/pg.ps1` (`-Mode build`, `-Mode test`) instead of
+calling `cargo` directly: it redirects `CARGO_TARGET_DIR`, wires in `sccache` and `cargo-nextest` when installed, and
+gates concurrent builds across worktrees. See the doc comment at the top of the script.
 
 ## Testing
 

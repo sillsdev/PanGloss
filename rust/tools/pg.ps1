@@ -1,16 +1,13 @@
 <#
   .DESCRIPTION
   Managed entry point for the PanGloss Rust workspace. Run from any
-  worktree -- it resolves its own paths (Get-RepoRoot/Get-RustRoot), same as build.ps1/test.ps1
-  always have.
+  worktree -- it resolves its own paths (Get-RepoRoot/Get-RustRoot), from its own location.
 
   This is the ONE place that decides target-dir redirection, sccache wiring, the worktree
   base-commit check, disk/build-slot gates, the fail-closed corpus contract (corpus-test), and the
-  fail-closed `conformance` suite contract (test/corpus-test). rust/tools/build.ps1 and
-  rust/tools/test.ps1 are thin front ends that translate their existing parameters into a call
-  here, so there is exactly one place that policy is decided rather than two copies that can drift.
+  fail-closed `conformance` suite contract (test/corpus-test).
 
-  Up-front gates, in every compile mode (check, quick, build, test, corpus-test, conformance-test,
+  Up-front gates, in every compile mode (check, build, test, corpus-test, conformance-test,
   release, doc), so a tree CI would refuse fails here instead of at release time:
     rustfmt         applied to the tree (never just checked); commit the reflow with your change.
     comment hygiene fatal (exit 41) before cargo starts.
@@ -28,20 +25,14 @@
                   a crate can have many integration test targets, and a green
                   `build` has twice hidden broken test code that only a full `test` round-trip
                   revealed. Uses the same profile as `test`.
-    quick         check's question plus the library and binary tests: `nextest run --lib --bins`. Deliberately
-                  does NOT build the targets under tests/ -- that is the expensive half and what `test`
-                  is for; a crate that mounts its tests/ files in its library runs them here too. Same profile, so a warm loop stays inside a few minutes.
-                  A green `quick` is not a green suite; it is a fast way to be wrong less often.
-                  -CompileOnly (quick and test): compile exactly what the mode would run and run nothing.
-    build        cargo build. --release unless -DebugProfile (matches build.ps1's existing
-                  default exactly -- this mode exists for backward compatibility with that
-                  script's long-standing behavior, not because "build" is meant to imply a dev
+                  -CompileOnly (test): compile exactly what the mode would run and run nothing.
+    build        cargo build. --release unless -DebugProfile ("build" does not imply a dev
                   profile). -TestOptBuild builds with pg-test-opt instead, sharing check/test's
                   artifacts.
                   -ReleaseFeatures (with -Package pg-cli) adds --features foma-tools, as release.yml builds; the exe then lists `screen` in `--describe`.
     test          the fast suite, built with the pg-test-opt profile (release-derived, thin/no
                   LTO -- see rust/Cargo.toml's comment) instead of full release, unless
-                  -DebugProfile. Prefers cargo-nextest when installed, like test.ps1 always has.
+                  -DebugProfile. Prefers cargo-nextest when installed.
                   Refuses BEFORE cargo starts (exit $script:ExitCodeConformanceSuiteMissing,
                   18) if `conformance/` can't be brought to the commit named in `conformance.commit` --
                   conformance_fixtures_gate is part of this ordinary suite, not #[ignore]d, so a
@@ -104,7 +95,6 @@
   Examples:
     rust\tools\pg.ps1 -Mode check                  # does everything, including test code, compile?
     rust\tools\pg.ps1 -Mode lock-refresh           # release only: refresh workspace versions offline
-    rust\tools\pg.ps1 -Mode quick -Package pg-foma # + that package's unit tests
     rust\tools\pg.ps1 -Mode test -FailFast         # stop at the first failure (default: report all)
     rust\tools\pg.ps1 -Mode build -Package pg-foma
     rust\tools\pg.ps1 -Mode test
@@ -145,7 +135,7 @@
   trips it, short enough that a genuinely wedged holder (crashed mid-build without releasing) is
   reported rather than blocking every other worktree's build silently forever.
 
-  Host admission: every heavy mode (check quick build test corpus-test conformance-test release doc,
+  Host admission: every heavy mode (check build test corpus-test conformance-test release doc,
   and `run -Heavy`) re-runs itself as `stile run --class <class> -- pwsh -NoProfile -File pg.ps1 <same
   arguments>` before taking a slot, so a queued build holds nothing while the host is loaded; stile's exit code is
   this run's. -Class urgent|normal|background (default normal; urgent for work that blocks the release queue)
@@ -172,7 +162,7 @@
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('lock-refresh', 'check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc', 'doctor', 'gc', 'run', 'new-worktree', 'remove-worktree')]
+    [ValidateSet('lock-refresh', 'check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc', 'doctor', 'gc', 'run', 'new-worktree', 'remove-worktree')]
     [string]$Mode,
     # conformance-test only and MANDATORY there; no default by design (see CLAUDE.md).
     [ValidateSet('local', 'all')][string]$Scope = '',
@@ -200,10 +190,10 @@ param(
     # build only, with -Package pg-cli: add `--features foma-tools`, the feature set release.yml builds pangloss with; without it the exe has no `screen` command.
     [switch]$ReleaseFeatures,
     [switch]$HygieneBootstrap,
-    # quick/test only: compile exactly what the mode would run and stop before running anything.
+    # test only: compile exactly what the mode would run and stop before running anything.
     [switch]$CompileOnly,
     [switch]$NoNextest,
-    # test only: run just the tests of crates changed since -AffectedBase (and the crates depending on them); shared paths fall back to the full suite.
+    # test only: run just the tests of crates changed since -AffectedBase (and the conformance package when it is built from one); shared paths fall back to the full suite.
     [switch]$Affected,
     [string]$AffectedBase = 'origin/main',
     # Stop at the first failing test. Off by default -- see the header block.
@@ -278,8 +268,8 @@ if ($Affected -and ($Mode -ne 'test' -or $Package -or $TestTarget -or $Filter)) 
     Write-Host '[pg] -Affected applies to plain -Mode test only (not with -Package, -TestTarget or -Filter).' -ForegroundColor Red
     exit 2
 }
-if ($CompileOnly -and $Mode -notin @('quick', 'test')) {
-    Write-Host '[pg] -CompileOnly applies to -Mode quick and -Mode test only.' -ForegroundColor Red
+if ($CompileOnly -and $Mode -ne 'test') {
+    Write-Host '[pg] -CompileOnly applies to -Mode test only.' -ForegroundColor Red
     exit 2
 }
 # FIRST thing after loading the library: every mode below resolves paths from the CWD-derived repo root.
@@ -487,13 +477,13 @@ if ($targetDir) { $env:CARGO_TARGET_DIR = $targetDir }
 $repoId = Get-RepoIdentity -RepoRoot $repoRoot
 
 # Warm path (_warm.ps1): a stamp holds gate verdicts only, never a test result; the runner always runs.
-$warmEligible = $IsLinux -and -not $inCi -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and -not $Affected -and $env:PANGLOSS_WARM -ne 'off' -and $env:PANGLOSS_FRESH_PROBE -ne 'off' -and (Get-Command stile -ErrorAction SilentlyContinue)
+$warmEligible = $IsLinux -and -not $inCi -and $Mode -in @('check', 'test') -and -not $HygieneBootstrap -and -not $Affected -and $env:PANGLOSS_WARM -ne 'off' -and $env:PANGLOSS_FRESH_PROBE -ne 'off' -and (Get-Command stile -ErrorAction SilentlyContinue)
 $warmProfile = if ($DebugProfile) { 'debug' } else { $script:TestOptProfile }
 $warmTargetDir = if ($targetDir) { $targetDir } else { Join-Path $rustRoot 'target' }
 $warmHit = $false
 $warmKey = $null
 # One content key serves both the per-worktree stamp and the cross-worktree gate store (fmt, hygiene, clippy verdicts).
-$storeEligible = $IsLinux -and -not $inCi -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release') -and -not $HygieneBootstrap -and $env:PANGLOSS_LINT_CACHE -ne 'off'
+$storeEligible = $IsLinux -and -not $inCi -and $Mode -in @('check', 'build', 'test', 'corpus-test', 'conformance-test', 'release') -and -not $HygieneBootstrap -and $env:PANGLOSS_LINT_CACHE -ne 'off'
 $contentKey = $null
 if ($warmEligible -or $storeEligible) { $contentKey = Get-WarmContentKey -RepoRoot $repoRoot -RustRoot $rustRoot }
 if (-not $contentKey -and $storeEligible) { Write-Host '[pg] gate store: no content key; every gate runs for real' }
@@ -605,7 +595,7 @@ if ($Mode -eq 'corpus-test') {
 
 # Not computed for build/release/gc/run: those modes never reach conformance_fixtures_gate, so even a fast-path Test-Path is an avoidable tax.
 $conformanceCheck = $null
-if ($Mode -eq 'quick' -or $Mode -eq 'test' -or $Mode -eq 'corpus-test' -or $Mode -eq 'doctor' -or ($Mode -eq 'conformance-test' -and $Scope -ne 'local')) {
+if ($Mode -eq 'test' -or $Mode -eq 'corpus-test' -or $Mode -eq 'doctor' -or ($Mode -eq 'conformance-test' -and $Scope -ne 'local')) {
     # -Scope local reads conformance-staging/** only, so it does not need the suite at all.
     $conformanceCheck = Sync-ConformanceSuite -RepoRoot $repoRoot
 }
@@ -718,7 +708,6 @@ $profileLabel = switch ($Mode) {
     'lock-refresh' { '<none -- offline lockfile refresh>' }
     'release' { 'release (fat LTO)' }
     'check' { if ($DebugProfile) { 'dev (check; no codegen, no linking)' } else { "$($script:TestOptProfile) (check; no codegen, no linking)" } }
-    'quick' { if ($DebugProfile) { 'dev' } else { $script:TestOptProfile } }
     'test' { if ($DebugProfile) { 'dev' } else { $script:TestOptProfile } }
     'corpus-test' { if ($DebugProfile) { 'dev' } else { $script:TestOptProfile } }
     'conformance-test' { if ($DebugProfile) { 'dev' } else { $script:TestOptProfile } }
@@ -741,7 +730,7 @@ else { Write-Preflight -Mode $Mode -Profile $profileLabel -RepoRoot $repoRoot -T
     -CorpusState $corpusState -ConformanceCheck $conformanceCheck `
     -MaxConcurrent $MaxConcurrent -Jobs $Jobs -JobsExplicit:$jobsExplicit `
     -JobsBudget $jobsBudget -MemoryPerJobGB $perJobMemGB `
-    -TestThreads $(if ($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) { $TestThreads } else { 0 }) `
+    -TestThreads $(if ($Mode -in @('test', 'corpus-test', 'conformance-test')) { $TestThreads } else { 0 }) `
     -TestThreadsBudget $testThreadsBudget -Priority $Priority -HostCgroupProof $linuxHostProof }
 
 if ($Mode -in $script:LocalProfileModes) {
@@ -787,14 +776,14 @@ if (-not $memCheck.Ok -and $Mode -notin @('gc', 'doctor')) {
     exit $script:ExitCodeLowMemory
 }
 
-if (-not $warmHit -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
+if (-not $warmHit -and $Mode -in @('check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
     Invoke-RustFmt -RustRoot $rustRoot
 }
 
 # Fatal in every compile mode: CI refuses the same tree. doctor reports it below; a stale native checker may bootstrap a nested build.
 if ($HygieneBootstrap) {
     Write-Host '[pg] hygiene preflight omitted only while compiling the checker itself.'
-} elseif (-not $warmHit -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
+} elseif (-not $warmHit -and $Mode -in @('check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
     if (Test-GateVerdict -ContentKey $gateKey -GateId (Get-GateId -Gate hygiene)) {
         Write-Host '[pg] comment hygiene: skipped -- an identical tree already passed it (PANGLOSS_LINT_CACHE=off to force).' -ForegroundColor Green
     } elseif (-not (Invoke-CommentHygieneReport -ToolRoot $PSScriptRoot)) {
@@ -806,7 +795,7 @@ if ($HygieneBootstrap) {
 }
 
 # Fatal in every compile mode: CI's lint job runs the same line-count ratchet (#975). In-process and cheap, so no verdict cache.
-if (-not $HygieneBootstrap -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
+if (-not $HygieneBootstrap -and $Mode -in @('check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
     & (Join-Path $PSScriptRoot 'oversized-gate.ps1') -RepoRoot $repoRoot
     if ($LASTEXITCODE -ne 0) {
         Write-Host '[pg] refused BEFORE starting cargo: fix the oversized-file violations above (rust/tools/oversized-gate.ps1, allowlist rust/tools/oversized-files.txt).' -ForegroundColor Red
@@ -827,7 +816,7 @@ if ($Mode -eq 'corpus-test' -and -not $corpusState.Ok) {
 }
 
 # Same fail-closed shape as the corpus-missing gate above: conformance_fixtures_gate is part of the ordinary suite.
-if (($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) -and $conformanceCheck -and -not $conformanceCheck.Ok) {
+if (($Mode -in @('test', 'corpus-test', 'conformance-test')) -and $conformanceCheck -and -not $conformanceCheck.Ok) {
     Write-Host "[pg] conformance suite unavailable BEFORE starting cargo: $($conformanceCheck.Detail)" -ForegroundColor Red
     if ($conformanceCheck.RecoveryCommand) {
         Write-Host "[pg] recovery: $($conformanceCheck.RecoveryCommand)  (or: pwsh -File rust\tools\conformance.ps1)" -ForegroundColor Yellow
@@ -1007,8 +996,8 @@ if ($Mode -eq 'gc') {
 if ($Mode -ne 'run') {
 
 # build / test / corpus-test / release all run cargo from here.
-$useNextest = ($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) -and (-not $NoNextest) -and (Get-Command cargo-nextest -ErrorAction SilentlyContinue)
-if (($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) -and -not $useNextest) {
+$useNextest = ($Mode -in @('test', 'corpus-test', 'conformance-test')) -and (-not $NoNextest) -and (Get-Command cargo-nextest -ErrorAction SilentlyContinue)
+if (($Mode -in @('test', 'corpus-test', 'conformance-test')) -and -not $useNextest) {
     if ($NoNextest) { Write-Host '[pg] -NoNextest: running plain `cargo test`.' -ForegroundColor DarkGray }
     else { Write-Host '[pg] cargo-nextest is not installed; falling back to plain `cargo test` (slower, no per-test timeout). Install: see "Testing" in rust/README.md.' -ForegroundColor Yellow }
 }
@@ -1025,8 +1014,6 @@ if ($TestTarget -and $Package) {
         $harnessModule = $absorbed.Module
     }
 }
-$doctestPackages = @()
-$doctestScoped = $false
 if ($Affected) {
     try {
         $wsPackages = @(Get-WorkspacePackages -RustRoot $rustRoot -RepoRoot $repoRoot)
@@ -1041,17 +1028,14 @@ if ($Affected) {
         Write-Host "[pg] -Affected: no Rust crate changed since $AffectedBase; nothing to run." -ForegroundColor Green
         exit 0
     } elseif ($affScope) {
-        Write-Host "[pg] -Affected: changed $($affScope.Changed -join ', '); testing $($affScope.Closure.Count) crate(s) via rdeps." -ForegroundColor Cyan
-        if ($useNextest) {
-            $ExtraArgs = @($ExtraArgs) + @('-E', (($affScope.Changed | ForEach-Object { "rdeps($_)" }) -join ' | '))
-            $doctestScoped = $true
-            $doctestPackages = @($wsPackages | Where-Object { $affScope.Closure -contains $_.Name -and $_.HasDoctests } | ForEach-Object { $_.Name })
-        } else {
-            Write-Host '[pg] -Affected needs nextest; running the full suite.' -ForegroundColor Yellow
-        }
+        Write-Host "[pg] -Affected: changed $($affScope.Changed -join ', '); testing $($affScope.Test -join ', ')." -ForegroundColor Cyan
+        $callerArgs = @($ExtraArgs).Count
+        $ExtraArgs = @($ExtraArgs) + @($affScope.Test | ForEach-Object { '-p'; $_ })
+        # A changed crate may have no tests of its own, which nextest otherwise reports as a failure; a caller's own filter matching nothing must still fail.
+        if ($useNextest -and $callerArgs -eq 0) { $ExtraArgs += '--no-tests=warn' }
     }
 }
-if ($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) {
+if ($Mode -in @('test', 'corpus-test', 'conformance-test')) {
     $testInvocation = Get-CargoTestInvocation -Mode $Mode -UseNextest:$useNextest -DebugProfile:$DebugProfile `
         -TestThreads $TestThreads -Package $Package -TestTarget $TestTarget -Filter $Filter `
         -FailFast:$FailFast -HarnessModule $harnessModule -ExtraArgs $ExtraArgs
@@ -1096,7 +1080,7 @@ if ($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) {
 $lintArgs = $null
 # A build's lint verdict does not depend on its output profile, so it lints where check and test already built the dependencies.
 $lintProfile = if ($Mode -eq 'build') { (Get-PgTestProfile -Mode 'check' -IsLinuxHost ([bool]$IsLinux) -InCi $inCi -DebugProfile ([bool]$DebugProfile) -Override "$env:PANGLOSS_TEST_PROFILE").Profile } else { '' }
-if ($Mode -in @('quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release') -and -not $HygieneBootstrap) {
+if ($Mode -in @('build', 'test', 'corpus-test', 'conformance-test', 'release') -and -not $HygieneBootstrap) {
     $lintArgs = @(Get-ClippyInvocation -Package $Package -DebugProfile:$DebugProfile -ProfileName $lintProfile -ExtraArgs @((Split-CargoFeatureArgs -ExtraArgs $ExtraArgs).CargoArgs))
 }
 
@@ -1105,7 +1089,7 @@ if ($Mode -in @('quick', 'build', 'test', 'corpus-test', 'conformance-test', 're
 if ($Mode -eq 'corpus-test') { $env:PANGLOSS_CORPUS_REQUIRED = '1' }
 
 # 'test'/'corpus-test' claim 'all' HERE, not as a library default, so the claim is visible and printed.
-if ($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) {
+if ($Mode -in @('test', 'corpus-test', 'conformance-test')) {
     $claimedScope = if ($Mode -eq 'conformance-test') { $Scope } else { 'all' }
     $env:PANGLOSS_CONFORMANCE_SCOPE = $claimedScope
     Write-Host "[pg] conformance scope: $claimedScope" -ForegroundColor DarkCyan
@@ -1143,7 +1127,7 @@ $freshTree = $false
 if ($warmHit) {
     $freshTree = $true
     $lintArgs = $null
-} elseif ($IsLinux -and -not $inCi -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
+} elseif ($IsLinux -and -not $inCi -and $Mode -in @('check', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
     $probeCommands = if ($Mode -eq 'check') { @(,$cargoArgs; if ($ciLintArgs) { ,$ciLintArgs }; ,@(Get-CompileOnlyArgs -CargoArgs $guardArgs)) } elseif ($lintArgs) { @(,$lintArgs; ,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) } else { @(,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) }
     $freshTree = Test-FreshBuildTree -Commands $probeCommands -WorkingDirectory $rustRoot
     if ($freshTree) { $lintArgs = $null; Save-PgWarmStamp -ExitCodes @(0) }
@@ -1154,7 +1138,7 @@ $slotPool = if ($Mode -eq 'run' -and -not $Heavy) { 'run' } else { 'build' }
 $slotLimit = if ($slotPool -eq 'run') { $runSlots } else { $MaxConcurrent }
 $script:CurrentPgMode = $Mode
 # Heavy modes re-run themselves under `stile run` before taking a slot, after every refusal above so a refused run never waits.
-if (-not $freshTree -and ($Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc') -or ($Mode -eq 'run' -and $Heavy))) {
+if (-not $freshTree -and ($Mode -in @('check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc') -or ($Mode -eq 'run' -and $Heavy))) {
     $wrapped = Invoke-PgUnderStileRun -Bound $PSBoundParameters -Mode $Mode -Class $Class
     if ($null -ne $wrapped) { exit $wrapped }
 }
@@ -1209,7 +1193,7 @@ try {
         if ($lintCode -eq 0 -and $lintGate) { Save-GateVerdict -GateId $lintGate }
     }
     # No compile-only step follows on a fresh tree, so the lint gate is all the build there is; the runner below is the test half.
-    if ($Mode -in @('quick', 'test', 'conformance-test') -and $freshTree -and -not $CompileOnly) { $script:PgBuildMark = $script:PgTryClock.Elapsed.TotalSeconds }
+    if ($Mode -in @('test', 'conformance-test') -and $freshTree -and -not $CompileOnly) { $script:PgBuildMark = $script:PgTryClock.Elapsed.TotalSeconds }
     if ($lintCode -ne 0) {
         Write-Host "[pg] lint gate FAILED (cargo exit $lintCode): fix the clippy errors above before $Mode runs. It is the same command CI's clippy job runs." -ForegroundColor Red
         $code = $script:ExitCodeLint
@@ -1289,7 +1273,7 @@ try {
             Priority = $Priority
         }
         if ($null -ne $linuxHostProof) { $invokeArgs['HostCgroupProof'] = $linuxHostProof }
-        if ($Mode -in @('quick', 'test', 'conformance-test') -and (-not $freshTree -or $CompileOnly)) {
+        if ($Mode -in @('test', 'conformance-test') -and (-not $freshTree -or $CompileOnly)) {
             # Tests run in the run pool: a long test run is test-thread CPU and must not pin a build slot.
             $compileInvoke = $invokeArgs.Clone()
             $compileInvoke['CmdArgs'] = @(Get-CompileOnlyArgs -CargoArgs $cargoArgs)
@@ -1327,7 +1311,7 @@ try {
             }
         } else {
             $enterBlocked = $false
-            if ($Mode -in @('quick', 'test', 'conformance-test')) {
+            if ($Mode -in @('test', 'conformance-test')) {
                 $entered = Enter-PgRunTempRoot -UseSccache:$usedSccache
                 $previousTmpDir = $entered.PreviousTmpDir
                 $runTempRoot = $entered.Root
@@ -1360,16 +1344,15 @@ try {
         # nextest does not run doctests; without this step they would silently stop being tested.
         if ($code -eq 0 -and $useNextest -and $Mode -eq 'test' -and -not $TestTarget -and -not $CompileOnly) {
             $skipDoc = $false
-            if ($doctestScoped -and $doctestPackages.Count -eq 0) { $skipDoc = $true }
             $docArgs = $null
-            if (-not $skipDoc -and $Package -and $Filter -and -not $doctestScoped -and (Test-DoctestsCannotMatch -Filter $Filter -CrateDir (Join-Path $rustRoot "crates/$Package"))) {
+            if (-not $skipDoc -and $Package -and $Filter -and (Test-DoctestsCannotMatch -Filter $Filter -CrateDir (Join-Path $rustRoot "crates/$Package"))) {
                 $skipDoc = $true
                 Write-Host "[pg] doctests skipped: '$Filter' appears in no file of $Package, so no doctest name can match (PANGLOSS_DOCTEST_SKIP=off runs them)." -ForegroundColor DarkGray
             }
             if (-not $skipDoc) {
                 $docWs = @(Get-WorkspacePackages -RustRoot $rustRoot -RepoRoot $repoRoot)
                 $docArgs = Get-DoctestInvocation -DebugProfile:$DebugProfile -TestThreads $TestThreads `
-                    -Package $Package -Packages $doctestPackages -Filter $Filter -FailFast:$FailFast -ExtraArgs $ExtraArgs -WorkspacePackages $docWs
+                    -Package $Package -Filter $Filter -FailFast:$FailFast -ExtraArgs $ExtraArgs -WorkspacePackages $docWs
                 if ($null -eq $docArgs) {
                     $skipDoc = $true
                     $scoped = (Get-ExplicitPackageNames -Package $Package -ExtraArgs $ExtraArgs) -join ', '
@@ -1426,7 +1409,7 @@ try {
             }
         }
     }
-    if ($code -eq 0 -and -not $writes -and -not $CompileOnly -and $Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) {
+    if ($code -eq 0 -and -not $writes -and -not $CompileOnly -and $Mode -in @('test', 'corpus-test', 'conformance-test')) {
         Write-Host "[pg] the tests' disk writes were not measured, so the $(Format-PgBytes $script:PgDiskWriteLimitBytes) limit was not checked (no RAM temp root here, or a cargo target runner is already set)." -ForegroundColor Yellow
     }
     $code = Resolve-PgTestExitCode -Code $code -CapState $capState

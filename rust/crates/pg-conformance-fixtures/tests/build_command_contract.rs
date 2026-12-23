@@ -49,19 +49,18 @@ fn agents_md_and_claude_md_mandate_the_managed_build_entry_point() {
     }
 }
 
-/// The managed scripts must declare `PositionalBinding = $false`: PowerShell otherwise binds a stray cargo flag to whichever positional parameter is free instead of passing it through, silently discarding an argument that changes what runs. Text pin only — no real cargo invocation is run here.
+/// The managed script must declare `PositionalBinding = $false`: PowerShell otherwise binds a stray cargo flag to whichever positional parameter is free instead of passing it through, silently discarding an argument that changes what runs. Text pin only — no real cargo invocation is run here.
 #[test]
-fn managed_build_scripts_refuse_positional_binding() {
-    for script in ["pg.ps1", "build.ps1", "test.ps1"] {
-        let path = repo_root().join("rust/tools").join(script);
-        let text = std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-        let normalized = text.replace(' ', "");
-        assert!(
-            normalized.contains("[CmdletBinding(PositionalBinding=$false)]"),
-            "{script} must declare [CmdletBinding(PositionalBinding = $false)] so an unrecognized \
-             flag reaches cargo or fails loudly, instead of being absorbed as some other \
-             parameter's value"
-        );
-    }
+fn the_managed_build_script_refuses_positional_binding() {
+    let script = "pg.ps1";
+    let path = repo_root().join("rust/tools").join(script);
+    let text =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let normalized = text.replace(' ', "");
+    assert!(
+        normalized.contains("[CmdletBinding(PositionalBinding=$false)]"),
+        "{script} must declare [CmdletBinding(PositionalBinding = $false)] so an unrecognized \
+         flag reaches cargo or fails loudly, instead of being absorbed as some other \
+         parameter's value"
+    );
 }

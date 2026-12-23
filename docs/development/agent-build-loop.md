@@ -40,33 +40,7 @@ them with the table in `rust/crates/pg-repo-guards/tests/cost_bounds.rs`
 and passes; lower a bound when you make a saving. A `.rs` file under a crate's `tests/` that no program includes fails:
 add a `#[path = "../name.rs"] mod name;` to a file in `tests/harnesses/`.
 
-## Classify before retrying
-
-`helper_unknown_error: setup refresh had errors` occurs before PowerShell starts. It is a workspace
-launcher failure, not a Cargo, test, or repository failure. Retry the exact command once with the
-execution tool's `require_escalated` sandbox permission. Give delegated agents that recovery in
-their task. If the escalated retry also fails, run the diagnostic itself with the execution tool's
-`require_escalated` permission. This read-only diagnosis needs access to the sandbox logs:
-
-```powershell
-pwsh -NoProfile -File rust/tools/sandbox-refresh-diagnostic.ps1
-```
-
-The diagnostic selects the newest `sandbox*.log` under `.codex/.sandbox` and reports the latest
-direct runtime read/execute validation path, its character count, and a classification. Pass
-`-CodexRoot <path>` or `-LogPath <path>` to inspect a fixture or a specific log. It only reads log
-data and never moves or deletes files.
-
-If the result identifies a long generated CUA Node pnpm cache path, verify the exact target exists,
-is one hash-named cache entry, and has the same ACL as its parent; also confirm the entry is idle and
-that neither the source nor quarantine parent chain contains a reparse point. Recheck those facts
-immediately before moving the entry, because the diagnostic cannot prevent a later filesystem change.
-Create a quarantine directory under `.codex/tmp`, then use the reported `Move-Item` command yourself
-to move only that one directory outside the runtime tree. Keep it for recovery and do not delete it
-or any parent directory. After the move, verify that a normal sandboxed command and an
-`apply_patch` operation both work. If either still fails, move the quarantined directory back to
-its original path and report the launcher failure with the diagnostic output. Do not start another
-build or change a code hypothesis before resolving the pre-launch failure.
+## Before retrying
 
 When a command returns a running session or times out after launch, inspect its Cargo, rustc,
 linker, and slot descendants before retrying. A timeout never authorizes a duplicate build.
@@ -82,7 +56,7 @@ wait or use an isolated server; do not disrupt the shared daemon. Preserve cache
 experiment explicitly requires eviction, and distinguish a warm Cargo target (zero compiler calls)
 from an sccache hit.
 
-A test run (`-Mode quick|test|conformance-test`) holds a build slot only while it compiles
+A test run (`-Mode test|conformance-test`) holds a build slot only while it compiles
 (`cargo nextest run --no-run`), then takes a run-pool slot for the tests, so a long fuzz or `-Full` run does not
 pin one of the two build slots; the doctest step runs under the run slot too. Heavy modes re-run themselves under `stile run --class <class> --name pg-<Mode>` (`-Class`, default normal). Do not wrap `pg.ps1` in `stile run` yourself: stile then records the run under the wrapper's name (`pwsh`), and `pg.ps1` can only say so. The wrap waits for host load, memory and the disk floor; free disk by hand with `pg.ps1 -Mode gc -Apply -DiskOnly -StaleWorktreeDays 2`. `-DiskOnly` deletes target-directory build output, plus `rust/target` of idle worktrees
 with no process inside; it reaps no process or slot holder and removes no worktree. It prints each idle worktree with
@@ -177,13 +151,13 @@ Each run also appends one JSON line (mode, worktree, HEAD, admit wait, slot wait
 
 ## Fast paths, profiles, and escape hatches
 
-- **Local inner loop (Linux, not CI):** `check`/`quick`/`test`/`corpus-test`/`conformance-test` build with `pg-test-local` (non-incremental, `opt-level = 1`, deps at `3`); `build`/`release`/`doc`/`run` keep their profiles. CI and Windows keep `pg-test-opt`.
+- **Local inner loop (Linux, not CI):** `check`/`test`/`corpus-test`/`conformance-test` build with `pg-test-local` (non-incremental, `opt-level = 1`, deps at `3`); `build`/`release`/`doc`/`run` keep their profiles. CI and Windows keep `pg-test-opt`.
 - **No debug info in local tests (#1561):** `pg-test-local` builds with `debug = false`, which keeps relinks small. A panic still names its file and line (`panicked at crates/...:12:5`), and a backtrace still names its functions. When the backtrace frames need line numbers too, set one variable for the run: `CARGO_PROFILE_PG_TEST_LOCAL_DEBUG=line-tables-only pwsh -NoProfile -File rust/tools/pg.ps1 -Mode test -Package <package>` with `RUST_BACKTRACE=1`. It builds separate copies of the workspace crates, so the first such run compiles them again and the default build stays usable afterwards.
 - **Fresh fast path:** before admit, `pg.ps1` probes clippy and the compile-only step with a refusing rustc wrapper; if nothing would compile it skips admit and the build slot (`[pg] fresh: ...`).
 - **Stable path:** with `bwrap`, those modes run cargo with the worktree mounted at `~/.cache/pangloss/stable-worktree`, so sccache hits across worktrees. A path under it in build output means the same path under your worktree.
-- **Warm no-op path (Linux, not CI; `check`/`quick`/`test`):** a stamp in `~/.cache/pangloss/warm` records that this exact tree (git tree plus content hash of dirty and untracked files, toolchain, flags, profile, package) passed rustfmt, comment hygiene, and clippy and had nothing to compile. A repeat run skips those, the probe, and the verbose preflight and goes straight to the test runner, which always runs; cargo still decides freshness, and a changed `deps`/`.fingerprint` write time is a miss. The doctest step is skipped only when the filter is an identifier found in no library path and in no library file with a code fence. An uncontended run/build slot is taken without the holder listing.
+- **Warm no-op path (Linux, not CI; `check`/`test`):** a stamp in `~/.cache/pangloss/warm` records that this exact tree (git tree plus content hash of dirty and untracked files, toolchain, flags, profile, package) passed rustfmt, comment hygiene, and clippy and had nothing to compile. A repeat run skips those, the probe, and the verbose preflight and goes straight to the test runner, which always runs; cargo still decides freshness, and a changed `deps`/`.fingerprint` write time is a miss. The doctest step is skipped only when the filter is an identifier found in no library path and in no library file with a code fence. An uncontended run/build slot is taken without the holder listing.
 - **Gate store (Linux, not CI):** the same content key (git tree, dirty and submodule content, every cargo config from the rust root up and in `CARGO_HOME`, all `CARGO_*`/`RUSTC*`/`RUSTFLAGS*`/`RUSTDOC*`/`RUSTUP_*`/`CLIPPY_*`/`PANGLOSS_*` env minus bookkeeping, rustc and clippy versions) names one file per passed gate in `~/.cache/pangloss/gates` (rustfmt, comment hygiene, each clippy command). A new worktree at an already-checked tree skips those gates. Only passes are recorded, only if the tree is unchanged when the gate finishes; tests are never cached. Gitignored or generated files that clippy reads (`include_str!` of an ignored file) are not in the key; `PANGLOSS_LINT_CACHE=off` forces a real run.
-- **Run temp root (Linux):** `quick`/`test`/`conformance-test` run with `TMPDIR` set to one `pg-run-<pid>-*` directory that is removed afterwards. Where `/dev/shm` is a tmpfs and the run is not in CI, the directory is there, so test temp files stay in RAM; elsewhere (CI, Windows) it is on disk as before, and the run says so in one line.
+- **Run temp root (Linux):** `test`/`conformance-test` run with `TMPDIR` set to one `pg-run-<pid>-*` directory that is removed afterwards. Where `/dev/shm` is a tmpfs and the run is not in CI, the directory is there, so test temp files stay in RAM; elsewhere (CI, Windows) it is on disk as before, and the run says so in one line.
   - Cap: 96 MB per run (`PANGLOSS_TEST_TMP_CAP_MB`). A run that passes it is stopped and exits 46. A full test run peaks at about 33 MB.
   - Admission: before a run starts, every live run is counted as if it will fill its cap; the run needs its own cap plus 4 GB of available RAM, the same cap free in the tmpfs, and, under a memory limit (a pane's or `stile run --memory-max`), the cap plus 2 GB left under it: the temp files count against that limit. A run whose processes the kernel kills for memory says so; after an exit 137 the next run removes what was left in RAM. It waits up to 600 s (`PANGLOSS_TEST_TMP_WAIT_SECONDS`), then exits 46. It never moves to disk on its own.
   - A killed run's directory is swept, in tmpfs and on disk, by the next run.
