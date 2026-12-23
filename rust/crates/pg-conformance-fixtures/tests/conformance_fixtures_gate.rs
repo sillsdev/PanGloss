@@ -1,13 +1,12 @@
 //! Replays discovered upstream and staged conformance fixtures against HC-Rust.
 
 use pg_conformance_fixtures::{
-    all_staged_fixtures, assert_matches_oracle, claimed_scope, discover,
-    divergence_doc_row_violations, divergence_docs, graduation_guard_violations,
-    known_divergences_path, pangloss_expectation_for, pangloss_expectation_violations,
-    parse_pangloss_expectations, parse_upstream_baseline, replay_against_oracle,
-    replay_fixture_runs, require_fixture, rows_for_case, staging_root, staging_upstream_violations,
-    suite_reference_defect_rows, suite_root, ungraded_reference_defect_rows, ConformanceScope,
-    Root, WordsYaml,
+    all_staged_fixtures, claimed_scope, discover, divergence_doc_row_violations, divergence_docs,
+    graduation_guard_violations, known_divergences_path, pangloss_expectation_for,
+    pangloss_expectation_violations, parse_pangloss_expectations, parse_upstream_baseline,
+    replay_against_oracle, replay_fixture_runs, require_fixture, rows_for_case, staging_root,
+    staging_upstream_violations, suite_reference_defect_rows, suite_root,
+    ungraded_reference_defect_rows, ConformanceScope, Root, WordsYaml,
 };
 use pg_parse::Morpher;
 
@@ -294,28 +293,6 @@ fn strrep_rewrite_preserves_literal_identity_and_rejects_vacuous_unapplication()
         }
     }
 }
-
-macro_rules! quantified_alpha_fixture {
-    ($test:ident, $fixture:literal, $rows:literal) => {
-        #[test]
-        fn $test() {
-            let fixture = require_fixture("edge-cases", $fixture);
-            let grammar =
-                std::sync::Arc::new(pg_grammar::load(&fixture.load_grammar_xml()).unwrap());
-            let morpher = Morpher::new(grammar.clone(), usize::MAX);
-            assert_eq!(
-                assert_matches_oracle(&fixture.label(), &fixture.load_words_yaml(), &morpher),
-                $rows
-            );
-        }
-    };
-}
-
-quantified_alpha_fixture!(
-    nullable_disagree_bounded_ltr_left,
-    "nullable-disagree-bounded-ltr-left",
-    568
-);
 
 /// A grade means something only against the suite `conformance.commit` names; a stale checkout grades other fixtures. A suite given by `SUITE_ENV` is not pinned.
 #[test]
@@ -865,20 +842,6 @@ fn alpha_bindings_subsume_both_environment_sides_and_targets() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-fn mpr_wide_inventory_replays_all_csharp_statuses_and_signatures() {
-    let fixture = require_fixture("edge-cases", "mpr-wide-inflection-classes");
-    let words = fixture.load_words_yaml();
-    assert_eq!(words.words.len(), 74);
-    assert!(words.skip_in_generic_replay().is_none());
-    let grammar = std::sync::Arc::new(fixture.load_grammar_with_settings(&words.morpher));
-    let morpher = Morpher::new(grammar.clone(), usize::MAX);
-    assert_eq!(
-        assert_matches_oracle(&fixture.label(), &words, &morpher),
-        74
-    );
 }
 
 #[test]
