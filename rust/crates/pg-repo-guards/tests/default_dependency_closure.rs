@@ -3,8 +3,8 @@ use std::process::Command;
 
 #[test]
 fn default_workspace_dependency_closure_keeps_pg_fst_without_whole_grammar_foma() {
-    let cli_manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let rust_root = cli_manifest.parent().unwrap().parent().unwrap();
+    let crate_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let rust_root = crate_dir.parent().unwrap().parent().unwrap();
     let metadata = Command::new("cargo")
         .args([
             "metadata",

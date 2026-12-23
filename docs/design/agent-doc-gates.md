@@ -6,7 +6,7 @@ name a branch `.gitmodules` does not, bugs narrated in the present tense whose f
 deleted, and — in one skill — five instructions to run bare Cargo that the repo's own `PreToolUse`
 hook refuses. The skills are about four times the size of CLAUDE.md, so they are in scope too.
 
-Three test gates in `pg-cli` hold the properties that prose cannot hold for itself.
+Three test gates in `pg-repo-guards` hold the properties that prose cannot hold for itself.
 
 ## `agent_docs_resolve_gate` — every path an agent doc names must exist
 

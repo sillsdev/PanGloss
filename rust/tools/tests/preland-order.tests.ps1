@@ -27,7 +27,7 @@ $stubPg = $stubCommon + @'
 
 $line = $args -join ' '
 $name = if ($line -match '-Mode check') { 'clippy' }
-elseif ($line -match 'source_guards') { 'source-guards' }
+elseif ($line -match 'pg-repo-guards') { 'source-guards' }
 elseif ($line -match 'stats_manifest_roundtrip') { 'stats-manifest' }
 elseif ($line -match 'motif_contract') { 'motif-contract' }
 elseif ($line -match '-DebugProfile') { 'wasm-api' }

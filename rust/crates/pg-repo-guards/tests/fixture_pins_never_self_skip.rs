@@ -191,21 +191,31 @@ fn the_predicates_catch_the_real_shapes_and_spare_the_legitimate_ones() {
 #[test]
 fn prerelease_fixture_guard_scans_nested_unit_tests() {
     let found = test_files();
-    for relative in [
-        "rust/crates/pg-service/src/rich_trace/tests.rs",
-        "rust/crates/pg-service/src/rich_trace/tests/prerelease_evidence_tests.rs",
-        "rust/crates/pg-cli/tests/fixture_pins_never_self_skip.rs",
-    ] {
-        let path = repo_root().join(relative);
-        if path.file_name().is_some_and(|name| name == SELF) {
-            assert!(
-                !found.contains(&path),
-                "the guard must exclude its own pattern examples"
-            );
-        } else {
-            assert!(found.contains(&path), "guard missed {}", path.display());
-        }
-    }
+    // Shapes, not named files: this crate depends on none of the crates it scans.
+    let nested: Vec<Vec<String>> = found
+        .iter()
+        .filter_map(|path| path.strip_prefix(repo_root().join("rust/crates")).ok())
+        .map(|path| {
+            path.iter()
+                .map(|part| part.to_string_lossy().into())
+                .collect()
+        })
+        .filter(|parts: &Vec<String>| parts.len() > 3 && parts[1] == "src")
+        .collect();
+    assert!(
+        nested
+            .iter()
+            .any(|parts| parts.last().unwrap() == "tests.rs"),
+        "guard missed a nested `tests.rs`"
+    );
+    assert!(
+        nested.iter().any(|parts| parts[parts.len() - 2] == "tests"),
+        "guard missed a file in a nested `tests` directory"
+    );
+    assert!(
+        !found.iter().any(|path| path.ends_with(SELF)),
+        "the guard must exclude its own pattern examples"
+    );
 }
 
 #[test]

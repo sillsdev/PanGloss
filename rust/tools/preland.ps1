@@ -1251,7 +1251,7 @@ if (Add-ReusedPass 'ci-doc-gate') {
 $sw = [Diagnostics.Stopwatch]::StartNew()
 if (Add-ReusedPass 'source-guards') {
 } elseif ($compiles) {
-    $guards = Invoke-PrelandPg -PgArgs @('-Mode', 'test', '-Package', 'pg-cli', '-TestTarget', 'source_guards')
+    $guards = Invoke-PrelandPg -PgArgs @('-Mode', 'test', '-Package', 'pg-repo-guards')
     Add-PgResult 'source-guards' $guards $sw.Elapsed.TotalSeconds "CI source and dependency guards exit $($guards.ExitCode)"
 } else {
     Add-Result 'source-guards' $notRunStatus 0 "not attempted: $notRunCause"

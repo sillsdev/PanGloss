@@ -131,6 +131,8 @@ mod without_rules;
 #[path = "../wide_table_segment_identity.rs"]
 mod wide_table_segment_identity;
 
+#[path = "../engine_inputs_gate.rs"]
+mod engine_inputs_gate;
 #[path = "../error_documents_cli.rs"]
 mod error_documents_cli;
 #[path = "../usage_errors_cli.rs"]

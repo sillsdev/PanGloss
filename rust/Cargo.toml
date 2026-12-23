@@ -35,6 +35,7 @@ members = [
     "crates/pg-stats",
     "crates/pg-facts",
     "crates/pg-xample-oracle",
+    "crates/pg-repo-guards",
 ]
 # Keep the native runtime as the workspace's default build; compiler research crates remain explicit.
 default-members = [
@@ -68,6 +69,7 @@ default-members = [
     "crates/pg-stats",
     "crates/pg-facts",
     "crates/pg-xample-oracle",
+    "crates/pg-repo-guards",
 ]
 
 # Doc-comment link integrity. `broken_intra_doc_links` only WARNS by default, and a warning nobody
