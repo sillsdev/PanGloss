@@ -52,7 +52,7 @@ jobs:
           workspaces: rust
       # Same profile as the `test` job, for the same reason: unoptimized, this suite does not finish.
       # nextest, one process per test: some tests refuse to run without it.
-      - run: cargo llvm-cov nextest --workspace --cargo-profile pg-test-opt --no-fail-fast --lcov --output-path lcov.info
+      - run: cargo llvm-cov nextest --workspace --no-fail-fast --lcov --output-path lcov.info
       - uses: codecov/codecov-action@v4
         with:
           files: rust/lcov.info

@@ -89,8 +89,7 @@ Test-Case 'the CI feature-set clippy is read from rust-gates.yml, not copied' {
     $ciLine = [regex]::Match($gates, '(?m)^\s*run:\s*(cargo clippy -p .+)$').Groups[1].Value
     Assert-True $ciLine 'rust-gates.yml must contain the feature-set clippy line'
     $ciTokens = @($ciLine -split '\s+' | Select-Object -Skip 1)
-    $without = @($inv | Where-Object { $_ -ne '--profile' -and $_ -ne $script:TestOptProfile -and $_ -ne 'pg-test-opt' })
-    Assert-Equal ($ciTokens -join ' ') ($without -join ' ') 'the local command must be the workflow command plus only the profile'
+    Assert-Equal ($ciTokens -join ' ') ($inv -join ' ') 'the local command must be the workflow command'
     Assert-True ($inv -join ' ' -match 'pg-foma/examples') 'the pg-foma examples feature must be linted'
     Assert-Equal 'warnings' $inv[-1] 'warnings must be denied, last'
 }
@@ -132,13 +131,6 @@ Test-Case 'the merge queue runs the FST tests and the C# suite that no local ste
     Assert-True ($ci -match "run_fst: \$\{\{ [^}]*needs\.changes\.outputs\.fst == 'true'") 'the FST job must follow the changes job fst output'
     Assert-True ($ci -match '\[\[ "\$EVENT" == merge_group \]\] && fst=true') 'the merge queue must run the FST job for any diff that is not skipped by a preflight rule'
     Assert-True (Test-Path (Join-Path $PSScriptRoot '..\..\crates\pg-analyzer\tests\wordmaker_parity.rs')) 'wordmaker_parity is an ordinary pg-analyzer test, which CI nextest runs'
-}
-
-Test-Case 'a named profile wins over the mode''s profile, and -Mode build lints in the test profile' {
-    $lint = @(Get-ClippyInvocation -ProfileName 'pg-test-local' -ExamplePackages @())
-    Assert-Equal 'pg-test-local' $lint[([array]::IndexOf($lint, '--profile') + 1)]
-    Assert-True ($pgScript -match "\`$lintProfile = if \(\`$Mode -eq 'build'\) \{ \(Get-PgTestProfile -Mode 'check'") 'build mode must lint in the profile check uses'
-    Assert-True ($pgScript -match '-ProfileName \$lintProfile ') 'the lint gate must be given that profile'
 }
 
 Test-Case 'the Linux script tests run for a change to any file a script test reads' {

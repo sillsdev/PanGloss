@@ -13,7 +13,7 @@
 # Usage: rust/tools/run-conformance.sh [--include-pathological] [--skip-build] [--tree=<subdir>]
 #
 # `PANGLOSS_BIN=<path>` grades that `pangloss` binary instead of building a release one: the `build + test`
-# job passes the pg-test-opt binary nextest already compiled, saving the separate release build. The driver is
+# job passes the dev-profile binary nextest already compiled, saving the separate release build. The driver is
 # still built. `--tree=stress` grades conformance/stress (the slow-by-design trees fpc runs with
 # --include-pathological in its own CI) instead of the whole suite; the nightly workflow uses both.
 #

@@ -27,12 +27,10 @@
                   revealed. Uses the same profile as `test`.
                   -CompileOnly (test): compile exactly what the mode would run and run nothing.
     build        cargo build. --release unless -DebugProfile ("build" does not imply a dev
-                  profile). -TestOptBuild builds with pg-test-opt instead, sharing check/test's
-                  artifacts.
+                  profile).
                   -ReleaseFeatures (with -Package pg-cli) adds --features foma-tools, as release.yml builds; the exe then lists `screen` in `--describe`.
-    test          the fast suite, built with the pg-test-opt profile (release-derived, thin/no
-                  LTO -- see rust/Cargo.toml's comment) instead of full release, unless
-                  -DebugProfile. Prefers cargo-nextest when installed.
+    test          the fast suite, built with the dev profile (rust/Cargo.toml).
+                  Prefers cargo-nextest when installed.
                   Refuses BEFORE cargo starts (exit $script:ExitCodeConformanceSuiteMissing,
                   18) if `conformance/` can't be brought to the commit named in `conformance.commit` --
                   conformance_fixtures_gate is part of this ordinary suite, not #[ignore]d, so a
@@ -185,8 +183,6 @@ param(
     # `run` only. Without it the child's stdout goes to the inherited console, where an outer PowerShell `*>` captures NOTHING -- two long censuses lost their entire output that way. Live console output is what you give up by passing it.
     [string]$RunCaptureStdout = '',
     [switch]$DebugProfile,
-    # build only: the pg-test-opt profile that check and test use, instead of fat-LTO --release.
-    [switch]$TestOptBuild,
     # build only, with -Package pg-cli: add `--features foma-tools`, the feature set release.yml builds pangloss with; without it the exe has no `screen` command.
     [switch]$ReleaseFeatures,
     [switch]$HygieneBootstrap,
@@ -260,8 +256,8 @@ if ($ReleaseFeatures -and ($Mode -ne 'build' -or $Package -ne 'pg-cli')) {
     Write-Host '[pg] -ReleaseFeatures applies to -Mode build -Package pg-cli only.' -ForegroundColor Red
     exit 2
 }
-if ($TestOptBuild -and ($Mode -ne 'build' -or $DebugProfile)) {
-    Write-Host '[pg] -TestOptBuild applies to -Mode build only, and not with -DebugProfile.' -ForegroundColor Red
+if ($DebugProfile -and $Mode -notin @('build', 'run')) {
+    Write-Host '[pg] -DebugProfile applies to -Mode build and run only; every other mode already uses the dev profile.' -ForegroundColor Red
     exit 2
 }
 if ($Affected -and ($Mode -ne 'test' -or $Package -or $TestTarget -or $Filter)) {
@@ -312,11 +308,7 @@ if ($Mode -eq 'conformance-test') {
     $Package = 'pg-conformance-fixtures'
 }
 
-# The thin-LTO profile rust/Cargo.toml declares as `[profile.pg-test-opt]`; see that file's comment for why.
-$script:TestOptProfile = 'pg-test-opt'
 $inCi = [bool]$env:GITHUB_ACTIONS
-$testProfileChoice = Get-PgTestProfile -Mode $Mode -IsLinuxHost ([bool]$IsLinux) -InCi $inCi -DebugProfile ([bool]$DebugProfile) -Override "$env:PANGLOSS_TEST_PROFILE"
-if ($Mode -in $script:LocalProfileModes) { $script:TestOptProfile = $testProfileChoice.Profile }
 
 $repoRoot = Get-RepoRoot
 $rustRoot = Get-RustRoot
@@ -446,7 +438,7 @@ $availableMemGB = Get-AvailableMemoryGB
 $memCheck = Test-MemoryReserve -AvailableGB $availableMemGB
 
 # `run -Exe` compiles nothing, so it must not be counted in this COMPILE-time process memory estimate -- see Get-MemoryPerProcessGB.
-$fatLto = ($Mode -eq 'release') -or (($Mode -eq 'build') -and (-not $DebugProfile) -and (-not $TestOptBuild)) -or (($Mode -eq 'run') -and (-not $Exe) -and (-not $DebugProfile))
+$fatLto = ($Mode -eq 'release') -or (($Mode -eq 'build') -and (-not $DebugProfile)) -or (($Mode -eq 'run') -and (-not $Exe) -and (-not $DebugProfile))
 $perJobMemGB = Get-MemoryPerProcessGB -FatLto:$fatLto
 
 $jobsExplicit = ($Jobs -gt 0)
@@ -478,7 +470,6 @@ $repoId = Get-RepoIdentity -RepoRoot $repoRoot
 
 # Warm path (_warm.ps1): a stamp holds gate verdicts only, never a test result; the runner always runs.
 $warmEligible = $IsLinux -and -not $inCi -and $Mode -in @('check', 'test') -and -not $HygieneBootstrap -and -not $Affected -and $env:PANGLOSS_WARM -ne 'off' -and $env:PANGLOSS_FRESH_PROBE -ne 'off' -and (Get-Command stile -ErrorAction SilentlyContinue)
-$warmProfile = if ($DebugProfile) { 'debug' } else { $script:TestOptProfile }
 $warmTargetDir = if ($targetDir) { $targetDir } else { Join-Path $rustRoot 'target' }
 $warmHit = $false
 $warmKey = $null
@@ -489,9 +480,9 @@ if ($warmEligible -or $storeEligible) { $contentKey = Get-WarmContentKey -RepoRo
 if (-not $contentKey -and $storeEligible) { Write-Host '[pg] gate store: no content key; every gate runs for real' }
 $gateKey = if ($storeEligible) { $contentKey } else { $null }
 if ($warmEligible -and $contentKey) {
-    $warmKey = Get-WarmTreeKey -RepoRoot $repoRoot -ContentKey $contentKey -Parts @("mode=$Mode", "profile=$warmProfile", "package=$Package", "target=$TestTarget", "debug=$DebugProfile", "nonextest=$NoNextest",
+    $warmKey = Get-WarmTreeKey -RepoRoot $repoRoot -ContentKey $contentKey -Parts @("mode=$Mode", "package=$Package", "target=$TestTarget", "nonextest=$NoNextest",
         "extra=$($ExtraArgs -join ' ')", "root=$repoRoot")
-    $warmWitness = Get-WarmWitness -TargetDir $warmTargetDir -Profile $warmProfile
+    $warmWitness = Get-WarmWitness -TargetDir $warmTargetDir -Profile 'debug'
     if ($warmKey -and $warmWitness) { $warmHit = Test-WarmStamp -Key $warmKey -Witness $warmWitness -NewestInputTicks (Get-WarmNewestInputTicks -RepoRoot $repoRoot) }
 }
 # The key was taken before the gates ran, so an edit made during the run is never stamped.
@@ -512,7 +503,7 @@ function Save-PgWarmStamp {
     param([int[]]$ExitCodes = @(0))
     if (-not $warmEligible -or -not $warmKey) { return }
     if (@($ExitCodes | Where-Object { $_ -ne 0 }).Count -eq 0 -and -not (Test-ContentKeyUnchanged -Key $contentKey)) { return }
-    $w = Get-WarmWitness -TargetDir $warmTargetDir -Profile $warmProfile
+    $w = Get-WarmWitness -TargetDir $warmTargetDir -Profile 'debug'
     if ($w) { Write-WarmStampIfPassed -Key $warmKey -Witness $w -ExitCodes $ExitCodes }
 }
 
@@ -579,7 +570,7 @@ if ($usedSccache) {
 if ($usedSccache) { $env:CARGO_INCREMENTAL = '0' }
 # After the daemon is up: a daemon auto-started inside the namespace would pin its mount.
 $stableNsNote = 'off: mode keeps the real worktree path'
-if ($Mode -in $script:LocalProfileModes -and -not $HygieneBootstrap -and -not $inCi -and $usedSccache) { $stableNsNote = Initialize-StableNamespace -RepoRoot $repoRoot }
+if ($Mode -in $script:LocalModes -and -not $HygieneBootstrap -and -not $inCi -and $usedSccache) { $stableNsNote = Initialize-StableNamespace -RepoRoot $repoRoot }
 
 $baseCheck = Test-WorktreeBase -Mode $BaseMode -RepoRoot $repoRoot
 
@@ -707,10 +698,10 @@ function Invoke-RustFmt {
 $profileLabel = switch ($Mode) {
     'lock-refresh' { '<none -- offline lockfile refresh>' }
     'release' { 'release (fat LTO)' }
-    'check' { if ($DebugProfile) { 'dev (check; no codegen, no linking)' } else { "$($script:TestOptProfile) (check; no codegen, no linking)" } }
-    'test' { if ($DebugProfile) { 'dev' } else { $script:TestOptProfile } }
-    'corpus-test' { if ($DebugProfile) { 'dev' } else { $script:TestOptProfile } }
-    'conformance-test' { if ($DebugProfile) { 'dev' } else { $script:TestOptProfile } }
+    'check' { 'dev (check; no codegen, no linking)' }
+    'test' { 'dev' }
+    'corpus-test' { 'dev' }
+    'conformance-test' { 'dev' }
     'doc' { 'dev (rustdoc; no codegen)' }
     'doctor' { '<none -- doctor runs no cargo command>' }
     'gc' { '<none -- gc runs no cargo command>' }
@@ -719,7 +710,7 @@ $profileLabel = switch ($Mode) {
         elseif ($DebugProfile) { 'dev' }
         else { 'release (fat LTO)' }
     }
-    'build' { if ($DebugProfile) { 'dev' } elseif ($TestOptBuild) { $script:TestOptProfile } else { 'release (fat LTO)' } }
+    'build' { if ($DebugProfile) { 'dev' } else { 'release (fat LTO)' } }
     default { if ($DebugProfile) { 'dev' } else { 'release (fat LTO)' } }
 }
 
@@ -733,8 +724,7 @@ else { Write-Preflight -Mode $Mode -Profile $profileLabel -RepoRoot $repoRoot -T
     -TestThreads $(if ($Mode -in @('test', 'corpus-test', 'conformance-test')) { $TestThreads } else { 0 }) `
     -TestThreadsBudget $testThreadsBudget -Priority $Priority -HostCgroupProof $linuxHostProof }
 
-if ($Mode -in $script:LocalProfileModes) {
-    Write-Host "profile choice: $($testProfileChoice.Profile) ($($testProfileChoice.Reason))"
+if ($Mode -in $script:LocalModes) {
     Write-Host "stable-path namespace: $stableNsNote"
 }
 
@@ -1036,7 +1026,7 @@ if ($Affected) {
     }
 }
 if ($Mode -in @('test', 'corpus-test', 'conformance-test')) {
-    $testInvocation = Get-CargoTestInvocation -Mode $Mode -UseNextest:$useNextest -DebugProfile:$DebugProfile `
+    $testInvocation = Get-CargoTestInvocation -Mode $Mode -UseNextest:$useNextest `
         -TestThreads $TestThreads -Package $Package -TestTarget $TestTarget -Filter $Filter `
         -FailFast:$FailFast -HarnessModule $harnessModule -ExtraArgs $ExtraArgs
     $cargoArgs = @($testInvocation.CargoArgs)
@@ -1049,14 +1039,14 @@ if ($Mode -in @('test', 'corpus-test', 'conformance-test')) {
         }
         'check' {
             # Clippy is cargo check plus lints: all targets and examples, no codegen, `-D warnings` as in CI.
-            $cargoArgs = @(Get-ClippyInvocation -Package $Package -DebugProfile:$DebugProfile -TestTarget $TestTarget -ExtraArgs $ExtraArgs)
+            $cargoArgs = @(Get-ClippyInvocation -Package $Package -TestTarget $TestTarget -ExtraArgs $ExtraArgs)
             # CI's lint job runs a second clippy over the foma/cascade/screen crates with their features; an un-narrowed check runs it too.
-            if (-not $Package -and -not $TestTarget -and -not $ExtraArgs) { $ciLintArgs = @(Get-CiFeatureClippyInvocation -DebugProfile:$DebugProfile) }
-            $guardArgs = @((Get-CargoTestInvocation -Mode test -UseNextest:([bool](Get-Command cargo-nextest -ErrorAction SilentlyContinue)) -DebugProfile:$DebugProfile -TestThreads $TestThreads -Package 'pg-repo-guards').CargoArgs)
+            if (-not $Package -and -not $TestTarget -and -not $ExtraArgs) { $ciLintArgs = @(Get-CiFeatureClippyInvocation) }
+            $guardArgs = @((Get-CargoTestInvocation -Mode test -UseNextest:([bool](Get-Command cargo-nextest -ErrorAction SilentlyContinue)) -TestThreads $TestThreads -Package 'pg-repo-guards').CargoArgs)
         }
         'build' {
             $cargoArgs += 'build'
-            if ($TestOptBuild) { $cargoArgs += @('--profile', $script:TestOptProfile) } elseif (-not $DebugProfile) { $cargoArgs += '--release' }
+            if (-not $DebugProfile) { $cargoArgs += '--release' }
             if ($ReleaseFeatures) { $cargoArgs += @('--features', 'foma-tools') }
         }
         'release' {
@@ -1078,10 +1068,8 @@ if ($Mode -in @('test', 'corpus-test', 'conformance-test')) {
 
 # Every other compile mode runs the same clippy first, so a tree CI's clippy job would refuse stops here.
 $lintArgs = $null
-# A build's lint verdict does not depend on its output profile, so it lints where check and test already built the dependencies.
-$lintProfile = if ($Mode -eq 'build') { (Get-PgTestProfile -Mode 'check' -IsLinuxHost ([bool]$IsLinux) -InCi $inCi -DebugProfile ([bool]$DebugProfile) -Override "$env:PANGLOSS_TEST_PROFILE").Profile } else { '' }
 if ($Mode -in @('build', 'test', 'corpus-test', 'conformance-test', 'release') -and -not $HygieneBootstrap) {
-    $lintArgs = @(Get-ClippyInvocation -Package $Package -DebugProfile:$DebugProfile -ProfileName $lintProfile -ExtraArgs @((Split-CargoFeatureArgs -ExtraArgs $ExtraArgs).CargoArgs))
+    $lintArgs = @(Get-ClippyInvocation -Package $Package -ExtraArgs @((Split-CargoFeatureArgs -ExtraArgs $ExtraArgs).CargoArgs))
 }
 
 } # end: if ($Mode -ne 'run')
@@ -1173,17 +1161,6 @@ $writtenBefore = $null
 $writeLog = $null
 $oomBefore = $null
 try {
-    # Only a compiling run needs it, and the slot is held so no other run of this worktree is mid-compile.
-    if (-not $freshTree -and $testProfileChoice.Local -and $Mode -in $script:LocalProfileModes) {
-        $minFree = 30.0
-        if ($env:PANGLOSS_INCREMENTAL_MIN_FREE_GB) {
-            $parsedFree = 0.0
-            if ([double]::TryParse($env:PANGLOSS_INCREMENTAL_MIN_FREE_GB, [ref]$parsedFree)) { $minFree = $parsedFree }
-            else { Write-Host "[pg] PANGLOSS_INCREMENTAL_MIN_FREE_GB='$($env:PANGLOSS_INCREMENTAL_MIN_FREE_GB)' is not a number; using 30" -ForegroundColor Yellow }
-        }
-        $incrTarget = if ($targetDir) { $targetDir } else { Join-Path $rustRoot 'target' }
-        $null = Invoke-IncrementalDiskGuard -TargetDir $incrTarget -FreeGB (Get-FreeSpaceGB -Path $(if (Test-Path $incrTarget) { $incrTarget } else { $rustRoot })) -MinFreeGB $minFree
-    }
     $lintCode = 0
     if ($lintArgs) {
         Write-Host "[pg] lint gate: cargo $($lintArgs -join ' ')" -ForegroundColor Cyan
@@ -1351,7 +1328,7 @@ try {
             }
             if (-not $skipDoc) {
                 $docWs = @(Get-WorkspacePackages -RustRoot $rustRoot -RepoRoot $repoRoot)
-                $docArgs = Get-DoctestInvocation -DebugProfile:$DebugProfile -TestThreads $TestThreads `
+                $docArgs = Get-DoctestInvocation -TestThreads $TestThreads `
                     -Package $Package -Filter $Filter -FailFast:$FailFast -ExtraArgs $ExtraArgs -WorkspacePackages $docWs
                 if ($null -eq $docArgs) {
                     $skipDoc = $true

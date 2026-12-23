@@ -208,33 +208,33 @@ pg-pack = { path = "crates/pg-pack", default-features = false }
 # analysis-only and Linux builds do not acquire Windows APIs.
 pg-worker-containment = { path = "crates/pg-worker-containment" }
 
-# Dev profile: line tables instead of the default full DWARF/PDB. Debug info is the single largest
-# thing a dev build writes -- full info across 20 crates plus their test binaries is gigabytes of
-# scattered small writes into the target dir, and sustained I/O queue depth stalls a remote session
-# (SSH round-trips, Chrome Remote Desktop frame delivery) faster than CPU load does. Line tables
-# keep panic messages and backtraces pointing at real file:line, which is what this workspace's
-# failures are actually diagnosed from; they do NOT support stepping in a debugger with local
-# variable inspection. If you need that for a session, build that crate with
-# `-Mode build -DebugProfile` plus `--config 'profile.dev.debug=2'` rather than changing this --
-# it is the default precisely because nearly every build here never opens a debugger.
-#
-# Matches [profile.pg-test-opt]'s reasoning below, which reached the same conclusion for tests.
+# Every build that is not a release uses this one: check, test, CI and the lane corpus check. Debug assertions and overflow checks are
+# on (cargo's default). Workspace crates build at opt-level 1 with dependencies at 3, so tests run fast and a relink stays short:
+# no incremental state (sccache caches every crate), no LTO, no debug info (it was most of every relinked test binary, #1561).
+# Panics still name file and line. For line numbers in backtrace frames, set CARGO_PROFILE_DEV_DEBUG=line-tables-only for that run.
 [profile.dev]
-debug = "line-tables-only"
+opt-level = 1
+debug = false
+incremental = false
+lto = "off"
+codegen-units = 16
 
-# The comment-hygiene checker runs before every managed build and is bootstrapped with the dev
-# profile; unoptimized, its regex scan of the tree took ~4s.
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+# SQLite's bundled C amalgamation is one ~9MB translation unit; at opt-level 3 cl.exe spends ~70s on
+# it in every fresh target dir. Tests only use it for the stats cache, so compile it unoptimized here.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 0
+
+# pg-foma is the largest crate and the one most often rebuilt after an edit; 64 codegen units spread its
+# codegen across idle cores. Its lib + unit-test rebuild measured 47-52s at 16, 25-27s at 64.
+[profile.dev.package.pg-foma]
+codegen-units = 64
+
+# The comment-hygiene checker runs before every managed build; unoptimized, its regex scan of the tree took ~4s.
 [profile.dev.package.pg-comment-hygiene]
-opt-level = 3
-[profile.dev.package.regex]
-opt-level = 3
-[profile.dev.package.regex-automata]
-opt-level = 3
-[profile.dev.package.regex-syntax]
-opt-level = 3
-[profile.dev.package.aho-corasick]
-opt-level = 3
-[profile.dev.package.memchr]
 opt-level = 3
 
 # Release profile tuned for the FFI cdylib and CLI: max optimization, single codegen unit,
@@ -245,57 +245,3 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 panic = "unwind"
-
-# A faster-to-build optimized profile for iterating on benchmarks during development.
-[profile.bench]
-opt-level = 3
-lto = "thin"
-codegen-units = 16
-
-# Broad test suites must not pay [profile.release]'s fat-LTO/single-codegen-unit link cost: this
-# workspace produces hundreds of test binaries, and fat LTO is per-binary link work that dominates
-# the run. rust/tools/pg.ps1's `test`/`corpus-test` modes pass `--profile pg-test-opt` (or nextest's
-# `--cargo-profile pg-test-opt`) by default; only `-Mode release` uses [profile.release] itself, so
-# actual deliverables and production-equivalent perf measurements keep fat LTO/codegen-units=1
-# untouched above.
-#
-# No cross-crate LTO either: ThinLTO reruns across every dependency for each test executable, and
-# measured 22.4s of a 23.6s one-test-file relink; with `lto = false` the same relink takes 1.3s.
-[profile.pg-test-opt]
-inherits = "release"
-lto = false
-codegen-units = 16
-# Line tables, not full DWARF: keeps panic/backtrace locations useful for a failing corpus or perf
-# gate without paying release's usual full debug-info cost across hundreds of test binaries.
-debug = "line-tables-only"
-
-# SQLite's bundled C amalgamation is one ~9MB translation unit; at opt-level 3 cl.exe spends ~70s on
-# it in every fresh target dir. Tests only use it for the stats cache, so compile it unoptimized here.
-[profile.pg-test-opt.package.libsqlite3-sys]
-opt-level = 0
-
-# pg-foma is the largest crate and the one most often rebuilt after an edit; 64 codegen units spread its
-# codegen across idle cores. Its lib + unit-test rebuild measured 47-52s at 16, 25-27s at 64.
-[profile.pg-test-opt.package.pg-foma]
-codegen-units = 64
-
-# Third-party crates keep no debug info in tests: nobody steps into them, and it trims the PDBs LLD
-# writes for every test executable. Workspace crates keep line tables (above) for backtraces.
-[profile.pg-test-opt.package."*"]
-debug = false
-
-# Local Linux inner loop for check/test (pg.ps1 selects it; CI and Windows keep pg-test-opt). Workspace crates build at opt-level 1
-# with incremental disabled so sccache caches every crate cleanly without accumulating stale session dirs;
-# dependencies stay at opt-level 3. lto = "off" keeps local relinks fast without thin-local LTO overhead.
-# No debug info (#1561): it was most of every relinked test binary. Panics still name file and line. For line numbers in
-# backtrace frames, set CARGO_PROFILE_PG_TEST_LOCAL_DEBUG=line-tables-only for that run.
-[profile.pg-test-local]
-inherits = "pg-test-opt"
-opt-level = 1
-incremental = false
-lto = "off"
-debug = false
-
-[profile.pg-test-local.package."*"]
-opt-level = 3
-debug = false

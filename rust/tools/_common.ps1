@@ -567,7 +567,6 @@ function Get-DoctestInvocation {
       errors on a bin-only one) are dropped, and $null is returned when the run was scoped to packages and none has any.
     #>
     param(
-        [Parameter(Mandatory)][bool]$DebugProfile,
         [Parameter(Mandatory)][int]$TestThreads,
         [string]$Package = '',
         [string]$Filter = '',
@@ -575,9 +574,7 @@ function Get-DoctestInvocation {
         [string[]]$ExtraArgs = @(),
         $WorkspacePackages = $null
     )
-    $testProfile = if ($script:TestOptProfile) { $script:TestOptProfile } else { 'pg-test-opt' }
     $cargoArgs = @('test', '--doc', '--locked')
-    if (-not $DebugProfile) { $cargoArgs += @('--profile', $testProfile) }
     $named = @(Get-ExplicitPackageNames -Package $Package -ExtraArgs $ExtraArgs)
     $droppedNoDocs = @()
     if ($null -ne $WorkspacePackages) {
@@ -618,7 +615,6 @@ function Get-CargoTestInvocation {
     param(
         [ValidateSet('test', 'corpus-test', 'conformance-test')][Parameter(Mandatory)][string]$Mode,
         [Parameter(Mandatory)][bool]$UseNextest,
-        [Parameter(Mandatory)][bool]$DebugProfile,
         [Parameter(Mandatory)][int]$TestThreads,
         [string]$Package = '',
         [string]$TestTarget = '',
@@ -629,35 +625,12 @@ function Get-CargoTestInvocation {
     )
 
     $cargoArgs = @()
-    $testProfile = if ($script:TestOptProfile) { $script:TestOptProfile } else { 'pg-test-opt' }
-    switch ($Mode) {
-        'test' {
-            if ($UseNextest) {
-                $cargoArgs += @('nextest', 'run', '--test-threads', "$TestThreads")
-                if (-not $DebugProfile) { $cargoArgs += @('--cargo-profile', $testProfile) }
-            } else {
-                $cargoArgs += 'test'
-                if (-not $DebugProfile) { $cargoArgs += @('--profile', $testProfile) }
-            }
-        }
-        'corpus-test' {
-            if ($UseNextest) {
-                $cargoArgs += @('nextest', 'run', '--run-ignored', 'all', '--test-threads', "$TestThreads")
-                if (-not $DebugProfile) { $cargoArgs += @('--cargo-profile', $testProfile) }
-            } else {
-                $cargoArgs += 'test'
-                if (-not $DebugProfile) { $cargoArgs += @('--profile', $testProfile) }
-            }
-        }
-        'conformance-test' {
-            if ($UseNextest) {
-                $cargoArgs += @('nextest', 'run', '--test-threads', "$TestThreads")
-                if (-not $DebugProfile) { $cargoArgs += @('--cargo-profile', $testProfile) }
-            } else {
-                $cargoArgs += 'test'
-                if (-not $DebugProfile) { $cargoArgs += @('--profile', $testProfile) }
-            }
-        }
+    if ($UseNextest) {
+        $cargoArgs += @('nextest', 'run')
+        if ($Mode -eq 'corpus-test') { $cargoArgs += @('--run-ignored', 'all') }
+        $cargoArgs += @('--test-threads', "$TestThreads")
+    } else {
+        $cargoArgs += 'test'
     }
 
     $cargoArgs += '--locked'
@@ -780,22 +753,7 @@ function Test-FreshBuildTree {
     return $fresh
 }
 
-$script:LocalProfileModes = @('check', 'test', 'corpus-test', 'conformance-test')
-
-function Get-PgTestProfile {
-    <#
-      .DESCRIPTION
-      Pure: the cargo profile the check/test modes build with. pg-test-local (non-incremental, opt-level 1) only on a
-      local Linux run; CI, Windows, -DebugProfile and other modes keep pg-test-opt. -Override forces a profile name.
-    #>
-    param([string]$Mode, [bool]$IsLinuxHost, [bool]$InCi, [bool]$DebugProfile, [string]$Override = '')
-    if ($Mode -notin $script:LocalProfileModes) { return [PSCustomObject]@{ Profile = 'pg-test-opt'; Local = $false; Reason = 'mode keeps the shared profile' } }
-    if ($Override) { return [PSCustomObject]@{ Profile = $Override; Local = ($Override -eq 'pg-test-local'); Reason = "PANGLOSS_TEST_PROFILE=$Override" } }
-    if (-not $IsLinuxHost) { return [PSCustomObject]@{ Profile = 'pg-test-opt'; Local = $false; Reason = 'not Linux' } }
-    if ($InCi) { return [PSCustomObject]@{ Profile = 'pg-test-opt'; Local = $false; Reason = 'CI' } }
-    if ($DebugProfile) { return [PSCustomObject]@{ Profile = 'pg-test-opt'; Local = $false; Reason = '-DebugProfile' } }
-    [PSCustomObject]@{ Profile = 'pg-test-local'; Local = $true; Reason = 'local Linux: non-incremental, opt-level 1' }
-}
+$script:LocalModes = @('check', 'test', 'corpus-test', 'conformance-test')
 
 function Get-StableRoot {
     param([string]$CacheHome = $(if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME '.cache' }))
@@ -862,23 +820,6 @@ function Initialize-StableNamespace {
     "on: $($global:PgStableNs.RepoRoot) mounted at $stable"
 }
 
-function Test-IncrementalDiskLow {
-    <# .DESCRIPTION Pure: true when free space is known and below the floor. #>
-    param($FreeGB, [double]$MinFreeGB = 30)
-    $null -ne $FreeGB -and [double]$FreeGB -lt $MinFreeGB
-}
-
-function Invoke-IncrementalDiskGuard {
-    <# .DESCRIPTION Deletes <target>/pg-test-local/incremental when the target filesystem is low on space; safe because cargo freshness never reads it. #>
-    param([Parameter(Mandatory)][string]$TargetDir, $FreeGB, [double]$MinFreeGB = 30)
-    if (-not (Test-IncrementalDiskLow -FreeGB $FreeGB -MinFreeGB $MinFreeGB)) { return $false }
-    $dir = Join-Path $TargetDir 'pg-test-local/incremental'
-    if (-not (Test-Path -LiteralPath $dir)) { return $false }
-    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
-    Write-Host "[pg] low disk ($FreeGB GB free, floor $MinFreeGB GB): removed $dir (the next build recompiles it)" -ForegroundColor Yellow
-    $true
-}
-
 function Get-ExampleFeaturePackages {
     <# .DESCRIPTION Workspace packages that declare an `examples` feature, read from their manifests. #>
     param([string]$CratesRoot = (Join-Path $PSScriptRoot '..\crates'), [switch]$DefaultOnly)
@@ -912,17 +853,11 @@ function Get-ClippyInvocation {
     #>
     param(
         [string]$Package = '',
-        [bool]$DebugProfile = $false,
         [string]$TestTarget = '',
         [string[]]$ExtraArgs = @(),
-        [string[]]$ExamplePackages = @(),
-        [string]$ProfileName = ''
+        [string[]]$ExamplePackages = @()
     )
     $cargoArgs = @('clippy', '--all-targets')
-    if (-not $DebugProfile) {
-        if (-not $ProfileName) { $ProfileName = if ($script:TestOptProfile) { $script:TestOptProfile } else { 'pg-test-opt' } }
-        $cargoArgs += @('--profile', $ProfileName)
-    }
     if (-not $PSBoundParameters.ContainsKey('ExamplePackages')) { $ExamplePackages = @(Get-ExampleFeaturePackages -DefaultOnly:(-not $Package -and $ExtraArgs -notcontains '--workspace')) }
     $features = @($ExamplePackages | Where-Object { -not $Package -or $_ -eq $Package } | ForEach-Object { "$_/examples" })
     # Feature-gated code that no default build compiles would rot unlinted, so CI lints it too.
@@ -941,24 +876,16 @@ function Get-CiFeatureClippyInvocation {
       .DESCRIPTION
       The second clippy run of CI's lint job (the foma/cascade/screen crates, outside default-members, with the
       `foma-tools`, `screen` and `examples` features on), read from rust-gates.yml so the local gate and CI cannot
-      drift: the workflow line is the only definition. Returns the cargo arguments with the local test profile in
-      place of CI's dev profile (lint results do not depend on the profile). Throws when the workflow has no such
+      drift: the workflow line is the only definition. Throws when the workflow has no such
       line, because a gate that silently stops running is the failure this exists to prevent.
     #>
     param(
-        [string]$WorkflowPath = (Join-Path $PSScriptRoot '..\..\.github\workflows\rust-gates.yml'),
-        [bool]$DebugProfile = $false
+        [string]$WorkflowPath = (Join-Path $PSScriptRoot '..\..\.github\workflows\rust-gates.yml')
     )
     $line = Get-Content -LiteralPath $WorkflowPath | Where-Object { $_ -match '^\s*run:\s*cargo clippy -p ' } | Select-Object -First 1
     if (-not $line) { throw "no 'run: cargo clippy -p ...' line in $WorkflowPath; the feature-set lint gate cannot be mirrored locally" }
     $tokens = @(($line -replace '^\s*run:\s*', '') -split '\s+' | Where-Object { $_ })
     $inv = @($tokens[2..($tokens.Count - 1)])
-    if (-not $DebugProfile) {
-        $at = [array]::IndexOf($inv, '--all-targets')
-        if ($at -lt 0) { throw "the CI feature-set clippy line has no --all-targets: $line" }
-        $profileName = if ($script:TestOptProfile) { $script:TestOptProfile } else { 'pg-test-opt' }
-        $inv = @($inv[0..$at]) + @('--profile', $profileName) + @($inv[($at + 1)..($inv.Count - 1)])
-    }
     @('clippy') + $inv
 }
 

@@ -6,7 +6,7 @@ name: Cache warm
 # a cache that matches Cargo.lock and the toolchain instead of recompiling 60-90 dependencies.
 #
 # The same run also saves two sccache directories (workspace crates, keyed by content): the pg-cli build for
-# conformance (`sccache-conformance`, Linux) and the Windows pg-test-opt build (`windows-release`), pruning the older ones so they cannot crowd the rust-cache entries out of the
+# conformance (`sccache-conformance`, Linux) and the Windows dev build (`windows-release`), pruning the older ones so they cannot crowd the rust-cache entries out of the
 # repository's 10 GB cache budget. It runs when the dependency inputs change on main, daily (an entry unused for 7 days is evicted), and on demand.
 # Keep each job's build commands equal to the matching Rust CI job's; the shared-key names are the contract.
 on:
@@ -80,7 +80,7 @@ jobs:
         with:
           tool: nextest@0.9.100
       - name: build the test binaries (as build + test lists and runs them)
-        run: cargo nextest run --no-run --cargo-profile pg-test-opt --locked
+        run: cargo nextest run --no-run --locked
   sccache-conformance:
     # One of the two sccache writers (the other is windows-release): the FST job's conformance build of pg-cli is the only Linux
     # build that sccache speeds up (the test and FST builds are test-harness and bin compiles, which it cannot cache).
@@ -107,7 +107,7 @@ jobs:
         with:
           key: linux
       - name: compile the conformance binary (shipped feature set, as the FST job does for conformance)
-        run: cargo build --profile pg-test-opt -p pg-cli --locked
+        run: cargo build -p pg-cli --locked
       - name: sccache stats
         if: ${{ !cancelled() }}
         shell: bash
@@ -154,7 +154,7 @@ jobs:
           tool: nextest@0.9.152
       - name: build the FST tests (as the FST job does)
         run: >-
-          cargo nextest run --no-run --cargo-profile pg-test-opt --locked
+          cargo nextest run --no-run --locked
           -p pg-foma -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen
 
   windows:
@@ -178,7 +178,7 @@ jobs:
       - name: Build the file-semantics test binary (dev profile)
         run: cargo test -p pg-cli --test all --locked --no-run
   windows-release:
-    name: warm Windows pg-test-opt build cache
+    name: warm Windows dev build cache
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -200,8 +200,8 @@ jobs:
         uses: ./.github/actions/sccache
         with:
           key: windows
-      - name: Build the pg-test-opt binary (as the Windows build job does)
-        run: cargo build --profile pg-test-opt -p pg-cli --features foma-tools --locked
+      - name: Build the dev binary (as the Windows build job does)
+        run: cargo build -p pg-cli --features foma-tools --locked
       - name: sccache stats
         if: ${{ !cancelled() }}
         shell: bash

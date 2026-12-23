@@ -696,7 +696,7 @@ fn fuzz_stack(rng: &mut Rng, uni: u32, nl: usize) -> Vec<NfaLayer> {
 
 /// The composed screen against the product probe on the raw stack (ground truth).
 #[test]
-#[ignore = "runner: cargo nextest run -p pg-cascade --cargo-profile pg-test-opt --run-ignored only -E 'test(composed_screen_equals_)'"]
+#[ignore = "runner: cargo nextest run -p pg-cascade --run-ignored only -E 'test(composed_screen_equals_)'"]
 fn composed_screen_equals_the_product_probe_on_raw_stacks_with_random_caps() {
     let mut rng = Rng(0x5eed_0703_0703_5eed);
     let (mut cmp, mut bad, mut und) = (0u64, 0u64, 0u64);
@@ -739,7 +739,7 @@ fn composed_screen_equals_the_product_probe_on_raw_stacks_with_random_caps() {
 
 /// The composed screen against the per-layer screen on wide stacks with random caps.
 #[test]
-#[ignore = "runner: cargo nextest run -p pg-cascade --cargo-profile pg-test-opt --run-ignored only -E 'test(composed_screen_equals_)'"]
+#[ignore = "runner: cargo nextest run -p pg-cascade --run-ignored only -E 'test(composed_screen_equals_)'"]
 fn composed_screen_equals_the_per_layer_screen_on_wide_random_stacks_with_random_caps() {
     let mut rng = Rng(0x1234_5678_9abc_def1);
     let mut bad = 0u64;

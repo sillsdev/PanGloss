@@ -102,7 +102,7 @@ jobs:
       - name: Fuzz sweeps (nextest nightly profile)
         working-directory: rust
         run: >-
-          cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
+          cargo nextest run --profile nightly --no-fail-fast --locked
           -p pg-cascade-gates
           -E 'binary(cascade) & test(/^(cascade_fuzz_gate|cascade_w5_fuzz|cascade_w6_fuzz|cascade_w9_fuzz)::/)'
       # Each nextest run truncates the profile's junit.xml, so keep the sweep's report before the next run.
@@ -113,7 +113,7 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: rust
         run: >-
-          cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
+          cargo nextest run --profile nightly --no-fail-fast --locked
           --run-ignored only --no-tests=fail -p pg-cascade-gates
           -E 'binary(cascade) & test(cascade_phon_edit_differential)'
       # The W5/W6/W9 sweeps run as one test per seed range; their coverage floors hold for all the ranges together.
@@ -151,7 +151,7 @@ jobs:
     permissions:
       contents: read
     with:
-      # The queue builds Windows with pg-test-opt; the fat-LTO release build is proven here, once a day.
+      # The queue builds Windows with the dev profile; the fat-LTO release build is proven here, once a day.
       fat_lto: true
 
   report:
