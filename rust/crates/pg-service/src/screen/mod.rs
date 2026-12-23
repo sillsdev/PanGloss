@@ -413,8 +413,10 @@ impl ScreenSession {
             return Err(BuildError::Budget(Interrupt::refusal(reason, "cascade")));
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(cache) = &limits.cache {
-            let key = cache::cache_key(&cache.grammar_sha256, build_limits, stage);
+        if let Some((cache, key)) = limits.cache.as_ref().and_then(|cache| {
+            let key = cache::cache_key(&cache.grammar_sha256, build_limits, stage)?;
+            Some((cache, key))
+        }) {
             let decode_limits = cache::decode_limits_for(limits.bytes);
             match cache::load_entry(cache, &key, decode_limits) {
                 cache::Entry::Hit(layers) => return Ok((layers, true)),

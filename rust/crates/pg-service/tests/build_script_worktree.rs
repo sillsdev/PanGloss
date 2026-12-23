@@ -6,6 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
 
+#[allow(dead_code)]
+#[path = "../engine_inputs.rs"]
+mod engine_inputs;
+
 const BUILD_SCRIPT: &str = include_str!("../build.rs");
 const ENGINE_INPUTS: &str = include_str!("../engine_inputs.rs");
 const TEST_FILE_RULES: &str = include_str!("../engine-test-files.txt");
@@ -59,7 +63,7 @@ fn cargo(dir: &Path, args: &[&str]) -> Output {
 }
 
 fn build_id(crate_dir: &Path) -> String {
-    let out = cargo(crate_dir, &["run", "-q", "--offline"]);
+    let out = cargo(crate_dir, &["run", "-q", "--offline", "--release"]);
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
@@ -128,6 +132,15 @@ fn the_build_id_follows_sources_not_commits_after_a_seeded_target_moves_into_a_n
     );
     let seed_id = build_id(&work.join(crate_rel));
     assert_digest_id(&seed_id);
+    // The release id is the digest of the engine files and nothing else.
+    let files = engine_inputs::engine_files(&work).expect("list engine files");
+    let digest = engine_inputs::digest(&work, &files).expect("digest them");
+    assert_eq!(seed_id, format!("pangloss/0.0.0+{digest}"));
+    let dev = cargo(&work.join(crate_rel), &["run", "-q", "--offline"]);
+    assert_eq!(
+        String::from_utf8(dev.stdout).unwrap().trim(),
+        "pangloss/0.0.0+unknown"
+    );
     let stash = tmp.path().join("stash");
     std::fs::rename(work.join(crate_rel).join("target"), &stash).unwrap();
     let old = tmp.path().join("wt/seed-old");
@@ -163,7 +176,7 @@ fn the_build_id_follows_sources_not_commits_after_a_seeded_target_moves_into_a_n
     git(&work, &["commit", "-q", "--allow-empty", "-m", "one"]);
     assert_eq!(build_id(&package), seed_id, "a commit alone leaves the id");
 
-    let noop = cargo(&package, &["build", "--offline", "-v"]);
+    let noop = cargo(&package, &["build", "--offline", "--release", "-v"]);
     let log = String::from_utf8_lossy(&noop.stderr);
     assert!(
         log.contains("Fresh fake"),
@@ -178,7 +191,7 @@ fn the_build_id_follows_sources_not_commits_after_a_seeded_target_moves_into_a_n
     std::fs::write(work.join("notes.md"), "docs\n").unwrap();
     git(&work, &["add", "notes.md"]);
     git(&work, &["commit", "-q", "-m", "docs"]);
-    let docs = cargo(&package, &["build", "--offline", "-v"]);
+    let docs = cargo(&package, &["build", "--offline", "--release", "-v"]);
     let log = String::from_utf8_lossy(&docs.stderr);
     assert!(
         !log.contains("Compiling"),
@@ -191,7 +204,7 @@ fn the_build_id_follows_sources_not_commits_after_a_seeded_target_moves_into_a_n
     std::fs::write(package.join("tests/t.rs"), "// a test\n").unwrap();
     git(&work, &["add", "-A"]);
     git(&work, &["commit", "-q", "-m", "test"]);
-    let tests = cargo(&package, &["build", "--offline", "-v"]);
+    let tests = cargo(&package, &["build", "--offline", "--release", "-v"]);
     let log = String::from_utf8_lossy(&tests.stderr);
     assert!(
         !log.contains("Compiling"),

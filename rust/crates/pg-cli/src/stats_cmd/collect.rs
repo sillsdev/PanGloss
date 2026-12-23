@@ -146,7 +146,7 @@ pub(super) fn stats_run_metadata(
 ) -> Result<pg_stats::RunMetadata, String> {
     let identity = stats_options_identity(options)?;
     Ok(pg_stats::RunMetadata {
-        build_info: crate::build_info::embedded_build_info().to_string(),
+        build_info: crate::build_info::comparable_build().to_string(),
         fwdata_path: canonical_or_raw(grammar_path),
         grammar_hash: grammar_hash.to_string(),
         engine: options.engine.to_string(),

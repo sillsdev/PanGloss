@@ -104,7 +104,7 @@ pub(crate) fn producer_identity() -> ProducerIdentity<'static> {
     ProducerIdentity {
         compiler_version: env!("CARGO_PKG_VERSION"),
         source_revision: pg_service::BUILD_REVISION,
-        build_identity: crate::build_info::embedded_build_info(),
+        build_identity: crate::build_info::comparable_build(),
     }
 }
 

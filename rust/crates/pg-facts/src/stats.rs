@@ -404,7 +404,7 @@ fn validate_manifest_context(
         ));
     }
     if manifest.compiler.version != expected.producer.compiler_version
-        || manifest.compiler.build_identity != expected.producer.build_identity
+        || !expected.producer.wrote(&manifest.compiler.build_identity)
     {
         return Err(FactsError::StatsContextMismatch(
             "stats manifest compiler/build identity does not match this facts writer".into(),

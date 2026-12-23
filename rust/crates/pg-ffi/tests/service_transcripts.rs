@@ -228,11 +228,12 @@ fn the_engine_build_is_the_one_serve_reports() {
         "{ready}"
     );
     let digest = pg_service::BUILD_REVISION;
-    assert!(
-        digest == "unknown"
-            || (digest.len() == 40 && digest.bytes().all(|b| b.is_ascii_hexdigit())),
-        "{digest}"
-    );
+    let hashed = digest.len() == 40 && digest.bytes().all(|b| b.is_ascii_hexdigit());
+    if cfg!(debug_assertions) {
+        assert_eq!(digest, "unknown");
+    } else {
+        assert!(digest == "unknown" || hashed, "{digest}");
+    }
 }
 
 #[test]

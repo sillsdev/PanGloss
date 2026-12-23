@@ -26,6 +26,13 @@ pub struct ProducerIdentity<'a> {
     pub build_identity: &'a str,
 }
 
+impl ProducerIdentity<'_> {
+    /// Never true for an `+unknown` id, which different builds share.
+    pub(crate) fn wrote(&self, build_identity: &str) -> bool {
+        self.build_identity == build_identity && !build_identity.ends_with("+unknown")
+    }
+}
+
 pub(crate) fn fixed_sections(
     compile_completed: bool,
     source_inventory_complete: bool,
@@ -206,4 +213,23 @@ pub(crate) fn fixed_sections(
             reason_code: None,
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ProducerIdentity;
+
+    #[test]
+    fn a_build_that_cannot_be_identified_is_never_the_same_build() {
+        let same = |id| {
+            ProducerIdentity {
+                compiler_version: "0.6.1",
+                source_revision: "r",
+                build_identity: id,
+            }
+            .wrote(id)
+        };
+        assert!(same("pangloss/0.6.1+abc"));
+        assert!(!same("pangloss/0.6.1+unknown"));
+    }
 }

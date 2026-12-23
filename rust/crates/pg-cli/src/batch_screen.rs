@@ -206,7 +206,7 @@ pub(crate) fn prescreen(mode: Mode, build: Build<'_>, words: &[String], start: u
 }
 
 fn screen_words(build: Build<'_>, words: &[String], start: usize) -> Result<Vec<bool>, String> {
-    use pg_service::screen::{CascadeCacheConfig, Verdict, Word};
+    use pg_service::screen::{Verdict, Word};
     use pg_service::{GrammarSource, LoadReport, Session};
 
     let session = Session::open(
@@ -223,7 +223,7 @@ fn screen_words(build: Build<'_>, words: &[String], start: usize) -> Result<Vec<
             .map_err(|e| format!("create --cache-dir {}: {e}", dir.display()))?;
         // A grammar file that changed during the load must not be cached under the old bytes.
         if crate::screen_cmd::grammar_file_digest(build.grammar_path).as_ref() == Some(&before) {
-            session.use_cascade_cache(CascadeCacheConfig::new(dir.to_path_buf(), before));
+            crate::screen_cmd::use_screen_cache(&session, dir, before);
         }
     }
     let screen = session

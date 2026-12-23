@@ -162,15 +162,6 @@ fn grammar_digest(grammar: &str) -> Result<String, String> {
     Ok(hex(&hasher.finalize()))
 }
 
-/// SHA-256 of the running executable, so a rebuilt or locally modified binary never replays another build's rows.
-fn executable_digest() -> Result<String, String> {
-    let exe = std::env::current_exe()
-        .map_err(|e| format!("--result-cache cannot locate the running executable: {e}"))?;
-    let bytes =
-        fs::read(&exe).map_err(|e| format!("--result-cache reads {}: {e}", exe.display()))?;
-    Ok(hex(&Sha256::digest(&bytes)))
-}
-
 /// The key covers the grammar's content, the executable's content and every option that is not a path or a thread count.
 pub(crate) fn cache_key(
     grammar_digest: &str,
@@ -353,7 +344,11 @@ pub(crate) fn run(
 ) -> Result<(), String> {
     let plan = plan(parsed)?;
     let grammar_before = grammar_digest(plan.grammar)?;
-    let key = cache_key(&grammar_before, &executable_digest()?, &plan.key_tokens);
+    let key = cache_key(
+        &grammar_before,
+        pg_service::program_sha256().map_err(|e| format!("--result-cache: {e}"))?,
+        &plan.key_tokens,
+    );
     let dir = plan.root.join(&key);
     prepare_root(&plan.root, plan.dedicated_root)?;
     fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
