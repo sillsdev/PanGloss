@@ -14,7 +14,7 @@
 # Run from rust/.
 set -euo pipefail
 pkgs=(-p pg-foma -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen)
-common=(--cargo-profile pg-test-opt --locked --message-format json)
+common=(--locked --message-format json)
 
 ids() { # <only matching: 0|1> reads nextest list JSON on stdin, prints "binary test" lines
   python3 -I -c '

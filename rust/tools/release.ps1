@@ -242,11 +242,11 @@ function Invoke-LaneCorpusCheck {
     }
     $after = $LaneAfter
     if (-not $after) {
-        Write-Host '[release] lane-corpus check: building the release candidate (pg.ps1 -Mode build -Package pg-cli -TestOptBuild)'
+        Write-Host '[release] lane-corpus check: building the release candidate (pg.ps1 -Mode build -Package pg-cli)'
         Push-Location $repoRoot
-        try { & $pwsh -NoProfile -NonInteractive -File (Join-Path $toolRoot 'pg.ps1') -Mode build -Package pg-cli -TestOptBuild -MaxConcurrent $MaxConcurrent 2>&1 | ForEach-Object { Write-Host $_ } } finally { Pop-Location }
+        try { & $pwsh -NoProfile -NonInteractive -File (Join-Path $toolRoot 'pg.ps1') -Mode build -Package pg-cli -MaxConcurrent $MaxConcurrent 2>&1 | ForEach-Object { Write-Host $_ } } finally { Pop-Location }
         if ($LASTEXITCODE -ne 0) { Write-Host "[release] lane-corpus check: candidate build failed (exit $LASTEXITCODE)" -ForegroundColor Red; return 1 }
-        $after = Join-Path $repoRoot "rust/target/pg-test-opt/$exe"
+        $after = Join-Path $repoRoot "rust/target/release/$exe"
     }
     $argv = @('-NoProfile', '-NonInteractive', '-File', (Join-Path $toolRoot 'release-corpus-check.ps1'), '-Before', $before, '-After', $after)
     if ($DeclaredDifferences) { $argv += @('-Declared', $DeclaredDifferences) }

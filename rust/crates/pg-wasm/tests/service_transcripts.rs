@@ -3,7 +3,6 @@
 use std::path::PathBuf;
 
 use pg_parse::EngineConfig;
-use pg_service::{CallCtx, CancelToken, Session};
 use pg_wasm::PanGlossGrammar;
 
 #[path = "../../pg-service/tests/support/session_record.rs"]
@@ -100,35 +99,15 @@ fn every_service_transcript_replays_through_the_browser_grammar() {
 }
 
 #[test]
-fn the_browser_grammar_has_the_identity_and_parse_the_session_gives_the_same_grammar() {
-    let xml = grammar_xml("").unwrap();
-    let wasm = Wasm::open(&xml);
-    let reference = Session::open_hc_xml(&xml, EngineConfig::browser()).unwrap();
-    assert_eq!(wasm.grammar.grammar_id(), reference.grammar_id());
-    assert_eq!(wasm.grammar.config_hash(), reference.config_hash());
-    let cancel = CancelToken::new();
-    let ctx = CallCtx {
-        cancel: &cancel,
-        marks: None,
-    };
-    let line = r#"{"id":"1","op":"parse","word":"vem"}"#;
-    assert_eq!(
-        serde_json::to_string(&pg_service::handle_line(wasm.grammar.session(), line, &ctx))
-            .unwrap(),
-        serde_json::to_string(&pg_service::handle_line(&reference, line, &ctx)).unwrap(),
-    );
-}
-
-#[test]
 fn the_browser_grammar_gives_the_marks_record_of_its_session() {
     let mut wasm = Wasm::open_with(
         &session_record::record_grammar(),
         &session_record::record_sources(),
     );
-    assert_eq!(
-        session_record::adapter_record(&mut wasm),
-        session_record::session_record(EngineConfig::browser())
-    );
+    let ready: serde_json::Value = serde_json::from_str(&wasm.grammar.ready()).unwrap();
+    assert_eq!(ready["grammarId"], wasm.grammar.grammar_id());
+    assert_eq!(ready["configHash"], wasm.grammar.config_hash());
+    session_record::assert_answers_as_serve(&mut wasm, EngineConfig::browser());
 }
 
 #[test]

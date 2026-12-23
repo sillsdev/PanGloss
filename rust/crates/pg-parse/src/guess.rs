@@ -459,7 +459,9 @@ pub(crate) struct WildcardGuess<'a> {
     roots: &'a [SuppliedRootData],
     /// The stem texts to try, the visible one first: then the visible one with each choice of the segments an unapplied deletion rule may reinsert.
     stems: Vec<GuessStem>,
-    /// Per lane, the index in `roots` of the next class to try.
+    /// Per lane, the indexes in `roots` of the classes that apply, in the order they are tried.
+    order: Vec<Vec<usize>>,
+    /// Per lane, the position in `order` of the next class to try.
     next: Vec<usize>,
     /// The stem and realization id of the root the last yielded word used.
     pub(crate) last: Option<(String, String)>,
@@ -555,6 +557,12 @@ impl<'a> WildcardGuess<'a> {
         Self {
             aw,
             roots,
+            order: vec![
+                (0..roots.len())
+                    .filter(|&at| Self::applies(&roots[at], aw))
+                    .collect();
+                stems.len()
+            ],
             next: vec![0; stems.len()],
             stems,
             last: None,
@@ -564,7 +572,20 @@ impl<'a> WildcardGuess<'a> {
         }
     }
 
-    /// The stem texts, one lane each: a lane is one stem tried in every class that applies, in the order the classes are given.
+    /// Orders each lane's classes by `rank.order`, best first; equal classes keep the order given.
+    pub(crate) fn order_classes(&mut self, rank: &dyn crate::SettleRank, floor: usize) {
+        for (lane, order) in self.order.iter_mut().enumerate() {
+            let stem = &self.stems[lane].text;
+            let mut scored: Vec<(f64, usize)> = order
+                .iter()
+                .map(|&at| (rank.order(stem, &self.roots[at].realization_id, floor), at))
+                .collect();
+            scored.sort_by(|a, b| a.0.total_cmp(&b.0));
+            *order = scored.into_iter().map(|(_, at)| at).collect();
+        }
+    }
+
+    /// The stem texts, one lane each: a lane is one stem tried in every class that applies, in the order `order_classes` gives.
     pub(crate) fn lanes(&self) -> usize {
         self.stems.len()
     }
@@ -581,36 +602,22 @@ impl<'a> WildcardGuess<'a> {
 
     /// Syntheses the lane has not yielded yet.
     pub(crate) fn lane_remaining(&self, lane: usize) -> usize {
-        self.roots[self.next[lane].min(self.roots.len())..]
-            .iter()
-            .filter(|r| Self::applies(r, self.aw))
-            .count()
+        self.order[lane].len() - self.next[lane]
     }
 
-    /// The score of the lane's next synthesis, were its reading to have `floor` morphemes; none when the lane has no class left. The classes are given in an order that never lowers this score (see `SettleRank`).
+    /// The score of the lane's next synthesis, were its reading to have `floor` morphemes; none when the lane has no class left. `order_classes` under the same `rank` keeps this score from falling.
     pub(crate) fn lane_head(
-        &mut self,
+        &self,
         lane: usize,
         rank: &dyn crate::SettleRank,
         floor: usize,
     ) -> Option<f64> {
-        let at = self.skip_unapplied(lane)?;
+        let at = *self.order[lane].get(self.next[lane])?;
         Some(rank.order(
             &self.stems[lane].text,
             &self.roots[at].realization_id,
             floor,
         ))
-    }
-
-    /// The next class index of the lane that applies, moving the lane's cursor to it.
-    fn skip_unapplied(&mut self, lane: usize) -> Option<usize> {
-        while let Some(root) = self.roots.get(self.next[lane]) {
-            if Self::applies(root, self.aw) {
-                return Some(self.next[lane]);
-            }
-            self.next[lane] += 1;
-        }
-        None
     }
 
     /// A class applies to an analysis word when root lookup would admit it.
@@ -620,8 +627,8 @@ impl<'a> WildcardGuess<'a> {
 
     /// The lane's next synthesis word, or none when it has tried every class.
     pub(crate) fn lane_next(&mut self, lane: usize) -> Option<Word> {
-        let at = self.skip_unapplied(lane)?;
-        self.next[lane] = at + 1;
+        let at = *self.order[lane].get(self.next[lane])?;
+        self.next[lane] += 1;
         let stem = &self.stems[lane];
         let mut root = self.roots[at].clone();
         root.lexical_spelling.clone_from(&stem.text);

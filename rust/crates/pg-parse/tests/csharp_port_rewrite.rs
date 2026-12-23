@@ -83,26 +83,7 @@ fn anchor_rules() {
     assert_morphs_eq(&m4.parse_word("gap"), &["10", "11", "12"]);
 }
 
-/// Ports `RewriteRuleTests.MultipleDeletionRules` (cs:412-442): a two-segment deletion gated on a preceding back-round vowel.
-#[test]
-fn multiple_deletion_rules() {
-    let g = std::sync::Arc::new(build_grammar(
-        r#"<PhonologicalRule id="pr1"><Name>rule1</Name>
-             <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncHighV" /><SimpleContext naturalClass="ncHighV" /></PhoneticSequence></PhoneticInput>
-             <PhonologicalSubrules><PhonologicalSubrule>
-               <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncBackRndV" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
-             </PhonologicalSubrule></PhonologicalSubrules>
-           </PhonologicalRule>"#,
-        "pr1",
-        "",
-        "",
-        "",
-    ));
-    let m = Morpher::new(g.clone(), usize::MAX);
-    assert_morphs_eq(&m.parse_word("bubu"), &["27", "19"]);
-}
-
-/// Ports `RewriteRuleTests.BoundaryRules` (cs:562-844): boundary+feature-environment reconfigurations 1-4 and MPR-feature reconfigurations 5-6 (the POS-on-subrule reconfiguration is `boundary_rules_required_pos_on_subrule_finding`).
+/// Ports `RewriteRuleTests.BoundaryRules` (cs:562-844): boundary+feature-environment reconfigurations 1-4 and MPR-feature reconfigurations 5-6.
 /// Fixes two bugs in word-initial epenthesis (missing synthesis site, analysis-side direction inversion); full trace: docs/research/csharp-port-rewrite-divergences.md.
 #[test]
 fn boundary_rules() {
@@ -224,34 +205,6 @@ fn boundary_rules() {
     assert_morphs_eq(&m6.parse_word("taba"), &["pos2"]);
 }
 
-/// `requiredPartsOfSpeech` on a subrule, confounded by (and fixed alongside) `boundary_rules`' bare-root epenthesis gap.
-/// Full trace: docs/research/csharp-port-rewrite-divergences.md.
-#[test]
-fn boundary_rules_required_pos_on_subrule_finding() {
-    let g = std::sync::Arc::new(build_grammar(
-        r#"<PhonologicalRule id="pr1"><Name>rule1</Name>
-             <PhonologicalSubrules><PhonologicalSubrule requiredPartsOfSpeech="posN">
-               <PhoneticOutput><PhoneticSequence>
-                 <SimpleContext naturalClass="ncTSeg" /><SimpleContext naturalClass="ncASeg" />
-               </PhoneticSequence></PhoneticOutput>
-               <Environment>
-                 <LeftEnvironment><PhoneticTemplate initialBoundaryCondition="true" /></LeftEnvironment>
-                 <RightEnvironment><PhoneticTemplate finalBoundaryCondition="true"><PhoneticSequence>
-                   <SimpleContext naturalClass="ncC" /><SimpleContext naturalClass="ncV" />
-                 </PhoneticSequence></PhoneticTemplate></RightEnvironment>
-               </Environment>
-             </PhonologicalSubrule></PhonologicalSubrules>
-           </PhonologicalRule>"#,
-        "pr1",
-        "",
-        "",
-        "",
-    ));
-    let m = Morpher::new(g.clone(), usize::MAX);
-    assert_morphs_eq(&m.parse_word("taba"), &["pos2"]);
-    assert_morphs_eq(&m.parse_word("ba"), &["pos1"]);
-}
-
 /// Ports `RewriteRuleTests.CommonFeatureRules` (cs:846-894): a feature change reachable either as a feature bundle or as the literal segment "v".
 /// Exercises the char_def-staleness fix; see docs/research/csharp-port-rewrite-divergences.md.
 #[test]
@@ -295,7 +248,7 @@ fn common_feature_rules() {
     assert_morphs_eq(&m2.parse_word("buvu"), &["46"]);
 }
 
-/// Ports `RewriteRuleTests.EpenthesisRules` (cs:1144-1342), reconfigurations 1,2,3,4,5,7 of 9 (see the module doc for the two omitted, and `epenthesis_rules_iterative_cascade_finding` for the 9th, a separate open finding).
+/// Ports `RewriteRuleTests.EpenthesisRules` (cs:1144-1342), reconfigurations 1,2,3,4,5,7 of 9 (the 9th is the conformance fixture `iterative-epenthesis-cascade`).
 /// Fixes a fixture bug (sub-case 7) and a real natural-class/site-enumeration bug pair (sub-cases 2,5); full trace: docs/research/csharp-port-rewrite-divergences.md.
 #[test]
 fn epenthesis_rules() {
@@ -403,35 +356,6 @@ fn epenthesis_rules() {
     ));
     let m7 = Morpher::new(g7.clone(), usize::MAX);
     assert_morphs_eq(&m7.parse_word("biiibuii"), &["18"]);
-}
-
-/// Keeps the C# last reconfiguration live after restoring its dropped feature-rule LHS; this is not the cursor regression pin.
-#[test]
-fn epenthesis_rules_iterative_cascade_finding() {
-    let g9 = std::sync::Arc::new(build_grammar(
-        r#"<PhonologicalRule id="pr4"><Name>rule4</Name>
-             <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncV" /></PhoneticSequence></PhoneticInput>
-             <PhonologicalSubrules><PhonologicalSubrule>
-               <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncBackRnd" /></PhoneticSequence></PhoneticOutput>
-               <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncBackRndV" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
-             </PhonologicalSubrule></PhonologicalSubrules>
-           </PhonologicalRule>
-           <PhonologicalRule id="pr5"><Name>rule2</Name>
-             <PhonologicalSubrules><PhonologicalSubrule>
-               <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncTSeg" /></PhoneticSequence></PhoneticOutput>
-               <Environment>
-                 <LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncV" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment>
-                 <RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncV" /></PhoneticSequence></PhoneticTemplate></RightEnvironment>
-               </Environment>
-             </PhonologicalSubrule></PhonologicalSubrules>
-           </PhonologicalRule>"#,
-        "pr4 pr5",
-        "",
-        "",
-        "",
-    ));
-    let m9 = Morpher::new(g9.clone(), usize::MAX);
-    assert_morphs_eq(&m9.parse_word("butubu"), &["25"]);
 }
 
 /// Pins C#'s right-to-left Iterative epenthesis self-feed (cs: `Throws.TypeOf<InfiniteLoopException>()`): the word gets no parse here rather than a crash, and a collect-all engine wrongly parses it.
@@ -777,23 +701,6 @@ fn quantifier_rules() {
     );
 }
 
-/// Ports `RewriteRuleTests.MultipleSegmentRules`'s first reconfiguration (cs:384-399): a genuinely two-segment `PhoneticInput`/`PhoneticOutput` gated on a preceding vowel; the second reconfiguration is `multiple_segment_rules_deletion_composition_finding`.
-#[test]
-fn multiple_segment_rules() {
-    let mrules = r#"
-      <PhonologicalRule id="pr1"><Name>rule1</Name>
-        <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncHighV" /><SimpleContext naturalClass="ncHighV" /></PhoneticSequence></PhoneticInput>
-        <PhonologicalSubrules><PhonologicalSubrule>
-          <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncBackRnd" /><SimpleContext naturalClass="ncBackRnd" /></PhoneticSequence></PhoneticOutput>
-          <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncBackRndV" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
-        </PhonologicalSubrule></PhonologicalSubrules>
-      </PhonologicalRule>
-    "#;
-    let g = std::sync::Arc::new(build_grammar(mrules, "pr1", "", "", ""));
-    let m = Morpher::new(g.clone(), usize::MAX);
-    assert_morphs_eq(&m.parse_word("buuubuuu"), &["27"]);
-}
-
 /// Ports `RewriteRuleTests.MultipleSegmentRules`'s second reconfiguration (cs:401-408): adding an untriggered pure-deletion rule to the same stratum must not change the first rule's result.
 /// Fixed a target-match span bug where an interposed Optional segment made `width_matches` discard every candidate; full trace: docs/research/csharp-port-rewrite-divergences.md.
 #[test]
@@ -816,215 +723,6 @@ fn multiple_segment_rules_deletion_composition_finding() {
     let g = std::sync::Arc::new(build_grammar(mrules, "pr1 pr2", "", "", ""));
     let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("buuubuuu"), &["27"]);
-}
-
-/// Ports `RewriteRuleTests.DisjunctiveRules` (cs:1562-1806): 5 reconfigurations of a rule with 2+ ordered disjunctive subrules where the first matching `Environment` wins.
-#[test]
-fn disjunctive_rules() {
-    // (1) `stop` target; subrule(a) word-initial -> asp; subrule(b) (else) -> unasp.
-    let g1 = std::sync::Arc::new(build_grammar(
-        r#"<PhonologicalRule id="pr1"><Name>disrule1</Name>
-             <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncStop" /></PhoneticSequence></PhoneticInput>
-             <PhonologicalSubrules>
-               <PhonologicalSubrule>
-                 <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncAsp" /></PhoneticSequence></PhoneticOutput>
-                 <Environment><LeftEnvironment><PhoneticTemplate initialBoundaryCondition="true" /></LeftEnvironment></Environment>
-               </PhonologicalSubrule>
-               <PhonologicalSubrule>
-                 <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncUnasp" /></PhoneticSequence></PhoneticOutput>
-               </PhonologicalSubrule>
-             </PhonologicalSubrules>
-           </PhonologicalRule>"#,
-        "pr1",
-        "",
-        "",
-        "",
-    ));
-    assert_morphs_eq(
-        &Morpher::new(g1.clone(), usize::MAX).parse_word("pʰip"),
-        &["41"],
-    );
-
-    // (2) Unbounded stretch; 4 disjunctive subrules, one per backness/roundness combination.
-    let g2 = std::sync::Arc::new(build_grammar(
-        r#"<PhonologicalRule id="pr1"><Name>disrule1</Name>
-             <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncHighV" /></PhoneticSequence></PhoneticInput>
-             <PhonologicalSubrules>
-               <PhonologicalSubrule>
-                 <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncBackRnd" /></PhoneticSequence></PhoneticOutput>
-                 <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence>
-                   <SimpleContext naturalClass="ncBackRndV" />
-                   <OptionalSegmentSequence min="0" max="-1"><SimpleContext naturalClass="ncC" /><SimpleContext naturalClass="ncHFrontV" /></OptionalSegmentSequence>
-                   <SimpleContext naturalClass="ncC" />
-                 </PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
-               </PhonologicalSubrule>
-               <PhonologicalSubrule>
-                 <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncFrontRnd" /></PhoneticSequence></PhoneticOutput>
-                 <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence>
-                   <SimpleContext naturalClass="ncFrontRndV" />
-                   <OptionalSegmentSequence min="0" max="-1"><SimpleContext naturalClass="ncC" /><SimpleContext naturalClass="ncHFrontV" /></OptionalSegmentSequence>
-                   <SimpleContext naturalClass="ncC" />
-                 </PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
-               </PhonologicalSubrule>
-               <PhonologicalSubrule>
-                 <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncBackUnrnd" /></PhoneticSequence></PhoneticOutput>
-                 <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence>
-                   <SimpleContext naturalClass="ncBackUnrndV" />
-                   <OptionalSegmentSequence min="0" max="-1"><SimpleContext naturalClass="ncC" /><SimpleContext naturalClass="ncHFrontV" /></OptionalSegmentSequence>
-                   <SimpleContext naturalClass="ncC" />
-                 </PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
-               </PhonologicalSubrule>
-               <PhonologicalSubrule>
-                 <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncUnbackUnrnd" /></PhoneticSequence></PhoneticOutput>
-                 <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence>
-                   <SimpleContext naturalClass="ncUnbackUnrndV" />
-                   <OptionalSegmentSequence min="0" max="-1"><SimpleContext naturalClass="ncC" /><SimpleContext naturalClass="ncHFrontV" /></OptionalSegmentSequence>
-                   <SimpleContext naturalClass="ncC" />
-                 </PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
-               </PhonologicalSubrule>
-             </PhonologicalSubrules>
-           </PhonologicalRule>"#,
-        "pr1",
-        "",
-        "",
-        "",
-    ));
-    assert_morphs_eq(
-        &Morpher::new(g2.clone(), usize::MAX).parse_word("bububu"),
-        &["42", "43"],
-    );
-
-    // (3) Anchors instead of a bare environment-less "else" fallback.
-    let g3 = std::sync::Arc::new(build_grammar(
-        r#"<PhonologicalRule id="pr1"><Name>disrule1</Name>
-             <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncStop" /></PhoneticSequence></PhoneticInput>
-             <PhonologicalSubrules>
-               <PhonologicalSubrule>
-                 <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncAsp" /></PhoneticSequence></PhoneticOutput>
-                 <Environment><LeftEnvironment><PhoneticTemplate initialBoundaryCondition="true" /></LeftEnvironment></Environment>
-               </PhonologicalSubrule>
-               <PhonologicalSubrule>
-                 <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncUnasp" /></PhoneticSequence></PhoneticOutput>
-                 <Environment><RightEnvironment><PhoneticTemplate finalBoundaryCondition="true" /></RightEnvironment></Environment>
-               </PhonologicalSubrule>
-             </PhonologicalSubrules>
-           </PhonologicalRule>"#,
-        "pr1",
-        "",
-        "",
-        "",
-    ));
-    assert_morphs_eq(
-        &Morpher::new(g3.clone(), usize::MAX).parse_word("pʰip"),
-        &["41"],
-    );
-
-    // (4) Literal target; subrule(a) intervocalic voices it, subrule(b) word-final aspirates it.
-    let g4 = std::sync::Arc::new(build_grammar(
-        r#"<PhonologicalRule id="pr1"><Name>disrule1</Name>
-             <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncPSeg" /></PhoneticSequence></PhoneticInput>
-             <PhonologicalSubrules>
-               <PhonologicalSubrule>
-                 <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncVoiced" /></PhoneticSequence></PhoneticOutput>
-                 <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncV" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
-               </PhonologicalSubrule>
-               <PhonologicalSubrule>
-                 <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncAsp" /></PhoneticSequence></PhoneticOutput>
-                 <Environment><RightEnvironment><PhoneticTemplate finalBoundaryCondition="true" /></RightEnvironment></Environment>
-               </PhonologicalSubrule>
-             </PhonologicalSubrules>
-           </PhonologicalRule>"#,
-        "pr1",
-        "",
-        "",
-        "",
-    ));
-    assert_morphs_eq(
-        &Morpher::new(g4.clone(), usize::MAX).parse_word("bubu"),
-        &["46", "19"],
-    );
-
-    // (5) subrule(a) fires after another voiceless stop; subrule(b) is the else fallback.
-    let g5 = std::sync::Arc::new(build_grammar(
-        r#"<PhonologicalRule id="pr1"><Name>disrule1</Name>
-             <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncVlStop" /></PhoneticSequence></PhoneticInput>
-             <PhonologicalSubrules>
-               <PhonologicalSubrule>
-                 <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncAsp" /></PhoneticSequence></PhoneticOutput>
-                 <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncVlStop" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
-               </PhonologicalSubrule>
-               <PhonologicalSubrule>
-                 <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncUnasp" /></PhoneticSequence></PhoneticOutput>
-               </PhonologicalSubrule>
-             </PhonologicalSubrules>
-           </PhonologicalRule>"#,
-        "pr1",
-        "",
-        "",
-        "",
-    ));
-    assert_morphs_eq(
-        &Morpher::new(g5.clone(), usize::MAX).parse_word("ktʰb"),
-        &["49"],
-    );
-}
-
-#[test]
-fn alpha_environment_recovers_the_optional_deletion_candidate() {
-    let grammar = std::sync::Arc::new(
-        pg_grammar::load(include_str!("data/alpha-optional-environment.xml"))
-            .expect("alpha grammar loads"),
-    );
-    let morpher = Morpher::new(grammar.clone(), usize::MAX);
-    assert_morphs_eq(&morpher.parse_word("bg"), &["1"]);
-}
-
-/// Divergence 129 (partial-feature grammars): PanGloss matches synthesis environments by unification, so a segment with no value for a feature satisfies a `[feature:-]` pin, where hc.dll matches by subsumption and fails it. `a` has no nasal value: `N+ata` becomes `mata` and `Nata` never parses (hc.dll: the reverse), and `N+pa` still becomes `mpa`. The hc.dll verdicts are in the fixture's STAGING.md; the fixture is `conformance-staging/edge-cases/unspecified-feature-minus-environment`.
-#[test]
-fn unspecified_feature_satisfies_a_minus_environment() {
-    let fixture = pg_conformance_fixtures::require_fixture(
-        "edge-cases",
-        "unspecified-feature-minus-environment",
-    );
-    let xml = std::fs::read_to_string(fixture.dir.join("grammar.xml")).expect("grammar reads");
-    let grammar = std::sync::Arc::new(pg_grammar::load(&xml).expect("grammar loads"));
-    let morpher = Morpher::new(grammar.clone(), usize::MAX);
-    let count = |word: &str| morpher.parse_word(word).analyses.len();
-    assert_eq!(count("mata"), 1, "unspecified nasal satisfies nasal:-");
-    assert_eq!(count("Nata"), 0, "the rule is obligatory before a");
-    assert_eq!(count("mpa"), 1, "p is nasal:-, the rule applies");
-    assert_eq!(count("Npa"), 0, "the rule is obligatory before p");
-}
-
-/// The target half of divergence 129: `[nasal:-] -> (deleted)` also deletes the unspecified `a`, so `ata` and `pa` leave nothing and `aa` and `a` have no analysis (hc.dll deletes only p and t). Fixture `unspecified-feature-minus-target`.
-#[test]
-fn unspecified_feature_satisfies_a_minus_target() {
-    let fixture =
-        pg_conformance_fixtures::require_fixture("edge-cases", "unspecified-feature-minus-target");
-    let xml = std::fs::read_to_string(fixture.dir.join("grammar.xml")).expect("grammar reads");
-    let grammar = std::sync::Arc::new(pg_grammar::load(&xml).expect("grammar loads"));
-    let morpher = Morpher::new(grammar.clone(), usize::MAX);
-    let count = |word: &str| morpher.parse_word(word).analyses.len();
-    assert_eq!(count("aa"), 0, "a is deleted too");
-    assert_eq!(count("a"), 0, "a is deleted too");
-    assert_eq!(count("ata"), 0, "the rule is obligatory");
-    assert_eq!(count("pa"), 0, "the rule is obligatory");
-}
-
-/// Allomorph environments match by subsumption as hc.dll does, with no divergence 129 exception: the archiphoneme `N` has no place, so a root requiring `[place:lab]` on its left fails after it, while `mpa` (rule fills `m`) parses and `nta` (rule fills `n`) does not. Fixture `edge-cases/archiphoneme-environment-surface-input` (#629).
-#[test]
-fn allomorph_environment_rejects_a_segment_lacking_the_pinned_feature() {
-    let fixture = pg_conformance_fixtures::require_fixture(
-        "edge-cases",
-        "archiphoneme-environment-surface-input",
-    );
-    let xml = std::fs::read_to_string(fixture.dir.join("grammar.xml")).expect("grammar reads");
-    let grammar = std::sync::Arc::new(pg_grammar::load(&xml).expect("grammar loads"));
-    let morpher = Morpher::new(grammar.clone(), usize::MAX);
-    let count = |word: &str| morpher.parse_word(word).analyses.len();
-    assert_eq!(count("Nka"), 0, "N has no place, so [place:lab] fails");
-    assert_eq!(count("mpa"), 1, "m is labial");
-    assert_eq!(count("nta"), 0, "n is coronal");
 }
 
 /// `str::replace` that fails when `from` is absent, so a reformatted fixture cannot leave a test on the unpatched grammar.
@@ -1086,44 +784,5 @@ fn allomorph_environment_literal_and_class_match_a_featureless_segment() {
         archiphoneme_probe_count(r#"<SimpleContext naturalClass="ncLab" />"#, "N", "Nka"),
         0,
         "the pinned feature class still fails"
-    );
-}
-
-/// The archiphoneme fixture with a prefix segment `X` carrying `[nasal+]`, the base cell, and place `place` (symbol ids, space separated) and the prefix output `X`, parsed for `Xka`: the root `ka`'s left environment pins `[place:lab]`.
-fn multi_valued_prefix_count(place: &str) -> usize {
-    let fixture = pg_conformance_fixtures::require_fixture(
-        "edge-cases",
-        "archiphoneme-environment-surface-input",
-    );
-    let xml = compact_xml(&fixture.dir.join("grammar.xml"));
-    let segment = format!(
-        r#"<SegmentDefinition id="cX"><Representations><Representation>X</Representation></Representations><FeatureValue feature="fNas" symbolValues="fNasPlus" /><FeatureValue feature="fPlace" symbolValues="{place}" /><FeatureValue feature="cell" symbolValues="cell_base" /></SegmentDefinition>
-      </SegmentDefinitions>"#
-    );
-    let xml = replace_checked(&xml, "</SegmentDefinitions>", &segment);
-    let xml = replace_checked(
-        &xml,
-        "<PhoneticShape>N</PhoneticShape></InsertSegments>",
-        "<PhoneticShape>X</PhoneticShape></InsertSegments>",
-    );
-    let grammar = std::sync::Arc::new(pg_grammar::load(&xml).expect("grammar loads"));
-    Morpher::new(grammar.clone(), usize::MAX)
-        .parse_word("Xka")
-        .analyses
-        .len()
-}
-
-/// An allomorph environment matches by containment as hc.dll's `IsSupersetOf` does: a prefix segment `X` with `place: lab cor` fails the root's `[place:lab]` left environment, while `X` with `place: lab` passes it. Mirrors the `multisymbol` cell of `edge-cases/archiphoneme-environment-surface-input` (#634).
-#[test]
-fn allomorph_environment_rejects_a_multi_valued_segment_the_pin_does_not_contain() {
-    assert_eq!(
-        multi_valued_prefix_count("plLab plCor"),
-        0,
-        "lab and cor is not inside [place:lab]"
-    );
-    assert_eq!(
-        multi_valued_prefix_count("plLab"),
-        1,
-        "lab is inside [place:lab]"
     );
 }

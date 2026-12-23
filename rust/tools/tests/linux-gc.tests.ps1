@@ -314,7 +314,7 @@ Test-Case 'a candidate in the caller process tree is refused' {
 Test-Case 'Rust test binaries are recognized from their Cargo target path and harness arguments' {
     foreach ($binary in @(
         '/cache/pangloss/target/debug/deps/pg_cli-0123456789abcdef',
-        '/cache/pangloss/target/x86_64-unknown-linux-gnu/pg-test-opt/deps/pg_cli-0123456789abcdef'
+        '/cache/pangloss/target/x86_64-unknown-linux-gnu/debug/deps/pg_cli-0123456789abcdef'
     )) {
         $process = [PSCustomObject]@{
             Name = 'pg_cli-0123456789'; Argv0 = $binary

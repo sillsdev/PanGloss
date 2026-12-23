@@ -364,12 +364,12 @@ jobs:
           tool: nextest@0.9.152
       - name: nextest (ci profile)
         working-directory: rust
-        run: cargo nextest run --profile ci --cargo-profile pg-test-opt --no-fail-fast --locked
+        run: cargo nextest run --profile ci --no-fail-fast --locked
       # nextest does not run doctests; run them while target/ is warm.
       - name: doctests
         if: ${{ !cancelled() }}
         working-directory: rust
-        run: cargo test --doc --profile pg-test-opt --no-fail-fast --locked
+        run: cargo test --doc --no-fail-fast --locked
       # The tests this job builds, listed from its own build, for the coverage guard job.
       - name: list default-job tests (coverage guard input)
         working-directory: rust
@@ -464,13 +464,13 @@ jobs:
         if: ${{ env.FST == 'true' }}
         working-directory: rust
         run: >-
-          cargo nextest run --profile ci-fst --cargo-profile pg-test-opt --no-fail-fast --locked
+          cargo nextest run --profile ci-fst --no-fail-fast --locked
           -p pg-foma -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen
       - name: FST doctests
         if: ${{ !cancelled() && env.FST == 'true' }}
         working-directory: rust
         run: >-
-          cargo test --doc --profile pg-test-opt --no-fail-fast --locked
+          cargo test --doc --no-fail-fast --locked
           -p pg-foma -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen
       # The FST feature set's full and ci-fst lists, listed from this job's build, for the coverage guard job.
       - name: list FST-job tests (coverage guard input)
@@ -513,15 +513,15 @@ jobs:
         id: conformance
         if: ${{ !cancelled() && env.CONFORMANCE == 'true' }}
         env:
-          PANGLOSS_BIN: ${{ github.workspace }}/rust/target/pg-test-opt/pangloss
+          PANGLOSS_BIN: ${{ github.workspace }}/rust/target/debug/pangloss
         run: |
-          # Build exactly what ships (`-p pg-cli`, default features) in the pg-test-opt profile rather than grading
+          # Build exactly what ships (`-p pg-cli`, default features) in the dev profile rather than grading
           # the binary nextest built: cargo unifies features across a nextest build (pg-ffi turns on pg-parse's
           # `test-panic-hook`), and a file in the restored cache cannot be told from a fresh one by timestamp
           # (measured: a marker-file check refused an unchanged cached build). Cargo itself
           # decides freshness here, so the graded binary is always built from these sources with the shipped
           # feature set. It costs about 100 s against about 190 s for the release build it replaces.
-          (cd rust && cargo build --profile pg-test-opt -p pg-cli --locked)
+          (cd rust && cargo build -p pg-cli --locked)
           set +e
           bash rust/tools/run-conformance.sh
           exit_code=$?

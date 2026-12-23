@@ -1173,4 +1173,58 @@ mod tests {
             classes_of(super::run_with_document_weight(&session, &req_doc, &bounds, 1.0).unwrap());
         assert_eq!(reordered[0], second_pos, "{reordered:?}");
     }
+
+    #[test]
+    fn at_a_low_limit_on_tries_the_open_documents_class_is_tried_first() {
+        use pg_parse::EngineConfig;
+        use serde_json::json;
+
+        use crate::{CallCtx, CancelToken, GrammarSource, LoadReport, Request, Session};
+
+        let xml = include_str!("../../tests/data/stems-guess.xml");
+        let grammar = std::sync::Arc::new(pg_grammar::load(xml).unwrap());
+        let session = Session::open(
+            grammar,
+            GrammarSource {
+                semantic_hash: "ab".repeat(32),
+                writing_system_digest: None,
+            },
+            EngineConfig::cli().with_work_cap(5_000_000),
+            LoadReport::default(),
+        );
+        // The wildcard parser is built once per lexicon revision, so building it here sets the limit the request runs under.
+        session.lexicon_of(0).unwrap().wildcard_morpher(1).unwrap();
+        let cancel = CancelToken::new();
+        let bounds = crate::bounds::Bounds::unbounded(&cancel);
+        let request: super::StemsRequest =
+            serde_json::from_value(json!({"words": ["da"], "documentId": "doc1"})).unwrap();
+        // The grammar's counts give V's class the one try. The document holds N words, so with a weight it must go to N's; the lexical pattern offers N either way.
+        let document = Request::from_value(json!({
+            "id": "ds",
+            "op": "documentStats",
+            "documentId": "doc1",
+            "replace": "ga gad",
+        }))
+        .unwrap();
+        let ctx = CallCtx {
+            cancel: &cancel,
+            marks: None,
+        };
+        crate::handle(&session, document, &ctx);
+        let offered = |weight: f64| -> Vec<String> {
+            let body =
+                super::run_with_document_weight(&session, &request, &bounds, weight).unwrap();
+            let super::StemsBody::Proposals(batch) = body else {
+                panic!("expected proposals");
+            };
+            batch.results[0]
+                .choices
+                .iter()
+                .flat_map(|choice| &choice.classes)
+                .map(|c| c.signature.pos.as_ref().unwrap().label.clone())
+                .collect()
+        };
+        assert_eq!(offered(0.0), ["V", "N"]);
+        assert_eq!(offered(1.0), ["N"]);
+    }
 }

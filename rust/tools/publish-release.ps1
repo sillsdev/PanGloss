@@ -111,7 +111,7 @@ function Invoke-Prepare {
     }
 
     $binName = if ($IsWindows) { 'pangloss.exe' } else { 'pangloss' }
-    $bin = Join-Path $WorktreePath (Join-Path 'rust/target/pg-test-opt' $binName)
+    $bin = Join-Path $WorktreePath (Join-Path 'rust/target/release' $binName)
     if (Test-Path -LiteralPath $bin -PathType Leaf) {
         Write-Step 'Verifying pangloss --describe exits 0'
         & $bin --describe | Out-Null

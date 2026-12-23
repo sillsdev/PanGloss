@@ -510,7 +510,7 @@ impl Morpher {
             let mut wildcard_not_tried = 0usize;
             let mut wildcard_unwritable = 0usize;
             let mut wildcard_hidden_left_out = false;
-            // Wildcard syntheses are tried in the order of the score each would have with the fewest morphemes its analysis word allows (`SettleRank::score`): one lane per (analysis word, stem text) holds its classes in the order given, which never lowers that score, and a heap merges the lanes, so the likeliest (word, class) pairs come first whichever analysis word they sit on. An analysis word's lanes are built when the bound on all its pairs reaches the heap's best.
+            // Wildcard syntheses are tried in the order of the score each would have with the fewest morphemes its analysis word allows (`SettleRank::score`): one lane per (analysis word, stem text) holds its classes best first under that score, and a heap merges the lanes, so the likeliest (word, class) pairs come first whichever analysis word they sit on. An analysis word's lanes are built when the bound on all its pairs reaches the heap's best.
             let mut guesses: Vec<Option<guess::WildcardGuess>> = Vec::new();
             guesses.resize_with(all.len(), || None);
             let mut touched = vec![false; all.len()];
@@ -540,6 +540,7 @@ impl Morpher {
                             trace,
                             root,
                         );
+                        guess.order_classes(rank, *floor);
                         for lane in 0..guess.lanes() {
                             if let Some(score) = guess.lane_head(lane, rank, *floor) {
                                 heap.push(std::cmp::Reverse(Pair {

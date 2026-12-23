@@ -1,5 +1,5 @@
 //! Cost bounds (docs/adr/0028-build-and-test-cost-is-bounded.md). Counts what makes a build dear and compares it with
-//! [`TABLE`]. A count never fails or panics, it warns; only a test file that no program includes fails.
+//! [`TABLE`]. A count never fails or panics, it warns; only a test file that no program includes fails; that check ignores `cfg`, so a dead file that any target names counts as run.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -11,7 +11,7 @@ use serde_json::Value;
 /// Only what is above the rule, one `what | where bound` per line, sorted. A bound only goes down.
 const TABLE: &str = "
     CI jobs | .github/workflows 42
-    build profiles | rust/Cargo.toml 5
+    build profiles | rust/Cargo.toml 2
     product feature | foma-tools 1
     product feature | screen 3
     product feature | screen-runtime 1
@@ -170,16 +170,12 @@ fn profile_value(manifest: &str, name: &str, key: &str) -> String {
     }
 }
 
-/// What grows a reused `rust/target`: debug info or incremental state in the local test profile, or incremental under sccache.
-fn local_growth(manifest: &str, common: &str, pg: &str) -> Vec<String> {
-    let chosen = common.lines().find(|l| l.contains("Local = $true;"));
-    let Some(profile) = chosen.and_then(|l| l.split('\'').nth(1)) else {
-        return vec!["no local test profile found in _common.ps1".into()];
-    };
+/// What grows a reused `rust/target`: debug info or incremental state in the dev profile, or incremental under sccache.
+fn local_growth(manifest: &str, pg: &str) -> Vec<String> {
     let off = ["false", "0", "none"];
     let keys = ["debug", "incremental"].into_iter();
-    let on = keys.filter(|k| !off.contains(&profile_value(manifest, profile, k).as_str()));
-    let mut out: Vec<String> = on.map(|k| format!("profile {profile} has {k}")).collect();
+    let on = keys.filter(|k| !off.contains(&profile_value(manifest, "dev", k).as_str()));
+    let mut out: Vec<String> = on.map(|k| format!("profile dev has {k}")).collect();
     if !pg.contains("$env:CARGO_INCREMENTAL = '0'") || pg.contains("SCCACHE_ALLOW_INCREMENTAL") {
         out.push("pg.ps1 leaves incremental on under sccache".into());
     }
@@ -198,11 +194,10 @@ fn count(repo: &Path, packages: &[Value]) -> (Counts, Vec<PathBuf>) {
         .flat_map(|p| files(&folder(p), "rs"))
         .map(|f| (f.clone(), read(&f)))
         .collect();
-    let mut orphans = Vec::new();
+    let (mut reached, mut test_files) = (BTreeSet::new(), Vec::new());
     for package in packages {
         let name = text(&package["name"]);
         let folder = folder(package);
-        let mut reached = BTreeSet::new();
         for target in list(&package["targets"]) {
             let root = Path::new(text(&target["src_path"]));
             reach(root, &mut reached);
@@ -237,9 +232,11 @@ fn count(repo: &Path, packages: &[Value]) -> (Counts, Vec<PathBuf>) {
                 add("product feature", feature.0, 1);
             }
         }
-        let tests = files(&folder.join("tests"), "rs").into_iter();
-        orphans.extend(tests.filter(|f| !reached.contains(&normal(f))));
+        test_files.extend(files(&folder.join("tests"), "rs"));
     }
+    // Another package's program may include the file by path.
+    let orphans = test_files.into_iter();
+    let orphans = orphans.filter(|f| !reached.contains(&normal(f))).collect();
 
     let manifest = read(&rust.join("Cargo.toml"));
     let tables = manifest
@@ -248,7 +245,7 @@ fn count(repo: &Path, packages: &[Value]) -> (Counts, Vec<PathBuf>) {
     let profiles: BTreeSet<_> = tables.filter_map(|t| t.split(['.', ']']).next()).collect();
     add("build profiles", "rust/Cargo.toml", profiles.len());
     let script = |name: &str| read(&rust.join("tools").join(name));
-    for growth in local_growth(&manifest, &script("_common.ps1"), &script("pg.ps1")) {
+    for growth in local_growth(&manifest, &script("pg.ps1")) {
         add("local target growth", &growth, 1);
     }
     for workflow in files(&repo.join(".github/workflows"), "yml yaml") {

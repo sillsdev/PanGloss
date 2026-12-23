@@ -496,9 +496,16 @@ fn thirty_thousand_fieldworks_marks_do_not_hide_an_accepted_word() {
     );
 }
 
+/// Which build the figures came from.
+const PROFILE: &str = if cfg!(debug_assertions) {
+    "dev"
+} else {
+    "release"
+};
+
 /// Measures `suggest` with a list far over the scan cap (the largest a document holds); run with `--ignored --nocapture`.
 #[test]
-#[ignore = "a timing measurement; runner: cargo nextest run -p pg-service --cargo-profile pg-test-local --run-ignored only -E 'test(suggest_with_a_2m)' --no-capture"]
+#[ignore = "a timing measurement; runner: cargo nextest run -p pg-service --release --run-ignored only -E 'test(suggest_with_a_2m)' --no-capture"]
 fn suggest_with_a_2m_word_list_stays_near_20_ms() {
     let session = session();
     let words: Vec<String> = (0..1_350_000).map(|i| format!("w{i:07}")).collect();
@@ -526,14 +533,14 @@ fn suggest_with_a_2m_word_list_stays_near_20_ms() {
     }
     millis.sort_by(f64::total_cmp);
     println!(
-        "suggest with a 1.35M list: p50 {:.2} ms, p99 {:.2} ms",
+        "suggest with a 1.35M list ({PROFILE} build): p50 {:.2} ms, p99 {:.2} ms",
         millis[150], millis[296]
     );
 }
 
 /// Measures the cost of a 10,000-word list on `suggest`; run with `--ignored --nocapture`.
 #[test]
-#[ignore = "a timing measurement; runner: cargo nextest run -p pg-service --cargo-profile pg-test-local --run-ignored only -E 'test(suggest_with_a_10k)' --no-capture"]
+#[ignore = "a timing measurement; runner: cargo nextest run -p pg-service --release --run-ignored only -E 'test(suggest_with_a_10k)' --no-capture"]
 fn suggest_with_a_10k_word_list_stays_inside_the_budget() {
     let session = session();
     let words: Vec<String> = (0..10_000)
@@ -570,12 +577,15 @@ fn suggest_with_a_10k_word_list_stays_inside_the_budget() {
     let (base50, base99) = measure(&session);
     lists(&session, &refs, &[]);
     let (p50, p99) = measure(&session);
-    println!("suggest without a list: p50 {base50:.2} ms, p99 {base99:.2} ms");
+    println!("suggest without a list ({PROFILE} build): p50 {base50:.2} ms, p99 {base99:.2} ms");
     println!(
-        "suggest with 10k list words: p50 {p50:.2} ms, p99 {p99:.2} ms, scans cut: {}",
+        "suggest with 10k list words ({PROFILE} build): p50 {p50:.2} ms, p99 {p99:.2} ms, scans cut: {}",
         cuts.get()
     );
-    assert!(p99 < 1000.0, "p99 {p99} ms");
+    // The budget is for optimised code.
+    if !cfg!(debug_assertions) {
+        assert!(p99 < 1000.0, "p99 {p99} ms");
+    }
 }
 
 #[test]

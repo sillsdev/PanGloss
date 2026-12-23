@@ -32,7 +32,7 @@ or individual `-Phase` values `Prepare`, `Enqueue`, `Tag`, `Watch`, `Cleanup` wi
 
    Before it commits, Prepare runs the lane-corpus sample check when a lane config exists: the last
    release (downloaded from GitHub into `~/.cache/pangloss/release-bin/`) and the new build
-   (`pg.ps1 -Mode build -Package pg-cli -TestOptBuild`) parse a fixed sample of about 500 words per lane grammar, and
+   (`pg.ps1 -Mode build -Package pg-cli`) parse a fixed sample of about 500 words per lane grammar, and
    `rust/tools/release-corpus-check.ps1` compares readings with `parse_compare.py`, the compare
    `sweep.ps1` uses. A word that loses or gains a reading fails the step (exit 36) unless
    `-DeclaredDifferences <file>` lists it (`lane<TAB>word` lines). A fragment with `semantics: true`
