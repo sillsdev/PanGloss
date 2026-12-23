@@ -15,8 +15,8 @@ function New-FakeStile {
 }
 
 Test-Case 'the bound parameters become the same command line, switches by name and remaining arguments last' {
-    $bound = @{ Mode = 'test'; Package = @('pg-cli', 'pg-parse'); Full = [switch]::new($true); NoSccache = [switch]::new($false); Jobs = 4; ExtraArgs = @('--', 'foo') }
-    Assert-Equal '-Full -Jobs 4 -Mode test -Package pg-cli pg-parse -- foo' ((ConvertTo-PgArgumentList -Bound $bound) -join ' ')
+    $bound = @{ Mode = 'test'; Package = @('pg-cli', 'pg-parse'); Heavy = [switch]::new($true); NoSccache = [switch]::new($false); Jobs = 4; ExtraArgs = @('--', 'foo') }
+    Assert-Equal '-Heavy -Jobs 4 -Mode test -Package pg-cli pg-parse -- foo' ((ConvertTo-PgArgumentList -Bound $bound) -join ' ')
 }
 
 Test-Case 'a heavy run is wrapped in stile run with the class and returns stile exit code' {
@@ -53,23 +53,23 @@ Test-Case 'stile absent from PATH skips with one visible line saying why' {
     Assert-True ((($out | ForEach-Object { "$_" }) -join ' ').Contains($why)) "must say why it skipped: $why"
 }
 
-Test-Case 'pg.ps1 wraps heavy modes and preland, and no admit, lease or job-count plumbing is left in the tools' {
+Test-Case 'pg.ps1 wraps heavy modes, and no admit, lease or job-count plumbing is left in the tools' {
     $pg = Get-Content -Raw "$PSScriptRoot\..\pg.ps1"
-    Assert-Equal 2 ([regex]::Matches($pg, 'Invoke-PgUnderStileRun -Bound \$PSBoundParameters').Count) 'heavy modes and preland'
+    Assert-Equal 1 ([regex]::Matches($pg, 'Invoke-PgUnderStileRun -Bound \$PSBoundParameters').Count) 'one place wraps'
     $text = (Get-ChildItem "$PSScriptRoot\.." -Filter *.ps1 | ForEach-Object { Get-Content -Raw $_.FullName }) -join "`n"
-    foreach ($gone in 'Wait-StileAdmission', 'Clear-StileAdmissionMarker', 'Get-AdmitLadder', 'Set-StileLeaseJobs', 'Set-PrelandPhaseLease', 'AdmitGrantedJobs', 'AdmitPhaseJobs', 'AdmitLeaseHeld', '--hold-pid', '--release-blocker', 'ReleaseBlocker', "'admit'") {
+    foreach ($gone in 'Wait-StileAdmission', 'Clear-StileAdmissionMarker', 'Get-AdmitLadder', 'Set-StileLeaseJobs', 'AdmitGrantedJobs', 'AdmitPhaseJobs', 'AdmitLeaseHeld', '--hold-pid', '--release-blocker', 'ReleaseBlocker', "'admit'") {
         Assert-True (-not $text.Contains($gone)) "$gone is gone"
     }
 }
 
 Test-Case 'a run wrapped by hand is told the unwrapped call; a pg- named run is not' {
     $scope = '0::/user.slice/stile.slice/stile-background.slice/stile-background-PanGloss-my-branch-w3_p81-pwsh-948008.scope'
-    $hint = Get-PgHandWrapHint -RunScope 'background:948008:0' -Cgroup $scope -Mode preland
-    Assert-True ($hint.Contains('records this run as `pwsh`, not pg-preland')) $hint
-    Assert-True ($hint.Contains('pg.ps1 -Mode preland -Class background')) $hint
-    Assert-True ($null -eq (Get-PgHandWrapHint -RunScope 'background:948008:0' -Cgroup ($scope -replace '-pwsh-', '-pg_preland-') -Mode preland)) 'named by pg.ps1'
-    Assert-True ($null -eq (Get-PgHandWrapHint -RunScope 'background:111111:0' -Cgroup $scope -Mode preland)) 'not the scope of the run'
-    Assert-True ($null -eq (Get-PgHandWrapHint -RunScope '' -Cgroup $scope -Mode preland)) 'no run'
+    $hint = Get-PgHandWrapHint -RunScope 'background:948008:0' -Cgroup $scope -Mode test
+    Assert-True ($hint.Contains('records this run as `pwsh`, not pg-test')) $hint
+    Assert-True ($hint.Contains('pg.ps1 -Mode test -Class background')) $hint
+    Assert-True ($null -eq (Get-PgHandWrapHint -RunScope 'background:948008:0' -Cgroup ($scope -replace '-pwsh-', '-pg_test-') -Mode test)) 'named by pg.ps1'
+    Assert-True ($null -eq (Get-PgHandWrapHint -RunScope 'background:111111:0' -Cgroup $scope -Mode test)) 'not the scope of the run'
+    Assert-True ($null -eq (Get-PgHandWrapHint -RunScope '' -Cgroup $scope -Mode test)) 'no run'
 }
 
 Write-TestSummary

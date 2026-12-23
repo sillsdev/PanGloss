@@ -216,4 +216,78 @@ printf 'opt-wasm' > "`$out"
     }
 }
 
+Test-Case 'check-wasm-api.js accepts an explicit package dir and fails on a changed signature (#1353)' {
+    $temp = New-TestTempDir -Prefix 'pg-wasm-api-check'
+    try {
+        $checkScript = Join-Path $PSScriptRoot '..\check-wasm-api.js'
+        Assert-True (Test-Path -LiteralPath $checkScript) 'check-wasm-api.js exists'
+        $methods = @(
+            'allUsefulForms(): any;',
+            'answer(form_id: string, judgment: any): any;',
+            'finalSelection(): any;',
+            'matrix(): any;',
+            'nextForm(): any;',
+            'remainingSignatures(): any;',
+            'undo(): boolean;'
+        )
+        $pgMethods = @(
+            'addSuppliedEntry(request: any): any;',
+            'call(request_json: string, on_partial?: Function | null): string;',
+            'callWithCancel(request_json: string, cancel_view?: Int32Array | null, on_partial?: Function | null): string;',
+            'classCatalog(): any;',
+            'classificationMatrix(request: any): any;',
+            'clearSuppliedEntries(request: any): any;',
+            'exportSuppliedLexicon(): any;',
+            'getSuppliedEntry(id: string): any;',
+            'importSuppliedLexicon(request: any): any;',
+            'listSuppliedEntries(): any;',
+            'ready(): string;',
+            'removeSuppliedEntry(request: any): any;',
+            'searchSuppliedEntries(request: any): any;',
+            'setEntryAuthority(request: any): any;',
+            'setGlossLanguage(request: any): any;',
+            'updateSuppliedEntry(request: any): any;',
+            'withDocumentStatsLimits(max_bytes: number, max_docs: number): PanGlossGrammar;',
+            'withSources(sources_json: string): PanGlossGrammar;'
+        )
+        $sessionMethods = @(
+            'call(request_json: string, on_partial?: Function | null): string;',
+            'callWithCancel(request_json: string, cancel_view?: Int32Array | null, on_partial?: Function | null): string;',
+            'ready(): string;'
+        )
+        $builderMethods = @(
+            'addDictionary(language: string, aff: string, dic: string, pgdict_json: string, word_list?: string | null): PanGlossSessionBuilder;',
+            'addGrammarXml(xml: string, language_override?: string | null): PanGlossSessionBuilder;',
+            'addPack(bytes: Uint8Array, language_override?: string | null): PanGlossSessionBuilder;',
+            'build(): PanGlossSession;',
+            'withDocumentStatsLimits(max_bytes: number, max_docs: number): PanGlossSessionBuilder;',
+            'withSources(sources_json: string): PanGlossSessionBuilder;',
+            'withTextPolicy(text_policy_toml: string): PanGlossSessionBuilder;',
+            'withWordMemCapMib(mib: number): PanGlossSessionBuilder;',
+            'withoutWorkLimits(): PanGlossSessionBuilder;'
+        )
+        $dts = "export class ClassificationGuide {`n" + ($methods -join "`n") + "`n}`nexport class PanGlossGrammar {`n" + ($pgMethods -join "`n") + "`n}`nexport class PanGlossSession {`n" + ($sessionMethods -join "`n") + "`n}`nexport class PanGlossSessionBuilder {`n" + ($builderMethods -join "`n") + "`n}`n"
+        $jsNames = @('allUsefulForms', 'answer', 'finalSelection', 'matrix', 'nextForm', 'remainingSignatures', 'undo')
+        $pgJsNames = @('addSuppliedEntry', 'call', 'callWithCancel', 'classCatalog', 'classificationMatrix', 'clearSuppliedEntries', 'exportSuppliedLexicon', 'getSuppliedEntry', 'importSuppliedLexicon', 'listSuppliedEntries', 'ready', 'removeSuppliedEntry', 'searchSuppliedEntries', 'setEntryAuthority', 'setGlossLanguage', 'updateSuppliedEntry', 'withDocumentStatsLimits', 'withSources')
+        $js = "class ClassificationGuide {`n" + (($jsNames | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`nclass PanGlossGrammar {`n" + (($pgJsNames | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`nclass PanGlossSession {`n" + ((@('call', 'callWithCancel', 'ready') | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`nclass PanGlossSessionBuilder {`n" + ((@('addDictionary', 'addGrammarXml', 'addPack', 'build', 'withDocumentStatsLimits', 'withSources', 'withTextPolicy', 'withWordMemCapMib', 'withoutWorkLimits') | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`n"
+        $future = [DateTime]::UtcNow.AddMinutes(5)
+        foreach ($pair in @(@('pg_wasm.d.ts', $dts), @('pg_wasm.js', $js), @('pg_wasm_bg.wasm', 'wasm'))) {
+            $p = Join-Path $temp $pair[0]
+            Set-Content -LiteralPath $p -Value $pair[1]
+            [IO.File]::SetLastWriteTimeUtc($p, $future)
+        }
+        $okOut = & node $checkScript $temp 2>&1 | Out-String
+        Assert-Equal 0 $LASTEXITCODE "valid generated API must pass: $okOut"
+
+        $brokenDts = $dts -replace 'ready\(\): string;', 'ready(extra: number): string;'
+        Set-Content -LiteralPath (Join-Path $temp 'pg_wasm.d.ts') -Value $brokenDts
+        [IO.File]::SetLastWriteTimeUtc((Join-Path $temp 'pg_wasm.d.ts'), $future)
+        $badOut = & node $checkScript $temp 2>&1 | Out-String
+        Assert-True ($LASTEXITCODE -ne 0) 'changed signature must fail check-wasm-api.js'
+        Assert-True ($badOut -match 'PanGlossGrammar\.ready') "failure must name the changed method: $badOut"
+    } finally {
+        Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 Write-TestSummary

@@ -1,13 +1,13 @@
 <#
   .DESCRIPTION
   Test-selection soundness guard: fails (exit 1) when a crate's tests or sources name a path inside a crate
-  it does not depend on. Selection by crate graph (pg.ps1 -Affected, preland's focused tests, PR path
+  it does not depend on. Selection by crate graph (pg.ps1 -Affected, PR path
   filters) re-runs a crate's reverse dependencies when the crate changes, so a read of a dependency's files
   is always re-tested; a read against the graph (pg-parse reading a pg-cli file) is skipped when only the
   owner changes. Move the file to the reader, or to a crate both depend on.
 
   Paths outside every crate (rust/tools/fixtures, samples, docs, conformance-staging) are not crate reads;
-  pg.ps1 -Affected and preland map them in FixtureReaders (_common.ps1; this script checks rust/tools/fixtures).
+  pg.ps1 -Affected maps them in FixtureReaders (_common.ps1; this script checks rust/tools/fixtures).
   Static scan of string literals (include_str!, joins, format! templates) for `<crate>/` as a path segment; a
   path assembled at run time from a bare variable is invisible to it. Runs in the lint job of rust-gates.yml.
 #>
@@ -102,7 +102,7 @@ $fixtureReaders = @(Get-ChildItem -Path (Join-Path $rust 'crates') -Recurse -Fil
 $unmapped = @($fixtureReaders | Where-Object { $mapped -notcontains $_ })
 if ($fixtureReaders.Count -eq 0) { Write-Error 'test-data-ownership: found no reader of rust/tools/fixtures; the scan is broken'; exit 2 }
 if ($unmapped.Count -gt 0) {
-    Write-Host "test-data-ownership: $($unmapped -join ', ') read rust/tools/fixtures but FixtureReaders in rust/tools/_common.ps1 omits them, so preland and pg.ps1 -Affected skip them when a fixture changes"
+    Write-Host "test-data-ownership: $($unmapped -join ', ') read rust/tools/fixtures but FixtureReaders in rust/tools/_common.ps1 omits them, so pg.ps1 -Affected skips them when a fixture changes"
     exit 1
 }
 Write-Host "test-data-ownership: $($reads.Count) cross-crate reads, all of dependencies; $($fixtureReaders.Count) rust/tools/fixtures readers, all mapped"

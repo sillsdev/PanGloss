@@ -462,7 +462,7 @@ function Get-WorkspacePackages {
     }
 }
 
-# Non-crate inputs that crates' tests read, with the crates that read them. preland and Get-AffectedScope both select from this one map, and test-data-ownership.ps1 checks it against the sources.
+# Non-crate inputs that crates' tests read, with the crates that read them. Get-AffectedScope selects from this one map, and test-data-ownership.ps1 checks it against the sources.
 $script:FixtureReaders = [ordered]@{
     'samples/data/'             = @('pg-cli')
     'conformance-staging/'      = @('pg-conformance-fixtures', 'pg-cli')
@@ -518,7 +518,7 @@ function Get-ChangedPaths {
     param([Parameter(Mandatory)][string]$RepoRoot, [string]$Base = 'origin/main')
     $mb = (& git -C $RepoRoot merge-base $Base HEAD 2>$null)
     if ($LASTEXITCODE -ne 0 -or -not $mb) { throw "cannot find a merge-base with '$Base'; pass -AffectedBase <ref>" }
-    @(& git -C $RepoRoot diff --name-only $mb) + @(& git -C $RepoRoot ls-files --others --exclude-standard) | Where-Object { $_ } | Sort-Object -Unique
+    @(& git -C $RepoRoot diff --name-only --no-renames $mb) + @(& git -C $RepoRoot ls-files --others --exclude-standard) | Where-Object { $_ } | Sort-Object -Unique
 }
 
 function Get-ExplicitPackageNames {
@@ -1786,10 +1786,6 @@ function Enter-PgRunTempRoot {
     return [PSCustomObject]@{ Root = $root; PreviousTmpDir = $prev; Blocker = $null; InRam = $false }
 }
 
-# -Mode preland: at least one pre-land check failed or could not run.
-$script:ExitCodePrelandFailed = 42
-# -Mode preland: a build-slot or admission wait timed out and no check failed; the wait, not the tree, is what to retry.
-$script:ExitCodePrelandTimeout = 43
 # Comment hygiene found violations or could not run; CI's release gate would refuse the same tree.
 $script:ExitCodeCommentHygiene = 41
 # A root-level tests/*.rs is missing from rust/tools/_test-inventory.ps1 or its harness; CI's test-harness consolidation gate would fail the same tree.
@@ -2736,7 +2732,7 @@ function Find-PinMatchedConformanceDriver {
       a failed build names the cache path and prerequisite that could not be satisfied.
     #>
     param([Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$PinCommit,
-        [string]$RepoRoot = (Get-RepoRoot), [ValidateRange(1, 12)][int]$Jobs = 4)
+        [string]$RepoRoot = (Get-RepoRoot))
 
     # The outer @() keeps a single checkout an array; otherwise `$checkouts[0]` below is that path's first character.
     $checkouts = @(if ($env:PANGLOSS_MACHINE_CHECKOUTS) {
@@ -2796,7 +2792,7 @@ function Find-PinMatchedConformanceDriver {
             return [PSCustomObject]@{ Ok = $true; ExePath = (Resolve-Path -LiteralPath $exe).Path; Detail = "pin-matched driver at $exe" }
         }
     }
-    $built = New-CachedConformanceDriver -PinCommit $PinCommit -Sources ($sources + @($worktrees)) -Jobs $Jobs
+    $built = New-CachedConformanceDriver -PinCommit $PinCommit -Sources ($sources + @($worktrees))
     if ($built.Ok) { return $built }
     $detail = "no conformance driver ($($driverNames -join ' or ')) built from Machine commit $PinCommit. Probed: $($probed -join '; '). " +
         $built.Detail
@@ -2904,7 +2900,7 @@ function Sync-ConformanceSuite {
       Makes `conformance/` a `git clone --filter=blob:none` of the suite at exactly the commit named in
       `conformance.commit`, with no manual git step. Callers: pg.ps1 preflight (fail-CLOSED with
       $script:ExitCodeConformanceSuiteMissing before Cargo starts when Ok=$false), `pg.ps1 -Mode
-      new-worktree` (best-effort, so a fresh worktree is born ready), `-Mode doctor`, preland, and
+      new-worktree` (best-effort, so a fresh worktree is born ready), `-Mode doctor`, and
       rust/tools/conformance.ps1 (a standalone front end onto this same function).
 
       - HC_CONFORMANCE_SUITE=<path> set: that directory is used as is and the pin is not checked.
@@ -3750,7 +3746,7 @@ function Invoke-PgUnderStileRun {
       Runs this pg.ps1 invocation again as `stile run --class <class> -- pwsh -NoProfile -File pg.ps1 <same arguments>`,
       the only way into stile's admission, and returns the child's exit code. Returns $null, so the caller carries on in
       this process, when PANGLOSS_SKIP_ADMIT=1, when PANGLOSS_ADMITTED=1 (this process already runs under stile run, e.g.
-      preland's child runs) when stile is not on PATH (CI). The child gets PANGLOSS_ADMITTED=1 so it does not wrap
+      a child run) when stile is not on PATH (CI). The child gets PANGLOSS_ADMITTED=1 so it does not wrap
       itself again. -Runner exists so tests need no real stile.
     #>
     param(
@@ -3758,9 +3754,7 @@ function Invoke-PgUnderStileRun {
         [string]$Mode = '',
         [ValidateSet('urgent', 'normal', 'background')][string]$Class = 'normal',
         [string]$ScriptPath = (Join-Path $PSScriptRoot 'pg.ps1'),
-        [scriptblock]$Runner = $null,
-        # Receives a copy of every line the child printed, for a caller that saves a report.
-        [System.Collections.Generic.List[string]]$Capture = $null
+        [scriptblock]$Runner = $null
     )
     if ($env:PANGLOSS_SKIP_ADMIT -eq '1') { Write-Host '[pg] stile run: skipped (PANGLOSS_SKIP_ADMIT=1)'; return $null }
     if ($env:PANGLOSS_ADMITTED -eq '1') { Write-Host '[pg] stile run: skipped (already running under stile run)'; return $null }
@@ -3780,7 +3774,7 @@ function Invoke-PgUnderStileRun {
     $code = 1
     try {
         & $Runner $stileArgs | ForEach-Object {
-            if ($_ -is [int]) { $code = $_ } else { Write-Host "$_"; if ($null -ne $Capture) { $Capture.Add("$_") } }
+            if ($_ -is [int]) { $code = $_ } else { Write-Host "$_" }
         }
     } finally { $env:PANGLOSS_ADMITTED = $null }
     if ($code -eq 137) { Write-Host "[pg] the run was killed (exit 137), most likely by a memory limit on it or on the pane it runs in; test temp files in RAM count against that limit. The next run removes any temp root it left." -ForegroundColor Red }

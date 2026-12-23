@@ -12,10 +12,9 @@ $script:PgTmpRamReserveBytes = 4GB
 # Under a memory limit (a pane's, or stile run --memory-max) the temp root counts against it, next to the tests.
 $script:PgTmpCgroupReserveBytes = 2GB
 $script:PgTmpWaitSeconds = 600
-# A test run that wrote more than this to disk is reported as a warning.
-$script:PgDiskWriteWarnBytes = 2MB
+# Test processes that send more than this to disk get a warning; the run's result is not changed.
+$script:PgDiskWriteLimitBytes = 2MB
 $script:ExitCodeTestTmpRam = 46
-$script:ExitCodeTestDiskWrites = 47
 
 function Get-PgTmpCapBytes {
     if ($env:PANGLOSS_TEST_TMP_CAP_MB) { return [long]$env:PANGLOSS_TEST_TMP_CAP_MB * 1MB }
@@ -236,10 +235,9 @@ function Get-PgCapMessage {
 }
 
 function Resolve-PgTestExitCode {
-    <# .DESCRIPTION Pure: a passed cap overrides any exit code; under -Strict, test processes over the disk limit fail a run that passed. #>
-    param([int]$Code, $CapState, $Writes, [bool]$Strict)
+    <# .DESCRIPTION Pure: a passed cap overrides any exit code. #>
+    param([int]$Code, $CapState)
     if ($CapState -and $CapState.Exceeded) { return $script:ExitCodeTestTmpRam }
-    if ($Strict -and $Code -eq 0 -and $Writes -and $Writes.Total -gt $script:PgDiskWriteWarnBytes) { return $script:ExitCodeTestDiskWrites }
     return $Code
 }
 

@@ -292,7 +292,7 @@ Test-Case 'an uncontended slot is taken without the waiting banner or the holder
         $text = ($out | ForEach-Object { "$_" }) -join "`n"
         Assert-True ($null -ne $script:fastSlot) 'acquired'
         Assert-False ($text -match 'waiting for a run slot') 'no banner when free'
-        Assert-True ($text -match 'took run slot \d after') 'preland still reads the took line'
+        Assert-True ($text -match 'took run slot \d after') 'the took line names the slot and the wait'
         Assert-True (@(Get-SlotHolders -Pool run | Where-Object { $_.Pid -eq $PID }).Count -eq 1) 'ledger entry written'
         Exit-ResourceSlot -Slot $script:fastSlot
         Assert-Equal 0 @(Get-SlotHolders -Pool run).Count 'ledger entry removed on exit'

@@ -105,7 +105,6 @@ function Enter-ResourceSlot {
         foreach ($m in $mutexes) { $m.Dispose() }
         return $null
     }
-    # preland reads this line to report time spent queued behind other worktrees separately from its own work.
     Write-Host ("[build-env] took {0} slot {1} after {2}s" -f $Pool, $index, [math]::Round($waited.Elapsed.TotalSeconds, 1).ToString([Globalization.CultureInfo]::InvariantCulture)) -ForegroundColor DarkGray
 
     $slot = [PSCustomObject]@{

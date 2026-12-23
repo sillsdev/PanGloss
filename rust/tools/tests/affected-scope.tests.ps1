@@ -30,7 +30,7 @@ Test-Case 'docs, CI and tooling changes map to no crate' {
     Assert-Equal 0 $s.Changed.Count 'nothing to run'
 }
 
-Test-Case 'a fixture input maps to the crates that read it, from the one map preland also uses' {
+Test-Case 'a fixture input maps to the crates that read it, from the one map' {
     $real = @('pg-cli', 'pg-ffi', 'pg-lexicon', 'pg-rules', 'pg-other') | ForEach-Object { New-Pkg $_ }
     $s = Get-AffectedScope -ChangedPaths @('rust/tools/fixtures/supplied-lexicon-host-smoke.xml') -Packages $real
     Assert-False $s.Global 'a fixture is not global'
@@ -56,6 +56,17 @@ Test-Case 'two changed crates union their dependents' {
 Test-Case 'doctest scope takes the package list' {
     $doc = Get-DoctestInvocation -DebugProfile:$false -TestThreads 2 -Packages @('a', 'b') -ExtraArgs @('-E', 'rdeps(a)')
     Assert-Equal 'test|--doc|--locked|--profile|pg-test-opt|-p|a|-p|b|--no-fail-fast|--|--test-threads|2' ($doc -join '|') 'args'
+}
+
+Test-Case 'a moved file counts where it left as well as where it arrived' {
+    $repo = New-TestTempDir
+    & git -C $repo init -q
+    New-Item -ItemType Directory -Force -Path "$repo/a", "$repo/b" | Out-Null
+    [IO.File]::WriteAllText("$repo/a/x.rs", "pub fn x() {}`n")
+    & git -C $repo add -A
+    & git -C $repo -c user.name=t -c user.email=t@t commit -q -m init
+    & git -C $repo mv a/x.rs b/x.rs
+    Assert-Equal 'a/x.rs,b/x.rs' ((Get-ChangedPaths -RepoRoot $repo -Base HEAD) -join ',')
 }
 
 Write-TestSummary

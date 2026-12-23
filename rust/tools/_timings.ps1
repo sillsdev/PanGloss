@@ -109,7 +109,9 @@ function New-PgTimingRecord {
         [string]$SeedOverride = '',
         [string[]]$Packages = @(),
         # Get-PgBuildOutput's result; $null leaves its three fields out of the record.
-        $Output = $null
+        $Output = $null,
+        # Bytes the test processes sent to disk; $null where not measured.
+        $TestWriteBytes = $null
     )
     $head = $null
     try { $head = (& git -C $RepoRoot rev-parse HEAD 2>$null | Out-String).Trim() } catch { }
@@ -131,6 +133,7 @@ function New-PgTimingRecord {
         $rec.programs = $Output.programs
         $rec.new_mb = $Output.new_mb
     }
+    if ($null -ne $TestWriteBytes) { $rec.test_write_bytes = [long]$TestWriteBytes }
     $rec
 }
 

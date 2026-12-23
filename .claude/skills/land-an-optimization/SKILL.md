@@ -18,7 +18,7 @@ Start from the idea's ledger entry, and update its status here as the PR lands.
 
 Two mechanical checks apply. The PR description needs a `Ledger: <row name>` line naming the idea's ledger row (or `Ledger: n/a (<reason>)`)
 whenever the PR changes parser code: `.github/workflows/ledger-line.yml`, pull requests only. The ledger lint
-(`rust/tools/ledger-check.ps1`, in `pg.ps1 -Mode preland`) fails if the row you update has an unknown status, a `rejected` row without a killing
+(`rust/tools/ledger-check.ps1`, in CI tool-tests) fails if the row you update has an unknown status, a `rejected` row without a killing
 number and source, a broken entry link or a duplicate name.
 
 ## Timing truth
@@ -124,4 +124,4 @@ Reviewing someone else's C# change, or choosing between it and ours: `.claude/sk
 - [ ] Breakage list answered per item, with fixtures added or gaps named.
 - [ ] Every grammar compared: every word IDENTICAL under `--multiset`; STATUS_DIFF and CAP words rerun at raised caps; SKIPPED counted; grammars not run named with reasons; speedup per grammar.
 - [ ] instruction-compare verdict from the Windows counters on a sample sized per `sampling.md`, Linux numbers labelled provisional; a new filter also measured where it cannot help; retune-parser-work run or skipped by its path rule.
-- [ ] `pg.ps1 -Mode preland -Full` exits 0 in the rebased branch's worktree (an optimization moves analyses or work counters; the light default runs conformance for the analysis crates but leaves the FST test set and scoreboard to the queue).
+- [ ] The changed crates' tests pass, and the PR has the `full-ci` label, added before pushing (a label added after the last push starts no run), with its checks green (an optimization moves analyses or work counters).

@@ -215,10 +215,12 @@ jobs:
               printf -v "$job" '%s' "$v"
             done
           fi
-          # The Linux script tests (job `linux-script-tests`) run when the scripts or this job's own definition changed.
+          # The Linux script tests (job `linux-script-tests`) run when the scripts, this job's own definition, or a file
+          # the script tests read changed, a docs-only change included.
           scripts=$code
-          if [[ "$code" == true && -n "$files" ]] && ! grep -Eq '^(rust/tools/|\.github/workflows/rust-ci\.yml$|\.github/actions/)' <<< "$files"; then
-            scripts=false
+          script_inputs='^(rust/tools/|\.github/workflows/rust-ci\.yml$|\.github/actions/|\.claude/hooks/|AGENTS\.md$|THIRD_PARTY_NOTICES\.md$|docs/development/|docs/research/optimization/README\.md$)'
+          if [[ -n "$files" ]]; then
+            if grep -Eq "$script_inputs" <<< "$files"; then scripts=true; else scripts=false; fi
           fi
           full_ci=false
           if [[ "$EVENT" == merge_group || "$EVENT" == workflow_dispatch || "$FULL_CI" == true ]]; then
@@ -382,8 +384,6 @@ jobs:
       - name: PowerShell tool tests, with every skip named
         shell: bash
         run: |
-          # The preland-* scripts test only the local full check, which #1606 deletes.
-          rm -f tools/tests/preland*.tests.ps1
           status=0
           # Two runner variables are cleared so the cases see what they see on a developer's machine: GITHUB_ACTIONS turns
           # the conformance mirror off, and the gate-store key case unsets the CARGO_HOME the toolchain action exports.

@@ -1,4 +1,4 @@
-// Repository source and dependency guards, shared by CI and preland.
+// Repository source and dependency guards, run by CI.
 
 #[path = "../agent_docs_resolve_gate.rs"]
 mod agent_docs_resolve_gate;

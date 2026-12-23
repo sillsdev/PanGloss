@@ -99,10 +99,31 @@ Test-Case 'the CI feature-set clippy is read from rust-gates.yml, not copied' {
     Assert-Equal 'warnings' $inv[-1] 'warnings must be denied, last'
 }
 
-Test-Case 'an un-narrowed check runs the CI feature-set clippy and preland runs the doc gate' {
+Test-Case 'an un-narrowed check runs the CI feature-set clippy and the CI lint job runs the doc gate' {
     Assert-True ($pgScript -match 'Get-CiFeatureClippyInvocation') 'pg.ps1 must build the second lint from the workflow'
-    $preland = Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'rust\tools\preland.ps1')
-    Assert-True ($preland -match 'ci-doc-gate\.sh') 'preland must run the script CI runs'
+    $workflow = Get-Content -Raw -LiteralPath (Join-Path $repoRoot '.github\workflows\rust-gates.yml')
+    Assert-True ($workflow -match '(?m)^\s*run: bash rust/tools/ci-doc-gate\.sh') 'the lint job must run the doc gate'
+}
+
+Test-Case 'PR CI defers test, FST, and conformance unless opted in with [full-ci] or full-ci label, without labeled trigger' {
+    $ci = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\..\.github\workflows\rust-ci.yml')
+    Assert-False ($ci -match '(?ms)on:\s*\r?\n\s*pull_request:.*?types:\s*\[[^\]]*\blabeled\b') 'pull_request.types must not include labeled so triage labels never cancel in-flight runs'
+    Assert-True ($ci -match "contains\(github\.event\.pull_request\.title,\s*'\[full-ci\]'\)") 'rust-ci.yml must support [full-ci] in PR title'
+    Assert-True ($ci -match "contains\(github\.event\.pull_request\.labels\.\*\.name,\s*'full-ci'\)") 'rust-ci.yml must support full-ci PR label'
+    Assert-True ($ci -match '(?ms)if \[\[ "\$EVENT" == pull_request && "\$code" == true && "\$full_ci" != true \]\]; then.*?test=false\s+fst=false\s+conformance=false') 'default pull_request runs must defer test, fst, and conformance when full_ci != true'
+    Assert-True ($ci -match 'full_ci: \$\{\{ steps\.filter\.outputs\.full_ci \}\}') 'changes job must expose full_ci output'
+    Assert-True ($ci -match 'defer_reason: \$\{\{ steps\.filter\.outputs\.defer_reason \}\}') 'changes job must expose defer_reason output'
+}
+
+Test-Case 'the merge queue runs the FST tests and the C# suite that no local step runs' {
+    $workflow = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\..\.github\workflows\rust-gates.yml')
+    Assert-True ($workflow -match 'name: FST build \+ test \(required\)') 'the queue FST job was renamed'
+    Assert-True ($workflow -match 'name: conformance suite \(default engine\)') 'the queue conformance step was renamed'
+    $ci = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\..\.github\workflows\rust-ci.yml')
+    # The queue runs FST for any diff a named preflight rule does not skip.
+    Assert-True ($ci -match "run_fst: \$\{\{ [^}]*needs\.changes\.outputs\.fst == 'true'") 'the FST job must follow the changes job fst output'
+    Assert-True ($ci -match '\[\[ "\$EVENT" == merge_group \]\] && fst=true') 'the merge queue must run the FST job for any diff that is not skipped by a preflight rule'
+    Assert-True (Test-Path (Join-Path $PSScriptRoot '..\..\crates\pg-analyzer\tests\wordmaker_parity.rs')) 'wordmaker_parity is an ordinary pg-analyzer test, which CI nextest runs'
 }
 
 Test-Case 'a named profile wins over the mode''s profile, and -Mode build lints in the test profile' {
@@ -110,6 +131,16 @@ Test-Case 'a named profile wins over the mode''s profile, and -Mode build lints 
     Assert-Equal 'pg-test-local' $lint[([array]::IndexOf($lint, '--profile') + 1)]
     Assert-True ($pgScript -match "\`$lintProfile = if \(\`$Mode -eq 'build'\) \{ \(Get-PgTestProfile -Mode 'check'") 'build mode must lint in the profile check uses'
     Assert-True ($pgScript -match '-ProfileName \$lintProfile ') 'the lint gate must be given that profile'
+}
+
+Test-Case 'the Linux script tests run for a change to any file a script test reads' {
+    $ci = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\..\.github\workflows\rust-ci.yml')
+    Assert-True ($ci -match "script_inputs='([^']+)'") 'the path filter'
+    $filter = $Matches[1]
+    foreach ($path in 'rust/tools/pg.ps1', '.claude/hooks/block-root-find.py', 'AGENTS.md', 'THIRD_PARTY_NOTICES.md', 'docs/development/agent-build-loop.md', 'docs/research/optimization/README.md') {
+        Assert-True ($path -cmatch $filter) "$path must run them"
+    }
+    foreach ($path in 'rust/crates/pg-parse/src/lib.rs', 'docs/README.md') { Assert-False ($path -cmatch $filter) "$path need not" }
 }
 
 Write-TestSummary

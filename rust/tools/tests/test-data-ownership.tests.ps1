@@ -2,12 +2,12 @@
   .DESCRIPTION
   Test-selection soundness guard. A crate's tests and sources may name a path inside another crate's
   directory only when the crate that owns the path is one it depends on (directly, transitively or as a
-  dev-dependency). Selection by crate graph (pg.ps1 -Affected, preland's focused tests, PR path filters)
+  dev-dependency). Selection by crate graph (pg.ps1 -Affected, PR path filters)
   runs the owner's reverse dependencies when the owner changes, so those reads are always re-tested. A
   read against the graph (pg-parse reading a pg-cli file) is skipped when only the owner changes, so it
   fails here: move the file to the reader, or to a crate both depend on. Paths outside every crate
-  (rust/tools/fixtures, samples, docs, conformance-staging) are not crate reads; preland maps them in
-  PrelandFixtureReaders and the guard script checks that map for rust/tools/fixtures.
+  (rust/tools/fixtures, samples, docs, conformance-staging) are not crate reads; pg.ps1 maps them in
+  FixtureReaders and the guard script checks that map for rust/tools/fixtures.
 
   Static scan of string literals (include_str!, joins, format! templates): `<crate>/` as a path segment.
   A path assembled at run time from a bare variable is invisible to it.

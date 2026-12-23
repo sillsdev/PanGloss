@@ -42,7 +42,7 @@ Index of PanGloss documentation, organized by reader. For machine-readable CLI a
 ## Development & testing
 
 - [**Developing PanGloss**](development/README.md) — workspace layout, platform notes, and developer guides.
-- [**Agent build loop**](development/agent-build-loop.md) and [**Preland gates**](preland.md) — managed `pg.ps1` build/test workflow, `sccache`, and CI/preland checks.
+- [**Agent build loop**](development/agent-build-loop.md) — managed `pg.ps1` build/test workflow, `sccache`, and CI checks.
 - [**Development workflow**](development-workflow.md) and [**Code review standards**](code-review-standards.md) — PR preparation, Jira, and review checklist.
 - [**Policies & packaging**](development/memoization-exceptions.md), [`rust-toolchain.md`](development/rust-toolchain.md), [`wasm-size-budget.md`](development/wasm-size-budget.md), and [`releasing.md`](development/releasing.md).
 - [**Doc & fixture gates**](design/agent-doc-gates.md) and [`fixture-pins.md`](design/fixture-pins.md).
