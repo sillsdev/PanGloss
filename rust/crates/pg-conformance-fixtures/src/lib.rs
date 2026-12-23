@@ -21,8 +21,10 @@
 //! are different claims, so an unclaimed run panics instead of picking one -- read `SCOPE_ENV`'s
 //! own doc for why silently picking either is worse than refusing.
 
+mod adapter_tsv;
 pub mod case_set;
 pub mod corpus;
+pub use adapter_tsv::render_adapter_tsv;
 mod reference_defect;
 pub use reference_defect::{
     intended_multiset, parse_reference_defect_rows, rows_for_case, ungraded_reference_defect_rows,
@@ -2076,52 +2078,32 @@ pub fn replay_against_oracle_graded(
     replay
 }
 
-/// Render PanGloss results in the Machine adapter's canonical five-column TSV form. The settings
-/// file is a direct JSON mapping of supported FieldWorks morpher settings; unsupported settings
-/// such as `MergeMSAs` and `MaxAlternatives` are refused instead of silently ignored.
-pub fn render_adapter_tsv(
-    grammar_xml: &str,
-    words_text: &str,
-    morpher_json: &str,
-) -> Result<String, String> {
-    let settings = MorpherSettings::from_json_str(morpher_json)?;
-    let mut grammar = pg_grammar::load(grammar_xml).map_err(|e| format!("grammar: {e}"))?;
-    settings.apply_to(&mut grammar);
-    let morpher = pg_parse::Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
-    let options =
-        pg_parse::ParseOptions::default().with_guess_root(settings.guess_roots.unwrap_or(false));
-
-    let mut output = String::new();
-    for (index, word) in words_text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .enumerate()
-    {
-        if word.contains('\t') {
-            return Err(format!(
-                "word at adapter row {index} contains a tab and cannot be represented in TSV"
-            ));
-        }
-        let started = std::time::Instant::now();
-        let outcome = morpher.parse_word_opts(word, &options);
-        let elapsed_ms = started.elapsed().as_millis();
-        if outcome.capped || outcome.timed_out {
-            return Err(format!(
-                "incomplete parse at adapter row {index} ({word:?}): capped={}, timed_out={}",
-                outcome.capped, outcome.timed_out
-            ));
-        }
-        let (status, signature) = if outcome.invalid_shape {
-            ("SKIPPED", "-".to_string())
-        } else {
-            ("ok", outcome.signature())
-        };
-        output.push_str(&format!(
-            "{index}\t{word}\t{elapsed_ms}\t{status}\t{signature}\n"
-        ));
-    }
-    Ok(output)
-}
-
 #[cfg(test)]
 mod tests;
+// The integration tests are part of the unit test program, so the crate has one.
+#[cfg(test)]
+extern crate self as pg_conformance_fixtures;
+#[cfg(test)]
+#[path = "../tests/build_command_contract.rs"]
+mod build_command_contract;
+#[cfg(test)]
+#[path = "../tests/case_set_schema.rs"]
+mod case_set_schema;
+#[cfg(test)]
+#[path = "../tests/conformance_fixtures_gate.rs"]
+mod conformance_fixtures_gate;
+#[cfg(test)]
+#[path = "../tests/effective_analysis_target.rs"]
+mod effective_analysis_target;
+#[cfg(test)]
+#[path = "../tests/required_slot_shadow_gate.rs"]
+mod required_slot_shadow_gate;
+#[cfg(test)]
+#[path = "../tests/template_analysis_conformance.rs"]
+mod template_analysis_conformance;
+#[cfg(test)]
+#[path = "../tests/three_language_case_set_lock.rs"]
+mod three_language_case_set_lock;
+#[cfg(test)]
+#[path = "../tests/xample_migration_differential_gate.rs"]
+mod xample_migration_differential_gate;

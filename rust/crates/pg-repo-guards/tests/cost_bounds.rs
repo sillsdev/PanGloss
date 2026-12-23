@@ -29,7 +29,7 @@ const ONE_PLACE: &[&str] = &["pg-cli", "pg-service"];
 
 /// Features that leave the released native program as it is. Any other feature name is counted, once per crate.
 const NOT_THE_PRODUCT: &str =
-    "default alloc-trace cost-calibration examples fieldworks foma-gzip-check \
+    "default alloc-trace conformance-adapter cost-calibration examples fieldworks foma-gzip-check \
     keyboard oracle pack-gzip schema test-hooks test-panic-hook test-support";
 
 type Counts = BTreeMap<(&'static str, String), u64>;

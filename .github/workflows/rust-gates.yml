@@ -258,7 +258,7 @@ jobs:
       - name: clippy
         if: ${{ !cancelled() }}
         working-directory: rust
-        run: cargo clippy --workspace --all-targets --features pg-cli/examples,pg-foma/examples --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --features pg-cli/examples,pg-foma/examples,pg-conformance-fixtures/conformance-adapter --locked -- -D warnings
       # wasm and ffi load through pg-load without its FieldWorks importer; the workspace build always has the importer on, so this is the only build that sees that configuration (#972).
       # Library target only: pg-load's dev-dependency on itself turns the importer on for its test targets.
       - name: clippy (pg-load without the importer)

@@ -9,10 +9,11 @@ autotests = false
 [[bin]]
 name = "pg-conformance-adapter"
 path = "src/bin/pg-conformance-adapter.rs"
+required-features = ["conformance-adapter"]
 
-[[test]]
-name = "all"
-path = "tests/harnesses/all.rs"
+[features]
+# Off, so no ordinary build or test compiles the adapter. A build without it leaves any earlier adapter executable in target/, so name it when you build.
+conformance-adapter = []
 
 [dependencies]
 pg-parse.workspace = true

@@ -7,7 +7,7 @@ It is derived from an existing checked-in conformance shape, with language-ident
 Verification:
 
 - `cargo test -p pg-foma --test backend_promoted_fixtures`
-- `cargo test -p pg-conformance-fixtures --test all`
+- `cargo test -p pg-conformance-fixtures --lib`
 
 ## Oracle provenance (reconciled 2026-08-31)
 
