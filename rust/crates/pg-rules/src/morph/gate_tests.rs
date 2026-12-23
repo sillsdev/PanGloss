@@ -136,7 +136,7 @@ fn realizational_analysis_observes_exact_pass_and_block_in_every_path() {
     };
     for path in 0..3 {
         for compatible in [false, true] {
-            let mut word = Word::new(ShapeBuilder::new().freeze(), StratumId(0));
+            let mut word = Word::new(ShapeBuilder::new().finish(), StratumId(0));
             word.real_fs = g
                 .fs_interner
                 .get(if compatible {
@@ -200,7 +200,7 @@ fn inverse_checks_identify_output_contribution_in_affix_and_compound_paths() {
                 let mut identities = Vec::new();
                 for compatible in [false, true] {
                     let g = inverse_grammar(compatible, compound, output_only);
-                    let mut word = Word::new(ShapeBuilder::new().freeze(), StratumId(0));
+                    let mut word = Word::new(ShapeBuilder::new().finish(), StratumId(0));
                     let MorphRuleDef::AffixProcess(outer) = &g.mrules[1] else {
                         panic!("outer rule")
                     };
@@ -247,7 +247,7 @@ fn forward_and_inverse_comparisons_are_not_aggregated_as_one_predicate() {
     let MorphRuleDef::AffixProcess(outer) = &g.mrules[1] else {
         panic!("outer rule")
     };
-    let mut word = Word::new(ShapeBuilder::new().freeze(), StratumId(0));
+    let mut word = Word::new(ShapeBuilder::new().finish(), StratumId(0));
     word.syn_fs = g.fs_interner.get(outer.out_syn_fs).clone();
     let stats = StatsCollector::new(&g);
     analyze_path(&g, &word, &stats, 1, MRuleId(0));
@@ -270,7 +270,7 @@ fn realizational_unification_and_subsumption_remain_distinct() {
     let MorphRuleDef::Realizational(rule) = &g.mrules[0] else {
         panic!("real rule")
     };
-    let mut word = Word::new(ShapeBuilder::new().freeze(), StratumId(0));
+    let mut word = Word::new(ShapeBuilder::new().finish(), StratumId(0));
     word.real_fs = g.fs_interner.get(rule.real_fs).clone();
     let stats = StatsCollector::new(&g);
     analyze_path(&g, &word, &stats, 0, MRuleId(0));
@@ -296,7 +296,7 @@ fn inverse_admission_matches_materialization_with_and_without_observation() {
             for have in 0..g.fs_interner.len() {
                 let req = pg_featstruct::FsId(req as u32);
                 let out = pg_featstruct::FsId(out as u32);
-                let mut word = Word::new(ShapeBuilder::new().freeze(), StratumId(0));
+                let mut word = Word::new(ShapeBuilder::new().finish(), StratumId(0));
                 word.syn_fs = g.fs_interner.get(pg_featstruct::FsId(have as u32)).clone();
                 let admitted = ana_syn_gate(&g, req, out, &word, None);
                 assert_eq!(admitted, ana_syn_fs(&g, req, out, &word, None).is_some());
