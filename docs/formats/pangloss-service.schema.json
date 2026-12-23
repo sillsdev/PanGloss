@@ -2468,6 +2468,11 @@
           "type": "string"
         },
         {
+          "const": "revision_conflict",
+          "description": "`lexicon`: `expectedRevision` was sent and the lexicon has moved on (`revision` is its current one).",
+          "type": "string"
+        },
+        {
           "const": "lexicon_grammar_mismatch",
           "description": "`lexicon`: the document's `grammarName` is not the grammar's (`reason` `grammar_name`).",
           "type": "string"
@@ -2857,6 +2862,13 @@
             "$ref": "#/definitions/FeatureEntry"
           },
           "type": "array"
+        },
+        "grammarName": {
+          "description": "The `grammarName` a LexiconDocument for this grammar carries. Absent for a grammar with no name, which holds no added stems.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "rootClasses": {
           "description": "Only with `includeRootClasses`: the classes a parsed root can have that `stemClasses` does not list, because no added stem can be stored in them (every class of a bound root, a partial entry and the like). Same rows; `entryCount` counts the grammar's entries in the class.",
@@ -6032,6 +6044,14 @@
               ],
               "default": null,
               "description": "The whole LexiconDocument (`schemaVersion` 2), inline. Its fields are read by the op, not by the request, so a\ndocument of another schema version is `lexicon_schema_unsupported` and not a `bad_request`."
+            },
+            "expectedRevision": {
+              "default": null,
+              "description": "The `revision` of the last answer the host saw. When sent and the lexicon has moved on, the document is refused with `revision_conflict` and nothing changes; absent, the document replaces whatever is there.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "grammarId": {
               "default": null,

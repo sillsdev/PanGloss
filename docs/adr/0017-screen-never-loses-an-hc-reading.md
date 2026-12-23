@@ -80,6 +80,7 @@ gets a C# verdict and a conformance case").
 
 ## Consequences
 
+- A caller may rely on a `no` without parsing the word ([ADR 0031](0031-the-screens-rejections-are-relied-on.md)).
 - `screen` needs no confirm pass and no sampled HC check; the conformance gate and Motif's per-Trial
   `screen-miss` check supply the evidence.
 - A first `screen` can be mostly `undecided` and still pass the gate, but that is not a useful `screen`: the

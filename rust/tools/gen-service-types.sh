@@ -17,7 +17,7 @@ types=packages/service-types/index.d.ts
 node rust/tools/check-skipped-fields-optional.mjs rust/crates
 
 if [ "${1:-}" != "--check" ]; then
-  (cd rust && PANGLOSS_WRITE_SCHEMA=1 cargo test --locked -q -p pg-service --test all checked_in)
+  (cd rust && PANGLOSS_WRITE_SCHEMA=1 cargo test --locked -q -p pg-service --lib checked_in)
 fi
 
 (cd packages/service-types && npm ci --silent --no-audit --no-fund)

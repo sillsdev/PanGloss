@@ -38,5 +38,5 @@
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"8","op":"stems","results":[],"complete":false,"stopReason":"cancelled","classInfo":{},"morphemeInfo":{}}
 # inventory lists the classes a stem can be stored in, the same ones a stems choice names; a hand-written grammar flags no proper noun
 > {"id":"9","op":"inventory"}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"inventory","complete":true,"stopReason":null,"classes":"$any","features":"$any","stemClasses":[{"id":"$str","pos":"$any","features":"$any","mpr":"$any","canonicalEncoding":"$str","entryCount":"$any","info":"$any"},{"id":"$str","pos":"$any","features":"$any","mpr":"$any","canonicalEncoding":"$str","entryCount":"$any","info":"$any"}],"featureAbbreviations":"$any"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"inventory","grammarName":"$str","complete":true,"stopReason":null,"classes":"$any","features":"$any","stemClasses":[{"id":"$str","pos":"$any","features":"$any","mpr":"$any","canonicalEncoding":"$str","entryCount":"$any","info":"$any"},{"id":"$str","pos":"$any","features":"$any","mpr":"$any","canonicalEncoding":"$str","entryCount":"$any","info":"$any"}],"featureAbbreviations":"$any"}
 # end

@@ -166,21 +166,22 @@ try {
   checkWasmStagedSuggest();
 
   const runtime = new pkg.PanGlossGrammar(BINDING_FIXTURE.grammarXml);
-  const catalog = runtime.classCatalog();
-  const signature = catalog.signatures[0].id;
-  const invalidAdd = captureError(() => runtime.addSuppliedEntry({stem: "", gloss: "", signatures: [signature]}));
-  const gloss = runtime.setGlossLanguage({glossLanguage: BINDING_FIXTURE.glossLanguage});
-  const added = runtime.addSuppliedEntry({stem: BINDING_FIXTURE.stem, gloss: BINDING_FIXTURE.gloss,
-    signatures: [signature], expectedRevision: gloss.revision});
-  const get = runtime.getSuppliedEntry(added.value.id);
-  const list = runtime.listSuppliedEntries();
-  const search = runtime.searchSuppliedEntries({query: "bee", signature, state: "active", pos: "posN"});
-  const revisionConflict = captureError(() => runtime.updateSuppliedEntry({id: added.value.id, stem: "b",
-    gloss: "letter bee", signatures: [signature], expectedRevision: "rev_0"}));
-  const updated = runtime.updateSuppliedEntry({id: added.value.id, stem: BINDING_FIXTURE.stem,
-    gloss: "letter bee", signatures: [signature], expectedRevision: added.revision});
-  const authority = runtime.setEntryAuthority({id: added.value.id, authority: "supplied", expectedRevision: updated.revision});
-  const exported = runtime.exportSuppliedLexicon();
+  // One request through `call`, the one way a host adds a user's words.
+  const send = (op, members) => {
+    const response = JSON.parse(runtime.call(JSON.stringify({id: op, op, ...members})));
+    check(`${op} answers a result`, response.type === "result", JSON.stringify(response));
+    return response;
+  };
+  const {info, properNoun, ...stemClass} = send("inventory").stemClasses[0];
+  const signature = stemClass.id;
+  const lexicon = (signatures, entries) => ({document: {schemaVersion: 2, grammarName: "BindingFixture",
+    sourceGrammarFingerprint: "sha256_any", glossLanguage: BINDING_FIXTURE.glossLanguage, signatures, entries}});
+  const entry = {id: "pgl_BwcHBwcHBwcHBwcHBwcHBw", stem: BINDING_FIXTURE.stem, gloss: BINDING_FIXTURE.gloss,
+    signatures: [signature], dateCreated: "2026-01-01 00:00:00.000", dateModified: "2026-01-01 00:00:00.000",
+    authority: "supplied", state: "active"};
+  check("WASM check rejects the stem before it is added", checkWord(runtime, BINDING_FIXTURE.stem).status !== "accepted");
+  send("lexicon", lexicon([stemClass], [entry]));
+
   const matrix = runtime.classificationMatrix({stem: BINDING_FIXTURE.stem});
   const guideMatrix = structuredClone(matrix);
   guideMatrix.forms = [{id: "form-1", surface: "bs", predictions: [{signatureId: signature,
@@ -192,45 +193,24 @@ try {
   guideResult.afterAnswer = guide.remainingSignatures();
   guideResult.undo = guide.undo();
   guideResult.invalidAnswer = captureError(() => guide.answer("missing", "yes"));
-  const suppliedVerdict = checkWord(runtime, BINDING_FIXTURE.stem);
-  const grammarVerdict = checkWord(runtime, "a");
-  const removed = runtime.removeSuppliedEntry({id: added.value.id, expectedRevision: authority.revision});
-  const imported = runtime.importSuppliedLexicon({document: exported});
-  const afterImport = runtime.listSuppliedEntries();
-  const cleared = runtime.clearSuppliedEntries({expectedRevision: imported.revision});
-  const afterClear = runtime.listSuppliedEntries();
-  const restored = runtime.importSuppliedLexicon({document: exported});
-  const afterRestore = runtime.listSuppliedEntries();
-
-  const caseRuntime = new pkg.PanGlossGrammar(BINDING_FIXTURE.grammarXml);
-  const caseSignature = caseRuntime.classCatalog().signatures[0].id;
-  const caseAdded = caseRuntime.addSuppliedEntry({stem: "B", gloss: "", signatures: [caseSignature]});
-  const caseGet = caseRuntime.getSuppliedEntry(caseAdded.value.id);
-  const caseList = caseRuntime.listSuppliedEntries();
-  const caseSearch = caseRuntime.searchSuppliedEntries({query: "B"});
-  const caseExport = caseRuntime.exportSuppliedLexicon();
-  const transcript = {catalog, invalidAdd, setGlossLanguage: gloss, add: added, get, list, search,
-    revisionConflict, update: updated, setAuthority: authority, export: exported,
-    classificationMatrix: matrix, guide: guideResult,
-    remove: removed, import: imported, afterImport,
-    clear: cleared, afterClear, restore: restored, afterRestore,
-    authoredCase: {add: caseAdded, get: caseGet, list: caseList, search: caseSearch, export: caseExport}};
-  const normalized = normalizeBinding(transcript, signature);
+  const normalized = normalizeBinding({classificationMatrix: matrix, guide: guideResult}, signature);
   const expected = expandRefs(BINDING_FIXTURE.expectedTranscript, BINDING_FIXTURE.fragments);
-  // The fixture's word verdicts are the C ABI's `hc_analyze_word_json` answers; the browser answers words through `call`, checked below.
+  // The fixture's word verdicts are the C ABI's `hc_analyze_word_json` answers; the browser answers words through `call`, checked here.
   delete expected.analysis;
-  delete expected.authoredCase.analysis;
-  check("WASM check answers the supplied stem and a grammar word",
-    suppliedVerdict.status === "accepted" && grammarVerdict.status === "accepted", JSON.stringify({suppliedVerdict, grammarVerdict}));
+  delete expected.authoredCase;
   const transcriptMatches = canonical(normalized) === canonical(expected);
-  check("WASM/native full normalized JSON transcript", transcriptMatches,
+  check("WASM/native classification JSON", transcriptMatches,
     transcriptMatches ? undefined : JSON.stringify({normalized, expected}));
 
-  const caseGloss = caseRuntime.setGlossLanguage({glossLanguage: "en", expectedRevision: caseAdded.revision});
-  const caseUpdated = caseRuntime.updateSuppliedEntry({id: caseAdded.value.id, stem: "B", gloss: "updated capital bee",
-    signatures: [caseSignature], expectedRevision: caseGloss.revision});
-  check("WASM check follows the lexicon after a gloss-only edit", checkWord(caseRuntime, "B").status === "accepted" &&
-    caseUpdated.revision !== caseAdded.revision);
+  const suppliedVerdict = checkWord(runtime, BINDING_FIXTURE.stem);
+  const grammarVerdict = checkWord(runtime, "a");
+  check("WASM check answers the supplied stem and a grammar word",
+    suppliedVerdict.status === "accepted" && grammarVerdict.status === "accepted", JSON.stringify({suppliedVerdict, grammarVerdict}));
+  check("WASM check rejects the word before it is listed", checkWord(runtime, "bbbb").status !== "accepted");
+  send("wordLists", {document: 'format = "pangloss-word-lists/v2"\nlanguage = "en"\naccepted = ["bbbb"]\nignored = []\n'});
+  check("WASM check accepts a listed word", checkWord(runtime, "bbbb").status === "accepted");
+  send("lexicon", lexicon([], []));
+  check("WASM check follows the lexicon after the stem is removed", checkWord(runtime, BINDING_FIXTURE.stem).status !== "accepted");
 
   for (const [file, word] of [["indonesian-hc.xml", "ajar"], ["sena-hc.xml", "mbali"]]) {
     const sample = loadGrammar(file);

@@ -427,12 +427,9 @@ fn adding_and_removing_stems_in_one_class_updates_class_size_and_suggest_cost() 
     assert!((sum_class(&two) - 1.0).abs() < 1e-12);
 
     // Remove second stem (vam): |C| shrinks back to base + 1.
-    lexicon
-        .remove(pg_lexicon::RemoveRequest {
-            id: second.value.id,
-            expected_revision: None,
-        })
-        .unwrap();
+    let mut without = lexicon.export_document();
+    without.entries.retain(|entry| entry.id != second.value.id);
+    lexicon.import_document(without).unwrap();
     let back_one = training.added_roots(&session);
     assert_eq!(back_one[class as usize], 1);
     assert_eq!(shape.class_size(class, &back_one), base + 1);
@@ -442,12 +439,9 @@ fn adding_and_removing_stems_in_one_class_updates_class_size_and_suggest_cost() 
     assert!((sum_class(&back_one) - 1.0).abs() < 1e-12);
 
     // Remove first stem (vum): |C| returns to base and suggest matches the original reply.
-    lexicon
-        .remove(pg_lexicon::RemoveRequest {
-            id: first.value.id,
-            expected_revision: None,
-        })
-        .unwrap();
+    let mut without = lexicon.export_document();
+    without.entries.retain(|entry| entry.id != first.value.id);
+    lexicon.import_document(without).unwrap();
     assert!(training.added_roots(&session).is_empty());
     assert_eq!(shape.class_size(class, &[]), base);
     assert!((sum_class(&[]) - 1.0).abs() < 1e-12);

@@ -1,11 +1,11 @@
 //! `lexicon`: replace the session's added stems with one LexiconDocument. Wire shape and rules:
 //! `docs/formats/serve-protocol.md`, "Op `lexicon`". The document goes through
-//! [`pg_lexicon::SuppliedLexiconRuntime::import_document`], the call the C ABI and the browser binding already use, so
-//! every adapter replaces the one overlay of the session and a verdict cached under an older revision is ignored.
+//! [`pg_lexicon::SuppliedLexiconRuntime::import_document_expecting`], so every transport replaces the one overlay of
+//! the session and a verdict cached under an older revision is ignored.
 
 use pg_lexicon::{
-    EntryId, LexiconDocument, ReconciliationReport, StructuredError, SuppliedLexiconRuntime,
-    ValidationState, LEXICON_SCHEMA_VERSION,
+    lexicon_grammar_name, EntryId, LexiconDocument, ReconciliationReport, Revision,
+    StructuredError, SuppliedLexiconRuntime, ValidationState, LEXICON_SCHEMA_VERSION,
 };
 use std::io::Read;
 
@@ -22,7 +22,13 @@ const VERSION: u32 = 1;
 impl ServiceOp for LexiconRequest {
     const NAME: &'static str = "lexicon";
     const PANIC_MESSAGE: &'static str = "lexicon replacement panicked; see stderr";
-    const REQUEST_FIELDS: &'static [&'static str] = &["document", "path", "language", "grammarId"];
+    const REQUEST_FIELDS: &'static [&'static str] = &[
+        "document",
+        "path",
+        "expectedRevision",
+        "language",
+        "grammarId",
+    ];
     const ERROR_CODES: &'static [&'static str] = &[
         "bad_request",
         "lexicon_unavailable",
@@ -30,6 +36,7 @@ impl ServiceOp for LexiconRequest {
         "lexicon_schema_unsupported",
         "lexicon_invalid",
         "lexicon_grammar_mismatch",
+        "revision_conflict",
         "internal",
     ];
 
@@ -65,6 +72,9 @@ pub struct LexiconRequest {
     /// A file holding the same document as UTF-8 JSON: a regular file of at most 16 MiB, read when the request runs. A relative path resolves against the server's working directory.
     #[serde(default)]
     pub path: Option<String>,
+    /// The `revision` of the last answer the host saw. When sent and the lexicon has moved on, the document is refused with `revision_conflict` and nothing changes; absent, the document replaces whatever is there.
+    #[serde(default)]
+    pub expected_revision: Option<Revision>,
     /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
     #[serde(default)]
     pub language: Option<String>,
@@ -108,7 +118,7 @@ pub struct InactiveEntry {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LexiconAnswer {
-    /// `revision`, `changed`, `exactMatch`, `compatibleMigration`, `inactiveEntries` and `supersededEntries`, exactly as `hc_lexicon_import_json` reports them.
+    /// `revision`, `changed`, `exactMatch`, `compatibleMigration`, `inactiveEntries` and `supersededEntries`, exactly as `import_document` reports them.
     #[serde(flatten)]
     pub report: ReconciliationReport,
     /// The `sourceGrammarFingerprint` a LexiconDocument for this session's grammar carries; a document saved with it loads back with `exactMatch` true.
@@ -157,16 +167,19 @@ fn invalid(reason: &str, message: impl Into<String>) -> ErrorBody {
 }
 
 /// The refusal for what the runtime's import refused: its own rule, with its own code as `reason`.
-fn import_error(error: StructuredError, name: &str) -> ErrorBody {
+fn import_error(error: StructuredError, sent: &str, expected: &str) -> ErrorBody {
     match error.code.as_str() {
         "unsupported_schema" => unsupported_schema(None),
         "grammar_name_mismatch" => ErrorBody::new(
             ErrorCode::LexiconGrammarMismatch,
             format!(
-                "the document belongs to another grammar than {name:?}; send the lexicon written for this project"
+                "the document's grammarName is {sent:?} and this grammar's is {expected:?}; send the lexicon written for this project"
             ),
         )
-        .with_field("reason", "grammar_name"),
+        .with_field("reason", "grammar_name")
+        .with_field("grammarName", expected),
+        "revision_conflict" => ErrorBody::new(ErrorCode::RevisionConflict, error.message)
+            .with_field("revision", error.details["current"].clone()),
         code => invalid(code, error.message),
     }
 }
@@ -240,18 +253,23 @@ fn parse_document(value: Value) -> Result<LexiconDocument, ErrorBody> {
     })
 }
 
-/// Replaces the lexicon of `lexicon` with `document` through the import call every adapter shares, and so by its rules.
+/// Replaces the lexicon of `lexicon` with `document` by the rules of the runtime's import.
 fn replace(
     session: &Session,
     slot_idx: usize,
     lexicon: &SuppliedLexiconRuntime,
     document: LexiconDocument,
+    expected: Option<Revision>,
     bounds: &Bounds,
 ) -> Result<LexiconAnswer, ErrorBody> {
     let name = document.grammar_name.clone();
     let report = lexicon
-        .import_document(document)
-        .map_err(|e| import_error(e, &name))?;
+        .import_document_expecting(document, expected)
+        .map_err(|e| {
+            let grammar = session.grammar_of(slot_idx);
+            let grammar_name = lexicon_grammar_name(grammar).unwrap_or_default();
+            import_error(e, &name, &grammar_name)
+        })?;
     let snapshot = lexicon.snapshot();
     let inactive: Vec<InactiveEntry> = snapshot
         .entries()
@@ -307,5 +325,12 @@ pub(crate) fn run_slot(
 ) -> Result<LexiconAnswer, ErrorBody> {
     let lexicon = session.lexicon_of(slot_idx).map_err(unavailable)?;
     let document = parse_document(read_document(request)?)?;
-    replace(session, slot_idx, lexicon, document, bounds)
+    replace(
+        session,
+        slot_idx,
+        lexicon,
+        document,
+        request.expected_revision.clone(),
+        bounds,
+    )
 }

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pg_lexicon::{AddRequest, EntryAuthority, EntryId, ImportRequest, SetGlossLanguageRequest};
+use pg_lexicon::{AddRequest, EntryAuthority, EntryId};
 use pg_parse::{AnalysisProvenance, EngineConfig, StopReasons};
 use pg_service::{CallCtx, CancelToken, OfficialOutcome, Session, Status, WordVerdict};
 
@@ -104,13 +104,12 @@ fn the_verdict_is_cached_per_revision_and_exact_spelling() {
     let first = check(&session, "milu");
     assert!(Arc::ptr_eq(&first, &check(&session, "milu")));
     assert!(!Arc::ptr_eq(&first, &check(&session, "Milu")));
+    let mut document = session.lexicon().unwrap().export_document();
+    document.gloss_language = Some("en".into());
     session
         .lexicon()
         .unwrap()
-        .set_gloss_language(SetGlossLanguageRequest {
-            gloss_language: Some("en".into()),
-            expected_revision: None,
-        })
+        .import_document(document)
         .unwrap();
     let second = check(&session, "milu");
     assert!(!Arc::ptr_eq(&first, &second));
@@ -313,12 +312,7 @@ fn an_override_imported_through_the_lexicon_hides_the_official_root_and_keeps_it
         official_entry_id: official_id.into(),
         note: None,
     };
-    lexicon
-        .import(ImportRequest {
-            document,
-            expected_revision: None,
-        })
-        .unwrap();
+    lexicon.import_document(document).unwrap();
     for outcome in [
         session.check_word_proposed("milu", official(&session, "milu")),
         (*check(&session, "milu")).clone(),

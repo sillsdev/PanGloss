@@ -9,7 +9,7 @@
 > {"id":"2","op":"lexicon","document":{"grammarName":"x","sourceGrammarFingerprint":"x","glossLanguage":null,"signatures":[],"entries":[]}}
 < {"type":"error","id":"2","code":"lexicon_schema_unsupported","supported":2,"message":"$any"}
 > {"id":"3","op":"lexicon","document":{"schemaVersion":2,"grammarName":"Another","sourceGrammarFingerprint":"x","glossLanguage":null,"signatures":[],"entries":[]}}
-< {"type":"error","id":"3","code":"lexicon_grammar_mismatch","reason":"grammar_name","message":"$any"}
+< {"type":"error","id":"3","code":"lexicon_grammar_mismatch","reason":"grammar_name","grammarName":"LexiconToy","message":"$any"}
 
 # a document with a field it should not have, at any depth, or without one it needs, is malformed
 > {"id":"4","op":"lexicon","document":{"schemaVersion":2,"grammarName":"x","sourceGrammarFingerprint":"x","glossLanguage":null,"signatures":[],"entries":[],"extra":1}}
@@ -30,14 +30,27 @@
 < {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"9","op":"lexicon","revision":"rev_0","changed":false,"exactMatch":false,"compatibleMigration":true,"inactiveEntries":[],"supersededEntries":[],"grammarFingerprint":"$str","entryCount":0,"inactive":[]}
 # end
 
-# requires: lexicon-calls
-# a stem added through the adapter is seen by parse, and replacing the lexicon with an empty document takes it away again
-@lexicon.add {"stem":"pani","gloss":"","signatures":["$signature"],"expectedRevision":null}
-< "$any"
-> {"id":"10","op":"parse","word":"pani"}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"10","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"pani\tpani|pani\n"}
-> {"id":"11","op":"lexicon","document":{"schemaVersion":2,"grammarName":"LexiconToy","sourceGrammarFingerprint":"sha256_any","glossLanguage":null,"signatures":[],"entries":[]}}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"11","op":"lexicon","revision":"rev_2","changed":true,"exactMatch":false,"compatibleMigration":true,"inactiveEntries":[],"supersededEntries":[],"grammarFingerprint":"$str","entryCount":0,"inactive":[]}
-> {"id":"12","op":"parse","word":"pani"}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"12","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"pani\t-\n"}
+# requires: lexicon
+# a stem added through the op is seen by parse, and replacing the lexicon with an empty document takes it away again
+> {"id":"10","op":"lexicon","document":{"schemaVersion":2,"grammarName":"LexiconToy","sourceGrammarFingerprint":"sha256_any","glossLanguage":null,"signatures":["$signatureClass"],"entries":[{"id":"pgl_BwcHBwcHBwcHBwcHBwcHBw","stem":"pani","gloss":"","signatures":["$signature"],"dateCreated":"2026-01-01 00:00:00.000","dateModified":"2026-01-01 00:00:00.000","authority":"supplied","state":"active"}]}}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"10","op":"lexicon","revision":"rev_1","changed":true,"exactMatch":false,"compatibleMigration":true,"inactiveEntries":[],"supersededEntries":[],"grammarFingerprint":"$str","entryCount":1,"inactive":[]}
+> {"id":"11","op":"parse","word":"pani"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"11","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"pani\tpani|pani\n"}
+> {"id":"12","op":"lexicon","document":{"schemaVersion":2,"grammarName":"LexiconToy","sourceGrammarFingerprint":"sha256_any","glossLanguage":null,"signatures":[],"entries":[]}}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"12","op":"lexicon","revision":"rev_2","changed":true,"exactMatch":false,"compatibleMigration":true,"inactiveEntries":[],"supersededEntries":[],"grammarFingerprint":"$str","entryCount":0,"inactive":[]}
+> {"id":"13","op":"parse","word":"pani"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"13","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"pani\t-\n"}
+# end
+
+# requires: lexicon
+# `inventory` names the grammar a first document is for, and `expectedRevision` refuses a replacement of a lexicon that has moved on
+> {"id":"14","op":"inventory"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"14","op":"inventory","grammarName":"LexiconToy","complete":true,"stopReason":null,"classes":"$any","features":"$any","stemClasses":"$any","featureAbbreviations":"$any"}
+> {"id":"15","op":"lexicon","expectedRevision":"rev_1","document":{"schemaVersion":2,"grammarName":"LexiconToy","sourceGrammarFingerprint":"sha256_any","glossLanguage":null,"signatures":[],"entries":[]}}
+< {"type":"error","id":"15","code":"revision_conflict","revision":"rev_2","message":"$any"}
+# a stem of nothing but spaces refuses the whole document
+> {"id":"16","op":"lexicon","document":{"schemaVersion":2,"grammarName":"LexiconToy","sourceGrammarFingerprint":"sha256_any","glossLanguage":null,"signatures":["$signatureClass"],"entries":[{"id":"pgl_BwcHBwcHBwcHBwcHBwcHBw","stem":"  ","gloss":"","signatures":["$signature"],"dateCreated":"2026-01-01 00:00:00.000","dateModified":"2026-01-01 00:00:00.000","authority":"supplied","state":"active"}]}}
+< {"type":"error","id":"16","code":"lexicon_invalid","reason":"invalid_stem","message":"$any"}
+> {"id":"17","op":"lexicon","expectedRevision":"rev_2","document":{"schemaVersion":2,"grammarName":"LexiconToy","sourceGrammarFingerprint":"sha256_any","glossLanguage":null,"signatures":[],"entries":[]}}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"17","op":"lexicon","revision":"rev_2","changed":false,"exactMatch":false,"compatibleMigration":true,"inactiveEntries":[],"supersededEntries":[],"grammarFingerprint":"$str","entryCount":0,"inactive":[]}
 # end

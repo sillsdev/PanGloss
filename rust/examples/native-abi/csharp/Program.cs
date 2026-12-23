@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 internal static class Native
 {
@@ -10,14 +11,9 @@ internal static class Native
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)] internal static extern int hc_grammar_load(byte[] xml, nuint len, out IntPtr handle, out Error error);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)] internal static extern void hc_grammar_free(IntPtr handle);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)] internal static extern void hc_buf_free(ref Buffer buffer);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)] internal static extern int hc_lexicon_catalog_json(IntPtr h, byte[] json, nuint len, out Buffer output);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)] internal static extern int hc_lexicon_set_gloss_language_json(IntPtr h, byte[] json, nuint len, out Buffer output);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)] internal static extern int hc_lexicon_add_json(IntPtr h, byte[] json, nuint len, out Buffer output);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)] internal static extern int hc_analyze_word_json(IntPtr h, byte[] json, nuint len, out Buffer output);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)] internal static extern int hc_lexicon_export_json(IntPtr h, byte[] json, nuint len, out Buffer output);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)] internal static extern int hc_lexicon_remove_json(IntPtr h, byte[] json, nuint len, out Buffer output);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)] internal static extern int hc_lexicon_import_json(IntPtr h, byte[] json, nuint len, out Buffer output);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)] internal static extern int hc_lexicon_update_json(IntPtr h, byte[] json, nuint len, out Buffer output);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)] internal static extern int hc_service_open(IntPtr grammar, byte[]? sources, nuint len, out IntPtr service, IntPtr ready, out Error error);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)] internal static extern int hc_service_call(IntPtr service, byte[] request, nuint len, out Buffer output);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)] internal static extern void hc_service_free(IntPtr service);
 
     internal static void Configure(string path) => NativeLibrary.SetDllImportResolver(typeof(Native).Assembly,
         (_, _, _) => NativeLibrary.Load(Path.GetFullPath(path)));
@@ -25,26 +21,38 @@ internal static class Native
 
 internal static class Program
 {
-    private delegate int JsonCall(IntPtr handle, byte[] request, nuint len, out Native.Buffer output);
-
-    private static JsonDocument Call(IntPtr handle, JsonCall fn, object request)
+    private static JsonElement Call(IntPtr service, string op, Dictionary<string, object>? members = null)
     {
+        var request = new Dictionary<string, object>(members ?? new()) { ["id"] = op, ["op"] = op };
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(request);
-        int status = fn(handle, bytes, (nuint)bytes.Length, out Native.Buffer output);
-        if (status != 0 || output.Data == IntPtr.Zero) throw new InvalidOperationException($"JSON transport failure: {status}");
+        int status = Native.hc_service_call(service, bytes, (nuint)bytes.Length, out Native.Buffer output);
+        if (status != 0 || output.Data == IntPtr.Zero) throw new InvalidOperationException($"{op} transport failure: {status}");
         try
         {
             byte[] result = new byte[(int)output.Len];
             Marshal.Copy(output.Data, result, 0, result.Length);
-            return JsonDocument.Parse(result);
+            using JsonDocument response = JsonDocument.Parse(result);
+            if (response.RootElement.GetProperty("type").GetString() != "result")
+                throw new InvalidOperationException($"{op} refused: {response.RootElement}");
+            return response.RootElement.Clone();
         }
         finally { Native.hc_buf_free(ref output); }
     }
 
-    private static JsonElement Value(JsonDocument document) => document.RootElement.GetProperty("value");
-    private static bool HasSupplied(JsonDocument analysis, string id) =>
-        Value(analysis).GetProperty("structured").EnumerateArray().Any(item =>
-            item.GetProperty("provenance").TryGetProperty("entryId", out var found) && found.GetString() == id);
+    private static bool Accepted(IntPtr service, string word) =>
+        Call(service, "check", new() { ["checks"] = new[] { new { word } } })
+            .GetProperty("results")[0].GetProperty("status").GetString() == "accepted";
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private static object LexiconDocument(object[] signatures, object[] entries) => new
+    {
+        schemaVersion = 2, grammarName = "LexiconToy", sourceGrammarFingerprint = "sha256_any",
+        glossLanguage = "en", signatures, entries,
+    };
 
     private static int Main(string[] args)
     {
@@ -59,31 +67,35 @@ internal static class Program
             throw new InvalidOperationException($"grammar load failed ({status}): {message}");
         }
         if (error.Message.Data != IntPtr.Zero) Native.hc_buf_free(ref error.Message);
+        IntPtr service = IntPtr.Zero;
         try
         {
-            using JsonDocument catalog = Call(grammar, Native.hc_lexicon_catalog_json, new { });
-            string signature = Value(catalog).GetProperty("signatures")[0].GetProperty("id").GetString()!;
-            using JsonDocument gloss = Call(grammar, Native.hc_lexicon_set_gloss_language_json, new { glossLanguage = "en" });
-            string revision = Value(gloss).GetProperty("revision").GetString()!;
-            using JsonDocument added = Call(grammar, Native.hc_lexicon_add_json, new { stem = "nupa", gloss = "host smoke", signatures = new[] { signature }, expectedRevision = revision });
-            string id = Value(added).GetProperty("value").GetProperty("id").GetString()!;
-            string addRevision = Value(added).GetProperty("revision").GetString()!;
-            using JsonDocument first = Call(grammar, Native.hc_analyze_word_json, new { word = "nupasi" });
-            if (!HasSupplied(first, id)) throw new InvalidOperationException("inflected supplied analysis missing");
-            using JsonDocument exported = Call(grammar, Native.hc_lexicon_export_json, new { });
-            JsonElement document = Value(exported).Clone();
-            using JsonDocument removed = Call(grammar, Native.hc_lexicon_remove_json, new { id, expectedRevision = addRevision });
-            if (!Value(removed).GetProperty("value").GetBoolean()) throw new InvalidOperationException("remove failed");
-            using JsonDocument absent = Call(grammar, Native.hc_analyze_word_json, new { word = "nupasi" });
-            if (HasSupplied(absent, id)) throw new InvalidOperationException("hard-removed entry still parses");
-            using JsonDocument imported = Call(grammar, Native.hc_lexicon_import_json, new { document });
-            using JsonDocument restored = Call(grammar, Native.hc_analyze_word_json, new { word = "nupasi" });
-            if (!HasSupplied(restored, id)) throw new InvalidOperationException("import did not restore entry");
-            using JsonDocument conflict = Call(grammar, Native.hc_lexicon_update_json, new { id, stem = "nupa", gloss = "changed", signatures = new[] { signature }, expectedRevision = "rev_0" });
-            if (conflict.RootElement.GetProperty("ok").GetBoolean() || conflict.RootElement.GetProperty("error").GetProperty("code").GetString() != "revision_conflict")
-                throw new InvalidOperationException("revision conflict missing");
+            Require(Native.hc_service_open(grammar, null, 0, out service, IntPtr.Zero, out error) == 0, "service open failed");
+            var stemClass = JsonNode.Parse(Call(service, "inventory").GetProperty("stemClasses")[0].GetRawText())!.AsObject();
+            stemClass.Remove("info");
+            stemClass.Remove("properNoun");
+            var entry = new
+            {
+                id = "pgl_BwcHBwcHBwcHBwcHBwcHBw", stem = "nupa", gloss = "host smoke",
+                signatures = new[] { stemClass["id"]!.GetValue<string>() },
+                dateCreated = "2026-01-01 00:00:00.000", dateModified = "2026-01-01 00:00:00.000",
+                authority = "supplied", state = "active",
+            };
+            Require(!Accepted(service, "nupasi"), "the stem is accepted before it is added");
+            JsonElement added = Call(service, "lexicon", new() { ["document"] = LexiconDocument([stemClass], [entry]) });
+            Require(added.GetProperty("changed").GetBoolean() && added.GetProperty("inactive").GetArrayLength() == 0, $"the stem was not added: {added}");
+            Require(Accepted(service, "nupasi"), "inflected added stem not found");
+            Require(!Accepted(service, "kitabu"), "the word is accepted before it is listed");
+            Call(service, "wordLists", new() { ["document"] = "format = \"pangloss-word-lists/v2\"\nlanguage = \"en\"\naccepted = [\"kitabu\"]\nignored = []\n" });
+            Require(Accepted(service, "kitabu"), "accepted word not honoured");
+            Call(service, "lexicon", new() { ["document"] = LexiconDocument([], []) });
+            Require(!Accepted(service, "nupasi"), "removed stem is still accepted");
             return 0;
         }
-        finally { Native.hc_grammar_free(grammar); }
+        finally
+        {
+            if (service != IntPtr.Zero) Native.hc_service_free(service);
+            Native.hc_grammar_free(grammar);
+        }
     }
 }

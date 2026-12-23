@@ -8,14 +8,6 @@ pub trait Adapter {
     fn ready(&mut self) -> String;
     /// Sends one request line and returns the next line the adapter wrote.
     fn send(&mut self, line: &str) -> String;
-    /// Whether the adapter can change the supplied lexicon; a transcript tagged `# requires: lexicon-calls` is skipped when it cannot.
-    fn has_lexicon(&self) -> bool {
-        false
-    }
-    /// Runs one lexicon call (`add`, `remove`) with a JSON request and returns the `{"ok":..}` envelope the adapter's lexicon surface answers with.
-    fn lexicon(&mut self, _call: &str, _request: &str) -> String {
-        unreachable!("a transcript reaches `lexicon` only when `has_lexicon` is true")
-    }
 }
 
 /// The project a transcript names in its header, `# project: <path from the pg-service crate>`; `None` is the default grammar.
@@ -55,7 +47,7 @@ pub fn marks_of(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// What `# requires:` may name: the serve ops (`screen` only in a build that has it) and `lexicon-calls`. A typo would otherwise skip its block silently.
+/// What `# requires:` may name: the serve ops (`screen` only in a build that has it). A typo would otherwise skip its block silently.
 const KNOWN_TAGS: &[&str] = &[
     "parse",
     "generate",
@@ -70,7 +62,6 @@ const KNOWN_TAGS: &[&str] = &[
     "cancel",
     "screen",
     "keyboardCostTable",
-    "lexicon-calls",
     "spellingMarks",
 ];
 
@@ -100,11 +91,7 @@ pub fn run_transcript(adapter: &mut dyn Adapter, name: &str, text: &str) -> Resu
                     "{at}: `# requires: {tag}` names no capability; one of {KNOWN_TAGS:?}"
                 ));
             }
-            let present = if name == "lexicon-calls" {
-                adapter.has_lexicon()
-            } else {
-                capabilities.contains(&name)
-            };
+            let present = capabilities.contains(&name);
             skipping = present != wanted;
             continue;
         }
@@ -115,25 +102,16 @@ pub fn run_transcript(adapter: &mut dyn Adapter, name: &str, text: &str) -> Resu
         if line.is_empty() || line.starts_with('#') || skipping {
             continue;
         }
-        if let Some(call) = line.strip_prefix('@') {
-            let (name, request) = call
-                .trim()
-                .split_once(' ')
-                .ok_or_else(|| format!("{at}: `@<call> <json>`"))?;
+        if let Some(request) = line.strip_prefix('>') {
             sent_any = true;
             let mut request = request.trim().to_string();
             if request.contains("$signature") {
-                let signature = first_signature(adapter);
-                request = request.replace("$signature", &signature);
+                let (class, id) = first_class(adapter);
+                request = request
+                    .replace("\"$signatureClass\"", &class)
+                    .replace("$signature", &id);
             }
-            let answer = adapter.lexicon(name, &request);
-            last = Some(
-                serde_json::from_str(&answer)
-                    .map_err(|e| format!("{at}: answer is not JSON ({e}): {answer}"))?,
-            );
-        } else if let Some(request) = line.strip_prefix('>') {
-            sent_any = true;
-            let answer = adapter.send(&expand_repeats(request.trim()));
+            let answer = adapter.send(&expand_repeats(&request));
             last = Some(
                 serde_json::from_str(&answer)
                     .map_err(|e| format!("{at}: answer is not JSON ({e}): {answer}"))?,
@@ -154,7 +132,7 @@ pub fn run_transcript(adapter: &mut dyn Adapter, name: &str, text: &str) -> Resu
             }
         } else {
             return Err(format!(
-                "{at}: a transcript line starts with `>`, `<`, `@` or `#`"
+                "{at}: a transcript line starts with `>`, `<` or `#`"
             ));
         }
     }
@@ -219,23 +197,18 @@ fn first_difference(expected: &Value, actual: &Value, path: &str) -> Option<Stri
     }
 }
 
-/// The first class signature the adapter's lexicon offers, so a transcript need not hard-code a digest.
-fn first_signature(adapter: &mut dyn Adapter) -> String {
-    fn find(value: &Value) -> Option<String> {
-        match value {
-            Value::Object(map) => map
-                .get("signatures")
-                .and_then(|list| list.get(0))
-                .and_then(|first| first.get("id"))
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .or_else(|| map.values().find_map(find)),
-            _ => None,
-        }
-    }
-    let answer = adapter.lexicon("lexicon.catalog", "{}");
-    let parsed: Value = serde_json::from_str(&answer).expect("the catalog answer is JSON");
-    find(&parsed).unwrap_or_else(|| panic!("no signature in {answer}"))
+/// The first class `inventory` lists, as a LexiconDocument holds it, and its id, so a transcript need not hard-code a digest.
+fn first_class(adapter: &mut dyn Adapter) -> (String, String) {
+    let answer = adapter.send(r#"{"id":"class","op":"inventory"}"#);
+    let parsed: Value = serde_json::from_str(&answer).expect("the inventory answer is JSON");
+    let mut class = parsed["stemClasses"][0].clone();
+    let members = class
+        .as_object_mut()
+        .unwrap_or_else(|| panic!("no stem class in {answer}"));
+    members.remove("info");
+    members.remove("properNoun");
+    let id = class["id"].as_str().expect("a class has an id").to_string();
+    (class.to_string(), id)
 }
 
 #[cfg(test)]

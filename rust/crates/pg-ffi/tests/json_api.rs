@@ -33,14 +33,82 @@ unsafe fn call(
     value
 }
 
+/// One request through a service opened on `handle`: the one way a host adds a user's words.
+fn send(handle: HcGrammarHandle, request: &Value) -> Value {
+    let mut service = std::ptr::null_mut();
+    let mut error = HcError::EMPTY;
+    assert_eq!(
+        unsafe {
+            hc_service_open(
+                handle,
+                std::ptr::null(),
+                0,
+                &mut service,
+                std::ptr::null_mut(),
+                &mut error,
+            )
+        },
+        HC_OK
+    );
+    let bytes = serde_json::to_vec(request).unwrap();
+    let mut out = HcResultBuf::EMPTY;
+    assert_eq!(
+        unsafe { hc_service_call(service, bytes.as_ptr(), bytes.len(), &mut out) },
+        HC_OK
+    );
+    let value: Value =
+        serde_json::from_slice(unsafe { std::slice::from_raw_parts(out.data, out.len) }).unwrap();
+    unsafe {
+        hc_buf_free(&mut out);
+        hc_service_free(service);
+    }
+    assert_eq!(value["type"], "result", "{value}");
+    value
+}
+
+/// The grammar's first class as `inventory` lists it, in the shape a LexiconDocument holds.
+fn first_class(handle: HcGrammarHandle) -> Value {
+    let answer = send(handle, &json!({"id":"classes","op":"inventory"}));
+    let mut class = answer["stemClasses"][0].clone();
+    let members = class.as_object_mut().unwrap();
+    members.remove("info");
+    members.remove("properNoun");
+    class
+}
+
+/// Sends a lexicon of one stem, or of none, for the grammar named `grammar`.
+fn send_lexicon(
+    handle: HcGrammarHandle,
+    grammar: &str,
+    gloss_language: Value,
+    entry: Option<(&str, &str)>,
+) {
+    let class = first_class(handle);
+    let entries: Vec<Value> = entry
+        .into_iter()
+        .map(|(stem, gloss)| {
+            json!({"id":"pgl_BwcHBwcHBwcHBwcHBwcHBw","stem":stem,"gloss":gloss,"signatures":[class["id"]],
+                "dateCreated":"2026-01-01 00:00:00.000","dateModified":"2026-01-01 00:00:00.000",
+                "authority":"supplied","state":"active"})
+        })
+        .collect();
+    let signatures: Vec<&Value> = entries.iter().map(|_| &class).collect();
+    send(
+        handle,
+        &json!({"id":"lexicon","op":"lexicon","document":{"schemaVersion":2,"grammarName":grammar,
+            "sourceGrammarFingerprint":"sha256_any","glossLanguage":gloss_language,
+            "signatures":signatures,"entries":entries}}),
+    );
+}
+
 #[test]
-fn abi_version_is_5_and_the_json_api_exposes_structured_errors() {
-    assert_eq!(hc_abi_version(), 6);
+fn abi_version_is_7_and_the_json_api_exposes_structured_errors() {
+    assert_eq!(hc_abi_version(), 7);
     let handle = load();
 
     let mut out = HcResultBuf::EMPTY;
     assert_eq!(
-        unsafe { hc_lexicon_add_json(handle, b"{".as_ptr(), 1, &mut out) },
+        unsafe { hc_classification_matrix_json(handle, b"{".as_ptr(), 1, &mut out) },
         HC_OK
     );
     let value: Value =
@@ -59,7 +127,7 @@ fn invalid_utf8_is_an_enveloped_error_but_null_nonempty_input_is_transport_failu
     let invalid = [0xff];
     let mut out = HcResultBuf::EMPTY;
     assert_eq!(
-        unsafe { hc_lexicon_add_json(handle, invalid.as_ptr(), 1, &mut out) },
+        unsafe { hc_classification_matrix_json(handle, invalid.as_ptr(), 1, &mut out) },
         HC_OK
     );
     let value: Value =
@@ -67,7 +135,7 @@ fn invalid_utf8_is_an_enveloped_error_but_null_nonempty_input_is_transport_failu
     assert_eq!(value["error"]["code"], "invalid_utf8");
     unsafe { hc_buf_free(&mut out) };
     assert_eq!(
-        unsafe { hc_lexicon_add_json(handle, std::ptr::null(), 1, &mut out) },
+        unsafe { hc_classification_matrix_json(handle, std::ptr::null(), 1, &mut out) },
         HC_ERR_NULL_ARG
     );
     assert!(out.data.is_null());
@@ -75,70 +143,13 @@ fn invalid_utf8_is_an_enveloped_error_but_null_nonempty_input_is_transport_failu
 }
 
 #[test]
-fn catalog_crud_search_export_import_and_provenance_flow() {
+fn an_added_stem_sent_to_the_service_is_analyzed_with_its_provenance() {
     let handle = load();
-    let catalog = unsafe { call(hc_lexicon_catalog_json, handle, &json!({})) };
-    let signature = catalog["value"]["signatures"][0]["id"].as_str().unwrap();
-    let language = unsafe {
-        call(
-            hc_lexicon_set_gloss_language_json,
-            handle,
-            &json!({"glossLanguage":"en"}),
-        )
-    };
-    let revision = language["value"]["revision"].as_str().unwrap();
-    let added = unsafe {
-        call(
-            hc_lexicon_add_json,
-            handle,
-            &json!({"stem":"b","gloss":"bee","signatures":[signature],"expectedRevision":revision}),
-        )
-    };
-    let id = added["value"]["value"]["id"].as_str().unwrap();
-    let revision = added["value"]["revision"].as_str().unwrap();
-    assert_eq!(
-        unsafe { call(hc_lexicon_get_json, handle, &json!({"id":id})) }["value"]["stem"],
-        "b"
-    );
-    assert_eq!(
-        unsafe { call(hc_lexicon_list_json, handle, &json!({})) }["value"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        unsafe { call(hc_lexicon_search_json, handle, &json!({"query":"bee"})) }["value"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    let updated = unsafe {
-        call(
-            hc_lexicon_update_json,
-            handle,
-            &json!({"id":id,"stem":"b","gloss":"letter bee","signatures":[signature],"expectedRevision":revision}),
-        )
-    };
-    assert_eq!(updated["value"]["changed"], true);
-    let authority = unsafe {
-        call(
-            hc_lexicon_set_authority_json,
-            handle,
-            &json!({"id":id,"authority":"supplied","expectedRevision":updated["value"]["revision"]}),
-        )
-    };
-    assert_eq!(authority["value"]["changed"], false);
+    send_lexicon(handle, "FfiJson", json!("en"), Some(("b", "bee")));
     let analysis = unsafe { call(hc_analyze_word_json, handle, &json!({"word":"b"})) };
-    assert_eq!(
-        analysis["value"]["structured"][0]["provenance"]["kind"],
-        "supplied"
-    );
-    assert_eq!(
-        analysis["value"]["structured"][0]["provenance"]["entryId"],
-        id
-    );
+    let provenance = &analysis["value"]["structured"][0]["provenance"];
+    assert_eq!(provenance["kind"], "supplied", "{analysis}");
+    assert_eq!(provenance["entryId"], "pgl_BwcHBwcHBwcHBwcHBwcHBw");
     let invalid = unsafe { call(hc_analyze_word_json, handle, &json!({"word":"z"})) };
     assert_eq!(invalid["value"]["status"], "incomplete", "{invalid}");
     assert_eq!(invalid["value"]["invalidShape"], true, "{invalid}");
@@ -146,23 +157,9 @@ fn catalog_crud_search_export_import_and_provenance_flow() {
         invalid["value"].get("invalidShapePosition").is_none(),
         "{invalid}"
     );
-    let exported = unsafe { call(hc_lexicon_export_json, handle, &json!({})) };
-    assert_eq!(
-        unsafe { call(hc_lexicon_remove_json, handle, &json!({"id":id})) }["value"]["changed"],
-        true
-    );
-    let imported = unsafe {
-        call(
-            hc_lexicon_import_json,
-            handle,
-            &json!({"document": exported["value"]}),
-        )
-    };
-    assert_eq!(imported["value"]["changed"], true);
-    assert_eq!(
-        unsafe { call(hc_lexicon_clear_json, handle, &json!({})) }["value"]["value"],
-        1
-    );
+    send_lexicon(handle, "FfiJson", Value::Null, None);
+    let removed = unsafe { call(hc_analyze_word_json, handle, &json!({"word":"b"})) };
+    assert_eq!(removed["value"]["structured"], json!([]), "{removed}");
     unsafe { hc_grammar_free(handle) };
 }
 
@@ -225,7 +222,7 @@ fn json_reads_and_mutations_can_share_a_live_handle() {
         threads.push(std::thread::spawn(move || {
             let h = handle as HcGrammarHandle;
             for _ in 0..20 {
-                let value = unsafe { call(hc_lexicon_list_json, h, &json!({})) };
+                let value = unsafe { call(hc_analyze_word_json, h, &json!({"word":"a"})) };
                 assert_eq!(value["ok"], true);
             }
         }));
@@ -243,62 +240,14 @@ fn shared_binding_fixture_normalizes_native_json_contract() {
     ))
     .unwrap();
     let handle = load_handle_from_xml(fixture["grammarXml"].as_str().unwrap());
-    let catalog = unsafe { call(hc_lexicon_catalog_json, handle, &json!({})) };
-    let signature = catalog["value"]["signatures"][0]["id"].as_str().unwrap();
-    let invalid = unsafe {
-        call(
-            hc_lexicon_add_json,
-            handle,
-            &json!({"stem":"","gloss":"","signatures":[signature]}),
-        )
-    };
-    let gloss = unsafe {
-        call(
-            hc_lexicon_set_gloss_language_json,
-            handle,
-            &json!({"glossLanguage":"en"}),
-        )
-    };
-    let added = unsafe {
-        call(
-            hc_lexicon_add_json,
-            handle,
-            &json!({"stem":"b","gloss":"bee","signatures":[signature],"expectedRevision":gloss["value"]["revision"]}),
-        )
-    };
-    let id = added["value"]["value"]["id"].as_str().unwrap();
-    let add_revision = added["value"]["revision"].clone();
-    let get = unsafe { call(hc_lexicon_get_json, handle, &json!({"id":id})) };
-    let list = unsafe { call(hc_lexicon_list_json, handle, &json!({})) };
-    let search = unsafe {
-        call(
-            hc_lexicon_search_json,
-            handle,
-            &json!({"query":"bee","signature":signature,"state":"active","pos":"posN"}),
-        )
-    };
-    let conflict = unsafe {
-        call(
-            hc_lexicon_update_json,
-            handle,
-            &json!({"id":id,"stem":"b","gloss":"letter bee","signatures":[signature],"expectedRevision":"rev_0"}),
-        )
-    };
-    let updated = unsafe {
-        call(
-            hc_lexicon_update_json,
-            handle,
-            &json!({"id":id,"stem":"b","gloss":"letter bee","signatures":[signature],"expectedRevision":add_revision}),
-        )
-    };
-    let authority = unsafe {
-        call(
-            hc_lexicon_set_authority_json,
-            handle,
-            &json!({"id":id,"authority":"supplied","expectedRevision":updated["value"]["revision"]}),
-        )
-    };
-    let exported = unsafe { call(hc_lexicon_export_json, handle, &json!({})) };
+    let class = first_class(handle);
+    let signature = class["id"].as_str().unwrap();
+    send_lexicon(
+        handle,
+        "BindingFixture",
+        json!("en"),
+        Some(("b", "letter bee")),
+    );
     let matrix = unsafe { call(hc_classification_matrix_json, handle, &json!({"stem":"b"})) };
     let mut guide_matrix = matrix["value"].clone();
     guide_matrix["forms"] = json!([{"id":"form-1","surface":"bs","predictions":[{"signatureId":signature,"derivations":[[{"id":"rule-pl","label":"plural"}]]}]}]);
@@ -344,68 +293,14 @@ fn shared_binding_fixture_normalizes_native_json_contract() {
     unsafe { hc_classification_guide_free(guide) };
     let supplied_analysis = unsafe { call(hc_analyze_word_json, handle, &json!({"word":"b"})) };
     let grammar_analysis = unsafe { call(hc_analyze_word_json, handle, &json!({"word":"a"})) };
-    let removed = unsafe {
-        call(
-            hc_lexicon_remove_json,
-            handle,
-            &json!({"id":id,"expectedRevision":authority["value"]["revision"]}),
-        )
-    };
-    let imported = unsafe {
-        call(
-            hc_lexicon_import_json,
-            handle,
-            &json!({"document":exported["value"]}),
-        )
-    };
-    let after_import = unsafe { call(hc_lexicon_list_json, handle, &json!({})) };
-    let cleared = unsafe {
-        call(
-            hc_lexicon_clear_json,
-            handle,
-            &json!({"expectedRevision":imported["value"]["revision"]}),
-        )
-    };
-    let after_clear = unsafe { call(hc_lexicon_list_json, handle, &json!({})) };
-    let restored = unsafe {
-        call(
-            hc_lexicon_import_json,
-            handle,
-            &json!({"document":exported["value"]}),
-        )
-    };
-    let after_restore = unsafe { call(hc_lexicon_list_json, handle, &json!({})) };
-
     let case_handle = load_handle_from_xml(fixture["grammarXml"].as_str().unwrap());
-    let case_catalog = unsafe { call(hc_lexicon_catalog_json, case_handle, &json!({})) };
-    let case_signature = case_catalog["value"]["signatures"][0]["id"]
-        .as_str()
-        .unwrap();
-    let case_added = unsafe {
-        call(
-            hc_lexicon_add_json,
-            case_handle,
-            &json!({"stem":"B","gloss":"","signatures":[case_signature]}),
-        )
-    };
-    let case_id = case_added["value"]["value"]["id"]
-        .as_str()
-        .unwrap_or_else(|| panic!("uppercase add failed: {case_added}"));
-    let case_get = unsafe { call(hc_lexicon_get_json, case_handle, &json!({"id":case_id})) };
-    let case_list = unsafe { call(hc_lexicon_list_json, case_handle, &json!({})) };
-    let case_search = unsafe { call(hc_lexicon_search_json, case_handle, &json!({"query":"B"})) };
-    let case_export = unsafe { call(hc_lexicon_export_json, case_handle, &json!({})) };
+    send_lexicon(case_handle, "BindingFixture", Value::Null, Some(("B", "")));
     let case_analysis = unsafe { call(hc_analyze_word_json, case_handle, &json!({"word":"B"})) };
     let transcript = json!({
-        "catalog": catalog["value"], "invalidAdd": invalid["error"], "setGlossLanguage": gloss["value"],
-        "add": added["value"], "get": get["value"], "list": list["value"], "search": search["value"],
-        "revisionConflict": conflict["error"], "update": updated["value"], "setAuthority": authority["value"],
-        "export": exported["value"], "classificationMatrix": matrix["value"],
+        "classificationMatrix": matrix["value"],
         "guide": {"remaining":guide_remaining["value"],"next":guide_next["value"],"useful":guide_useful["value"],"selection":guide_selection["value"],"answer":guide_answer["value"],"afterAnswer":guide_after_answer["value"],"undo":guide_undo["value"],"invalidAnswer":guide_error["error"]},
         "analysis":{"supplied":supplied_analysis["value"],"grammar":grammar_analysis["value"]},
-        "remove":removed["value"], "import":imported["value"], "afterImport":after_import["value"],
-        "clear":cleared["value"], "afterClear":after_clear["value"], "restore":restored["value"], "afterRestore":after_restore["value"],
-        "authoredCase":{"add":case_added["value"],"get":case_get["value"],"list":case_list["value"],"search":case_search["value"],"export":case_export["value"],"analysis":case_analysis["value"]}
+        "authoredCase":{"analysis":case_analysis["value"]}
     });
     let normalized = normalize_binding(transcript, signature);
     let expected =

@@ -1,11 +1,10 @@
-//! Length-delimited JSON boundary for the supplied lexicon API.
+//! Length-delimited JSON calls for what no service op answers: a word's structured analyses, generation from one of
+//! them, and class classification. A host adds a user's words through the service (`lexicon`, `wordLists`).
 
 use crate::error::{write_buf, write_empty_buf, HcResultBuf, HC_ERR_NULL_ARG, HC_OK};
 use crate::grammar::{self, HcGrammarHandle};
 use pg_lexicon::{
-    AddRequest, ClassificationGuide, ClassificationMatrix, ClassificationRequest, EntryId,
-    ExpectedRevision, ImportRequest, Judgment, RemoveRequest, SearchRequest, SetAuthorityRequest,
-    SetGlossLanguageRequest, StructuredError, UpdateRequest,
+    ClassificationGuide, ClassificationMatrix, ClassificationRequest, Judgment, StructuredError,
 };
 use pg_service::WordVerdict;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -150,20 +149,9 @@ where
 #[derive(Deserialize)]
 struct Empty {}
 #[derive(Deserialize)]
-struct IdRequest {
-    id: EntryId,
-}
-#[derive(Deserialize)]
 struct WordRequest {
     word: String,
 }
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CatalogResponse {
-    signatures: Vec<pg_lexicon::ClassSignature>,
-    revision: pg_lexicon::Revision,
-}
-
 macro_rules! grammar_api {
     ($name:ident, $req:ty, $body:expr) => {
         /// Executes one JSON operation.
@@ -183,63 +171,6 @@ macro_rules! grammar_api {
     };
 }
 
-grammar_api!(hc_lexicon_catalog_json, Empty, |h, _| {
-    let lexicon = h.session.lexicon()?;
-    Ok(CatalogResponse {
-        signatures: lexicon.catalog().signatures().to_vec(),
-        revision: lexicon.snapshot().revision().clone(),
-    })
-});
-grammar_api!(hc_lexicon_add_json, AddRequest, |h, r| h
-    .session
-    .lexicon()?
-    .add(r));
-grammar_api!(hc_lexicon_update_json, UpdateRequest, |h, r| h
-    .session
-    .lexicon()?
-    .update(r));
-grammar_api!(hc_lexicon_remove_json, RemoveRequest, |h, r| h
-    .session
-    .lexicon()?
-    .remove(r));
-grammar_api!(hc_lexicon_clear_json, ExpectedRevision, |h, r| h
-    .session
-    .lexicon()?
-    .clear(r));
-grammar_api!(
-    hc_lexicon_set_gloss_language_json,
-    SetGlossLanguageRequest,
-    |h, r| h.session.lexicon()?.set_gloss_language(r)
-);
-grammar_api!(
-    hc_lexicon_set_authority_json,
-    SetAuthorityRequest,
-    |h, r| h.session.lexicon()?.set_authority(r)
-);
-grammar_api!(hc_lexicon_export_json, Empty, |h, _| Ok(h
-    .session
-    .lexicon()?
-    .export_document()));
-grammar_api!(hc_lexicon_import_json, ImportRequest, |h, r| h
-    .session
-    .lexicon()?
-    .import(r));
-grammar_api!(hc_lexicon_list_json, Empty, |h, _| Ok(h
-    .session
-    .lexicon()?
-    .list()));
-grammar_api!(hc_lexicon_get_json, IdRequest, |h, r| h
-    .session
-    .lexicon()?
-    .get(&r.id)
-    .ok_or_else(|| error(
-        "entry_not_found",
-        "entry not found",
-        Value::Null
-    )));
-grammar_api!(hc_lexicon_search_json, SearchRequest, |h, r| {
-    Ok(h.session.lexicon()?.search(&r))
-});
 grammar_api!(
     hc_classification_matrix_json,
     ClassificationRequest,

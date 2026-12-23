@@ -573,6 +573,7 @@
               }
             ],
             "grammarId": "string",
+            "grammarName": "string",
             "id": "string",
             "op": "inventory",
             "stemClasses": [

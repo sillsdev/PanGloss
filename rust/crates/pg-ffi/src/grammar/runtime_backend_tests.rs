@@ -1,41 +1,57 @@
 use super::*;
-use crate::{hc_analyze_word_json, hc_buf_free, hc_lexicon_add_json, HcResultBuf, HC_OK};
+use crate::{
+    hc_analyze_word_json, hc_buf_free, hc_service_call, hc_service_free, hc_service_open, HcError,
+    HcResultBuf, HC_OK,
+};
 
 const XML: &str = r#"<HermitCrabInput><Language><Name>BackendTest</Name><PartsOfSpeech><PartOfSpeech id="p"><Name>N</Name></PartOfSpeech></PartsOfSpeech><CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions><SegmentDefinition id="a"><Representations><Representation>a</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><Strata><Stratum characterDefinitionTable="t"><Name>S</Name><LexicalEntries><LexicalEntry id="official-a" partOfSpeech="p"><Allomorphs><Allomorph id="aa"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#;
 
 #[test]
 fn mutation_panic_is_structured_and_same_handle_remains_mutable_and_analyzable() {
     let handle = GrammarHandle::new(XML).unwrap();
-    let signature = handle.session.lexicon().unwrap().catalog().signatures()[0]
-        .id
-        .as_str();
-    let request = serde_json::json!({"stem":"a", "gloss":"", "signatures":[signature]});
+    let lexicon = handle.session.lexicon().unwrap();
+    let class = lexicon.catalog().signatures()[0].clone();
+    let request = serde_json::json!({"id":"1","op":"lexicon","document":{"schemaVersion":2,
+        "grammarName":"BackendTest","sourceGrammarFingerprint":"sha256_any","glossLanguage":null,
+        "signatures":[class],"entries":[{"id":"pgl_BwcHBwcHBwcHBwcHBwcHBw","stem":"a","gloss":"",
+        "signatures":[class.id],"dateCreated":"2026-01-01 00:00:00.000",
+        "dateModified":"2026-01-01 00:00:00.000","authority":"supplied","state":"active"}]}});
     let bytes = serde_json::to_vec(&request).unwrap();
-    handle
-        .session
-        .lexicon()
-        .unwrap()
-        .force_next_mutation_panic_for_test();
+    lexicon.force_next_mutation_panic_for_test();
     let raw = Box::into_raw(handle).cast();
+    let mut service = std::ptr::null_mut();
+    let mut error = HcError::EMPTY;
+    assert_eq!(
+        unsafe {
+            hc_service_open(
+                raw,
+                std::ptr::null(),
+                0,
+                &mut service,
+                std::ptr::null_mut(),
+                &mut error,
+            )
+        },
+        HC_OK
+    );
+    let send = || {
+        let mut out = HcResultBuf::EMPTY;
+        assert_eq!(
+            unsafe { hc_service_call(service, bytes.as_ptr(), bytes.len(), &mut out) },
+            HC_OK
+        );
+        let value: serde_json::Value =
+            serde_json::from_slice(unsafe { std::slice::from_raw_parts(out.data, out.len) })
+                .unwrap();
+        unsafe { hc_buf_free(&mut out) };
+        value
+    };
+    let first = send();
+    assert_eq!(first["code"], "internal", "{first}");
+    let second = send();
+    assert_eq!(second["type"], "result", "{second}");
+
     let mut out = HcResultBuf::EMPTY;
-    assert_eq!(
-        unsafe { hc_lexicon_add_json(raw, bytes.as_ptr(), bytes.len(), &mut out) },
-        HC_OK
-    );
-    let first: serde_json::Value =
-        serde_json::from_slice(unsafe { std::slice::from_raw_parts(out.data, out.len) }).unwrap();
-    assert_eq!(first["error"]["code"], "panic");
-    unsafe { hc_buf_free(&mut out) };
-
-    assert_eq!(
-        unsafe { hc_lexicon_add_json(raw, bytes.as_ptr(), bytes.len(), &mut out) },
-        HC_OK
-    );
-    let second: serde_json::Value =
-        serde_json::from_slice(unsafe { std::slice::from_raw_parts(out.data, out.len) }).unwrap();
-    assert_eq!(second["ok"], true);
-    unsafe { hc_buf_free(&mut out) };
-
     let analyze = br#"{"word":"a"}"#;
     assert_eq!(
         unsafe { hc_analyze_word_json(raw, analyze.as_ptr(), analyze.len(), &mut out) },
@@ -46,6 +62,7 @@ fn mutation_panic_is_structured_and_same_handle_remains_mutable_and_analyzable()
     assert_eq!(third["ok"], true);
     unsafe {
         hc_buf_free(&mut out);
+        hc_service_free(service);
         crate::hc_grammar_free(raw)
     };
 }

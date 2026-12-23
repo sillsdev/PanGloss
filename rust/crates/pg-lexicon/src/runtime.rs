@@ -1,8 +1,7 @@
 use crate::{
-    AddRequest, ClassCatalog, ClassInfo, ClassSignature, Clock, EntryAuthority, EntryId,
-    ExpectedRevision, IdSource, MutationResult, OsIdSource, RemoveRequest, Revision,
-    SetAuthorityRequest, SetGlossLanguageRequest, SignatureId, StemShape, StructuredError,
-    SuppliedEntry, UpdateRequest, UtcClock, ValidationState,
+    AddRequest, ClassCatalog, ClassInfo, ClassSignature, Clock, EntryAuthority, EntryId, IdSource,
+    MutationResult, OsIdSource, Revision, SignatureId, StemShape, StructuredError, SuppliedEntry,
+    UtcClock, ValidationState,
 };
 use pg_grammar::model::Grammar;
 use pg_parse::{Morpher, ParseOutcome, RootAuthority, SuppliedRoot, SuppliedRootOverlay};
@@ -59,13 +58,6 @@ pub struct ReconciliationReport {
     pub superseded_entries: Vec<EntryId>,
     pub revision: Revision,
     pub changed: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportRequest {
-    pub document: LexiconDocument,
-    pub expected_revision: Option<Revision>,
 }
 
 #[derive(Debug)]
@@ -173,6 +165,42 @@ pub struct SuppliedLexiconRuntime {
     force_next_mutation_panic: AtomicBool,
 }
 
+/// The `grammarName` a LexiconDocument for `grammar` carries: the grammar's name, trimmed; `None` when it has none.
+pub fn lexicon_grammar_name(grammar: &Grammar) -> Option<String> {
+    let name = grammar.name.as_deref()?.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+fn check_stem(stem: &str) -> Result<(), StructuredError> {
+    if stem.trim().is_empty() {
+        return Err(error("invalid_stem", "stem cannot be empty"));
+    }
+    Ok(())
+}
+
+/// The rules one entry must meet whatever the grammar says of its shape and classes.
+fn check_entry(
+    stem: &str,
+    gloss: &str,
+    signatures: &[crate::SignatureId],
+    gloss_language: Option<&str>,
+) -> Result<(), StructuredError> {
+    check_stem(stem)?;
+    if !gloss.is_empty() && gloss_language.is_none() {
+        return Err(error(
+            "gloss_language_required",
+            "a nonblank gloss requires a gloss language",
+        ));
+    }
+    if signatures.is_empty() {
+        return Err(error(
+            "invalid_signatures",
+            "at least one signature is required",
+        ));
+    }
+    Ok(())
+}
+
 /// A stem that keeps a segment a deletion rule may reinsert is tried only when it ends in a character at least this share of the grammar's roots end in.
 const HIDDEN_FINAL_SHARE: f64 = 0.05;
 
@@ -221,14 +249,12 @@ impl SuppliedLexiconRuntime {
     {
         let catalog = ClassCatalog::from_grammar(&grammar)
             .map_err(|message| error("invalid_catalog", message))?;
-        let grammar_name = grammar
-            .name
-            .clone()
-            .ok_or_else(|| error("missing_grammar_name", "grammar has no name"))?;
-        let grammar_name = grammar_name.trim().to_string();
-        if grammar_name.is_empty() {
-            return Err(error("missing_grammar_name", "grammar name is blank"));
-        }
+        let grammar_name = lexicon_grammar_name(&grammar).ok_or_else(|| {
+            error(
+                "missing_grammar_name",
+                "grammar has no name, or a blank one",
+            )
+        })?;
         let snapshot = LexiconSnapshot {
             revision: Revision::new(0),
             entries: Vec::new(),
@@ -316,9 +342,7 @@ impl SuppliedLexiconRuntime {
         let snapshot = self.snapshot();
         let mut roots: Vec<SuppliedRoot> = snapshot.roots.values().cloned().collect();
         for (index, candidate) in candidates.iter().enumerate() {
-            if candidate.stem.is_empty() {
-                return Err(error("invalid_stem", "stem cannot be empty"));
-            }
+            check_stem(candidate.stem)?;
             crate::validate_shape(&self.grammar, candidate.stem)
                 .map_err(|message| error("invalid_shape", message))?;
             if candidate.signatures.is_empty() {
@@ -533,57 +557,6 @@ impl SuppliedLexiconRuntime {
         panic!("forced supplied lexicon state-lock panic");
     }
 
-    pub fn get(&self, id: &EntryId) -> Option<SuppliedEntry> {
-        self.snapshot()
-            .entries()
-            .iter()
-            .find(|entry| &entry.id == id)
-            .cloned()
-    }
-
-    pub fn list(&self) -> Vec<SuppliedEntry> {
-        self.snapshot().entries().to_vec()
-    }
-
-    pub fn search(&self, request: &crate::SearchRequest) -> Vec<SuppliedEntry> {
-        self.snapshot()
-            .entries()
-            .iter()
-            .filter(|entry| {
-                (request.query.is_empty()
-                    || entry.stem.contains(&request.query)
-                    || entry.gloss.contains(&request.query))
-                    && request
-                        .signature
-                        .as_ref()
-                        .is_none_or(|signature| entry.signatures.contains(signature))
-                    && request.state.as_ref().is_none_or(|state| {
-                        matches!(
-                            (&entry.state, state),
-                            (ValidationState::Active, crate::ValidationStateKind::Active)
-                                | (
-                                    ValidationState::Inactive { .. },
-                                    crate::ValidationStateKind::Inactive
-                                )
-                                | (
-                                    ValidationState::Superseded { .. },
-                                    crate::ValidationStateKind::Superseded
-                                )
-                        )
-                    })
-                    && request.pos.as_ref().is_none_or(|pos| {
-                        entry.signatures.iter().any(|id| {
-                            self.catalog
-                                .resolved(id)
-                                .and_then(|resolved| resolved.signature.pos.as_ref())
-                                .is_some_and(|authored| &authored.id == pos)
-                        })
-                    })
-            })
-            .cloned()
-            .collect()
-    }
-
     pub fn parse_word(&self, word: &str) -> ParseOutcome {
         let snapshot = self.snapshot();
         self.morpher(&snapshot).parse_word(word)
@@ -659,208 +632,34 @@ impl SuppliedLexiconRuntime {
         })
     }
 
-    pub fn update(
-        &self,
-        request: UpdateRequest,
-    ) -> Result<MutationResult<SuppliedEntry>, StructuredError> {
-        let _mutation = self.begin_mutation();
-        self.check_revision(&request.expected_revision)?;
-        let mut signatures = request.signatures;
-        self.validate_active_entry(&request.stem, &request.gloss, &mut signatures)?;
-        let mut document = self.export_document();
-        let entry = document
-            .entries
-            .iter_mut()
-            .find(|entry| entry.id == request.id)
-            .ok_or_else(|| error("entry_not_found", "entry not found"))?;
-        if entry.stem == request.stem
-            && entry.gloss == request.gloss
-            && entry.signatures == signatures
-        {
-            return Ok(MutationResult {
-                value: entry.clone(),
-                revision: self.snapshot().revision().clone(),
-                changed: false,
-            });
-        }
-        entry.stem = request.stem;
-        entry.gloss = request.gloss;
-        entry.signatures = signatures;
-        entry.date_modified = self
-            .clock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .now();
-        let id = entry.id.clone();
-        self.ensure_current_mappings(&mut document);
-        self.import_document_locked(document)?;
-        let snapshot = self.snapshot();
-        let value = snapshot
-            .entries()
-            .iter()
-            .find(|entry| entry.id == id)
-            .expect("published entry is present")
-            .clone();
-        Ok(MutationResult {
-            value,
-            revision: snapshot.revision().clone(),
-            changed: true,
-        })
-    }
-
-    pub fn remove(&self, request: RemoveRequest) -> Result<MutationResult<bool>, StructuredError> {
-        let _mutation = self.begin_mutation();
-        self.check_revision(&request.expected_revision)?;
-        let mut document = self.export_document();
-        let before = document.entries.len();
-        document.entries.retain(|entry| entry.id != request.id);
-        let changed = before != document.entries.len();
-        if changed {
-            self.ensure_current_mappings(&mut document);
-            self.import_document_locked(document)?;
-        }
-        Ok(MutationResult {
-            value: changed,
-            revision: self.snapshot().revision().clone(),
-            changed,
-        })
-    }
-
-    pub fn clear(
-        &self,
-        request: ExpectedRevision,
-    ) -> Result<MutationResult<usize>, StructuredError> {
-        let _mutation = self.begin_mutation();
-        self.check_revision(&request.expected_revision)?;
-        let mut document = self.export_document();
-        let count = document.entries.len();
-        if count > 0 {
-            document.entries.clear();
-            document.signatures.clear();
-            self.import_document_locked(document)?;
-        }
-        Ok(MutationResult {
-            value: count,
-            revision: self.snapshot().revision().clone(),
-            changed: count > 0,
-        })
-    }
-
-    pub fn set_gloss_language(
-        &self,
-        request: SetGlossLanguageRequest,
-    ) -> Result<MutationResult<Option<String>>, StructuredError> {
-        let _mutation = self.begin_mutation();
-        self.check_revision(&request.expected_revision)?;
-        if request
-            .gloss_language
-            .as_ref()
-            .is_some_and(|language| language.trim().is_empty())
-        {
-            return Err(error("invalid_gloss_language", "language cannot be blank"));
-        }
-        let mut document = self.export_document();
-        if request.gloss_language.is_none()
-            && document.entries.iter().any(|entry| !entry.gloss.is_empty())
-        {
-            return Err(error(
-                "gloss_language_required",
-                "cannot clear language while glosses exist",
-            ));
-        }
-        let changed = document.gloss_language != request.gloss_language;
-        if changed {
-            document.gloss_language = request.gloss_language.clone();
-            self.import_document_locked(document)?;
-        }
-        Ok(MutationResult {
-            value: request.gloss_language,
-            revision: self.snapshot().revision().clone(),
-            changed,
-        })
-    }
-
-    pub fn set_authority(
-        &self,
-        request: SetAuthorityRequest,
-    ) -> Result<MutationResult<SuppliedEntry>, StructuredError> {
-        let _mutation = self.begin_mutation();
-        self.check_revision(&request.expected_revision)?;
-        let mut document = self.export_document();
-        let entry = document
-            .entries
-            .iter_mut()
-            .find(|entry| entry.id == request.id)
-            .ok_or_else(|| error("entry_not_found", "entry not found"))?;
-        if entry.authority == request.authority {
-            return Ok(MutationResult {
-                value: entry.clone(),
-                revision: self.snapshot().revision().clone(),
-                changed: false,
-            });
-        }
-        entry.authority = request.authority;
-        entry.date_modified = self
-            .clock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .now();
-        let id = entry.id.clone();
-        self.import_document_locked(document)?;
-        let snapshot = self.snapshot();
-        let value = snapshot
-            .entries()
-            .iter()
-            .find(|entry| entry.id == id)
-            .expect("published entry is present")
-            .clone();
-        Ok(MutationResult {
-            value,
-            revision: snapshot.revision().clone(),
-            changed: true,
-        })
-    }
-
     fn check_revision(&self, expected: &Option<Revision>) -> Result<(), StructuredError> {
         let current = self.snapshot();
-        if expected
-            .as_ref()
-            .is_some_and(|revision| revision != current.revision())
-        {
-            Err(error(
-                "revision_conflict",
-                "expected revision does not match",
-            ))
-        } else {
-            Ok(())
+        match expected {
+            Some(revision) if revision != current.revision() => Err(StructuredError {
+                details: serde_json::json!({ "current": current.revision() }),
+                ..error("revision_conflict", "expected revision does not match")
+            }),
+            _ => Ok(()),
         }
     }
 
+    /// What `add` would have refused is refused by the whole-document import too: the same function, not a copy.
     fn validate_active_entry(
         &self,
         stem: &str,
         gloss: &str,
         signatures: &mut Vec<crate::SignatureId>,
     ) -> Result<(), StructuredError> {
-        if stem.is_empty() {
-            return Err(error("invalid_stem", "stem cannot be empty"));
-        }
-        if !gloss.is_empty() && self.snapshot().gloss_language.is_none() {
-            return Err(error(
-                "gloss_language_required",
-                "set gloss language before adding a gloss",
-            ));
-        }
+        check_entry(
+            stem,
+            gloss,
+            signatures,
+            self.snapshot().gloss_language.as_deref(),
+        )?;
         crate::validate_shape(&self.grammar, stem)
             .map_err(|message| error("invalid_shape", message))?;
         signatures.sort();
         signatures.dedup();
-        if signatures.is_empty() {
-            return Err(error(
-                "invalid_signatures",
-                "at least one signature is required",
-            ));
-        }
         if signatures
             .iter()
             .any(|signature| self.catalog.resolved(signature).is_none())
@@ -892,36 +691,23 @@ impl SuppliedLexiconRuntime {
             .collect();
     }
 
+    /// Replaces the whole lexicon with `document`.
     pub fn import_document(
         &self,
         document: LexiconDocument,
     ) -> Result<ReconciliationReport, StructuredError> {
-        self.import(ImportRequest {
-            document,
-            expected_revision: None,
-        })
+        self.import_document_expecting(document, None)
     }
 
-    pub fn import(&self, request: ImportRequest) -> Result<ReconciliationReport, StructuredError> {
-        let _mutation = self.begin_mutation();
-        self.check_revision(&request.expected_revision)?;
-        self.import_document_locked(request.document)
-    }
-
-    pub fn import_json(
+    /// [`Self::import_document`], refused with `revision_conflict` when `expected` is sent and is not the lexicon's revision.
+    pub fn import_document_expecting(
         &self,
-        json: &str,
-        expected_revision: Option<Revision>,
+        document: LexiconDocument,
+        expected: Option<Revision>,
     ) -> Result<ReconciliationReport, StructuredError> {
-        let document = serde_json::from_str(json).map_err(|json_error| StructuredError {
-            code: "invalid_import_json".into(),
-            message: "invalid lexicon JSON".into(),
-            details: serde_json::json!({"error": json_error.to_string()}),
-        })?;
-        self.import(ImportRequest {
-            document,
-            expected_revision,
-        })
+        let _mutation = self.begin_mutation();
+        self.check_revision(&expected)?;
+        self.import_document_locked(document)
     }
 
     fn import_document_locked(
@@ -960,12 +746,12 @@ impl SuppliedLexiconRuntime {
             if !ids.insert(entry.id.clone()) {
                 return Err(error("duplicate_entry_id", "duplicate supplied entry ID"));
             }
-            if entry.signatures.is_empty() {
-                return Err(error(
-                    "invalid_signatures",
-                    "at least one signature is required",
-                ));
-            }
+            check_entry(
+                &entry.stem,
+                &entry.gloss,
+                &entry.signatures,
+                document.gloss_language.as_deref(),
+            )?;
             let unique_signatures: BTreeSet<_> = entry.signatures.iter().collect();
             if unique_signatures.len() != entry.signatures.len() {
                 return Err(error(
@@ -977,12 +763,6 @@ impl SuppliedLexiconRuntime {
                 return Err(error(
                     "missing_signature_mapping",
                     "entry references an unmapped signature",
-                ));
-            }
-            if !entry.gloss.is_empty() && document.gloss_language.is_none() {
-                return Err(error(
-                    "gloss_language_required",
-                    "a nonblank gloss requires a gloss language",
                 ));
             }
             if let EntryAuthority::SuppliedOverride {
