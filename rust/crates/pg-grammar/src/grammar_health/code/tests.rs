@@ -194,6 +194,7 @@ fn every_catalog_kind_delivers_advice_or_has_a_documented_correction_limit() {
         ("hc-partial-reason-unspecified", "A partial morpheme without a recorded cause identifies no specific missing FieldWorks field."),
         ("grammar.stored-analysis.incomplete", "An unfinished comparison shows no source defect; the stored analyses may still parse."),
         ("grammar.stored-analysis.budget-reached", "A bounded default run shows no source defect; the remedy is a full comparison, not an edit."),
+        ("grammar.rule.deletion-tail-filter", "The finding reports an optimisation's state; readings are the same either way, so no source field is wrong."),
     ];
     let verified_menu_destinations = [
         "File > Restore a Project...",
