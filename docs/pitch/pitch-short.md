@@ -185,7 +185,7 @@ That is `pangloss parse --gloss` on a sample Tamil project, one word at a time.
 
 `pangloss serve --project name.fwdata` loads the project once, then answers one JSON request per line on stdin and writes one answer per line on stdout. The same operations are also in the C library and the WebAssembly package.
 
-- **Release binaries** for Linux, Alpine (static), macOS and Windows, x64 and arm64, with checksums. MIT licence.
+- **Release binaries** for Linux, macOS and Windows, x64 and arm64. MIT licence.
 - **Vern** (VS Code extension) runs it this way today.
 - **`pangloss --describe`** lists every command and field of the release you run.
 
