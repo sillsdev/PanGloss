@@ -110,7 +110,7 @@ fn no_candidate_word_is_reached_from_two_tiers() {
     assert!(!distinct.contains(&word));
 }
 
-#[cfg(feature = "screen")]
+#[cfg(not(target_arch = "wasm32"))]
 mod screen {
     use pg_cascade::Interrupt;
     use pg_parse::EngineConfig;

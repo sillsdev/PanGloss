@@ -51,7 +51,7 @@ refuses when that depth exceeds the budget. Configuration errors and exhausted
 limits are refusals, never truncated successful output. The external process envelope remains necessary.
 
 Use the same options with `grammar_pass`, `fst-health`, or `grammar-health --fst`
-(the health commands require the `foma-tools` feature):
+(every native build of `pangloss` has the health commands):
 
 ```
 --fst-strategy surface-enum|factored|auto
@@ -421,7 +421,7 @@ they widen to any text, which keeps the acceptor sound and makes it looser.
 
 `pangloss batch --prefilter auto` lets `pg_foma::admission::gate::decide` choose, for one
 batch, whether the rule admission and the tiled acceptor run. The default is `--prefilter off`,
-which is today's plain parse, byte for byte. `auto` needs a build with the `foma-tools` feature
+which is today's plain parse, byte for byte. `auto` is in every native build
 and is refused with `--stats`, `--word-timeout-ms` and the `HC_*` per-word diagnostics, whose
 output is that of the full plain search. `--work-columns` and `--cost-column` are allowed: the
 columns give the work the selected pipeline spent on the word (the restricted parse, plus the
@@ -455,7 +455,7 @@ refusal; the tiled stage runs on every word unless it is not valid (no prospect,
 reason `auto` reports). A supplied-root overlay or a guess-only parse leaves both stages off with that reason,
 because `on` never overrides a soundness precondition; root guessing with lexical patterns is handled as under
 `auto`. It prints the same `PREFILTER` line (`warmup=0`, `calibration=0`, `net` the negated construction cost) and
-`PREFILTER-TOTAL`, has the same refusals and the same `foma-tools` requirement, turns the meter on, and writes the
+`PREFILTER-TOTAL`, has the same refusals, turns the meter on, and writes the
 words in batch order; the TSV stays version 5.
 
 For a batch of N words the gate runs, before the parallel phase:

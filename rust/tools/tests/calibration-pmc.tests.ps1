@@ -191,7 +191,7 @@ Test-Case 'stored PMC data covers the same callgrind indexes, has portable hashe
     Assert-True ($p.sourceCommit -match '^[a-f0-9]{40}$')
     Assert-True ($p.binarySha256 -match '^[a-f0-9]{64}$' -and $p.readerSha256 -match '^[a-f0-9]{64}$')
     Assert-Equal $p.readerSha256 (Get-FileHash (Join-Path $PSScriptRoot '../instruction_compare_etl.py') -Algorithm SHA256).Hash.ToLowerInvariant()
-    Assert-Equal 'cost-calibration,foma-tools' $p.features
+    Assert-Equal 'cost-calibration' $p.features
     Assert-Equal 'release' $p.profile
     Assert-True ($p.machine.cpu -and $p.machine.osVersion -and $p.machine.name)
     $report = Get-CalibrationPmcReport $dir $c @(200, 1.25, 0, 150)

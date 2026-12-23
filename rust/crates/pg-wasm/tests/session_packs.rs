@@ -38,7 +38,7 @@ fn words(answer: &Value) -> Vec<String> {
 }
 
 #[test]
-fn a_pack_with_scrn_screens_suggest_from_its_layers_and_one_without_follows_the_build() {
+fn a_pack_with_scrn_screens_suggest_from_its_layers_and_one_without_builds_its_own() {
     let screened = open("screen.pgpack");
     let plain = open("plain.pgpack");
     let request = json!({"id": "1", "op": "suggest", "word": "dax"});
@@ -46,20 +46,10 @@ fn a_pack_with_scrn_screens_suggest_from_its_layers_and_one_without_follows_the_
     assert_eq!(with["screen"], "used", "{with}");
     assert_eq!(words(&with), ["da", "dada"], "{with}");
     assert_eq!(with["maxEditsApplied"], 2, "{with}");
-    // No `screen` (the wasm32 build): no SCRN means parse-and-filter, capped at one edit, so no `dada`.
-    #[cfg(not(feature = "screen"))]
-    {
-        assert_ne!(without["screen"], "used", "{without}");
-        assert_eq!(words(&without), ["da"], "{without}");
-        assert_eq!(without["maxEditsApplied"], 1, "{without}");
-    }
-    // With `screen` (native) a pack without SCRN builds its own screen at open.
-    #[cfg(feature = "screen")]
-    {
-        assert_eq!(without["screen"], "used", "{without}");
-        assert_eq!(words(&without), ["da", "dada"], "{without}");
-        assert_eq!(without["maxEditsApplied"], 2, "{without}");
-    }
+    // Natively a pack without SCRN builds its own screen at open.
+    assert_eq!(without["screen"], "used", "{without}");
+    assert_eq!(words(&without), ["da", "dada"], "{without}");
+    assert_eq!(without["maxEditsApplied"], 2, "{without}");
 }
 
 #[test]
@@ -187,22 +177,4 @@ fn what_cannot_load_is_an_error_with_a_code_and_never_a_partial_session() {
     assert!(same_language.is_err(), "a language has one grammar");
     let bad_dictionary = PanGlossSessionBuilder::new().dictionary("zz", "", "", "{", None);
     assert_eq!(bad_dictionary.err().unwrap().code, "invalid_dictionary");
-}
-
-#[cfg(not(feature = "screen"))]
-#[test]
-fn the_screen_op_is_native_only_and_the_browser_says_so() {
-    let session = open("screen.pgpack");
-    let ready: Value = serde_json::from_str(&session.ready()).unwrap();
-    assert!(!ready["capabilities"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|c| c == "screen"));
-    let answer = call(
-        &session,
-        json!({"id": "1", "op": "screen", "words": ["da"]}),
-    );
-    assert_eq!(answer["type"], "error", "{answer}");
-    assert_eq!(answer["code"], "unknown_op", "{answer}");
 }

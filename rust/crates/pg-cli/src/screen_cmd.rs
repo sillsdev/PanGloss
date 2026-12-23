@@ -223,6 +223,19 @@ pub(crate) fn grammar_file_digest(grammar_path: &str) -> Option<String> {
     cache_grammar_digest(grammar_path, &fs::read(grammar_path).ok()?)
 }
 
+/// Turns the session's screen cache on, and says so when it stays off because this engine cannot be told from another.
+pub(crate) fn use_screen_cache(session: &pg_service::Session, dir: &Path, grammar_sha256: String) {
+    if pg_service::engine_identity().is_none() {
+        crate::grammar_health::echo_note(
+            "warning: --cache-dir: not used: this program's own hash could not be read",
+        );
+    }
+    session.use_cascade_cache(pg_service::screen::CascadeCacheConfig::new(
+        dir.to_path_buf(),
+        grammar_sha256,
+    ));
+}
+
 /// The one line a damaged `--cache-dir` entry earns, for every command that reads the cache.
 pub(crate) fn warn_damaged_cache(screen: &pg_service::screen::ScreenSession) {
     if screen.rebuilt_damaged_cache() {
@@ -366,7 +379,7 @@ fn screen_inner(
         let current = fs::read(grammar_path)
             .map_err(|e| cli_error::grammar_load_failed(format!("read {grammar_path}: {e}")))?;
         if cache_grammar_digest(grammar_path, &current).as_ref() == Some(&before) {
-            session.use_cascade_cache(pg_service::screen::CascadeCacheConfig::new(dir, before));
+            use_screen_cache(&session, dir.as_ref(), before);
         }
     }
     let load_seconds = load_started.elapsed().as_secs_f64();
@@ -601,7 +614,7 @@ mod tests {
         assert_eq!(summary["stopReason"], "cancelled");
     }
 
-    /// Runs in the foma-tools job, the only one whose build carries `screen`: `--describe` panics on a flag without a detail row.
+    /// `--describe` panics on a flag without a detail row.
     #[test]
     fn describe_succeeds_and_every_flag_of_every_command_has_a_detail_row() {
         let missing: Vec<String> = crate::surface::COMMANDS

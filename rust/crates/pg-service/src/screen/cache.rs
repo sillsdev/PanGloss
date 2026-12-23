@@ -55,14 +55,15 @@ pub(crate) fn decode_limits_for(build_bytes: u64) -> DecodeLimits {
     DecodeLimits::bounded(max_bytes)
 }
 
-/// Computes the hex cache key over every parameter that affects the compiled `CascadeLayers`.
+/// Computes the hex cache key over every parameter that affects the compiled `CascadeLayers`; `None` when the engine cannot be told from another.
 pub(crate) fn cache_key(
     grammar_sha256: &str,
     build_limits: (u64, u64),
     template_stage: Option<TemplateStage>,
-) -> String {
-    cache_key_with_parts(
-        crate::ENGINE_BUILD,
+) -> Option<String> {
+    let engine = crate::engine_identity()?;
+    Some(cache_key_with_parts(
+        engine,
         CASCADE_CODEC_VERSION,
         grammar_sha256,
         build_limits,
@@ -70,7 +71,7 @@ pub(crate) fn cache_key(
         FOMA_BUILD_UNITS,
         OpCaps::SCREEN,
         template_stage,
-    )
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -304,6 +305,30 @@ mod tests {
         }
     }
 
+    // Tests are dev builds, whose engine id is the same before and after any edit.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_dev_build_keys_the_cache_on_the_running_program() {
+        assert_eq!(crate::BUILD_REVISION, "unknown");
+        let grammar = "a".repeat(64);
+        let keyed = |engine: &str| {
+            cache_key_with_parts(
+                engine,
+                CASCADE_CODEC_VERSION,
+                &grammar,
+                (1, 2),
+                false,
+                FOMA_BUILD_UNITS,
+                OpCaps::SCREEN,
+                None,
+            )
+        };
+        let program = crate::program_sha256().unwrap();
+        let key = cache_key(&grammar, (1, 2), None).unwrap();
+        assert_ne!(key, keyed(crate::ENGINE_BUILD));
+        assert_eq!(key, keyed(&format!("{}:{program}", crate::ENGINE_BUILD)));
+    }
+
     #[test]
     fn cache_key_varies_with_every_build_affecting_parameter() {
         let limits = (4096 * 1024 * 1024, 2_000_000_000);
@@ -454,7 +479,7 @@ mod tests {
     fn store_and_load_roundtrips_and_recovers_from_corrupt_entries() {
         let dir = tempfile::tempdir().unwrap();
         let config = CascadeCacheConfig::new(dir.path().to_path_buf(), "a".repeat(64));
-        let key = cache_key(&config.grammar_sha256, (1 << 30, 1_000_000), None);
+        let key = cache_key(&config.grammar_sha256, (1 << 30, 1_000_000), None).unwrap();
         let layers = sample_layers();
 
         assert_eq!(
@@ -530,7 +555,7 @@ mod tests {
     fn no_single_bit_flip_of_an_entry_is_ever_used() {
         let dir = tempfile::tempdir().unwrap();
         let config = CascadeCacheConfig::new(dir.path().to_path_buf(), "a".repeat(64));
-        let key = cache_key(&config.grammar_sha256, (1 << 30, 1_000_000), None);
+        let key = cache_key(&config.grammar_sha256, (1 << 30, 1_000_000), None).unwrap();
         store_entry(&config, &key, &sample_layers());
         let path = entry_path(dir.path(), &key);
         let valid = fs::read(&path).unwrap();

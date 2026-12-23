@@ -8,36 +8,36 @@ mod ball;
 pub(crate) use ball::{Ball, BallFilter};
 
 /// Plants or removes the wrong exclusion `ball_excludes` makes for the tests that prove the comparison catches one.
-#[cfg(all(test, feature = "screen"))]
+#[cfg(test)]
 pub(crate) fn tests_support_wrong_drop(on: bool) {
     ball::tests_support::WRONG_DROP.with(|w| w.set(on));
 }
-#[cfg(all(test, feature = "screen"))]
+#[cfg(test)]
 mod ball_gate;
-#[cfg(all(test, feature = "screen"))]
+#[cfg(test)]
 mod ball_tests;
 pub(crate) mod builds;
-#[cfg(all(feature = "screen", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 mod cache;
 mod outcome;
-#[cfg(feature = "screen")]
+#[cfg(not(target_arch = "wasm32"))]
 mod query_file;
-#[cfg(feature = "screen")]
+#[cfg(not(target_arch = "wasm32"))]
 mod query_run;
-#[cfg(feature = "screen")]
+#[cfg(not(target_arch = "wasm32"))]
 mod query_summary;
 mod run;
-#[cfg(feature = "screen")]
+#[cfg(not(target_arch = "wasm32"))]
 mod run_cased;
 #[cfg(test)]
 mod runtime_tests;
-#[cfg(all(test, feature = "screen"))]
+#[cfg(test)]
 mod tests;
-#[cfg(all(test, feature = "screen"))]
+#[cfg(test)]
 mod tests_env_split;
-#[cfg(all(test, feature = "screen"))]
+#[cfg(test)]
 mod tests_magg;
-#[cfg(all(test, feature = "screen"))]
+#[cfg(test)]
 mod tests_resource_profile;
 
 use std::sync::{Arc, Mutex};
@@ -47,7 +47,7 @@ use pg_cascade::screen::{Screen, ScreenCaps, ScreenReason};
 use pg_cascade::CascadeLayers;
 use pg_cascade::QueryCaps;
 use pg_cascade::{BuildMeter, Interrupt, InterruptReason};
-#[cfg(feature = "screen")]
+#[cfg(not(target_arch = "wasm32"))]
 use pg_foma::cascade_intersect::{
     build_cascade, build_cascade_staged, build_cascade_with_nets, compile_phon_nets,
     phon::PhonNets, template_stage_need_metered, BuildError, OpCaps, StageNeed, TemplateStage,
@@ -57,17 +57,17 @@ use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
 
 pub use builds::ScreenWaitError;
-#[cfg(all(feature = "screen", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub use cache::{CascadeCacheConfig, DEFAULT_CACHE_MAX_BYTES};
 pub use outcome::Verdict;
-#[cfg(all(test, feature = "screen"))]
+#[cfg(test)]
 pub(crate) use outcome::ANSWERED;
-#[cfg(feature = "screen")]
+#[cfg(not(target_arch = "wasm32"))]
 pub use query_file::{parse_queries_text, parse_queries_value, QUERIES_SCHEMA, QUERIES_VERSION};
-#[cfg(all(test, feature = "screen"))]
+#[cfg(test)]
 pub(crate) use query_run::QUERY_RUNS;
 pub use run::{ScreenRow, ScreenRun, Tally, Word};
-#[cfg(feature = "screen")]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use run_cased::CasedWord;
 
 /// Why the cascade could not be built: the code every wordform then carries and the text the summary keeps.
@@ -84,10 +84,10 @@ pub struct BuildLimits {
     /// Asked between construction operations; the default never stops a build.
     pub interrupt: Interrupt,
     /// The template stage to build, or `None` (the default) for the plain screen alone.
-    #[cfg(feature = "screen")]
+    #[cfg(not(target_arch = "wasm32"))]
     pub template_stage: Option<TemplateStage>,
     /// Explicit opt-in disk cache for compiled `CascadeLayers` (`None` performs no disk I/O).
-    #[cfg(all(feature = "screen", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub cache: Option<CascadeCacheConfig>,
 }
 
@@ -96,9 +96,9 @@ impl Default for BuildLimits {
         BuildLimits {
             bytes: BuildMeter::default_limits().limits().0,
             interrupt: Interrupt::never(),
-            #[cfg(feature = "screen")]
+            #[cfg(not(target_arch = "wasm32"))]
             template_stage: None,
-            #[cfg(all(feature = "screen", not(target_arch = "wasm32")))]
+            #[cfg(not(target_arch = "wasm32"))]
             cache: None,
         }
     }
@@ -155,13 +155,13 @@ pub struct ScreenSession {
     query_table_bytes: std::sync::atomic::AtomicUsize,
     /// A `--cache-dir` entry failed verification during the build and was rebuilt.
     rebuilt_damaged_cache: bool,
-    #[cfg(all(test, feature = "screen"))]
+    #[cfg(test)]
     pub(crate) plain_cache_hit: bool,
-    #[cfg(all(test, feature = "screen"))]
+    #[cfg(test)]
     pub(crate) staged_cache_hit: bool,
 }
 
-#[cfg(feature = "screen")]
+#[cfg(not(target_arch = "wasm32"))]
 /// A stable code from a construct's name: `phonology rules` is `construct.phonology-rules`.
 fn construct_code(construct: &str) -> String {
     let slug: Vec<&str> = construct
@@ -171,7 +171,7 @@ fn construct_code(construct: &str) -> String {
     format!("construct.{}", slug.join("-").to_ascii_lowercase())
 }
 
-#[cfg(feature = "screen")]
+#[cfg(not(target_arch = "wasm32"))]
 fn refusal_of(error: &BuildError) -> BuildRefusal {
     let code = match error {
         BuildError::Refused(refusal) => construct_code(refusal.construct),
@@ -256,9 +256,9 @@ impl ScreenSession {
                 query_caps,
                 query_table_bytes: Self::default_query_table_bytes(),
                 rebuilt_damaged_cache: false,
-                #[cfg(all(test, feature = "screen"))]
+                #[cfg(test)]
                 plain_cache_hit: false,
-                #[cfg(all(test, feature = "screen"))]
+                #[cfg(test)]
                 staged_cache_hit: false,
             });
         }
@@ -280,15 +280,15 @@ impl ScreenSession {
             query_caps,
             query_table_bytes: Self::default_query_table_bytes(),
             rebuilt_damaged_cache: false,
-            #[cfg(all(test, feature = "screen"))]
+            #[cfg(test)]
             plain_cache_hit: false,
-            #[cfg(all(test, feature = "screen"))]
+            #[cfg(test)]
             staged_cache_hit: false,
         })
     }
 
     /// Builds the cascade of `grammar` and reads it into a screen.
-    #[cfg(feature = "screen")]
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn build(grammar: Arc<Grammar>) -> Self {
         Self::build_capped(grammar, ScreenCaps::default(), QueryCaps::default())
     }
@@ -296,7 +296,7 @@ impl ScreenSession {
     /// [`Self::build`] under `limits`: its byte ceiling, and the `interrupt` it checks between construction operations,
     /// stopping with that reason. A stopped build says nothing about the grammar, so there is no session to keep
     /// (ADR 0017).
-    #[cfg(feature = "screen")]
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn build_within(
         grammar: Arc<Grammar>,
         limits: BuildLimits,
@@ -304,7 +304,7 @@ impl ScreenSession {
         Self::build_inner(grammar, ScreenCaps::default(), QueryCaps::default(), limits)
     }
 
-    #[cfg(feature = "screen")]
+    #[cfg(not(target_arch = "wasm32"))]
     fn build_capped(grammar: Arc<Grammar>, caps: ScreenCaps, query_caps: QueryCaps) -> Self {
         match Self::build_inner(grammar, caps, query_caps, BuildLimits::default()) {
             Ok(session) => session,
@@ -312,7 +312,7 @@ impl ScreenSession {
         }
     }
 
-    #[cfg(feature = "screen")]
+    #[cfg(not(target_arch = "wasm32"))]
     fn build_inner(
         grammar: Arc<Grammar>,
         caps: ScreenCaps,
@@ -381,7 +381,7 @@ impl ScreenSession {
             (None, None) => unreachable!("a build either yields layers or a refusal"),
         };
         let refusal = refusal.or(screen_refusal);
-        #[cfg(not(all(test, feature = "screen")))]
+        #[cfg(not(test))]
         let _ = (plain_cache_hit, staged_cache_hit);
         Ok(Self {
             grammar,
@@ -394,14 +394,14 @@ impl ScreenSession {
             query_caps,
             query_table_bytes: Self::default_query_table_bytes(),
             rebuilt_damaged_cache: damaged,
-            #[cfg(all(test, feature = "screen"))]
+            #[cfg(test)]
             plain_cache_hit,
-            #[cfg(all(test, feature = "screen"))]
+            #[cfg(test)]
             staged_cache_hit,
         })
     }
 
-    #[cfg(feature = "screen")]
+    #[cfg(not(target_arch = "wasm32"))]
     fn cached_or_build(
         limits: &BuildLimits,
         build_limits: (u64, u64),
@@ -413,8 +413,10 @@ impl ScreenSession {
             return Err(BuildError::Budget(Interrupt::refusal(reason, "cascade")));
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(cache) = &limits.cache {
-            let key = cache::cache_key(&cache.grammar_sha256, build_limits, stage);
+        if let Some((cache, key)) = limits.cache.as_ref().and_then(|cache| {
+            let key = cache::cache_key(&cache.grammar_sha256, build_limits, stage)?;
+            Some((cache, key))
+        }) {
             let decode_limits = cache::decode_limits_for(limits.bytes);
             match cache::load_entry(cache, &key, decode_limits) {
                 cache::Entry::Hit(layers) => return Ok((layers, true)),
@@ -431,7 +433,7 @@ impl ScreenSession {
     }
 
     /// The screen over the stage cascade when the stage binds (it alone answers every word), else over the plain cascade, with the stage's status.
-    #[cfg(feature = "screen")]
+    #[cfg(not(target_arch = "wasm32"))]
     fn build_screen(
         grammar: &Grammar,
         analyzer: &CascadeLayers,

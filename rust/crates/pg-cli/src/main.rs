@@ -136,7 +136,6 @@ mod parse_analysis_row;
 mod parse_cmd;
 mod phonology_examples;
 mod readings_histogram;
-#[cfg(feature = "foma-tools")]
 mod screen_cmd;
 mod serve;
 mod serve_shadowed;

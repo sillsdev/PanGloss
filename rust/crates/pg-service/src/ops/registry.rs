@@ -179,7 +179,7 @@ define_service_ops! {
     MorphemeStats(crate::ops::morpheme_stats::MorphemeStatsRequest) -> crate::ops::morpheme_stats::MorphemeStatsAnswer,
     DocumentStats(crate::ops::document_stats::DocumentStatsRequest) -> Box<crate::ops::document_stats::DocumentStatsAnswer>,
     Cancel(crate::envelope::CancelRequest) -> crate::envelope::CancelAnswer,
-    #[cfg(feature = "screen")]
+    #[cfg(not(target_arch = "wasm32"))]
     Screen(crate::ops::screen::ScreenRequest) -> crate::ops::screen::ScreenAnswer,
     #[cfg(feature = "keyboard")]
     KeyboardCostTable(crate::ops::keyboard::KeyboardCostTableRequest) -> Box<crate::ops::keyboard::KeyboardCostTableAnswer>,

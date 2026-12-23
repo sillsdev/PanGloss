@@ -42,7 +42,6 @@ pub(crate) struct GrammarRuntime {
     pub(crate) static_inputs_hash: String,
     pub(crate) segmentation: Segmentation,
     pub(crate) bound_languages: Vec<String>,
-    #[cfg(feature = "screen-runtime")]
     pub(crate) screens: Arc<crate::screen::builds::ScreenBuilds>,
 }
 
@@ -77,7 +76,6 @@ impl GrammarRuntime {
             &report.metadata,
             &[],
         );
-        #[cfg(feature = "screen-runtime")]
         let screens = crate::screen::builds::ScreenBuilds::new(
             Arc::clone(&grammar),
             crate::screen::BuildLimits::default().bytes,
@@ -103,7 +101,6 @@ impl GrammarRuntime {
             static_inputs_hash,
             segmentation,
             bound_languages,
-            #[cfg(feature = "screen-runtime")]
             screens,
         }
     }

@@ -79,7 +79,7 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
-        run: cargo build --release -p pg-cli --locked --features foma-tools --target "$TARGET"
+        run: cargo build --release -p pg-cli --locked --target "$TARGET"
 
       - name: Smoke-test the macOS binary
         shell: bash

@@ -7,7 +7,7 @@
 //!
 //! Adding a capability means a new [`Op`] variant or a new field on an existing one, named for what it folds into;
 //! nothing is registered anywhere else. The JSON Schema in `docs/formats/pangloss-service.schema.json` is generated
-//! from these types (`examples/gen_schema.rs`), so schema and code cannot disagree.
+//! from these types (`tests/schema_drift.rs`), so schema and code cannot disagree.
 
 /// The stack of a thread that runs a heavy parse or a screen build: the cascade recurses to the depth of a word's unapplication chain, past the default thread stack.
 pub const WORKER_STACK_BYTES: usize = 1 << 30;
@@ -17,6 +17,44 @@ pub const ENGINE_BUILD: &str = env!("PANGLOSS_BUILD_INFO");
 
 /// The digest of the `rust/` sources of that build, or `unknown`; a commit that changes no source does not change it, so it does not rebuild the engine (#1230).
 pub const BUILD_REVISION: &str = env!("PANGLOSS_BUILD_REVISION");
+
+/// What tells this engine from another: the build id, and with it the running program's hash when the id ends in `+unknown`. `None` when that hash cannot be read.
+pub fn engine_identity() -> Option<&'static str> {
+    static IDENTITY: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    IDENTITY
+        .get_or_init(|| {
+            if BUILD_REVISION != "unknown" {
+                return Some(ENGINE_BUILD.to_string());
+            }
+            let program = program_sha256().ok()?;
+            Some(format!("{ENGINE_BUILD}:{program}"))
+        })
+        .as_deref()
+}
+
+/// SHA-256 of the running program file, hashed once per process: what tells apart builds that `ENGINE_BUILD` cannot. It covers code linked into the executable, not a library the process loaded.
+pub fn program_sha256() -> Result<&'static str, &'static str> {
+    use sha2::Digest;
+    static DIGEST: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
+    DIGEST
+        .get_or_init(|| {
+            // On Linux this opens the program that is running, even after a rebuild has replaced its file.
+            let path = if cfg!(target_os = "linux") {
+                std::path::PathBuf::from("/proc/self/exe")
+            } else {
+                std::env::current_exe()
+                    .map_err(|e| format!("cannot locate the running program: {e}"))?
+            };
+            let bytes = std::fs::read(&path)
+                .map_err(|e| format!("cannot read the running program {}: {e}", path.display()))?;
+            Ok(sha2::Sha256::digest(&bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect())
+        })
+        .as_deref()
+        .map_err(String::as_str)
+}
 
 #[cfg(test)]
 extern crate self as pg_service;
@@ -43,7 +81,6 @@ pub mod resource_profile;
 pub mod rich_trace;
 #[cfg(feature = "schema")]
 pub mod schema;
-#[cfg(feature = "screen-runtime")]
 pub mod screen;
 mod script;
 pub mod second_chance_cache;
@@ -161,6 +198,11 @@ pub fn handle_framed(
     let limits = request.limits();
     let id = request.id;
     let panicked = request.op.panic_message();
+    #[cfg(not(target_arch = "wasm32"))]
+    if matches!(request.op, Op::Screen(_)) && !session.screen_enabled() {
+        let refusal = ErrorBody::new(ErrorCode::UnknownOp, "unknown op: screen");
+        return Response::Error(refusal.with_id(id));
+    }
     if let Op::Cancel(cancel) = request.op {
         if limits.is_some() {
             let refusal = ErrorBody::new(ErrorCode::BadRequest, "\"cancel\" takes no bounds");

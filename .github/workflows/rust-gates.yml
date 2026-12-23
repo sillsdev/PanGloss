@@ -253,17 +253,12 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/actionlint-venv"
           "$RUNNER_TEMP/actionlint-venv/bin/pip" install --quiet actionlint-py==1.7.12.25
           "$RUNNER_TEMP/actionlint-venv/bin/actionlint" -shellcheck= -pyflakes= .github/workflows/*.yml
+      # Every member, so pg-foma and pg-cascade-gates (outside default-members) are linted too.
       # Examples are behind each crate's `examples` feature so test builds skip them; lint them anyway.
       - name: clippy
         if: ${{ !cancelled() }}
         working-directory: rust
-        run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen --locked -- -D warnings
-      # The foma crates sit outside default-members and pg-cli's screen behind `foma-tools`; the stderr lints must see them too.
-      # Here, not in a test job: lint is off the critical path, and the test jobs are on it.
-      - name: clippy (cascade/screen crates and feature-gated tools)
-        if: ${{ !cancelled() }}
-        working-directory: rust
-        run: cargo clippy -p pg-foma -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --all-targets --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen,pg-foma/examples --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --features pg-cli/examples,pg-foma/examples --locked -- -D warnings
       # wasm and ffi load through pg-load without its FieldWorks importer; the workspace build always has the importer on, so this is the only build that sees that configuration (#972).
       # Library target only: pg-load's dev-dependency on itself turns the importer on for its test targets.
       - name: clippy (pg-load without the importer)
@@ -325,110 +320,23 @@ jobs:
           echo "lint (run): $RESULT"
           [ "$RESULT" = success ]
 
-  # build + test and FST do not wait for lint: lint is about 2 minutes of the critical path, and the
-  # repository is public, so the runner minutes a failed lint wastes cost nothing. A needs list cannot
-  # depend on the event, so this holds for pull requests too.
+  # build + test does not wait for lint: lint is about 2 minutes of the critical path, and the repository is public, so
+  # the runner minutes a failed lint wastes cost nothing. A needs list cannot depend on the event, so this holds for
+  # pull requests too.
   #
-  # The queue's Linux tests run in two jobs, one per feature set: each builds once and runs its tests where it built
-  # them. One job for both would take both builds in turn (about 9 and 6 minutes, measured 2026-12-22) and pass the
-  # 16-minute queue run. The FST job also grades conformance, so that the default job stays the shorter chain.
+  # One native feature set, so the queue's Linux tests are one job with one build. It runs the default members, and every
+  # member (with pg-foma and pg-cascade-gates) when the diff can reach the FST, then grades conformance.
   linux-tests:
     name: build + test (Linux)
     needs: preflight
-    if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_test }}
+    if: ${{ !failure() && !cancelled() && inputs.run_gates && (inputs.run_test || inputs.run_fst) }}
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.timeout_minutes }}
-    permissions:
-      contents: read
-    # Fixture discovery refuses an unclaimed run; claim both roots, as `pg.ps1 -Mode test` does.
-    env:
-      PANGLOSS_CONFORMANCE_SCOPE: all
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.source_sha || github.sha }}
-          submodules: true
-          fetch-depth: 0
-      - name: Fetch the conformance suite
-        uses: ./.github/actions/conformance-suite
-      - uses: ./.github/actions/rust-toolchain
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-          shared-key: gate-test
-          # Only main's warm run (cache-warm.yml) saves: pull-request and queue refs write entries no other ref can read.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # 0.9.152 since #743; 0.9.100 cannot read Rust 1.100's build-script output layout.
-      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
-        with:
-          tool: nextest@0.9.152
-      - name: nextest (ci profile)
-        working-directory: rust
-        run: cargo nextest run --profile ci --no-fail-fast --locked
-      # nextest does not run doctests; run them while target/ is warm.
-      - name: doctests
-        if: ${{ !cancelled() }}
-        working-directory: rust
-        run: cargo test --doc --no-fail-fast --locked
-      # The tests this job builds, listed from its own build, for the coverage guard job.
-      - name: list default-job tests (coverage guard input)
-        working-directory: rust
-        run: bash tools/fst-job-coverage-guard.sh default-ids target/guard
-      - name: Upload coverage guard input
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: guard-default
-          path: rust/target/guard/default.ids
-          if-no-files-found: error
-          overwrite: true
-      - name: Upload JUnit report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: nextest-junit
-          path: rust/target/nextest/ci/junit.xml
-          if-no-files-found: error
-          overwrite: true
-
-  # The required check. Its name is what branch protection reads, so it stays "build + test". It fails unless the
-  # default tests and conformance either succeeded or were legitimately skipped (a pull request that cannot reach the
-  # pangloss crates, or a release); a cancelled or failed job is a failure.
-  test:
-    name: build + test
-    needs: [linux-tests, linux-fst-tests]
-    # Runs even when the tests were not selected, so the required check reports success through this aggregate with a
-    # log line naming the rule, rather than as a bare skipped job. Selected, it still fails unless the tests pass.
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: the default tests and conformance passed, or were skipped by a named rule
-        env:
-          SELECTED: ${{ inputs.run_gates && inputs.run_test }}
-          REASON: ${{ inputs.skip_reason }}
-          TESTS: ${{ needs.linux-tests.result }}
-          CONFORMANCE: ${{ needs.linux-fst-tests.outputs.conformance }}
-          EXPECT_CONFORMANCE: ${{ inputs.run_gates && inputs.run_test && !inputs.include_release_gates && inputs.run_conformance }}
-        run: |
-          if [ "$SELECTED" != true ]; then
-            echo "skipped: build + test (${REASON:-not selected for this run}); linux-tests: $TESTS"
-            [ "$TESTS" = skipped ]
-            exit
-          fi
-          echo "linux-tests: $TESTS; conformance: ${CONFORMANCE:-did not run} (expected to run: $EXPECT_CONFORMANCE)"
-          [ "$TESTS" = success ] || exit 1
-          if [ "$EXPECT_CONFORMANCE" = true ]; then [ "$CONFORMANCE" = success ]; fi
-
-  linux-fst-tests:
-    name: FST tests and conformance (Linux)
-    needs: preflight
-    if: ${{ !failure() && !cancelled() && inputs.run_gates && (inputs.run_fst || (inputs.run_test && inputs.run_conformance && !inputs.include_release_gates)) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # A queue run passes less than the hour the FST build can need; nightly and release pass more.
+    timeout-minutes: ${{ inputs.timeout_minutes > 60 && inputs.timeout_minutes || 60 }}
     permissions:
       contents: read
     outputs:
-      tests: ${{ steps.fst.outcome }}
+      tests: ${{ steps.nextest.outcome }}
       conformance: ${{ steps.conformance.outcome }}
     env:
       # Fixture discovery refuses an unclaimed run; claim both roots, as `pg.ps1 -Mode test` does.
@@ -451,46 +359,28 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-          shared-key: gate-fst
+          shared-key: gate-test
           # Only main's warm run (cache-warm.yml) saves: pull-request and queue refs write entries no other ref can read.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # 0.9.152 since #743; 0.9.100 cannot read Rust 1.100's build-script output layout.
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
           tool: nextest@0.9.152
-      # Explicit packages: the three FST crates are outside default-members. pg-cli owns foma-tools.
-      # The ci-fst profile (rust/.config/nextest.toml) leaves out the pg-cli tests the build + test job already runs.
-      - name: FST nextest (ci-fst profile)
-        id: fst
-        if: ${{ env.FST == 'true' }}
+      - name: nextest (ci profile)
+        id: nextest
         working-directory: rust
-        run: >-
-          cargo nextest run --profile ci-fst --no-fail-fast --locked
-          -p pg-foma -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen
-      - name: FST doctests
-        if: ${{ !cancelled() && env.FST == 'true' }}
+        run: cargo nextest run --profile ci --no-fail-fast --locked ${{ inputs.run_fst && '--workspace' || '' }}
+      # nextest does not run doctests; run them while target/ is warm.
+      - name: doctests
+        if: ${{ !cancelled() }}
         working-directory: rust
-        run: >-
-          cargo test --doc --no-fail-fast --locked
-          -p pg-foma -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen
-      # The FST feature set's full and ci-fst lists, listed from this job's build, for the coverage guard job.
-      - name: list FST-job tests (coverage guard input)
-        if: ${{ env.FST == 'true' }}
-        working-directory: rust
-        run: bash tools/fst-job-coverage-guard.sh fst-ids target/guard
-      - name: Upload coverage guard input
-        if: ${{ env.FST == 'true' }}
+        run: cargo test --doc --no-fail-fast --locked ${{ inputs.run_fst && '--workspace' || '' }}
+      - name: Upload JUnit report
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: guard-fst
-          path: rust/target/guard/*.ids
-          if-no-files-found: error
-          overwrite: true
-      - name: Upload FST JUnit report
-        if: ${{ !cancelled() && env.FST == 'true' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: fst-nextest-junit
-          path: rust/target/nextest/ci-fst/junit.xml
+          name: nextest-junit
+          path: rust/target/nextest/ci/junit.xml
           if-no-files-found: error
           overwrite: true
       - name: sccache (workspace crates, restored from main)
@@ -535,11 +425,42 @@ jobs:
         continue-on-error: true
         run: sccache --show-stats || true
 
+  # The required check. Its name is what branch protection reads, so it stays "build + test". It fails unless the
+  # default tests and conformance either succeeded or were legitimately skipped (a pull request that cannot reach the
+  # pangloss crates, or a release); a cancelled or failed job is a failure.
+  test:
+    name: build + test
+    needs: [linux-tests]
+    # Runs even when the tests were not selected, so the required check reports success through this aggregate with a
+    # log line naming the rule, rather than as a bare skipped job. Selected, it still fails unless the tests pass.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: the default tests and conformance passed, or were skipped by a named rule
+        env:
+          SELECTED: ${{ inputs.run_gates && inputs.run_test }}
+          REASON: ${{ inputs.skip_reason }}
+          TESTS: ${{ needs.linux-tests.result }}
+          CONFORMANCE: ${{ needs.linux-tests.outputs.conformance }}
+          FST: ${{ inputs.run_gates && inputs.run_fst }}
+          EXPECT_CONFORMANCE: ${{ inputs.run_gates && inputs.run_test && !inputs.include_release_gates && inputs.run_conformance }}
+        run: |
+          if [ "$SELECTED" != true ]; then
+            echo "skipped: build + test (${REASON:-not selected for this run}); linux-tests: $TESTS"
+            # The same job runs for the FST alone.
+            [ "$TESTS" = skipped ] || [ "$FST" = true ]
+            exit
+          fi
+          echo "linux-tests: $TESTS; conformance: ${CONFORMANCE:-did not run} (expected to run: $EXPECT_CONFORMANCE)"
+          [ "$TESTS" = success ] || exit 1
+          if [ "$EXPECT_CONFORMANCE" = true ]; then [ "$CONFORMANCE" = success ]; fi
+
   # The required check. Its name is what branch protection reads, so it stays "FST build + test (required)". It fails
   # unless the tests passed; a skipped or cancelled run is a failure, not a pass.
   fst-test:
     name: FST build + test (required)
-    needs: [linux-fst-tests]
+    needs: [linux-tests]
     # Runs even when FST was not selected, so the required check reports success through this aggregate with a log
     # line naming the rule, rather than as a bare skipped job. Selected, it still fails unless the tests pass.
     if: ${{ !cancelled() }}
@@ -550,22 +471,22 @@ jobs:
         env:
           SELECTED: ${{ inputs.run_gates && inputs.run_fst }}
           REASON: ${{ inputs.skip_reason }}
-          JOB: ${{ needs.linux-fst-tests.result }}
-          TESTS: ${{ needs.linux-fst-tests.outputs.tests }}
+          JOB: ${{ needs.linux-tests.result }}
+          TESTS: ${{ needs.linux-tests.outputs.tests }}
         run: |
           if [ "$SELECTED" != true ]; then
             echo "skipped: FST build + test (${REASON:-FST not selected for this diff or run})"
             exit
           fi
-          echo "linux-fst-tests: $JOB; FST nextest step: ${TESTS:-did not run}"
+          echo "linux-tests: $JOB; nextest step: ${TESTS:-did not run}"
           [ "$JOB" = success ] && [ "$TESTS" = success ]
 
-  # ci-fst leaves out pg-cli tests by name. This job compares the test lists the build + test and FST jobs wrote after
-  # their own builds (seconds, no build of its own) and fails when a foma-tools-only test runs in neither job.
+  # The W5/W6/W9 and conformance fuzz sweeps run as several tests; their whole-sweep floors are checked here, over
+  # their parts in the test job's JUnit report.
   fst-coverage-guard:
     name: FST job coverage guard
     needs: [linux-tests, fst-test]
-    if: ${{ !cancelled() && inputs.run_gates && inputs.run_fst && inputs.run_test && needs.fst-test.result == 'success' && needs.linux-tests.result == 'success' }}
+    if: ${{ !cancelled() && inputs.run_gates && inputs.run_fst && needs.fst-test.result == 'success' && needs.linux-tests.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -576,16 +497,10 @@ jobs:
           ref: ${{ inputs.source_sha || github.sha }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: guard-*
-          path: guard
-          merge-multiple: true
-      # What the FST job recorded as run: it must be the ci-fst list, each test once.
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: fst-nextest-junit
+          name: nextest-junit
           path: junit
-      - name: no test runs in neither job, and every ci-fst test ran
-        run: bash rust/tools/fst-job-coverage-guard.sh compare guard junit
+      - name: the fuzz sweeps reach their floors
+        run: python3 -I rust/tools/fuzz-part-floors.py --expect w5,w6,w9,conformance junit
 
   release-extras:
     name: release gates (WordMaker parity, conformance)

@@ -148,7 +148,6 @@ fn a_bad_or_doubled_file_is_a_refusal_that_names_the_fault() {
     assert!(absent.contains("/no/such/weights.toml"), "{absent}");
 }
 
-#[cfg(feature = "screen")]
 fn dada_session() -> Session {
     let project =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/screen-no-guess.fwdata");
@@ -178,12 +177,10 @@ fn dada_session() -> Session {
     session
 }
 
-#[cfg(feature = "screen")]
 fn tried(answer: &Value) -> u64 {
     answer["results"][0]["candidatesTried"].as_u64().unwrap()
 }
 
-#[cfg(feature = "screen")]
 #[test]
 fn counts_stop_the_search_at_max_only_when_no_unseen_word_can_beat_what_is_held() {
     let session = dada_session();
@@ -215,7 +212,6 @@ fn counts_stop_the_search_at_max_only_when_no_unseen_word_can_beat_what_is_held(
 }
 
 /// `dax` is one edit from `da` and two from `dada`: lowered offsets put the two-edit word first, with and without a costTable, and the cost is the order sent.
-#[cfg(feature = "screen")]
 #[test]
 fn lowered_offsets_put_a_two_edit_word_ahead_of_a_one_edit_word() {
     let session = dada_session();

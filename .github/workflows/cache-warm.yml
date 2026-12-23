@@ -58,9 +58,7 @@ jobs:
           shared-key: gate-lint
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: clippy (as the lint job runs it)
-        run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen --locked -- -D warnings
-      - name: clippy (FST crates,  and feature-gated tools)
-        run: cargo clippy -p pg-foma -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --all-targets --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen,pg-foma/examples --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --features pg-cli/examples,pg-foma/examples --locked -- -D warnings
 
   test:
     name: warm build + test cache
@@ -78,12 +76,12 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
-          tool: nextest@0.9.100
+          tool: nextest@0.9.152
       - name: build the test binaries (as build + test lists and runs them)
-        run: cargo nextest run --no-run --locked
+        run: cargo nextest run --no-run --locked --workspace
   sccache-conformance:
-    # One of the two sccache writers (the other is windows-release): the FST job's conformance build of pg-cli is the only Linux
-    # build that sccache speeds up (the test and FST builds are test-harness and bin compiles, which it cannot cache).
+    # One of the two sccache writers (the other is windows-release): the test job's conformance build of pg-cli is the only Linux
+    # build that sccache speeds up (the test build is test-harness and bin compiles, which it cannot cache).
     name: warm conformance sccache
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -99,14 +97,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-          shared-key: gate-fst
+          shared-key: gate-test
           save-if: false
       - name: sccache (workspace crates)
         id: sccache
         uses: ./.github/actions/sccache
         with:
           key: linux
-      - name: compile the conformance binary (shipped feature set, as the FST job does for conformance)
+      - name: compile the conformance binary (as the test job does for conformance)
         run: cargo build -p pg-cli --locked
       - name: sccache stats
         if: ${{ !cancelled() }}
@@ -134,29 +132,6 @@ jobs:
               if [[ "$key" != "$KEEP" ]]; then gh cache delete -R "${{ github.repository }}" "$key"; fi
             done
 
-  fst:
-    name: warm FST cache
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: true
-      - uses: ./.github/actions/rust-toolchain
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-          shared-key: gate-fst
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The version rust-gates.yml pins.
-      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
-        with:
-          tool: nextest@0.9.152
-      - name: build the FST tests (as the FST job does)
-        run: >-
-          cargo nextest run --no-run --locked
-          -p pg-foma -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen
-
   windows:
     name: warm Windows cache
     runs-on: windows-latest
@@ -174,7 +149,7 @@ jobs:
           shared-key: gate-windows
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy, as the Windows job runs it
-        run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/foma-tools --locked -- -D warnings
+        run: cargo clippy --all-targets --features pg-cli/examples --locked -- -D warnings
       - name: Build the file-semantics test binary (dev profile)
         run: cargo test -p pg-cli --test all --locked --no-run
   windows-release:
@@ -201,7 +176,7 @@ jobs:
         with:
           key: windows
       - name: Build the dev binary (as the Windows build job does)
-        run: cargo build -p pg-cli --features foma-tools --locked
+        run: cargo build -p pg-cli --locked
       - name: sccache stats
         if: ${{ !cancelled() }}
         shell: bash

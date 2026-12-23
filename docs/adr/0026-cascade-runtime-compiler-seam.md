@@ -9,8 +9,10 @@ PanGloss separates the `wasm32`-clean cascade execution runtime (`pg-cascade`) f
 cascade compiler and confirmation host (`pg-foma`), retires `pg-foma-runtime`, and splits `pg-service`
 into `screen-runtime` (precompiled layers only) and `screen` (adds `pg-foma` compilation).
 
-[ADR 0028](0028-build-and-test-cost-is-bounded.md): #1619 will replace the feature switches below with one
-native feature set; the crate boundary stays.
+Since #1619 `screen`, `screen-runtime` and `pg-cli`'s `foma-tools` are no longer Cargo features: every
+native build has what they turned on, and the target decides the rest ([ADR 0028](0028-build-and-test-cost-is-bounded.md),
+one native feature set). The crate boundary stays. Where the text below names those features, it records the
+decision as first taken; section 2 says what is true now.
 
 ## Implemented on `main` vs planned downstream consumers
 
@@ -91,22 +93,15 @@ canonical little-endian order and validates every length prefix against remainin
 `RequiredRuntimeFeatures` containment lives on `.pgpack` manifests (`pg-pack::compat`), not inside
 `PGCL` itself; `.pgpack` `SCRN` (#138) will pair the two.
 
-### 2. `pg-service` feature split: `screen-runtime` vs `screen`
+### 2. `pg-service` splits by target
 
-`rust/crates/pg-service/Cargo.toml` defines two nested features:
+- Every target, `wasm32` included, links `pg-cascade`: the pure-Rust screening runtime,
+  `"screenPrefilter": true`, and `ScreenSession::from_layers` and its neighbours for precompiled layers.
+- Native targets also link `pg-foma`, through a `cfg(not(target_arch = "wasm32"))` dependency: compilation,
+  query files, and the opt-in `.pgcl` disk cache.
 
-- **`screen-runtime = ["dep:pg-cascade"]`** (`wasm32`-safe): compiles the pure-Rust screening
-  runtime, reports `"screenPrefilter": true` in `suggest_types.rs`, and exposes
-  `ScreenSession::from_layers`, `ScreenSession::from_layers_within`,
-  `Session::with_screen_layers`, `Session::with_slot_screen_layers`, and
-  `Session::screen_build_bytes` (with crate-internal `ScreenBuilds::from_layers`).
-- **`screen = ["screen-runtime", "dep:pg-foma"]`** (compiler-enabled): adds `pg-foma` compilation,
-  query file parsing/execution/summary (`query_file`, `query_run`, `query_summary`), and (on non-`wasm32`
-  targets) the opt-in `.pgcl` disk cache (`cache.rs`, `pangloss screen --cache-dir`).
-
-`rust/crates/pg-service/tests/dependency_graph.rs` asserts that `pg-service --features screen-runtime`
-on `wasm32-unknown-unknown` includes `pg-cascade` and never reaches `pg-foma`, `pg-foma-runtime`, or
-`foma`.
+`rust/crates/pg-service/tests/dependency_graph.rs` asserts that the `wasm32` graph includes `pg-cascade` and
+never reaches `pg-foma` or `foma`.
 
 ### 3. Retirement of `pg-foma-runtime`
 
@@ -170,4 +165,4 @@ The old proposer ADR was deleted once its code was gone (#1270); git history kee
   screen runs, and neither format reads the other.
 - Removed flags and commands leave no stubs, aliases or tombstones.
 - Pack loading stays; it does not need the old compiler.
-- CI runs `ci-fst` only for the cascade and screen tests; the nightly cascade fuzz stays.
+- CI runs the cascade and screen tests in its one Linux test job; the nightly cascade fuzz stays.

@@ -27,7 +27,6 @@ mod lexicon_search;
 mod multi_grammar;
 #[path = "../schema_drift.rs"]
 mod schema_drift;
-#[cfg(feature = "screen")]
 #[path = "../screen_stop.rs"]
 mod screen_stop;
 #[path = "../segment.rs"]

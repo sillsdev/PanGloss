@@ -87,9 +87,7 @@ pub(crate) const MORPHEME_STATS: Format = doc(
 pub(crate) const READINGS_HISTOGRAM: Format = doc("pangloss.readings-histogram", 1);
 pub(crate) const PHONOLOGY_EXAMPLES: Format = doc("pangloss.phonology-examples", 3);
 pub(crate) const PACK: Format = doc("pangloss.pack", 1);
-#[cfg(feature = "foma-tools")]
 pub(crate) const SCREEN: Format = doc("pangloss.screen", 2);
-#[cfg(feature = "foma-tools")]
 pub(crate) const SCREEN_ROWS: Format = lines("pangloss.screen-row", 2);
 
 pub(crate) const SERVE: Format = lines(pg_service::SCHEMA, pg_service::SCHEMA_VERSION);

@@ -100,9 +100,7 @@ fn ready_names_the_contract_the_engine_and_what_it_answers() {
             "documentStats",
             "cancel",
         ];
-        if cfg!(feature = "screen") {
-            capabilities.push("screen");
-        }
+        capabilities.push("screen");
         if cfg!(feature = "keyboard") {
             capabilities.push("keyboardCostTable");
         }

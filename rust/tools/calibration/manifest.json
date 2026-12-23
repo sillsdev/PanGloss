@@ -9,7 +9,7 @@
   "pangloss": {
     "commit": "7580059ec8202e2e54cd1617eceacf4c53de5ed2",
     "binarySha256": "40e8f0df06b1af7e99fcdb9d8f70545edf66d5037f08f43fa4c509149610a4ec",
-    "features": "cost-calibration,foma-tools"
+    "features": "cost-calibration"
   },
   "backend": {
     "tool": "valgrind-3.26.0",
@@ -458,7 +458,7 @@
         "rust/crates/pg-cli/src/surface.rs": "1abdcc91cc64432fd2ce93e829cce6106ed614c5ffa175e5dd393de6b7144440"
       },
       "binarySha256": "9207eb1c82578f137fc4152dc2b00efa190aa801912aaa43598c5999b6b2749d",
-      "features": "cost-calibration,foma-tools",
+      "features": "cost-calibration",
       "profile": "release",
       "machine": {
         "name": "SIL-XPS",

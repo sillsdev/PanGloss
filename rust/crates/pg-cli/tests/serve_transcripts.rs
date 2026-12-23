@@ -149,7 +149,6 @@ fn serve_gives_the_marks_record_of_its_session() {
     session_record::assert_answers_as_serve(&mut serve, pg_parse::EngineConfig::cli());
 }
 
-#[cfg(feature = "foma-tools")]
 #[test]
 fn a_foma_tools_serve_lists_the_screen_op_so_its_transcripts_are_replayed() {
     use transcript::Adapter;

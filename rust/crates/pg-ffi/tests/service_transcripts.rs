@@ -161,7 +161,10 @@ fn the_c_abi_gives_the_marks_record_of_its_session() {
         &session_record::record_grammar(),
         &session_record::record_sources(),
     );
-    session_record::assert_answers_as_serve(&mut ffi, pg_parse::EngineConfig::native_abi());
+    session_record::assert_answers_as_serve_without_screen(
+        &mut ffi,
+        pg_parse::EngineConfig::native_abi(),
+    );
 }
 
 #[test]
@@ -225,11 +228,12 @@ fn the_engine_build_is_the_one_serve_reports() {
         "{ready}"
     );
     let digest = pg_service::BUILD_REVISION;
-    assert!(
-        digest == "unknown"
-            || (digest.len() == 40 && digest.bytes().all(|b| b.is_ascii_hexdigit())),
-        "{digest}"
-    );
+    let hashed = digest.len() == 40 && digest.bytes().all(|b| b.is_ascii_hexdigit());
+    if cfg!(debug_assertions) {
+        assert_eq!(digest, "unknown");
+    } else {
+        assert!(digest == "unknown" || hashed, "{digest}");
+    }
 }
 
 #[test]
@@ -302,19 +306,6 @@ fn a_cancel_from_a_second_thread_stops_a_running_call() {
         started.elapsed() < std::time::Duration::from_secs(30),
         "the cancel, not the deadline, ended it"
     );
-}
-
-#[cfg(feature = "screen")]
-#[test]
-fn a_screen_build_lists_the_screen_op_so_its_transcripts_are_replayed() {
-    let mut ffi = Ffi::open(&grammar_xml("").unwrap());
-    let ready: serde_json::Value =
-        serde_json::from_str(&transcript::Adapter::ready(&mut ffi)).unwrap();
-    assert!(ready["capabilities"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|c| c == "screen"));
 }
 
 const MARKS: &str = r#"{"format":"pangloss-spelling-marks/v1","language":"qaa","correct":["zzzz"],"incorrect":["vem"]}"#;
@@ -437,4 +428,22 @@ fn sources_that_cannot_be_held_fail_the_open_and_say_why() {
         hc_buf_free(&mut error.message);
         hc_grammar_free(grammar);
     }
+}
+
+#[test]
+fn a_first_suggest_builds_no_screen() {
+    let xml = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../pg-service/tests/data/match-fixture.xml"),
+    )
+    .unwrap();
+    let mut ffi = Ffi::open(&xml);
+    let ready: serde_json::Value = serde_json::from_str(&ffi.ready.take().unwrap()).unwrap();
+    let capabilities = ready["capabilities"].as_array().unwrap();
+    let service = ffi.service as usize;
+    let answer = call(service, r#"{"id":"s","op":"suggest","word":"zzz"}"#);
+    assert_eq!(answer["screen"], "absent", "{answer}");
+    assert!(!capabilities.iter().any(|name| name == "screen"), "{ready}");
+    let refused = call(service, r#"{"id":"r","op":"screen","words":["zzz"]}"#);
+    assert_eq!(refused["code"], "unknown_op", "{refused}");
 }

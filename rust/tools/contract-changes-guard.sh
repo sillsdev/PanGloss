@@ -21,7 +21,7 @@ for f in $changed; do
   fi
 done
 if [ "$missing" = 1 ]; then
-  echo "Regenerate through the command, which writes the record: MOTIF_CONTRACT_REGENERATE=\"<reason>\" pwsh -NoProfile -File rust/tools/pg.ps1 -Mode test -Package pg-cli -TestTarget motif_contract --features pg-cli/foma-tools"
+  echo "Regenerate through the command, which writes the record: MOTIF_CONTRACT_REGENERATE=\"<reason>\" pwsh -NoProfile -File rust/tools/pg.ps1 -Mode test -Package pg-cli -TestTarget motif_contract"
   exit 1
 fi
 echo "every changed contract fixture is named by an added contract-changes record"

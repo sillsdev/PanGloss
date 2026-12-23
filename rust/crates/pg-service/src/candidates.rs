@@ -73,13 +73,11 @@ pub(crate) struct Alphabet {
 
 impl Alphabet {
     /// The units in their fixed order.
-    #[cfg(feature = "screen-runtime")]
     pub(crate) fn unit_list(&self) -> &[String] {
         &self.units
     }
 
     /// The units only the grammar's forms attest; they may replace a letter of the same base.
-    #[cfg(feature = "screen-runtime")]
     pub(crate) fn attested_list(&self) -> &[String] {
         &self.units[self.attested_from..]
     }
@@ -832,7 +830,7 @@ impl<'a> Tier2<'a> {
         }
     }
 
-    #[cfg(all(test, feature = "screen-runtime"))]
+    #[cfg(test)]
     pub(crate) fn parents_expanded(&self) -> usize {
         self.next
     }

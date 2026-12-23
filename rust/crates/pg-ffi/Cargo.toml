@@ -17,10 +17,6 @@ crate-type = ["cdylib", "rlib"]
 name = "all"
 path = "tests/harnesses/all.rs"
 
-[features]
-# The `screen` service op (the FST-only yes/no/undecided answer); off by default, since it carries the foma compiler.
-screen = ["pg-service/screen"]
-
 [dependencies]
 pg-parse.workspace = true
 pg-grammar.workspace = true

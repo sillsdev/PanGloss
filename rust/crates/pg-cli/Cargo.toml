@@ -16,8 +16,6 @@ path = "tests/harnesses/all.rs"
 
 [features]
 examples = []
-# `pangloss screen`: the lazy cascade, which needs foma. Released builds carry it.
-foma-tools = ["dep:pg-foma", "dep:pg-cascade", "pg-service/screen"]
 # Ground-truth allocator instrumentation for docs/research/word-memory-trace.md; default off, see
 # `src/alloc_trace.rs`.
 alloc-trace = []
@@ -46,10 +44,10 @@ pg-load = { workspace = true, features = ["fieldworks"] }
 pg-pack = { workspace = true, features = ["foma-gzip-check"] }
 pg-health.workspace = true
 flate2.workspace = true
-# Explicit batch FST selection; absent from the default dependency closure.
-pg-foma = { workspace = true, optional = true }
+# Explicit batch FST selection.
+pg-foma.workspace = true
 # `pangloss screen` drives the cascade screen directly.
-pg-cascade = { workspace = true, optional = true }
+pg-cascade.workspace = true
 pg-assess.workspace = true
 pg-facts.workspace = true
 pg-worker-containment.workspace = true

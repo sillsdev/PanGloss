@@ -15,7 +15,7 @@ pub mod match_;
 pub mod morpheme_stats;
 pub mod parse;
 pub mod registry;
-#[cfg(feature = "screen")]
+#[cfg(not(target_arch = "wasm32"))]
 pub mod screen;
 pub mod segment;
 pub mod stems;

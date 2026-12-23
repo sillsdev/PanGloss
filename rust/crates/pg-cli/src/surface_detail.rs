@@ -171,9 +171,7 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("morpheme-stats", "--out") => with_schema(by_name(flag)?, f::MORPHEME_STATS),
         ("readings-histogram", "--json") => with_schema(by_name(flag)?, f::READINGS_HISTOGRAM),
         ("cost-compare", "--json") => with_schema(by_name(flag)?, f::COST_COMPARE),
-        #[cfg(feature = "foma-tools")]
         ("screen", "--out") => with_schema(by_name(flag)?, f::SCREEN_ROWS),
-        #[cfg(feature = "foma-tools")]
         ("screen", "--summary-out") => with_schema(by_name(flag)?, f::SCREEN),
         _ => return None,
     };
@@ -516,7 +514,6 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
         "analyze-text" => row(&[f::TEXT_ANALYSIS, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         "phonology-examples" => row(&[f::PHONOLOGY_EXAMPLES, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         "generate" => row(&[f::GENERATE_ROWS, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
-        #[cfg(feature = "foma-tools")]
         "screen" => row(
             &[f::SCREEN_ROWS, f::SCREEN],
             OK_OR_FAIL,

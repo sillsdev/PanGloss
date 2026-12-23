@@ -86,7 +86,7 @@ the same Tamil list is 32 to 58 MiB and the North Sami list 298 to 309 MiB. User
 The compiled proposing FST (`compile_analyzer`, `batch --engine=fst`, `batch --prefilter`,
 `fst-verify`, `fst-health`, `make-report`, `recipe-optimize`, `grammar-health --fst`) was removed
 (ADR 0026): those flags, commands, and Rust APIs do not exist, and `batch --engine` accepts only
-`hc`. The live FST path is `pangloss screen` (and the `serve` `screen` op, built with `foma-tools`
+`hc`. The live FST path is `pangloss screen` (and the `serve` `screen` op, in every native build
 / `screen`), which compiles and runs the backward cascade screen in-process (see
 [screen.md](formats/screen.md)).
 
@@ -113,7 +113,7 @@ is not surface order. In one Swahili analysis, surface `SM + stem + FV + RELSUF`
 stdin and stdout (`pangloss.serve` 4, see [serve-protocol.md](formats/serve-protocol.md)). Its operations
 are `parse` (with `traceDetails`, `ruleTrace`, `ruleCosts`, `analyses` and `morphSpans`), `generate` (with `morphSpans`),
 `inventory`, `match`, `effects`, `segment`, `check`, `suggest`, `stems`, `lexicon`, `wordLists`,
-`morphemeStats`, `documentStats`, `cancel`, `keyboardCostTable`, `screen` (on builds with `foma-tools`),
+`morphemeStats`, `documentStats`, `cancel`, `keyboardCostTable`, `screen` (native builds),
 and `shutdown`. `pangloss --describe` lists the service ops under `interfaces.serveOps` (everything except the `cancel` and `shutdown` controls).
 
 Serve flags: `--resource-profile low-memory|balanced|throughput`, `--work-cap N|unbounded`, `--word-mem-cap-mib N`, `--word-timeout-ms N`, `--guess[=true|false]`, `--remove-redundant-deletion-unapplications[=true|false]`, `--timing`, `--spelling-marks <language>=<path>`, `--dictionary <language>=<prefix>`, `--document-stats-max-bytes N` and `--document-stats-max-docs N`.

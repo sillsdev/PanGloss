@@ -1,4 +1,4 @@
-//! The order of `suggest` answers over a matrix of requests (plain, costTable, vouched words, counts loaded, with and without the screen), compared with a file recorded from main's code before weights existed (269232f05): the default weights change `cost` values (#1383) and never the order. `tests/data/suggest-order-golden*.txt` was captured on main with `UPDATE_GOLDEN=1`; the word-list input there was the v1 JSON document and here it is the v2 TOML one (#1385), with the same words. The costs beside it (`suggest-costs-golden*.txt`) are this build's own, to show a `cost` change in review.
+//! The order of `suggest` answers over a matrix of requests (plain, costTable, vouched words, counts loaded), compared with a file recorded from main's code before weights existed (269232f05): the default weights change `cost` values (#1383) and never the order. `tests/data/suggest-order-golden*.txt` was captured on main with `UPDATE_GOLDEN=1`; the word-list input there was the v1 JSON document and here it is the v2 TOML one (#1385), with the same words. The costs beside it (`suggest-costs-golden*.txt`) are this build's own, to show a `cost` change in review.
 
 use pg_parse::EngineConfig;
 use pg_service::{CallCtx, CancelToken, Request, Session};
@@ -94,7 +94,6 @@ fn matrix() -> (String, String, String) {
                 .with_guess((name == "guessing").then_some(true)),
         )
         .unwrap();
-        #[cfg(feature = "screen")]
         session.screen(&pg_cascade::Interrupt::never()).unwrap();
         for word in words {
             let variants = [
@@ -170,19 +169,11 @@ fn matrix() -> (String, String, String) {
 #[test]
 fn the_order_of_every_answer_is_the_one_recorded_before_weights() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
-    let (order_file, cost_file, work_file) = if cfg!(feature = "screen") {
-        (
-            "suggest-order-golden-screen.txt",
-            "suggest-costs-golden-screen.txt",
-            "suggest-work-golden-screen.txt",
-        )
-    } else {
-        (
-            "suggest-order-golden.txt",
-            "suggest-costs-golden.txt",
-            "suggest-work-golden.txt",
-        )
-    };
+    let (order_file, cost_file, work_file) = (
+        "suggest-order-golden.txt",
+        "suggest-costs-golden.txt",
+        "suggest-work-golden.txt",
+    );
     let (order, costs, work) = matrix();
     if std::env::var_os("UPDATE_GOLDEN").is_some() {
         std::fs::write(dir.join(order_file), &order).unwrap();

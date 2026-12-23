@@ -1,8 +1,5 @@
 //! Runs each Motif invocation in `tests/contract/motif/*.json` against the shipped binary and compares its output shape (see that directory's README).
 
-// The shipped binary is a `foma-tools` build and `--describe` reports what was compiled in, so the comparison runs only there.
-#![cfg_attr(not(feature = "foma-tools"), allow(dead_code))]
-
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -430,7 +427,6 @@ fn regenerate(reason: &str) {
     .unwrap();
 }
 
-#[cfg(feature = "foma-tools")]
 #[test]
 fn motif_contract_fixtures_match_the_shipped_binary() {
     if let Ok(reason) = std::env::var(REGENERATE) {

@@ -94,7 +94,6 @@ impl StopReason {
     }
 }
 
-#[cfg(feature = "screen-runtime")]
 impl From<pg_cascade::InterruptReason> for StopReason {
     fn from(reason: pg_cascade::InterruptReason) -> Self {
         match reason {

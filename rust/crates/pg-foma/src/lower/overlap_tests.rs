@@ -6,7 +6,10 @@ use super::focus_may_self_overlap;
 
 /// Two feature classes that no segment with a place value shares, a simultaneous rule whose focus is [Front][Back], and a hook for extra segments.
 fn probe(extra_segment: &str) -> pg_grammar::model::Grammar {
-    probe_with_focus(extra_segment, r#"<SimpleContext naturalClass="ncFront" /><SimpleContext naturalClass="ncBack" />"#)
+    probe_with_focus(
+        extra_segment,
+        r#"<SimpleContext naturalClass="ncFront" /><SimpleContext naturalClass="ncBack" />"#,
+    )
 }
 
 /// The same grammar with the rule's focus given as pattern XML, for literal-segment foci.

@@ -340,7 +340,6 @@ fn gzip_bytes(bytes: &[u8]) -> Result<Vec<u8>, String> {
         .map_err(|e| cli_error::typed("internal", format!("gzip finish failed: {e}")))
 }
 
-#[cfg(feature = "foma-tools")]
 fn build_screen_bytes(
     grammar: &pg_grammar::model::Grammar,
     template_stage: bool,
@@ -398,29 +397,6 @@ fn build_screen_bytes(
             (None, "refused", vec![assessment])
         }
     }
-}
-
-#[cfg(not(feature = "foma-tools"))]
-fn build_screen_bytes(
-    _grammar: &pg_grammar::model::Grammar,
-    _template_stage: bool,
-) -> (
-    Option<Vec<u8>>,
-    &'static str,
-    Vec<pg_pack::BackendAssessment>,
-) {
-    let assessment = pg_pack::BackendAssessment {
-        backend: "cascade".to_string(),
-        decision: "refuse".to_string(),
-        status: "missing".to_string(),
-        findings: vec![],
-        failed_predicates: vec![],
-        shapes: vec![],
-        cost_evidence: vec![],
-        advice_references: vec![],
-        status_detail: Some("built without foma-tools".to_string()),
-    };
-    (None, "unavailable", vec![assessment])
 }
 
 fn build_license(

@@ -187,7 +187,6 @@ pub(crate) struct Build<'a> {
 }
 
 /// Screens `words[start..]`. A screen that cannot be built or run warns once and rejects nothing.
-#[cfg(feature = "foma-tools")]
 pub(crate) fn prescreen(mode: Mode, build: Build<'_>, words: &[String], start: usize) -> Prescreen {
     let rejected = match screen_words(build, words, start) {
         Ok(rejected) => rejected,
@@ -206,25 +205,8 @@ pub(crate) fn prescreen(mode: Mode, build: Build<'_>, words: &[String], start: u
     }
 }
 
-/// Unreachable in a build without the screen, whose flag table does not declare `--screen-first`.
-#[cfg(not(feature = "foma-tools"))]
-pub(crate) fn prescreen(mode: Mode, build: Build<'_>, words: &[String], start: usize) -> Prescreen {
-    let _ = (
-        build.grammar,
-        build.grammar_path,
-        build.cache,
-        build.threads,
-    );
-    Prescreen {
-        mode: Some(mode),
-        words: words.len() - start,
-        ..Prescreen::default()
-    }
-}
-
-#[cfg(feature = "foma-tools")]
 fn screen_words(build: Build<'_>, words: &[String], start: usize) -> Result<Vec<bool>, String> {
-    use pg_service::screen::{CascadeCacheConfig, Verdict, Word};
+    use pg_service::screen::{Verdict, Word};
     use pg_service::{GrammarSource, LoadReport, Session};
 
     let session = Session::open(
@@ -241,7 +223,7 @@ fn screen_words(build: Build<'_>, words: &[String], start: usize) -> Result<Vec<
             .map_err(|e| format!("create --cache-dir {}: {e}", dir.display()))?;
         // A grammar file that changed during the load must not be cached under the old bytes.
         if crate::screen_cmd::grammar_file_digest(build.grammar_path).as_ref() == Some(&before) {
-            session.use_cascade_cache(CascadeCacheConfig::new(dir.to_path_buf(), before));
+            crate::screen_cmd::use_screen_cache(&session, dir, before);
         }
     }
     let screen = session
@@ -278,7 +260,7 @@ fn screen_words(build: Build<'_>, words: &[String], start: usize) -> Result<Vec<
     Ok(rejected)
 }
 
-#[cfg(all(test, feature = "foma-tools"))]
+#[cfg(test)]
 mod tests {
     use std::cell::RefCell;
 

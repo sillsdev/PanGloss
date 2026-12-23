@@ -580,12 +580,9 @@ fn run_batch_impl(
     }
 
     let cache_dir = parsed.value("--cache-dir").map(std::path::PathBuf::from);
-    #[cfg(feature = "foma-tools")]
     let cache_digest = cache_dir
         .as_ref()
         .and_then(|_| crate::screen_cmd::grammar_file_digest(grammar_path));
-    #[cfg(not(feature = "foma-tools"))]
-    let cache_digest: Option<String> = None;
     // LOADTIME always prints unconditionally, since one line per invocation costs nothing.
     let t_load = Instant::now();
     let mut diagnostic_slots = None;

@@ -14,9 +14,7 @@ path = "tests/harnesses/all.rs"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
-# The `screen` service op, for native tests of the browser adapter. Off by default: the wasm build never reaches `foma` (tests/wasm_excludes_compiler.rs).
 [features]
-screen = ["pg-service/screen"]
 # Gunzip `pangloss pack --compress` sections (`RUNT`, `SCRN`) in the browser, with flate2's pure-Rust `miniz_oxide`. Measured (#917): about +27 KB brotli and +54 KB raw over the default build, which is why it is off by default.
 pack-gzip = ["pg-service/pack-gzip"]
 
@@ -24,8 +22,8 @@ pack-gzip = ["pg-service/pack-gzip"]
 pg-grammar.workspace = true
 pg-parse.workspace = true
 pg-lexicon.workspace = true
-# `screen-runtime`: the pure-Rust cascade screen that runs the `SCRN` layers of a `.pgpack`, with no `pg-foma` (`pg-cascade` is `wasm32`-clean; ADR 0026).
-pg-service = { workspace = true, features = ["screen-runtime"] }
+# The pure-Rust cascade screen that runs the `SCRN` layers of a `.pgpack`, needs no `pg-foma` (`pg-cascade` is `wasm32`-clean; ADR 0026).
+pg-service.workspace = true
 # `.pgpack` load-time compatibility (ADR 0004 required ⊆ provided containment) -- see `src/pack.rs`.
 # Reuses `pg-pack`'s manifest/compat types verbatim; `default-features = false` on the workspace dep omits `flate2` for the WASM size budget.
 pg-pack.workspace = true

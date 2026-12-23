@@ -333,7 +333,7 @@ jobs:
               export CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc \
                 CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc ;;
           esac
-          cargo build --release -p pg-cli --locked --features foma-tools --target "$TARGET"
+          cargo build --release -p pg-cli --locked --target "$TARGET"
 
       - name: Assert the musl binary is static
         if: ${{ matrix.smoke == 'alpine' }}
@@ -358,6 +358,7 @@ jobs:
             Write-Host "::error::expected 'pangloss $env:RELEASE_VERSION', got '$actual' (exit $LASTEXITCODE)"
             exit 1
           }
+          if ((& $smokeBinary --version) -match '\+unknown') { Write-Host '::error::this build carries no source digest'; exit 1 }
           $parse = ((& $smokeBinary parse conformance-staging/edge-cases/adjacent-nullable-copies/grammar.xml ttp) -join "`n").TrimEnd([char[]](13, 10))
           if ($LASTEXITCODE -ne 0 -or $parse -cne "ttp`tROOT+SUFFIX|ttp") {
             Write-Host "::error::tiny parse gave '$parse' (exit $LASTEXITCODE)"
@@ -399,6 +400,7 @@ jobs:
             echo "::error::expected '$expected', got '$actual'"
             exit 1
           fi
+          if [[ "$out" == *+unknown* ]]; then echo '::error::this build carries no source digest'; exit 1; fi
           parse="$(${run[@]+"${run[@]}"} "$smoke_binary" parse conformance-staging/edge-cases/adjacent-nullable-copies/grammar.xml ttp)"
           if [[ "$parse" != $'ttp\tROOT+SUFFIX|ttp' ]]; then
             echo "::error::tiny parse gave '$parse'"

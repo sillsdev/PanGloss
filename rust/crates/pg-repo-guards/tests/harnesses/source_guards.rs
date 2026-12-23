@@ -4,8 +4,6 @@
 mod agent_docs_resolve_gate;
 #[path = "../cost_bounds.rs"]
 mod cost_bounds;
-#[path = "../default_dependency_closure.rs"]
-mod default_dependency_closure;
 #[path = "../divergence_catalogue_gate.rs"]
 mod divergence_catalogue_gate;
 #[path = "../fixture_pins_never_self_skip.rs"]

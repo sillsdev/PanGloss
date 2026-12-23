@@ -9,10 +9,10 @@
     <set>.counts.tsv   idx, work, bytes, registers, allocations, instructions: no word text
     manifest.json      the conformance and PanGloss commits, the binary hash, each set's flags and a rung for every word index
   `cal-work-cap` runs at --work-cap 200000 (its cap words are kept, they stop at a fixed step count).
-  The binary needs `--features cost-calibration,foma-tools`. The calibration words are slow on purpose and are never part of a normal parse or test run.
+  The binary needs `--features cost-calibration`. The calibration words are slow on purpose and are never part of a normal parse or test run.
 
   -MeasurePmc adds report-only Windows instructions to the existing manifest, without changing the callgrind files or gates.
-  It uses a release cost-calibration,foma-tools binary, full-list batch --phase-marks --word-phase-marks --threads 1 --no-flush,
+  It uses a release cost-calibration binary, full-list batch --phase-marks --word-phase-marks --threads 1 --no-flush,
   and -Rounds (default 5, minimum 3). <set>.pmc.tsv stores idx, zero-based round, instructions only; the manifest pins the
   binary/source, machine, reader/profile and data hashes. -Score reports ratios, ladder drift, current-weight PMC errors and
   measured round spread, calling out >2% shape disagreements with the #294 scope caveat. Missing PMC files remain optional.
@@ -339,7 +339,7 @@ $doc = [ordered]@{
     version = 1
     measuredOn = (Get-Date -Format 'yyyy-MM-dd')
     conformance = [ordered]@{ repo = 'sillsdev/fieldworks-parser-conformance'; commit = $pin; folder = 'calibration/' }
-    pangloss = [ordered]@{ commit = $pgHead; binarySha256 = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash.ToLowerInvariant(); features = 'cost-calibration,foma-tools' }
+    pangloss = [ordered]@{ commit = $pgHead; binarySha256 = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash.ToLowerInvariant(); features = 'cost-calibration' }
     backend = [ordered]@{ tool = $valgrind; collect = 'inside cost_calibrate::parse_one (the per-word parse, callees included), std hash keys pinned, mimalloc purge off, one thread' }
     weightsAtMeasure = (Get-CurrentWeights)
     sets = $manifestSets

@@ -1,69 +1,18 @@
 <#
   .DESCRIPTION
-  Shared helpers for pg.ps1: worktree/path resolution, disk- and memory-aware
-  target-dir redirection, sccache wiring, a cross-worktree build-concurrency gate, resource admission,
-  worktree-scoped cleanup of orphaned processes and stale build caches,
-  and the preflight surface (exit codes, worktree base-commit contract, target ownership, corpus
-  manifest validation, conformance-suite fetch) that pg.ps1 gates a run on.
+  Shared helpers for pg.ps1, which dot-sources this file: worktree and path resolution, target-dir placement, sccache
+  wiring, resource admission, gc, and the preflight surface. Resource design: docs/research/build-resource-governance.md.
 
-  Dot-source from pg.ps1: . "$PSScriptRoot\_common.ps1"
+  Worktree base contract (-BaseMode): strict rejects any drift from the commit in `.pangloss-worktree.json`; development
+  (default) accepts new commits and rejects a base rewound out of history; off skips. Absent metadata is "unverified".
 
-  Full design rationale for the resource-governance mechanisms below (target-dir SSD/HDD placement,
-  the CPU/memory reserve model, the build-slot mutex design, and orphan reaping) is consolidated in
-  docs/research/build-resource-governance.md, alongside the measured incidents in the repo's own
-  CLAUDE.md that motivated each one. Comments in this file point there rather than re-deriving the
-  argument at every call site.
+  gc deletes only a target dir whose `.pangloss-owner.json` marker names this repository and a worktree that is gone.
+  A release binary is copied out to dist/ because a target dir is a cache.
 
-  Worktree base-commit contract (Test-WorktreeBase / Write-WorktreeMeta): every worktree records the
-  commit it was created from in a gitignored `.pangloss-worktree.json` at its root. `-BaseMode`
-  strict rejects ANY drift from that recorded commit, even a clean fast-forward -- for read-only
-  assessment tasks where "this isn't the snapshot you asked about" must fail loudly.
-  `development` (the default) accepts new commits on top of the recorded base -- ordinary work -- but
-  rejects the base having been rewound or rebased out of history entirely (`git merge-base
-  --is-ancestor`, not a HEAD-equality check, which would also reject normal forward progress). `off`
-  is an explicit opt-out for a worktree nobody has bootstrapped. Absent metadata is always
-  "unverified", never a failure: it predates this contract or the file is unreadable, and a preflight
-  check must never crash a build over its own diagnostic.
-
-  Target ownership markers (Write-TargetOwnership, `.pangloss-owner.json` inside a managed target
-  dir): identify which repository and worktree a shared-cache target dir belongs to, keyed by
-  worktree SLUG (leaf directory name) rather than an absolute path or repository identity, because
-  cache roots are shared across independent clones. A marker naming a different repository_id is
-  refused rather than silently adopted, since reusing it would mix build artifacts across repos.
-  Get-TargetClassification sorts every managed target dir under the configured roots into exactly one
-  of four classes -- unknown (no marker), other-repo, live (marker's worktree still exists),
-  disposable (this repo's, worktree gone) -- and Invoke-TargetGc (`pg.ps1 -Mode gc -Apply`) ever
-  deletes only the last one, after checking its process and recent-write claims. A target dir is a
-  CACHE and carries no deliverable: `-Mode release` copies the binary
-  out to dist/ (Export-ReleaseArtifact) precisely so nothing here has to survive its worktree.
-  There was a fifth class, `preserved`, set on any target dir a release build had ever touched and
-  never cleared. It protected 16 research caches (~110 GB) that held nothing, and did not protect the
-  one v0.3.0 binary that mattered, because that build ran in a worktree whose marker predated the
-  flag. Export the file; let the cache be a cache.
-
-  Preflight exit codes (10-19), one per distinct failure so a caller can branch without parsing text:
-  10 wrong worktree base, 11 missing corpus file, 12 low disk, 13 sccache unavailable (also: wrong cache dir, malformed or unserved SCCACHE_SERVER_PORT), 14 bad target
-  ownership, 15 build-slot wait timeout, 16 zero corpus cases executed, 17 low memory, 18 conformance
-  suite missing and could not be fetched, 19 the invoked script and the caller's cwd resolve to
-  different worktrees. Picked to avoid colliding with cargo's own exit codes (101 on build failure)
-  and PowerShell's reserved low range.
-
-  Linux sccache preflight (31-32, beside 13 for an unhealthy probe): 31 sccache not installed, 32 target on a
-  9p /mnt drive.
-
-  Up-front gate exit codes (40-41), raised before tests or a build start so a tree CI would refuse
-  never gets that far: 40 clippy failed (`-D warnings`, the same command CI runs), 41 comment
-  hygiene found violations or could not run.
-
-  Exit code 19 (Assert-ScriptAndCwdAgreeOnWorktree) deserves special caution: `Get-RepoRoot` resolves
-  via `git rev-parse --show-toplevel`, which answers for whichever worktree the CALLER IS STANDING IN,
-  so `pwsh -File <worktreeA>\rust\tools\pg.ps1` run from worktreeB silently builds and tests B while
-  every visible part of the command names A. This fails in the *reassuring* direction -- the run
-  passes, the command text names the tree you meant -- so it reads as "I DID look" and can silently
-  void a completed verification. Agents are especially exposed, since a shell's cwd persists across
-  tool calls and a `Set-Location` many calls earlier retargets everything after it. The guard refuses
-  rather than silently preferring `$PSScriptRoot`'s own tree: a caller who genuinely wants worktree B
-  should invoke B's own copy of the script.
+  Exit codes: 10 wrong worktree base, 11 missing corpus file, 12 low disk, 13 sccache unavailable or misconfigured,
+  14 bad target ownership, 15 slot wait timeout, 16 zero corpus cases, 17 low memory, 18 conformance suite missing,
+  19 script and cwd are in different worktrees, 31 sccache not installed, 32 target on a 9p /mnt drive,
+  40 clippy failed, 41 comment hygiene.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -74,36 +23,6 @@ $script:SsdCacheRoot = if ($env:PANGLOSS_SSD_CACHE_ROOT) { $env:PANGLOSS_SSD_CAC
 $script:HddCacheRoot = if ($env:PANGLOSS_CARGO_CACHE_ROOT) { $env:PANGLOSS_CARGO_CACHE_ROOT } else { 'G:\cargo-build-cache' }
 # The guard against refilling the disk-space crisis that motivated moving target-dirs off C: at all.
 $script:MinFreeGBOnSsd = if ($env:PANGLOSS_MIN_FREE_SSD_GB) { [double]$env:PANGLOSS_MIN_FREE_SSD_GB } else { 35 }
-
-function Import-PanGlossPlatformAdapter {
-    # Installs the platform-native seam functions (global scope, since a dot-source inside a function would discard them on return); -Platform exists for fixture tests, and load-time dispatch only selects Linux on a real Linux host.
-    param(
-        [ValidateSet('Windows', 'Linux')][string]$Platform = $(if ($IsLinux) { 'Linux' } else { 'Windows' }),
-        [string]$ToolRoot = $PSScriptRoot
-    )
-    if ($Platform -eq 'Windows') {
-        $global:PanGlossPlatformAdapter = [PSCustomObject]@{ Platform = 'Windows'; Overrides = @() }
-        return $global:PanGlossPlatformAdapter
-    }
-    $adapterPath = Join-Path $ToolRoot '_platform_linux.ps1'
-    if (-not (Test-Path -LiteralPath $adapterPath -PathType Leaf)) {
-        throw "Linux platform adapter not found: $adapterPath"
-    }
-    . $adapterPath
-    $global:PanGlossPlatformAdapter = [PSCustomObject]@{
-        Platform  = 'Linux'
-        Overrides = @(
-            'ConvertFrom-LinuxMountField', 'ConvertTo-LinuxCanonicalPath', 'Read-LinuxPlatformText',
-            'Convert-LinuxKiBToBytes', 'Get-LinuxMemorySnapshot', 'Get-AvailableMemoryGB',
-            'Get-TotalMemoryGB', 'Get-CommitChargeGB', 'Read-LinuxUnifiedMembership',
-            'Get-LinuxCgroupMounts', 'Test-LinuxPathContains', 'Join-LinuxMappedCgroupPath',
-            'Read-LinuxCgroupMemoryCap', 'Get-LinuxHostCgroupPreflight', 'Get-LinuxFreeSpaceGB',
-            'Resolve-LinuxTargetDir', 'Use-LinuxSccache', 'Invoke-LinuxDirectProcess',
-            'Invoke-ManagedProcess'
-        )
-    }
-    return $global:PanGlossPlatformAdapter
-}
 
 # Logical processors left unclaimed by compiler work, machine-wide, so latency-sensitive daemons (sshd,
 # Chrome Remote Desktop) keep headroom. docs/research/build-resource-governance.md
@@ -129,15 +48,7 @@ function Get-InteractiveReserveGB {
 }
 
 function Get-SpawnFloorGB {
-    <#
-      .DESCRIPTION
-      The "do not start a build" line: a flat 2GB of available physical memory
-      ($script:MinBuildRoomGB), overridable with PANGLOSS_MIN_FREE_MEM_GB.
-
-      It only turns a hopeless start into a clear message instead of a mid-build allocation
-      failure. The interactive reserve narrows -j (Get-MemoryProcessBudget); it does not refuse
-      the build, because a larger floor refused ordinary builds while a local model held RAM.
-    #>
+    <# .DESCRIPTION The least available physical memory a build may start with: $script:MinBuildRoomGB, or PANGLOSS_MIN_FREE_MEM_GB. #>
     param([Nullable[double]]$TotalGB)
     if ($env:PANGLOSS_MIN_FREE_MEM_GB) { return [double]$env:PANGLOSS_MIN_FREE_MEM_GB }
     return [math]::Round($script:MinBuildRoomGB, 1)
@@ -152,12 +63,7 @@ $script:MaxTestThreads = if ($env:PANGLOSS_MAX_TEST_THREADS) { [int]$env:PANGLOS
 $script:MemoryPerTestProcessGB = if ($env:PANGLOSS_MEM_PER_TEST_GB) { [double]$env:PANGLOSS_MEM_PER_TEST_GB } else { 2.5 }
 
 function Get-MemoryPerProcessGB {
-    <#
-      .DESCRIPTION
-      Which of the two compile-side allowances applies, decided by whether the run's PROFILE turns on
-      fat LTO rather than by mode name: `build` and `release` both reach the fat-LTO profile, and
-      `-DebugProfile` takes `build` back off it, so a mode-name test would be wrong twice.
-    #>
+    <# .DESCRIPTION Which compile allowance applies, decided by whether the run's profile has fat LTO, not by mode name. #>
     param([switch]$FatLto)
     if ($FatLto) { return $script:MemoryPerLtoLinkJobGB }
     return $script:MemoryPerCompileJobGB
@@ -166,11 +72,7 @@ function Get-MemoryPerProcessGB {
 function Get-CargoJobBudget {
     <#
       .DESCRIPTION
-      Per-invocation `-j` such that ALL concurrently-permitted builds AND runs together still leave
-      $script:InteractiveReserveThreads logical processors free. Divided by MaxConcurrent rather than
-      handed out whole, because the build-slot mutex is machine-wide: if two worktrees can each hold a
-      slot, each one's job count has to be sized for the case where both do. The run pool's allotment
-      comes off the top for exactly the same reason -- it can be fully occupied while both builds run.
+      Cargo -j so that all permitted builds and runs together leave $script:InteractiveReserveThreads logical processors free.
     #>
     param(
         [int]$MaxConcurrent = 1,
@@ -189,11 +91,7 @@ function Get-CargoJobBudget {
 }
 
 function Get-PgDefaultJobs {
-    <#
-      .DESCRIPTION
-      The cargo job count a run uses when -Jobs is not given: the CPU budget capped by what memory allows.
-      pg.ps1 sets CARGO_BUILD_JOBS from it.
-    #>
+    <# .DESCRIPTION The cargo job count when -Jobs is not given: the CPU budget capped by what memory allows. #>
     param([double]$AvailableMemGB, [double]$PerJobMemGB)
     return (Resolve-ConcurrencyBudget -CpuBudget (Get-CargoJobBudget -MaxConcurrent 1 -RunSlots 0) `        -MemoryBudget (Get-MemoryProcessBudget -AvailableGB $AvailableMemGB -PerProcessGB $PerJobMemGB -MaxConcurrent 1) -Explicit:$false).Value
 }
@@ -201,14 +99,8 @@ function Get-PgDefaultJobs {
 function Get-AvailableMemoryGB {
     <#
       .DESCRIPTION
-      "Available", not "free": Win32_PerfRawData_PerfOS_Memory's AvailableBytes (the counter Task
-      Manager itself labels "Available") includes the standby list, unlike
-      Win32_OperatingSystem.FreePhysicalMemory, which counts only the free list and understates by
-      whatever sits in standby -- often most of a box that has been building for a while. Both CIM
-      classes are used, not Get-Counter's '\Memory\Available MBytes' path, because CIM property names
-      are not localized and Get-Counter's path throws on a non-English Windows.
-
-      Returns $null, never 0, if neither source answers -- see docs/research/build-resource-governance.md.
+      Available physical memory including the standby list, read through CIM property names, which are not localized.
+      Returns $null, never 0, if no source answers.
     #>
     try {
         $perf = Get-CimInstance Win32_PerfRawData_PerfOS_Memory -ErrorAction Stop
@@ -229,15 +121,8 @@ function Get-AvailableMemoryGB {
 function Get-CommitChargeGB {
     <#
       .DESCRIPTION
-      Committed bytes and the commit LIMIT -- a different resource from available physical memory,
-      and the one that actually matters here: a `git` fork can fail on MEM_COMMIT while available
-      PHYSICAL memory reads generously high, because the commit charge was near its limit even though
-      RAM was free. Resource-Exhaustion-Detector event 2004 is commit-denominated, not
-      physical-memory-denominated -- see
-      docs/research/build-resource-governance.md.
-
-      Win32_OperatingSystem's TotalVirtualMemorySize/FreeVirtualMemory are the commit limit and its
-      free remainder, in KB; non-localized property names, same reason as Get-AvailableMemoryGB.
+      Committed bytes and the commit limit: a fork can fail on commit charge while physical memory reads free
+      (docs/research/build-resource-governance.md).
     #>
     try {
         $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
@@ -270,16 +155,7 @@ function Get-TotalMemoryGB {
 }
 
 function Test-MemoryReserve {
-    <#
-      .DESCRIPTION
-      The spawn gate: is there enough headroom to start this run at all. Pure decision logic taking a
-      number, like Test-DiskReserve, so it is unit-testable without a real machine state.
-
-      This is the hard floor, distinct from Get-MemoryProcessBudget's narrowing below: under the
-      floor there is no concurrency low enough to be safe, because even ONE test process here can be a
-      multi-GB grammar compile. Refusing outright is the conservative direction, and it is the
-      direction that leaves a machine you can still SSH into.
-    #>
+    <# .DESCRIPTION Pure: is there enough headroom to start this run at all; under the floor no concurrency is low enough. #>
     param(
         [Nullable[double]]$AvailableGB,
         [double]$MinFreeGB = (Get-SpawnFloorGB)
@@ -302,18 +178,8 @@ function Test-MemoryReserve {
 function Get-MemoryProcessBudget {
     <#
       .DESCRIPTION
-      How many concurrent processes of a given weight the CURRENTLY available memory supports, after
-      setting the interactive reserve aside. Pure; the caller supplies the measurement.
-
-      Returns $null for "no opinion" when memory is unqueryable, so a caller combining this with the
-      CPU budget can tell "memory says 3" from "memory has nothing to say" instead of silently
-      clamping every build to a fabricated number.
-
-      Divided by MaxConcurrent for the same reason Get-CargoJobBudget is: the build-slot mutex is
-      machine-wide, so each permitted build has to be sized for the case where all of them run. That
-      is deliberately conservative even though the measurement is live -- a build that started one
-      second ago has allocated almost nothing yet, so a live reading cannot see the peak the other slot
-      is about to reach.
+      Pure: how many processes of a given weight available memory supports, divided by MaxConcurrent because every slot
+      may be full. $null when memory is unqueryable, so "no opinion" is not read as a number.
     #>
     param(
         [Nullable[double]]$AvailableGB,
@@ -332,12 +198,7 @@ function Get-MemoryProcessBudget {
 }
 
 function Resolve-ConcurrencyBudget {
-    <#
-      .DESCRIPTION
-      Combine the CPU-derived and memory-derived caps, keeping WHICH ONE bound the result, so the
-      preflight record can state the real reason a run is narrower than the core count. Never print a
-      derivation that did not produce the number shown beside it.
-    #>
+    <# .DESCRIPTION Combines the CPU and memory caps and keeps which one bound the result, for the preflight record. #>
     param(
         [int]$CpuBudget,
         [Nullable[int]]$MemoryBudget,
@@ -358,20 +219,8 @@ function Resolve-ConcurrencyBudget {
 function Split-ExtraArgsSpec {
     <#
       .DESCRIPTION
-      Tokenizes ONE string into an argv array, honoring double quotes so a value containing spaces (a
-      path, a filter expression) survives as a single argument.
-
-      This exists because `pwsh -File script.ps1 -Mode test -- --nocapture` fails at parameter-binding
-      time ("the parameter name '' is ambiguous"): under -File the bare `--` reaches the binder, which
-      reads it as a parameter with an empty name, rather than being consumed by PowerShell's own parser
-      the way it is via the call operator (`& .\pg.ps1 ... -- --nocapture`).
-
-      Worse, omitting the separator SILENTLY MISBINDS any single-dash argument meant for the wrapped
-      tool that happens to prefix-match a script parameter (`-p foo` intended for cargo binding to
-      -Package instead, so cargo never receives it) -- see
-      docs/research/build-resource-governance.md. An environment variable is immune because it never
-      passes through the parameter binder at all, matching how this repo already handles other
-      binder-proof escape hatches (PANGLOSS_ALLOW_BARE_CARGO).
+      Splits one string into an argv array, honoring double quotes. It exists because `pwsh -File` cannot take a bare `--`,
+      and a single-dash argument for the wrapped tool can silently bind to a script parameter.
     #>
     param([string]$Spec)
     if (-not $Spec) { return @() }
@@ -384,12 +233,7 @@ function Split-ExtraArgsSpec {
 }
 
 function Get-TopMemoryConsumers {
-    <#
-      .DESCRIPTION
-      Only ever used to make a refusal actionable: "8GB available, under the reserve" is a dead end
-      unless it also says what ate the memory. Read-only -- never kills anything, because the process
-      holding the memory may well belong to another worktree's healthy build.
-    #>
+    <# .DESCRIPTION Read-only: the largest processes, to make a low-memory refusal actionable. #>
     param([int]$Top = 5)
     try {
         Get-Process -ErrorAction Stop |
@@ -420,13 +264,7 @@ function Split-CargoFeatureArgs {
 }
 
 function ConvertTo-NextestRunnerArgs {
-    <#
-      .DESCRIPTION
-      libtest spells ignored-test selection `--ignored` / `--include-ignored`; nextest spells it
-      `--run-ignored ignored-only|all`, and passes a bare libtest flag through to the binary where it
-      selects nothing useful. Translate so a caller's flags mean the same on both runners. A lone `--`
-      left with nothing after it is dropped.
-    #>
+    <# .DESCRIPTION Translates libtest's `--ignored` and `--include-ignored` to nextest's `--run-ignored`, and drops a trailing `--`. #>
     param([string[]]$ExtraArgs = @(), [bool]$AlreadyRunsIgnored = $false)
     $pre = @()
     $post = @()
@@ -494,11 +332,8 @@ function Get-ConformanceCrates {
 function Get-AffectedScope {
     <#
       .DESCRIPTION
-      Map repo-relative changed paths to workspace packages. Global = the change can alter any test
-      (workspace manifest/lock, toolchain, nextest config, shared fixtures), so the caller runs the
-      whole suite. Docs, CI files and PowerShell tooling touch no Rust test and map to nothing.
-      Test = the changed packages, plus the conformance package when it is built from one of them.
-      Crates that depend on a change are not tested locally; the merge queue tests them.
+      Maps changed repo paths to packages. Global: the change can alter any test. Test: the changed packages, plus the
+      conformance package when built from one. Dependents are left to the merge queue.
     #>
     param([string[]]$ChangedPaths = @(), [Parameter(Mandatory)]$Packages)
     $globalPrefixes = @('rust/Cargo.toml', 'rust/Cargo.lock', 'rust/rust-toolchain.toml', 'rust/.config/', 'rust/.cargo/', '.cargo/',
@@ -562,9 +397,8 @@ function Remove-DroppedPackageFeatures {
 function Get-DoctestInvocation {
     <#
       .DESCRIPTION
-      The `cargo test --doc` run that accompanies a nextest run, scoped like it. With -WorkspacePackages,
-      explicitly scoped packages without doctests (no library target, or `doctest = false`; `cargo test --doc`
-      errors on a bin-only one) are dropped, and $null is returned when the run was scoped to packages and none has any.
+      The `cargo test --doc` run beside a nextest run. Packages without doctests are dropped; $null when a package-scoped
+      run has none.
     #>
     param(
         [Parameter(Mandatory)][int]$TestThreads,
@@ -685,11 +519,7 @@ function Get-CargoTestInvocation {
 function Get-CompileOnlyArgs {
     <#
       .DESCRIPTION
-      Pure: the cargo arguments that build exactly what Get-CargoTestInvocation's arguments would run, and run
-      nothing (`--no-run`, inserted before any `--` runner separator). pg.ps1 uses it to compile inside a build
-      slot, release the slot, and run the tests in the run pool: a long fuzz or -Full test run is CPU-bound on
-      test threads, not building, and must not pin one of the two build slots. The second, running invocation
-      finds every artifact fresh, so it compiles nothing.
+      Pure: the arguments that build what the test invocation would run, and run nothing, so tests run outside a build slot.
     #>
     param([Parameter(Mandatory)][string[]]$CargoArgs)
     $subIndex = if ($CargoArgs.Count -ge 2 -and $CargoArgs[0] -eq 'nextest' -and $CargoArgs[1] -eq 'run') { 1 } elseif ($CargoArgs.Count -ge 1 -and $CargoArgs[0] -eq 'test') { 0 } else { -1 }
@@ -703,11 +533,8 @@ function Get-CompileOnlyArgs {
 function Test-FreshBuildTree {
     <#
       .DESCRIPTION
-      True when every command in -Commands (arrays of cargo arguments) succeeds with nothing to compile, so the
-      caller may skip admission and the build slot. Each runs with RUSTC_WRAPPER=pg-fresh-probe.sh, which refuses
-      any real compile and records it in PG_PROBE_MARK; success with no mark means all artifacts were fresh.
-      A refused compile makes cargo fail without touching artifacts, so a later normal build is unaffected.
-      PANGLOSS_FRESH_PROBE=off disables it. -Runner(CargoArgs, Env) returns cargo's exit code (tests inject it).
+      True when no command in -Commands needs a compile, so admission and the build slot can be skipped; pg-fresh-probe.sh
+      refuses any real compile. PANGLOSS_FRESH_PROBE=off disables it; -Runner is for tests.
     #>
     param(
         [Parameter(Mandatory)][object[]]$Commands,
@@ -776,13 +603,7 @@ function Convert-FromStablePath {
 }
 
 function New-StableNamespaceCommand {
-    <#
-      .DESCRIPTION
-      Pure: the bwrap command that runs `Exe CmdArgs` with the worktree bind-mounted at the stable root, so rustc
-      sees one path for every worktree and sccache keys match across them. Args and CARGO_TARGET_DIR under the repo
-      root are rewritten; a target dir outside it is left alone. SCCACHE_CLIENT_SIDE=1 keeps the compile in the
-      client (inside the mount) and SCCACHE_LOG is unset because it forces server-side mode.
-    #>
+    <# .DESCRIPTION Pure: the bwrap command that mounts the worktree at one stable path, so sccache keys match across worktrees. #>
     param([string]$Exe, [string[]]$CmdArgs = @(), [string]$WorkingDirectory, [string]$RepoRoot, [string]$StableRoot, [string]$CargoTargetDir = '')
     $repo = $RepoRoot.TrimEnd('/')
     $cwd = Convert-ToStablePath -Text $WorkingDirectory -RepoRoot $repo -StableRoot $StableRoot
@@ -794,11 +615,7 @@ function New-StableNamespaceCommand {
 }
 
 function Initialize-StableNamespace {
-    <#
-      .DESCRIPTION
-      Enables the stable-path namespace for this process: Linux, bwrap on PATH, PANGLOSS_STABLE_PATH not off and a
-      one-time self-test passing. Returns a reason string either way; $global:PgStableNs holds the roots when active.
-    #>
+    <# .DESCRIPTION Turns the stable-path namespace on when Linux, bwrap and a self-test allow it; returns why or why not. #>
     param([Parameter(Mandatory)][string]$RepoRoot)
     $global:PgStableNs = $null
     if (-not $IsLinux) { return 'off: not Linux' }
@@ -822,20 +639,8 @@ function Initialize-StableNamespace {
 
 function Get-ExampleFeaturePackages {
     <# .DESCRIPTION Workspace packages that declare an `examples` feature, read from their manifests. #>
-    param([string]$CratesRoot = (Join-Path $PSScriptRoot '..\crates'), [switch]$DefaultOnly)
-    $defaultPaths = $null
-    if ($DefaultOnly) {
-        $workspace = Get-Content -Raw -LiteralPath (Join-Path $CratesRoot '..\Cargo.toml')
-        $defaultMembers = [regex]::Match($workspace, '(?s)default-members\s*=\s*\[(?<members>.*?)\]')
-        if ($defaultMembers.Success) {
-            $defaultPaths = @([regex]::Matches($defaultMembers.Groups['members'].Value, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
-        }
-    }
+    param([string]$CratesRoot = (Join-Path $PSScriptRoot '..\crates'))
     foreach ($manifest in Get-ChildItem -Path $CratesRoot -Filter Cargo.toml -Recurse -Depth 1 -ErrorAction SilentlyContinue) {
-        if ($null -ne $defaultPaths) {
-            $memberPath = 'crates/' + $manifest.Directory.Name
-            if ($defaultPaths -notcontains $memberPath) { continue }
-        }
         $text = Get-Content -Raw -LiteralPath $manifest.FullName
         $features = [regex]::Match($text, '(?ms)^\[features\]\s*(?<body>.*?)(?=^\[|\z)').Groups['body'].Value
         if ($features -match '(?m)^examples\s*=') {
@@ -843,14 +648,8 @@ function Get-ExampleFeaturePackages {
         }
     }
 }
-$script:ClippyGatedFeatures = @('pg-cli/foma-tools', 'pg-ffi/screen', 'pg-wasm/screen')
 function Get-ClippyInvocation {
-    <#
-      .DESCRIPTION
-      The clippy command every compile mode runs first, and `check` runs instead of `cargo check`.
-      Mirrors .github/workflows/rust-gates.yml's clippy job (default members, all their examples,
-      `-D warnings`) so a lint that fails CI fails here first. -Package narrows it to one crate.
-    #>
+    <# .DESCRIPTION The clippy command of rust-gates.yml's clippy job; -Package narrows it to one crate. #>
     param(
         [string]$Package = '',
         [string]$TestTarget = '',
@@ -858,12 +657,11 @@ function Get-ClippyInvocation {
         [string[]]$ExamplePackages = @()
     )
     $cargoArgs = @('clippy', '--all-targets')
-    if (-not $PSBoundParameters.ContainsKey('ExamplePackages')) { $ExamplePackages = @(Get-ExampleFeaturePackages -DefaultOnly:(-not $Package -and $ExtraArgs -notcontains '--workspace')) }
+    if (-not $PSBoundParameters.ContainsKey('ExamplePackages')) { $ExamplePackages = @(Get-ExampleFeaturePackages) }
+    # A run that names no package lints every member, as CI does: two of them are outside default-members.
+    $whole = -not $Package -and -not ($ExtraArgs | Where-Object { $_ -match '^(-p|--package(=.*)?|--workspace)$' })
+    if ($whole) { $cargoArgs += '--workspace' }
     $features = @($ExamplePackages | Where-Object { -not $Package -or $_ -eq $Package } | ForEach-Object { "$_/examples" })
-    # Feature-gated code that no default build compiles would rot unlinted, so CI lints it too.
-    $features += @($script:ClippyGatedFeatures | Where-Object { -not $Package -or $_.StartsWith("$Package/") })
-    # The full lint turns `screen` on for pg-service through pg-ffi; without it here its build script compiles again (#1594).
-    if ($Package -eq 'pg-service') { $features += 'pg-service/screen' }
     if ($features.Count -gt 0) { $cargoArgs += @('--features', ($features -join ',')) }
     if ($Package) { $cargoArgs += @('-p', $Package) }
     if ($TestTarget -eq 'lib') { $cargoArgs += '--lib' } elseif ($TestTarget) { $cargoArgs += @('--test', $TestTarget) }
@@ -871,30 +669,8 @@ function Get-ClippyInvocation {
     $cargoArgs + @('--', '-D', 'warnings')
 }
 
-function Get-CiFeatureClippyInvocation {
-    <#
-      .DESCRIPTION
-      The second clippy run of CI's lint job (the foma/cascade/screen crates, outside default-members, with the
-      `foma-tools`, `screen` and `examples` features on), read from rust-gates.yml so the local gate and CI cannot
-      drift: the workflow line is the only definition. Throws when the workflow has no such
-      line, because a gate that silently stops running is the failure this exists to prevent.
-    #>
-    param(
-        [string]$WorkflowPath = (Join-Path $PSScriptRoot '..\..\.github\workflows\rust-gates.yml')
-    )
-    $line = Get-Content -LiteralPath $WorkflowPath | Where-Object { $_ -match '^\s*run:\s*cargo clippy -p ' } | Select-Object -First 1
-    if (-not $line) { throw "no 'run: cargo clippy -p ...' line in $WorkflowPath; the feature-set lint gate cannot be mirrored locally" }
-    $tokens = @(($line -replace '^\s*run:\s*', '') -split '\s+' | Where-Object { $_ })
-    $inv = @($tokens[2..($tokens.Count - 1)])
-    @('clippy') + $inv
-}
-
 function Get-GatedExamplePackage {
-    <#
-      .DESCRIPTION
-      The package whose `[[example]]` named -Example requires its `examples` feature, read from the
-      crate manifests so a newly gated example needs no second list; $null when the example is ungated.
-    #>
+    <# .DESCRIPTION The package whose -Example needs its `examples` feature, read from the manifests; $null when ungated. #>
     param([Parameter(Mandatory)][string]$Example, [string]$CratesRoot = (Join-Path $PSScriptRoot '..\crates'))
     foreach ($manifest in Get-ChildItem -Path $CratesRoot -Filter Cargo.toml -Recurse -Depth 1 -ErrorAction SilentlyContinue) {
         $text = Get-Content -Raw -LiteralPath $manifest.FullName
@@ -908,17 +684,43 @@ function Get-GatedExamplePackage {
     }
     return $null
 }
+function Test-DoctestsCannotMatch {
+    <#
+      .DESCRIPTION
+      True only when a doctest name provably cannot contain -Filter. A doctest name is "<file> - <item path> (line N)".
+      The filter must be a plain identifier that is no substring of the fixed text of a name ("src/lib.rs - (line 0)", so
+      line, rs, src and digits never qualify), is in no library file path, and appears only in library files that hold
+      no code fence, no include/doc-attribute (included docs), and no macro_rules!. No library file may hold both a
+      macro_rules! and a code fence (a macro could generate a documented item named by the filter), and none may use
+      paste! or concat_idents!. tests, benches, examples and target hold no doctests and are not read. Any doubt, a
+      missing directory or PANGLOSS_DOCTEST_SKIP=off answers false, so the doctests run.
+    #>
+    param([string]$Filter, [string]$CrateDir)
+    if ($env:PANGLOSS_DOCTEST_SKIP -eq 'off' -or -not $Filter -or $Filter -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { return $false }
+    if ('src/lib.rs - (line 0123456789)'.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $false }
+    if (-not $CrateDir -or -not [IO.Directory]::Exists($CrateDir)) { return $false }
+    $crateName = Split-Path -Leaf $CrateDir.TrimEnd('/')
+    if ("crates/$crateName/".IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $false }
+    $root = [IO.Path]::GetFullPath($CrateDir).TrimEnd('/') + '/'
+    $fence = '```'
+    $risky = '(?s)include_str!|include!|#\[doc\s*=|#!\[doc\s*=|doc\s*=\s*include|macro_rules!'
+    foreach ($f in [IO.Directory]::EnumerateFiles($CrateDir, '*', [IO.SearchOption]::AllDirectories)) {
+        $rel = [IO.Path]::GetFullPath($f).Substring($root.Length)
+        if ($rel -match '^(tests|benches|examples|target)/') { continue }
+        if ($rel.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $false }
+        if (([IO.FileInfo]::new($f)).Length -gt 4MB) { return $false }
+        $text = [IO.File]::ReadAllText($f)
+        if ($text -match 'paste!|concat_idents!') { return $false }
+        if ($text.Contains($fence) -and $text.Contains('macro_rules!')) { return $false }
+        if ($text.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and ($text.Contains($fence) -or $text -match $risky)) { return $false }
+    }
+    $true
+}
+
 function Resolve-RunTarget {
     <#
       .DESCRIPTION
-      Pure argument-construction logic for `pg.ps1 -Mode run`: the "exactly one selector",
-      "'--' stripping", and "cargo run vs. a bare .exe" decisions are unit-testable without launching
-      cargo, a probe binary, or touching the filesystem -- existence of -Exe is the CALLER's job via
-      Test-Path, precisely so this function never needs a real file to be tested.
-
-      Returns Ok=$false with a Detail message for a usage error (wrong number of selectors); callers
-      print Detail and exit rather than this function throwing, matching every other preflight-style
-      function in this file (Test-DiskReserve, Test-MemoryReserve, ...).
+      Pure: the launch command for `-Mode run` from exactly one of -Example, -Bin or -Exe; Ok=$false with Detail otherwise.
     #>
     param(
         [string]$Example = '',
@@ -980,18 +782,8 @@ function Resolve-RunTarget {
 function Get-ExhaustionConsumersFromMessage {
     <#
       .DESCRIPTION
-      Pure parsing, split out of Get-ResourceExhaustionEvents below so it is unit-testable against
-      sample message text (rust/tools/tests/run-mode.tests.ps1) without ever calling Get-WinEvent.
-
-      Message shape, verified against real Microsoft-Windows-Resource-Exhaustion-Detector (event ID
-      2004) events: "... consumed the most virtual memory: predict_census.exe (30004) consumed
-      118387073024 bytes, vmmemCmZygote (9984) consumed 853762048 bytes, and MsMpEng.exe (5320)
-      consumed 529256448 bytes." -- always "<name> (<pid>) consumed <N> bytes", comma-joined, "and"
-      before the last one.
-
-      Parsing is best-effort ONLY, never throwing: Microsoft publishes no stable grammar for this
-      text, so a message shape this regex does not recognize degrades to an EMPTY list, and the
-      caller keeps RawMessage intact for a human regardless of whether this parses it.
+      Parses "<name> (<pid>) consumed <N> bytes" entries from a Resource-Exhaustion-Detector 2004 event; an unknown shape
+      gives an empty list, never an error.
     #>
     param([string]$Message)
     $consumers = @()
@@ -1009,17 +801,7 @@ function Get-ExhaustionConsumersFromMessage {
 }
 
 function Get-ResourceExhaustionEvents {
-    <#
-      .DESCRIPTION
-      Windows already diagnoses an approaching commit-limit condition and logs it:
-      Microsoft-Windows-Resource-Exhaustion-Detector fires event ID 2004 into the System log naming
-      the top few processes by committed bytes. This is what lets `pg.ps1 -Mode doctor` surface that
-      history instead of it sitting undiscovered in the System log -- see
-      docs/research/build-resource-governance.md for the incidents that motivated reading it.
-
-      Message parsing itself lives in Get-ExhaustionConsumersFromMessage above; this function is just
-      the live Get-WinEvent query plus the "no data vs. genuinely none" distinction below.
-    #>
+    <# .DESCRIPTION The Windows Resource-Exhaustion-Detector (2004) history that doctor prints. #>
     param(
         [datetime]$Since = (Get-Date).AddDays(-7),
         [int]$MaxEvents = 20
@@ -1065,13 +847,7 @@ function Get-ResourceExhaustionEvents {
 }
 
 function Get-RepoRoot {
-    <#
-      .DESCRIPTION
-      `git rev-parse --show-toplevel` always answers for whichever worktree the caller is standing
-      in, so this resolves correctly from the main checkout or any .claude/worktrees/* checkout with
-      no hardcoded paths. Split out from Get-RustRoot because worktree metadata/ownership/base-check
-      plumbing needs the repo root itself, not the rust/ subdirectory under it.
-    #>
+    <# .DESCRIPTION The root of the worktree the caller is standing in. #>
     $top = git rev-parse --show-toplevel 2>$null
     if (-not $top) { throw "Not inside a git repo (run from within a PanGloss checkout)." }
     return $top
@@ -1085,14 +861,7 @@ function Get-RustRoot {
 }
 
 function Get-RepoIdentity {
-    <#
-      .DESCRIPTION
-      A stable identity for "which repository is this" that survives everything a path can't: cloning
-      to a new location, renaming the leaf directory, or a linked worktree with a completely different
-      directory name from the primary checkout. The root commit is the one thing every clone/worktree
-      of the same repo shares and nothing else does, which target-ownership markers rely on to detect
-      "this target dir belongs to a DIFFERENT repo" across machines/clones.
-    #>
+    <# .DESCRIPTION The root commit: the identity every clone and worktree of one repository shares, used by target ownership. #>
     param([string]$RepoRoot = (Get-RepoRoot))
     $roots = git -C $RepoRoot rev-list --max-parents=0 HEAD 2>$null
     if (-not $roots) { throw "Could not determine repository root commit (git rev-list --max-parents=0 HEAD) under $RepoRoot" }
@@ -1109,7 +878,7 @@ function Get-WorktreeSlug {
 
 function Get-FreeSpaceGB {
     param([string]$Path)
-    if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') { return Get-LinuxFreeSpaceGB -Path $Path }
+    if ($IsLinux) { return Get-LinuxFreeSpaceGB -Path $Path }
     $driveRoot = [System.IO.Path]::GetPathRoot($Path)
     if (-not $driveRoot) { return $null }
     $driveLetter = $driveRoot.TrimEnd('\').TrimEnd(':')
@@ -1120,7 +889,7 @@ function Get-FreeSpaceGB {
 
 function Resolve-TargetDir {
     param([string]$RustRoot, [scriptblock]$DirectoryCreator)
-    if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') {
+    if ($IsLinux) {
         $args = @{ RustRoot = $RustRoot }
         if ($PSBoundParameters.ContainsKey('DirectoryCreator')) { $args.DirectoryCreator = $DirectoryCreator }
         return Resolve-LinuxTargetDir @args
@@ -1160,12 +929,8 @@ function Resolve-TargetDir {
 function Resolve-SccacheExecutable {
     <#
       .DESCRIPTION
-      The ONE sccache binary every gate probe and every cargo child uses, as an absolute path, or $null when sccache is not installed.
-      A bare `sccache` as RUSTC_WRAPPER resolved to a different binary (or not at all) inside the nested hygiene-bootstrap
-      Start-Process on Windows and never reached the configured server, so the wrapper is always this absolute path and
-      the probes run the same file. A caller-set RUSTC_WRAPPER is kept only when it is already an absolute path to sccache;
-      any other value throws with a hint (never a silent fallback). The result is cached in $script:SccacheExe.
-      -CommandResolver replaces Get-Command (tests); it returns a path string or a command object.
+      The one sccache binary for probes and cargo, as an absolute path, or $null. A RUSTC_WRAPPER that is not an absolute
+      sccache path throws. Cached in $script:SccacheExe; -CommandResolver is for tests.
     #>
     param([scriptblock]$CommandResolver)
     $wrapper = $env:RUSTC_WRAPPER
@@ -1199,10 +964,8 @@ function Get-SccacheExe {
 function Import-StileSccacheEnv {
     <#
       .DESCRIPTION
-      When `stile` is on PATH, SCCACHE_DIR, SCCACHE_CACHE_SIZE and SCCACHE_SERVER_PORT come from `stile build-env --shell`
-      (lines `export NAME='value'`), so every pg.ps1 run starts the shared server with the machine file's cap. Without stile
-      the variables stay as the caller set them and sccache's own defaults apply. A variable the caller already set is kept; stile fills only the unset ones. -StileRunner is a test seam: it returns the
-      build-env text, or $null for "stile is absent".
+      Fills unset SCCACHE_DIR, SCCACHE_CACHE_SIZE and SCCACHE_SERVER_PORT from `stile build-env --shell`;
+      -StileRunner is a test seam that returns $null for "no stile".
     #>
     param([scriptblock]$StileRunner = {
         $stile = Get-Command stile -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -1224,7 +987,7 @@ function Use-Sccache {
     param([scriptblock]$CommandResolver, [scriptblock]$DirectoryCreator, [scriptblock]$StileRunner)
     if ($PSBoundParameters.ContainsKey('StileRunner')) { Import-StileSccacheEnv -StileRunner $StileRunner } else { Import-StileSccacheEnv }
     [void](Get-SccacheServerPort)  # a malformed SCCACHE_SERVER_PORT fails here, loudly, before any server is started
-    if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') {
+    if ($IsLinux) {
         $args = @{}
         if ($PSBoundParameters.ContainsKey('CommandResolver')) { $args.CommandResolver = $CommandResolver }
         if ($PSBoundParameters.ContainsKey('DirectoryCreator')) { $args.DirectoryCreator = $DirectoryCreator }
@@ -1246,16 +1009,8 @@ function Use-Sccache {
 function Set-SccacheServerPriority {
     <#
       .DESCRIPTION
-      Load-bearing, not cosmetic: dropping cargo to BelowNormal alone leaves most rustc work at
-      Normal, because RUSTC_WRAPPER=sccache means cargo never execs rustc itself -- it invokes a
-      short-lived sccache client, which hands the compile to the long-lived sccache SERVER daemon,
-      which spawns rustc. Those rustc processes inherit the DAEMON's priority class, not cargo's, and
-      the daemon outlives any one build and normally starts at Normal. See
-      docs/research/build-resource-governance.md.
-
-      Call AFTER Test-SccacheHealth (its `--show-stats` is what starts the server) and BEFORE cargo
-      starts: priority is inherited at spawn time, so an already-running rustc keeps the class it was
-      born with.
+      Sets the sccache server's priority, which rustc inherits instead of cargo's. Call after the health check has started
+      the server and before cargo starts.
     #>
     param([ValidateSet('Idle', 'BelowNormal', 'Normal')][string]$Priority = 'BelowNormal')
     $changed = 0
@@ -1324,13 +1079,7 @@ function Invoke-ManagedProcess {
 }
 
 function Get-LiveWorktreeSlugs {
-    <#
-      .DESCRIPTION
-      Slugs (leaf dir names) of every worktree `git worktree list` currently knows about; anything
-      under a cache root not in this set belongs to a worktree that's been deleted. -RepoRoot exists
-      so a caller holding a repo path can ask about THAT repository rather than whichever one the
-      process happens to be standing in.
-    #>
+    <# .DESCRIPTION Leaf names of the worktrees git lists for -RepoRoot. #>
     param([string]$RepoRoot = (Get-RepoRoot))
     (git -C $RepoRoot worktree list --porcelain | Select-String '^worktree (.+)$').Matches |
         ForEach-Object { Split-Path $_.Groups[1].Value -Leaf }
@@ -1338,24 +1087,15 @@ function Get-LiveWorktreeSlugs {
 
 
 function Get-ProcessSnapshot {
-    <#
-      .DESCRIPTION
-      ONE CIM query, reused for every liveness decision below. A snapshot for correctness, not speed:
-      querying processes one at a time lets the picture change underneath a loop, so a build starting
-      mid-sweep could be judged against a parent list that predates it.
-    #>
+    <# .DESCRIPTION One CIM process query, reused so liveness decisions see one moment. #>
     Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, CommandLine, CreationDate
 }
 
 function Test-ParentAlive {
     <#
       .DESCRIPTION
-      Is $Proc's parent genuinely still running? Two ways to get this wrong, and killing another
-      worktree's live build is the unacceptable one, so both are guarded -- see
-      docs/research/build-resource-governance.md:
-      1. PID reuse: a candidate parent is only accepted when created BEFORE the child.
-      2. `Get-Process -Id` reports failure both for "gone" and for "access denied", and "I could not
-         look" must never read as "it is dead". The CIM snapshot answers existence uniformly.
+      Is the parent still running? A candidate counts only if created before the child (PID reuse), and existence comes
+      from the snapshot, never from a failed Get-Process.
     #>
     param($Proc, $Snapshot)
     $parent = $Snapshot | Where-Object { $_.ProcessId -eq $Proc.ParentProcessId } | Select-Object -First 1
@@ -1388,14 +1128,7 @@ function Remove-OrphanedCargoProcesses {
 $script:ReapableScanNames = @('find.exe', 'rg.exe', 'grep.exe', 'findstr.exe')
 
 function Test-ReapableScanProcess {
-    <#
-      .DESCRIPTION
-      Pure decision, split out from the killing so the safety properties are testable without
-      spawning or terminating anything real. Returns $true only when ALL of:
-        - the name is in $script:ReapableScanNames, so a cargo/rustc/link can never be selected;
-        - the parent is genuinely gone (PID-reuse-safe, see Test-ParentAlive);
-        - it has burned real CPU and existed long enough that a just-launched scan is never caught.
-    #>
+    <# .DESCRIPTION Pure: $true only for a scan process (never a compiler) whose parent is gone and that is old and has used real CPU. #>
     param(
         $Proc, $Snapshot, [int]$CpuSeconds,
         [int]$MinCpuSeconds = 60, [int]$MinAgeMinutes = 2,
@@ -1441,21 +1174,11 @@ function Remove-OrphanedScanProcesses {
 function Get-LiveBuildProcesses {
     <#
       .DESCRIPTION
-      gc's process check before it deletes anything: the names in $script:GcBusyBuildProcessNames,
-      whether orphaned or not. Remove-OrphanedCargoProcesses uses the same compiler/linker names
-      plus cc1.exe, but only selects dead-parent processes; a live build in another worktree is
-      exactly what gc must not race against. Pinned by rust/tools/tests/orphan-reaping.tests.ps1.
-
-      sccache is deliberately NOT in this list, and used to be. It is a long-lived shared DAEMON,
-      not a build: this script starts it, keeps it alive, and reports it healthy in every preflight
-      record. Counting it as a busy process made `gc -Apply` refuse unconditionally on any machine
-      where sccache works -- measured with 32GB of disposable target directories present, zero
-      compilers running, and the single reported "live build process" being the sccache server.
-      A reclaimer that can never reclaim is the same defect as a gate that never gates. sccache also
-      writes only its own cache directory, never a managed target dir, so it cannot be raced with.
+      Compiler and linker processes gc must not delete under (tests/orphan-reaping.tests.ps1). The sccache daemon is not one:
+      it never writes a target dir.
     #>
     param([object[]]$Snapshot = $null)
-    if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') {
+    if ($IsLinux) {
         return @(Get-LinuxLiveBuildProcesses -Snapshot $Snapshot)
     }
     $filter = @($script:GcBusyBuildProcessNames | ForEach-Object { "Name='$_'" }) -join ' or '
@@ -1463,15 +1186,9 @@ function Get-LiveBuildProcesses {
 }
 
 function Get-BusyTargetPaths {
-    <#
-      .DESCRIPTION
-      Every filesystem path a live build process names on its own command line. `gc` uses this to
-      abstain from ONE directory rather than from the whole sweep: a build in another worktree is a
-      reason not to touch that worktree's target dir, never a reason to leave every other
-      worktree's garbage on disk.
-    #>
+    <# .DESCRIPTION Paths named by live build processes, so gc can skip one directory rather than the whole sweep. #>
     param([object[]]$BusyProcesses)
-    $pathComparer = if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') { [StringComparer]::Ordinal } else { [StringComparer]::OrdinalIgnoreCase }
+    $pathComparer = if ($IsLinux) { [StringComparer]::Ordinal } else { [StringComparer]::OrdinalIgnoreCase }
     $out = New-Object System.Collections.Generic.HashSet[string] ($pathComparer)
     foreach ($p in @($BusyProcesses)) {
         if ($p.TargetDir) { [void]$out.Add(([string]$p.TargetDir).TrimEnd('\', '/')) }
@@ -1481,7 +1198,7 @@ function Get-BusyTargetPaths {
         foreach ($m in [regex]::Matches($cl, '[A-Za-z]:\\[^"'']+')) {
             [void]$out.Add($m.Value.TrimEnd('\', '"', "'"))
         }
-        if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') {
+        if ($IsLinux) {
             $tokens = if ($p.Arguments) { @($p.Arguments) } else { @($cl -split '\s+') }
             foreach ($token in $tokens) {
                 $pathToken = [string]$token
@@ -1501,12 +1218,8 @@ function Get-BusyTargetPaths {
 function Test-TargetDirInUse {
     <#
       .DESCRIPTION
-      Why `gc` must not delete this target dir right now, or `$null` when nothing claims it. Two
-      signals, both conservative: a live build naming the path, and recent write activity
-      underneath it. The mtime check exists because `pg.ps1` passes the target dir through
-      CARGO_TARGET_DIR, which never appears on a command line -- so the path check alone would miss
-      exactly the build it most needs to see. Recency is evidence of an effect, not of a message,
-      which is the standard this repo holds other mechanisms to.
+      Why gc must not delete this target dir, or $null: a build names it, or it was written recently (CARGO_TARGET_DIR is
+      on no command line).
     #>
     param(
         [Parameter(Mandatory)][string]$Path,
@@ -1514,7 +1227,7 @@ function Test-TargetDirInUse {
         [int]$RecentWriteMinutes = 15
     )
     $separator = [System.IO.Path]::DirectorySeparatorChar
-    $pathComparison = if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
+    $pathComparison = if ($IsLinux) { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
     $normalizedPath = $Path.TrimEnd([char[]]@([char]92, [char]47))
     foreach ($busy in $BusyPaths) {
         $normalizedBusy = ([string]$busy).TrimEnd([char[]]@([char]92, [char]47))
@@ -1551,8 +1264,6 @@ $script:ExitCodeConformanceSuiteMissing = 18
 $script:ExitCodeWorktreeMismatch = 19
 # conformance-test invoked without -Scope; recovery is a caller decision, not an environment repair.
 $script:ExitCodeConformanceScopeUnclaimed = 20
-# Exit 21: invalid cgroup evidence; ordinary managed builds do not require a finite host cap.
-$script:ExitCodeLinuxHostContainment = 21
 $script:ExitCodeUnsupportedPlatform = 23
 $script:ExitCodeGcUnsafe = 24
 # oracle-conformance.ps1: dotnet or hc-conformance.exe not found -- "I could not look" must exit loud.
@@ -1591,11 +1302,8 @@ function New-PgRunTempRoot {
 function Resolve-SccacheServerTempDir {
     <#
       .DESCRIPTION
-      Pure: maps a temp-dir variable to a path that outlives a single pg.ps1 run.
-      New-PgRunTempRoot points TMPDIR at `<parent>/pg-run-<pid>-<hex>` and deletes it on exit; a shared sccache
-      daemon spawned under it would keep that deleted path and fail every later compile (#1390).
-      A path inside any `pg-run-<pid>-<hex>` segment returns its parent outside that segment (or -Fallback when
-      that parent is empty, a filesystem root or the RAM-backed -TmpfsDir). Any other path (including empty/whitespace) is returned unchanged.
+      Pure: a temp path inside a `pg-run-<pid>-<hex>` root maps to its parent (or -Fallback), so the shared sccache daemon
+      never keeps a folder the run deletes (#1390).
     #>
     param(
         [AllowNull()][AllowEmptyString()][string]$Path,
@@ -1611,12 +1319,7 @@ function Resolve-SccacheServerTempDir {
 }
 
 function Invoke-WithPersistentSccacheTemp {
-    <#
-      .DESCRIPTION
-      Runs -Action with TMPDIR, TEMP and TMP resolved outside any pg.ps1 per-run temp root (`pg-run-<pid>-<hex>`),
-      then restores the exact previous values (keeping unset variables unset). Wrap every call that can auto-start
-      the shared sccache daemon so the daemon never inherits a deleted run folder (#1390).
-    #>
+    <# .DESCRIPTION Runs -Action with TMPDIR, TEMP and TMP outside any per-run root, then restores them (#1390). #>
     param([Parameter(Mandatory)][scriptblock]$Action)
     $vars = @('TMPDIR', 'TEMP', 'TMP')
     $saved = [ordered]@{}
@@ -1639,11 +1342,7 @@ function Invoke-WithPersistentSccacheTemp {
 }
 
 function Start-SccacheServer {
-    <#
-      .DESCRIPTION
-      Starts the sccache server daemon with temp-dir variables resolved outside any pg-run-* folder, so the shared
-      daemon outlives the run (#1390). Returns { Exit; Text }. -Starter replaces the live call (tests).
-    #>
+    <# .DESCRIPTION Starts the sccache server outside any per-run temp root; -Starter is for tests. #>
     param([scriptblock]$Starter = { $o = & (Get-SccacheExe) --start-server 2>&1; [PSCustomObject]@{ Exit = $LASTEXITCODE; Text = ($o | Out-String) } })
     return (Invoke-WithPersistentSccacheTemp $Starter)
 }
@@ -1662,13 +1361,8 @@ function Remove-PgRunTempRoot {
 function Enter-PgRunTempRoot {
     <#
       .DESCRIPTION
-      Prepares the per-run TMPDIR for test execution on Linux. When sccache is enabled, ensures the server is already
-      listening (or starts it with a persistent TMPDIR when SCCACHE_SERVER_PORT is unset) BEFORE switching TMPDIR to
-      `pg-run-<pid>-<hex>`, so a child cargo cannot auto-start a shared daemon pointing at a folder that will be deleted
-      when this run exits (#1390). The root is in RAM where this host has a tmpfs (see _test-tmp.ps1), where too
-      little RAM is free it waits and then refuses instead of using disk. Returns { Root; PreviousTmpDir; Blocker; InRam }.
-      -LeaveProcessEnv makes the root without setting this process's TMPDIR, which parallel runspaces and every child
-      they start would share; the caller then gives TMPDIR to its own child only.
+      Makes the per-run temp root in RAM, starting sccache first so the daemon never points into it (#1390).
+      Returns { Root; PreviousTmpDir; Blocker; InRam }. -LeaveProcessEnv leaves this process's TMPDIR alone.
     #>
     param(
         [switch]$UseSccache,
@@ -1922,16 +1616,7 @@ function Get-ConformanceReportEvidence {
 }
 
 function Get-FilterZeroMatchHint {
-    <#
-      .DESCRIPTION
-      Pure function: given the -Filter a caller used and the test-target names available, return the
-      lines to print when the runner reported "no tests to run". Extracted from pg.ps1's tail rather
-      than left inline SO THAT IT IS TESTABLE WITHOUT A BUILD -- the condition it explains only arises
-      after cargo runs, and on this repo a cold cargo run is ~996s. A guard whose only exercise costs
-      sixteen minutes is a guard that never gets exercised.
-
-      Returns an array of [pscustomobject]@{ Text; Color }. Empty array means "no hint applies".
-    #>
+    <# .DESCRIPTION Pure: the lines to print when -Filter matched no test; empty when no hint applies. #>
     param(
         [string]$Filter,
         [string[]]$TestTargets = @()
@@ -1959,10 +1644,8 @@ function Get-FilterZeroMatchHint {
 function Resolve-HarnessTestTarget {
     <#
       .DESCRIPTION
-      Map a test-file stem that a consolidated harness absorbs (tests/harnesses/<h>.rs declaring
-      `#[path = "../<stem>.rs"] mod <stem>;`) to that harness's target and module, so existing
-      `-TestTarget <stem>` commands keep working. A harness that src/lib.rs mounts resolves to the
-      target `lib`. $null when no harness absorbs the stem.
+      Maps a test-file stem that a harness mounts to that harness's target and module, so -TestTarget <stem> works;
+      $null when none does.
     #>
     param([Parameter(Mandatory)][string]$TestsDir, [Parameter(Mandatory)][string]$TestTarget)
     $harnessDir = Join-Path $TestsDir 'harnesses'
@@ -1982,13 +1665,7 @@ function Resolve-HarnessTestTarget {
 }
 
 function Assert-ScriptAndCwdAgreeOnWorktree {
-    <#
-      .DESCRIPTION
-      Refuse when the invoked script's worktree and the CWD-resolved worktree differ. Returns
-      silently when they agree, when either cannot be resolved (never convert "I could not look" into
-      a refusal -- that is the same error class in the other direction), or when
-      PANGLOSS_ALLOW_WORKTREE_MISMATCH=1 is set deliberately.
-    #>
+    <# .DESCRIPTION Refuses when the script's worktree and the cwd's differ, unless PANGLOSS_ALLOW_WORKTREE_MISMATCH=1. #>
     param([Parameter(Mandatory)][string]$ScriptRoot)
 
     $scriptRepo = try { (Resolve-Path (Join-Path $ScriptRoot '..\..')).Path } catch { $null }
@@ -2018,13 +1695,7 @@ function Get-WorktreeMetaPath {
 }
 
 function Write-WorktreeMeta {
-    <#
-      .DESCRIPTION
-      Called by the worktree bootstrap command at creation time, once, with the revision it was asked
-      to create from -- both as typed ($RequestedRevision, e.g. a branch name) and as resolved to a
-      full object ID. Recording BOTH is what lets a later mismatch report be useful ("you asked for
-      main, main has since moved, you're still on <object id>"); recording only one loses half of that.
-    #>
+    <# .DESCRIPTION Records the requested and resolved base revision of a new worktree. #>
     param(
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter(Mandatory)][string]$RequestedRevision,
@@ -2050,12 +1721,7 @@ function Write-WorktreeMeta {
 }
 
 function Read-WorktreeMeta {
-    <#
-      .DESCRIPTION
-      Absence is the COMMON case and must not be an error -- callers (Test-WorktreeBase) treat $null
-      as "unverified", never as a failure. A corrupt/partially-written file folds into the same $null
-      return, for the same reason: a preflight check must never crash the build over its own diagnostic.
-    #>
+    <# .DESCRIPTION $null when the file is absent or unreadable; callers treat that as "unverified". #>
     param([string]$RepoRoot = (Get-RepoRoot))
     $path = Get-WorktreeMetaPath -RepoRoot $RepoRoot
     if (-not (Test-Path $path)) { return $null }
@@ -2067,12 +1733,7 @@ function Read-WorktreeMeta {
 }
 
 function Test-WorktreeBase {
-    <#
-      .DESCRIPTION
-      strict/development/off semantics are documented in this file's own header. Never checks out or
-      rebases anything itself: either action can silently discard context or invalidate a build cache
-      the caller was relying on.
-    #>
+    <# .DESCRIPTION Applies -BaseMode (see this file's header); it never checks out or rebases. #>
     param(
         [ValidateSet('strict', 'development', 'off')][string]$Mode = 'development',
         [string]$RepoRoot = (Get-RepoRoot)
@@ -2166,14 +1827,10 @@ function Write-TargetOwnership {
 function Get-SccacheBlocker {
     <#
       .DESCRIPTION
-      On Linux sccache is REQUIRED (not installed and 9p targets are Linux-only blockers); on every platform a daemon that
-      fails its probe, caches in the wrong place or does not serve compiles on SCCACHE_SERVER_PORT blocks the build. Returns a blocker {Code; Message} when it cannot serve this build, or $null.
-      The build must fail on it, never fall back to an uncached build silently. Three causes, each with its
-      own exit code and a fix: not installed (31), target on a 9p Windows mount where it cannot restore hits
-      (32), installed but failing its health probe (13). Opt-outs are explicit and visible: -NoSccache, or
-      PANGLOSS_SCCACHE=off for callers that cannot pass a switch; both are handled by the caller.
+      Why sccache cannot serve this build, as {Code; Message}, or $null: not installed (31), target on a 9p mount (32),
+      or failing its health probe (13). Never a silent uncached build; -NoSccache and PANGLOSS_SCCACHE=off opt out.
     #>
-    param([string]$TargetDir, $Health = $null, [bool]$Installed = $true, [string]$Platform = $global:PanGlossPlatformAdapter.Platform)
+    param([string]$TargetDir, $Health = $null, [bool]$Installed = $true, [string]$Platform = $(if ($IsLinux) { 'Linux' } else { 'Windows' }))
     $onLinux = $Platform -eq 'Linux'
     $optOut = "pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose"
     if ($onLinux -and -not $Installed) {
@@ -2206,12 +1863,7 @@ function Get-SccacheErrorCounts {
 }
 
 function Get-SccacheServerPort {
-    <#
-      .DESCRIPTION
-      The port sccache clients and the server use: the caller's SCCACHE_SERVER_PORT, else sccache's own default 4226
-      (shown only so messages name a port; pg.ps1 never sets or overrides the variable). Throws on a value that is not a
-      port, because sccache would otherwise ignore or misread it and talk to a different server.
-    #>
+    <# .DESCRIPTION SCCACHE_SERVER_PORT, else 4226; throws on a value that is not a port. #>
     $raw = $env:SCCACHE_SERVER_PORT
     if ([string]::IsNullOrWhiteSpace($raw)) { return 4226 }
     $port = 0
@@ -2234,10 +1886,8 @@ function Test-SccachePortListening {
 function Get-SccachePortBlocker {
     <#
       .DESCRIPTION
-      When the caller names a port with SCCACHE_SERVER_PORT, a server must already be listening there before any sccache
-      client runs: a client auto-starts its own server on an unused port, so a typo or a stale value would pass every later
-      check and then fail inside cargo. Returns a blocker {Code; Message} (exit 13, with the command that starts the server)
-      or $null. With the variable unset pg.ps1 keeps starting the default daemon itself. -Listening replaces the live probe (tests).
+      When SCCACHE_SERVER_PORT is set, a server must already listen there, or a client would start one and hide a typo.
+      Returns {Code; Message} or $null; -Listening is for tests.
     #>
     param([scriptblock]$Listening = { param($p) Test-SccachePortListening -Port $p })
     if ([string]::IsNullOrWhiteSpace($env:SCCACHE_SERVER_PORT)) { return $null }
@@ -2258,16 +1908,10 @@ function Get-SccacheCompileRequests {
 function Invoke-SccacheCargoProbe {
     <#
       .DESCRIPTION
-      Runs the sccache client THE WAY BUILDS DO: a real `cargo check` on a throwaway package, spawned by
-      Invoke-ManagedProcess (the same spawn, environment inheritance, priority and cgroup path as every cargo child of
-      pg.ps1), with RUSTC_WRAPPER=<absolute sccache path>, a fresh target dir, CARGO_INCREMENTAL=0 (so sccache does not
-      skip the compile as non-cacheable), SCCACHE_RECACHE=1 (to force a cache miss), and SCCACHE_CLIENT_SIDE unset (so
-      the compile runs on the server and exercises its temp folder). A wrapper that sees another port, another
-      environment, or a server whose temp folder is gone fails here (exit 13 with the port and a fix hint) instead of
-      inside the first build step (#1390).
-      Returns {Exit; Text} like the direct probe. cargo's own stderr goes to the console, not into Text.
+      A real `cargo check` of a throwaway package through sccache, spawned as builds are and forced to miss, so a wrong
+      port, environment or dead temp folder fails here (#1390). Returns {Exit; Text}.
     #>
-    param([Parameter(Mandatory)][string]$RustRoot, [string]$Priority = 'BelowNormal', $HostCgroupProof = $null)
+    param([Parameter(Mandatory)][string]$RustRoot, [string]$Priority = 'BelowNormal')
     $dir = Join-Path ([IO.Path]::GetTempPath()) "pg-sccache-probe-$([guid]::NewGuid().ToString('N'))"
     $saved = @{
         T = [Environment]::GetEnvironmentVariable('CARGO_TARGET_DIR')
@@ -2289,7 +1933,6 @@ function Invoke-SccacheCargoProbe {
             Exe = 'cargo'; CmdArgs = @('check', '--manifest-path', (Join-Path $dir 'Cargo.toml'), '--offline', '--quiet')
             WorkingDirectory = $RustRoot; CaptureStdoutPath = (Join-Path $dir 'check.out'); Priority = $Priority
         }
-        if ($null -ne $HostCgroupProof) { $invoke['HostCgroupProof'] = $HostCgroupProof }
         $code = Invoke-WithPersistentSccacheTemp { Invoke-ManagedProcess @invoke }
         return [PSCustomObject]@{ Exit = $code; Text = "cargo check (its stderr is above) exited $code" }
     } finally {
@@ -2308,17 +1951,8 @@ function Invoke-SccacheCargoProbe {
 function Test-SccacheCompileRoundTrip {
     <#
       .DESCRIPTION
-      Best-effort check that sccache can run the compiler through the server on SCCACHE_SERVER_PORT: runs a probe
-      (pg.ps1 passes Invoke-SccacheCargoProbe, a cargo child built the way every build is; the default is a direct
-      `sccache <rustc path> -vV`), from the rust root so the toolchain pin applies, and requires that
-      server's "Compile requests" counter to move. It catches a client that fails to execute or a rustc that cannot be run
-      through the wrapper, so the build stops with the port and a fix instead of failing inside cargo. With the cargo probe the
-      wrapper runs inside cargo's own child, so a child that loses the port or environment, or dials another server, leaves
-      the counter alone and is caught here. With the direct probe --show-stats and the probe share this process's port, so it
-      could not tell; a Windows client with the port unset reaching WSL's server on 4226 is caught by the "Cache location"
-      check in Test-SccacheHealth, which runs on every platform. Another build's compile between the two reads can make a
-      dead client pass.
-      -Stats and -Probe replace the live calls (tests).
+      Runs -Probe and requires the server's "Compile requests" counter to move, so a client that cannot compile through
+      the server stops the build with a fix. -Stats and -Probe are for tests.
     #>
     param(
         [scriptblock]$Stats = { $o = Invoke-WithPersistentSccacheTemp { & (Get-SccacheExe) --show-stats 2>&1 }; [PSCustomObject]@{ Exit = $LASTEXITCODE; Text = ($o | Out-String) } },
@@ -2347,15 +1981,7 @@ function Test-SccacheCompileRoundTrip {
 }
 
 function ConvertTo-SccacheComparablePath {
-    <#
-      .DESCRIPTION
-      One comparable form for the daemon's reported cache dir and SCCACHE_DIR. On Windows the daemon prints the path
-      debug-escaped (H:\\x\\y), so doubled backslashes collapse (a UNC leading \\ is kept), then slashes become
-      backslashes, the path is made absolute with GetFullPath, an existing path is resolved through Resolve-Path (which
-      reads the real drive casing and expands 8.3 names), trailing separators go, and the compare is case-insensitive.
-      A subst or junction alias of a drive is resolved only where the OS reports it through Resolve-Path. On other
-      platforms the path is compared as written, minus trailing separators. -Windows forces the Windows rules (tests).
-    #>
+    <# .DESCRIPTION One comparable form of the daemon's cache dir and SCCACHE_DIR; -Windows forces the Windows rules (tests). #>
     param([string]$Path, [switch]$Windows = ($env:OS -eq 'Windows_NT'))
     if (-not $Path) { return '' }
     if (-not $Windows) { return $Path.TrimEnd('/') }
@@ -2370,18 +1996,8 @@ function ConvertTo-SccacheComparablePath {
 function Test-SccacheHealth {
     <#
       .DESCRIPTION
-      Four states, not two: "not installed" is normal local-dev (falls back to an uncached build);
-      "installed but --show-stats fails" means something IS on PATH named sccache but can't actually
-      talk to its cache (bad SCCACHE_DIR permissions, a stale/corrupt cache, a wrapped compiler
-      mismatch) -- that state must FAIL the build, since silently proceeding uncached is exactly how
-      "sccache active" claims in a build log stop being trustworthy.
-
-      Answering --show-stats proves only that SOME daemon is up. sccache has one server per port, so a
-      daemon left from an earlier experiment keeps its own SCCACHE_DIR and ignores ours: one ran for
-      hours on a deleted 9p path with 1271 write errors and a 16% hit rate while this check said
-      "healthy". So a daemon whose "Cache location" is not a local disk at -ExpectedDir (default
-      $env:SCCACHE_DIR) is 'misconfigured' and the Detail carries the command that fixes it. Errors the
-      daemon counted before this run are a Warning (Ok stays true); pg.ps1 fails the run if they grow. -StatsText replaces the live probe (tests).
+      Not installed is fine; installed but not answering, or caching anywhere but -ExpectedDir, fails the build, because an
+      old daemon keeps its own SCCACHE_DIR. Errors counted before this run only warn. -StatsText is for tests.
     #>
     param([string]$ExpectedDir = $env:SCCACHE_DIR, [string]$StatsText, [switch]$WindowsPaths = ($env:OS -eq 'Windows_NT'))
     if (-not $PSBoundParameters.ContainsKey('StatsText')) {
@@ -2448,9 +2064,7 @@ function Get-CorpusManifest {
 function Get-DefaultCorpusRoot {
     <#
       .DESCRIPTION
-      The shared corpus location outside every checkout: $XDG_CACHE_HOME/pangloss/corpus, else
-      ~/.cache/pangloss/corpus (%LOCALAPPDATA%\pangloss\corpus on Windows). Mirrors
-      pg_conformance_fixtures::corpus::default_corpus_root(). docs/design/shared-corpus.md
+      The shared corpus folder outside every checkout, as pg_conformance_fixtures::corpus has it (docs/design/shared-corpus.md).
     #>
     if ($env:OS -eq 'Windows_NT') {
         $base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $env:USERPROFILE 'AppData\Local' }
@@ -2463,12 +2077,7 @@ function Get-DefaultCorpusRoot {
 }
 
 function Get-CorpusRoot {
-    <#
-      .DESCRIPTION
-      PANGLOSS_CORPUS_ROOT when set, else the shared default (Get-DefaultCorpusRoot), exactly like
-      pg_conformance_fixtures::corpus::corpus_root() on the Rust side. Never a path inside the
-      worktree: every worktree reads one shared corpus instead of copying gigabytes of private data.
-    #>
+    <# .DESCRIPTION PANGLOSS_CORPUS_ROOT, else the shared default. #>
     param([string]$RepoRoot = (Get-RepoRoot), $Manifest)
     if ($env:PANGLOSS_CORPUS_ROOT) { return $env:PANGLOSS_CORPUS_ROOT }
     return Get-DefaultCorpusRoot
@@ -2489,11 +2098,8 @@ function Get-SweepManifest {
 function Open-CorpusLock {
     <#
       .DESCRIPTION
-      Advisory lock on <root>/.populate.lock (the OS file lock .NET takes for FileShare, a flock on
-      Linux). corpus-populate holds it exclusively while it swaps an entry in; sweep holds it shared for
-      its whole run, so a sweep never reads an entry mid-swap and a populate never swaps under a sweep.
-      Returns the open stream (dispose to release), or $null after -TimeoutSeconds.
-      With -Shared and no root yet there is nothing to lock: returns a placeholder object.
+      Lock on <root>/.populate.lock: populate holds it exclusively, a sweep shared. Returns the stream to dispose, or $null
+      after -TimeoutSeconds.
     #>
     param([Parameter(Mandatory)][string]$CorpusRoot, [switch]$Shared, [int]$TimeoutSeconds = 60)
     if ($Shared -and -not (Test-Path $CorpusRoot -PathType Container)) { return [PSCustomObject]@{ NoRoot = $true } }
@@ -2518,13 +2124,7 @@ function Get-SweepWordCount {
 }
 
 function Test-SweepEntryPresent {
-    <#
-      .DESCRIPTION
-      Resolves one sweep-manifest entry under the corpus root (<root>/sweep/<name>/<grammar>,
-      <root>/sweep/<name>/<words>) and VERIFIES it against the manifest: grammar_sha256,
-      words_sha256 and word_count. A stale, truncated or foreign file is a Problem, never a pass.
-      Returns the absolute paths, Ok, and the Problem text when not Ok.
-    #>
+    <# .DESCRIPTION Resolves a sweep-manifest entry and checks both hashes and the word count; a stale or foreign file is a Problem. #>
     param([Parameter(Mandatory)]$Entry, [Parameter(Mandatory)][string]$CorpusRoot)
     $dir = Join-Path (Join-Path $CorpusRoot 'sweep') $Entry.name
     $grammar = Join-Path $dir $Entry.grammar
@@ -2553,12 +2153,7 @@ function Test-SweepEntryPresent {
 }
 
 function Test-CorpusPresent {
-    <#
-      .DESCRIPTION
-      Validates every REQUIRED manifest file before cargo starts. Digests are truncated to the first
-      12 hex chars of SHA-256 -- enough to catch "this isn't the file you think it is" across
-      machines/runs without printing a full 64-char hash into every build log.
-    #>
+    <# .DESCRIPTION Checks every required manifest file, by 12 hex digits of SHA-256, before cargo starts. #>
     param(
         [string]$RepoRoot = (Get-RepoRoot),
         $Manifest,
@@ -2599,11 +2194,7 @@ function Test-CorpusPresent {
 $script:ConformanceSuiteUrl = 'https://github.com/sillsdev/fieldworks-parser-conformance.git'
 
 function Get-ConformancePin {
-    <#
-      .DESCRIPTION
-      The full commit SHA in the root file `conformance.commit` (one line). Returns $null (never throws)
-      when the file is missing or does not hold exactly one 40-hex SHA; the caller folds that into its message.
-    #>
+    <# .DESCRIPTION The commit in `conformance.commit`, or $null when it does not hold one 40-hex SHA. #>
     param([string]$RepoRoot = (Get-RepoRoot))
     $path = Join-Path $RepoRoot 'conformance.commit'
     if (-not (Test-Path -LiteralPath $path)) { return $null }
@@ -2627,12 +2218,7 @@ function Get-ConformanceSuiteDir {
 }
 
 function Get-SubmodulePinnedCommit {
-    <#
-      .DESCRIPTION
-      The gitlink SHA the SUPERPROJECT's own tree records for the submodule at $Path (the `machine`
-      oracle) -- read from `git ls-tree`, never `.gitmodules`' branch name, since a branch can move but
-      the tree entry cannot. Returns $null (never throws) on any failure.
-    #>
+    <# .DESCRIPTION The gitlink commit the superproject's tree records for the submodule at -Path, or $null. #>
     param([string]$RepoRoot = (Get-RepoRoot), [Parameter(Mandatory)][string]$Path)
     $out = & git -C $RepoRoot ls-tree HEAD -- $Path 2>$null
     if (-not $out) { return $null }
@@ -2663,10 +2249,8 @@ function Get-DefaultMachineCheckouts {
 function Find-PinMatchedConformanceDriver {
     <#
       .DESCRIPTION
-      Finds a validated cached driver, then clean pin-matched worktree binaries (including the
-      local submodule), then publishes a temporary export of the pin. Machine checkout defaults
-      can be overridden with PANGLOSS_MACHINE_CHECKOUTS (;-separated). Returns Ok, ExePath, Detail;
-      a failed build names the cache path and prerequisite that could not be satisfied.
+      A cached or clean pin-matched conformance driver, else one built from an export of the pin;
+      PANGLOSS_MACHINE_CHECKOUTS overrides where to look. Returns Ok, ExePath, Detail.
     #>
     param([Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$PinCommit,
         [string]$RepoRoot = (Get-RepoRoot))
@@ -2736,123 +2320,11 @@ function Find-PinMatchedConformanceDriver {
     return [PSCustomObject]@{ Ok = $false; ExePath = $null; Detail = $detail }
 }
 
-function Get-ConformanceMirrorPath {
-    <#
-      .DESCRIPTION
-      The per-user bare mirror of the suite, one per remote URL so a test remote never shares one with the real suite.
-      $null when PANGLOSS_CONFORMANCE_MIRROR=off, on Windows, and in CI (a CI job clones once and has no second worktree).
-    #>
-    param([string]$CacheHome = $(if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME '.cache' }))
-    if ($env:PANGLOSS_CONFORMANCE_MIRROR -eq 'off' -or $IsWindows -or $env:GITHUB_ACTIONS) { return $null }
-    $sha = [Security.Cryptography.SHA256]::Create()
-    $key = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($script:ConformanceSuiteUrl))[0..5] | ForEach-Object { $_.ToString('x2') })
-    Join-Path $CacheHome "pangloss/conformance-mirror-$key.git"
-}
-
-function Test-ConformanceMirrorValid {
-    param([Parameter(Mandatory)][string]$Path)
-    $bare = "$(& git -C $Path rev-parse --is-bare-repository 2>$null)".Trim()
-    return ($LASTEXITCODE -eq 0 -and $bare -eq 'true' -and (Test-Path -LiteralPath (Join-Path $Path 'objects')))
-}
-
-function Copy-ConformanceFromMirror {
-    <#
-      .DESCRIPTION
-      Fills -Destination with a checkout of the suite at exactly -Pin from the per-user bare mirror, creating or
-      topping up the mirror under a lock first (one network fetch for every worktree on the machine). The clone is
-      hardlinked, not --shared, so deleting the mirror never breaks a checkout. Returns $true only when
-      -Destination's HEAD was read back as -Pin; on any failure it leaves nothing at -Destination and returns
-      $false, and the caller falls back to a plain clone. A mirror that cannot supply the pin, or whose checkout is not the pin, is removed under the lock so the next run rebuilds it;
-      a healthy mirror is kept when the destination is what failed. Stale mirror.new-* directories over an hour old are cleaned.
-    #>
-    param([Parameter(Mandatory)][string]$Pin, [Parameter(Mandatory)][string]$Destination)
-    $mirror = Get-ConformanceMirrorPath
-    if (-not $mirror) { return $false }
-    $lock = $null
-    try {
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $mirror) | Out-Null
-        $deadline = [DateTime]::UtcNow.AddSeconds(120)
-        while ($null -eq $lock) {
-            try { $lock = [IO.File]::Open("$mirror.lock", 'OpenOrCreate', 'ReadWrite', 'None') }
-            catch [IO.IOException] {
-                if ([DateTime]::UtcNow -gt $deadline) { Write-Host '[conformance] the suite mirror lock is held for over 120 s; cloning without the mirror.' -ForegroundColor Yellow; return $false }
-                Start-Sleep -Milliseconds 200
-            }
-        }
-        $have = $false
-        foreach ($stale in @(Get-ChildItem -Path "$mirror.new-*" -Directory -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddHours(-1) })) {
-            Remove-Item -LiteralPath $stale.FullName -Recurse -Force -ErrorAction SilentlyContinue
-        }
-        if ((Test-Path -LiteralPath $mirror) -and -not (Test-ConformanceMirrorValid -Path $mirror)) {
-            Remove-Item -LiteralPath $mirror -Recurse -Force -ErrorAction SilentlyContinue
-        }
-        if (Test-Path -LiteralPath $mirror) {
-            & git -C $mirror cat-file -e "$Pin^{commit}" 2>$null
-            $have = ($LASTEXITCODE -eq 0)
-        } else {
-            $half = "$mirror.new-$PID"
-            if (Test-Path -LiteralPath $half) { Remove-Item -LiteralPath $half -Recurse -Force }
-            Write-Host '[conformance] creating the per-user suite mirror ...' -ForegroundColor Cyan
-            $null = & git clone --quiet --bare $script:ConformanceSuiteUrl $half 2>&1
-            if ($LASTEXITCODE -ne 0) { Remove-Item -LiteralPath $half -Recurse -Force -ErrorAction SilentlyContinue; return $false }
-            Move-Item -LiteralPath $half -Destination $mirror
-            & git -C $mirror cat-file -e "$Pin^{commit}" 2>$null
-            $have = ($LASTEXITCODE -eq 0)
-        }
-        if (-not $have) {
-            $null = & git -C $mirror fetch --quiet --no-tags origin $Pin 2>&1
-            if ($LASTEXITCODE -ne 0) { return $false }
-        }
-        $null = & git clone --quiet --local --no-checkout $mirror $Destination 2>&1
-        $cloned = ($LASTEXITCODE -eq 0)
-        if ($cloned) {
-            $null = & git -C $Destination remote set-url origin $script:ConformanceSuiteUrl 2>&1
-            $null = & git -C $Destination checkout --quiet --detach $Pin 2>&1
-            $cloned = ($LASTEXITCODE -eq 0)
-            # A mirror missing a blob can still exit 0 from checkout and leave the file deleted: a dirty status is a failed checkout.
-            if ($cloned) { $cloned = (@(& git -C $Destination status --porcelain 2>$null).Count -eq 0 -and $LASTEXITCODE -eq 0) }
-        }
-        $head = if ($cloned) { "$(& git -C $Destination rev-parse HEAD 2>$null)".Trim() } else { '' }
-        if ($cloned -and $head -eq $Pin) { return $true }
-        # Leave nothing behind. A mirror that verifies is kept: the destination was at fault, not the mirror.
-        if (Test-Path -LiteralPath $Destination) { Remove-Item -LiteralPath $Destination -Recurse -Force -ErrorAction SilentlyContinue }
-        $null = & git -C $mirror rev-list --objects --quiet $Pin 2>&1
-        $mirrorHealthy = ($LASTEXITCODE -eq 0)
-        if ($cloned -or -not $mirrorHealthy) {
-            Write-Host '[conformance] the suite mirror did not yield the pin; removing it so the next run rebuilds it.' -ForegroundColor Yellow
-            Remove-Item -LiteralPath $mirror -Recurse -Force -ErrorAction SilentlyContinue
-        }
-        return $false
-    } catch {
-        return $false
-    } finally {
-        if ($lock) { $lock.Dispose() }
-    }
-}
-
-
 function Sync-ConformanceSuite {
     <#
       .DESCRIPTION
-      Makes `conformance/` a `git clone --filter=blob:none` of the suite at exactly the commit named in
-      `conformance.commit`, with no manual git step. Callers: pg.ps1 preflight (fail-CLOSED with
-      $script:ExitCodeConformanceSuiteMissing before Cargo starts when Ok=$false), `pg.ps1 -Mode
-      new-worktree` (best-effort, so a fresh worktree is born ready), `-Mode doctor`, and
-      rust/tools/conformance.ps1 (a standalone front end onto this same function).
-
-      - HC_CONFORMANCE_SUITE=<path> set: that directory is used as is and the pin is not checked.
-      - Already at the pin: two local git reads, no network, no git writes.
-      - At another commit: moved to the pin (fetching it if missing) unless the checkout has
-        uncommitted changes, in which case it is left alone and Ok=$false names what to do.
-      - Absent: cloned into a temp directory beside it and renamed, so a half clone never sits at `conformance/`.
-
-      The `machine` submodule (the oracle's source) is not touched here.
-
-      Returns a PSCustomObject with:
-        Ok               bool -- $true means the suite is usable at the pin (or at the override).
-        Mode             'override' | 'already-present' | 'cloned' | 'moved' | 'dirty' | 'failed'
-        Detail           human-readable summary, always safe to print as-is.
-        RecoveryCommand  the exact command to run by hand; '' when Ok.
+      Puts `conformance/` at the commit in `conformance.commit`. HC_CONFORMANCE_SUITE uses that folder unchecked; a
+      checkout with local changes at another commit is left alone. Returns Ok, Mode, Detail, RecoveryCommand.
     #>
     param([string]$RepoRoot = (Get-RepoRoot))
 
@@ -2909,11 +2381,6 @@ function Sync-ConformanceSuite {
     # Absent: clone beside it, then rename, so an interrupted clone never leaves a half checkout at conformance/.
     $tmp = Join-Path $RepoRoot ".conformance-clone-$PID"
     if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
-    if (Copy-ConformanceFromMirror -Pin $pin -Destination $tmp) {
-        Move-Item -LiteralPath $tmp -Destination $suiteDir
-        return [PSCustomObject]@{ Ok = $true; Mode = 'cloned'; Detail = "conformance cloned at $short (from the per-user mirror)"; RecoveryCommand = '' }
-    }
-    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
     Write-Host "[conformance] conformance/ not found -- cloning the suite at $short ..." -ForegroundColor Cyan
     $out = & git clone --quiet --filter=blob:none --no-checkout $script:ConformanceSuiteUrl $tmp 2>&1
     if ($LASTEXITCODE -eq 0) {
@@ -2921,7 +2388,7 @@ function Sync-ConformanceSuite {
     }
     if ($LASTEXITCODE -ne 0) {
         if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
-        return & $fail 'failed' "cloning the suite at $short failed (offline, or the commit is not in $script:ConformanceSuiteUrl): $($out -join ' | ')" $recover
+        return & $fail 'failed' "cloning the suite at $short failed (offline, or the commit is not in $script:ConformanceSuiteUrl); HC_CONFORMANCE_SUITE=<another worktree>/conformance uses a copy you have: $($out -join ' | ')" $recover
     }
     Move-Item -LiteralPath $tmp -Destination $suiteDir
     return [PSCustomObject]@{ Ok = $true; Mode = 'cloned'; Detail = "conformance cloned at $short"; RecoveryCommand = '' }
@@ -2930,13 +2397,7 @@ function Sync-ConformanceSuite {
 # --- Disk reserve: pure decision logic, unit-testable without touching a real disk. ---
 
 function Test-DiskReserve {
-    <#
-      .DESCRIPTION
-      A separate, lower bar than Resolve-TargetDir's SSD/HDD placement preference: that one picks
-      where to build, this one is the last-resort "the chosen drive is nearly full" safety gate that
-      must reject the build outright. [Nullable[double]], not [double]: a plain [double] parameter
-      would coerce a passed $null to 0.0, making "unknown" indistinguishable from "0GB free".
-    #>
+    <# .DESCRIPTION The last-resort disk gate. [Nullable[double]] keeps an unknown reading from becoming 0 GB. #>
     param(
         [Nullable[double]]$FreeGB,
         [double]$MinFreeGB = 5
@@ -2957,12 +2418,7 @@ function Test-DiskReserve {
 }
 
 function Get-WorktreeProcessClaims {
-    <#
-      .DESCRIPTION
-      PIDs whose working directory or an open file is under -Path, read from /proc (-ProcRoot is replaced by
-      tests). A process this user cannot inspect is skipped. Off Linux there is no census, so it throws and
-      the caller refuses rather than treating "could not look" as "nobody is there".
-    #>
+    <# .DESCRIPTION PIDs with their cwd or an open file under -Path, from /proc; throws off Linux rather than answering "none". #>
     param([Parameter(Mandatory)][string]$Path, [string]$ProcRoot = '/proc')
     if (-not (Test-Path -LiteralPath $ProcRoot -PathType Container)) { throw "process census unavailable: $ProcRoot does not exist" }
     $prefix = $Path.Replace('\', '/').TrimEnd('/') + '/'
@@ -2978,12 +2434,7 @@ function Get-WorktreeProcessClaims {
 }
 
 function Get-WorktreeRemovalRefusal {
-    <#
-      .DESCRIPTION
-      The first reason deleting this worktree could lose work or pull it out from under someone, or $null:
-      detached HEAD (its commits live only in the reflog this deletion clears), a branch with no upstream or
-      commits not pushed to it, a `git worktree lock`, or a process with its cwd or an open file inside.
-    #>
+    <# .DESCRIPTION The first reason removing this worktree could lose work or pull it from under someone, or $null. #>
     param([Parameter(Mandatory)][string]$Path, [string]$ProcRoot = '/proc')
     & git -C $Path symbolic-ref -q HEAD 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) { return [PSCustomObject]@{ Refusal = 'detached-head'; Detail = "$Path has a detached HEAD; commits not on a branch would be lost" } }
@@ -3003,11 +2454,7 @@ function Get-WorktreeRemovalRefusal {
 }
 
 function Get-WorktreeLastActivity {
-    <#
-      .DESCRIPTION
-      The newest of the HEAD commit date, the worktree's HEAD and reflog files in its git admin dir, and its
-      root directory: a fresh checkout on an old base, or one just switched to another branch, is not idle.
-    #>
+    <# .DESCRIPTION The newest of the HEAD commit, the HEAD and reflog files and the root folder. #>
     param([Parameter(Mandatory)][string]$Path)
     $times = @()
     $stamp = & git -C $Path log -1 --format=%cI 2>$null
@@ -3023,12 +2470,7 @@ function Get-WorktreeLastActivity {
 }
 
 function Remove-WorktreeBuildOutput {
-    <#
-      .DESCRIPTION
-      Deletes only `rust/target` under one worktree: build output that a rebuild recreates, never source, a
-      branch or an ignored data file. Refuses while any process has its cwd or an open file under the worktree.
-      Dry run unless -Apply. Returns Ok, Freed bytes, Refusal.
-    #>
+    <# .DESCRIPTION Deletes one worktree's `rust/target` unless a process is inside; dry run unless -Apply. #>
     param([Parameter(Mandatory)][string]$Path, [switch]$Apply, [string]$ProcRoot = '/proc')
     $target = Join-Path (Join-Path $Path 'rust') 'target'
     if (-not (Test-Path -LiteralPath $target -PathType Container)) { return [PSCustomObject]@{ Ok = $true; Freed = [long]0; Refusal = ''; Detail = 'no rust/target' } }
@@ -3045,19 +2487,7 @@ function Remove-WorktreeBuildOutput {
 }
 
 function Get-StaleWorktreeCandidates {
-    <#
-      .DESCRIPTION
-      Worktrees whose disk is reclaimable: every change committed, and no commit for -IdleDays.
-
-      Removing a worktree does not delete its branch, so committed work survives and is recoverable
-      with a plain checkout. The only thing a removal can destroy is uncommitted or untracked
-      content -- which is exactly why a worktree with ANY dirty or untracked path is never listed
-      here, however old it is. A judgement call on one of those belongs to a human.
-
-      Deliberately does not measure directory sizes: this runs on a refusal path, and walking every
-      file of dozens of checkouts would add minutes to a message whose whole purpose is to be read
-      quickly. Size varies mostly with leftover build output, so the oldest are usually the largest.
-    #>
+    <# .DESCRIPTION Worktrees with nothing uncommitted or untracked and no activity for -IdleDays. It measures no sizes. #>
     param(
         [Parameter(Mandatory)][string]$RepoRoot,
         [int]$IdleDays = 3
@@ -3085,12 +2515,7 @@ function Get-StaleWorktreeCandidates {
 }
 
 function Get-RegisteredWorktreePaths {
-    <#
-      .DESCRIPTION
-      Every path `git worktree list` knows about for this repository, main checkout FIRST (git's own
-      documented ordering), so a caller can both test registration and identify the main checkout
-      without a second git invocation.
-    #>
+    <# .DESCRIPTION Worktree paths from git, main checkout first. #>
     param([Parameter(Mandatory)][string]$RepoRoot)
     $paths = @()
     $listing = & git -C $RepoRoot worktree list --porcelain 2>$null
@@ -3112,26 +2537,8 @@ function Resolve-ComparablePath {
 function Remove-ManagedWorktree {
     <#
       .DESCRIPTION
-      Removes ONE worktree and reclaims the target directories that removal unlocks. The two halves
-      belong together: Get-TargetClassification calls a target dir `live` for exactly as long as its
-      worktree is registered, so the checkout -- usually a couple of GB -- is what stands between
-      several times that much build output and reclamation.
-
-      Refuses on ANY uncommitted or untracked path, with no override parameter. Removing a worktree
-      does not delete its branch, so committed work stays recoverable by checkout; uncommitted work
-      is not recoverable at all, and that judgement belongs to a human rather than to a disk-pressure
-      sweep. The dirty check is character-for-character the one Get-StaleWorktreeCandidates uses, so
-      a worktree that sweep offers can never be one this refuses.
-
-      Also refuses (Get-WorktreeRemovalRefusal) a detached HEAD, a branch with no upstream or unpushed
-      commits, a locked worktree, and any process with its cwd or an open file inside. The removal itself is
-      `stile worktree remove <path>` without --force (-Remover replaces it in tests); stile absent is a refusal.
-      The ignored `conformance/` clone goes with the directory.
-
-      Dry run is the default: without -Apply nothing is deleted and nothing is pruned, and the
-      reported target dirs are what removal WOULD free -- classified against the live-slug list this
-      worktree has already been subtracted from, since otherwise a preview of its own targets could
-      only ever say `live`.
+      Removes one clean, pushed, unused worktree with `stile worktree remove` and reports the target dirs that frees.
+      Dry run unless -Apply; -Remover is for tests.
     #>
     param(
         [Parameter(Mandatory)][string]$RepoRoot,
@@ -3256,12 +2663,7 @@ function Remove-ManagedWorktree {
 # --- Preflight record ---
 
 function Write-Preflight {
-    <#
-      .DESCRIPTION
-      One record, printed before cargo starts, naming everything an agent or a human would otherwise
-      have to reconstruct after the fact from a build log: worktree, commit, target dir, cache state,
-      corpus state, disk state, and build slot.
-    #>
+    <# .DESCRIPTION The one record printed before cargo starts. #>
     param(
         [string]$Mode,
         [string]$Profile,
@@ -3282,13 +2684,8 @@ function Write-Preflight {
         [double]$MemoryPerJobGB = 0,
         [int]$TestThreads = 0,
         $TestThreadsBudget = $null,
-        [string]$Priority = '',
-        $HostCgroupProof = $null
+        [string]$Priority = ''
     )
-    $hostMemoryBounded = $false
-    if ($HostCgroupProof -and $HostCgroupProof.PSObject.Properties['MemoryBounded']) {
-        $hostMemoryBounded = [bool]$HostCgroupProof.MemoryBounded
-    }
     $slug = Get-WorktreeSlug -RustRoot (Join-Path $RepoRoot 'rust')
     $head = git -C $RepoRoot rev-parse HEAD 2>$null
     $dirty = @(git -C $RepoRoot status --porcelain 2>$null).Count
@@ -3307,30 +2704,14 @@ function Write-Preflight {
         Write-Host "free space: $($DiskCheck.Detail)" -ForegroundColor $(if ($DiskCheck.Ok) { 'Gray' } else { 'Red' })
     }
     if ($MemoryCheck) {
-        $total = if ($hostMemoryBounded) { $null } else { Get-TotalMemoryGB }
+        $total = Get-TotalMemoryGB
         $ofTotal = if ($null -ne $total) { " of ${total}GB total" } else { '' }
         Write-Host "free memory: $($MemoryCheck.Detail)$ofTotal" -ForegroundColor $(if ($MemoryCheck.Ok) { 'Gray' } else { 'Red' })
         # Commit charge alongside it, never instead of it -- see Get-CommitChargeGB for why the two diverge.
-        $commit = if ($hostMemoryBounded) { $null } else { Get-CommitChargeGB }
+        $commit = Get-CommitChargeGB
         if ($commit) {
             $commitColor = if ($commit.PercentUsed -ge 90) { 'Red' } elseif ($commit.PercentUsed -ge 75) { 'Yellow' } else { 'Gray' }
-            $commitDetail = if ($hostMemoryBounded) {
-                'host service owns the cgroup cap; pg does not apply per-process enforcement'
-            } else {
-                'informational only; Rust build admission uses available physical memory'
-            }
-            Write-Host "commit charge: $($commit.CommittedGB)GB of $($commit.LimitGB)GB limit ($($commit.PercentUsed)% used, $($commit.FreeGB)GB uncommitted) -- $commitDetail" -ForegroundColor $commitColor
-        }
-    }
-    if ($HostCgroupProof) {
-        if ($HostCgroupProof.Ok) {
-            if ($hostMemoryBounded) {
-                Write-Host "host cgroup: bounded ($($HostCgroupProof.EffectiveMemoryCapBytes) bytes effective cap) -- $($HostCgroupProof.Detail)" -ForegroundColor Gray
-            } else {
-                Write-Host "host cgroup: unbounded -- $($HostCgroupProof.Detail)" -ForegroundColor Gray
-            }
-        } else {
-            Write-Host "host cgroup: UNAVAILABLE -- $($HostCgroupProof.Detail)" -ForegroundColor Red
+            Write-Host "commit charge: $($commit.CommittedGB)GB of $($commit.LimitGB)GB limit ($($commit.PercentUsed)% used, $($commit.FreeGB)GB uncommitted) -- informational only; Rust build admission uses available physical memory" -ForegroundColor $commitColor
         }
     }
     # Diagnostic only (the mutexes are the real exclusion); printed because an anonymous wait looks like a deadlock.
@@ -3392,11 +2773,7 @@ function Write-Preflight {
         Write-Host "test threads: $TestThreads concurrent test processes (default would be $([Environment]::ProcessorCount))$testWhy"
     }
     if ($Priority) {
-        if ($hostMemoryBounded) {
-            Write-Host "build priority: $Priority (host-service-owned; unapplied by pg)"
-        } else {
-            Write-Host "build priority: $Priority (inherited by rustc/link.exe -- keeps interactive daemons ahead of compiler work)"
-        }
+        Write-Host "build priority: $Priority (inherited by rustc/link.exe -- keeps interactive daemons ahead of compiler work)"
     }
     Write-Host '-------------------------' -ForegroundColor Cyan
 }
@@ -3404,19 +2781,7 @@ function Write-Preflight {
 # --- gc: marker-aware classification + the actual (side-effecting) deletion step, kept separate. ---
 
 function Export-ReleaseArtifact {
-    <#
-      .DESCRIPTION
-      Copies a successful release build's binaries OUT of the target dir into
-      `dist/v<version>/`, each beside a `.sha256` file, and returns one row per binary. This is what
-      replaced the gc `preserved` flag: a cache that must survive is a contradiction, and the flag
-      both over-protected (16 research caches, ~110 GB) and under-protected (v0.3.0's own binary was
-      deleted by gc, because its worktree's marker predated the flag).
-
-      REFUSES rather than reporting success when the release profile produced no binary at all: an
-      export that copied nothing must not read as an export. A binary the build did not refresh is
-      still copied -- cargo skips relinking an up-to-date target, so requiring a new mtime here would
-      refuse exactly the reproducible rebuild this is most useful for.
-    #>
+    <# .DESCRIPTION Copies release binaries and their .sha256 files to dist/v<version>/, and refuses when the build produced none. #>
     param(
         [Parameter(Mandatory)][string]$TargetDir,
         [Parameter(Mandatory)][string]$RepoRoot,
@@ -3465,13 +2830,7 @@ function Get-ManagedTargetDirs {
 }
 
 function Get-TargetClassification {
-    <#
-      .DESCRIPTION
-      Four classes -- unknown, other-repo, live, disposable -- documented in this file's
-      own header; only `disposable` is ever a candidate for deletion. -LiveSlugs is a parameter
-      (default calls the real Get-LiveWorktreeSlugs) so tests can inject a fixed slug list instead of
-      depending on this checkout's actual `git worktree list` output.
-    #>
+    <# .DESCRIPTION Sorts each managed target dir into unknown, other-repo, live or disposable; -LiveSlugs is for tests. #>
     param(
         [Parameter(Mandatory)][string]$RepositoryId,
         [string[]]$Roots = @($script:SsdCacheRoot, $script:HddCacheRoot),
@@ -3517,13 +2876,7 @@ function Get-TargetFileByteCount {
 }
 
 function Invoke-TargetGc {
-    <#
-      .DESCRIPTION
-      The only function in this file allowed to delete a managed target directory. Dry-run (-Apply
-      not passed) is the default and NEVER deletes anything -- $Apply defaults to $false here on
-      purpose, not just at the pg.ps1 call site, so a caller that forgets to pass it explicitly fails
-      safe.
-    #>
+    <# .DESCRIPTION The only function that deletes a managed target dir; dry run unless -Apply. #>
     param(
         [Parameter(Mandatory)][object[]]$Classification,
         [switch]$Apply,
@@ -3542,7 +2895,7 @@ function Invoke-TargetGc {
         SkipReason = ''
     }
     $busyPaths = Get-BusyTargetPaths -BusyProcesses $BusyProcesses
-    $pathComparison = if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
+    $pathComparison = if ($IsLinux) { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
     $eligible = @()
     foreach ($d in $disposable) {
         if (-not (Test-Path -LiteralPath $d.Path -PathType Container)) { continue }
@@ -3632,22 +2985,14 @@ function Invoke-TargetGc {
     return [PSCustomObject]$result
 }
 
-# Load the native implementation only on the host that executes it: Windows never loads the Linux adapter implicitly, and Linux uses the same importer fixture callers do so the production and contract seams cannot drift.
+# Linux replaces the memory readers and the process launcher defined above, and adds its own gc.
 if ($IsLinux) {
-    $script:PanGlossPlatformAdapter = Import-PanGlossPlatformAdapter -Platform Linux -ToolRoot $PSScriptRoot
+    . (Join-Path $PSScriptRoot '_platform_linux.ps1')
     . (Join-Path $PSScriptRoot '_linux_gc.ps1')
-} elseif ($IsWindows) {
-    $script:PanGlossPlatformAdapter = Import-PanGlossPlatformAdapter -Platform Windows -ToolRoot $PSScriptRoot
-} else {
-    $script:PanGlossPlatformAdapter = [PSCustomObject]@{ Platform = 'Unknown'; Overrides = @() }
 }
 
 function ConvertTo-PgArgumentList {
-    <#
-      .DESCRIPTION
-      Pure: the command line that re-creates a pg.ps1 invocation from its bound parameters (switches by name, values after
-      their name, arrays one element each) with the remaining arguments last.
-    #>
+    <# .DESCRIPTION Pure: the command line that re-creates this pg.ps1 invocation from its bound parameters. #>
     param([Parameter(Mandatory)][hashtable]$Bound)
     $list = [System.Collections.Generic.List[string]]::new()
     foreach ($key in ($Bound.Keys | Sort-Object)) {
@@ -3662,12 +3007,7 @@ function ConvertTo-PgArgumentList {
 }
 
 function Get-PgHandWrapHint {
-    <#
-      .DESCRIPTION
-      Pure: the line to print when pg.ps1 was started inside a `stile run` that did not name it pg-<Mode>, else $null.
-      stile records that run under the wrapper's own name, and a nested `stile run` cannot rename it. -RunScope is
-      STILE_RUN_SCOPE (<class>:<run id>:...); -Cgroup is /proc/self/cgroup, whose scope name carries the run's name.
-    #>
+    <# .DESCRIPTION Pure: the line to print when pg.ps1 was started inside a `stile run` not named pg-<Mode>. #>
     param([string]$RunScope, [string]$Cgroup, [string]$Mode)
     if ($RunScope -notmatch '^([a-z]+):([0-9a-f]+):') { return $null }
     $class = $Matches[1]
@@ -3680,11 +3020,8 @@ function Get-PgHandWrapHint {
 function Invoke-PgUnderStileRun {
     <#
       .DESCRIPTION
-      Runs this pg.ps1 invocation again as `stile run --class <class> -- pwsh -NoProfile -File pg.ps1 <same arguments>`,
-      the only way into stile's admission, and returns the child's exit code. Returns $null, so the caller carries on in
-      this process, when PANGLOSS_SKIP_ADMIT=1, when PANGLOSS_ADMITTED=1 (this process already runs under stile run, e.g.
-      a child run) when stile is not on PATH (CI). The child gets PANGLOSS_ADMITTED=1 so it does not wrap
-      itself again. -Runner exists so tests need no real stile.
+      Re-runs this invocation under `stile run --class` and returns its exit code; $null (carry on here) when already
+      admitted, skipped or without stile. -Runner is for tests.
     #>
     param(
         [Parameter(Mandatory)][hashtable]$Bound,
