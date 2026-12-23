@@ -150,6 +150,44 @@ fn jobs(workflow: &str) -> usize {
         .count()
 }
 
+/// The value of `key` in `[profile.<name>]`, following `inherits` down to Cargo's own default for the built-in profiles.
+fn profile_value(manifest: &str, name: &str, key: &str) -> String {
+    let header = format!("[profile.{name}]");
+    let lines = manifest.lines().map(str::trim).skip_while(|l| *l != header);
+    let section: Vec<_> = lines.skip(1).take_while(|l| !l.starts_with('[')).collect();
+    let get = |key: &str| {
+        let pairs = section
+            .iter()
+            .filter_map(|l| l.split('#').next()?.split_once('='));
+        let mut found = pairs.filter(|(k, _)| k.trim() == key);
+        found
+            .next()
+            .map(|(_, v)| v.trim().trim_matches('"').to_string())
+    };
+    match (get(key), get("inherits"), name) {
+        (Some(value), ..) => value,
+        (None, Some(parent), _) => profile_value(manifest, &parent, key),
+        (None, None, "dev" | "test") => "true".into(),
+        _ => "false".into(),
+    }
+}
+
+/// What grows a reused `rust/target`: debug info or incremental state in the local test profile, or incremental under sccache.
+fn local_growth(manifest: &str, common: &str, pg: &str) -> Vec<String> {
+    let chosen = common.lines().find(|l| l.contains("Local = $true;"));
+    let Some(profile) = chosen.and_then(|l| l.split('\'').nth(1)) else {
+        return vec!["no local test profile found in _common.ps1".into()];
+    };
+    let off = ["false", "0", "none"];
+    let keys = ["debug", "incremental"].into_iter();
+    let on = keys.filter(|k| !off.contains(&profile_value(manifest, profile, k).as_str()));
+    let mut out: Vec<String> = on.map(|k| format!("profile {profile} has {k}")).collect();
+    if !pg.contains("$env:CARGO_INCREMENTAL = '0'") || pg.contains("SCCACHE_ALLOW_INCREMENTAL") {
+        out.push("pg.ps1 leaves incremental on under sccache".into());
+    }
+    out
+}
+
 /// The counts, and every `.rs` file under a crate's `tests/` that no program includes.
 fn count(repo: &Path, packages: &[Value]) -> (Counts, Vec<PathBuf>) {
     let rust = repo.join("rust");
@@ -211,6 +249,10 @@ fn count(repo: &Path, packages: &[Value]) -> (Counts, Vec<PathBuf>) {
         .filter_map(|l| l.trim_start().strip_prefix("[profile."));
     let profiles: BTreeSet<_> = tables.filter_map(|t| t.split(['.', ']']).next()).collect();
     add("build profiles", "rust/Cargo.toml", profiles.len());
+    let script = |name: &str| read(&rust.join("tools").join(name));
+    for growth in local_growth(&manifest, &script("_common.ps1"), &script("pg.ps1")) {
+        add("local target growth", &growth, 1);
+    }
     for workflow in files(&repo.join(".github/workflows"), "yml yaml") {
         let found = jobs(&read(&workflow));
         if found == 0 {

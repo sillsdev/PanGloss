@@ -124,8 +124,8 @@ What the numbers say:
   and the uplifted one matched only one of them, so the other worktree's tests would run the wrong
   parser. That failure is silent, so the repo does not offer a shared target.
 - pg.ps1 already limits builds to two slots machine-wide, so more build parallelism is not the lever.
-  Disk is: a pg-cli build is 0.7 GB, the full workspace 4-7 GB. Keep finished worktrees short-lived and
-  let `pg.ps1 -Mode gc` reclaim their targets.
+  Disk is: a pg-cli build is 0.7 GB, the full workspace 4-7 GB. One worktree per lane bounds the number
+  of targets ("One worktree per lane" below).
 
 Setting up sccache on Linux: install a release binary onto PATH (`sccache` 0.20.1,
 `x86_64-unknown-linux-musl`, from github.com/mozilla/sccache/releases). With no `SCCACHE_DIR` or
@@ -166,8 +166,10 @@ own cache.
 
 ## One worktree per lane
 
-Keep one worktree per lane and switch branches in it: Cargo then rebuilds only the crates that differ. A new
-worktree has no `rust/target` and costs about 512 MB and 4 to 5 minutes the first time `pg-service` is tested.
+A lane keeps one worktree, switches branches in it (`git fetch origin && git switch -c <branch> origin/main`) and
+removes it when the lane ends (`stile worktree remove <path>`). Cargo then rebuilds only the crates that differ and
+their dependents. A new worktree has no `rust/target` and costs about 512 MB and 4 to 5 minutes the first time
+`pg-service` is tested. When `rust/target` passes about 8 GB, run `cargo clean` in `rust/` and rebuild once.
 
 ## Run receipts
 
