@@ -114,6 +114,11 @@ test-group = "containment"
 filter = "package(pg-cli) & test(stats_memory::batch_stats_memory_is_bounded_across_the_corpus)"
 success-output = "immediate"
 
+# The cost bounds warn and pass (ADR 0028), so their lines must show.
+[[profile.default.overrides]]
+filter = "package(pg-repo-guards) & test(/^cost_bounds::/)"
+success-output = "immediate"
+
 # Opt-in profile for deliberately-long MEASUREMENT tests (pg-foma's `aweti_enum_census` family:
 # an uncapped Aweti composite-entry census legitimately runs ~8 minutes). Same kill-don't-hang
 # discipline as the default profile, just a higher ceiling; nothing selects this profile unless a

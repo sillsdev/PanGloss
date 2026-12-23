@@ -2,6 +2,8 @@
 
 #[path = "../agent_docs_resolve_gate.rs"]
 mod agent_docs_resolve_gate;
+#[path = "../cost_bounds.rs"]
+mod cost_bounds;
 #[path = "../default_dependency_closure.rs"]
 mod default_dependency_closure;
 #[path = "../divergence_catalogue_gate.rs"]
