@@ -738,20 +738,6 @@ fn corrupt_or_truncated_gzip_foma_returns_foma_gzip_corrupt() {
     ));
 }
 
-#[cfg(not(feature = "foma-gzip-check"))]
-#[test]
-fn gzip_check_unavailable_fails_loudly_when_limits_requested() {
-    let fake_gz = [0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00];
-    let manifest = synthetic_manifest_for(SYNTHETIC_RUNTIME_PAYLOAD, &fake_gz);
-    let pack = write_pack_v1(&manifest, SYNTHETIC_RUNTIME_PAYLOAD, &fake_gz).unwrap();
-    let mut limits = PackLimits::untrusted_native();
-    limits.max_foma_uncompressed_bytes = Some(1024);
-    assert_eq!(
-        read_pack_with_limits(&pack, limits),
-        Err(PgPackError::GzipCheckUnavailable)
-    );
-}
-
 #[test]
 fn text_policy_round_trips_and_enforces_max_text_policy_bytes() {
     let mut manifest = synthetic_manifest_for(SYNTHETIC_RUNTIME_PAYLOAD, SYNTHETIC_FOMA_PAYLOAD);

@@ -51,7 +51,8 @@ async function run(pkg, check) {
     check("session: a --compress pack answers like its uncompressed twin", answer.screen === "used" &&
       JSON.stringify(words(answer)) === JSON.stringify(words(withScreen)), JSON.stringify(answer));
   } else {
-    check("session: a --compress pack is refused with a code when the build lacks pack-gzip", compressed.code === "pack_container_invalid", JSON.stringify(compressed));
+    check("session: a --compress pack is refused with a code naming the missing gzip check", compressed.code === "pack_container_invalid" &&
+      /foma-gzip-check/.test(compressed.message), `${compressed.code}: ${compressed.message}`);
   }
 
   const multi = new pkg.PanGlossSessionBuilder().addPack(pack("screen.pgpack"), "aa").addPack(pack("plain.pgpack"), "bb").build();
