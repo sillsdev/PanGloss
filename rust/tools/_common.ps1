@@ -846,6 +846,39 @@ function Get-GatedExamplePackage {
     }
     return $null
 }
+function Test-DoctestsCannotMatch {
+    <#
+      .DESCRIPTION
+      True only when a doctest name provably cannot contain -Filter. A doctest name is "<file> - <item path> (line N)".
+      The filter must be a plain identifier that is no substring of the fixed text of a name ("src/lib.rs - (line 0)", so
+      line, rs, src and digits never qualify), is in no library file path, and appears only in library files that hold
+      no code fence, no include/doc-attribute (included docs), and no macro_rules!. No library file may hold both a
+      macro_rules! and a code fence (a macro could generate a documented item named by the filter), and none may use
+      paste! or concat_idents!. tests, benches, examples and target hold no doctests and are not read. Any doubt, a
+      missing directory or PANGLOSS_DOCTEST_SKIP=off answers false, so the doctests run.
+    #>
+    param([string]$Filter, [string]$CrateDir)
+    if ($env:PANGLOSS_DOCTEST_SKIP -eq 'off' -or -not $Filter -or $Filter -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { return $false }
+    if ('src/lib.rs - (line 0123456789)'.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $false }
+    if (-not $CrateDir -or -not [IO.Directory]::Exists($CrateDir)) { return $false }
+    $crateName = Split-Path -Leaf $CrateDir.TrimEnd('/')
+    if ("crates/$crateName/".IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $false }
+    $root = [IO.Path]::GetFullPath($CrateDir).TrimEnd('/') + '/'
+    $fence = '```'
+    $risky = '(?s)include_str!|include!|#\[doc\s*=|#!\[doc\s*=|doc\s*=\s*include|macro_rules!'
+    foreach ($f in [IO.Directory]::EnumerateFiles($CrateDir, '*', [IO.SearchOption]::AllDirectories)) {
+        $rel = [IO.Path]::GetFullPath($f).Substring($root.Length)
+        if ($rel -match '^(tests|benches|examples|target)/') { continue }
+        if ($rel.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $false }
+        if (([IO.FileInfo]::new($f)).Length -gt 4MB) { return $false }
+        $text = [IO.File]::ReadAllText($f)
+        if ($text -match 'paste!|concat_idents!') { return $false }
+        if ($text.Contains($fence) -and $text.Contains('macro_rules!')) { return $false }
+        if ($text.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and ($text.Contains($fence) -or $text -match $risky)) { return $false }
+    }
+    $true
+}
+
 function Resolve-RunTarget {
     <#
       .DESCRIPTION

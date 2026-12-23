@@ -163,8 +163,8 @@ esac
     [IO.File]::WriteAllText("$bin/constructs.txt", '')
     $set = @{ PATH = "$bin$([IO.Path]::PathSeparator)$env:PATH"; HC_CONFORMANCE_SUITE = $bin; CI = $null; PANGLOSS_RUN_TMP = $null; PG_KEEP_TEST_TEMP = $null
         CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER = $null; CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER = $null
-        PANGLOSS_SKIP_ADMIT = '1'; PANGLOSS_ADMITTED = $null; PANGLOSS_SCCACHE = 'off'; PANGLOSS_TIMINGS_LOG = "$bin/runs.jsonl"; PANGLOSS_WARM = 'off'
-        PANGLOSS_LINT_CACHE = 'off'; PANGLOSS_FRESH_PROBE = 'off' }
+        PANGLOSS_SKIP_ADMIT = '1'; PANGLOSS_ADMITTED = $null; PANGLOSS_SCCACHE = 'off'; PANGLOSS_TIMINGS_LOG = "$bin/runs.jsonl";
+        PANGLOSS_FRESH_PROBE = 'off' }
     $old = @{}
     foreach ($name in $set.Keys) { $old[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $set[$name]) }
     Push-Location "$PSScriptRoot/../.."
@@ -185,15 +185,6 @@ Test-Case 'plain -Mode test whose tests send 3 MB to disk warns, passes and reco
     Assert-Equal 0 $run.Code $run.Out
     Assert-True ($run.Out -match 'WARNING: test processes wrote 2\.9 MB to disk, over the 2\.0 MB limit\. Largest: stub-test') $run.Out
     Assert-True ($run.Record.test_write_bytes -ge 3000000) "$($run.Record)"
-}
-
-Test-Case 'the test-run switch is not part of the warm and gate-store keys' {
-    . "$PSScriptRoot\..\_warm.ps1"
-    $oldLog = $env:PANGLOSS_TEST_WRITE_LOG
-    try {
-        $env:PANGLOSS_TEST_WRITE_LOG = '/x/log'
-        Assert-Equal 0 @(Get-WarmEnvDigest | Where-Object { $_ -match 'PANGLOSS_TEST_WRITE_LOG' }).Count 'it is not keyed'
-    } finally { $env:PANGLOSS_TEST_WRITE_LOG = $oldLog }
 }
 
 Test-Case 'a cap guard that died is reported in the output' -LinuxOnly 'the guard runs du' {
