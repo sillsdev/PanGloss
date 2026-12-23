@@ -92,7 +92,8 @@ pg-wasm = { path = "../pg-wasm" }
 pg-grammar = { workspace = true, features = ["test-support"] }
 pg-test-features.workspace = true
 # Features the full test build turns on, so a `-p` build matches it (tools/tests/test-features.tests.ps1).
-pg-service = { workspace = true, features = ["schema"] }
+# `default` is what the full test build has on pg-service as a workspace member, so a `-p` run reuses that build (#1594). Tests only.
+pg-service = { workspace = true, features = ["default"] }
 pg-lexicon = { workspace = true, features = ["schema", "test-hooks"] }
 rusqlite = { workspace = true, features = ["hooks"] }
 

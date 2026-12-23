@@ -18,7 +18,6 @@ const TABLE: &str = "
     programs | pg-cli 2
     script kLOC | rust/tools 31
     tests in two places | pg-cli 1
-    tests in two places | pg-service 1
     untested program | containment_test_child 1
     untested program | parity 1
     untested program | pg-comment-hygiene 1

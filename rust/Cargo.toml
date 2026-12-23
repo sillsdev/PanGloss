@@ -189,7 +189,7 @@ pg-fst = { path = "crates/pg-fst" }
 pg-rules = { path = "crates/pg-rules" }
 pg-parse = { path = "crates/pg-parse" }
 pg-realize = { path = "crates/pg-realize" }
-pg-service = { path = "crates/pg-service" }
+pg-service = { path = "crates/pg-service", default-features = false }
 pg-lexicon = { path = "crates/pg-lexicon" }
 pg-snapshot = { path = "crates/pg-snapshot" }
 pg-fwdata = { path = "crates/pg-fwdata" }

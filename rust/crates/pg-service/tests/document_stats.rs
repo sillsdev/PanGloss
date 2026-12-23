@@ -385,7 +385,7 @@ fn live_document_stats_leaves_check_suggest_and_stems_unchanged() {
     let suggest_req = json!({"id": "s1", "op": "suggest", "word": "vme", "maxCandidates": 500});
     let parse_req = json!({"id": "p1", "op": "parse", "word": "vem"});
 
-    let run = |v: Value| crate::stems::run_without_deadline(&session, v);
+    let run = |v: Value| super::stems::run_without_deadline(&session, v);
 
     let check_before = run(check_req.clone());
     let suggest_before = run(suggest_req.clone());
