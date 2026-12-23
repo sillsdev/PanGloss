@@ -470,6 +470,7 @@ $script:FixtureReaders = [ordered]@{
     'docs/divergences/'         = @('pg-cli')
     'docs/formats/'             = @('pg-cli')
     'rust/tools/fixtures/'      = @('pg-cli', 'pg-ffi', 'pg-lexicon', 'pg-rules', 'pg-service', 'pg-wasm')
+    'rust/tools/corpus-manifest.json' = @('pg-conformance-fixtures', 'pg-parse')
 }
 
 $script:ConformancePackage = 'pg-conformance-fixtures'
