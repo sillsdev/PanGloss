@@ -110,8 +110,8 @@ checks `--describe` for the flag under `batch`.
 
 - The first `N` words of `words.txt` are parsed, in file order; the caller chooses the order. Every word
   given to the parser counts, including one that ends `SKIPPED`, `TIMEOUT` or `CAP`.
-- With `--screen-first skip` a `SCREENED` word does not count. The screen works in blocks of at least
-  1,024 words and stops once `N` words wait to be parsed. Every word after the `N`th of those is
+- With `--screen-first skip` a `SCREENED` word does not count. The screen works in blocks, the first of at
+  least 1,024 words and each later one at least twice the last block's minimum, and stops once `N` words wait to be parsed. Every word after the `N`th of those is
   `NOTPARSED`, not screened, even one the screen would reject.
 - Every input word still has a row. A word past the limit has status `NOTPARSED`, signature `-` and
   `elapsed_ms` 0, and no `STARTED` line. Its optional columns are empty values that say nothing about the

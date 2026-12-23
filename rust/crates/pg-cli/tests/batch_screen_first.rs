@@ -639,3 +639,57 @@ fn a_bad_limit_or_a_combination_it_cannot_serve_is_refused() {
     let (_, err) = ok(dir.path(), GRAMMAR, "kat\n", &all);
     assert!(err.contains("hit_rows=1"), "`all` keys as no flag: {err}");
 }
+
+#[test]
+fn a_limit_at_the_screen_block_boundary_keeps_the_rows_of_a_full_run() {
+    let words: String = (0..3000)
+        .map(|i| ["kat\n", "tak\n", "k\u{e9}\n", "kkk\n"][i % 4])
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    for screen in [&[][..], &["--screen-first", "skip"][..]] {
+        let (full, _) = ok(dir.path(), GRAMMAR, &words, screen);
+        for limit in [1023, 1024, 1025] {
+            let value = limit.to_string();
+            let mut flags = vec!["--max-words", value.as_str()];
+            flags.extend(screen);
+            let (rows, _) = ok(dir.path(), GRAMMAR, &words, &flags);
+            let cut = full
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r[3] != "SCREENED")
+                .nth(limit - 1)
+                .map(|(i, _)| i + 1)
+                .unwrap();
+            assert_eq!(rows.len(), full.len());
+            assert_eq!(rows[..cut], full[..cut], "{limit} {screen:?}");
+            assert!(
+                rows[cut..].iter().all(|r| r[3] == "NOTPARSED"),
+                "{limit} {screen:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn partials_and_guessing_apply_to_the_words_within_the_limit() {
+    for (grammar, flag) in [
+        (GRAMMAR.to_string(), "--partials=1"),
+        (pattern_grammar(), "--guess"),
+    ] {
+        for threads in ["1", "4"] {
+            let dir = tempfile::tempdir().unwrap();
+            let words = "tak\ntaak\nkat\ntaaak\n";
+            let flags = ["--threads", threads, flag];
+            let (full, _) = ok(dir.path(), &grammar, words, &flags);
+            let mut limited = flags.to_vec();
+            limited.extend(["--max-words", "2"]);
+            let (rows, err) = ok(dir.path(), &grammar, words, &limited);
+            assert_eq!(rows[..2], full[..2], "{flag}");
+            for row in &rows[2..] {
+                assert_eq!(row[3..5], ["NOTPARSED", "-"], "{flag}");
+                assert_eq!(row.len(), 6, "{flag}");
+            }
+            assert!(err.contains("parsed=2\tscreened=0\tnotParsed=2"), "{err}");
+        }
+    }
+}

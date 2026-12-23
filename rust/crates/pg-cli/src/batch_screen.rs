@@ -238,7 +238,7 @@ pub(crate) fn prescreen(
     }
 }
 
-/// The least a limited run screens at a time, so that a small limit does not screen word by word.
+/// The least a limited run screens in its first block, so that a small limit does not screen word by word.
 const SCREEN_BLOCK: usize = 1024;
 
 /// The screen's `no` for each word, and the index of the first word past the limit.
@@ -278,8 +278,11 @@ fn screen_words(
     let mut rejected = vec![false; words.len()];
     let mut from = if limit.is_some() { 0 } else { start };
     let mut waiting = 0;
+    // Each block starts new screen workers, so later blocks double.
+    let mut least = SCREEN_BLOCK;
     while from < words.len() {
-        let block = limit.map_or(words.len(), |n| (n - waiting).max(SCREEN_BLOCK));
+        let block = limit.map_or(words.len(), |n| (n - waiting).max(least));
+        least = least.saturating_mul(2);
         let to = from.saturating_add(block).min(words.len());
         let entries: Vec<Word> = (from..to)
             .map(|index| Word {
