@@ -698,7 +698,7 @@ over an erased transform is not an exercise.
       really does work once. `e2_infix_probe.rs` was NOT deleted: `docs/superpowers/specs/
       2026-07-17-better-proposing-fst-plan.md` lists E2 as "BUILD after E5", so it is a parked
       build-ready probe, not dead code.
-- [ ] 7.12 Define versioned `CorpusSnapshot` and reuse `pg-assess::AnalysisIdentity` v1 set equality
+- [ ] 7.12 Define versioned `CorpusSnapshot` and reuse `pg_parse::identity::AnalysisIdentity` v1 set equality
       as the sole public recipe/cross-engine identity. Bind profile, authority, source/model revision,
       semantic digest, options, occurrence order, normalization, exclusions, and oracle completeness;
       retain duplicate/guessed evidence separately, reject supplied roots, and exclude trace parity.
