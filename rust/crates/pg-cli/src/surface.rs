@@ -284,7 +284,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--analyses",
         takes_value: true,
-        summary: "write FieldWorks ParseAnalysis JSONL rows to this sidecar path",
+        summary: "write FieldWorks ParseAnalysis JSONL rows to this sidecar path; a grammar loaded from a project or snapshot also gets one GRAMMARDIGEST<tab><json> line on stderr (the members of import --digest); none with --without, a diagnostic run, an HC XML grammar or a --result-cache run that parses nothing",
     },
     FlagSpec {
         name: "--morph-spans",
@@ -633,6 +633,11 @@ const PARSE_FLAGS: &[FlagSpec] = &[
 const IMPORT_FLAGS: &[FlagSpec] = &[
     crate::cli_error::FAILURE_JSON_FLAG,
     out("write the snapshot JSON to this path (default stdout)"),
+    FlagSpec {
+        name: "--digest",
+        takes_value: false,
+        summary: "write no snapshot; print one JSON line on stdout with grammarDigest, grammarDigestSemantics and complete; also reads a snapshot .json; refuses --out",
+    },
     crate::diagnostics_out::FLAG,
 ];
 

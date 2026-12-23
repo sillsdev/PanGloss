@@ -158,6 +158,7 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
             at(by_name(flag)?, Level::Experimental)
         }
         ("import", "--out") => with_schema(by_name(flag)?, f::SNAPSHOT),
+        ("import", "--digest") => at(by_name(flag)?, Level::Experimental),
         ("phonology-examples", "--out") => with_schema(by_name(flag)?, f::PHONOLOGY_EXAMPLES),
         ("export-hc-xml", "--json") => with_schema(by_name(flag)?, f::EXPORT_HC_XML),
         ("export-spelling-marks", "--out") => with_schema(by_name(flag)?, f::SPELLING_MARKS),
@@ -283,6 +284,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--by-kind"
         | "--fit-counts"
         | "--parse-only"
+        | "--digest"
         | "--keep-capped" => NONE,
         "--trace-details" => with_schema(NONE, f::TRACE_DETAILS),
         "--guess"

@@ -490,6 +490,8 @@ fn extract_with(
         graph_to_snapshot,
         import_load_decisions,
         import_issues,
+        // Set once the caller has applied the writing system files.
+        writing_systems_read: None,
     };
     Ok((snapshot, ctx.warnings, recorder))
 }

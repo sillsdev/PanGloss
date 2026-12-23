@@ -621,6 +621,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--digest",
+                  "takes_value": false
+                },
+                {
                   "name": "--diagnostics-out",
                   "takes_value": true
                 }

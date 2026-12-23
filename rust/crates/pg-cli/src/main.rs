@@ -94,6 +94,7 @@ mod batch_screen;
 mod batch_stream;
 mod diagnostics_out;
 mod formats;
+mod grammar_digest;
 mod output_paths;
 mod retire;
 #[cfg(test)]
@@ -284,7 +285,7 @@ fn force_allocation_failure_for_test() {
     }
 }
 
-/// `import <project.fwdata/.fwbackup> [--out <out.json>]`: runs `pg-fwdata` over a FieldWorks project file and writes the snapshot only when its import provenance has no fatal issue; tolerated warnings and snapshot-validation warnings remain visible under separate headings.
+/// `import <project.fwdata/.fwbackup> [--out <out.json> | --digest]`: runs `pg-fwdata` over a FieldWorks project file and writes the snapshot only when its import provenance has no fatal issue; tolerated warnings and snapshot-validation warnings remain visible under separate headings.
 #[allow(clippy::print_stderr, clippy::disallowed_methods)]
 fn run_import(args: &[String]) -> Result<(), String> {
     let cli = cli_args::parse("import", args)?;
@@ -292,15 +293,28 @@ fn run_import(args: &[String]) -> Result<(), String> {
         unreachable!("the parser enforces import's one positional");
     };
     let out_path = cli.value("--out");
+    let digest_only = cli.has("--digest");
+    if digest_only && out_path.is_some() {
+        return Err(cli_error::usage(
+            "--digest writes no snapshot, so it cannot be combined with --out",
+        ));
+    }
 
-    if !pg_load::SourceKind::sniff(std::path::Path::new(fwdata_path)).is_fieldworks() {
+    let kind = pg_load::SourceKind::sniff(std::path::Path::new(fwdata_path));
+    let digests_snapshot = digest_only && kind == pg_load::SourceKind::SnapshotJson;
+    if !kind.is_fieldworks() && !digests_snapshot {
         return Err(format!(
             "import {fwdata_path}: expected a FieldWorks project (.fwdata or .fwbackup)"
         ));
     }
     let read = pg_load::read_snapshot_with_extras(
         std::path::Path::new(fwdata_path),
-        pg_load::ImportDetail::Full,
+        // The digest leaves out provenance, so it needs no more than a lean import.
+        if digest_only {
+            pg_load::ImportDetail::Lean
+        } else {
+            pg_load::ImportDetail::Full
+        },
     )
     .map_err(|e| e.to_string())?;
     let snapshot = read.snapshot;
@@ -319,6 +333,10 @@ fn run_import(args: &[String]) -> Result<(), String> {
     diagnostics_out::record_load(&read.warnings);
     diagnostics_out::record_load(&validate_warnings);
 
+    if digest_only {
+        println!("{}", grammar_digest::DigestReport::new(&snapshot).to_json());
+        return Ok(());
+    }
     match out_path {
         Some(out_path) => {
             fs::write(out_path, snapshot.to_json()).map_err(|e| format!("write {out_path}: {e}"))?
@@ -394,7 +412,7 @@ fn load_grammar_impl(
     capture_metadata: bool,
     stats_request: StatsIdentityRequest,
 ) -> Result<LoadedGrammar, compile_failure::GrammarLoadError> {
-    load_grammar_capturing(path, capture_metadata, stats_request, None)
+    load_grammar_capturing(path, capture_metadata, stats_request, None, None)
 }
 
 pub(crate) fn load_grammar_capturing(
@@ -402,6 +420,7 @@ pub(crate) fn load_grammar_capturing(
     capture_metadata: bool,
     stats_request: StatsIdentityRequest,
     mut capture: Option<&mut ImportCapture>,
+    digest: Option<&mut Option<grammar_digest::DigestReport>>,
 ) -> Result<LoadedGrammar, compile_failure::GrammarLoadError> {
     let kind = pg_load::SourceKind::sniff(std::path::Path::new(path));
     let frozen = stats_request == StatsIdentityRequest::Frozen;
@@ -476,6 +495,9 @@ pub(crate) fn load_grammar_capturing(
                 capture.compiled = Some(compile);
             }
         }
+    }
+    if let Some(digest) = digest {
+        *digest = snapshot.as_ref().map(grammar_digest::DigestReport::new);
     }
     let stats_identity = stats_identity_of(
         stats_request,
@@ -565,8 +587,14 @@ fn load_diagnostic_grammar(
         capture_diagnostic_slots: true,
         ..Default::default()
     };
-    let loaded = load_grammar_capturing(path, true, StatsIdentityRequest::None, Some(&mut capture))
-        .map_err(|error| diagnostic::error("compile", error))?;
+    let loaded = load_grammar_capturing(
+        path,
+        true,
+        StatsIdentityRequest::None,
+        Some(&mut capture),
+        None,
+    )
+    .map_err(|error| diagnostic::error("compile", error))?;
     grammar_health::echo_substrate_report(&loaded.substrate);
     Ok((loaded, capture.diagnostic_slots))
 }

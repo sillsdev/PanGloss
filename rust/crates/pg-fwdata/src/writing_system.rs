@@ -65,6 +65,29 @@ pub(crate) fn from_ldml(tag: &str, ldml: &str) -> WritingSystem {
     }
 }
 
+/// Whether `ldml` is a whole XML document: it parses, has a root element and closes every element it opens, so a truncated file is not one.
+pub(crate) fn is_whole(ldml: &str) -> bool {
+    let mut reader = Reader::from_str(ldml);
+    let mut depth = 0usize;
+    let mut rooted = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(_)) => {
+                depth += 1;
+                rooted = true;
+            }
+            Ok(Event::End(_)) => match depth.checked_sub(1) {
+                Some(outer) => depth = outer,
+                None => return false,
+            },
+            Ok(Event::Empty(_)) => rooted = true,
+            Ok(Event::Eof) => return rooted && depth == 0,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    }
+}
+
 /// `special`, `font`, `orientation` and `characterOrder` are read with `NonAltElement(s)` (LdmlDataMapper.cs:334, 445, 730-731).
 fn skips_alt(path: &[String], name: &str) -> bool {
     match name {

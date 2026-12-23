@@ -154,8 +154,13 @@ fn import_file_with(path: &Path, lean: bool) -> Result<(Snapshot, ImportReport),
         extract::wordform_spellings(&graph, &snapshot.project.vernacular_writing_systems);
     warnings.extend(spelling_warnings);
     let (ldml, ldml_warning) = read_sibling_writing_system_store(path);
-    fwbackup::apply_ldml(&mut snapshot, &ldml);
-    warnings.extend(ldml_warning);
+    fwbackup::apply_writing_system_store(
+        &mut snapshot,
+        &ldml,
+        ldml_warning,
+        &filename_stem,
+        &mut warnings,
+    );
     Ok((
         snapshot,
         ImportReport {
@@ -189,8 +194,13 @@ pub fn import_file_measured(
         extract::wordform_spellings(&graph, &snapshot.project.vernacular_writing_systems);
     warnings.extend(spelling_warnings);
     let (ldml, ldml_warning) = read_sibling_writing_system_store(path);
-    fwbackup::apply_ldml(&mut snapshot, &ldml);
-    warnings.extend(ldml_warning);
+    fwbackup::apply_writing_system_store(
+        &mut snapshot,
+        &ldml,
+        ldml_warning,
+        &filename_stem,
+        &mut warnings,
+    );
     if let Err(violation) = recorder.check_invariants() {
         panic!("import_file_measured: selection recorder invariant violated: {violation}");
     }

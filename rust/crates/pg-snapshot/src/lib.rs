@@ -192,19 +192,15 @@ impl Snapshot {
     /// new [`ConversionIssue`]) never invalidates the cache the way editing `project`,
     /// `feature_systems`, `phonology`, `morphology`, or `lexicon` does.
     pub fn grammar_hash(&self) -> String {
-        use sha2::{Digest, Sha256};
-        use std::io::Write;
-        let mut hasher = Sha256::new();
-        let mut writer = std::io::BufWriter::new(&mut hasher);
-        serde_json::to_writer_pretty(&mut writer, &GrammarHashInput::from(self))
-            .expect("GrammarHashInput serialization is infallible");
-        writer.flush().expect("hash writer is infallible");
-        drop(writer);
-        hasher
-            .finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect()
+        sha256_of_json(&GrammarHashInput::from(self))
+    }
+
+    /// The identity of the grammar this snapshot holds, as `sha256:<hex>` under [`GRAMMAR_DIGEST_SEMANTICS`]:
+    /// [`Snapshot::grammar_hash`] without `project.name`, so copies of one project under other file names share it.
+    pub fn grammar_digest(&self) -> String {
+        let mut input = GrammarHashInput::from(self);
+        input.project.name = None;
+        format!("sha256:{}", sha256_of_json(&input))
     }
 
     /// A stable hex digest (SHA-256) of the writing-system inputs the import reads into this snapshot: the
@@ -245,6 +241,26 @@ impl Snapshot {
     pub fn validate(&self) -> Vec<Warning> {
         validate::validate(self)
     }
+}
+
+/// Names what [`Snapshot::grammar_digest`] covers; change it whenever equal grammars could stop giving equal digests.
+pub const GRAMMAR_DIGEST_SEMANTICS: &str = "snapshot-grammar-sha256-v1";
+
+/// SHA-256 of `value` as pretty JSON, streamed into the hasher so no second copy of the document is built.
+fn sha256_of_json(value: &impl Serialize) -> String {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+    let mut hasher = Sha256::new();
+    let mut writer = std::io::BufWriter::new(&mut hasher);
+    serde_json::to_writer_pretty(&mut writer, value)
+        .expect("grammar digest input serialization is infallible");
+    writer.flush().expect("hash writer is infallible");
+    drop(writer);
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// `Snapshot`'s exhaustively-destructured semantic-field projection for [`Snapshot::grammar_hash`].
@@ -288,7 +304,8 @@ impl<'a> From<&'a Snapshot> for GrammarHashInput<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ProjectHashInput<'a> {
-    name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<&'a str>,
     vernacular_writing_systems: &'a [String],
     analysis_writing_systems: &'a [String],
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
@@ -305,7 +322,7 @@ impl<'a> From<&'a Project> for ProjectHashInput<'a> {
             writing_systems: _,
         } = project;
         ProjectHashInput {
-            name,
+            name: Some(name),
             vernacular_writing_systems,
             analysis_writing_systems,
             exemplar_characters,

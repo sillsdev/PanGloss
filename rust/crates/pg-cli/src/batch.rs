@@ -19,7 +19,7 @@ use crate::parse_analysis_row::{write_not_parsed_row, write_parse_analysis_row_s
 use crate::{
     batch_facts, batch_limit, batch_query, batch_result_cache, batch_rules, batch_screen,
     batch_stream, cli_args, diagnostic, engine, engine_config, grammar_health,
-    load_diagnostic_grammar, load_grammar_impl, parse_capture_cap, parse_word_mem_cap,
+    load_diagnostic_grammar, load_grammar_capturing, parse_capture_cap, parse_word_mem_cap,
     parse_work_cap, retire, stats_cmd, stats_manifest, LoadedGrammar, LoadedStatsIdentity,
     StatsIdentityRequest, DEFAULT_WORK_CAP,
 };
@@ -612,9 +612,19 @@ fn run_batch_impl(
         } else {
             StatsIdentityRequest::None
         };
-        let loaded = load_grammar_impl(grammar_path, false, stats_request)
-            .map_err(|error| error.into_command_error())?;
+        let mut digest = None;
+        let loaded = load_grammar_capturing(
+            grammar_path,
+            false,
+            stats_request,
+            None,
+            analyses_path_arg.is_some().then_some(&mut digest),
+        )
+        .map_err(|error| error.into_command_error())?;
         grammar_health::echo_substrate_report(&loaded.substrate);
+        if let Some(digest) = digest {
+            grammar_health::echo_note(&format!("GRAMMARDIGEST\t{}", digest.to_json()));
+        }
         loaded
     };
     let LoadedGrammar {
