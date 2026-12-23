@@ -2388,7 +2388,7 @@ function Sync-ConformanceSuite {
     }
     if ($LASTEXITCODE -ne 0) {
         if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
-        return & $fail 'failed' "cloning the suite at $short failed (offline, or the commit is not in $script:ConformanceSuiteUrl): $($out -join ' | ')" $recover
+        return & $fail 'failed' "cloning the suite at $short failed (offline, or the commit is not in $script:ConformanceSuiteUrl); HC_CONFORMANCE_SUITE=<another worktree>/conformance uses a copy you have: $($out -join ' | ')" $recover
     }
     Move-Item -LiteralPath $tmp -Destination $suiteDir
     return [PSCustomObject]@{ Ok = $true; Mode = 'cloned'; Detail = "conformance cloned at $short"; RecoveryCommand = '' }

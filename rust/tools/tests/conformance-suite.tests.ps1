@@ -185,6 +185,7 @@ Test-Case 'an unreachable remote fails with the command to run and leaves no hal
     Assert-Equal 'failed' $r.Mode
     # Join-Path yields backslashes on Windows, so accept either separator.
     Assert-True ($r.RecoveryCommand -match 'rust[\\/]tools[\\/]conformance\.ps1') "recovery command does not name rust/tools/conformance.ps1: $($r.RecoveryCommand)"
+    Assert-True ($r.Detail -match 'HC_CONFORMANCE_SUITE=') "an offline worktree must be told it can use a copy it has: $($r.Detail)"
     Assert-False (Test-Path (Join-Path $root 'conformance')) 'nothing at conformance/'
     Assert-Equal 0 @(Get-ChildItem -Path $root -Filter '.conformance-clone-*' -Force).Count 'no temp clone left behind'
 }
