@@ -95,7 +95,7 @@ store-success-output = false
 store-failure-output = true
 
 # The W5/W6/W9 fuzz sweeps and the conformance-grammar sweep run as one test per seed range (`..._seeds_000_066`, ...). Each prints a `FUZZ_PART` line;
-# the coverage guard job reads those lines from the shards' JUnit reports and checks the whole-sweep floors
+# the coverage guard job reads those lines from the run's JUnit report and checks the whole-sweep floors
 # (rust/tools/fuzz-part-floors.py), so these tests keep their success output.
 [[profile.ci-fst.overrides]]
 filter = 'test(/::the_cascade_agrees_with_plain_hc_on_the_(w[569]_feature_set_seeds_[0-9]{3}_[0-9]{3}|conformance_grammars_(rest_[0-9]{3}_[0-9]{3}|heavy))$/)'

@@ -148,13 +148,13 @@ jobs:
           workspaces: rust
           shared-key: gate-fst
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The version fst-build pins (rust-gates.yml explains why); the archive must be built the way fst-build builds it.
+      # The version rust-gates.yml pins.
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
           tool: nextest@0.9.152
-      - name: build the FST test archive (as fst-build does)
+      - name: build the FST tests (as the FST job does)
         run: >-
-          cargo nextest archive --archive-file "$RUNNER_TEMP/fst.tar.zst" --cargo-profile pg-test-opt --locked
+          cargo nextest run --no-run --cargo-profile pg-test-opt --locked
           -p pg-foma -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen
 
   windows:
