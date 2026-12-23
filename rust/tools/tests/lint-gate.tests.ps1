@@ -42,7 +42,7 @@ Test-Case 'the local clippy gate matches the clippy command CI runs' {
 Test-Case 'check runs clippy and every other cargo mode runs the lint gate first' {
     Assert-True ($pgScript -match "'check'\s*\{\s*#[^\n]*\n\s*\`$cargoArgs = @\(Get-ClippyInvocation") `
         'check mode must build its command from Get-ClippyInvocation'
-    Assert-True ($pgScript -match "\`$Mode -in @\('quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release'\)[^\n]*\n\s*\`$lintArgs = @\(Get-ClippyInvocation") `
+    Assert-True ($pgScript -match "\`$Mode -in @\('build', 'test', 'corpus-test', 'conformance-test', 'release'\)[^\n]*\n\s*\`$lintArgs = @\(Get-ClippyInvocation") `
         'every other cargo mode must set the lint gate'
     Assert-True ($pgScript -match '\$code = \$script:ExitCodeLint') 'a failed lint gate must exit with ExitCodeLint'
 }

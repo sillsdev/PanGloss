@@ -87,7 +87,7 @@ Test-Case 'a lock that stays held past the timeout skips quietly' -LinuxOnly 'se
 Test-Case 'pg.ps1 calls the late restore before cargo work, in compile modes only' {
     $pg = Get-Content -Raw "$PSScriptRoot\..\pg.ps1"
     Assert-True ($pg -match '(?s)Resolve-TargetDir -RustRoot \$rustRoot.*Invoke-LateSeedRestore -RepoRoot \$repoRoot -CustomTarget:\(\[bool\]\$targetDir\)') 'call after target resolution'
-    Assert-True ($pg -match "(?s)Mode -in @\('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release'\)\) \{\s*\`$lateSeedLine") 'mode guard'
+    Assert-True ($pg -match "(?s)Mode -in @\('check', 'build', 'test', 'corpus-test', 'conformance-test', 'release'\)\) \{\s*\`$lateSeedLine") 'mode guard'
     Assert-True ($pg -match '-SeedOverride \$script:PgLateSeedReceipt') 'receipt wired'
 }
 

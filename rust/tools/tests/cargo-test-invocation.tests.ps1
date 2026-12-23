@@ -17,15 +17,6 @@ function Get-LegacyCargoTestInvocation {
 
     $args = @()
     switch ($Mode) {
-        'quick' {
-            if ($UseNextest) {
-                $args += @('nextest', 'run', '--lib', '--bins', '--test-threads', "$TestThreads")
-                if (-not $DebugProfile) { $args += @('--cargo-profile', 'pg-test-opt') }
-            } else {
-                $args += @('test', '--lib', '--bins')
-                if (-not $DebugProfile) { $args += @('--profile', 'pg-test-opt') }
-            }
-        }
         'test' {
             if ($UseNextest) {
                 $args += @('nextest', 'run', '--test-threads', "$TestThreads")
@@ -73,7 +64,7 @@ function Get-LegacyCargoTestInvocation {
     } else {
         $trailing = @()
         if ($Filter) { $trailing += $Filter } elseif ($HarnessModule) { $trailing += "$HarnessModule`::" }
-        if ($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) { $trailing += @('--test-threads', "$TestThreads") }
+        if ($Mode -in @('test', 'corpus-test', 'conformance-test')) { $trailing += @('--test-threads', "$TestThreads") }
         if ($Mode -eq 'corpus-test') { $trailing += @('--nocapture', '--include-ignored') }
         if ($trailing.Count -gt 0) { $args += @('--') + $trailing }
     }
@@ -86,7 +77,7 @@ function Get-LegacyCargoTestInvocation {
 }
 
 Test-Case 'shared cargo test invocation preserves the current argument arrays across the mode matrix' {
-    $modes = @('quick', 'test', 'corpus-test', 'conformance-test')
+    $modes = @('test', 'corpus-test', 'conformance-test')
     $cases = 0
     foreach ($mode in $modes) {
         foreach ($useNextest in @($false, $true)) {
@@ -121,11 +112,11 @@ Test-Case 'shared cargo test invocation preserves the current argument arrays ac
         Assert-Equal ($expected.CargoArgs -join "`0") ($actual.CargoArgs -join "`0") "edge case $($case.Mode)"
         Assert-Equal $expected.RunnerLabel $actual.RunnerLabel "edge runner label $($case.Mode)"
     }
-    Assert-Equal 128 $cases 'the mode × runner × profile × filter × target × harness matrix must be complete'
+    Assert-Equal 96 $cases 'the mode × runner × profile × filter × target × harness matrix must be complete'
 }
 
 Test-Case 'both runners report all failures by default, with cargo flag before the harness separator' {
-    foreach ($mode in @('quick', 'test', 'corpus-test', 'conformance-test')) {
+    foreach ($mode in @('test', 'corpus-test', 'conformance-test')) {
         foreach ($nextest in @($false, $true)) {
             $inv = Get-CargoTestInvocation -Mode $mode -UseNextest:$nextest -DebugProfile:$false -TestThreads 1 -Package pg-parse
             Assert-Contains $inv.CargoArgs '--no-fail-fast' "$mode runner=$nextest must continue after a failure"

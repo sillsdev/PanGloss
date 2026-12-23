@@ -1,25 +1,45 @@
 . "$PSScriptRoot\_test-harness.ps1"
 . "$PSScriptRoot\..\_common.ps1"
 
-function New-Pkg([string]$Name, [string[]]$Deps = @(), [bool]$Lib = $true) {
-    [PSCustomObject]@{ Name = $Name; Dir = "rust/crates/$Name"; HasDoctests = $Lib; Deps = $Deps }
+function New-Pkg([string]$Name, [string[]]$Deps = @(), [string[]]$DevDeps = @()) {
+    [PSCustomObject]@{ Name = $Name; Dir = "rust/crates/$Name"; HasDoctests = $true; Deps = $Deps; DevDeps = $DevDeps }
 }
 $pkgs = @(
     (New-Pkg 'leaf'),
     (New-Pkg 'mid' @('leaf')),
-    (New-Pkg 'top' @('mid') $false),
-    (New-Pkg 'other')
+    (New-Pkg 'top' @('mid')),
+    (New-Pkg 'other'),
+    (New-Pkg 'helper' @() @('other')),
+    (New-Pkg 'pg-conformance-fixtures' @('mid') @('helper'))
 )
 
-Test-Case 'a source change maps to its crate and the crates depending on it' {
-    $s = Get-AffectedScope -ChangedPaths @('rust/crates/mid/src/lib.rs') -Packages $pkgs
+Test-Case 'a change selects its crate and the conformance package built from it, not the crates depending on it' {
+    $s = Get-AffectedScope -ChangedPaths @('rust/crates/leaf/src/lib.rs') -Packages $pkgs
     Assert-False $s.Global 'not global'
-    Assert-Equal 'mid' ($s.Changed -join ',') 'changed'
-    Assert-Equal 'mid,top' ($s.Closure -join ',') 'closure includes dependents only'
+    Assert-Equal 'leaf' ($s.Changed -join ',') 'changed'
+    Assert-Equal 'leaf,pg-conformance-fixtures' ($s.Test -join ',') 'mid and top are left to the merge queue'
+}
+
+Test-Case 'a crate the conformance package is not built from selects only itself' {
+    Assert-Equal 'top' ((Get-AffectedScope -ChangedPaths @('rust/crates/top/src/a.rs') -Packages $pkgs).Test -join ',')
+    Assert-Equal 'other' ((Get-AffectedScope -ChangedPaths @('rust/crates/other/src/a.rs') -Packages $pkgs).Test -join ',') 'a dev-dependency of a dependency is not built into it'
+}
+
+Test-Case 'the conformance package is built from its dev-dependencies too' {
+    Assert-Equal 'helper,pg-conformance-fixtures' ((Get-AffectedScope -ChangedPaths @('rust/crates/helper/src/a.rs') -Packages $pkgs).Test -join ',')
+}
+
+Test-Case 'in this workspace a parser crate reaches conformance and a crate above the parser does not' {
+    $rust = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+    $real = @(Get-WorkspacePackages -RustRoot $rust -RepoRoot (Split-Path -Parent $rust))
+    $built = @(Get-ConformanceCrates -Packages $real)
+    Assert-Contains $built 'pg-rules'
+    Assert-Contains $built 'pg-parse'
+    Assert-False ($built -contains 'pg-service') 'pg-service depends on the parser; the conformance package does not use it'
 }
 
 Test-Case 'a longer crate directory wins over a shorter prefix' {
-    $nested = @($pkgs) + @([PSCustomObject]@{ Name = 'leaf-sub'; Dir = 'rust/crates/leaf/sub'; HasDoctests = $true; Deps = @('leaf') })
+    $nested = @($pkgs) + @([PSCustomObject]@{ Name = 'leaf-sub'; Dir = 'rust/crates/leaf/sub'; HasDoctests = $true; Deps = @('leaf'); DevDeps = @() })
     $s = Get-AffectedScope -ChangedPaths @('rust/crates/leaf/sub/src/x.rs') -Packages $nested
     Assert-Equal 'leaf-sub' ($s.Changed -join ',') 'nested owner'
 }
@@ -47,15 +67,13 @@ Test-Case 'shared paths fall back to the full suite' {
     }
 }
 
-Test-Case 'two changed crates union their dependents' {
-    $s = Get-AffectedScope -ChangedPaths @('rust/crates/other/src/a.rs', 'rust/crates/leaf/Cargo.toml') -Packages $pkgs
-    Assert-Equal 'leaf,other' ($s.Changed -join ',') 'changed'
-    Assert-Equal 'leaf,mid,other,top' ($s.Closure -join ',') 'closure'
-}
-
-Test-Case 'doctest scope takes the package list' {
-    $doc = Get-DoctestInvocation -DebugProfile:$false -TestThreads 2 -Packages @('a', 'b') -ExtraArgs @('-E', 'rdeps(a)')
-    Assert-Equal 'test|--doc|--locked|--profile|pg-test-opt|-p|a|-p|b|--no-fail-fast|--|--test-threads|2' ($doc -join '|') 'args'
+Test-Case 'the selected packages reach both runners as -p arguments' {
+    foreach ($useNextest in @($true, $false)) {
+        $run = Get-CargoTestInvocation -Mode test -UseNextest $useNextest -DebugProfile $false -TestThreads 2 -ExtraArgs @('-p', 'a', '-p', 'b')
+        Assert-True (($run.CargoArgs -join '|') -match '\|-p\|a\|-p\|b') ($run.CargoArgs -join ' ')
+    }
+    $doc = Get-DoctestInvocation -DebugProfile:$false -TestThreads 2 -ExtraArgs @('-p', 'a', '-p', 'b', '--no-tests=warn')
+    Assert-Equal 'test|--doc|--locked|--profile|pg-test-opt|-p|a|-p|b|--no-fail-fast|--|--test-threads|2' ($doc -join '|') 'doctests take the same packages'
 }
 
 Test-Case 'a moved file counts where it left as well as where it arrived' {

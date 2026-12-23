@@ -293,7 +293,7 @@ jobs:
       - name: test-harness consolidation (PowerShell)
         if: ${{ !cancelled() }}
         run: pwsh -NoProfile -File rust/tools/tests/test-harness-consolidation.tests.ps1
-      # Selection soundness: a crate may read another crate's files only when it depends on that crate, or crate-graph selection skips it when the data changes.
+      # Every crate that reads rust/tools/fixtures is in the map pg.ps1 -Affected selects from.
       - name: test-data ownership (PowerShell)
         if: ${{ !cancelled() }}
         run: pwsh -NoProfile -File rust/tools/test-data-ownership.ps1

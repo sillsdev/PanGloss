@@ -443,7 +443,7 @@ function ConvertTo-NextestRunnerArgs {
 }
 
 function Get-WorkspacePackages {
-    <# .DESCRIPTION Workspace members from `cargo metadata`: name, repo-relative dir, whether a library target with doctests exists, and workspace dependency names. #>
+    <# .DESCRIPTION Workspace members from `cargo metadata`: name, repo-relative dir, whether a library target with doctests exists, and the workspace crates it depends on (Deps) and dev-depends on (DevDeps). #>
     param([Parameter(Mandatory)][string]$RustRoot, [Parameter(Mandatory)][string]$RepoRoot)
     $json = & cargo metadata --format-version 1 --no-deps --locked --manifest-path (Join-Path $RustRoot 'Cargo.toml') 2>$null
     if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
@@ -457,7 +457,8 @@ function Get-WorkspacePackages {
             Name   = $pkg.name
             Dir    = $rel
             HasDoctests = [bool]($pkg.targets | Where-Object { ($_.kind -contains 'lib' -or $_.kind -contains 'rlib' -or $_.kind -contains 'proc-macro') -and $_.doctest })
-            Deps   = @($pkg.dependencies | ForEach-Object { $_.name } | Where-Object { $names -contains $_ } | Sort-Object -Unique)
+            Deps   = @($pkg.dependencies | Where-Object { $_.kind -ne 'dev' -and $names -contains $_.name } | ForEach-Object { $_.name } | Sort-Object -Unique)
+            DevDeps = @($pkg.dependencies | Where-Object { $_.kind -eq 'dev' -and $names -contains $_.name } | ForEach-Object { $_.name } | Sort-Object -Unique)
         }
     }
 }
@@ -471,14 +472,32 @@ $script:FixtureReaders = [ordered]@{
     'rust/tools/fixtures/'      = @('pg-cli', 'pg-ffi', 'pg-lexicon', 'pg-rules', 'pg-service', 'pg-wasm')
 }
 
+$script:ConformancePackage = 'pg-conformance-fixtures'
+
+function Get-ConformanceCrates {
+    <# .DESCRIPTION The workspace crates the conformance package is built from: itself, its dependencies and dev-dependencies, and what those depend on. #>
+    param([Parameter(Mandatory)]$Packages)
+    $root = $Packages | Where-Object { $_.Name -eq $script:ConformancePackage }
+    if (-not $root) { return }
+    $seen = @{ $root.Name = $true }
+    $queue = @($root.Deps) + @($root.DevDeps)
+    while ($queue.Count -gt 0) {
+        $name, $queue = $queue
+        if (-not $name -or $seen[$name]) { continue }
+        $seen[$name] = $true
+        $queue = @($queue) + @(($Packages | Where-Object { $_.Name -eq $name }).Deps)
+    }
+    $seen.Keys
+}
+
 function Get-AffectedScope {
     <#
       .DESCRIPTION
       Map repo-relative changed paths to workspace packages. Global = the change can alter any test
       (workspace manifest/lock, toolchain, nextest config, shared fixtures), so the caller runs the
       whole suite. Docs, CI files and PowerShell tooling touch no Rust test and map to nothing.
-      Closure = changed packages plus every workspace package that depends on them (what nextest's
-      rdeps() selects), used to scope doctests.
+      Test = the changed packages, plus the conformance package when it is built from one of them.
+      Crates that depend on a change are not tested locally; the merge queue tests them.
     #>
     param([string[]]$ChangedPaths = @(), [Parameter(Mandatory)]$Packages)
     $globalPrefixes = @('rust/Cargo.toml', 'rust/Cargo.lock', 'rust/rust-toolchain.toml', 'rust/.config/', 'rust/.cargo/', '.cargo/',
@@ -490,7 +509,7 @@ function Get-AffectedScope {
         if (-not $path) { continue }
         foreach ($g in $globalPrefixes) {
             if ($path -eq $g.TrimEnd('/') -or $path.StartsWith($g)) {
-                return [PSCustomObject]@{ Global = $true; Reason = "$path is shared by every crate"; Changed = @(); Closure = @() }
+                return [PSCustomObject]@{ Global = $true; Reason = "$path is shared by every crate"; Changed = @(); Test = @() }
             }
         }
         $owner = $Packages | Where-Object { $path.StartsWith($_.Dir + '/') } | Sort-Object { $_.Dir.Length } -Descending | Select-Object -First 1
@@ -499,18 +518,12 @@ function Get-AffectedScope {
         if ($fixtureOwners.Count -gt 0) { foreach ($n in $fixtureOwners) { $changed[$n] = $true }; continue }
         if ($inert | Where-Object { $path.StartsWith($_) }) { continue }
         if ($path.StartsWith('rust/')) {
-            return [PSCustomObject]@{ Global = $true; Reason = "$path is under rust/ but belongs to no crate"; Changed = @(); Closure = @() }
+            return [PSCustomObject]@{ Global = $true; Reason = "$path is under rust/ but belongs to no crate"; Changed = @(); Test = @() }
         }
     }
-    $closure = @{}
-    foreach ($n in $changed.Keys) { $closure[$n] = $true }
-    do {
-        $grew = $false
-        foreach ($pkg in $Packages) {
-            if (-not $closure[$pkg.Name] -and ($pkg.Deps | Where-Object { $closure[$_] })) { $closure[$pkg.Name] = $true; $grew = $true }
-        }
-    } while ($grew)
-    [PSCustomObject]@{ Global = $false; Reason = ''; Changed = @($changed.Keys | Sort-Object); Closure = @($closure.Keys | Sort-Object) }
+    $test = @($changed.Keys)
+    if (@(Get-ConformanceCrates -Packages $Packages | Where-Object { $changed[$_] }).Count -gt 0) { $test += $script:ConformancePackage }
+    [PSCustomObject]@{ Global = $false; Reason = ''; Changed = @($changed.Keys | Sort-Object); Test = @($test | Sort-Object -Unique) }
 }
 
 function Get-ChangedPaths {
@@ -556,7 +569,6 @@ function Get-DoctestInvocation {
         [Parameter(Mandatory)][bool]$DebugProfile,
         [Parameter(Mandatory)][int]$TestThreads,
         [string]$Package = '',
-        [string[]]$Packages = @(),
         [string]$Filter = '',
         [bool]$FailFast = $false,
         [string[]]$ExtraArgs = @(),
@@ -565,8 +577,7 @@ function Get-DoctestInvocation {
     $testProfile = if ($script:TestOptProfile) { $script:TestOptProfile } else { 'pg-test-opt' }
     $cargoArgs = @('test', '--doc', '--locked')
     if (-not $DebugProfile) { $cargoArgs += @('--profile', $testProfile) }
-    $named = @(Get-ExplicitPackageNames -Package $Package -ExtraArgs $ExtraArgs) + @($Packages)
-    $named = @($named | Select-Object -Unique)
+    $named = @(Get-ExplicitPackageNames -Package $Package -ExtraArgs $ExtraArgs)
     $droppedNoDocs = @()
     if ($null -ne $WorkspacePackages) {
         # Only a name known to be a workspace package without doctests is dropped; globs and name@version specs pass through.
@@ -604,7 +615,7 @@ function Get-DoctestInvocation {
 
 function Get-CargoTestInvocation {
     param(
-        [ValidateSet('quick', 'test', 'corpus-test', 'conformance-test')][Parameter(Mandatory)][string]$Mode,
+        [ValidateSet('test', 'corpus-test', 'conformance-test')][Parameter(Mandatory)][string]$Mode,
         [Parameter(Mandatory)][bool]$UseNextest,
         [Parameter(Mandatory)][bool]$DebugProfile,
         [Parameter(Mandatory)][int]$TestThreads,
@@ -619,15 +630,6 @@ function Get-CargoTestInvocation {
     $cargoArgs = @()
     $testProfile = if ($script:TestOptProfile) { $script:TestOptProfile } else { 'pg-test-opt' }
     switch ($Mode) {
-        'quick' {
-            if ($UseNextest) {
-                $cargoArgs += @('nextest', 'run', '--lib', '--bins', '--test-threads', "$TestThreads")
-                if (-not $DebugProfile) { $cargoArgs += @('--cargo-profile', $testProfile) }
-            } else {
-                $cargoArgs += @('test', '--lib', '--bins')
-                if (-not $DebugProfile) { $cargoArgs += @('--profile', $testProfile) }
-            }
-        }
         'test' {
             if ($UseNextest) {
                 $cargoArgs += @('nextest', 'run', '--test-threads', "$TestThreads")
@@ -691,7 +693,7 @@ function Get-CargoTestInvocation {
     } else {
         $trailing = @()
         if ($Filter) { $trailing += $Filter } elseif ($HarnessModule) { $trailing += "$HarnessModule`::" }
-        if ($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) { $trailing += @('--test-threads', "$TestThreads") }
+        if ($Mode -in @('test', 'corpus-test', 'conformance-test')) { $trailing += @('--test-threads', "$TestThreads") }
         if ($Mode -eq 'corpus-test') {
             $trailing += '--nocapture'
             $trailing += '--include-ignored'
@@ -777,7 +779,7 @@ function Test-FreshBuildTree {
     return $fresh
 }
 
-$script:LocalProfileModes = @('check', 'quick', 'test', 'corpus-test', 'conformance-test')
+$script:LocalProfileModes = @('check', 'test', 'corpus-test', 'conformance-test')
 
 function Get-PgTestProfile {
     <#
