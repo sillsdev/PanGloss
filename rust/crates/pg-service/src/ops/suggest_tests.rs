@@ -1,8 +1,43 @@
 //! Unit tests of `suggest`.
 
-thread_local! {
-    /// Letters a test adds to the alphabet, as a project's exemplar characters would.
-    pub(super) static EXTRA_LETTERS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+/// Each grammar slot keeps its own edit alphabet, on the cached path the product runs.
+#[test]
+fn each_grammar_slot_edits_with_its_own_letters() {
+    use std::{collections::HashSet, sync::Arc};
+
+    use crate::{GrammarInput, GrammarSource, LoadReport, Session};
+
+    const XML: &str = include_str!("../../../../tools/fixtures/supplied-lexicon-host-smoke.xml");
+    let input = |tag: &str, letter: &str| GrammarInput {
+        grammar: Arc::new(pg_grammar::load(XML).expect("fixture grammar loads")),
+        source: GrammarSource {
+            semantic_hash: tag.repeat(16),
+            writing_system_digest: None,
+        },
+        config: pg_parse::EngineConfig::cli(),
+        report: LoadReport {
+            metadata: crate::rich_trace::TraceMetadata {
+                vernacular_writing_systems: vec![tag.to_string()],
+                exemplar_characters: vec![letter.to_string()],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        language_override: None,
+    };
+    let session = Session::open_multi(vec![input("qaa", "q"), input("qab", "x")]).unwrap();
+    // Both slots, twice, so the second answer comes from the cache.
+    for (slot, own, other) in [(0, 'q', 'x'), (1, 'x', 'q'), (0, 'q', 'x'), (1, 'x', 'q')] {
+        let edits = crate::candidates::tier1("a", session.alphabet_of(slot), &mut HashSet::new());
+        assert!(
+            edits.iter().any(|w| w.contains(own)),
+            "slot {slot}: {edits:?}"
+        );
+        assert!(
+            !edits.iter().any(|w| w.contains(other)),
+            "slot {slot}: {edits:?}"
+        );
+    }
 }
 
 #[test]
@@ -371,7 +406,7 @@ mod screen {
     }
 
     fn alphabet(session: &Session) -> crate::candidates::Alphabet {
-        super::super::alphabet_of(session).into_owned()
+        super::super::alphabet_of(session)
     }
 
     #[test]
