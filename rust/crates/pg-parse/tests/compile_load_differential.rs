@@ -18,7 +18,7 @@ use pg_parse::{Morpher, ParseOptions, WordAnalysis};
 /// The hand-written grammar.xml inserts an affix without the `+` that `compile`, like `HCLoader`, puts beside it.
 const BOUNDARY: &str = "grammar.xml omits the affix boundary `+`";
 
-/// `(project, kind)` to the cause of a disagreement still open. A `boundaries` row hides no other difference: a word differing in more counts as `readings`.
+/// `(project, kind)` to the cause of a disagreement still open. A `boundaries` or `gloss-case` row hides no other difference: a word differing in more counts as `readings`.
 const KNOWN_DISAGREEMENTS: &[(&str, &str, &str)] = &[
     (
         "machine:edge-cases/adhoc-prohibition-affix-environment-copies/fieldworks",
@@ -92,8 +92,8 @@ const KNOWN_DISAGREEMENTS: &[(&str, &str, &str)] = &[
     ),
     (
         "machine:edge-cases/fw-metathesis-switch-indices/fieldworks",
-        "readings:6-words",
-        "the fixture's grammar.xml glosses the root `r0`, its project.fwdata `R0`",
+        "gloss-case:6-words",
+        "the fixture's grammar.xml writes every gloss in lower case (`r0`, `r1`, `r2`, `a`), its project.fwdata in upper",
     ),
 ];
 
@@ -280,6 +280,18 @@ fn without_boundaries(parsed: &Parsed) -> Parsed {
     out
 }
 
+/// `parsed` with every gloss in lower case.
+fn without_gloss_case(parsed: &Parsed) -> Parsed {
+    let mut out = parsed.clone();
+    for reading in &mut out.readings {
+        for (gloss, _) in &mut reading.morphs {
+            *gloss = gloss.to_lowercase();
+        }
+    }
+    out.readings.sort();
+    out
+}
+
 fn parses(grammar: &Arc<Grammar>, words: &[String]) -> Vec<Parsed> {
     let morpher = Morpher::new(Arc::clone(grammar), usize::MAX);
     words
@@ -353,7 +365,7 @@ fn disagreements(pair: &Pair) -> Vec<String> {
 
 /// The kinds in which two builders' answers for one word list differ, each with its number of words.
 fn word_disagreements(compiled: &[Parsed], loaded: &[Parsed]) -> Vec<String> {
-    let mut words = [0usize; 5];
+    let mut words = [0usize; 6];
     for (x, y) in compiled.iter().zip(loaded).filter(|(x, y)| x != y) {
         let kind = if x.invalid_shape && !y.invalid_shape {
             0
@@ -363,8 +375,10 @@ fn word_disagreements(compiled: &[Parsed], loaded: &[Parsed]) -> Vec<String> {
             2
         } else if without_boundaries(x) == without_boundaries(y) {
             3
-        } else {
+        } else if without_gloss_case(x) == without_gloss_case(y) {
             4
+        } else {
+            5
         };
         words[kind] += 1;
     }
@@ -373,6 +387,7 @@ fn word_disagreements(compiled: &[Parsed], loaded: &[Parsed]) -> Vec<String> {
         "parse-count",
         "capped",
         "boundaries",
+        "gloss-case",
         "readings",
     ]
     .iter()
@@ -419,6 +434,11 @@ fn a_changed_reading_is_reported_though_the_count_is_the_same() {
     assert_eq!(report(bounded.clone()), ["boundaries:1-words"]);
     bounded.readings[0].morphs[1].0 = "PST".into();
     assert_eq!(report(bounded), ["readings:1-words"]);
+    let mut recased = base.clone();
+    recased.readings[0].morphs[0].0 = "DOG".into();
+    assert_eq!(report(recased.clone()), ["gloss-case:1-words"]);
+    recased.readings[0].morphs[1].1 = "da".into();
+    assert_eq!(report(recased), ["readings:1-words"]);
     assert_eq!(sorted_classes("a[u(ch)b]?[nk]"), "a[(ch)bu]?[kn]");
     let mut cut = base.clone();
     cut.capped[0] = true;
