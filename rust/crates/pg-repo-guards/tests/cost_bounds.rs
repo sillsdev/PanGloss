@@ -16,9 +16,6 @@ const TABLE: &str = "
     product feature | screen 3
     product feature | screen-runtime 1
     programs | pg-cli 2
-    programs | pg-fst 3
-    programs | pg-parse 4
-    programs | pg-rules 5
     script kLOC | rust/tools 33
     tests in two places | pg-cli 1
     tests in two places | pg-service 1
@@ -28,7 +25,6 @@ const TABLE: &str = "
     untested program | pg-conformance-adapter 1
     upward test use | pg-grammar -> pg-conformance-fixtures 1
     upward test use | pg-parse -> pg-conformance-fixtures 1
-    upward test use | pg-parse -> pg-xample-oracle 1
     upward test use | pg-rules -> pg-conformance-fixtures 1
     upward test use | pg-rules -> pg-parse 1
 ";

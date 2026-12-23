@@ -1100,7 +1100,7 @@ if ($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) {
     }
     if ($Mode -ne 'check') {
         if ($Package) { $cargoArgs += @('-p', $Package) }
-        if ($TestTarget) { $cargoArgs += @('--test', $TestTarget) }
+        if ($TestTarget -eq 'lib') { $cargoArgs += '--lib' } elseif ($TestTarget) { $cargoArgs += @('--test', $TestTarget) }
         if ($ExtraArgs) { $cargoArgs += $ExtraArgs }
     }
 }

@@ -2,9 +2,6 @@
 
 use pg_fst::{CompileInput, CompileNode, Fst, Segment, Transduce};
 
-#[global_allocator]
-static ALLOC: pg_cost::CountingAllocator = pg_cost::CountingAllocator::SYSTEM;
-
 const A: u64 = 0b01;
 const B: u64 = 0b10;
 
@@ -58,6 +55,7 @@ fn cost(fst: &Fst, segs: &[Segment]) -> u64 {
 
 #[test]
 fn a_word_costs_the_same_alone_as_after_another_word() {
+    crate::integration::require_one_process_per_test();
     pg_cost::enable().expect("the counting allocator is installed");
     let alone = cost(&compound(), &word(9));
     let after = {
@@ -80,6 +78,7 @@ fn a_word_costs_the_same_alone_as_after_another_word() {
 /// The first member's close arcs are built with the automaton: the first masked word is not charged for them.
 #[test]
 fn a_masked_word_costs_the_same_alone_as_after_another_word() {
+    crate::integration::require_one_process_per_test();
     pg_cost::enable().expect("the counting allocator is installed");
     let ends = |len: usize| -> Vec<bool> { (0..=len).map(|e| e % 2 == 0).collect() };
     // Asked on a separate automaton: asking the one measured would build a lazy table before the first word.

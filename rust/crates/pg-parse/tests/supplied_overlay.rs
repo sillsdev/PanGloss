@@ -242,8 +242,10 @@ fn supplied_roots_participate_as_compound_heads_and_non_heads() {
     );
     let m = Morpher::new_with_overlay(g.clone(), 100_000, overlay.clone());
     // With ordinary lookup disabled, RootIndex rows come from non-head resolution.
-    let mut guess_only = ParseOptions::default();
-    guess_only.guess_only = true;
+    let guess_only = ParseOptions {
+        guess_only: true,
+        ..Default::default()
+    };
     let (_, non_head_rows) = {
         let stats = m.stats_collector();
         let out = m

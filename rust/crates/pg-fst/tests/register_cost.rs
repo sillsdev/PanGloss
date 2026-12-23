@@ -2,9 +2,6 @@
 
 use pg_fst::{CompileInput, CompileNode, Segment, Transduce};
 
-#[global_allocator]
-static ALLOC: pg_cost::CountingAllocator = pg_cost::CountingAllocator::SYSTEM;
-
 fn seg(bit: u64) -> Segment {
     Segment::new(vec![1u64 << bit])
 }
@@ -34,6 +31,7 @@ fn traversing_with_registers_counts_copies_only_once_enabled() {
     assert!(pg_cost::Meter::start().is_none(), "counting starts off");
     run();
 
+    crate::integration::require_one_process_per_test();
     pg_cost::enable().expect("this binary installs the counting allocator");
     let meter = pg_cost::Meter::start().expect("counting is on");
     run();

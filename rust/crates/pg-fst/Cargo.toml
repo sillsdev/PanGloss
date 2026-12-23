@@ -15,19 +15,6 @@ rustc-hash.workspace = true
 smallvec.workspace = true
 web-time.workspace = true
 
-[[test]]
-name = "fst_tests"
-path = "tests/harnesses/fst_tests.rs"
-
-# Each installs a counting `#[global_allocator]` and enables process-wide cost metering, so each keeps its own process.
-[[test]]
-name = "register_cost"
-path = "tests/register_cost.rs"
-
-[[test]]
-name = "cost_order_independent"
-path = "tests/cost_order_independent.rs"
-
 # Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
 [lints]
 workspace = true

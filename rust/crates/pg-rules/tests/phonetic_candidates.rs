@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use pg_rules::phonetic_candidates::{mixed, PhoneticGenerator, ONE_CHANGE_CAP, TWO_CHANGE_CAP};
 use pg_rules::phonetic_pairs::{derive_phonetic_pairs, PairSource};
 
-use crate::phonetic_pairs::{grammar_xml, rule, seg, LETTERS};
+use super::phonetic_pairs::{grammar_xml, rule, seg, LETTERS};
 
 fn generator(
     segments: &[(&str, &[&str])],
