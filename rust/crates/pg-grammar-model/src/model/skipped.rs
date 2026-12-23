@@ -18,21 +18,6 @@ fn parse_part_kind(s: &str) -> Result<&'static str, String> {
     }
 }
 
-fn parse_compound_options(raw: Vec<String>) -> Result<Vec<&'static str>, String> {
-    const KNOWN: &[&str] = &[
-        "inflectBeforeCompounding (FieldWorks LT-22721)",
-        "deriveBeforeCompounding (proposal, sillsdev/machine#676)",
-    ];
-    let mut out = Vec::with_capacity(raw.len());
-    for item in raw {
-        let Some(&static_item) = KNOWN.iter().find(|&&k| k == item) else {
-            return Err(format!("unknown skipped compound option {item:?}"));
-        };
-        out.push(static_item);
-    }
-    Ok(out)
-}
-
 /// A natural class dropped whole because the definition of one of its members was skipped for a duplicate representation (HCLoader `TryLoadNaturalClass`); `definition_xml_id` is the first such member.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkippedClassMember {
@@ -90,33 +75,6 @@ impl<'de> Deserialize<'de> for SkippedAllomorphPart {
             kind: parse_part_kind(&wire.kind).map_err(de::Error::custom)?,
             xml_id: wire.xml_id,
             referenced_xml_id: wire.referenced_xml_id,
-        })
-    }
-}
-
-/// A compound rule's before-compounding option an HC XML load dropped because the engine does not honour it yet (PanGloss #905, docs/divergences/143); the rule loads with it off, as hc.dll would run it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SkippedCompoundOption {
-    /// XML id of the compound rule.
-    pub rule_xml_id: String,
-    pub rule_name: Option<String>,
-    /// The option attribute(s) that were set, named for the warning.
-    pub options: Vec<&'static str>,
-}
-
-impl<'de> Deserialize<'de> for SkippedCompoundOption {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        struct Wire {
-            rule_xml_id: String,
-            rule_name: Option<String>,
-            options: Vec<String>,
-        }
-        let wire = Wire::deserialize(d)?;
-        Ok(Self {
-            rule_xml_id: wire.rule_xml_id,
-            rule_name: wire.rule_name,
-            options: parse_compound_options(wire.options).map_err(de::Error::custom)?,
         })
     }
 }

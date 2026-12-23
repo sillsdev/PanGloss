@@ -1,3 +1,4 @@
+use super::affixed_non_head::rule_takes_affixed_non_head;
 use super::analysis_affix::AnalysisLhs;
 use super::analysis_compound::pattern_min_segments;
 use super::analysis_syntactic::{compound_gate, observed_syn_unifiable};
@@ -122,6 +123,10 @@ pub(super) fn non_head_prefix_walk<'f>(
     recorded: bool,
 ) -> Option<NonHeadPrefix<'f>> {
     let filter = root_filter?;
+    // The walk answers only "is a bare root here"; an affixed first member is no bare root, so the rule gets the per-split search.
+    if rule_takes_affixed_non_head(rule) {
+        return None;
+    }
     if !rule.subrules.iter().any(|sr| {
         sr.non_head_lhs.len() == 1
             && matches!(
@@ -292,7 +297,7 @@ pub(super) fn resolve_found_non_head_roots(
 }
 
 /// The resolved non-head `Word` for one lexicon root allomorph.
-fn lexicon_non_head_word(
+pub(super) fn lexicon_non_head_word(
     g: &Grammar,
     entry: &LexEntryDef,
     allo_id: AllomorphId,

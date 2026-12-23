@@ -2359,9 +2359,9 @@ fn reads_the_catalog_source_id_of_a_part_of_speech_and_none_when_absent() {
     assert_eq!(id_of("Verb"), None);
 }
 
-/// Motif writes the before-compounding options beside `maxApps`; an import reads them and the compiler loads the grammar and warns that the option is not honoured yet (#905).
+/// Motif writes the before-compounding options beside `maxApps`; an import reads them and the compiled rule carries them (#905).
 #[test]
-fn imported_inflect_before_compounding_loads_with_the_named_warning() {
+fn imported_inflect_before_compounding_reaches_the_compiled_rule() {
     use pg_snapshot::{CompoundConstituentRequirement, CompoundOutcome, CompoundRule};
     let rule_guid = "00000000-0000-0000-0000-0000000000c1";
     let dir = tempfile::tempdir().unwrap();
@@ -2400,18 +2400,18 @@ fn imported_inflect_before_compounding_loads_with_the_named_warning() {
             right: CompoundConstituentRequirement::default(),
             overriding: CompoundOutcome::default(),
         });
-    let (_grammar, warnings) = compile_grammar(&snapshot).expect("still loads");
-    let named: Vec<_> = warnings
+    let (grammar, _warnings) = compile_grammar(&snapshot).expect("loads");
+    let flags: Vec<_> = grammar
+        .mrules
         .iter()
-        .filter(|w| w.code == "grammar.compound-rule.before-compounding-not-honoured")
+        .filter_map(|r| match r {
+            pg_grammar::model::MorphRuleDef::Compounding(c)
+                if c.name.as_deref() == Some("Invented") =>
+            {
+                Some((c.inflect_before_compounding, c.derive_before_compounding))
+            }
+            _ => None,
+        })
         .collect();
-    assert_eq!(named.len(), 1, "{warnings:?}");
-    let text = named[0].message.clone();
-    assert!(
-        text.contains("Invented")
-            && text.contains("inflectBeforeCompounding")
-            && text.contains("#905"),
-        "{text}"
-    );
-    assert!(!text.contains("deriveBeforeCompounding"), "{text}");
+    assert_eq!(flags, [(true, false)]);
 }

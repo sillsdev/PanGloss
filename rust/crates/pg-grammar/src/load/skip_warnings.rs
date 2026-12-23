@@ -46,17 +46,6 @@ pub fn char_def_skip_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
             ),
         )
     }));
-    warnings.extend(grammar.skipped_compound_options.iter().map(|o| {
-        pg_snapshot::Warning::new(
-            ImportWarningCode::CompoundBeforeCompoundingNotHonoured,
-            format!(
-                "compound rule '{}' sets {}, which this build does not honour yet, so the rule loads with the option off (#905, divergence 143)",
-                o.rule_name.as_deref().unwrap_or(&o.rule_xml_id),
-                o.options.join(" and ")
-            ),
-        )
-        .with_subject(xml_subject(pg_snapshot::FwClass::MoCompoundRule, &o.rule_xml_id))
-    }));
     let mut per_rule: HashMap<&str, usize> = HashMap::new();
     warnings.extend(grammar.skipped_pattern_nodes.iter().map(|n| {
         let ordinal = per_rule.entry(n.rule_xml_id.as_str()).or_insert(0);

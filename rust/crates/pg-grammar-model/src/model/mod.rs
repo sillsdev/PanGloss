@@ -65,9 +65,7 @@ pub use phon_rules::{
     Dir, MetathesisRuleDef, PhonRuleDef, RewriteMode, RewriteRuleDef, RewriteSubruleDef,
     SkippedPhonRule,
 };
-pub use skipped::{
-    SkippedAllomorphPart, SkippedClassMember, SkippedCompoundOption, SkippedPatternNode,
-};
+pub use skipped::{SkippedAllomorphPart, SkippedClassMember, SkippedPatternNode};
 pub use syn_features::{SynFeature, SynFeatureKind};
 pub use templates::{AffixTemplateDef, SlotDef, TemplateSlotZone};
 

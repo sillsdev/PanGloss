@@ -1,0 +1,54 @@
+# PanGloss-authored rows (see STAGING.md): hc.dll reads no inflectBeforeCompounding option, so the first six words parse here only.
+language: CompoundAffixedNonheadInflectBefore
+requires: []
+words:
+  - word: mkal-mtum
+    note: "Detecting word: the non-head carries a class prefix from the non-final template; parses only with the rule option on (PanGloss, divergence 143)."
+    parses:
+      - signature: "NCA+KAL+CMPA+TUM|mkal-mtum"
+        rules: ["cr1", "rA", "rcA"]
+  - word: mtum-mkal
+    note: "Detecting word: the non-head carries a class prefix from the non-final template; parses only with the rule option on (PanGloss, divergence 143)."
+    parses:
+      - signature: "NCA+TUM+CMPA+KAL|mtum-mkal"
+        rules: ["cr1", "rA", "rcA"]
+  - word: mtum-mtum
+    note: "Detecting word: the non-head carries a class prefix from the non-final template; parses only with the rule option on (PanGloss, divergence 143)."
+    parses:
+      - signature: "NCA+TUM+CMPA|mtum-mtum"
+        rules: ["cr1", "rA", "rcA"]
+  - word: mtum-nsop
+    note: "Detecting word: the non-head carries a class prefix from the non-final template; parses only with the rule option on (PanGloss, divergence 143)."
+    parses:
+      - signature: "NCA+TUM+CMPB+SOP|mtum-nsop"
+        rules: ["cr1", "rA", "rcB"]
+  - word: nsop-mtum
+    note: "Detecting word: the non-head carries a class prefix from the non-final template; parses only with the rule option on (PanGloss, divergence 143)."
+    parses:
+      - signature: "NCB+SOP+CMPA+TUM|nsop-mtum"
+        rules: ["cr1", "rB", "rcA"]
+  - word: nsop-nsop
+    note: "Detecting word: the non-head carries a class prefix from the non-final template; parses only with the rule option on (PanGloss, divergence 143)."
+    parses:
+      - signature: "NCB+SOP+CMPB|nsop-nsop"
+        rules: ["cr1", "rB", "rcB"]
+  - word: mtum
+    note: "Control: parses with or without the option."
+    parses:
+      - signature: "NCA+TUM|mtum"
+        rules: ["rA"]
+  - word: nsop
+    note: "Control: parses with or without the option."
+    parses:
+      - signature: "NCB+SOP|nsop"
+        rules: ["rB"]
+  - word: mkal-tum
+    note: "Control: parses with or without the option."
+    parses:
+      - signature: "NCA+KAL+TUM|mkal-tum"
+        rules: ["cr1", "rA"]
+  - word: nsop-tum
+    note: "Control: parses with or without the option."
+    parses:
+      - signature: "NCB+SOP+TUM|nsop-tum"
+        rules: ["cr1", "rB"]

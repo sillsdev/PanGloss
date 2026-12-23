@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+  <Language>
+    <Name>CompoundGenitiveFirstMemberInvented</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+    <HeadFeatures><SymbolicFeature id="featCase"><Name>case</Name><Symbols><Symbol id="symNom">nom</Symbol><Symbol id="symGen">gen</Symbol></Symbols></SymbolicFeature></HeadFeatures>
+    <MorphologicalPhonologicalRuleFeatures>
+      <MorphologicalPhonologicalRuleFeature id="mA">classA</MorphologicalPhonologicalRuleFeature>
+      <MorphologicalPhonologicalRuleFeature id="mB">classB</MorphologicalPhonologicalRuleFeature>
+      <MorphologicalPhonologicalRuleFeature id="mC">classC</MorphologicalPhonologicalRuleFeature>
+      <MorphologicalPhonologicalRuleFeatureGroup matchType="any" outputType="overwrite" features="mA mB mC"><Name>inflClasses</Name></MorphologicalPhonologicalRuleFeatureGroup>
+    </MorphologicalPhonologicalRuleFeatures>
+    <StemNames><StemName id="snGen" partsOfSpeech="posN"><Name>gen</Name><Regions><Region><AssignedHeadFeatures><FeatureValue feature="featCase" symbolValues="symGen" /></AssignedHeadFeatures></Region></Regions></StemName></StemNames>
+    <CharacterDefinitionTable id="table1">
+      <Name>Main</Name>
+      <SegmentDefinitions><SegmentDefinition id="ca"><Representations><Representation>a</Representation></Representations></SegmentDefinition><SegmentDefinition id="cb"><Representations><Representation>b</Representation></Representations></SegmentDefinition><SegmentDefinition id="cd"><Representations><Representation>d</Representation></Representations></SegmentDefinition><SegmentDefinition id="ci"><Representations><Representation>i</Representation></Representations></SegmentDefinition><SegmentDefinition id="ck"><Representations><Representation>k</Representation></Representations></SegmentDefinition><SegmentDefinition id="cl"><Representations><Representation>l</Representation></Representations></SegmentDefinition><SegmentDefinition id="cm"><Representations><Representation>m</Representation></Representations></SegmentDefinition><SegmentDefinition id="cn"><Representations><Representation>n</Representation></Representations></SegmentDefinition><SegmentDefinition id="co"><Representations><Representation>o</Representation></Representations></SegmentDefinition><SegmentDefinition id="cr"><Representations><Representation>r</Representation></Representations></SegmentDefinition><SegmentDefinition id="cs"><Representations><Representation>s</Representation></Representations></SegmentDefinition><SegmentDefinition id="ct"><Representations><Representation>t</Representation></Representations></SegmentDefinition><SegmentDefinition id="cu"><Representations><Representation>u</Representation></Representations></SegmentDefinition><SegmentDefinition id="cv"><Representations><Representation>v</Representation></Representations></SegmentDefinition></SegmentDefinitions><BoundaryDefinitions><BoundaryDefinition id="bnd"><Representations><Representation>+</Representation></Representations></BoundaryDefinition><BoundaryDefinition id="bnull"><Representations><Representation>^0</Representation><Representation>*0</Representation><Representation>&amp;0</Representation><Representation>∅</Representation></Representations></BoundaryDefinition></BoundaryDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="table1" morphologicalRuleOrder="unordered" morphologicalRules="cr1">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <CompoundingRule id="cr1" headPartsOfSpeech="posN" nonHeadPartsOfSpeech="posN" outputPartOfSpeech="posN">
+            <Name>NN</Name>
+            <CompoundingSubrules>
+              <CompoundingSubrule>
+                <HeadMorphologicalInput><PhoneticSequence id="h0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+                <NonHeadMorphologicalInput><PhoneticSequence id="n0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="n0" /><InsertSegments><PhoneticShape>+</PhoneticShape></InsertSegments><CopyFromInput index="h0" /></MorphologicalOutput>
+              </CompoundingSubrule>
+            </CompoundingSubrules>
+          </CompoundingRule>
+          <MorphologicalRule id="gS" requiredPartsOfSpeech="posN">
+            <Name>gS</Name>
+            <RequiredHeadFeatures><FeatureValue feature="featCase" symbolValues="symGen" /></RequiredHeadFeatures>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="s_gS">
+                <MorphologicalInput requiredMPRFeatures="mA"><PhoneticSequence id="st_gS"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="st_gS" /><InsertSegments><PhoneticShape>+s</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>GEN</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="gAr" requiredPartsOfSpeech="posN">
+            <Name>gAr</Name>
+            <RequiredHeadFeatures><FeatureValue feature="featCase" symbolValues="symGen" /></RequiredHeadFeatures>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="s_gAr">
+                <MorphologicalInput requiredMPRFeatures="mB"><PhoneticSequence id="st_gAr"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="st_gAr" /><InsertSegments><PhoneticShape>+ar</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>GEN</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="gZero" requiredPartsOfSpeech="posN">
+            <Name>gZero</Name>
+            <RequiredHeadFeatures><FeatureValue feature="featCase" symbolValues="symGen" /></RequiredHeadFeatures>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="s_gZero">
+                <MorphologicalInput requiredMPRFeatures="mC"><PhoneticSequence id="st_gZero"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="st_gZero" /><InsertSegments><PhoneticShape>+^0</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>GEN</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="dat" requiredPartsOfSpeech="posN">
+            <Name>dat</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="s_dat">
+                <MorphologicalInput><PhoneticSequence id="st_dat"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="st_dat" /><InsertSegments><PhoneticShape>+i</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>DAT</MorphemeId>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <AffixTemplates>
+          <AffixTemplate requiredPartsOfSpeech="posN"><Name>Head</Name><Slot morphologicalRules="dat" optional="true"><Name>case</Name></Slot></AffixTemplate>
+          <AffixTemplate requiredPartsOfSpeech="posN" final="false"><Name>FirstMember</Name><Slot morphologicalRules="gS gAr gZero"><Name>genitive</Name></Slot></AffixTemplate>
+        </AffixTemplates>
+        <LexicalEntries>
+          <LexicalEntry id="bal" partOfSpeech="posN" ruleFeatures="mA"><Allomorphs><Allomorph id="bal0"><PhoneticShape>bal</PhoneticShape></Allomorph></Allomorphs><MorphemeId>BAL</MorphemeId></LexicalEntry>
+          <LexicalEntry id="dum" partOfSpeech="posN" ruleFeatures="mB"><Allomorphs><Allomorph id="dum0"><PhoneticShape>dum</PhoneticShape></Allomorph></Allomorphs><MorphemeId>DUM</MorphemeId></LexicalEntry>
+          <LexicalEntry id="sal" partOfSpeech="posN" ruleFeatures="mC"><Allomorphs><Allomorph id="sal0"><PhoneticShape>sal</PhoneticShape></Allomorph></Allomorphs><MorphemeId>SAL</MorphemeId></LexicalEntry>
+          <LexicalEntry id="vard" partOfSpeech="posN" ruleFeatures="mB"><Allomorphs><Allomorph id="vard0"><PhoneticShape>vard</PhoneticShape></Allomorph><Allomorph id="vard1" stemName="snGen"><PhoneticShape>vorn</PhoneticShape></Allomorph></Allomorphs><MorphemeId>VARD</MorphemeId></LexicalEntry>
+          <LexicalEntry id="tok" partOfSpeech="posN" ruleFeatures="mA"><Allomorphs><Allomorph id="tok0"><PhoneticShape>tok</PhoneticShape></Allomorph></Allomorphs><MorphemeId>TOK</MorphemeId></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>

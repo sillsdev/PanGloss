@@ -8,9 +8,8 @@ use crate::featsys::PhonFeatureSystem;
 use super::{
     AffixProcessRuleDef, AffixTemplateDef, AllomorphId, AllomorphSource, FamilyDef, LexEntryDef,
     LexEntryId, MRuleId, MorphRuleDef, MorphemeInfo, MprFeatureDef, MprGroup, MprId, NaturalClass,
-    PRuleId, PhonRuleDef, SkippedAllomorphPart, SkippedClassMember, SkippedCompoundOption,
-    SkippedPatternNode, SkippedPhonRule, StemNameDef, StratumId, SynFeatureSystem, TableId,
-    TemplateId,
+    PRuleId, PhonRuleDef, SkippedAllomorphPart, SkippedClassMember, SkippedPatternNode,
+    SkippedPhonRule, StemNameDef, StratumId, SynFeatureSystem, TableId, TemplateId,
 };
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -84,8 +83,6 @@ pub struct Grammar {
     pub skipped_pattern_nodes: Vec<SkippedPatternNode>,
     /// Allomorph environments and allomorphs an HC XML load dropped for the same reason.
     pub skipped_allomorph_parts: Vec<SkippedAllomorphPart>,
-    /// Compound before-compounding options an HC XML load dropped (warned once per rule).
-    pub skipped_compound_options: Vec<SkippedCompoundOption>,
     pub mrules: Vec<MorphRuleDef>,
     pub templates: Vec<AffixTemplateDef>,
     pub entries: Vec<LexEntryDef>,

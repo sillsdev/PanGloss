@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+  <Language>
+    <Name>CompoundAffixedNonHeadInvented</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech><PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech></PartsOfSpeech>
+    <MorphologicalPhonologicalRuleFeatures>
+      <MorphologicalPhonologicalRuleFeature id="mA">classA</MorphologicalPhonologicalRuleFeature>
+      <MorphologicalPhonologicalRuleFeature id="mB">classB</MorphologicalPhonologicalRuleFeature>
+    </MorphologicalPhonologicalRuleFeatures>
+    <CharacterDefinitionTable id="table1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="c0"><Representations><Representation>-</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c1"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c2"><Representations><Representation>n</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c3"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c4"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c5"><Representations><Representation>l</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c6"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c7"><Representations><Representation>u</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c8"><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c9"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c10"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="table1" morphologicalRuleOrder="unordered" morphologicalRules="cr1">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <CompoundingRule id="cr1" headPartsOfSpeech="posN" nonHeadPartsOfSpeech="posN" outputPartOfSpeech="posN">
+            <Name>NN</Name>
+            <CompoundingSubrules>
+              <CompoundingSubrule>
+                <HeadMorphologicalInput><PhoneticSequence id="h0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+                <NonHeadMorphologicalInput><PhoneticSequence id="n0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="h0" /><InsertSegments><PhoneticShape>-</PhoneticShape></InsertSegments><CopyFromInput index="n0" /></MorphologicalOutput>
+              </CompoundingSubrule>
+            </CompoundingSubrules>
+          </CompoundingRule>
+          <MorphologicalRule id="rA" requiredPartsOfSpeech="posN">
+            <Name>rA</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="s_rA">
+                <MorphologicalInput requiredMPRFeatures="mA"><PhoneticSequence id="st_rA"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>m</PhoneticShape></InsertSegments><CopyFromInput index="st_rA" /></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>NCA</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="rB" requiredPartsOfSpeech="posN">
+            <Name>rB</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="s_rB">
+                <MorphologicalInput requiredMPRFeatures="mB"><PhoneticSequence id="st_rB"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>n</PhoneticShape></InsertSegments><CopyFromInput index="st_rB" /></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>NCB</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="rcA" requiredPartsOfSpeech="posN">
+            <Name>rcA</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="s_rcA">
+                <MorphologicalInput requiredMPRFeatures="mA"><PhoneticSequence id="st_rcA"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>m</PhoneticShape></InsertSegments><CopyFromInput index="st_rcA" /></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>CMPA</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="rcB" requiredPartsOfSpeech="posN">
+            <Name>rcB</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="s_rcB">
+                <MorphologicalInput requiredMPRFeatures="mB"><PhoneticSequence id="st_rcB"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>n</PhoneticShape></InsertSegments><CopyFromInput index="st_rcB" /></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>CMPB</MorphemeId>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <AffixTemplates>
+          <AffixTemplate requiredPartsOfSpeech="posN"><Name>Main</Name><Slot morphologicalRules="rA rB"><Name>NC</Name></Slot></AffixTemplate>
+          <AffixTemplate requiredPartsOfSpeech="posN" final="false"><Name>Cmp</Name><Slot morphologicalRules="rcA rcB"><Name>NC.cmp</Name></Slot></AffixTemplate>
+        </AffixTemplates>
+        <LexicalEntries>
+          <LexicalEntry id="ekal" partOfSpeech="posN" ruleFeatures="mA">
+            <Allomorphs><Allomorph id="akal"><PhoneticShape>kal</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>KAL</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="etum" partOfSpeech="posN" ruleFeatures="mA">
+            <Allomorphs><Allomorph id="atum"><PhoneticShape>tum</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>TUM</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="esop" partOfSpeech="posN" ruleFeatures="mB">
+            <Allomorphs><Allomorph id="asop"><PhoneticShape>sop</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>SOP</MorphemeId>
+          </LexicalEntry>
+        <LexicalEntry id="emtum" partOfSpeech="posV"><Allomorphs><Allomorph id="amtum"><PhoneticShape>mtum</PhoneticShape></Allomorph></Allomorphs><MorphemeId>MTUMV</MorphemeId></LexicalEntry>
+</LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>

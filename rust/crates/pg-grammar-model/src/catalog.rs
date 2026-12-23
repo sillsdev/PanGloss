@@ -143,7 +143,6 @@ mod tests {
             skipped_class_members: vec![],
             skipped_pattern_nodes: vec![],
             skipped_allomorph_parts: vec![],
-            skipped_compound_options: vec![],
             mrules: vec![],
             templates: vec![],
             entries: vec![],
