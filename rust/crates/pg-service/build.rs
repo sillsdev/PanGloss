@@ -39,8 +39,11 @@ fn main() {
     let manifest = PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo sets CARGO_MANIFEST_DIR"),
     );
-    let build_revision = repository_root(&manifest)
-        .and_then(|root| source_digest(&root))
+    // Cargo says "release" for the release profile and "debug" for every other. Only a release hashes the sources: the fixed "unknown" of any other build spares the rebuild that a new digest would force on every crate above this one.
+    let build_revision = std::env::var("PROFILE")
+        .is_ok_and(|profile| profile == "release")
+        .then(|| repository_root(&manifest).and_then(|root| source_digest(&root)))
+        .flatten()
         .unwrap_or_else(|| "unknown".to_string());
 
     let version = std::env::var("CARGO_PKG_VERSION").expect("Cargo sets CARGO_PKG_VERSION");

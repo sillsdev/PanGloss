@@ -47,6 +47,12 @@ pub use grammar::{hc_grammar_free, hc_grammar_load, HcGrammarHandle, DEFAULT_WOR
 pub use json::*;
 pub use service::{hc_service_call, hc_service_free, hc_service_open, HcServiceHandle};
 
+/// A dev library carries the header it was built beside, so the header smoke can refuse a library built beside another.
+#[cfg(debug_assertions)]
+#[used]
+static BUILT_BESIDE_HEADER: [u8; include_bytes!("../include/pangloss.h").len()] =
+    *include_bytes!("../include/pangloss.h");
+
 /// ABI version — bump on any struct layout or semantic change so the managed side can detect a
 /// mismatched native DLL and fall back to the managed engine (plan §4.2).
 ///

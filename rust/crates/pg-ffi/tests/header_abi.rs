@@ -22,9 +22,17 @@ fn target_profile() -> PathBuf {
         .to_path_buf()
 }
 
-/// Whether a library's bytes carry this test build's engine stamp, which changes with any engine source.
+/// What a library of this test build carries: a release's build id follows its sources; a dev build's does not, so there it is the header.
+fn this_builds_stamp() -> &'static [u8] {
+    if cfg!(debug_assertions) {
+        include_bytes!("../include/pangloss.h")
+    } else {
+        pg_service::ENGINE_BUILD.as_bytes()
+    }
+}
+
 fn built_from_these_sources(library: &[u8]) -> bool {
-    let stamp = pg_service::ENGINE_BUILD.as_bytes();
+    let stamp = this_builds_stamp();
     library.windows(stamp.len()).any(|window| window == stamp)
 }
 
@@ -43,11 +51,13 @@ fn library_dir_under(profile: &Path) -> PathBuf {
         .into_iter()
         .find(|dir| dir.join(&file).is_file())
         .unwrap_or_else(|| panic!("the test build left no {file} next to this test executable"));
-    assert_ne!(
-        pg_service::BUILD_REVISION,
-        "unknown",
-        "this build has no source digest, so an old {file} cannot be told apart"
-    );
+    if !cfg!(debug_assertions) {
+        assert_ne!(
+            pg_service::BUILD_REVISION,
+            "unknown",
+            "this release build has no source digest, so an old {file} cannot be told apart"
+        );
+    }
     let library = std::fs::read(dir.join(&file)).expect("read the pg-ffi library");
     assert!(
         built_from_these_sources(&library),
@@ -161,7 +171,7 @@ fn a_library_without_this_builds_stamp_is_refused() {
     assert!(!built_from_these_sources(
         b"pangloss/0.0.0+an-earlier-build"
     ));
-    let carried = [b"\0before".as_slice(), pg_service::ENGINE_BUILD.as_bytes()].concat();
+    let carried = [b"\0before".as_slice(), this_builds_stamp()].concat();
     assert!(built_from_these_sources(&carried));
 }
 

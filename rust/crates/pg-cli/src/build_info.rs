@@ -4,6 +4,11 @@ pub(crate) fn embedded_build_info() -> &'static str {
     pg_service::ENGINE_BUILD
 }
 
+/// The build as batch stats and facts record it, to be compared: two builds that share an `+unknown` id differ here by their program hash.
+pub(crate) fn comparable_build() -> &'static str {
+    pg_service::engine_identity().unwrap_or(pg_service::ENGINE_BUILD)
+}
+
 /// `--version`: the release on the first line, which release smoke tests compare, then the build id.
 pub(crate) fn print_version() -> std::process::ExitCode {
     match write_version(&mut std::io::stdout().lock()) {

@@ -430,7 +430,7 @@ pub(crate) fn finish_frozen_batch_stats_hc(
         source,
         compiler: crate::stats_manifest::CompilerIdentity {
             version: env!("CARGO_PKG_VERSION"),
-            build_identity: crate::build_info::embedded_build_info(),
+            build_identity: crate::build_info::comparable_build(),
         },
         cache: crate::stats_manifest::CacheIdentity {
             sha256: cache_sha256,
