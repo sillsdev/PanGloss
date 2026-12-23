@@ -1,161 +1,52 @@
 <#
   .DESCRIPTION
-  Managed entry point for the PanGloss Rust workspace. Run from any
-  worktree -- it resolves its own paths (Get-RepoRoot/Get-RustRoot), from its own location.
+  Managed entry point for the PanGloss Rust workspace; it resolves its paths from its own location. It owns target-dir
+  placement, sccache, the worktree base check, disk and slot gates, and the corpus and conformance contracts.
 
-  This is the ONE place that decides target-dir redirection, sccache wiring, the worktree
-  base-commit check, disk/build-slot gates, the fail-closed corpus contract (corpus-test), and the
-  fail-closed `conformance` suite contract (test/corpus-test).
-
-  Up-front gates, in every compile mode (check, build, test, corpus-test, conformance-test,
-  release, doc), so a tree CI would refuse fails here instead of at release time:
-    rustfmt         applied to the tree (never just checked); commit the reflow with your change.
-    comment hygiene fatal (exit 41) before cargo starts.
-    clippy          `-D warnings` with CI's exact flags (Get-ClippyInvocation). `check` IS this
-                    clippy run; every other cargo mode runs it first and stops with exit 40.
-  v0.5.0 needed three release runs because clippy and rustfmt failures surfaced only in CI.
+  Every compile mode first applies rustfmt (commit the reflow), then refuses on comment hygiene (exit 41) and on
+  clippy `-D warnings` with CI's flags (exit 40).
 
   Modes:
-    lock-refresh cargo update --workspace --offline. The release script uses this managed mode after
-                  stamping a workspace version and before its locked check; it accepts no Cargo
-                  passthrough arguments, so the offline workspace update cannot be widened.
-    check         cargo clippy --all-targets -- -D warnings, then in every run the pg-repo-guards tests (docs, skills, ignored tests, dependencies). The fast inner loop: it type-checks TEST
-                  and EXAMPLE code, which `build` never touches, lints it exactly as CI does, and stops
-                  before codegen and linking. That matters because linking is where the time is --
-                  a crate can have many integration test targets, and a green
-                  `build` has twice hidden broken test code that only a full `test` round-trip
-                  revealed. Uses the same profile as `test`.
-                  -CompileOnly (test): compile exactly what the mode would run and run nothing.
-    build        cargo build. --release unless -DebugProfile ("build" does not imply a dev
-                  profile).
-    test          the fast suite, built with the dev profile (rust/Cargo.toml).
-                  Prefers cargo-nextest when installed.
-                  Refuses BEFORE cargo starts (exit $script:ExitCodeConformanceSuiteMissing,
-                  18) if `conformance/` can't be brought to the commit named in `conformance.commit` --
-                  conformance_fixtures_gate is part of this ordinary suite, not #[ignore]d, so a
-                  fresh worktree that skipped this would fail minutes into a build with a
-                  confusing panic instead. See Sync-ConformanceSuite in _common.ps1 (or
-                  run rust/tools/conformance.ps1 standalone) for what that means: a filtered
-                  clone of the suite at exactly that commit, moved when the pin moves.
-                  HC_CONFORMANCE_SUITE=<path> uses a local copy and skips the pin check. The `machine`
-                  submodule is not initialized: nothing the managed modes run reads its working tree.
-    corpus-test   like test, but ALSO refuses BEFORE cargo starts if any required corpus-manifest
-                  file is absent, sets PANGLOSS_CORPUS_REQUIRED=1 so pg_conformance_fixtures::corpus
-                  panics rather than skips on a missing input, and fails afterward if cargo
-                  exited 0 having recorded zero executed corpus cases.
-    conformance-test
-                  the pg-conformance-fixtures tests only (the conformance gate and the tests moved beside it),
-                  and it MUST be told which fixtures it covers:
-                  -Scope local (conformance-staging/** only, this repo's own fixtures) or
-                  -Scope all (those plus conformance/**). There is NO default -- an
-                  unclaimed run exits $script:ExitCodeConformanceScopeUnclaimed (20) before
-                  taking a build slot or starting cargo, because "green" over the staged
-                  fixtures alone and "green" over those plus every upstream fixture are
-                  different claims and nothing here should guess which one you meant. The
-                  claim reaches the fixture walker as PANGLOSS_CONFORMANCE_SCOPE and is
-                  printed. -Scope local needs no suite, so it skips that fetch entirely.
-                  `test` and `corpus-test` claim `all` explicitly and print it too.
-    release       cargo build --release -- the actual fat-LTO deliverable profile, for optimized
-                  binaries and production-equivalent perf measurements. On success it COPIES the
-                  binaries out to dist/v<version>/ with a .sha256 beside each, and exits 28 if the
-                  build produced nothing to copy: the target dir is a cache gc may reclaim, so a
-                  deliverable left only there is not a deliverable.
-    doctor        prints the preflight record and exits non-zero on an unsafe/incomplete
-                  environment -- including the `conformance` suite state (attempts the
-                  same fetch test/corpus-test do, since it's cheap and idempotent once already
-                  present; folded into the unsafe/exit-code decision, unlike the exhaustion history
-                  below, because it describes the environment RIGHT NOW rather than a past,
-                  already-recovered-from event). Runs no cargo command at all. Also reports
-                  (without failing on) any Resource-Exhaustion-Detector history from the last 7
-                  days -- see Get-ResourceExhaustionEvents in _common.ps1.
-    gc            reports (dry-run, the default) or removes (-Apply) managed target directories
-                  this repository owns and no longer needs. -WhatIf keeps every cleanup action dry.
-                  Target ownership is marker- and worktree-based. It reaps orphan processes on Windows only:
-                  on Linux, stopping a `stile run` ends everything it started.
-    run           runs an arbitrary PanGloss binary -- an example, a workspace bin, or an
-                  already-built .exe through the same managed process seam as a Cargo launch,
-                  instead of an unmanaged direct invocation. Exactly ONE of -Example / -Bin / -Exe is required:
-                    -Example <name>   `cargo run --example <name>` (builds first, then runs the
-                                      result as a child of cargo).
-                    -Bin <name>       `cargo run --bin <name>`, same as above.
-                    -Exe <path>       runs an already-built executable directly, no cargo involved.
-                  Args after a literal `--` are passed through to the binary. `-Package` selects
-                  which workspace crate's example/bin to build when the name is ambiguous; it is
-                  ignored with -Exe. `run` DOES take a slot -- but its OWN pool (4 wide by default,
-                  PANGLOSS_RUN_SLOTS / -MaxConcurrentRuns), not one of the 2 build slots, because a
-                  build is bounded by disk and memory while a run is bounded by CPU, and queueing a
-                  0.3s `pangloss parse` behind a three-minute build served no resource purpose. A
-                  light runs use the run pool. `-Heavy` takes a BUILD slot for a probe that really is
-                  build-sized (a large example). A light run that keeps consuming resources
-                  is telling you something about the grammar.
+    lock-refresh      `cargo update --workspace --offline`, for the release script. Takes no passthrough arguments.
+    check             clippy over all targets, then pg-repo-guards.
+    build             `cargo build`, --release unless -DebugProfile.
+    test              the suite on the dev profile, with cargo-nextest when installed. -CompileOnly runs nothing.
+                      Exit 18 when `conformance/` cannot be brought to the commit in `conformance.commit`;
+                      HC_CONFORMANCE_SUITE=<path> uses a local copy instead.
+    corpus-test       test, but refuses on a missing corpus file and fails when zero corpus cases ran.
+    conformance-test  the conformance program only. -Scope local (conformance-staging/**) or all (plus conformance/**)
+                      is required (exit 20): the two green results are different claims.
+    release           fat-LTO build, then copies the binaries to dist/v<version>/ with .sha256 files (exit 28 if none).
+    doc               rustdoc, the only mode that enforces the doc-link deny.
+    doctor            prints the preflight record and exits non-zero on an unsafe environment; runs no cargo.
+    gc                lists (default) or removes (-Apply) this repository's disposable target dirs; -WhatIf is dry.
+                      -DiskOnly and -StaleWorktreeDays N are described at the parameters. Orphan processes are reaped
+                      on Windows only: on Linux, stopping a `stile run` ends everything it started.
+    run               launches exactly one of -Example <name>, -Bin <name> or -Exe <path>; arguments after `--` go to
+                      it. It takes a run slot (-MaxConcurrentRuns, default 4), or a build slot with -Heavy.
 
   Examples:
-    rust\tools\pg.ps1 -Mode check                  # does everything, including test code, compile?
-    rust\tools\pg.ps1 -Mode lock-refresh           # release only: refresh workspace versions offline
-    rust\tools\pg.ps1 -Mode test -FailFast         # stop at the first failure (default: report all)
-    rust\tools\pg.ps1 -Mode build -Package pg-foma
-    rust\tools\pg.ps1 -Mode test
-    rust\tools\pg.ps1 -Mode corpus-test -Package pg-foma -Filter f1_sena
-    rust\tools\pg.ps1 -Mode release
-    rust\tools\pg.ps1 -Mode doc            # rustdoc; the only thing that enforces the doc-link deny
-    rust\tools\pg.ps1 -Mode doctor
-    rust\tools\pg.ps1 -Mode gc            # dry run, reports only
-    rust\tools\pg.ps1 -Mode gc -WhatIf    # explicit dry run
-    rust\tools\pg.ps1 -Mode gc -Apply     # deletes disposable targets (and, on Windows, reaps orphans)
-    rust\tools\pg.ps1 -Mode run -Package pg-foma -Example phonology_probe -- --grammar foo.xml
-    rust\tools\pg.ps1 -Mode run -Bin pangloss -- batch --threads 1 --word-timeout-ms 5000
-    rust\tools\pg.ps1 -Mode run -Exe C:\path\to\already-built.exe -- --some-flag
-    rust\tools\pg.ps1 -Mode run -Exe .\phonology_probe.exe -Heavy            # build slot + build-sized ceilings
+    pg.ps1 -Mode check
+    pg.ps1 -Mode test -FailFast
+    pg.ps1 -Mode corpus-test -Package pg-foma -Filter f1_sena
+    pg.ps1 -Mode gc -Apply
+    pg.ps1 -Mode run -Bin pangloss -- batch --threads 1 --word-timeout-ms 5000
 
-  -Filter vs -TestTarget (documented here because getting this backwards cost seven wrong invocations
-  in one session): -Filter narrows EXECUTION ONLY -- appended as a bare positional to the test runner,
-  it matches TEST NAMES as a substring, never file names or test-target names, and cargo still
-  compiles and links every test target in the package regardless. -TestTarget narrows COMPILATION --
-  it maps to cargo's `--test <name>`, building and linking ONE test binary instead of every target in
-  the package (pg-parse has several) and the difference between a ~10s warm run
-  and a ~996s cold one. A zero-match -Filter fails loudly ("no tests to run", exit 4); a PARTIAL match
-  is silent -- it runs some tests, exits 0, and omits the ones you meant.
+  -Filter narrows execution only: it matches test names, and every test target is still compiled. -TestTarget <name>
+  narrows compilation to one test binary. A partly matching -Filter is silent about what it left out.
 
-  -Jobs / -TestThreads: 0 means "derive from the machine" (Get-CargoJobBudget: logical cores minus
-  the interactive reserve, narrowed further by available memory; each build is sized as if alone and BelowNormal priority shares cores when builds overlap) -- see
-  docs/research/build-resource-governance.md. A positive value overrides the derivation outright for
-  one run, e.g. at the console with no remote session to protect. They are separate knobs because they
-  bound different phases: -Jobs caps compilation, -TestThreads caps how many test processes execute.
+  -Jobs and -TestThreads: 0 derives the value from cores and available memory
+  (docs/research/build-resource-governance.md). Builds queue in their own slots (-MaxConcurrent, default 2);
+  -BuildSlotTimeoutSeconds (default 1800) bounds the wait.
 
-  Slot pools: builds and runs queue separately (-MaxConcurrent, default 2; -MaxConcurrentRuns,
-  default 4). Both are named-mutex pools, so a holder that dies leaves its slot ABANDONED and the
-  kernel hands it to the next waiter -- see Enter-ResourceSlot. Builds are not pre-divided across
-  slots; BelowNormal priority arbitrates when builds and runs overlap. Only the build pool is swept for stale
-  holders (Remove-StaleBuildSlotHolders).
+  Heavy modes (all compile modes, and `run -Heavy`) re-run themselves under `stile run --class <class>` before taking a
+  slot (-Class urgent|normal|background). Skipped when stile is not on PATH (CI) or PANGLOSS_SKIP_ADMIT=1.
 
-  -BuildSlotTimeoutSeconds (default 1800 = 30 minutes): long enough that a normal queued build never
-  trips it, short enough that a genuinely wedged holder (crashed mid-build without releasing) is
-  reported rather than blocking every other worktree's build silently forever.
-
-  Host admission: every heavy mode (check build test corpus-test conformance-test release doc,
-  and `run -Heavy`) re-runs itself as `stile run --class <class> -- pwsh -NoProfile -File pg.ps1 <same
-  arguments>` before taking a slot, so a queued build holds nothing while the host is loaded; stile's exit code is
-  this run's. -Class urgent|normal|background (default normal; urgent for work that blocks the release queue)
-  picks the class. Skipped, with one visible line, when stile is not on PATH (CI) or PANGLOSS_SKIP_ADMIT=1;
-  PANGLOSS_ADMITTED=1 (set in the re-run) stops a child pg.ps1 run from wrapping itself again.
-
-  Run receipts: one row per run, written by the process that does the work (the re-run under stile run; the outer
-  process that wrapped it logs nothing). Each run that reaches admission, a slot or the end appends one JSON line (mode,
-  worktree, HEAD, admit/slot/build/test/total seconds, exit, package selection, and what was built: see
-  _timings.ps1) to
-  ~/.cache/pangloss/timings/pg-runs.jsonl (PANGLOSS_TIMINGS_LOG=<path|off>); a logging failure never
-  changes the run. Median/p90 by mode: `pwsh -NoProfile -File rust/tools/pg-timings.ps1`.
+  Each run appends one JSON line to ~/.cache/pangloss/timings/pg-runs.jsonl (PANGLOSS_TIMINGS_LOG=<path|off>);
+  `pg-timings.ps1` reports medians by mode.
 #>
-# PositionalBinding = $false is a CORRECTNESS gate, not style. Without it every string parameter
-# below is implicitly positional, so a stray or misplaced cargo flag is silently absorbed as the
-# VALUE of whichever positional slot happens to be free instead of reaching $ExtraArgs. Measured:
-# `pg.ps1 -Mode test -Package pg-foma --no-capture` bound "--no-capture" to -Filter, so nextest ran
-# with a filter no test name can match -- "0 tests run" while looking like a successful filtered run.
-# `pg.ps1 -Mode build -Package pg-foma --example foo` bound "--example" to -Path and "foo" to -Base.
-# That is the self-concealing class of failure this script exists to prevent: an argument that
-# changes what runs, absorbed without a word. Unknown tokens now flow to $ExtraArgs (and on to
-# cargo) or fail loudly. -Mode keeps Position = 0 so `pg.ps1 build` still works rather than blocking
-# on a Mandatory-parameter prompt, which in an agent context is an unattended hang.
+# PositionalBinding = $false: otherwise a stray cargo flag binds silently to a free parameter instead of $ExtraArgs
+# (`--no-capture` once became -Filter and ran zero tests). -Mode stays positional, so `pg.ps1 build` does not prompt.
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory, Position = 0)]
