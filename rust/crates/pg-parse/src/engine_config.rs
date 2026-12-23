@@ -26,6 +26,8 @@ pub struct EngineSwitches {
     pub edge_index: bool,
     /// The adjacent-rule MPR pair gate; it never changes an analysis, only search work.
     pub mpr_pair_gate: bool,
+    /// The lexicon filter of the bounded pass for an affixed compound non-head; it never changes an analysis, only which rules the pass unapplies.
+    pub affixed_non_head_filter: bool,
     /// The lookup-time stem-name and MPR replay; it never changes an analysis.
     pub lookup_replay: bool,
     /// The grammar-derived final-template pruning of analysis, including the partial-aware refusal in a stratum with a partial rule that no word can reach; `always_enforce_final_templates` still forces the plain form.
@@ -45,6 +47,7 @@ impl EngineSwitches {
             edge_prefilter: true,
             edge_index: true,
             mpr_pair_gate: true,
+            affixed_non_head_filter: true,
             lookup_replay: true,
             final_template_pruning: true,
             early_root_check_from: Some(EARLY_ROOT_CHECK_WORDS),
@@ -226,7 +229,7 @@ impl EngineConfig {
         Morpher::new_with_overlay(grammar, self.work_cap, overlay).configure(self)
     }
 
-    /// [`build_with_overlay`](Self::build_with_overlay) reusing `base`'s compiled rule cache when its three
+    /// [`build_with_overlay`](Self::build_with_overlay) reusing `base`'s compiled rule cache when its
     /// cache-level switches match `self.switches`; otherwise rebuilds so `self.switches` take effect.
     pub fn build_with_overlay_sharing(
         &self,

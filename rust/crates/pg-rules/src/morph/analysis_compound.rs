@@ -52,7 +52,15 @@ pub(super) fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
     let table = crate::cache::owning_table_for_mrule(g, mrid).unwrap_or(TableId(0));
     let (segs, node_of) = segs_of(g, table, &word.shape, false);
     record_analysis_segs_of(mstats);
-    let walk = non_head_prefix_walk(g, word, rule, &node_of, root_filter, true);
+    let walk = non_head_prefix_walk(
+        g,
+        word,
+        rule,
+        &node_of,
+        root_filter,
+        true,
+        Some(affixed_non_head::Ctx { cache, mrid }),
+    );
     let cc = cache.compound(mrid);
     let mut output = Vec::new();
     let mut reached: u32 = 0;
@@ -162,7 +170,7 @@ pub(super) fn ana_compound<const COLLECT_STATS: bool>(
     let table = crate::cache::owning_table_for_compounding_rule(g, rule).unwrap_or(TableId(0));
     let (segs, node_of) = segs_of(g, table, &word.shape, false);
     record_analysis_segs_of(mstats);
-    let walk = non_head_prefix_walk(g, word, rule, &node_of, root_filter, false);
+    let walk = non_head_prefix_walk(g, word, rule, &node_of, root_filter, false, None);
     let mut output = Vec::new();
     let mut reached: u32 = 0;
     for (i, sr) in rule.subrules.iter().enumerate() {
@@ -226,6 +234,7 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
         &node_of,
         root_filter,
         recorder.is_some_and(|r| r.wants_compound_stops()),
+        Some(affixed_non_head::Ctx { cache, mrid }),
     );
     let cc = cache.compound(mrid);
     let mut output = Vec::new();
@@ -552,9 +561,13 @@ fn ana_compound_subrule_pass(
                         word.stratum,
                         &nh_shape,
                         filter,
+                        prefix
+                            .and_then(|p| p.affixed.as_deref())
+                            .zip(first_member)
+                            .map(|(affixed, (_, end))| &affixed.outermost[end]),
                     )
                 } else {
-                    Vec::new()
+                    std::rc::Rc::default()
                 };
                 if let Some(observe) = observe.filter(|_| found.is_empty() && affixed.is_empty()) {
                     observe.not_root(&nh_shape);
@@ -589,7 +602,7 @@ fn ana_compound_subrule_pass(
                     w.non_head_unapplied(resolved_nh);
                     push_remove_duplicates_compound_pinned(&mut sr_out, w, mixed);
                 }
-                for affixed_nh in affixed {
+                for affixed_nh in affixed.iter().cloned() {
                     let mut w = word.clone();
                     w.shape = head_shape.clone();
                     w.syn_fs = new_syn.clone();

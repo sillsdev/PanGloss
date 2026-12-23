@@ -8,11 +8,13 @@ use crate::observations::{CutCause, Decision, Recorder};
 use crate::stats::StatsCollector;
 use crate::stratum::slot_optional;
 use crate::stratum::{FinalTemplateSynthesisPolicy, RuleInvocationRole, WordBudget};
-use crate::trace::{TemplateSlotOutcome, TemplateSlotStatus, TraceHandle, TraceSink};
+use crate::trace::{NoopSink, TemplateSlotOutcome, TemplateSlotStatus, TraceHandle, TraceSink};
 use crate::word::key::WordKey;
 use crate::word::Word;
 use crate::word_set::WordSet;
-use pg_grammar_model::model::{Grammar, MRuleId, MorphRuleDef, StratumId, TemplateId};
+use pg_grammar_model::model::{
+    CompoundingRuleDef, Grammar, MRuleId, MorphRuleDef, StratumId, TemplateId,
+};
 use rustc_hash::FxHashMap as HashMap;
 
 /// Mirrors C#'s `SynthesisAffixTemplateRule.Apply` + `ApplySlots`: slots applied bottom-up, a
@@ -444,11 +446,40 @@ fn affixed_non_head_variants(
     }
     let nh = w.current_non_head().filter(|nh| nh.mrule_app_index >= 0)?;
     let at = w.non_head_app_index as usize;
+    let mut member = nh.clone();
+    member.set_track_rules(w.track_rules());
+    let finished = finished_members(
+        g, stratum, rule, member, cache, stats, trace, parent, policy,
+    );
+    Some(
+        finished
+            .into_iter()
+            .map(|member| {
+                let mut with = w.clone();
+                record_member_rules(g, stratum, &member, &mut with);
+                with.non_heads_mut()[at] = member;
+                with
+            })
+            .collect(),
+    )
+}
+
+/// The ways `member`, an affixed non-head with its rules still to re-apply, comes out finished as a non-head of `rule`.
+#[allow(clippy::too_many_arguments)]
+fn finished_members(
+    g: &Grammar,
+    stratum: StratumId,
+    rule: &CompoundingRuleDef,
+    member: Word,
+    cache: &RuleCache,
+    stats: Option<&StatsCollector>,
+    trace: &dyn TraceSink,
+    parent: TraceHandle,
+    policy: FinalTemplateSynthesisPolicy,
+) -> Vec<Word> {
     let mut seen = rustc_hash::FxHashSet::default();
-    let mut variants = Vec::new();
-    let mut first = nh.clone();
-    first.set_track_rules(w.track_rules());
-    let mut current = vec![first];
+    let mut finished = Vec::new();
+    let mut current = vec![member];
     while !current.is_empty() {
         let mut next = Vec::new();
         for member in current {
@@ -458,15 +489,12 @@ fn affixed_non_head_variants(
                     continue;
                 }
                 if seen.insert(member.dedup_key()) {
-                    let mut with = w.clone();
-                    record_member_rules(g, stratum, &member, &mut with);
-                    with.non_heads_mut()[at] = member;
-                    variants.push(with);
+                    finished.push(member);
                 }
                 continue;
             }
             if !pg_fst::work::consume() {
-                return Some(Vec::new());
+                return Vec::new();
             }
             let Some(Some(rid)) = member.trail.rule(member.mrule_app_index as usize) else {
                 continue;
@@ -499,7 +527,35 @@ fn affixed_non_head_variants(
         }
         current = next;
     }
-    Some(variants)
+    finished
+}
+
+/// Whether synthesis can finish `member` as a non-head of `rule`. The replay reads nothing but the member, so one that fails here fails in every word it is put in; the more permissive final-template policy is asked, so nothing the word's own policy lets through is refused.
+pub(crate) fn member_can_finish(
+    g: &Grammar,
+    stratum: StratumId,
+    rule: &CompoundingRuleDef,
+    member: &Word,
+    cache: &RuleCache,
+) -> bool {
+    let policy = FinalTemplateSynthesisPolicy::default();
+    let none = TraceHandle::DUMMY;
+    finished_members(
+        g,
+        stratum,
+        rule,
+        member.clone(),
+        cache,
+        None,
+        &NoopSink,
+        none,
+        policy,
+    )
+    .iter()
+    .any(|member| {
+        let required = g.fs_interner.get(rule.non_head_required_syn_fs);
+        pg_featstruct::is_unifiable(required, &member.syn_fs)
+    })
 }
 
 /// Appends the rules the finished non-head `member` re-applied, with the template slot each filled, to the word taking it in: they fired before the compound rule does.

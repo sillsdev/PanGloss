@@ -419,6 +419,14 @@ pub struct EligibleNodes {
     bits: Vec<u8>,
 }
 
+/// `RootAllomorphTrie::kind_nodes`'s answer; nodes share the few distinct ones.
+#[derive(Debug)]
+pub struct KindNodes {
+    of_node: Vec<u32>,
+    /// The kinds of root that accept at the node, and at it or below it.
+    pool: Vec<(u64, u64)>,
+}
+
 const ELIGIBLE_HERE: u8 = 1;
 const ELIGIBLE_BELOW: u8 = 2;
 
@@ -479,6 +487,57 @@ impl RootAllomorphTrie {
         )
     }
 
+    /// Marks every node with the kinds of root `kinds` gives the entries that accept there and below.
+    pub fn kind_nodes(&self, kinds: &mut dyn FnMut(LexEntryId) -> u64) -> KindNodes {
+        let mut pool: Vec<(u64, u64)> = Vec::new();
+        let mut of_node = vec![0u32; self.nodes.len()];
+        // As in `eligible_nodes`, one reverse pass sees every child first.
+        for (n, node) in self.nodes.iter().enumerate().rev() {
+            let here = node
+                .accepts
+                .iter()
+                .fold(0, |mask, &(_, entry)| mask | kinds(entry));
+            let below = node
+                .edges
+                .iter()
+                .fold(here, |mask, e| mask | pool[of_node[e.target] as usize].1);
+            let at = pool.iter().position(|pair| *pair == (here, below));
+            of_node[n] = at.unwrap_or_else(|| {
+                pool.push((here, below));
+                pool.len() - 1
+            }) as u32;
+        }
+        KindNodes { of_node, pool }
+    }
+
+    /// The `wanted` kinds of the roots that start at segment `start` of `shape`, by where they end: the walk of `eligible_prefix_ends` from there, for many requirements at once. Elements count from the shape's first segment and are 0 before `start`.
+    pub fn root_ends(
+        &self,
+        grammar: &Grammar,
+        shape: &Shape,
+        start: usize,
+        kinds: &KindNodes,
+        wanted: u64,
+    ) -> Option<Vec<u64>> {
+        let table_ref = &grammar.char_tables[self.table.0 as usize];
+        let segs = shape_search_segments(shape, table_ref, self.feat_width);
+        let idents = self.query_identities(shape);
+        let iterative = shape_iterative_flags(shape);
+        let ends = self.prefix_ends_segs(
+            segs.get(start..)?,
+            table_ref.unif_closure_rows(),
+            idents.as_deref().map(|ids| &ids[start..]),
+            Some(&iterative[start..]),
+            &|node| {
+                let (here, below) = kinds.pool[kinds.of_node[node] as usize];
+                (here & wanted, below & wanted)
+            },
+        )?;
+        let mut out = vec![0; start];
+        out.extend(ends);
+        Some(out)
+    }
+
     /// `eligible_prefix_ends` over already-encoded query segments, as `search_segs_ident` takes them.
     fn eligible_prefix_ends_segs(
         &self,
@@ -488,10 +547,30 @@ impl RootAllomorphTrie {
         iterative: Option<&[bool]>,
         eligible: &EligibleNodes,
     ) -> Option<Vec<bool>> {
-        let mut ends = vec![false; segs.len() + 1];
+        let ends = self.prefix_ends_segs(segs, closure, idents, iterative, &|node| {
+            let bits = eligible.bits[node];
+            (
+                u64::from(bits & ELIGIBLE_HERE != 0),
+                u64::from(bits & ELIGIBLE_BELOW != 0),
+            )
+        })?;
+        Some(ends.into_iter().map(|mask| mask != 0).collect())
+    }
+
+    /// The walk behind both. `kinds` gives the kinds of root that accept at a node, and at it or below; a branch is left as soon as the second is empty.
+    fn prefix_ends_segs(
+        &self,
+        segs: &[(u32, Vec<u64>, bool)],
+        closure: Option<&[CdBits]>,
+        idents: Option<&[Option<CdBits>]>,
+        iterative: Option<&[bool]>,
+        kinds: &dyn Fn(usize) -> (u64, u64),
+    ) -> Option<Vec<u64>> {
+        let mut ends = vec![0u64; segs.len() + 1];
         let mut active: Vec<usize> = vec![0];
-        ends[0] = eligible.bits[0] & ELIGIBLE_HERE != 0;
-        if eligible.bits[0] & ELIGIBLE_BELOW == 0 {
+        let (here, below) = kinds(0);
+        ends[0] = here;
+        if below == 0 {
             return Some(ends);
         }
         for (qi, (cd, lanes, optional)) in segs.iter().enumerate() {
@@ -521,9 +600,7 @@ impl RootAllomorphTrie {
                         {
                             continue;
                         }
-                        if eligible.bits[e.target] & ELIGIBLE_BELOW != 0
-                            && !next.contains(&e.target)
-                        {
+                        if kinds(e.target).1 != 0 && !next.contains(&e.target) {
                             next.push(e.target);
                             reached.push(e.target);
                         }
@@ -544,7 +621,7 @@ impl RootAllomorphTrie {
             if next.is_empty() {
                 return Some(ends);
             }
-            ends[qi + 1] = next.iter().any(|&n| eligible.bits[n] & ELIGIBLE_HERE != 0);
+            ends[qi + 1] = next.iter().fold(0, |mask, &n| mask | kinds(n).0);
             active = next;
         }
         Some(ends)
@@ -912,6 +989,19 @@ impl RootAllomorphIndex {
         eligible: &EligibleNodes,
     ) -> Option<Vec<bool>> {
         self.tries[stratum.0 as usize].eligible_prefix_ends(grammar, shape, eligible)
+    }
+
+    /// Where roots of `stratum` that start at segment `start` of `shape` can end; see `RootAllomorphTrie::root_ends`.
+    pub fn root_ends(
+        &self,
+        grammar: &Grammar,
+        stratum: StratumId,
+        shape: &Shape,
+        start: usize,
+        kinds: &KindNodes,
+        wanted: u64,
+    ) -> Option<Vec<u64>> {
+        self.tries[stratum.0 as usize].root_ends(grammar, shape, start, kinds, wanted)
     }
 
     /// The lazy first-member walks of `shape` in `stratum`'s trie; see `PrefixRootWalks`.

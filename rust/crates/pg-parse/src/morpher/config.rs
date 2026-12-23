@@ -19,7 +19,8 @@ impl Morpher {
                 .unwrap_or_else(|_| unreachable!("a freshly built parser owns its cache"))
                 .with_edge_prefilter(switches.edge_prefilter)
                 .with_edge_index(switches.edge_index)
-                .with_mpr_pair_gate(switches.mpr_pair_gate),
+                .with_mpr_pair_gate(switches.mpr_pair_gate)
+                .with_affixed_non_head_filter(switches.affixed_non_head_filter),
         );
         morpher
     }

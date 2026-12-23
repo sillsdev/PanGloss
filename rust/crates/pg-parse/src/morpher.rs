@@ -30,9 +30,9 @@ use pg_rules::word_set::WordSet;
 use crate::alt_yield;
 use crate::guess;
 use crate::identity::AnalysisIdentity;
-use crate::root_trie::{collect_lexical_patterns, EligibleNodes, RootAllomorphIndex};
+use crate::root_trie::{collect_lexical_patterns, EligibleNodes, KindNodes, RootAllomorphIndex};
 use crate::{result_signature, surface, AnalysisProvenance, SuppliedRootOverlay, WordAnalysis};
-use non_head_lookup::{build_non_head_eligible, MorpherLookup};
+use non_head_lookup::{build_affixed_non_head_kinds, build_non_head_eligible, MorpherLookup};
 use outcome::TracedSynthesisOutcome;
 use trace::{consume_parser_work, diagnostic_surface, record_cut};
 
@@ -56,6 +56,8 @@ pub struct Morpher {
     root_index: RootAllomorphIndex,
     /// Per (stratum, compounding rule's non-head syntactic requirement and productivity restriction): the trie nodes where a root the rule could keep ends, at or below. Built with the tries; read only by the compound prefix walk.
     non_head_eligible: std::collections::HashMap<(StratumId, FsId, MprSet), EligibleNodes>,
+    /// Per (stratum, compounding rule that takes an affixed non-head): the trie nodes by the kinds of root its unapplications can leave.
+    affixed_non_head_kinds: std::collections::HashMap<(StratumId, MRuleId), KindNodes>,
     overlay: Option<Arc<SuppliedRootOverlay>>,
     /// Every `IsPattern` root allomorph across every stratum, in document order; read only by guess.
     lexical_patterns: Vec<(AllomorphId, LexEntryId)>,
@@ -125,6 +127,7 @@ impl Morpher {
         let partial_aware_reach = partial_aware_reach(g, &final_template_facts);
         let root_index = RootAllomorphIndex::build(g);
         let non_head_eligible = build_non_head_eligible(g, &root_index);
+        let affixed_non_head_kinds = build_affixed_non_head_kinds(g, &cache, &root_index);
         Morpher {
             g: Arc::clone(&grammar),
             final_template_facts,
@@ -134,6 +137,7 @@ impl Morpher {
             early_root_check_from: Some(EARLY_ROOT_CHECK_WORDS),
             root_index,
             non_head_eligible,
+            affixed_non_head_kinds,
             overlay: None,
             lexical_patterns: collect_lexical_patterns(g),
             work_cap,
@@ -164,7 +168,7 @@ impl Morpher {
         Arc::clone(&self.g)
     }
 
-    /// Whether this parser's compiled rule cache matches `switches` on the three cache-level flags.
+    /// Whether this parser's compiled rule cache matches `switches` on the cache-level flags.
     pub fn matches_rule_cache_switches(
         &self,
         switches: &crate::engine_config::EngineSwitches,
@@ -172,6 +176,7 @@ impl Morpher {
         self.cache.edge_prefilter_enabled() == switches.edge_prefilter
             && self.cache.edge_index_enabled() == switches.edge_index
             && self.cache.mpr_pair_gate_enabled() == switches.mpr_pair_gate
+            && self.cache.affixed_non_head_filter_enabled() == switches.affixed_non_head_filter
     }
 
     pub(crate) fn rule_cache(&self) -> &RuleCache {

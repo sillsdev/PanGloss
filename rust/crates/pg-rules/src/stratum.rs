@@ -47,11 +47,11 @@ use synthesis_slots::{cut_synthesis, insert_synthesis_word};
 /// Only the lexicon *search* crosses the boundary — do not widen this beyond a raw shape search.
 /// The syntactic-FS and MPR-productivity checks that follow each matched root, the per-allomorph
 /// resolution, and the per-subrule dedup all stay on this side (`morph::resolve_non_head_roots`),
-/// because `Grammar` already carries everything they need. `+ Sync` so parallelizing batch parsing
-/// later is not a breaking API change.
+/// because `Grammar` already carries everything they need. One lookup serves one parse on one thread,
+/// so it may keep that parse's answers.
 ///
 /// A plain closure `Fn(StratumId, &Shape, Option<&StatsCollector>) -> Vec<ResolvedRoot>` is a lookup with no prefix answer.
-pub trait NonHeadLookup: Sync {
+pub trait NonHeadLookup {
     fn search(
         &self,
         stratum: StratumId,
@@ -69,6 +69,25 @@ pub trait NonHeadLookup: Sync {
         _non_head_prod: &pg_grammar_model::model::MprSet,
         _shape: &Shape,
     ) -> Option<Vec<bool>> {
+        None
+    }
+
+    /// Where the roots of `stratum`'s own lexicon that start at segment `start` of `shape` can end, by the kinds of root (`RootKinds`) compounding rule `rule` asks about: bit `b` of element `k` says whether a root of kind `b` is among what `search` returns on a verbatim copy of segments `start..k`. Only the `wanted` kinds are answered for.
+    /// Unlike `eligible_prefix_ends` it answers when roots the grammar does not own are in play, and says so.
+    /// `None` means no answer, and the caller must search as it always did.
+    fn root_ends(
+        &self,
+        _stratum: StratumId,
+        _rule: pg_grammar_model::model::MRuleId,
+        _shape: &Shape,
+        _start: usize,
+        _wanted: u64,
+    ) -> Option<RootEnds> {
+        None
+    }
+
+    /// Where this parse keeps what it worked out about affixed non-heads; `None` works each split out afresh.
+    fn affixed_memo(&self) -> Option<&AffixedMemo> {
         None
     }
 
@@ -115,6 +134,21 @@ impl NonHeadLookup for SelectedLookup<'_> {
             .eligible_prefix_ends(stratum, non_head_required, non_head_prod, shape)
     }
 
+    fn root_ends(
+        &self,
+        stratum: StratumId,
+        rule: pg_grammar_model::model::MRuleId,
+        shape: &Shape,
+        start: usize,
+        wanted: u64,
+    ) -> Option<RootEnds> {
+        self.inner.root_ends(stratum, rule, shape, start, wanted)
+    }
+
+    fn affixed_memo(&self) -> Option<&AffixedMemo> {
+        self.inner.affixed_memo()
+    }
+
     fn prefix_roots(&self, stratum: StratumId, shape: Shape) -> Option<Box<dyn PrefixRoots + '_>> {
         self.inner.prefix_roots(stratum, shape)
     }
@@ -122,6 +156,16 @@ impl NonHeadLookup for SelectedLookup<'_> {
     fn admits_rule(&self, rule: RuleRef) -> bool {
         (self.rule_filter)(rule)
     }
+}
+
+pub use crate::morph::affixed_memo::AffixedMemo;
+
+/// The answer of `NonHeadLookup::root_ends`; a `false` is a promise.
+pub struct RootEnds {
+    /// Element `k`: the kinds of the roots that end after segment `k`.
+    pub ends: Vec<u64>,
+    /// Whether these are all the roots `search` can return. Not so when supplied roots are in play.
+    pub all_roots: bool,
 }
 
 /// The first-member walks of one shape that `NonHeadLookup::prefix_roots` hands out, one per start.

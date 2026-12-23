@@ -45,7 +45,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 - Rows 1 to 3 are new. No earlier pass asked what a screen verdict is worth to the parser. The 2026-11-27 list rejected a "lexicon-derived viability automaton" as an out-of-scope backend, without a measurement. That automaton now ships as the screen, so row 3 has the evidence the list asked for.
 - Narrower marks fell from row 5 to row 8, because most of that loss is already fixed. The swh environment edit went from 79.5% to 15.4% (#846), a swh null-affix edit from 79.5% to 14.9% (#1478), a mixed edit that marked 79.7% now marks 14.7% (#1488; measured 2026-12-21 on 5,000 words), and the tam compound rule went from 96.3% to 77.3% (#842) and then 29.4% (#857), where 8.3% really change. The tam and swh lane grammars have no compounding rule today, and the seven sme ones mark at most 11% of words. What is left, measured on 3,000 words with one query per environment: the environment gate applies to 5 of 38 swh environments and 21 of 117 tam ones. The other queries keep every marked word, in 95 of those 129 cases because some affix that uses the environment has no surface test the gate can refute: the environment is on the stem side of the affix, or has a form the gate does not model. 30 tam environments mark every word the screen accepts. #866 (open) marks single allomorphs and narrowed nothing on tam.
 - Row 10 changed shape: Cebuano and Mbugwe are no longer refused at build, they run out of steps or states per word. Amharic takes 2.2 times the steps it took at #1223 (118 M to 256 M on the same 500 words, user CPU 2.1 s to 4.4 s on one machine) and answers `no` to 22 more words, correctly; the likely cause is #1228 (inferred, not bisected).
-- The affixed non-head filter (#934) is off the list until a real grammar sets one of its flags.
+- The affixed non-head filter (#934) is built: [affixed-non-head-filter](#affixed-non-head-filter).
 - More speed in the plain screen's word loop is off the list. At 0.05 ms or less per word it is about 1% of a parse.
 - #1536 fell from the first main-parse candidate to row 12: #1541 removed 167M of the 170M steps it was filed for.
 - Composition, set-labelled arcs, flat scratch storage and distinct-layer builds from the 2026-12-08 list have all landed. Its item 6, skipping inert layers, is parked: 1 or 2 pre-images per word are left.
@@ -59,6 +59,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 
 | Idea | Status | Target blowup | Issues | Entry |
 |---|---|---|---|---|
+| affixed-non-head-filter | in-progress | every allowed affix tried on every compound split, twice over, in a grammar that sets a before-compounding option | #934 | [entry](#affixed-non-head-filter) |
 | screen-first-batch | in-progress (#1553, `batch --screen-first`, opt-in; measured: user CPU on 5,000 words down 43% on sme, 18% on tam, 8% on swh; Linux, provisional) | a full parse of words the grammar cannot parse | PanGloss #1553 | [entry](#screen-first-batch) |
 | query-one-pass-marks | idea (the read-out exists, #1437; its cost on real grammars is not measured) | one marked chain per query and word in `screen --query` | PanGloss #739 | [entry](#query-one-pass-marks) |
 | screen-guided-parse | measured (by deletion on 36 words per grammar, a third of them from the slowest 2%: median parse cost down 1.80x on sme, 2.10x with compounding rules, 1.54x on tam, 1.44x on swh, read-out cost not included; not built) | rules tried on every form though no reading of the word can use them | PanGloss #1556 (gate: PanGloss #762) | [entry](#screen-guided-parse) |
@@ -185,7 +186,7 @@ Do not re-propose without new evidence: machine#601 and PanGloss #103 list the d
 
 ## Owner policy on memos (2026-11-27)
 
-A memo, cache or retained table is allowed only when all of these hold: it is capped; it is scoped to one stratum or one word; it is freed when that scope ends; and the owner approved it before it was built. Since 2026-12-21 the owner's standing approval covers a memo whose hard cap is 1 MiB of real bytes or less; each one is still listed in [memoization-exceptions](../../development/memoization-exceptions.md), which holds five today. A larger one still needs the owner first. Measurement-only instrumentation (counters, censuses, behind an environment variable) needs no approval. The approval removes the wait, not the burden of proof: a rejected or parked memo below still needs a measured gain.
+A memo, cache or retained table is allowed only when all of these hold: it is capped; it is scoped to one stratum or one word; it is freed when that scope ends; and the owner approved it before it was built. Since 2026-12-21 the owner's standing approval covers a memo whose hard cap is 1 MiB of real bytes or less; each one is still listed in [memoization-exceptions](../../development/memoization-exceptions.md), which holds six today. A larger one still needs the owner first. Measurement-only instrumentation (counters, censuses, behind an environment variable) needs no approval. The approval removes the wait, not the burden of proof: a rejected or parked memo below still needs a measured gain.
 
 A compiled artifact is not a memo. This is a lead decision, not a new owner approval: it applies the PanGloss lead's reading of the owner's memoization rules of 2026-11-25, "build once per revision is structural, not a memo". No repo document records that rule beyond the policy above. Data derived once from the grammar, or once per lexicon revision, and kept for as long as its source is unchanged needs no approval: the rule cache and the wildcard roots and parser of `stems` are examples (PanGloss #1269). The test is the key: a table keyed by a word, a shape or a request is a memo, and one keyed by the grammar or the lexicon revision is not.
 
@@ -1049,3 +1050,15 @@ Not a dead end, listed so nobody re-proposes it: shape graph, shape and feature-
 - **Parity risk:** none by argument; identity run of `stems` on tam (2,000 words) and swh (435 unknown words) at limit 5 and unlimited: see the PR.
 - **Memo/cache?** a build-once artifact per revision, shared; no cross-request memo.
 - **Next step:** none; lever 3 is [one-pass-wildcard-synthesis](#one-pass-wildcard-synthesis), approved.
+
+## affixed-non-head-filter
+- **Status:** in-progress (measured, built, waits for review with #934).
+- **Blowup it targets:** a compound rule that sets `inflectBeforeCompounding` or `deriveBeforeCompounding` unapplies every allowed affix, up to two deep and a third time for the cap, on every split of every analysis state.
+- **Mechanism:** one walk of the root trie and a trie of the affixes' segments say where a first member can end and which affix is outermost. Chains of affixes that cannot give the rule's part of speech are dropped. A member is synthesised alone before its head is analysed. One parse keeps its answers by first-member shape.
+- **Where in PanGloss:** `pg-rules/src/morph/affixed_filter.rs`, `affixed_memo.rs`, `affixed_non_head.rs`; `pg-parse/src/root_trie.rs` (`root_ends`). In C#: none, hc.dll takes only a bare root.
+- **Expected gain:** measured on 100 words of a large suffixing grammar with one rule flagged: inflect 65.8M to 27.7M work steps, derive 257.6M to 27.7M, against 28.2M with no option; on 500 words 554.2M and 2,261.4M to 243.6M, against 246.8M.
+- **Parity risk:** none with the options off. With one on, readings are compared with the switch off by `pg-parse/tests/affixed_nonhead_filter_gate.rs`; the argument is in `docs/research/affixed-non-head-lexicon-filter.md`.
+- **Memo/cache?** yes, approved (standing approval 2026-12-21, exception 6 in `docs/development/memoization-exceptions.md`).
+- **Prior art:** the first-member walk of the root trie for bare non-heads, already in the engine.
+- **Issues:** sillsdev/PanGloss#934, #905.
+- **Next step:** replay head analyses that differ only in their affixed non-head once (`CascadeTwins::group`); a stress grammar still costs 1.31x there.
