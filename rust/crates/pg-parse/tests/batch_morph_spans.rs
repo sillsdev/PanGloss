@@ -832,7 +832,10 @@ fn compare_word(label: &str, g: &std::sync::Arc<Grammar>, word: &str, sweep: &mu
                 None => bucket.push(line),
             }
         } else if found.is_empty() {
-            sweep.unseedable.push(line);
+            match exclusion(g, &r) {
+                Some(reason) => *sweep.excluded.entry(reason).or_default() += 1,
+                None => sweep.unseedable.push(line),
+            }
         } else {
             let matching: Vec<&GenerateAnswers> = found
                 .iter()
