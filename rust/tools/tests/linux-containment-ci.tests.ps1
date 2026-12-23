@@ -53,9 +53,6 @@ $memoryProofMatch = [regex]::Match($serviceScriptText, '(?ms)^prove_delegated_me
 $memoryProof = if ($memoryProofMatch.Success) { $memoryProofMatch.Groups['body'].Value } else { '' }
 $gateChildMatch = [regex]::Match($serviceScriptText, '(?ms)^run_gate_child\(\) \{\r?\n(?<body>.*?)^\}')
 $gateChild = if ($gateChildMatch.Success) { $gateChildMatch.Groups['body'].Value } else { '' }
-$wasmChildMatch = [regex]::Match($serviceScriptText, '(?ms)^run_wasm_gate_child\(\) \{\r?\n(?<body>.*?)^\}')
-$wasmChild = if ($wasmChildMatch.Success) { $wasmChildMatch.Groups['body'].Value } else { '' }
-
 Test-Case 'workflow has a dedicated required containment job pinned to Ubuntu 24.04' {
     Assert-True ($linuxJob.Length -gt 0) 'rust-ci.yml must define a dedicated Linux containment job'
     Assert-Matches $linuxJob '(?im)^\s*name:\s*.*linux.*containment.*required' `
@@ -142,73 +139,27 @@ Test-Case 'service-main death probe proves a stubborn descendant and the unit cg
         'the probe must assert that the unit cgroup path disappears'
 }
 
-Test-Case 'required HC-only WASM smoke uses pinned tooling and the bounded managed launcher' {
-    Assert-True ($wasmJob.Length -gt 0) 'rust-ci.yml must define the separate HC-only WASM smoke job'
-    Assert-Matches $wasmJob "(?im)^\s*PANGLOSS_SCCACHE:\s*'off'\s*$" `
-        'the WASM smoke job calls pg.ps1 without sccache installed, so it must opt out of the Linux sccache requirement visibly'
+Test-Case 'the containment job opts out of the sccache requirement in plain sight' {
     Assert-Matches $linuxJob "(?im)^\s*PANGLOSS_SCCACHE:\s*'off'\s*$" `
         'the containment job calls pg.ps1 without sccache installed, so it must opt out of the Linux sccache requirement visibly'
-    Assert-Matches $wasmJob '(?im)^\s*name:\s*HC-only WASM JS smoke \(required\)\s*$' `
-        'the WASM JavaScript smoke job must be explicitly required'
-    Assert-Matches $wasmJob '(?im)^\s*runs-on:\s*ubuntu-24\.04\s*$' `
-        'the WASM smoke job must use the established bounded Ubuntu image'
-    Assert-Matches $wasmJob '(?im)^\s*targets:\s*wasm32-unknown-unknown\s*$' `
-        'the WASM target must be installed before the managed build'
-    Assert-Matches $wasmJob '(?im)^\s*node-version:\s*22\s*$' `
-        'the Node runtime version must be explicit'
-    Assert-Matches $wasmJob '(?im)^\s*tool:\s*wasm-bindgen-cli@0\.2\.126\s*$' `
-        'wasm-bindgen-cli must match the repository lockfile version'
-    Assert-Matches $wasmJob '(?im)^\s*fallback:\s*none\s*$' `
-        'a missing pinned wasm-bindgen tool must fail the job'
-    Assert-Matches $wasmJob '(?im)^\s*run:\s*bash tools/linux-containment-ci\.sh --wasm-js-smoke\s*$' `
-        'the build and smoke must enter the bounded managed Linux launcher'
-    Assert-DoesNotMatch $wasmJob '(?im)^\s*continue-on-error:\s*true\s*$' `
-        'the required WASM smoke job must not convert failures into success'
 }
 
-Test-Case 'both bounded child modes share the delegated memory-controller proof' {
-    Assert-True ($memoryProof.Length -gt 0) 'the script must define one shared delegated-memory proof'
-    Assert-Matches $gateChild '(?m)^\s*prove_delegated_memory_child "\$unit"\r?$' `
-        'the containment child must call the shared proof'
-    Assert-Matches $wasmChild '(?m)^\s*prove_delegated_memory_child "\$unit"\r?$' `
-        'the WASM child must call the shared proof'
-    Assert-Matches $memoryProof '(?m)self_leaf.*pangloss-supervisor' `
-        'the shared proof must verify the exact delegated supervisor membership'
-    Assert-Matches $memoryProof '(?m)cgroup\.procs' `
-        'the shared proof must preserve the empty delegated-root requirement'
-    Assert-Matches $memoryProof '(?m)cgroup\.controllers' `
-        'the shared proof must verify memory-controller availability'
-    Assert-Matches $memoryProof '(?m)printf.*\+memory' `
-        'the shared proof must enable memory in the delegated root'
-    Assert-Matches $memoryProof '(?s)cgroup\.subtree_control.*grep -qw memory' `
-        'the shared proof must read back that memory was enabled'
-    Assert-Matches $memoryProof '(?m)^\s*\[\[ -r "\$leaf_path/memory\.max" \]\]' `
-        'the shared proof must verify that enabling memory created a readable supervisor memory.max'
-    Assert-Matches $memoryProof '(?s)memory_max=.*memory\.max.*memory_max.*max.*memory_max > 0' `
-        'the shared proof must verify the finite positive unit memory cap'
-}
-
-Test-Case 'WASM smoke runs only from the finite-memory service and fails on each missing or failed stage' {
-    Assert-Matches $serviceScriptText '(?m)--setenv=PANGLOSS_WASM_SMOKE_REQUIRED=1' `
-        'the bounded service must mark its required WASM child invocation'
-    Assert-Matches $serviceScriptText '(?m)--property=Delegate=memory' `
-        'the WASM service must use the reviewed delegated-cgroup launch path'
-    Assert-Matches $serviceScriptText '(?m)--property=DelegateSubgroup=pangloss-supervisor' `
-        'the child must run in the bounded supervisor subgroup'
-    Assert-Matches $serviceScriptText '(?m)--property=MemoryMax=6G' `
-        'the WASM service must impose the established finite 6G memory cap'
-    Assert-Matches $serviceScriptText '(?m)self_leaf\" == \"\$unit_root/pangloss-supervisor' `
-        'the WASM child must prove it is in the expected managed subgroup'
-    Assert-Matches $serviceScriptText '(?m)memory_max\" != max' `
-        'the WASM child must reject an unlimited service memory cap'
-    Assert-Matches $serviceScriptText '(?s)pwsh -NoProfile -File ./tools/pg\.ps1 -Mode build -Package pg-wasm -DebugProfile.*?wasm-bindgen target/wasm32-unknown-unknown/debug/pg_wasm\.wasm --target nodejs --out-dir crates/pg-wasm/pkg.*?node tools/f4-wasm-smoke\.js' `
-        'the managed WASM build, binding generation, and JavaScript smoke must all run in the service'
-    Assert-Matches $serviceScriptText '(?m)managed pg-wasm build failed' `
-        'a failed managed build must fail the required job'
-    Assert-Matches $serviceScriptText '(?m)wasm-bindgen Node package generation failed' `
-        'a failed package generation must fail the required job'
-    Assert-Matches $serviceScriptText '(?m)HC WASM JavaScript smoke failed' `
-        'a failed JavaScript smoke must fail the required job'
+Test-Case 'the required browser job builds the shipped wasm once, smokes it and checks its size' {
+    Assert-True ($wasmJob.Length -gt 0) 'rust-ci.yml must define the separate HC-only WASM smoke job'
+    Assert-Matches $wasmJob '(?im)^\s*name:\s*HC-only WASM JS smoke \(required\)\s*$' 'the job keeps its required name'
+    Assert-Matches $wasmJob '(?im)^\s*runs-on:\s*ubuntu-24\.04\s*$' 'a pinned Ubuntu image'
+    Assert-Matches $wasmJob '(?im)^\s*targets:\s*wasm32-unknown-unknown\s*$' 'the WASM target must be installed before the build'
+    Assert-Matches $wasmJob '(?im)^\s*node-version:\s*22\s*$' 'the Node runtime version must be explicit'
+    Assert-Matches $wasmJob '(?im)^\s*tool:\s*wasm-bindgen-cli@0\.2\.126\s*$' 'wasm-bindgen-cli must match the repository lockfile version'
+    Assert-Matches $wasmJob '(?im)^\s*fallback:\s*none\s*$' 'a missing pinned wasm-bindgen tool must fail the job'
+    Assert-Matches $wasmJob '(?im)^\s*run:\s*bash tools/wasm-size-budget\.sh check\s*$' 'the shipped wasm is built, smoked and sized'
+    Assert-Matches $wasmJob '(?im)^\s*run:\s*cargo check -p pg-foma --target wasm32-unknown-unknown --locked\s*$' 'pg-foma still builds for wasm32'
+    Assert-DoesNotMatch $wasmJob 'pg\.ps1|-DebugProfile|--wasm-js-smoke' 'no second build of the browser package'
+    Assert-DoesNotMatch $wasmJob '(?im)^\s*continue-on-error:\s*true\s*$' 'the required job must not convert failures into success'
+    $budget = [IO.File]::ReadAllText((Join-Path $repoRoot 'rust/tools/wasm-size-budget.sh'))
+    Assert-Matches $budget 'wasm-package\.sh[\s\S]*f4-wasm-smoke\.js[\s\S]*wasm-size-budget\.js' 'one package is built, smoked and sized'
+    $smoke = [IO.File]::ReadAllText((Join-Path $repoRoot 'rust/tools/f4-wasm-smoke.js'))
+    Assert-Matches $smoke '(?m)^  checkGeneratedWasmApi\(ROOT, PKG_DIR\);' 'the generated API is checked on whichever package is smoked'
 }
 
 Write-TestSummary

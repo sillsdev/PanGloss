@@ -318,12 +318,11 @@ jobs:
         with:
           tool: wasm-bindgen-cli@0.2.126
           fallback: none
-      - name: Build and run required HC smoke in a bounded managed service
-        run: bash tools/linux-containment-ci.sh --wasm-js-smoke
-        env:
-          # pg.ps1 requires sccache on Linux; these jobs do not install it, so they opt out in plain sight (pg.ps1 prints a warning line).
-          PANGLOSS_SCCACHE: 'off'
-      # The release wasm a host ships, after wasm-bindgen and wasm-opt, must stay within rust/tools/wasm-size-budget.json (#1267). To raise it on purpose, see rust/tools/wasm-size-budget.js.
+      # pg-wasm does not depend on pg-foma, so check it for wasm32 here or it regresses unseen.
+      - name: pg-foma builds for wasm32
+        working-directory: rust
+        run: cargo check -p pg-foma --target wasm32-unknown-unknown --locked
+      # The one browser build: the release wasm a host ships, after wasm-bindgen and wasm-opt, must pass the smoke and stay within rust/tools/wasm-size-budget.json (#1267). To raise it on purpose, see rust/tools/wasm-size-budget.js.
       - name: Install wasm-opt
         run: npm install --prefix "$RUNNER_TEMP/binaryen" binaryen@132.0.0 && echo "$RUNNER_TEMP/binaryen/node_modules/binaryen/bin" >> "$GITHUB_PATH"
       - name: Shipped wasm passes the smoke and stays within its brotli size budget
