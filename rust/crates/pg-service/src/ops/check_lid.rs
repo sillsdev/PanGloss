@@ -556,9 +556,7 @@ fn evaluate_source<'a>(
             }
         }
         SpellingSource::Dictionary(pack) => {
-            let mut known = pack.scripts().clone();
-            known.extend(crate::script::scripts_from_bcp47(&pack.identity().language));
-            let dict_scripts = (!known.is_empty()).then_some(known);
+            let dict_scripts = (!pack.scripts().is_empty()).then(|| pack.scripts().clone());
             let mut hit = HashSet::new();
             let decided = judge_marked_with_case_eval(
                 verdicts.bounds.marks(),

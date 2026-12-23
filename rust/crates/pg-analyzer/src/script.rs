@@ -181,7 +181,13 @@ pub(crate) struct ScriptTally {
 impl ScriptTally {
     pub(crate) fn add(&mut self, letters: &mut LetterScripts, entry: &str) {
         let number = self.lettered + 1;
+        let mut previous = None;
         for script in entry.chars().filter_map(|c| letters.of(c)) {
+            // A run of one script is one lookup: most entries are a single run.
+            if previous == Some(script) {
+                continue;
+            }
+            previous = Some(script);
             self.lettered = number;
             match self.counts.iter_mut().find(|(s, _, _)| *s == script) {
                 Some((_, entries, last)) if *last != number => {

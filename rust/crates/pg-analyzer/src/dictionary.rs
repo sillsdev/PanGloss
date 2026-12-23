@@ -1,7 +1,7 @@
 //! Dictionary packs: Hunspell evidence behind a PanGloss interface; no Spellbook type escapes.
 
 use crate::detect::NgramProfile;
-use crate::script::{LetterScripts, ScriptTally};
+use crate::script::{scripts_from_bcp47, LetterScripts, ScriptTally};
 use crate::text::{CaseForm, CasePolicy, SuggestionMethod};
 use spellbook::Dictionary;
 use std::collections::{BTreeSet, HashSet};
@@ -24,7 +24,8 @@ pub struct DictionaryPack {
     hunspell: Dictionary,
     word_list: BTreeSet<String>,
     pub(crate) ngrams: NgramProfile,
-    script_tally: ScriptTally,
+    /// Counts the words' scripts; absent when the language tag names one.
+    script_tally: Option<ScriptTally>,
     scripts: HashSet<Script>,
     pub(crate) max_edit_distance: usize,
 }
@@ -62,18 +63,23 @@ impl DictionaryPack {
         let hunspell = Dictionary::new(aff, dic)
             .map_err(|e| format!("Dictionary pack {}: {e}", identity.source_id))?;
         let mut ngrams = NgramProfile::default();
-        let mut script_tally = ScriptTally::default();
+        let declared: HashSet<Script> =
+            scripts_from_bcp47(&identity.language).into_iter().collect();
+        let mut script_tally = declared.is_empty().then(ScriptTally::default);
         let mut letters = LetterScripts::new();
         for stem in dic_stems(dic) {
             ngrams.add(&stem);
-            script_tally.add(&mut letters, &stem);
+            if let Some(tally) = &mut script_tally {
+                tally.add(&mut letters, &stem);
+            }
         }
+        let scripts = script_tally.as_ref().map_or(declared, ScriptTally::scripts);
         Ok(Self {
             identity,
             hunspell,
             word_list: BTreeSet::new(),
             ngrams,
-            scripts: script_tally.scripts(),
+            scripts,
             script_tally,
             max_edit_distance: 2,
         })
@@ -95,10 +101,14 @@ impl DictionaryPack {
         for word in words {
             let word: String = word.into();
             self.ngrams.add(&word);
-            self.script_tally.add(&mut letters, &word);
+            if let Some(tally) = &mut self.script_tally {
+                tally.add(&mut letters, &word);
+            }
             self.word_list.insert(word);
         }
-        self.scripts = self.script_tally.scripts();
+        if let Some(tally) = &self.script_tally {
+            self.scripts = tally.scripts();
+        }
         self
     }
 
@@ -117,7 +127,7 @@ impl DictionaryPack {
         &self.ngrams
     }
 
-    /// The scripts at least 1% of the `.dic` stems and word-list entries that have a letter use; empty when none has a letter.
+    /// The script subtag the language tag names; else the scripts at least 1% of the `.dic` stems and word-list entries that have a letter use, empty when none has a letter.
     pub fn scripts(&self) -> &HashSet<Script> {
         &self.scripts
     }

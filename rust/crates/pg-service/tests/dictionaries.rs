@@ -883,13 +883,13 @@ fn shared_letters_and_marks_add_no_script() {
 }
 
 #[test]
-fn explicit_subtag_and_words_union() {
+fn explicit_subtag_decides_without_the_words() {
     assert_eq!(
         statuses(
-            || vec![pack("ru-Latn", CYRILLIC_DIC)],
+            || vec![pack("ru-Latn", CYRILLIC_DIC).with_word_list(["\u{3b1}\u{3b2}"])],
             &[LATIN_TYPO, CYRILLIC_TYPO, GREEK_WORD]
         ),
-        ["misspelled", "misspelled", "other-script"]
+        ["misspelled", "other-script", "other-script"]
     );
 }
 

@@ -99,7 +99,7 @@ Per ADR 0021, only **grammars** have a script inventory (grammar character table
 `other-script`, and `foreignLetters` (other-script letters without a unique UTS #39 look-alike).
 **Dictionaries** do **not** carry a letter inventory and never receive `wrong-script` fixes or
 `outOfInventoryLetters`; they receive only the script check (`other-script` and
-`foreignLetters`), against the scripts of their own words and of an explicit BCP 47 script subtag.
+`foreignLetters`), against the scripts of an explicit BCP 47 script subtag, or of their own words when the tag names none.
 
 Every reported `at` offset MUST map back to caller-sent coordinates via the Stage 4 offset map
 (never shifted by NFC/NFD normalization or equivalence rewrites) — the same caller-coordinate
