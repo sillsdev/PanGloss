@@ -364,21 +364,14 @@ jobs:
         with:
           tool: sccache@0.19.0
           fallback: none
-      # Without these two the build-seed copy cases and the bwrap case skip themselves: seeds need a filesystem with
-      # reflinks, and Ubuntu's AppArmor stops bwrap from making a user namespace.
-      - name: A reflink filesystem for the seed cases, and bwrap
+      # Without this the bwrap case skips itself: Ubuntu's AppArmor stops bwrap from making a user namespace.
+      - name: bwrap
         working-directory: .
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq bubblewrap xfsprogs
+          sudo apt-get install -y -qq bubblewrap
           sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
-          truncate -s 1G "$RUNNER_TEMP/reflink.img"
-          mkfs.xfs -q -m reflink=1 "$RUNNER_TEMP/reflink.img"
-          mkdir "$RUNNER_TEMP/reflink"
-          sudo mount -o loop "$RUNNER_TEMP/reflink.img" "$RUNNER_TEMP/reflink"
-          sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/reflink"
-          echo "PANGLOSS_BUILD_SEED_TEST_DIR=$RUNNER_TEMP/reflink" >> "$GITHUB_ENV"
       - name: PowerShell tool tests, with every skip named
         shell: bash
         run: |

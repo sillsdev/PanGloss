@@ -32,8 +32,7 @@
                   NOT build the integration targets -- that is the expensive half and what `test`
                   is for. Same profile, so a warm loop stays inside a few minutes.
                   A green `quick` is not a green suite; it is a fast way to be wrong less often.
-                  -CompileOnly (quick and test): compile exactly what the mode would run and run nothing; the
-                  build-seed producer (rust/tools/build-seed.ps1) uses it to fill rust/target with test binaries.
+                  -CompileOnly (quick and test): compile exactly what the mode would run and run nothing.
     build        cargo build. --release unless -DebugProfile (matches build.ps1's existing
                   default exactly -- this mode exists for backward compatibility with that
                   script's long-standing behavior, not because "build" is meant to imply a dev
@@ -154,7 +153,7 @@
 
   Run receipts: one row per run, written by the process that does the work (the re-run under stile run; the outer
   process that wrapped it logs nothing). Each run that reaches admission, a slot or the end appends one JSON line (mode,
-  worktree, HEAD, seed result, admit/slot/build/test/total seconds, exit, package selection, and what was built: see
+  worktree, HEAD, admit/slot/build/test/total seconds, exit, package selection, and what was built: see
   _timings.ps1) to
   ~/.cache/pangloss/timings/pg-runs.jsonl (PANGLOSS_TIMINGS_LOG=<path|off>); a logging failure never
   changes the run. Median/p90 by mode: `pwsh -NoProfile -File rust/tools/pg-timings.ps1`.
@@ -200,7 +199,7 @@ param(
     # build only, with -Package pg-cli: add `--features foma-tools`, the feature set release.yml builds pangloss with; without it the exe has no `screen` command.
     [switch]$ReleaseFeatures,
     [switch]$HygieneBootstrap,
-    # quick/test only: compile exactly what the mode would run and stop before running anything (the build-seed producer's way to fill target/ with test binaries).
+    # quick/test only: compile exactly what the mode would run and stop before running anything.
     [switch]$CompileOnly,
     [switch]$NoNextest,
     # test only: run just the tests of crates changed since -AffectedBase (and the crates depending on them); shared paths fall back to the full suite.
@@ -235,7 +234,6 @@ param(
 . "$PSScriptRoot\_common.ps1"
 . "$PSScriptRoot\_warm.ps1"
 . "$PSScriptRoot\_timings.ps1"
-. "$PSScriptRoot\_late-seed.ps1"
 
 # Run receipt (rust/tools/_timings.ps1): one JSON line per run; never changes the run's result.
 $script:PgRunClock = [Diagnostics.Stopwatch]::StartNew()
@@ -253,7 +251,7 @@ function Save-PgRunReceipt {
         $output = if ($script:PgBuildSince) { Get-PgBuildOutput -SinceUtc $script:PgBuildSince -TargetDir $(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path (Get-RustRoot) 'target' }) }
         $rec = New-PgTimingRecord -Mode $Mode -RepoRoot (Get-RepoRoot) -ExitCode $ExitCode `
             -SlotSeconds $script:PgSlotSeconds -BuildSeconds $build -TestSeconds ($work - $build) -TotalSeconds $total `
-            -SeedOverride $script:PgLateSeedReceipt -Output $output -TestWriteBytes $script:PgTestWriteBytes `
+            -Output $output -TestWriteBytes $script:PgTestWriteBytes `
             -Packages @(Get-ExplicitPackageNames -Package $Package -ExtraArgs $ExtraArgs)
         $null = Write-PgTimingRecord -Record $rec
     } catch { }
@@ -467,7 +465,7 @@ if (-not $testThreadsExplicit) {
 }
 
 if ($HygieneBootstrap) {
-    # Outside rust/target, so a seed or follow-main tree never records its own path in target dep-info.
+    # Outside rust/target, so no tree records its own path in target dep-info.
     . (Join-Path $PSScriptRoot '_comment-hygiene-tool.ps1')
     $targetDir = Get-HygieneBootstrapTargetDir
     New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
@@ -475,12 +473,6 @@ if ($HygieneBootstrap) {
     $targetDir = Resolve-TargetDir -RustRoot $rustRoot
 }
 if ($targetDir) { $env:CARGO_TARGET_DIR = $targetDir }
-
-# A target removed after worktree creation would build cold; restore it from the build seed first (rust/tools/_late-seed.ps1).
-if (-not $HygieneBootstrap -and -not $WhatIf -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release')) {
-    $lateSeedLine = Invoke-LateSeedRestore -RepoRoot $repoRoot -CustomTarget:([bool]$targetDir)
-    if ($lateSeedLine) { Write-Host $lateSeedLine -ForegroundColor Yellow }
-}
 
 $repoId = Get-RepoIdentity -RepoRoot $repoRoot
 
@@ -785,18 +777,14 @@ if (-not $memCheck.Ok -and $Mode -notin @('gc', 'doctor')) {
     exit $script:ExitCodeLowMemory
 }
 
-# The seed producer builds a commit CI already gated; rustfmt would also rewrite the tree it must save clean.
-$seedProducerLean = $env:STILE_SEED_PRODUCER -eq '1' -and $Mode -eq 'test' -and $CompileOnly
-if ($seedProducerLean) { Write-Host '[pg] seed producer: rustfmt and comment hygiene skipped (CI gates them); clippy is kept because worktrees reuse its artifacts.' -ForegroundColor Green }
-
-if (-not $warmHit -and -not $seedProducerLean -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
+if (-not $warmHit -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
     Invoke-RustFmt -RustRoot $rustRoot
 }
 
 # Fatal in every compile mode: CI refuses the same tree. doctor reports it below; a stale native checker may bootstrap a nested build.
 if ($HygieneBootstrap) {
     Write-Host '[pg] hygiene preflight omitted only while compiling the checker itself.'
-} elseif (-not $warmHit -and -not $seedProducerLean -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
+} elseif (-not $warmHit -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
     if (Test-GateVerdict -ContentKey $gateKey -GateId (Get-GateId -Gate hygiene)) {
         Write-Host '[pg] comment hygiene: skipped -- an identical tree already passed it (PANGLOSS_LINT_CACHE=off to force).' -ForegroundColor Green
     } elseif (-not (Invoke-CommentHygieneReport -ToolRoot $PSScriptRoot)) {

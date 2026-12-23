@@ -7,8 +7,7 @@
   redirects it, PANGLOSS_TIMINGS_LOG=off disables it. Fail-safe: every function here swallows its own
   errors, because a measurement aid must never change a run's result.
 
-  Fields: ts (UTC), mode, worktree (slug), head, seed (build-seed restore result for this worktree:
-  exact, ancestor, miss; null when unknown; restored-missing-target when pg.ps1 restored a vanished rust/target itself), slot_s (build/run slot wait), build_s, test_s,
+  Fields: ts (UTC), mode, worktree (slug), head, slot_s (build/run slot wait), build_s, test_s,
   total_s, exit, packages (the -Package/-p names, comma-joined, or all), and, for a run that reached its
   build step, units (crates and programs rustc compiled), programs (test programs relinked) and new_mb
   (MB of the files in the build folder, rust/target or CARGO_TARGET_DIR, written since the build step began,
@@ -24,23 +23,6 @@ function Get-PgTimingsLogPath {
     if ($Override) { return $Override }
     $cache = if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME '.cache' }
     return (Join-Path (Join-Path $cache 'pangloss') 'timings/pg-runs.jsonl')
-}
-
-function Get-PgSeedRestoreResult {
-    <#
-      .DESCRIPTION
-      The build-seed restore result (exact, ancestor, miss) last logged for this worktree, or $null.
-    #>
-    param([string]$RepoRoot)
-    try {
-        $common = (& git -C $RepoRoot rev-parse --path-format=absolute --git-common-dir 2>$null | Out-String).Trim()
-        if (-not $common) { return $null }
-        $log = Join-Path (Join-Path $common 'pangloss-build-seed') 'restore.log'
-        if (-not (Test-Path -LiteralPath $log)) { return $null }
-        $mine = @(Get-Content -LiteralPath $log -Tail 400 | Where-Object { $_.EndsWith("`t$RepoRoot") })
-        if ($mine.Count -eq 0) { return $null }
-        return ($mine[-1] -split "`t")[1]
-    } catch { return $null }
 }
 
 function Get-PgBuildOutput {
@@ -105,8 +87,6 @@ function New-PgTimingRecord {
     param(
         [string]$Mode, [string]$RepoRoot, [int]$ExitCode, $SlotSeconds,
         [double]$BuildSeconds, [double]$TestSeconds, [double]$TotalSeconds,
-        # A seed note for this run (a late restore) wins over the restore.log lookup.
-        [string]$SeedOverride = '',
         [string[]]$Packages = @(),
         # Get-PgBuildOutput's result; $null leaves its three fields out of the record.
         $Output = $null,
@@ -120,7 +100,6 @@ function New-PgTimingRecord {
         mode     = $Mode
         worktree = if ($RepoRoot) { Split-Path -Leaf $RepoRoot } else { $null }
         head     = if ($head) { $head } else { $null }
-        seed     = if ($SeedOverride) { $SeedOverride } else { Get-PgSeedRestoreResult -RepoRoot $RepoRoot }
         slot_s   = $SlotSeconds
         build_s  = [Math]::Round($BuildSeconds, 1)
         test_s   = [Math]::Round($TestSeconds, 1)

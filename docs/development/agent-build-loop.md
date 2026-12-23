@@ -164,51 +164,14 @@ pg.ps1 sets `SCCACHE_IDLE_TIMEOUT=0` and, when `stile` is on PATH, fills any uns
 cannot pass a switch; the latter prints a warning line on every run. CI does not call pg.ps1 and keeps its
 own cache.
 
-## Build seeds: a new worktree starts from a built `rust/target`
+## One worktree per lane
 
-A first build in a fresh worktree recompiles every workspace crate, proc-macro, build script and test binary,
-because sccache serves only the third-party crates. A build seed is a copy-on-write (reflink) snapshot of a fully
-built `rust/target` at one `origin/main` commit. `.stile/on-worktree-new` copies the seed for the new worktree's
-commit, or the nearest ancestor's within 50 commits, into `rust/target`, then gives every tracked file that is
-identical between the seed's commit and HEAD the mtime it had in the seed build. Cargo compares source mtimes with
-its dep-info outputs, so only the files that differ, and their dependents, recompile. The seed's fingerprints name
-the stable path (see above), so the copy is valid in any worktree. Measured at one commit: first build 145 s with
-nothing compiled in 18.4 s (see the PR for the end-to-end run).
-
-- Store: `<clone>/.git/pangloss-build-seed/<sha>/` (`target/`, `MANIFEST.json`, `mtimes.tsv`), at most
-  `PANGLOSS_BUILD_SEED_CAP` seeds (default 3), least recently used evicted, and only after a new seed is saved.
-- Producer: `stile follow-main PanGloss` keeps a detached `seed-main` worktree at the tip of `origin/main` and runs
-  `pwsh -NoProfile -File rust/tools/build-seed.ps1 -Action produce`: each `pg.ps1` line in
-  `rust/tools/build-seed-modes.txt` in order (edit that file to change what is built; today only `-Mode test -CompileOnly`; its clippy pass already produces the artifacts `-Mode check` reuses), then the save.
-  `produce` sets `STILE_SEED_PRODUCER=1`, which makes that pg.ps1 run skip rustfmt and comment hygiene (CI gates both, and
-  rustfmt would rewrite the tree the save needs clean) but keep clippy, whose artifacts every worktree run reuses. It logs a UTC
-  timestamp per step; admit and slot waits are in the `pg-runs.jsonl` receipt. A seed is saved only from a clean worktree whose HEAD is on `origin/main` and whose
-  target names no worktree path; a failed mode saves nothing. `-Action save` alone snapshots an existing build.
-  `pg.ps1 -Mode test -CompileOnly` builds the test binaries and runs nothing.
-- Which copies are kept: after its builds, `produce` runs each mode a second time (nothing left to compile) with cargo
-  logging every unit it checks, and writes each one's profile directory and hash to `rust/target/.pg-seed-used`. Both
-  prunes then keep those units, whatever they depend on, and anything built after the list, so a copy from an old
-  profile, toolchain or dependency version goes. Without a list, or in a profile directory where it covers fewer than
-  half of the unit names, the newest copy of each unit is kept instead, and the prune says so. A unit no line of
-  `build-seed-modes.txt` builds is therefore not carried into the seed. The second pass runs only `-CompileOnly` lines;
-  any other line means no list is written.
-- Live prune: after a save, `produce` prunes `seed-main`'s own `rust/target` with the snapshot's rules, printing counts,
-  sizes and the largest groups before it removes anything. It takes cargo's locks on each profile directory and skips
-  if a build holds one. A failed prune is printed and leaves the run and the seed as they were.
-  `build-seed.ps1 -Action prune -DryRun -RepoRoot <seed-main> [-ListFile <path>]` shows the list and removes nothing.
-- Concurrency: a restore marks its seed `IN_USE.<pid>` and eviction skips a marked seed whose process is alive (the cap
-  is then exceeded until the next save). The restore checks the copy has the entry count the manifest recorded and
-  fails if not, so a seed removed mid-copy is never used short.
-- Restore results: `build seed: hit exact|ancestor N back <sha> in <s>`, or `miss (<reason>)` with exit 0 (no seed,
-  different toolchain, target already present). A restore that was attempted and failed (no reflinks, corrupt manifest,
-  git or copy error, mtime restore) removes what it copied, exits non-zero with the cause and fails worktree creation;
-  stile keeps the worktree. Each restore appends a line to `<store>/restore.log`; `build-seed.ps1 -Action list` shows it.
-- `PANGLOSS_BUILD_SEED=0` skips save and restore. The store and `rust/target` must be on one reflink filesystem (btrfs,
-  XFS). A toolchain change (`channel = "stable"` floats) makes old seeds a miss until the producer saves a new one.
+Keep one worktree per lane and switch branches in it: Cargo then rebuilds only the crates that differ. A new
+worktree has no `rust/target` and costs about 512 MB and 4 to 5 minutes the first time `pg-service` is tested.
 
 ## Run receipts
 
-Each run also appends one JSON line (mode, worktree, HEAD, build-seed result, admit wait, slot wait, build, test and total seconds, exit code) to `~/.cache/pangloss/timings/pg-runs.jsonl`. `pwsh -NoProfile -File rust/tools/pg-timings.ps1 [-Mode test]` prints the median and p90 per mode. `PANGLOSS_TIMINGS_LOG=off` disables the log.
+Each run also appends one JSON line (mode, worktree, HEAD, admit wait, slot wait, build, test and total seconds, exit code) to `~/.cache/pangloss/timings/pg-runs.jsonl`. `pwsh -NoProfile -File rust/tools/pg-timings.ps1 [-Mode test]` prints the median and p90 per mode. `PANGLOSS_TIMINGS_LOG=off` disables the log.
 
 ## Fast paths, profiles, and escape hatches
 
