@@ -116,7 +116,7 @@ this task; `words.yaml` signatures captured via a throwaway test
 
 ## Verification
 
-Cross-checked in-repo by `rust/crates/pg-parse/tests/conformance_fixtures_gate.rs`'s
+Cross-checked in-repo by `rust/crates/pg-conformance-fixtures/tests/conformance_fixtures_gate.rs`'s
 `all_discovered_fixtures_match_oracle` test (dual-root discovery, default `cargo test --workspace`
 suite) -- that test is what actually gates CI, and runs against the REAL, already-fixed production
 path (`pg_parse::Morpher`, which threads `RuleCache::build`'s `owning_table_for_prule` resolution).
@@ -163,7 +163,7 @@ per the founding oracle, a REAL ambiguity in hc.dll. Per this repo's oracle hier
 hc.dll is ground truth for this suite regardless: `words.yaml` now records both analyses (both traced
 to `[prKtoG]`), and `pg_parse::Morpher`'s own single-analysis behavior for `g` is a divergence FROM
 the founding oracle, not a bug this task fixed -- see whether
-`rust/crates/pg-parse/tests/conformance_fixtures_gate.rs` reproduces the second analysis.
+`rust/crates/pg-conformance-fixtures/tests/conformance_fixtures_gate.rs` reproduces the second analysis.
 `words.yaml`'s header now reads `oracle-provenance: founding-oracle`.
 
 This finding does not weaken the fixture's own discriminating-power argument (the "Discriminating

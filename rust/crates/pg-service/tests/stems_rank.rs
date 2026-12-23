@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 
-use crate::stems::{ask, grown, proposals, session, stems_of, GUESSING};
+use super::stems::{ask, grown, proposals, session, stems_of, GUESSING};
 
 /// A tiny seeded generator, so the words and roots below are the same on every run.
 struct Lcg(u64);

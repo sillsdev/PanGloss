@@ -18,9 +18,11 @@ A rule that names a slice is not true until that slice lands.
    what CI does. There is no local full check: GitHub tests the whole, once, before a merge.
 2. **At most one program under a crate's `tests/`, and new tests join it** (#1604 for the parser crates,
    #1622 for `pg-cli`). Every program links the parser again.
-3. **`pg-cli` and `pg-service` each keep all their tests in one place** (#1621, #1622): in `src`, or in
-   one program under `tests/`, never both. Both makes Cargo compile the crate twice, which is dear for
-   a large crate. Small crates may keep both.
+3. **`pg-cli` and `pg-service` each compile once for their tests** (#1621, #1622): tests in `src` and a
+   program under `tests/` never both, because that makes Cargo compile the crate twice, which is dear for
+   a large crate. `pg-service` has no such program: its library's test program includes the files under
+   `tests/`, so an edit there alone rebuilds that program. The features its tests need are its default
+   features, which the workspace dependency turns off. Small crates may keep both.
 4. **No crate's tests depend on a crate above it.** Otherwise an edit builds upward and back again. The
    table lists the four that remain; no slice removes them yet.
 5. **One native feature set, the released one** (#1619), **and two profiles, `dev` and `release`** (#1620).
@@ -44,8 +46,8 @@ crate with one program under `tests/` needs no line. A number over its bound pri
 `pg.ps1 -Mode check` and on the pull request. The nightly run keeps one issue with every number over its
 bound and every bound that can now be lowered; the change that made a saving lowers its bound. Script
 lines count in whole thousands, so ordinary edits do not touch the table. One thing fails: a test file
-that no program includes, because it never runs. The test reads names, not the module tree, so it can
-miss one.
+that no program includes, because it never runs: each file must be reached through `mod` and `#[path]`
+lines from its own crate's `src/lib.rs` or from one of its test targets.
 
 A count cannot see bytes, CPU or minutes. Those are followed in #1593.
 

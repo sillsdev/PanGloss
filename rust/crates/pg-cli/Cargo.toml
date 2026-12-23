@@ -85,14 +85,12 @@ mimalloc.workspace = true
 [dev-dependencies]
 # The speller measurement's table arm builds its cost table here (#1052).
 pg-keyboard.workspace = true
-# `tests/service_parity.rs` sends one request set through serve, the C ABI and the browser binding.
-pg-ffi = { path = "../pg-ffi" }
-pg-wasm = { path = "../pg-wasm" }
 # Tests compile fixtures through the shared `compile::test_support` helpers.
 pg-grammar = { workspace = true, features = ["test-support"] }
 pg-test-features.workspace = true
 # Features the full test build turns on, so a `-p` build matches it (tools/tests/test-features.tests.ps1).
-pg-service = { workspace = true, features = ["schema"] }
+# `default` is what the full test build has on pg-service as a workspace member, so a `-p` run reuses that build (#1594). Tests only.
+pg-service = { workspace = true, features = ["default"] }
 pg-lexicon = { workspace = true, features = ["schema", "test-hooks"] }
 rusqlite = { workspace = true, features = ["hooks"] }
 

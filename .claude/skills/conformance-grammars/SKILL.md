@@ -300,7 +300,7 @@ delete the reference. There are no aliases.
    `upstream:` line: a suite PR URL (open it before the fix is READY) or
    `not-producible: row <N> <reason>`, N a row of `conformance/docs/fieldworks-cannot-say.md`.
    Use an existing staged fixture's `STAGING.md` as the template for structure.
-3. Verify it runs in the default suite: `& .\rust\tools\pg.ps1 -Mode test -Package pg-parse -TestTarget conformance_fixtures_gate`
+3. Verify it runs in the default suite: `& .\rust\tools\pg.ps1 -Mode test -Package pg-conformance-fixtures -TestTarget conformance_fixtures_gate`
    should discover it, replay every word, and report it in the `total_checked` count (run with
    `-- --nocapture` to see the per-fixture skip/count lines). No `#[ignore]`, no self-skip guard
    needed — staged fixtures are small and committed, so they run unconditionally.
@@ -332,7 +332,7 @@ delete the reference. There are no aliases.
    the new pin on its next `pg.ps1` or `conformance.ps1` run, unless the clone has local edits, in
    which case the run stops and says so. This is not optional — the
    graduation guard (`graduation_guard_no_duplicate_fixture_names` in
-   `rust/crates/pg-parse/tests/conformance_fixtures_gate.rs`) FAILS the default test suite the moment
+   `rust/crates/pg-conformance-fixtures/tests/conformance_fixtures_gate.rs`) FAILS the default test suite the moment
    the same `(category, name)` exists under both roots, with the message "accepted upstream — delete
    the staged copy". If you see that failure after a routine pin bump, this is why: find the
    newly-dual-homed fixture name in the failure output and delete its `conformance-staging/` copy.
@@ -343,7 +343,7 @@ This skill's Author→Stage flow was followed end-to-end while writing it, for f
 pathology-mimic fixtures (`conformance-staging/edge-cases/{template-category-sharing,
 infix-interdigitation, mpr-gated-exception, optional-template-composite}/`) — each authored per
 step 1–5 above, staged per the Stage section, and confirmed to run in
-`& .\rust\tools\pg.ps1 -Mode test -Package pg-parse -TestTarget conformance_fixtures_gate`. See each fixture's own `STAGING.md` for
+`& .\rust\tools\pg.ps1 -Mode test -Package pg-conformance-fixtures -TestTarget conformance_fixtures_gate`. See each fixture's own `STAGING.md` for
 what it pins.
 ## Shared correctness tracking
 

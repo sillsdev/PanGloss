@@ -277,19 +277,24 @@ Test-Case 'a package whose library turns doctests off is left out of the doctest
     $rust = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
     $packages = @(Get-WorkspacePackages -RustRoot $rust -RepoRoot (Split-Path -Parent $rust))
     Assert-False ($packages | Where-Object Name -eq 'pg-ffi').HasDoctests 'pg-ffi sets doctest = false'
-    Assert-True ($packages | Where-Object Name -eq 'pg-service').HasDoctests 'a library with the default keeps them'
+    Assert-True ($packages | Where-Object Name -eq 'pg-grammar').HasDoctests 'a library with the default keeps them'
 }
 
 $parseTestsRoot = Join-Path $PSScriptRoot '../../crates/pg-parse/tests'
 Test-Case 'an absorbed test-file stem resolves to its harness and module' {
     $r = Resolve-HarnessTestTarget -TestsDir $parseTestsRoot -TestTarget 'csharp_port_affix_process'
     Assert-True ($null -ne $r) 'an absorbed stem must resolve'
-    Assert-Equal 'csharp_port_affix_process' $r.Module
-    Assert-True (Test-Path (Join-Path $parseTestsRoot "harnesses/$($r.Target).rs")) 'the resolved target must be a harness'
+    Assert-Equal 'integration::csharp_port_affix_process' $r.Module
+    Assert-Equal 'lib' $r.Target 'src/lib.rs mounts the pg-parse harness'
+    $cargo = Get-CargoTestInvocation -Mode test -UseNextest $true -DebugProfile $false -TestThreads 2 -Package pg-parse -TestTarget $r.Target -HarnessModule $r.Module
+    Assert-Contains $cargo.CargoArgs '--lib'
 }
 
-Test-Case 'a standalone target still resolves to itself' {
-    Assert-Equal $null (Resolve-HarnessTestTarget -TestsDir $parseTestsRoot -TestTarget 'cascade_hc_characterisation') 'a standalone target stays itself'
+Test-Case 'a stem of an integration-test harness resolves to that target' {
+    $r = Resolve-HarnessTestTarget -TestsDir (Join-Path $PSScriptRoot '../../crates/pg-grammar/tests') -TestTarget 'merge_msas'
+    Assert-Equal 'merge_msas' $r.Module
+    Assert-True (Test-Path (Join-Path $PSScriptRoot "../../crates/pg-grammar/tests/harnesses/$($r.Target).rs")) 'the resolved target must be a harness'
+    Assert-Equal $null (Resolve-HarnessTestTarget -TestsDir $parseTestsRoot -TestTarget 'no_such_test_file') 'an unabsorbed stem stays itself'
 }
 
 Write-TestSummary

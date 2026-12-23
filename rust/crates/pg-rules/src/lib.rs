@@ -2,7 +2,16 @@
 //!
 //! Rules are enum dispatch (not trait objects) on the hot path; rule *data* lives in flat
 //! per-grammar tables indexed by `RuleId(u32)`.
-#![forbid(unsafe_code)]
+// The test build holds `tests/shape_graph_heap.rs`, whose allocator needs `unsafe`, so only the shipped build can forbid it.
+#![cfg_attr(not(test), forbid(unsafe_code))]
+#![cfg_attr(test, deny(unsafe_code))]
+
+// The tests under tests/ compile into this library's own test program, so testing the crate links one program.
+#[cfg(test)]
+extern crate self as pg_rules;
+#[cfg(test)]
+#[path = "../tests/harnesses/all.rs"]
+mod integration;
 
 pub mod alternative;
 pub mod analysis_state_key;

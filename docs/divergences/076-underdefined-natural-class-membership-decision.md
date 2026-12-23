@@ -103,7 +103,7 @@ The prior lowerer was restored to verify this regression fails, then the owner c
 to verify it passes. The grammar membership/runtime regressions likewise failed with
 their eligibility fix removed; exact evidence is in the udp-core lane report.
 
-`pg-parse/tests/conformance_fixtures_gate.rs::all_discovered_fixtures_match_oracle`
+`pg-conformance-fixtures/tests/conformance_fixtures_gate.rs::all_discovered_fixtures_match_oracle`
 collects every mismatch over the full replay, including the `zudi` wildcard regression.
 Before correction: 130 word mismatches across 29 fixtures in the 727-word, 71-fixture
 inventory. After correction: zero mismatches, with unchanged expectations. Three existing

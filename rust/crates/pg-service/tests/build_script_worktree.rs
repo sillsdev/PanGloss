@@ -1,4 +1,4 @@
-//! The engine build id follows the engine's sources, not HEAD, in a linked worktree whose target came from another worktree's build, as a restored build seed does (#1185, #1230).
+//! The engine build id follows the engine's sources, not HEAD, in a linked worktree whose target came from another worktree's build, as a copied target does (#1185, #1230).
 
 #![cfg(unix)]
 
@@ -63,7 +63,7 @@ fn build_id(crate_dir: &Path) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
-/// Every file of the checkout except `.git` and the target gets an old mtime, as a seed restore stamps tracked files.
+/// Every file of the checkout except `.git` and the target gets an old mtime, as a copy of a tree can stamp tracked files.
 fn stamp_old(dir: &Path, old: SystemTime) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -112,7 +112,7 @@ fn the_build_id_follows_sources_not_commits_after_a_seeded_target_moves_into_a_n
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "base"]);
 
-    // The seed worktree builds once; its target is then taken out and its worktree moved aside.
+    // The first worktree builds once; its target is then taken out and its worktree moved aside.
     let work: PathBuf = tmp.path().join("wt/work");
     std::fs::create_dir_all(work.parent().unwrap()).unwrap();
     git(
@@ -141,7 +141,7 @@ fn the_build_id_follows_sources_not_commits_after_a_seeded_target_moves_into_a_n
         ],
     );
 
-    // A new worktree at the same path, with a different gitdir, gets the seed's target and old source mtimes.
+    // A new worktree at the same path, with a different gitdir, gets the first one's target and old source mtimes.
     git(
         &repo,
         &[

@@ -134,8 +134,15 @@ fn the_ball_screen_agrees_with_the_per_candidate_screen_on_each_fallback_with_a_
 
 fn ball_agrees_on_each_fallback(table: Option<&Value>) {
     // `z` is an alphabet letter the grammar has no tape symbol for, as an exemplar character can be.
-    super::tests::EXTRA_LETTERS.with(|l| *l.borrow_mut() = vec!["z".to_string()]);
     let session = marked();
+    let mut entries = crate::script::entries_of(&session, 0);
+    entries.push("z");
+    let forms = crate::script::lexicon_forms_of(&session, 0);
+    let with_z = crate::candidates::Alphabet::with_attested(entries, forms);
+    assert!(
+        session.grammars[0].alphabet.set(with_z).is_ok(),
+        "the alphabet was built before the test could set it"
+    );
     let mut screened = 0;
     let mut found = 0;
     let mut noted = 0;
@@ -199,7 +206,6 @@ fn ball_agrees_on_each_fallback(table: Option<&Value>) {
             found += ball.results[0].suggestions.len();
         }
     }
-    super::tests::EXTRA_LETTERS.with(|l| l.borrow_mut().clear());
     assert!(screened > 100, "the screen excluded nothing: {screened}");
     assert!(found > 3, "nothing was suggested: {found}");
     assert!(noted >= 6, "the off-alphabet fallback ran {noted} times");

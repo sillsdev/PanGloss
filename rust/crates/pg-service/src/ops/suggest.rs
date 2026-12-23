@@ -40,28 +40,9 @@ const CHUNK: usize = 64;
 /// Most edits a search makes without the screen.
 const MAX_EDITS_WITHOUT_SCREEN: u64 = 1;
 
-/// The letters edits draw from for `slot_idx`.
-pub(crate) fn alphabet_of_slot(
-    session: &Session,
-    slot_idx: usize,
-) -> std::borrow::Cow<'_, Alphabet> {
-    #[cfg(not(test))]
-    return std::borrow::Cow::Borrowed(session.alphabet_of(slot_idx));
-    #[cfg(test)]
-    {
-        let extra = tests::EXTRA_LETTERS.with(|letters| letters.borrow().clone());
-        let mut entries = crate::script::entries_of(session, slot_idx);
-        entries.extend(extra.iter().map(String::as_str));
-        std::borrow::Cow::Owned(Alphabet::with_attested(
-            entries,
-            crate::script::lexicon_forms_of(session, slot_idx),
-        ))
-    }
-}
-
 #[cfg(test)]
-pub(crate) fn alphabet_of(session: &Session) -> std::borrow::Cow<'_, Alphabet> {
-    alphabet_of_slot(session, 0)
+pub(crate) fn alphabet_of(session: &Session) -> Alphabet {
+    session.alphabet_of(0).clone()
 }
 
 pub(crate) fn limit_code(reason: pg_analyzer::LimitReason) -> String {
@@ -636,8 +617,8 @@ fn search_language(
             return group(search, status);
         }
     }
-    let alphabet = alphabet_of_slot(session, slot_idx);
-    let (tier0, capped) = candidates::tier0(&word, &alphabet);
+    let alphabet = session.alphabet_of(slot_idx);
+    let (tier0, capped) = candidates::tier0(&word, alphabet);
     if capped {
         search.note("diacritic_variants_capped".to_string());
     }
@@ -650,14 +631,14 @@ fn search_language(
         return group(search, status);
     }
     // Edit 1 is the guaranteed tier: its ball gets half the time left, so one that overruns leaves edit 1 to the per-candidate screen with the rest.
-    search.ball_screen(&word, &alphabet, 1, search.remaining() / 2);
+    search.ball_screen(&word, alphabet, 1, search.remaining() / 2);
     if let Some(costing) = costing {
-        search.run_costed((&word, &alphabet, &seen), (costing, max_edits), &mut |_| {
+        search.run_costed((&word, alphabet, &seen), (costing, max_edits), &mut |_| {
             false
         });
         return group(search, status);
     }
-    let edit1 = candidates::tier1(&word, &alphabet, &mut seen);
+    let edit1 = candidates::tier1(&word, alphabet, &mut seen);
     let as_edit = |edits: u8| {
         move |word: String| Candidate {
             word,
@@ -672,8 +653,8 @@ fn search_language(
     {
         return group(search, status);
     }
-    search.ball_screen(&word, &alphabet, 2, Duration::MAX);
-    search.run_tier(Tier2::new(&edit1, &alphabet, seen).map(as_edit(2)), false);
+    search.ball_screen(&word, alphabet, 2, Duration::MAX);
+    search.run_tier(Tier2::new(&edit1, alphabet, seen).map(as_edit(2)), false);
     group(search, status)
 }
 

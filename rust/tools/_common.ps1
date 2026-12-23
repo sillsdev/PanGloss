@@ -659,7 +659,9 @@ function Get-CargoTestInvocation {
 
     $cargoArgs += '--locked'
     if ($Package) { $cargoArgs += @('-p', $Package) }
-    if ($TestTarget) { $cargoArgs += @('--test', $TestTarget) }
+    if ($TestTarget -eq 'lib') {
+        if ($Mode -ne 'quick') { $cargoArgs += '--lib' }
+    } elseif ($TestTarget) { $cargoArgs += @('--test', $TestTarget) }
 
     $cargoExtraArgs = @()
     $runnerExtraArgs = @()
@@ -928,7 +930,7 @@ function Get-ClippyInvocation {
     if ($Package -eq 'pg-service') { $features += 'pg-service/screen' }
     if ($features.Count -gt 0) { $cargoArgs += @('--features', ($features -join ',')) }
     if ($Package) { $cargoArgs += @('-p', $Package) }
-    if ($TestTarget) { $cargoArgs += @('--test', $TestTarget) }
+    if ($TestTarget -eq 'lib') { $cargoArgs += '--lib' } elseif ($TestTarget) { $cargoArgs += @('--test', $TestTarget) }
     if ($ExtraArgs) { $cargoArgs += $ExtraArgs }
     $cargoArgs + @('--', '-D', 'warnings')
 }
@@ -2031,7 +2033,8 @@ function Resolve-HarnessTestTarget {
       .DESCRIPTION
       Map a test-file stem that a consolidated harness absorbs (tests/harnesses/<h>.rs declaring
       `#[path = "../<stem>.rs"] mod <stem>;`) to that harness's target and module, so existing
-      `-TestTarget <stem>` commands keep working. $null when no harness absorbs the stem.
+      `-TestTarget <stem>` commands keep working. A harness that src/lib.rs mounts resolves to the
+      target `lib`. $null when no harness absorbs the stem.
     #>
     param([Parameter(Mandatory)][string]$TestsDir, [Parameter(Mandatory)][string]$TestTarget)
     $harnessDir = Join-Path $TestsDir 'harnesses'
@@ -2039,7 +2042,13 @@ function Resolve-HarnessTestTarget {
     $pattern = '#\[path\s*=\s*"\.\./' + [regex]::Escape($TestTarget) + '\.rs"\]\s*mod\s+(?<module>\w+)\s*;'
     foreach ($harness in Get-ChildItem -LiteralPath $harnessDir -Filter '*.rs' -File) {
         $m = [regex]::Match((Get-Content -Raw -LiteralPath $harness.FullName), $pattern)
-        if ($m.Success) { return [PSCustomObject]@{ Target = $harness.BaseName; Module = $m.Groups['module'].Value } }
+        if (-not $m.Success) { continue }
+        $module = $m.Groups['module'].Value
+        $libPath = Join-Path (Split-Path -Parent $TestsDir) 'src\lib.rs'
+        $mount = '#\[path\s*=\s*"\.\./tests/harnesses/' + [regex]::Escape($harness.Name) + '"\]\s*mod\s+(?<module>\w+)\s*;'
+        $lib = if (Test-Path -LiteralPath $libPath) { [regex]::Match((Get-Content -Raw -LiteralPath $libPath), $mount) }
+        if ($lib -and $lib.Success) { return [PSCustomObject]@{ Target = 'lib'; Module = "$($lib.Groups['module'].Value)::$module" } }
+        return [PSCustomObject]@{ Target = $harness.BaseName; Module = $module }
     }
     return $null
 }

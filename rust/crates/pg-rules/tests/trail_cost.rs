@@ -2,11 +2,9 @@ use pg_fst::work::WorkBudget;
 use pg_grammar_model::model::MRuleId;
 use pg_rules::trail::Trail;
 
-#[global_allocator]
-static ALLOCATOR: pg_cost::CountingAllocator = pg_cost::CountingAllocator::SYSTEM;
-
 #[test]
 fn slab_operations_are_metered_and_foreign_cleanup_is_isolated() {
+    crate::integration::require_one_process_per_test();
     pg_cost::enable().unwrap();
     let first = WorkBudget::new(100);
     let scope = first.enter();

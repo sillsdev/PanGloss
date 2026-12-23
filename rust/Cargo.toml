@@ -189,7 +189,7 @@ pg-fst = { path = "crates/pg-fst" }
 pg-rules = { path = "crates/pg-rules" }
 pg-parse = { path = "crates/pg-parse" }
 pg-realize = { path = "crates/pg-realize" }
-pg-service = { path = "crates/pg-service" }
+pg-service = { path = "crates/pg-service", default-features = false }
 pg-lexicon = { path = "crates/pg-lexicon" }
 pg-snapshot = { path = "crates/pg-snapshot" }
 pg-fwdata = { path = "crates/pg-fwdata" }
@@ -285,7 +285,7 @@ codegen-units = 64
 debug = false
 
 # Local Linux inner loop for check/test (pg.ps1 selects it; CI and Windows keep pg-test-opt). Workspace crates build at opt-level 1
-# with incremental disabled so sccache caches every crate cleanly without accumulating stale session dirs in build seeds;
+# with incremental disabled so sccache caches every crate cleanly without accumulating stale session dirs;
 # dependencies stay at opt-level 3. lto = "off" keeps local relinks fast without thin-local LTO overhead.
 # No debug info (#1561): it was most of every relinked test binary. Panics still name file and line. For line numbers in
 # backtrace frames, set CARGO_PROFILE_PG_TEST_LOCAL_DEBUG=line-tables-only for that run.

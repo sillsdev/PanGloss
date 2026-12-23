@@ -6,6 +6,8 @@ use pg_parse::EngineConfig;
 use pg_service::{CallCtx, CancelToken, Session};
 use pg_wasm::PanGlossGrammar;
 
+#[path = "../../pg-service/tests/support/session_record.rs"]
+mod session_record;
 #[path = "../../pg-service/tests/support/transcript.rs"]
 pub(crate) mod transcript;
 
@@ -114,6 +116,18 @@ fn the_browser_grammar_has_the_identity_and_parse_the_session_gives_the_same_gra
         serde_json::to_string(&pg_service::handle_line(wasm.grammar.session(), line, &ctx))
             .unwrap(),
         serde_json::to_string(&pg_service::handle_line(&reference, line, &ctx)).unwrap(),
+    );
+}
+
+#[test]
+fn the_browser_grammar_gives_the_marks_record_of_its_session() {
+    let mut wasm = Wasm::open_with(
+        &session_record::record_grammar(),
+        &session_record::record_sources(),
+    );
+    assert_eq!(
+        session_record::adapter_record(&mut wasm),
+        session_record::session_record(EngineConfig::browser())
     );
 }
 

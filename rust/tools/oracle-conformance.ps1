@@ -5,7 +5,7 @@
   on it, per CLAUDE.md's "oracle hierarchy" section: HC-Rust (`pg_parse::Morpher`) is a port under
   test, not a source of truth, so a fixture whose `words.yaml` was only ever checked against HC-Rust
   proves nothing about correctness. This script is the missing other half of the transitivity
-  argument -- the existing `conformance_fixtures_gate` (`rust/crates/pg-parse/tests/`) already gates
+  argument -- the existing `conformance_fixtures_gate` (`rust/crates/pg-conformance-fixtures/tests/`) already gates
   HC-Rust == words.yaml; this gates C# == words.yaml (self-check mode). Both green means HC-Rust == C#
   exactly, because the signature comparison covers the complete analysis set (PROTOCOL.md section 3),
   catching both over- and under-generation.

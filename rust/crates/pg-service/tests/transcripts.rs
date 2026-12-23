@@ -9,6 +9,8 @@ use pg_service::{GrammarSource, LoadReport, MarksDocument, Session, SpellingMark
 mod in_process;
 #[path = "support/packs.rs"]
 mod packs;
+#[path = "support/session_record.rs"]
+mod session_record;
 #[path = "support/transcript.rs"]
 mod transcript;
 
@@ -67,6 +69,32 @@ fn open_project(name: &str, project: &std::path::Path) -> (Session, Option<Marks
         },
     );
     (session, project_marks)
+}
+
+/// The three adapters differ only in their caps, so their sessions must differ only in the fields that state or hash the caps. Each adapter is held to its own session's record.
+#[test]
+fn the_adapter_configurations_answer_alike() {
+    let record = |config| {
+        let mut record = session_record::session_record(config);
+        for answer in &mut record {
+            let object = answer.as_object_mut().unwrap();
+            object.remove("configHash");
+            object.remove("inputsStamp");
+        }
+        record[0]["limits"]
+            .as_object_mut()
+            .unwrap()
+            .remove("workSteps");
+        record
+    };
+    let serve = record(EngineConfig::cli());
+    assert_eq!(
+        serve[1]["results"][0]["status"], "misspelled",
+        "marks apply"
+    );
+    assert_eq!(serve[5]["type"], "error");
+    assert_eq!(serve, record(EngineConfig::native_abi()), "the C ABI");
+    assert_eq!(serve, record(EngineConfig::browser()), "the browser");
 }
 
 #[test]

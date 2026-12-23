@@ -32,7 +32,6 @@ pub(crate) struct GrammarRuntime {
     pub(crate) script_inventory: OnceLock<crate::script::Inventory>,
     /// Static grammar lexicon trigrams (root allomorphs + affix shapes, never SuppliedRoots).
     pub(crate) static_ngrams: OnceLock<pg_analyzer::NgramProfile>,
-    #[cfg(not(test))]
     pub(crate) alphabet: OnceLock<crate::candidates::Alphabet>,
     pub(crate) identities: OnceLock<StatsIdentityCatalog>,
     pub(crate) feature_abbreviations: FeatureAbbreviations,
@@ -94,7 +93,6 @@ impl GrammarRuntime {
             report,
             script_inventory: OnceLock::new(),
             static_ngrams: OnceLock::new(),
-            #[cfg(not(test))]
             alphabet: OnceLock::new(),
             identities: OnceLock::new(),
             feature_abbreviations,

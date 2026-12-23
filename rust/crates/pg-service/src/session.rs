@@ -468,7 +468,6 @@ impl Session {
     }
 
     /// The edit alphabet of slot `slot_idx`, built once.
-    #[cfg(not(test))]
     pub(crate) fn alphabet_of(&self, slot_idx: usize) -> &crate::candidates::Alphabet {
         let slot = &self.grammars[slot_idx];
         slot.alphabet.get_or_init(|| {

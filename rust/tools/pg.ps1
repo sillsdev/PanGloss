@@ -28,12 +28,11 @@
                   a crate can have many integration test targets, and a green
                   `build` has twice hidden broken test code that only a full `test` round-trip
                   revealed. Uses the same profile as `test`.
-    quick         check's question plus unit tests: `nextest run --lib --bins`. Deliberately does
-                  NOT build the integration targets -- that is the expensive half and what `test`
-                  is for. Same profile, so a warm loop stays inside a few minutes.
+    quick         check's question plus the library and binary tests: `nextest run --lib --bins`. Deliberately
+                  does NOT build the targets under tests/ -- that is the expensive half and what `test`
+                  is for; a crate that mounts its tests/ files in its library runs them here too. Same profile, so a warm loop stays inside a few minutes.
                   A green `quick` is not a green suite; it is a fast way to be wrong less often.
-                  -CompileOnly (quick and test): compile exactly what the mode would run and run nothing; the
-                  build-seed producer (rust/tools/build-seed.ps1) uses it to fill rust/target with test binaries.
+                  -CompileOnly (quick and test): compile exactly what the mode would run and run nothing.
     build        cargo build. --release unless -DebugProfile (matches build.ps1's existing
                   default exactly -- this mode exists for backward compatibility with that
                   script's long-standing behavior, not because "build" is meant to imply a dev
@@ -57,7 +56,8 @@
                   panics rather than skips on a missing input, and fails afterward if cargo
                   exited 0 having recorded zero executed corpus cases.
     conformance-test
-                  the same suite `test` runs, but it MUST be told which fixtures it covers:
+                  the pg-conformance-fixtures tests only (the conformance gate and the tests moved beside it),
+                  and it MUST be told which fixtures it covers:
                   -Scope local (conformance-staging/** only, this repo's own fixtures) or
                   -Scope all (those plus conformance/**). There is NO default -- an
                   unclaimed run exits $script:ExitCodeConformanceScopeUnclaimed (20) before
@@ -154,7 +154,7 @@
 
   Run receipts: one row per run, written by the process that does the work (the re-run under stile run; the outer
   process that wrapped it logs nothing). Each run that reaches admission, a slot or the end appends one JSON line (mode,
-  worktree, HEAD, seed result, admit/slot/build/test/total seconds, exit, package selection, and what was built: see
+  worktree, HEAD, admit/slot/build/test/total seconds, exit, package selection, and what was built: see
   _timings.ps1) to
   ~/.cache/pangloss/timings/pg-runs.jsonl (PANGLOSS_TIMINGS_LOG=<path|off>); a logging failure never
   changes the run. Median/p90 by mode: `pwsh -NoProfile -File rust/tools/pg-timings.ps1`.
@@ -200,7 +200,7 @@ param(
     # build only, with -Package pg-cli: add `--features foma-tools`, the feature set release.yml builds pangloss with; without it the exe has no `screen` command.
     [switch]$ReleaseFeatures,
     [switch]$HygieneBootstrap,
-    # quick/test only: compile exactly what the mode would run and stop before running anything (the build-seed producer's way to fill target/ with test binaries).
+    # quick/test only: compile exactly what the mode would run and stop before running anything.
     [switch]$CompileOnly,
     [switch]$NoNextest,
     # test only: run just the tests of crates changed since -AffectedBase (and the crates depending on them); shared paths fall back to the full suite.
@@ -235,7 +235,6 @@ param(
 . "$PSScriptRoot\_common.ps1"
 . "$PSScriptRoot\_warm.ps1"
 . "$PSScriptRoot\_timings.ps1"
-. "$PSScriptRoot\_late-seed.ps1"
 
 # Run receipt (rust/tools/_timings.ps1): one JSON line per run; never changes the run's result.
 $script:PgRunClock = [Diagnostics.Stopwatch]::StartNew()
@@ -253,7 +252,7 @@ function Save-PgRunReceipt {
         $output = if ($script:PgBuildSince) { Get-PgBuildOutput -SinceUtc $script:PgBuildSince -TargetDir $(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path (Get-RustRoot) 'target' }) }
         $rec = New-PgTimingRecord -Mode $Mode -RepoRoot (Get-RepoRoot) -ExitCode $ExitCode `
             -SlotSeconds $script:PgSlotSeconds -BuildSeconds $build -TestSeconds ($work - $build) -TotalSeconds $total `
-            -SeedOverride $script:PgLateSeedReceipt -Output $output -TestWriteBytes $script:PgTestWriteBytes `
+            -Output $output -TestWriteBytes $script:PgTestWriteBytes `
             -Packages @(Get-ExplicitPackageNames -Package $Package -ExtraArgs $ExtraArgs)
         $null = Write-PgTimingRecord -Record $rec
     } catch { }
@@ -312,6 +311,15 @@ if ($Scope -and $Mode -ne 'conformance-test') {
     Write-Host "[pg] -Scope applies to -Mode conformance-test only; '$Mode' would ignore it." -ForegroundColor Red
     Write-Host "     -Mode test and -Mode corpus-test always cover every fixture, and say so."
     exit $script:ExitCodeConformanceScopeUnclaimed
+}
+
+# Conformance is one program, so the mode selects it and takes no other selection.
+if ($Mode -eq 'conformance-test') {
+    if ($Package -and $Package -ne 'pg-conformance-fixtures') {
+        Write-Host "[pg] conformance-test runs pg-conformance-fixtures; drop -Package $Package." -ForegroundColor Red
+        exit 2
+    }
+    $Package = 'pg-conformance-fixtures'
 }
 
 # The thin-LTO profile rust/Cargo.toml declares as `[profile.pg-test-opt]`; see that file's comment for why.
@@ -467,7 +475,7 @@ if (-not $testThreadsExplicit) {
 }
 
 if ($HygieneBootstrap) {
-    # Outside rust/target, so a seed or follow-main tree never records its own path in target dep-info.
+    # Outside rust/target, so no tree records its own path in target dep-info.
     . (Join-Path $PSScriptRoot '_comment-hygiene-tool.ps1')
     $targetDir = Get-HygieneBootstrapTargetDir
     New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
@@ -475,12 +483,6 @@ if ($HygieneBootstrap) {
     $targetDir = Resolve-TargetDir -RustRoot $rustRoot
 }
 if ($targetDir) { $env:CARGO_TARGET_DIR = $targetDir }
-
-# A target removed after worktree creation would build cold; restore it from the build seed first (rust/tools/_late-seed.ps1).
-if (-not $HygieneBootstrap -and -not $WhatIf -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release')) {
-    $lateSeedLine = Invoke-LateSeedRestore -RepoRoot $repoRoot -CustomTarget:([bool]$targetDir)
-    if ($lateSeedLine) { Write-Host $lateSeedLine -ForegroundColor Yellow }
-}
 
 $repoId = Get-RepoIdentity -RepoRoot $repoRoot
 
@@ -603,7 +605,7 @@ if ($Mode -eq 'corpus-test') {
 
 # Not computed for build/release/gc/run: those modes never reach conformance_fixtures_gate, so even a fast-path Test-Path is an avoidable tax.
 $conformanceCheck = $null
-if ($Mode -eq 'test' -or $Mode -eq 'corpus-test' -or $Mode -eq 'doctor' -or ($Mode -eq 'conformance-test' -and $Scope -ne 'local')) {
+if ($Mode -eq 'quick' -or $Mode -eq 'test' -or $Mode -eq 'corpus-test' -or $Mode -eq 'doctor' -or ($Mode -eq 'conformance-test' -and $Scope -ne 'local')) {
     # -Scope local reads conformance-staging/** only, so it does not need the suite at all.
     $conformanceCheck = Sync-ConformanceSuite -RepoRoot $repoRoot
 }
@@ -785,18 +787,14 @@ if (-not $memCheck.Ok -and $Mode -notin @('gc', 'doctor')) {
     exit $script:ExitCodeLowMemory
 }
 
-# The seed producer builds a commit CI already gated; rustfmt would also rewrite the tree it must save clean.
-$seedProducerLean = $env:STILE_SEED_PRODUCER -eq '1' -and $Mode -eq 'test' -and $CompileOnly
-if ($seedProducerLean) { Write-Host '[pg] seed producer: rustfmt and comment hygiene skipped (CI gates them); clippy is kept because worktrees reuse its artifacts.' -ForegroundColor Green }
-
-if (-not $warmHit -and -not $seedProducerLean -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
+if (-not $warmHit -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
     Invoke-RustFmt -RustRoot $rustRoot
 }
 
 # Fatal in every compile mode: CI refuses the same tree. doctor reports it below; a stale native checker may bootstrap a nested build.
 if ($HygieneBootstrap) {
     Write-Host '[pg] hygiene preflight omitted only while compiling the checker itself.'
-} elseif (-not $warmHit -and -not $seedProducerLean -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
+} elseif (-not $warmHit -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
     if (Test-GateVerdict -ContentKey $gateKey -GateId (Get-GateId -Gate hygiene)) {
         Write-Host '[pg] comment hygiene: skipped -- an identical tree already passed it (PANGLOSS_LINT_CACHE=off to force).' -ForegroundColor Green
     } elseif (-not (Invoke-CommentHygieneReport -ToolRoot $PSScriptRoot)) {
@@ -829,7 +827,7 @@ if ($Mode -eq 'corpus-test' -and -not $corpusState.Ok) {
 }
 
 # Same fail-closed shape as the corpus-missing gate above: conformance_fixtures_gate is part of the ordinary suite.
-if (($Mode -in @('test', 'corpus-test', 'conformance-test')) -and $conformanceCheck -and -not $conformanceCheck.Ok) {
+if (($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) -and $conformanceCheck -and -not $conformanceCheck.Ok) {
     Write-Host "[pg] conformance suite unavailable BEFORE starting cargo: $($conformanceCheck.Detail)" -ForegroundColor Red
     if ($conformanceCheck.RecoveryCommand) {
         Write-Host "[pg] recovery: $($conformanceCheck.RecoveryCommand)  (or: pwsh -File rust\tools\conformance.ps1)" -ForegroundColor Yellow
@@ -1089,7 +1087,7 @@ if ($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) {
     }
     if ($Mode -ne 'check') {
         if ($Package) { $cargoArgs += @('-p', $Package) }
-        if ($TestTarget) { $cargoArgs += @('--test', $TestTarget) }
+        if ($TestTarget -eq 'lib') { $cargoArgs += '--lib' } elseif ($TestTarget) { $cargoArgs += @('--test', $TestTarget) }
         if ($ExtraArgs) { $cargoArgs += $ExtraArgs }
     }
 }

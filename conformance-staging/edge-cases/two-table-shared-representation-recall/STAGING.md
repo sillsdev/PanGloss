@@ -67,7 +67,7 @@ now pins the corrected signature (`"ROOT1|y"`).
 
 ## Verification
 
-Cross-checked in-repo by `rust/crates/pg-parse/tests/conformance_fixtures_gate.rs`'s
+Cross-checked in-repo by `rust/crates/pg-conformance-fixtures/tests/conformance_fixtures_gate.rs`'s
 `all_discovered_fixtures_match_oracle` test (dual-root discovery, default `cargo test --workspace`
 suite) -- that test is what actually gates CI. The deeper FST-proposer-vs-oracle containment claim
 (items 3-4 above) is pinned directly by `rust/crates/pg-foma/tests/
@@ -90,7 +90,7 @@ HC-Rust's own output from `"ROOT1|"` to `"ROOT1|y"` -- which is a divergence FRO
 oracle, not the correctness fix it was believed to be at the time. Per this repo's oracle hierarchy
 (CLAUDE.md), hc.dll is ground truth: `words.yaml`'s `y` entry now reads `"ROOT1|"` (traced to
 `[prXtoY]`), and the Rust-side behavior needs re-examination -- see whether
-`rust/crates/pg-parse/tests/conformance_fixtures_gate.rs` reproduces `"ROOT1|"` or still produces
+`rust/crates/pg-conformance-fixtures/tests/conformance_fixtures_gate.rs` reproduces `"ROOT1|"` or still produces
 `"ROOT1|y"`. `words.yaml`'s header now reads `oracle-provenance: founding-oracle`.
 
 ## Graduation

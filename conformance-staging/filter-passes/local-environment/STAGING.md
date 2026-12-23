@@ -80,7 +80,7 @@ Replayed in `rust/crates/pg-foma/tests/candidate_filter_fixture_weight.rs`, whic
 `pg_conformance_fixtures::assert_matches_oracle`, and compares `FilterMode::Off` against
 `FilterMode::Enforce` over proposals adapted from the resulting analyses. Note that
 `pg_conformance_fixtures::discover` walks only the `edge-cases` and `languages` categories, so this
-fixture is NOT picked up by `pg-parse`'s `conformance_fixtures_gate`; the harness named above is the
+fixture is NOT picked up by `pg-conformance-fixtures`' `conformance_fixtures_gate`; the harness named above is the
 one that runs it.
 
 ## Graduation

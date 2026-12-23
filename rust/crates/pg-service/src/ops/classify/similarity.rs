@@ -15,7 +15,7 @@ use crate::bounds::Bounds;
 use crate::candidates::{self, Alphabet, Candidate, Kind};
 use crate::cost_table;
 use crate::ops::check::{never_offered, Verdicts};
-use crate::ops::suggest::{alphabet_of_slot, MAX_WORD_CHARS};
+use crate::ops::suggest::MAX_WORD_CHARS;
 use crate::ops::suggest_screen::{screen_rejects_words, screen_state_of, ScreenState};
 use crate::ops::suggest_words;
 use crate::ranking::{SignalStore, WeightedLinearScorer};
@@ -275,11 +275,11 @@ pub(super) fn find_near_misses(
     };
     ctx.check_stop()?;
 
-    let alphabet = alphabet_of_slot(session, 0);
+    let alphabet = session.alphabet_of(0);
     if search_word_nfd.nfc().count() > MAX_WORD_CHARS {
         return Ok(Vec::new());
     }
-    let (tier0, _) = candidates::tier0(search_word_nfd, &alphabet);
+    let (tier0, _) = candidates::tier0(search_word_nfd, alphabet);
     let mut seen: HashSet<String> = tier0.iter().map(|c| c.word.clone()).collect();
     seen.insert(search_word_nfd.to_string());
     seen.insert(orig_nfd.to_string());
@@ -293,10 +293,10 @@ pub(super) fn find_near_misses(
 
     // Tier 1: edit-1 candidates (distance 1).
     let mut seen_tier1 = seen;
-    let edit1_words = candidates::tier1(search_word_nfd, &alphabet, &mut seen_tier1);
+    let edit1_words = candidates::tier1(search_word_nfd, alphabet, &mut seen_tier1);
     if !ctx.done() && !edit1_words.is_empty() {
         #[cfg(feature = "screen-runtime")]
-        let ball1 = ctx.ball_filter(search_word_nfd, &alphabet, 1, DEFAULT_BALL_BUDGET)?;
+        let ball1 = ctx.ball_filter(search_word_nfd, alphabet, 1, DEFAULT_BALL_BUDGET)?;
         let tier1_candidates = edit1_words.iter().cloned().map(|word| Candidate {
             word,
             kind: Kind::Edit,
@@ -315,7 +315,7 @@ pub(super) fn find_near_misses(
         run_tier2(
             &mut ctx,
             search_word_nfd,
-            &alphabet,
+            alphabet,
             seen_tier1,
             &edit1_words,
         )?;

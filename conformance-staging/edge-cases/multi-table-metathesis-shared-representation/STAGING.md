@@ -173,7 +173,7 @@ this task; `words.yaml` signatures captured via a throwaway test driving
 
 ## Verification
 
-Cross-checked in-repo by `rust/crates/pg-parse/tests/conformance_fixtures_gate.rs`'s
+Cross-checked in-repo by `rust/crates/pg-conformance-fixtures/tests/conformance_fixtures_gate.rs`'s
 `all_discovered_fixtures_match_oracle` test (dual-root discovery, default `cargo test --workspace`
 suite) -- that test is what actually gates CI, and only ever checks this fixture's words against the
 ORACLE (never the FST proposer). The `pg_foma::replace`-level recall fix this fixture exists to pin

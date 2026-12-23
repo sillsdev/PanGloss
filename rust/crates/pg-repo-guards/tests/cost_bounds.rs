@@ -3,32 +3,27 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
 
 /// Only what is above the rule, one `what | where bound` per line, sorted. A bound only goes down.
 const TABLE: &str = "
-    CI jobs | .github/workflows 45
+    CI jobs | .github/workflows 42
     build profiles | rust/Cargo.toml 5
     product feature | foma-tools 1
     product feature | screen 3
     product feature | screen-runtime 1
     programs | pg-cli 2
-    programs | pg-fst 3
-    programs | pg-parse 4
-    programs | pg-rules 5
-    script kLOC | rust/tools 33
+    script kLOC | rust/tools 31
     tests in two places | pg-cli 1
-    tests in two places | pg-service 1
     untested program | containment_test_child 1
     untested program | parity 1
     untested program | pg-comment-hygiene 1
     untested program | pg-conformance-adapter 1
     upward test use | pg-grammar -> pg-conformance-fixtures 1
     upward test use | pg-parse -> pg-conformance-fixtures 1
-    upward test use | pg-parse -> pg-xample-oracle 1
     upward test use | pg-rules -> pg-conformance-fixtures 1
     upward test use | pg-rules -> pg-parse 1
 ";
@@ -73,20 +68,48 @@ fn has_tests(text: &str) -> bool {
     text.lines().any(|l| l.trim_start().starts_with("#[test]"))
 }
 
-/// Whether another source declares `file` with `mod` in its crate, or quotes its file name; no module tree is read.
-fn named(file: &Path, crate_dir: &Path, sources: &[(PathBuf, String)]) -> bool {
-    let part = |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
-    let (mut stem, mut name) = (part(file.file_stem()), part(file.file_name()));
-    if name == "mod.rs" {
-        stem = part(file.parent().and_then(Path::file_name));
-        name = format!("{stem}/mod.rs");
+/// `path` with its `..` and `.` steps taken out, so that one file has one spelling.
+fn normal(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => drop(out.pop()),
+            Component::CurDir => {}
+            _ => out.push(part),
+        }
     }
-    let declared = format!("mod {stem};");
-    let (bare, under) = (format!("\"{name}\""), format!("/{name}\""));
-    sources.iter().filter(|(p, _)| p != file).any(|(p, text)| {
-        let here = p.starts_with(crate_dir) && text.contains(&declared);
-        here || text.contains(&bare) || text.contains(&under)
-    })
+    out
+}
+
+/// The module that a `mod name;` line declares.
+fn declared(line: &str) -> Option<&str> {
+    let (before, rest) = line.split_once("mod ")?;
+    let plain = before.is_empty() || before.starts_with("pub");
+    rest.split_once(';').filter(|_| plain).map(|(name, _)| name)
+}
+
+/// Adds `file` and every file it reaches through `mod` lines, with or without `#[path]`.
+fn reach(file: &Path, seen: &mut BTreeSet<PathBuf>) {
+    if !file.is_file() || !seen.insert(file.to_path_buf()) {
+        return;
+    }
+    let dir = file.parent().unwrap_or(Path::new(""));
+    let own = dir.join(file.file_stem().unwrap_or_default());
+    let mut path = None;
+    for line in read(file).lines().map(str::trim) {
+        if let Some(quoted) = line.strip_prefix("#[path = \"") {
+            path = quoted.split('"').next().map(|p| normal(&dir.join(p)));
+        } else if let Some(name) = declared(line) {
+            if let Some(path) = path.take() {
+                reach(&path, seen);
+                continue;
+            }
+            for at in [dir, &own] {
+                reach(&at.join(format!("{name}.rs")), seen);
+                reach(&at.join(name).join("mod.rs"), seen);
+            }
+        }
+    }
 }
 
 fn text(value: &Value) -> &str {
@@ -126,6 +149,44 @@ fn jobs(workflow: &str) -> usize {
         .count()
 }
 
+/// The value of `key` in `[profile.<name>]`, following `inherits` down to Cargo's own default for the built-in profiles.
+fn profile_value(manifest: &str, name: &str, key: &str) -> String {
+    let header = format!("[profile.{name}]");
+    let lines = manifest.lines().map(str::trim).skip_while(|l| *l != header);
+    let section: Vec<_> = lines.skip(1).take_while(|l| !l.starts_with('[')).collect();
+    let get = |key: &str| {
+        let pairs = section
+            .iter()
+            .filter_map(|l| l.split('#').next()?.split_once('='));
+        let mut found = pairs.filter(|(k, _)| k.trim() == key);
+        found
+            .next()
+            .map(|(_, v)| v.trim().trim_matches('"').to_string())
+    };
+    match (get(key), get("inherits"), name) {
+        (Some(value), ..) => value,
+        (None, Some(parent), _) => profile_value(manifest, &parent, key),
+        (None, None, "dev" | "test") => "true".into(),
+        _ => "false".into(),
+    }
+}
+
+/// What grows a reused `rust/target`: debug info or incremental state in the local test profile, or incremental under sccache.
+fn local_growth(manifest: &str, common: &str, pg: &str) -> Vec<String> {
+    let chosen = common.lines().find(|l| l.contains("Local = $true;"));
+    let Some(profile) = chosen.and_then(|l| l.split('\'').nth(1)) else {
+        return vec!["no local test profile found in _common.ps1".into()];
+    };
+    let off = ["false", "0", "none"];
+    let keys = ["debug", "incremental"].into_iter();
+    let on = keys.filter(|k| !off.contains(&profile_value(manifest, profile, k).as_str()));
+    let mut out: Vec<String> = on.map(|k| format!("profile {profile} has {k}")).collect();
+    if !pg.contains("$env:CARGO_INCREMENTAL = '0'") || pg.contains("SCCACHE_ALLOW_INCREMENTAL") {
+        out.push("pg.ps1 leaves incremental on under sccache".into());
+    }
+    out
+}
+
 /// The counts, and every `.rs` file under a crate's `tests/` that no program includes.
 fn count(repo: &Path, packages: &[Value]) -> (Counts, Vec<PathBuf>) {
     let rust = repo.join("rust");
@@ -142,10 +203,10 @@ fn count(repo: &Path, packages: &[Value]) -> (Counts, Vec<PathBuf>) {
     for package in packages {
         let name = text(&package["name"]);
         let folder = folder(package);
-        let mut roots = BTreeSet::new();
+        let mut reached = BTreeSet::new();
         for target in list(&package["targets"]) {
             let root = Path::new(text(&target["src_path"]));
-            roots.insert(root.to_path_buf());
+            reach(root, &mut reached);
             match text(&target["kind"][0]) {
                 "test" => add("programs", name, 1),
                 // A program with modules is taken to have its tests in them.
@@ -178,7 +239,7 @@ fn count(repo: &Path, packages: &[Value]) -> (Counts, Vec<PathBuf>) {
             }
         }
         let tests = files(&folder.join("tests"), "rs").into_iter();
-        orphans.extend(tests.filter(|f| !roots.contains(f) && !named(f, &folder, &sources)));
+        orphans.extend(tests.filter(|f| !reached.contains(&normal(f))));
     }
 
     let manifest = read(&rust.join("Cargo.toml"));
@@ -187,6 +248,10 @@ fn count(repo: &Path, packages: &[Value]) -> (Counts, Vec<PathBuf>) {
         .filter_map(|l| l.trim_start().strip_prefix("[profile."));
     let profiles: BTreeSet<_> = tables.filter_map(|t| t.split(['.', ']']).next()).collect();
     add("build profiles", "rust/Cargo.toml", profiles.len());
+    let script = |name: &str| read(&rust.join("tools").join(name));
+    for growth in local_growth(&manifest, &script("_common.ps1"), &script("pg.ps1")) {
+        add("local target growth", &growth, 1);
+    }
     for workflow in files(&repo.join(".github/workflows"), "yml yaml") {
         let found = jobs(&read(&workflow));
         if found == 0 {
