@@ -53,7 +53,6 @@ ALWAYS = (
     ".github/workflows/rust-gates.yml",
     ".github/workflows/windows-gates.yml",
     "rust/tools/ci-*.py",
-    "rust/tools/test_ci_*.py",
 )
 
 # Prose a test or a lint reads is code. docs-only is every other *.md, docs/media, changes/ and LICENSE*.
@@ -289,6 +288,11 @@ def self_test():
     assert glob_re("rust/tools/_calibration-*.ps1").match("rust/tools/_calibration-set.ps1")
     assert not glob_re("rust/tools/*.ps1").match("rust/tools/tests/a.ps1")
     assert glob_re("rust/tools/**").match("rust/tools/tests/a.ps1")
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../.github/ci-path-map.yml"), encoding="utf-8") as f:
+        real = parse_map(f.read())
+    assert validate_shape(real) == [], validate_shape(real)
+    for path in ("rust/tools/pg.ps1", "rust/tools/_common.ps1", "rust/tools/tests/run-all.ps1"):
+        assert classify([path], real)[0] == "all", f"a rule in ci-path-map.yml is too broad: it skips jobs for {path}"
     with tempfile.NamedTemporaryFile("w", suffix=".yml") as bad:
         bad.write("rules:\n  - id: a\n    why: w\n    paths:\n      - x\n    jobs: [lint, nope]\n")
         bad.flush()

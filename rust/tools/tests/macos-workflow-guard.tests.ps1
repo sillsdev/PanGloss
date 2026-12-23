@@ -22,9 +22,9 @@ function Get-MacosViolation([string]$Dir) {
         $triggers | Where-Object { $_ -notin $allowed } | ForEach-Object { "$($file.Name): trigger $_" }
         if ($file.Name -eq 'release.yml' -and 'push' -in $triggers) {
             $push = [regex]::Match($on, "(?m)^${indent}push:[ \t]*\n((?:$indent[ \t]+.*\n?)+)").Groups[1].Value
-            if ($push -notmatch '\btags:' -or $push -match '\b(branches|paths)(-ignore)?:') { 'release.yml: push must be by tag only' }
+            if ($push -notmatch '\btags:\s*(-\s*|\[\s*)?[''"]?v' -or $push -match '\b(branches|paths)(-ignore)?:') { 'release.yml: push must be by v* tag only' }
         }
-        $crons = @([regex]::Matches($text, '(?m)^\s*-?\s*cron:\s*(.+?)\s*$') | ForEach-Object { $_.Groups[1].Value.Trim('''"') })
+        $crons = @([regex]::Matches($text, '(?m)\bcron:\s*(.+?)[\s}\]]*$') | ForEach-Object { $_.Groups[1].Value.Trim('''"') })
         if ($crons.Count -gt 1 -or ($crons -and $crons[0] -notmatch '^\d+ \d+ \S+ \S+ \S+$')) { "$($file.Name): schedule must fire at most once a day" }
     }
 }
@@ -48,10 +48,11 @@ Test-Case 'a macOS job is caught in the forms the workflows use' {
 
 Test-Case 'the two allowed workflows are refused a wider trigger' {
     $job = "jobs:`n  a:`n    runs-on: macos-15"
-    foreach ($on in "  pull_request:", "  schedule:`n    - cron: '0 * * * *'", "  schedule:`n    - cron: '1 2 * * *'`n    - cron: '1 3 * * *'") {
+    foreach ($on in "  pull_request:", "  schedule:`n    - cron: '0 * * * *'", "  schedule:`n    - {cron: '*/5 * * * *'}", "  schedule:`n    - cron: '1 2 * * *'`n    - cron: '1 3 * * *'") {
         Assert-True (@(Get-PlantedViolation 'macos-smoke.yml' "on:`n$on`n$job").Count -gt 0) "accepted: $on"
     }
     Assert-True (@(Get-PlantedViolation 'release.yml' "on:`n  push:`n    branches: [main]`n$job").Count -gt 0) 'release.yml accepted a branch push'
+    Assert-True (@(Get-PlantedViolation 'release.yml' "on:`n  push:`n    tags: ['*']`n$job").Count -gt 0) 'release.yml accepted every tag'
     Assert-True (@(Get-PlantedViolation 'macos-smoke.yml' "on: [pull_request]`n$job").Count -gt 0) 'an unparsed on: must count'
 }
 
