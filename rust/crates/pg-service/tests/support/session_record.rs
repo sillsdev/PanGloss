@@ -6,19 +6,11 @@ use serde_json::Value;
 
 use super::transcript::Adapter;
 
-/// The requests every adapter's record holds: marked and unmarked words, a grammar parse, and the refusals every adapter makes.
-const RECORD_REQUESTS: [&str; 7] = [
-    r#"{"id":"1","op":"check","checks":[{"word":"vem"},{"word":"zzzz"},{"word":"fom"},{"word":"qqqq"}]}"#,
-    r#"{"id":"2","op":"check","checks":[{"word":"Vem"}]}"#,
-    r#"{"id":"3","op":"suggest","word":"zzzz"}"#,
-    r#"{"id":"4","op":"parse","word":"fom"}"#,
-    r#"{"id":"5","op":"no-such-op"}"#,
-    r#"{"id":"6","op":"check"}"#,
-    "{",
-];
-
 /// The marks document of the record, relative to the `pg-service` crate, for an adapter that takes a path.
 pub const RECORD_MARKS: &str = "tests/data/marks-trace-family.pgmarks.json";
+
+/// The transcript whose `>` lines are the requests of the record.
+const RECORD_TRANSCRIPT: &str = "transcripts/check-marks-document.transcript";
 
 fn service_file(relative: &str) -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -37,25 +29,22 @@ pub fn record_sources() -> String {
     format!("{{\"spellingMarks\":[{}]}}", service_file(RECORD_MARKS))
 }
 
-/// `ready` without its load time, then the answer to each record request, from an adapter opened with the record's grammar and marks.
-// The three adapter crates call this; this crate has no adapter to hold to it.
-#[allow(dead_code)]
-pub fn adapter_record(adapter: &mut dyn Adapter) -> Vec<Value> {
-    let parse = |text: String| serde_json::from_str::<Value>(&text).expect("JSON");
-    let mut record = vec![parse(adapter.ready())];
-    record.extend(RECORD_REQUESTS.map(|request| parse(adapter.send(request))));
+/// `ready` without its load time, then the answer to each record request.
+fn record(ready: Value, mut answer: impl FnMut(&str) -> Value) -> Vec<Value> {
+    let mut record = vec![ready];
     record[0].as_object_mut().unwrap().remove("loadMs");
-    let stamp = record[0]["inputsStamp"].as_str().expect("a stamp");
-    assert_eq!(stamp.len(), 64, "{stamp}");
-    assert_eq!(
-        record[1]["inputsStamp"], stamp,
-        "check echoes ready's stamp"
+    let requests = service_file(RECORD_TRANSCRIPT);
+    record.extend(
+        requests
+            .lines()
+            .filter_map(|line| line.strip_prefix("> "))
+            .map(&mut answer),
     );
     record
 }
 
-/// The record a session under `config` gives: what an adapter with those caps must give, host caps and hashes included.
-pub fn session_record(config: EngineConfig) -> Vec<Value> {
+/// The record of a session under `config`.
+fn session_record(config: EngineConfig) -> Vec<Value> {
     let session = Session::open_hc_xml(&record_grammar(), config).expect("the grammar loads");
     let marks = Sources::from_json(&record_sources())
         .and_then(|sources| sources.bind_marks(&session))
@@ -65,11 +54,41 @@ pub fn session_record(config: EngineConfig) -> Vec<Value> {
         cancel: &cancel,
         marks: Some(&marks),
     };
-    let mut record =
-        vec![serde_json::to_value(session.ready().with_spelling_marks(&marks)).unwrap()];
-    record.extend(RECORD_REQUESTS.map(|request| {
+    let ready = serde_json::to_value(session.ready().with_spelling_marks(&marks)).unwrap();
+    record(ready, |request| {
         serde_json::to_value(pg_service::handle_line(&session, request, &ctx)).unwrap()
-    }));
-    record[0].as_object_mut().unwrap().remove("loadMs");
+    })
+}
+
+/// `record` without what states or hashes the host's caps, which differ between the adapters.
+fn without_host_caps(mut record: Vec<Value>) -> Vec<Value> {
+    for answer in &mut record {
+        let object = answer.as_object_mut().unwrap();
+        object.remove("configHash");
+        object.remove("inputsStamp");
+    }
+    record[0]["limits"]
+        .as_object_mut()
+        .unwrap()
+        .remove("workSteps");
     record
+}
+
+/// `adapter`, opened with the record's grammar and marks, answers exactly as a session under its own `caps`, and apart from those caps as a session under serve's.
+pub fn assert_answers_as_serve(adapter: &mut dyn Adapter, caps: EngineConfig) {
+    let parse = |text: String| serde_json::from_str::<Value>(&text).expect("JSON");
+    let ready = parse(adapter.ready());
+    let answers = record(ready, |request| parse(adapter.send(request)));
+    let stamp = answers[0]["inputsStamp"].as_str().expect("a stamp");
+    assert_eq!(stamp.len(), 64, "{stamp}");
+    assert_eq!(
+        answers[1]["inputsStamp"], stamp,
+        "check echoes ready's stamp"
+    );
+    assert_eq!(answers, session_record(caps), "its own caps");
+    assert_eq!(
+        without_host_caps(answers),
+        without_host_caps(session_record(EngineConfig::cli())),
+        "serve's caps"
+    );
 }

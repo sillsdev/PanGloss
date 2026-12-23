@@ -198,11 +198,10 @@ fn count(repo: &Path, packages: &[Value]) -> (Counts, Vec<PathBuf>) {
         .flat_map(|p| files(&folder(p), "rs"))
         .map(|f| (f.clone(), read(&f)))
         .collect();
-    let mut orphans = Vec::new();
+    let (mut reached, mut test_files) = (BTreeSet::new(), Vec::new());
     for package in packages {
         let name = text(&package["name"]);
         let folder = folder(package);
-        let mut reached = BTreeSet::new();
         for target in list(&package["targets"]) {
             let root = Path::new(text(&target["src_path"]));
             reach(root, &mut reached);
@@ -237,9 +236,11 @@ fn count(repo: &Path, packages: &[Value]) -> (Counts, Vec<PathBuf>) {
                 add("product feature", feature.0, 1);
             }
         }
-        let tests = files(&folder.join("tests"), "rs").into_iter();
-        orphans.extend(tests.filter(|f| !reached.contains(&normal(f))));
+        test_files.extend(files(&folder.join("tests"), "rs"));
     }
+    // Another package's program may include the file by path.
+    let orphans = test_files.into_iter();
+    let orphans = orphans.filter(|f| !reached.contains(&normal(f))).collect();
 
     let manifest = read(&rust.join("Cargo.toml"));
     let tables = manifest
