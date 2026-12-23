@@ -44,8 +44,8 @@ crate with one program under `tests/` needs no line. A number over its bound pri
 `pg.ps1 -Mode check` and on the pull request. The nightly run keeps one issue with every number over its
 bound and every bound that can now be lowered; the change that made a saving lowers its bound. Script
 lines count in whole thousands, so ordinary edits do not touch the table. One thing fails: a test file
-that no program includes, because it never runs. The test reads names, not the module tree, so it can
-miss one.
+that no program includes, because it never runs: each file must be reached through `mod` and `#[path]`
+lines from its own crate's `src/lib.rs` or from one of its test targets.
 
 A count cannot see bytes, CPU or minutes. Those are followed in #1593.
 

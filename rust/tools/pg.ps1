@@ -28,9 +28,9 @@
                   a crate can have many integration test targets, and a green
                   `build` has twice hidden broken test code that only a full `test` round-trip
                   revealed. Uses the same profile as `test`.
-    quick         check's question plus unit tests: `nextest run --lib --bins`. Deliberately does
-                  NOT build the integration targets -- that is the expensive half and what `test`
-                  is for. Same profile, so a warm loop stays inside a few minutes.
+    quick         check's question plus the library and binary tests: `nextest run --lib --bins`. Deliberately
+                  does NOT build the targets under tests/ -- that is the expensive half and what `test`
+                  is for; a crate that mounts its tests/ files in its library runs them here too. Same profile, so a warm loop stays inside a few minutes.
                   A green `quick` is not a green suite; it is a fast way to be wrong less often.
                   -CompileOnly (quick and test): compile exactly what the mode would run and run nothing; the
                   build-seed producer (rust/tools/build-seed.ps1) uses it to fill rust/target with test binaries.
@@ -57,7 +57,7 @@
                   panics rather than skips on a missing input, and fails afterward if cargo
                   exited 0 having recorded zero executed corpus cases.
     conformance-test
-                  the conformance program only (pg-conformance-fixtures' conformance_fixtures_gate),
+                  the pg-conformance-fixtures tests only (the conformance gate and the tests moved beside it),
                   and it MUST be told which fixtures it covers:
                   -Scope local (conformance-staging/** only, this repo's own fixtures) or
                   -Scope all (those plus conformance/**). There is NO default -- an
@@ -322,7 +322,6 @@ if ($Mode -eq 'conformance-test') {
         exit 2
     }
     $Package = 'pg-conformance-fixtures'
-    if (-not $TestTarget) { $TestTarget = 'conformance_fixtures_gate' }
 }
 
 # The thin-LTO profile rust/Cargo.toml declares as `[profile.pg-test-opt]`; see that file's comment for why.
@@ -614,7 +613,7 @@ if ($Mode -eq 'corpus-test') {
 
 # Not computed for build/release/gc/run: those modes never reach conformance_fixtures_gate, so even a fast-path Test-Path is an avoidable tax.
 $conformanceCheck = $null
-if ($Mode -eq 'test' -or $Mode -eq 'corpus-test' -or $Mode -eq 'doctor' -or ($Mode -eq 'conformance-test' -and $Scope -ne 'local')) {
+if ($Mode -eq 'quick' -or $Mode -eq 'test' -or $Mode -eq 'corpus-test' -or $Mode -eq 'doctor' -or ($Mode -eq 'conformance-test' -and $Scope -ne 'local')) {
     # -Scope local reads conformance-staging/** only, so it does not need the suite at all.
     $conformanceCheck = Sync-ConformanceSuite -RepoRoot $repoRoot
 }
@@ -840,7 +839,7 @@ if ($Mode -eq 'corpus-test' -and -not $corpusState.Ok) {
 }
 
 # Same fail-closed shape as the corpus-missing gate above: conformance_fixtures_gate is part of the ordinary suite.
-if (($Mode -in @('test', 'corpus-test', 'conformance-test')) -and $conformanceCheck -and -not $conformanceCheck.Ok) {
+if (($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) -and $conformanceCheck -and -not $conformanceCheck.Ok) {
     Write-Host "[pg] conformance suite unavailable BEFORE starting cargo: $($conformanceCheck.Detail)" -ForegroundColor Red
     if ($conformanceCheck.RecoveryCommand) {
         Write-Host "[pg] recovery: $($conformanceCheck.RecoveryCommand)  (or: pwsh -File rust\tools\conformance.ps1)" -ForegroundColor Yellow

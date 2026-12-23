@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
@@ -69,20 +69,48 @@ fn has_tests(text: &str) -> bool {
     text.lines().any(|l| l.trim_start().starts_with("#[test]"))
 }
 
-/// Whether another source declares `file` with `mod` in its crate, or quotes its file name; no module tree is read.
-fn named(file: &Path, crate_dir: &Path, sources: &[(PathBuf, String)]) -> bool {
-    let part = |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
-    let (mut stem, mut name) = (part(file.file_stem()), part(file.file_name()));
-    if name == "mod.rs" {
-        stem = part(file.parent().and_then(Path::file_name));
-        name = format!("{stem}/mod.rs");
+/// `path` with its `..` and `.` steps taken out, so that one file has one spelling.
+fn normal(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => drop(out.pop()),
+            Component::CurDir => {}
+            _ => out.push(part),
+        }
     }
-    let declared = format!("mod {stem};");
-    let (bare, under) = (format!("\"{name}\""), format!("/{name}\""));
-    sources.iter().filter(|(p, _)| p != file).any(|(p, text)| {
-        let here = p.starts_with(crate_dir) && text.contains(&declared);
-        here || text.contains(&bare) || text.contains(&under)
-    })
+    out
+}
+
+/// The module that a `mod name;` line declares.
+fn declared(line: &str) -> Option<&str> {
+    let (before, rest) = line.split_once("mod ")?;
+    let plain = before.is_empty() || before.starts_with("pub");
+    rest.split_once(';').filter(|_| plain).map(|(name, _)| name)
+}
+
+/// Adds `file` and every file it reaches through `mod` lines, with or without `#[path]`.
+fn reach(file: &Path, seen: &mut BTreeSet<PathBuf>) {
+    if !file.is_file() || !seen.insert(file.to_path_buf()) {
+        return;
+    }
+    let dir = file.parent().unwrap_or(Path::new(""));
+    let own = dir.join(file.file_stem().unwrap_or_default());
+    let mut path = None;
+    for line in read(file).lines().map(str::trim) {
+        if let Some(quoted) = line.strip_prefix("#[path = \"") {
+            path = quoted.split('"').next().map(|p| normal(&dir.join(p)));
+        } else if let Some(name) = declared(line) {
+            if let Some(path) = path.take() {
+                reach(&path, seen);
+                continue;
+            }
+            for at in [dir, &own] {
+                reach(&at.join(format!("{name}.rs")), seen);
+                reach(&at.join(name).join("mod.rs"), seen);
+            }
+        }
+    }
 }
 
 fn text(value: &Value) -> &str {
@@ -138,10 +166,10 @@ fn count(repo: &Path, packages: &[Value]) -> (Counts, Vec<PathBuf>) {
     for package in packages {
         let name = text(&package["name"]);
         let folder = folder(package);
-        let mut roots = BTreeSet::new();
+        let mut reached = BTreeSet::new();
         for target in list(&package["targets"]) {
             let root = Path::new(text(&target["src_path"]));
-            roots.insert(root.to_path_buf());
+            reach(root, &mut reached);
             match text(&target["kind"][0]) {
                 "test" => add("programs", name, 1),
                 // A program with modules is taken to have its tests in them.
@@ -174,7 +202,7 @@ fn count(repo: &Path, packages: &[Value]) -> (Counts, Vec<PathBuf>) {
             }
         }
         let tests = files(&folder.join("tests"), "rs").into_iter();
-        orphans.extend(tests.filter(|f| !roots.contains(f) && !named(f, &folder, &sources)));
+        orphans.extend(tests.filter(|f| !reached.contains(&normal(f))));
     }
 
     let manifest = read(&rust.join("Cargo.toml"));
