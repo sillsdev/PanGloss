@@ -62,6 +62,7 @@ jobs:
       full_ci: ${{ steps.filter.outputs.full_ci }}
       defer_reason: ${{ steps.filter.outputs.defer_reason }}
       windows: ${{ steps.filter.outputs.windows }}
+      scripts: ${{ steps.filter.outputs.scripts }}
       fst: ${{ steps.filter.outputs.fst }}
       conformance: ${{ steps.filter.outputs.conformance }}
     steps:
@@ -214,6 +215,11 @@ jobs:
               printf -v "$job" '%s' "$v"
             done
           fi
+          # The Linux script tests (job `linux-script-tests`) run when the scripts or this job's own definition changed.
+          scripts=$code
+          if [[ "$code" == true && -n "$files" ]] && ! grep -Eq '^(rust/tools/|\.github/workflows/rust-ci\.yml$|\.github/actions/)' <<< "$files"; then
+            scripts=false
+          fi
           full_ci=false
           if [[ "$EVENT" == merge_group || "$EVENT" == workflow_dispatch || "$FULL_CI" == true ]]; then
             full_ci=true
@@ -242,9 +248,10 @@ jobs:
             echo "defer_reason=$defer_reason"
           } >> "$GITHUB_OUTPUT"
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          echo "scripts=$scripts" >> "$GITHUB_OUTPUT"
           echo "fst=$fst" >> "$GITHUB_OUTPUT"
           echo "conformance=$conformance" >> "$GITHUB_OUTPUT"
-          echo "code changes selected: $code (full_ci=$full_ci, lint=$lint, test=$test, windows=$windows, fst=$fst, conformance=$conformance)"
+          echo "code changes selected: $code (full_ci=$full_ci, lint=$lint, test=$test, windows=$windows, scripts=$scripts, fst=$fst, conformance=$conformance)"
 
   gates:
     name: fmt, clippy, build + test
@@ -340,13 +347,71 @@ jobs:
     permissions:
       contents: read
 
+  # The script tests under rust/tools/tests on Linux, where the Linux-only cases run; the Windows gates skip them. It builds
+  # no Rust beyond what a script test starts itself. The required `windows` job below fails when this job fails.
+  linux-script-tests:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.scripts == 'true') }}
+    name: Linux script tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust-toolchain
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
+        with:
+          tool: sccache@0.19.0
+          fallback: none
+      # Without these two the build-seed copy cases and the bwrap case skip themselves: seeds need a filesystem with
+      # reflinks, and Ubuntu's AppArmor stops bwrap from making a user namespace.
+      - name: A reflink filesystem for the seed cases, and bwrap
+        working-directory: .
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap xfsprogs
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+          truncate -s 1G "$RUNNER_TEMP/reflink.img"
+          mkfs.xfs -q -m reflink=1 "$RUNNER_TEMP/reflink.img"
+          mkdir "$RUNNER_TEMP/reflink"
+          sudo mount -o loop "$RUNNER_TEMP/reflink.img" "$RUNNER_TEMP/reflink"
+          sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/reflink"
+          echo "PANGLOSS_BUILD_SEED_TEST_DIR=$RUNNER_TEMP/reflink" >> "$GITHUB_ENV"
+      - name: PowerShell tool tests, with every skip named
+        shell: bash
+        run: |
+          # The preland-* scripts test only the local full check, which #1606 deletes.
+          rm -f tools/tests/preland*.tests.ps1
+          status=0
+          # Two runner variables are cleared so the cases see what they see on a developer's machine: GITHUB_ACTIONS turns
+          # the conformance mirror off, and the gate-store key case unsets the CARGO_HOME the toolchain action exports.
+          env -u GITHUB_ACTIONS -u CARGO_HOME pwsh -NoProfile -File tools/tests/run-all.ps1 -ThrottleLimit 4 2>&1 | tee "$RUNNER_TEMP/script-tests.log" || status=$?
+          # The only cases allowed to skip or to pass without doing their work here; any other fails the job.
+          sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/script-tests.log" | awk '
+            BEGIN { split("fresh-probe.tests.ps1: on Windows the probe reports stale;managed-cargo-launch.tests.ps1: managed Cargo launches the payload directly;sandbox-refresh-diagnostic.tests.ps1: source and destination reparse chains;filter-vs-testtarget.tests.ps1: a foreign cwd resolves to a DIFFERENT repo root", allowed, ";") }
+            function check(s,   k) { for (k in allowed) if (index(s, allowed[k]) == 1) return; print "  unexpected: " s; bad = 1 }
+            /^=== .*\.tests\.ps1/ { file = $2; pending = "" }
+            /^[0-9]+ test\(s\), [0-9]+ failed, [0-9]+ skipped/ { total += $1; failed += $3; skipped += $5 }
+            /^  SKIP  / { named[++n] = file ": " substr($0, 9) }
+            /\(skipped:|tests INCOMPLETE/ { pending = $0; sub(/^ +/, "", pending); if ($0 ~ /INCOMPLETE/) { inner[++m] = file ": " pending; pending = "" } }
+            /^  PASS  / && pending != "" { inner[++m] = file ": " substr($0, 9) " " pending; pending = "" }
+            END {
+              printf "Linux script tests: %d run, %d failed, %d skipped, %d passed without doing their work\n", total - skipped, failed, skipped, m
+              for (i = 1; i <= n; i++) { print "  skipped: " named[i]; check(named[i]) }
+              for (i = 1; i <= m; i++) { print "  did not do its work: " inner[i]; check(inner[i]) }
+              if (total == 0 || bad) exit 1
+            }' | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $status
+
   # Every required job above skips when the diff cannot reach it, and GitHub counts a skipped job as passing. This job
   # makes the decision deliberate: it runs always, names each skip and its rule, and fails when a job the preflight
   # selected did not succeed or a job it did not select ran anyway. Its own name is not a required check; add it to
   # the ruleset to make the decision binding.
   selection-verdict:
     name: CI selection verdict
-    needs: [changes, gates, linux-containment, wasm-js-smoke, windows]
+    needs: [changes, gates, linux-containment, wasm-js-smoke, linux-script-tests, windows]
     if: ${{ always() && needs.changes.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -374,12 +439,14 @@ jobs:
           R_CONTAINMENT: ${{ needs.linux-containment.result }}
           R_WASM: ${{ needs.wasm-js-smoke.result }}
           R_WINDOWS: ${{ needs.windows.result }}
+          SCRIPTS: ${{ needs.changes.outputs.scripts }}
+          R_SCRIPTS: ${{ needs.linux-script-tests.result }}
         run: |
           set -u
           echo "changes: $CHANGES, event=$EVENT, full_ci=${FULL_CI:-false}, scope=${SCOPE:-n/a}, ${REASON:-nothing skipped by rule}"
           bad=0
           # Fail closed: a failed or cancelled changes job ran everything, so every job must have succeeded.
-          if [[ "$CHANGES" != success ]]; then CODE=true; TEST=true; FST=true; CONFORMANCE=true; CONTAINMENT=true; WASM=true; DEFER_REASON=""; fi
+          if [[ "$CHANGES" != success ]]; then CODE=true; TEST=true; FST=true; CONFORMANCE=true; CONTAINMENT=true; WASM=true; SCRIPTS=true; DEFER_REASON=""; fi
           check() { # name result selected
             local name=$1 result=$2 selected=$3
             if [[ "$selected" == true ]]; then
@@ -390,6 +457,7 @@ jobs:
           }
           check "Linux containment" "$R_CONTAINMENT" "$CONTAINMENT"
           check "HC-only WASM JS smoke" "$R_WASM" "$WASM"
+          check "Linux script tests" "$R_SCRIPTS" "$SCRIPTS"
           if [[ "$CODE" == true ]]; then
             if [[ "$R_GATES" == success ]]; then
               if [[ -n "$DEFER_REASON" ]]; then
@@ -409,9 +477,10 @@ jobs:
 
   # A called workflow's check is named "<caller> / <callee>", which is not the required check name. This job keeps
   # the required name, passes when the Windows gates were skipped by the path filter, and fails when they failed.
-  # It must run when its need is skipped (`!cancelled()`), or the required check would never report.
+  # It also fails when the Linux script tests failed, so the ruleset's existing required check binds them too.
+  # It must run when its needs are skipped (`!cancelled()`), or the required check would never report.
   windows:
-    needs: [changes, windows-gates]
+    needs: [changes, windows-gates, linux-script-tests]
     # always(), not !cancelled(): a cancelled run must fail this check closed (RESULT is then `cancelled`).
     if: ${{ always() }}
     name: Windows clippy, build, tool + hard-link tests (required)
@@ -424,9 +493,10 @@ jobs:
         working-directory: .
         shell: bash
     steps:
-      - name: Windows gates passed or were not selected
+      - name: Windows gates and Linux script tests passed or were not selected
         env:
           RESULT: ${{ needs.windows-gates.result }}
+          SCRIPTS_RESULT: ${{ needs.linux-script-tests.result }}
           SCOPE: ${{ needs.changes.outputs.scope }}
           REASON: ${{ needs.changes.outputs.skip_reason }}
         run: |
@@ -435,4 +505,6 @@ jobs:
             # A skipped job counts as passing; say why, so a skip is never silent.
             echo "skipped: Windows gates (${REASON:-path filter, scope ${SCOPE:-draft}}); see the changes job log for the matched paths"
           fi
+          echo "linux-script-tests: $SCRIPTS_RESULT"
           [[ "$RESULT" == success || "$RESULT" == skipped ]]
+          [[ "$SCRIPTS_RESULT" == success || "$SCRIPTS_RESULT" == skipped ]]

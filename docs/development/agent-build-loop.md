@@ -26,6 +26,11 @@ pwsh -NoProfile -File rust/tools/tests/run-all.ps1
 Running several `*.tests.ps1` scripts with `&` in one host contaminates later fixtures with global
 functions and environment from earlier files. A combined-host failure is not a suite result.
 
+CI runs the aggregator twice in `rust-ci.yml`: in the Windows gates, and in `linux-script-tests` for the cases that run
+only on Linux. The Linux job runs when `rust/tools/`, `rust-ci.yml` or a composite action changes. It prints how many
+cases ran and names each one that skipped. It fails on a skip its list does not expect, and the required Windows check
+fails when it fails.
+
 ## Classify before retrying
 
 `helper_unknown_error: setup refresh had errors` occurs before PowerShell starts. It is a workspace
