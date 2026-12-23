@@ -269,3 +269,13 @@ function Invoke-Measured {
         LoadBefore = $loadBefore; LoadAfter = $loadAfter; Contested = ($worst -gt $loadBefore + $ContestedCores); SetupErrors = @($setupErrors)
     }
 }
+
+function Get-ReleaseAssetSha256 {
+    <# .DESCRIPTION The lowercase SHA-256 GitHub records for one asset of a release (the releases API object); throws when there is none. #>
+    param([Parameter(Mandatory)]$Release, [Parameter(Mandatory)][string]$Name)
+    $asset = @($Release.assets | Where-Object { $_.name -ceq $Name })
+    if ($asset.Count -ne 1 -or "$($asset[0].digest)" -notmatch '^sha256:[0-9a-f]{64}$') {
+        throw "PanGloss release $($Release.tag_name) has no asset $Name with a sha256 digest."
+    }
+    return $asset[0].digest.Substring(7)
+}

@@ -79,28 +79,23 @@ starts `.github/workflows/release.yml`, which requires that run to be green (a `
 that bypassed the queue) and polls only while it is still going. Release does not re-run lint, build + test or FST on that commit. Before building, release preflight confirms the tag commit is reachable
 from `origin/main`, the tag is annotated and matches the workspace version, `Cargo.lock` passes
 locked metadata validation, and the changelog has the version section. The workflow then runs
-`rust-gates.yml` with release gates only (version, WordMaker parity and conformance), builds and smoke-checks nine platform binaries and the browser wasm package (each runs `--version` and a tiny parse of a committed grammar; the Alpine ones inside an alpine container and the armhf one under qemu-user, see below), checks the release files and their values, and publishes a GitHub release on the existing tag. The release has these files, each with a `.sha256` file holding the bare lowercase hex digest:
+`rust-gates.yml` with release gates only (version, WordMaker parity and conformance), builds and smoke-checks six platform binaries (each runs `--version` and a tiny parse of a committed grammar), checks the release files and their values, and publishes a GitHub release on the existing tag. The release has these files and `THIRD_PARTY_NOTICES.md`:
 
 | File | Target | GitHub-hosted runner |
 |---|---|---|
-| `pangloss-win-x64.exe` (and the legacy copy `pangloss.exe`) | `x86_64-pc-windows-msvc` | `windows-latest` |
+| `pangloss-win-x64.exe` | `x86_64-pc-windows-msvc` | `windows-latest` |
 | `pangloss-linux-x64` | `x86_64-unknown-linux-gnu` | `ubuntu-22.04` |
 | `pangloss-linux-arm64` | `aarch64-unknown-linux-gnu` | `ubuntu-22.04-arm` |
 | `pangloss-osx-arm64` | `aarch64-apple-darwin` | `macos-15` |
 | `pangloss-osx-x64` | `x86_64-apple-darwin` | `macos-15-intel` |
 | `pangloss-win-arm64.exe` | `aarch64-pc-windows-msvc` | `windows-11-arm` (native) |
-| `pangloss-alpine-x64` | `x86_64-unknown-linux-musl` (static) | `ubuntu-22.04` with `musl-tools` |
-| `pangloss-alpine-arm64` | `aarch64-unknown-linux-musl` (static) | `ubuntu-22.04-arm` with `musl-tools` |
-| `pangloss-linux-armhf` | `armv7-unknown-linux-gnueabihf` | `ubuntu-22.04`, cross-compiled with `gcc-arm-linux-gnueabihf` |
-| `pangloss-wasm.tgz` | `wasm32-unknown-unknown` | `ubuntu-24.04`; browser package from `rust/tools/wasm-package.sh`, smoke-tested and size-budgeted, see [wasm size budget](wasm-size-budget.md) |
 
-These match the platforms VS Code ships for. The Alpine files are fully static (musl, with the bundled SQLite and mimalloc built by
-`musl-gcc`), so they run on any Linux, not only Alpine; the smoke test runs them in `alpine:3.20`, which has no glibc. The armhf file is a
-32-bit hard-float glibc build with the same 2.35 baseline as `linux-x64`; GitHub has no 32-bit Arm runner, so its smoke test runs under
-`qemu-arm` (`qemu-user`) with the cross glibc, which proves the binary starts and parses but not native speed. The legacy `pangloss.exe`
-copy is the x64 build only.
+These are the 64-bit Windows, Linux (glibc) and macOS platforms; Alpine and 32-bit Arm are not published. No `.sha256` files are published: GitHub shows a SHA-256
+digest for every release asset (`gh release view <tag> --json assets`). Inside the run, each build job sends a `.sha256` beside its
+binary and `publish` checks it, then drops it. The browser package (`pg-wasm`) is not published; Rust CI builds, smoke-tests and
+size-budgets it, see [wasm size budget](wasm-size-budget.md).
 
-`THIRD_PARTY_NOTICES.md` ships beside them. Downloads are not executable and the macOS files are unsigned: run `chmod +x`, and on macOS
+Downloads are not executable and the macOS files are unsigned: run `chmod +x`, and on macOS
 `xattr -d com.apple.quarantine <file>` after a browser download. `macos-smoke.yml` builds both macOS targets once per night (when `main`
 moved in the last day) and on manual `workflow_dispatch` — never on PRs, pushes, or the merge queue, because macOS runners cost money. The release needs every leg: one failed or unavailable runner (the Intel macOS image is due to be
 retired) fails `build` and blocks `publish`; retry the failed job, or re-run the workflow, and publish resumes safely. Run an

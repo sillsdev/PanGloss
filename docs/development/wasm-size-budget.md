@@ -1,6 +1,6 @@
 # Browser wasm size budget
 
-The browser wasm (`pg-wasm`) is built by `rust/tools/wasm-package.sh`: release build, `wasm-bindgen --remove-name-section`, then `wasm-opt -O1` (binaryen 132). The Release workflow publishes that package as `pangloss-wasm.tgz`, and the `wasm-js-smoke` CI job builds the same package, runs `rust/tools/f4-wasm-smoke.js` on it and fails when its brotli q11 size exceeds `brotliBytes` in `rust/tools/wasm-size-budget.json`, or when a build that grew above `measuredBrotliBytes` leaves less than 0.5% headroom.
+The browser wasm (`pg-wasm`) is built by `rust/tools/wasm-package.sh`: release build, `wasm-bindgen --remove-name-section`, then `wasm-opt -O1` (binaryen 132). No release publishes that package; the `wasm-js-smoke` CI job builds it, runs `rust/tools/f4-wasm-smoke.js` on it and fails when its brotli q11 size exceeds `brotliBytes` in `rust/tools/wasm-size-budget.json`, or when a build that grew above `measuredBrotliBytes` leaves less than 0.5% headroom.
 
 Why `-O1`: measured on brotli size, `-Oz` shrinks raw bytes 7% but grows the compressed size 2.6%; `-O1` is the smallest compressed result. A missing or wrong-version `wasm-opt` fails the build with an install hint, so no unoptimised wasm is shipped or measured by accident.
 

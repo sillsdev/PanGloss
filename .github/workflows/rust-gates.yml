@@ -234,12 +234,6 @@ jobs:
       - name: macOS workflow cost guard
         working-directory: .
         run: pwsh -NoProfile -File rust/tools/tests/macos-workflow-guard.tests.ps1
-      - name: Static-binary assertion self-test
-        working-directory: .
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends musl-tools
-          bash rust/tools/assert-static-binary.sh --self-test
       - name: fmt --check
         working-directory: rust
         run: cargo fmt --all -- --check

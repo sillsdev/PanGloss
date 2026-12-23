@@ -238,11 +238,9 @@ $pgDir = Join-Path $toolsDir "pangloss-$PanGlossVersion"
 $pgExe = Join-Path $pgDir $asset
 if (-not (Test-Path $pgExe)) {
     New-Item -ItemType Directory -Force $pgDir | Out-Null
-    $base = "https://github.com/sillsdev/PanGloss/releases/download/$PanGlossVersion/$asset"
-    Invoke-WebRequest $base -OutFile $pgExe
-    $sumFile = "$pgExe.sha256"
-    Invoke-WebRequest "$base.sha256" -OutFile $sumFile
-    $want = ((Get-Content -Raw $sumFile) -split '\s+')[0].ToLowerInvariant()
+    $release = Invoke-RestMethod "https://api.github.com/repos/sillsdev/PanGloss/releases/tags/$PanGlossVersion"
+    $want = Get-ReleaseAssetSha256 $release $asset
+    Invoke-WebRequest "https://github.com/sillsdev/PanGloss/releases/download/$PanGlossVersion/$asset" -OutFile $pgExe
     $got = (Get-FileHash $pgExe -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($want -ne $got) { Remove-Item $pgExe; throw "PanGloss $asset checksum mismatch: expected $want, got $got." }
     if (-not $onWindows) { & chmod +x $pgExe }
