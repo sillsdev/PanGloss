@@ -108,7 +108,7 @@ function Invoke-ToolTests {
         $runner = Join-Path $PSScriptRoot '../test-write-runner.sh'
         # These bootstrap the native hygiene checker into the shared repo .tmp and target folders, so they run one after another; the slow scripts start first.
         $oneAtATime = @('comment-hygiene.tests.ps1', 'comment-hygiene-cache.tests.ps1', 'lint-gate.tests.ps1')
-        $slowFirst = @('release.tests.ps1', 'calibration-pmc.tests.ps1', 'build-slot.tests.ps1')
+        $slowFirst = @('release.tests.ps1', 'build-slot.tests.ps1')
         $serial = @($Files | Where-Object { $oneAtATime -contains $_.Name })
         $rest = @($Files | Where-Object { $oneAtATime -notcontains $_.Name })
         $items = @(if ($serial) { , $serial }) + @($rest | Where-Object { $slowFirst -contains $_.Name } | ForEach-Object { , @($_) }) + @($rest | Where-Object { $slowFirst -notcontains $_.Name } | ForEach-Object { , @($_) })

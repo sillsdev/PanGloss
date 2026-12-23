@@ -42,7 +42,7 @@ The second-gap check (`!fails_mandatory(segs, gap, true)`) is the C# `!Redundant
 
 ## Evidence
 
-Measured on the PR build against f158cbd3f (`batch --threads=1 --work-columns --word-timeout-ms 120000`, `parse_compare.py --multiset --work`, Linux, provisional; the Windows instruction-compare is not done):
+Measured on the PR build against f158cbd3f (`batch --threads=1 --work-columns --word-timeout-ms 120000`, `parse_compare.py --multiset --work`, Linux, provisional; the Windows counter comparison was not done):
 
 | grammar | words | work steps off | on | analysis differences |
 |---|---|---|---|---|

@@ -25,7 +25,7 @@ art is the finite-state literature and toolkits listed in `sources.md`.
    (`.claude/skills/oracle-alignment/SKILL.md`).
 3. Compare the analysis multiset per word. Report losses and gains, each with a minimal repro. Replay base against base first: if it is
    nondeterministic, say so before blaming the PR.
-4. Time on Windows on a sample (`sampling.md`); Linux timings are provisional.
+4. Time on a sample (`sampling.md`) and label the figures as timings.
 5. Where the conformance lead has a fuzz harness, fuzz small synthetic grammars on both builds.
 6. Post a concise review on the Machine PR. Synthetic examples only, no real-language words. Cross-link the PanGloss PR or issue.
 

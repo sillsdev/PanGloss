@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR 0029
 ---
 
 # Instruction-comparison verdicts use Welch's t with a minimum effect

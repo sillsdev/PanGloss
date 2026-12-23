@@ -33,7 +33,7 @@ Heavy measurement, policy and code are separate tasks. Real-language data is nev
 
 - [x] 3a.1 Add a calibration command: about 40 words, one thread, instructions or wall time
 - [x] 3a.2 Refuse an update when thread CPU / wall is under 0.95, and bound weights per D10
-- [x] 3a.3 Dropped (D10): weights are code constants and calibration is the off-by-default `cost-calibration` feature
+- [x] 3a.3 Dropped (D10): weights are code constants; the calibration command was removed by ADR 0029
 
 ## 3b. Deployed bypass
 

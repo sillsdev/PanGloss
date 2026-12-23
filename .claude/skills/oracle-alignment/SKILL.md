@@ -27,14 +27,14 @@ relevant branch tree before claiming a fixture or fix does not exist.
 ## 2. Separate correctness from efficiency
 
 HC-Rust may be faster or leaner without changing observable parses. A speedup also takes the full checklist in
-`.claude/skills/land-an-optimization/SKILL.md` (Machine issue, breakage analysis, every grammar, recalibrate). Every optimization needs an
+`.claude/skills/land-an-optimization/SKILL.md` (Machine issue, breakage analysis, every grammar, measure). Every optimization needs an
 argument covering both lost valid parses and admitted invalid parses, plus discriminating evidence.
 Fewer rule attempts, confirmation of surviving candidates, or matching finite samples alone cannot
 prove complete recall. Per-feature widening must account for correlations between alternatives.
 
 **Cost gate for a semantic or parity change.** A change that costs more than 10% on a real grammar goes to the owner, and the cost is
-instruction counts (Ir) before and after, on tam and on one consumer workload (the vern `check` replay; recipe below): `rust/tools/instruction-compare.ps1` on Windows, or callgrind on Linux labelled provisional
-(see `.claude/skills/land-an-optimization/SKILL.md`, "When instruction-compare cannot run"). Parser steps are reported beside Ir, never instead of it:
+instruction counts (Ir) before and after, on tam and on one consumer workload (the vern `check` replay; recipe below): `rust/tools/instruction-count.ps1` on a word list, and callgrind over the whole process for the replay
+(`.claude/skills/land-an-optimization/SKILL.md`, "What judges speed"). Parser steps are reported beside Ir, never instead of it:
 work outside the step counter (clones, `star_repeats_in`) is invisible to steps, and #1108 read 1.00x on tam while costing +21% Ir (#1301).
 
 Vern `check` replay recipe. The workload is the serve op `check` with `checks:[{"word": "..."}]`, 500 words per request, no `languages`,

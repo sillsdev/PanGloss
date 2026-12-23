@@ -13,9 +13,6 @@ const VALUE_FORMS: &[&str] = &["required", "optional", "none"];
 /// Positionals that name an output and are not yet an `--out` flag. Any other positional named `out*` fails the gate.
 const OUTPUT_POSITIONALS_UNTIL_540: &[(&str, &str)] = &[];
 
-/// Documented flags a default build does not compile (`cost-calibration`).
-const FEATURE_GATED_FLAGS: &[&str] = &["--word-phase-marks"];
-
 fn describe() -> Value {
     let out = Command::new(BIN)
         .arg("--describe")
@@ -254,10 +251,7 @@ fn documented_flags_exist_in_describe_unless_the_build_lacks_the_command() {
             .into_iter()
             .filter(|t| t.starts_with("--"))
         {
-            if !described.contains(t.as_str())
-                && !row[0].contains("dev tooling")
-                && !FEATURE_GATED_FLAGS.contains(&t.as_str())
-            {
+            if !described.contains(t.as_str()) && !row[0].contains("dev tooling") {
                 gone.insert(t);
             }
         }

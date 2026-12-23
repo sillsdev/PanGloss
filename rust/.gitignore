@@ -14,8 +14,5 @@ dotnet-harness/**/bin/
 !/conformance/**/expected.tsv
 !/crates/pg-parse/tests/data/**/expected.tsv
 !/crates/pg-parse/tests/data/compound-split-skip/expected.tsv
-# The standing calibration set (word-free counts) is a test input, keep it tracked.
-!/tools/calibration/*.counts.tsv
-!/tools/calibration/*.pmc.tsv
 # The hand-written key adjacency of the speller_measure keyboard stream is a test input (#1052).
 !/crates/pg-cli/tests/data/keyboard_adjacency.tsv

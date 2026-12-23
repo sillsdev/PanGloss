@@ -19,8 +19,6 @@ examples = []
 # Ground-truth allocator instrumentation for docs/research/word-memory-trace.md; default off, see
 # `src/alloc_trace.rs`.
 alloc-trace = []
-# Off in every released build: `pangloss cost-calibrate` suggests new fixed weights for the code.
-cost-calibration = []
 
 [[example]]
 name = "spellcheck_measure"

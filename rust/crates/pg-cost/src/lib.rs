@@ -10,7 +10,6 @@ use std::cell::Cell;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub mod calibrate;
 pub mod oom;
 
 /// The weights are whole numbers of this fraction of an instruction, so a quarter-instruction byte weight is exact.
