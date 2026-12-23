@@ -10,7 +10,7 @@ $targets = @('x86_64-unknown-linux-gnu', 'x86_64-pc-windows-msvc')
 # 'name vX (path)' -> its feature sets (host and target can differ), for one package or ('') the default members.
 function Get-SelectionFeatures {
     param([Parameter(Mandatory)][string]$Target, [string]$Package = '')
-    $cargoArgs = @('tree', '--locked', '--manifest-path', $manifest, '--target', $Target, '-e', 'normal,build,dev', '--prefix', 'none', '-f', '{p}|{f}')
+    $cargoArgs = @('tree', '--color', 'never', '--locked', '--manifest-path', $manifest, '--target', $Target, '-e', 'normal,build,dev', '--prefix', 'none', '-f', '{p}|{f}')
     if ($Package) { $cargoArgs += @('-p', $Package) }
     $lines = @(& cargo @cargoArgs 2>&1)
     if ($LASTEXITCODE -ne 0) { throw "cargo $($cargoArgs -join ' ') failed with exit $($LASTEXITCODE):`n$($lines -join "`n")" }
