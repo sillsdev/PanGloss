@@ -323,3 +323,41 @@ fn a_derivation_is_judged_on_its_output_productivity_restriction_not_the_roots()
     assert_eq!(parse(&m, "mkal-otum"), "-");
     assert_eq!(parse(&m, "mkal-tum"), "-");
 }
+
+/// The analyses of `word` as sorted morpheme strings, one per reading.
+fn morphemes(m: &Morpher, word: &str) -> Vec<String> {
+    let out = m.parse_word_opts(word, &ParseOptions::default());
+    let mut found: Vec<String> = out.analyses.iter().map(|a| a.0.to_string()).collect();
+    found.sort();
+    found
+}
+
+/// A right-headed compound whose first member takes one genitive ending chosen by its inflection class, beside the bare first member.
+#[test]
+fn a_genitive_first_member_parses_by_its_class_beside_the_bare_one() {
+    let on = morpher(load(&grammar_xml("grammar-genitive.xml", INFLECT)).expect("load"));
+    let off = morpher(load(&grammar_xml("grammar-genitive.xml", "")).expect("load"));
+    // (word, readings with the option off, readings with it on)
+    let cells: [(&str, &[&str], &[&str]); 12] = [
+        ("baltok", &["BAL+TOK"], &["BAL+TOK"]),
+        ("balstok", &[], &["BAL+GEN+TOK"]),
+        ("dumtok", &["DUM+TOK"], &["DUM+TOK"]),
+        ("dumartok", &[], &["DUM+GEN+TOK"]),
+        // The other class's ending is refused, as is a second ending.
+        ("balartok", &[], &[]),
+        ("dumstok", &[], &[]),
+        ("balsartok", &[], &[]),
+        // A genitive spelled like the stem gives both readings, once each.
+        ("saltok", &["SAL+TOK"], &["SAL+GEN+TOK", "SAL+TOK"]),
+        // The head keeps its own ending.
+        ("balstoki", &[], &["BAL+GEN+TOK+DAT"]),
+        // The member's stem name answers to the member's own features: its genitive requires the genitive stem.
+        ("vornartok", &[], &["VARD+GEN+TOK"]),
+        ("vardartok", &[], &[]),
+        ("vardtok", &["VARD+TOK"], &["VARD+TOK"]),
+    ];
+    for (word, without, with) in cells {
+        assert_eq!(morphemes(&off, word), without, "off: {word}");
+        assert_eq!(morphemes(&on, word), with, "on: {word}");
+    }
+}
