@@ -448,7 +448,8 @@
                   "rawGuid": "string",
                   "retained": "boolean"
                 }
-              ]
+              ],
+              "writingSystemsRead": "boolean"
             },
             "featureSystems": {
               "morphosyntactic": {

@@ -897,6 +897,9 @@ pub struct ConversionProvenance {
     #[serde(default)]
     pub import_load_decisions: Vec<LoadDecision>,
     pub import_issues: Vec<ConversionIssue>,
+    /// Whether the import read the project's writing system files whole. `None` means unknown: a snapshot written before this was recorded, or one no project import produced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writing_systems_read: Option<bool>,
 }
 
 impl ConversionProvenance {

@@ -5,7 +5,7 @@ use std::path::Path;
 
 use unicode_normalization::UnicodeNormalization;
 
-use pg_snapshot::{InventoryDelta, Snapshot};
+use pg_snapshot::{InventoryDelta, Snapshot, Warning};
 
 use crate::{extract, xml, ImportError, ImportReport};
 
@@ -53,6 +53,27 @@ fn read_backup(path: &Path) -> Result<BackupContents, ImportError> {
     Ok((graph, stem, ldml))
 }
 
+/// [`apply_ldml`], then records on the snapshot whether every writing system file it needed was read whole, adding the unreadable-store warning when one was not. `read_warning` is what reading the files already reported.
+pub(crate) fn apply_writing_system_store(
+    snapshot: &mut Snapshot,
+    ldml: &[(String, String)],
+    read_warning: Option<Warning>,
+    project_name: &str,
+    warnings: &mut Vec<Warning>,
+) {
+    apply_ldml(snapshot, ldml);
+    let project = &snapshot.project;
+    let truncated = ldml.iter().any(|(tag, text)| {
+        let listed = project.vernacular_writing_systems.contains(tag)
+            || project.analysis_writing_systems.contains(tag);
+        listed && !crate::writing_system::is_whole(text)
+    });
+    let warning = read_warning
+        .or_else(|| truncated.then(|| crate::writing_system_store_warning(project_name)));
+    snapshot.conversion_provenance.writing_systems_read = Some(warning.is_none());
+    warnings.extend(warning);
+}
+
 /// Applies the LDML display settings and the default vernacular writing system's exemplar characters onto `snapshot`; a plain `.fwdata` calls it with its sibling `WritingSystemStore/` too.
 pub(crate) fn apply_ldml(snapshot: &mut Snapshot, ldml: &[(String, String)]) {
     apply_writing_systems(snapshot, ldml);
@@ -98,7 +119,7 @@ pub(crate) fn import_fwbackup(
     let (wordform_spellings, spelling_warnings) =
         extract::wordform_spellings(&graph, &snapshot.project.vernacular_writing_systems);
     warnings.extend(spelling_warnings);
-    apply_ldml(&mut snapshot, &ldml);
+    apply_writing_system_store(&mut snapshot, &ldml, None, &stem, &mut warnings);
     Ok((
         snapshot,
         ImportReport {
@@ -120,7 +141,7 @@ pub(crate) fn import_fwbackup_measured(
     let (wordform_spellings, spelling_warnings) =
         extract::wordform_spellings(&graph, &snapshot.project.vernacular_writing_systems);
     warnings.extend(spelling_warnings);
-    apply_ldml(&mut snapshot, &ldml);
+    apply_writing_system_store(&mut snapshot, &ldml, None, &stem, &mut warnings);
     if let Err(violation) = recorder.check_invariants() {
         panic!("import_fwbackup_measured: selection recorder invariant violated: {violation}");
     }

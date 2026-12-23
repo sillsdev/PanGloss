@@ -101,13 +101,119 @@ fn a_renamed_copy_shares_the_digest_and_a_changed_grammar_does_not() {
     );
 }
 
+/// `complete` as the project, the snapshot written from it and a batch over that snapshot each report it.
+fn assert_complete_everywhere(dir: &Path, project: &str, expected: bool) {
+    let direct = digest_of(dir, project);
+    assert_eq!(direct["complete"], expected, "direct read");
+    written_snapshot(dir, project);
+    assert_eq!(digest_of(dir, "snapshot.json"), direct, "written snapshot");
+    assert_eq!(batch_digests(dir, "snapshot.json"), vec![direct], "batch");
+}
+
+fn batch_digests(dir: &Path, grammar: &str) -> Vec<Value> {
+    std::fs::write(dir.join("words.txt"), "a\n").unwrap();
+    let output = run(
+        dir,
+        &[
+            "batch",
+            grammar,
+            "words.txt",
+            "--out",
+            "out.tsv",
+            "--analyses",
+            "analyses.jsonl",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    digest_lines(&output)
+}
+
+fn digest_lines(output: &Output) -> Vec<Value> {
+    stderr(output)
+        .lines()
+        .filter_map(|line| line.strip_prefix("GRAMMARDIGEST\t"))
+        .map(|json| serde_json::from_str(json).unwrap())
+        .collect()
+}
+
+/// A project beside a writing system store holding `<vernacular tag>.ldml` with `content`.
+fn project_with_ldml(dir: &Path, content: &[u8]) -> String {
+    let project = project(dir, "project.fwdata");
+    let tag = digest_of_tag(dir, &project);
+    std::fs::create_dir(dir.join("WritingSystemStore")).unwrap();
+    std::fs::write(dir.join(format!("WritingSystemStore/{tag}.ldml")), content).unwrap();
+    project
+}
+
+fn digest_of_tag(dir: &Path, project: &str) -> String {
+    written_snapshot(dir, project)
+        .project
+        .vernacular_writing_systems[0]
+        .clone()
+}
+
+const LDML: &str = "<?xml version=\"1.0\"?><ldml><characters><exemplarCharacters>[a b]</exemplarCharacters></characters></ldml>";
+
 #[test]
-fn unreadable_writing_systems_make_the_digest_incomplete() {
+fn a_readable_writing_system_store_is_complete() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = project_with_ldml(temp.path(), LDML.as_bytes());
+    assert_complete_everywhere(temp.path(), &project, true);
+}
+
+#[test]
+fn a_store_that_is_a_file_is_incomplete() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = project(temp.path(), "project.fwdata");
+    std::fs::write(temp.path().join("WritingSystemStore"), b"not a folder").unwrap();
+    assert_complete_everywhere(temp.path(), &project, false);
+}
+
+#[test]
+fn an_unreadable_ldml_is_incomplete() {
+    let temp = tempfile::tempdir().unwrap();
+    let utf16: Vec<u8> = [0xff, 0xfe]
+        .into_iter()
+        .chain(LDML.encode_utf16().flat_map(u16::to_le_bytes))
+        .collect();
+    let project = project_with_ldml(temp.path(), &utf16);
+    assert_complete_everywhere(temp.path(), &project, false);
+}
+
+#[test]
+fn a_truncated_ldml_is_incomplete_and_warns() {
+    for cut in ["</exemplarCharacters>", "</ldml>", "ml version"] {
+        let temp = tempfile::tempdir().unwrap();
+        let cut_at = LDML.find(cut).unwrap();
+        let project = project_with_ldml(temp.path(), &LDML.as_bytes()[..cut_at]);
+        let output = run(temp.path(), &["import", &project, "--digest"]);
+        assert!(
+            stderr(&output).contains("Writing-system data for FieldWorks project"),
+            "{cut}: {}",
+            stderr(&output)
+        );
+        assert_complete_everywhere(temp.path(), &project, false);
+    }
+}
+
+#[test]
+fn a_snapshot_without_the_record_reports_unknown() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let project = project(dir, "project.fwdata");
-    std::fs::write(dir.join("WritingSystemStore"), b"not a folder").unwrap();
-    assert_eq!(digest_of(dir, &project)["complete"], false);
+    written_snapshot(dir, &project);
+    let mut old: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("snapshot.json")).unwrap()).unwrap();
+    assert!(old["conversionProvenance"]
+        .as_object_mut()
+        .unwrap()
+        .remove("writingSystemsRead")
+        .is_some());
+    std::fs::write(dir.join("old.json"), old.to_string()).unwrap();
+    let report = digest_of(dir, "old.json");
+    assert_eq!(report["complete"], Value::Null);
+    assert!(report.as_object().unwrap().contains_key("complete"));
+    assert_eq!(batch_digests(dir, "old.json"), vec![report]);
 }
 
 #[test]
@@ -146,21 +252,28 @@ fn batch_analyses_reports_the_digest_of_the_grammar_it_loaded() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let project = project(dir, "project.fwdata");
-    std::fs::write(dir.join("words.txt"), "a\n").unwrap();
-    let batch = |extra: &[&str]| {
-        let mut args = vec!["batch", &project, "words.txt", "--out", "out.tsv"];
-        args.extend_from_slice(extra);
-        let output = run(dir, &args);
-        assert!(output.status.success(), "{}", stderr(&output));
-        stderr(&output)
-            .lines()
-            .filter_map(|line| line.strip_prefix("GRAMMARDIGEST\t"))
-            .map(|json| serde_json::from_str::<Value>(json).unwrap())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        batch(&["--analyses", "analyses.jsonl"]),
-        vec![digest_of(dir, &project)]
+    assert_eq!(batch_digests(dir, &project), vec![digest_of(dir, &project)]);
+    let plain = run(dir, &["batch", &project, "words.txt", "--out", "out.tsv"]);
+    assert!(plain.status.success(), "{}", stderr(&plain));
+    assert_eq!(digest_lines(&plain), Vec::<Value>::new());
+
+    std::fs::write(dir.join("two.txt"), "a\nb\n").unwrap();
+    let limited = run(
+        dir,
+        &[
+            "batch",
+            &project,
+            "two.txt",
+            "--out",
+            "limited.tsv",
+            "--analyses",
+            "limited.jsonl",
+            "--max-words",
+            "1",
+        ],
     );
-    assert_eq!(batch(&[]), Vec::<Value>::new());
+    assert!(limited.status.success(), "{}", stderr(&limited));
+    let tsv = std::fs::read_to_string(dir.join("limited.tsv")).unwrap();
+    assert!(tsv.contains("NOTPARSED"), "{tsv}");
+    assert_eq!(digest_lines(&limited), vec![digest_of(dir, &project)]);
 }

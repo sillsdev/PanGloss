@@ -714,3 +714,150 @@ fn validate_warning_prose_is_unchanged_at_representative_sites() {
     );
     assert_eq!(warnings[0].message, expected);
 }
+
+/// The fields a derived `Deserialize` declares for `T`, including those `to_json` leaves out when empty.
+fn fields_of<'de, T: serde::Deserialize<'de>>() -> &'static [&'static str] {
+    use serde::de::{value::Error, Error as _, Visitor};
+    struct Probe<'a>(&'a mut &'static [&'static str]);
+    impl<'de> serde::Deserializer<'de> for Probe<'_> {
+        type Error = Error;
+        fn deserialize_struct<V: Visitor<'de>>(
+            self,
+            _: &'static str,
+            fields: &'static [&'static str],
+            _: V,
+        ) -> Result<V::Value, Error> {
+            *self.0 = fields;
+            Err(Error::custom("only the field names are wanted"))
+        }
+        fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Error> {
+            Err(Error::custom("not a struct"))
+        }
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf
+            option unit unit_struct newtype_struct seq tuple tuple_struct map enum identifier
+            ignored_any
+        }
+    }
+    let mut fields: &'static [&'static str] = &[];
+    let _ = T::deserialize(Probe(&mut fields));
+    assert!(!fields.is_empty());
+    fields
+}
+
+/// Every part of a snapshot, as `(section, field)`; `field` is empty for a section that is one value.
+fn snapshot_parts() -> Vec<(&'static str, &'static str)> {
+    let mut parts = Vec::new();
+    for &section in fields_of::<Snapshot>() {
+        let fields = match section {
+            "project" => fields_of::<Project>(),
+            "featureSystems" => fields_of::<FeatureSystems>(),
+            "phonology" => fields_of::<Phonology>(),
+            "morphology" => fields_of::<Morphology>(),
+            "lexicon" => fields_of::<Lexicon>(),
+            "schema" | "schemaVersion" | "conversionProvenance" => &[""],
+            other => panic!("list the fields of the new section {other} here"),
+        };
+        parts.extend(fields.iter().map(|&field| (section, field)));
+    }
+    parts
+}
+
+/// What the digest leaves out on purpose, and why.
+const LEFT_OUT_OF_DIGEST: &[(&str, &str, &str)] = &[
+    ("project", "name", "the project's file name; copies under other names share a digest"),
+    (
+        "project",
+        "writingSystems",
+        "text direction and default font only style display; the tags and exemplar characters that decide tokens are hashed from their own fields",
+    ),
+    (
+        "morphology",
+        "descriptions",
+        "display text for parts of speech and features; no rule, token or spelling reads it",
+    ),
+    ("conversionProvenance", "", "how the import went, not what it kept"),
+];
+
+/// A value for each part that no example snapshot fills in or changes.
+fn own_values() -> serde_json::Value {
+    let guid = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    serde_json::json!({
+        "schema": "other",
+        "schemaVersion": 99,
+        "project": {
+            "name": "Other",
+            "analysisWritingSystems": ["zz"],
+            "exemplarCharacters": ["q"],
+            "writingSystems": [{"tag": "sen", "direction": "rtl"}],
+        },
+        "featureSystems": {
+            "phonological": {"closedFeatures": [{"guid": guid, "name": "f", "abbreviation": "f", "values": []}], "complexFeatures": []},
+        },
+        "morphology": {
+            "compoundRules": [{
+                "kind": "endocentric", "guid": guid, "name": "c", "disabled": false, "head_last": true,
+                "left": {}, "right": {}, "overriding": {},
+            }],
+            "adhocProhibitions": [{
+                "kind": "morpheme", "guid": guid, "disabled": false, "primary": guid, "others": [], "adjacency": "anywhere",
+            }],
+            "adhocProhibitionGroups": [],
+            "lexEntryInflTypes": [{"guid": guid, "name": "t", "abbreviation": "t", "glossPrepend": "", "glossAppend": "", "slots": []}],
+            "descriptions": {guid: "text"},
+        },
+        "lexicon": {"msaEquality": []},
+        "phonology": {"featureConstraints": [{"guid": guid, "feature": guid}]},
+    })
+}
+
+#[test]
+fn every_part_of_the_grammar_moves_the_digest_unless_listed_as_left_out() {
+    let base = sample_snapshot();
+    let base_json = serde_json::to_value(&base).unwrap();
+    let mut donors = vec![own_values()];
+    for example in [
+        include_str!("../../../../../docs/divergences/evidence/071/kat-snapshot.json"),
+        include_str!("../../../../../docs/formats/examples/trace-details-v2-sample.snapshot.json"),
+    ] {
+        donors.push(serde_json::from_str(example).unwrap());
+    }
+    let parts = snapshot_parts();
+    for &(section, field, _) in LEFT_OUT_OF_DIGEST {
+        assert!(
+            parts.contains(&(section, field)),
+            "{section}.{field} is gone"
+        );
+    }
+    for (section, field) in parts {
+        let pointer = if field.is_empty() {
+            format!("/{section}")
+        } else {
+            format!("/{section}/{field}")
+        };
+        let changed = donors
+            .iter()
+            .filter_map(|donor| donor.pointer(&pointer))
+            .filter_map(|value| {
+                let mut json = base_json.clone();
+                if field.is_empty() {
+                    json[section] = value.clone();
+                } else {
+                    json[section][field] = value.clone();
+                }
+                let snapshot: Snapshot = serde_json::from_value(json)
+                    .unwrap_or_else(|error| panic!("{pointer}: {error}"));
+                (snapshot != base).then_some(snapshot)
+            })
+            .next()
+            .unwrap_or_else(|| panic!("give own_values a value that changes {pointer}"));
+        let left_out = LEFT_OUT_OF_DIGEST
+            .iter()
+            .any(|&(s, f, _)| (s, f) == (section, field));
+        assert_eq!(
+            changed.grammar_digest() == base.grammar_digest(),
+            left_out,
+            "{pointer}: a part is in the digest or in LEFT_OUT_OF_DIGEST, never both or neither"
+        );
+    }
+}

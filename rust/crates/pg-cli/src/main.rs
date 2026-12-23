@@ -334,10 +334,7 @@ fn run_import(args: &[String]) -> Result<(), String> {
     diagnostics_out::record_load(&validate_warnings);
 
     if digest_only {
-        println!(
-            "{}",
-            grammar_digest::DigestReport::new(&snapshot, &read.warnings).to_json()
-        );
+        println!("{}", grammar_digest::DigestReport::new(&snapshot).to_json());
         return Ok(());
     }
     match out_path {
@@ -500,9 +497,7 @@ pub(crate) fn load_grammar_capturing(
         }
     }
     if let Some(digest) = digest {
-        *digest = snapshot
-            .as_ref()
-            .map(|snapshot| grammar_digest::DigestReport::new(snapshot, &warnings));
+        *digest = snapshot.as_ref().map(grammar_digest::DigestReport::new);
     }
     let stats_identity = stats_identity_of(
         stats_request,

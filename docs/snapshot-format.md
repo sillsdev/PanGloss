@@ -514,7 +514,7 @@ treatment of the two as mutually exclusive in practice).
 ## 7. `conversionProvenance`
 
 **Status:** `pg-fwdata` populates `sourceInventoryStatus`, `sourceCensus`, `sourceObjects`,
-`graphToSnapshot`, `importLoadDecisions`, and `importIssues` on every `.fwdata`/`.fwbackup` import. Absent from a document entirely (every
+`graphToSnapshot`, `importLoadDecisions`, `importIssues` and `writingSystemsRead` on every `.fwdata`/`.fwbackup` import. Absent from a document entirely (every
 snapshot written before this schema existed), it deserializes as `schemaVersion: 0` with
 `sourceInventoryStatus: "unknown"` — `ConversionProvenance`'s `Default`, and never to be read as
 "cleanly imported". Excluded from `Snapshot::grammar_hash`'s digest — that digest's semantic
@@ -549,6 +549,7 @@ for it, never a second one.
 | `sourceObjects` | array | One row per raw `<rt>` occurrence in source order: ordinal, class name, raw GUID, canonical GUID when valid, whether the importer handles the class, tracked inventory kind when applicable, whether the streaming reader retained a record, and whether this occurrence repeats a GUID. An empty array is complete only at schema version `2` when the census total is also zero. |
 | `graphToSnapshot` | object | Six `InventoryKey` sets — `authored`, `considered`, `selected`, `represented`, `rejected`, `synthesized` — one per conversion-pipeline stage. An `InventoryKey` is a `{ kind, identity }` pair; `identity` is one of `object` (a single guid), `attachment` (owner/target/role), `expansion` (owner/member guids/role), `synthetic` (a stable key for a compiler-created object with no authored guid), `setting` (a named source-wide setting), or `sourceOccurrence` (a source ordinal, class, raw GUID, and optional canonical GUID). |
 | `importLoadDecisions` | array | Typed owner decisions at the import stage, including ordinary representation and known omissions such as disabled rules, unreferenced environments, objects from additional phoneme sets, missing GUIDs, and duplicate headers. Unrecorded decisions remain unknown in facts; they are never inferred from inventory-set differences. |
+| `writingSystemsRead` | boolean, optional | `true` when the import read the writing system files whole, `false` when it could not. Absent means unknown. `import --digest` and `batch --analyses` report it as `complete`. |
 | `importIssues` | array | Problems noticed while converting: `code`, `class` (`malformedSource \| invalidSource \| ambiguousSource \| unrepresentableForHc \| substrateUnresolvable \| migrationDifference`), an optional `source` pointer (`{ kind, id }`), `fatal`, and a human-readable `message`. `pg-fwdata` raises two fatal `invalidSource` codes from raw `<rt>` structure: `invalid-source.duplicate-guid` (a guid shared by two or more `<rt>` records, recognized or not — the first *recognized* record wins and every occurrence is named in the message) and `invalid-source.missing-guid` (a tracked/allowed-class `<rt>` record with no `guid` attribute — the record is dropped). |
 
 ## 8. `WsForm` (shared primitive)

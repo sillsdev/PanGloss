@@ -84,9 +84,11 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 {"grammarDigest":"sha256:<hex>","grammarDigestSemantics":"snapshot-grammar-sha256-v1","complete":true}
 ```
 
-- The digest covers every snapshot field except `conversionProvenance`, `project.name` and the display-only `project.writingSystems` and `morphology.descriptions`. A project and the snapshot `import` writes from it give the same value, and so do copies under other file names. It is not `grammarHash` or serve's `grammarId`, which cover the name.
+- The digest covers the snapshot's `schema`, `schemaVersion`, `project`, `featureSystems`, `phonology`, `morphology` and `lexicon`. It leaves out exactly four things: `project.name` (copies under other file names share a digest), `project.writingSystems` (each listed writing system's text direction and default font, which only style display), `morphology.descriptions` (display text for parts of speech and features) and `conversionProvenance` (how the import went). A project and the snapshot `import` writes from it give the same value. It is not `grammarHash` or serve's `grammarId`, which cover the name.
 - Compare two digests only when `grammarDigestSemantics` matches.
-- `complete` is `false` when the project's writing systems could not be read. A snapshot input does not record that failure, so it always reports `true`.
+- The digest identifies the grammar, not the parser: it does not cover the PanGloss version or its grammar compiler, so key a stored result on the parser too.
+- A bare `.fwdata` is read with the `WritingSystemStore/*.ldml` files beside it, which supply the exemplar characters: a copy without that folder can give another digest. A `.fwbackup` carries its own.
+- `complete` is `true` when the import read the writing system files whole and `false` when it could not: the store is not a readable folder, a file in it cannot be read, or a listed writing system's `.ldml` is not a whole XML document. The import records this as `conversionProvenance.writingSystemsRead`, so the snapshot reports what its import did. `null` means unknown, because the snapshot has no record (an older PanGloss wrote it, or no project import did): treat it as not complete.
 - A source with a fatal issue refuses with the output and exit code of `import`. `--digest` with `--out` is a usage error (exit 2). `--diagnostics-out` still writes its file.
 - `batch --analyses` writes the same members on stderr as `GRAMMARDIGEST<tab><json>`, once, for the grammar it loaded; the sidecar rows do not change. There is no line for an HC XML grammar, `--without`, a diagnostic run, or a `--result-cache` run that parses nothing.
 
