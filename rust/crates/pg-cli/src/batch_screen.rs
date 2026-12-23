@@ -114,13 +114,37 @@ pub(crate) fn mode(parsed: &Parsed) -> Result<Option<Mode>, String> {
 #[derive(Default)]
 pub(crate) struct Prescreen {
     mode: Option<Mode>,
+    /// Words of this run the screen's summary counts: those from `--start` up to `cut`.
     words: usize,
+    /// The index of the first word a `--max-words` limit leaves unparsed; the list's length without one.
+    cut: usize,
     /// True where the screen answered `no`.
     rejected: Vec<bool>,
     wrong: Mutex<Vec<(usize, String)>>,
 }
 
 impl Prescreen {
+    /// A run without `--screen-first`: every word counts toward the limit.
+    pub(crate) fn unscreened(words: usize, limit: Option<usize>) -> Self {
+        Self {
+            cut: limit.map_or(words, |n| n.min(words)),
+            ..Self::default()
+        }
+    }
+
+    /// The index of the first word the limit leaves unparsed.
+    pub(crate) fn cut(&self) -> usize {
+        self.cut
+    }
+
+    /// Words of this run the screen settled, so the parser does not see them.
+    pub(crate) fn skipped(&self) -> usize {
+        match self.mode {
+            Some(Mode::Skip) => self.rejected.iter().filter(|r| **r).count(),
+            _ => 0,
+        }
+    }
+
     /// Is word `index` answered by the screen alone?
     pub(crate) fn skips(&self, index: usize) -> bool {
         self.mode == Some(Mode::Skip) && self.rejected.get(index) == Some(&true)
@@ -186,26 +210,44 @@ pub(crate) struct Build<'a> {
     pub(crate) threads: usize,
 }
 
-/// Screens `words[start..]`. A screen that cannot be built or run warns once and rejects nothing.
-pub(crate) fn prescreen(mode: Mode, build: Build<'_>, words: &[String], start: usize) -> Prescreen {
-    let rejected = match screen_words(build, words, start) {
-        Ok(rejected) => rejected,
+/// Screens `words[start..]`; a screen that cannot be built or run warns once and settles no word. With a `limit` it screens in blocks from the first word of the list and stops once `limit` words wait to be parsed.
+pub(crate) fn prescreen(
+    mode: Mode,
+    build: Build<'_>,
+    words: &[String],
+    start: usize,
+    limit: Option<usize>,
+) -> Prescreen {
+    let (mut rejected, cut) = match screen_words(build, words, start, limit) {
+        Ok(screened) => screened,
         Err(why) => {
             crate::grammar_health::echo_note(&format!(
                 "warning: --screen-first: the screen could not be built ({why}); every word is parsed"
             ));
-            Vec::new()
+            (Vec::new(), Prescreen::unscreened(words.len(), limit).cut)
         }
     };
+    rejected.truncate(cut);
+    rejected.iter_mut().take(start).for_each(|r| *r = false);
     Prescreen {
         mode: Some(mode),
-        words: words.len() - start,
+        words: cut.saturating_sub(start),
+        cut,
         rejected,
         wrong: Mutex::default(),
     }
 }
 
-fn screen_words(build: Build<'_>, words: &[String], start: usize) -> Result<Vec<bool>, String> {
+/// The least a limited run screens in its first block, so that a small limit does not screen word by word.
+const SCREEN_BLOCK: usize = 1024;
+
+/// The screen's `no` for each word, and the index of the first word past the limit.
+fn screen_words(
+    build: Build<'_>,
+    words: &[String],
+    start: usize,
+    limit: Option<usize>,
+) -> Result<(Vec<bool>, usize), String> {
     use pg_service::screen::{Verdict, Word};
     use pg_service::{GrammarSource, LoadReport, Session};
 
@@ -233,31 +275,46 @@ fn screen_words(build: Build<'_>, words: &[String], start: usize) -> Result<Vec<
     if let Some(refusal) = screen.refusal() {
         return Err(format!("{}: {}", refusal.code, refusal.detail));
     }
-    let entries: Vec<Word> = words
-        .iter()
-        .enumerate()
-        .skip(start)
-        .map(|(index, word)| Word {
-            index,
-            wordform: word.clone(),
-            count: 1,
-        })
-        .collect();
     let mut rejected = vec![false; words.len()];
-    screen.run_plain(
-        &entries,
-        build.threads,
-        None,
-        |_| false,
-        |row| {
-            #[cfg(test)]
-            let row = tests::planted(row);
-            // A `no` with a reason is an unsegmentable word, which the parser reports as SKIPPED at no cost.
-            rejected[row.index] = row.outcome == Verdict::No && row.reason.is_none();
-            Ok(())
-        },
-    )?;
-    Ok(rejected)
+    let mut from = if limit.is_some() { 0 } else { start };
+    let mut waiting = 0;
+    // Each block starts new screen workers, so later blocks double.
+    let mut least = SCREEN_BLOCK;
+    while from < words.len() {
+        let block = limit.map_or(words.len(), |n| (n - waiting).max(least));
+        least = least.saturating_mul(2);
+        let to = from.saturating_add(block).min(words.len());
+        let entries: Vec<Word> = (from..to)
+            .map(|index| Word {
+                index,
+                wordform: words[index].clone(),
+                count: 1,
+            })
+            .collect();
+        screen.run_plain(
+            &entries,
+            build.threads,
+            None,
+            |_| false,
+            |row| {
+                #[cfg(test)]
+                let row = tests::planted(row);
+                // A `no` with a reason is an unsegmentable word, which the parser reports as SKIPPED at no cost.
+                rejected[row.index] = row.outcome == Verdict::No && row.reason.is_none();
+                Ok(())
+            },
+        )?;
+        if let Some(limit) = limit {
+            for (index, no) in rejected.iter().enumerate().take(to).skip(from) {
+                waiting += usize::from(!no);
+                if waiting == limit {
+                    return Ok((rejected, index + 1));
+                }
+            }
+        }
+        from = to;
+    }
+    Ok((rejected, words.len()))
 }
 
 #[cfg(test)]
@@ -268,10 +325,12 @@ mod tests {
 
     thread_local! {
         static PLANTED: RefCell<Vec<(&'static str, Verdict)>> = const { RefCell::new(Vec::new()) };
+        static SEEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
     /// The test-only hook: replaces the screen's answer for a planted word.
     pub(super) fn planted(mut row: ScreenRow) -> ScreenRow {
+        SEEN.with(|s| s.set(s.get() + 1));
         PLANTED.with(|p| {
             if let Some((_, verdict)) = p.borrow().iter().find(|(w, _)| *w == row.wordform) {
                 row.outcome = *verdict;
@@ -349,5 +408,40 @@ mod tests {
         );
         assert_eq!(result.unwrap(), 2, "{tsv}");
         assert!(!tsv.contains("SCREENED"), "{tsv}");
+    }
+
+    /// Rows the screen answered in a run with a word limit, over `words` copies of a word that parses.
+    fn screened_under_a_limit(words: usize, limit: &str) -> usize {
+        SEEN.with(|s| s.set(0));
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
+        std::fs::write(path("g.xml"), GRAMMAR).unwrap();
+        std::fs::write(path("w.txt"), "kat\n".repeat(words)).unwrap();
+        let args: Vec<String> = [
+            path("g.xml"),
+            path("w.txt"),
+            "--out".into(),
+            path("o.tsv"),
+            "--screen-first".into(),
+            "skip".into(),
+            "--max-words".into(),
+            limit.into(),
+            "--threads".into(),
+            "1".into(),
+        ]
+        .into();
+        let parsed = crate::run_batch_counted(&args).unwrap();
+        assert_eq!(parsed, limit.parse::<usize>().unwrap().min(words));
+        SEEN.with(std::cell::Cell::get)
+    }
+
+    #[test]
+    fn a_word_limit_screens_one_block_when_it_holds_enough_words() {
+        let block = super::SCREEN_BLOCK;
+        assert_eq!(screened_under_a_limit(3 * block, "1"), block);
+        assert_eq!(
+            screened_under_a_limit(3 * block, &(block + 7).to_string()),
+            block + 7
+        );
     }
 }

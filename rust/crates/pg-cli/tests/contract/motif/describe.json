@@ -169,6 +169,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--max-words",
+                  "takes_value": true
+                },
+                {
                   "name": "--screen-first",
                   "takes_value": true
                 },

@@ -114,4 +114,21 @@ Test-Case 'release.ps1 -Prepare stops with exit 36 on an undeclared difference a
     } finally { Remove-ReleaseFixture $fixture; Remove-Item -LiteralPath $fx.Root -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+Test-Case 'parse_compare does not count a word nobody parsed as identical' {
+    $dir = New-TestTempDir 'not-compared'
+    $compare = Join-Path $PSScriptRoot '..\parse_compare.py'
+    $python = if ($IsWindows) { 'python' } else { 'python3' }
+    $tsv = Join-Path $dir 'a.tsv'
+    Set-Content -LiteralPath $tsv -Value @("0`ta`t1`tok`tr1", "1`tb`t0`tSCREENED`t-", "2`tc`t0`tNOTPARSED`t-")
+    $diff = Join-Path $dir 'diff.tsv'
+    $text = & $python -I $compare $tsv $tsv --diff-out $diff | Out-String
+    Assert-Equal 0 $LASTEXITCODE $text
+    Assert-True ($text -match 'not compared: 2\b') $text
+    Assert-True ($text -match 'PARSE-EXACT\s+1\s+\(100\.0%\)') $text
+    Set-Content -LiteralPath $tsv -Value "0`ta`t0`tNOTPARSED`t-"
+    $text = & $python -I $compare $tsv $tsv | Out-String
+    Assert-Equal 1 $LASTEXITCODE $text
+    Assert-True ($text -match 'PARSE-EXACT\s+0\b') $text
+}
+
 Write-TestSummary

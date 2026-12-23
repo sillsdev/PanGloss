@@ -4,13 +4,14 @@ use std::collections::BTreeMap;
 use std::fs;
 
 /// The values of the status field; a tab inside a word shifts the fields and breaks this.
-const STATUSES: [&str; 6] = [
+const STATUSES: [&str; 7] = [
     "ok",
     "CAP",
     "MEMCAP",
     "TIMEOUT",
     "SKIPPED",
     crate::batch_stream::SCREENED,
+    crate::batch_stream::NOT_PARSED,
 ];
 
 /// Words per Reading count among `ok` words, and the words left out because they did not finish `ok`.

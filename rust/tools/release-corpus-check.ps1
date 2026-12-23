@@ -144,6 +144,10 @@ foreach ($n in $names) {
     }
     $diffFile = Join-Path $dir 'diff.tsv'
     $text = (& $python -I $compare $tsv.after $tsv.before --multiset --diff-out $diffFile | Out-String)
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "[release-corpus] ${n}: parse_compare compared no word (exit $LASTEXITCODE)" -ForegroundColor Red
+        $undeclaredTotal++
+    }
     $c = Get-ParseCompareSummary -Text $text
     $rows = @(Get-Content -LiteralPath $diffFile -Encoding utf8 | Where-Object { $_ } | ForEach-Object { $f = $_ -split "`t"; [PSCustomObject]@{ Word = $f[0]; Lost = [int]$f[1]; Gained = [int]$f[2] } })
     $undeclared = @($rows | Where-Object { -not $declaredSet.Contains("$n`t$($_.Word)") })

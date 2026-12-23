@@ -357,11 +357,13 @@ function Invoke-PanGloss($g, [string]$grammarFile, [string]$wordsFile, [string]$
         -Cpus $script:CpusEffective -MemoryCapGB $MemoryCapGB -CapMethod $script:CapMethod -OuterCgroupEvents $script:OuterCgroupEvents -ContestedCores $ContestedCores
     Set-Measured $row $m
     Set-ParseTime $row (Read-LoadTime (Join-Path $dir "pangloss-$tag.stderr"))
-    $attempted = 0; $finished = 0; $errored = 0; $parses = 0L
+    $attempted = 0; $finished = 0; $errored = 0; $parses = 0L; $notCompared = 0
     if (Test-Path $tsv) {
         foreach ($line in [IO.File]::ReadLines($tsv)) {
             $f = $line.Split("`t")
             if ($f.Count -lt 5) { continue }
+            # Nobody parsed these words, so they are neither attempted nor errored.
+            if ($f[3] -in 'SCREENED', 'NOTPARSED') { $notCompared++; continue }
             $attempted++
             if ($f[3] -eq 'ok') {
                 $finished++
@@ -370,6 +372,10 @@ function Invoke-PanGloss($g, [string]$grammarFile, [string]$wordsFile, [string]$
         }
     }
     $row.words_total = $wordCount; $row.words_attempted = $attempted; $row.words_finished = $finished; $row.words_errored = $errored; $row.parses = $parses
+    if ($notCompared) {
+        Add-Note $row "not compared: $notCompared"
+        if (-not $attempted) { $failures.Add("$($g.Name) / PanGloss / ${kind}: no word was parsed (not compared: $notCompared)") }
+    }
     if ($m.ExitCode -ne 0 -and -not $m.StoppedAtLimit -and -not $m.HitCap) { Add-Note $row "pangloss exit $($m.ExitCode): see $($g.Name)/pangloss-$tag.stderr" }
     Add-Row $row
 }

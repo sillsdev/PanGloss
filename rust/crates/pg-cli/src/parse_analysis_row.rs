@@ -34,6 +34,9 @@ struct ParseAnalysisBatchRow {
     /// True on a word `batch --screen-first skip` did not parse; absent from every other row.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     screened: bool,
+    /// True on a word past the `batch --max-words` limit; absent from every other row.
+    #[serde(rename = "notParsed", skip_serializing_if = "std::ops::Not::not")]
+    not_parsed: bool,
 }
 
 /// A reading as written: the plain v1 shape, or the `--query-fields` shape with entry and signature members.
@@ -189,8 +192,41 @@ pub(crate) fn write_parse_analysis_row_spans<W: Write>(
         completion: engine.map(|engine| engine::Completion::new(engine, outcome)),
         query,
         screened,
+        not_parsed: false,
     };
-    serde_json::to_writer(&mut *w, &row)
+    write_row(w, &row)
+}
+
+/// The row of a word past the `--max-words` limit: no readings, and no `--query-fields` members, which would call it a failure.
+pub(crate) fn write_not_parsed_row<W: Write>(
+    w: &mut W,
+    index: usize,
+    word: &str,
+    engine: Option<engine::Engine>,
+) -> std::io::Result<()> {
+    let row = ParseAnalysisBatchRow {
+        schema: PARSE_ANALYSIS_PROFILE,
+        schema_version: PARSE_ANALYSIS_SCHEMA_VERSION,
+        index,
+        word: word.to_string(),
+        elapsed_ms: 0,
+        capped: false,
+        timed_out: false,
+        invalid_shape: false,
+        unsegmentable_at: None,
+        analyses: Vec::new(),
+        unavailable: Vec::new(),
+        completion: engine
+            .map(|engine| engine::Completion::new(engine, &pg_parse::ParseOutcome::not_searched())),
+        query: None,
+        screened: false,
+        not_parsed: true,
+    };
+    write_row(w, &row)
+}
+
+fn write_row<W: Write>(w: &mut W, row: &ParseAnalysisBatchRow) -> std::io::Result<()> {
+    serde_json::to_writer(&mut *w, row)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     w.write_all(b"\n")
 }

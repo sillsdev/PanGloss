@@ -401,3 +401,295 @@ fn readings_histogram_counts_a_screened_word_as_no_reading() {
         serde_json::json!([{"readings": 0, "words": 1}, {"readings": 1, "words": 1}])
     );
 }
+
+fn statuses(rows: &[Vec<String>]) -> Vec<&str> {
+    rows.iter().map(|r| r[3].as_str()).collect()
+}
+
+#[test]
+fn a_word_limit_parses_the_first_words_and_marks_the_rest() {
+    for threads in ["1", "4"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (plain, plain_err) = ok(dir.path(), GRAMMAR, WORDS, &["--threads", threads]);
+        let (all, all_err) = ok(
+            dir.path(),
+            GRAMMAR,
+            WORDS,
+            &["--threads", threads, "--max-words", "all"],
+        );
+        assert_eq!(plain, all);
+        assert!(!plain_err.contains("MAXWORDS") && !all_err.contains("MAXWORDS"));
+        for n in ["7", "100"] {
+            let (rows, err) = ok(
+                dir.path(),
+                GRAMMAR,
+                WORDS,
+                &["--threads", threads, "--max-words", n],
+            );
+            assert_eq!(plain, rows, "--max-words {n}");
+            assert!(
+                err.ends_with(&format!(
+                    "MAXWORDS\tlimit={n}\twords=7\tparsed=7\tscreened=0\tnotParsed=0\n"
+                )),
+                "{err}"
+            );
+        }
+        let (rows, err) = ok(
+            dir.path(),
+            GRAMMAR,
+            WORDS,
+            &["--threads", threads, "--max-words", "3"],
+        );
+        assert_eq!(rows[..3], plain[..3]);
+        assert_eq!(rows.len(), 7);
+        for (row, plain) in rows.iter().zip(&plain).skip(3) {
+            assert_eq!(row[..2], plain[..2]);
+            assert_eq!(row[2..], ["_", "NOTPARSED", "-"]);
+        }
+        assert!(
+            err.ends_with("MAXWORDS\tlimit=3\twords=7\tparsed=3\tscreened=0\tnotParsed=4\n"),
+            "{err}"
+        );
+        assert!(
+            err.contains("batch complete: 2 words parsed (1 skipped)"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn a_screened_word_does_not_count_toward_the_limit() {
+    for threads in ["1", "4"] {
+        let dir = tempfile::tempdir().unwrap();
+        let flags = ["--threads", threads, "--screen-first", "skip"];
+        let mut limited = flags.to_vec();
+        limited.extend(["--max-words", "2"]);
+        let (rows, err) = ok(dir.path(), GRAMMAR, WORDS, &limited);
+        assert_eq!(
+            statuses(&rows),
+            [
+                "ok",
+                "SCREENED",
+                "SKIPPED",
+                "NOTPARSED",
+                "NOTPARSED",
+                "NOTPARSED",
+                "NOTPARSED"
+            ],
+            "{err}"
+        );
+        assert!(
+            err.contains("SCREENFIRST\tmode=skip\twords=3\tscreened=1\n"),
+            "{err}"
+        );
+        assert!(
+            err.ends_with("MAXWORDS\tlimit=2\twords=7\tparsed=2\tscreened=1\tnotParsed=4\n"),
+            "{err}"
+        );
+
+        let rejected_first = "tak\nakt\nKat\nkat\nk\u{e9}\n";
+        let mut limited = flags.to_vec();
+        limited.extend(["--max-words", "1"]);
+        let (rows, err) = ok(dir.path(), GRAMMAR, rejected_first, &limited);
+        assert_eq!(
+            statuses(&rows),
+            ["SCREENED", "SCREENED", "SCREENED", "ok", "NOTPARSED"],
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn a_long_limited_list_gives_the_same_rows_on_one_and_many_threads() {
+    let words: String = (0..6000)
+        .map(|i| ["kat\n", "tak\n", "k\u{e9}\n", "kkk\n"][i % 4])
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    for screen in [&[][..], &["--screen-first", "skip"][..]] {
+        let run = |threads| {
+            let mut flags = vec!["--threads", threads, "--max-words", "1500"];
+            flags.extend(screen);
+            ok(dir.path(), GRAMMAR, &words, &flags).0
+        };
+        let one = run("1");
+        assert_eq!(one, run("4"), "{screen:?}");
+        let parsed = one
+            .iter()
+            .filter(|r| r[3] != "SCREENED" && r[3] != "NOTPARSED")
+            .count();
+        assert_eq!(parsed, 1500, "{screen:?}");
+    }
+}
+
+#[test]
+fn a_word_not_parsed_is_marked_in_the_sidecar_and_is_no_failure() {
+    for threads in ["1", "4"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.jsonl");
+        let flags = [
+            "--threads",
+            threads,
+            "--analyses",
+            path.to_str().unwrap(),
+            "--query-fields",
+            "--rules-fired",
+            "--max-words",
+            "1",
+        ];
+        ok(dir.path(), GRAMMAR, "kat\ntak\n", &flags);
+        let rows = jsonl(&path);
+        assert!(rows[0].get("notParsed").is_none(), "{}", rows[0]);
+        assert_eq!(rows[0]["readingCount"], 1);
+        assert_eq!(
+            rows[1],
+            serde_json::json!({
+                "schema": "pangloss.parse-analysis", "schemaVersion": 1, "index": 1,
+                "word": "tak", "capped": false, "timedOut": false, "invalidShape": false,
+                "analyses": [], "unavailable": [], "notParsed": true,
+            })
+        );
+        let o = Command::new(BIN)
+            .arg("readings-histogram")
+            .arg(dir.path().join("out.tsv"))
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", stderr(&o));
+        let doc: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(doc["notOk"], serde_json::json!({"NOTPARSED": 1}), "{doc}");
+    }
+}
+
+#[test]
+fn a_resumed_limited_run_counts_from_the_first_word() {
+    for screen in [&[][..], &["--screen-first", "skip"][..]] {
+        for threads in ["1", "4"] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut flags = vec!["--threads", threads, "--max-words", "2"];
+            flags.extend(screen);
+            let (whole, _) = ok(dir.path(), GRAMMAR, WORDS, &flags);
+            for start in [1, 3, 5] {
+                let text = std::fs::read_to_string(dir.path().join("out.tsv")).unwrap();
+                let head: String = text
+                    .lines()
+                    .filter(|l| !l.ends_with("\tSTARTED"))
+                    .take(start)
+                    .map(|l| format!("{l}\n"))
+                    .collect();
+                std::fs::write(dir.path().join("out.tsv"), head).unwrap();
+                let start = start.to_string();
+                let mut resume = flags.clone();
+                resume.extend(["--start", start.as_str()]);
+                let (resumed, err) = ok(dir.path(), GRAMMAR, WORDS, &resume);
+                assert_eq!(whole, resumed, "start {start} {screen:?}");
+                let words = 7 - start.parse::<usize>().unwrap();
+                assert!(err.contains(&format!("\twords={words}\tparsed=")), "{err}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_bad_limit_or_a_combination_it_cannot_serve_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    for bad in ["0", "-1", "1.5", "ten", "ALL", ""] {
+        let value = format!("--max-words={bad}");
+        let o = run_in(dir.path(), GRAMMAR, "kat\n", &[&value]);
+        assert_eq!(o.status.code(), Some(2), "{bad:?}: {}", stderr(&o));
+        assert!(stderr(&o).contains("--max-words"), "{}", stderr(&o));
+    }
+    assert!(!dir.path().join("out.tsv").exists());
+    let path = |n: &str| dir.path().join(n).to_str().unwrap().to_string();
+    let (a, t, c, s, r) = (
+        path("a.jsonl"),
+        path("t.jsonl"),
+        path("cache"),
+        path("s.db"),
+        path("r.jsonl"),
+    );
+    let cases: Vec<(Vec<&str>, &str)> = vec![
+        (vec!["--screen-first", "check"], "--screen-first check"),
+        (vec!["--trace-rejections", &t], "--trace-rejections"),
+        (vec!["--stats"], "--stats"),
+        (vec!["--cache", &s], "--cache"),
+        (vec!["--stats-manifest", &s], "--stats-manifest"),
+        (vec!["--retire", "x", "--retire-out", &r], "--retire"),
+        (
+            vec!["--analyses", &a, "--result-cache", &c],
+            "--result-cache",
+        ),
+        (vec!["--cost-column"], "--cost-column"),
+        (vec!["--work-columns"], "--work-columns"),
+    ];
+    for (extra, named) in &cases {
+        let mut args = vec!["--max-words", "1"];
+        args.extend(extra);
+        let o = run_in(dir.path(), GRAMMAR, "kat\n", &args);
+        let err = stderr(&o);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {err}");
+        assert!(
+            err.contains("--max-words") && err.contains(named),
+            "{args:?}: {err}"
+        );
+    }
+    let cached = ["--analyses", &a, "--result-cache", &c];
+    let mut all = cached.to_vec();
+    all.extend(["--max-words", "all"]);
+    ok(dir.path(), GRAMMAR, "kat\n", &cached);
+    let (_, err) = ok(dir.path(), GRAMMAR, "kat\n", &all);
+    assert!(err.contains("hit_rows=1"), "`all` keys as no flag: {err}");
+}
+
+#[test]
+fn a_limit_at_the_screen_block_boundary_keeps_the_rows_of_a_full_run() {
+    let words: String = (0..3000)
+        .map(|i| ["kat\n", "tak\n", "k\u{e9}\n", "kkk\n"][i % 4])
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    for screen in [&[][..], &["--screen-first", "skip"][..]] {
+        let (full, _) = ok(dir.path(), GRAMMAR, &words, screen);
+        for limit in [1023, 1024, 1025] {
+            let value = limit.to_string();
+            let mut flags = vec!["--max-words", value.as_str()];
+            flags.extend(screen);
+            let (rows, _) = ok(dir.path(), GRAMMAR, &words, &flags);
+            let cut = full
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r[3] != "SCREENED")
+                .nth(limit - 1)
+                .map(|(i, _)| i + 1)
+                .unwrap();
+            assert_eq!(rows.len(), full.len());
+            assert_eq!(rows[..cut], full[..cut], "{limit} {screen:?}");
+            assert!(
+                rows[cut..].iter().all(|r| r[3] == "NOTPARSED"),
+                "{limit} {screen:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn partials_and_guessing_apply_to_the_words_within_the_limit() {
+    for (grammar, flag) in [
+        (GRAMMAR.to_string(), "--partials=1"),
+        (pattern_grammar(), "--guess"),
+    ] {
+        for threads in ["1", "4"] {
+            let dir = tempfile::tempdir().unwrap();
+            let words = "tak\ntaak\nkat\ntaaak\n";
+            let flags = ["--threads", threads, flag];
+            let (full, _) = ok(dir.path(), &grammar, words, &flags);
+            let mut limited = flags.to_vec();
+            limited.extend(["--max-words", "2"]);
+            let (rows, err) = ok(dir.path(), &grammar, words, &limited);
+            assert_eq!(rows[..2], full[..2], "{flag}");
+            for row in &rows[2..] {
+                assert_eq!(row[3..5], ["NOTPARSED", "-"], "{flag}");
+                assert_eq!(row.len(), 6, "{flag}");
+            }
+            assert!(err.contains("parsed=2\tscreened=0\tnotParsed=2"), "{err}");
+        }
+    }
+}
