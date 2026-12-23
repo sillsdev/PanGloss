@@ -43,6 +43,21 @@ supplies the compile estimate used by the memory admission calculation.
 Build slots and run slots are separate so an executable launched by `run -Exe`
 does not consume compiler capacity.
 
+### Who may take which slot
+
+In a pool of width W (build 2, run 4 by default), slots are numbered from 0:
+
+| `-Class` | May hold | Effect |
+|---|---|---|
+| `urgent` | 0 to W | One slot more than anyone else, so it does not wait behind two others. |
+| `normal` (default) | 0 to W-1 | Unchanged. |
+| `background` | 1 to W-1 (slot 0 when W is 1) | At W=2, at most one background run, and never the slot kept from it. |
+
+`-Class` also sets the CPU class, so a background build starved of CPU can hold its slot for a long
+time; this rule keeps that from blocking other work. Older checkouts wait on 0 to W-1 only and ignore
+the class: they never take the urgent slot, but their background runs can still take slot 0. The
+memory admission check applies to the urgent slot as to any other. `-NoSccache` (W=1) gives no extra slot.
+
 The default process priority is `BelowNormal`; low-impact helpers may request
 `Idle`. sccache is treated as an independent service and remains at
 `BelowNormal`. Disk admission and the orphan scanner remain active. The

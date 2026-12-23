@@ -2240,7 +2240,7 @@ function Write-Preflight {
         }
     }
     $runSlotsShown = if ($RunSlots -gt 0) { $RunSlots } else { $script:DefaultRunSlots }
-    Write-Host "slot limits: $MaxConcurrent build, $runSlotsShown run (machine-wide convention -- see Enter-ResourceSlot)"
+    Write-Host "slot limits: $MaxConcurrent build, $runSlotsShown run, +1 each for -Class urgent (machine-wide convention -- see Enter-ResourceSlot)"
     if ($Jobs -gt 0) {
         # Printed with its provenance: a derivation is only shown when the number actually came FROM it.
         $why = if ($JobsExplicit) {

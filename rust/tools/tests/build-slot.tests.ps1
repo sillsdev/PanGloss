@@ -33,35 +33,39 @@ $script:HolderReadyGuardMs = 900000
 
 # A child that tries to take a slot and reports the outcome, then releases immediately.
 Set-Content -Path (Join-Path $script:ProbeDir 'probe.ps1') -Encoding UTF8 -Value @'
-param([string]$Common, [string]$Prefix, [int]$Slots, [int]$TimeoutSec, [string]$Pool = 'build', [string]$Verdict)
+param([string]$Common, [string]$Prefix, [int]$Slots, [int]$TimeoutSec, [string]$Pool = 'build', [string]$Verdict, [string]$Class)
 . $Common
 $script:BuildSlotMutexPrefix = $Prefix
 $script:RunSlotMutexPrefix = "$Prefix-run-"
-$s = Enter-ResourceSlot -Pool $Pool -MaxConcurrent $Slots -TimeoutSeconds $TimeoutSec
+$extra = @{}
+if ($Class) { $extra.Class = $Class }
+$s = Enter-ResourceSlot -Pool $Pool -MaxConcurrent $Slots -TimeoutSeconds $TimeoutSec @extra
 if ($null -eq $s) { Set-Content -LiteralPath $Verdict -Value 'DENIED' }
 else { Set-Content -LiteralPath $Verdict -Value 'ACQUIRED'; Exit-ResourceSlot -Slot $s }
 '@
 
 # A child that takes a slot and then sits on it, so the test can kill it mid-hold.
 Set-Content -Path (Join-Path $script:ProbeDir 'holder.ps1') -Encoding UTF8 -Value @'
-param([string]$Common, [string]$Prefix, [int]$Slots, [string]$Pool = 'build')
+param([string]$Common, [string]$Prefix, [int]$Slots, [string]$Pool = 'build', [string]$Class)
 . $Common
 $script:BuildSlotMutexPrefix = $Prefix
 $script:RunSlotMutexPrefix = "$Prefix-run-"
-$s = Enter-ResourceSlot -Pool $Pool -MaxConcurrent $Slots -TimeoutSeconds 30
+$extra = @{}
+if ($Class) { $extra.Class = $Class }
+$s = Enter-ResourceSlot -Pool $Pool -MaxConcurrent $Slots -TimeoutSeconds 30 @extra
 if ($null -eq $s) { 'DENIED'; exit 1 }
 'HOLDING'
 Start-Sleep -Seconds 180
 '@
 
 function Invoke-SlotProbe {
-    param([int]$Slots = 1, [int]$TimeoutSec = 2, [string]$Pool = 'build')
+    param([int]$Slots = 1, [int]$TimeoutSec = 2, [string]$Pool = 'build', [string]$Class)
     # The child writes its verdict itself: redirected output is copied by this process and can trail the child's exit.
     $verdict = Join-Path $script:ProbeDir "probe-verdict-$([guid]::NewGuid().ToString('N')).txt"
     $err = "$verdict.err"
     $p = Start-Process -FilePath 'pwsh' -PassThru -NoNewWindow -RedirectStandardError $err `
-        -ArgumentList @('-NoProfile', '-File', (Join-Path $script:ProbeDir 'probe.ps1'),
-        $script:CommonPath, $script:BuildSlotMutexPrefix, "$Slots", "$TimeoutSec", $Pool, $verdict)
+        -ArgumentList (@('-NoProfile', '-File', (Join-Path $script:ProbeDir 'probe.ps1'),
+        $script:CommonPath, $script:BuildSlotMutexPrefix, "$Slots", "$TimeoutSec", $Pool, $verdict) + @($Class | Where-Object { $_ }))
     # Hang guard only: pwsh start-up plus dot-sourcing _common.ps1 takes minutes on a loaded machine, so this is generous and names what hung.
     if (-not $p.WaitForExit($script:ProbeHangGuardMs)) {
         Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
@@ -75,11 +79,11 @@ function Invoke-SlotProbe {
 }
 
 function Start-SlotHolder {
-    param([int]$Slots = 1, [string]$Pool = 'build')
+    param([int]$Slots = 1, [string]$Pool = 'build', [string]$Class)
     $out = Join-Path $script:ProbeDir "holder-out-$([guid]::NewGuid().ToString('N')).txt"
     $p = Start-Process -FilePath 'pwsh' -PassThru -NoNewWindow -RedirectStandardOutput $out `
-        -ArgumentList @('-NoProfile', '-File', (Join-Path $script:ProbeDir 'holder.ps1'),
-        $script:CommonPath, $script:BuildSlotMutexPrefix, "$Slots", $Pool)
+        -ArgumentList (@('-NoProfile', '-File', (Join-Path $script:ProbeDir 'holder.ps1'),
+        $script:CommonPath, $script:BuildSlotMutexPrefix, "$Slots", $Pool) + @($Class | Where-Object { $_ }))
     # Hang guard only; the child normally reports in a second or two but start-up scales with machine load.
     $sw = [Diagnostics.Stopwatch]::StartNew()
     while ($sw.ElapsedMilliseconds -lt $script:HolderReadyGuardMs) {
@@ -227,6 +231,58 @@ Test-Case 'Exit-ResourceSlot tolerates null and a double release without throwin
     Exit-ResourceSlot -Slot $s
     Exit-ResourceSlot -Slot $s
     Assert-True $true 'no throw'
+}
+
+foreach ($pool in 'build', 'run') {
+    Test-Case "an urgent $pool run gets in while two others hold the ordinary slots, and only one urgent extra exists" {
+        $env:PANGLOSS_STATE_ROOT = New-TestTempDir -Prefix 'pg-slots'
+        $holders = @()
+        try {
+            $holders += Start-SlotHolder -Slots 2 -Pool $pool
+            $holders += Start-SlotHolder -Slots 2 -Pool $pool
+            Assert-Equal 'DENIED' (Invoke-SlotProbe -Slots 2 -TimeoutSec 2 -Pool $pool) 'no -Class: two slots, as before'
+            Assert-Equal 'DENIED' (Invoke-SlotProbe -Slots 2 -TimeoutSec 2 -Pool $pool -Class normal) 'normal has two slots'
+            Assert-Equal 'ACQUIRED' (Invoke-SlotProbe -Slots 2 -TimeoutSec 120 -Pool $pool -Class urgent) 'urgent has a third'
+            $holders += Start-SlotHolder -Slots 2 -Pool $pool -Class urgent
+            Assert-Equal 'DENIED' (Invoke-SlotProbe -Slots 2 -TimeoutSec 2 -Pool $pool -Class urgent) 'the extra slot is one slot'
+        } finally {
+            $holders | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+            Remove-Item Env:\PANGLOSS_STATE_ROOT -ErrorAction SilentlyContinue
+        }
+    }
+
+    Test-Case "a background $pool run cannot take a second slot, and normal still gets in" {
+        $env:PANGLOSS_STATE_ROOT = New-TestTempDir -Prefix 'pg-slots'
+        $holder = Start-SlotHolder -Slots 2 -Pool $pool -Class background
+        try {
+            Assert-Equal 'DENIED' (Invoke-SlotProbe -Slots 2 -TimeoutSec 2 -Pool $pool -Class background) 'background holds at most one'
+            Assert-Equal 'ACQUIRED' (Invoke-SlotProbe -Slots 2 -TimeoutSec 120 -Pool $pool -Class normal) 'the other slot is free for normal'
+        } finally {
+            Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue
+            Remove-Item Env:\PANGLOSS_STATE_ROOT -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+Test-Case 'each class gets its slot numbers, and older two-slot checkouts share 0 and 1' {
+    Assert-Equal '0,1,2' (@(Get-ResourceSlotIndices -Width 2 -Class urgent) -join ',')
+    Assert-Equal '0,1' (@(Get-ResourceSlotIndices -Width 2) -join ',')
+    Assert-Equal '1' (@(Get-ResourceSlotIndices -Width 2 -Class background) -join ',')
+    Assert-Equal '1,2,3' (@(Get-ResourceSlotIndices -Width 4 -Class background) -join ',')
+    Assert-Equal '0' (@(Get-ResourceSlotIndices -Width 1 -Class background) -join ',')
+}
+
+Test-Case 'the waiting message names each holder with its class, worktree and age' {
+    $env:PANGLOSS_STATE_ROOT = New-TestTempDir -Prefix 'pg-slots'
+    $holder = $null
+    try {
+        $holder = Start-SlotHolder -Slots 1 -Class background
+        $text = (& { $null = Enter-ResourceSlot -Pool build -MaxConcurrent 1 -TimeoutSeconds 1 } 6>&1 | ForEach-Object { "$_" }) -join "`n"
+        Assert-True ($text -match 'background build in \S+\) -- alive since [\d:]+ for \d+m') $text
+    } finally {
+        if ($holder) { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue }
+        Remove-Item Env:\PANGLOSS_STATE_ROOT -ErrorAction SilentlyContinue
+    }
 }
 
 # Ledger: DIAGNOSTIC ONLY -- never consulted to decide whether a slot is free; the mutexes are the exclusion.
