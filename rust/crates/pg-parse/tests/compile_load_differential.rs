@@ -8,11 +8,94 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pg_conformance_fixtures::{discover_scoped, ConformanceScope, FixtureRef};
-use pg_grammar_model::model::{Grammar, PhonRuleDef};
-use pg_parse::{Morpher, ParseOptions};
+use pg_featstruct::{FeatureStruct, FeatureValue};
+use pg_grammar_model::model::{
+    AllomorphOwner, Grammar, MorphRuleDef, OutputAction, PhonRuleDef, SynFeatureKind,
+};
+use pg_grammar_model::nfd::nfd;
+use pg_parse::{Morpher, ParseOptions, WordAnalysis};
 
-/// `(project, kind)` to the cause of a disagreement still open. Empty means the two builders agree everywhere.
-const KNOWN_DISAGREEMENTS: &[(&str, &str, &str)] = &[];
+/// The hand-written grammar.xml inserts an affix without the `+` that `compile`, like `HCLoader`, puts beside it.
+const BOUNDARY: &str = "grammar.xml omits the affix boundary `+`";
+
+/// `(project, kind)` to the cause of a disagreement still open. A `boundaries` or `gloss-case` row hides no other difference: a word differing in more counts as `readings`.
+const KNOWN_DISAGREEMENTS: &[(&str, &str, &str)] = &[
+    (
+        "machine:edge-cases/adhoc-prohibition-affix-environment-copies/fieldworks",
+        "boundaries:6-words",
+        BOUNDARY,
+    ),
+    (
+        "machine:edge-cases/adhoc-prohibition-variant-enclitic-first/fieldworks",
+        "boundaries:6-words",
+        BOUNDARY,
+    ),
+    (
+        "machine:edge-cases/adhoc-prohibition-variant-msa-copies/fieldworks",
+        "boundaries:4-words",
+        BOUNDARY,
+    ),
+    (
+        "machine:edge-cases/adhoc-prohibition-whynot/fieldworks",
+        "boundaries:1-words",
+        BOUNDARY,
+    ),
+    (
+        "machine:edge-cases/allomorph-prohibition-merged-alternatives/fieldworks",
+        "boundaries:2-words",
+        BOUNDARY,
+    ),
+    (
+        "machine:edge-cases/deep-optional-affix-nesting/fieldworks",
+        "boundaries:2-words",
+        BOUNDARY,
+    ),
+    (
+        "machine:edge-cases/diacritic-segments/fieldworks",
+        "boundaries:6-words",
+        BOUNDARY,
+    ),
+    (
+        "machine:edge-cases/merge-subrules-pos-template/fieldworks",
+        "boundaries:3-words",
+        BOUNDARY,
+    ),
+    (
+        "machine:edge-cases/pattern-root-required-environment/fieldworks",
+        "boundaries:2-words",
+        BOUNDARY,
+    ),
+    (
+        "machine:edge-cases/standalone-combining-mark/fieldworks",
+        "boundaries:2-words",
+        BOUNDARY,
+    ),
+    (
+        "machine:edge-cases/template-category-sharing/fieldworks",
+        "boundaries:2-words",
+        BOUNDARY,
+    ),
+    (
+        "machine:edge-cases/underspecified-phoneme-cells-bundles/fieldworks",
+        "boundaries:1-words",
+        BOUNDARY,
+    ),
+    (
+        "machine:languages/suffixing-evidential-adjacency-chain/fieldworks",
+        "boundaries:25-words",
+        BOUNDARY,
+    ),
+    (
+        "staging:edge-cases/do-not-use-for-parsing-flag-ignored/fieldworks",
+        "boundaries:1-words",
+        BOUNDARY,
+    ),
+    (
+        "machine:edge-cases/fw-metathesis-switch-indices/fieldworks",
+        "gloss-case:6-words",
+        "the fixture's grammar.xml writes every gloss in lower case (`r0`, `r1`, `r2`, `a`), its project.fwdata in upper",
+    ),
+];
 
 /// Where the two builders are compared: an HCLoader `grammar.xml` beside the `fwdata` it came from.
 struct Pair {
@@ -32,14 +115,201 @@ fn rewrite_flags(grammar: &Grammar) -> Vec<Vec<bool>> {
         .collect()
 }
 
-/// Per word, the analysis count, or `None` when the word does not segment against the grammar.
-fn counts(grammar: &Arc<Grammar>, words: &[String]) -> Vec<Option<usize>> {
+/// One reading in what both builders name. Left out, as each mints its own: ordinals, `xml_key`, rule and entry names, and how a rule splits its input. Notation read as equal: a missing `<Gloss>` is named by `<MorphemeId>`, text is NFD, and the alternatives of a surface `[..]` are a set.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Reading {
+    /// Per morpheme in surface order: its gloss (see above) and the form of the allomorph used.
+    morphs: Vec<(String, String)>,
+    /// For each morph occurrence in surface order, its index in `morphs`.
+    occurrences: Vec<usize>,
+    root: i32,
+    features: String,
+    mpr: Vec<String>,
+    surface: String,
+}
+
+/// What one word gives: whether it segments, whether a search limit cut it, and the multiset of readings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Parsed {
+    invalid_shape: bool,
+    capped: [bool; 3],
+    readings: Vec<Reading>,
+}
+
+fn inserted_form(rhs: &[OutputAction]) -> String {
+    rhs.iter()
+        .filter_map(|action| match action {
+            OutputAction::InsertSegments { shape, .. } => Some(shape.text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+fn allomorph_form(grammar: &Grammar, allomorph: u32) -> String {
+    match grammar.allomorph_owners[allomorph as usize] {
+        AllomorphOwner::Root(entry, i) => grammar.entries[entry.0 as usize].allomorphs[i as usize]
+            .shape
+            .text
+            .clone(),
+        AllomorphOwner::Affix(rule, i) => match &grammar.mrules[rule.0 as usize] {
+            MorphRuleDef::AffixProcess(r) => inserted_form(&r.allomorphs[i as usize].rhs),
+            MorphRuleDef::Realizational(r) => inserted_form(&r.allomorphs[i as usize].rhs),
+            MorphRuleDef::Compounding(_) => unreachable!("a compounding rule owns no allomorph"),
+        },
+    }
+}
+
+/// `structure` with every feature and symbol written by name, sorted by name.
+fn named_features(grammar: &Grammar, structure: &FeatureStruct) -> String {
+    let mut out: Vec<String> = structure
+        .entries()
+        .iter()
+        .map(|(feature, value)| {
+            let feature = &grammar.syn_features.features[feature.0 as usize];
+            let value = match value {
+                FeatureValue::Complex(inner) => named_features(grammar, inner),
+                FeatureValue::Symbolic(bits) => {
+                    let SynFeatureKind::Symbolic { symbols, .. } = &feature.kind else {
+                        panic!("symbolic value of the complex feature {}", feature.name);
+                    };
+                    let mut names: Vec<&str> = symbols
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| bits.0 & (1 << i) != 0)
+                        .map(|(_, (_, name))| name.as_str())
+                        .collect();
+                    names.sort_unstable();
+                    names.join("|")
+                }
+            };
+            format!("{}={value}", feature.name)
+        })
+        .collect();
+    out.sort();
+    format!("[{}]", out.join(","))
+}
+
+fn reading(grammar: &Grammar, analysis: &WordAnalysis, surface: &str) -> Reading {
+    let mut used: Vec<u32> = Vec::new();
+    let mut occurrences = Vec::new();
+    for occurrence in &analysis.morph_occurrences {
+        let index = used.iter().position(|&a| a == occurrence.allomorph_id);
+        occurrences.push(index.unwrap_or(used.len()));
+        if index.is_none() {
+            used.push(occurrence.allomorph_id);
+        }
+    }
+    let morphs = used
+        .iter()
+        .map(|&allomorph| {
+            let morpheme = analysis
+                .morph_occurrences
+                .iter()
+                .find(|o| o.allomorph_id == allomorph)
+                .map(|o| o.morpheme_id as usize)
+                .unwrap();
+            let info = &grammar.morphemes[morpheme];
+            (
+                nfd(info
+                    .gloss
+                    .as_ref()
+                    .or(info.morph_id.as_ref())
+                    .map_or("", String::as_str)),
+                nfd(&allomorph_form(grammar, allomorph)),
+            )
+        })
+        .collect();
+    let mut mpr: Vec<String> = analysis
+        .mpr
+        .iter()
+        .map(|id| grammar.mpr_names[id.0 as usize].clone())
+        .collect();
+    mpr.sort();
+    Reading {
+        morphs,
+        occurrences,
+        root: analysis.root_morpheme_index,
+        features: named_features(grammar, &analysis.syn_fs),
+        mpr,
+        surface: nfd(&sorted_classes(surface)),
+    }
+}
+
+/// `surface` with the alternatives of every `[..]` sorted: a single character, or `(..)` for a longer one.
+fn sorted_classes(surface: &str) -> String {
+    let mut out = String::new();
+    let mut rest = surface;
+    while let Some((before, after)) = rest.split_once('[') {
+        let Some((class, tail)) = after.split_once(']') else {
+            break;
+        };
+        let mut alternatives = Vec::new();
+        let mut chars = class.chars();
+        while let Some(c) = chars.next() {
+            alternatives.push(if c == '(' {
+                format!(
+                    "({})",
+                    chars.by_ref().take_while(|&c| c != ')').collect::<String>()
+                )
+            } else {
+                c.to_string()
+            });
+        }
+        alternatives.sort();
+        out.push_str(before);
+        out.push('[');
+        out.extend(alternatives);
+        out.push(']');
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `parsed` without the morpheme boundary `+` in its forms and surfaces.
+fn without_boundaries(parsed: &Parsed) -> Parsed {
+    let mut out = parsed.clone();
+    for reading in &mut out.readings {
+        for (_, form) in &mut reading.morphs {
+            form.retain(|c| c != '+');
+        }
+        reading.surface = reading.surface.replace("+?", "").replace('+', "");
+    }
+    out.readings.sort();
+    out
+}
+
+/// `parsed` with every gloss in lower case.
+fn without_gloss_case(parsed: &Parsed) -> Parsed {
+    let mut out = parsed.clone();
+    for reading in &mut out.readings {
+        for (gloss, _) in &mut reading.morphs {
+            *gloss = gloss.to_lowercase();
+        }
+    }
+    out.readings.sort();
+    out
+}
+
+fn parses(grammar: &Arc<Grammar>, words: &[String]) -> Vec<Parsed> {
     let morpher = Morpher::new(Arc::clone(grammar), usize::MAX);
     words
         .iter()
         .map(|word| {
             let out = morpher.parse_word_opts(word, &ParseOptions::default());
-            (!out.invalid_shape).then_some(out.structured.len())
+            let mut readings: Vec<Reading> = out
+                .structured
+                .iter()
+                .zip(&out.analyses)
+                .map(|(analysis, (_, surface))| reading(grammar, analysis, surface))
+                .collect();
+            readings.sort();
+            Parsed {
+                invalid_shape: out.invalid_shape,
+                capped: [out.capped, out.capture_capped, out.word_mem_capped],
+                readings,
+            }
         })
         .collect()
 }
@@ -81,28 +351,104 @@ fn disagreements(pair: &Pair) -> Vec<String> {
     }
     let list: Vec<String> = words.words.iter().map(|w| w.word.clone()).collect();
     let (a, b) = (
-        counts(&Arc::new(compiled), &list),
-        counts(&Arc::new(loaded), &list),
+        parses(&Arc::new(compiled), &list),
+        parses(&Arc::new(loaded), &list),
     );
-    let mut unsegmented = 0;
-    let mut recounted = 0;
     for ((x, y), word) in a.iter().zip(&b).zip(&list) {
         if x != y {
             eprintln!("  {}: {word}: compile {x:?} load {y:?}", pair.label);
-            if x.is_none() {
-                unsegmented += 1;
-            } else {
-                recounted += 1;
-            }
         }
     }
-    if unsegmented > 0 {
-        found.push(format!("compile-cannot-segment:{unsegmented}-words"));
-    }
-    if recounted > 0 {
-        found.push(format!("parse-count:{recounted}-words"));
-    }
+    found.extend(word_disagreements(&a, &b));
     found
+}
+
+/// The kinds in which two builders' answers for one word list differ, each with its number of words.
+fn word_disagreements(compiled: &[Parsed], loaded: &[Parsed]) -> Vec<String> {
+    let mut words = [0usize; 6];
+    for (x, y) in compiled.iter().zip(loaded).filter(|(x, y)| x != y) {
+        let kind = if x.invalid_shape && !y.invalid_shape {
+            0
+        } else if x.invalid_shape != y.invalid_shape || x.readings.len() != y.readings.len() {
+            1
+        } else if x.capped != y.capped {
+            2
+        } else if without_boundaries(x) == without_boundaries(y) {
+            3
+        } else if without_gloss_case(x) == without_gloss_case(y) {
+            4
+        } else {
+            5
+        };
+        words[kind] += 1;
+    }
+    [
+        "compile-cannot-segment",
+        "parse-count",
+        "capped",
+        "boundaries",
+        "gloss-case",
+        "readings",
+    ]
+    .iter()
+    .zip(words)
+    .filter(|(_, n)| *n > 0)
+    .map(|(kind, n)| format!("{kind}:{n}-words"))
+    .collect()
+}
+
+/// A wrong reading with the right count, a cut search and a word that stops segmenting must each be reported.
+#[test]
+fn a_changed_reading_is_reported_though_the_count_is_the_same() {
+    let reading = Reading {
+        morphs: vec![("dog".into(), "pa".into()), ("PL".into(), "ta".into())],
+        occurrences: vec![0, 1],
+        root: 0,
+        features: "[pos=n]".into(),
+        mpr: Vec::new(),
+        surface: "pata".into(),
+    };
+    let base = Parsed {
+        invalid_shape: false,
+        capped: [false; 3],
+        readings: vec![reading.clone()],
+    };
+    let report = |changed: Parsed| word_disagreements(std::slice::from_ref(&base), &[changed]);
+    assert!(report(base.clone()).is_empty());
+    let changes: [fn(&mut Reading); 6] = [
+        |r| r.morphs[1].0 = "PST".into(),
+        |r| r.morphs[1].1 = "da".into(),
+        |r| r.occurrences = vec![1, 0],
+        |r| r.root = 1,
+        |r| r.features = "[pos=v]".into(),
+        |r| r.surface = "pada".into(),
+    ];
+    for change in changes {
+        let mut changed = base.clone();
+        change(&mut changed.readings[0]);
+        assert_eq!(report(changed), ["readings:1-words"]);
+    }
+    let mut bounded = base.clone();
+    bounded.readings[0].morphs[1].1 = "+ta".into();
+    bounded.readings[0].surface = "pa+?ta".into();
+    assert_eq!(report(bounded.clone()), ["boundaries:1-words"]);
+    bounded.readings[0].morphs[1].0 = "PST".into();
+    assert_eq!(report(bounded), ["readings:1-words"]);
+    let mut recased = base.clone();
+    recased.readings[0].morphs[0].0 = "DOG".into();
+    assert_eq!(report(recased.clone()), ["gloss-case:1-words"]);
+    recased.readings[0].morphs[1].1 = "da".into();
+    assert_eq!(report(recased), ["readings:1-words"]);
+    assert_eq!(sorted_classes("a[u(ch)b]?[nk]"), "a[(ch)bu]?[kn]");
+    let mut cut = base.clone();
+    cut.capped[0] = true;
+    assert_eq!(report(cut), ["capped:1-words"]);
+    let unsegmented = Parsed {
+        invalid_shape: true,
+        capped: [false; 3],
+        readings: Vec::new(),
+    };
+    assert_eq!(report(unsegmented), ["parse-count:1-words"]);
 }
 
 #[test]
