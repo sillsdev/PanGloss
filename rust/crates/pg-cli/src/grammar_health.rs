@@ -106,6 +106,7 @@ pub(crate) fn run_grammar_health_with_limits(
         false,
         crate::StatsIdentityRequest::None,
         artifacts.requested().then_some(&mut capture),
+        None,
     );
     // Written even when the compile fails.
     let artifact_error;

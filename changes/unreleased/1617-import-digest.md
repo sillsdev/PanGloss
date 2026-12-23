@@ -1,0 +1,1 @@
+- `pangloss import <project|snapshot> --digest` prints `grammarDigest`, `grammarDigestSemantics` and `complete` as one JSON line without writing a snapshot, and `batch --analyses` reports the same members on a `GRAMMARDIGEST` stderr line. The digest leaves out the project name, so renamed copies share it (#1617)

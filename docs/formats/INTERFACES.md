@@ -21,7 +21,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `batch` | parse a word list to TSV, about 35 flags | 0.3.x | `pangloss.batch-tsv` 5 ([batch-tsv.md](batch-tsv.md)); main output `--out <path>` | M, L | stable |
 | `parse` | one word: trace, gloss, realize | 0.3.x | `pangloss.trace-details` 7, `pangloss.trace` 1 (`--json`) | M | stable |
 | `serve` | resident parser, JSONL on stdin and stdout; `ready` and every `result` carry `grammarId` and `configHash` (#910) | 0.3.1 | `pangloss.serve` 4, JSONL ([serve-protocol.md](serve-protocol.md)) | M | stable |
-| `import` | fwdata or fwbackup to snapshot | 0.3.0 | `pangloss.snapshot` 4; output `--out <path>` | M | stable |
+| `import` | fwdata or fwbackup to snapshot; `--digest` (next release) prints the [grammar digest](#grammar-digest) instead | 0.3.0 | `pangloss.snapshot` 4; output `--out <path>` | M | stable |
 | `pack` | build a `.pgpack` container v2 language pack from a grammar or FieldWorks project (#138) | unreleased | `pangloss.pack` 1 (`--json`); output `--out <path>` | V (planned) | experimental |
 | `export-spelling-marks` | FieldWorks project to a `pangloss-spelling-marks/v1` document of its correct and incorrect wordforms | next release | `pangloss-spelling-marks` 1 ([spelling-marks.md](spelling-marks.md)) | V (via serve) | experimental |
 | `import-fieldworks-words` | FieldWorks added-word `.dic` to the accepted words of a `pangloss-word-lists/v2` document | next release | `pangloss-word-lists` 2 ([word-lists.md](word-lists.md)) | V (planned) | experimental |
@@ -47,6 +47,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 |---|---|---|---|---|
 | batch caps | `--work-cap`, `--word-timeout-ms`, `--threads`, `--work-columns`, `--word-mem-cap-mib`, `--capture-cap-mib` | 0.9.0 to 0.2x | M | stable |
 | batch analyses | `--analyses`, `--morph-spans` (0.34.0), `--query-fields` (0.35.0), `--rules-fired` (0.38.0), `--analysis-facts` (next release) | 0.10.0 | M for `--analyses` and `--rules-fired` (motif#830); `--analysis-facts`: linguistic-assistant morph LM (#1545); `--query-fields`: frozen | stable (`--query-fields` frozen); `--analysis-facts` experimental until the morph-LM schema is locked (#1545) |
+| grammar digest | `--digest` (on `import`); `batch --analyses` writes one `GRAMMARDIGEST<tab><json>` stderr line ([grammar digest](#grammar-digest)) | next release | M (planned, motif#2091) | experimental |
 | batch stats | `--stats`, `--cache`, `--stats-manifest`, `--stats-profile`, `--stats-compact`, `--cache-pack` | 0.14.0+ | M (first three) | stable |
 | batch retire | `--retire`, `--retire-out` (`pangloss.retire` 2), `--without` | 0.35.0, 0.35.3 | none; supported (stable, future capability) | stable |
 | batch result cache | `--result-cache` (a folder marked `.pangloss-result-cache`; refused when not empty and unmarked, or when an `HC_*` diagnostic or `HC_RSL` is set), `--result-cache-max-mib` | 0.35.0 | none | stable |
@@ -74,6 +75,20 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | export-spelling-marks | `--out`, `--language` | next release | V | experimental |
 | keyboard-cost-table | `--layout`, `--language`, `--kmx`, `--kmx-id`, `--kmx-version`, `--kmx-report`, `--out`, `--json` | next release | V | experimental |
 | facts | `--out`, `--context`, `--stats`, `--stats-manifest`, `--light`, `--json` | | M | stable |
+
+### Grammar digest
+
+`pangloss import <project.fwdata|fwbackup|snapshot.json> --digest` writes no snapshot and prints one stdout line (#1617):
+
+```json
+{"grammarDigest":"sha256:<hex>","grammarDigestSemantics":"snapshot-grammar-sha256-v1","complete":true}
+```
+
+- The digest covers every snapshot field except `conversionProvenance`, `project.name` and the display-only `project.writingSystems` and `morphology.descriptions`. A project and the snapshot `import` writes from it give the same value, and so do copies under other file names. It is not `grammarHash` or serve's `grammarId`, which cover the name.
+- Compare two digests only when `grammarDigestSemantics` matches.
+- `complete` is `false` when the project's writing systems could not be read. A snapshot input does not record that failure, so it always reports `true`.
+- A source with a fatal issue refuses with the output and exit code of `import`. `--digest` with `--out` is a usage error (exit 2). `--diagnostics-out` still writes its file.
+- `batch --analyses` writes the same members on stderr as `GRAMMARDIGEST<tab><json>`, once, for the grammar it loaded; the sidecar rows do not change. There is no line for an HC XML grammar, `--without`, a diagnostic run, or a `--result-cache` run that parses nothing.
 
 ## serve ops (`pangloss.serve` 4; `interfaces.serveOps` in `--describe`)
 

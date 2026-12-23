@@ -43,6 +43,8 @@ mod grammar_health_artifacts;
 mod grammar_health_shadowed;
 #[path = "../guesser_conformance_gate.rs"]
 mod guesser_conformance_gate;
+#[path = "../import_digest_cli.rs"]
+mod import_digest_cli;
 #[path = "../import_fieldworks_words_cli.rs"]
 mod import_fieldworks_words_cli;
 #[path = "../inferred_segment_engine_parity_gate.rs"]
