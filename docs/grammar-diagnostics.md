@@ -365,7 +365,7 @@ pangloss grammar-health <project.fwdata> --out <report.json> --snapshot-out <sna
 - Check codes: `check_diagnostic_metadata` in `rust/crates/pg-grammar/src/grammar_health/code.rs`. This
   is the only place a check code's level is set.
 
-Then run the managed `pg-grammar` checks and unit tests (`rust/tools/pg.ps1 -Mode check -Package pg-grammar`, then `-Mode quick -Package pg-grammar`). The
+Then run the managed `pg-grammar` checks and unit tests (`rust/tools/pg.ps1 -Mode check -Package pg-grammar`, then `-Mode test -Package pg-grammar`). The
 `diagnostics_reference_is_current` test rewrites
 [grammar-diagnostics-reference.md](grammar-diagnostics-reference.md) and fails once, so the change
 shows up in the diff. The `every_registered_code_has_a_current_version_pinnable_page` test does the same for all per-code pages. Review and commit all regenerated files with the change. Update this document when a new
