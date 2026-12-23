@@ -452,3 +452,165 @@ fn a_banned_affix_does_not_parse_inside_the_non_head() {
     assert!(parse(&ParseRun::default()) > 0);
     assert_eq!(parse(&ParseRun::default().select(None, Some(&admit))), 0);
 }
+
+/// A right environment of one segment, or the word's end.
+fn before(segment: Option<&str>) -> String {
+    let template = match segment {
+        Some(id) => format!(
+            r#"<PhoneticTemplate><PhoneticSequence><Segment segment="{id}" /></PhoneticSequence></PhoneticTemplate>"#
+        ),
+        None => r#"<PhoneticTemplate finalBoundaryCondition="true" />"#.to_string(),
+    };
+    format!(r#"<Environment><RightEnvironment>{template}</RightEnvironment></Environment>"#)
+}
+
+/// A rule deleting `segment` in each of `environments`.
+fn deletion(id: &str, segment: &str, environments: &[Option<&str>]) -> String {
+    let subrules: String = environments
+        .iter()
+        .map(|&e| {
+            format!(
+                "<PhonologicalSubrule><PhoneticOutput />{}</PhonologicalSubrule>",
+                before(e)
+            )
+        })
+        .collect();
+    format!(
+        r#"<PhonologicalRule id="{id}" multipleApplicationOrder="rightToLeftIterative"><Name>{id}</Name><PhoneticInput><PhoneticSequence><Segment segment="{segment}" /></PhoneticSequence></PhoneticInput><PhonologicalSubrules>{subrules}</PhonologicalSubrules></PhonologicalRule>"#
+    )
+}
+
+/// `grammar.xml` with `t` deleted word-finally, before the members' separator and before `s`; roots `lat` (class A) and a bare `mla` spelled like the affixed `lat`; and two compound-only suffixes, `-t` and `-so`. `two_targets` also deletes `k` word-finally, so a word holds restored segments of two kinds. `non_head_first` swaps the members.
+fn deleting(option: &str, two_targets: bool, non_head_first: bool) -> Morpher {
+    let mut rules = vec![deletion("delT", "c6", &[None, Some("c0"), Some("c8")])];
+    if two_targets {
+        rules.push(deletion("delK", "c3", &[None]));
+    }
+    let ids = if two_targets { "delT delK" } else { "delT" };
+    let suffix = |id: &str, text: &str, gloss: &str| {
+        format!(
+            r#"<MorphologicalRule id="{id}" requiredPartsOfSpeech="posN"><Name>{id}</Name><MorphologicalSubrules><MorphologicalSubrule id="s_{id}"><MorphologicalInput><PhoneticSequence id="st_{id}"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="st_{id}" /><InsertSegments><PhoneticShape>{text}</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><MorphemeId>{gloss}</MorphemeId></MorphologicalRule>"#
+        )
+    };
+    let root = |id: &str, text: &str, gloss: &str| {
+        format!(
+            r#"<LexicalEntry id="e{id}" partOfSpeech="posN" ruleFeatures="mA"><Allomorphs><Allomorph id="a{id}"><PhoneticShape>{text}</PhoneticShape></Allomorph></Allomorphs><MorphemeId>{gloss}</MorphemeId></LexicalEntry>"#
+        )
+    };
+    let mut xml = grammar_xml("grammar.xml", option)
+        .replace(
+            "</NaturalClasses>",
+            &format!(
+                "</NaturalClasses><PhonologicalRuleDefinitions>{}</PhonologicalRuleDefinitions>",
+                rules.concat()
+            ),
+        )
+        .replace(
+            r#"morphologicalRules="cr1">"#,
+            &format!(r#"morphologicalRules="cr1" phonologicalRules="{ids}">"#),
+        )
+        .replace(
+            "</MorphologicalRuleDefinitions>",
+            &format!(
+                "{}{}</MorphologicalRuleDefinitions>",
+                suffix("rcT", "t", "CMPT"),
+                suffix("rcS", "so", "CMPS")
+            ),
+        )
+        .replace(r#""rcA rcB""#, r#""rcA rcB rcT rcS""#)
+        .replace(
+            "</LexicalEntries>",
+            &format!(
+                "{}{}</LexicalEntries>",
+                root("lat", "lat", "LAT"),
+                root("mla", "mla", "MLA")
+            ),
+        );
+    if non_head_first {
+        let head_first = r#"<CopyFromInput index="h0" /><InsertSegments><PhoneticShape>-</PhoneticShape></InsertSegments><CopyFromInput index="n0" />"#;
+        assert!(xml.contains(head_first));
+        xml = xml.replace(
+            head_first,
+            r#"<CopyFromInput index="n0" /><InsertSegments><PhoneticShape>-</PhoneticShape></InsertSegments><CopyFromInput index="h0" />"#,
+        );
+    }
+    morpher(load(&xml).expect("load"))
+}
+
+/// The morpheme ids of the analyses of `word`, sorted, without repeats.
+fn readings(m: &Morpher, word: &str) -> Vec<String> {
+    let out = m.parse_word_opts(word, &ParseOptions::default());
+    assert!(!out.capped, "{word}");
+    let mut ids: Vec<String> = out.analyses.into_iter().map(|a| a.0).collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+#[test]
+fn an_affixed_member_is_read_through_a_deleted_segment() {
+    for two_targets in [false, true] {
+        let m = deleting(INFLECT, two_targets, false);
+        let read = |word| readings(&m, word);
+        // `lat` loses its `t` word-finally under its prefix; the root `mla` is spelled like the two together.
+        assert_eq!(
+            read("mkal-mla"),
+            [
+                "NCA+KAL+CMPA+LAT",
+                "NCA+KAL+CMPT+CMPA+LAT",
+                "NCA+KAL+CMPT+MLA",
+                "NCA+KAL+MLA",
+                "NCA+KAL+MLA+CMPT"
+            ],
+            "{two_targets}"
+        );
+        // At the join, before the affixed member.
+        assert_eq!(
+            read("mla-mtum"),
+            ["NCA+LAT+CMPA+TUM", "NCA+LAT+CMPT+CMPA+TUM"],
+            "{two_targets}"
+        );
+        // Between the member's root and its suffix.
+        assert_eq!(
+            read("mkal-laso"),
+            ["NCA+KAL+CMPT+LAT+CMPS", "NCA+KAL+LAT+CMPS"],
+            "{two_targets}"
+        );
+        // The deletion is obligatory, so forward synthesis refuses the spelled-out forms.
+        for word in ["mkal-mlat", "mlat-mtum", "mkal-latso", "mkal-tumt"] {
+            assert!(read(word).is_empty(), "{two_targets} {word}");
+        }
+    }
+    // With the option off only the bare member is left.
+    let off = deleting("", false, false);
+    assert!(readings(&off, "mkal-laso").is_empty());
+    assert!(!readings(&off, "mkal-mla").contains(&"NCA+KAL+CMPA+LAT".to_string()));
+}
+
+#[test]
+fn an_affixed_first_member_is_read_through_a_deleted_segment() {
+    for two_targets in [false, true] {
+        let m = deleting(INFLECT, two_targets, true);
+        let read = |word| readings(&m, word);
+        assert_eq!(
+            read("mmla-tum"),
+            [
+                "NCA+CMPA+LAT+TUM",
+                "NCA+CMPA+LAT+TUM+CMPT",
+                "NCA+MLA+CMPT+TUM",
+                "NCA+MLA+TUM",
+                "NCA+MLA+TUM+CMPT"
+            ],
+            "{two_targets}"
+        );
+        // A deleted final segment of the head, after an affixed first member.
+        assert_eq!(
+            read("mmtum-la"),
+            ["NCA+CMPA+TUM+LAT", "NCA+CMPA+TUM+LAT+CMPT"],
+            "{two_targets}"
+        );
+        for word in ["mlat-tum", "mmlatso-tum", "mtumt-kal"] {
+            assert!(read(word).is_empty(), "{two_targets} {word}");
+        }
+    }
+}
