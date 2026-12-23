@@ -4,6 +4,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+#[path = "../../pg-service/tests/support/session_record.rs"]
+mod session_record;
 #[path = "../../pg-service/tests/support/transcript.rs"]
 mod transcript;
 
@@ -159,6 +161,22 @@ fn serve_has_the_identity_parse_and_caps_the_session_gives_the_same_grammar() {
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&serve.send(line)).unwrap(),
         serde_json::to_value(&expected).unwrap()
+    );
+}
+
+#[test]
+fn serve_gives_the_marks_record_of_its_session() {
+    let service = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service");
+    let project = service.join("../pg-parse/tests/data/trace-family.xml");
+    let marks = service.join(session_record::RECORD_MARKS);
+    let mut serve = Serve::start_with(
+        &project.to_string_lossy(),
+        &[],
+        &[("qaa".to_string(), marks.to_string_lossy().into_owned())],
+    );
+    assert_eq!(
+        session_record::adapter_record(&mut serve),
+        session_record::session_record(pg_parse::EngineConfig::cli())
     );
 }
 

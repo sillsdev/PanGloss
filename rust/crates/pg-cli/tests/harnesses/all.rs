@@ -95,8 +95,6 @@ mod serve_protocol;
 mod serve_ready_diagnostics;
 #[path = "../serve_transcripts.rs"]
 mod serve_transcripts;
-#[path = "../service_parity.rs"]
-mod service_parity;
 #[cfg(feature = "foma-tools")]
 #[path = "../speller_measure.rs"]
 mod speller_measure;
