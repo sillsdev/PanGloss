@@ -24,7 +24,9 @@
   Checks, each named in the summary with its duration, or SKIPPED with the reason:
     clippy        `pg.ps1 -Mode check` (rustfmt, comment hygiene, both of CI's clippy runs). Always.
     ci-doc-gate   rust/tools/ci-doc-gate.sh, the script CI's lint job runs (comment hygiene, rustdoc, stderr ratchet,
-                  oversized files, service types). Always.
+                  oversized files, service types). Always. Here it builds in the local test profile through sccache; that
+                  profile has debug_assertions off where CI's dev build has them on, so an item under
+                  cfg(debug_assertions) is documented in CI only.
     source-guards the complete pg-cli source_guards Cargo target, also discovered by CI. Always.
     focused-tests `pg.ps1 -Mode test --package=<crate>...` for each workspace crate the diff touches, except
                   the FST crates (pg-foma*, queue-owned: their cascade fuzz tests are the CI critical path).
@@ -52,7 +54,8 @@
     wasm-size     builds pg-wasm for wasm32-unknown-unknown (--release) and runs rust/tools/wasm-size-budget.sh
                   check (wasm-bindgen, wasm-opt -O1, f4-wasm-smoke.js, brotli size budget) when any crate in
                   pg-wasm's non-optional wasm32 dependency closure or the wasm packaging/size-budget scripts change
-                  (or a forced run). Fails loudly with an install hint when any tool is missing (#1421).
+                  (or a forced run). A changed .rs test file (pg-service's engine-test-files.txt) does not count. Fails loudly with
+                  an install hint when any tool is missing (#1421).
     pg-cli-gates  the package set of CI's `FST nextest (ci profile)` and its doctests: pg-foma,
                   pg-cascade-gates, pg-cli, pg-service, pg-ffi and pg-wasm with `--features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen`, nextest
                   `ci` profile, pg-test-opt, --locked, conformance scope all (#351). Path-gated on the
@@ -240,10 +243,34 @@ $script:PrelandWasmSizeRoots = @(
     'rust/rust-toolchain.toml'
 )
 $script:PrelandWasmSizeBuildArgs = @('-Mode', 'build', '-Package', 'pg-wasm', '--target', 'wasm32-unknown-unknown')
+function Test-EngineTestFile {
+    <# .DESCRIPTION Whether a repository path is test code by pg-service's engine-test-files.txt, the rule build.rs applies. #>
+    param([string]$Path, [string]$RulesPath = (Join-Path $PSScriptRoot '../crates/pg-service/engine-test-files.txt'))
+    if ($Path -cnotmatch '^rust/crates/[^/]+/(?<inside>.+)$') { return $false }
+    $parts = @($Matches.inside -split '/')
+    $name = $parts[-1]
+    $dirs = @($parts | Select-Object -SkipLast 1)
+    $inSrc = $dirs.Count -gt 0 -and $dirs[0] -ceq 'src' -and $name.EndsWith('.rs', [StringComparison]::Ordinal)
+    # No rule file, nothing is known to be a test file.
+    if (-not (Test-Path -LiteralPath $RulesPath -PathType Leaf)) { return $false }
+    foreach ($line in Get-Content -LiteralPath $RulesPath) {
+        $kind, $value = $line -split ' ', 2
+        $hit = switch -CaseSensitive ($kind) {
+            'crate-dir' { $dirs.Count -gt 0 -and $dirs[0] -ceq $value }
+            'src-dir' { $inSrc -and @($dirs | Select-Object -Skip 1) -ccontains $value }
+            'src-name' { $inSrc -and $name -ceq $value }
+            'src-suffix' { $inSrc -and $name.EndsWith($value, [StringComparison]::Ordinal) }
+            default { $false }
+        }
+        if ($hit) { return $true }
+    }
+    return $false
+}
 function Get-PrelandWasmSizeGate {
-    <# .DESCRIPTION Pure: whether wasm-size runs. #>
+    <# .DESCRIPTION Pure: whether wasm-size runs. A changed .rs test file does not count; data under tests/ does, since the smoke scripts read it. #>
     param([string[]]$ChangedPaths, [string]$ForceReason = '')
-    return Get-PrelandGateDecision -ChangedPaths $ChangedPaths -Roots $script:PrelandWasmSizeRoots -ForceReason $ForceReason `
+    $product = @($ChangedPaths | Where-Object { -not ($_.EndsWith('.rs', [StringComparison]::Ordinal) -and (Test-EngineTestFile -Path $_)) })
+    return Get-PrelandGateDecision -ChangedPaths $product -Roots $script:PrelandWasmSizeRoots -ForceReason $ForceReason `
         -RootsLabel 'the pg-wasm dependency closure, wasm size/package scripts, or workspace build inputs'
 }
 
@@ -1004,6 +1031,34 @@ function Get-PrelandStopReason {
     return $null
 }
 
+function Invoke-PrelandDocGate {
+    <#
+      .DESCRIPTION
+      Runs ci-doc-gate.sh as CI does, but in the profile the other steps build in and through sccache, so it reuses
+      their dependency artifacts. Restores the environment; returns the script's exit code and its output lines.
+    #>
+    param([string]$GateScript = (Join-Path $PSScriptRoot 'ci-doc-gate.sh'))
+    $names = 'PANGLOSS_DOC_GATE_PROFILE', 'RUSTC_WRAPPER', 'SCCACHE_DIR', 'SCCACHE_CACHE_SIZE', 'SCCACHE_SERVER_PORT', 'SCCACHE_IDLE_TIMEOUT', 'SCCACHE_CLIENT_SIDE'
+    $saved = @{}
+    foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    try {
+        $env:PANGLOSS_DOC_GATE_PROFILE = (Get-PgTestProfile -Mode 'check' -IsLinuxHost ([bool]$IsLinux) -InCi ([bool]$env:GITHUB_ACTIONS) -DebugProfile $false -Override "$env:PANGLOSS_TEST_PROFILE").Profile
+        if ($env:PANGLOSS_SCCACHE -ne 'off') {
+            try { $null = Use-Sccache }
+            catch { throw "doc gate: sccache setup failed: $($_.Exception.Message) Set PANGLOSS_SCCACHE=off to build uncached on purpose." }
+            # As in the other steps: rustc runs in this run's priority class, not the sccache server's.
+            $env:SCCACHE_CLIENT_SIDE = '1'
+        }
+        Write-Host "[preland] bash rust/tools/ci-doc-gate.sh (profile $env:PANGLOSS_DOC_GATE_PROFILE, RUSTC_WRAPPER=$env:RUSTC_WRAPPER)" -ForegroundColor Cyan
+        & bash $GateScript 2>&1 | ForEach-Object { $s = "$_"; Write-Host $s; $lines.Add($s) }
+        $code = $LASTEXITCODE
+    } finally {
+        foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+    }
+    [PSCustomObject]@{ ExitCode = $code; Lines = $lines }
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 # A test run under preland fails, not only warns, when its test processes write too much to disk (see _test-tmp.ps1).
@@ -1184,11 +1239,9 @@ if ($fmtStops) {
 $sw = [Diagnostics.Stopwatch]::StartNew()
 if (Add-ReusedPass 'ci-doc-gate') {
 } elseif ($compiles) {
-    $docGateLines = [System.Collections.Generic.List[string]]::new()
-    Write-Host '[preland] bash rust/tools/ci-doc-gate.sh' -ForegroundColor Cyan
-    & bash (Join-Path $PSScriptRoot 'ci-doc-gate.sh') 2>&1 | ForEach-Object { $s = "$_"; Write-Host $s; $docGateLines.Add($s) }
-    $docGateExit = $LASTEXITCODE
-    $docFault = Get-PrelandChildFault -ExitCode $docGateExit -Lines $docGateLines
+    $docGate = Invoke-PrelandDocGate
+    $docGateExit = $docGate.ExitCode
+    $docFault = Get-PrelandChildFault -ExitCode $docGateExit -Lines $docGate.Lines
     if ($docFault) { Add-Result 'ci-doc-gate' 'KILLED' $sw.Elapsed.TotalSeconds $docFault }
     else { Add-Result 'ci-doc-gate' $(if ($docGateExit -eq 0) { 'PASS' } else { 'FAIL' }) $sw.Elapsed.TotalSeconds "rust/tools/ci-doc-gate.sh, the script CI's lint job runs, exit $docGateExit" }
 } else {

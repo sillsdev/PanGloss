@@ -1180,8 +1180,10 @@ if ($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) {
 
 # Every other compile mode runs the same clippy first, so a tree CI's clippy job would refuse stops here.
 $lintArgs = $null
+# A build's lint verdict does not depend on its output profile, so it lints where check and test already built the dependencies.
+$lintProfile = if ($Mode -eq 'build') { (Get-PgTestProfile -Mode 'check' -IsLinuxHost ([bool]$IsLinux) -InCi $inCi -DebugProfile ([bool]$DebugProfile) -Override "$env:PANGLOSS_TEST_PROFILE").Profile } else { '' }
 if ($Mode -in @('quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release') -and -not $HygieneBootstrap) {
-    $lintArgs = @(Get-ClippyInvocation -Package $Package -DebugProfile:$DebugProfile -ExtraArgs @((Split-CargoFeatureArgs -ExtraArgs $ExtraArgs).CargoArgs))
+    $lintArgs = @(Get-ClippyInvocation -Package $Package -DebugProfile:$DebugProfile -ProfileName $lintProfile -ExtraArgs @((Split-CargoFeatureArgs -ExtraArgs $ExtraArgs).CargoArgs))
 }
 
 } # end: if ($Mode -ne 'run')
