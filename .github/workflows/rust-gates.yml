@@ -233,10 +233,7 @@ jobs:
         run: bash rust/tools/rust-toolchain-guard.sh
       - name: macOS workflow cost guard
         working-directory: .
-        run: |
-          python3 -I rust/tools/ci-macos-workflow-guard.py --self-test
-          python3 -I rust/tools/test_ci_macos_workflow_guard.py
-          python3 -I rust/tools/ci-macos-workflow-guard.py
+        run: pwsh -NoProfile -File rust/tools/tests/macos-workflow-guard.tests.ps1
       - name: Static-binary assertion self-test
         working-directory: .
         run: |
