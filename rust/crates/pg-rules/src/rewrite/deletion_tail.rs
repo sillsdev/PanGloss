@@ -7,7 +7,8 @@ use crate::cache::{owning_table_for_prule, PruleCacheEntry};
 use pg_grammar_model::chardef::{CharDefId, CharDefKind, CharDefTable};
 use pg_grammar_model::model::{
     AffixAllomorphDef, CompoundingSubruleDef, Grammar, MorphRuleDef, OutputAction, PRuleId,
-    PartRef, PatternNode, PhonRuleDef, RewriteRuleDef, RewriteSubruleDef, SegmentedText, TableId,
+    PartRef, Pattern, PatternNode, PhonRuleDef, RewriteRuleDef, RewriteSubruleDef, SegmentedText,
+    TableId,
 };
 use pg_shape::{CdBits, NodeKind};
 use rustc_hash::FxHashMap as HashMap;
@@ -90,8 +91,10 @@ pub enum TailOff {
     TooLarge,
     /// Two segments the deletions take can stand in one gap.
     CanMeet,
-    /// Another rule turns a segment into one the deletion takes.
+    /// Another rule turns a segment into one the deletion takes, or into one deleted in every environment.
     MadeByRule,
+    /// A rule reads its environment across a run that can hold segments the rule itself changes.
+    ChangesItsOwnRun,
 }
 
 impl TailOff {
@@ -109,6 +112,9 @@ impl TailOff {
             TailOff::TooLarge => "the test would be larger than its limit",
             TailOff::CanMeet => "two deleted segments can stand in the same place",
             TailOff::MadeByRule => "a rule turns another segment into a deleted one",
+            TailOff::ChangesItsOwnRun => {
+                "a rule looks across a repeated part that can hold segments it changes"
+            }
         }
     }
 }
@@ -362,8 +368,10 @@ pub(crate) struct DeletionTail {
     anywhere: Option<u32>,
     /// Whether two segments this deletion takes can stand in one gap.
     meets: bool,
-    /// Whether another rule turns a segment into one this deletion takes.
+    /// Whether another rule turns a segment into one this deletion, or one with no environment, takes.
     made: bool,
+    /// Whether a rule up to this deletion looks across a run of segments it changes.
+    own_run: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -488,6 +496,47 @@ impl<'a> Spellings<'a> {
         let mut ids = CdBits::empty();
         boxes.iter().for_each(|b| self.add_meeting(b, &mut ids));
         Some(ids)
+    }
+
+    /// Segments some rule deletes whatever stands around them, boundaries aside.
+    fn deleted_anywhere(&self, g: &Grammar) -> CdBits {
+        let mut ids = CdBits::empty();
+        let unbound = |p: &Option<Pattern>| {
+            p.iter()
+                .flat_map(|p| &p.nodes)
+                .all(|n| matches!(self.plain(n), Some(None)))
+        };
+        for p in &g.prules {
+            let PhonRuleDef::Rewrite(r) = p else { continue };
+            let anywhere = r
+                .subrules
+                .iter()
+                .any(|s| s.rhs.nodes.is_empty() && unbound(&s.left_env) && unbound(&s.right_env));
+            if anywhere {
+                for n in &r.lhs.nodes {
+                    ids.add(&self.members(n));
+                }
+            }
+        }
+        ids
+    }
+
+    /// Whether `r` has an environment with a part that can repeat and can hold what `r` rewrites.
+    fn looks_across_what_it_changes(&self, r: &RewriteRuleDef) -> bool {
+        let mut targets = CdBits::empty();
+        for n in &r.lhs.nodes {
+            targets.add(&self.members(n));
+        }
+        r.subrules
+            .iter()
+            .flat_map(|s| s.left_env.iter().chain(&s.right_env))
+            .flat_map(|p| &p.nodes)
+            .any(|n| match n {
+                PatternNode::Quantifier { max, children, .. } if *max != Some(1) => {
+                    children.iter().any(|c| meets(&self.members(c), &targets))
+                }
+                _ => false,
+            })
     }
 
     /// Without features: adds every spelling rewrite `r` can turn into one of `ids`, however often it applies.
@@ -776,13 +825,17 @@ impl DeletionTail {
         if meets(&limits, &everything.gained) {
             return Err(TailOff::HeldElsewhere);
         }
+        // Undoing everywhere can cover a segment such a rule made with the optional node another deletion left.
+        let mut watched = limits.clone();
+        watched.add(&at.deleted_anywhere(g));
         let made = everything.becomes.iter().enumerate().any(|(x, to)| {
             let mut other = CdBits::empty();
             for y in bits(to).into_iter().filter(|y| *y as usize != x) {
                 other.insert(y);
             }
-            meets(&limits, &other)
+            meets(&watched, &other)
         });
+        let own_run = before.iter().any(|r| at.looks_across_what_it_changes(r));
         let mut free = CdBits::empty();
         for y in bits(&entry) {
             if !limits.contains(y) {
@@ -799,6 +852,7 @@ impl DeletionTail {
             anywhere: None,
             meets: false,
             made,
+            own_run,
         };
         builder.build(&limited, &started_as, &mut tail)?;
         let held = facts.held.get() + tail.bytes();
@@ -871,9 +925,10 @@ impl DeletionTail {
 
     /// The condition under which this test is not to be trusted, for the whole grammar.
     pub(crate) fn refusal(&self) -> Option<TailOff> {
-        match (self.meets, self.made) {
-            (true, _) => Some(TailOff::CanMeet),
-            (false, true) => Some(TailOff::MadeByRule),
+        match (self.meets, self.made, self.own_run) {
+            (true, _, _) => Some(TailOff::CanMeet),
+            (false, true, _) => Some(TailOff::MadeByRule),
+            (false, false, true) => Some(TailOff::ChangesItsOwnRun),
             _ => None,
         }
     }

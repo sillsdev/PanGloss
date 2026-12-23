@@ -333,13 +333,20 @@ fn check_one(name: &str, grammar: &Arc<pg_grammar_model::model::Grammar>, expect
         got.work
     );
     let generated = generated(grammar, &on, &off);
-    assert!(generated.checked > 0, "{name}");
+    // Nothing is generated past a template that is not final, where only the two parsers are compared.
+    assert!(generated.checked > 0 || found == Acts, "{name}");
     assert_eq!(
         generated.lost_by_restriction,
         Vec::<String>::new(),
         "{name}"
     );
-    assert_eq!(generated.lost_by_both, Vec::<String>::new(), "{name}");
+    // Undoing everywhere cannot read these either: a realizational affix with no features leaves no mark, and a changed segment cannot be restored without phoneme features.
+    let unreadable = name.starts_with("realizational") || name == "modified base, features false";
+    assert!(
+        unreadable || generated.lost_by_both.is_empty(),
+        "{name}: {:?}",
+        generated.lost_by_both
+    );
 }
 
 #[derive(Default)]
@@ -435,7 +442,11 @@ fn suffix_triggers() {
     for (name, affixes, expect) in [
         ("first in a suffix", SUFFIXES, Limits),
         ("inside and last", &["-kxi", "-ty", "-a"][..], Limits),
-        ("two in a row", &["-xyi", "-yxx", "-x", "-k"], Off(TailOff::CanMeet)),
+        (
+            "two in a row",
+            &["-xyi", "-yxx", "-x", "-k"],
+            Off(TailOff::CanMeet),
+        ),
         ("circumfix, trigger behind", &["t-xi", "-k"], Limits),
         ("prefix beside suffixes", &["ti-", "-xi", "-yt"], Limits),
         (
@@ -520,9 +531,10 @@ fn rules_that_run_before_the_deletion() {
             Limits,
         ),
         (
+            // Removing the vowel after a trigger can leave the next trigger beside it.
             "the next segment goes",
             &["i >  / x _", "a > i / _ x", "x > ", "y > "],
-            Limits,
+            Off(TailOff::CanMeet),
         ),
         (
             "a segment comes between",
@@ -530,9 +542,10 @@ fn rules_that_run_before_the_deletion() {
             Limits,
         ),
         (
+            // The test does not tie the two halves together, so it sees two triggers that could meet.
             "the next segment splits",
             &["i > ta / x _", "a > i / _ x", "x > ", "y > "],
-            Limits,
+            Off(TailOff::CanMeet),
         ),
         (
             "the next two join",
@@ -609,7 +622,7 @@ fn suffixes_in_order() {
         (
             "partial suffix",
             KAK,
-            &["*-xi", "-y", "-k"],
+            &["*-xi", "-ya", "-k"],
             &[(true, SLOTS)],
         ),
         (
@@ -759,9 +772,10 @@ fn supplied_root(
     let off = config(false).build_with_overlay(grammar.clone(), overlay);
     let got = compare(spelling, &on, &off, &words("ktai", LONGEST));
     assert_eq!(got.work.0 < got.work.1, expect == Limits, "{spelling}");
+    let read = on.parse_word(surface).analyses;
     assert!(
-        format!("{:?}", on.parse_word(surface).analyses).contains("added"),
-        "{spelling}"
+        format!("{read:?}").contains(spelling),
+        "{spelling}: {surface}: {read:?}"
     );
 }
 
@@ -878,33 +892,44 @@ fn triggers_that_meet() {
     }
 }
 
-/// OPEN LOSSES, not wanted behaviour: undoing everywhere reads these words only because an optional node nothing needs happens to stand where a lost segment was. When the loss under each is fixed, the two lists become empty and these grammars join the ones above.
+/// Undoing everywhere reads these words only because an optional node nothing needs stands where one is missing, so nothing is limited in grammars of these shapes.
 #[test]
-fn open_losses_that_restriction_uncovers() {
-    for (name, xml) in [
+fn shapes_that_read_by_an_unneeded_node() {
+    for (name, xml, why) in [
         (
-            "a run of vowels then the trigger",
+            "a rule changes what its run holds",
             include_str!("deletion_tails_cases/o-f1.xml"),
+            TailOff::ChangesItsOwnRun,
         ),
         (
-            "a run of vowels then the trigger, no features",
+            "the same, no features",
             include_str!("deletion_tails_cases/o-f0.xml"),
+            TailOff::ChangesItsOwnRun,
         ),
         (
             "a rule makes a second trigger",
             include_str!("deletion_tails_cases/p-f1.xml"),
+            TailOff::MadeByRule,
         ),
         (
-            "a rule makes a second trigger, no features",
+            "the same, no features",
             include_str!("deletion_tails_cases/p-f0.xml"),
+            TailOff::MadeByRule,
         ),
     ] {
         let grammar = load(xml);
         let (on, off) = both(&grammar);
-        assert!(on.deletion_tail_report().acts(), "{name}");
-        let lost = generated(&grammar, &on, &off).lost_by_restriction;
-        assert!(!lost.is_empty(), "{name}: no longer lost");
-        eprintln!("OPEN LOSS {name}: {lost:?}");
+        let report = on.deletion_tail_report();
+        assert!(
+            matches!(&report.off, Some((_, found)) if *found == why),
+            "{name}: {report:?}"
+        );
+        compare(name, &on, &off, &words("ktaixyz", 4));
+        assert_eq!(
+            generated(&grammar, &on, &off).lost_by_restriction,
+            Vec::<String>::new(),
+            "{name}"
+        );
     }
 }
 

@@ -216,8 +216,12 @@ if all of these hold, read from the grammar at load:
 - affixes only add at their edges, no root is a pattern, no metathesis runs before the deletion, and the strata share one character table;
 - the rule deletes one segment, and the deletion is not undone jointly with others;
 - no root or prefix holds that segment, and no rule inserts it or makes it from something a root or prefix holds;
-- no two of these segments can stand in one place. One rule failing this, or the condition above about rules making the segment, turns the
-  filter off for the whole grammar.
+- no two of these segments can stand in one place;
+- no rule turns another segment into one of these, or into a segment deleted whatever surrounds it, and no rule reads its environment across
+  a repeated part that can hold segments the rule changes. In both shapes PanGloss has read words only because undoing the deletion
+  everywhere left an optional segment in a helpful place.
+
+A grammar with a rule failing the last two conditions has the filter off altogether.
 
 A supplied root that holds such a segment turns the filter off for that session; the diagnostic describes the grammar without supplied roots.
 
