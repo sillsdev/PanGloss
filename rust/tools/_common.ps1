@@ -506,7 +506,7 @@ function Get-AffectedScope {
     $inert = @('rust/README.md', 'rust/tools/', 'rust/docs/', 'docs/', '.github/', '.claude/', 'openspec/', 'research/', 'reports/')
     $changed = @{}
     foreach ($raw in $ChangedPaths) {
-        $path = $raw.Replace('\', '/').TrimStart('./')
+        $path = $raw.Replace('\', '/') -replace '^\./', ''
         if (-not $path) { continue }
         foreach ($g in $globalPrefixes) {
             if ($path -eq $g.TrimEnd('/') -or $path.StartsWith($g)) {
