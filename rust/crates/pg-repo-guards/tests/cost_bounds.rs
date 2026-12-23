@@ -1,5 +1,5 @@
 //! Cost bounds (docs/adr/0028-build-and-test-cost-is-bounded.md). Counts what makes a build dear and compares it with
-//! [`TABLE`]. A count never fails or panics, it warns; only a test file that no program includes fails.
+//! [`TABLE`]. A count never fails or panics, it warns; only a test file that no program includes fails; that check ignores `cfg`, so a dead file that any target names counts as run.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
