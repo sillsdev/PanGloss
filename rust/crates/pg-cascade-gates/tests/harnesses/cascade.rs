@@ -1,6 +1,8 @@
 // Included test files share support modules (`mod cascade_fuzz;`), so each is loaded once per includer.
 #![allow(clippy::duplicate_mod)]
 
+#[path = "../before_compounding_refusal.rs"]
+mod before_compounding_refusal;
 #[path = "../cascade_admission_census.rs"]
 mod cascade_admission_census;
 #[path = "../cascade_env_witness_gate.rs"]

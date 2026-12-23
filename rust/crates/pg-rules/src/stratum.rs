@@ -368,6 +368,11 @@ impl WordBudget {
         !(self.analysis_capped.get() || self.work.stopped()) && self.work.consume()
     }
 
+    /// A bounded sub-search stopped at its fixed depth (the affixed non-head of a compound rule that sets an option, #905): the word is capped though its search ran on.
+    pub fn depth_capped(&self) -> bool {
+        self.work.depth_capped()
+    }
+
     pub fn capped(&self) -> bool {
         self.analysis_capped.get() || self.work.capped()
     }

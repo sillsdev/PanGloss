@@ -36,7 +36,7 @@ use super::pipeline::compile_project_recording;
 use super::test_support::{assert_grammars_equal, compile_grammar, compile_output};
 use super::{CompiledAllomorphOrder, CompiledMapping};
 
-mod before_compounding_warning_tests;
+mod before_compounding_tests;
 mod dropped_class_tests;
 mod unsegmentable_allomorph_tests;
 
@@ -8381,42 +8381,6 @@ fn before_compounding_entry(
         inflect_before_compounding: inflect,
         derive_before_compounding: derive,
     }
-}
-
-#[test]
-fn both_before_compounding_options_off_leave_every_output_unchanged() {
-    let build = |entry: Option<pg_snapshot::CompoundRuleBeforeCompounding>| {
-        let (mut snapshot, _f) = fixture();
-        snapshot
-            .morphology
-            .compound_rules
-            .push(endocentric_rule("cr-off", "Off"));
-        if let Some(entry) = entry {
-            snapshot
-                .morphology
-                .parser_parameters
-                .compound_rule_before_compounding
-                .push(entry);
-        }
-        snapshot
-    };
-    let plain = build(None);
-    let explicit = build(Some(before_compounding_entry("cr-off", false, false)));
-    // A default snapshot writes nothing for the new key.
-    assert_eq!(plain.grammar_hash(), build(None).grammar_hash());
-    assert!(!plain.to_json().contains("compoundRuleBeforeCompounding"));
-    // An entry with both options off compiles to the same grammar.
-    let (grammar_plain, ..) = compile_recording_ok(&plain);
-    let (grammar_explicit, ..) = compile_recording_ok(&explicit);
-    assert_grammars_equal(&grammar_plain, &grammar_explicit);
-    // The HC XML export of a snapshot without the key is unchanged by this work. The export refuses compound rules altogether (before this work too), so the check runs on the fixture without the rule and on the refusal the rule gives.
-    let (bare, _f) = fixture();
-    let xml = super::export_hc_xml(&bare).expect("exports");
-    assert_eq!(xml, super::export_hc_xml(&fixture().0).expect("exports"));
-    assert!(!xml.contains("BeforeCompounding"));
-    let refusal = super::export_hc_xml(&plain).expect_err("compound rules are refused");
-    assert_eq!(refusal.refusals.len(), 1, "{refusal}");
-    assert_eq!(refusal.refusals[0].code, "compound_rules_unsupported");
 }
 
 #[test]

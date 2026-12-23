@@ -733,6 +733,8 @@ enum Exclusion {
     AmbiguousCompounds,
     /// A realizational rule fires only for a seed carrying its realizational features, and this gate seeds none.
     Realizational,
+    /// A compound rule that lets its non-head carry affixes (#905, divergence 143): the reading's spans omit the non-head's own rules and `generate` takes only a bare non-head root, so no seed reproduces it.
+    AffixedNonHead,
 }
 
 impl Exclusion {
@@ -740,6 +742,7 @@ impl Exclusion {
         match self {
             Exclusion::AmbiguousCompounds => 0,
             Exclusion::Realizational => 3,
+            Exclusion::AffixedNonHead => 6,
         }
     }
 }
@@ -750,7 +753,14 @@ fn exclusion(g: &std::sync::Arc<Grammar>, r: &Reading) -> Option<Exclusion> {
         rule_of_morpheme(g, m)
             .is_some_and(|rule| matches!(g.mrules[rule.0 as usize], MorphRuleDef::Realizational(_)))
     });
-    realizational.then_some(Exclusion::Realizational)
+    if realizational {
+        return Some(Exclusion::Realizational);
+    }
+    (compounding_steps(g, r) >= 1
+        && g.mrules.iter().any(|m| {
+            matches!(m, MorphRuleDef::Compounding(c) if c.inflect_before_compounding || c.derive_before_compounding)
+        }))
+    .then_some(Exclusion::AffixedNonHead)
 }
 
 /// What a sweep saw.

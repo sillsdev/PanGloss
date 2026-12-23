@@ -27,6 +27,8 @@ mod cd_set_gate;
 mod clitic_template_state_gate;
 #[path = "../compile_load_differential.rs"]
 mod compile_load_differential;
+#[path = "../compound_affixed_nonhead_gate.rs"]
+mod compound_affixed_nonhead_gate;
 #[path = "../compound_member_features.rs"]
 mod compound_member_features;
 #[path = "../compound_nonhead_prod_restriction_gate.rs"]

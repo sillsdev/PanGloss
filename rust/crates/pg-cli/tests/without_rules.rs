@@ -296,22 +296,8 @@ fn without_a_compound_rule_prunes_its_before_compounding_entry() {
         });
     let path = dir.path().join("grammar.json");
     std::fs::write(&path, with_option.to_json()).unwrap();
-    // Left in, the option is dropped with a warning and the grammar still loads; left out, the rule and its entry go together.
-    let out = dir.path().join("diagnostics.json");
-    let loaded = Command::new(BIN)
-        .arg("parse")
-        .arg(&path)
-        .arg("katko")
-        .arg("--diagnostics-out")
-        .arg(&out)
-        .output()
-        .unwrap();
-    assert!(loaded.status.success());
-    let diagnostics = std::fs::read_to_string(&out).unwrap();
-    assert!(
-        diagnostics.contains("grammar.compound-rule.before-compounding-not-honoured"),
-        "{diagnostics}"
-    );
+    // Left in, the option is accepted by parse; left out, the rule and its entry go together.
+    assert!(parse(&path, "katko", None).status.success());
     let plain_path = dir.path().join("plain.json");
     std::fs::write(&plain_path, snapshot().to_json()).unwrap();
     for word in ["katko", "koma"] {

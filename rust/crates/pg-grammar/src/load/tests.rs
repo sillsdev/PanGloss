@@ -1517,42 +1517,26 @@ fn before_compounding_options_default_to_off() {
 }
 
 #[test]
-fn an_option_the_engine_does_not_honour_loads_off_with_a_warning() {
-    for (attrs, own, other) in [
+fn a_rule_that_sets_an_option_loads_with_it_set() {
+    for (attrs, inflect, derive) in [
+        (r#"inflectBeforeCompounding="true""#, true, false),
+        (r#"deriveBeforeCompounding="true""#, false, true),
         (
-            r#"inflectBeforeCompounding="true""#,
-            "inflectBeforeCompounding (FieldWorks LT-22721)",
-            "deriveBeforeCompounding",
-        ),
-        (
-            r#"deriveBeforeCompounding="true""#,
-            "deriveBeforeCompounding (proposal, sillsdev/machine#676)",
-            "inflectBeforeCompounding",
+            r#"inflectBeforeCompounding="true" deriveBeforeCompounding="true""#,
+            true,
+            true,
         ),
     ] {
-        let grammar = load(&compound_xml(attrs)).expect("still loads");
-        let warnings = char_def_skip_warnings(&grammar);
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
-        let text = warnings[0].message.clone();
+        let g = load(&compound_xml(attrs)).expect("loads");
+        let rule = only_compound(&g);
         assert_eq!(
-            warnings[0].code,
-            "grammar.compound-rule.before-compounding-not-honoured"
+            (
+                rule.inflect_before_compounding,
+                rule.derive_before_compounding
+            ),
+            (inflect, derive),
+            "{attrs}"
         );
-        assert!(text.contains("NN"), "names the rule: {text}");
-        assert!(text.contains(own), "names the option set: {text}");
-        assert!(!text.contains(other), "does not name the other: {text}");
-        assert!(
-            text.contains("#905") && text.contains("divergence 143"),
-            "points at the issue and the divergence: {text}"
-        );
-        let off = load(&compound_xml("")).expect("loads");
-        assert!(char_def_skip_warnings(&off).is_empty());
-        assert_eq!(grammar.mrules.len(), off.mrules.len());
-        for m in &grammar.mrules {
-            if let MorphRuleDef::Compounding(def) = m {
-                assert!(!def.inflect_before_compounding && !def.derive_before_compounding);
-            }
-        }
     }
 }
 

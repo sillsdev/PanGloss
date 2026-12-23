@@ -13,8 +13,8 @@ use pg_grammar::catalog::GrammarCatalog;
 use pg_grammar::model::{
     AffixTemplateDef, AllomorphOwner, AllomorphSource, FamilyDef, Grammar, LexEntryDef,
     MorphRuleDef, MorphemeInfo, MprFeatureDef, MprGroup, NaturalClass, PhonRuleDef,
-    SkippedAllomorphPart, SkippedClassMember, SkippedCompoundOption, SkippedPatternNode,
-    SkippedPhonRule, StemNameDef, StratumDef,
+    SkippedAllomorphPart, SkippedClassMember, SkippedPatternNode, SkippedPhonRule, StemNameDef,
+    StratumDef,
 };
 use pg_pack::{PackLimits, ReadPack, Tier0AcceptedList, Tier0Error};
 use pg_snapshot::{InventoryKind, WritingSystem};
@@ -225,7 +225,6 @@ struct PureGrammar<'a> {
     skipped_class_members: &'a [SkippedClassMember],
     skipped_pattern_nodes: &'a [SkippedPatternNode],
     skipped_allomorph_parts: &'a [SkippedAllomorphPart],
-    skipped_compound_options: &'a [SkippedCompoundOption],
     mrules: &'a [MorphRuleDef],
     templates: &'a [AffixTemplateDef],
     entries: &'a [LexEntryDef],
@@ -275,7 +274,6 @@ pub fn encode_runtime_payload(grammar: &Grammar) -> Result<EncodedRuntime, PackP
             skipped_class_members: &grammar.skipped_class_members,
             skipped_pattern_nodes: &grammar.skipped_pattern_nodes,
             skipped_allomorph_parts: &grammar.skipped_allomorph_parts,
-            skipped_compound_options: &grammar.skipped_compound_options,
             mrules: &grammar.mrules,
             templates: &grammar.templates,
             entries: &grammar.entries,
@@ -748,7 +746,6 @@ mod tests {
             skipped_class_members: vec![],
             skipped_pattern_nodes: vec![],
             skipped_allomorph_parts: vec![],
-            skipped_compound_options: vec![],
             mrules: vec![],
             templates: vec![],
             entries: vec![],
@@ -883,7 +880,6 @@ mod tests {
             skipped_class_members: vec![],
             skipped_pattern_nodes: vec![],
             skipped_allomorph_parts: vec![],
-            skipped_compound_options: vec![],
             mrules: vec![],
             templates: vec![],
             entries: vec![],
