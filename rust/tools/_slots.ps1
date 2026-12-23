@@ -22,6 +22,17 @@ function Get-ResourceSlotContract {
     }
 }
 
+function Get-ResourceSlotIndices {
+    # Which slot numbers a class may hold in a pool of this width (docs/research/build-resource-governance.md).
+    # Older checkouts wait on 0..width-1 only, so the urgent slot is the next number up.
+    param([Parameter(Mandatory)][int]$Width, [ValidateSet('urgent', 'normal', 'background')][string]$Class = 'normal')
+    switch ($Class) {
+        'urgent' { return @(0..$Width) }
+        'background' { return @([Math]::Min(1, $Width - 1)..($Width - 1)) }
+        default { return @(0..($Width - 1)) }
+    }
+}
+
 function New-ResourceSlotMutex {
     param([Parameter(Mandatory)][string]$Name)
     try {
@@ -62,13 +73,12 @@ function Enter-ResourceSlot {
     param(
         [ValidateSet('build', 'run')][string]$Pool = 'build',
         [int]$MaxConcurrent = 2,
-        [int]$TimeoutSeconds = 0
+        [int]$TimeoutSeconds = 0,
+        [ValidateSet('urgent', 'normal', 'background')][string]$Class = $(if ($script:CurrentPgClass) { $script:CurrentPgClass } else { 'normal' })
     )
     $contract = Get-ResourceSlotContract -Pool $Pool -RequestedWidth $MaxConcurrent
-    $mutexes = @()
-    for ($i = 0; $i -lt $MaxConcurrent; $i++) {
-        $mutexes += New-ResourceSlotMutex -Name "$($contract.Prefix)$i"
-    }
+    $numbers = @(Get-ResourceSlotIndices -Width $MaxConcurrent -Class $Class)
+    $mutexes = @($numbers | ForEach-Object { New-ResourceSlotMutex -Name "$($contract.Prefix)$_" })
 
     $waited = [Diagnostics.Stopwatch]::StartNew()
     $index = -1
@@ -80,11 +90,13 @@ function Enter-ResourceSlot {
         Write-Host "[build-env] recovered an abandoned $Pool slot ($index) -- its previous holder exited without releasing it." -ForegroundColor Yellow
     }
     if ($index -lt 0) {
-    Write-Host "[build-env] waiting for a $Pool slot ($MaxConcurrent concurrent across all worktrees)..." -ForegroundColor DarkGray
+    Write-Host "[build-env] waiting for a $Pool slot ($Class may use $($numbers.Count), across all worktrees)..." -ForegroundColor DarkGray
     try {
         foreach ($h in @(Get-SlotHolders -Pool $Pool)) {
-            $state = if ($h.Alive) { "alive since $($h.AcquiredAt)" } else { 'NOT ALIVE (kernel will hand this slot over)' }
-            Write-Host "[build-env]   $Pool slot $($h.Slot): pid $($h.Pid) ($($h.Mode) in $($h.Worktree)) -- $state" -ForegroundColor DarkGray
+            $age = if ($null -ne $h.AgeMinutes) { " for $($h.AgeMinutes)m" } else { '' }
+            $state = if ($h.Alive) { "alive since $($h.AcquiredAt)$age" } else { 'NOT ALIVE (kernel will hand this slot over)' }
+            $holderClass = if ($h.Class) { $h.Class } else { 'unknown class' }
+            Write-Host "[build-env]   $Pool slot $($h.Slot): pid $($h.Pid) ($holderClass $($h.Mode) in $($h.Worktree)) -- $state" -ForegroundColor DarkGray
         }
     } catch {}
 
@@ -105,18 +117,21 @@ function Enter-ResourceSlot {
         foreach ($m in $mutexes) { $m.Dispose() }
         return $null
     }
+    $held = $mutexes[$index]
+    $index = $numbers[$index]
     Write-Host ("[build-env] took {0} slot {1} after {2}s" -f $Pool, $index, [math]::Round($waited.Elapsed.TotalSeconds, 1).ToString([Globalization.CultureInfo]::InvariantCulture)) -ForegroundColor DarkGray
 
     $slot = [PSCustomObject]@{
         Mutexes = $mutexes
+        Mutex = $held
         Index = $index
         Pool = $Pool
         Prefix = $contract.Prefix
     }
     try {
-        Write-SlotHolder -Pool $Pool -Slot $index
+        Write-SlotHolder -Pool $Pool -Slot $index -Class $Class
     } catch {
-        try { $mutexes[$index].ReleaseMutex() } catch {}
+        try { $held.ReleaseMutex() } catch {}
         foreach ($m in $mutexes) { $m.Dispose() }
         throw "could not record ownership of the acquired $Pool slot: $($_.Exception.Message)"
     }
@@ -128,7 +143,7 @@ function Exit-ResourceSlot {
     if (-not $Slot) { return }
     try {
         if ($null -ne $Slot.Index -and $Slot.Mutexes -and $Slot.Pool) {
-            try { $Slot.Mutexes[$Slot.Index].ReleaseMutex() } catch {}
+            try { $Slot.Mutex.ReleaseMutex() } catch {}
             try { Clear-SlotHolder -Pool $Slot.Pool -Slot $Slot.Index } catch {}
             foreach ($m in $Slot.Mutexes) { $m.Dispose() }
         }
@@ -147,7 +162,8 @@ function Write-SlotHolder {
         [ValidateSet('build', 'run')][string]$Pool = 'build',
         [Parameter(Mandatory)][int]$Slot,
         [string]$Mode = '',
-        [string]$Worktree = ''
+        [string]$Worktree = '',
+        [string]$Class = ''
     )
     $dir = Get-SlotLedgerPath -Pool $Pool
     [void][IO.Directory]::CreateDirectory($dir)
@@ -162,7 +178,7 @@ function Write-SlotHolder {
         $startTicks = [string]$self.StartTicks
     }
     [PSCustomObject]@{
-        Pid = $PID; Mode = $Mode; Worktree = $Worktree; WorktreePath = $worktreePath
+        Pid = $PID; Mode = $Mode; Class = $Class; Worktree = $Worktree; WorktreePath = $worktreePath
         TargetDir = [string]$env:CARGO_TARGET_DIR; ProcStartTicks = $startTicks
         AcquiredAt = (Get-Date).ToString('HH:mm:ss'); AcquiredAtUtc = (Get-Date).ToUniversalTime().ToString('o')
     } |
@@ -195,11 +211,14 @@ function Get-SlotHolders {
             } else {
                 try { $alive = $null -ne (Get-Process -Id $e.Pid -ErrorAction Stop) } catch { $alive = $false }
             }
+            $ageMinutes = if ($e.AcquiredAtUtc) { [int][Math]::Floor(((Get-Date).ToUniversalTime() - ([datetime]$e.AcquiredAtUtc).ToUniversalTime()).TotalMinutes) } else { $null }
             $out += [PSCustomObject]@{
                 Pool       = $Pool
                 Slot       = ($f.BaseName -replace '^slot', '')
                 Pid        = [int]$e.Pid
                 Mode       = [string]$e.Mode
+                Class      = [string]$e.Class
+                AgeMinutes = $ageMinutes
                 Worktree   = [string]$e.Worktree
                 WorktreePath = [string]$e.WorktreePath
                 TargetDir = [string]$e.TargetDir

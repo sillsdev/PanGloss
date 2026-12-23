@@ -9,7 +9,7 @@ mechanism has one clear responsibility.
 | Concern | Mechanism | Effect |
 | --- | --- | --- |
 | Compiler width | `Get-CargoJobBudget`, `CARGO_BUILD_JOBS`, and `-TestThreads` | Limits the compiler's requested parallelism. |
-| Build concurrency | Build-slot pool | Allows at most two managed builds by default and makes contention explicit. |
+| Build concurrency | Build-slot pool | Allows two managed builds by default, a third only for `-Class urgent`, and makes contention explicit. |
 | Run concurrency | Run-slot pool | Keeps light tools such as formatters and probes from competing with a heavy build. |
 | Memory admission | `Test-MemoryReserve`, `Get-MemoryProcessBudget`, and `Get-MemoryPerProcessGB` | Refuses a new operation when the measured machine headroom is too small. |
 | Process priority | `BelowNormal` by default; `Idle` for low-impact helpers | Gives ordinary interactive work preference without changing compiler correctness. |

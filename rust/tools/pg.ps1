@@ -35,7 +35,8 @@
   narrows compilation to one test binary. A partly matching -Filter is silent about what it left out.
 
   -Jobs and -TestThreads: 0 derives the value from cores and available memory
-  (docs/research/build-resource-governance.md). Builds queue in their own slots (-MaxConcurrent, default 2);
+  (docs/research/build-resource-governance.md). Builds queue in their own slots (-MaxConcurrent, default 2;
+  -Class urgent may use one more, -Class background never the first);
   -BuildSlotTimeoutSeconds (default 1800) bounds the wait.
 
   Heavy modes (all compile modes, and `run -Heavy`) re-run themselves under `stile run --class <class>` before taking a
@@ -696,6 +697,8 @@ if ($IsLinux -and -not $inCi -and $Mode -in @('check', 'test') -and -not $Hygien
 $slotPool = if ($Mode -eq 'run' -and -not $Heavy) { 'run' } else { 'build' }
 $slotLimit = if ($slotPool -eq 'run') { $runSlots } else { $MaxConcurrent }
 $script:CurrentPgMode = $Mode
+# -NoSccache forces one build at a time, so it gets no extra urgent slot.
+$script:CurrentPgClass = if ($NoSccache -and $Class -eq 'urgent') { 'normal' } else { $Class }
 # Heavy modes re-run themselves under `stile run` before taking a slot, after every refusal above so a refused run never waits.
 if (-not $freshTree -and ($Mode -in @('check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc') -or ($Mode -eq 'run' -and $Heavy))) {
     $wrapped = Invoke-PgUnderStileRun -Bound $PSBoundParameters -Mode $Mode -Class $Class
@@ -706,7 +709,7 @@ $slotClock = [Diagnostics.Stopwatch]::StartNew()
 $sem = if ($freshTree -and $Mode -eq 'check') { $null } else { Enter-ResourceSlot -Pool $slotPool -MaxConcurrent $slotLimit -TimeoutSeconds $BuildSlotTimeoutSeconds }
 $script:PgSlotSeconds = [Math]::Round($slotClock.Elapsed.TotalSeconds, 1)
 if (-not $sem -and -not ($freshTree -and $Mode -eq 'check')) {
-    Write-Host "[pg] timed out after ${BuildSlotTimeoutSeconds}s waiting for a $slotPool slot (max $slotLimit concurrent across all worktrees) -- another worktree is holding them all." -ForegroundColor Red
+    Write-Host "[pg] timed out after ${BuildSlotTimeoutSeconds}s waiting for a $slotPool slot (-Class $($script:CurrentPgClass) may use $(@(Get-ResourceSlotIndices -Width $slotLimit -Class $script:CurrentPgClass).Count) of them) -- other runs are holding them." -ForegroundColor Red
     Save-PgRunReceipt -ExitCode $script:ExitCodeBuildSlotTimeout
     exit $script:ExitCodeBuildSlotTimeout
 }
@@ -828,7 +831,7 @@ try {
                 Exit-ResourceSlot -Slot $sem
                 $sem = Enter-ResourceSlot -Pool 'run' -MaxConcurrent $runSlots -TimeoutSeconds $BuildSlotTimeoutSeconds
                 if (-not $sem) {
-                    Write-Host "[pg] compiled, but timed out after ${BuildSlotTimeoutSeconds}s waiting for a run slot (max $runSlots concurrent across all worktrees); the tests did not run. Rerun: nothing recompiles." -ForegroundColor Red
+                    Write-Host "[pg] compiled, but timed out after ${BuildSlotTimeoutSeconds}s waiting for a run slot (-Class $($script:CurrentPgClass) may use $(@(Get-ResourceSlotIndices -Width $runSlots -Class $script:CurrentPgClass).Count) of them); the tests did not run. Rerun: nothing recompiles." -ForegroundColor Red
                     $code = $script:ExitCodeBuildSlotTimeout
                 } else {
                     # Enter the per-run TMPDIR only for test execution, after verifying the sccache server is up (#1390).
