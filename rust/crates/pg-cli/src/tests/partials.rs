@@ -129,15 +129,14 @@ fn default_writer_remains_byte_identical_with_fixed_elapsed() {
     assert!(!outcome.partials.is_empty());
     for guess in [false, true] {
         let mut output = Vec::new();
-        crate::write_batch_row(
-            &mut output,
-            0,
-            "tat",
-            7,
-            "ok",
-            "-",
-            crate::BatchRowTail::new(
-                crate::BatchRowFlags {
+        crate::batch_row::BatchRow {
+            idx: 0,
+            word: "tat",
+            elapsed_ms: 7,
+            status: "ok",
+            signature: "-",
+            tail: crate::batch_row::BatchRowTail::new(
+                crate::batch_row::BatchRowFlags {
                     engine: None,
                     partials: false,
                     guess,
@@ -147,7 +146,8 @@ fn default_writer_remains_byte_identical_with_fixed_elapsed() {
                 },
                 &outcome,
             ),
-        )
+        }
+        .write(&mut output)
         .unwrap();
         assert_eq!(
             output,

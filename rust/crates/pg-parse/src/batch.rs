@@ -4,9 +4,8 @@
 //! scoped thread pool sized by an explicit `max_threads` (not just rayon's global default — the
 //! M9 benchmark matrix needs to run at specific thread counts deliberately).
 //!
-//! This lives in `pg-parse` (not `pg-cli`) because `pg-parse`'s own module doc says it is the
-//! only crate `pg-ffi` and `pg-cli` call — `pg-ffi`'s `hc_parse_batch` FFI entry point (plan
-//! §4.2, M8) needs the identical batch-parallelism engine, not a second copy bolted onto the CLI.
+//! This lives in `pg-parse` (not `pg-cli`) so that every host of the parser can share one
+//! batch-parallelism engine instead of carrying its own.
 //!
 //! ## Stack size
 //! The analysis cascade recurses to the depth of a word's unapplication chain, deep enough to
@@ -27,12 +26,12 @@
 use std::time::{Duration, Instant};
 
 use crate::morpher::Morpher;
-use crate::ParseOutcome;
+use crate::{ParseOptions, ParseOutcome};
 
 /// Stack size for each rayon pool worker thread; matches `pg-cli::main`'s main-thread worker stack, since the same recursion-depth risk applies to pool threads.
 const WORKER_STACK_SIZE: usize = 1 << 30; // 1 GiB
 
-/// A magic sentinel word that panics only when this crate is built with the `test-panic-hook` feature (off by default). Its sole consumer is `pg-ffi`'s abort-safety test, which needs a real panic raised inside a rayon worker thread on this exact production call path to prove `catch_unwind` at the FFI boundary actually catches an unwind crossing a rayon scope. Embedded NUL bytes make it un-typeable by accident and impossible to collide with any real corpus word.
+/// A magic sentinel word that panics only when this crate is built with the `test-panic-hook` feature (off by default). It lets a test raise a real panic inside a rayon worker thread on this exact production call path; no test uses it at present. Embedded NUL bytes make it un-typeable by accident and impossible to collide with any real corpus word.
 #[cfg(feature = "test-panic-hook")]
 pub const TEST_PANIC_WORD: &str = "\u{0}__hc_test_panic_hook__\u{0}";
 
@@ -68,13 +67,15 @@ pub fn hc_parse_batch(
     words: &[String],
     max_threads: usize,
 ) -> Vec<BatchWordOutcome> {
-    hc_parse_batch_notify(morpher, words, max_threads, true, &|_, _| {})
+    let opts = ParseOptions::default();
+    hc_parse_batch_notify(morpher, words, &opts, max_threads, true, &|_, _| {})
 }
 
-/// `hc_parse_batch`, with `done(index, outcome)` called on the worker thread as soon as word `index` of `words` has its outcome, in completion order. `longest_first` keeps the longest-surface-first dispatch; without it words start in input order (one ticket at a time), so early results arrive early for a caller that writes rows in order.
+/// `hc_parse_batch` under `opts`, with `done(index, outcome)` called on the worker thread as soon as word `index` of `words` has its outcome, in completion order. `longest_first` keeps the longest-surface-first dispatch; without it words start in input order (one ticket at a time), so early results arrive early for a caller that writes rows in order.
 pub fn hc_parse_batch_notify(
     morpher: &Morpher,
     words: &[String],
+    opts: &ParseOptions,
     max_threads: usize,
     longest_first: bool,
     done: &(dyn Fn(usize, &BatchWordOutcome) + Sync),
@@ -93,7 +94,7 @@ pub fn hc_parse_batch_notify(
     run_in_ticket_order(&order, max_threads, |orig_idx| {
         test_panic_if_requested(&words[orig_idx]);
         let start = Instant::now();
-        let outcome = morpher.parse_word(&words[orig_idx]);
+        let outcome = morpher.parse_word_opts(&words[orig_idx], opts);
         let elapsed = start.elapsed();
         let finished = BatchWordOutcome { outcome, elapsed };
         done(orig_idx, &finished);

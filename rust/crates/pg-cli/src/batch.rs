@@ -12,6 +12,7 @@ use pg_stats::{StatsProfile, WorkCap};
 
 #[cfg(feature = "alloc-trace")]
 use crate::alloc_trace;
+use crate::batch_row::{BatchRow, BatchRowFlags, BatchRowTail, NOT_PARSED};
 use crate::output_paths::{
     path_key, reject_analysis_path_collisions, reject_frozen_stats_path_collisions, same_path,
 };
@@ -45,91 +46,6 @@ impl BatchParseCounter {
 /// Version 5 removes the `steps` column from `--work-columns`, which now writes only `work_steps`; `--cost-column` writes `work_steps` then `cost`, so the two layouts differ by field count.
 pub(crate) const BATCH_TSV_VERSION: u32 = 5;
 
-/// The columns a `batch` result row carries after `signature`.
-pub(crate) struct BatchRowTail {
-    completion: Option<engine::Completion>,
-    partials: Option<String>,
-    /// `Some(guessed)` only when `--guess` or `--guess=true` was passed, never for a project's own `GuessRoots`.
-    guessed: Option<bool>,
-    /// `Some(work_steps)` only when `--work-columns` was passed.
-    work_steps: Option<usize>,
-    cost: Option<BatchCost>,
-}
-
-enum BatchCost {
-    Measured(u64),
-    TraceInstrumented,
-}
-
-impl BatchRowTail {
-    pub(crate) fn new(flags: BatchRowFlags, outcome: &pg_parse::ParseOutcome) -> Self {
-        Self {
-            completion: flags
-                .engine
-                .map(|engine| engine::Completion::new(engine, outcome)),
-            partials: flags
-                .partials
-                .then(|| serde_json::to_string(&outcome.partials).expect("partial serialization")),
-            guessed: flags.guess.then_some(outcome.guessed),
-            work_steps: (flags.work_columns || flags.cost_column).then_some(outcome.work_steps),
-            cost: flags.cost_column.then(|| {
-                if flags.trace_rejections {
-                    BatchCost::TraceInstrumented
-                } else {
-                    BatchCost::Measured(
-                        outcome
-                            .cost
-                            .expect("--cost-column turned cost measurement on before parsing")
-                            .cost(),
-                    )
-                }
-            }),
-        }
-    }
-}
-
-/// The batch flags that add optional TSV columns.
-#[derive(Clone, Copy)]
-pub(crate) struct BatchRowFlags {
-    pub(crate) engine: Option<engine::Engine>,
-    pub(crate) partials: bool,
-    pub(crate) guess: bool,
-    pub(crate) work_columns: bool,
-    pub(crate) cost_column: bool,
-    pub(crate) trace_rejections: bool,
-}
-
-/// Writes one `idx word elapsed_ms status signature [guessed] [work_steps] [cost]` row; see `docs/formats/batch-tsv.md`.
-pub(crate) fn write_batch_row<W: Write>(
-    w: &mut W,
-    idx: usize,
-    word: &str,
-    elapsed_ms: u128,
-    status: &str,
-    signature: &str,
-    tail: BatchRowTail,
-) -> std::io::Result<()> {
-    write!(w, "{idx}\t{word}\t{elapsed_ms}\t{status}\t{signature}")?;
-    if let Some(guessed) = tail.guessed {
-        write!(w, "\t{guessed}")?;
-    }
-    if let Some(partials) = tail.partials {
-        write!(w, "\t{partials}")?;
-    }
-    if let Some(completion) = tail.completion {
-        write!(w, "\t{}", serde_json::to_string(&completion)?)?;
-    }
-    if let Some(work_steps) = tail.work_steps {
-        write!(w, "\t{work_steps}")?;
-    }
-    match tail.cost {
-        Some(BatchCost::Measured(cost)) => write!(w, "\t{cost}")?,
-        Some(BatchCost::TraceInstrumented) => write!(w, "\t-")?,
-        None => {}
-    }
-    writeln!(w)
-}
-
 pub(crate) fn parse_stats_profile(value: &str) -> Result<StatsProfile, String> {
     match value {
         "full" => Ok(StatsProfile::Full),
@@ -147,29 +63,6 @@ fn parse_partials(value: &str) -> Result<u8, String> {
             "--partials must be between 1 and 3",
         )),
     }
-}
-
-/// The parallel batch dispatch for a run that guesses roots, since `hc_parse_batch` has no `ParseOptions` parameter and so cannot express "guess on"; deliberately simpler than that function's longest-surface-first scheduling, using a plain order-preserving `rayon` `par_iter`.
-fn parse_batch_with_opts(
-    morpher: &Morpher,
-    words: &[String],
-    max_threads: usize,
-    opts: &pg_parse::ParseOptions,
-    parse_counter: &BatchParseCounter,
-    done: &(dyn Fn(usize, &pg_parse::BatchWordOutcome) + Sync),
-) -> Vec<pg_parse::BatchWordOutcome> {
-    parse_batch_in_order(
-        words,
-        max_threads,
-        |_, word| {
-            let start = Instant::now();
-            parse_counter.record();
-            let outcome = morpher.parse_word_opts(word, opts);
-            let elapsed = start.elapsed();
-            pg_parse::BatchWordOutcome { outcome, elapsed }
-        },
-        done,
-    )
 }
 
 /// `done` runs on the worker that parsed word `index`, as soon as its result exists.
@@ -1070,15 +963,15 @@ fn run_batch_impl(
                     alloc_trace::live_bytes(),));
                 alloc_trace::reset_peak();
             }
-            write_batch_row(
-                &mut w,
-                i,
+            BatchRow {
+                idx: i as u128,
                 word,
                 elapsed_ms,
                 status,
-                &signature,
-                BatchRowTail::new(row_flags, &outcome),
-            )
+                signature: &signature,
+                tail: BatchRowTail::new(row_flags, &outcome),
+            }
+            .write(&mut w)
             .map_err(|e| e.to_string())?;
             if let Some(analyses_w) = analyses_w.as_mut() {
                 write_parse_analysis_row_spans(
@@ -1123,7 +1016,7 @@ fn run_batch_impl(
             Err(panic) => std::panic::resume_unwind(panic),
         }
     } else {
-        // Parallel path: hc_parse_batch parallelizes internally and returns results already reindexed to original word order; buffered and written once, no STARTED lines, so --start only skips work with no per-word crash-resume in this mode.
+        // Parallel path: the dispatch returns results already reindexed to original word order; buffered and written once, no STARTED lines, so --start only skips work with no per-word crash-resume in this mode.
         let start = start_idx.min(words.len());
         let remaining = &words[start..];
         let ordered = batch_stream::OrderedRows::new(&mut w, start, flush_each_word);
@@ -1170,7 +1063,6 @@ fn run_batch_impl(
             }
             (stats_results, 0)
         } else {
-            // Without a lexical pattern the guess branch never runs, so `hc_parse_batch` returns the same rows.
             let results = if let Some(trace) = &diagnostic_run {
                 let (results, rows): (Vec<_>, Vec<_>) = parse_batch_in_order(
                     remaining,
@@ -1194,8 +1086,8 @@ fn run_batch_impl(
                 streamed = true;
                 diagnostic_rows = Some(rows.into_iter());
                 results
-            } else if reports_requested {
-                let (results, spans): (Vec<_>, Vec<_>) = parse_batch_in_order(
+            } else if reports_requested || prescreen.skips_any() {
+                let (results, reports): (Vec<_>, Vec<_>) = parse_batch_in_order(
                     remaining,
                     threads,
                     |index, word| {
@@ -1204,14 +1096,14 @@ fn run_batch_impl(
                         }
                         let started = Instant::now();
                         parse_counter.record();
-                        let (outcome, spans) =
+                        let (outcome, reports) =
                             morpher.parse_word_run(word, &opts, &pg_parse::ParseRun::default());
                         (
                             pg_parse::BatchWordOutcome {
                                 outcome,
                                 elapsed: started.elapsed(),
                             },
-                            spans,
+                            reports,
                         )
                     },
                     &|index, (r, _)| stream(index, r),
@@ -1219,36 +1111,23 @@ fn run_batch_impl(
                 .into_iter()
                 .unzip();
                 streamed = true;
-                batch_reports_rows = Some(spans.into_iter());
+                if reports_requested {
+                    batch_reports_rows = Some(reports.into_iter());
+                }
                 results
-            } else if prescreen.skips_any() {
-                // A built screen means the grammar has no lexical pattern, so a plain parse is the whole parse.
-                streamed = true;
-                parse_batch_in_order(
-                    remaining,
-                    threads,
-                    |index, word| {
-                        if prescreen.skips(start + index) {
-                            return not_searched();
-                        }
-                        let started = Instant::now();
-                        parse_counter.record();
-                        let outcome = morpher.parse_word(word);
-                        pg_parse::BatchWordOutcome {
-                            outcome,
-                            elapsed: started.elapsed(),
-                        }
-                    },
-                    &stream,
-                )
-            } else if opts.partials != 0
-                || (opts.guess_root && !morpher.lexical_patterns().is_empty())
-            {
-                streamed = true;
-                parse_batch_with_opts(&morpher, remaining, threads, &opts, parse_counter, &stream)
             } else {
                 streamed = true;
-                pg_parse::hc_parse_batch_notify(&morpher, remaining, threads, false, &stream)
+                pg_parse::hc_parse_batch_notify(
+                    &morpher,
+                    remaining,
+                    &opts,
+                    threads,
+                    false,
+                    &|index, r| {
+                        parse_counter.record();
+                        stream(index, r);
+                    },
+                )
             };
             (results.into_iter().map(Some).collect(), start)
         };
@@ -1300,15 +1179,15 @@ fn run_batch_impl(
         if index < start_idx {
             continue;
         }
-        write_batch_row(
-            &mut w,
-            index,
+        BatchRow {
+            idx: index,
             word,
-            0,
-            batch_stream::NOT_PARSED,
-            "-",
-            BatchRowTail::new(row_flags, &not_searched().outcome),
-        )
+            elapsed_ms: 0,
+            status: NOT_PARSED,
+            signature: "-",
+            tail: BatchRowTail::new(row_flags, &not_searched().outcome),
+        }
+        .write(&mut w)
         .map_err(|e| e.to_string())?;
         if let Some(analyses_w) = analyses_w.as_mut() {
             write_not_parsed_row(analyses_w, index, word, engine).map_err(|e| e.to_string())?;

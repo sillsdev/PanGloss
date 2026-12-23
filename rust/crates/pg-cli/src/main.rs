@@ -83,12 +83,12 @@ mod batch_limit;
 mod batch_query;
 pub(crate) use batch::{
     parse_affecting_env_set_for_cache, parse_batch_in_order, parse_stats_profile, run_batch,
-    run_batch_with_counter, write_batch_row, BatchParseCounter, BatchRowFlags, BatchRowTail,
-    BATCH_TSV_VERSION,
+    run_batch_with_counter, BatchParseCounter, BATCH_TSV_VERSION,
 };
 #[cfg(test)]
 pub(crate) use batch::{run_batch_counted, SERIAL_PARSE_ALT_YIELD};
 mod batch_result_cache;
+mod batch_row;
 mod batch_rules;
 mod batch_screen;
 mod batch_stream;

@@ -3,16 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 
-/// The values of the status field; a tab inside a word shifts the fields and breaks this.
-const STATUSES: [&str; 7] = [
-    "ok",
-    "CAP",
-    "MEMCAP",
-    "TIMEOUT",
-    "SKIPPED",
-    crate::batch_stream::SCREENED,
-    crate::batch_stream::NOT_PARSED,
-];
+use crate::batch_row::{ReadRow, SCREENED, STATUSES};
 
 /// Words per Reading count among `ok` words, and the words left out because they did not finish `ok`.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -36,23 +27,18 @@ fn tally(text: &str, path: &str) -> Result<(Histogram, usize), String> {
     let mut histogram = Histogram::default();
     let mut words = 0;
     for line in text.lines() {
-        let fields: Vec<&str> = line.split('\t').collect();
-        // A `STARTED` sentinel or any shorter line is not a result row.
-        if fields.len() < 5 {
+        let Some(row) = ReadRow::read(line, &STATUSES).map_err(|e| format!("{path}: {e}"))? else {
             continue;
-        }
-        if !STATUSES.contains(&fields[3]) {
-            return Err(format!("{path}: a row has an unexpected shape"));
-        }
+        };
         words += 1;
         // A screened word has no reading, which the screen proved without a parse.
-        if fields[3] == "ok" || fields[3] == crate::batch_stream::SCREENED {
+        if row.status == "ok" || row.status == SCREENED {
             *histogram
                 .by_readings
-                .entry(reading_count(fields[4]))
+                .entry(reading_count(row.signature))
                 .or_default() += 1;
         } else {
-            *histogram.not_ok.entry(fields[3].to_string()).or_default() += 1;
+            *histogram.not_ok.entry(row.status.to_string()).or_default() += 1;
         }
     }
     if words == 0 {

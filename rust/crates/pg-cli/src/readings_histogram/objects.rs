@@ -6,6 +6,8 @@ use pg_grammar::model::Grammar;
 use pg_grammar::stats_identity::StatsIdentityCatalog;
 use pg_parse::pins::{build_morpheme_owners, MorphemeOwner};
 
+use crate::batch_row::ReadRow;
+
 /// Words listed in full when `--limit` is not given.
 pub(super) const DEFAULT_LIMIT: usize = 100;
 
@@ -163,13 +165,12 @@ pub(super) fn facts(text: &str, resolver: &Resolver, limit: usize) -> Facts {
         words: Vec::new(),
     };
     for line in text.lines() {
-        let fields: Vec<&str> = line.split('\t').collect();
-        if fields.len() < 5 || fields[3] != "ok" {
+        let Ok(Some(row)) = ReadRow::read(line, &["ok"]) else {
             continue;
-        }
+        };
         // The `guessed` column exists only under `--guess`; any other field at index 5 is not it.
-        let guessed = fields.get(5) == Some(&"true");
-        let readings = readings_of(fields[4]);
+        let guessed = row.tail.first() == Some(&"true");
+        let readings = readings_of(row.signature);
         for reading in &readings {
             *out.shapes
                 .entry(shape(resolver, reading, guessed))
@@ -188,8 +189,8 @@ pub(super) fn facts(text: &str, resolver: &Resolver, limit: usize) -> Facts {
                 })
                 .collect();
             out.words.push(serde_json::json!({
-                "index": fields[0].parse::<u64>().ok(),
-                "word": fields[1],
+                "index": row.idx.parse::<u64>().ok(),
+                "word": row.word,
                 "readings": listed,
             }));
         }

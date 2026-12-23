@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use pg_parse::BatchWordOutcome;
 use pg_service::ops::parse::ParseStatus;
 
-use super::{write_batch_row, BatchRowFlags, BatchRowTail};
+use crate::batch_row::{BatchRow, BatchRowFlags, BatchRowTail, SCREENED};
 
 /// The words by outcome that the closing `batch complete` line reports.
 #[derive(Default)]
@@ -150,26 +150,20 @@ pub(super) fn record(
     let mut tally = BatchCounts::default();
     let (status, signature, note) = classify(&r.outcome, screened, index, word, &mut tally);
     let mut row = Vec::new();
-    write_batch_row(
-        &mut row,
-        index,
+    BatchRow {
+        idx: index as u128,
         word,
-        r.elapsed.as_millis(),
+        elapsed_ms: r.elapsed.as_millis(),
         status,
-        &signature,
-        BatchRowTail::new(flags, &r.outcome),
-    )
+        signature: &signature,
+        tail: BatchRowTail::new(flags, &r.outcome),
+    }
+    .write(&mut row)
     .expect("a row formats into memory");
     rows.state().counts.add(&tally);
     rows.insert(index, row);
     note
 }
-
-/// The status of a word `--screen-first skip` did not parse.
-pub(crate) const SCREENED: &str = "SCREENED";
-
-/// The status of a word past the `--max-words` limit.
-pub(crate) const NOT_PARSED: &str = "NOTPARSED";
 
 /// The row's status and signature columns, and the stderr line a timeout or cap earns; counts the word in `tally`, except a screened word, which was not parsed.
 pub(super) fn classify(

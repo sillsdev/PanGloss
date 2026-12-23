@@ -3,13 +3,12 @@
 use std::collections::BTreeMap;
 use std::fs;
 
+use crate::batch_row::{ReadRow, COST_STATUSES};
+
 /// A change this large, in percent, reads as better or worse.
 const CLEAR_PERCENT: f64 = 5.0;
 /// A change this large, in percent, reads as probably better or worse.
 const PROBABLE_PERCENT: f64 = 2.0;
-
-/// The values of the status field; a tab inside a word shifts the fields and breaks this.
-const STATUSES: [&str; 5] = ["ok", "CAP", "MEMCAP", "TIMEOUT", "SKIPPED"];
 
 #[derive(Debug, PartialEq, Eq)]
 struct Row {
@@ -21,41 +20,37 @@ struct Row {
 
 /// A cost row is the five result fields, an optional `guessed`, then `work_steps` and `cost`: `--cost-column` always writes `work_steps` too, so a lone `--work-columns` run cannot be mistaken for it. A `STARTED` sentinel is not a row.
 fn parse_row(line: &str) -> Result<Option<(usize, Row)>, String> {
-    let fields: Vec<&str> = line.split('\t').collect();
-    if fields.len() < 5 {
+    let Some(row) = ReadRow::read(line, COST_STATUSES)? else {
         return Ok(None);
-    }
-    if !STATUSES.contains(&fields[3]) {
-        return Err("a row has an unexpected shape".into());
-    }
-    let guessed = usize::from(matches!(fields.get(5), Some(&"true") | Some(&"false")));
+    };
+    let guessed = usize::from(matches!(row.tail.first(), Some(&"true") | Some(&"false")));
     let partials = usize::from(
-        fields
-            .get(5 + guessed)
+        row.tail
+            .get(guessed)
             .is_some_and(|field| field.starts_with('[')),
     );
     if partials != 0 {
-        serde_json::from_str::<Vec<serde_json::Value>>(fields[5 + guessed])
+        serde_json::from_str::<Vec<serde_json::Value>>(row.tail[guessed])
             .map_err(|_| "a row has invalid partials JSON".to_string())?;
     }
-    if fields.len() - 5 - guessed - partials != 2 {
+    if row.tail.len() - guessed - partials != 2 {
         return Err(crate::cli_error::missing_prerequisite(
             "a row has no cost column; rerun `batch` with --cost-column",
             Some("rerun `batch` with --cost-column"),
         ));
     }
-    let idx = fields[0]
+    let idx = row
+        .idx
         .parse()
-        .map_err(|_| format!("invalid word index {:?}", fields[0]))?;
-    let cost = fields[fields.len() - 1]
-        .parse()
-        .map_err(|_| format!("invalid cost {:?}", fields[fields.len() - 1]))?;
+        .map_err(|_| format!("invalid word index {:?}", row.idx))?;
+    let last = row.tail[row.tail.len() - 1];
+    let cost = last.parse().map_err(|_| format!("invalid cost {last:?}"))?;
     Ok(Some((
         idx,
         Row {
-            word: fields[1].to_string(),
-            status: fields[3].to_string(),
-            signature: fields[4].to_string(),
+            word: row.word.to_string(),
+            status: row.status.to_string(),
+            signature: row.signature.to_string(),
             cost,
         },
     )))
