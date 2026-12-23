@@ -947,7 +947,6 @@ name = "pg-ffi"
 version = "0.49.0"
 dependencies = [
  "cc",
- "pg-analyzer",
  "pg-conformance-fixtures",
  "pg-grammar",
  "pg-lexicon",
@@ -1298,7 +1297,6 @@ version = "0.49.0"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
- "pg-analyzer",
  "pg-conformance-fixtures",
  "pg-grammar",
  "pg-health",
