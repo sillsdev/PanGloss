@@ -264,7 +264,6 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--work-columns"
         | "--cost-column"
         | "--no-flush"
-        | "--phase-marks"
         | "--cache-pack"
         | "--stats-compact"
         | "--append"
@@ -297,7 +296,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--partials"
         | "--start"
         | "--remove-redundant-deletion-unapplications" => at(d, Experimental),
-        "--no-flush" | "--phase-marks" | "--cost-column" => at(d, Experimental),
+        "--no-flush" | "--cost-column" => at(d, Experimental),
         _ => d,
     })
 }

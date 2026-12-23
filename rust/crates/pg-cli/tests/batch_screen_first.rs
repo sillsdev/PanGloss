@@ -284,7 +284,6 @@ fn flags_whose_output_needs_the_parse_are_refused_by_name() {
             "--result-cache",
         ),
         (vec!["--cost-column"], "--cost-column"),
-        (vec!["--threads", "1", "--phase-marks"], "--phase-marks"),
         (vec!["--work-columns"], "--work-columns"),
         (
             vec!["--remove-redundant-deletion-unapplications=false"],
