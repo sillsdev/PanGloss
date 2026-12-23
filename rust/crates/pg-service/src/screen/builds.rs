@@ -14,7 +14,9 @@ use std::time::Duration;
 use pg_cascade::{CascadeLayers, Interrupt, InterruptReason};
 use pg_grammar::model::Grammar;
 
-use super::{BuildLimits, ScreenSession};
+use super::{BuildLimits, ScreenSession, StageChoice};
+#[cfg(not(target_arch = "wasm32"))]
+use super::{BuildMeter, StageStatus, STAGE_PAYS_WORDS};
 
 /// How often a waiting request looks at its own interrupt; the end of a build wakes it at once.
 const POLL: Duration = Duration::from_millis(5);
@@ -69,7 +71,13 @@ pub(crate) struct ScreenBuilds {
     has_preloaded: AtomicBool,
     /// Whether the build adds the template stage; set before the first build, default off.
     #[cfg(not(target_arch = "wasm32"))]
-    template_stage: AtomicBool,
+    template_stage: Mutex<StageChoice>,
+    /// The plain cascade the template stage is built over; set only on the builds in `staged`.
+    #[cfg(not(target_arch = "wasm32"))]
+    stage_over: Option<Arc<CascadeLayers>>,
+    /// The second screen with the template stage, for long lists on a session whose own screen is plain; or why there is none.
+    #[cfg(not(target_arch = "wasm32"))]
+    staged: OnceLock<Result<Arc<ScreenBuilds>, StageStatus>>,
     /// Explicit opt-in disk cache for compiled `CascadeLayers`; set before the first build.
     #[cfg(not(target_arch = "wasm32"))]
     cascade_cache: Mutex<Option<super::CascadeCacheConfig>>,
@@ -133,7 +141,11 @@ impl ScreenBuilds {
             preloaded: Mutex::new(preloaded),
             has_preloaded: AtomicBool::new(has_preloaded),
             #[cfg(not(target_arch = "wasm32"))]
-            template_stage: AtomicBool::new(false),
+            template_stage: Mutex::new(StageChoice::Off),
+            #[cfg(not(target_arch = "wasm32"))]
+            stage_over: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            staged: OnceLock::new(),
             #[cfg(not(target_arch = "wasm32"))]
             cascade_cache: Mutex::new(None),
             prebuild_failure: Mutex::new(None),
@@ -161,10 +173,10 @@ impl ScreenBuilds {
         self.screen.bytes
     }
 
-    /// Asks the next build to add the template stage; a build already started is unchanged.
+    /// Tells the next build whether to add the template stage; a build already started is unchanged.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn use_template_stage(&self) {
-        self.template_stage.store(true, Ordering::Relaxed);
+    pub(crate) fn use_template_stage(&self, choice: StageChoice) {
+        *lock(&self.template_stage) = choice;
     }
 
     /// Enables explicit opt-in disk caching of compiled `CascadeLayers`; a build already started is unchanged.
@@ -176,6 +188,65 @@ impl ScreenBuilds {
     /// Stops every build in progress at its next poll; nothing starts after.
     pub(crate) fn close(&self) {
         self.closed.store(true, Ordering::Relaxed);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(Ok(staged)) = self.staged.get() {
+            staged.close();
+        }
+    }
+
+    /// The screen for `words` words and how the stage stands: plain, or a second screen with the stage when that pays.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn get_for_words<'a>(
+        self: &'a Arc<Self>,
+        words: usize,
+        interrupt: &Interrupt,
+    ) -> Result<(&'a ScreenSession, StageStatus), ScreenWaitError> {
+        let plain = self.get(interrupt)?;
+        if let (StageStatus::Off, None, false, Some(analyzer)) = (
+            plain.template_stage(),
+            plain.refusal(),
+            self.has_preloaded.load(Ordering::Relaxed),
+            &plain.analyzer,
+        ) {
+            let staged = self
+                .staged
+                .get_or_init(|| self.staged_builds(Arc::clone(analyzer)));
+            return match staged {
+                Err(why) => Ok((plain, why.clone())),
+                Ok(_) if words < STAGE_PAYS_WORDS => Ok((plain, StageStatus::FewWords)),
+                Ok(staged) => {
+                    let screen = staged.get(interrupt)?;
+                    Ok((screen, screen.template_stage().clone()))
+                }
+            };
+        }
+        Ok((plain, plain.template_stage().clone()))
+    }
+
+    /// The unstarted builds of the stage over `analyzer`, or why the grammar has no stage.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn staged_builds(&self, analyzer: Arc<CascadeLayers>) -> Result<Arc<Self>, StageStatus> {
+        let bytes = self.screen.bytes;
+        let mut meter = BuildMeter::new(bytes, BuildMeter::default_limits().limits().1);
+        match ScreenSession::stage_need(&self.grammar, &mut meter) {
+            Ok(StageStatus::Built) => {}
+            Ok(why) => return Err(why),
+            Err(reason) => unreachable!("a meter with no interrupt stopped: {reason:?}"),
+        }
+        Ok(Arc::new(ScreenBuilds {
+            grammar: Arc::clone(&self.grammar),
+            screen: Slot::new(bytes),
+            closed: AtomicBool::new(self.closed.load(Ordering::Relaxed)),
+            preloaded: Mutex::new(None),
+            has_preloaded: AtomicBool::new(false),
+            template_stage: Mutex::new(StageChoice::On),
+            stage_over: Some(analyzer),
+            staged: OnceLock::new(),
+            cascade_cache: Mutex::new(None),
+            prebuild_failure: Mutex::new(None),
+            #[cfg(test)]
+            probe: tests::Probe::default(),
+        }))
     }
 
     /// Starts the build now if none has started, and does not wait for it. A host calls this when it opens a grammar so
@@ -382,19 +453,20 @@ impl ScreenBuilds {
     ) -> Result<ScreenSession, InterruptReason> {
         #[cfg(not(target_arch = "wasm32"))]
         let cache = lock(&self.cascade_cache).clone();
-        ScreenSession::build_within(
-            Arc::clone(&self.grammar),
-            BuildLimits {
-                bytes,
-                interrupt,
-                template_stage: self
-                    .template_stage
-                    .load(Ordering::Relaxed)
-                    .then(pg_foma::cascade_intersect::TemplateStage::default),
-                #[cfg(not(target_arch = "wasm32"))]
-                cache,
-            },
-        )
+        let limits = BuildLimits {
+            bytes,
+            interrupt,
+            template_stage: *lock(&self.template_stage),
+            #[cfg(not(target_arch = "wasm32"))]
+            cache,
+        };
+        let grammar = Arc::clone(&self.grammar);
+        match &self.stage_over {
+            Some(analyzer) => {
+                ScreenSession::build_stage_over(grammar, Arc::clone(analyzer), limits)
+            }
+            None => ScreenSession::build_within(grammar, limits),
+        }
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -421,8 +493,7 @@ impl ScreenBuilds {
                     BuildLimits {
                         bytes: slot.bytes,
                         interrupt,
-                        #[cfg(not(target_arch = "wasm32"))]
-                        template_stage: None,
+                        template_stage: StageChoice::Off,
                         #[cfg(not(target_arch = "wasm32"))]
                         cache: None,
                     },

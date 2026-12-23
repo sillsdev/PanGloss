@@ -70,20 +70,27 @@ version. It does not depend on thread count, machine or load. `cost` repeats exa
 ## Screen first
 
 `--screen-first skip|check` (native builds; a host checks `--describe` for the flag under `batch`)
-builds the plain screen ([screen.md](screen.md)) from the grammar the parser uses, `--without` applied,
+builds the screen ([screen.md](screen.md)) from the grammar the parser uses, `--without` applied,
 and screens the word list before the first row is written. A word is rejected only on a definite `no`.
-`undecided`, a step cap, and an unsegmentable word are parsed as usual. A screen that is refused or
+It adds the [template stage](screen.md) when that pays: when the run may parse 800 words or more (the words from
+`--start` on, at most `--max-words`). The stage rejects more words and never one
+with an analysis. `undecided`, a step cap, and an unsegmentable word are parsed as usual. A screen that is refused or
 fails to build writes one `warning: --screen-first: ...` line on stderr and every word is parsed.
 
 - `skip`: a rejected word is not parsed. Its row has status `SCREENED`, signature `-` (the signature of
   a word with no analysis) and `elapsed_ms` 0. `--analyses` writes the row of a parse that found nothing plus `"screened":true`, which no other row has, and
   `--query-fields` reports `failure` `noParse`. Every other word's row is the row a run without the flag
-  writes, elapsed time aside. stderr ends with `SCREENFIRST<TAB>mode=skip<TAB>words=N<TAB>screened=S`.
+  writes, elapsed time aside. stderr ends with
+  `SCREENFIRST<TAB>mode=skip<TAB>words=N<TAB>screened=S<TAB>template_stage=T`.
 - `check`: every word is parsed and the output files are those of a run without the flag. stderr reports
-  `SCREENFIRST<TAB>mode=check<TAB>words=N<TAB>rejected=R<TAB>wrong=W`, then one
+  `SCREENFIRST<TAB>mode=check<TAB>words=N<TAB>rejected=R<TAB>wrong=W<TAB>template_stage=T`, then one
   `SCREENFIRST_WRONG_NO<TAB>idx<TAB>word` line for each rejected word that has an analysis. When `W` is
   not 0 the files are written and the run exits 1 with `internal`, naming the first such word. That is a
   screen bug.
+
+`T` names the stage and the reason: `built (800 words or more)`, `none (fewer than 800 words)`, `none`,
+`none (vacuous)` or `none (short templates)` (the grammar has no template the stage would help with), the code that refused the
+stage, or `no screen` after the warning above.
 
 `--cache-dir <dir>` (only with `--screen-first`) is the layer cache of `screen --cache-dir`, shared with it
 ([screen.md](screen.md)).

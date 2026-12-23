@@ -1090,6 +1090,22 @@ impl Session {
         self.grammars[slot_idx].screens.get(interrupt)
     }
 
+    /// The screen for a list of `words` words, with the template stage when that pays, and how the stage stands.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn screen_for_words(
+        &self,
+        slot_idx: usize,
+        words: usize,
+        interrupt: &pg_cascade::Interrupt,
+    ) -> Result<
+        (&crate::screen::ScreenSession, crate::screen::StageStatus),
+        crate::screen::ScreenWaitError,
+    > {
+        self.grammars[slot_idx]
+            .screens
+            .get_for_words(words, interrupt)
+    }
+
     pub(crate) fn screen_now_of(
         &self,
         slot_idx: usize,
@@ -1111,11 +1127,11 @@ impl Session {
         }
     }
 
-    /// Makes every grammar's screen build add the template stage (`screen --template-stage on`).
+    /// Tells every grammar's screen build whether to add the template stage. Call before the first `screen`.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn use_template_stage(&self) {
+    pub fn use_template_stage(&self, choice: crate::screen::StageChoice) {
         for slot in &self.grammars {
-            slot.screens.use_template_stage();
+            slot.screens.use_template_stage(choice);
         }
     }
 

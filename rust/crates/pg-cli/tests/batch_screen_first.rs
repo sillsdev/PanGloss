@@ -377,6 +377,91 @@ fn a_cache_dir_is_written_and_read_back_with_the_same_rows() {
     assert_eq!(cold, warm);
 }
 
+/// One template of three optional suffix slots; `task` fills them out of order and has no analysis.
+const STAGE_GRAMMAR: &str =
+    include_str!("../../pg-service/tests/data/screen-template-stage-grammar.xml");
+
+fn stage_words(count: usize) -> String {
+    (0..count)
+        .map(|i| ["taks\n", "task\n", "ta\n"][i % 3])
+        .collect()
+}
+
+/// Everything a run says of each word but `SCREENED`, which stands for a parse that found nothing.
+fn signatures(rows: &[Vec<String>]) -> Vec<&str> {
+    rows.iter().map(|r| r[4].as_str()).collect()
+}
+
+#[test]
+fn the_template_stage_is_used_from_800_words_on_and_no_analysis_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    for (count, screened, stage) in [
+        (799, 0, "none (fewer than 800 words)"),
+        (800, 267, "built (800 words or more)"),
+    ] {
+        let words = stage_words(count);
+        let (plain, _) = ok(dir.path(), STAGE_GRAMMAR, &words, &[]);
+        let skip = ["--screen-first", "skip"];
+        let (first, err) = ok(dir.path(), STAGE_GRAMMAR, &words, &skip);
+        assert_eq!(signatures(&plain), signatures(&first));
+        assert!(
+            err.contains(&format!(
+                "SCREENFIRST\tmode=skip\twords={count}\tscreened={screened}\ttemplate_stage={stage}\n"
+            )),
+            "{err}"
+        );
+        let check = ["--screen-first", "check"];
+        let (checked, err) = ok(dir.path(), STAGE_GRAMMAR, &words, &check);
+        assert_eq!(plain, checked);
+        assert!(
+            err.contains(&format!(
+                "rejected={screened}\twrong=0\ttemplate_stage={stage}\n"
+            )),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn only_the_words_a_run_may_parse_count_toward_the_template_stage() {
+    let dir = tempfile::tempdir().unwrap();
+    let words = stage_words(900);
+    for limit in [["--start", "101"], ["--max-words", "799"]] {
+        let mut args = vec!["--screen-first", "skip"];
+        args.extend(limit);
+        let (_, err) = ok(dir.path(), STAGE_GRAMMAR, &words, &args);
+        assert!(
+            err.contains("\ttemplate_stage=none (fewer than 800 words)\n"),
+            "{limit:?}: {err}"
+        );
+    }
+}
+
+#[test]
+fn a_short_list_stays_plain_when_the_stage_is_in_the_cache_dir() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let flags = [
+        "--screen-first",
+        "skip",
+        "--cache-dir",
+        cache.to_str().unwrap(),
+    ];
+    let long = stage_words(800);
+    let (cold, _) = ok(dir.path(), STAGE_GRAMMAR, &long, &flags);
+    let (warm, err) = ok(dir.path(), STAGE_GRAMMAR, &long, &flags);
+    assert_eq!(cold, warm);
+    assert!(
+        err.contains("\ttemplate_stage=built (800 words or more)\n"),
+        "{err}"
+    );
+    let (_, err) = ok(dir.path(), STAGE_GRAMMAR, &stage_words(3), &flags);
+    assert!(
+        err.contains("\ttemplate_stage=none (fewer than 800 words)\n"),
+        "{err}"
+    );
+}
+
 #[test]
 fn readings_histogram_counts_a_screened_word_as_no_reading() {
     let dir = tempfile::tempdir().unwrap();
@@ -478,7 +563,7 @@ fn a_screened_word_does_not_count_toward_the_limit() {
             "{err}"
         );
         assert!(
-            err.contains("SCREENFIRST\tmode=skip\twords=3\tscreened=1\n"),
+            err.contains("SCREENFIRST\tmode=skip\twords=3\tscreened=1\ttemplate_stage=none\n"),
             "{err}"
         );
         assert!(

@@ -115,6 +115,8 @@ pub(crate) struct Prescreen {
     cut: usize,
     /// True where the screen answered `no`.
     rejected: Vec<bool>,
+    /// Which stage the screen used and why; `None` when no screen was built.
+    stage: Option<String>,
     wrong: Mutex<Vec<(usize, String)>>,
 }
 
@@ -169,16 +171,17 @@ impl Prescreen {
         };
         let rejected = self.rejected.iter().filter(|r| **r).count();
         let words = self.words;
+        let stage = self.stage.as_deref().unwrap_or("no screen");
         if mode == Mode::Skip {
             crate::grammar_health::echo_note(&format!(
-                "SCREENFIRST\tmode=skip\twords={words}\tscreened={rejected}"
+                "SCREENFIRST\tmode=skip\twords={words}\tscreened={rejected}\ttemplate_stage={stage}"
             ));
             return Ok(());
         }
         let mut wrong = self.wrong.lock().unwrap_or_else(PoisonError::into_inner);
         wrong.sort();
         crate::grammar_health::echo_note(&format!(
-            "SCREENFIRST\tmode=check\twords={words}\trejected={rejected}\twrong={}",
+            "SCREENFIRST\tmode=check\twords={words}\trejected={rejected}\twrong={}\ttemplate_stage={stage}",
             wrong.len()
         ));
         for (index, word) in wrong.iter() {
@@ -213,13 +216,17 @@ pub(crate) fn prescreen(
     start: usize,
     limit: Option<usize>,
 ) -> Prescreen {
-    let (mut rejected, cut) = match screen_words(build, words, start, limit) {
+    let (mut rejected, cut, stage) = match screen_words(build, words, start, limit) {
         Ok(screened) => screened,
         Err(why) => {
             crate::grammar_health::echo_note(&format!(
                 "warning: --screen-first: the screen could not be built ({why}); every word is parsed"
             ));
-            (Vec::new(), Prescreen::unscreened(words.len(), limit).cut)
+            (
+                Vec::new(),
+                Prescreen::unscreened(words.len(), limit).cut,
+                None,
+            )
         }
     };
     rejected.truncate(cut);
@@ -229,6 +236,7 @@ pub(crate) fn prescreen(
         words: cut.saturating_sub(start),
         cut,
         rejected,
+        stage,
         wrong: Mutex::default(),
     }
 }
@@ -236,14 +244,14 @@ pub(crate) fn prescreen(
 /// The least a limited run screens in its first block, so that a small limit does not screen word by word.
 const SCREEN_BLOCK: usize = 1024;
 
-/// The screen's `no` for each word, and the index of the first word past the limit.
+/// The screen's `no` for each word, the index of the first word past the limit, and how the template stage stood.
 fn screen_words(
     build: Build<'_>,
     words: &[String],
     start: usize,
     limit: Option<usize>,
-) -> Result<(Vec<bool>, usize), String> {
-    use pg_service::screen::{Verdict, Word};
+) -> Result<(Vec<bool>, usize, Option<String>), String> {
+    use pg_service::screen::{StageChoice, StageStatus, Verdict, Word, STAGE_PAYS_WORDS};
     use pg_service::{GrammarSource, LoadReport, Session};
 
     let session = Session::open(
@@ -263,6 +271,9 @@ fn screen_words(
             crate::screen_cmd::use_screen_cache(&session, dir, before);
         }
     }
+    let left = words.len().saturating_sub(start);
+    let to_parse = limit.map_or(left, |n| n.min(left));
+    session.use_template_stage(StageChoice::ForWords(to_parse));
     let screen = session
         .screen(&pg_cascade::Interrupt::never())
         .map_err(|e| format!("{e:?}"))?;
@@ -270,6 +281,10 @@ fn screen_words(
     if let Some(refusal) = screen.refusal() {
         return Err(format!("{}: {}", refusal.code, refusal.detail));
     }
+    let stage = Some(match screen.template_stage() {
+        StageStatus::Built => format!("built ({STAGE_PAYS_WORDS} words or more)"),
+        other => other.code().to_string(),
+    });
     let mut rejected = vec![false; words.len()];
     let mut from = if limit.is_some() { 0 } else { start };
     let mut waiting = 0;
@@ -303,13 +318,13 @@ fn screen_words(
             for (index, no) in rejected.iter().enumerate().take(to).skip(from) {
                 waiting += usize::from(!no);
                 if waiting == limit {
-                    return Ok((rejected, index + 1));
+                    return Ok((rejected, index + 1, stage));
                 }
             }
         }
         from = to;
     }
-    Ok((rejected, words.len()))
+    Ok((rejected, words.len(), stage))
 }
 
 #[cfg(test)]

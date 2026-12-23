@@ -373,7 +373,7 @@ fn screen_inner(
         LoadReport::default(),
     );
     if template_stage {
-        session.use_template_stage();
+        session.use_template_stage(pg_service::screen::StageChoice::On);
     }
     if let (Some(dir), Some(before)) = (cache_dir, before_cache_digest) {
         let current = fs::read(grammar_path)
