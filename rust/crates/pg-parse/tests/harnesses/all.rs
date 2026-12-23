@@ -77,6 +77,8 @@ mod early_root_lookup_gate;
 mod edge_prefilter_gate;
 #[path = "../environment_empty_match.rs"]
 mod environment_empty_match;
+#[path = "../environment_widened_segment.rs"]
+mod environment_widened_segment;
 #[path = "../exact_analysis_fs_recall.rs"]
 mod exact_analysis_fs_recall;
 #[path = "../featureless_modify_from_input.rs"]

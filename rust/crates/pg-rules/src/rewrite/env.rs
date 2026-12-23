@@ -309,10 +309,12 @@ fn try_compile_env_impl(
     } else {
         env
     };
+    // Only analysis strips boundaries, and C# matches its environments nondeterministically: a determinized arc's negated conditions reject a segment analysis has widened.
     let bridge = PatternBridge::new(g)
         .with_table(table_id)
         .with_extra_classes(extra_classes)
-        .id_lane(id_lane);
+        .id_lane(id_lane)
+        .deterministic(!strip_boundaries);
     let bridge = if engine_target {
         bridge.strrep(true)
     } else {
