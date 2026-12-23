@@ -480,11 +480,17 @@ fn an_in_place_mutation_is_nested_so_it_is_null_not_guessed() {
     assert_eq!(case.got("ABLAUT"), Got::Null("nested_morph", None));
 }
 
+/// `(fixture label, word)` whose whole root deletes, so the root's runs are empty though the surface is not.
+const WHOLE_ROOT_DELETED: &[(&str, &str)] =
+    &[("machine:edge-cases/deletion-cells-template-triggers", "m")];
+
 /// On every fixture word with a plain seed, every derivation's spans tile its surface exactly once.
 #[test]
 fn spans_tile_the_surface_on_every_fixture_with_expected_surfaces() {
     let mut surfaces = 0;
     let mut analyses = 0;
+    let mut met = std::collections::BTreeSet::new();
+    let mut wrong_roots = std::collections::BTreeSet::new();
     for fixture in
         pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
     {
@@ -515,13 +521,25 @@ fn spans_tile_the_surface_on_every_fixture_with_expected_surfaces() {
                         for analysis in &surface.morph_spans {
                             analyses += 1;
                             let root = &analysis.spans.morphemes[0];
-                            assert!(
-                                root.spans.as_ref().is_none_or(|runs| !runs.is_empty())
-                                    || surface.surface.is_empty(),
-                                "{}: {}: a root with material on the surface reported empty spans",
-                                fixture.label(),
-                                entry.word
-                            );
+                            let label = fixture.label();
+                            let empty = root.spans.as_ref().map(|runs| runs.is_empty());
+                            let listed = WHOLE_ROOT_DELETED
+                                .iter()
+                                .position(|&(l, w)| l == label && w == entry.word);
+                            if let Some(case) = listed {
+                                met.insert(case);
+                                if empty != Some(true) {
+                                    wrong_roots.insert(format!(
+                                        "{label}: {}: listed as deleting its whole root, but the root has no empty spans",
+                                        entry.word
+                                    ));
+                                }
+                            } else if empty == Some(true) && !surface.surface.is_empty() {
+                                wrong_roots.insert(format!(
+                                    "{label}: {}: a root with material on the surface reported empty spans",
+                                    entry.word
+                                ));
+                            }
                             check_tiling(surface, &analysis.spans);
                             check_cuts(&g, &surface.surface, &analysis.spans);
                         }
@@ -530,6 +548,12 @@ fn spans_tile_the_surface_on_every_fixture_with_expected_surfaces() {
             }
         }
     }
+    assert!(wrong_roots.is_empty(), "{wrong_roots:#?}");
+    assert_eq!(
+        met.len(),
+        WHOLE_ROOT_DELETED.len(),
+        "a WHOLE_ROOT_DELETED word was never met"
+    );
     assert!(
         surfaces > 1000,
         "expected a large sweep, saw {surfaces} surfaces"

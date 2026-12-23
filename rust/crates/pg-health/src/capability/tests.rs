@@ -40,22 +40,6 @@ fn proposal_recall_cause_wire_names_are_stable() {
             "recursive_compound_spelling",
         ),
         (
-            ProposalRecallGap::CompoundBoundarySpelling,
-            "compound_boundary_spelling",
-        ),
-        (
-            ProposalRecallGap::CompoundJunctionTokenization,
-            "compound_junction_tokenization",
-        ),
-        (
-            ProposalRecallGap::SingletonRootBoundary,
-            "singleton_root_boundary",
-        ),
-        (
-            ProposalRecallGap::CompoundJunctionPhonology,
-            "compound_junction_phonology",
-        ),
-        (
             ProposalRecallGap::MetathesisAcrossMorphs,
             "metathesis_across_morphs",
         ),
