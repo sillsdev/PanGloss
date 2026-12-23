@@ -114,13 +114,13 @@ Test-Case '[full-ci] in the title or the full-ci label opts a pull request in, w
     Assert-True ($ci -match 'defer_reason: \$\{\{ steps\.filter\.outputs\.defer_reason \}\}') 'changes job must expose defer_reason output'
 }
 
-Test-Case 'a default pull request runs lint only; full-ci and the merge queue keep every job' -LinuxOnly 'runs the workflow shell' {
+Test-Case 'a default pull request runs lint and the script tests only; full-ci and the merge queue keep every job' -LinuxOnly 'runs the workflow shell' {
     $ci = Get-Content -Raw (Join-Path $PSScriptRoot '../../../.github/workflows/rust-ci.yml')
     Assert-True ($ci -match '(?ms)^( +defer_reason=""\r?\n.*?)^ +\{\r?\n +echo "code=') 'the deferral step'
     $step = $Matches[1]
     $jobs = 'lint', 'test', 'fst', 'conformance', 'containment', 'wasm', 'windows', 'scripts'
     $script = "set -euo pipefail`nGITHUB_STEP_SUMMARY=/dev/null`n$(($jobs | ForEach-Object { "$_=true" }) -join "`n")`n$step`necho $(($jobs | ForEach-Object { "`$$_" }) -join ' ')"
-    foreach ($case in @('pull_request false true false false false false false false false', 'pull_request true true true true true true true true true', 'merge_group true true true true true true true true true')) {
+    foreach ($case in @('pull_request false true false false false false false false true', 'pull_request true true true true true true true true true', 'merge_group true true true true true true true true true')) {
         $event, $fullCi, $expected = $case -split ' ', 3
         $got = "EVENT=$event`nfull_ci=$fullCi`n$script" | bash
         Assert-Equal $expected "$got" "$event with full_ci=$fullCi"

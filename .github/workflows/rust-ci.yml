@@ -31,13 +31,13 @@ concurrency:
 jobs:
   # Decides whether the diff holds anything beyond docs, and whether a pull request opted into full CI.
   # A skipped job reports success to branch protection, so the jobs below skip on their `changes` output (on a default
-  # pull request everything but lint defers to `merge_group`) instead of the workflow using `paths-ignore`
+  # pull request everything but lint and the script tests defers to `merge_group`) instead of the workflow using `paths-ignore`
   # (a workflow that never starts leaves its required checks pending forever).
   # Fail closed: a skipped job counts as passing, so every required job below runs in full when this job
   # fails or is cancelled (its result is not `success` and not the draft `skipped`). Only a draft pull request
   # (changes skipped) skips everything. A docs-only diff skips the Rust jobs in a pull request AND in the merge
   # queue (rule `docs-only` in rust/tools/ci-preflight.py, which logs the rule and matched paths behind each skip;
-  # nightly.yml runs the full suite on main as the net). A default non-draft pull request runs lint only; every
+  # nightly.yml runs the full suite on main as the net). A default non-draft pull request runs lint, and the Linux script tests when `scripts` selects them; every
   # other job runs in the merge queue, or on the pull request when `[full-ci]` is in its title or it has the
   # `full-ci` label. If the file list is unavailable the queue runs everything.
   changes:
@@ -224,10 +224,10 @@ jobs:
           fi
           defer_reason=""
           if [[ "$EVENT" == pull_request && "$full_ci" != true ]]; then
-            if [[ "$test $fst $conformance $containment $wasm $windows $scripts" == *true* ]]; then
+            if [[ "$test $fst $conformance $containment $wasm $windows" == *true* ]]; then
               defer_reason="deferred to merge_group; add [full-ci] in title or full-ci label before pushing to run on PR"
               {
-                echo "PR fast gate (\`full_ci=false\`): lint only ($defer_reason)"
+                echo "PR fast gate (\`full_ci=false\`): lint and script tests only ($defer_reason)"
               } >> "$GITHUB_STEP_SUMMARY"
             fi
             test=false
@@ -236,7 +236,6 @@ jobs:
             containment=false
             wasm=false
             windows=false
-            scripts=false
           fi
           {
             echo "code=$code"
