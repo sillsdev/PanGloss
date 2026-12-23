@@ -2,6 +2,8 @@
 
 No memo, cache, or retained state keyed by a word, shape, or request is permitted without prior owner approval (`docs/research/optimization/README.md`, "Owner policy on memos"). The owner gave standing approval (2026-12-21) for memos and memo-exception sites capped at 1 MiB of real bytes or less, each still listed here. Five owner-approved exceptions exist today; every other memo or cache requires owner approval before implementation.
 
+Also listed under the standing approval: `LetterScripts` (`rust/crates/pg-analyzer/src/script.rs`, #1527), a 4 KiB table keyed by character, built for each pass over a dictionary's words at load and dropped with it.
+
 ## 1. Root-trie cache
 
 A per-word cache for root-trie searches, keyed by exact stratum and shape, capped at 1 MiB of conservatively accounted allocations. It may retain only immutable index results. Overlay suppression, filtering, deduplication, and materialization still run on every lookup. The cache is discarded at the end of each word.

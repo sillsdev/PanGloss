@@ -894,6 +894,20 @@ fn explicit_subtag_decides_without_the_words() {
 }
 
 #[test]
+fn unknown_script_subtag_leaves_the_words_to_decide() {
+    for tag in ["sr-Cyrs", "ur-Aran", "de-Latf"] {
+        assert_eq!(
+            statuses(
+                || vec![pack(tag, CYRILLIC_DIC)],
+                &[CYRILLIC_TYPO, GREEK_WORD]
+            ),
+            ["misspelled", "other-script"],
+            "{tag}"
+        );
+    }
+}
+
+#[test]
 fn dictionary_without_letters_says_misspelled() {
     let empty = "1\n123\n";
     assert_eq!(
