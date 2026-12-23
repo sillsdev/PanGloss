@@ -782,6 +782,15 @@ pub(super) fn generate_shape<'a, N: AsRef<str>>(
     let mut out = Vec::new();
     let mut group = String::new();
     let claimed = claimed_nodes(lhs, fst, result, node_of.len());
+    let mixed = mixed_stars(shape, node_of);
+    // A part that read a star again is that star, unless different segments were restored: then no one star spells what it read.
+    let read = |group: &str| {
+        if mixed {
+            fst.get_offsets(group, &result.registers)
+        } else {
+            lhs.read_span(fst, group, result)
+        }
+    };
     for (name, part) in lhs_parts {
         let name = name.as_ref();
         if lhs
@@ -792,7 +801,17 @@ pub(super) fn generate_shape<'a, N: AsRef<str>>(
             continue; // emitted with the first part of its run
         }
         if let Some(run) = lhs.merged.get(name) {
-            if let Some((s, e)) = lhs.read_span(fst, &run.group, result) {
+            let span = read(&run.group).or_else(|| {
+                let parts = run
+                    .parts
+                    .iter()
+                    .filter_map(|n| lhs_parts.iter().find(|(m, _)| m.as_ref() == n.as_str()))
+                    .map(|(_, part)| *part);
+                untruncate_or_reread(g, table, &mut out, parts, || {
+                    lhs.read_span(fst, &run.group, result)
+                })
+            });
+            if let Some((s, e)) = span {
                 let (s, e) = absorb_stars(shape, node_of, &claimed, s, e);
                 for &p in &node_of[s as usize..e as usize] {
                     if star_already_out(&out, shape, p) {
@@ -811,14 +830,6 @@ pub(super) fn generate_shape<'a, N: AsRef<str>>(
                         generated_full: shape.generated_full_features(p).collect(),
                     });
                 }
-            } else {
-                for part in run
-                    .parts
-                    .iter()
-                    .filter_map(|n| lhs_parts.iter().find(|(m, _)| m.as_ref() == n.as_str()))
-                {
-                    untruncate(g, table, &mut out, part.1);
-                }
             }
             continue;
         }
@@ -834,63 +845,93 @@ pub(super) fn generate_shape<'a, N: AsRef<str>>(
                 .map(|(f, _)| f)
                 .collect()
         });
-        let mut emitted = false;
-        for idx in 0..count {
-            let span = lhs.read_span(fst, group_name_into(&mut group, name, idx), result);
-            if let Some((s, e)) = span {
-                let (s, e) = absorb_stars(shape, node_of, &claimed, s, e);
-                for &p in &node_of[s as usize..e as usize] {
-                    // A modified part emits its own copy of a star a copied part kept, since the underlying copies there may be either.
-                    if modify_pins.is_none() && star_already_out(&out, shape, p) {
-                        continue;
-                    }
-                    let mut lanes = fit_cow(g, shape.node_lanes(p));
-                    let mut char_def = shape.char_def(p);
-                    if shape.kind(p) == NodeKind::Segment {
-                        if let Some(feats) = &modify_pins {
-                            for &f in feats {
-                                lanes.to_mut()[f] = full_mask(g, f); // underspecify (undo the change)
-                            }
-                            // The analysis-side counterpart of `copy_part`'s modify handling: clearing char_def makes lookup fall back to lane unification, since a pre-modification lexical root can't be found while this node still claims to be the post-modification one. Divergence 128 (partial-feature grammars): in a featureless grammar this recovers every root the lanes admit, where hc.dll keeps the node's own StrRep united with the class's.
-                            char_def = NO_CHAR_DEF;
-                        }
-                    }
-                    out.push(OutNode {
-                        kind: shape.kind(p),
-                        char_def,
-                        lanes,
-                        optional: shape.flags(p).is_optional(),
-                        iterative: shape.flags(p).is_iterative(),
-                        pinned: shape.flags(p).is_pinned(),
-                        origin: Origin::Head(p - 1),
-                        cd_set: cd_set_of(shape, p),
-                        unresolved_variables: shape
-                            .unresolved_variable_features(p)
-                            .filter(|f| {
-                                !modify_pins
-                                    .as_ref()
-                                    .is_some_and(|pins| pins.contains(&(*f as usize)))
-                            })
-                            .collect(),
-                        generated_full: shape
-                            .generated_full_features(p)
-                            .filter(|f| {
-                                !modify_pins
-                                    .as_ref()
-                                    .is_some_and(|pins| pins.contains(&(*f as usize)))
-                            })
-                            .collect(),
-                    });
+        let span = (0..count)
+            .find_map(|idx| read(group_name_into(&mut group, name, idx)))
+            .or_else(|| {
+                untruncate_or_reread(g, table, &mut out, std::iter::once(*part), || {
+                    (0..count).find_map(|idx| {
+                        lhs.read_span(fst, group_name_into(&mut group, name, idx), result)
+                    })
+                })
+            });
+        if let Some((s, e)) = span {
+            let (s, e) = absorb_stars(shape, node_of, &claimed, s, e);
+            for &p in &node_of[s as usize..e as usize] {
+                // A modified part emits its own copy of a star a copied part kept, since the underlying copies there may be either.
+                if modify_pins.is_none() && star_already_out(&out, shape, p) {
+                    continue;
                 }
-                emitted = true;
-                break;
+                let mut lanes = fit_cow(g, shape.node_lanes(p));
+                let mut char_def = shape.char_def(p);
+                if shape.kind(p) == NodeKind::Segment {
+                    if let Some(feats) = &modify_pins {
+                        for &f in feats {
+                            lanes.to_mut()[f] = full_mask(g, f); // underspecify (undo the change)
+                        }
+                        // The analysis-side counterpart of `copy_part`'s modify handling: clearing char_def makes lookup fall back to lane unification, since a pre-modification lexical root can't be found while this node still claims to be the post-modification one. Divergence 128 (partial-feature grammars): in a featureless grammar this recovers every root the lanes admit, where hc.dll keeps the node's own StrRep united with the class's.
+                        char_def = NO_CHAR_DEF;
+                    }
+                }
+                out.push(OutNode {
+                    kind: shape.kind(p),
+                    char_def,
+                    lanes,
+                    optional: shape.flags(p).is_optional(),
+                    iterative: shape.flags(p).is_iterative(),
+                    pinned: shape.flags(p).is_pinned(),
+                    origin: Origin::Head(p - 1),
+                    cd_set: cd_set_of(shape, p),
+                    unresolved_variables: shape
+                        .unresolved_variable_features(p)
+                        .filter(|f| {
+                            !modify_pins
+                                .as_ref()
+                                .is_some_and(|pins| pins.contains(&(*f as usize)))
+                        })
+                        .collect(),
+                    generated_full: shape
+                        .generated_full_features(p)
+                        .filter(|f| {
+                            !modify_pins
+                                .as_ref()
+                                .is_some_and(|pins| pins.contains(&(*f as usize)))
+                        })
+                        .collect(),
+                });
             }
-        }
-        if !emitted {
-            untruncate(g, table, &mut out, part);
         }
     }
     out
+}
+
+/// Whether the shape holds deletion stars that spell different segments, as two deletion rules leave them.
+pub(super) fn mixed_stars(shape: &Shape, node_of: &[usize]) -> bool {
+    let mut stars = node_of.iter().filter(|&&p| is_star(shape, p));
+    let Some(&first) = stars.next() else {
+        return false;
+    };
+    stars.any(|&p| {
+        shape.char_def(p) != shape.char_def(first) || shape.node_lanes(p) != shape.node_lanes(first)
+    })
+}
+
+/// For parts with no captured span: untruncates them. Only when that adds no node, returns the deletion star they read again at the end of the input (`read_span`), so the star is copied instead.
+fn untruncate_or_reread<'p>(
+    g: &Grammar,
+    table: TableId,
+    out: &mut Vec<OutNode<'_>>,
+    parts: impl Iterator<Item = &'p Pattern>,
+    reread: impl FnOnce() -> Option<(i32, i32)>,
+) -> Option<(i32, i32)> {
+    let before = out.len();
+    for part in parts {
+        untruncate(g, table, out, part);
+    }
+    if out.len() == before {
+        reread()
+    } else {
+        None
+    }
 }
 
 /// A restored deletion that any number of copies may stand for.

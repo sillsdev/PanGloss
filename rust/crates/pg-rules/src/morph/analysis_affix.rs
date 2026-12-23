@@ -475,26 +475,12 @@ pub(super) fn build_analysis_lhs(
     }
     for node in &lhs.nodes {
         if let CompileNode::Group { name, children } = node {
-            if consumes_segment(children) {
+            if !nullable(children) {
                 lhs.consuming.insert(name.clone());
             }
         }
     }
     Ok(lhs)
-}
-
-/// Whether every match of `nodes`, taken in sequence, reads at least one segment.
-fn consumes_segment(nodes: &[CompileNode]) -> bool {
-    nodes.iter().any(|node| match node {
-        CompileNode::Constraint(_) => true,
-        CompileNode::Group { children, .. } | CompileNode::UnnamedGroup { children } => {
-            consumes_segment(children)
-        }
-        CompileNode::Quantifier { min, children, .. } => *min > 0 && consumes_segment(children),
-        CompileNode::Alternation(alts) => {
-            !alts.is_empty() && alts.iter().all(|alt| consumes_segment(alt))
-        }
-    })
 }
 
 /// Build the analysis LHS and its compiled FST for one affix allomorph — C#'s

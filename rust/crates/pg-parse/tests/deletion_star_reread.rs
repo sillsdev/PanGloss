@@ -6,6 +6,10 @@ const COMPOUND: &str = include_str!("data/deletion-star/compound-star-reread.xml
 const FIXED_PARTS: &str = include_str!("data/deletion-star/compound-star-fixed-parts.xml");
 const OPEN_MEMBER: &str = include_str!("data/deletion-star/compound-star-open-member.xml");
 const LEADING: &str = include_str!("data/deletion-star/compound-star-lead.xml");
+const TWO_TARGETS: &str = include_str!("data/deletion-star/compound-star-two-targets.xml");
+const COPIED_HEAD: &str =
+    include_str!("data/deletion-star/compound-star-two-targets-copied-head.xml");
+const MERGED_RUN: &str = include_str!("data/deletion-star/affix-star-merged-run.xml");
 
 /// Each analysis of `word` as its morpheme ids, sorted, repeats kept.
 fn analyses(xml: &str, word: &str) -> Vec<String> {
@@ -57,4 +61,34 @@ fn a_member_reading_the_word_final_restored_segment_again_is_captured() {
 #[test]
 fn an_unbounded_member_reading_the_restored_segment_again_is_not_empty() {
     assert_eq!(analyses(OPEN_MEMBER, "pa"), ["PA", "PAT", "PATT", "PATT+T"]);
+}
+
+/// Two rules delete different segments, so the star read again cannot spell `tpt`; the part is left open to any segment instead.
+#[test]
+fn a_member_reading_again_after_two_deletions_keeps_any_segment_the_rules_could_delete() {
+    assert_eq!(analyses(TWO_TARGETS, "p"), ["P", "P+TPT"]);
+}
+
+/// The same two deletions, with a last part of any length that only reads a restored segment again.
+#[test]
+fn an_unbounded_part_reading_again_after_two_deletions_keeps_any_segment_the_rules_could_delete() {
+    let part = |body: &str| format!("<PhoneticSequence id=\"r0n2\">{body}</PhoneticSequence>");
+    let one = r#"<SimpleContext naturalClass="ncany"/>"#;
+    let open =
+        format!(r#"<OptionalSegmentSequence min="1" max="-1">{one}</OptionalSegmentSequence>"#);
+    let grammar = TWO_TARGETS.replace(&part(one), &part(&open));
+    assert_ne!(grammar, TWO_TARGETS);
+    assert_eq!(analyses(&grammar, "p"), ["P", "P+TPT"]);
+}
+
+/// Two deletions and a head copied twice: the non-head is still found by its captured span, with restored segments of both kinds around it.
+#[test]
+fn a_first_member_is_found_by_its_capture_where_two_segments_were_restored() {
+    assert_eq!(analyses(COPIED_HEAD, "pat"), ["PA+T"]);
+}
+
+/// An affix copies one segment twice and two unbounded runs once, as one captured run that only reads the restored `t` again; the run is that segment, so the longest root is reached.
+#[test]
+fn an_unbounded_run_reading_the_restored_segment_again_is_not_empty() {
+    assert_eq!(analyses(MERGED_RUN, "t"), ["AFF0+TTT", "T", "TT", "TTT"]);
 }
