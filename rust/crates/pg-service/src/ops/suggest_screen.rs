@@ -1,12 +1,9 @@
 //! Whether the candidate screen backs a `suggest` or `classify` similarity search, answered at once.
 
 use serde::Serialize;
-#[cfg(feature = "screen-runtime")]
 use web_time::Duration;
 
-#[cfg(feature = "screen-runtime")]
 use crate::bounds::Bounds;
-#[cfg(feature = "screen-runtime")]
 use crate::candidates::Alphabet;
 use crate::session::Session;
 
@@ -19,7 +16,7 @@ pub enum ScreenState {
     Used,
     /// The session's background build is not done; this answer did not wait for it, and a later one finds it.
     Building,
-    /// This build has no screen (no `screen` feature).
+    /// This build cannot build a screen (the browser build).
     Absent,
     /// The grammar's layers are beyond the screen, or the build overran its limit; never retried.
     Refused,
@@ -35,7 +32,6 @@ pub(super) fn screen_state_of(session: &Session, slot_idx: usize) -> ScreenState
     if session.lexicon_has_roots_of(slot_idx) {
         return ScreenState::RootsSupplied;
     }
-    #[cfg(feature = "screen-runtime")]
     {
         if !session.has_screen_source_of(slot_idx) {
             return ScreenState::Absent;
@@ -47,15 +43,9 @@ pub(super) fn screen_state_of(session: &Session, slot_idx: usize) -> ScreenState
             Err(crate::screen::ScreenWaitError::BuildFailed(_)) => ScreenState::Failed,
         }
     }
-    #[cfg(not(feature = "screen-runtime"))]
-    {
-        let _ = session;
-        ScreenState::Absent
-    }
 }
 
 /// Runs the ball filter for `edits` around `word` against a ready screen; `None` if the screen cannot be read.
-#[cfg(feature = "screen-runtime")]
 pub(super) fn ball_filter_for_words(
     session: &Session,
     slot_idx: usize,
@@ -72,7 +62,6 @@ pub(super) fn ball_filter_for_words(
 }
 
 /// Marks each NFD word in `words` that the ball filter proves unparsable; `None` if the screen cannot be read.
-#[cfg(feature = "screen-runtime")]
 pub(super) fn ball_excludes_words<'a>(
     session: &Session,
     slot_idx: usize,
@@ -86,7 +75,6 @@ pub(super) fn ball_excludes_words<'a>(
 }
 
 /// Screens a slice of NFD candidate strings; `true` means proven unparsable (`Verdict::No`).
-#[cfg(feature = "screen-runtime")]
 pub(super) fn screen_rejects_words<'a>(
     session: &Session,
     slot_idx: usize,
@@ -122,16 +110,4 @@ pub(super) fn screen_rejects_words<'a>(
     );
     drop(ran);
     rejected
-}
-
-#[cfg(not(feature = "screen-runtime"))]
-pub(super) fn screen_rejects_words<'a>(
-    _session: &Session,
-    _slot_idx: usize,
-    _bounds: &crate::bounds::Bounds,
-    _words: impl Iterator<Item = &'a str>,
-    len: usize,
-    _interrupted: impl Fn() -> bool + Sync,
-) -> Vec<bool> {
-    vec![false; len]
 }

@@ -19,7 +19,7 @@
     lock-refresh cargo update --workspace --offline. The release script uses this managed mode after
                   stamping a workspace version and before its locked check; it accepts no Cargo
                   passthrough arguments, so the offline workspace update cannot be widened.
-    check         cargo clippy --all-targets -- -D warnings, then (un-narrowed only) CI's second clippy over the foma/cascade/screen crates, read from rust-gates.yml, then in every run the pg-repo-guards tests (docs, skills, ignored tests, dependencies). The fast inner loop: it type-checks TEST
+    check         cargo clippy --all-targets -- -D warnings, then in every run the pg-repo-guards tests (docs, skills, ignored tests, dependencies). The fast inner loop: it type-checks TEST
                   and EXAMPLE code, which `build` never touches, lints it exactly as CI does, and stops
                   before codegen and linking. That matters because linking is where the time is --
                   a crate can have many integration test targets, and a green
@@ -28,7 +28,6 @@
                   -CompileOnly (test): compile exactly what the mode would run and run nothing.
     build        cargo build. --release unless -DebugProfile ("build" does not imply a dev
                   profile).
-                  -ReleaseFeatures (with -Package pg-cli) adds --features foma-tools, as release.yml builds; the exe then lists `screen` in `--describe`.
     test          the fast suite, built with the dev profile (rust/Cargo.toml).
                   Prefers cargo-nextest when installed.
                   Refuses BEFORE cargo starts (exit $script:ExitCodeConformanceSuiteMissing,
@@ -183,8 +182,6 @@ param(
     # `run` only. Without it the child's stdout goes to the inherited console, where an outer PowerShell `*>` captures NOTHING -- two long censuses lost their entire output that way. Live console output is what you give up by passing it.
     [string]$RunCaptureStdout = '',
     [switch]$DebugProfile,
-    # build only, with -Package pg-cli: add `--features foma-tools`, the feature set release.yml builds pangloss with; without it the exe has no `screen` command.
-    [switch]$ReleaseFeatures,
     [switch]$HygieneBootstrap,
     # test only: compile exactly what the mode would run and stop before running anything.
     [switch]$CompileOnly,
@@ -250,10 +247,6 @@ if (-not $IsWindows -and -not $IsLinux) {
 }
 if ($WhatIf -and $Mode -ne 'gc') {
     Write-Host '[pg] -WhatIf applies to -Mode gc only.' -ForegroundColor Red
-    exit 2
-}
-if ($ReleaseFeatures -and ($Mode -ne 'build' -or $Package -ne 'pg-cli')) {
-    Write-Host '[pg] -ReleaseFeatures applies to -Mode build -Package pg-cli only.' -ForegroundColor Red
     exit 2
 }
 if ($DebugProfile -and $Mode -notin @('build', 'run')) {
@@ -993,7 +986,6 @@ if (($Mode -in @('test', 'corpus-test', 'conformance-test')) -and -not $useNexte
 }
 
 $cargoArgs = @()
-$ciLintArgs = $null
 # A test file absorbed into a consolidated harness is still addressable by its own stem, in every mode.
 $harnessModule = $null
 if ($TestTarget -and $Package) {
@@ -1040,14 +1032,11 @@ if ($Mode -in @('test', 'corpus-test', 'conformance-test')) {
         'check' {
             # Clippy is cargo check plus lints: all targets and examples, no codegen, `-D warnings` as in CI.
             $cargoArgs = @(Get-ClippyInvocation -Package $Package -TestTarget $TestTarget -ExtraArgs $ExtraArgs)
-            # CI's lint job runs a second clippy over the foma/cascade/screen crates with their features; an un-narrowed check runs it too.
-            if (-not $Package -and -not $TestTarget -and -not $ExtraArgs) { $ciLintArgs = @(Get-CiFeatureClippyInvocation) }
             $guardArgs = @((Get-CargoTestInvocation -Mode test -UseNextest:([bool](Get-Command cargo-nextest -ErrorAction SilentlyContinue)) -TestThreads $TestThreads -Package 'pg-repo-guards').CargoArgs)
         }
         'build' {
             $cargoArgs += 'build'
             if (-not $DebugProfile) { $cargoArgs += '--release' }
-            if ($ReleaseFeatures) { $cargoArgs += @('--features', 'foma-tools') }
         }
         'release' {
             $cargoArgs += @('build', '--release')
@@ -1116,7 +1105,7 @@ if ($warmHit) {
     $freshTree = $true
     $lintArgs = $null
 } elseif ($IsLinux -and -not $inCi -and $Mode -in @('check', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
-    $probeCommands = if ($Mode -eq 'check') { @(,$cargoArgs; if ($ciLintArgs) { ,$ciLintArgs }; ,@(Get-CompileOnlyArgs -CargoArgs $guardArgs)) } elseif ($lintArgs) { @(,$lintArgs; ,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) } else { @(,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) }
+    $probeCommands = if ($Mode -eq 'check') { @(,$cargoArgs; ,@(Get-CompileOnlyArgs -CargoArgs $guardArgs)) } elseif ($lintArgs) { @(,$lintArgs; ,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) } else { @(,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) }
     $freshTree = Test-FreshBuildTree -Commands $probeCommands -WorkingDirectory $rustRoot
     if ($freshTree) { $lintArgs = $null; Save-PgWarmStamp -ExitCodes @(0) }
 }
@@ -1307,15 +1296,6 @@ try {
             if (-not $enterBlocked) {
                 $code = Invoke-ManagedProcess @invokeArgs
             }
-        }
-        if ($Mode -eq 'check' -and $code -eq 0 -and $ciLintArgs) {
-            $ciLintClock = [Diagnostics.Stopwatch]::StartNew()
-            Write-Host "[pg] CI feature-set lint (rust-gates.yml's second clippy): cargo $($ciLintArgs -join ' ')" -ForegroundColor Cyan
-            $ciLintInvoke = $invokeArgs.Clone()
-            $ciLintInvoke['CmdArgs'] = $ciLintArgs
-            $code = Invoke-ManagedProcess @ciLintInvoke
-            Write-Host "[pg] CI feature-set lint: $([math]::Round($ciLintClock.Elapsed.TotalSeconds, 1))s, exit $code" -ForegroundColor $(if ($code -eq 0) { 'Green' } else { 'Red' })
-            if ($code -ne 0) { $code = $script:ExitCodeLint }
         }
         if ($Mode -eq 'check' -and -not $freshTree) { Save-PgWarmStamp -ExitCodes @($lintCode, $code) }
         # nextest does not run doctests; without this step they would silently stop being tested.

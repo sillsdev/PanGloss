@@ -181,12 +181,10 @@ pub struct LoadedPackBundle {
     pub tier0: Option<Tier0AcceptedList>,
     pub training_payload: Option<Vec<u8>>,
     pub max_training_bytes: usize,
-    #[cfg(feature = "screen-runtime")]
     pub screen_layers: Option<pg_cascade::CascadeLayers>,
 }
 
 /// Binds `pg_cascade::DecodeLimits` from `limits.version.max_screen_bytes`.
-#[cfg(feature = "screen-runtime")]
 pub fn decode_limits_for_pack(limits: &PackLimits) -> pg_cascade::DecodeLimits {
     let max_bytes = usize::try_from(limits.version.max_screen_bytes).unwrap_or(usize::MAX);
     #[cfg(target_arch = "wasm32")]
@@ -517,7 +515,6 @@ pub fn decode_pack_bundle(
         None => None,
     };
 
-    #[cfg(feature = "screen-runtime")]
     let screen_layers = match read.screen_payload.as_deref() {
         Some(raw) => {
             let screen_bytes = maybe_gunzip(
@@ -546,7 +543,6 @@ pub fn decode_pack_bundle(
         tier0,
         training_payload: read.training_payload.clone(),
         max_training_bytes,
-        #[cfg(feature = "screen-runtime")]
         screen_layers,
     })
 }
@@ -569,7 +565,6 @@ pub fn attach_pack_bundle_to_session(
         );
         session.set_training_report_of(slot_idx, Some(report));
     }
-    #[cfg(feature = "screen-runtime")]
     let session = match &bundle.screen_layers {
         Some(layers) => session.with_slot_screen_layers(slot_idx, layers.clone()),
         None => session,

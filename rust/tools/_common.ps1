@@ -822,20 +822,8 @@ function Initialize-StableNamespace {
 
 function Get-ExampleFeaturePackages {
     <# .DESCRIPTION Workspace packages that declare an `examples` feature, read from their manifests. #>
-    param([string]$CratesRoot = (Join-Path $PSScriptRoot '..\crates'), [switch]$DefaultOnly)
-    $defaultPaths = $null
-    if ($DefaultOnly) {
-        $workspace = Get-Content -Raw -LiteralPath (Join-Path $CratesRoot '..\Cargo.toml')
-        $defaultMembers = [regex]::Match($workspace, '(?s)default-members\s*=\s*\[(?<members>.*?)\]')
-        if ($defaultMembers.Success) {
-            $defaultPaths = @([regex]::Matches($defaultMembers.Groups['members'].Value, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
-        }
-    }
+    param([string]$CratesRoot = (Join-Path $PSScriptRoot '..\crates'))
     foreach ($manifest in Get-ChildItem -Path $CratesRoot -Filter Cargo.toml -Recurse -Depth 1 -ErrorAction SilentlyContinue) {
-        if ($null -ne $defaultPaths) {
-            $memberPath = 'crates/' + $manifest.Directory.Name
-            if ($defaultPaths -notcontains $memberPath) { continue }
-        }
         $text = Get-Content -Raw -LiteralPath $manifest.FullName
         $features = [regex]::Match($text, '(?ms)^\[features\]\s*(?<body>.*?)(?=^\[|\z)').Groups['body'].Value
         if ($features -match '(?m)^examples\s*=') {
@@ -843,12 +831,11 @@ function Get-ExampleFeaturePackages {
         }
     }
 }
-$script:ClippyGatedFeatures = @('pg-cli/foma-tools', 'pg-ffi/screen', 'pg-wasm/screen')
 function Get-ClippyInvocation {
     <#
       .DESCRIPTION
       The clippy command every compile mode runs first, and `check` runs instead of `cargo check`.
-      Mirrors .github/workflows/rust-gates.yml's clippy job (default members, all their examples,
+      Mirrors .github/workflows/rust-gates.yml's clippy job (every member, all their examples,
       `-D warnings`) so a lint that fails CI fails here first. -Package narrows it to one crate.
     #>
     param(
@@ -858,35 +845,16 @@ function Get-ClippyInvocation {
         [string[]]$ExamplePackages = @()
     )
     $cargoArgs = @('clippy', '--all-targets')
-    if (-not $PSBoundParameters.ContainsKey('ExamplePackages')) { $ExamplePackages = @(Get-ExampleFeaturePackages -DefaultOnly:(-not $Package -and $ExtraArgs -notcontains '--workspace')) }
+    if (-not $PSBoundParameters.ContainsKey('ExamplePackages')) { $ExamplePackages = @(Get-ExampleFeaturePackages) }
+    # A run that names no package lints every member, as CI does: two of them are outside default-members.
+    $whole = -not $Package -and -not ($ExtraArgs | Where-Object { $_ -match '^(-p|--package(=.*)?|--workspace)$' })
+    if ($whole) { $cargoArgs += '--workspace' }
     $features = @($ExamplePackages | Where-Object { -not $Package -or $_ -eq $Package } | ForEach-Object { "$_/examples" })
-    # Feature-gated code that no default build compiles would rot unlinted, so CI lints it too.
-    $features += @($script:ClippyGatedFeatures | Where-Object { -not $Package -or $_.StartsWith("$Package/") })
-    # The full lint turns `screen` on for pg-service through pg-ffi; without it here its build script compiles again (#1594).
-    if ($Package -eq 'pg-service') { $features += 'pg-service/screen' }
     if ($features.Count -gt 0) { $cargoArgs += @('--features', ($features -join ',')) }
     if ($Package) { $cargoArgs += @('-p', $Package) }
     if ($TestTarget -eq 'lib') { $cargoArgs += '--lib' } elseif ($TestTarget) { $cargoArgs += @('--test', $TestTarget) }
     if ($ExtraArgs) { $cargoArgs += $ExtraArgs }
     $cargoArgs + @('--', '-D', 'warnings')
-}
-
-function Get-CiFeatureClippyInvocation {
-    <#
-      .DESCRIPTION
-      The second clippy run of CI's lint job (the foma/cascade/screen crates, outside default-members, with the
-      `foma-tools`, `screen` and `examples` features on), read from rust-gates.yml so the local gate and CI cannot
-      drift: the workflow line is the only definition. Throws when the workflow has no such
-      line, because a gate that silently stops running is the failure this exists to prevent.
-    #>
-    param(
-        [string]$WorkflowPath = (Join-Path $PSScriptRoot '..\..\.github\workflows\rust-gates.yml')
-    )
-    $line = Get-Content -LiteralPath $WorkflowPath | Where-Object { $_ -match '^\s*run:\s*cargo clippy -p ' } | Select-Object -First 1
-    if (-not $line) { throw "no 'run: cargo clippy -p ...' line in $WorkflowPath; the feature-set lint gate cannot be mirrored locally" }
-    $tokens = @(($line -replace '^\s*run:\s*', '') -split '\s+' | Where-Object { $_ })
-    $inv = @($tokens[2..($tokens.Count - 1)])
-    @('clippy') + $inv
 }
 
 function Get-GatedExamplePackage {

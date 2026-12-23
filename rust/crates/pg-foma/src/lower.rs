@@ -25,10 +25,7 @@ pub(crate) use block::{
 };
 pub(crate) use insertion::{compile_fed_insertion, render_branch, replacement_rows};
 pub(crate) use intermediate::IntermediateBundles;
-#[cfg(feature = "test-support")]
 pub use intermediate::{JointClosure, JointClosureReport};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use intermediate::JointClosure;
 
 /// Resolves exact class membership while leaving alpha-bound feature lanes for tuple binding.
 fn class_members(
@@ -115,8 +112,12 @@ fn slots_contain_alpha(slots: &[Slot]) -> bool {
 
 pub(crate) fn slots_have_ambiguous_disagree(slots: &[Slot]) -> bool {
     slots.iter().any(|slot| match slot {
-        Slot::Alpha { ambiguous_disagree, .. }
-        | Slot::DeferredAlpha { ambiguous_disagree, .. } => *ambiguous_disagree,
+        Slot::Alpha {
+            ambiguous_disagree, ..
+        }
+        | Slot::DeferredAlpha {
+            ambiguous_disagree, ..
+        } => *ambiguous_disagree,
         Slot::Repeat { children, .. } => slots_have_ambiguous_disagree(children),
         _ => false,
     })
@@ -125,7 +126,9 @@ pub(crate) fn slots_have_ambiguous_disagree(slots: &[Slot]) -> bool {
 pub(crate) fn slots_require_optional_rewrite(slots: &[Slot]) -> bool {
     slots.iter().any(|slot| match slot {
         Slot::DeferredAlpha { .. } => true,
-        Slot::Alpha { ambiguous_disagree, .. } => *ambiguous_disagree,
+        Slot::Alpha {
+            ambiguous_disagree, ..
+        } => *ambiguous_disagree,
         Slot::Repeat { children, .. } => slots_require_optional_rewrite(children),
         _ => false,
     })
@@ -143,10 +146,7 @@ fn defer_alpha_agreement(slots: &mut [Slot]) {
             } => {
                 *slot = Slot::DeferredAlpha {
                     members: base_members.clone(),
-                    governed_features: vars
-                        .iter()
-                        .map(|(_, feature, _)| *feature)
-                        .collect(),
+                    governed_features: vars.iter().map(|(_, feature, _)| *feature).collect(),
                     explicit_segment_class: *explicit_segment_class,
                     ambiguous_disagree: *ambiguous_disagree,
                 };
@@ -177,12 +177,15 @@ fn project_explicit_members(
     let feature_count = authored_lanes[0].len();
     let lane_unions: Vec<Option<u64>> = (0..feature_count)
         .map(|feature| {
-            if governed.contains(&feature)
-                || authored_lanes.iter().any(|lanes| lanes[feature] == 0)
+            if governed.contains(&feature) || authored_lanes.iter().any(|lanes| lanes[feature] == 0)
             {
                 None
             } else {
-                Some(authored_lanes.iter().fold(0, |union, lanes| union | lanes[feature]))
+                Some(
+                    authored_lanes
+                        .iter()
+                        .fold(0, |union, lanes| union | lanes[feature]),
+                )
             }
         })
         .collect();
@@ -190,15 +193,12 @@ fn project_explicit_members(
         .iter()
         .filter(|(_, candidate)| candidate.kind() == CharDefKind::Segment)
         .filter(|(_, candidate)| {
-            candidate
-                .feature_lanes()
-                .iter()
-                .zip(&lane_unions)
-                .all(|(candidate_value, authored_union)| {
-                    authored_union.is_none_or(|union| {
-                        *candidate_value == 0 || *candidate_value & union != 0
-                    })
-                })
+            candidate.feature_lanes().iter().zip(&lane_unions).all(
+                |(candidate_value, authored_union)| {
+                    authored_union
+                        .is_none_or(|union| *candidate_value == 0 || *candidate_value & union != 0)
+                },
+            )
         })
         .map(|(id, _)| id)
         .collect()
@@ -214,10 +214,8 @@ pub(crate) fn defer_ambiguous_alpha_agreement(slots: &mut [Slot], table: &CharDe
                 explicit_segment_class,
                 ..
             } => {
-                let governed_features: Vec<_> = vars
-                    .iter()
-                    .map(|(_, feature, _)| *feature)
-                    .collect();
+                let governed_features: Vec<_> =
+                    vars.iter().map(|(_, feature, _)| *feature).collect();
                 let members = if *explicit_segment_class {
                     project_explicit_members(table, base_members, &governed_features)
                 } else {
@@ -297,11 +295,18 @@ fn alpha_members(
         !var.plus
             && !class_feature_partition_is_unambiguous(g, table, context.nat_class, var.feature)
     });
-    let excluded = context.vars.iter().map(|var| var.feature.0 as usize).collect();
+    let excluded = context
+        .vars
+        .iter()
+        .map(|var| var.feature.0 as usize)
+        .collect();
     let members = class_members(g, table, context.nat_class, &excluded);
     if ambiguous
         && (scope == PatternLowerScope::Baseline
-            || !matches!(g.natural_classes[context.nat_class.0 as usize].kind, NaturalClassKind::Segments(_))
+            || !matches!(
+                g.natural_classes[context.nat_class.0 as usize].kind,
+                NaturalClassKind::Segments(_)
+            )
             || members.is_empty()
             || !context.vars.iter().all(|var| {
                 g.phon_features.symbol_count(var.feature) == 2
@@ -699,7 +704,9 @@ fn diagnose_unsupported_nodes(
                     return Some(reason);
                 }
                 // Exact consumers cannot erase agreement between repeated occurrences.
-                if scope != PatternLowerScope::RewriteEnvironment && nodes_contain_alpha_context(children) {
+                if scope != PatternLowerScope::RewriteEnvironment
+                    && nodes_contain_alpha_context(children)
+                {
                     return Some(UnsupportedPatternNode::Quantifier);
                 }
             }

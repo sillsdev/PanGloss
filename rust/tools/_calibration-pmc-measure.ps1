@@ -15,7 +15,7 @@ function Invoke-CalibrationPmc {
     if (@(& git -C $Suite status --porcelain).Count) { throw 'PMC suite has local changes' }
     $describe = (& $Exe --describe) -join "`n"
     foreach ($flag in '--phase-marks', '--word-phase-marks', '--no-flush') {
-        if ($LASTEXITCODE -ne 0 -or -not (Test-DescribesBatchFlag $describe $flag)) { throw "PMC binary must describe batch $flag; build release pg-cli with cost-calibration,foma-tools" }
+        if ($LASTEXITCODE -ne 0 -or -not (Test-DescribesBatchFlag $describe $flag)) { throw "PMC binary must describe batch $flag; build release pg-cli with cost-calibration" }
     }
     $python = (Get-Command python -ErrorAction Stop).Source
     $found = @(Get-ScheduledTask -TaskPath '\PanGloss\' | ForEach-Object TaskName)
@@ -30,7 +30,7 @@ function Invoke-CalibrationPmc {
     $cpuInfo = Get-CimInstance Win32_Processor | Select-Object -First 1
     $os = Get-CimInstance Win32_OperatingSystem
     $machine = [ordered]@{ name = [Environment]::MachineName; cpu = $cpuInfo.Name.Trim(); processorId = $cpuInfo.ProcessorId; logicalProcessors = [Environment]::ProcessorCount; pinnedCpu = $Cpu; os = $os.Caption; osVersion = $os.Version; architecture = [string][Runtime.InteropServices.RuntimeInformation]::OSArchitecture }
-    $provenance = [ordered]@{ sourceCommit = (& git -C $repo rev-parse HEAD).Trim(); sourceFileOverridesSha256 = $sourceFiles; binarySha256 = $binaryHash; features = 'cost-calibration,foma-tools'; profile = 'release'; machine = $machine; wprProfileSha256 = (Get-FileHash "$PSScriptRoot/instruction-compare/pg.wprp" -Algorithm SHA256).Hash.ToLowerInvariant(); readerSha256 = (Get-FileHash "$PSScriptRoot/instruction_compare_etl.py" -Algorithm SHA256).Hash.ToLowerInvariant() }
+    $provenance = [ordered]@{ sourceCommit = (& git -C $repo rev-parse HEAD).Trim(); sourceFileOverridesSha256 = $sourceFiles; binarySha256 = $binaryHash; features = 'cost-calibration'; profile = 'release'; machine = $machine; wprProfileSha256 = (Get-FileHash "$PSScriptRoot/instruction-compare/pg.wprp" -Algorithm SHA256).Hash.ToLowerInvariant(); readerSha256 = (Get-FileHash "$PSScriptRoot/instruction_compare_etl.py" -Algorithm SHA256).Hash.ToLowerInvariant() }
     $selected = @($doc.sets | Where-Object { -not $Only -or $_.name -in $Only })
     if (-not $selected.Count -or @($Only | Where-Object { $_ -notin @($doc.sets | ForEach-Object name) }).Count) { throw '-Only must name stored calibration sets' }
     $sameProvenance = $doc.ContainsKey('pmc') -and (($doc.pmc.provenance | ConvertTo-Json -Depth 8 -Compress) -eq ($provenance | ConvertTo-Json -Depth 8 -Compress))

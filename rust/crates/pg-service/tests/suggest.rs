@@ -181,7 +181,6 @@ fn measure() {
     let xml = std::fs::read_to_string(grammar).unwrap();
     let session = Session::open_hc_xml(&xml, EngineConfig::cli().with_work_cap(5_000_000)).unwrap();
     let words = std::fs::read_to_string(words).unwrap();
-    #[cfg(feature = "screen")]
     {
         let started = std::time::Instant::now();
         let refused = session
@@ -239,7 +238,6 @@ fn measure() {
 #[test]
 fn nfc_nfd_and_mixed_spellings_of_a_word_answer_alike() {
     let session = session();
-    #[cfg(feature = "screen")]
     session.screen(&pg_cascade::Interrupt::never()).unwrap();
     let ask_with = |word: &str| ask(&session, json!({"word": word, "maxEdits": 1}));
     let nfc = ask_with("k\u{e9}\u{e9}");
@@ -279,14 +277,6 @@ fn without_a_screen_the_search_stops_at_edit_one_and_says_so() {
         &session,
         json!({"word": "zoxdd", "maxEdits": 2, "timeoutMs": 10000}),
     );
-    #[cfg(not(feature = "screen"))]
-    {
-        assert_eq!(answer["screen"], "absent", "{answer}");
-        assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
-        assert_eq!(answer["results"][0]["status"], "none", "{answer}");
-        assert_eq!(answer["results"][0]["complete"], true, "{answer}");
-    }
-    #[cfg(feature = "screen")]
     {
         let screen = answer["screen"].as_str().unwrap();
         if screen == "used" {

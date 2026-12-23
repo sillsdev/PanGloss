@@ -120,7 +120,6 @@ fn the_browser_caps_are_the_named_browser_configuration() {
     );
 }
 
-#[cfg(feature = "screen")]
 #[test]
 fn a_screen_build_lists_the_screen_op_so_its_transcripts_are_replayed() {
     let wasm = Wasm::open(&grammar_xml("").unwrap());

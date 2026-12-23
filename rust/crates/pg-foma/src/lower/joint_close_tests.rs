@@ -126,8 +126,14 @@ fn two_cell_xml(rules: &str, rule_ids: &str) -> String {
     };
     let classes = [
         class("ncC1Vl", &[("featCell", "symC1"), ("featVoice", "symVl")]),
-        class("ncC1Oral", &[("featCell", "symC1"), ("featNasal", "symOral")]),
-        class("ncC2Oral", &[("featCell", "symC2"), ("featNasal", "symOral")]),
+        class(
+            "ncC1Oral",
+            &[("featCell", "symC1"), ("featNasal", "symOral")],
+        ),
+        class(
+            "ncC2Oral",
+            &[("featCell", "symC2"), ("featNasal", "symOral")],
+        ),
         class("ncVd", &[("featVoice", "symVd")]),
         class("ncNasal", &[("featNasal", "symNasal")]),
     ]
@@ -197,7 +203,8 @@ fn an_inserted_segment_adds_its_own_row_and_what_later_rules_make_of_it() {
         rewrite_rule("prNasC1", "ncC1Oral", "ncNasal"),
     ]
     .concat();
-    let g = pg_grammar::load(&two_cell_xml(&rules, "prInsVd prVoice prNasC2 prNasC1")).expect("loads");
+    let g =
+        pg_grammar::load(&two_cell_xml(&rules, "prInsVd prVoice prNasC2 prNasC1")).expect("loads");
     let report = joint_closure(&g).report(&g);
     assert_eq!(
         report.private_rows, 4,
@@ -229,15 +236,45 @@ fn with_classes(xml: String) -> String {
     let class = |id: &str, values: &[(&str, &str)]| {
         let values: String = values
             .iter()
-            .map(|(feature, symbol)| format!("<FeatureValue feature=\"{feature}\" symbolValues=\"{symbol}\"/>"))
+            .map(|(feature, symbol)| {
+                format!("<FeatureValue feature=\"{feature}\" symbolValues=\"{symbol}\"/>")
+            })
             .collect();
         format!("<FeatureNaturalClass id=\"{id}\"><Name>{id}</Name>{values}</FeatureNaturalClass>")
     };
     let added = [
-        class("ncC1VlOral", &[("featCell", "symC1"), ("featVoice", "symVl"), ("featNasal", "symOral")]),
-        class("ncC1VdOral", &[("featCell", "symC1"), ("featVoice", "symVd"), ("featNasal", "symOral")]),
-        class("ncC1VlNasal", &[("featCell", "symC1"), ("featVoice", "symVl"), ("featNasal", "symNasal")]),
-        class("ncC1VdNasal", &[("featCell", "symC1"), ("featVoice", "symVd"), ("featNasal", "symNasal")]),
+        class(
+            "ncC1VlOral",
+            &[
+                ("featCell", "symC1"),
+                ("featVoice", "symVl"),
+                ("featNasal", "symOral"),
+            ],
+        ),
+        class(
+            "ncC1VdOral",
+            &[
+                ("featCell", "symC1"),
+                ("featVoice", "symVd"),
+                ("featNasal", "symOral"),
+            ],
+        ),
+        class(
+            "ncC1VlNasal",
+            &[
+                ("featCell", "symC1"),
+                ("featVoice", "symVl"),
+                ("featNasal", "symNasal"),
+            ],
+        ),
+        class(
+            "ncC1VdNasal",
+            &[
+                ("featCell", "symC1"),
+                ("featVoice", "symVd"),
+                ("featNasal", "symNasal"),
+            ],
+        ),
         class("ncC2Vd", &[("featCell", "symC2"), ("featVoice", "symVd")]),
     ]
     .concat();
@@ -356,10 +393,21 @@ fn every_bundle_synthesis_writes_is_covered_by_a_closure_row() {
         let g = pg_grammar::load(&xml).expect("loads");
         let (checked, uncovered) = uncovered_bundles(&g, len);
         assert!(checked > 100, "{name}: only {checked} bundles checked");
-        assert!(uncovered.is_empty(), "{name}: {} of {checked} bundles uncovered: {uncovered:?}", uncovered.len());
+        assert!(
+            uncovered.is_empty(),
+            "{name}: {} of {checked} bundles uncovered: {uncovered:?}",
+            uncovered.len()
+        );
     }
     let overlap = overlap_cell().load_grammar();
     let (checked, uncovered) = uncovered_bundles(&overlap, 2);
-    assert!(checked > 100, "overlap fixture: only {checked} bundles checked");
-    assert!(uncovered.is_empty(), "overlap fixture: {} of {checked} bundles uncovered: {uncovered:?}", uncovered.len());
+    assert!(
+        checked > 100,
+        "overlap fixture: only {checked} bundles checked"
+    );
+    assert!(
+        uncovered.is_empty(),
+        "overlap fixture: {} of {checked} bundles uncovered: {uncovered:?}",
+        uncovered.len()
+    );
 }

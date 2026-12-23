@@ -1,47 +1,47 @@
 guessing kta plain: kat:edit:1@1.0
-guessing kta plain +words: kat:edit:1@1.0
+guessing kta plain +words: kat:edit:1@1.0 kom:edit:2@101.0 tya:edit:2@101.0
 guessing kta max1: kat:edit:1@1.0
 guessing kta max1 +words: kat:edit:1@1.0
 guessing kta top3: kat:edit:1@1.0
-guessing kta top3 +words: kat:edit:1@1.0
+guessing kta top3 +words: kat:edit:1@1.0 kom:edit:2@101.0 tya:edit:2@101.0
 guessing kta table: kat:edit:1@0.5
-guessing kta table +words: kat:edit:1@0.5
+guessing kta table +words: kat:edit:1@0.5 kom:edit:2@101.0 tya:edit:2@101.0
 guessing kta table-top4: kat:edit:1@0.5
-guessing kta table-top4 +words: kat:edit:1@0.5
+guessing kta table-top4 +words: kat:edit:1@0.5 kom:edit:2@101.0 tya:edit:2@101.0
 guessing kta table-maxcost: kat:edit:1@0.5
-guessing kta table-maxcost +words: kat:edit:1@0.5
+guessing kta table-maxcost +words: kat:edit:1@0.5 kom:edit:2@101.0 tya:edit:2@101.0
 guessing kta plain +counts: kat:edit:1@1.028768
 guessing kta max1 +counts: kat:edit:1@1.028768
 guessing kta top3 +counts: kat:edit:1@1.028768
 guessing kta table +counts: kat:edit:1@0.528768
-guessing tka plain: 
-guessing tka plain +words: tya:edit:1@0.0
+guessing tka plain: kat:edit:2@103.0
+guessing tka plain +words: tya:edit:1@0.0 tyay:edit:2@101.0 kat:edit:2@103.0
 guessing tka max1: 
 guessing tka max1 +words: tya:edit:1@0.0
-guessing tka top3: 
-guessing tka top3 +words: tya:edit:1@0.0
-guessing tka table: 
-guessing tka table +words: tya:edit:1@0.0
-guessing tka table-top4: 
-guessing tka table-top4 +words: tya:edit:1@0.0
+guessing tka top3: kat:edit:2@103.0
+guessing tka top3 +words: tya:edit:1@0.0 tyay:edit:2@101.0 kat:edit:2@103.0
+guessing tka table: kat:edit:2@102.0
+guessing tka table +words: tya:edit:1@0.0 tyay:edit:2@101.0 kat:edit:2@102.0
+guessing tka table-top4: kat:edit:2@102.0
+guessing tka table-top4 +words: tya:edit:1@0.0 tyay:edit:2@101.0 kat:edit:2@102.0
 guessing tka table-maxcost: 
-guessing tka table-maxcost +words: tya:edit:1@0.0
-guessing tka plain +counts: 
+guessing tka table-maxcost +words: tya:edit:1@0.0 tyay:edit:2@101.0
+guessing tka plain +counts: kat:edit:2@103.028768
 guessing tka max1 +counts: 
-guessing tka top3 +counts: 
-guessing tka table +counts: 
+guessing tka top3 +counts: kat:edit:2@103.028768
+guessing tka table +counts: kat:edit:2@102.028768
 guessing kt plain: kat:edit:1@1.0
-guessing kt plain +words: kat:edit:1@1.0
+guessing kt plain +words: kat:edit:1@1.0 kom:edit:2@101.0 vo:edit:2@101.0
 guessing kt max1: kat:edit:1@1.0
 guessing kt max1 +words: kat:edit:1@1.0
 guessing kt top3: kat:edit:1@1.0
-guessing kt top3 +words: kat:edit:1@1.0
+guessing kt top3 +words: kat:edit:1@1.0 kom:edit:2@101.0 vo:edit:2@101.0
 guessing kt table: kat:edit:1@0.5
-guessing kt table +words: kat:edit:1@0.5
+guessing kt table +words: kat:edit:1@0.5 kom:edit:2@101.0 vo:edit:2@101.0
 guessing kt table-top4: kat:edit:1@0.5
-guessing kt table-top4 +words: kat:edit:1@0.5
+guessing kt table-top4 +words: kat:edit:1@0.5 kom:edit:2@101.0 vo:edit:2@101.0
 guessing kt table-maxcost: kat:edit:1@0.5
-guessing kt table-maxcost +words: kat:edit:1@0.5
+guessing kt table-maxcost +words: kat:edit:1@0.5 kom:edit:2@101.0 vo:edit:2@101.0
 guessing kt plain +counts: kat:edit:1@1.028768
 guessing kt max1 +counts: kat:edit:1@1.028768
 guessing kt top3 +counts: kat:edit:1@1.028768
@@ -62,38 +62,38 @@ guessing kaat plain +counts: kat:edit:1@1.028768
 guessing kaat max1 +counts: kat:edit:1@1.028768
 guessing kaat top3 +counts: kat:edit:1@1.028768
 guessing kaat table +counts: kat:edit:1@0.528768
-guessing ktaa plain: 
-guessing ktaa plain +words: 
+guessing ktaa plain: kat:edit:2@103.0
+guessing ktaa plain +words: tya:edit:2@101.0 kat:edit:2@103.0
 guessing ktaa max1: 
 guessing ktaa max1 +words: 
-guessing ktaa top3: 
-guessing ktaa top3 +words: 
-guessing ktaa table: 
-guessing ktaa table +words: 
-guessing ktaa table-top4: 
-guessing ktaa table-top4 +words: 
+guessing ktaa top3: kat:edit:2@103.0
+guessing ktaa top3 +words: tya:edit:2@101.0 kat:edit:2@103.0
+guessing ktaa table: kat:edit:2@102.0
+guessing ktaa table +words: tya:edit:2@101.0 kat:edit:2@102.0
+guessing ktaa table-top4: kat:edit:2@102.0
+guessing ktaa table-top4 +words: tya:edit:2@101.0 kat:edit:2@102.0
 guessing ktaa table-maxcost: 
-guessing ktaa table-maxcost +words: 
-guessing ktaa plain +counts: 
+guessing ktaa table-maxcost +words: tya:edit:2@101.0
+guessing ktaa plain +counts: kat:edit:2@103.028768
 guessing ktaa max1 +counts: 
-guessing ktaa top3 +counts: 
-guessing ktaa table +counts: 
-guessing aktt plain: 
-guessing aktt plain +words: 
+guessing ktaa top3 +counts: kat:edit:2@103.028768
+guessing ktaa table +counts: kat:edit:2@102.028768
+guessing aktt plain: kat:edit:2@103.0
+guessing aktt plain +words: kat:edit:2@103.0
 guessing aktt max1: 
 guessing aktt max1 +words: 
-guessing aktt top3: 
-guessing aktt top3 +words: 
-guessing aktt table: 
-guessing aktt table +words: 
-guessing aktt table-top4: 
-guessing aktt table-top4 +words: 
+guessing aktt top3: kat:edit:2@103.0
+guessing aktt top3 +words: kat:edit:2@103.0
+guessing aktt table: kat:edit:2@102.0
+guessing aktt table +words: kat:edit:2@102.0
+guessing aktt table-top4: kat:edit:2@102.0
+guessing aktt table-top4 +words: kat:edit:2@102.0
 guessing aktt table-maxcost: 
 guessing aktt table-maxcost +words: 
-guessing aktt plain +counts: 
+guessing aktt plain +counts: kat:edit:2@103.028768
 guessing aktt max1 +counts: 
-guessing aktt top3 +counts: 
-guessing aktt table +counts: 
+guessing aktt top3 +counts: kat:edit:2@103.028768
+guessing aktt table +counts: kat:edit:2@102.028768
 diacritic vom plain: fom:edit:1@1.0 vem:edit:1@1.0
 diacritic vom plain +words: Vom:case:0@0.0 kom:edit:1@0.0 vim:edit:1@0.0 vo:edit:1@0.0 fom:edit:1@1.0 vem:edit:1@1.0
 diacritic vom max1: fom:edit:1@1.0 vem:edit:1@1.0

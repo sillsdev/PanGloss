@@ -304,7 +304,6 @@ fn a_cancel_from_a_second_thread_stops_a_running_call() {
     );
 }
 
-#[cfg(feature = "screen")]
 #[test]
 fn a_screen_build_lists_the_screen_op_so_its_transcripts_are_replayed() {
     let mut ffi = Ffi::open(&grammar_xml("").unwrap());

@@ -104,15 +104,13 @@ Profiles live in `rust/.config/nextest.toml`:
 |---|---|---|
 | `default` | local runs | all failures reported; a test is killed after 10 min (60s period x 10); `pg-worker-containment` tests run one at a time |
 | `ci` | GitHub Actions | `default` plus a JUnit report (`target/nextest/ci/junit.xml`), one process per CPU, no retries |
-| `ci-fst` | the FST job | `ci` without the pg-cli tests the default job already runs (762 duplicates), so each test runs in one job (`rust/tools/fst-job-coverage-guard.sh`, its own CI job, fails if a test then runs in neither) |
 | `census` | `--profile census` | 30 min ceiling for the deliberately long measurement tests |
 
-Rust CI and Release share an explicit `FST build + test (required)` check in
-`.github/workflows/rust-gates.yml`: one job builds the test programs and runs them, and the check fails unless that job passes. It runs `pg-foma`,
-`pg-cascade-gates` and `pg-cli` with `pg-cli/foma-tools`, including doctests, against both synthetic fixture roots.
-This reaches the backend scoreboard, faithfulness ratchet, capability and seam gates even though
-the three FST crates are outside `default-members`. Failures fail the workflow; the job uploads
-the `fst-nextest-junit` artifact (`target/nextest/ci-fst/junit.xml`). The heavy cascade fuzz sweeps
+Rust CI and Release run the Linux tests in one job of `.github/workflows/rust-gates.yml`, one build for them all.
+When the diff can reach the FST it builds every member, so `pg-foma` and `pg-cascade-gates` (outside
+`default-members`) run too, and the `FST build + test (required)` check fails unless that job passes. The
+`FST job coverage guard` check fails unless every test the job built ran once. The job uploads the
+`nextest-junit` artifact (`target/nextest/ci/junit.xml`). The heavy cascade fuzz sweeps
 (`cascade_w5/w6/w9_fuzz` and the 16 `w6_nets_contain_single_rule_synthesis_shard*` tests) follow
 `PANGLOSS_FUZZ_SCALE`: `full` in the merge queue, otherwise every eighth seed (and two of the 16 shards), the offset set by
 `small@<commit>`. An unset `PANGLOSS_FUZZ_SCALE` means `small` (offset 0), so a plain local `cargo nextest run` runs the small sample; set `PANGLOSS_FUZZ_SCALE=full` for the whole sweep.

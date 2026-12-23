@@ -8,8 +8,8 @@ Test-Case 'the local clippy invocation denies warnings over every target and exa
     $inv = @(Get-ClippyInvocation -ExamplePackages @('pg-foma', 'pg-cli'))
     Assert-Equal 'clippy' $inv[0] 'clippy must be the cargo verb'
     Assert-Contains $inv '--all-targets' 'tests and examples must be linted'
-    Assert-False ($inv -contains '--workspace') 'an ordinary run must honor Cargo default-members'
-    Assert-Contains $inv 'pg-foma/examples,pg-cli/examples,pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen' 'every examples feature and the gated foma-tools feature must be on'
+    Assert-Contains $inv '--workspace' 'a run that names no package lints every member'
+    Assert-Contains $inv 'pg-foma/examples,pg-cli/examples' 'every examples feature must be on'
     $sep = [array]::IndexOf($inv, '--')
     Assert-True ($sep -gt 0) 'clippy flags must follow a -- separator'
     Assert-Equal '-D warnings' (($inv[($sep + 1)..($inv.Count - 1)]) -join ' ') 'warnings must be denied, last'
@@ -17,15 +17,10 @@ Test-Case 'the local clippy invocation denies warnings over every target and exa
 
 Test-Case 'a narrowed clippy run keeps only that package''s examples feature' {
     $inv = @(Get-ClippyInvocation -Package 'pg-cli' -ExamplePackages @('pg-foma', 'pg-cli'))
-    Assert-Contains $inv 'pg-cli/examples,pg-cli/foma-tools' 'the narrowed package keeps its examples and gated features'
-    Assert-False ($inv -contains 'pg-foma/examples,pg-cli/examples,pg-cli/foma-tools') 'other packages'' features must be dropped'
+    Assert-Contains $inv 'pg-cli/examples' 'the narrowed package keeps its examples feature'
+    Assert-False ($inv -contains 'pg-foma/examples,pg-cli/examples') 'other packages'' features must be dropped'
     Assert-False ($inv -contains '--workspace') 'a narrowed run must not lint the whole workspace'
     Assert-Equal '-D' $inv[-2] 'extra args must not displace -D warnings from the end'
-}
-
-Test-Case 'a clippy run narrowed to pg-service keeps the screen feature the full run gives it' {
-    $inv = @(Get-ClippyInvocation -Package 'pg-service' -ExamplePackages @())
-    Assert-Contains $inv 'pg-service/screen' 'a narrowed lint must not compile pg-service a second way'
 }
 
 Test-Case 'extra args go before the -- separator so they reach cargo, not clippy' {
@@ -38,9 +33,10 @@ Test-Case 'the local clippy gate matches the clippy command CI runs' {
     $ciLine = [regex]::Match($gates, '(?m)^\s*run:\s*(cargo clippy .+)$').Groups[1].Value
     Assert-True $ciLine 'rust-gates.yml must contain a cargo clippy run line'
     $ciFeatures = [regex]::Match($ciLine, '--features\s+(\S+)').Groups[1].Value -split ',' | Sort-Object
-    $localFeatures = @(@(Get-ExampleFeaturePackages -DefaultOnly | ForEach-Object { "$_/examples" }) + $script:ClippyGatedFeatures) | Sort-Object
+    $localFeatures = @(Get-ExampleFeaturePackages | ForEach-Object { "$_/examples" }) | Sort-Object
     Assert-Equal ($ciFeatures -join ',') ($localFeatures -join ',') 'local and CI examples features must agree'
     Assert-True ($ciLine -match '--all-targets') 'CI must lint all targets'
+    Assert-True ($ciLine -match '--workspace') 'CI must lint every member'
     Assert-True ($ciLine -match '--\s+-D warnings\s*$') 'CI must deny warnings'
 }
 
@@ -57,7 +53,6 @@ Test-Case 'the lint gate passes the selected Cargo features and no runner args' 
     $lint = @(Get-ClippyInvocation -Package pg-cli -ExtraArgs $split.CargoArgs -ExamplePackages @())
     $selected = [array]::IndexOf($lint, 'developer-tools')
     Assert-True ($selected -gt 0 -and $lint[$selected - 1] -eq '--features') 'the selected feature list must reach clippy'
-    Assert-Contains $lint 'pg-cli/foma-tools' 'the gated feature stays on beside the selected list'
     foreach ($a in @('-F', '--features=y', '--all-features', '--no-default-features')) { Assert-Contains $lint $a "$a must reach clippy" }
     Assert-False ($lint -contains '--no-capture') 'runner flags cannot reach clippy'
     Assert-False ($lint -contains 'late') 'nothing after the libtest separator reaches clippy'
@@ -83,19 +78,7 @@ Test-Case 'the oversized-file ratchet is fatal in every compile mode with exit 4
 }
 
 
-Test-Case 'the CI feature-set clippy is read from rust-gates.yml, not copied' {
-    $inv = @(Get-CiFeatureClippyInvocation)
-    $gates = Get-Content -Raw -LiteralPath (Join-Path $repoRoot '.github\workflows\rust-gates.yml')
-    $ciLine = [regex]::Match($gates, '(?m)^\s*run:\s*(cargo clippy -p .+)$').Groups[1].Value
-    Assert-True $ciLine 'rust-gates.yml must contain the feature-set clippy line'
-    $ciTokens = @($ciLine -split '\s+' | Select-Object -Skip 1)
-    Assert-Equal ($ciTokens -join ' ') ($inv -join ' ') 'the local command must be the workflow command'
-    Assert-True ($inv -join ' ' -match 'pg-foma/examples') 'the pg-foma examples feature must be linted'
-    Assert-Equal 'warnings' $inv[-1] 'warnings must be denied, last'
-}
-
-Test-Case 'an un-narrowed check runs the CI feature-set clippy and the CI lint job runs the doc gate' {
-    Assert-True ($pgScript -match 'Get-CiFeatureClippyInvocation') 'pg.ps1 must build the second lint from the workflow'
+Test-Case 'the CI lint job runs the doc gate' {
     $workflow = Get-Content -Raw -LiteralPath (Join-Path $repoRoot '.github\workflows\rust-gates.yml')
     Assert-True ($workflow -match '(?m)^\s*run: bash rust/tools/ci-doc-gate\.sh') 'the lint job must run the doc gate'
 }

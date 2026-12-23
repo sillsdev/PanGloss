@@ -65,39 +65,10 @@ store-failure-output = true
 filter = 'test(/^(integration::)?(header_abi::installed_header_compiles_links_and_runs_as_c_and_cpp|work_cap_gate::a_word_run_at_a_cap_equal_to_its_work_is_unchanged|early_root_lookup_gate::every_conformance_word_parses_the_same_with_and_without_the_early_lookup_part_[0-9]|diagnostic_trace::stop_reasons::no_work_cap_leaves_a_cut_unattributed_[a-z_]+)$/)'
 priority = 100
 
-# CI's cascade/screen job (the job id stays `fst`): the `ci` profile minus the pg-cli tests the default job already runs.
-# The job builds pg-cli with `--features pg-cli/foma-tools`, so every pg-cli test the default job runs (same names)
-# also exists there; each such test runs in exactly one job. What stays is the pg-cli tests that exist only with
-# that feature: `pangloss screen` (screen_cli, screen_query_cli, screen_queries_schema, screen_affected_mutation, screen_cmd, screen_query) and the speller_measure module (#1059, #1190).
-#
-# The job tests the lazy cascade, `pangloss screen` and what they share: `replace`, `lower`, `Meter`
-# (`meter`), `pin_confirm`, and the `cascade_*` gates.
-# A NEW pg-cli test that is compiled only with foma-tools must match the pattern below, or it runs in neither job.
-# A pg-cli test whose RESULT depends on the feature set (it replays the screen transcripts, or pins the shipped binary's
-# `--describe`) must also run here, because the default job builds without foma-tools: `serve_transcripts` (the
-# transcript replay needs the `screen` op) and `motif_contract` (the shipped binary is a foma-tools build; the test is
-# compiled only with that feature). The guard (fst-job-coverage-guard.sh) cannot see this: it matches tests by name, and
-# a name that runs in the default job looks covered.
-# This nextest (0.9.100) ignores `inherits`, so the settings of `ci` are repeated here.
-[profile.ci-fst]
-retries = 0
-test-threads = "num-cpus"
-fail-fast = false
-failure-output = "immediate-final"
-final-status-level = "skip"
-default-filter = """
-not package(pg-cli) | (package(pg-cli) & (test(/^(screen_affected_mutation|screen_cli|screen_query_cli|screen_queries_schema|screen_cmd|screen_query|speller_measure|batch_screen|batch_screen_first)::|^without_rules::screen_first_|^serve_transcripts::|^motif_contract::motif_contract_fixtures_match_the_shipped_binary$/)))
-"""
-
-[profile.ci-fst.junit]
-path = "junit.xml"
-store-success-output = false
-store-failure-output = true
-
 # The W5/W6/W9 fuzz sweeps and the conformance-grammar sweep run as one test per seed range (`..._seeds_000_066`, ...). Each prints a `FUZZ_PART` line;
 # the coverage guard job reads those lines from the run's JUnit report and checks the whole-sweep floors
 # (rust/tools/fuzz-part-floors.py), so these tests keep their success output.
-[[profile.ci-fst.overrides]]
+[[profile.ci.overrides]]
 filter = 'test(/::the_cascade_agrees_with_plain_hc_on_the_(w[569]_feature_set_seeds_[0-9]{3}_[0-9]{3}|conformance_grammars_(rest_[0-9]{3}_[0-9]{3}|heavy))$/)'
 junit.store-success-output = true
 
@@ -142,7 +113,7 @@ path = "junit.xml"
 store-success-output = false
 store-failure-output = true
 
-# Same as ci-fst: the nightly workflow checks the sweeps' floors from these tests' `FUZZ_PART` lines.
+# Same as ci: the nightly workflow checks the sweeps' floors from these tests' `FUZZ_PART` lines.
 [[profile.nightly.overrides]]
 filter = 'test(/::the_cascade_agrees_with_plain_hc_on_the_(w[569]_feature_set_seeds_[0-9]{3}_[0-9]{3}|conformance_grammars_(rest_[0-9]{3}_[0-9]{3}|heavy))$/)'
 junit.store-success-output = true

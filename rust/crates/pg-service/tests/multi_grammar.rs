@@ -360,7 +360,6 @@ fn lexicon_doc_with_stem(stem: &str) -> Value {
 #[test]
 fn multi_grammar_prebuild_and_suggest_slot1_nonblocking() {
     let session = two_grammar_session();
-    #[cfg(feature = "screen")]
     session.prebuild_screen();
     let reply = ask(
         &session,
@@ -537,7 +536,6 @@ fn multi_grammar_targets_slot1_across_remaining_grammar_scoped_ops() {
     assert_eq!(mstats["type"], "result", "{mstats}");
     assert_eq!(mstats["grammarId"], id1);
 
-    #[cfg(feature = "screen")]
     {
         let screen = ask(
             &session,

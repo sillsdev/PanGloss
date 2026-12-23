@@ -108,7 +108,7 @@ retired) fails `build` and blocks `publish`; retry the failed job, or re-run the
 runner keeps the glibc 2.35 baseline of the x64 one. CI never commits to `main` or creates or moves a tag.
 
 Rust CI's shared gates include explicit FST tests and doctests for `pg-foma`, `pg-cascade-gates`,
-and `pg-cli` with `foma-tools`, in addition to the default-member suite (`pg-foma-runtime` was
+and `pg-cli`'s screen tests, in addition to the default-member suite (`pg-foma-runtime` was
 retired; see [ADR 0026](../adr/0026-cascade-runtime-compiler-seam.md)).
 The FST job exercises the scoreboard, faithfulness, capability and seam regression gates.
 

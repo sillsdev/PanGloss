@@ -614,7 +614,7 @@ Threading: one request is answered on one thread and the only state shared acros
 
 ## Op `screen`: FST-only yes/no/undecided for a list of wordforms
 
-`interfaces.serveOps.screen` in `pangloss --describe` declares the op, and `ready.capabilities` lists `screen` only on a server built with it (`pangloss` with `foma-tools`, which every released binary is; the C ABI and the browser build carry it only when built with their `screen` feature, so a host reads `capabilities` first). It is read-only and runs in the service dispatcher, so `serve`, the C ABI and the browser grammar answer it alike, and `pangloss screen` is an adapter over the same module. The contract is ADR 0017: a `no` is never a wordform HermitCrab parses, and anything the FST cannot prove is `undecided`. Row fields, reason codes and the queries are those of [screen.md](screen.md).
+`interfaces.serveOps.screen` in `pangloss --describe` declares the op, and `ready.capabilities` lists `screen` only on a server that has it (every native build has it, the C ABI included; the browser build does not, so a host reads `capabilities` first). It is read-only and runs in the service dispatcher, so `serve`, the C ABI and the browser grammar answer it alike, and `pangloss screen` is an adapter over the same module. The contract is ADR 0017: a `no` is never a wordform HermitCrab parses, and anything the FST cannot prove is `undecided`. Row fields, reason codes and the queries are those of [screen.md](screen.md).
 
 ```json
 {"id":"1","op":"screen","words":["kat","tak","kax"]}

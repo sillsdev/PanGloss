@@ -4,8 +4,8 @@ name: Nightly deep gates
 # start seed that rotates by date, conformance with --include-pathological and over the stress tree, the
 # conformance suite and WordMaker parity on a release build (rust-gates.yml `nightly`), the full Windows job (with the
 # fat-LTO release build the queue skips), and the full Rust suite: lint, the default nextest `ci` profile with
-# doctests, conformance, the `ci-fst` profile tests and the FST job coverage guard (rust-gates.yml with
-# run_gates true). Those FST tests run the small fuzz window the scheduled gate always uses; the full-scale sweep
+# of every member with doctests, conformance and the FST job coverage guard (rust-gates.yml with
+# run_gates true). The FST tests run the small fuzz window the scheduled gate always uses; the full-scale sweep
 # is the separate `fuzz` job below.
 # It is the net for what the cheaper PR and queue runs skip (docs-only and tools-only groups skip jobs by rule, see
 # rust-ci.yml `changes`; the queue runs Windows only when the group diff reaches the `windows` path filter).
@@ -129,9 +129,9 @@ jobs:
           if-no-files-found: ignore
 
   conformance:
-    name: full suite (default + ci-fst), conformance (release build), WordMaker parity
-    # rust-gates.yml with every job on: lint, build + test (default nextest suite, doctests, conformance), the
-    # ci-fst profile tests and the coverage guard, plus release-extras (the release build, WordMaker parity,
+    name: full suite, conformance (release build), WordMaker parity
+    # rust-gates.yml with every job on: lint, build + test (default nextest suite, doctests, conformance) and the
+    # coverage guard, plus release-extras (the release build, WordMaker parity,
     # then the pathological and stress runs). A failure here reaches the `report` job below.
     uses: ./.github/workflows/rust-gates.yml
     permissions:

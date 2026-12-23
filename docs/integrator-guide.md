@@ -11,7 +11,7 @@ Before coding against a surface, inspect its live capabilities:
 
 | Surface | Input formats | Threading & `cancel` | `suggest` partials (`stageBound`) | `screen` / `keyboardCostTable` |
 |---|---|---|---|---|
-| **Subprocess** (`pangloss serve`) | `.fwdata`, `.json` snapshot, `.xml` | Serialized queue + concurrent stdin-thread `cancel` | Timer thread (`timer`) | Both built in (`foma-tools` + CLDR/`kmx`) |
+| **Subprocess** (`pangloss serve`) | `.fwdata`, `.json` snapshot, `.xml` | Serialized queue + concurrent stdin-thread `cancel` | Timer thread (`timer`) | Both built in (`screen` + CLDR/`kmx`) |
 | **C ABI** (`pg-ffi`) | HermitCrab `.xml` | `Send + Sync` handles; multi-thread `hc_service_call` + `cancel` | Final frame only | `screen` opt-in Cargo feature; no `keyboardCostTable` |
 | **Browser / Node** (`pg-wasm`) | HermitCrab `.xml` (`.pgpack` validation via `PgPack`) | Single-threaded (`pending` cancel before target only) | Synchronous `onPartial` callback (`poll`) | `screen` opt-in Cargo feature (sync build); no `keyboardCostTable` |
 
@@ -97,7 +97,7 @@ void    hc_service_free(HcServiceHandle service);
 
 - **Thread safety:** `HcGrammarHandle` and `HcServiceHandle` are `Send + Sync`. Concurrent `hc_service_call` calls from multiple threads on the same `HcServiceHandle` are supported.
 - **Cancellation:** From another thread, call `hc_service_call` with `{"id":"stop","op":"cancel","target":"<in-flight id>"}`. It returns immediately, and the target call finishes with `stopReason: "cancelled"`.
-- **Feature limits:** `hc_grammar_load` accepts HermitCrab XML only (no `.fwdata` importer or Hunspell `--dictionary` packs). `screen` requires building `pg-ffi` with `--features screen` (off by default); `keyboardCostTable` is not included (`unknown_op`).
+- **Feature limits:** `hc_grammar_load` accepts HermitCrab XML only (no `.fwdata` importer or Hunspell `--dictionary` packs). `screen` is in every build of `pg-ffi`; `keyboardCostTable` is not included (`unknown_op`).
 - **Deprecated legacy calls:** The older `hc_*_json` and `hc_classification_guide_*_json` functions in `pangloss.h` remain temporarily until `#915` migrates their callers; use `hc_service_call` for all new integrations.
 
 ---

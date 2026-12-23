@@ -2,7 +2,7 @@
   .DESCRIPTION
   Generates THIRD_PARTY_NOTICES.md at the repository root from Cargo.lock and the crate sources in
   the local cargo registry. It covers every third-party crate that links into a shipped build:
-  pangloss (pg-cli with foma-tools) and pg-ffi on the Windows and Linux release targets, and
+  pangloss (pg-cli) and pg-ffi on the Windows and Linux release targets, and
   pg-wasm on wasm32-unknown-unknown. Licence texts are copied from each crate's own licence files,
   deduplicated by content. No network access: a missing crate source fails with the fix.
 
@@ -19,11 +19,11 @@ param(
 )
 
 $script:ShippedBuilds = @(
-    [PSCustomObject]@{ Package = 'pg-cli'; Features = 'foma-tools'; Target = 'x86_64-pc-windows-msvc' }
-    [PSCustomObject]@{ Package = 'pg-cli'; Features = 'foma-tools'; Target = 'x86_64-unknown-linux-gnu' }
-    [PSCustomObject]@{ Package = 'pg-ffi'; Features = ''; Target = 'x86_64-pc-windows-msvc' }
-    [PSCustomObject]@{ Package = 'pg-ffi'; Features = ''; Target = 'x86_64-unknown-linux-gnu' }
-    [PSCustomObject]@{ Package = 'pg-wasm'; Features = ''; Target = 'wasm32-unknown-unknown' }
+    [PSCustomObject]@{ Package = 'pg-cli'; Target = 'x86_64-pc-windows-msvc' }
+    [PSCustomObject]@{ Package = 'pg-cli'; Target = 'x86_64-unknown-linux-gnu' }
+    [PSCustomObject]@{ Package = 'pg-ffi'; Target = 'x86_64-pc-windows-msvc' }
+    [PSCustomObject]@{ Package = 'pg-ffi'; Target = 'x86_64-unknown-linux-gnu' }
+    [PSCustomObject]@{ Package = 'pg-wasm'; Target = 'wasm32-unknown-unknown' }
 )
 
 function Sort-Ordinal {
@@ -57,7 +57,6 @@ function Get-ShippedCrates {
     $found = @{}
     foreach ($b in $script:ShippedBuilds) {
         $cargoArgs = @('--color', 'never', 'tree', '--locked', '--offline', '-e', 'normal', '-p', $b.Package, '--target', $b.Target, '--prefix', 'none', '--format', '{p}|{l}')
-        if ($b.Features) { $cargoArgs += @('--features', $b.Features) }
         $out = & cargo @cargoArgs 2>&1
         if ($LASTEXITCODE -ne 0) { throw "cargo tree failed for $($b.Package) on $($b.Target):`n$($out -join "`n")`nRun 'cargo fetch --locked' in rust/ and retry." }
         foreach ($line in $out) {
@@ -122,7 +121,7 @@ own code.
 
 ## Crates
 
-Every registry crate reached by a normal (non-dev) dependency edge of `pg-cli --features foma-tools`
+Every registry crate reached by a normal (non-dev) dependency edge of `pg-cli`
 and `pg-ffi` (default features) on `x86_64-pc-windows-msvc` and `x86_64-unknown-linux-gnu`, and of
 `pg-wasm` on `wasm32-unknown-unknown`. Compile-time-only crates (proc macros) are listed too.
 

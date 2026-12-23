@@ -37,6 +37,9 @@ async function run(pkg, check) {
     JSON.stringify(words(withScreen)) === '["da","dada"]', JSON.stringify(withScreen));
   check("session: a pack without SCRN falls back to parse-and-filter", without.screen !== "used" &&
     JSON.stringify(words(without)) === '["da"]' && without.maxEditsApplied === 1, JSON.stringify(without));
+  const far = call(plain, { id: "c", op: "classify", words: ["aaaa"], similarity: { enabled: true, maxCandidates: 256 } });
+  check("session: without layers classify searches one edit only", far.results && far.results[0].bucket === "unknown",
+    JSON.stringify(far));
   const refusedAnswer = call(refused, { id: "1", op: "suggest", word: "kemm" });
   check("session: a pack whose cascade build was refused opens and answers", refusedAnswer.type === "result" &&
     refusedAnswer.screen !== "used", JSON.stringify(refusedAnswer));

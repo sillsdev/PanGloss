@@ -53,7 +53,7 @@ fn not_no(session: &Session, list: &[String]) -> (BTreeSet<String>, Duration) {
 }
 
 #[test]
-#[ignore = "runner: cargo nextest run -p pg-service --features screen --run-ignored only -E 'test(ball_gate)' with the BALL_GATE_ variables set"]
+#[ignore = "runner: cargo nextest run -p pg-service --run-ignored only -E 'test(ball_gate)' with the BALL_GATE_ variables set"]
 fn ball_survivors_equal_candidate_at_a_time_on_a_real_grammar() {
     let (snapshot, _) =
         pg_fwdata::import_file(std::path::Path::new(&env("BALL_GATE_GRAMMAR"))).unwrap();

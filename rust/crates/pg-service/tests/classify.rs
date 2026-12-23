@@ -729,7 +729,6 @@ fn classify_cancel_and_timeout_return_prefix_and_stop_reason() {
     }
 }
 
-#[cfg(feature = "screen")]
 #[test]
 fn classify_similarity_uses_edit2_when_screen_used_and_caps_edit1_when_refused() {
     let open_toy = || {
@@ -780,31 +779,6 @@ fn classify_similarity_uses_edit2_when_screen_used_and_caps_edit1_when_refused()
         json!({"words": ["mupu"], "similarity": {"enabled": true}}),
     );
     assert_eq!(refused["results"][0]["bucket"], "unknown", "{refused}");
-}
-
-#[cfg(not(feature = "screen"))]
-#[test]
-fn classify_similarity_caps_edit1_when_screen_absent() {
-    let session = Session::open(
-        Arc::new(pg_grammar::load(TOY_XML).unwrap()),
-        GrammarSource {
-            semantic_hash: "aa".repeat(32),
-            writing_system_digest: Some("aa".repeat(32)),
-        },
-        EngineConfig::cli().with_work_cap(5_000_000),
-        LoadReport {
-            metadata: TraceMetadata {
-                vernacular_writing_systems: vec!["qaa".into()],
-                ..TraceMetadata::default()
-            },
-            ..LoadReport::default()
-        },
-    );
-    let absent = ask(
-        &session,
-        json!({"words": ["mupu"], "similarity": {"enabled": true, "maxCandidates": 256}}),
-    );
-    assert_eq!(absent["results"][0]["bucket"], "unknown", "{absent}");
 }
 
 #[test]

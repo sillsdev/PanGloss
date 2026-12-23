@@ -470,7 +470,6 @@ fn describe_without_kinds_matches_every_accepted_object_kind() {
 }
 
 /// The screen of `batch --screen-first` is built from the grammar `--without` leaves, so a word that loses its parse is rejected and a word that gains one is not.
-#[cfg(feature = "foma-tools")]
 #[test]
 fn screen_first_screens_the_grammar_that_without_leaves() {
     let dir = tempfile::tempdir().unwrap();

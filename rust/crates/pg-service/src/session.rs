@@ -609,7 +609,6 @@ impl Session {
 
     /// Replaces the cascade screen build byte ceiling for every grammar slot in this session.
     /// Call before `Session::prebuild_screen` or `Session::screen`.
-    #[cfg(feature = "screen-runtime")]
     pub fn with_build_limits(mut self, limits: crate::screen::BuildLimits) -> Self {
         for slot in &mut self.grammars {
             slot.screens = slot
@@ -620,13 +619,11 @@ impl Session {
     }
 
     /// Loads precompiled cascade `layers` into the primary grammar slot so `screen` and `suggest` run without `pg-foma`.
-    #[cfg(feature = "screen-runtime")]
     pub fn with_screen_layers(self, layers: pg_cascade::CascadeLayers) -> Self {
         self.with_slot_screen_layers(0, layers)
     }
 
     /// Loads precompiled cascade `layers` into grammar slot `slot_idx`.
-    #[cfg(feature = "screen-runtime")]
     pub fn with_slot_screen_layers(
         mut self,
         slot_idx: usize,
@@ -642,7 +639,6 @@ impl Session {
     }
 
     /// Configured cascade screen build byte ceiling for this session.
-    #[cfg(feature = "screen-runtime")]
     pub fn screen_build_bytes(&self) -> u64 {
         self.grammars[0].screens.screen_bytes()
     }
@@ -1064,7 +1060,6 @@ impl Session {
         self.grammars[slot_idx].trace_metadata()
     }
 
-    #[cfg(feature = "screen-runtime")]
     pub fn screen(
         &self,
         interrupt: &pg_cascade::Interrupt,
@@ -1072,7 +1067,6 @@ impl Session {
         self.screen_of(0, interrupt)
     }
 
-    #[cfg(feature = "screen-runtime")]
     pub(crate) fn screen_of(
         &self,
         slot_idx: usize,
@@ -1081,7 +1075,6 @@ impl Session {
         self.grammars[slot_idx].screens.get(interrupt)
     }
 
-    #[cfg(feature = "screen-runtime")]
     pub(crate) fn screen_now_of(
         &self,
         slot_idx: usize,
@@ -1089,7 +1082,6 @@ impl Session {
         self.grammars[slot_idx].screens.peek()
     }
 
-    #[cfg(feature = "screen-runtime")]
     pub(crate) fn has_screen_source_of(&self, slot_idx: usize) -> bool {
         self.grammars[slot_idx].screens.has_source()
     }
@@ -1098,7 +1090,6 @@ impl Session {
     /// host with no threads (the browser) builds a screen inside the first `suggest` that needs it, where a cancel cannot
     /// reach the build; calling this at load time moves that cost to where the host expects to wait. A grammar with no
     /// screen source, or whose build is refused, is left as it is: its requests answer `Absent` or `Refused` as before.
-    #[cfg(feature = "screen-runtime")]
     pub fn build_screens(&self) {
         for slot in &self.grammars {
             let _ = slot.screens.get(&pg_cascade::Interrupt::never());
@@ -1106,7 +1097,7 @@ impl Session {
     }
 
     /// Makes every grammar's screen build add the template stage (`screen --template-stage on`).
-    #[cfg(feature = "screen")]
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn use_template_stage(&self) {
         for slot in &self.grammars {
             slot.screens.use_template_stage();
@@ -1115,13 +1106,12 @@ impl Session {
 
     /// Enables explicit opt-in disk caching of compiled `CascadeLayers` (`screen --cache-dir`).
     /// Call before the first `screen` or `prebuild_screen`; when omitted, no disk cache is read or written.
-    #[cfg(all(feature = "screen", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn use_cascade_cache(&self, cache: crate::screen::CascadeCacheConfig) {
         self.grammars[0].screens.use_cascade_cache(cache);
     }
 
     /// Starts background screen warm-up sequentially across all grammars on one nice-10 worker thread.
-    #[cfg(feature = "screen-runtime")]
     pub fn prebuild_screen(&self) {
         let builds: Vec<_> = self
             .grammars
@@ -1131,7 +1121,7 @@ impl Session {
         crate::screen::builds::ScreenBuilds::prebuild_sequential(builds);
     }
 
-    #[cfg(all(feature = "screen", test))]
+    #[cfg(test)]
     pub(crate) fn screen_builds(&self) -> &Arc<crate::screen::builds::ScreenBuilds> {
         &self.grammars[0].screens
     }
@@ -1155,7 +1145,6 @@ impl Session {
     }
 }
 
-#[cfg(feature = "screen-runtime")]
 impl Drop for Session {
     /// Closing the session stops any screen builds still running.
     fn drop(&mut self) {

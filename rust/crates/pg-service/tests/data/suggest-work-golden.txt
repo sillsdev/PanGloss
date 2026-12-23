@@ -1,99 +1,99 @@
-guessing kta plain: tried=21 made=null
-guessing kta plain +words: tried=21 made=null
+guessing kta plain: tried=138 made=null
+guessing kta plain +words: tried=138 made=null
 guessing kta max1: tried=21 made=null
 guessing kta max1 +words: tried=21 made=null
-guessing kta top3: tried=21 made=null
-guessing kta top3 +words: tried=21 made=null
-guessing kta table: tried=21 made=23
-guessing kta table +words: tried=21 made=23
-guessing kta table-top4: tried=21 made=23
-guessing kta table-top4 +words: tried=21 made=23
-guessing kta table-maxcost: tried=21 made=23
-guessing kta table-maxcost +words: tried=21 made=23
-guessing kta plain +counts: tried=21 made=null
+guessing kta top3: tried=138 made=null
+guessing kta top3 +words: tried=138 made=null
+guessing kta table: tried=138 made=518
+guessing kta table +words: tried=138 made=518
+guessing kta table-top4: tried=138 made=518
+guessing kta table-top4 +words: tried=138 made=518
+guessing kta table-maxcost: tried=21 made=518
+guessing kta table-maxcost +words: tried=21 made=518
+guessing kta plain +counts: tried=138 made=null
 guessing kta max1 +counts: tried=21 made=null
-guessing kta top3 +counts: tried=21 made=null
-guessing kta table +counts: tried=21 made=23
-guessing tka plain: tried=21 made=null
-guessing tka plain +words: tried=21 made=null
+guessing kta top3 +counts: tried=138 made=null
+guessing kta table +counts: tried=138 made=518
+guessing tka plain: tried=138 made=null
+guessing tka plain +words: tried=138 made=null
 guessing tka max1: tried=21 made=null
 guessing tka max1 +words: tried=21 made=null
-guessing tka top3: tried=21 made=null
-guessing tka top3 +words: tried=21 made=null
-guessing tka table: tried=21 made=23
-guessing tka table +words: tried=21 made=23
-guessing tka table-top4: tried=21 made=23
-guessing tka table-top4 +words: tried=21 made=23
-guessing tka table-maxcost: tried=21 made=23
-guessing tka table-maxcost +words: tried=21 made=23
-guessing tka plain +counts: tried=21 made=null
+guessing tka top3: tried=138 made=null
+guessing tka top3 +words: tried=138 made=null
+guessing tka table: tried=138 made=518
+guessing tka table +words: tried=138 made=518
+guessing tka table-top4: tried=138 made=518
+guessing tka table-top4 +words: tried=138 made=518
+guessing tka table-maxcost: tried=21 made=518
+guessing tka table-maxcost +words: tried=21 made=518
+guessing tka plain +counts: tried=138 made=null
 guessing tka max1 +counts: tried=21 made=null
-guessing tka top3 +counts: tried=21 made=null
-guessing tka table +counts: tried=21 made=23
-guessing kt plain: tried=15 made=null
-guessing kt plain +words: tried=15 made=null
+guessing tka top3 +counts: tried=138 made=null
+guessing tka table +counts: tried=138 made=518
+guessing kt plain: tried=69 made=null
+guessing kt plain +words: tried=69 made=null
 guessing kt max1: tried=15 made=null
 guessing kt max1 +words: tried=15 made=null
-guessing kt top3: tried=15 made=null
-guessing kt top3 +words: tried=15 made=null
-guessing kt table: tried=15 made=16
-guessing kt table +words: tried=15 made=16
-guessing kt table-top4: tried=15 made=16
-guessing kt table-top4 +words: tried=15 made=16
-guessing kt table-maxcost: tried=15 made=16
-guessing kt table-maxcost +words: tried=15 made=16
-guessing kt plain +counts: tried=15 made=null
+guessing kt top3: tried=69 made=null
+guessing kt top3 +words: tried=69 made=null
+guessing kt table: tried=69 made=269
+guessing kt table +words: tried=69 made=269
+guessing kt table-top4: tried=69 made=269
+guessing kt table-top4 +words: tried=69 made=269
+guessing kt table-maxcost: tried=15 made=269
+guessing kt table-maxcost +words: tried=15 made=269
+guessing kt plain +counts: tried=69 made=null
 guessing kt max1 +counts: tried=15 made=null
-guessing kt top3 +counts: tried=15 made=null
-guessing kt table +counts: tried=15 made=16
-guessing kaat plain: tried=25 made=null
-guessing kaat plain +words: tried=25 made=null
+guessing kt top3 +counts: tried=69 made=null
+guessing kt table +counts: tried=69 made=269
+guessing kaat plain: tried=213 made=null
+guessing kaat plain +words: tried=213 made=null
 guessing kaat max1: tried=25 made=null
 guessing kaat max1 +words: tried=25 made=null
-guessing kaat top3: tried=25 made=null
-guessing kaat top3 +words: tried=25 made=null
-guessing kaat table: tried=25 made=29
-guessing kaat table +words: tried=25 made=29
-guessing kaat table-top4: tried=25 made=29
-guessing kaat table-top4 +words: tried=25 made=29
-guessing kaat table-maxcost: tried=25 made=29
-guessing kaat table-maxcost +words: tried=25 made=29
-guessing kaat plain +counts: tried=25 made=null
+guessing kaat top3: tried=213 made=null
+guessing kaat top3 +words: tried=213 made=null
+guessing kaat table: tried=213 made=783
+guessing kaat table +words: tried=213 made=783
+guessing kaat table-top4: tried=213 made=783
+guessing kaat table-top4 +words: tried=213 made=783
+guessing kaat table-maxcost: tried=25 made=783
+guessing kaat table-maxcost +words: tried=25 made=783
+guessing kaat plain +counts: tried=213 made=null
 guessing kaat max1 +counts: tried=25 made=null
-guessing kaat top3 +counts: tried=25 made=null
-guessing kaat table +counts: tried=25 made=29
-guessing ktaa plain: tried=25 made=null
-guessing ktaa plain +words: tried=25 made=null
+guessing kaat top3 +counts: tried=213 made=null
+guessing kaat table +counts: tried=213 made=783
+guessing ktaa plain: tried=215 made=null
+guessing ktaa plain +words: tried=215 made=null
 guessing ktaa max1: tried=25 made=null
 guessing ktaa max1 +words: tried=25 made=null
-guessing ktaa top3: tried=25 made=null
-guessing ktaa top3 +words: tried=25 made=null
-guessing ktaa table: tried=25 made=29
-guessing ktaa table +words: tried=25 made=29
-guessing ktaa table-top4: tried=25 made=29
-guessing ktaa table-top4 +words: tried=25 made=29
-guessing ktaa table-maxcost: tried=25 made=29
-guessing ktaa table-maxcost +words: tried=25 made=29
-guessing ktaa plain +counts: tried=25 made=null
+guessing ktaa top3: tried=215 made=null
+guessing ktaa top3 +words: tried=215 made=null
+guessing ktaa table: tried=215 made=782
+guessing ktaa table +words: tried=215 made=782
+guessing ktaa table-top4: tried=215 made=782
+guessing ktaa table-top4 +words: tried=215 made=782
+guessing ktaa table-maxcost: tried=25 made=782
+guessing ktaa table-maxcost +words: tried=25 made=782
+guessing ktaa plain +counts: tried=215 made=null
 guessing ktaa max1 +counts: tried=25 made=null
-guessing ktaa top3 +counts: tried=25 made=null
-guessing ktaa table +counts: tried=25 made=29
-guessing aktt plain: tried=25 made=null
-guessing aktt plain +words: tried=25 made=null
+guessing ktaa top3 +counts: tried=215 made=null
+guessing ktaa table +counts: tried=215 made=782
+guessing aktt plain: tried=215 made=null
+guessing aktt plain +words: tried=215 made=null
 guessing aktt max1: tried=25 made=null
 guessing aktt max1 +words: tried=25 made=null
-guessing aktt top3: tried=25 made=null
-guessing aktt top3 +words: tried=25 made=null
-guessing aktt table: tried=25 made=29
-guessing aktt table +words: tried=25 made=29
-guessing aktt table-top4: tried=25 made=29
-guessing aktt table-top4 +words: tried=25 made=29
-guessing aktt table-maxcost: tried=25 made=29
-guessing aktt table-maxcost +words: tried=25 made=29
-guessing aktt plain +counts: tried=25 made=null
+guessing aktt top3: tried=215 made=null
+guessing aktt top3 +words: tried=215 made=null
+guessing aktt table: tried=215 made=782
+guessing aktt table +words: tried=215 made=782
+guessing aktt table-top4: tried=215 made=782
+guessing aktt table-top4 +words: tried=215 made=782
+guessing aktt table-maxcost: tried=25 made=782
+guessing aktt table-maxcost +words: tried=25 made=782
+guessing aktt plain +counts: tried=215 made=null
 guessing aktt max1 +counts: tried=25 made=null
-guessing aktt top3 +counts: tried=25 made=null
-guessing aktt table +counts: tried=25 made=29
+guessing aktt top3 +counts: tried=215 made=null
+guessing aktt table +counts: tried=215 made=782
 diacritic vom plain: tried=119 made=null
 diacritic vom plain +words: tried=119 made=null
 diacritic vom max1: tried=119 made=null

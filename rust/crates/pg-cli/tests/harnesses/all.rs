@@ -9,7 +9,6 @@ mod analyze_text_cli;
 mod authored_generate_request;
 #[path = "../batch_engine.rs"]
 mod batch_engine;
-#[cfg(feature = "foma-tools")]
 #[path = "../batch_screen_first.rs"]
 mod batch_screen_first;
 #[cfg(unix)]
@@ -63,16 +62,12 @@ mod result_cache_cli;
 mod rule_costs_cli;
 #[path = "../scratch_support.rs"]
 mod scratch_support;
-#[cfg(feature = "foma-tools")]
 #[path = "../screen_affected_mutation.rs"]
 mod screen_affected_mutation;
-#[cfg(feature = "foma-tools")]
 #[path = "../screen_cli.rs"]
 mod screen_cli;
-#[cfg(feature = "foma-tools")]
 #[path = "../screen_queries_schema.rs"]
 mod screen_queries_schema;
-#[cfg(feature = "foma-tools")]
 #[path = "../screen_query_cli.rs"]
 mod screen_query_cli;
 #[path = "../serve_dictionary_refusal.rs"]
@@ -95,7 +90,6 @@ mod serve_protocol;
 mod serve_ready_diagnostics;
 #[path = "../serve_transcripts.rs"]
 mod serve_transcripts;
-#[cfg(feature = "foma-tools")]
 #[path = "../speller_measure.rs"]
 mod speller_measure;
 #[path = "../spelling_marks_cli.rs"]

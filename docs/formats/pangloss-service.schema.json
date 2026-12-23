@@ -7338,7 +7338,7 @@
         },
         {
           "const": "absent",
-          "description": "This build has no screen (no `screen` feature).",
+          "description": "This build cannot build a screen (the browser build).",
           "type": "string"
         },
         {

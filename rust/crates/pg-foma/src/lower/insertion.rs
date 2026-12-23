@@ -69,7 +69,10 @@ pub(crate) fn render_branch(
         max: None,
         children: vec![Slot::Union(rows.to_vec())],
     };
-    let fed: Vec<Slot> = rhs.iter().flat_map(|node| [node.clone(), any.clone()]).collect();
+    let fed: Vec<Slot> = rhs
+        .iter()
+        .flat_map(|node| [node.clone(), any.clone()])
+        .collect();
     Some(FedBranch {
         insert: render_slots(alphabet, &fed, asg),
         left: render_slots(alphabet, left, asg),
@@ -103,9 +106,7 @@ pub(crate) fn compile_fed_insertion(
     let block = format!("[{any_open} [{rows}]* {CLOSE}]");
     let blocks: Vec<String> = live
         .iter()
-        .map(|(index, branch)| {
-            format!("[0 .x. [{} {} {CLOSE}]]", open(*index), branch.insert)
-        })
+        .map(|(index, branch)| format!("[0 .x. [{} {} {CLOSE}]]", open(*index), branch.insert))
         .collect();
     let Some(expand) = meter.regex(opts, &format!("[? | {}]*", blocks.join(" | ")))? else {
         return Ok(None);

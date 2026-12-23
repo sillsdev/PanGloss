@@ -68,14 +68,14 @@ pub(crate) struct ScreenBuilds {
     preloaded: Mutex<Option<CascadeLayers>>,
     has_preloaded: AtomicBool,
     /// Whether the build adds the template stage; set before the first build, default off.
-    #[cfg(feature = "screen")]
+    #[cfg(not(target_arch = "wasm32"))]
     template_stage: AtomicBool,
     /// Explicit opt-in disk cache for compiled `CascadeLayers`; set before the first build.
-    #[cfg(all(feature = "screen", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     cascade_cache: Mutex<Option<super::CascadeCacheConfig>>,
     /// Why a prebuild could not start its thread; the first request reports it once.
     prebuild_failure: Mutex<Option<String>>,
-    #[cfg(all(test, feature = "screen"))]
+    #[cfg(test)]
     pub(crate) probe: tests::Probe,
 }
 
@@ -132,12 +132,12 @@ impl ScreenBuilds {
             closed: AtomicBool::new(false),
             preloaded: Mutex::new(preloaded),
             has_preloaded: AtomicBool::new(has_preloaded),
-            #[cfg(feature = "screen")]
+            #[cfg(not(target_arch = "wasm32"))]
             template_stage: AtomicBool::new(false),
-            #[cfg(all(feature = "screen", not(target_arch = "wasm32")))]
+            #[cfg(not(target_arch = "wasm32"))]
             cascade_cache: Mutex::new(None),
             prebuild_failure: Mutex::new(None),
-            #[cfg(all(test, feature = "screen"))]
+            #[cfg(test)]
             probe: tests::Probe::default(),
         })
     }
@@ -153,7 +153,7 @@ impl ScreenBuilds {
 
     /// True when this slot can produce a screen (either via `pg-foma` or preloaded `CascadeLayers`).
     pub(crate) fn has_source(&self) -> bool {
-        cfg!(feature = "screen") || self.has_preloaded.load(Ordering::Relaxed)
+        cfg!(not(target_arch = "wasm32")) || self.has_preloaded.load(Ordering::Relaxed)
     }
 
     /// The byte ceiling configured for this slot's build.
@@ -162,13 +162,13 @@ impl ScreenBuilds {
     }
 
     /// Asks the next build to add the template stage; a build already started is unchanged.
-    #[cfg(feature = "screen")]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn use_template_stage(&self) {
         self.template_stage.store(true, Ordering::Relaxed);
     }
 
     /// Enables explicit opt-in disk caching of compiled `CascadeLayers`; a build already started is unchanged.
-    #[cfg(all(feature = "screen", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn use_cascade_cache(&self, cache: super::CascadeCacheConfig) {
         *lock(&self.cascade_cache) = Some(cache);
     }
@@ -232,7 +232,7 @@ impl ScreenBuilds {
             return;
         }
         let on_err: Vec<Arc<Self>> = queued.iter().map(Arc::clone).collect();
-        #[cfg(all(test, feature = "screen"))]
+        #[cfg(test)]
         let spawned = if on_err[0].probe.refuse_spawn.swap(false, Ordering::SeqCst) {
             Err(std::io::Error::other("test refusal"))
         } else {
@@ -255,7 +255,7 @@ impl ScreenBuilds {
                     }
                 })
         };
-        #[cfg(not(all(test, feature = "screen")))]
+        #[cfg(not(test))]
         let spawned = std::thread::Builder::new()
             .name("pg-screen-build".into())
             .stack_size(crate::WORKER_STACK_BYTES)
@@ -365,7 +365,7 @@ impl ScreenBuilds {
     fn session_interrupt(self: &Arc<Self>) -> Interrupt {
         let builds = Arc::clone(self);
         Interrupt::from_poll(move || {
-            #[cfg(all(test, feature = "screen"))]
+            #[cfg(test)]
             builds.probe.hold(&builds.closed);
             builds
                 .closed
@@ -374,7 +374,7 @@ impl ScreenBuilds {
         })
     }
 
-    #[cfg(feature = "screen")]
+    #[cfg(not(target_arch = "wasm32"))]
     fn build_grammar_session(
         &self,
         bytes: u64,
@@ -397,7 +397,7 @@ impl ScreenBuilds {
         )
     }
 
-    #[cfg(not(feature = "screen"))]
+    #[cfg(target_arch = "wasm32")]
     fn build_grammar_session(
         &self,
         _bytes: u64,
@@ -409,7 +409,7 @@ impl ScreenBuilds {
     /// Builds `which` and wakes its waiters; the stop of a build is kept only as a closing session.
     fn build_slot(self: &Arc<Self>) {
         let slot = &self.screen;
-        #[cfg(all(test, feature = "screen"))]
+        #[cfg(test)]
         self.probe.started.fetch_add(1, Ordering::SeqCst);
         let preloaded = lock(&self.preloaded).take();
         let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -421,9 +421,9 @@ impl ScreenBuilds {
                     BuildLimits {
                         bytes: slot.bytes,
                         interrupt,
-                        #[cfg(feature = "screen")]
+                        #[cfg(not(target_arch = "wasm32"))]
                         template_stage: None,
-                        #[cfg(all(feature = "screen", not(target_arch = "wasm32")))]
+                        #[cfg(not(target_arch = "wasm32"))]
                         cache: None,
                     },
                 )
@@ -431,7 +431,7 @@ impl ScreenBuilds {
                 self.build_grammar_session(slot.bytes, interrupt)
             }
         }));
-        #[cfg(all(test, feature = "screen"))]
+        #[cfg(test)]
         self.probe.finished.fetch_add(1, Ordering::SeqCst);
         let mut phase = lock(&slot.phase);
         match built {
@@ -457,7 +457,7 @@ impl ScreenBuilds {
     /// The build thread gets the CLI worker's stack: an overflow in the deep cascade aborts the process.
     #[cfg(not(target_arch = "wasm32"))]
     fn start(self: &Arc<Self>) -> Result<(), String> {
-        #[cfg(all(test, feature = "screen"))]
+        #[cfg(test)]
         if self.probe.refuse_spawn.swap(false, Ordering::SeqCst) {
             return Err("could not start the screen build thread: test refusal".to_string());
         }
@@ -481,5 +481,5 @@ impl ScreenBuilds {
     }
 }
 
-#[cfg(all(test, feature = "screen"))]
+#[cfg(test)]
 mod tests;

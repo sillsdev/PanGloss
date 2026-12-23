@@ -239,7 +239,7 @@ try {
                     Assert-StemsDescribe -DescribeJson (Get-Describe $exe) -Exe $exe
                 }
                 foreach ($c in $need) {
-                    if (-not (Test-DescribesCommand (Get-Describe $exe) $c)) { throw "binary does not list a $c command in --describe: $exe (build with --features foma-tools: pg.ps1 -Mode build -Package pg-cli -ReleaseFeatures, see .claude/skills/land-an-optimization/sweep.md)" }
+                    if (-not (Test-DescribesCommand (Get-Describe $exe) $c)) { throw "binary does not list a $c command in --describe: $exe (build with pg.ps1 -Mode build -Package pg-cli, see .claude/skills/land-an-optimization/sweep.md)" }
                 }
             }
         } else {

@@ -601,7 +601,7 @@ mod tests {
         assert_eq!(summary["stopReason"], "cancelled");
     }
 
-    /// Runs in the foma-tools job, the only one whose build carries `screen`: `--describe` panics on a flag without a detail row.
+    /// `--describe` panics on a flag without a detail row.
     #[test]
     fn describe_succeeds_and_every_flag_of_every_command_has_a_detail_row() {
         let missing: Vec<String> = crate::surface::COMMANDS

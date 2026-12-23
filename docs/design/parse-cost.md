@@ -453,11 +453,11 @@ instructions (collected inside the per-word parse, the bracket `retune-parser-wo
 `<set>.counts.tsv` rows plus `manifest.json` (both commits, the binary hash, flags, a rung for every word index) in
 `rust/tools/calibration/`. `cal-work-cap` runs at `--work-cap 200000` with its cap words kept (`--keep-capped`: a capped word stops at a
 fixed step count, so its counts are repeatable); `cal-prefilter-scale` runs with `--prefilter on`. Measure from a build with
-`--features cost-calibration,foma-tools`.
+`--features cost-calibration`.
 
 ### Optional Windows PMC column (report-only)
 
-Build the Windows release binary through `pg.ps1 -Mode build -Package pg-cli --features cost-calibration,foma-tools`,
+Build the Windows release binary through `pg.ps1 -Mode build -Package pg-cli --features cost-calibration`,
 then run (outside a sandbox that hides the scheduled tasks):
 
 ```powershell

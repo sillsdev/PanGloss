@@ -211,7 +211,6 @@ fn pack_round_trip_matches_serve_grammar_id_analyses_suggest_and_screen() {
     assert_eq!(read.manifest.text_policy.as_deref(), Some(policy_text));
     assert!(read.meta_payload.is_some());
     assert!(read.tier0_payload.is_some());
-    #[cfg(feature = "foma-tools")]
     {
         assert_eq!(summary["screenStatus"], "built");
         assert!(
@@ -227,9 +226,7 @@ fn pack_round_trip_matches_serve_grammar_id_analyses_suggest_and_screen() {
         json!({"id": "sg", "op": "suggest", "word": "ko"}),
         json!({"id": "tp", "op": "textPolicy"}),
     ];
-    if cfg!(feature = "foma-tools") {
-        reqs.push(json!({"id": "sc", "op": "screen", "words": ["ka", "nope"]}));
-    }
+    reqs.push(json!({"id": "sc", "op": "screen", "words": ["ka", "nope"]}));
     let (ready_src, resp_src) = serve_session(&snap_path, &reqs);
     let (ready_pack, resp_pack) = serve_session(&pack_path, &reqs);
 
@@ -240,13 +237,12 @@ fn pack_round_trip_matches_serve_grammar_id_analyses_suggest_and_screen() {
     assert_eq!(resp_pack[1]["analyses"], resp_src[1]["analyses"]);
     assert_eq!(resp_pack[2]["suggestions"], resp_src[2]["suggestions"]);
     assert_eq!(resp_pack[3]["hasPgpackBaseline"], json!(true));
-    #[cfg(feature = "foma-tools")]
     {
         assert_eq!(resp_pack[4]["build"]["status"], json!("built"));
         assert_eq!(resp_pack[4]["rows"], resp_src[4]["rows"]);
     }
 
-    // Verify compressed pack round-trips identically (including SCRN when foma-tools is enabled).
+    // Verify compressed pack round-trips identically (including SCRN).
     let gz_pack_path = dir.path().join("out-gz.pgpack");
     let gz_output = Command::new(BIN)
         .args(["pack"])
@@ -265,14 +261,12 @@ fn pack_round_trip_matches_serve_grammar_id_analyses_suggest_and_screen() {
     assert_eq!(ready_gz["grammarId"], ready_src["grammarId"]);
     assert_eq!(resp_gz[0]["analyses"], resp_src[0]["analyses"]);
     assert_eq!(resp_gz[2]["suggestions"], resp_src[2]["suggestions"]);
-    #[cfg(feature = "foma-tools")]
     {
         assert_eq!(resp_gz[4]["build"]["status"], json!("built"));
         assert_eq!(resp_gz[4]["rows"], resp_src[4]["rows"]);
     }
 
     // Verify `Session::open_pack` + `.with_build_limits(...)` preserves preloaded SCRN layers.
-    #[cfg(feature = "foma-tools")]
     {
         let session = pg_service::Session::open_pack(
             &read,

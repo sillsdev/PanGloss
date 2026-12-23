@@ -969,7 +969,6 @@ dependencies = [
  "pg-cascade",
  "pg-conformance-fixtures",
  "pg-featstruct",
- "pg-foma",
  "pg-fwdata",
  "pg-grammar",
  "pg-health",

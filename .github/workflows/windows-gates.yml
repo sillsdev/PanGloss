@@ -52,7 +52,7 @@ jobs:
           shared-key: gate-windows
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy, as the Linux gate runs it
-        run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/foma-tools --locked -- -D warnings
+        run: cargo clippy --all-targets --features pg-cli/examples --locked -- -D warnings
       - name: PowerShell tool tests
         shell: pwsh
         # Each file is its own process with its own temp directories; four at a time.
@@ -98,10 +98,10 @@ jobs:
           key: windows
       - name: Build the dev binary
         if: ${{ !inputs.fat_lto }}
-        run: cargo build -p pg-cli --features foma-tools --locked
+        run: cargo build -p pg-cli --locked
       - name: Build the fat-LTO release binary
         if: ${{ inputs.fat_lto }}
-        run: cargo build --release -p pg-cli --features foma-tools --locked
+        run: cargo build --release -p pg-cli --locked
       - name: sccache stats
         if: ${{ !cancelled() && !inputs.fat_lto }}
         shell: bash

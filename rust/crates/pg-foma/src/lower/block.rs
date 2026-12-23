@@ -13,9 +13,7 @@ use pg_rules::rewrite::{focus_outputs, BlockNode};
 
 use super::intermediate::modified_row;
 use super::IntermediateBundles;
-use crate::replace::{
-    chardef_token, has_quantified_target, PhonologyLoweringError, SegAlphabet,
-};
+use crate::replace::{chardef_token, has_quantified_target, PhonologyLoweringError, SegAlphabet};
 
 /// Resource containment: focus tuples enumerated per rule before the any-value widening is used.
 pub(crate) const MAX_TUPLES: usize = 65536;
@@ -53,8 +51,7 @@ pub(crate) fn is_same_length_simultaneous_shape(g: &Grammar, rule: &RewriteRuleD
         || has_quantified_target(rule)
         || !is_simple_nodes(&rule.lhs.nodes)
         || rule.subrules.iter().any(|subrule| {
-            subrule.rhs.nodes.len() != rule.lhs.nodes.len()
-                || !is_simple_nodes(&subrule.rhs.nodes)
+            subrule.rhs.nodes.len() != rule.lhs.nodes.len() || !is_simple_nodes(&subrule.rhs.nodes)
         })
     {
         return false;
@@ -63,9 +60,7 @@ pub(crate) fn is_same_length_simultaneous_shape(g: &Grammar, rule: &RewriteRuleD
         return false;
     };
     let table = &g.char_tables[table_id.0 as usize];
-    let is_boundary = |node: &PatternNode| {
-        matches!(node, PatternNode::CharDef(id) if table.get(*id).kind() == CharDefKind::Boundary)
-    };
+    let is_boundary = |node: &PatternNode| matches!(node, PatternNode::CharDef(id) if table.get(*id).kind() == CharDefKind::Boundary);
     rule.lhs.nodes.iter().any(is_boundary)
         || !rule
             .subrules
@@ -79,8 +74,7 @@ pub(crate) fn is_block_rule(g: &Grammar, rule: &RewriteRuleDef) -> bool {
         RewriteMode::Iterative => rule.lhs.nodes.len() >= 2,
         RewriteMode::Simultaneous => {
             rule.lhs.nodes.len() >= 2
-                && (!focus_may_self_overlap(g, rule)
-                    || is_same_length_simultaneous_shape(g, rule))
+                && (!focus_may_self_overlap(g, rule) || is_same_length_simultaneous_shape(g, rule))
         }
     };
     focus_shape
@@ -102,7 +96,8 @@ pub(crate) fn focus_may_self_overlap(g: &Grammar, rule: &RewriteRuleDef) -> bool
     let table = &g.char_tables[table_id.0 as usize];
     let created = created_unset_lanes(g, table);
     let may_share = |a: &PatternNode, b: &PatternNode| nodes_may_share(g, table, &created, a, b);
-    (1..nodes.len()).any(|shift| (0..nodes.len() - shift).all(|i| may_share(&nodes[i], &nodes[i + shift])))
+    (1..nodes.len())
+        .any(|shift| (0..nodes.len() - shift).all(|i| may_share(&nodes[i], &nodes[i + shift])))
 }
 
 /// Lanes a rule can leave unset on a segment it creates: a class written where a rule inserts, narrows or expands, and an affix process that inserts a class. A later rule's node matches such a segment on either value of the lane, like a table segment that leaves it unset.
@@ -113,7 +108,11 @@ fn created_unset_lanes(g: &Grammar, table: &pg_grammar::chardef::CharDefTable) -
         let node = PatternNode::Context(sc.clone());
         let lanes = pg_rules::rewrite::mut_shape::node_full_lanes(g, table, &node);
         for (f, lane) in lanes.iter().enumerate() {
-            if f < created.len() && *lane == g.phon_features.mask(pg_grammar::featsys::FlatIndex(f as u32)) {
+            if f < created.len()
+                && *lane
+                    == g.phon_features
+                        .mask(pg_grammar::featsys::FlatIndex(f as u32))
+            {
                 created[f] = true;
             }
         }
@@ -143,9 +142,13 @@ fn created_unset_lanes(g: &Grammar, table: &pg_grammar::chardef::CharDefTable) -
     };
     for mrule in &g.mrules {
         match mrule {
-            MorphRuleDef::AffixProcess(rule) => rule.allomorphs.iter().for_each(|a| actions(&a.rhs)),
+            MorphRuleDef::AffixProcess(rule) => {
+                rule.allomorphs.iter().for_each(|a| actions(&a.rhs))
+            }
             MorphRuleDef::Compounding(rule) => rule.subrules.iter().for_each(|s| actions(&s.rhs)),
-            MorphRuleDef::Realizational(rule) => rule.allomorphs.iter().for_each(|a| actions(&a.rhs)),
+            MorphRuleDef::Realizational(rule) => {
+                rule.allomorphs.iter().for_each(|a| actions(&a.rhs))
+            }
         }
     }
     created
@@ -159,15 +162,13 @@ fn nodes_may_share(
     a: &PatternNode,
     b: &PatternNode,
 ) -> bool {
-    let boundary = |n: &PatternNode| {
-        matches!(n, PatternNode::CharDef(id) if table.get(*id).kind() == CharDefKind::Boundary)
-    };
+    let boundary = |n: &PatternNode| matches!(n, PatternNode::CharDef(id) if table.get(*id).kind() == CharDefKind::Boundary);
     // A segment class may list a boundary member, so a class beside a boundary may share.
     let class_has_boundary = |n: &PatternNode| match n {
         PatternNode::Context(c) => match &g.natural_classes[c.nat_class.0 as usize].kind {
-            pg_grammar::model::NaturalClassKind::Segments(m) => {
-                m.iter().any(|id| table.get(*id).kind() == CharDefKind::Boundary)
-            }
+            pg_grammar::model::NaturalClassKind::Segments(m) => m
+                .iter()
+                .any(|id| table.get(*id).kind() == CharDefKind::Boundary),
             pg_grammar::model::NaturalClassKind::Feature(_) => false,
         },
         _ => false,
@@ -182,12 +183,10 @@ fn nodes_may_share(
         let spellings = |n: &PatternNode| -> Option<HashSet<String>> {
             let members: Vec<CharDefId> = match n {
                 PatternNode::CharDef(id) => vec![*id],
-                PatternNode::Context(c) => {
-                    match &g.natural_classes[c.nat_class.0 as usize].kind {
-                        pg_grammar::model::NaturalClassKind::Segments(m) => m.clone(),
-                        pg_grammar::model::NaturalClassKind::Feature(_) => return None,
-                    }
-                }
+                PatternNode::Context(c) => match &g.natural_classes[c.nat_class.0 as usize].kind {
+                    pg_grammar::model::NaturalClassKind::Segments(m) => m.clone(),
+                    pg_grammar::model::NaturalClassKind::Feature(_) => return None,
+                },
                 _ => return None,
             };
             Some(
@@ -216,11 +215,15 @@ fn nodes_may_share(
     let membership = g.phon_features.len();
     let admits = |lanes: &[u64], def: &pg_grammar::chardef::CharDef| {
         !def.is_provisional()
-            || lanes.get(membership).is_none_or(|bits| bits & def.membership_bits() != 0)
+            || lanes
+                .get(membership)
+                .is_none_or(|bits| bits & def.membership_bits() != 0)
     };
     let unconstrained = |f: usize| {
         created.get(f) == Some(&true) || {
-            let full = g.phon_features.mask(pg_grammar::featsys::FlatIndex(f as u32));
+            let full = g
+                .phon_features
+                .mask(pg_grammar::featsys::FlatIndex(f as u32));
             table.iter().any(|(_, def)| {
                 def.kind() == CharDefKind::Segment
                     && def.feature_lanes().get(f) == Some(&full)
@@ -276,7 +279,11 @@ pub(crate) fn pair_filter(
     let mut pairs: Vec<(CharDefId, Option<CharDefId>)> = Vec::new();
     if g.phon_features.is_empty() {
         // Without features synthesis relates the focus spellings to the replacement spellings.
-        let Some(from) = rule.lhs.nodes.first().and_then(|node| bundles.node_members(g, node))
+        let Some(from) = rule
+            .lhs
+            .nodes
+            .first()
+            .and_then(|node| bundles.node_members(g, node))
         else {
             return Ok(None);
         };
@@ -374,8 +381,11 @@ pub(super) fn close_rule(
         }
         let mut choice = vec![0usize; slots.len()];
         while !slots.iter().any(Vec::is_empty) {
-            let tuple: Vec<Option<usize>> =
-                choice.iter().zip(&slots).map(|(&i, slot)| slot[i]).collect();
+            let tuple: Vec<Option<usize>> = choice
+                .iter()
+                .zip(&slots)
+                .map(|(&i, slot)| slot[i])
+                .collect();
             if tuple.iter().any(|row| row.is_some_and(|row| row >= done)) || done == 0 {
                 tuples += 1;
                 let focus: Vec<BlockNode> = tuple
@@ -448,7 +458,10 @@ pub(crate) fn compile_block(
     let table = &g.char_tables[bundles.table.0 as usize];
     let alphabet = SegAlphabet::new(table);
     let union = |ids: &[CharDefId]| {
-        let tokens: Vec<String> = ids.iter().map(|id| alphabet.token(*id).to_string()).collect();
+        let tokens: Vec<String> = ids
+            .iter()
+            .map(|id| alphabet.token(*id).to_string())
+            .collect();
         format!("[{}]", tokens.join(" | "))
     };
     let boundaries = bundles.boundary_ids(g);
@@ -474,13 +487,15 @@ pub(crate) fn compile_block(
         BlockPlan::Exact { blocks, .. } => {
             let entries: Vec<Vec<String>> = blocks
                 .iter()
-                .map(|block| {
-                    exact_entry(block, &alphabet, &boundaries, skip.as_deref(), &union)
-                })
+                .map(|block| exact_entry(block, &alphabet, &boundaries, skip.as_deref(), &union))
                 .collect();
             let refs: Vec<&[String]> = entries.iter().map(Vec::as_slice).collect();
             (
-                if refs.is_empty() { Vec::new() } else { vec![trie(&refs)] },
+                if refs.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![trie(&refs)]
+                },
                 blocks.len(),
             )
         }
@@ -516,9 +531,7 @@ fn compile_overlapping_simultaneous(
 ) -> Result<(Fsm, usize), PhonologyLoweringError> {
     let unsupported = || PhonologyLoweringError::UnsupportedRewrite(rule.xml_id.clone());
     let table = &g.char_tables[bundles.table.0 as usize];
-    let is_boundary = |node: &PatternNode| {
-        matches!(node, PatternNode::CharDef(id) if table.get(*id).kind() == CharDefKind::Boundary)
-    };
+    let is_boundary = |node: &PatternNode| matches!(node, PatternNode::CharDef(id) if table.get(*id).kind() == CharDefKind::Boundary);
     if rule.lhs.nodes.iter().any(is_boundary) {
         let net = meter.regex(opts, "[?]*")?.ok_or_else(unsupported)?;
         return Ok((net, 0));
@@ -701,7 +714,13 @@ fn exact_entry(
         });
     }
     if !in_place {
-        elements.extend(block.output.iter().skip(1).map(|id| format!("0:{}", token(*id))));
+        elements.extend(
+            block
+                .output
+                .iter()
+                .skip(1)
+                .map(|id| format!("0:{}", token(*id))),
+        );
     }
     elements
 }
@@ -747,9 +766,7 @@ fn widened_alternatives(
             .collect();
         slots.filter(|slots| slots.iter().all(|slot| !slot.is_empty()))
     };
-    let is_boundary = |node: &PatternNode| {
-        matches!(node, PatternNode::CharDef(id) if table.get(*id).kind() == CharDefKind::Boundary)
-    };
+    let is_boundary = |node: &PatternNode| matches!(node, PatternNode::CharDef(id) if table.get(*id).kind() == CharDefKind::Boundary);
     let Some(focus) = members(&rule.lhs.nodes) else {
         return Vec::new();
     };
@@ -802,7 +819,10 @@ pub(crate) fn is_free_insertion_rule(rule: &RewriteRuleDef) -> bool {
     rule.mode == RewriteMode::Iterative
         && rule.lhs.nodes.is_empty()
         && !rule.subrules.is_empty()
-        && rule.subrules.iter().all(|subrule| simple(&subrule.rhs.nodes))
+        && rule
+            .subrules
+            .iter()
+            .all(|subrule| simple(&subrule.rhs.nodes))
 }
 
 /// The relation `[ ? | 0:T ]*`: any string of replacement rows may be inserted at every gap, with no environment, since synthesis only inserts and an inserted node can itself be the next gap.
@@ -827,7 +847,10 @@ pub(crate) fn compile_free_insertion(
     let source = if rows.is_empty() {
         "[?]*".to_owned()
     } else {
-        let tokens: Vec<String> = rows.iter().map(|id| alphabet.token(*id).to_string()).collect();
+        let tokens: Vec<String> = rows
+            .iter()
+            .map(|id| alphabet.token(*id).to_string())
+            .collect();
         format!("[? | [0 .x. [{}]]]*", tokens.join(" | "))
     };
     meter.regex(opts, &source)?.ok_or_else(unsupported)

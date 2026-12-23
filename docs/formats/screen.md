@@ -2,7 +2,7 @@
 
 `pangloss screen <grammar> <wordforms.tsv> --summary-out <path> [--out <path>] [--morphemes none] [--deadline-ms N] [--query <queries.json>] [--template-stage on|off] [--cache-dir <dir>] [--resource-profile low-memory|balanced|throughput]`
 answers, for each wordform, whether the grammar's FST (the cascade, edit distance 0, no HermitCrab
-confirm) accepts it. It requires a build with `foma-tools`, which every released binary is.
+confirm) accepts it. Every native build has it.
 The contract is ADR 0017: a `no` is never a wordform HermitCrab parses, and anything the FST cannot
 prove is `undecided`, counted apart from `no`. Without `--query` it reports no morpheme sets, and without `--cache-dir` it keeps no disk cache.
 
@@ -102,7 +102,7 @@ The screen engine splits execution from compilation ([ADR 0026](../adr/0026-casc
 
 - `pg-cascade` is the `wasm32`-clean runtime (`#![forbid(unsafe_code)]`): `CascadeLayers`, the `PGCL` v1 codec (`CASCADE_CODEC_VERSION`), `Screen`, `ball_build`, `PinScreen`, and `QueryEngine` (`pg_cascade::query_engine`, coordinating `QueryBase` reuse, Phase 1 `M_agg` pre-filtering, `SET_TABLE_BYTES` batching, and `clear_unfinished_states` on early stop).
 - `pg-foma` is the compiler and confirmation host: `cascade_intersect`, query resolution, `head_class::HeadClasses`, `query::env_gate::EnvGate`, `env_witness::WitnessIndex`, fallible `pg-foma::meter::Meter`, `cascade_analyzer`, and `pin_confirm`.
-- `pg-service` exposes `screen-runtime` (`dep:pg-cascade`, `wasm32`-safe, providing `ScreenSession::from_layers`, `ScreenSession::from_layers_within`, `ScreenBuilds::from_layers`, `Session::with_screen_layers`, and `Session::with_slot_screen_layers`; refuses `supplied_roots` layers with `construct.supplied-roots`) and `screen` (`screen-runtime` plus `dep:pg-foma`, adding compilation, `--query`, and native `--cache-dir` caching).
+- `pg-service` screens precompiled layers on every target, `wasm32` included (`pg-cascade`: `ScreenSession::from_layers`, `ScreenSession::from_layers_within`, `ScreenBuilds::from_layers`, `Session::with_screen_layers`, and `Session::with_slot_screen_layers`; refuses `supplied_roots` layers with `construct.supplied-roots`) Native targets also link `pg-foma`, which adds compilation, `--query` and the `--cache-dir` cache.
 
 ## Queries: `--query queries.json`
 

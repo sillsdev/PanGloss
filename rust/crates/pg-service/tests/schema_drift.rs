@@ -22,7 +22,7 @@ fn check_or_write(name: &str, generated: &str) {
     );
 }
 
-#[cfg(all(feature = "screen", feature = "keyboard"))]
+#[cfg(feature = "keyboard")]
 mod checked_in_schema {
     use pg_service::schema::service_schema_text;
 

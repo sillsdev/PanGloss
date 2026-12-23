@@ -1,4 +1,4 @@
-//! Tests for `screen-runtime` (precompiled `CascadeLayers` without `pg-foma`).
+//! Tests for the screen over precompiled `CascadeLayers`, which needs no `pg-foma`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

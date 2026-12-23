@@ -7,21 +7,21 @@ use std::sync::PoisonError;
 
 use pg_cascade::screen::{Screen, ScreenStats};
 use pg_cascade::Interrupt;
-#[cfg(feature = "screen")]
+#[cfg(not(target_arch = "wasm32"))]
 use pg_cascade::InterruptReason;
-#[cfg(feature = "screen")]
+#[cfg(not(target_arch = "wasm32"))]
 use pg_foma::cascade_intersect::query::{resolve, QuerySpec};
 use serde::ser::{Serialize, SerializeMap, Serializer};
 use serde::Serialize as SerializeDerive;
 
 use super::outcome::Verdict;
-#[cfg(feature = "screen")]
+#[cfg(not(target_arch = "wasm32"))]
 use super::query_run::{
     affected, run_queries, stopped_runs, Cell, QueryRun, Reasons, MAX_CELL_BYTES,
 };
-#[cfg(feature = "screen")]
+#[cfg(not(target_arch = "wasm32"))]
 use super::query_summary::summary_json;
-#[cfg(feature = "screen")]
+#[cfg(not(target_arch = "wasm32"))]
 use super::StageStatus;
 use super::{Answerer, ScreenSession};
 use crate::non_word_rules::NonWordRuleId;
@@ -139,7 +139,7 @@ pub struct ScreenRun {
 
 impl ScreenRun {
     /// The run of a request that stopped while the cascade built: no word was screened, and each of `specs` is refused with the stop and undecided for every row.
-    #[cfg(feature = "screen")]
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn stopped_in_build(specs: &[QuerySpec], words: &[Word], reason: InterruptReason) -> Self {
         let mut interned = Reasons::default();
         let runs = stopped_runs(specs, reason, &mut interned);
@@ -241,7 +241,7 @@ impl ScreenSession {
     }
 
     /// Answers `words` in order, handing each row to `emit`; an `Err` from `emit` stops the run. `stop` is asked before each word with the screen steps this run has used, and a `true` ends the run there. On several threads the steps are those the words before it used, so `stop` ends the run at the same word and the rows are a prefix in input order; the workers' counters still cover every word they answered before the run ended.
-    #[cfg(feature = "screen")]
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn run(
         &self,
         words: &[Word],
@@ -263,7 +263,7 @@ impl ScreenSession {
     }
 
     /// [`Self::run`] where `interrupt` also ends the run: every worker thread asks it before each word, so a threaded run stops within one word per thread. The rows written are the words answered in input order up to the first word no worker reached, and `stopped` is set.
-    #[cfg(feature = "screen")]
+    #[cfg(not(target_arch = "wasm32"))]
     #[allow(clippy::too_many_arguments)]
     pub fn run_until(
         &self,
@@ -281,7 +281,7 @@ impl ScreenSession {
     }
 
     /// [`Self::run_until`] for a session whose lexicon may add stems to the grammar.
-    #[cfg(feature = "screen")]
+    #[cfg(not(target_arch = "wasm32"))]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_over(
         &self,
@@ -584,7 +584,7 @@ pub(super) fn plain_row_of(
     }
 }
 
-#[cfg(feature = "screen")]
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn row_of(
     word: &Word,

@@ -341,18 +341,15 @@ impl Bounds {
 
     /// What a construction asks between its operations: a cancel, or the request's own deadline (not the server's,
     /// which bounds a word's work, not a build). Counted from when the request began.
-    #[cfg(feature = "screen-runtime")]
     pub fn interrupt(&self) -> pg_cascade::Interrupt {
         self.interrupt_at(self.time.map(|t| self.started + t))
     }
 
     /// [`Self::interrupt`] for an op that keeps its own clock: a cancel, or `limit` from now.
-    #[cfg(feature = "screen-runtime")]
     pub fn interrupt_within(&self, limit: Duration) -> pg_cascade::Interrupt {
         self.interrupt_at(Some(web_time::Instant::now() + limit))
     }
 
-    #[cfg(feature = "screen-runtime")]
     fn interrupt_at(&self, deadline: Option<web_time::Instant>) -> pg_cascade::Interrupt {
         let cancel = self.cancel.clone();
         pg_cascade::Interrupt::from_poll(move || {

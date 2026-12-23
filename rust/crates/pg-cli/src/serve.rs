@@ -388,10 +388,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             return fatal_refusal(&refused);
         }
     };
-    #[cfg(feature = "foma-tools")]
     let mut session = session.with_build_limits(parsed.resource_profile.build_limits());
-    #[cfg(not(feature = "foma-tools"))]
-    let mut session = session;
     for (slot_idx, bundle) in &pack_bundles {
         session = match pg_service::attach_pack_bundle_to_session(session, *slot_idx, bundle) {
             Ok(s) => s,
@@ -432,7 +429,6 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
     }
 
     // Warm the screen in the background so the first `screen` or `suggest` finds it built or building (#1179, #1327).
-    #[cfg(feature = "foma-tools")]
     session.prebuild_screen();
 
     let requests = spawn_reader(Arc::clone(&session));

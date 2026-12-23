@@ -30,7 +30,7 @@ and is not a runtime fallback. PanGloss emits structured reports and FieldWorks 
 handoffs. Consuming applications own history, publication decisions, UI and interactive debugging,
 and PanGloss does not launch FieldWorks.
 
-A target without threads (the browser build with its `screen` feature) cannot run the screen's background build.
+A target without threads (the browser build, screening from a pack's layers) cannot run the screen's background build.
 There the first request that needs the screen builds it synchronously, with no request deadline, instead of
 waiting on a thread up to its deadline (`docs/formats/serve-protocol.md`, `suggest`).
 

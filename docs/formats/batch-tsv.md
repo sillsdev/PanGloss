@@ -69,7 +69,7 @@ version. It does not depend on thread count, machine or load. `cost` repeats exa
 
 ## Screen first
 
-`--screen-first skip|check` (builds with foma-tools; a host checks `--describe` for the flag under `batch`)
+`--screen-first skip|check` (native builds; a host checks `--describe` for the flag under `batch`)
 builds the plain screen ([screen.md](screen.md)) from the grammar the parser uses, `--without` applied,
 and screens the word list before the first row is written. A word is rejected only on a definite `no`.
 `undecided`, a step cap, and an unsegmentable word are parsed as usual. A screen that is refused or

@@ -333,7 +333,7 @@ jobs:
               export CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc \
                 CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc ;;
           esac
-          cargo build --release -p pg-cli --locked --features foma-tools --target "$TARGET"
+          cargo build --release -p pg-cli --locked --target "$TARGET"
 
       - name: Assert the musl binary is static
         if: ${{ matrix.smoke == 'alpine' }}

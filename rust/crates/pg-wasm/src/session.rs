@@ -5,7 +5,7 @@
 //! The loaders are the ones `serve` uses (`pg_service::decode_pack_bundle`, `attach_pack_bundle_to_session`,
 //! `Session::open_multi`, `with_dictionaries`, `load_dictionary_pack`); this module only gathers the documents a page
 //! hands over, in the order `serve` applies them, and applies the start-up checks `serve` applies. There is no `.fwdata` here: the
-//! browser loads a `.pgpack`. A pack carrying `SCRN` screens from its serialized cascade layers (`screen-runtime`, no
+//! browser loads a `.pgpack`. A pack carrying `SCRN` screens from its serialized cascade layers (no
 //! compiler); a pack without one answers `suggest` by parsing and filtering.
 //!
 //! The browser-facing methods are thin shims over the `Result<_, StructuredError>` methods below them, which native

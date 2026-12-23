@@ -43,7 +43,6 @@ pub mod resource_profile;
 pub mod rich_trace;
 #[cfg(feature = "schema")]
 pub mod schema;
-#[cfg(feature = "screen-runtime")]
 pub mod screen;
 mod script;
 pub mod second_chance_cache;
