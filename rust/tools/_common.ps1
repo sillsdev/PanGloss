@@ -648,6 +648,7 @@ function Get-ExampleFeaturePackages {
         }
     }
 }
+$script:ClippyGatedFeatures = @('pg-conformance-fixtures/conformance-adapter')
 function Get-ClippyInvocation {
     <# .DESCRIPTION The clippy command of rust-gates.yml's clippy job; -Package narrows it to the named crates. #>
     param(
@@ -662,6 +663,8 @@ function Get-ClippyInvocation {
     $whole = -not $Package -and -not ($ExtraArgs | Where-Object { $_ -match '^(-p|--package(=.*)?|--workspace)$' })
     if ($whole) { $cargoArgs += '--workspace' }
     $features = @($ExamplePackages | Where-Object { -not $Package -or $_ -in $Package } | ForEach-Object { "$_/examples" })
+    # A feature-gated program that no default build compiles would rot unlinted, so CI lints it too.
+    $features += @($script:ClippyGatedFeatures | Where-Object { -not $Package -or $_.Split('/')[0] -in $Package })
     if ($features.Count -gt 0) { $cargoArgs += @('--features', ($features -join ',')) }
     foreach ($name in $Package) { if ($name) { $cargoArgs += @('-p', $name) } }
     if ($TestTarget -eq 'lib') { $cargoArgs += '--lib' } elseif ($TestTarget) { $cargoArgs += @('--test', $TestTarget) }

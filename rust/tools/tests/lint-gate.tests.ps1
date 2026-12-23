@@ -9,7 +9,7 @@ Test-Case 'the local clippy invocation denies warnings over every target and exa
     Assert-Equal 'clippy' $inv[0] 'clippy must be the cargo verb'
     Assert-Contains $inv '--all-targets' 'tests and examples must be linted'
     Assert-Contains $inv '--workspace' 'a run that names no package lints every member'
-    Assert-Contains $inv 'pg-foma/examples,pg-cli/examples' 'every examples feature must be on'
+    Assert-Contains $inv 'pg-foma/examples,pg-cli/examples,pg-conformance-fixtures/conformance-adapter' 'every examples and gated feature must be on'
     $sep = [array]::IndexOf($inv, '--')
     Assert-True ($sep -gt 0) 'clippy flags must follow a -- separator'
     Assert-Equal '-D warnings' (($inv[($sep + 1)..($inv.Count - 1)]) -join ' ') 'warnings must be denied, last'
@@ -61,8 +61,8 @@ Test-Case 'the local clippy gate matches the clippy command CI runs' {
     $ciLine = [regex]::Match($gates, '(?m)^\s*run:\s*(cargo clippy .+)$').Groups[1].Value
     Assert-True $ciLine 'rust-gates.yml must contain a cargo clippy run line'
     $ciFeatures = [regex]::Match($ciLine, '--features\s+(\S+)').Groups[1].Value -split ',' | Sort-Object
-    $localFeatures = @(Get-ExampleFeaturePackages | ForEach-Object { "$_/examples" }) | Sort-Object
-    Assert-Equal ($ciFeatures -join ',') ($localFeatures -join ',') 'local and CI examples features must agree'
+    $localFeatures = @(@(Get-ExampleFeaturePackages | ForEach-Object { "$_/examples" }) + $script:ClippyGatedFeatures) | Sort-Object
+    Assert-Equal ($ciFeatures -join ',') ($localFeatures -join ',') 'CI lints every examples feature and every gated one, as the local run does'
     Assert-True ($ciLine -match '--all-targets') 'CI must lint all targets'
     Assert-True ($ciLine -match '--workspace') 'CI must lint every member'
     Assert-True ($ciLine -match '--\s+-D warnings\s*$') 'CI must deny warnings'
