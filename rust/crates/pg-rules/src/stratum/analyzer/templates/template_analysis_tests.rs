@@ -296,7 +296,7 @@ fn indexed_feature_rejections_imply_compiled_rejections_on_intermediate_shapes()
                         if optional {
                             shape.set_last_flags(NodeFlags::OPTIONAL);
                         }
-                        let shape = shape.freeze();
+                        let shape = shape.finish();
                         let candidates = cache.edge_candidates(&g, table, &shape);
                         let (segments, _) = morph::transfer::segs_of(&g, table, &shape, false);
                         for (r, rule) in g.mrules.iter().enumerate() {
