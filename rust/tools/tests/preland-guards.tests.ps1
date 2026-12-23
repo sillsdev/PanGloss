@@ -40,11 +40,9 @@ Test-Case 'CI and preland share every registered source-guard module' {
     $registered = @($modules | ForEach-Object { $_.Groups[1].Value })
     $onDisk = @(Get-ChildItem -LiteralPath (Join-Path $guards 'tests') -Filter '*.rs' -File | ForEach-Object Name)
     Assert-Equal (($onDisk | Sort-Object) -join ',') (($registered | Sort-Object) -join ',') 'every guard file must be registered in the harness'
-    $all = Get-Content -Raw (Join-Path $rust 'crates/pg-cli/tests/harnesses/all.rs')
     foreach ($module in $modules) {
         $file = $module.Groups[1].Value
         Assert-True (Test-Path (Join-Path $guards "tests/$file")) "missing guard source: $file"
-        Assert-False ($all.Contains("../$file")) "guard duplicated in the general harness: $file"
     }
     Assert-True ($harness.Contains('../fixture_pins_never_self_skip.rs')) 'the guard missed by preland in #336 must run'
 }

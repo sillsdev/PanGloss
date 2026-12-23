@@ -136,6 +136,8 @@ Test-Case 'units, relinked test programs and new_mb come from what was written s
     Assert-Equal 3 $o.units
     Assert-Equal 1 $o.programs
     Assert-Equal 5.0 $o.new_mb 'the uplifted copies are counted once'
+    $doubled = (Split-Path $t) + '//' + (Split-Path -Leaf $t) + '/'
+    Assert-Equal 5.0 (Get-PgBuildOutput -TargetDir $doubled -SinceUtc $since).new_mb 'another spelling of the folder counts the same'
 }
 
 Test-Case 'the record takes the selection and the build output, and omits the output it was not given' {

@@ -55,6 +55,8 @@ function Get-PgBuildOutput {
     try {
         # File times come from a coarser clock than UtcNow and can read a few milliseconds early.
         $since = $SinceUtc.AddMilliseconds(-50)
+        # One spelling, or the profile roots below do not match the walked paths. Cargo runs in rust/, so a relative folder starts there.
+        $TargetDir = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($TargetDir, (Split-Path $PSScriptRoot)))
         $units = 0
         $testHashes = [System.Collections.Generic.HashSet[string]]::new()
         $profiles = [System.Collections.Generic.List[string]]::new()
