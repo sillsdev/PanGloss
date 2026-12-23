@@ -167,7 +167,8 @@
 
   Run receipts: one row per run, written by the process that does the work (the re-run under stile run; the outer
   process that wrapped it logs nothing). Each run that reaches admission, a slot or the end appends one JSON line (mode,
-  worktree, HEAD, seed result, admit/slot/build/test/total seconds, exit) to
+  worktree, HEAD, seed result, admit/slot/build/test/total seconds, exit, package selection, and what was built: see
+  _timings.ps1) to
   ~/.cache/pangloss/timings/pg-runs.jsonl (PANGLOSS_TIMINGS_LOG=<path|off>); a logging failure never
   changes the run. Median/p90 by mode: `pwsh -NoProfile -File rust/tools/pg-timings.ps1`.
 #>
@@ -265,15 +266,18 @@ $script:PgRunClock = [Diagnostics.Stopwatch]::StartNew()
 $script:PgTryClock = $null
 $script:PgBuildMark = $null
 $script:PgSlotSeconds = $null
+$script:PgBuildSince = $null
 function Save-PgRunReceipt {
     param([int]$ExitCode)
     try {
         $total = $script:PgRunClock.Elapsed.TotalSeconds
         $work = if ($script:PgTryClock) { $script:PgTryClock.Elapsed.TotalSeconds } else { 0.0 }
         $build = if ($null -ne $script:PgBuildMark) { $script:PgBuildMark } else { $work }
+        $output = if ($script:PgBuildSince) { Get-PgBuildOutput -SinceUtc $script:PgBuildSince -TargetDir $(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path (Get-RustRoot) 'target' }) }
         $rec = New-PgTimingRecord -Mode $Mode -RepoRoot (Get-RepoRoot) -ExitCode $ExitCode `
             -SlotSeconds $script:PgSlotSeconds -BuildSeconds $build -TestSeconds ($work - $build) -TotalSeconds $total `
-            -SeedOverride $script:PgLateSeedReceipt
+            -SeedOverride $script:PgLateSeedReceipt -Output $output `
+            -Packages @(Get-ExplicitPackageNames -Package $Package -ExtraArgs $ExtraArgs)
         $null = Write-PgTimingRecord -Record $rec
     } catch { }
 }
@@ -1265,6 +1269,7 @@ if (-not $memCheckNow.Ok) {
 }
 
 $script:PgTryClock = [Diagnostics.Stopwatch]::StartNew()
+$script:PgBuildSince = [DateTime]::UtcNow
 $code = 1
 $hygienePreviousStamp = $env:PANGLOSS_HYGIENE_BUILD_FINGERPRINT
 $runTempRoot = $null

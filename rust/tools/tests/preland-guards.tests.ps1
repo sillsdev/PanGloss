@@ -2,10 +2,12 @@
 
 $tools = (Resolve-Path "$PSScriptRoot\..").Path
 $rust = (Resolve-Path "$tools\..").Path
-$cli = Join-Path $rust 'crates/pg-cli'
+$guards = Join-Path $rust 'crates/pg-repo-guards'
 
 Test-Case 'preland runs the complete CI source-guard target without a filter' {
-    $manifest = Get-Content -Raw (Join-Path $cli 'Cargo.toml')
+    $manifest = Get-Content -Raw (Join-Path $guards 'Cargo.toml')
+    $workspace = Get-Content -Raw (Join-Path $rust 'Cargo.toml')
+    Assert-True ($workspace -match '(?s)default-members\s*=\s*\[[^\]]*"crates/pg-repo-guards"') 'CI runs the default members, so the guard crate must be one'
     Assert-True ($manifest -match '(?s)\[\[test\]\]\s*name = "source_guards"\s*path = "tests/harnesses/source_guards.rs"\s*(?=\[|$)') 'CI must discover an unconditional source_guards target'
     $tokens = $null
     $errors = $null
@@ -14,12 +16,12 @@ Test-Case 'preland runs the complete CI source-guard target without a filter' {
     $calls = @($ast.FindAll({ param($node)
         $node -is [Management.Automation.Language.CommandAst] -and
         $node.GetCommandName() -eq 'Invoke-PrelandPg' -and
-        $node.Extent.Text.Contains("'source_guards'")
+        $node.Extent.Text.Contains("'pg-repo-guards'")
     }, $true))
     Assert-Equal 1 $calls.Count 'preland must invoke the CI source-guard target exactly once'
     Assert-Equal '-PgArgs' $calls[0].CommandElements[1].Extent.Text
     $args = $calls[0].CommandElements[2].SafeGetValue()
-    Assert-Equal '-Mode,test,-Package,pg-cli,-TestTarget,source_guards' ($args -join ',') 'preland must execute every source guard without filtering'
+    Assert-Equal '-Mode,test,-Package,pg-repo-guards' ($args -join ',') 'preland must execute every source guard without filtering'
     $parent = $calls[0].Parent
     $conditions = @()
     while ($parent) {
@@ -32,14 +34,15 @@ Test-Case 'preland runs the complete CI source-guard target without a filter' {
 }
 
 Test-Case 'CI and preland share every registered source-guard module' {
-    $harness = Get-Content -Raw (Join-Path $cli 'tests/harnesses/source_guards.rs')
+    $harness = Get-Content -Raw (Join-Path $guards 'tests/harnesses/source_guards.rs')
     $modules = @([regex]::Matches($harness, '#\[path = "\.\./([^"/]+\.rs)"\]\s*mod (\w+);'))
     Assert-True ($modules.Count -ge 5) 'the shared target must retain the source and dependency guards'
-    $all = Get-Content -Raw (Join-Path $cli 'tests/harnesses/all.rs')
+    $registered = @($modules | ForEach-Object { $_.Groups[1].Value })
+    $onDisk = @(Get-ChildItem -LiteralPath (Join-Path $guards 'tests') -Filter '*.rs' -File | ForEach-Object Name)
+    Assert-Equal (($onDisk | Sort-Object) -join ',') (($registered | Sort-Object) -join ',') 'every guard file must be registered in the harness'
     foreach ($module in $modules) {
         $file = $module.Groups[1].Value
-        Assert-True (Test-Path (Join-Path $cli "tests/$file")) "missing guard source: $file"
-        Assert-False ($all.Contains("../$file")) "guard duplicated in the general harness: $file"
+        Assert-True (Test-Path (Join-Path $guards "tests/$file")) "missing guard source: $file"
     }
     Assert-True ($harness.Contains('../fixture_pins_never_self_skip.rs')) 'the guard missed by preland in #336 must run'
 }

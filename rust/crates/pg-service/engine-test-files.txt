@@ -1,5 +1,5 @@
 # Which files under rust/crates/<crate>/ are test code. build.rs leaves them out of the engine id and preland's
-# wasm-size gate skips a diff made only of them. source_guards fails when one is reachable without cfg(test).
+# wasm-size gate skips a diff made only of them. pg-cli's engine_inputs_gate fails when one is reachable without cfg(test).
 # crate-dir: a directory of the crate. The src- rules apply to .rs files under src/ only.
 crate-dir tests
 crate-dir benches

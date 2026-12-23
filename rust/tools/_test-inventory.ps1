@@ -227,10 +227,9 @@ function Get-TestSourceCrateSpecs {
     @{
         Name = 'pg-cli'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-cli'
-        MinTargets = 3
-        MaxTargets = 3
+        MinTargets = 2
+        MaxTargets = 2
         ExpectedSourceNames = @(
-            'agent_docs_resolve_gate.rs'
             'analyze_text_cli.rs'
             'authored_generate_request.rs'
             'batch_engine.rs'
@@ -240,16 +239,13 @@ function Get-TestSourceCrateSpecs {
             'compile_errors_contract.rs'
             'cost_cli.rs'
             'cost_measurement.rs'
-            'default_dependency_closure.rs'
             'deletion_pruning_cli.rs'
             'describe_inventory_gate.rs'
             'diagnostic_trace.rs'
-            'divergence_catalogue_gate.rs'
             'engine_inputs_gate.rs'
             'error_documents_cli.rs'
             'export_hc_xml.rs'
             'facts_command.rs'
-            'fixture_pins_never_self_skip.rs'
             'frozen_batch_hard_links.rs'
             'fwdata_conformance_gate.rs'
             'fwdata_grammar_equivalence_gate.rs'
@@ -261,7 +257,6 @@ function Get-TestSourceCrateSpecs {
             'guesser_conformance_gate.rs'
             'import_fieldworks_words_cli.rs'
             'inferred_segment_engine_parity_gate.rs'
-            'ignored_tests_name_a_runner.rs'
             'keyboard_cost_table_cli.rs'
             'morpheme_stats_cli.rs'
             'motif_contract.rs'
@@ -285,7 +280,6 @@ function Get-TestSourceCrateSpecs {
             'serve_ready_diagnostics.rs'
             'serve_transcripts.rs'
             'service_parity.rs'
-            'skills_never_instruct_bare_cargo.rs'
             'slotted_suffix_left_environment.rs'
             'speller_measure.rs'
             'spelling_marks_cli.rs'
@@ -416,6 +410,20 @@ function Get-TestSourceCrateSpecs {
         MaxTargets = 1
         ExpectedSourceNames = @(
             'n0_gloss_gate.rs'
+        )
+    }
+    @{
+        Name = 'pg-repo-guards'
+        PackageRoot = Join-Path $repoRoot 'rust\crates\pg-repo-guards'
+        MinTargets = 1
+        MaxTargets = 1
+        ExpectedSourceNames = @(
+            'agent_docs_resolve_gate.rs'
+            'default_dependency_closure.rs'
+            'divergence_catalogue_gate.rs'
+            'fixture_pins_never_self_skip.rs'
+            'ignored_tests_name_a_runner.rs'
+            'skills_never_instruct_bare_cargo.rs'
         )
     }
     @{

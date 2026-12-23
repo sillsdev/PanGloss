@@ -12,6 +12,8 @@
   Every *.tests.ps1 file is runnable standalone: `pwsh -NoProfile -File <file>.tests.ps1`.
 #>
 $ErrorActionPreference = 'Stop'
+# A copied pg.ps1 that a test starts must not log its stub run among this machine's real ones.
+$env:PANGLOSS_TIMINGS_LOG = 'off'
 
 $script:TestResults = @()
 # The script that dot-sourced this file; Write-TestSummary counts its top-level Test-Case lines to catch a case that never ran.

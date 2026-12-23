@@ -1,0 +1,23 @@
+[package]
+name = "pg-repo-guards"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+[lib]
+test = false
+doctest = false
+
+[[test]]
+name = "source_guards"
+path = "tests/harnesses/source_guards.rs"
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

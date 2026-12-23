@@ -1134,6 +1134,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pg-repo-guards"
+version = "0.49.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "pg-rules"
 version = "0.49.0"
 dependencies = [

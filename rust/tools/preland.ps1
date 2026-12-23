@@ -366,7 +366,7 @@ $script:PrelandToolTestCratePattern = '^rust/crates/[^/]+/(Cargo\.toml$|tests/)'
 $script:PrelandReleaseToolTestPattern = '^rust/tools/(release\.ps1$|tests/(release-[^/]*|_release-fixture\.ps1|_test-harness\.ps1)$)'
 $script:PrelandReleaseToolTests = @('release-corpus-check.tests.ps1', 'release-lock-check.tests.ps1', 'release-prepare.tests.ps1', 'release-tag.tests.ps1')
 # The sources doctest-off reads: a change only there runs that script alone.
-$script:PrelandDoctestOffRoots = @('rust/crates/pg-ffi/src/')
+$script:PrelandDoctestOffRoots = @('rust/crates/pg-ffi/src/', 'rust/crates/pg-repo-guards/src/')
 
 function Get-PrelandToolTestSelection {
     <#
@@ -1251,7 +1251,7 @@ if (Add-ReusedPass 'ci-doc-gate') {
 $sw = [Diagnostics.Stopwatch]::StartNew()
 if (Add-ReusedPass 'source-guards') {
 } elseif ($compiles) {
-    $guards = Invoke-PrelandPg -PgArgs @('-Mode', 'test', '-Package', 'pg-cli', '-TestTarget', 'source_guards')
+    $guards = Invoke-PrelandPg -PgArgs @('-Mode', 'test', '-Package', 'pg-repo-guards')
     Add-PgResult 'source-guards' $guards $sw.Elapsed.TotalSeconds "CI source and dependency guards exit $($guards.ExitCode)"
 } else {
     Add-Result 'source-guards' $notRunStatus 0 "not attempted: $notRunCause"

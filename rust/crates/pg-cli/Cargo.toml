@@ -15,10 +15,6 @@ name = "all"
 path = "tests/harnesses/all.rs"
 
 [[test]]
-name = "source_guards"
-path = "tests/harnesses/source_guards.rs"
-
-[[test]]
 name = "stats_manifest_roundtrip"
 path = "tests/stats_manifest_roundtrip.rs"
 
