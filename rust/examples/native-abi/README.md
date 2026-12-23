@@ -1,12 +1,6 @@
 # Native ABI host smokes
 
-Run both available host toolchains with:
-
-```powershell
-./tools/run-native-host-smokes.ps1
-```
-
-Or build `pg-ffi` in release mode and run either example directly:
+Build `pg-ffi` in release mode and run either example directly:
 
 ```powershell
 cargo build -p pg-ffi --release

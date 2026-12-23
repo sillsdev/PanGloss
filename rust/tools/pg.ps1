@@ -1,14 +1,11 @@
 <#
   .DESCRIPTION
   Managed entry point for the PanGloss Rust workspace. Run from any
-  worktree -- it resolves its own paths (Get-RepoRoot/Get-RustRoot), same as build.ps1/test.ps1
-  always have.
+  worktree -- it resolves its own paths (Get-RepoRoot/Get-RustRoot), from its own location.
 
   This is the ONE place that decides target-dir redirection, sccache wiring, the worktree
   base-commit check, disk/build-slot gates, the fail-closed corpus contract (corpus-test), and the
-  fail-closed `conformance` suite contract (test/corpus-test). rust/tools/build.ps1 and
-  rust/tools/test.ps1 are thin front ends that translate their existing parameters into a call
-  here, so there is exactly one place that policy is decided rather than two copies that can drift.
+  fail-closed `conformance` suite contract (test/corpus-test).
 
   Up-front gates, in every compile mode (check, build, test, corpus-test, conformance-test,
   release, doc), so a tree CI would refuse fails here instead of at release time:
@@ -29,15 +26,13 @@
                   `build` has twice hidden broken test code that only a full `test` round-trip
                   revealed. Uses the same profile as `test`.
                   -CompileOnly (test): compile exactly what the mode would run and run nothing.
-    build        cargo build. --release unless -DebugProfile (matches build.ps1's existing
-                  default exactly -- this mode exists for backward compatibility with that
-                  script's long-standing behavior, not because "build" is meant to imply a dev
+    build        cargo build. --release unless -DebugProfile ("build" does not imply a dev
                   profile). -TestOptBuild builds with pg-test-opt instead, sharing check/test's
                   artifacts.
                   -ReleaseFeatures (with -Package pg-cli) adds --features foma-tools, as release.yml builds; the exe then lists `screen` in `--describe`.
     test          the fast suite, built with the pg-test-opt profile (release-derived, thin/no
                   LTO -- see rust/Cargo.toml's comment) instead of full release, unless
-                  -DebugProfile. Prefers cargo-nextest when installed, like test.ps1 always has.
+                  -DebugProfile. Prefers cargo-nextest when installed.
                   Refuses BEFORE cargo starts (exit $script:ExitCodeConformanceSuiteMissing,
                   18) if `conformance/` can't be brought to the commit named in `conformance.commit` --
                   conformance_fixtures_gate is part of this ordinary suite, not #[ignore]d, so a

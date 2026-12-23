@@ -579,31 +579,6 @@ scoreboard remains the named regression ratchet. The new scoreboard additionally
 reports full multiset parity. Fixtures marked `expect_crash` remain named exclusions;
 other incomplete words stay in their grammar's denominator.
 
-The C# adapter and identity comparison instructions are in
-`rust/tools/fst-strategy-oracle/README.md`. The independent comparison is:
-
-```
-python3 rust/tools/fst_differential.py <out.jsonl> \
-  --csharp <oracle.jsonl> --out <comparison.json>
-```
-
-It checks pin, source and word hashes before comparing. C#/HC-Rust differences,
-missing FST proposals and confirmed-multiset differences remain separate evidence.
-For FWData inputs this runner measures against plain HC-Rust, explicitly labelled;
-it does not claim an unavailable founding-oracle replay.
-
-`rust/tools/fst_strategy_run.sh <built-grammar-pass> <grammar> <words> <out.jsonl>
-<strategy> [auto-order] [closure-work]` applies the serial attempt envelope through managed
-`pg.ps1 -Mode run -Exe`. The real-grammar baseline uses an explicit additional
-3,000-step work cap (the optional last argument), independently of the compile
-API's default of no additional work cap. The manifest retains this choice. It records the actual exit status in the manifest after
-the child exits. A hang-guard expiry is typed `machine_limit`; other abnormal exits
-remain `process_failure` unless their cause is demonstrated. The Python summarizer
-retains every missing word ID from the prewritten manifest after an interrupted run.
-Raw Rust morph occurrences retain dense allomorph IDs alongside the immutable input
-hash; the C# adapter additionally exports source XML allomorph keys. Confirmed parity
-uses the existing ordered-morpheme/root/category identity, with full multiplicity.
-
 A run whose every construction attempt is `NotImplemented` writes explicit
 `not_run_unimplemented_construction` HC statuses and incomplete rows without
 repeating the HC baseline. There is no candidate relation on which to measure

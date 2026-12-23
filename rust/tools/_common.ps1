@@ -1,12 +1,12 @@
 <#
   .DESCRIPTION
-  Shared helpers for build.ps1 / test.ps1 / pg.ps1: worktree/path resolution, disk- and memory-aware
+  Shared helpers for pg.ps1: worktree/path resolution, disk- and memory-aware
   target-dir redirection, sccache wiring, a cross-worktree build-concurrency gate, resource admission,
   worktree-scoped cleanup of orphaned processes and stale build caches,
   and the preflight surface (exit codes, worktree base-commit contract, target ownership, corpus
   manifest validation, conformance-suite fetch) that pg.ps1 gates a run on.
 
-  Dot-source from build.ps1/test.ps1/pg.ps1: . "$PSScriptRoot\_common.ps1"
+  Dot-source from pg.ps1: . "$PSScriptRoot\_common.ps1"
 
   Full design rationale for the resource-governance mechanisms below (target-dir SSD/HDD placement,
   the CPU/memory reserve model, the build-slot mutex design, and orphan reaping) is consolidated in
