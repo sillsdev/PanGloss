@@ -5,8 +5,8 @@ name: Cache warm
 # the Rust CI jobs build, on main, under the same rust-cache `shared-key`s, so every later run restores
 # a cache that matches Cargo.lock and the toolchain instead of recompiling 60-90 dependencies.
 #
-# The same run also saves two sccache directories (workspace crates, keyed by content): the conformance job's pg-cli
-# build (`sccache-conformance`, Linux) and the Windows pg-test-opt build (`windows-release`), pruning the older ones so they cannot crowd the rust-cache entries out of the
+# The same run also saves two sccache directories (workspace crates, keyed by content): the pg-cli build for
+# conformance (`sccache-conformance`, Linux) and the Windows pg-test-opt build (`windows-release`), pruning the older ones so they cannot crowd the rust-cache entries out of the
 # repository's 10 GB cache budget. It runs when the dependency inputs change on main, daily (an entry unused for 7 days is evicted), and on demand.
 # Keep each job's build commands equal to the matching Rust CI job's; the shared-key names are the contract.
 on:
@@ -82,7 +82,7 @@ jobs:
       - name: build the test binaries (as build + test lists and runs them)
         run: cargo nextest run --no-run --cargo-profile pg-test-opt --locked
   sccache-conformance:
-    # One of the two sccache writers (the other is windows-release): the conformance job's pg-cli build is the only Linux
+    # One of the two sccache writers (the other is windows-release): the FST job's conformance build of pg-cli is the only Linux
     # build that sccache speeds up (the test and FST builds are test-harness and bin compiles, which it cannot cache).
     name: warm conformance sccache
     runs-on: ubuntu-latest
@@ -99,14 +99,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-          shared-key: gate-test
+          shared-key: gate-fst
           save-if: false
       - name: sccache (workspace crates)
         id: sccache
         uses: ./.github/actions/sccache
         with:
           key: linux
-      - name: compile the conformance binary (shipped feature set, as the conformance job does)
+      - name: compile the conformance binary (shipped feature set, as the FST job does for conformance)
         run: cargo build --profile pg-test-opt -p pg-cli --locked
       - name: sccache stats
         if: ${{ !cancelled() }}
