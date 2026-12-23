@@ -1284,7 +1284,7 @@ fn every_phonological_query_is_undecided_where_a_deleting_rule_meets_partial_rul
 
 /// Lane measurement, run by hand: `CASCADE_QUERY_GRAMMAR`, `CASCADE_QUERY_WORDS` and `CASCADE_QUERY_SPIKE` (a list of `{kind, query}` objects naming grammar indices) select one grammar, its word list and the queries.
 #[test]
-#[ignore = "lane measurement; needs a grammar, a word list and a query list; runner: CASCADE_QUERY_GRAMMAR=<hc.xml> CASCADE_QUERY_WORDS=<words.txt> CASCADE_QUERY_SPIKE=<queries.json> cargo test -p pg-cascade-gates --test cascade -- --ignored lane_measurement"]
+#[ignore = "lane measurement; needs a grammar, a word list and a query list; runner: CASCADE_QUERY_GRAMMAR=<hc.xml> CASCADE_QUERY_WORDS=<words.txt> CASCADE_QUERY_SPIKE=<queries.json> cargo test -p pg-cascade-gates --release --test cascade -- --ignored lane_measurement"]
 fn lane_measurement() {
     let (Ok(grammar_path), Ok(words_path), Ok(spike_path)) = (
         std::env::var("CASCADE_QUERY_GRAMMAR"),
@@ -1309,6 +1309,11 @@ fn lane_measurement() {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    let profile = if cfg!(debug_assertions) {
+        "dev"
+    } else {
+        "release"
+    };
     let morpher = pg_parse::EngineConfig::cli()
         .with_work_cap(20_000_000)
         .with_word_timeout(Some(std::time::Duration::from_secs(120)))
@@ -1325,7 +1330,7 @@ fn lane_measurement() {
         }
     }
     println!(
-        "words {} hc parsed {} incomplete {} in {:?}",
+        "words {} hc parsed {} incomplete {} in {:?} ({profile} build)",
         corpus.len(),
         corpus
             .iter()
@@ -1416,7 +1421,7 @@ fn lane_measurement() {
         total_misses += misses;
         total_checks += positives;
         println!(
-            "query {name:?}: maybe {maybe} hc {positives} misses {misses} undecided {undecided} carriers {carriers} build {:.1} ms cold {:.2} us/word",
+            "query {name:?}: maybe {maybe} hc {positives} misses {misses} undecided {undecided} carriers {carriers} build {:.1} ms cold {:.2} us/word ({profile} build)",
             build.as_secs_f64() * 1e3,
             cold.as_secs_f64() * 1e6 / corpus.len() as f64
         );

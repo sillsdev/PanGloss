@@ -165,13 +165,18 @@ fn refusals_name_the_field() {
 
 /// Times one suggest call per typo on the grammar and word list named by PG_SUGGEST_GRAMMAR and PG_SUGGEST_WORDS.
 #[test]
-#[ignore = "a timing measurement that needs PG_SUGGEST_GRAMMAR and PG_SUGGEST_WORDS; runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-service -Filter measure"]
+#[ignore = "a timing measurement that needs PG_SUGGEST_GRAMMAR and PG_SUGGEST_WORDS; runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-service -Filter measure --cargo-profile release"]
 fn measure() {
     let (Ok(grammar), Ok(words)) = (
         std::env::var("PG_SUGGEST_GRAMMAR"),
         std::env::var("PG_SUGGEST_WORDS"),
     ) else {
         panic!("set PG_SUGGEST_GRAMMAR and PG_SUGGEST_WORDS");
+    };
+    let profile = if cfg!(debug_assertions) {
+        "dev"
+    } else {
+        "release"
     };
     let xml = std::fs::read_to_string(grammar).unwrap();
     let session = Session::open_hc_xml(&xml, EngineConfig::cli().with_work_cap(5_000_000)).unwrap();
@@ -185,7 +190,7 @@ fn measure() {
             .refusal()
             .is_some();
         println!(
-            "first screen build: {:.0} ms refused {refused}",
+            "first screen build ({profile} build): {:.0} ms refused {refused}",
             started.elapsed().as_secs_f64() * 1000.0
         );
     }
@@ -211,7 +216,7 @@ fn measure() {
             complete += usize::from(group["complete"] == true);
             found += usize::from(!group["suggestions"].as_array().unwrap().is_empty());
             println!(
-                "  {typo}: {:.0} ms tried {} verified {} screenedOut {} found {} complete {} {}",
+                "  {typo}: {:.0} ms ({profile}) tried {} verified {} screenedOut {} found {} complete {} {}",
                 millis.last().unwrap(),
                 group["candidatesTried"],
                 group["verified"],
@@ -223,7 +228,7 @@ fn measure() {
         }
         millis.sort_by(f64::total_cmp);
         println!(
-            "E={edits} timeout={timeout}: n={} p50={:.0} ms p99={:.0} ms complete={complete} withSuggestions={found}",
+            "E={edits} timeout={timeout} ({profile} build): n={} p50={:.0} ms p99={:.0} ms complete={complete} withSuggestions={found}",
             millis.len(),
             millis[millis.len() / 2],
             millis[(millis.len() * 99 / 100).min(millis.len() - 1)]
