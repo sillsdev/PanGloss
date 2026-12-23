@@ -26,6 +26,9 @@ quick-xml.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# `tests/conformance_fixtures_gate.rs`.
+pg-rules.workspace = true
+pg-featstruct.workspace = true
 pg-test-features.workspace = true
 # Features the full test build turns on, so a `-p` build matches it (tools/tests/test-features.tests.ps1).
 pg-parse = { workspace = true, features = ["schema"] }

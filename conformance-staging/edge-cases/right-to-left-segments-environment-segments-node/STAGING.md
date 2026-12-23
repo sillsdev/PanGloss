@@ -90,7 +90,7 @@ Signatures were captured via a throwaway test
 (`rust/crates/pg-parse/tests/zz_throwaway_sig_dump.rs`, deleted after transcription) driving
 `pg_parse::Morpher::parse_word` directly over every word in `words.yaml`, using the SAME grammar
 this directory's `grammar.xml` ships. Cross-checked in-repo by
-`rust/crates/pg-parse/tests/conformance_fixtures_gate.rs`'s `all_discovered_fixtures_match_oracle`
+`rust/crates/pg-conformance-fixtures/tests/conformance_fixtures_gate.rs`'s `all_discovered_fixtures_match_oracle`
 test (dual-root discovery, default `cargo test --workspace` suite) — that test is what actually
 gates CI. The capability-gate `ConfirmOnly` verdict is additionally pinned directly by
 `rust/crates/pg-foma/src/capability.rs`'s own

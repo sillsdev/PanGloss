@@ -57,7 +57,8 @@
                   panics rather than skips on a missing input, and fails afterward if cargo
                   exited 0 having recorded zero executed corpus cases.
     conformance-test
-                  the same suite `test` runs, but it MUST be told which fixtures it covers:
+                  the conformance program only (pg-conformance-fixtures' conformance_fixtures_gate),
+                  and it MUST be told which fixtures it covers:
                   -Scope local (conformance-staging/** only, this repo's own fixtures) or
                   -Scope all (those plus conformance/**). There is NO default -- an
                   unclaimed run exits $script:ExitCodeConformanceScopeUnclaimed (20) before
@@ -312,6 +313,16 @@ if ($Scope -and $Mode -ne 'conformance-test') {
     Write-Host "[pg] -Scope applies to -Mode conformance-test only; '$Mode' would ignore it." -ForegroundColor Red
     Write-Host "     -Mode test and -Mode corpus-test always cover every fixture, and say so."
     exit $script:ExitCodeConformanceScopeUnclaimed
+}
+
+# Conformance is one program, so the mode selects it and takes no other selection.
+if ($Mode -eq 'conformance-test') {
+    if ($Package -and $Package -ne 'pg-conformance-fixtures') {
+        Write-Host "[pg] conformance-test runs pg-conformance-fixtures; drop -Package $Package." -ForegroundColor Red
+        exit 2
+    }
+    $Package = 'pg-conformance-fixtures'
+    if (-not $TestTarget) { $TestTarget = 'conformance_fixtures_gate' }
 }
 
 # The thin-LTO profile rust/Cargo.toml declares as `[profile.pg-test-opt]`; see that file's comment for why.

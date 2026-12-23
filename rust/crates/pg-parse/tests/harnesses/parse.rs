@@ -48,8 +48,6 @@ mod compound_nonhead_prod_restriction_gate;
 mod compound_nonhead_stem_name;
 #[path = "../compound_split_skip_gate.rs"]
 mod compound_split_skip_gate;
-#[path = "../conformance_fixtures_gate.rs"]
-mod conformance_fixtures_gate;
 #[path = "../copy_agreement_featureless.rs"]
 mod copy_agreement_featureless;
 #[path = "../copy_alignment_optional.rs"]

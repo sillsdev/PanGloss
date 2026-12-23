@@ -11,7 +11,7 @@
 # t0's "z" and t1's "g" are both {f=+}, one segment, so ROOT1 (Inner stratum) surfaces as "g" on the
 # Outer stratum. The rule makes the word ambiguous by also deriving "g" from ROOT2's "k". Per this
 # repo's oracle hierarchy (CLAUDE.md), hc.dll is ground truth: `words.yaml` records BOTH analyses, and
-# HC-Rust now matches (`rust/crates/pg-parse/tests/conformance_fixtures_gate.rs`).
+# HC-Rust now matches (`rust/crates/pg-conformance-fixtures/tests/conformance_fixtures_gate.rs`).
 
 language: SegmentNaturalClassTableBinding
 inspired_by: ["synthetic bistratal segment-natural-class-table-resolution probe (not modeling any real language)"]
