@@ -55,6 +55,7 @@ Test-Case 'a fixture input maps to the crates that read it, from the one map' {
     $s = Get-AffectedScope -ChangedPaths @('rust/tools/fixtures/supplied-lexicon-host-smoke.xml') -Packages $real
     Assert-False $s.Global 'a fixture is not global'
     Assert-Equal 'pg-cli,pg-ffi,pg-lexicon,pg-rules,pg-service,pg-wasm' ($s.Changed -join ',') 'readers of rust/tools/fixtures'
+    Assert-Equal 'pg-conformance-fixtures,pg-parse' ((Get-AffectedScope -ChangedPaths @('rust/tools/corpus-manifest.json') -Packages $real).Changed -join ',') 'readers of the corpus manifest'
     Assert-Equal 'pg-cli' ((Get-AffectedScope -ChangedPaths @('docs/formats/a.md') -Packages $real).Changed -join ',') 'docs/formats readers'
     Assert-Equal 0 @((Get-AffectedScope -ChangedPaths @('rust/tools/pg.ps1') -Packages $real).Changed).Count 'other tooling stays inert'
 }
