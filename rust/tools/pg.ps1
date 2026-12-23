@@ -581,7 +581,7 @@ if (-not $memCheck.Ok -and $Mode -notin @('gc', 'doctor')) {
         Write-Host '[pg] largest working sets right now:' -ForegroundColor Yellow
         foreach ($p in $top) { Write-Host "  $($p.WorkingSetGB)GB  $($p.ProcessName) (pid $($p.Id))" -ForegroundColor Yellow }
     }
-    $leftover = if ($IsLinux) { "end a run that left processes behind with systemctl --user stop <unit> (systemctl --user list-units 'stile-*' names it)" } else { 'reap orphans with pg.ps1 -Mode gc -Apply (it kills only dead-parent processes and never a live build)' }
+    $leftover = if ($IsLinux) { "end a run that left processes behind with systemctl --user stop <unit> (systemctl --user list-units 'stile-*' names it), or one with no unit by its pid: stile reap <pid>, or kill for a process you started" } else { 'reap orphans with pg.ps1 -Mode gc -Apply (it kills only dead-parent processes and never a live build)' }
     Write-Host "[pg] recovery: wait for whatever is holding memory to finish, or $leftover. Do NOT kill a large rustc/cargo blindly -- it may belong to another worktree that is building normally." -ForegroundColor Yellow
     Write-Host "[pg] override for one run with PANGLOSS_MIN_FREE_MEM_GB=<gb> if you know the reading is stale, but understand that this gate exists because the machine was taken to zero memory twice." -ForegroundColor DarkGray
     exit $script:ExitCodeLowMemory
