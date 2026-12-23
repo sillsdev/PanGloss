@@ -1215,7 +1215,6 @@ dependencies = [
  "pg-pack",
  "pg-parse",
  "pg-rules",
- "pg-service",
  "pg-snapshot",
  "pg-test-features",
  "schemars",

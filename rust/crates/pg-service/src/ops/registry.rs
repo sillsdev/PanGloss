@@ -23,7 +23,7 @@ pub trait ServiceOp: OpRequest {
     /// The op's request fields in declared wire order.
     ///
     /// Structural parity with `schemars::JsonSchema` is verified once for every registered op
-    /// under `#[cfg(feature = "schema")]`, keeping default and `wasm32` builds free of `schemars`.
+    /// under `#[cfg(feature = "schema")]`, so that the structural check costs a shipped build nothing.
     const REQUEST_FIELDS: &'static [&'static str];
     /// The wire error codes this op declares.
     const ERROR_CODES: &'static [&'static str];

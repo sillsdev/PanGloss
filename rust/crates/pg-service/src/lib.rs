@@ -18,6 +18,12 @@ pub const ENGINE_BUILD: &str = env!("PANGLOSS_BUILD_INFO");
 /// The digest of the `rust/` sources of that build, or `unknown`; a commit that changes no source does not change it, so it does not rebuild the engine (#1230).
 pub const BUILD_REVISION: &str = env!("PANGLOSS_BUILD_REVISION");
 
+#[cfg(test)]
+extern crate self as pg_service;
+#[cfg(test)]
+#[path = "../tests/harnesses/all.rs"]
+mod integration;
+
 pub mod bounds;
 mod candidates;
 pub mod cost_table;

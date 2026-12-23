@@ -6,9 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 autotests = false
 
-[[test]]
-name = "all"
-path = "tests/harnesses/all.rs"
+# Every test compiles into the library's own test program (src/lib.rs), so a test run builds this crate once.
+[lib]
+doctest = false
 
 [[example]]
 name = "gen_schema"
@@ -16,13 +16,15 @@ path = "examples/gen_schema.rs"
 required-features = ["schema", "screen", "keyboard"]
 
 [features]
+# What a `-p pg-service` build has, so that its test run needs no `--features`: a test build cannot turn a feature of its own crate on without compiling the crate a second time. The workspace dependency sets `default-features = false`, so no other crate, and nothing shipped, gets a feature from here.
+default = ["schema", "keyboard", "screen-runtime"]
 # The JSON Schema of the contract (`docs/formats/pangloss-service.schema.json`). Off for the wasm build, which carries no derive code for it.
 schema = ["dep:schemars", "pg-lexicon/schema", "pg-analyzer/schema", "pg-parse/schema"]
 # Pure-Rust cascade screening runtime (`Screen`, `Ball`, `PinScreen`, `CascadeLayers`, `QueryEngine`); wasm32-safe with no `pg-foma` or `foma` dependency.
 screen-runtime = ["dep:pg-cascade"]
 # The `screen` op: the FST-only yes/no/undecided answer, which needs the cascade builder and so `foma`. Off for the wasm build; hosts that want it turn it on.
 screen = ["screen-runtime", "dep:pg-foma"]
-# The `keyboardCostTable` op: the CLDR layouts (about 140 KB) embedded in the binary. Off for the wasm build, which would carry them for nothing; hosts that want it turn it on.
+# The `keyboardCostTable` op: the CLDR layouts (about 280 KB) embedded in the binary. Off for the wasm build, which would carry them for nothing; hosts that want it turn it on.
 keyboard = ["dep:pg-keyboard"]
 # Gunzip `--compress` `.pgpack` sections (`RUNT`, `SCRN`) on wasm32 too, with flate2's pure-Rust `miniz_oxide` backend. Native targets always carry flate2 (below); the browser opts in because it costs bytes of the wasm budget.
 pack-gzip = ["dep:flate2", "pg-pack/foma-gzip-check"]
@@ -74,8 +76,6 @@ flate2 = { workspace = true, optional = true }
 [dev-dependencies]
 # Tests compile fixtures through the shared `compile::test_support` helpers.
 pg-grammar = { workspace = true, features = ["test-support"] }
-# The tests read the schema, so they build the crate with its `schema` feature on. `screen` stays off here: a dev-dependency feature would put `pg-foma` in the wasm32 graph the dependency tests read.
-pg-service = { path = ".", features = ["schema", "keyboard", "screen-runtime"] }
 # The stems tests count wildcard parser builds (#1256).
 pg-lexicon = { workspace = true, features = ["test-hooks"] }
 # The moved trace-details tests read FieldWorks fixtures and the conformance suite.
