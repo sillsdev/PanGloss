@@ -5,12 +5,12 @@
 # or merge group skips a job only when every changed path is docs (rule `docs-only`, in the script) or is listed
 # below, and then runs exactly the union of the listed jobs. Release PRs, Cargo.toml and Cargo.lock, the nextest
 # config, the toolchain, crates, conformance pins, the workflows that define the jobs, this file and the preflight
-# scripts always run everything (the ALWAYS list in ci-preflight.py); the guard fails a rule that matches one.
+# scripts always run everything (the ALWAYS list in ci-preflight.py, which wins over any rule here).
 # Nightly (nightly.yml) runs the whole suite on main, so a wrong entry here is caught within a day.
 #
 # The workflow files below are validated by the actionlint step of the lint job (rust-gates.yml), which is why
-# lint is their job. Add a path only after grepping rust/crates and the workflows for who reads it. Every glob must match a file
-# (rust/tools/ci-path-map-guard.py runs in preflight). Format: only this subset is parsed; jobs are
+# lint is their job. Add a path only after grepping rust/crates and the workflows for who reads it. Format: only this subset is
+# parsed (anything else turns every mapped skip off); jobs are
 # lint, test, fst, conformance, containment, wasm, windows (conformance needs test).
 rules:
   - id: calibration-tools
