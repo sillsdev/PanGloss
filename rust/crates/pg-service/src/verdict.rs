@@ -71,6 +71,12 @@ pub struct WordVerdict {
     /// True when an analysis carries the guess mark; the check never asks the parser to guess, so it is false.
     pub guessed: bool,
     pub candidates_generated: usize,
+    /// Parser work steps consumed by the search; internal to `ops::parse` and omitted from `WordVerdict` JSON.
+    #[serde(skip)]
+    pub work_steps: usize,
+    /// Whether `push_unique` dropped duplicate analyses from the raw parse; internal to `ops::parse`.
+    #[serde(skip)]
+    pub had_duplicates: bool,
     /// The supplied-lexicon revision the verdict was computed at.
     pub revision: Revision,
 }
@@ -122,6 +128,91 @@ impl Session {
             .len()
     }
 
+    /// Verdict cache counters, for tests that prove `check` and `parse` share entries.
+    #[cfg(test)]
+    pub(crate) fn verdict_cache_stats(&self) -> crate::second_chance_cache::CacheStats {
+        self.overlay
+            .verdicts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .stats()
+    }
+
+    /// How many times `check` or `parse_readings` invoked `parse_word_run`, for tests.
+    #[cfg(test)]
+    pub(crate) fn parse_runs(&self) -> usize {
+        self.overlay.parse_runs()
+    }
+
+    pub(crate) fn cached_verdict_of(
+        &self,
+        slot_idx: usize,
+        revision: &Revision,
+        word: &str,
+    ) -> Option<Arc<WordVerdict>> {
+        self.overlay
+            .verdicts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_for(slot_idx, revision, word)
+    }
+
+    pub(crate) fn cache_verdict_of(&self, slot_idx: usize, word: &str, verdict: Arc<WordVerdict>) {
+        self.overlay
+            .verdicts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert_for(slot_idx, word, verdict);
+    }
+
+    /// Builds a [`WordVerdict`] from one `parse_word_run` outcome with `check`'s dedup semantics,
+    /// recording `work_steps` and whether any duplicate analysis was dropped (`had_duplicates`).
+    pub(crate) fn verdict_from_outcome(
+        &self,
+        normal: pg_parse::ParseOutcome,
+        cancelled: bool,
+        revision: Revision,
+    ) -> WordVerdict {
+        let raw_len = normal.structured.len();
+        let mut analyses = Vec::with_capacity(normal.analyses.len());
+        let mut structured = Vec::with_capacity(raw_len);
+        for (pair, analysis) in normal.analyses.into_iter().zip(normal.structured) {
+            push_unique(&mut analyses, &mut structured, pair, analysis);
+        }
+        let had_duplicates = structured.len() != raw_len;
+        let status = if cancelled {
+            Status::Incomplete
+        } else if !structured.is_empty() {
+            Status::Accepted
+        } else if normal.capped
+            || normal.capture_capped
+            || normal.word_mem_capped
+            || normal.invalid_shape
+            || normal.timed_out
+        {
+            Status::Incomplete
+        } else {
+            Status::Misspelled
+        };
+        WordVerdict {
+            status,
+            guessed: structured.iter().any(|analysis| analysis.guessed),
+            analyses,
+            structured,
+            capped: normal.capped,
+            capture_capped: normal.capture_capped,
+            word_mem_capped: normal.word_mem_capped,
+            invalid_shape: normal.invalid_shape,
+            invalid_shape_position: normal.invalid_shape_position,
+            timed_out: normal.timed_out,
+            cancelled,
+            candidates_generated: normal.candidates_generated,
+            work_steps: normal.work_steps,
+            had_duplicates,
+            revision,
+        }
+    }
+
     /// The verdict on `word`, exact as written (the engine is case-exact and writing-system aware), computed once per
     /// lexicon revision under the call's cancel. A word that stopped on its deadline or a cancel is recomputed each time.
     pub fn check_word(&self, word: &str, ctx: &CallCtx) -> Arc<WordVerdict> {
@@ -159,33 +250,21 @@ impl Session {
             word.nfd().collect::<String>().into()
         };
         let word: &str = &word;
-        let hit = self
-            .overlay
-            .verdicts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get_for(slot_idx, revision, word);
-        if let Some(hit) = hit {
+        if let Some(hit) = self.cached_verdict_of(slot_idx, revision, word) {
             return hit;
         }
         let budget = view.morpher.bounded_word_budget(&bounds.run_bounds());
         let run = pg_parse::ParseRun::default().budget(&budget);
+        #[cfg(test)]
+        self.overlay.record_parse_run();
         let (normal, _) = view
             .morpher
             .parse_word_run(word, &ParseOptions::default(), &run);
-        let mut verdict = self.union_of(slot_idx, normal, None, &view.overridden, revision.clone());
-        if budget.cancelled() {
-            verdict.cancelled = true;
-            verdict.status = Status::Incomplete;
-        }
-        let verdict = Arc::new(verdict);
+        let verdict =
+            Arc::new(self.verdict_from_outcome(normal, budget.cancelled(), revision.clone()));
         let stopped_by_request = bounds.names_a_bound() && verdict.stopped();
         if !verdict.timed_out && !verdict.cancelled && !stopped_by_request {
-            self.overlay
-                .verdicts
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert_for(slot_idx, word, Arc::clone(&verdict));
+            self.cache_verdict_of(slot_idx, word, Arc::clone(&verdict));
         }
         verdict
     }
@@ -210,6 +289,7 @@ impl Session {
         let mut analyses = Vec::new();
         let mut structured = Vec::new();
         let mut candidates_generated = normal.candidates_generated;
+        let work_steps = normal.work_steps;
         let confirmation_stop = official
             .as_ref()
             .map_or_else(StopReasons::default, |official| official.confirmation_stop);
@@ -257,6 +337,8 @@ impl Session {
             timed_out,
             cancelled: false,
             candidates_generated,
+            work_steps,
+            had_duplicates: false,
             revision,
         }
     }

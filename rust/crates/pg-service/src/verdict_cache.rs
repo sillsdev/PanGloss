@@ -20,15 +20,16 @@ pub(crate) const MAX_ENTRIES: usize = 131_072;
 /// The most bytes the cached verdicts may hold under [`ResourceProfile::Balanced`], counted as an upper bound (keys, bookkeeping and everything an analysis owns).
 pub(crate) const MAX_BYTES: usize = 32 * 1024 * 1024;
 
-/// What one entry costs besides its word and verdict: a hash slot, a queue slot, the key's `Arc` header and the flag.
-const ENTRY_OVERHEAD: usize = 96;
+/// What one entry costs besides its word and verdict: a hash slot, a queue slot, the key's `Arc` header, the flag, and the `NotWord` counters.
+const ENTRY_OVERHEAD: usize = 104;
 /// The heap of one revision string (`rev_<n>`), rounded up.
 const REVISION_HEAP: usize = 16;
 
 enum Slot {
-    /// A finished search with no analysis and no stop: only the work count is worth keeping.
+    /// A finished search with no analysis and no stop: only the work counts are worth keeping.
     NotWord {
         candidates_generated: usize,
+        work_steps: usize,
     },
     Full(Arc<WordVerdict>),
 }
@@ -157,7 +158,12 @@ impl VerdictCache {
             Slot::Full(verdict) => Arc::clone(verdict),
             Slot::NotWord {
                 candidates_generated,
-            } => Arc::new(not_word(*candidates_generated, revision.clone())),
+                work_steps,
+            } => Arc::new(not_word(
+                *candidates_generated,
+                *work_steps,
+                revision.clone(),
+            )),
         })
     }
 
@@ -180,6 +186,7 @@ impl VerdictCache {
             (
                 Slot::NotWord {
                     candidates_generated: verdict.candidates_generated,
+                    work_steps: verdict.work_steps,
                 },
                 0,
             )
@@ -203,7 +210,7 @@ fn is_plain_not_word(verdict: &WordVerdict) -> bool {
         && !verdict.guessed
 }
 
-fn not_word(candidates_generated: usize, revision: Revision) -> WordVerdict {
+fn not_word(candidates_generated: usize, work_steps: usize, revision: Revision) -> WordVerdict {
     WordVerdict {
         status: Status::Misspelled,
         analyses: Vec::new(),
@@ -217,6 +224,8 @@ fn not_word(candidates_generated: usize, revision: Revision) -> WordVerdict {
         cancelled: false,
         guessed: false,
         candidates_generated,
+        work_steps,
+        had_duplicates: false,
         revision,
     }
 }
