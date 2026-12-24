@@ -97,6 +97,29 @@ fn chains_a_tag_from_specific_to_general() {
 }
 
 #[test]
+fn a_tag_whose_language_is_named_after_x_is_not_shortened_past_that_name() {
+    for primary in ["qaa", "qtz", "mis", "mul", "und", "QAA"] {
+        let tag = format!("{primary}-x-abc");
+        assert_eq!(tag_chain(&tag), std::slice::from_ref(&tag));
+        assert_eq!(tag_chain(primary), [primary]);
+    }
+    assert_eq!(tag_chain("x-abc"), ["x-abc"]);
+    assert_eq!(
+        tag_chain("qaa-Latn-X-abc-PH"),
+        ["qaa-Latn-X-abc-PH", "qaa-Latn-X-abc"]
+    );
+    assert_eq!(tag_chain("qaa-Latn"), ["qaa-Latn"]);
+    for tag in ["qua-x-abc", "fil-x-abc"] {
+        assert_eq!(tag_chain(tag).len(), 3, "{tag}");
+    }
+    assert_eq!(dictionary_file_for("qaa-x-abc", &["qaa.dic"]), None);
+    assert_eq!(
+        dictionary_file_for("qaa-x-abc", &["qaa.dic", "qaa_x_abc.dic"]),
+        Some("qaa_x_abc.dic")
+    );
+}
+
+#[test]
 fn picks_the_file_of_a_language_ignoring_case_and_other_files() {
     let files = [
         "fil_Latn_PH.dic",
