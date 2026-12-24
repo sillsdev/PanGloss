@@ -12,6 +12,7 @@ use super::mut_shape::{
     MutShape,
 };
 use super::prule_cache::PruleCache;
+use super::site_filter::{self, Verdict};
 use super::{dir_of, lhs_fst};
 use crate::bridge::{pattern_var_occurrences, VarOccur};
 use crate::observations::{Decision, Recorder};
@@ -524,8 +525,25 @@ pub(crate) fn synthesize_with_mpr_cached_stats(
 ) -> Option<SynthesisRewrite> {
     let table_id = crate::cache::owning_table_for_prule(g, pid).unwrap_or(TableId(0));
     let table = &g.char_tables[table_id.0 as usize];
-    let mut ms = MutShape::for_rewrite(g, table, input);
     let pc = cache.prule_rewrite(pid);
+    let verdict = site_filter::verdict(
+        cache.site_filter(),
+        g,
+        table_id,
+        pc.syn_sites.as_ref(),
+        input,
+        true,
+    );
+    if verdict == Verdict::Skip {
+        // The gate exclusions are still counted.
+        if stats.is_some() {
+            for sr in &rule.subrules {
+                subrule_gate_reason(g, sr, syn_fs, mpr, stats, None);
+            }
+        }
+        return None;
+    }
+    let mut ms = MutShape::for_rewrite(g, table, input);
     let outcomes = synthesize_sites(
         g,
         table,
@@ -539,7 +557,9 @@ pub(crate) fn synthesize_with_mpr_cached_stats(
         stats,
         None,
     );
-    rewrite_for_outcomes(&ms, &outcomes, input)
+    let result = rewrite_for_outcomes(&ms, &outcomes, input);
+    site_filter::confirm(verdict, result.is_some(), pid, input);
+    result
 }
 
 // C# `SynthesisRewriteRule.Apply` traces post-hoc from a per-subrule-index side channel (gate-failure reason, or success) rather than inline; readout reports the FIRST successful index and stops, mirroring the same gate order `subrule_applicable` checks.
@@ -670,8 +690,17 @@ pub(crate) fn synthesize_with_mpr_cached_traced_stats(
     }
     let table_id = crate::cache::owning_table_for_prule(g, pid).unwrap_or(TableId(0));
     let table = &g.char_tables[table_id.0 as usize];
-    let mut ms = MutShape::for_rewrite(g, table, &input.shape);
     let pc = cache.prule_rewrite(pid);
+    let verdict = site_filter::verdict(
+        cache.site_filter(),
+        g,
+        table_id,
+        pc.syn_sites.as_ref(),
+        &input.shape,
+        true,
+    );
+    let _free = site_filter::suspend_if_skipped(verdict);
+    let mut ms = MutShape::for_rewrite(g, table, &input.shape);
     let observation = mode.recorder().map(|recorder| RewriteGateObserver {
         recorder,
         rule: pid,

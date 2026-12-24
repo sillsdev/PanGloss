@@ -516,6 +516,7 @@ fn env_with_defaults(defaults: Vec<(usize, u64, u64)>) -> EnvFst {
         group_names: Vec::new(),
         agreement: None,
         binding_nodes: None,
+        unbound_nodes: Vec::new(),
         defaults,
         absent_sentinels: Vec::new(),
         containment: Vec::new(),

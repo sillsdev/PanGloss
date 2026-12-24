@@ -8,6 +8,7 @@ use super::gating::{classify, del_reapps, reapply_deletion, Kind};
 use super::joint_deletion::{joint_cached, joint_uncached};
 use super::mut_shape::MutShape;
 use super::prule_cache::PruleCache;
+use super::site_filter::{self, Verdict};
 use super::{dir_of, reverse};
 use crate::stats::PRuleStatsCtx;
 use crate::trace::{TraceHandle, TraceSink};
@@ -278,7 +279,7 @@ fn trace_subrule(
 /// one-element vec if any subrule un-applied, else an empty vec.
 ///
 /// Recompiles on every call — see `synthesize_with_mpr`'s doc for why (standalone test fixtures
-/// with no grammar-resident index). The real pipeline calls `analyze_cached`.
+/// with no grammar-resident index). The real pipeline calls `analyze_cached_traced`.
 pub fn analyze(
     g: &Grammar,
     rule: &RewriteRuleDef,
@@ -306,31 +307,6 @@ pub fn analyze_with(
         stats,
         prune,
         Matchers::Compile(table_id, star_facts.as_ref()),
-        |_, _, _| {},
-    )
-}
-
-/// The cache-aware sibling of `analyze`, used by the real pipeline. See `synthesize_with_mpr_cached`
-/// for the `pid`/`rule` correspondence contract.
-pub(crate) fn analyze_cached(
-    g: &Grammar,
-    pid: pg_grammar_model::model::PRuleId,
-    rule: &RewriteRuleDef,
-    input: &Shape,
-    cache: &crate::cache::RuleCache,
-    stats: Option<PRuleStatsCtx>,
-    prune: bool,
-) -> Vec<Shape> {
-    // Owning-table resolution: see `synthesize_with_mpr_cached`.
-    let table_id = crate::cache::owning_table_for_prule(g, pid).unwrap_or(TableId(0));
-    unapply_rule(
-        g,
-        &g.char_tables[table_id.0 as usize],
-        rule,
-        input,
-        stats,
-        prune,
-        Matchers::Cached(cache.prule_rewrite(pid)),
         |_, _, _| {},
     )
 }
@@ -371,7 +347,7 @@ pub fn analyze_traced(
 }
 
 /// The cache-aware sibling of `analyze_traced`, called by the analysis stratum driver's prule
-/// sweep. An untracing sink short-circuits straight back to `analyze_cached`.
+/// sweep. An untracing sink skips the observer and returns early when the site filter skips.
 // Bundling these would hide that the list is its untraced sibling's, plus a sink and a parent handle.
 #[allow(clippy::too_many_arguments)]
 pub fn analyze_cached_traced(
@@ -385,21 +361,44 @@ pub fn analyze_cached_traced(
     parent: TraceHandle,
     prune: bool,
 ) -> Vec<Shape> {
-    if !trace.is_tracing() {
-        return analyze_cached(g, pid, rule, input, cache, stats, prune);
-    }
     // Owning-table resolution: see `synthesize_with_mpr_cached`.
     let table_id = crate::cache::owning_table_for_prule(g, pid).unwrap_or(TableId(0));
-    unapply_rule(
+    let pc = cache.prule_rewrite(pid);
+    let tracing = trace.is_tracing();
+    let verdict = site_filter::verdict(
+        cache.site_filter(),
+        g,
+        table_id,
+        pc.ana_sites.as_ref(),
+        input,
+        false,
+    );
+    if verdict == Verdict::Skip && !tracing {
+        if let Some(ctx) = stats {
+            ctx.stats
+                .record_prule_attempt(ctx.stratum, ctx.id, ctx.direction, input.len() as u64);
+            ctx.stats
+                .record_prule_outcome(ctx.stratum, ctx.id, ctx.direction, 0);
+        }
+        return Vec::new();
+    }
+    let _free = site_filter::suspend_if_skipped(verdict);
+    let result = unapply_rule(
         g,
         &g.char_tables[table_id.0 as usize],
         rule,
         input,
         stats,
         prune,
-        Matchers::Cached(cache.prule_rewrite(pid)),
-        trace_subrule(trace, parent, pid),
-    )
+        Matchers::Cached(pc),
+        |i, did, ms| {
+            if tracing {
+                trace_subrule(trace, parent, pid)(i, did, ms);
+            }
+        },
+    );
+    site_filter::confirm(verdict, !result.is_empty(), pid, input);
+    result
 }
 
 // Feature-change (LHS.count == RHS.count).

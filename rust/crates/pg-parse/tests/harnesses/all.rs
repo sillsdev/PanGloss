@@ -151,6 +151,8 @@ mod rules_fired;
 mod self_copy_rules;
 #[path = "../shadowed_allomorphs_gate.rs"]
 mod shadowed_allomorphs_gate;
+#[path = "../site_filter_gate.rs"]
+mod site_filter_gate;
 #[path = "../slot_clitic_multiple_application.rs"]
 mod slot_clitic_multiple_application;
 #[path = "../stats_collector_gate.rs"]

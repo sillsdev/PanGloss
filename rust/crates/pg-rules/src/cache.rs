@@ -38,6 +38,7 @@ use crate::required_slots::RequiredSlotMaterial;
 use crate::rewrite;
 use crate::rewrite::env::EnvFst;
 use crate::rewrite::prule_cache::PruleCache;
+use crate::rewrite::site_filter::SiteFilterMode;
 
 // Owning-table resolution: table zero is never an implicit default, mirroring `pg_foma::replace::owning_table`'s precedent on the compiled-net side.
 
@@ -198,6 +199,8 @@ pub struct RuleCache {
     mpr_pair_gate: bool,
     /// Whether the bounded pass for an affixed non-head asks the lexicon first which rules can lead to a root (`morph::affixed_filter`); pure speed, on by default.
     affixed_non_head_filter: bool,
+    /// Whether a rewrite rule with no site on a shape is skipped; its own work is counted, so a word near the work cap can stop or finish differently. On by default.
+    site_filter: SiteFilterMode,
 }
 
 impl RuleCache {
@@ -256,6 +259,7 @@ impl RuleCache {
             mpr_dead_pairs: crate::pair_gate::MprDeadPairs::build(g),
             mpr_pair_gate: true,
             affixed_non_head_filter: true,
+            site_filter: SiteFilterMode::On,
         };
         let templates = (0..g.templates.len())
             .map(|t| RequiredSlotMaterial::build(g, TemplateId(t as u32), Some(&cache)))
@@ -323,6 +327,16 @@ impl RuleCache {
     /// Whether the lexicon filter of the affixed non-head pass is enabled on this cache.
     pub fn affixed_non_head_filter_enabled(&self) -> bool {
         self.affixed_non_head_filter
+    }
+
+    /// Sets the rewrite site filter; its own work is counted, so a word near the work cap can stop or finish differently.
+    pub fn with_site_filter(mut self, mode: SiteFilterMode) -> Self {
+        self.site_filter = mode;
+        self
+    }
+
+    pub fn site_filter(&self) -> SiteFilterMode {
+        self.site_filter
     }
 
     /// Whether the analysis edge-segment prefilter is enabled on this cache.

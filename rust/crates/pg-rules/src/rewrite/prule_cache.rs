@@ -6,8 +6,10 @@ use super::env::{
 use super::gating::{classify, subrule_applicable, Kind};
 use super::joint_deletion::joint_pairs;
 use super::mut_shape::MutShape;
+use super::site_filter::SiteFilter;
 use super::synthesis::{synthesis_envs, synthesize_sites, SubruleOutcome};
-use super::{dir_of, lhs_fst, reverse};
+use super::{dir_of, lhs_fst, lhs_pattern, reverse};
+use crate::bridge::AgreementNode;
 use pg_featstruct::FeatureStruct;
 use pg_fst::Fst;
 use pg_grammar_model::model::{Grammar, MprSet, PRuleId, RewriteRuleDef, TableId};
@@ -43,6 +45,10 @@ pub(crate) struct PruleCache {
     pub(crate) subrules: Vec<SubruleCache>,
     /// The ordered pairs of subrules of a simultaneous deletion rule that can stand side by side in a joint run (`joint_pairs`); empty for every other rule.
     pub(crate) joint: Vec<(usize, usize)>,
+    /// `None` when the rule has joint pairs.
+    pub(crate) ana_sites: Option<SiteFilter>,
+    /// `None` when the target is not a row of single segments.
+    pub(crate) syn_sites: Option<SiteFilter>,
 }
 
 /// Build the compile-once cache for one phonological rule (`crate::cache::RuleCache::build` calls
@@ -57,16 +63,17 @@ pub(crate) fn build_prule_cache(
     let table = &g.char_tables[table_id.0 as usize];
     let syn_target =
         (!rule.lhs.nodes.is_empty()).then(|| lhs_fst(g, table_id, &rule.lhs, dir_of(rule), true));
-    let subrules = rule
+    let mut ana_targets = Vec::new();
+    let subrules: Vec<SubruleCache> = rule
         .subrules
         .iter()
         .map(|sr| {
-            let (ana_target, ana_target_names) = match classify(rule, sr) {
+            let (ana_target, ana_target_names, lanes) = match classify(rule, sr) {
                 Kind::Feature => {
                     let lanes = ana_feature_target_lanes(g, table, rule, sr);
                     let (fst, names) =
                         compile_lane_fst_grouped(&lanes, reverse(dir_of(rule)), false);
-                    (Some(fst), Some(names))
+                    (Some(fst), Some(names), lanes)
                 }
                 Kind::Epenthesis => {
                     let lanes = ana_epenthesis_target_lanes(g, table, sr);
@@ -74,20 +81,30 @@ pub(crate) fn build_prule_cache(
                         (!lanes.is_empty())
                             .then(|| compile_lane_fst(&lanes, reverse(dir_of(rule)), false)),
                         None,
+                        lanes,
                     )
                 }
                 // The general-narrowing/expansion case (`ana_narrow_general`) reuses `ana_epenthesis_target_lanes`'s formula ("the RHS segment sequence, FST-facing") rather than duplicating it; the pure-deletion case (`ana_narrow_deletion`) still compiles no FST at all.
                 Kind::Narrow => {
                     if sr.rhs.nodes.is_empty() {
-                        (None, None)
+                        (None, None, Vec::new())
                     } else {
                         let lanes = ana_epenthesis_target_lanes(g, table, sr);
                         let (fst, names) =
                             compile_lane_fst_grouped(&lanes, reverse(dir_of(rule)), false);
-                        (Some(fst), Some(names))
+                        (Some(fst), Some(names), lanes)
                     }
                 }
             };
+            ana_targets.push(
+                lanes
+                    .into_iter()
+                    .map(|lanes| AgreementNode::Constraint {
+                        lanes,
+                        vars: Vec::new(),
+                    })
+                    .collect::<Vec<_>>(),
+            );
             SubruleCache {
                 syn_left: compile_env(g, table_id, sr.left_env.as_ref()),
                 syn_right: compile_env(g, table_id, sr.right_env.as_ref()),
@@ -99,10 +116,35 @@ pub(crate) fn build_prule_cache(
             }
         })
         .collect();
+    let joint = joint_pairs(g, table, rule);
+    let ana_sites = joint.is_empty().then(|| {
+        SiteFilter::new(
+            subrules
+                .iter()
+                .zip(ana_targets)
+                .map(|(sc, target)| (&sc.ana_left, target, &sc.ana_right)),
+        )
+    });
+    let target = lhs_pattern(g, table_id, &rule.lhs, true).agreement_nodes;
+    let flat = target.iter().all(|node| {
+        matches!(
+            node,
+            AgreementNode::Constraint { .. } | AgreementNode::Alternation(_)
+        )
+    });
+    let syn_sites = flat.then(|| {
+        SiteFilter::new(
+            subrules
+                .iter()
+                .map(|sc| (&sc.syn_left, target.clone(), &sc.syn_right)),
+        )
+    });
     PruleCache {
         syn_target,
         subrules,
-        joint: joint_pairs(g, table, rule),
+        joint,
+        ana_sites,
+        syn_sites,
     }
 }
 
