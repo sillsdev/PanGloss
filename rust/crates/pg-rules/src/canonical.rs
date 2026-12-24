@@ -117,19 +117,20 @@ impl Canonicals {
         }
     }
 
-    /// Folds `w` into the word at `at` as an alternative (`Word::fold_alternative`).
-    pub(crate) fn fold_alternative(&mut self, at: usize, w: Word) {
+    /// Folds `w` into the word at `at` as an alternative (`Word::fold_alternative`). Returns whether `w` was retained.
+    pub(crate) fn fold_alternative(&mut self, at: usize, w: Word) -> bool {
         if !self
             .memory
             .charge(crate::word::bytes::retained_word_bytes(&w))
         {
-            return;
+            return false;
         }
         let alternative = Alternative::of_fields(w, &self.key_fields(at));
         match &mut self.words[at] {
             Stored::Delta(delta) => delta.alternatives.push(alternative),
             Stored::Whole(canonical) => canonical.alternatives.push(alternative),
         }
+        true
     }
 
     /// The position of the word whose key equals `key`.
@@ -252,23 +253,37 @@ impl Canonicals {
             let key = WordKey::of(&fields);
             match self.position(&key) {
                 Some(at) => {
-                    if let Some(recorder) = recorder {
-                        recorder.merged(&self.to_word(&stored), self.trace_at(at), true);
-                    }
                     let rules = merge_phonological_rules
                         .then(|| fields.rest.applied_phonological_rules().to_vec());
                     // Equal keys do not make equal expansions: the words merged into this one, or into an input it came from, are read only through it.
                     let folded = !stored.alternatives().is_empty()
                         || fields.rest.source.as_deref().is_some_and(fans_out);
+                    let word = (recorder.is_some() || self.memory.metered() || folded)
+                        .then(|| self.to_word(&stored));
                     // The word leaves this set's words, so its charge goes back; folding charges it anew.
-                    if self.memory.metered() {
-                        let dropped =
-                            crate::word::bytes::retained_word_bytes(&self.to_word(&stored));
+                    let dropped = self.memory.metered().then(|| {
+                        crate::word::bytes::retained_word_bytes(
+                            word.as_ref().expect("materialized when metered"),
+                        )
+                    });
+                    if let Some(dropped) = dropped {
                         self.memory.release(dropped);
                     }
-                    if folded {
-                        let word = self.to_word(&stored);
-                        self.fold_alternative(at, word);
+                    if let Some(recorder) = recorder {
+                        let kept = folded
+                            && self.fold_alternative(
+                                at,
+                                word.clone().expect("materialized when folded"),
+                            );
+                        if !kept {
+                            recorder.merged(
+                                word.as_ref().expect("materialized when observed"),
+                                self.trace_at(at),
+                                true,
+                            );
+                        }
+                    } else if folded {
+                        self.fold_alternative(at, word.expect("materialized when folded"));
                     }
                     if let Some(rules) = rules {
                         self.merge_phonological_rules(at, &rules);

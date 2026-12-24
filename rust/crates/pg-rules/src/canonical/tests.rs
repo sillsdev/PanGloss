@@ -249,3 +249,107 @@ fn absorbing_returns_the_charge_of_every_word_it_drops() {
     drop(set);
     assert_eq!(charged(), 0);
 }
+
+#[derive(Default)]
+struct MergeCounter(std::cell::Cell<usize>);
+
+impl crate::observations::Recorder for MergeCounter {
+    fn record(&self, _decision: crate::observations::Decision<'_>) {}
+    fn record_at(&self, _word: &Word, _decision: crate::observations::Decision<'_>) {}
+    fn merged(
+        &self,
+        _discarded: &Word,
+        _retained: Option<crate::trace::TraceHandle>,
+        _analysis: bool,
+    ) {
+        self.0.set(self.0.get() + 1);
+    }
+}
+
+#[test]
+fn absorbing_folded_collision_skips_merged_observation() {
+    for merge in [false, true] {
+        let base = input();
+        let held = slot_output(&base, 2, 7);
+
+        let mut direct_alt = held.clone();
+        direct_alt.fold_alternative(Word::new(shape(4), StratumId(0)));
+        if merge {
+            direct_alt
+                .applied_phonological_rules_mut()
+                .push((StratumId(1), PRuleId(9)));
+        }
+
+        let mut fanning_source = held.clone();
+        let mut src = Word::new(shape(2), StratumId(2));
+        src.fold_alternative(Word::new(shape(5), StratumId(0)));
+        fanning_source.source = Some(std::rc::Rc::new(src));
+        if merge {
+            fanning_source
+                .applied_phonological_rules_mut()
+                .push((StratumId(1), PRuleId(10)));
+        }
+
+        let mut set = set_of(&base, std::slice::from_ref(&held));
+        let counter = MergeCounter::default();
+        set.absorb_observed(set_of(&base, &[direct_alt]), merge, &counter);
+        assert_eq!(counter.0.get(), 0, "direct alternative, merge={merge}");
+        assert_eq!(set.alternatives(0).len(), 1);
+
+        set.absorb_observed(set_of(&base, &[fanning_source]), merge, &counter);
+        assert_eq!(counter.0.get(), 0, "fanning-out source, merge={merge}");
+        assert_eq!(set.alternatives(0).len(), 2);
+
+        if merge {
+            let rules = set.word(0).applied_phonological_rules().to_vec();
+            assert!(rules.contains(&(StratumId(1), PRuleId(9))));
+            assert!(rules.contains(&(StratumId(1), PRuleId(10))));
+        }
+
+        // An unfolded collision still reports a merge.
+        set.absorb_observed(set_of(&base, &[held]), merge, &counter);
+        assert_eq!(counter.0.get(), 1, "plain collision, merge={merge}");
+    }
+}
+
+#[test]
+fn absorbing_folded_collision_right_at_word_cap_ceiling() {
+    let base = input();
+    let held = slot_output(&base, 2, 7);
+    let mut folded = held.clone();
+    folded.fold_alternative(Word::new(shape(4), StratumId(0)));
+
+    let held_bytes = crate::word::bytes::retained_word_bytes(&held);
+    let folded_bytes = crate::word::bytes::retained_word_bytes(&folded);
+    let cap = held_bytes + folded_bytes;
+
+    // Right at the ceiling: releasing the incoming charge lets the folded alternative re-charge cleanly.
+    let budget = pg_fst::work::WorkBudget::new(usize::MAX).with_word_cap(Some(cap));
+    let _scope = budget.enter();
+    let mut set = Canonicals::of_base(base.clone());
+    set.push_new(&held.dedup_key(), held.clone());
+    let mut other = Canonicals::of_base(base.clone());
+    other.push_new(&folded.dedup_key(), folded.clone());
+    let counter = MergeCounter::default();
+    set.absorb_observed(other, false, &counter);
+    assert!(!budget.word_capped());
+    assert_eq!(budget.word_headroom(), Some(0));
+    assert_eq!(set.alternatives(0).len(), 1);
+    assert_eq!(counter.0.get(), 0);
+    drop(set);
+    assert_eq!(budget.word_headroom(), Some(cap));
+
+    // When the budget is already capped, folding cannot charge and the observer sees a merge.
+    let capped_budget = pg_fst::work::WorkBudget::new(usize::MAX).with_word_cap(Some(cap));
+    let _scope2 = capped_budget.enter();
+    let mut set2 = Canonicals::of_base(base.clone());
+    set2.push_new(&held.dedup_key(), held);
+    let mut other2 = Canonicals::of_base(base);
+    other2.push_new(&folded.dedup_key(), folded);
+    assert!(!capped_budget.charge_word(1));
+    assert!(capped_budget.word_capped());
+    let counter2 = MergeCounter::default();
+    set2.absorb_observed(other2, false, &counter2);
+    assert_eq!(set2.alternatives(0).len(), 0);
+    assert_eq!(counter2.0.get(), 1);
+}
