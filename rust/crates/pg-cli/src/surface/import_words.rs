@@ -3,7 +3,9 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use pg_service::fieldworks_dic::{default_dictionary_dir, dictionary_file_for, parse_dic};
+use pg_service::fieldworks_dic::{
+    default_dictionary_dir, dictionary_file_for, parse_dic, tag_chain,
+};
 use pg_service::WordListsDocument;
 
 /// The `schema` of the `--json` result.
@@ -104,10 +106,11 @@ fn find_in_folder(dir: Option<PathBuf>, language: &str) -> Result<PathBuf, Strin
     dictionary_file_for(language, &refs)
         .map(|file| dir.join(file))
         .ok_or_else(|| {
+            let tried = tag_chain(language).join(", ");
             crate::cli_error::typed(
                 "dictionary_not_found",
                 format!(
-                    "{}: no .dic for language {language:?} (the file is named by the writing system, such as fil_Latn_PH.dic, and a tag falls back to its shorter forms)",
+                    "{}: no .dic for language {language:?} (the file is named by the writing system, such as fil_Latn_PH.dic; tried {tried})",
                     dir.display()
                 ),
             )

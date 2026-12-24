@@ -133,11 +133,41 @@ fn a_language_with_no_dictionary_is_a_named_error() {
         &out,
     );
     assert_eq!(o.status.code(), Some(1));
-    assert!(
-        stderr(&o).contains("dictionary_not_found"),
-        "{}",
-        stderr(&o)
+    let err = stderr(&o);
+    assert!(err.contains("dictionary_not_found"), "{err}");
+    assert!(err.contains("tried swh)"), "{err}");
+    assert!(!out.exists());
+
+    std::fs::write(dir.path().join("qaa.dic"), DIC).unwrap();
+    let o = import(
+        &[
+            "--language",
+            "qaa-x-abc-Latn",
+            "--dir",
+            dir.path().to_str().unwrap(),
+        ],
+        &out,
     );
+    assert_eq!(o.status.code(), Some(1));
+    let err = stderr(&o);
+    assert!(err.contains("dictionary_not_found"), "{err}");
+    assert!(err.contains("tried qaa-x-abc-Latn, qaa-x-abc)"), "{err}");
+    assert!(!err.contains("shorter forms"), "{err}");
+    assert!(!err.contains("qaa.dic"), "{err}");
+    assert!(!out.exists());
+
+    let o = import(
+        &[
+            "--language",
+            "fil-Latn-PH",
+            "--dir",
+            dir.path().to_str().unwrap(),
+        ],
+        &out,
+    );
+    assert_eq!(o.status.code(), Some(1));
+    let err = stderr(&o);
+    assert!(err.contains("tried fil-Latn-PH, fil-Latn, fil)"), "{err}");
     assert!(!out.exists());
 }
 
