@@ -1,7 +1,7 @@
 use super::affixed_non_head::{self, rule_takes_affixed_non_head};
 use super::analysis_affix::{build_analysis_lhs, push_keep_longer, shape_duplicates, AnalysisLhs};
 use super::analysis_non_head::{
-    first_member_span, non_head_is_left_edge_copy, non_head_prefix_walk,
+    active_non_head_strata, first_member_span, non_head_is_left_edge_copy, non_head_prefix_walk,
     resolve_found_non_head_roots, NonHeadPrefix,
 };
 use super::analysis_syntactic::ana_syn_fs;
@@ -528,6 +528,17 @@ fn ana_compound_subrule_pass(
         transduce = transduce.group_end_mask(&group_name("n0", 0), ends);
     }
     let mixed = mixed_stars(&word.shape, node_of);
+    let fallback_strata;
+    let active_strata = match root_filter {
+        Some(filter) => Some(match prefix {
+            Some(p) => p.active_strata.as_slice(),
+            None => {
+                fallback_strata = active_non_head_strata(g, word.stratum, filter);
+                fallback_strata.as_slice()
+            }
+        }),
+        None => None,
+    };
     for result in transduce.all_matches() {
         if !pg_fst::work::consume() {
             return Vec::new();
@@ -585,14 +596,35 @@ fn ana_compound_subrule_pass(
                 push_remove_duplicates_compound(&mut sr_out, w);
             }
             Some(filter) => {
-                let mut rejected_nh = Vec::new();
-                // The first member's roots, read off the walk from where it starts when that answers them; otherwise the search.
-                let walked = prefix.zip(first_member).and_then(|(p, (start, end))| {
-                    p.roots_of_split(start, end, word.stratum, &nh_shape)
-                });
-                let found = walked.unwrap_or_else(|| {
-                    filter.search(word.stratum, &nh_shape, mstats.map(|m| m.stats))
-                });
+                let active_strata = active_strata.expect("built with root_filter");
+                let multi = active_strata.len() > 1;
+                let mut seen_grammar = Vec::new();
+                let mut found_by_stratum = Vec::new();
+                for &s in active_strata {
+                    // The first member's roots, read off the walk from where it starts when that answers them; otherwise the search.
+                    let walked = prefix.zip(first_member).and_then(|(p, (start, end))| {
+                        p.roots_of_split_in(start, end, s, &nh_shape)
+                    });
+                    let mut found = walked
+                        .unwrap_or_else(|| filter.search(s, &nh_shape, mstats.map(|m| m.stats)));
+                    if multi && !found.is_empty() {
+                        found.retain(|root| match root {
+                            crate::word::ResolvedRoot::Grammar(allo, entry) => {
+                                let pair = (*allo, *entry);
+                                if seen_grammar.contains(&pair) {
+                                    false
+                                } else {
+                                    seen_grammar.push(pair);
+                                    true
+                                }
+                            }
+                            crate::word::ResolvedRoot::Supplied(_) => true,
+                        });
+                    }
+                    if !found.is_empty() {
+                        found_by_stratum.push((s, found));
+                    }
+                }
                 // A rule that sets `inflectBeforeCompounding` or `deriveBeforeCompounding` also gives the split one bounded pass for an affixed non-head (#905, divergence 143), whether or not a bare root has the same shape: the two readings are different analyses.
                 let affixed = rule_takes_affixed_non_head(rule).then(|| {
                     affixed_non_head::resolve_affixed_non_head(
@@ -600,6 +632,7 @@ fn ana_compound_subrule_pass(
                         rule,
                         affixed_ctx,
                         word.stratum,
+                        active_strata,
                         &nh_shape,
                         filter,
                         prefix
@@ -609,17 +642,27 @@ fn ana_compound_subrule_pass(
                     )
                 });
                 let affixed: &[Word] = affixed.as_deref().unwrap_or_default();
-                if let Some(observe) = observe.filter(|_| found.is_empty() && affixed.is_empty()) {
+                if let Some(observe) =
+                    observe.filter(|_| found_by_stratum.is_empty() && affixed.is_empty())
+                {
                     observe.not_root(&nh_shape);
                 }
-                let resolved = resolve_found_non_head_roots(
-                    g,
-                    rule,
-                    found,
-                    word.stratum,
-                    mstats,
-                    prod_rejected.is_some().then_some(&mut rejected_nh),
-                );
+                let mut rejected_nh = Vec::new();
+                let mut resolved = Vec::new();
+                for (s, found) in found_by_stratum {
+                    let resolved_s = resolve_found_non_head_roots(
+                        g,
+                        rule,
+                        found,
+                        s,
+                        mstats,
+                        prod_rejected.is_some().then_some(&mut rejected_nh),
+                    );
+                    resolved.extend(resolved_s);
+                    if pg_fst::work::stopped() {
+                        break;
+                    }
+                }
                 // A split whose roots all failed discards its head shape unused, so freeze it only once something needs it. `freeze_out` charges no work, so deferring it moves no step.
                 if resolved.is_empty() && rejected_nh.is_empty() && affixed.is_empty() {
                     continue;

@@ -389,6 +389,790 @@
       "pangloss": "[]",
       "divergence": "129",
       "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009), traced word by word to its mechanism. Spells `a` of cell minus-target: same mechanism as `aa`; PanGloss deletes the unspecified a under the [nasal:-] target, so the reading hc.dll gives for `a` is not found. Divergence 129 lists `a` among the differing words."
+    },
+    {
+      "fixture": "edge-cases/null-prefix-root-initial-deletion-later-suffix",
+      "word": "rvrv",
+      "upstream": "[]",
+      "pangloss": "[\"R1_compound|rv+?rv\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/null-prefix-root-initial-deletion-later-suffix",
+      "word": "xrrv",
+      "upstream": "[]",
+      "pangloss": "[\"R0_compound+R1_compound|xr+?rv\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/prefix-required-environment-after-epenthesis-later-compound",
+      "word": "tta",
+      "upstream": "[]",
+      "pangloss": "[\"R3+R2|t+?ta\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/prefix-required-environment-after-epenthesis-later-compound",
+      "word": "tsa",
+      "upstream": "[]",
+      "pangloss": "[\"R3+R0|t+?sa\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/prefix-required-environment-after-epenthesis-later-compound",
+      "word": "tst",
+      "upstream": "[]",
+      "pangloss": "[\"R3+R1|t+?st\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/prefix-required-environment-after-epenthesis-later-compound",
+      "word": "tata",
+      "upstream": "[]",
+      "pangloss": "[\"R2|ta+?ta\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/prefix-required-environment-after-epenthesis-later-compound",
+      "word": "tasa",
+      "upstream": "[]",
+      "pangloss": "[\"R2+R0|ta+?sa\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/prefix-required-environment-after-epenthesis-later-compound",
+      "word": "tast",
+      "upstream": "[]",
+      "pangloss": "[\"R2+R1|ta+?st\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/prefix-required-environment-after-epenthesis-later-compound",
+      "word": "sata",
+      "upstream": "[]",
+      "pangloss": "[\"R0+R2|sa+?ta\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/prefix-required-environment-after-epenthesis-later-compound",
+      "word": "sasa",
+      "upstream": "[]",
+      "pangloss": "[\"R0|sa+?sa\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/prefix-required-environment-after-epenthesis-later-compound",
+      "word": "sast",
+      "upstream": "[]",
+      "pangloss": "[\"R0+R1|sa+?st\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/prefix-required-environment-after-epenthesis-later-compound",
+      "word": "stta",
+      "upstream": "[]",
+      "pangloss": "[\"R1+R2|st+?ta\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/prefix-required-environment-after-epenthesis-later-compound",
+      "word": "stsa",
+      "upstream": "[]",
+      "pangloss": "[\"R1+R0|st+?sa\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/prefix-required-environment-after-epenthesis-later-compound",
+      "word": "stst",
+      "upstream": "[]",
+      "pangloss": "[\"R1|st+?st\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "üü",
+      "upstream": "[\"X_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"Xo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"Xo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"Xo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\"]",
+      "pangloss": "[\"X_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"X_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"X_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"X_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"Xo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"Xo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"Xo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"Xo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "üè",
+      "upstream": "[\"X_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"Xo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\"]",
+      "pangloss": "[\"X_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"X_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"X_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"X_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"Xo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"Xo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "üê",
+      "upstream": "[\"X_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ê\", \"Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ê\", \"Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ê\"]",
+      "pangloss": "[\"X_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ü[\\\"+]?ê\", \"X_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ê\", \"X_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ê\", \"Xo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ü[\\\"+]?ê\", \"Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ê\", \"Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "üé",
+      "upstream": "[\"Xo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ü[\\\"+]?é\"]",
+      "pangloss": "[\"X_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ü[\\\"+]?é\", \"Xo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ü[\\\"+]?é\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "èü",
+      "upstream": "[\"Y_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Yo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\"]",
+      "pangloss": "[\"Y_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Y_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Y_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Y_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Yo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Yo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "èè",
+      "upstream": "[\"Y_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Yo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Yo_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Yo_root-stratum-final-change_junction-deletion|è[\\\"+]?è\"]",
+      "pangloss": "[\"Y_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Y_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Y_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Y_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Yo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Yo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Yo_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Yo_root-stratum-final-change_junction-deletion|è[\\\"+]?è\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "èê",
+      "upstream": "[\"Y_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?ê\", \"Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?ê\", \"Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?ê\"]",
+      "pangloss": "[\"Y_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|è[\\\"+]?ê\", \"Y_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?ê\", \"Y_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?ê\", \"Yo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|è[\\\"+]?ê\", \"Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?ê\", \"Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?ê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "èé",
+      "upstream": "[\"Yo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|è[\\\"+]?é\"]",
+      "pangloss": "[\"Y_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|è[\\\"+]?é\", \"Yo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|è[\\\"+]?é\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "êü",
+      "upstream": "[\"Zo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ê[\\\"+]?ü\", \"Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ü\", \"Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ü\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ê[\\\"+]?ü\", \"Z_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ü\", \"Zo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ê[\\\"+]?ü\", \"Zo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ê[\\\"+]?ü\", \"Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ü\", \"Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "êè",
+      "upstream": "[\"Zo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ê[\\\"+]?è\", \"Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ê[\\\"+]?è\", \"Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ê[\\\"+]?è\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ê[\\\"+]?è\", \"Z_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ê[\\\"+]?è\", \"Zo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ê[\\\"+]?è\", \"Zo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ê[\\\"+]?è\", \"Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ê[\\\"+]?è\", \"Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ê[\\\"+]?è\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "êê",
+      "upstream": "[\"Zo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ê\", \"Zo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ê\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ê\", \"Zo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ê[\\\"+]?ê\", \"Zo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ê\", \"Zo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "êé",
+      "upstream": "[\"Zo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ê[\\\"+]?é\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion|ê[\\\"+]?é\", \"Zo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ê[\\\"+]?é\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éü",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü\", \"Z_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|é[\\\"+]?ü\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü\", \"Z_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|é[\\\"+]?ü\", \"Z_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|é[\\\"+]?ü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éè",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éè\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè\", \"Z_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|é[\\\"+]?è\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éè\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè\", \"Z_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|é[\\\"+]?è\", \"Z_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|é[\\\"+]?è\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éê",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éê\", \"Z_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|é[\\\"+]?ê\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éê\", \"Z_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|é[\\\"+]?ê\", \"Z_root-stratum-final-change_junction-deletion|é[\\\"+]?ê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "üéü",
+      "upstream": "[\"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ü[\\\"+]?éü\", \"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion|ü[\\\"+]?éü\"]",
+      "pangloss": "[\"X_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ü[\\\"+]?éü\", \"X_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion|ü[\\\"+]?éü\", \"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ü[\\\"+]?éü\", \"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion|ü[\\\"+]?éü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "üéè",
+      "upstream": "[\"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ü[\\\"+]?éè\", \"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?éè\"]",
+      "pangloss": "[\"X_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ü[\\\"+]?éè\", \"X_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?éè\", \"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ü[\\\"+]?éè\", \"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?éè\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "üéê",
+      "upstream": "[\"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?éê\"]",
+      "pangloss": "[\"X_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?éê\", \"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?éê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "üéé",
+      "upstream": "[\"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ü[\\\"+]?éé\"]",
+      "pangloss": "[\"X_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ü[\\\"+]?éé\", \"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ü[\\\"+]?éé\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ü+ü",
+      "upstream": "[\"X_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"Xo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"Xo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"Xo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\"]",
+      "pangloss": "[\"X_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"X_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"X_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"X_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"Xo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"Xo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"Xo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\", \"Xo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ü+è",
+      "upstream": "[\"X_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"Xo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\"]",
+      "pangloss": "[\"X_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"X_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"X_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"X_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"Xo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"Xo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\", \"Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?è\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ü+ê",
+      "upstream": "[\"X_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ê\", \"Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ê\", \"Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ê\"]",
+      "pangloss": "[\"X_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ü[\\\"+]?ê\", \"X_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ê\", \"X_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ê\", \"Xo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ü[\\\"+]?ê\", \"Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ê\", \"Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?ê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ü+é",
+      "upstream": "[\"Xo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ü[\\\"+]?é\"]",
+      "pangloss": "[\"X_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ü[\\\"+]?é\", \"Xo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ü[\\\"+]?é\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "èéü",
+      "upstream": "[\"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|è[\\\"+]?éü\", \"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?éü\"]",
+      "pangloss": "[\"Y_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|è[\\\"+]?éü\", \"Y_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?éü\", \"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|è[\\\"+]?éü\", \"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?éü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "èéè",
+      "upstream": "[\"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|è[\\\"+]?éè\", \"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion|è[\\\"+]?éè\"]",
+      "pangloss": "[\"Y_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|è[\\\"+]?éè\", \"Y_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion|è[\\\"+]?éè\", \"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|è[\\\"+]?éè\", \"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion|è[\\\"+]?éè\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "èéê",
+      "upstream": "[\"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?éê\"]",
+      "pangloss": "[\"Y_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?éê\", \"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?éê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "èéé",
+      "upstream": "[\"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|è[\\\"+]?éé\"]",
+      "pangloss": "[\"Y_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|è[\\\"+]?éé\", \"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|è[\\\"+]?éé\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "è+ü",
+      "upstream": "[\"Y_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Yo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\"]",
+      "pangloss": "[\"Y_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Y_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Y_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Y_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Yo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Yo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\", \"Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?ü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "è+è",
+      "upstream": "[\"Y_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Yo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Yo_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Yo_root-stratum-final-change_junction-deletion|è[\\\"+]?è\"]",
+      "pangloss": "[\"Y_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Y_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Y_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Y_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Yo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Yo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Yo_root-stratum-final-change_junction-deletion|è[\\\"+]?è\", \"Yo_root-stratum-final-change_junction-deletion|è[\\\"+]?è\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "è+ê",
+      "upstream": "[\"Y_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?ê\", \"Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?ê\", \"Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?ê\"]",
+      "pangloss": "[\"Y_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|è[\\\"+]?ê\", \"Y_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?ê\", \"Y_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?ê\", \"Yo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|è[\\\"+]?ê\", \"Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?ê\", \"Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?ê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "è+é",
+      "upstream": "[\"Yo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|è[\\\"+]?é\"]",
+      "pangloss": "[\"Y_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|è[\\\"+]?é\", \"Yo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|è[\\\"+]?é\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "êéü",
+      "upstream": "[\"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ê[\\\"+]?éü\", \"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ê[\\\"+]?éü\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ê[\\\"+]?éü\", \"Z_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ê[\\\"+]?éü\", \"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ê[\\\"+]?éü\", \"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ê[\\\"+]?éü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "êéè",
+      "upstream": "[\"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ê[\\\"+]?éè\", \"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ê[\\\"+]?éè\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ê[\\\"+]?éè\", \"Z_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ê[\\\"+]?éè\", \"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ê[\\\"+]?éè\", \"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ê[\\\"+]?éè\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "êéê",
+      "upstream": "[\"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion|ê[\\\"+]?éê\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ê[\\\"+]?éê\", \"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion|ê[\\\"+]?éê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "êéé",
+      "upstream": "[\"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ê[\\\"+]?éé\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion|ê[\\\"+]?éé\", \"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ê[\\\"+]?éé\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ê+ü",
+      "upstream": "[\"Zo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ê[\\\"+]?ü\", \"Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ü\", \"Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ü\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ê[\\\"+]?ü\", \"Z_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ü\", \"Zo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ê[\\\"+]?ü\", \"Zo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ê[\\\"+]?ü\", \"Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ü\", \"Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ê+è",
+      "upstream": "[\"Zo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ê[\\\"+]?è\", \"Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ê[\\\"+]?è\", \"Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ê[\\\"+]?è\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ê[\\\"+]?è\", \"Z_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ê[\\\"+]?è\", \"Zo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ê[\\\"+]?è\", \"Zo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ê[\\\"+]?è\", \"Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ê[\\\"+]?è\", \"Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ê[\\\"+]?è\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ê+ê",
+      "upstream": "[\"Zo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ê\", \"Zo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ê\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ê\", \"Zo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ê[\\\"+]?ê\", \"Zo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ê\", \"Zo_root-stratum-final-change_junction-deletion|ê[\\\"+]?ê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ê+é",
+      "upstream": "[\"Zo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ê[\\\"+]?é\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion|ê[\\\"+]?é\", \"Zo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ê[\\\"+]?é\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éüü",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éüè",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éüê",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éüé",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éü[\\\"+]?é\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éü[\\\"+]?é\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éü[\\\"+]?é\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éèü",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éèè",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éèê",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éèé",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éè[\\\"+]?é\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éè[\\\"+]?é\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éè[\\\"+]?é\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éêü",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éêè",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éêê",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ê\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éê[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éê[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éêé",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éê[\\\"+]?é\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éê[\\\"+]?é\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éê[\\\"+]?é\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ééü",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éé[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éé[\\\"+]?ü\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éé[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éé[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éé[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éé[\\\"+]?ü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ééè",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éé[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éé[\\\"+]?è\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éé[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éé[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éé[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éé[\\\"+]?è\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ééê",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éé[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éé[\\\"+]?ê\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éé[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éé[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éé[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éé[\\\"+]?ê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "é+ü",
+      "upstream": "[\"Z_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|é[\\\"+]?ü\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|é[\\\"+]?ü\", \"Z_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|é[\\\"+]?ü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "é+è",
+      "upstream": "[\"Z_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|é[\\\"+]?è\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|é[\\\"+]?è\", \"Z_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|é[\\\"+]?è\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "é+ê",
+      "upstream": "[\"Z_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|é[\\\"+]?ê\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|é[\\\"+]?ê\", \"Z_root-stratum-final-change_junction-deletion|é[\\\"+]?ê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ü+éü",
+      "upstream": "[\"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ü[\\\"+]?éü\", \"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion|ü[\\\"+]?éü\"]",
+      "pangloss": "[\"X_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ü[\\\"+]?éü\", \"X_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion|ü[\\\"+]?éü\", \"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ü[\\\"+]?éü\", \"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion|ü[\\\"+]?éü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ü+éè",
+      "upstream": "[\"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ü[\\\"+]?éè\", \"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?éè\"]",
+      "pangloss": "[\"X_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ü[\\\"+]?éè\", \"X_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?éè\", \"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ü[\\\"+]?éè\", \"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ü[\\\"+]?éè\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ü+éê",
+      "upstream": "[\"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?éê\"]",
+      "pangloss": "[\"X_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?éê\", \"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ü[\\\"+]?éê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ü+éé",
+      "upstream": "[\"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ü[\\\"+]?éé\"]",
+      "pangloss": "[\"X_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ü[\\\"+]?éé\", \"Xo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ü[\\\"+]?éé\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "è+éü",
+      "upstream": "[\"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|è[\\\"+]?éü\", \"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?éü\"]",
+      "pangloss": "[\"Y_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|è[\\\"+]?éü\", \"Y_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?éü\", \"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|è[\\\"+]?éü\", \"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|è[\\\"+]?éü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "è+éè",
+      "upstream": "[\"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|è[\\\"+]?éè\", \"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion|è[\\\"+]?éè\"]",
+      "pangloss": "[\"Y_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|è[\\\"+]?éè\", \"Y_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion|è[\\\"+]?éè\", \"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|è[\\\"+]?éè\", \"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion|è[\\\"+]?éè\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "è+éê",
+      "upstream": "[\"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?éê\"]",
+      "pangloss": "[\"Y_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?éê\", \"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|è[\\\"+]?éê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "è+éé",
+      "upstream": "[\"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|è[\\\"+]?éé\"]",
+      "pangloss": "[\"Y_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|è[\\\"+]?éé\", \"Yo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|è[\\\"+]?éé\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ê+éü",
+      "upstream": "[\"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ê[\\\"+]?éü\", \"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ê[\\\"+]?éü\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ê[\\\"+]?éü\", \"Z_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ê[\\\"+]?éü\", \"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|ê[\\\"+]?éü\", \"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|ê[\\\"+]?éü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ê+éè",
+      "upstream": "[\"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ê[\\\"+]?éè\", \"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ê[\\\"+]?éè\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ê[\\\"+]?éè\", \"Z_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ê[\\\"+]?éè\", \"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|ê[\\\"+]?éè\", \"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|ê[\\\"+]?éè\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ê+éê",
+      "upstream": "[\"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion|ê[\\\"+]?éê\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|ê[\\\"+]?éê\", \"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion|ê[\\\"+]?éê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "ê+éé",
+      "upstream": "[\"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ê[\\\"+]?éé\"]",
+      "pangloss": "[\"Z_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion|ê[\\\"+]?éé\", \"Zo_root-stratum-final-change_junction-deletion+PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|ê[\\\"+]?éé\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éü+ü",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éü+è",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éü[\\\"+]?è\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éü+ê",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éü[\\\"+]?ê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éü+é",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éü[\\\"+]?é\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éü[\\\"+]?é\", \"PRE_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éü[\\\"+]?é\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éè+ü",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éè+è",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éè[\\\"+]?è\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éè+ê",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éè[\\\"+]?ê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éè+é",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éè[\\\"+]?é\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éè[\\\"+]?é\", \"PRE_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éè[\\\"+]?é\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éê+ü",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éê+è",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éê[\\\"+]?è\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éê+ê",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ê\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éê[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éê[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éê[\\\"+]?ê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éê+é",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éê[\\\"+]?é\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éê[\\\"+]?é\", \"PRE_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éê[\\\"+]?é\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éé+ü",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éé[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éé[\\\"+]?ü\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éé[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+X_root-stratum-final-change_junction-deletion|éé[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éé[\\\"+]?ü\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Xo_root-stratum-final-change_junction-deletion|éé[\\\"+]?ü\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éé+è",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éé[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éé[\\\"+]?è\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éé[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Y_root-stratum-final-change_junction-deletion|éé[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éé[\\\"+]?è\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Yo_root-stratum-final-change_junction-deletion|éé[\\\"+]?è\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
+    },
+    {
+      "fixture": "edge-cases/spelling-coverage-compound-singleton-boundary",
+      "word": "éé+ê",
+      "upstream": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éé[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éé[\\\"+]?ê\"]",
+      "pangloss": "[\"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éé[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion+Zo_root-stratum-final-change_junction-deletion|éé[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éé[\\\"+]?ê\", \"PRE_root-stratum-final-change_junction-deletion+Z_root-stratum-final-change_junction-deletion|éé[\\\"+]?ê\"]",
+      "divergence": "149",
+      "note": "Compounding rule in stratum 1 now searches stratum 0 for non-head roots (PanGloss#1701, sillsdev/machine#738, docs/divergences/149-compound-non-head-earlier-stratum.md); hc.dll searches only stratum 1."
     }
   ]
 }

@@ -1318,6 +1318,31 @@ mod non_head_sets {
         g.strata[1].mrules.push(id);
         assert!(entries_of(&g, id).contains(&(stem as u32)));
     }
+
+    #[test]
+    fn an_entry_of_an_earlier_stratum_is_admitted_for_a_later_stratum_rule() {
+        let mut g = grammar(true);
+        let id = endo(&g);
+        let stem = g
+            .entries
+            .iter()
+            .position(|e| e.source_guid.as_deref() == Some(STEM_ENTRY))
+            .unwrap();
+        let s0 = &g.strata[0];
+        let second = StratumDef {
+            name: None,
+            table: s0.table,
+            mrule_order: s0.mrule_order,
+            prules: Vec::new(),
+            mrules: vec![id],
+            templates: Vec::new(),
+            entries: Vec::new(),
+        };
+        // Move the compounding rule to stratum 1 while leaving the entry in stratum 0.
+        g.strata[0].mrules.retain(|&m| m != id);
+        g.strata.push(second);
+        assert!(entries_of(&g, id).contains(&(stem as u32)));
+    }
 }
 
 mod head_classes {

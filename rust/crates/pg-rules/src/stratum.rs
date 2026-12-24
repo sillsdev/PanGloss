@@ -110,6 +110,11 @@ pub trait NonHeadLookup {
     fn admits_rule(&self, _rule: RuleRef) -> bool {
         true
     }
+
+    /// Whether roots outside `Grammar::strata[stratum].entries` (supplied overlay roots) live in `stratum`.
+    fn has_extra_roots_in(&self, _stratum: StratumId) -> bool {
+        false
+    }
 }
 
 /// `inner`'s answers with the parse's rule selector attached.
@@ -164,6 +169,10 @@ impl NonHeadLookup for SelectedLookup<'_> {
 
     fn admits_rule(&self, rule: RuleRef) -> bool {
         (self.rule_filter)(rule)
+    }
+
+    fn has_extra_roots_in(&self, stratum: StratumId) -> bool {
+        self.inner.has_extra_roots_in(stratum)
     }
 }
 

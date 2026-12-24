@@ -41,6 +41,8 @@ mod compound_nonhead_stem_name;
 mod compound_rows_gate;
 #[path = "../compound_split_skip_gate.rs"]
 mod compound_split_skip_gate;
+#[path = "../compound_stratum.rs"]
+mod compound_stratum;
 #[path = "../copy_agreement_featureless.rs"]
 mod copy_agreement_featureless;
 #[path = "../copy_alignment_optional.rs"]
