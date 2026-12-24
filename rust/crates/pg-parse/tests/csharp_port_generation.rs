@@ -684,6 +684,167 @@ fn generate_words_from_analysis_applies_a_realizational_suffix() {
     }
 }
 
+/// The word `word` parses to the analysis listing `order`, and generating from that analysis gives it.
+fn assert_word_comes_back(
+    m: &Morpher,
+    g: &pg_grammar_model::model::Grammar,
+    order: &[&str],
+    word: &str,
+) {
+    let order: Vec<u32> = order.iter().map(|id| morpheme_ordinal(g, id)).collect();
+    let wa = m
+        .parse_word(word)
+        .structured
+        .into_iter()
+        .find(|wa| wa.morpheme_ids == order)
+        .unwrap_or_else(|| panic!("{word} has no analysis {order:?}"));
+    let words = m.generate_words_from_analysis(&wa);
+    assert!(
+        words.contains(&word.to_string()),
+        "{order:?} gave {words:?}"
+    );
+}
+
+const WHOLE: &str = r#"<PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence>"#;
+
+fn affix(morpheme: &str, input: &str, output: &str) -> String {
+    format!(
+        r#"<MorphologicalRule id="mr{morpheme}" requiredPartsOfSpeech="posV"><Name>{morpheme}</Name><MorphemeId>{morpheme}</MorphemeId><MorphologicalSubrules><MorphologicalSubrule id="sub{morpheme}"><MorphologicalInput>{input}</MorphologicalInput><MorphologicalOutput>{output}</MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>"#
+    )
+}
+
+/// The cases sillsdev/machine#736 reports as lost there: zero affixes and an infix leave the order unreadable.
+#[test]
+fn generate_words_from_analysis_keeps_a_word_with_zero_affixes_around_an_infix() {
+    let copy = r#"<CopyFromInput index="1" />"#;
+    let prefix =
+        format!(r#"<InsertSegments><PhoneticShape>di+</PhoneticShape></InsertSegments>{copy}"#);
+    let suffix =
+        format!(r#"{copy}<InsertSegments><PhoneticShape>+d</PhoneticShape></InsertSegments>"#);
+    let split = format!(
+        r#"<PhoneticSequence id="1"><SimpleContext naturalClass="ncAny" /></PhoneticSequence>{}"#,
+        WHOLE.replace(r#"id="1""#, r#"id="2""#)
+    );
+    let infix = format!(
+        r#"{copy}<InsertSegments><PhoneticShape>u</PhoneticShape></InsertSegments><CopyFromInput index="2" />"#
+    );
+    let mrules = [
+        affix("1SG", WHOLE, &prefix),
+        affix("INF", &split, &infix),
+        affix("Y", WHOLE, copy),
+        affix("Z", WHOLE, copy),
+        affix("PL", WHOLE, &suffix),
+    ]
+    .concat();
+    let g = std::sync::Arc::new(build_grammar(
+        "",
+        "",
+        &mrules,
+        "mr1SG mrINF mrY mrZ mrPL",
+        "",
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
+    for (first, second) in [("Z", "Y"), ("Y", "Z")] {
+        let order = ["1SG", first, "INF", "32", second, "PL"];
+        assert_word_comes_back(&m, &g, &order, "duisagd");
+    }
+}
+
+/// The other two cases of sillsdev/machine#736: a truncation lets two words share the analysis.
+#[test]
+fn generate_words_from_analysis_keeps_both_words_of_a_truncated_suffix_pair() {
+    let copy = r#"<CopyFromInput index="1" />"#;
+    let insert = |shape: &str| {
+        format!(r#"{copy}<InsertSegments><PhoneticShape>{shape}</PhoneticShape></InsertSegments>"#)
+    };
+    let all_but_last = format!(
+        r#"{WHOLE}<PhoneticSequence id="2"><SimpleContext naturalClass="ncAny" /></PhoneticSequence>"#
+    );
+    let mrules = [
+        affix("PAST", WHOLE, &insert("+d")),
+        affix("PL", WHOLE, &insert("+s")),
+        affix("TRUNC", &all_but_last, copy),
+    ]
+    .concat();
+    let g = std::sync::Arc::new(build_grammar("", "", &mrules, "mrPAST mrPL mrTRUNC", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
+    // Every parsed analysis keeps its word; the literal machine#736 orders are not parsed here and fall back to Earlier.
+    for word in ["sass", "sasd"] {
+        let analyses = m.parse_word(word).structured;
+        assert!(!analyses.is_empty(), "{word} has no analyses");
+        for wa in analyses {
+            let words = m.generate_words_from_analysis(&wa);
+            assert!(
+                words.contains(&word.to_string()),
+                "{word} {:?} gave {words:?}",
+                wa.morpheme_ids
+            );
+        }
+    }
+    let template = m.parse_word("sass").structured[0].clone();
+    for (order, fallback) in [
+        (["33", "PAST", "TRUNC", "PL"], "sasd"),
+        (["33", "PL", "TRUNC", "PAST"], "sass"),
+    ] {
+        let mut wa = template.clone();
+        wa.morpheme_ids = order.iter().map(|id| morpheme_ordinal(&g, id)).collect();
+        wa.root_morpheme_index = 0;
+        let words = m.generate_words_from_analysis(&wa);
+        assert_eq!(words, vec![fallback.to_string()], "{order:?}");
+    }
+}
+
+/// A work cap reached in the second order keeps the earlier order's words; traced passes do not share one cap.
+#[test]
+fn generate_words_from_analysis_keeps_earlier_words_when_second_order_hits_the_cap() {
+    let copy = r#"<CopyFromInput index="1" />"#;
+    let insert = |shape: &str| {
+        format!(r#"{copy}<InsertSegments><PhoneticShape>{shape}</PhoneticShape></InsertSegments>"#)
+    };
+    let all_but_last = format!(
+        r#"{WHOLE}<PhoneticSequence id="2"><SimpleContext naturalClass="ncAny" /></PhoneticSequence>"#
+    );
+    let mrules = [
+        affix("CUT", &all_but_last, copy),
+        affix("D", WHOLE, &insert("+d")),
+        affix("S", WHOLE, &insert("+s")),
+        affix(
+            "DI",
+            WHOLE,
+            &format!(
+                r#"<InsertSegments><PhoneticShape>di+</PhoneticShape></InsertSegments>{copy}"#
+            ),
+        ),
+    ]
+    .concat();
+    let g = std::sync::Arc::new(build_grammar("", "", &mrules, "mrCUT mrD mrS mrDI", ""));
+    let full = Morpher::new(g.clone(), usize::MAX);
+    let order: Vec<u32> = ["32", "CUT", "D", "S"]
+        .iter()
+        .map(|id| morpheme_ordinal(&g, id))
+        .collect();
+    let wa = full
+        .parse_word("sags")
+        .structured
+        .into_iter()
+        .find(|wa| wa.morpheme_ids == order)
+        .expect("sags has this analysis");
+    // On this grammar, `sags` completes under a 145-step cap; the earlier order finishes while the old shared cap stopped before `sags`.
+    for cap in [139, 145, 200] {
+        let m = Morpher::new(g.clone(), cap);
+        let plain = m.generate_words_from_analysis(&wa);
+        assert!(plain.contains(&"sags".to_string()), "cap {cap}: {plain:?}");
+        let traced = m
+            .generate_words_from_analysis_traced(&wa, &pg_rules::trace::TreeTraceSink::new())
+            .expect("the analysis traces");
+        assert!(
+            traced.surfaces.contains(&"sags".to_string()),
+            "cap {cap}: {traced:?}"
+        );
+        assert_eq!(traced.incomplete_reason, None, "cap {cap}: {traced:?}");
+    }
+}
+
 /// A truncating affix lets one analysis fit two words; each word the parser reads back stays.
 #[test]
 fn generate_words_from_analysis_keeps_every_word_a_truncation_allows() {
