@@ -902,6 +902,78 @@ export type Request =
       wordTimeoutMs?: number | null;
     }
   | {
+      budgets?: ClassificationBudgets | null;
+      /**
+       * Target grammar by `ready.grammars[].grammarId`. Exclusive with `language`.
+       */
+      grammarId?: string | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Facts that rule classes out.
+       */
+      known?: KnownFacts | null;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.
+       */
+      language?: string | null;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "classificationMatrix";
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      stem: string;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      answers?: GuideAnswer[];
+      /**
+       * Target grammar by `ready.grammars[].grammarId`. Exclusive with `language`.
+       */
+      grammarId?: string | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.
+       */
+      language?: string | null;
+      matrix: ClassificationMatrix;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "classificationGuide";
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
       /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
@@ -1076,6 +1148,8 @@ export type TextPolicyMode = "get" | "set" | "clear";
  * Optional extra payload to return from `documentStats`.
  */
 export type DocumentStatsInclude = "stats";
+export type Judgment = "yes" | "no" | "unknown";
+export type TruncationReason = "formLimit" | "derivationLimit" | "candidateLimit" | "stepLimit" | "timeLimit";
 /**
  * One line the server writes after `ready`, tagged by `type`.
  */
@@ -1157,6 +1231,12 @@ export type Answer1 =
     })
   | (DocumentStatsAnswer & {
       op: "documentStats";
+    })
+  | (ClassificationMatrixAnswer & {
+      op: "classificationMatrix";
+    })
+  | (ClassificationGuideAnswer & {
+      op: "classificationGuide";
     })
   | (CancelAnswer & {
       op: "cancel";
@@ -1978,6 +2058,49 @@ export interface TextEditRequest {
    * Text removed by the edit, segmented and NFC-normalized with the session's profile.
    */
   removed: string;
+}
+export interface ClassificationBudgets {
+  maxCandidates: number;
+  maxDerivations: number;
+  maxForms: number;
+  maxSteps: number;
+  maxTimeMs: number;
+}
+export interface KnownFacts {
+  features: KnownFeature[];
+  mprIds: string[];
+  posId?: string | null;
+}
+export interface KnownFeature {
+  featureId: string;
+  valueIds: string[];
+}
+/**
+ * One judgment on one diagnostic form.
+ */
+export interface GuideAnswer {
+  formId: string;
+  judgment: Judgment;
+}
+export interface ClassificationMatrix {
+  candidates: ClassSignature[];
+  exhaustive: boolean;
+  forms: DiagnosticForm[];
+  stem: string;
+  truncationReason?: TruncationReason | null;
+}
+export interface DiagnosticForm {
+  id: string;
+  predictions: FormPrediction[];
+  surface: string;
+}
+export interface FormPrediction {
+  derivations: RuleMetadata[][];
+  signatureId: string;
+}
+export interface RuleMetadata {
+  id: string;
+  label: string;
 }
 /**
  * One query: a name and the grammar objects whose use it asks about.
@@ -3681,6 +3804,33 @@ export interface DocumentStatsLimits {
    * Maximum number of concurrently open documents in a session (`0` disables live counting).
    */
   maxDocs: number;
+}
+/**
+ * The classes a stem can belong to and the forms that tell them apart.
+ */
+export interface ClassificationMatrixAnswer {
+  matrix: ClassificationMatrix;
+}
+/**
+ * Where the guide stands after the answers given.
+ */
+export interface ClassificationGuideAnswer {
+  /**
+   * The matrix's `exhaustive`: false means a budget stopped it, so `remaining` may miss a class.
+   */
+  exhaustive: boolean;
+  /**
+   * The form to ask about next, or `null` when none would tell the remaining classes apart.
+   */
+  next?: DiagnosticForm | null;
+  /**
+   * The classes the answers leave.
+   */
+  remaining: string[];
+  /**
+   * Every unanswered form that would.
+   */
+  useful: DiagnosticForm[];
 }
 /**
  * The answer to `cancel`.

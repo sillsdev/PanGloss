@@ -178,6 +178,8 @@ define_service_ops! {
     TextPolicy(crate::ops::text_policy::TextPolicyRequest) -> Box<crate::ops::text_policy::TextPolicyAnswer>,
     MorphemeStats(crate::ops::morpheme_stats::MorphemeStatsRequest) -> crate::ops::morpheme_stats::MorphemeStatsAnswer,
     DocumentStats(crate::ops::document_stats::DocumentStatsRequest) -> Box<crate::ops::document_stats::DocumentStatsAnswer>,
+    ClassificationMatrix(crate::ops::classification::ClassificationMatrixRequest) -> Box<crate::ops::classification::ClassificationMatrixAnswer>,
+    ClassificationGuide(crate::ops::classification::ClassificationGuideRequest) -> Box<crate::ops::classification::ClassificationGuideAnswer>,
     Cancel(crate::envelope::CancelRequest) -> crate::envelope::CancelAnswer,
     #[cfg(not(target_arch = "wasm32"))]
     Screen(crate::ops::screen::ScreenRequest) -> crate::ops::screen::ScreenAnswer,

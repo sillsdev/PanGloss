@@ -777,6 +777,10 @@ impl Session {
         &self.grammars[slot_idx].grammar
     }
 
+    pub(crate) fn grammar_arc_of(&self, slot_idx: usize) -> &Arc<Grammar> {
+        &self.grammars[slot_idx].grammar
+    }
+
     /// Pre-extracted immutable grammar sense rows for `lexiconSearch`, built once per grammar slot.
     pub(crate) fn lexicon_search_rows_of(
         &self,

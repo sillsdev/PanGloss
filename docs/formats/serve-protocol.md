@@ -81,7 +81,7 @@ Codes: `usage` (command line refused, exit 2), `grammar_load_failed` (import or 
 
 - `ready.grammars` (present only when `N > 1`, omitted for single-grammar sessions so `N == 1` output and hashes are byte-identical): one entry per loaded grammar in load order (`grammarId`, `grammarIdParts`, `languages`, `default`, `configHash`, `inputsStamp`, `writingSystems`, `hasScriptInventory`, `diagnostics`, `timing`), plus `"multiGrammar"` in `ready.capabilities`.
 - `serve --grammar [<language>=]<path>` (repeatable) loads additional grammars alongside or in place of `--project <path>`. Bare paths bind all `vernacular_writing_systems` of that grammar; `<language>=<path>` overrides the grammar's bound tags (and is required for HC XML when `N > 1`). ADR 0020 conflict refusal applies across all grammars and dictionaries.
-- All 12 grammar-scoped ops (`parse`, `generate`, `inventory`, `match`, `effects`, `templates`, `lexicon`, `lexiconSearch`, `stems`, `morphemeStats`, `documentStats`, `screen`) accept optional mutually-exclusive `language` (ASCII case-insensitive) or `grammarId` (exact). When `N == 1`, omitting both targets `grammars[0]`. When `N > 1`, omitting both returns `bad_request` (`reason: "grammar_required"`), except `documentStats` follow-ups carrying an already-open session-unique `documentId`. Unknown targets return `grammar_unknown`, `language_unknown`, or `not_grammar_language`; both set returns `bad_combination`.
+- All 14 grammar-scoped ops (`classificationMatrix`, `classificationGuide`, `parse`, `generate`, `inventory`, `match`, `effects`, `templates`, `lexicon`, `lexiconSearch`, `stems`, `morphemeStats`, `documentStats`, `screen`) accept optional mutually-exclusive `language` (ASCII case-insensitive) or `grammarId` (exact). When `N == 1`, omitting both targets `grammars[0]`. When `N > 1`, omitting both returns `bad_request` (`reason: "grammar_required"`), except `documentStats` follow-ups carrying an already-open session-unique `documentId`. Unknown targets return `grammar_unknown`, `language_unknown`, or `not_grammar_language`; both set returns `bad_combination`.
 - When `N > 1`, `check` and `suggest` require `languages` (`reason: "languages_required"`), and `segment` requires `lang` / `spans[].lang` (`reason: "language_required"`). `SuggestGroup.screen` reports each grammar group's screen state when `N > 1` (omitted when `N == 1`).
 - `lexicon` and grammar-bound `wordLists` replies keep session-wide `inputsStamp` and add optional `grammarStamp` when `N > 1`. `Answer.grammarId` echoes the targeted grammar slot on grammar-scoped ops and `ready.grammarId` on cross-grammar/session ops.
 - `VerdictCache` (32 MiB), `SuggestCache` (16 MiB), and `DocumentStatsLimits` (`maxDocs`/`maxBytes`) are enforced session-wide across all `N` grammars; opening/targeting a `documentId` owned by another grammar returns `bad_request` (`reason: "document_wrong_grammar"`). `prebuild_screen()` warms grammars sequentially on one nice-10 background thread.
@@ -172,7 +172,7 @@ The process keeps running after every `error`.
 |---|---|
 | `malformed_json` | the line is not valid JSON, or not valid UTF-8; `id` is `null` |
 | `bad_request` | not an object, or `id`, `op` or `word` (empty counts) missing or of the wrong type, `schemaVersion` not a non-negative integer, any field of the op present and mistyped, an unknown field, `morphSpans` without `analyses`, `analyses` with `traceDetails`, `ruleTrace` or `ruleCosts`, `verdict` with any of those four, `analysis` with any other `generate` field or a bound, or `ruleCosts` present and not a boolean or positive integer; the message names the field; `id` is `null` when it could not be read |
-| `unknown_op` | `op` is a string other than `parse`, `generate`, `inventory`, `match`, `effects`, `segment`, `check`, `suggest`, `stems`, `lexicon`, `lexiconSearch`, `wordLists`, `textPolicy`, `morphemeStats`, `documentStats`, `keyboardCostTable` (a server built with it), `screen` (a server built with it) or `shutdown` |
+| `unknown_op` | `op` is a string other than `classificationMatrix`, `classificationGuide`, `parse`, `generate`, `inventory`, `match`, `effects`, `segment`, `check`, `suggest`, `stems`, `lexicon`, `lexiconSearch`, `wordLists`, `textPolicy`, `morphemeStats`, `documentStats`, `keyboardCostTable` (a server built with it), `screen` (a server built with it) or `shutdown` |
 | `unsupported_version` | the request's `schemaVersion` is greater than the server's |
 | `request_too_large` | the line exceeds 1,048,576 bytes (newline excluded); the line is discarded, `id` is `null` |
 | `render_failed` | the trace document could not be built (the cold command would exit 1 with no output) |
@@ -590,6 +590,24 @@ A language whose one spelling source is a Hunspell pack (see "Dictionary packs")
 - **Answer.** `loaded`, `sourceSha256` (of the bytes read), `classRows` and `rootRows` (how many), `parsedTypes` and `changed` (false when the session already held the same tables).
 - **Use.** `suggest` only (see **Training counts** there). `check`, `parse` and every other op ignore the counts, and counts never accept, reject or hide a word.
 - **Bundled `.pgpack` `TRNG` section & `ready.trainingCounts` (`#1340`).** A container v2 `.pgpack` may carry an optional `TRNG` section (`pangloss.pack-morpheme-stats/1` envelope wrapping `pangloss.morpheme-stats/2` unchanged, capped at `16 MiB` native / `8 MiB` WASM, uncompressed). `TRNG` sits outside `package_fingerprint` and the Ed25519 publisher signature; it is protected by the container's outer SHA-256 and its own `statsSha256`. On session open, PanGloss validates `statsSha256` and compares `stats.inventoryDigest` against the grammar: a grammar edit that leaves the inventory intact keeps counts loaded, an inventory mismatch reports `status: "mismatch"` with `reason: "inventory_digest"` without failing startup, and a corrupt/unreadable envelope reports `status: "ignored"`. `ready.trainingCounts` (and `ready.grammars[].trainingCounts` when `N > 1`) carries `{ status, origin, source?: { corpusName?, wordTotal?, parseRate?, rights?, sha256 }, mismatch?: { reason, message, documentDigest?, grammarDigest?, documentGrammarId?, grammarId? } }` and is **omitted entirely** when no counts are present so sessions without counts remain wire-identical.
+
+## Ops `classificationMatrix` and `classificationGuide`
+
+Which grammatical class does an unknown stem belong to? `classificationMatrix` derives the forms that tell the candidate classes apart; `classificationGuide` says what a user's judgments on those forms leave. Neither keeps state.
+
+`{"id":"1","op":"classificationMatrix","stem":"w","known":{"posId":null,"features":[],"mprIds":[]},"budgets":{"maxForms":128,"maxDerivations":16384,"maxCandidates":65536,"maxSteps":65536,"maxTimeMs":2000}}`
+
+- `known` and `budgets` are optional; each given must be whole. The defaults are the ones shown, and `maxForms` is at most 128.
+- The answer is `{matrix}`: `{stem, candidates, forms, exhaustive, truncationReason}`. A matrix a budget stopped has `exhaustive: false`.
+- The classes are the session's lexicon's (`inventory`, `stemClasses`); a grammar that cannot hold one is `lexicon_unavailable`.
+
+`{"id":"2","op":"classificationGuide","matrix":{...},"answers":[{"formId":"form_...","judgment":"yes"}]}`
+
+- `matrix` is the member of the first answer, unchanged. `answers` (default empty) holds every judgment so far, in order: `yes`, `no` or `unknown`. A later answer on a form replaces the earlier one. To undo, drop the last.
+- The answer is `{remaining, next, useful, exhaustive}`: the class ids left, the form to ask about next (or `null`), every unanswered form that would tell the remaining classes apart, and the matrix's `exhaustive`.
+- Refusals are `bad_request` with `reason`: `invalid_shape`, `invalid_classification_budget`, or `unknown_form` (with `formId`).
+- Both ops are bounded by `budgets` alone: `maxWork`, `wordTimeoutMs` and `maxMemMib` are `bad_request`, and a `cancel` does not stop them.
+- A matrix goes back whole. `pangloss serve` refuses a line over 1,048,576 bytes (`request_too_large`); ask for a smaller `maxForms` if a matrix is that large. The C ABI and the browser have no line limit.
 
 ## Op `documentStats`: live word-shape counts for open documents
 
