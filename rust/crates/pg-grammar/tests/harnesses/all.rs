@@ -28,3 +28,5 @@ mod process_allomorph_inflection_classes;
 
 #[path = "../lean_compile_parity.rs"]
 mod lean_compile_parity;
+#[path = "../unsupported_rules_conformance.rs"]
+mod unsupported_rules_conformance;

@@ -252,7 +252,7 @@ impl PanGlossSessionBuilder {
                         config,
                         report: LoadReport {
                             load_ms,
-                            diagnostics: serde_json::json!([]),
+                            diagnostics: bundle.load_diagnostics(),
                             metadata: bundle.trace_metadata.clone(),
                             ..LoadReport::default()
                         },
