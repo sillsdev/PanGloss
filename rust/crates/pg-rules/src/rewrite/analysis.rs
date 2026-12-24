@@ -10,6 +10,7 @@ use super::joint_deletion::{joint_cached, joint_uncached};
 use super::mut_shape::MutShape;
 use super::prule_cache::PruleCache;
 use super::site_filter::{self, Verdict};
+use super::star_set::StarSets;
 use super::{dir_of, reverse};
 use crate::stats::PRuleStatsCtx;
 use crate::trace::{TraceHandle, TraceSink};
@@ -104,12 +105,14 @@ impl Matchers<'_> {
 }
 
 /// Un-apply the subrules of `rule` to `ms` in rounds, telling `observe` each subrule run (in a later round, each that did), and return whether any did.
+#[allow(clippy::too_many_arguments)]
 fn unapply_subrules(
     g: &Grammar,
     table: &CharDefTable,
     rule: &RewriteRuleDef,
     ms: &mut MutShape,
     prune: bool,
+    sets: StarSets,
     matchers: Matchers<'_>,
     mut observe: impl FnMut(usize, bool, &MutShape),
 ) -> bool {
@@ -161,8 +164,9 @@ fn unapply_subrules(
                         let names = m
                             .names
                             .expect("Feature subrule always has compiled ana target group names");
-                        let mut pass =
-                            || ana_feature(g, table, rule, sr, ms, target, names, left, right);
+                        let mut pass = || {
+                            ana_feature(g, table, rule, sr, ms, target, names, left, right, sets)
+                        };
                         if sr.self_opaquing {
                             let mut any = false;
                             while pass() {
@@ -182,7 +186,7 @@ fn unapply_subrules(
                                 if sr.rhs.nodes.is_empty() {
                                     let tail = m.tail.filter(|_| bound.is_some());
                                     ana_narrow_deletion(
-                                        g, table, rule, sr, ms, left, right, bound, tail,
+                                        g, table, rule, sr, ms, left, right, bound, tail, sets,
                                     )
                                 } else {
                                     let names = m.names.expect(
@@ -192,7 +196,7 @@ fn unapply_subrules(
                                         "Narrow-general subrule always has a compiled ana target",
                                     );
                                     ana_narrow_general(
-                                        g, table, rule, sr, ms, target, names, left, right,
+                                        g, table, rule, sr, ms, target, names, left, right, sets,
                                     )
                                 }
                             },
@@ -211,6 +215,7 @@ fn unapply_subrules(
                                 right,
                                 rule.mode,
                                 reverse(dir_of(rule)),
+                                sets,
                             )
                         };
                         if sr.self_opaquing {
@@ -255,6 +260,7 @@ fn unapply_rule(
     input: &Shape,
     stats: Option<PRuleStatsCtx>,
     prune: bool,
+    sets: StarSets,
     matchers: Matchers<'_>,
     observe: impl FnMut(usize, bool, &MutShape),
 ) -> Vec<Shape> {
@@ -263,11 +269,18 @@ fn unapply_rule(
             .record_prule_attempt(ctx.stratum, ctx.id, ctx.direction, input.len() as u64);
     }
     let mut ms = MutShape::for_rewrite(g, table, input);
-    let mut applied = unapply_subrules(g, table, rule, &mut ms, prune, matchers, observe);
+    let mut applied = unapply_subrules(g, table, rule, &mut ms, prune, sets, matchers, observe);
     applied |= match matchers {
-        Matchers::Cached(pc, _) => {
-            joint_cached(g, table, rule, &pc.joint, &pc.subrules, prune, &mut ms)
-        }
+        Matchers::Cached(pc, _) => joint_cached(
+            g,
+            table,
+            rule,
+            &pc.joint,
+            &pc.subrules,
+            prune,
+            &mut ms,
+            sets,
+        ),
         Matchers::Compile(table_id, star_facts) => {
             joint_uncached(g, table, table_id, rule, star_facts, prune, &mut ms)
         }
@@ -331,6 +344,7 @@ pub fn analyze_with(
         input,
         stats,
         prune,
+        StarSets::OFF,
         Matchers::Compile(table_id, star_facts.as_ref()),
         |_, _, _| {},
     )
@@ -366,6 +380,7 @@ pub fn analyze_traced(
         input,
         stats,
         prune,
+        StarSets::OFF,
         Matchers::Compile(table_id, star_facts.as_ref()),
         trace_subrule(trace, parent, pid),
     )
@@ -416,6 +431,7 @@ pub fn analyze_cached_traced(
         input,
         stats,
         prune,
+        cache.star_sets(tails),
         Matchers::Cached(pc, tails),
         |i, did, ms| {
             if tracing {

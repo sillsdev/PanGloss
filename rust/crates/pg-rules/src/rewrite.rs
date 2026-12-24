@@ -31,6 +31,7 @@ pub mod joint_deletion;
 pub mod mut_shape;
 pub mod prule_cache;
 pub mod site_filter;
+pub(crate) mod star_set;
 mod suffix_order;
 pub mod synthesis;
 

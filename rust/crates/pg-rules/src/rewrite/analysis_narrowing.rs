@@ -11,6 +11,7 @@ use super::mut_shape::{
     count_class_identity, full_mask, new_seg_node, new_seg_node_dirty, node_full_lanes, node_pins,
     segment_class_members, with_class_identity, MutNode, MutShape,
 };
+use super::star_set::{Ends, Pass, StarSets};
 use super::to_fst_lanes;
 use crate::bridge::{pattern_var_occurrences, StrRepMatcher, VarOccur};
 use pg_fst::{Direction, Fst, Segment, Transduce};
@@ -91,6 +92,7 @@ pub(super) fn ana_feature(
     names: &[String],
     left: &Option<EnvFst>,
     right: &Option<EnvFst>,
+    sets: StarSets,
 ) -> bool {
     // RHS alpha-variable occurrences, positionally aligned to `sr.rhs.nodes` (needed by the target pattern, see `ana_feature_target_lanes`, and the changed-feature set below).
     let rhs_vars = pattern_var_occurrences(&sr.rhs);
@@ -151,6 +153,8 @@ pub(super) fn ana_feature(
     let mut applied = false;
     // A site rejected once stays rejected: one directional scan decides each site exactly once.
     let mut rejected: HashSet<usize> = HashSet::default();
+    // With sets, candidates that start alike can differ in which star they read, so each is decided on its own.
+    let mut rejected_rows: HashSet<Vec<usize>> = HashSet::default();
     // Sites that overlap through a shared node all hold in the surface shape this call started from, so a Simultaneous rule's earlier unapplication must not hide them.
     let surface_sites: HashSet<Vec<usize>> =
         if rule.mode == RewriteMode::Simultaneous && rule.lhs.nodes.len() > 1 {
@@ -200,22 +204,33 @@ pub(super) fn ana_feature(
 
         for row_starts in candidates {
             let s = row_starts[0];
-            if rejected.contains(&s) {
+            if rejected.contains(&s) || rejected_rows.contains(&row_starts) {
                 continue;
             }
+            let mut reject = |s: usize| {
+                if sets.on() {
+                    rejected_rows.insert(row_starts.clone());
+                } else {
+                    rejected.insert(s);
+                }
+            };
             let target_nodes: Vec<usize> = row_starts.iter().map(|&pos| node_of[pos]).collect();
             let e = row_starts[row_starts.len() - 1] + 1;
-            if target_nodes.iter().any(|&n| ms.nodes[n].dirty)
+            // A star stands for many segments, so a changed one is taken again as long as that adds something.
+            if target_nodes
+                .iter()
+                .any(|&n| ms.nodes[n].dirty && !sets.holds(&ms.nodes[n]))
                 && !surface_sites.contains(&target_nodes)
             {
                 continue;
             }
-            let Some(left_match) = left_env_match_for_binding(left, &segs, s) else {
-                rejected.insert(s);
+            let ends = sets.around(&segs, s, e);
+            let Some(left_match) = left_env_match_for_binding(left, &segs, ends.left) else {
+                reject(s);
                 continue;
             };
-            let Some(right_match) = right_env_match_for_binding(right, &segs, e) else {
-                rejected.insert(s);
+            let Some(right_match) = right_env_match_for_binding(right, &segs, ends.right) else {
+                reject(s);
                 continue;
             };
             // Alpha-variable agreement (C# threads `match.VariableBindings` through the analysis matcher and env matchers exactly as synthesis does); reject violating candidates.
@@ -225,30 +240,29 @@ pub(super) fn ana_feature(
                 &node_of,
                 &target_nodes,
                 &segs,
-                s,
-                e,
+                ends,
                 &target_vars,
                 left,
                 &left_match,
                 right,
                 &right_match,
-                false,
+                Pass::Analysis(sets),
                 false,
             )
             .is_none()
             {
-                rejected.insert(s);
+                reject(s);
                 continue;
             }
             // UseDefaults confirm, same as synthesis's analogous call, but against the analysis target's combined `LHS ⊕ RHS` lanes; see `pattern_defaults_ok`.
             if !pattern_defaults_ok(g, ms, &target_nodes, &target_lanes) {
-                rejected.insert(s);
+                reject(s);
                 continue;
             }
             if target_nodes.iter().enumerate().any(|(k, &node)| {
                 output_classes[k].is_some_and(|m| !ms.nodes[node].admits_any_strrep(m))
             }) {
-                rejected.insert(s);
+                reject(s);
                 continue;
             }
             // A site sharing an unapplied node is re-taken only when it adds a lane bit or spelling; both only grow, so the scan ends.
@@ -270,7 +284,7 @@ pub(super) fn ana_feature(
                     })
             });
             if !nonvacuous {
-                rejected.insert(s);
+                reject(s);
                 continue;
             }
             for (k, &node) in target_nodes.iter().enumerate() {
@@ -297,6 +311,7 @@ pub(super) fn ana_feature(
                     }
                 }
             }
+            rejected_rows.clear(); // what changed can be the context a segment in a star needs
             applied = true;
             acted = true;
             break;
@@ -309,6 +324,9 @@ pub(super) fn ana_feature(
 }
 
 // Narrow: deletion (RHS empty) / narrowing / expansion.
+
+/// The pruning that asks this runs only without star sets.
+const PLAIN: Pass = Pass::Analysis(StarSets::OFF);
 
 /// C# `RewriteRuleSpec.RedundantMatch` for the re-insertion at `gap`: the match holds only by skipping an optional neighbour, so the gap beyond it builds the same candidate; C# takes the left neighbour as the raw previous node; PanGloss cannot test a boundary there, so one before the gap skips the left test and prunes less.
 pub(super) fn redundant_deletion_gap(
@@ -330,14 +348,22 @@ pub(super) fn redundant_deletion_gap(
             environment_bindings(
                 g,
                 segs,
-                node + 1,
-                node + 1,
+                Ends::whole(node + 1, node + 1),
+                PLAIN,
                 left,
                 &None,
                 Bindings::default(),
             )
         } else {
-            environment_bindings(g, segs, node, node, &None, right, Bindings::default())
+            environment_bindings(
+                g,
+                segs,
+                Ends::whole(node, node),
+                PLAIN,
+                &None,
+                right,
+                Bindings::default(),
+            )
         };
         segs[node].optional = true;
         holds.is_none()
@@ -349,8 +375,16 @@ pub(super) fn redundant_deletion_gap(
         return false; // the right test needs an optional neighbour and a right environment
     }
     // The right test runs after the left environment matched, so left bindings suppress it.
-    let left_binds = environment_bindings(g, segs, gap, gap, left, &None, Bindings::default())
-        .is_none_or(|b| !b.is_empty());
+    let left_binds = environment_bindings(
+        g,
+        segs,
+        Ends::whole(gap, gap),
+        PLAIN,
+        left,
+        &None,
+        Bindings::default(),
+    )
+    .is_none_or(|b| !b.is_empty());
     !left_binds && fails_mandatory(segs, gap, false) && !fails_mandatory(segs, gap, true)
 }
 
@@ -398,6 +432,7 @@ pub(super) fn ana_narrow_deletion(
     right: &Option<EnvFst>,
     bound: Option<StarBound>,
     tail: Option<&super::deletion_tail::DeletionTail>,
+    sets: StarSets,
 ) -> bool {
     debug_assert!(
         sr.rhs.nodes.is_empty(),
@@ -417,7 +452,9 @@ pub(super) fn ana_narrow_deletion(
     let lhs_vars = pattern_var_occurrences(&rule.lhs);
     let (mut segs, node_of) = ms.segs(false);
     let mut sites: Vec<(usize, Bindings)> = Vec::new(); // shape node index after which to insert
-    let prune = star && !group;
+    let join = sets.on() && lhs_nodes.iter().all(|n| n.kind == NodeKind::Segment);
+    // A set takes every restored segment of a gap, so there is no redundant gap to prune.
+    let prune = star && !group && !sets.on();
     // Whether a live boundary node lies strictly between shape nodes `a` and `b`.
     let boundary_between = |a: usize, b: usize| {
         ms.nodes[a + 1..b]
@@ -426,7 +463,15 @@ pub(super) fn ana_narrow_deletion(
     };
 
     // The word-initial gap is a real site: C#'s substitute pattern matches the left anchor (node 0, here) and inserts right after it; without this a word-initial deletion can't be re-inserted.
-    if let Some(bindings) = environment_bindings(g, &segs, 0, 0, left, right, Bindings::default()) {
+    if let Some(bindings) = environment_bindings(
+        g,
+        &segs,
+        Ends::whole(0, 0),
+        Pass::Analysis(sets),
+        left,
+        right,
+        Bindings::default(),
+    ) {
         if !(prune && redundant_deletion_gap(g, &mut segs, 0, false, left, right)) {
             sites.push((0, bindings));
         }
@@ -436,12 +481,11 @@ pub(super) fn ana_narrow_deletion(
             return false;
         }
         let left_end = site + 1; // context up to and including the site node
-        let right_start = site + 1;
         if let Some(bindings) = environment_bindings(
             g,
             &segs,
-            left_end,
-            right_start,
+            sets.after(&segs, site),
+            Pass::Analysis(sets),
             left,
             right,
             Bindings::default(),
@@ -471,7 +515,9 @@ pub(super) fn ana_narrow_deletion(
     let fits = tail.map(|t| t.fits(table, &ms.nodes));
     for (site_node, bindings) in sites.iter().rev() {
         let mut inserted = lhs_nodes.clone();
-        if let Some(ids) = fits.as_ref().map(|f| &f[site_node + 1]) {
+        // Inside a star, what the star holds can follow the restored segment too.
+        let inside = sets.holds(&ms.nodes[*site_node]);
+        if let Some(ids) = fits.as_ref().map(|f| &f[site_node + usize::from(!inside)]) {
             if ids.count() == 0 {
                 continue;
             }
@@ -481,12 +527,16 @@ pub(super) fn ana_narrow_deletion(
         }
         for (node, vars) in inserted.iter_mut().zip(&lhs_vars) {
             node.unresolved_variables = vars.iter().map(|occ| occ.feature as u32).collect();
-            apply_variable_bindings(g, node, vars, bindings);
+            apply_variable_bindings(g, node, vars, bindings, Pass::Analysis(sets));
         }
         // Machine 1ddef2bd `RewriteRuleSpec.MatchSubrule` runs this analysis right to left and inserts after the matched node's raw `Prev`, so the node lands just before the next segment or anchor, past any boundary (v12-072).
         let at = (site_node + 1..ms.nodes.len())
             .find(|&j| ms.nodes[j].kind != NodeKind::Boundary)
             .unwrap_or(ms.nodes.len());
+        if join {
+            changed |= sets.restore(g, ms, at, &inserted);
+            continue;
+        }
         // A place holds one star; a morphological rule matching it repeats it where it needs to (`star_segs`).
         if bound.is_some() && lhs_vars.iter().all(Vec::is_empty) {
             if star_run(&ms.nodes, at, &inserted[0]) > 0 {
@@ -613,6 +663,7 @@ pub(super) fn ana_narrow_general(
     names: &[String],
     left: &Option<EnvFst>,
     right: &Option<EnvFst>,
+    sets: StarSets,
 ) -> bool {
     // The matched pattern here is the RHS, so its own alpha-variable occurrences get bound during matching (target position k ↔ RHS node k); the reconstructed LHS nodes consume those bindings before either insertion or union.
     let rhs_vars = pattern_var_occurrences(&sr.rhs);
@@ -637,10 +688,11 @@ pub(super) fn ana_narrow_general(
         if !pattern_defaults_ok(g, ms, &target_nodes, &rhs_lanes) {
             return;
         }
-        let Some(left_match) = left_env_match_for_binding(left, &segs, s) else {
+        let ends = sets.around(&segs, s, e);
+        let Some(left_match) = left_env_match_for_binding(left, &segs, ends.left) else {
             return;
         };
-        let Some(right_match) = right_env_match_for_binding(right, &segs, e) else {
+        let Some(right_match) = right_env_match_for_binding(right, &segs, ends.right) else {
             return;
         };
         let Some(bindings) = resolve_bindings(
@@ -649,14 +701,13 @@ pub(super) fn ana_narrow_general(
             &node_of,
             &target_nodes,
             &segs,
-            s,
-            e,
+            ends,
             &rhs_vars,
             left,
             &left_match,
             right,
             &right_match,
-            false,
+            Pass::Analysis(sets),
             false,
         ) else {
             return;
@@ -696,7 +747,7 @@ pub(super) fn ana_narrow_general(
         let mut resolved_lhs = lhs_template.clone();
         for (node, vars) in resolved_lhs.iter_mut().zip(&lhs_vars) {
             node.unresolved_variables = vars.iter().map(|occ| occ.feature as u32).collect();
-            apply_variable_bindings(g, node, vars, &bindings);
+            apply_variable_bindings(g, node, vars, &bindings, Pass::Analysis(sets));
         }
 
         let mut target_segments = target_nodes.iter().copied();
@@ -729,15 +780,21 @@ pub(super) fn ana_narrow_general(
                 applied = true;
             }
         }
-        let insert_at = *target_nodes.last().unwrap() + 1;
-        if !leftovers.is_empty()
-            && !(prior_sr && leftovers_present(&ms.nodes, insert_at, sr_id, &leftovers))
-        {
-            for node in &mut leftovers {
-                node.restored_by = sr_id;
+        let last = *target_nodes.last().unwrap();
+        let insert_at = last + 1;
+        if !leftovers.is_empty() {
+            // What a star's segment came from goes back into the star; keep non-segment leftovers (e.g. boundaries) spliced.
+            if sets.holds(&ms.nodes[last])
+                && leftovers.iter().all(|n| n.kind == NodeKind::Segment)
+            {
+                applied |= sets.restore(g, ms, insert_at, &leftovers);
+            } else if !(prior_sr && leftovers_present(&ms.nodes, insert_at, sr_id, &leftovers)) {
+                for node in &mut leftovers {
+                    node.restored_by = sr_id;
+                }
+                ms.nodes.splice(insert_at..insert_at, leftovers);
+                applied = true;
             }
-            ms.nodes.splice(insert_at..insert_at, leftovers);
-            applied = true;
         }
     }
     applied
@@ -842,6 +899,7 @@ fn epenthesis_target_environments_match(
     e: usize,
     left: &Option<EnvFst>,
     right: &Option<EnvFst>,
+    sets: StarSets,
 ) -> bool {
     let mut bindings = Bindings::default();
     for (&node, vars) in target_nodes.iter().zip(target_vars) {
@@ -852,7 +910,7 @@ fn epenthesis_target_environments_match(
                 &mut bindings,
                 occ,
                 bits,
-                false,
+                Pass::Analysis(sets),
                 bits == full_mask(g, occ.feature)
                     && !ms.nodes[node]
                         .generated_full
@@ -862,7 +920,9 @@ fn epenthesis_target_environments_match(
             }
         }
     }
-    environment_bindings(g, segs, s, e, left, right, bindings).is_some()
+    let ends = sets.around(segs, s, e);
+    let pass = Pass::Analysis(sets);
+    environment_bindings(g, segs, ends, pass, left, right, bindings).is_some()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -877,6 +937,7 @@ pub(super) fn ana_epenthesis(
     right: &Option<EnvFst>,
     mode: RewriteMode,
     dir: Direction,
+    sets: StarSets,
 ) -> bool {
     let Some(target) = target else {
         return false; // no RHS material to have epenthesized (see `ana_epenthesis_target_lanes`).
@@ -914,6 +975,7 @@ pub(super) fn ana_epenthesis(
                 e,
                 left,
                 right,
+                sets,
             ) {
                 continue;
             }
@@ -962,6 +1024,7 @@ pub(super) fn ana_epenthesis(
                     e,
                     left,
                     right,
+                    sets,
                 )
                 || target_nodes.iter().all(|&n| ms.nodes[n].optional)
             {

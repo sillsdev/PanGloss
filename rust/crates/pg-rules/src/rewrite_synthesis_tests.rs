@@ -7,6 +7,7 @@ use crate::rewrite::analysis::analyze;
 use crate::rewrite::env::{env_input, EnvFst};
 use crate::rewrite::mut_shape::{full_mask, segment_full_markers, MutShape};
 use crate::rewrite::prule_cache::{probe_apply_rule_cached, ProbeOutcome};
+use crate::rewrite::star_set::{Ends, Pass, StarSets};
 use crate::rewrite::synthesis::{
     synthesize, synthesize_with_mpr_cached_stats, synthesize_with_mpr_cached_traced,
     synthesize_with_mpr_traced,
@@ -16,6 +17,8 @@ use pg_featstruct::FeatureStruct;
 use pg_fst::{Direction, Segment};
 use pg_grammar_model::model::{Grammar, MprSet, PRuleId, Pattern, RewriteRuleDef, StratumId};
 use pg_shape::{NodeKind, Shape};
+
+const PLAIN: Pass = Pass::Analysis(StarSets::OFF);
 
 /// Use the grammar-resident rule's compiled matchers.
 fn synthesize_with_mpr_cached(
@@ -391,13 +394,20 @@ fn bound_alpha_subsumes_in_synthesis_and_overlaps_in_analysis_in_both_walks() {
     let ambiguous = a | y;
     for occ in [&plus, &minus] {
         let mut binding = Bindings::default();
-        assert!(bind_or_check(&g, &mut binding, occ, a, true, false));
+        assert!(bind_or_check(
+            &g,
+            &mut binding,
+            occ,
+            a,
+            Pass::Synthesis,
+            false
+        ));
         assert!(!bind_or_check(
             &g,
             &mut binding.clone(),
             occ,
             ambiguous,
-            true,
+            Pass::Synthesis,
             false
         ));
         assert!(bind_or_check(
@@ -405,7 +415,7 @@ fn bound_alpha_subsumes_in_synthesis_and_overlaps_in_analysis_in_both_walks() {
             &mut binding.clone(),
             occ,
             ambiguous,
-            false,
+            PLAIN,
             false
         ));
         let mut lanes: Vec<_> = (0..pg_grammar_model::membership::width(&g.phon_features))
@@ -418,14 +428,14 @@ fn bound_alpha_subsumes_in_synthesis_and_overlaps_in_analysis_in_both_walks() {
             vars: vec![occ.clone()],
         };
         for reverse in [false, true] {
-            for (synthesis, expected) in [(true, false), (false, true)] {
+            for (pass, expected) in [(Pass::Synthesis, false), (PLAIN, true)] {
                 let result = walk_binding_environment(
                     &g,
                     &[&segment],
                     reverse,
                     false,
                     1,
-                    synthesis,
+                    pass,
                     vec![BindingTask::Node(&constraint)],
                     0,
                     binding.clone(),
@@ -433,7 +443,7 @@ fn bound_alpha_subsumes_in_synthesis_and_overlaps_in_analysis_in_both_walks() {
                 assert_eq!(
                     result.is_some(),
                     expected,
-                    "reverse={reverse} synthesis={synthesis}"
+                    "reverse={reverse} pass={pass:?}"
                 );
             }
         }
@@ -461,7 +471,19 @@ fn target_alpha_bindings_follow_the_match_direction() {
     let nodes = &node_of[..2];
     let bindings = |reverse| {
         resolve_bindings(
-            &g, &ms, &node_of, nodes, &segs, 0, 2, &vars, &None, &None, &None, &None, true, reverse,
+            &g,
+            &ms,
+            &node_of,
+            nodes,
+            &segs,
+            Ends::whole(0, 2),
+            &vars,
+            &None,
+            &None,
+            &None,
+            &None,
+            Pass::Synthesis,
+            reverse,
         )
     };
     assert!(
@@ -494,9 +516,22 @@ fn alpha_output_keeps_absent_and_generated_full_values_distinct() {
     wanted[occ.feature] = narrow;
     for (absent, expected_match) in [(true, true), (false, false)] {
         let mut bindings = Bindings::default();
-        assert!(bind_or_check(&g, &mut bindings, &occ, mask, true, absent));
+        assert!(bind_or_check(
+            &g,
+            &mut bindings,
+            &occ,
+            mask,
+            Pass::Synthesis,
+            absent
+        ));
         let mut node = ms.nodes[1].clone();
-        apply_variable_bindings(&g, &mut node, std::slice::from_ref(&occ), &bindings);
+        apply_variable_bindings(
+            &g,
+            &mut node,
+            std::slice::from_ref(&occ),
+            &bindings,
+            Pass::Synthesis,
+        );
         let segment =
             Segment::new(node.lanes.clone()).with_explicit_full(segment_full_markers(&node));
         assert_eq!(

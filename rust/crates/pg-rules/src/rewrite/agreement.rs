@@ -1,5 +1,6 @@
 use super::env::{env_input, left_env_ok, right_env_ok, EnvFst};
 use super::mut_shape::{full_mask, generated_full, MutNode, MutShape};
+use super::star_set::{Ends, Pass, StarSets};
 use crate::bridge::{AgreementNode, VarOccur};
 use pg_fst::{FstResult, Segment, ENTIRE_MATCH};
 use pg_grammar_model::featsys::FlatIndex;
@@ -15,7 +16,7 @@ pub(super) fn bind_or_check(
     bindings: &mut Bindings,
     occ: &VarOccur,
     node_bits: u64,
-    synthesis: bool,
+    pass: Pass,
     permissive_full: bool,
 ) -> bool {
     let mask = full_mask(g, occ.feature);
@@ -24,21 +25,36 @@ pub(super) fn bind_or_check(
             // GetVariableValue(Agree): agree → the node's set; disagree → its negation within mask.
             let bound = if occ.plus {
                 node_bits
+            } else if pass.several(node_bits) {
+                mask // every value differs from one of several
             } else {
                 mask & !node_bits
             };
             bindings.insert(occ.var, (bound, occ.feature, !permissive_full));
             true
         }
+        // One of several values differs from one of several others unless both sides are the same single value.
+        Some(&(b, _, _)) if !occ.plus && (pass.several(b) || pass.several(node_bits)) => {
+            b != 0 && node_bits != 0
+        }
         Some(&(b, _, _)) => {
             // A disagreeing occurrence uses the complement of the binding.
             let eff = if occ.plus { b } else { mask & !b };
-            if synthesis && !permissive_full {
+            if pass.is_synthesis() && !permissive_full {
                 node_bits & !eff == 0
             } else {
                 eff & node_bits != 0
             }
         }
+    }
+}
+
+/// The pass an environment's own matcher runs.
+fn env_pass(env: &EnvFst, sets: StarSets) -> Pass {
+    if env.synthesis {
+        Pass::Synthesis
+    } else {
+        Pass::Analysis(sets)
     }
 }
 
@@ -58,7 +74,7 @@ pub(super) fn bind_target_nodes<'a>(
     g: &Grammar,
     target: impl Fn(usize) -> &'a MutNode,
     lhs_vars: &[Vec<VarOccur>],
-    synthesis: bool,
+    pass: Pass,
     reverse_target: bool,
 ) -> Option<Bindings> {
     let mut bindings: Bindings = HashMap::default();
@@ -74,7 +90,7 @@ pub(super) fn bind_target_nodes<'a>(
             let bits = rewrite_variable_bits(g, occ, node);
             let permissive_full = bits == full_mask(g, occ.feature)
                 && !node.generated_full.contains(&(occ.feature as u32));
-            if !bind_or_check(g, &mut bindings, occ, bits, synthesis, permissive_full) {
+            if !bind_or_check(g, &mut bindings, occ, bits, pass, permissive_full) {
                 return None;
             }
         }
@@ -90,32 +106,56 @@ pub(super) fn resolve_bindings(
     node_of: &[usize],
     target_nodes: &[usize],
     segs: &[Segment],
-    s: usize,
-    e: usize,
+    ends: Ends,
     lhs_vars: &[Vec<VarOccur>],
     left: &Option<EnvFst>,
     left_match: &Option<Vec<FstResult>>,
     right: &Option<EnvFst>,
     right_match: &Option<Vec<FstResult>>,
-    synthesis: bool,
+    pass: Pass,
     reverse_target: bool,
 ) -> Option<Bindings> {
     // (1) target nodes, in match order.
     let target = |k: usize| &ms.nodes[target_nodes[k]];
-    let mut bindings = bind_target_nodes(g, target, lhs_vars, synthesis, reverse_target)?;
+    let mut bindings = bind_target_nodes(g, target, lhs_vars, pass, reverse_target)?;
 
     if let Some(env) = left {
         if let Some(nodes) = &env.binding_nodes {
-            bindings = match_binding_environment(g, env, nodes, &segs[..s], true, &bindings)?;
+            bindings = match_binding_environment(
+                g,
+                env,
+                nodes,
+                &segs[..ends.left],
+                true,
+                pass,
+                &bindings,
+            )?;
         } else if let Some(matches) = left_match {
-            bindings = bind_environment(g, ms, node_of, env, matches, (0, true), &bindings)?;
+            bindings = bind_environment(g, ms, node_of, env, matches, (0, true), pass, &bindings)?;
         }
     }
     if let Some(env) = right {
         if let Some(nodes) = &env.binding_nodes {
-            bindings = match_binding_environment(g, env, nodes, &segs[e..], false, &bindings)?;
+            bindings = match_binding_environment(
+                g,
+                env,
+                nodes,
+                &segs[ends.right..],
+                false,
+                pass,
+                &bindings,
+            )?;
         } else if let Some(matches) = right_match {
-            bindings = bind_environment(g, ms, node_of, env, matches, (e, false), &bindings)?;
+            bindings = bind_environment(
+                g,
+                ms,
+                node_of,
+                env,
+                matches,
+                (ends.right, false),
+                pass,
+                &bindings,
+            )?;
         }
     }
 
@@ -125,23 +165,39 @@ pub(super) fn resolve_bindings(
 pub(super) fn environment_bindings(
     g: &Grammar,
     segs: &[Segment],
-    s: usize,
-    e: usize,
+    ends: Ends,
+    pass: Pass,
     left: &Option<EnvFst>,
     right: &Option<EnvFst>,
     mut bindings: Bindings,
 ) -> Option<Bindings> {
     if let Some(env) = left {
         if let Some(nodes) = &env.binding_nodes {
-            bindings = match_binding_environment(g, env, nodes, &segs[..s], true, &bindings)?;
-        } else if !left_env_ok(left, segs, s) {
+            bindings = match_binding_environment(
+                g,
+                env,
+                nodes,
+                &segs[..ends.left],
+                true,
+                pass,
+                &bindings,
+            )?;
+        } else if !left_env_ok(left, segs, ends.left) {
             return None;
         }
     }
     if let Some(env) = right {
         if let Some(nodes) = &env.binding_nodes {
-            bindings = match_binding_environment(g, env, nodes, &segs[e..], false, &bindings)?;
-        } else if !right_env_ok(right, segs, e) {
+            bindings = match_binding_environment(
+                g,
+                env,
+                nodes,
+                &segs[ends.right..],
+                false,
+                pass,
+                &bindings,
+            )?;
+        } else if !right_env_ok(right, segs, ends.right) {
             return None;
         }
     }
@@ -161,7 +217,7 @@ pub(crate) fn bind_exact_span(g: &Grammar, env: &EnvFst, span: &[Segment]) -> Op
         false,
         true,
         input.len(),
-        env.synthesis,
+        env_pass(env, StarSets::OFF),
         tasks,
         0,
         Bindings::default(),
@@ -174,13 +230,20 @@ pub(super) fn apply_variable_bindings(
     node: &mut MutNode,
     vars: &[VarOccur],
     bindings: &Bindings,
+    pass: Pass,
 ) {
     for occ in vars {
         if let Some(&(bits, _, present)) = bindings.get(&occ.var) {
             let mask = full_mask(g, occ.feature);
             node.unresolved_variables
                 .retain(|&f| f as usize != occ.feature);
-            node.lanes[occ.feature] = if occ.plus { bits } else { mask & !bits };
+            node.lanes[occ.feature] = if occ.plus {
+                bits
+            } else if pass.several(bits) {
+                mask
+            } else {
+                mask & !bits
+            };
             node.generated_full.retain(|&f| f as usize != occ.feature);
             if present && node.lanes[occ.feature] == mask {
                 node.generated_full.push(occ.feature as u32);
@@ -235,7 +298,7 @@ fn binding_constraint_can_match(
     nodes: &[AgreementNode],
     segment: &Segment,
     bindings: &Bindings,
-    synthesis: bool,
+    pass: Pass,
 ) -> bool {
     nodes.iter().any(|node| {
         if !pg_fst::work::consume() {
@@ -244,7 +307,7 @@ fn binding_constraint_can_match(
         match node {
             AgreementNode::Constraint { lanes, vars } => {
                 let mut candidate = bindings.clone();
-                (if synthesis {
+                (if pass.is_synthesis() {
                     synthesis_constraint_matches(g, segment, lanes)
                 } else {
                     pg_featstruct::flat_unifiable(&segment.lanes, lanes)
@@ -254,17 +317,17 @@ fn binding_constraint_can_match(
                         &mut candidate,
                         occ,
                         segment.lanes[occ.feature],
-                        synthesis,
+                        pass,
                         segment.lanes[occ.feature] == full_mask(g, occ.feature)
                             && !generated_full(segment, occ.feature),
                     )
                 })
             }
             AgreementNode::Alternation(branches) => {
-                binding_constraint_can_match(g, branches, segment, bindings, synthesis)
+                binding_constraint_can_match(g, branches, segment, bindings, pass)
             }
             AgreementNode::Group(children) | AgreementNode::Repeat { children, .. } => {
-                binding_constraint_can_match(g, children, segment, bindings, synthesis)
+                binding_constraint_can_match(g, children, segment, bindings, pass)
             }
         }
     })
@@ -276,8 +339,13 @@ pub(super) fn match_binding_environment(
     nodes: &[AgreementNode],
     segs: &[Segment],
     reverse: bool,
+    caller: Pass,
     bindings: &Bindings,
 ) -> Option<Bindings> {
+    let pass = match caller {
+        Pass::Analysis(sets) => env_pass(env, sets),
+        Pass::Synthesis => env_pass(env, StarSets::OFF),
+    };
     let defaulted = env_input(env, segs);
     let input: Vec<&Segment> = if reverse {
         defaulted.iter().rev().collect()
@@ -295,8 +363,7 @@ pub(super) fn match_binding_environment(
     let furthest = input
         .iter()
         .position(|segment| {
-            !segment.optional
-                && !binding_constraint_can_match(g, nodes, segment, bindings, env.synthesis)
+            !segment.optional && !binding_constraint_can_match(g, nodes, segment, bindings, pass)
         })
         .unwrap_or(input.len());
     if pg_fst::work::stopped() {
@@ -308,7 +375,7 @@ pub(super) fn match_binding_environment(
         reverse,
         anchored,
         furthest,
-        env.synthesis,
+        pass,
         tasks,
         0,
         bindings.clone(),
@@ -323,7 +390,7 @@ pub(super) fn walk_binding_environment<'a>(
     reverse: bool,
     anchored: bool,
     furthest: usize,
-    synthesis: bool,
+    pass: Pass,
     mut tasks: Vec<BindingTask<'a>>,
     pos: usize,
     bindings: Bindings,
@@ -344,7 +411,7 @@ pub(super) fn walk_binding_environment<'a>(
                     return None;
                 }
                 let mut next = bindings.clone();
-                if (if synthesis {
+                if (if pass.is_synthesis() {
                     synthesis_constraint_matches(g, segment, lanes)
                 } else {
                     pg_featstruct::flat_unifiable(&segment.lanes, lanes)
@@ -354,7 +421,7 @@ pub(super) fn walk_binding_environment<'a>(
                         &mut next,
                         occ,
                         segment.lanes[occ.feature],
-                        synthesis,
+                        pass,
                         segment.lanes[occ.feature] == full_mask(g, occ.feature)
                             && !generated_full(segment, occ.feature),
                     )
@@ -365,9 +432,10 @@ pub(super) fn walk_binding_environment<'a>(
                         reverse,
                         anchored,
                         furthest,
-                        synthesis,
+                        pass,
                         tasks.clone(),
-                        candidate + 1,
+                        // A set can be read again by the next constraint.
+                        candidate + usize::from(!pass.rereads(segment)),
                         next,
                     ) {
                         if found.0 == furthest {
@@ -400,7 +468,7 @@ pub(super) fn walk_binding_environment<'a>(
                     reverse,
                     anchored,
                     furthest,
-                    synthesis,
+                    pass,
                     next,
                     pos,
                     bindings.clone(),
@@ -422,7 +490,7 @@ pub(super) fn walk_binding_environment<'a>(
         BindingTask::Node(AgreementNode::Group(children)) => {
             push_binding_nodes(&mut tasks, children, reverse);
             walk_binding_environment(
-                g, input, reverse, anchored, furthest, synthesis, tasks, pos, bindings,
+                g, input, reverse, anchored, furthest, pass, tasks, pos, bindings,
             )
         }
         BindingTask::Node(AgreementNode::Repeat { min, max, children }) => {
@@ -434,7 +502,7 @@ pub(super) fn walk_binding_environment<'a>(
                 stalled: false,
             });
             walk_binding_environment(
-                g, input, reverse, anchored, furthest, synthesis, tasks, pos, bindings,
+                g, input, reverse, anchored, furthest, pass, tasks, pos, bindings,
             )
         }
         BindingTask::Repeat {
@@ -461,7 +529,7 @@ pub(super) fn walk_binding_environment<'a>(
                     reverse,
                     anchored,
                     furthest,
-                    synthesis,
+                    pass,
                     next,
                     pos,
                     bindings.clone(),
@@ -474,7 +542,7 @@ pub(super) fn walk_binding_environment<'a>(
             }
             if count >= min {
                 if let Some(found) = walk_binding_environment(
-                    g, input, reverse, anchored, furthest, synthesis, tasks, pos, bindings,
+                    g, input, reverse, anchored, furthest, pass, tasks, pos, bindings,
                 ) {
                     if found.0 == furthest {
                         return Some(found);
@@ -505,12 +573,13 @@ pub(super) fn walk_binding_environment<'a>(
                 stalled: previous == pos,
             });
             walk_binding_environment(
-                g, input, reverse, anchored, furthest, synthesis, tasks, pos, bindings,
+                g, input, reverse, anchored, furthest, pass, tasks, pos, bindings,
             )
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bind_environment(
     g: &Grammar,
     ms: &MutShape,
@@ -518,6 +587,7 @@ fn bind_environment(
     env: &EnvFst,
     matches: &[FstResult],
     location: (usize, bool),
+    pass: Pass,
     bindings: &Bindings,
 ) -> Option<Bindings> {
     let (offset, reverse) = location;
@@ -538,7 +608,7 @@ fn bind_environment(
                 input.reverse();
             }
             if let Some((_, found)) =
-                agreement_sequence(g, nodes, &input, reverse, vec![(0, bindings.clone())])
+                agreement_sequence(g, nodes, &input, reverse, pass, vec![(0, bindings.clone())])
                     .into_iter()
                     .find(|(pos, _)| input[*pos..].iter().all(|n| n.optional))
             {
@@ -565,7 +635,7 @@ fn bind_environment(
                         &mut found,
                         occ,
                         ms.nodes[node].lanes[occ.feature],
-                        false,
+                        pass,
                         ms.nodes[node].lanes[occ.feature] == full_mask(g, occ.feature)
                             && !ms.nodes[node]
                                 .generated_full
@@ -588,13 +658,14 @@ fn agreement_sequence(
     nodes: &[AgreementNode],
     input: &[&MutNode],
     reverse: bool,
+    pass: Pass,
     mut states: Vec<AgreementState>,
 ) -> Vec<AgreementState> {
     for i in 0..nodes.len() {
         let node = &nodes[if reverse { nodes.len() - 1 - i } else { i }];
         states = states
             .into_iter()
-            .flat_map(|state| agreement_node(g, node, input, reverse, state))
+            .flat_map(|state| agreement_node(g, node, input, reverse, pass, state))
             .collect();
         if pg_fst::work::stopped() {
             return Vec::new();
@@ -608,6 +679,7 @@ fn agreement_node(
     node: &AgreementNode,
     input: &[&MutNode],
     reverse: bool,
+    pass: Pass,
     state: AgreementState,
 ) -> Vec<AgreementState> {
     if !pg_fst::work::consume() {
@@ -615,11 +687,11 @@ fn agreement_node(
     }
     match node {
         AgreementNode::Group(children) => {
-            agreement_sequence(g, children, input, reverse, vec![state])
+            agreement_sequence(g, children, input, reverse, pass, vec![state])
         }
         AgreementNode::Alternation(branches) => branches
             .iter()
-            .flat_map(|branch| agreement_node(g, branch, input, reverse, state.clone()))
+            .flat_map(|branch| agreement_node(g, branch, input, reverse, pass, state.clone()))
             .collect(),
         AgreementNode::Constraint { lanes, vars } => {
             let (mut pos, bindings) = state;
@@ -633,7 +705,7 @@ fn agreement_node(
                             &mut found,
                             occ,
                             segment.lanes[occ.feature],
-                            false,
+                            pass,
                             segment.lanes[occ.feature] == full_mask(g, occ.feature)
                                 && !segment.generated_full.contains(&(occ.feature as u32)),
                         )
@@ -654,7 +726,7 @@ fn agreement_node(
             let mut layers = vec![vec![state]];
             for count in 1..=limit {
                 let previous = layers.last().expect("initial repetition layer");
-                let next = agreement_sequence(g, children, input, reverse, previous.clone());
+                let next = agreement_sequence(g, children, input, reverse, pass, previous.clone());
                 if pg_fst::work::stopped() {
                     return Vec::new();
                 }

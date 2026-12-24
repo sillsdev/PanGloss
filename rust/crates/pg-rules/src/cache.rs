@@ -23,6 +23,7 @@
 //!
 
 pub use crate::rewrite::deletion_tail::{DeletionTailReport, TailOff};
+use crate::rewrite::star_set::StarSets;
 use pg_fst::Fst;
 use pg_grammar_model::model::{
     AllomorphId, AllomorphOwner, CompoundingRuleDef, Grammar, MRuleId, MetathesisRuleDef,
@@ -210,6 +211,11 @@ impl RuleCache {
     /// What the deletion-tail filter does for this grammar.
     pub fn deletion_tail_report(&self) -> &DeletionTailReport {
         &self.deletion_tails
+    }
+
+    /// Whether a parse that uses the deletion filter (`tails`) holds one star per gap.
+    pub(crate) fn star_sets(&self, _tails: bool) -> StarSets {
+        StarSets::decide(false)
     }
 
     /// Whether roots from outside the grammar, which hold the segments `held`, leave every deletion's tail test true.
