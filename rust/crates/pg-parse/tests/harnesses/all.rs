@@ -145,6 +145,8 @@ mod restricted_parse_gate;
 mod root_trie_gate;
 #[path = "../rules_fired.rs"]
 mod rules_fired;
+#[path = "../self_copy_rules.rs"]
+mod self_copy_rules;
 #[path = "../shadowed_allomorphs_gate.rs"]
 mod shadowed_allomorphs_gate;
 #[path = "../slot_clitic_multiple_application.rs"]

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput><Language><Name>Toy</Name>
+<PartsOfSpeech><PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech></PartsOfSpeech>
+<PhonologicalFeatureSystem>
+<SymbolicFeature id="voc"><Name>voc</Name><Symbols><Symbol id="vp">+</Symbol><Symbol id="vm">-</Symbol></Symbols></SymbolicFeature>
+<SymbolicFeature id="nm"><Name>nm</Name><Symbols><Symbol id="ns">s</Symbol><Symbol id="na">a</Symbol><Symbol id="ng">g</Symbol><Symbol id="nz">z</Symbol></Symbols></SymbolicFeature>
+</PhonologicalFeatureSystem>
+<HeadFeatures><SymbolicFeature id="tense"><Name>tense</Name><Symbols><Symbol id="past">past</Symbol></Symbols></SymbolicFeature></HeadFeatures>
+<CharacterDefinitionTable id="tab"><Name>Main</Name><SegmentDefinitions><SegmentDefinition id="cs"><Representations><Representation>s</Representation></Representations><FeatureValue feature="voc" symbolValues="vm"/><FeatureValue feature="nm" symbolValues="ns"/></SegmentDefinition><SegmentDefinition id="ca"><Representations><Representation>a</Representation></Representations><FeatureValue feature="voc" symbolValues="vp"/><FeatureValue feature="nm" symbolValues="na"/></SegmentDefinition><SegmentDefinition id="cg"><Representations><Representation>g</Representation></Representations><FeatureValue feature="voc" symbolValues="vm"/><FeatureValue feature="nm" symbolValues="ng"/></SegmentDefinition><SegmentDefinition id="cz"><Representations><Representation>z</Representation></Representations><FeatureValue feature="voc" symbolValues="vm"/><FeatureValue feature="nm" symbolValues="nz"/></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable>
+<NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+<Strata><Stratum characterDefinitionTable="tab" morphologicalRuleOrder="unordered" morphologicalRules="rz"><Name>S0</Name>
+<MorphologicalRuleDefinitions><RealizationalRule id="rz"><Name>rz</Name><MorphologicalSubrules><MorphologicalSubrule id="rzs"><MorphologicalInput><PhoneticSequence id="rzp1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny"/></OptionalSegmentSequence></PhoneticSequence><PhoneticSequence id="rzp2"><SimpleContext naturalClass="ncAny"/></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="rzp2"/><CopyFromInput index="rzp1"/></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><RealizationalFeatures><FeatureValue feature="tense" symbolValues="past"/></RealizationalFeatures><MorphemeId>RZ</MorphemeId></RealizationalRule></MorphologicalRuleDefinitions>
+
+<LexicalEntries><LexicalEntry id="e1" partOfSpeech="posV"><Allomorphs><Allomorph id="al1"><PhoneticShape>sag</PhoneticShape></Allomorph></Allomorphs><MorphemeId>ROOT</MorphemeId></LexicalEntry></LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>
