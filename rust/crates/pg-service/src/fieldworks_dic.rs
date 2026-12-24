@@ -141,10 +141,25 @@ pub fn dictionary_tag_of(file_stem: &str) -> String {
     file_stem.replace('_', "-")
 }
 
-/// `fil-Latn-PH` then `fil-Latn`, then `fil`: the tags a dictionary of that language may be stored under, most specific first.
+/// Whether the primary subtag `part` leaves the language unnamed: private use (`qaa` to `qtz`, `x`), `mis`, `mul` or `und`.
+fn names_no_language(part: &str) -> bool {
+    let part = part.to_ascii_lowercase();
+    matches!(part.as_str(), "x" | "mis" | "mul" | "und")
+        || matches!(part.as_bytes(), [b'q', b'a'..=b't', b'a'..=b'z'])
+}
+
+/// `fil-Latn-PH` then `fil-Latn`, then `fil`: the tags a dictionary of that language may be stored under, most specific first. When the first part names no language, no tag is shorter than the name after `x`; without such a name the tag is not shortened.
 pub fn tag_chain(tag: &str) -> Vec<String> {
     let parts: Vec<&str> = tag.split('-').collect();
-    (1..=parts.len())
+    let shortest = if names_no_language(parts[0]) {
+        parts
+            .iter()
+            .position(|part| part.eq_ignore_ascii_case("x"))
+            .map_or(parts.len(), |x| (x + 2).min(parts.len()))
+    } else {
+        1
+    };
+    (shortest..=parts.len())
         .rev()
         .map(|n| parts[..n].join("-"))
         .collect()
