@@ -1806,6 +1806,14 @@
                   "shape",
                   "ruleName"
                 ],
+                "analysisResultFields": [
+                  "revision",
+                  "analysis",
+                  "words",
+                  "complete",
+                  "stopReason",
+                  "completion"
+                ],
                 "batch": {
                   "extraErrorCodes": [
                     "unknown_sense",
@@ -1848,6 +1856,8 @@
                   "unsupported_form_selection",
                   "unknown_form",
                   "unsupported_schema_version",
+                  "revision_conflict",
+                  "lexicon_unavailable",
                   "internal"
                 ],
                 "limits": {
@@ -1874,6 +1884,7 @@
                   "rule"
                 ],
                 "requestFields": {
+                  "analysis": "{revision, analysis}: one structured analysis of parse verdict and that verdict's revision; the answer is revision, analysis, words, complete, stopReason and completion. Exclusive with request and with every other field but language, grammarId and wordTimeoutMs; a cancel or the deadline stops it between affix orders and the answer is then complete false with its stopReason. A lexicon that has moved on is revision_conflict",
                   "attestedWords": "array of strings; each surface then carries attested, true when its NFD form is in the list",
                   "attestedWordsFile": "path to a word list, one word per line; as attestedWords. At most one of the two",
                   "grammarId": "target grammar by ready.grammars[].grammarId (exact); exclusive with language; required when the session holds more than one grammar",
@@ -2534,6 +2545,7 @@
                 "defaultRuleCosts": false,
                 "defaultRuleTrace": false,
                 "defaultTraceDetails": false,
+                "defaultVerdict": false,
                 "morphSpans": "true, only with analyses, adds each reading's morphSpans exactly as pangloss batch --analyses --morph-spans writes it (null where no sound span exists, with a typed reason per morph)",
                 "request": [
                   "id",
@@ -2544,11 +2556,13 @@
                   "ruleCosts",
                   "analyses",
                   "morphSpans",
+                  "verdict",
                   "language",
                   "grammarId"
                 ],
                 "ruleCosts": "true or a positive integer N (true is 8): the response gains a top-level ruleCosts object listing the N objects that reserved the most work steps for this word, with the unattributed remainder; it works on a word the parser stops on. It runs the parse with a stats collector, which does not change workSteps; with traceDetails false and no ruleTrace the parse stays untraced",
-                "ruleTrace": "with traceDetails false, the JSON rule-trace tree is appended to result only when ruleTrace is true; it is neither built nor sent otherwise. traceDetails true ignores ruleTrace"
+                "ruleTrace": "with traceDetails false, the JSON rule-trace tree is appended to result only when ruleTrace is true; it is neither built nor sent otherwise. traceDetails true ignores ruleTrace",
+                "verdict": "true answers with the one member verdict: status, analyses, structured, revision and the stop flags of the word, never guessed. Each structured analysis goes back to generate as analysis, with the verdict's revision. It cannot be combined with analyses, traceDetails, ruleTrace or ruleCosts"
               },
               "screen": {
                 "casePolicies": [

@@ -206,7 +206,7 @@ The `--describe` `facts` block is `{format: "pangloss-grammar-facts", schemaVers
 
 `callWithCancel(requestJson, cancelView?, onPartial?)`: `cancelView` is an `Int32Array`, over a `SharedArrayBuffer` when another worker sets it. The search reads `cancelView[0]` with `Atomics.load` at its own poll points, and once it is non-zero the call stops and answers `cancelled` (a `check` marks the words it had not reached `skipped`). It may be non-zero before the call. An empty view is a `bad_request` response, and a view that cannot be read counts as cancelled. With no view this is `call`. Analysis-only, on a `.pgpack` or an XML grammar (`openspec/changes/make-wasm-analysis-only`). Callers: none confirmed.
 
-## C ABI (`pg-ffi`, `pangloss_ffi.dll`; `hc_abi_version()` = 7)
+## C ABI (`pg-ffi`, `pangloss_ffi.dll`; `hc_abi_version()` = 8)
 
 Header: `rust/crates/pg-ffi/include/pangloss.h`. Callers: none confirmed (FieldWorks and Vern are the intended hosts; a repository search of FieldWorks, Motif and Vern, 2026-12-07, found no caller of the removed functions). Level: experimental.
 
@@ -216,9 +216,9 @@ Header: `rust/crates/pg-ffi/include/pangloss.h`. Callers: none confirmed (FieldW
 | `hc_grammar_load`, `hc_grammar_free` | load an HC XML grammar into an owned session, free it; the grammar handle may be freed before a service opened on it, because the service shares the session |
 | `hc_service_open`, `hc_service_call`, `hc_service_free` | the one way to parse (a `cancel` request sent from a second thread stops an in-flight call by id; `maxWork`, `wordTimeoutMs` and `maxMemMib` bound every op): open a service on a grammar and a `sources_json` object, `{"spellingMarks":[...]}` (ABI 6; it returns the `ready` record), send it request JSON, read response JSON; every request goes through `pg_service::handle`, so it is the `pangloss.service` contract of [serve-protocol.md](serve-protocol.md) |
 | `hc_buf_free` | free any buffer the library returned |
-| `hc_classification_*_json`, `hc_analyze_word_json`, `hc_generate_words_json` | what no service op answers: class classification over the session's lexicon, a word's structured analyses (`hc_analyze_word_json` answers with the session's word verdict: `status`, `analyses`, `structured` and the stop flags, plus `cancelled`, true only when a cancel stopped the search, in which case the status is `incomplete` and the verdict is never cached; it never guesses), and generation from one of them. A user's words are added through `hc_service_call` alone (`lexicon`, `wordLists`; ADR 0030) |
+| `hc_classification_*_json` | class classification over the session's lexicon, which no service op answers. A user's words are added through `hc_service_call` alone (`lexicon`, `wordLists`; ADR 0030) |
 
-ABI 7 removed every `hc_lexicon_*_json` call; send the `lexicon` op, and read the classes from `inventory` (`stemClasses`). ABI 6 added the `sources_json` argument to `hc_service_open` (no second open call; a later source kind is a new member). ABI 5 removed `hc_parse_word`, `hc_parse_batch`, `hc_parse_word_opts`, `hc_parse_batch_opts` and `hc_generate_words`, and with them the binary result format and `HcStr`.
+ABI 8 removed `hc_analyze_word_json` (send `parse` with `verdict`, and read `verdict`) and `hc_generate_words_json` (send `generate` with `analysis`). ABI 7 removed every `hc_lexicon_*_json` call; send the `lexicon` op, and read the classes from `inventory` (`stemClasses`). ABI 6 added the `sources_json` argument to `hc_service_open` (no second open call; a later source kind is a new member). ABI 5 removed `hc_parse_word`, `hc_parse_batch`, `hc_parse_word_opts`, `hc_parse_batch_opts` and `hc_generate_words`, and with them the binary result format and `HcStr`.
 
 ## Environment variables
 

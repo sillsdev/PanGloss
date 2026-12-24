@@ -48,6 +48,7 @@ fn row_options(
     let request: GenerateRequest =
         serde_json::from_value(Value::Object(shared)).map_err(|e| bad(e.to_string()))?;
     request.validate().map_err(bad)?;
+    pg_service::ops::generate::refuse_analysis(&request).map_err(|e| (e.code.wire(), e.message))?;
     let mut options = request
         .options(default_attested, &bounds)
         .map_err(|e| (e.code.wire(), e.message))?;

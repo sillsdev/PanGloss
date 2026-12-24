@@ -21,8 +21,7 @@ void pangloss_header_c_smoke(void) {
     hc_buf_free(&ready);
     hc_service_free(service);
     (void)&hc_service_call;
-    (void)&hc_generate_words_json;
-    (void)&hc_classification_matrix_json; (void)&hc_analyze_word_json;
+    (void)&hc_classification_matrix_json;
     (void)&hc_classification_guide_new_json; (void)&hc_classification_guide_answer_json;
     (void)&hc_classification_guide_undo_json; (void)&hc_classification_guide_remaining_json;
     (void)&hc_classification_guide_next_json; (void)&hc_classification_guide_useful_json;

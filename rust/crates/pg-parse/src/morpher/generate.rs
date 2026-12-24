@@ -2,6 +2,24 @@
 
 use super::*;
 
+/// The deadline and cancel of one generation from an analysis, asked between its affix orders.
+struct AnalysisStop {
+    clock: pg_fst::work::WorkBudget,
+    cancel: Option<pg_fst::work::CancelFlag>,
+}
+
+impl AnalysisStop {
+    fn reached(&self) -> Option<TracedStopReason> {
+        if !self.clock.stopped() {
+            None
+        } else if self.clock.cancelled() {
+            Some(TracedStopReason::Cancelled)
+        } else {
+            Some(TracedStopReason::Deadline)
+        }
+    }
+}
+
 /// Shared instrumentation and hard limits for bounded synthesis across multiple derivations.
 pub struct SynthesisBudget {
     work: pg_rules::stratum::WordBudget,
@@ -218,29 +236,6 @@ fn resolve_other(g: &Grammar, id: MorphemeId) -> Option<GenMorpheme> {
     }
 }
 
-/// Every order-preserving merge of `left` and `right`; `left` must arrive root-outward (adjacent-to-root first) — callers reverse it before calling.
-fn interleavings<T: Clone>(left: &[T], right: &[T]) -> Vec<Vec<T>> {
-    fn go<T: Clone>(left: &[T], right: &[T], acc: &mut Vec<T>, out: &mut Vec<Vec<T>>) {
-        if left.is_empty() && right.is_empty() {
-            out.push(acc.clone());
-            return;
-        }
-        if let Some((head, rest)) = left.split_first() {
-            acc.push(head.clone());
-            go(rest, right, acc, out);
-            acc.pop();
-        }
-        if let Some((head, rest)) = right.split_first() {
-            acc.push(head.clone());
-            go(left, rest, acc, out);
-            acc.pop();
-        }
-    }
-    let mut out = Vec::new();
-    go(left, right, &mut Vec::new(), &mut out);
-    out
-}
-
 /// Visit merges lazily; `false` stops once synthesis cannot continue.
 fn visit_interleavings<T: Clone>(
     left: &[T],
@@ -299,6 +294,18 @@ impl Morpher {
         real_fs: FeatureStruct,
         filter: &AllomorphFilter,
     ) -> GenerateWordsOutcome {
+        self.generate_words_limited(root, others, real_fs, filter, self.word_timeout, None)
+    }
+
+    fn generate_words_limited(
+        &self,
+        root: LexEntryId,
+        others: &[GenMorpheme],
+        real_fs: FeatureStruct,
+        filter: &AllomorphFilter,
+        timeout: Option<Duration>,
+        cancel: Option<pg_fst::work::CancelFlag>,
+    ) -> GenerateWordsOutcome {
         let g = self.g.as_ref();
         let n_allomorphs = g.entries[root.0 as usize].allomorphs.len();
         let limit = self.generation_cap;
@@ -322,8 +329,9 @@ impl Morpher {
             };
         }
 
-        let budget =
-            pg_rules::stratum::WordBudget::without_reserve(limit).with_timeout(self.word_timeout);
+        let budget = pg_rules::stratum::WordBudget::without_reserve(limit)
+            .with_timeout(timeout)
+            .with_cancel(cancel);
         let _work_scope = budget.enter();
         let mut words: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         let mut selected = Vec::with_capacity(others.len());
@@ -377,12 +385,41 @@ impl Morpher {
 
     /// C# `Morpher.GenerateWords(WordAnalysis)`: `Self::generate_words` over every left/right interleaving; a malformed or foreign `WordAnalysis` yields no words.
     pub fn generate_words_from_analysis(&self, wa: &WordAnalysis) -> Vec<String> {
+        self.generate_words_from_analysis_bounded(wa, &crate::bounded::RunBounds::default())
+            .0
+    }
+
+    /// `Self::generate_words_from_analysis` under `bounds`' deadline and cancel, saying what stopped it short; its other members do not act here.
+    pub fn generate_words_from_analysis_bounded(
+        &self,
+        wa: &WordAnalysis,
+        bounds: &crate::bounded::RunBounds,
+    ) -> (Vec<String>, Option<TracedStopReason>) {
+        let stop = AnalysisStop {
+            clock: pg_fst::work::WorkBudget::new(usize::MAX)
+                .with_timeout(bounds.timeout.or(self.word_timeout))
+                .with_cancel(bounds.cancel.clone()),
+            cancel: bounds.cancel.clone(),
+        };
+        let mut words = std::collections::BTreeSet::new();
+        let mut cut = None;
+        self.walk_analysis(wa, &stop, &mut words, &mut cut);
+        (words.into_iter().collect(), stop.reached().or(cut))
+    }
+
+    fn walk_analysis(
+        &self,
+        wa: &WordAnalysis,
+        stop: &AnalysisStop,
+        words: &mut std::collections::BTreeSet<String>,
+        cut: &mut Option<TracedStopReason>,
+    ) {
         if wa.morpheme_ids.is_empty() {
-            return Vec::new();
+            return;
         }
         let g = self.g.as_ref();
         if wa.root_morpheme_index < 0 || wa.root_morpheme_index as usize >= wa.morpheme_ids.len() {
-            return Vec::new();
+            return;
         }
         let root_idx = wa.root_morpheme_index as usize;
         if wa
@@ -391,44 +428,102 @@ impl Morpher {
             .enumerate()
             .any(|(i, root)| i != root_idx && root.is_some())
         {
-            return self.generate_analysis_with_runtime_non_heads(wa, root_idx);
+            self.generate_analysis_with_runtime_non_heads(wa, root_idx, stop, words, cut);
+            return;
         }
-        let resolve_side = |ids: &[u32]| -> Option<Vec<GenMorpheme>> {
-            ids.iter()
-                .map(|&id| resolve_other(g, MorphemeId(id)))
-                .collect()
-        };
-        // `left` resolves outermost-prefix-first, but `interleavings` requires root-outward order — hence the reversal below.
-        let Some(mut left) = resolve_side(&wa.morpheme_ids[..root_idx]) else {
-            return Vec::new();
-        };
-        left.reverse();
-        let Some(right) = resolve_side(&wa.morpheme_ids[root_idx + 1..]) else {
-            return Vec::new();
+        let Some((left, right)) = self.analysis_sides(wa, root_idx) else {
+            return;
         };
 
-        let mut words: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        for others in interleavings(&left, &right) {
+        visit_interleavings(&left, &right, &mut Vec::new(), &mut |others| {
+            if stop.reached().is_some() {
+                return false;
+            }
             if let Some(root) = &wa.supplied_root {
                 let Some(mut seed) = self.supplied_root_seed(root.to_data()) else {
-                    continue;
+                    return true;
                 };
-                for other in &others {
+                for other in others {
                     self.queue_other_morpheme(&mut seed, *other);
                 }
-                self.collect_valid_surfaces(self.synthesis_pipeline(seed), &mut words);
+                self.synthesize_until(seed, stop, words, cut);
             } else {
                 let Some(MorphemeOwner::Root(root_entry)) =
                     resolve_morpheme(g, MorphemeId(wa.morpheme_ids[root_idx]))
                 else {
-                    continue;
+                    return true;
                 };
-                for w in self.generate_words(root_entry, &others, FeatureStruct::EMPTY) {
-                    words.insert(w);
+                let outcome = self.generate_words_limited(
+                    root_entry,
+                    others,
+                    FeatureStruct::EMPTY,
+                    &AllomorphFilter::default(),
+                    stop.clock.remaining(),
+                    stop.cancel.clone(),
+                );
+                words.extend(outcome.surfaces);
+                if let Some(reason) = outcome.stop_reason {
+                    cut.get_or_insert(match reason {
+                        GenerateWordsStopReason::SeedProductExceedsBudget { limit } => {
+                            TracedStopReason::SeedProductExceedsBudget { limit }
+                        }
+                        GenerateWordsStopReason::WorkLimitReached { limit } => {
+                            TracedStopReason::WorkLimit { limit }
+                        }
+                        GenerateWordsStopReason::TimedOut => TracedStopReason::Deadline,
+                    });
                 }
             }
+            true
+        });
+    }
+
+    /// The prefix and suffix sides in the order the interleaving walk queues them; `None` when a morpheme does not resolve.
+    fn analysis_sides(
+        &self,
+        wa: &WordAnalysis,
+        root_idx: usize,
+    ) -> Option<(Vec<GenMorpheme>, Vec<GenMorpheme>)> {
+        let resolve_side = |ids: &[u32]| -> Option<Vec<GenMorpheme>> {
+            ids.iter()
+                .map(|&id| resolve_other(&self.g, MorphemeId(id)))
+                .collect()
+        };
+        // `left` is stored outermost-prefix-first and the walk takes it root-outward, hence the reversal.
+        let mut left = resolve_side(&wa.morpheme_ids[..root_idx])?;
+        left.reverse();
+        Some((left, resolve_side(&wa.morpheme_ids[root_idx + 1..])?))
+    }
+
+    /// One seed's synthesis under the generation cap and the request's `stop`.
+    fn synthesize_until(
+        &self,
+        seed: Word,
+        stop: &AnalysisStop,
+        words: &mut std::collections::BTreeSet<String>,
+        cut: &mut Option<TracedStopReason>,
+    ) {
+        let limit = self.generation_cap;
+        let budget = pg_rules::stratum::WordBudget::without_reserve(limit)
+            .with_timeout(stop.clock.remaining())
+            .with_cancel(stop.cancel.clone());
+        let _work_scope = budget.enter();
+        let generated = self.synthesis_pipeline_selected_with_policy(
+            seed,
+            &NoopSink,
+            TraceHandle::DUMMY,
+            None,
+            &budget,
+            None,
+            FinalTemplateSynthesisPolicy {
+                always_enforce: self.always_enforce_final_templates,
+            },
+            None,
+        );
+        self.collect_valid_surfaces(generated, words);
+        if budget.capped() {
+            cut.get_or_insert(TracedStopReason::WorkLimit { limit });
         }
-        words.into_iter().collect()
     }
 
     /// Synthesizes one structured analysis through the rule pipeline, recording each applied phonological rule's input and output words.
@@ -570,19 +665,22 @@ impl Morpher {
         &self,
         wa: &WordAnalysis,
         root_idx: usize,
-    ) -> Vec<String> {
+        stop: &AnalysisStop,
+        words: &mut std::collections::BTreeSet<String>,
+        cut: &mut Option<TracedStopReason>,
+    ) {
         let g = self.g.as_ref();
         let mut seed = if let Some(root) = wa.morpheme_roots.get(root_idx).and_then(Option::as_ref)
         {
             let Some(word) = self.supplied_root_seed(root.to_data()) else {
-                return Vec::new();
+                return;
             };
             word
         } else {
             let Some(MorphemeOwner::Root(entry)) =
                 resolve_morpheme(g, MorphemeId(wa.morpheme_ids[root_idx]))
             else {
-                return Vec::new();
+                return;
             };
             self.build_root_seed(entry, 0, FeatureStruct::EMPTY)
         };
@@ -592,20 +690,18 @@ impl Morpher {
         for i in indices {
             if let Some(root) = wa.morpheme_roots.get(i).and_then(Option::as_ref) {
                 let Some(non_head) = self.supplied_root_seed(root.to_data()) else {
-                    return Vec::new();
+                    return;
                 };
                 seed.morphological_rule_unapplied(false, None);
                 seed.non_head_unapplied(non_head);
             } else {
                 let Some(other) = resolve_other(g, MorphemeId(wa.morpheme_ids[i])) else {
-                    return Vec::new();
+                    return;
                 };
                 self.queue_other_morpheme(&mut seed, other);
             }
         }
-        let mut words = std::collections::BTreeSet::new();
-        self.collect_valid_surfaces(self.synthesis_pipeline(seed), &mut words);
-        words.into_iter().collect()
+        self.synthesize_until(seed, stop, words, cut);
     }
 
     /// Seeds a `Word` on a runtime-supplied root (a `GUESSED` sentinel morph); `None` if segmentation fails, which callers treat as contributing nothing.

@@ -11,7 +11,7 @@
 
 use pg_grammar::model::Grammar;
 use pg_parse::EngineConfig;
-use pg_service::{CallCtx, CancelToken, Session, WordVerdict};
+use pg_service::Session;
 use std::sync::Arc;
 
 use crate::error::{
@@ -51,17 +51,6 @@ impl GrammarHandle {
 
     pub(crate) fn grammar(&self) -> &Arc<Grammar> {
         self.session.grammar_arc()
-    }
-
-    /// The session's verdict on `word`.
-    pub(crate) fn analyze_word(&self, word: &str) -> Arc<WordVerdict> {
-        self.session.check_word(
-            word,
-            &CallCtx {
-                cancel: &CancelToken::new(),
-                marks: None,
-            },
-        )
     }
 }
 

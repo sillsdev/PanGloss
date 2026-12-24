@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use pg_grammar::model::Grammar;
+use pg_lexicon::{GenerationCompletion, HostGenerationRequest, Revision, StructuredError};
 use pg_parse::morpher::{
     GenerateStep, GeneratedSeed, Morpher, SeedItem, SeedSurface, SpanAnalysis,
     TracedGenerateLimits, TracedGenerateOutcome,
@@ -85,7 +86,7 @@ pub const SPAN_REASONS: [&str; 11] = [
 ];
 
 /// Every error code the op can emit for a request that never ran.
-pub const ERROR_CODES: [&str; 12] = [
+pub const ERROR_CODES: [&str; 14] = [
     "bad_request",
     "request_too_large",
     "authored_identity_unavailable",
@@ -97,6 +98,8 @@ pub const ERROR_CODES: [&str; 12] = [
     "unsupported_form_selection",
     "unknown_form",
     "unsupported_schema_version",
+    "revision_conflict",
+    "lexicon_unavailable",
     "internal",
 ];
 
@@ -119,6 +122,7 @@ impl ServiceOp for GenerateRequest {
         "attestedWords",
         "attestedWordsFile",
         "maxMemMib",
+        "analysis",
         "language",
         "grammarId",
     ];
@@ -134,7 +138,13 @@ impl ServiceOp for GenerateRequest {
         bounds: &Bounds,
     ) -> Result<(usize, AnswerBody), ErrorBody> {
         let slot = session.resolve_grammar(self.language.as_deref(), self.grammar_id.as_deref())?;
-        run_slot(session, slot, &self, bounds).map(|body| (slot, AnswerBody::Generate(body)))
+        let reply = match &self.analysis {
+            Some(analysis) => {
+                GenerateReply::Analysis(from_analysis(session, slot, analysis, bounds)?)
+            }
+            None => GenerateReply::Request(Box::new(run_slot(session, slot, &self, bounds)?)),
+        };
+        Ok((slot, AnswerBody::Generate(reply)))
     }
 }
 
@@ -153,6 +163,7 @@ pub fn describe() -> Value {
             "maxTraceSteps": "integer >= 1; counts retained trace nodes across every seed",
             "maxWork": "integer >= 1; lowers the generation cap for this request",
             "wordTimeoutMs": "integer >= 0; wall-clock deadline for this request",
+            "analysis": "{revision, analysis}: one structured analysis of parse verdict and that verdict's revision; the answer is revision, analysis, words, complete, stopReason and completion. Exclusive with request and with every other field but language, grammarId and wordTimeoutMs; a cancel or the deadline stops it between affix orders and the answer is then complete false with its stopReason. A lexicon that has moved on is revision_conflict",
             "maxMemMib": "integer >= 1; most retained memory for this request, at most the server's --word-mem-cap-mib",
             "language": "target grammar by language tag (ASCII case-insensitive); exclusive with grammarId; required when the session holds more than one grammar",
             "grammarId": "target grammar by ready.grammars[].grammarId (exact); exclusive with language; required when the session holds more than one grammar",
@@ -164,6 +175,7 @@ pub fn describe() -> Value {
         },
         "stopReasons": STOP_REASONS,
         "errorCodes": ERROR_CODES,
+        "analysisResultFields": ["revision", "analysis", "words", "complete", "stopReason", "completion"],
         "resultFields": ["complete", "stopReason", "workUnits", "seedChoices", "traceSteps", "limits", "seeds"],
         "seedFields": ["seedKey", "allomorphs", "surfaces", "traceTruncated"],
         "surfaceFields": ["surface", "derivations", "attested", "steps", "stepsUnresolved", "alternatives", "normalized", "morphSpans"],
@@ -214,6 +226,11 @@ pub struct GenerateRequest {
     /// A word list file, one word per line; as `attestedWords`.
     #[serde(default)]
     pub attested_words_file: Option<String>,
+    /// `{revision, analysis}`: generate the words of one structured analysis that `parse` with `verdict` gave, with
+    /// that verdict's revision. Exclusive with `request` and with every other field but `language`, `grammarId` and `wordTimeoutMs`.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "analysis_request_schema"))]
+    pub analysis: Option<Value>,
     /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
     #[serde(default)]
     pub language: Option<String>,
@@ -245,6 +262,20 @@ fn bounded_count(
 
 impl OpRequest for GenerateRequest {
     fn validate(&self) -> Result<(), String> {
+        if self.analysis.is_some() {
+            let unused = [
+                ("request", self.request.is_some()),
+                ("trace", self.trace),
+                ("maxSeeds", self.max_seeds.is_some()),
+                ("maxTraceSteps", self.max_trace_steps.is_some()),
+                ("attestedWords", self.attested_words.is_some()),
+                ("attestedWordsFile", self.attested_words_file.is_some()),
+            ];
+            if let Some((name, _)) = unused.iter().find(|(_, sent)| *sent) {
+                return Err(format!("\"analysis\" cannot be combined with \"{name}\""));
+            }
+            return Ok(());
+        }
         if self.attested_words.is_some() && self.attested_words_file.is_some() {
             return Err("send at most one of \"attestedWords\" and \"attestedWordsFile\"".into());
         }
@@ -365,7 +396,103 @@ pub fn request_error(error: GenerateRequestError) -> ErrorBody {
     ErrorBody::new(code, message)
 }
 
-/// The answer to `generate`.
+/// The answer to `generate`: the seeds of a `request`, or the words of an `analysis`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(untagged)]
+pub enum GenerateReply {
+    Request(Box<GenerateAnswer>),
+    Analysis(AnalysisWords),
+}
+
+/// The answer to `generate` with `analysis`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AnalysisWords {
+    pub revision: Revision,
+    /// The analysis the words were generated from, with each supplied root as the lexicon holds it.
+    #[cfg_attr(feature = "schema", schemars(schema_with = "opaque_object_schema"))]
+    pub analysis: Value,
+    pub words: Vec<String>,
+    /// `false` when a cancel, the deadline or a generation limit stopped the synthesis: `words` then holds only those found first.
+    pub complete: bool,
+    #[serde(rename = "stopReason")]
+    pub stop_reason: Option<StopReason>,
+    /// `notAssessed`: `complete` does not say there is no other word of this analysis.
+    #[cfg_attr(feature = "schema", schemars(schema_with = "completion_schema"))]
+    pub completion: GenerationCompletion,
+}
+
+#[cfg(feature = "schema")]
+fn opaque_object_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "object"})
+}
+
+#[cfg(feature = "schema")]
+fn completion_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "string", "enum": ["notAssessed"]})
+}
+
+#[cfg(feature = "schema")]
+fn analysis_request_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": ["object", "null"],
+        "properties": {"revision": {"type": "string"}, "analysis": {"type": "object"}},
+        "required": ["revision", "analysis"],
+        "additionalProperties": false
+    })
+}
+
+/// A lexicon refusal of a generation from an analysis, as the service answers it.
+fn generation_error(error: StructuredError, current: &Revision) -> ErrorBody {
+    match error.code.as_str() {
+        "revision_conflict" => ErrorBody::new(ErrorCode::RevisionConflict, error.message)
+            .with_field("revision", json!(current)),
+        code => bad(error.message.clone()).with_field("reason", code),
+    }
+}
+
+/// The words of one structured analysis, by [`pg_lexicon::SuppliedLexiconRuntime::generate_host_analysis`].
+fn from_analysis(
+    session: &Session,
+    slot_idx: usize,
+    analysis: &Value,
+    bounds: &Bounds,
+) -> Result<AnalysisWords, ErrorBody> {
+    if bounds.requested_work().is_some() || bounds.mem_bytes().is_some() {
+        return Err(bad("\"analysis\" takes no \"maxWork\" or \"maxMemMib\""));
+    }
+    let request: HostGenerationRequest =
+        serde_path_to_error::deserialize(analysis).map_err(|e| {
+            bad(format!(
+                "\"analysis\": {}",
+                crate::envelope::field_message(&e)
+            ))
+        })?;
+    let lexicon = session
+        .lexicon_of(slot_idx)
+        .map_err(|e| ErrorBody::new(ErrorCode::LexiconUnavailable, e.message))?;
+    let run = pg_parse::bounded::RunBounds {
+        timeout: bounds.requested_time(),
+        cancel: Some(bounds.cancel_flag()),
+        ..Default::default()
+    };
+    let (result, stop) = lexicon
+        .generate_host_analysis_bounded(request, &run)
+        .map_err(|e| generation_error(e, lexicon.snapshot().revision()))?;
+    let analysis = serde_json::to_value(result.analysis)
+        .map_err(|e| ErrorBody::new(ErrorCode::RenderFailed, e.to_string()))?;
+    Ok(AnalysisWords {
+        revision: result.revision,
+        analysis,
+        words: result.words,
+        completion: result.completion,
+        complete: stop.is_none(),
+        stop_reason: stop.map(StopReason::from),
+    })
+}
+
+/// The answer to a `generate` `request`.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -478,6 +605,14 @@ pub(crate) fn run_slot(
     )
 }
 
+/// `analysis` is a session's: it is read against the lexicon, which a `generate --requests` run does not have.
+pub fn refuse_analysis(request: &GenerateRequest) -> Result<(), ErrorBody> {
+    match request.analysis {
+        Some(_) => Err(bad("generate --requests does not take \"analysis\"")),
+        None => Ok(()),
+    }
+}
+
 /// The `generate` answer on a grammar and parser without a session, with the attested list a request without its own falls back to.
 /// The cold `generate --requests` rows are this answer.
 pub fn answer(
@@ -487,6 +622,7 @@ pub fn answer(
     default_attested: Option<&AttestedSet>,
     bounds: &Bounds,
 ) -> Result<GenerateAnswer, ErrorBody> {
+    refuse_analysis(request)?;
     let options = request.options(default_attested, bounds)?;
     let document = request
         .request

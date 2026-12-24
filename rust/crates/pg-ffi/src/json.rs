@@ -1,12 +1,11 @@
-//! Length-delimited JSON calls for what no service op answers: a word's structured analyses, generation from one of
-//! them, and class classification. A host adds a user's words through the service (`lexicon`, `wordLists`).
+//! Length-delimited JSON calls for what no service op answers: class classification. Everything else is
+//! `hc_service_call`.
 
 use crate::error::{write_buf, write_empty_buf, HcResultBuf, HC_ERR_NULL_ARG, HC_OK};
 use crate::grammar::{self, HcGrammarHandle};
 use pg_lexicon::{
     ClassificationGuide, ClassificationMatrix, ClassificationRequest, Judgment, StructuredError,
 };
-use pg_service::WordVerdict;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -148,10 +147,6 @@ where
 
 #[derive(Deserialize)]
 struct Empty {}
-#[derive(Deserialize)]
-struct WordRequest {
-    word: String,
-}
 macro_rules! grammar_api {
     ($name:ident, $req:ty, $body:expr) => {
         /// Executes one JSON operation.
@@ -175,17 +170,6 @@ grammar_api!(
     hc_classification_matrix_json,
     ClassificationRequest,
     |h, r| pg_lexicon::classify(h.grammar(), h.session.lexicon()?.catalog(), r)
-);
-
-grammar_api!(hc_analyze_word_json, WordRequest, |h, r| Ok(
-    WordVerdict::clone(&h.analyze_word(&r.word))
-));
-
-// The runtime owns revision and canonical-root validation; the ABI only transports its result.
-grammar_api!(
-    hc_generate_words_json,
-    pg_lexicon::HostGenerationRequest,
-    |h, r| h.session.lexicon()?.generate_host_analysis(r)
 );
 
 #[no_mangle]

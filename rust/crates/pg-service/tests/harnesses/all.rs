@@ -1,4 +1,8 @@
 // One test binary for the crate: each file below is a module.
+#[path = "../analysis_generate_stop.rs"]
+mod analysis_generate_stop;
+#[path = "../analysis_round_trip.rs"]
+mod analysis_round_trip;
 #[path = "../build_script_worktree.rs"]
 mod build_script_worktree;
 #[path = "../check.rs"]

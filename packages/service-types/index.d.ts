@@ -73,6 +73,12 @@ export type Request =
        */
       traceDetails?: boolean;
       /**
+       * Answer with `verdict`, the word's verdict and its structured analyses, each of which `generate` takes back
+       * as `analysis`. The verdict never guesses. Cannot be combined with `analyses`, `traceDetails`, `ruleTrace` or
+       * `ruleCosts`.
+       */
+      verdict?: boolean;
+      /**
        * The word to parse; not empty.
        */
       word: string;
@@ -82,6 +88,14 @@ export type Request =
       wordTimeoutMs?: number | null;
     }
   | {
+      /**
+       * `{revision, analysis}`: generate the words of one structured analysis that `parse` with `verdict` gave, with
+       * that verdict's revision. Exclusive with `request` and with every other field but `language`, `grammarId` and `wordTimeoutMs`.
+       */
+      analysis?: {
+        analysis: {};
+        revision: string;
+      } | null;
       /**
        * Each surface then carries `attested`, true when its NFD form is in the list. At most one of the two lists.
        */
@@ -1093,10 +1107,10 @@ export type Answer = {
   id: string;
 } & Answer1;
 export type Answer1 =
-  | (ParseAnswer & {
+  | (ParseReply & {
       op: "parse";
     })
-  | (GenerateAnswer & {
+  | (GenerateReply & {
       op: "generate";
     })
   | (InventoryAnswer & {
@@ -1154,6 +1168,10 @@ export type Answer1 =
       op: "keyboardCostTable";
     });
 /**
+ * A `parse` answer: the parse, or under `verdict` the word's verdict alone.
+ */
+export type ParseReply = ParseAnswer | VerdictAnswer;
+/**
  * The `status` of a parse. Timeout counts are wall-clock dependent, so a `TIMEOUT` word is not reproducible.
  */
 export type ParseStatus = "ok" | "CAP" | "MEMCAP" | "TIMEOUT" | "SKIPPED" | "CANCELLED";
@@ -1176,6 +1194,24 @@ export type StopReason =
   | "max_choices"
   | "classes_capped"
   | "stage";
+/**
+ * What a check concludes. The vocabulary is the resident `check` op's (#911): a word verdict produces `accepted`,
+ * `misspelled` and `incomplete`; the others describe a span or a text, and are the vocabulary's, not this module's.
+ */
+export type Status =
+  | "accepted"
+  | "misspelled"
+  | "unknown-language"
+  | "mixed"
+  | "incomplete"
+  | "skipped"
+  | "wrong-script"
+  | "ignored"
+  | "other-script";
+/**
+ * The answer to `generate`: the seeds of a `request`, or the words of an `analysis`.
+ */
+export type GenerateReply = GenerateAnswer | AnalysisWords;
 /**
  * What a natural class lists.
  */
@@ -1223,20 +1259,6 @@ export type NonWordRuleId =
  * Which kind of resource answered a check: the language's one spelling source.
  */
 export type Source = "grammar" | "dictionary" | "fieldworks" | "wordlist" | "policy";
-/**
- * What a check concludes. The vocabulary is the resident `check` op's (#911): a word verdict produces `accepted`,
- * `misspelled` and `incomplete`; the others describe a span or a text, and are the vocabulary's, not this module's.
- */
-export type Status =
-  | "accepted"
-  | "misspelled"
-  | "unknown-language"
-  | "mixed"
-  | "incomplete"
-  | "skipped"
-  | "wrong-script"
-  | "ignored"
-  | "other-script";
 /**
  * How a sentence's winning language was selected when `assumed` and `explicit` are both `false`.
  */
@@ -2104,7 +2126,29 @@ export interface UnsegmentableAt {
   offset: number;
 }
 /**
- * The answer to `generate`.
+ * The answer to `parse` with `verdict`.
+ */
+export interface VerdictAnswer {
+  /**
+   * The word verdict (`docs/formats/serve-protocol.md`, "`parse` with `verdict`").
+   */
+  verdict: {
+    analyses: [string, string][];
+    cancelled?: boolean;
+    candidatesGenerated: number;
+    capped: boolean;
+    captureCapped: boolean;
+    guessed: boolean;
+    invalidShape: boolean;
+    revision: string;
+    status: Status;
+    structured: {}[];
+    timedOut: boolean;
+    wordMemCapped: boolean;
+  };
+}
+/**
+ * The answer to a `generate` `request`.
  */
 export interface GenerateAnswer {
   /**
@@ -2201,6 +2245,26 @@ export interface Step {
   };
   stratum: string;
   subrule?: number | null;
+}
+/**
+ * The answer to `generate` with `analysis`.
+ */
+export interface AnalysisWords {
+  /**
+   * The analysis the words were generated from, with each supplied root as the lexicon holds it.
+   */
+  analysis: {};
+  /**
+   * `false` when a cancel, the deadline or a generation limit stopped the synthesis: `words` then holds only those found first.
+   */
+  complete: boolean;
+  /**
+   * `notAssessed`: `complete` does not say there is no other word of this analysis.
+   */
+  completion: "notAssessed";
+  revision: string;
+  stopReason?: StopReason | null;
+  words: string[];
 }
 /**
  * The answer to `inventory`.

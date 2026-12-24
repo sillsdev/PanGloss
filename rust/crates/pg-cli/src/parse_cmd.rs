@@ -176,6 +176,7 @@ fn run_parse_impl(
         rule_costs: rule_costs.map_or(RuleCosts::Off, RuleCosts::Top),
         analyses: false,
         morph_spans: false,
+        verdict: false,
         language: None,
         grammar_id: None,
     };
@@ -368,6 +369,7 @@ mod tests {
             },
             analyses: matches!(mode, RequestMode::Readings),
             morph_spans: false,
+            verdict: false,
             language: None,
             grammar_id: None,
         }
@@ -421,7 +423,8 @@ mod tests {
                 },
             );
             let pg_service::Response::Result(pg_service::Answer {
-                body: pg_service::AnswerBody::Parse(served),
+                body:
+                    pg_service::AnswerBody::Parse(pg_service::ops::parse::ParseReply::Parse(served)),
                 ..
             }) = served
             else {

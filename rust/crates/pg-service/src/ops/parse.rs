@@ -41,6 +41,11 @@ pub struct ParseRequest {
     /// With `analyses`, add each reading's `morphSpans` (null where no sound span exists, with a typed reason per morph).
     #[serde(default)]
     pub morph_spans: bool,
+    /// Answer with `verdict`, the word's verdict and its structured analyses, each of which `generate` takes back
+    /// as `analysis`. The verdict never guesses. Cannot be combined with `analyses`, `traceDetails`, `ruleTrace` or
+    /// `ruleCosts`.
+    #[serde(default)]
+    pub verdict: bool,
     /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
     #[serde(default)]
     pub language: Option<String>,
@@ -63,6 +68,17 @@ impl OpRequest for ParseRequest {
         {
             return Err(
                 "\"analyses\" cannot be combined with \"traceDetails\", \"ruleTrace\" or \"ruleCosts\""
+                    .to_string(),
+            );
+        }
+        if self.verdict
+            && (self.analyses
+                || self.trace_details
+                || self.rule_trace
+                || self.rule_costs.top().is_some())
+        {
+            return Err(
+                "\"verdict\" cannot be combined with \"analyses\", \"traceDetails\", \"ruleTrace\" or \"ruleCosts\""
                     .to_string(),
             );
         }
@@ -238,11 +254,66 @@ pub struct ParseTiming {
     pub render_ms: u64,
 }
 
+/// A `parse` answer: the parse, or under `verdict` the word's verdict alone.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(untagged)]
+pub enum ParseReply {
+    Parse(Box<ParseAnswer>),
+    Verdict(VerdictAnswer),
+}
+
+/// The answer to `parse` with `verdict`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct VerdictAnswer {
+    /// The word verdict (`docs/formats/serve-protocol.md`, "`parse` with `verdict`").
+    #[cfg_attr(feature = "schema", schemars(schema_with = "verdict_schema"))]
+    pub verdict: Value,
+}
+
+/// [`Session::check_word_bounded`]'s verdict on `word`, under the request's bounds.
+fn verdict_of(
+    session: &Session,
+    slot_idx: usize,
+    word: &str,
+    bounds: &Bounds,
+) -> Result<VerdictAnswer, ErrorBody> {
+    let verdict = session.check_word_bounded_of(slot_idx, word, bounds);
+    let verdict = serde_json::to_value(&*verdict)
+        .map_err(|e| ErrorBody::new(ErrorCode::RenderFailed, e.to_string()))?;
+    Ok(VerdictAnswer { verdict })
+}
+
+#[cfg(feature = "schema")]
+fn verdict_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let status = generator.subschema_for::<crate::verdict::Status>();
+    let flag = json!({"type": "boolean"});
+    schemars::json_schema!({
+        "type": "object",
+        "properties": {
+            "status": status,
+            "analyses": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}},
+            "structured": {"type": "array", "items": {"type": "object"}},
+            "capped": flag,
+            "captureCapped": flag,
+            "wordMemCapped": flag,
+            "invalidShape": flag,
+            "timedOut": flag,
+            "cancelled": flag,
+            "guessed": flag,
+            "candidatesGenerated": {"type": "integer"},
+            "revision": {"type": "string"}
+        },
+        "required": ["status", "analyses", "structured", "capped", "captureCapped", "wordMemCapped", "invalidShape", "timedOut", "guessed", "candidatesGenerated", "revision"]
+    })
+}
+
 /// The `interfaces.serveOps.parse` capability object.
 pub fn describe() -> Value {
     json!({
         // Hand-kept; describe_declares_the_parse_request_fields pins ruleTrace and traceDetails.
-        "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts", "analyses", "morphSpans", "language", "grammarId"],
+        "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts", "analyses", "morphSpans", "verdict", "language", "grammarId"],
         "defaultAnalyses": false,
         "defaultMorphSpans": false,
         "analyses": "true adds top-level analyses and unavailable members: the readings of a pangloss.parse-analysis row (docs/parse-analysis-format.md), the values pangloss batch --analyses writes for the word, except that batch takes no lexicon: a root supplied by lexicon is a morph with suppliedEntry and null form and msa. No trace tree is built. It cannot be combined with traceDetails, ruleTrace or ruleCosts",
@@ -250,6 +321,8 @@ pub fn describe() -> Value {
         "defaultTraceDetails": false,
         "defaultRuleTrace": false,
         "defaultRuleCosts": false,
+        "defaultVerdict": false,
+        "verdict": "true answers with the one member verdict: status, analyses, structured, revision and the stop flags of the word, never guessed. Each structured analysis goes back to generate as analysis, with the verdict's revision. It cannot be combined with analyses, traceDetails, ruleTrace or ruleCosts",
         "ruleCosts": "true or a positive integer N (true is 8): the response gains a top-level ruleCosts object listing the N objects that reserved the most work steps for this word, with the unattributed remainder; it works on a word the parser stops on. It runs the parse with a stats collector, which does not change workSteps; with traceDetails false and no ruleTrace the parse stays untraced",
         "ruleTrace": "with traceDetails false, the JSON rule-trace tree is appended to result only when ruleTrace is true; it is neither built nor sent otherwise. traceDetails true ignores ruleTrace",
     })
@@ -280,6 +353,7 @@ impl ServiceOp for ParseRequest {
         "ruleCosts",
         "analyses",
         "morphSpans",
+        "verdict",
         "language",
         "grammarId",
     ];
@@ -295,9 +369,14 @@ impl ServiceOp for ParseRequest {
         bounds: &Bounds,
     ) -> Result<(usize, AnswerBody), ErrorBody> {
         let slot = session.resolve_grammar(self.language.as_deref(), self.grammar_id.as_deref())?;
-        run_slot(session, slot, self, bounds)
-            .and_then(ParseParts::into_answer)
-            .map(|body| (slot, AnswerBody::Parse(body)))
+        let reply = if self.verdict {
+            ParseReply::Verdict(verdict_of(session, slot, &self.word, bounds)?)
+        } else {
+            ParseReply::Parse(Box::new(
+                run_slot(session, slot, self, bounds).and_then(ParseParts::into_answer)?,
+            ))
+        };
+        Ok((slot, AnswerBody::Parse(reply)))
     }
 }
 

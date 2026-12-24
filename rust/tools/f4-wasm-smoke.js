@@ -195,7 +195,7 @@ try {
   guideResult.invalidAnswer = captureError(() => guide.answer("missing", "yes"));
   const normalized = normalizeBinding({classificationMatrix: matrix, guide: guideResult}, signature);
   const expected = expandRefs(BINDING_FIXTURE.expectedTranscript, BINDING_FIXTURE.fragments);
-  // The fixture's word verdicts are the C ABI's `hc_analyze_word_json` answers; the browser answers words through `call`, checked here.
+  // The fixture's word verdicts are the native service's `parse` verdicts; the browser answers words through `call`, checked here.
   delete expected.analysis;
   delete expected.authoredCase;
   const transcriptMatches = canonical(normalized) === canonical(expected);

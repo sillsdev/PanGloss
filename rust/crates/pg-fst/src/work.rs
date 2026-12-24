@@ -253,6 +253,12 @@ impl WorkBudget {
         self.0.deadline.get()
     }
 
+    /// The time left before the deadline, if this budget has a timeout.
+    pub fn remaining(&self) -> Option<Duration> {
+        self.deadline()
+            .map(|at| at.saturating_duration_since(Instant::now()))
+    }
+
     /// Replace the stop instant, so a second budget can share another's timeout.
     pub fn with_deadline(self, deadline: Option<Instant>) -> Self {
         self.0.deadline.set(deadline);
