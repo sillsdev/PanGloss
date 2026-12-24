@@ -138,8 +138,12 @@ pub enum StageStatus {
     Vacuous,
     /// No template has three or more slots, so the stage would cost more start-up than it saves.
     ShortTemplates,
-    /// The word list is too short to repay the stage's build.
+    /// The word list is too short to repay the stage's build, so the grammar is not asked whether it has one.
     FewWords,
+    /// The second screen, or the check whether the grammar has one, is not ready; the plain screen answers.
+    Building,
+    /// The second screen's build broke off for this reason and is not tried again; the plain screen answers.
+    Failed(String),
     Built,
     /// The stage could not be built or read; the plain screen answers alone. The code says why.
     Refused(String),
@@ -147,16 +151,19 @@ pub enum StageStatus {
 
 impl StageStatus {
     /// The stable value of the summary's `build.templateStage`.
-    pub fn code(&self) -> &str {
-        match self {
+    pub fn code(&self) -> String {
+        let code = match self {
             StageStatus::Off => "off",
             StageStatus::None => "none",
             StageStatus::Vacuous => "none (vacuous)",
             StageStatus::ShortTemplates => "none (short templates)",
-            StageStatus::FewWords => "none (fewer than 800 words)",
+            StageStatus::FewWords => return format!("none (fewer than {STAGE_PAYS_WORDS} words)"),
+            StageStatus::Building => "building",
+            StageStatus::Failed(why) => return format!("failed ({why})"),
             StageStatus::Built => "built",
             StageStatus::Refused(code) => code,
-        }
+        };
+        code.to_string()
     }
 }
 
@@ -458,7 +465,7 @@ impl ScreenSession {
         Ok((build()?, false))
     }
 
-    /// The screen over the stage cascade when the stage binds (it alone answers every word), else over the plain cascade, with the stage's status.
+    /// The screen over the stage cascade when one is asked for and binds (it alone answers every word), else over the plain cascade, with the stage's status.
     #[cfg(not(target_arch = "wasm32"))]
     fn build_screen(
         grammar: &Grammar,
@@ -469,67 +476,14 @@ impl ScreenSession {
         meter: &mut BuildMeter,
         damaged: &mut bool,
     ) -> Result<(Result<Screen, ScreenReason>, StageStatus, bool), InterruptReason> {
-        let stage = TemplateStage::default();
-        // the need is decided only when the stage is asked for, charged to the build's meter
-        let mut status = match limits.template_stage {
+        let status = match limits.template_stage {
             StageChoice::Off => StageStatus::Off,
-            _ => Self::stage_need(grammar, meter)?,
+            choice if !choice.pays() => StageStatus::FewWords,
+            _ => match Self::build_stage(grammar, shared_nets, caps, limits, meter, damaged)? {
+                Ok((screen, hit)) => return Ok((Ok(screen), StageStatus::Built, hit)),
+                Err(status) => status,
+            },
         };
-        if status == StageStatus::Built && !limits.template_stage.pays() {
-            status = StageStatus::FewWords;
-        }
-        let mut staged_hit = false;
-        if status == StageStatus::Built {
-            let built = Self::cached_or_build(limits, meter.limits(), Some(stage), damaged, || {
-                if let Some(nets) = shared_nets {
-                    build_cascade_with_nets(
-                        grammar,
-                        false,
-                        meter,
-                        FOMA_BUILD_UNITS,
-                        Some(stage),
-                        Some(nets),
-                    )
-                    .map(|(layers, _)| layers)
-                } else {
-                    build_cascade_staged(
-                        grammar,
-                        false,
-                        meter,
-                        FOMA_BUILD_UNITS,
-                        OpCaps::SCREEN,
-                        Some(stage),
-                    )
-                    .map(|(layers, _)| layers)
-                }
-            });
-            match built {
-                Ok((layers, hit)) => {
-                    staged_hit = hit;
-                    // the screen reads each layer determinised, trimmed and minimised once, not the raw NFAs (#669)
-                    let reduced =
-                        layers.screen_layers_until(ReduceCaps::default(), &limits.interrupt)?;
-                    let mut screen = Screen::new(&reduced.refs(), caps);
-                    match screen.refusal() {
-                        None => {
-                            // the table only prunes the stage's search: a budget refusal keeps the stage, unpruned
-                            match screen.add_coreach(meter) {
-                                Ok(()) => return Ok((Ok(screen), status, staged_hit)),
-                                Err(refused) => match BuildError::from(refused).interrupted() {
-                                    Some(reason) => return Err(reason),
-                                    None => return Ok((Ok(screen), status, staged_hit)),
-                                },
-                            }
-                        }
-                        Some(reason) => status = StageStatus::Refused(reason.code().to_string()),
-                    }
-                }
-                Err(error) => match error.interrupted() {
-                    Some(reason) => return Err(reason),
-                    None => status = StageStatus::Refused(refusal_of(&error).code),
-                },
-            }
-        }
         // the screen reads each layer determinised, trimmed and minimised once, not the raw NFAs (#669)
         let reduced = analyzer.screen_layers_until(ReduceCaps::default(), &limits.interrupt)?;
         let screen = Screen::new(&reduced.refs(), caps);
@@ -539,8 +493,68 @@ impl ScreenSession {
                 Some(reason) => Err(reason),
             },
             status,
-            staged_hit,
+            false,
         ))
+    }
+
+    /// The stage's screen and whether its layers came from the cache, or why the grammar gets none.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn build_stage(
+        grammar: &Grammar,
+        shared_nets: Option<&PhonNets>,
+        caps: ScreenCaps,
+        limits: &BuildLimits,
+        meter: &mut BuildMeter,
+        damaged: &mut bool,
+    ) -> Result<Result<(Screen, bool), StageStatus>, InterruptReason> {
+        let need = Self::stage_need(grammar, meter)?;
+        if need != StageStatus::Built {
+            return Ok(Err(need));
+        }
+        let stage = Some(TemplateStage::default());
+        let built = Self::cached_or_build(limits, meter.limits(), stage, damaged, || {
+            match shared_nets {
+                Some(nets) => build_cascade_with_nets(
+                    grammar,
+                    false,
+                    meter,
+                    FOMA_BUILD_UNITS,
+                    stage,
+                    Some(nets),
+                ),
+                None => build_cascade_staged(
+                    grammar,
+                    false,
+                    meter,
+                    FOMA_BUILD_UNITS,
+                    OpCaps::SCREEN,
+                    stage,
+                ),
+            }
+            .map(|(layers, _)| layers)
+        });
+        let (layers, hit) = match built {
+            Ok(built) => built,
+            Err(error) => {
+                return match error.interrupted() {
+                    Some(reason) => Err(reason),
+                    None => Ok(Err(StageStatus::Refused(refusal_of(&error).code))),
+                }
+            }
+        };
+        // the screen reads each layer determinised, trimmed and minimised once, not the raw NFAs (#669)
+        let reduced = layers.screen_layers_until(ReduceCaps::default(), &limits.interrupt)?;
+        let mut screen = Screen::new(&reduced.refs(), caps);
+        if let Some(reason) = screen.refusal() {
+            return Ok(Err(StageStatus::Refused(reason.code().to_string())));
+        }
+        // the table only prunes the stage's search: a budget refusal keeps the stage, unpruned
+        if let Err(refused) = screen.add_coreach(meter) {
+            if let Some(reason) = BuildError::from(refused).interrupted() {
+                return Err(reason);
+            }
+        }
+        Ok(Ok((screen, hit)))
     }
 
     /// What the grammar's templates say about a stage; `Built` when one would bind.
@@ -561,37 +575,25 @@ impl ScreenSession {
         })
     }
 
-    /// A second screen with the template stage over the plain cascade `analyzer`, which is shared and not built again.
+    /// A second screen with the template stage over the plain cascade `analyzer`, which is shared and not built again; or why there is none.
     #[cfg(not(target_arch = "wasm32"))]
     fn build_stage_over(
         grammar: Arc<Grammar>,
         analyzer: Arc<CascadeLayers>,
         limits: BuildLimits,
-    ) -> Result<Self, InterruptReason> {
+    ) -> Result<Result<Self, StageStatus>, InterruptReason> {
         let mut meter = BuildMeter::new(limits.bytes, BuildMeter::default_limits().limits().1)
             .with_interrupt(limits.interrupt.clone());
-        let build_limits = meter.limits();
         let caps = ScreenCaps::default();
         let mut damaged = false;
-        let (screen, stage, staged_cache_hit) = Self::build_screen(
-            &grammar,
-            &analyzer,
-            None,
-            caps,
-            &limits,
-            &mut meter,
-            &mut damaged,
-        )?;
-        #[cfg(not(test))]
-        let _ = staged_cache_hit;
-        let (answerer, refusal) = answerer_from_screen(screen);
-        Ok(Self {
+        let built = Self::build_stage(&grammar, None, caps, &limits, &mut meter, &mut damaged)?;
+        Ok(built.map(|(screen, _hit)| Self {
             grammar,
             analyzer: Some(analyzer),
-            refusal,
-            stage,
-            answerer,
-            build_limits,
+            refusal: None,
+            stage: StageStatus::Built,
+            answerer: Answerer::Screen(Box::new(Mutex::new(screen))),
+            build_limits: meter.limits(),
             caps,
             query_caps: QueryCaps::default(),
             query_table_bytes: Self::default_query_table_bytes(),
@@ -599,8 +601,8 @@ impl ScreenSession {
             #[cfg(test)]
             plain_cache_hit: false,
             #[cfg(test)]
-            staged_cache_hit,
-        })
+            staged_cache_hit: _hit,
+        }))
     }
 
     /// The summary's `build` object: `refused` for a refused cascade or a refused screen.

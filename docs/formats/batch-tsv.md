@@ -72,8 +72,8 @@ version. It does not depend on thread count, machine or load. `cost` repeats exa
 `--screen-first skip|check` (native builds; a host checks `--describe` for the flag under `batch`)
 builds the screen ([screen.md](screen.md)) from the grammar the parser uses, `--without` applied,
 and screens the word list before the first row is written. A word is rejected only on a definite `no`.
-It adds the [template stage](screen.md) when that pays: when the run may parse 800 words or more (the words from
-`--start` on, at most `--max-words`). The stage rejects more words and never one
+It adds the [template stage](screen.md) when that pays: when the list has 800 words or more (at most
+`--max-words` of them count; words before `--start` do, so a resumed run uses the screen of the run it resumes). The stage rejects more words and never one
 with an analysis. `undecided`, a step cap, and an unsegmentable word are parsed as usual. A screen that is refused or
 fails to build writes one `warning: --screen-first: ...` line on stderr and every word is parsed.
 
@@ -88,7 +88,7 @@ fails to build writes one `warning: --screen-first: ...` line on stderr and ever
   not 0 the files are written and the run exits 1 with `internal`, naming the first such word. That is a
   screen bug.
 
-`T` names the stage and the reason: `built (800 words or more)`, `none (fewer than 800 words)`, `none`,
+`T` names the stage and the reason: `built`, `none (fewer than 800 words)`, `none`,
 `none (vacuous)` or `none (short templates)` (the grammar has no template the stage would help with), the code that refused the
 stage, or `no screen` after the warning above.
 

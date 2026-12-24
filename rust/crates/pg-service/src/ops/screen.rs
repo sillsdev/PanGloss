@@ -150,7 +150,7 @@ pub struct ScreenBuild {
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-    /// How the template stage stands on a built screen: `built`, `none` (no suffix-only template stratum), `none (vacuous)` (such strata exist but allow every rule sequence the plain screen does, so no stage is built), `none (short templates)` (no template has three or more slots, so the stage would cost more start-up than it saves), `none (fewer than 800 words)` (the request is too short to repay the stage's build), or the code that refused it, in which case the plain screen answers alone.
+    /// How the template stage stands on a built screen: `built`, `none` (no suffix-only template stratum), `none (vacuous)` (such strata exist but allow every rule sequence the plain screen does, so no stage is built), `none (short templates)` (no template has three or more slots, so the stage would cost more start-up than it saves), `none (fewer than 800 words)` (the request is too short to repay the stage's build), `building` (the plain screen answers while the second screen builds), `failed (...)` (that build broke off for the reason named and is not tried again), or the code that refused it. In every case but `built` the plain screen answers alone.
     #[serde(skip_serializing_if = "Option::is_none", rename = "templateStage")]
     pub template_stage: Option<Box<str>>,
 }
@@ -250,7 +250,7 @@ pub fn describe() -> Value {
         "queriesDocument": {"schema": QUERIES_SCHEMA, "schemaVersion": QUERIES_VERSION},
         "stopReasons": StopReason::codes(&[StopReason::WorkLimit, StopReason::Deadline, StopReason::Cancelled]),
         "limits": {"words": MAX_WORDS},
-        "session": "the cascade is built once per session, in the background, from the first screen request; the first request of 800 words or more also builds the template stage when the grammar has one (build.templateStage says which screen answered); a request cancelled or out of time while it builds answers build.status stopped and the build goes on for the next request",
+        "session": "the cascade is built once per session, in the background, from the first screen request; the first request of 800 words or more also starts a second screen with the template stage, for a grammar the stage helps: the plain screen answers until it is ready, and build.templateStage says which one answered and why; a request cancelled or out of time while the first screen builds answers build.status stopped and the build goes on for the next request",
     })
 }
 

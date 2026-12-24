@@ -15,6 +15,8 @@ const GRAMMAR: &str = include_str!("../../../tests/data/screen-guess-roots-gramm
 pub(crate) struct Probe {
     pub(crate) started: AtomicUsize,
     pub(crate) finished: AtomicUsize,
+    pub(crate) stage_started: AtomicUsize,
+    pub(crate) stage_finished: AtomicUsize,
     held: AtomicBool,
     pub(crate) panic_build: AtomicBool,
     pub(crate) refuse_spawn: AtomicBool,

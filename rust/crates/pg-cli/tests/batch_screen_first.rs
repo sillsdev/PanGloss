@@ -395,10 +395,7 @@ fn signatures(rows: &[Vec<String>]) -> Vec<&str> {
 #[test]
 fn the_template_stage_is_used_from_800_words_on_and_no_analysis_changes() {
     let dir = tempfile::tempdir().unwrap();
-    for (count, screened, stage) in [
-        (799, 0, "none (fewer than 800 words)"),
-        (800, 267, "built (800 words or more)"),
-    ] {
+    for (count, screened, stage) in [(799, 0, "none (fewer than 800 words)"), (800, 267, "built")] {
         let words = stage_words(count);
         let (plain, _) = ok(dir.path(), STAGE_GRAMMAR, &words, &[]);
         let skip = ["--screen-first", "skip"];
@@ -423,18 +420,31 @@ fn the_template_stage_is_used_from_800_words_on_and_no_analysis_changes() {
 }
 
 #[test]
-fn only_the_words_a_run_may_parse_count_toward_the_template_stage() {
+fn a_word_limit_below_800_keeps_the_plain_screen_on_a_long_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = ["--screen-first", "skip", "--max-words", "799"];
+    let (_, err) = ok(dir.path(), STAGE_GRAMMAR, &stage_words(900), &args);
+    assert!(
+        err.contains("\ttemplate_stage=none (fewer than 800 words)\n"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_resumed_run_screens_as_the_run_it_resumes() {
     let dir = tempfile::tempdir().unwrap();
     let words = stage_words(900);
-    for limit in [["--start", "101"], ["--max-words", "799"]] {
-        let mut args = vec!["--screen-first", "skip"];
-        args.extend(limit);
-        let (_, err) = ok(dir.path(), STAGE_GRAMMAR, &words, &args);
-        assert!(
-            err.contains("\ttemplate_stage=none (fewer than 800 words)\n"),
-            "{limit:?}: {err}"
-        );
-    }
+    let status = |rows: &[Vec<String>]| -> Vec<(String, String)> {
+        rows.iter().map(|r| (r[0].clone(), r[3].clone())).collect()
+    };
+    let skip = ["--screen-first", "skip"];
+    let (whole, _) = ok(dir.path(), STAGE_GRAMMAR, &words, &skip);
+    let resume = ["--screen-first", "skip", "--start", "500"];
+    let (both, err) = ok(dir.path(), STAGE_GRAMMAR, &words, &resume);
+    let rest = &both[900..];
+    assert!(err.contains("\ttemplate_stage=built\n"), "{err}");
+    assert_eq!(rest.len(), 400);
+    assert_eq!(status(rest), status(&whole[500..]));
 }
 
 #[test]
@@ -451,10 +461,7 @@ fn a_short_list_stays_plain_when_the_stage_is_in_the_cache_dir() {
     let (cold, _) = ok(dir.path(), STAGE_GRAMMAR, &long, &flags);
     let (warm, err) = ok(dir.path(), STAGE_GRAMMAR, &long, &flags);
     assert_eq!(cold, warm);
-    assert!(
-        err.contains("\ttemplate_stage=built (800 words or more)\n"),
-        "{err}"
-    );
+    assert!(err.contains("\ttemplate_stage=built\n"), "{err}");
     let (_, err) = ok(dir.path(), STAGE_GRAMMAR, &stage_words(3), &flags);
     assert!(
         err.contains("\ttemplate_stage=none (fewer than 800 words)\n"),
@@ -563,7 +570,7 @@ fn a_screened_word_does_not_count_toward_the_limit() {
             "{err}"
         );
         assert!(
-            err.contains("SCREENFIRST\tmode=skip\twords=3\tscreened=1\ttemplate_stage=none\n"),
+            err.contains("SCREENFIRST\tmode=skip\twords=3\tscreened=1\ttemplate_stage=none (fewer than 800 words)\n"),
             "{err}"
         );
         assert!(

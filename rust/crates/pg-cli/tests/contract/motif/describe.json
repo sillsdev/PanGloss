@@ -2604,7 +2604,7 @@
                   "form",
                   "ruleId"
                 ],
-                "session": "the cascade is built once per session, in the background, from the first screen request; a request cancelled or out of time while it builds answers build.status stopped and the build goes on for the next request",
+                "session": "the cascade is built once per session, in the background, from the first screen request; the first request of 800 words or more also starts a second screen with the template stage, for a grammar the stage helps: the plain screen answers until it is ready, and build.templateStage says which one answered and why; a request cancelled or out of time while the first screen builds answers build.status stopped and the build goes on for the next request",
                 "stopReasons": [
                   "work_limit",
                   "deadline",

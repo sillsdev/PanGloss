@@ -52,7 +52,9 @@ adds 16.8 G to the build, and the share of parse steps saved goes from 18.1% to 
 the run costs 224.8 G against 271.1 G with the plain screen and 319.1 G with none.
 A stored stage in `--cache-dir` does not change the rule: on tam a warm run still pays 16.0 G for the stage against 17.6 G cold, because
 the layers are reduced and the co-reach table is built again after they are read.
-The op reuses the session's plain cascade for the second screen, so only the stage is built then.
+The op reuses the session's plain cascade for the second screen, so only the stage is built then. It builds in the background: the plain screen
+answers long requests until it is ready, and for the rest of the session when the build fails. Whether the grammar has a stage at all is decided
+in that build, so no request pays for the check. A session that got a long request holds both screens, and each build has the full byte limit.
 
 ## Required slots (off)
 

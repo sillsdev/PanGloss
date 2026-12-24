@@ -251,7 +251,7 @@ fn screen_words(
     start: usize,
     limit: Option<usize>,
 ) -> Result<(Vec<bool>, usize, Option<String>), String> {
-    use pg_service::screen::{StageChoice, StageStatus, Verdict, Word, STAGE_PAYS_WORDS};
+    use pg_service::screen::{StageChoice, Verdict, Word};
     use pg_service::{GrammarSource, LoadReport, Session};
 
     let session = Session::open(
@@ -271,8 +271,8 @@ fn screen_words(
             crate::screen_cmd::use_screen_cache(&session, dir, before);
         }
     }
-    let left = words.len().saturating_sub(start);
-    let to_parse = limit.map_or(left, |n| n.min(left));
+    // From the first word of the list, not `start`, so a resumed run uses the screen of the run it resumes.
+    let to_parse = limit.map_or(words.len(), |n| n.min(words.len()));
     session.use_template_stage(StageChoice::ForWords(to_parse));
     let screen = session
         .screen(&pg_cascade::Interrupt::never())
@@ -281,10 +281,7 @@ fn screen_words(
     if let Some(refusal) = screen.refusal() {
         return Err(format!("{}: {}", refusal.code, refusal.detail));
     }
-    let stage = Some(match screen.template_stage() {
-        StageStatus::Built => format!("built ({STAGE_PAYS_WORDS} words or more)"),
-        other => other.code().to_string(),
-    });
+    let stage = Some(screen.template_stage().code());
     let mut rejected = vec![false; words.len()];
     let mut from = if limit.is_some() { 0 } else { start };
     let mut waiting = 0;
