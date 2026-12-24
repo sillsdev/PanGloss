@@ -85,13 +85,7 @@ fn compound_rule_xml(
     )
 }
 
-fn wrap_grammar(
-    chars: &str,
-    mprs: &str,
-    prules: &str,
-    strata: &str,
-    max_stem_count: Option<u32>,
-) -> String {
+fn wrap_grammar(chars: &str, mprs: &str, prules: &str, strata: &str) -> String {
     let members: String = chars
         .chars()
         .map(|c| format!(r#"<Segment segment="c{c}" />"#))
@@ -108,7 +102,6 @@ fn wrap_grammar(
     } else {
         format!("<PhonologicalRuleDefinitions>{prules}</PhonologicalRuleDefinitions>")
     };
-    let _ = max_stem_count;
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?><HermitCrabInput><Language><Name>Test</Name><PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech><PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech></PartsOfSpeech>{mpr_block}<CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions>{}</SegmentDefinitions></CharacterDefinitionTable><NaturalClasses><SegmentNaturalClass id="ncA"><Name>A</Name>{members}</SegmentNaturalClass></NaturalClasses>{prule_block}<Strata>{strata}</Strata></Language></HermitCrabInput>"#,
         segments_xml(chars),
@@ -172,7 +165,7 @@ fn s0_roots_compound_under_s1_head_first_and_non_head_first() {
             r#"<Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="cr1"><Name>S1</Name><MorphologicalRuleDefinitions>{}</MorphologicalRuleDefinitions><LexicalEntries /></Stratum>"#,
             compound_rule_xml("cr1", "posN", "posV", "posN", head_first, ""),
         );
-        let xml = wrap_grammar("foba", "", "", &format!("{s0}{s1}"), None);
+        let xml = wrap_grammar("foba", "", "", &format!("{s0}{s1}"));
         let out = morpher(&xml).parse_word(word);
         let want = if head_first { "mHD+mNH" } else { "mNH+mHD" };
         assert_eq!(readings(&out), BTreeSet::from([want.to_string()]), "{word}");
@@ -192,7 +185,7 @@ fn homographs_in_s0_and_s1_both_survive_and_head_stays_in_its_stratum() {
         entry_xml("ONE", "posV", "pa", ""),
         entry_xml("H1", "posN", "ta", ""),
     );
-    let xml = wrap_grammar("pakt", "", "", &format!("{s0}{s1}"), None);
+    let xml = wrap_grammar("pakt", "", "", &format!("{s0}{s1}"));
     let m = morpher(&xml);
     // Both S0 and S1 non-heads compound with S0 head H0 and S1 head H1.
     assert_eq!(
@@ -213,13 +206,7 @@ fn homographs_in_s0_and_s1_both_survive_and_head_stays_in_its_stratum() {
         r#"<Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered"><Name>S1</Name><LexicalEntries>{}</LexicalEntries></Stratum>"#,
         entry_xml("LATE", "posN", "ka", ""),
     );
-    let xml_later = wrap_grammar(
-        "pak",
-        "",
-        "",
-        &format!("{s0_head_only}{s1_later_head}"),
-        None,
-    );
+    let xml_later = wrap_grammar("pak", "", "", &format!("{s0_head_only}{s1_later_head}"));
     assert!(readings(&morpher(&xml_later).parse_word("paka")).is_empty());
 }
 
@@ -235,7 +222,7 @@ fn earlier_stratum_prule_runs_on_head_only_not_non_head() {
         r#"<Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="cr1"><Name>S1</Name><MorphologicalRuleDefinitions>{}</MorphologicalRuleDefinitions><LexicalEntries /></Stratum>"#,
         compound_rule_xml("cr1", "posN", "posN", "posN", true, ""),
     );
-    let xml = wrap_grammar("ad", "", prule, &format!("{s0}{s1}"), None);
+    let xml = wrap_grammar("ad", "", prule, &format!("{s0}{s1}"));
     let m = morpher(&xml);
     let da = m.parse_word("da");
     assert_eq!(readings(&da), BTreeSet::from(["mA".to_string()]));
@@ -256,13 +243,7 @@ fn earlier_stratum_deletion_insertion_and_metathesis_recover_raw_non_head() {
         r#"<Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="cr1"><Name>S1</Name><MorphologicalRuleDefinitions>{}</MorphologicalRuleDefinitions><LexicalEntries /></Stratum>"#,
         compound_rule_xml("cr1", "posN", "posN", "posN", true, ""),
     );
-    let m_del = morpher(&wrap_grammar(
-        "ab",
-        "",
-        del,
-        &format!("{s0_del}{s1_head}"),
-        None,
-    ));
+    let m_del = morpher(&wrap_grammar("ab", "", del, &format!("{s0_del}{s1_head}")));
     let bab = m_del.parse_word("bab");
     assert_eq!(readings(&bab), BTreeSet::from(["mAB".to_string()]));
     assert_eq!(bab.structured.len(), 1);
@@ -275,13 +256,7 @@ fn earlier_stratum_deletion_insertion_and_metathesis_recover_raw_non_head() {
         r#"<Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" phonologicalRules="pins"><Name>S0</Name><LexicalEntries>{}</LexicalEntries></Stratum>"#,
         entry_xml("B", "posN", "b", ""),
     );
-    let m_ins = morpher(&wrap_grammar(
-        "ab",
-        "",
-        ins,
-        &format!("{s0_ins}{s1_head}"),
-        None,
-    ));
+    let m_ins = morpher(&wrap_grammar("ab", "", ins, &format!("{s0_ins}{s1_head}")));
     let bab_ins = m_ins.parse_word("bab");
     assert_eq!(readings(&bab_ins), BTreeSet::from(["mB".to_string()]));
     assert_eq!(bab_ins.structured.len(), 1);
@@ -322,13 +297,7 @@ fn prod_restriction_and_observer_report_s0_rejections_with_exact_work_parity() {
         ),
         entry_xml("HD", "posN", "ba", ""),
     );
-    let m = morpher(&wrap_grammar(
-        "fotiba",
-        mprs,
-        "",
-        &format!("{s0}{s1}"),
-        None,
-    ));
+    let m = morpher(&wrap_grammar("fotiba", mprs, "", &format!("{s0}{s1}")));
 
     // Rejected S0 non-head reports once in trace and once in observer with identical work steps.
     let plain_bad = m.parse_word_opts("foba", &ParseOptions::default());
@@ -360,7 +329,7 @@ fn prod_restriction_and_observer_report_s0_rejections_with_exact_work_parity() {
     assert_eq!(refused, 1, "S0 rejected root reported once");
     assert_eq!(rec.prod_refused.get(), 1);
 
-    // Use "tba" (splits only into ("t", "ba")) so there is one split missed by all strata.
+    // "tba" has two splits ("t"+"ba", "tb"+"a"); not_root fires once per split across strata, not once per stratum.
     let rec_one = CompoundRecorder::default();
     let plain_one = m.parse_word_opts("tba", &ParseOptions::default());
     let obs_one = m
@@ -371,7 +340,6 @@ fn prod_restriction_and_observer_report_s0_rejections_with_exact_work_parity() {
         )
         .0;
     assert_eq!(plain_one.work_steps, obs_one.work_steps);
-    // "tba" has two splits ("t"+"ba", "tb"+"a"); not_root fires once per split across strata, not once per stratum.
     assert_eq!(
         rec_one.not_root_count.get(),
         2,
@@ -393,13 +361,7 @@ fn supplied_overlay_in_empty_s0_and_override_of_s0_grammar_root() {
         compound_rule_xml("cr1", "posN", "posN", "posN", false, ""),
         entry_xml("HD", "posN", "ba", ""),
     );
-    let g_empty = load_grammar(&wrap_grammar(
-        "foba",
-        "",
-        "",
-        &format!("{s0_empty}{s1}"),
-        None,
-    ));
+    let g_empty = load_grammar(&wrap_grammar("foba", "", "", &format!("{s0_empty}{s1}")));
     let nh_supplied = SuppliedRoot {
         entry_id: "sup_fo".into(),
         realization_id: "sup_fo:0".into(),
@@ -422,13 +384,7 @@ fn supplied_overlay_in_empty_s0_and_override_of_s0_grammar_root() {
         r#"<Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered"><Name>S0</Name><LexicalEntries>{}</LexicalEntries></Stratum>"#,
         entry_xml("FO", "posN", "fo", ""),
     );
-    let g_with_fo = load_grammar(&wrap_grammar(
-        "foba",
-        "",
-        "",
-        &format!("{s0_with_fo}{s1}"),
-        None,
-    ));
+    let g_with_fo = load_grammar(&wrap_grammar("foba", "", "", &format!("{s0_with_fo}{s1}")));
     let ovr = SuppliedRoot {
         entry_id: "ovr_fo".into(),
         realization_id: "ovr_fo:0".into(),
@@ -482,7 +438,7 @@ fn affixed_non_head_s0_root_with_s1_affix_matches_with_filter_on_and_off() {
         deriv,
         entry_xml("HD", "posN", "ba", ""),
     );
-    let g = load_grammar(&wrap_grammar("foiba", "", "", &format!("{s0}{s1}"), None));
+    let g = load_grammar(&wrap_grammar("foiba", "", "", &format!("{s0}{s1}")));
     let on = parse_with_switches(&g, "foiba", true, true);
     let off = parse_with_switches(&g, "foiba", true, false);
     assert_eq!(readings(&on), readings(&off));
@@ -511,7 +467,7 @@ fn compound_rows_and_recursive_compounding_agree_across_strata() {
         ),
         entry_xml("BA", "posN", "ba", ""),
     );
-    let mut g = pg_grammar::load(&wrap_grammar("fotiba", "", "", &format!("{s0}{s1}"), None))
+    let mut g = pg_grammar::load(&wrap_grammar("fotiba", "", "", &format!("{s0}{s1}")))
         .expect("grammar loads");
     g.max_stem_count = 3;
     let g = Arc::new(g);
@@ -546,9 +502,35 @@ fn stratum_zero_compounding_is_unaffected() {
         entry_xml("NH", "posV", "fo", ""),
         entry_xml("HD", "posN", "ba", ""),
     );
-    let m = morpher(&wrap_grammar("foba", "", "", &s0, None));
+    let m = morpher(&wrap_grammar("foba", "", "", &s0));
     assert_eq!(
         readings(&m.parse_word("foba")),
+        BTreeSet::from(["mNH+mHD".to_string()]),
+    );
+}
+
+#[test]
+fn cross_table_earlier_stratum_is_skipped_without_panic() {
+    // S0 uses table t0 (a) and S1 uses table t1 (a, b, c); without the guard, t1 CharDefIds panic in t0.
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?><HermitCrabInput><Language><Name>TwoTable</Name><PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech><PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech></PartsOfSpeech><CharacterDefinitionTable id="t0"><Name>Small</Name><SegmentDefinitions><SegmentDefinition id="t0a"><Representations><Representation>a</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><CharacterDefinitionTable id="t1"><Name>Large</Name><SegmentDefinitions><SegmentDefinition id="t1a"><Representations><Representation>a</Representation></Representations></SegmentDefinition><SegmentDefinition id="t1b"><Representations><Representation>b</Representation></Representations></SegmentDefinition><SegmentDefinition id="t1c"><Representations><Representation>c</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><NaturalClasses><SegmentNaturalClass id="ncA"><Name>A</Name><Segment segment="t1a" /><Segment segment="t1b" /><Segment segment="t1c" /></SegmentNaturalClass></NaturalClasses><Strata><Stratum characterDefinitionTable="t0" morphologicalRuleOrder="unordered"><Name>S0</Name><LexicalEntries>{}</LexicalEntries></Stratum><Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="cr1 cr2"><Name>S1</Name><MorphologicalRuleDefinitions>{}{}</MorphologicalRuleDefinitions><LexicalEntries>{}{}</LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#,
+        entry_xml("S0A", "posV", "a", ""),
+        compound_rule_xml("cr1", "posN", "posV", "posN", true, ""),
+        compound_rule_xml("cr2", "posN", "posV", "posN", false, ""),
+        entry_xml("HD", "posN", "b", ""),
+        entry_xml("NH", "posV", "c", ""),
+    );
+    let m = morpher(&xml);
+    // Head-first fallback with higher CharDefId "c" must not panic and still finds S1 compound.
+    assert_eq!(
+        readings(&m.parse_word("bc")),
+        BTreeSet::from(["mHD+mNH".to_string()]),
+    );
+    // Cross-table S0 root "a" is skipped cleanly rather than reinterpreted in t1.
+    assert!(readings(&m.parse_word("ba")).is_empty());
+    // Same-table S1 non-head also succeeds when S0 uses a different table.
+    assert_eq!(
+        readings(&m.parse_word("cb")),
         BTreeSet::from(["mNH+mHD".to_string()]),
     );
 }
