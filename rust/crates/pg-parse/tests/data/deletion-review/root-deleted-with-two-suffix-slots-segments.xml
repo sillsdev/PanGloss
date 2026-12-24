@@ -1,0 +1,180 @@
+<HermitCrabInput>
+<Language>
+<Name>Toy</Name>
+<PartsOfSpeech>
+<PartOfSpeech id="n">
+<Name>n</Name>
+</PartOfSpeech>
+</PartsOfSpeech>
+<CharacterDefinitionTable id="t">
+<Name>Main</Name>
+<SegmentDefinitions>
+<SegmentDefinition id="ck">
+<Representations>
+<Representation>k</Representation>
+</Representations>
+</SegmentDefinition>
+<SegmentDefinition id="ct">
+<Representations>
+<Representation>t</Representation>
+</Representations>
+</SegmentDefinition>
+<SegmentDefinition id="ca">
+<Representations>
+<Representation>a</Representation>
+</Representations>
+</SegmentDefinition>
+<SegmentDefinition id="ci">
+<Representations>
+<Representation>i</Representation>
+</Representations>
+</SegmentDefinition>
+<SegmentDefinition id="cx">
+<Representations>
+<Representation>x</Representation>
+</Representations>
+</SegmentDefinition>
+<SegmentDefinition id="cy">
+<Representations>
+<Representation>y</Representation>
+</Representations>
+</SegmentDefinition>
+<SegmentDefinition id="cz">
+<Representations>
+<Representation>z</Representation>
+</Representations>
+</SegmentDefinition>
+</SegmentDefinitions>
+</CharacterDefinitionTable>
+<NaturalClasses>
+<FeatureNaturalClass id="any">
+<Name>Any</Name>
+</FeatureNaturalClass>
+<SegmentNaturalClass id="nV">
+<Name>V</Name>
+<Segment segment="ca"/>
+<Segment segment="ci"/>
+</SegmentNaturalClass>
+<SegmentNaturalClass id="nC">
+<Name>C</Name>
+<Segment segment="ck"/>
+<Segment segment="ct"/>
+</SegmentNaturalClass>
+<SegmentNaturalClass id="nT">
+<Name>T</Name>
+<Segment segment="cx"/>
+<Segment segment="cy"/>
+<Segment segment="cz"/>
+</SegmentNaturalClass>
+</NaturalClasses>
+<PhonologicalRuleDefinitions>
+<PhonologicalRule id="p0" multipleApplicationOrder="leftToRightIterative">
+<Name>i>
+</Name>
+<PhoneticInput>
+<PhoneticSequence>
+<Segment segment="ci"/>
+</PhoneticSequence>
+</PhoneticInput>
+<PhonologicalSubrules>
+<PhonologicalSubrule>
+<PhoneticOutput>
+<PhoneticSequence>
+</PhoneticSequence>
+</PhoneticOutput>
+<Environment>
+</Environment>
+</PhonologicalSubrule>
+</PhonologicalSubrules>
+</PhonologicalRule>
+<PhonologicalRule id="p1" multipleApplicationOrder="leftToRightIterative">
+<Name>x>
+</Name>
+<PhoneticInput>
+<PhoneticSequence>
+<Segment segment="cx"/>
+</PhoneticSequence>
+</PhoneticInput>
+<PhonologicalSubrules>
+<PhonologicalSubrule>
+<PhoneticOutput>
+<PhoneticSequence>
+</PhoneticSequence>
+</PhoneticOutput>
+<Environment>
+</Environment>
+</PhonologicalSubrule>
+</PhonologicalSubrules>
+</PhonologicalRule>
+</PhonologicalRuleDefinitions>
+<Strata>
+<Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="m0 m1" phonologicalRules="p0 p1">
+<Name>S0</Name>
+<MorphologicalRuleDefinitions>
+<MorphologicalRule id="m0" multipleApplication="1">
+<Name>-it</Name>
+<MorphologicalSubrules>
+<MorphologicalSubrule id="m0s">
+<MorphologicalInput>
+<PhoneticSequence id="m0b">
+<OptionalSegmentSequence min="1" max="-1">
+<SimpleContext naturalClass="any"/>
+</OptionalSegmentSequence>
+</PhoneticSequence>
+</MorphologicalInput>
+<MorphologicalOutput>
+<CopyFromInput index="m0b"/>
+<InsertSegments>
+<PhoneticShape>it</PhoneticShape>
+</InsertSegments>
+</MorphologicalOutput>
+</MorphologicalSubrule>
+</MorphologicalSubrules>
+<MorphemeId>-it_m0</MorphemeId>
+</MorphologicalRule>
+<MorphologicalRule id="m1" multipleApplication="1">
+<Name>-xk</Name>
+<MorphologicalSubrules>
+<MorphologicalSubrule id="m1s">
+<MorphologicalInput>
+<PhoneticSequence id="m1b">
+<OptionalSegmentSequence min="1" max="-1">
+<SimpleContext naturalClass="any"/>
+</OptionalSegmentSequence>
+</PhoneticSequence>
+</MorphologicalInput>
+<MorphologicalOutput>
+<CopyFromInput index="m1b"/>
+<InsertSegments>
+<PhoneticShape>xk</PhoneticShape>
+</InsertSegments>
+</MorphologicalOutput>
+</MorphologicalSubrule>
+</MorphologicalSubrules>
+<MorphemeId>-xk_m1</MorphemeId>
+</MorphologicalRule>
+</MorphologicalRuleDefinitions>
+<AffixTemplates>
+</AffixTemplates>
+<LexicalEntries>
+<LexicalEntry id="ei" partOfSpeech="n">
+<Allomorphs>
+<Allomorph id="ai">
+<PhoneticShape>i</PhoneticShape>
+</Allomorph>
+</Allomorphs>
+<MorphemeId>i</MorphemeId>
+</LexicalEntry>
+<LexicalEntry id="eta" partOfSpeech="n">
+<Allomorphs>
+<Allomorph id="ata">
+<PhoneticShape>ta</PhoneticShape>
+</Allomorph>
+</Allomorphs>
+<MorphemeId>ta</MorphemeId>
+</LexicalEntry>
+</LexicalEntries>
+</Stratum>
+</Strata>
+</Language>
+</HermitCrabInput>
