@@ -781,7 +781,7 @@ fn analyze_with_pattern(
     // With a middle node, any node but the switches may match an optional segment a deletion restored (a context node as well as the middle node).
     let restorable = if middle_nodes > 0 { pattern_len - 2 } else { 0 };
     // Which of several matching windows synthesis swapped is not knowable from the shape, so every one is unapplied, from one snapshot per pass; a widening can open further windows, and lanes and spellings only grow, so the passes end.
-    loop {
+    'pass: loop {
         let (segs, node_of) = ms.segs(false);
         let mut pairings = Vec::new();
         for cand in match_candidates(pattern, &segs) {
@@ -803,7 +803,7 @@ fn analyze_with_pattern(
                 continue;
             }
             if !pg_fst::work::consume() {
-                break;
+                break 'pass;
             }
             let left_nodes = seg_range_to_nodes(&node_of, cand.left);
             let right_nodes = seg_range_to_nodes(&node_of, cand.right);
