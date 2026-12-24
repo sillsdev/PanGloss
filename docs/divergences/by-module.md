@@ -40,6 +40,7 @@ See `README.md` for the full status table and the kind definitions.
 | `Morpher.cs` (`GenerateWords`); `Word.cs` (`MorphologicalRuleApplied`, `ValueEquals`) | 145 |
 | `AnalysisRewriteRule.cs` (`Apply`) | 147 |
 | `Morpher.cs` (`GenerateWords(WordAnalysis)`, `PermuteRules`) | 148 |
+| `AnalysisCompoundingRule.cs` (`Apply`, non-head stratum search) | 149 |
 
 ## By Rust module
 
@@ -74,6 +75,7 @@ See `README.md` for the full status table and the kind definitions.
 | `pg-rules/src/stratum/synthesis_slots.rs` (`guided_synth`); `pg-rules/src/word.rs` (`WordKey`, `non_heads_mut`) | 145 |
 | `pg-rules/src/rewrite/analysis.rs` (`unapply_subrules`) | 147 |
 | `pg-parse/src/morpher/generate.rs` (`walk_analysis`, `settle_orders`) | 148 |
+| `pg-rules/src/morph/analysis_non_head.rs`, `analysis_compound.rs`, `affixed_non_head.rs`; `pg-parse/src/morpher/non_head_lookup.rs`, `pg-parse/src/overlay.rs`; `pg-foma/src/cascade_intersect/lex.rs` | 149 |
 | `pg-fwdata/src/parser_params.rs` (`HC/AffixRules`); `pg-grammar/src/compile/affixes.rs` (`max_apps` lookup) | 135 |
 | `pg-grammar/src/compile/chardef.rs` (`build_raw`) | 136 |
 | `pg-grammar/src/compile/strata.rs` (`create`) | 120 |
@@ -104,6 +106,7 @@ See `README.md` for the full status table and the kind definitions.
 | `pg-parse/tests/compound_member_features.rs` (`generation_keeps_rules_that_differ_only_in_output`, `generation_keeps_nested_rules_that_differ_only_in_output`); suite `edge-cases/fieldworks-compound-rules` (`ParseWord` guard only) | 145 |
 | `pg-parse/tests/subrule_rounds.rs` | 147 |
 | `pg-parse/tests/csharp_port_generation.rs`; `pg-service/tests/analysis_round_trip.rs` | 148 |
+| `pg-parse/tests/compound_stratum.rs`; `pg-foma` `non_head_sets` | 149 |
 
 ## Provisional-definition seams
 

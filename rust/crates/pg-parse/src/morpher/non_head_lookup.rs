@@ -9,7 +9,7 @@ use pg_rules::word::ResolvedRoot;
 use super::Morpher;
 use crate::root_trie::{EligibleNodes, KindNodes, RootAllomorphIndex};
 
-/// Eligibility bits for each (stratum, requirement) pair a compounding rule of that stratum asks about; empty without compounding.
+/// Eligibility bits for each (target stratum, requirement) pair a compounding rule in `>= target stratum` asks about; empty without compounding.
 pub(super) fn build_non_head_eligible(
     g: &Grammar,
     index: &RootAllomorphIndex,
@@ -27,27 +27,34 @@ pub(super) fn build_non_head_eligible(
             let required_fs = g.fs_interner.get(required);
             // The rule's own restriction, and none: the second is what a recorded parse asks for to name the splits the first drops.
             let restrictions = [rule.non_head_prod_restrictions_mpr.clone(), MprSet::EMPTY];
-            for prod in restrictions {
-                if out.contains_key(&(stratum, required, prod.clone())) {
+            for target in (0..=si).map(|j| StratumId(j as u8)) {
+                if target != stratum && g.strata[target.0 as usize].entries.is_empty() {
                     continue;
                 }
-                let mut verdict: std::collections::HashMap<LexEntryId, bool> =
-                    std::collections::HashMap::new();
-                let nodes = index.trie(stratum).eligible_nodes(&mut |le| {
-                    *verdict.entry(le).or_insert_with(|| {
-                        let entry = &g.entries[le.0 as usize];
-                        pg_featstruct::is_unifiable(required_fs, g.fs_interner.get(entry.syn_fs))
-                            && prod.compound_match(&entry.mpr)
-                    })
-                });
-                out.insert((stratum, required, prod.clone()), nodes);
+                for prod in &restrictions {
+                    if out.contains_key(&(target, required, prod.clone())) {
+                        continue;
+                    }
+                    let mut verdict: std::collections::HashMap<LexEntryId, bool> =
+                        std::collections::HashMap::new();
+                    let nodes = index.trie(target).eligible_nodes(&mut |le| {
+                        *verdict.entry(le).or_insert_with(|| {
+                            let entry = &g.entries[le.0 as usize];
+                            pg_featstruct::is_unifiable(
+                                required_fs,
+                                g.fs_interner.get(entry.syn_fs),
+                            ) && prod.compound_match(&entry.mpr)
+                        })
+                    });
+                    out.insert((target, required, prod.clone()), nodes);
+                }
             }
         }
     }
     out
 }
 
-/// The root kinds of every compounding rule that takes an affixed non-head, marked on its stratum's trie; empty when none does.
+/// The root kinds of every compounding rule that takes an affixed non-head, marked on its own and non-empty earlier strata's tries; empty when none does.
 pub(super) fn build_affixed_non_head_kinds(
     g: &Grammar,
     cache: &pg_rules::cache::RuleCache,
@@ -61,12 +68,17 @@ pub(super) fn build_affixed_non_head_kinds(
                 continue;
             };
             let mut of_entry = std::collections::HashMap::new();
-            let nodes = index.trie(stratum).kind_nodes(&mut |le: LexEntryId| {
-                *of_entry
-                    .entry(le)
-                    .or_insert_with(|| kinds.of(&g.entries[le.0 as usize]))
-            });
-            out.insert((stratum, mrid), nodes);
+            for target in (0..=si).map(|j| StratumId(j as u8)) {
+                if target != stratum && g.strata[target.0 as usize].entries.is_empty() {
+                    continue;
+                }
+                let nodes = index.trie(target).kind_nodes(&mut |le: LexEntryId| {
+                    *of_entry
+                        .entry(le)
+                        .or_insert_with(|| kinds.of(&g.entries[le.0 as usize]))
+                });
+                out.insert((target, mrid), nodes);
+            }
         }
     }
     out
@@ -164,6 +176,13 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
             stratum: st,
             search_cache: self.search_cache,
         }))
+    }
+
+    fn has_extra_roots_in(&self, st: StratumId) -> bool {
+        self.morpher
+            .overlay
+            .as_ref()
+            .is_some_and(|overlay| overlay.has_roots_in(st))
     }
 }
 

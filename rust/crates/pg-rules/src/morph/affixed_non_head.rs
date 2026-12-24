@@ -284,6 +284,7 @@ fn slot_is_left(g: &Grammar, stratum: StratumId, allowed: &Allowed, w: &Word, id
 struct Filter<'a> {
     g: &'a Grammar,
     stratum: StratumId,
+    active_strata: &'a [StratumId],
     mrid: MRuleId,
     allowed: &'a Allowed,
     plan: &'a LexiconPlan,
@@ -296,6 +297,7 @@ impl<'a> Filter<'a> {
         g: &'a Grammar,
         ctx: Option<Ctx<'a>>,
         stratum: StratumId,
+        active_strata: &'a [StratumId],
         lookup: NonHeadRootFilter<'a>,
     ) -> Option<Self> {
         let Ctx { cache, mrid } = ctx?;
@@ -304,6 +306,7 @@ impl<'a> Filter<'a> {
         cache.affixed_non_head_filter_enabled().then_some(Filter {
             g,
             stratum,
+            active_strata,
             mrid,
             allowed,
             plan: compiled,
@@ -312,8 +315,31 @@ impl<'a> Filter<'a> {
     }
 
     fn root_ends(&self, shape: &Shape, start: usize, wanted: u64) -> Option<RootEnds> {
-        self.lookup
-            .root_ends(self.stratum, self.mrid, shape, start, wanted)
+        let (&first, rest) = self.active_strata.split_first()?;
+        if !rest.is_empty() {
+            let target_table = self.g.strata[self.stratum.0 as usize].table;
+            if self
+                .active_strata
+                .iter()
+                .any(|&s| self.g.strata[s.0 as usize].table != target_table)
+            {
+                return None;
+            }
+        }
+        let mut merged = self
+            .lookup
+            .root_ends(first, self.mrid, shape, start, wanted)?;
+        for &s in rest {
+            let more = self.lookup.root_ends(s, self.mrid, shape, start, wanted)?;
+            if more.ends.len() != merged.ends.len() {
+                return None;
+            }
+            for (a, b) in merged.ends.iter_mut().zip(more.ends) {
+                *a |= b;
+            }
+            merged.all_roots &= more.all_roots;
+        }
+        Some(merged)
     }
 
     /// For each end of a slice of `shape` from its left edge, the allowed rules that can come off first in a chain of at most `depth` that reaches a root, when the slice is in `state`; `first` is the walk from the left edge when the caller has it. `None` when there is no answer.
@@ -366,10 +392,11 @@ pub(super) fn first_member_ends(
     g: &Grammar,
     ctx: Option<Ctx<'_>>,
     stratum: StratumId,
+    active_strata: &[StratumId],
     probe: &Shape,
     lookup: NonHeadRootFilter,
 ) -> Option<Rc<FirstMemberEnds>> {
-    let filter = Filter::new(g, ctx, stratum, lookup)?;
+    let filter = Filter::new(g, ctx, stratum, active_strata, lookup)?;
     let key = (filter.mrid, stratum, probe.clone());
     let memo = lookup.affixed_memo();
     if let Some(kept) = memo.and_then(|memo| memo.ends(&key)) {
@@ -572,11 +599,11 @@ fn unapply_level(
     Some(next)
 }
 
-/// Each root `filter` finds for `w`'s shape that can be the stem the chain left, as a non-head word carrying `w`'s trail. Returns the kept roots' allomorphs.
+/// Each root `filter` finds in `active_strata` for `w`'s shape that can be the stem the chain left, as a non-head word carrying `w`'s trail. Returns the kept roots' allomorphs.
 fn readings_of(
     g: &Grammar,
     rule: &CompoundingRuleDef,
-    stratum: StratumId,
+    active_strata: &[StratumId],
     w: &Word,
     filter: NonHeadRootFilter,
     out: &mut Vec<Word>,
@@ -588,20 +615,31 @@ fn readings_of(
         .flatten()
         .any(|id| !matches!(&g.mrules[id.0 as usize], MorphRuleDef::AffixProcess(def) if def.is_template_rule));
     let mut kept = Vec::new();
-    for root in filter.search(stratum, &w.shape, None) {
-        let ResolvedRoot::Grammar(allo_id, le_id) = root else {
-            continue;
-        };
-        let entry = &g.entries[le_id.0 as usize];
-        // The compounding rule's own tests of a derived member are made on the finished member in synthesis (`affixed_non_head_variants`).
-        if !stem_takes_root(g, rule, (&w.syn_fs, derived), entry) {
-            continue;
+    let multi = active_strata.len() > 1;
+    let mut seen_grammar = Vec::new();
+    for &stratum in active_strata {
+        for root in filter.search(stratum, &w.shape, None) {
+            let ResolvedRoot::Grammar(allo_id, le_id) = root else {
+                continue;
+            };
+            if multi {
+                let pair = (allo_id, le_id);
+                if seen_grammar.contains(&pair) {
+                    continue;
+                }
+                seen_grammar.push(pair);
+            }
+            let entry = &g.entries[le_id.0 as usize];
+            // The compounding rule's own tests of a derived member are made on the finished member in synthesis (`affixed_non_head_variants`).
+            if !stem_takes_root(g, rule, (&w.syn_fs, derived), entry) {
+                continue;
+            }
+            let Some(allo) = entry.allomorphs.iter().find(|a| a.id == allo_id) else {
+                continue;
+            };
+            kept.push(allo_id);
+            out.push(non_head_with_trail(g, entry, allo_id, allo, w));
         }
-        let Some(allo) = entry.allomorphs.iter().find(|a| a.id == allo_id) else {
-            continue;
-        };
-        kept.push(allo_id);
-        out.push(non_head_with_trail(g, entry, allo_id, allo, w));
     }
     kept
 }
@@ -614,6 +652,7 @@ pub(super) fn resolve_affixed_non_head(
     rule: &CompoundingRuleDef,
     ctx: Option<Ctx<'_>>,
     stratum: StratumId,
+    active_strata: &[StratumId],
     nh_shape: &Shape,
     filter: NonHeadRootFilter,
     given: Option<&IndexSet>,
@@ -637,7 +676,16 @@ pub(super) fn resolve_affixed_non_head(
             known
         }
         None => {
-            let (words, cut) = search_members(g, rule, ctx, stratum, nh_shape, filter, given);
+            let (words, cut) = search_members(
+                g,
+                rule,
+                ctx,
+                stratum,
+                active_strata,
+                nh_shape,
+                filter,
+                given,
+            );
             let words = words.into();
             let found = Members { words, cut };
             if let Some((memo, key)) = kept {
@@ -653,11 +701,13 @@ pub(super) fn resolve_affixed_non_head(
 }
 
 /// The pass itself, for `resolve_affixed_non_head`: the members, and whether a further unapplication would still have found a root.
+#[allow(clippy::too_many_arguments)]
 fn search_members(
     g: &Grammar,
     rule: &CompoundingRuleDef,
     ctx: Option<Ctx<'_>>,
     stratum: StratumId,
+    active_strata: &[StratumId],
     nh_shape: &Shape,
     filter: NonHeadRootFilter,
     given: Option<&IndexSet>,
@@ -674,7 +724,7 @@ fn search_members(
     if !chosen.contains(&true) {
         return (Vec::new(), false);
     }
-    let lexicon = Filter::new(g, ctx, stratum, filter);
+    let lexicon = Filter::new(g, ctx, stratum, active_strata, filter);
     let mut out = Vec::new();
     let mut found_roots = Vec::new();
     let mut seen: HashSet<WordKey> = HashSet::default();
@@ -702,7 +752,7 @@ fn search_members(
         for (w, _) in &next {
             if template_order_holds(g, stratum, allowed, filter, w) {
                 let before = out.len();
-                found_roots.extend(readings_of(g, rule, stratum, w, filter, &mut out));
+                found_roots.extend(readings_of(g, rule, active_strata, w, filter, &mut out));
                 // Synthesis replays the member alone before it compounds it, so one it cannot finish is dropped here, before its split costs an analysis of the head.
                 if let Some(cache) = lexicon.and(ctx).map(|ctx| ctx.cache) {
                     let found = out.split_off(before);
@@ -735,7 +785,7 @@ fn search_members(
     let cut = beyond.iter().any(|(w, _)| {
         let null_step = unchanged.contains(&w.dedup_key());
         template_order_holds(g, stratum, allowed, filter, w)
-            && readings_of(g, rule, stratum, w, filter, &mut probe)
+            && readings_of(g, rule, active_strata, w, filter, &mut probe)
                 .iter()
                 .any(|root| !null_step || !found_roots.contains(root))
     });

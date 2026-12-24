@@ -192,6 +192,12 @@ impl SuppliedRootOverlay {
         self.suppressed_official.contains(authored_id)
     }
 
+    pub(crate) fn has_roots_in(&self, stratum: StratumId) -> bool {
+        self.tries
+            .get(stratum.0 as usize)
+            .is_some_and(|trie| trie.nodes.iter().any(|node| !node.accepts.is_empty()))
+    }
+
     pub(crate) fn search(
         &self,
         grammar: &Grammar,

@@ -119,7 +119,7 @@ pub type NonHeadSets = HashMap<MRuleId, Arc<Vec<(u32, Vec<u32>)>>>;
 
 type Interned = HashMap<Vec<usize>, Arc<Vec<(u32, Vec<u32>)>>>;
 
-/// Two of `AnalysisCompoundingRule.Apply`'s three non-head tests: own stratum, and required features unify; the MPR test stays wide.
+/// Two of `AnalysisCompoundingRule.Apply`'s three non-head tests: own stratum is at or before a stratum listing the rule, and required features unify; the MPR test stays wide.
 fn non_head_admits(
     g: &Grammar,
     rule: &CompoundingRuleDef,
@@ -129,7 +129,7 @@ fn non_head_admits(
 ) -> bool {
     let entry = &g.entries[ei];
     let own = g.morphemes[entry.morpheme.0 as usize].stratum.0 as usize;
-    (strata.contains(&own) || owners[ei].iter().any(|s| strata.contains(s)))
+    (strata.iter().any(|&s| own <= s) || owners[ei].iter().any(|&o| strata.iter().any(|&s| o <= s)))
         && pg_featstruct::is_unifiable(
             g.fs_interner.get(rule.non_head_required_syn_fs),
             g.fs_interner.get(entry.syn_fs),

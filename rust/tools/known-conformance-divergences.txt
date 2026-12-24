@@ -142,3 +142,12 @@ edge-cases/underspecified-phoneme-cells-featureless
 # edge-cases/simultaneous-subrule-genuine-overlap -- the words with an `intended` row, such as `kyyy`: PanGloss parses runs of a self-overlapping simultaneous rule as those rows say (PanGloss#1544,
 # sillsdev/machine#727), except three words pending on PanGloss#1566; hc.dll does not. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
 edge-cases/simultaneous-subrule-genuine-overlap
+
+# edge-cases/null-prefix-root-initial-deletion-later-suffix, edge-cases/prefix-required-environment-after-epenthesis-later-compound,
+# and edge-cases/spelling-coverage-compound-singleton-boundary -- each has a compounding rule in stratum 1 and non-head roots in stratum 0.
+# PanGloss now searches strata 0..=k for non-head roots (PanGloss#1701, sillsdev/machine#738), finding 98 extra valid readings that hc.dll misses.
+# The cargo gate records these rows in `pangloss_expectations` (divergence 149); the C# driver cannot read them, so these IDs stay here.
+# docs/divergences/149-compound-non-head-earlier-stratum.md.
+edge-cases/null-prefix-root-initial-deletion-later-suffix
+edge-cases/prefix-required-environment-after-epenthesis-later-compound
+edge-cases/spelling-coverage-compound-singleton-boundary
