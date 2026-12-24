@@ -203,7 +203,7 @@ impl AnalysisLhs {
         material
     }
 
-    /// Whether some path through the pattern takes two one-segment constraints in a row that both unify with `star`, so one deletion star must be read twice; an unbounded run (a copied stem) never needs to, since it keeps whatever copies its neighbour leaves (`transfer::absorb_stars`).
+    /// Whether some path through the pattern takes two one-segment constraints in a row that both unify with `star`, so one deletion star must be read twice; a required unbounded run (a copied stem) counts as one reader, since the star may be all it has.
     pub(crate) fn star_repeats(&self, star: &[u64]) -> bool {
         star_repeats_in(&self.nodes, star, &mut false)
     }
@@ -242,9 +242,13 @@ fn star_repeats_in(nodes: &[CompileNode], star: &[u64], last: &mut bool) -> bool
                 max: None,
                 children,
             } => {
-                // An unbounded run is a copied part's: whatever it leaves of a star next to it, the part keeps (`transfer::absorb_stars`).
+                // A required run may be the star alone, which the constraint beside it then reads again; what it leaves of a star it keeps (`transfer::absorb_stars`).
                 if *min != 0 && !nullable(children) {
-                    *last = false;
+                    let meets = run_meets(children, star);
+                    if meets && *last {
+                        return true;
+                    }
+                    *last = meets;
                 }
             }
             CompileNode::Quantifier {
@@ -265,6 +269,17 @@ fn star_repeats_in(nodes: &[CompileNode], star: &[u64], last: &mut bool) -> bool
         }
     }
     false
+}
+
+/// Whether any constraint in `nodes` unifies with `star`.
+fn run_meets(nodes: &[CompileNode], star: &[u64]) -> bool {
+    nodes.iter().any(|node| match node {
+        CompileNode::Constraint(lanes) => flat_unifiable(star, lanes),
+        CompileNode::Group { children, .. }
+        | CompileNode::UnnamedGroup { children }
+        | CompileNode::Quantifier { children, .. } => run_meets(children, star),
+        CompileNode::Alternation(alts) => alts.iter().any(|alt| run_meets(alt, star)),
+    })
 }
 
 /// Whether `nodes` can match nothing.

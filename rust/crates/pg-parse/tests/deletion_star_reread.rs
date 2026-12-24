@@ -92,3 +92,19 @@ fn a_first_member_is_found_by_its_capture_where_two_segments_were_restored() {
 fn an_unbounded_run_reading_the_restored_segment_again_is_not_empty() {
     assert_eq!(analyses(MERGED_RUN, "t"), ["AFF0+TTT", "T", "TT", "TTT"]);
 }
+
+const TWO_SLOTS: &str = include_str!("data/deletion-star/required-slots-one-star-two-slots.xml");
+const TWO_SLOTS_AFTER_VOWEL: &str =
+    include_str!("data/deletion-star/required-slots-one-star-two-slots-after-vowel.xml");
+
+/// `a+y+xa` surfaces as `aa`: both required slots take their deleted segment from the one restored place, so the required-slot look-ahead must let one star serve both.
+#[test]
+fn two_required_slots_may_share_one_restored_place() {
+    assert_eq!(analyses(TWO_SLOTS, "aa"), ["ROOT+INNER+OUTER"]);
+}
+
+/// `t+iy+y` surfaces as `ti`: the outer slot's whole material and the end of the inner one's are restored at one place.
+#[test]
+fn an_inner_slot_may_end_at_the_restored_place_the_outer_slot_used() {
+    assert_eq!(analyses(TWO_SLOTS_AFTER_VOWEL, "ti"), ["ROOT+INNER+OUTER"]);
+}

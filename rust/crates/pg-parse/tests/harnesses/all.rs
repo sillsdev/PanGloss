@@ -61,6 +61,10 @@ mod csharp_port_metathesis;
 mod csharp_port_morpher;
 #[path = "../csharp_port_rewrite.rs"]
 mod csharp_port_rewrite;
+#[path = "../deletion_review_cases.rs"]
+mod deletion_review_cases;
+#[path = "../deletion_star_only_stem.rs"]
+mod deletion_star_only_stem;
 #[path = "../deletion_star_reread.rs"]
 mod deletion_star_reread;
 #[path = "../deletion_unapplication_pruning.rs"]
@@ -73,6 +77,10 @@ mod do_not_parse;
 mod early_root_lookup_gate;
 #[path = "../edge_prefilter_gate.rs"]
 mod edge_prefilter_gate;
+#[path = "../environment_empty_match.rs"]
+mod environment_empty_match;
+#[path = "../environment_widened_segment.rs"]
+mod environment_widened_segment;
 #[path = "../exact_analysis_fs_recall.rs"]
 mod exact_analysis_fs_recall;
 #[path = "../featureless_modify_from_input.rs"]

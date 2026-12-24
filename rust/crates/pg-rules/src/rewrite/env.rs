@@ -309,10 +309,12 @@ fn try_compile_env_impl(
     } else {
         env
     };
+    // Only analysis strips boundaries, and C# matches its environments nondeterministically: a determinized arc's negated conditions reject a segment analysis has widened.
     let bridge = PatternBridge::new(g)
         .with_table(table_id)
         .with_extra_classes(extra_classes)
-        .id_lane(id_lane);
+        .id_lane(id_lane)
+        .deterministic(!strip_boundaries);
     let bridge = if engine_target {
         bridge.strrep(true)
     } else {
@@ -507,7 +509,12 @@ pub(crate) fn left_env_match(
     }
     let slice = env_input(env, &segs[..left_end]);
     let traversal = Transduce::new(&env.fst, slice).anchored(env.anchor_start, true);
-    env_matches(env, traversal)
+    env_matches(env, traversal).or_else(|| {
+        // The traversal seeds no position beside the target, so an all-optional pattern matching nothing there is tested here.
+        (!env.anchor_start || segs[..left_end].iter().all(|s| s.optional))
+            .then(|| empty_env_match(env))
+            .flatten()
+    })
 }
 
 /// Bool projection of `left_env_match` for callers that don't need alpha-variable bindings

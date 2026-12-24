@@ -1,0 +1,198 @@
+<HermitCrabInput>
+<Language>
+<Name>Toy</Name>
+<PartsOfSpeech>
+<PartOfSpeech id="n">
+<Name>n</Name>
+</PartOfSpeech>
+</PartsOfSpeech>
+<CharacterDefinitionTable id="t">
+<Name>Main</Name>
+<SegmentDefinitions>
+<SegmentDefinition id="ck">
+<Representations>
+<Representation>k</Representation>
+</Representations>
+</SegmentDefinition>
+<SegmentDefinition id="ct">
+<Representations>
+<Representation>t</Representation>
+</Representations>
+</SegmentDefinition>
+<SegmentDefinition id="ca">
+<Representations>
+<Representation>a</Representation>
+</Representations>
+</SegmentDefinition>
+<SegmentDefinition id="ci">
+<Representations>
+<Representation>i</Representation>
+</Representations>
+</SegmentDefinition>
+<SegmentDefinition id="cx">
+<Representations>
+<Representation>x</Representation>
+</Representations>
+</SegmentDefinition>
+<SegmentDefinition id="cy">
+<Representations>
+<Representation>y</Representation>
+</Representations>
+</SegmentDefinition>
+<SegmentDefinition id="cz">
+<Representations>
+<Representation>z</Representation>
+</Representations>
+</SegmentDefinition>
+</SegmentDefinitions>
+</CharacterDefinitionTable>
+<NaturalClasses>
+<FeatureNaturalClass id="any">
+<Name>Any</Name>
+</FeatureNaturalClass>
+<SegmentNaturalClass id="nV">
+<Name>V</Name>
+<Segment segment="ca"/>
+<Segment segment="ci"/>
+</SegmentNaturalClass>
+<SegmentNaturalClass id="nC">
+<Name>C</Name>
+<Segment segment="ck"/>
+<Segment segment="ct"/>
+</SegmentNaturalClass>
+<SegmentNaturalClass id="nT">
+<Name>T</Name>
+<Segment segment="cx"/>
+<Segment segment="cy"/>
+<Segment segment="cz"/>
+</SegmentNaturalClass>
+</NaturalClasses>
+<PhonologicalRuleDefinitions>
+<PhonologicalRule id="p0" multipleApplicationOrder="leftToRightIterative">
+<Name>a>/_(V)y</Name>
+<PhoneticInput>
+<PhoneticSequence>
+<Segment segment="ca"/>
+</PhoneticSequence>
+</PhoneticInput>
+<PhonologicalSubrules>
+<PhonologicalSubrule>
+<PhoneticOutput>
+<PhoneticSequence>
+</PhoneticSequence>
+</PhoneticOutput>
+<Environment>
+<RightEnvironment>
+<PhoneticTemplate>
+<PhoneticSequence>
+<OptionalSegmentSequence min="0" max="1">
+<SimpleContext naturalClass="nV"/>
+</OptionalSegmentSequence>
+<Segment segment="cy"/>
+</PhoneticSequence>
+</PhoneticTemplate>
+</RightEnvironment>
+</Environment>
+</PhonologicalSubrule>
+</PhonologicalSubrules>
+</PhonologicalRule>
+<PhonologicalRule id="p1" multipleApplicationOrder="leftToRightIterative">
+<Name>y>
+</Name>
+<PhoneticInput>
+<PhoneticSequence>
+<Segment segment="cy"/>
+</PhoneticSequence>
+</PhoneticInput>
+<PhonologicalSubrules>
+<PhonologicalSubrule>
+<PhoneticOutput>
+<PhoneticSequence>
+</PhoneticSequence>
+</PhoneticOutput>
+<Environment>
+</Environment>
+</PhonologicalSubrule>
+</PhonologicalSubrules>
+</PhonologicalRule>
+</PhonologicalRuleDefinitions>
+<Strata>
+<Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="" phonologicalRules="p0 p1">
+<Name>S0</Name>
+<MorphologicalRuleDefinitions>
+<MorphologicalRule id="t0x0" multipleApplication="1">
+<Name>-a</Name>
+<MorphologicalSubrules>
+<MorphologicalSubrule id="t0x0s">
+<MorphologicalInput>
+<PhoneticSequence id="t0x0b">
+<OptionalSegmentSequence min="1" max="-1">
+<SimpleContext naturalClass="any"/>
+</OptionalSegmentSequence>
+</PhoneticSequence>
+</MorphologicalInput>
+<MorphologicalOutput>
+<CopyFromInput index="t0x0b"/>
+<InsertSegments>
+<PhoneticShape>a</PhoneticShape>
+</InsertSegments>
+</MorphologicalOutput>
+</MorphologicalSubrule>
+</MorphologicalSubrules>
+<MorphemeId>-a_t0x0</MorphemeId>
+</MorphologicalRule>
+<MorphologicalRule id="t1x0" multipleApplication="1">
+<Name>-ay</Name>
+<MorphologicalSubrules>
+<MorphologicalSubrule id="t1x0s">
+<MorphologicalInput>
+<PhoneticSequence id="t1x0b">
+<OptionalSegmentSequence min="1" max="-1">
+<SimpleContext naturalClass="any"/>
+</OptionalSegmentSequence>
+</PhoneticSequence>
+</MorphologicalInput>
+<MorphologicalOutput>
+<CopyFromInput index="t1x0b"/>
+<InsertSegments>
+<PhoneticShape>ay</PhoneticShape>
+</InsertSegments>
+</MorphologicalOutput>
+</MorphologicalSubrule>
+</MorphologicalSubrules>
+<MorphemeId>-ay_t1x0</MorphemeId>
+</MorphologicalRule>
+</MorphologicalRuleDefinitions>
+<AffixTemplates>
+<AffixTemplate final="true">
+<Name>T</Name>
+<Slot morphologicalRules="t0x0" optional="false">
+<Name>0</Name>
+</Slot>
+<Slot morphologicalRules="t1x0" optional="false">
+<Name>1</Name>
+</Slot>
+</AffixTemplate>
+</AffixTemplates>
+<LexicalEntries>
+<LexicalEntry id="et" partOfSpeech="n">
+<Allomorphs>
+<Allomorph id="at">
+<PhoneticShape>t</PhoneticShape>
+</Allomorph>
+</Allomorphs>
+<MorphemeId>t</MorphemeId>
+</LexicalEntry>
+<LexicalEntry id="eta" partOfSpeech="n">
+<Allomorphs>
+<Allomorph id="ata">
+<PhoneticShape>ta</PhoneticShape>
+</Allomorph>
+</Allomorphs>
+<MorphemeId>ta</MorphemeId>
+</LexicalEntry>
+</LexicalEntries>
+</Stratum>
+</Strata>
+</Language>
+</HermitCrabInput>
