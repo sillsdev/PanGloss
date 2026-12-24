@@ -2,8 +2,9 @@
 
 Kind: behavioural (finds readings hc.dll misses).
 Status: temporary: remove when the Machine change for sillsdev/machine#738 lands and the oracle pin moves past it. Upstream: sillsdev/machine#738; PanGloss #1701.
+Reference-defect rows: `edge-cases/fieldworks-compound-rules` (sillsdev/machine#738; PanGloss#1701). Each row is a temporary divergence from hc.dll; delete a case from this line when its row closes.
 
-No `Reference-defect rows:` line yet: `edge-cases/fieldworks-compound-rules` (`foberuda`) and the 17 STRATUM pair-grid cells are not yet marked as `reference-defect` rows at the pinned conformance commit. The pinned suite's `edge-cases/null-prefix-root-initial-deletion-later-suffix` (2 words), `edge-cases/prefix-required-environment-after-epenthesis-later-compound` (12 words), and `edge-cases/spelling-coverage-compound-singleton-boundary` (84 words) gain extra valid `S0` non-head compound readings under `S1` compounding rules; those 98 rows are listed in `rust/tools/oracle-conformance-known-divergences.json` (`divergence: "149"`) and the three IDs in `rust/tools/known-conformance-divergences.txt`.
+`edge-cases/fieldworks-compound-rules` (`foberuda`, default and `three-roots`) is now marked as a `reference-defect` row in the suite and passes. The pinned suite's `edge-cases/null-prefix-root-initial-deletion-later-suffix` (2 words), `edge-cases/prefix-required-environment-after-epenthesis-later-compound` (12 words), and `edge-cases/spelling-coverage-compound-singleton-boundary` (84 words) gain extra valid `S0` non-head compound readings under `S1` compounding rules; those 98 rows are listed in `rust/tools/oracle-conformance-known-divergences.json` (`divergence: "149"`) and the three IDs in `rust/tools/known-conformance-divergences.txt`.
 
 ## Decision
 

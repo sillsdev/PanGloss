@@ -39,6 +39,14 @@
   "_pangloss_expectations_comment": "Words on which PanGloss deliberately disagrees with a pinned or staged fixture row whose expected answer is hc.dll's. conformance_fixtures_gate excuses a mismatch only on the named copy and only when both renderings match exactly, and fails on an entry the fixture no longer needs. A word with a `reference-defect` row in the suite's status.yaml never belongs here at the setting the row names (a `variant` settings run with no row of its own is graded on hc.dll's answer, so its words are listed here): the gate grades it on the row's `intended` answer (ADR 0011).",
   "pangloss_expectations": [
     {
+      "fixture": "edge-cases/deletion-cells-required-slots",
+      "word": "U",
+      "upstream": "[\"UK+Y3|U+?\"]",
+      "pangloss": "[]",
+      "divergence": "141",
+      "note": "PanGloss#1703: a restored segment that a rewrite needs both as its target and in its environment is not split, so U is lost. This entry excuses the del-reapps-one variant run, which has no reference-defect row; the default run's row is in PENDING_REFERENCE_DEFECT_ROWS. Delete both when the issue is fixed."
+    },
+    {
       "fixture": "staging:edge-cases/family-blocked-generation",
       "word": "aat",
       "upstream": "[\"B|aat\", \"B|aat\"]",

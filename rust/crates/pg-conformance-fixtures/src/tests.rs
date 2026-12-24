@@ -1243,6 +1243,29 @@ fn a_malformed_or_duplicate_reference_defect_row_is_refused() {
 }
 
 #[test]
+fn wont_fix_marker_is_parsed_only_with_github_url() {
+    let yaml = r#"
+version: 1
+exceptions:
+  - case: c/x
+    word: wf
+    kind: reference-defect
+    ref: "sillsdev/machine#727"
+    reason: "Declined rule. Won't fix: https://github.com/sillsdev/machine/issues/727#issuecomment-123"
+    intended: "R0|wf"
+  - case: c/x
+    word: normal
+    kind: reference-defect
+    ref: "sillsdev/machine#649"
+    reason: "Owner said won't fix later"
+    intended: "no parse"
+"#;
+    let rows = parse_reference_defect_rows(yaml).unwrap();
+    assert!(rows[0].wont_fix);
+    assert!(!rows[1].wont_fix);
+}
+
+#[test]
 fn a_row_that_nothing_graded_is_reported() {
     let rows = parse_reference_defect_rows(STATUS_YAML).unwrap();
     let replayed: std::collections::BTreeSet<String> = [
