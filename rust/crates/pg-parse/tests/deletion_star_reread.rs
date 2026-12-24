@@ -93,6 +93,47 @@ fn an_unbounded_run_reading_the_restored_segment_again_is_not_empty() {
     assert_eq!(analyses(MERGED_RUN, "t"), ["AFF0+TTT", "T", "TT", "TTT"]);
 }
 
+/// Adding a second deletion rule that restores a different segment beside `t*` must not hide the reread of `t*`.
+#[test]
+fn an_unbounded_run_reading_the_restored_segment_again_beside_another_deletion_is_not_empty() {
+    let del_p = r#"<PhonologicalRule id="d1" multipleApplicationOrder="leftToRightIterative"><Name>d1</Name><PhoneticInput><PhoneticSequence><Segment segment="c_p"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput/><Environment><RightEnvironment><PhoneticTemplate finalBoundaryCondition="true"><PhoneticSequence/></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>"#;
+    let xml = MERGED_RUN
+        .replace(
+            "</PhonologicalRuleDefinitions>",
+            &format!("{del_p}</PhonologicalRuleDefinitions>"),
+        )
+        .replace(r#"phonologicalRules="d0""#, r#"phonologicalRules="d0 d1""#);
+    assert_ne!(xml, MERGED_RUN);
+    assert_eq!(analyses(&xml, "t"), ["AFF0+TTT", "T", "TT", "TTT"]);
+}
+
+struct NoopRecorder;
+
+impl pg_rules::observations::Recorder for NoopRecorder {
+    fn record(&self, _decision: pg_rules::observations::Decision<'_>) {}
+}
+
+#[test]
+fn observed_parse_spends_the_steps_of_an_ordinary_one_beside_two_deletions() {
+    let del_p = r#"<PhonologicalRule id="d1" multipleApplicationOrder="leftToRightIterative"><Name>d1</Name><PhoneticInput><PhoneticSequence><Segment segment="c_p"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput/><Environment><RightEnvironment><PhoneticTemplate finalBoundaryCondition="true"><PhoneticSequence/></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>"#;
+    let xml = MERGED_RUN
+        .replace(
+            "</PhonologicalRuleDefinitions>",
+            &format!("{del_p}</PhonologicalRuleDefinitions>"),
+        )
+        .replace(r#"phonologicalRules="d0""#, r#"phonologicalRules="d0 d1""#);
+    for (gxml, word) in [(&xml[..], "t"), (TWO_TARGETS, "p")] {
+        let grammar = std::sync::Arc::new(pg_grammar::load(gxml).expect("probe grammar loads"));
+        let parser = Morpher::new(grammar, usize::MAX);
+        let options = pg_parse::ParseOptions::default();
+        let plain = parser.parse_word_opts(word, &options);
+        let run = pg_parse::ParseRun::default().observer(&NoopRecorder);
+        let observed = parser.parse_word_run(word, &options, &run).0;
+        assert_eq!(plain.analyses, observed.analyses);
+        assert_eq!(plain.work_steps, observed.work_steps);
+    }
+}
+
 const TWO_SLOTS: &str = include_str!("data/deletion-star/required-slots-one-star-two-slots.xml");
 const TWO_SLOTS_AFTER_VOWEL: &str =
     include_str!("data/deletion-star/required-slots-one-star-two-slots-after-vowel.xml");
