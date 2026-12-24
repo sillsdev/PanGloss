@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use pg_grammar::chardef::CharDefKind;
 use pg_grammar::model::Grammar;
 use pg_parse::surface::is_match;
 use pg_parse::EngineConfig;
@@ -13,7 +14,15 @@ use unicode_normalization::UnicodeNormalization;
 
 /// The parse rows that do not come back, as `fixture<TAB>word<TAB>reason` lines under `#` comment lines.
 const EXCEPTIONS: &str = "tests/data/analysis-round-trip-exceptions.txt";
-const HEADER: &str = "# Affixes go on in reverse order (PanGloss #1692); other rows are another spelling, a repeated morpheme or a smaller cause.\n";
+const HEADER: &str = "\
+# Causes, for the last analysis of a row that does not come back.
+# repeated-morpheme: the word holds a morpheme twice and every generated word is shorter.
+# written-boundary: the row writes a boundary mark that generation leaves out.
+# other-word-of-the-analysis: every generated word parses back to the same analysis.
+# generated-other: a generated word does not parse back to the analysis.
+# generated-nothing: generation gives no word.
+# no-analysis-*: parse gives no analysis, so there is nothing to generate from.
+";
 
 fn send(session: &Session, request: &Value) -> Value {
     let cancel = CancelToken::new();
@@ -41,16 +50,79 @@ fn spells(grammar: &Grammar, generated: &str, word: &str) -> bool {
             .is_ok_and(|shape| is_match(table, &shape, word))
 }
 
+/// Whether some morpheme has two morph records, as a repeated affix does.
+fn holds_a_morpheme_twice(analysis: &Value) -> bool {
+    let mut seen = BTreeSet::new();
+    let occurrences = analysis["morphOccurrences"].as_array();
+    !occurrences
+        .into_iter()
+        .flatten()
+        .all(|o| seen.insert(o["morphemeId"].as_u64()))
+}
+
+fn without_boundaries(grammar: &Grammar, word: &str) -> String {
+    let surface = grammar.strata.last().expect("a grammar has a stratum");
+    let mut marks: Vec<&String> = grammar.char_tables[surface.table.0 as usize]
+        .iter()
+        .filter(|(_, c)| c.kind() == CharDefKind::Boundary)
+        .flat_map(|(_, c)| c.representations_nfd())
+        .collect();
+    marks.sort_by_key(|mark| std::cmp::Reverse(mark.len()));
+    marks
+        .into_iter()
+        .fold(nfd(word), |word, mark| word.replace(mark.as_str(), ""))
+}
+
+fn parse_verdict(session: &Session, word: &str) -> Value {
+    let request = json!({"id":"p","op":"parse","word":word,"verdict":true});
+    send(session, &request)["verdict"].take()
+}
+
+/// Whether parsing `word` gives an analysis with the morphemes and root of `analysis`.
+fn parses_back(session: &Session, word: &str, analysis: &Value) -> bool {
+    let verdict = parse_verdict(session, word);
+    verdict["structured"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|found| {
+            ["morphemeIds", "rootMorphemeIndex"]
+                .iter()
+                .all(|key| found[key] == analysis[key])
+        })
+}
+
+/// Why `analysis` of `word` generates `words` and not `word`.
+fn cause(
+    session: &Session,
+    grammar: &Grammar,
+    word: &str,
+    analysis: &Value,
+    words: &[&str],
+) -> &'static str {
+    let length = nfd(word).chars().count();
+    if holds_a_morpheme_twice(analysis) && words.iter().all(|w| nfd(w).chars().count() < length) {
+        return "repeated-morpheme";
+    }
+    if words.is_empty() {
+        return "generated-nothing";
+    }
+    let bare = without_boundaries(grammar, word);
+    if words.iter().any(|w| without_boundaries(grammar, w) == bare) {
+        "written-boundary"
+    } else if words.iter().all(|w| parses_back(session, w, analysis)) {
+        "other-word-of-the-analysis"
+    } else {
+        "generated-other"
+    }
+}
+
 /// Why `word` does not come back, or `None` when every analysis of it generates it.
 fn lost(session: &Session, grammar: &Grammar, word: &str, analyses: &mut usize) -> Option<String> {
-    let parsed = send(
-        session,
-        &json!({"id":"p","op":"parse","word":word,"verdict":true}),
-    );
-    let verdict = &parsed["verdict"];
+    let verdict = parse_verdict(session, word);
     let structured = verdict["structured"]
         .as_array()
-        .unwrap_or_else(|| panic!("{word}: {parsed}"));
+        .unwrap_or_else(|| panic!("{word}: {verdict}"));
     if structured.is_empty() {
         return Some("no-analysis".into());
     }
@@ -66,17 +138,11 @@ fn lost(session: &Session, grammar: &Grammar, word: &str, analyses: &mut usize) 
             reason = Some(format!("refused-{}", generated["reason"]));
             continue;
         };
-        if words
-            .iter()
-            .any(|w| w.as_str().is_some_and(|w| spells(grammar, w, word)))
-        {
+        let words: Vec<&str> = words.iter().filter_map(Value::as_str).collect();
+        if words.iter().any(|w| spells(grammar, w, word)) {
             continue;
         }
-        reason = Some(if words.is_empty() {
-            "generated-nothing".into()
-        } else {
-            "generated-other".into()
-        });
+        reason = Some(cause(session, grammar, word, analysis, &words).into());
     }
     reason
 }

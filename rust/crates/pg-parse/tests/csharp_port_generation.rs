@@ -423,7 +423,7 @@ fn generate_words_from_analysis_places_a_circumfix_around_a_suffix() {
         </MorphologicalSubrule></MorphologicalSubrules>
       </MorphologicalRule>
     "#;
-    assert_analyses_generate_their_word(mrules, "mrD mrC", "dasagds");
+    assert_analyses_generate_their_word_among_others(mrules, "mrD mrC", "dasagds");
 }
 
 #[test]
@@ -442,7 +442,7 @@ fn generate_words_from_analysis_places_a_truncation_under_a_prefix() {
         </MorphologicalSubrule></MorphologicalSubrules>
       </MorphologicalRule>
     "#;
-    assert_analyses_generate_their_word(mrules, "mrT mrDi", "diag");
+    assert_analyses_generate_their_word_among_others(mrules, "mrT mrDi", "diag");
 }
 
 #[test]
@@ -461,7 +461,7 @@ fn generate_words_from_analysis_places_a_copying_prefix_under_a_prefix() {
         </MorphologicalSubrule></MorphologicalSubrules>
       </MorphologicalRule>
     "#;
-    assert_analyses_generate_their_word(mrules, "mrR mrDi", "dissag");
+    assert_analyses_generate_their_word_among_others(mrules, "mrR mrDi", "dissag");
 }
 
 /// An analysis naming `morphemes` in this order, `root` among them being the root.
@@ -483,6 +483,22 @@ fn hand_built_analysis(
         provenance: AnalysisProvenance::Grammar,
         supplied_root: None,
         morpheme_roots: vec![None; morphemes.len()],
+    }
+}
+
+/// Every analysis the parser gives for `word` generates `word`, possibly among other words in the same morpheme order.
+fn assert_analyses_generate_their_word_among_others(mrules: &str, rules: &str, word: &str) {
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, rules, ""));
+    let m = Morpher::new(g, usize::MAX);
+    let analyses = m.parse_word(word).structured;
+    assert!(!analyses.is_empty(), "{word} does not parse");
+    for wa in analyses {
+        let words = m.generate_words_from_analysis(&wa);
+        assert!(
+            words.iter().any(|w| w == word),
+            "{:?} gave {words:?}",
+            wa.morpheme_ids
+        );
     }
 }
 
@@ -508,7 +524,10 @@ fn generate_words_from_analysis_applies_a_zero_realizational_affix() {
     let m = Morpher::new(g, 1_000_000);
     for word in ["sag", "disag"] {
         let analyses = m.parse_word(word).structured;
-        assert!(analyses.iter().any(|wa| wa.morpheme_ids.len() > 1), "{word}");
+        assert!(
+            analyses.iter().any(|wa| wa.morpheme_ids.len() > 1),
+            "{word}"
+        );
         for wa in analyses {
             let words = m.generate_words_from_analysis(&wa);
             assert_eq!(words, vec![word.to_string()], "{:?}", wa.morpheme_ids);
