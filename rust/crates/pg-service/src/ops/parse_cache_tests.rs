@@ -455,3 +455,176 @@ fn scripted_session_parses_each_unique_word_once_across_check_and_repeated_parse
     assert_eq!(stats.hits, (words.len() * 2) as u64);
     assert_eq!(stats.misses, words.len() as u64);
 }
+
+#[test]
+fn duplicate_analyses_keep_raw_multiplicity_in_parse_and_dedup_in_check() {
+    // Duplicate a real `ParseOutcome` so `verdict_from_outcome` dedups for `check` while `parse` bypasses the hit.
+    let session = open(TOY_XML, EngineConfig::cli());
+    let view = session.parse_view_of(0);
+    let mut outcome = view
+        .morpher
+        .parse_word_opts("milusi", &pg_parse::ParseOptions::default());
+    assert_eq!(outcome.analyses.len(), 1);
+    assert_eq!(outcome.structured.len(), 1);
+    let raw_pair = outcome.analyses[0].clone();
+    let raw_analysis = outcome.structured[0].clone();
+    outcome.analyses.push(raw_pair);
+    outcome.structured.push(raw_analysis);
+
+    let verdict = Arc::new(Session::verdict_from_outcome(
+        outcome,
+        false,
+        view.revision.clone(),
+    ));
+    assert!(verdict.had_duplicates);
+    assert_eq!(verdict.analyses.len(), 1, "check keeps deduped verdict");
+    assert_eq!(verdict.structured.len(), 1);
+    session.cache_verdict_of(0, "milusi", verdict);
+    assert_eq!(session.cached_verdicts(), 1);
+
+    let checked = session.check_word(
+        "milusi",
+        &CallCtx {
+            cancel: &CancelToken::new(),
+            marks: None,
+        },
+    );
+    assert!(checked.had_duplicates);
+    assert_eq!(checked.analyses.len(), 1);
+    assert_eq!(session.parse_runs(), 0, "check reuses cached verdict");
+
+    let (_, parsed) = parse_analyses(&session, "milusi", json!({}));
+    assert_eq!(parsed["status"], "ok", "{parsed}");
+    assert_eq!(
+        session.parse_runs(),
+        1,
+        "parse bypasses a cached had_duplicates entry"
+    );
+    let (_, parsed_again) = parse_analyses(&session, "milusi", json!({}));
+    assert_eq!(parsed_again["status"], "ok", "{parsed_again}");
+    assert_eq!(
+        session.parse_runs(),
+        2,
+        "repeat parse keeps bypassing cached had_duplicates entry"
+    );
+}
+
+#[test]
+fn max_work_equality_and_mem_bounds_bypass_cache_and_mem_caps_or_cancel_are_not_cached() {
+    // Requesting `maxWork == hit.work_steps` must bypass the cache instead of serving cached `ok`.
+    let session = open(TOY_XML, EngineConfig::cli());
+    let (_, warm) = parse_analyses(&session, "milusi", json!({}));
+    assert_eq!(warm["status"], "ok", "{warm}");
+    let steps = warm["workSteps"].as_u64().unwrap();
+    assert_eq!(session.parse_runs(), 1);
+    assert_eq!(session.cached_verdicts(), 1);
+
+    let (_, exact) = parse_analyses(&session, "milusi", json!({"maxWork": steps}));
+    assert_eq!(exact["status"], "ok", "{exact}");
+    assert_eq!(
+        session.parse_runs(),
+        2,
+        "maxWork == hit.work_steps bypasses the cache"
+    );
+
+    // `maxMemMib` must bypass a cached hit even when the cached verdict finished.
+    let mem_session = open(
+        TOY_XML,
+        EngineConfig::cli().with_word_mem_cap(Some(8 * 1024 * 1024)),
+    );
+    let _ = check_words(&mem_session, &["milusi"]);
+    assert_eq!(mem_session.parse_runs(), 1);
+    let (_, mem_res) = parse_analyses(&mem_session, "milusi", json!({"maxMemMib": 1}));
+    assert_eq!(mem_res["status"], "MEMCAP", "{mem_res}");
+    assert_eq!(
+        mem_session.parse_runs(),
+        2,
+        "maxMemMib bypasses the cached hit"
+    );
+
+    // `word_mem_capped` stop must never be stored in the cache.
+    let tiny_mem = open(TOY_XML, EngineConfig::cli().with_word_mem_cap(Some(1)));
+    let (_, word_mem) = parse_analyses(&tiny_mem, "milusi", json!({}));
+    assert_eq!(word_mem["status"], "MEMCAP", "{word_mem}");
+    assert_eq!(tiny_mem.cached_verdicts(), 0, "word_mem_capped not cached");
+
+    // `capture_capped` stop must never be stored in the cache.
+    let tiny_cap = open(TOY_XML, EngineConfig::cli().with_capture_cap(Some(1)));
+    let (_, cap_res) = parse_analyses(&tiny_cap, "milusi", json!({}));
+    assert_eq!(cap_res["status"], "MEMCAP", "{cap_res}");
+    assert_eq!(tiny_cap.cached_verdicts(), 0, "capture_capped not cached");
+
+    // Pre-cancelled `parse` must never store a verdict.
+    let cancel_session = open(TOY_XML, EngineConfig::cli());
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let req =
+        Request::from_value(json!({"id": "p", "op": "parse", "word": "milusi", "analyses": true}))
+            .unwrap();
+    let resp = crate::handle(
+        &cancel_session,
+        req,
+        &CallCtx {
+            cancel: &cancel,
+            marks: None,
+        },
+    );
+    let val = serde_json::to_value(&resp).unwrap();
+    assert_eq!(val["status"], "CANCELLED", "{val}");
+    assert_eq!(cancel_session.cached_verdicts(), 0, "cancelled not cached");
+}
+
+#[test]
+fn multi_slot_sessions_isolate_shared_parse_and_check_cache() {
+    let other_xml = TOY_XML.replace(
+        "<PhoneticShape>milu</PhoneticShape>",
+        "<PhoneticShape>pala</PhoneticShape>",
+    );
+    let g0 = Arc::new(pg_grammar::load(TOY_XML).unwrap());
+    let g1 = Arc::new(pg_grammar::load(&other_xml).unwrap());
+    let session = Session::open_multi(vec![
+        crate::GrammarInput {
+            grammar: g0,
+            source: GrammarSource {
+                semantic_hash: "00".repeat(32),
+                writing_system_digest: None,
+            },
+            config: EngineConfig::cli(),
+            report: LoadReport::default(),
+            language_override: Some("en".into()),
+        },
+        crate::GrammarInput {
+            grammar: g1,
+            source: GrammarSource {
+                semantic_hash: "11".repeat(32),
+                writing_system_digest: None,
+            },
+            config: EngineConfig::cli(),
+            report: LoadReport::default(),
+            language_override: Some("fr".into()),
+        },
+    ])
+    .expect("multi-slot session opens");
+
+    let checked_en = call_json(
+        &session,
+        json!({"id": "c0", "op": "check", "languages": ["en"], "checks": [{"word": "milusi"}]}),
+    )
+    .1;
+    assert_eq!(checked_en["results"][0]["status"], "accepted");
+    assert_eq!(session.parse_runs(), 1);
+
+    let (_, parsed_en) = parse_analyses(&session, "milusi", json!({"language": "en"}));
+    assert_eq!(session.parse_runs(), 1, "slot 0 parse hits slot 0 cache");
+    assert_ne!(parsed_en["result"], "milusi\t-\n");
+
+    let (_, parsed_fr) = parse_analyses(&session, "milusi", json!({"language": "fr"}));
+    assert_eq!(session.parse_runs(), 2, "slot 1 misses slot 0 cache");
+    assert_eq!(
+        parsed_fr["result"], "milusi\t-\n",
+        "slot 1 returns its own verdict"
+    );
+    let (_, parsed_fr_again) = parse_analyses(&session, "milusi", json!({"language": "fr"}));
+    assert_eq!(session.parse_runs(), 2, "slot 1 repeat hits slot 1 cache");
+    assert_eq!(parsed_fr_again["result"], "milusi\t-\n");
+}

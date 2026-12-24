@@ -168,7 +168,6 @@ impl Session {
     /// Builds a [`WordVerdict`] from one `parse_word_run` outcome with `check`'s dedup semantics,
     /// recording `work_steps` and whether any duplicate analysis was dropped (`had_duplicates`).
     pub(crate) fn verdict_from_outcome(
-        &self,
         normal: pg_parse::ParseOutcome,
         cancelled: bool,
         revision: Revision,
@@ -260,8 +259,11 @@ impl Session {
         let (normal, _) = view
             .morpher
             .parse_word_run(word, &ParseOptions::default(), &run);
-        let verdict =
-            Arc::new(self.verdict_from_outcome(normal, budget.cancelled(), revision.clone()));
+        let verdict = Arc::new(Self::verdict_from_outcome(
+            normal,
+            budget.cancelled(),
+            revision.clone(),
+        ));
         let stopped_by_request = bounds.names_a_bound() && verdict.stopped();
         if !verdict.timed_out && !verdict.cancelled && !stopped_by_request {
             self.cache_verdict_of(slot_idx, word, Arc::clone(&verdict));
