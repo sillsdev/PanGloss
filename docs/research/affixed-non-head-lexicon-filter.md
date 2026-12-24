@@ -53,11 +53,11 @@ Work steps against the same engine without the four parts. "Off" has no option s
 
 | list | off | inflect before | inflect after | derive before | derive after |
 |---|---|---|---|---|---|
-| large suffixing grammar, one noun compound rule, 100 words | 28.2M | 65.8M | 27.7M | 257.6M | 27.7M |
-| the same, 500 words | 246.8M | 554.2M | 243.6M | 2,261.4M | 243.6M |
+| large suffixing grammar, one noun compound rule, 100 words | 28.39M | 34.21M | 27.88M | 35.85M | 27.88M |
 | invented right-headed grammar with genitive classes, 500 words | 1.28M | 4.36M | 1.54M | 2.82M | 1.34M |
 | small fusional grammar (143 roots, 21 phonological rules), whole noun template opened, both compound rules, 582 words | 6.72M | 658.8M | 8.04M | - | - |
-| the same grammar, 60 words chosen for compounds | 5.75M | 129.2M | 7.81M | - | - |
+| the same grammar, 60 words chosen for compounds | 5.75M | 129.2M | 7.82M | - | - |
+| the same grammar, 11 further words chosen for compounds | 1.01M | 196.7M | 3.44M | - | - |
 
 In the invented grammar 116 words gain readings from inflect. The other 384 cost 1.03 times the off figure. The gain is therefore the price of the new readings, not of the search for them. The first line is below the off figure because the memo also saves repeated walks for bare first members.
 
