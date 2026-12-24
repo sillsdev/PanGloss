@@ -117,6 +117,31 @@ fn a_very_large_multiple_application_count_finishes() {
     assert_eq!(analyses(&huge, "sag"), ["ROOT"]);
 }
 
+/// An affix rule past FieldWorks' 10-application ceiling under an observer matches a plain parse.
+#[test]
+fn a_very_large_multiple_application_count_under_observer_matches_plain() {
+    for xml in [
+        AFFIX_COPY_9.replace(
+            r#"multipleApplication="9""#,
+            r#"multipleApplication="60000""#,
+        ),
+        COMPOUND_COPY_9.replace(
+            r#"multipleApplication="9""#,
+            r#"multipleApplication="60000""#,
+        ),
+    ] {
+        let grammar = std::sync::Arc::new(pg_grammar::load(&xml).expect("probe grammar loads"));
+        let parser = Morpher::new(grammar, usize::MAX);
+        let options = ParseOptions::default();
+        let plain = parser.parse_word_opts("sag", &options);
+        let run = ParseRun::default().observer(&Listener);
+        let observed = parser.parse_word_run("sag", &options, &run).0;
+        assert_eq!(plain.analyses, observed.analyses);
+        assert_eq!(plain.work_steps, observed.work_steps);
+        assert!(!plain.capped);
+    }
+}
+
 struct Listener;
 
 impl Recorder for Listener {

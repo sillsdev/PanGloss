@@ -162,7 +162,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 .is_some_and(|a| !slot.rules.iter().any(|id| a[id.0 as usize]))
     }
 
-    /// The order-independent state key for `w` (`AnalyzerConfig::merge_equivalent`'s fold key), with each rule's count saturated at its `max_apps` -- the only reader compares `count >= max_apps`, so counts above it are behaviorally identical (C# does not saturate, `AnalysisStateKey.cs:14-34` -- deliberate divergence).
+    /// The order-independent state key for `w` (`AnalyzerConfig::merge_equivalent`'s fold key), with each rule's count saturated at its `max_apps` -- readers compare `count >= max_apps` (and, for affix rules, `count >= FIELDWORKS_MAX_APPLICATIONS` when `max_apps` exceeds it), so counts above `max_apps` are behaviorally identical (C# does not saturate, `AnalysisStateKey.cs:14-34` -- deliberate divergence).
     fn state_key(&self, w: &Word) -> AnalysisStateKey {
         crate::analysis_state_key::key_of(w, &|id| self.max_apps(id))
     }
@@ -268,7 +268,8 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             return Vec::new();
         }
         // Once unapplied on `w`'s trail `max_apps` times, skipped for this candidate; outside `tick()`.
-        if w.trail.count_of(id) >= u32::from(rule.max_apps()) {
+        let prior_apps = w.trail.count_of(id);
+        if prior_apps >= u32::from(rule.max_apps()) {
             return Vec::new();
         }
         // Synthesis rejects this pair at the outer rule's feature gate for every root (pair_gate.rs).
@@ -387,8 +388,10 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             self.cut(w);
             return Vec::new();
         }
-        // Past FieldWorks' own ceiling a no-op is not repeated, or a huge `multipleApplication` exhausts the stack.
-        if w.trail.count_of(id) >= FIELDWORKS_MAX_APPLICATIONS {
+        // Past FieldWorks' own ceiling a no-op affix rule is not repeated, or a huge `multipleApplication` exhausts the stack.
+        if matches!(rule, MorphRuleDef::AffixProcess(_))
+            && prior_apps >= FIELDWORKS_MAX_APPLICATIONS
+        {
             outs.retain(|o| o.shape != w.shape || o.syn_fs != w.syn_fs);
         }
         // PORT-CORRESPONDENCE: `AnalysisAffixProcessRule` leaves `FinalTemplateState` alone for a clitic rule, in a template slot or not.
