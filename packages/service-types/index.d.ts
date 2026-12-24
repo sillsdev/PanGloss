@@ -90,7 +90,7 @@ export type Request =
   | {
       /**
        * `{revision, analysis}`: generate the words of one structured analysis that `parse` with `verdict` gave, with
-       * that verdict's revision. Exclusive with `request` and with every other field but `language` and `grammarId`.
+       * that verdict's revision. Exclusive with `request` and with every other field but `language`, `grammarId` and `wordTimeoutMs`.
        */
       analysis?: {
         analysis: {};
@@ -1195,6 +1195,20 @@ export type StopReason =
   | "classes_capped"
   | "stage";
 /**
+ * What a check concludes. The vocabulary is the resident `check` op's (#911): a word verdict produces `accepted`,
+ * `misspelled` and `incomplete`; the others describe a span or a text, and are the vocabulary's, not this module's.
+ */
+export type Status =
+  | "accepted"
+  | "misspelled"
+  | "unknown-language"
+  | "mixed"
+  | "incomplete"
+  | "skipped"
+  | "wrong-script"
+  | "ignored"
+  | "other-script";
+/**
  * The answer to `generate`: the seeds of a `request`, or the words of an `analysis`.
  */
 export type GenerateReply = GenerateAnswer | AnalysisWords;
@@ -1245,20 +1259,6 @@ export type NonWordRuleId =
  * Which kind of resource answered a check: the language's one spelling source.
  */
 export type Source = "grammar" | "dictionary" | "fieldworks" | "wordlist" | "policy";
-/**
- * What a check concludes. The vocabulary is the resident `check` op's (#911): a word verdict produces `accepted`,
- * `misspelled` and `incomplete`; the others describe a span or a text, and are the vocabulary's, not this module's.
- */
-export type Status =
-  | "accepted"
-  | "misspelled"
-  | "unknown-language"
-  | "mixed"
-  | "incomplete"
-  | "skipped"
-  | "wrong-script"
-  | "ignored"
-  | "other-script";
 /**
  * How a sentence's winning language was selected when `assumed` and `explicit` are both `false`.
  */
@@ -2141,7 +2141,7 @@ export interface VerdictAnswer {
     guessed: boolean;
     invalidShape: boolean;
     revision: string;
-    status: string;
+    status: Status;
     structured: {}[];
     timedOut: boolean;
     wordMemCapped: boolean;
@@ -2255,10 +2255,15 @@ export interface AnalysisWords {
    */
   analysis: {};
   /**
-   * `notAssessed`: the synthesis does not say whether a limit cut the words short.
+   * `false` when a cancel, the deadline or a generation limit stopped the synthesis: `words` then holds only those found first.
+   */
+  complete: boolean;
+  /**
+   * `notAssessed`: `complete` does not say there is no other word of this analysis.
    */
   completion: "notAssessed";
   revision: string;
+  stopReason?: StopReason | null;
   words: string[];
 }
 /**

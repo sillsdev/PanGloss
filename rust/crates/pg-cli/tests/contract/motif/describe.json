@@ -1810,6 +1810,8 @@
                   "revision",
                   "analysis",
                   "words",
+                  "complete",
+                  "stopReason",
                   "completion"
                 ],
                 "batch": {
@@ -1882,7 +1884,7 @@
                   "rule"
                 ],
                 "requestFields": {
-                  "analysis": "{revision, analysis}: one structured analysis of parse verdict and that verdict's revision; the answer is revision, analysis, words and completion. Exclusive with request and with every other field but language and grammarId, and takes no bounds; a cancel does not stop it. A lexicon that has moved on is revision_conflict",
+                  "analysis": "{revision, analysis}: one structured analysis of parse verdict and that verdict's revision; the answer is revision, analysis, words, complete, stopReason and completion. Exclusive with request and with every other field but language, grammarId and wordTimeoutMs; a cancel or the deadline stops it between affix orders and the answer is then complete false with its stopReason. A lexicon that has moved on is revision_conflict",
                   "attestedWords": "array of strings; each surface then carries attested, true when its NFD form is in the list",
                   "attestedWordsFile": "path to a word list, one word per line; as attestedWords. At most one of the two",
                   "grammarId": "target grammar by ready.grammars[].grammarId (exact); exclusive with language; required when the session holds more than one grammar",

@@ -431,17 +431,7 @@ impl Morpher {
             self.generate_analysis_with_runtime_non_heads(wa, root_idx, stop, words, cut);
             return;
         }
-        let resolve_side = |ids: &[u32]| -> Option<Vec<GenMorpheme>> {
-            ids.iter()
-                .map(|&id| resolve_other(g, MorphemeId(id)))
-                .collect()
-        };
-        // `left` resolves outermost-prefix-first, but the interleaving walk requires root-outward order, hence the reversal below.
-        let Some(mut left) = resolve_side(&wa.morpheme_ids[..root_idx]) else {
-            return;
-        };
-        left.reverse();
-        let Some(right) = resolve_side(&wa.morpheme_ids[root_idx + 1..]) else {
+        let Some((left, right)) = self.analysis_sides(wa, root_idx) else {
             return;
         };
 
@@ -486,6 +476,23 @@ impl Morpher {
             }
             true
         });
+    }
+
+    /// The prefix and suffix sides in the order the interleaving walk queues them; `None` when a morpheme does not resolve.
+    fn analysis_sides(
+        &self,
+        wa: &WordAnalysis,
+        root_idx: usize,
+    ) -> Option<(Vec<GenMorpheme>, Vec<GenMorpheme>)> {
+        let resolve_side = |ids: &[u32]| -> Option<Vec<GenMorpheme>> {
+            ids.iter()
+                .map(|&id| resolve_other(&self.g, MorphemeId(id)))
+                .collect()
+        };
+        // `left` is stored outermost-prefix-first and the walk takes it root-outward, hence the reversal.
+        let mut left = resolve_side(&wa.morpheme_ids[..root_idx])?;
+        left.reverse();
+        Some((left, resolve_side(&wa.morpheme_ids[root_idx + 1..])?))
     }
 
     /// One seed's synthesis under the generation cap and the request's `stop`.

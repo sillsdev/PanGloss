@@ -1,3 +1,4 @@
+# Affixes go on in reverse order (PanGloss #1692); other rows are another spelling, a repeated morpheme or a smaller cause.
 machine:edge-cases/affix-multiple-application	katelel	generated-other
 machine:edge-cases/affix-multiple-application	katelish	generated-other
 machine:edge-cases/affix-multiple-application	katishel	generated-other

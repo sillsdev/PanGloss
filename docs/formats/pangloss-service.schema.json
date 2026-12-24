@@ -107,8 +107,12 @@
           "description": "The analysis the words were generated from, with each supplied root as the lexicon holds it.",
           "type": "object"
         },
+        "complete": {
+          "description": "`false` when a cancel, the deadline or a generation limit stopped the synthesis: `words` then holds only those found first.",
+          "type": "boolean"
+        },
         "completion": {
-          "description": "`notAssessed`: the synthesis does not say whether a limit cut the words short.",
+          "description": "`notAssessed`: `complete` does not say there is no other word of this analysis.",
           "enum": [
             "notAssessed"
           ],
@@ -116,6 +120,16 @@
         },
         "revision": {
           "type": "string"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "words": {
           "items": {
@@ -128,6 +142,7 @@
         "revision",
         "analysis",
         "words",
+        "complete",
         "completion"
       ],
       "type": "object"
@@ -4901,7 +4916,7 @@
             "analysis": {
               "additionalProperties": false,
               "default": null,
-              "description": "`{revision, analysis}`: generate the words of one structured analysis that `parse` with `verdict` gave, with\nthat verdict's revision. Exclusive with `request` and with every other field but `language` and `grammarId`.",
+              "description": "`{revision, analysis}`: generate the words of one structured analysis that `parse` with `verdict` gave, with\nthat verdict's revision. Exclusive with `request` and with every other field but `language`, `grammarId` and `wordTimeoutMs`.",
               "properties": {
                 "analysis": {
                   "type": "object"
@@ -9497,7 +9512,7 @@
               "type": "string"
             },
             "status": {
-              "type": "string"
+              "$ref": "#/definitions/Status"
             },
             "structured": {
               "items": {

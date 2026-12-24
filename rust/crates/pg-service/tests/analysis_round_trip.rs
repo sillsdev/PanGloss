@@ -8,8 +8,9 @@ use pg_service::{CallCtx, CancelToken, GrammarSource, LoadReport, Session};
 use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
 
-/// The parse rows that do not come back, as `fixture<TAB>word<TAB>reason` lines; why they do not is not known yet.
+/// The parse rows that do not come back, as `fixture<TAB>word<TAB>reason` lines under `#` comment lines.
 const EXCEPTIONS: &str = "tests/data/analysis-round-trip-exceptions.txt";
+const HEADER: &str = "# Affixes go on in reverse order (PanGloss #1692); other rows are another spelling, a repeated morpheme or a smaller cause.\n";
 
 fn send(session: &Session, request: &Value) -> Value {
     let cancel = CancelToken::new();
@@ -124,11 +125,16 @@ fn every_parse_row_comes_back_through_generate() {
     assert!(rows > 0);
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(EXCEPTIONS);
     if std::env::var_os("PANGLOSS_WRITE_ROUND_TRIP").is_some() {
-        let text: String = found.iter().map(|line| format!("{line}\n")).collect();
+        let rows: String = found.iter().map(|line| format!("{line}\n")).collect();
+        let text = format!("{HEADER}{rows}");
         std::fs::write(&path, text).expect("the list writes");
     }
     let text = std::fs::read_to_string(&path).expect("the exception list reads");
-    let listed: BTreeSet<String> = text.lines().map(str::to_string).collect();
+    let listed: BTreeSet<String> = text
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(str::to_string)
+        .collect();
     let joined: Vec<&String> = found.difference(&listed).collect();
     let left: Vec<&String> = listed.difference(&found).collect();
     assert!(

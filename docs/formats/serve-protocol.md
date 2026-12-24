@@ -228,7 +228,7 @@ Without `trace` a surface is `{surface, derivations}` (plus `attested` when a li
 - The synthesis tries the orders of the prefixes and suffixes one at a time, and their number grows fast with the analysis. A `cancel` or the deadline (`wordTimeoutMs`, else the server's `--word-timeout-ms`) stops it: `complete: false`, `stopReason` `cancelled` or `deadline`, and `words` holds only those found first. `work_limit` and `seed_product_exceeds_budget` say the same of the generation cap.
 - `analysis` is exclusive with `request`, `trace`, `maxSeeds`, `maxTraceSteps`, `attestedWords` and `attestedWordsFile`, and takes no `maxWork` or `maxMemMib`: each is `bad_request`. `language` and `grammarId` choose the grammar as usual.
 - A lexicon that has moved on is `revision_conflict`. Any other refusal of the analysis is `bad_request` with the member `reason`: `invalid_analysis`, `invalid_mpr_id`, `invalid_supplied_root` or `unsupported_guessed_generation`.
-- A word does not always come back from its own analysis: the generation can give another order of the same morphemes, or nothing. This happens for 1480 of the 3331 conformance parse rows, and why is not known yet.
+- A word does not always come back from its own analysis: the generation can give another order of the same morphemes, or nothing. This happens for 1480 of the 3331 conformance parse rows, mostly because affixes go on in reverse order (PanGloss #1692), another spelling of the same shape comes out, or the analysis lists a repeated morpheme once.
 
 ## Op `inventory`: the grammar's natural classes and features
 
