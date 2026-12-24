@@ -59,7 +59,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 
 | Idea | Status | Target blowup | Issues | Entry |
 |---|---|---|---|---|
-| compound-rows | in-progress | a compounding rule searching an equal shape again within one word | #1685; sillsdev/machine#653 | [entry](#compound-rows) |
+| compound-rows | landed (#1693) | a compounding rule searching an equal shape again within one word | #1685; sillsdev/machine#653 | [entry](#compound-rows) |
 | affixed-non-head-filter | in-progress | every allowed affix tried on every compound split, twice over, in a grammar that sets a before-compounding option | #934 | [entry](#affixed-non-head-filter) |
 | screen-first-batch | in-progress (#1553, `batch --screen-first`, opt-in; measured: user CPU on 5,000 words down 43% on sme, 18% on tam, 8% on swh; Linux, provisional) | a full parse of words the grammar cannot parse | PanGloss #1553 | [entry](#screen-first-batch) |
 | query-one-pass-marks | idea (the read-out exists, #1437; its cost on real grammars is not measured) | one marked chain per query and word in `screen --query` | PanGloss #739 | [entry](#query-one-pass-marks) |
@@ -1054,14 +1054,15 @@ Not a dead end, listed so nobody re-proposes it: shape graph, shape and feature-
 - **Next step:** none; lever 3 is [one-pass-wildcard-synthesis](#one-pass-wildcard-synthesis), approved.
 
 ## compound-rows
-- **Status:** in-progress (measured, built, waits for review).
+- **Status:** landed (#1693).
 - **Idea:** within one word, keep the splits a compounding rule found on a shape and read them when the same rule meets an equal shape.
 - **Blowup it targets:** on North Sámi, most compound-rule attempts repeat a shape the rule has already split in that word.
 - **Where in PanGloss:** `pg-rules/src/morph/split_memo.rs`, `analysis_compound.rs`. In C#: `AnalysisCompoundingRule.Apply` (sillsdev/machine#653).
 - **Parity risk:** none intended; it drops no branch. Readings are compared with the switch off by `pg-parse/tests/compound_rows_gate.rs`.
 - **Memo/cache?** yes, approved (standing approval 2026-12-21, exception 7 in `docs/development/memoization-exceptions.md`). The row for [compounding-rows-with-filter-key](#compounding-rows-with-filter-key) is the shape-graph form of this; here the lexicon filter is fixed for the parse that owns the memo, so it needs no key part.
 - **Issues:** sillsdev/PanGloss#1685.
-- **Next step:** land; then measure the rule mask (affix and compound rules that found nothing on a shape) on top.
+- **Open gap:** no conformance fixture makes two parent paths share a row. The three-stem compounds added to `fieldworks-compound-rules` in fpc a6daf2f, newer than the `conformance.commit` pin, read the same with rows on and off but reuse none. Seven of the 35 grammars with a compounding rule at the pin reuse rows by chance of their rules.
+- **Next step:** measure the rule mask (affix and compound rules that found nothing on a shape) on top.
 
 ## affixed-non-head-filter
 - **Status:** in-progress (measured, built, waits for review with #934).

@@ -233,7 +233,9 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
         let Some(row) = row else {
             return Vec::new();
         };
-        if recorder.is_none() && mstats.is_none() && !word.collect_partials() {
+        let observed = recorder.is_some() || mstats.is_some() || word.collect_partials();
+        // A row whose payment reached the cap is returned as it is: no search can run past the cap.
+        if !observed || pg_fst::work::stopped() {
             return row
                 .iter()
                 .map(|(shape, member)| {

@@ -103,7 +103,7 @@ impl SplitMemo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pg_shape::ShapeBuilder;
+    use pg_shape::{CdBits, CdSet, NodeFlags, ShapeBuilder};
 
     fn word(n: u32) -> Word {
         let mut builder = ShapeBuilder::new();
@@ -111,6 +111,51 @@ mod tests {
             builder.push_segment((n >> bit) & 1);
         }
         Word::new(builder.finish(), StratumId(0))
+    }
+
+    /// One unspecified segment over `set`, changed by `mark`.
+    fn marked(set: CdSet, mark: impl FnOnce(&mut ShapeBuilder, usize)) -> Word {
+        let mut builder = ShapeBuilder::new();
+        builder.push_segment_with_lanes_and_set(&[], set);
+        let node = builder.len() - 1;
+        mark(&mut builder, node);
+        Word::new(builder.finish(), StratumId(0))
+    }
+
+    #[test]
+    fn a_shape_that_differs_in_one_mark_misses() {
+        let set = || CdSet::Members(CdBits::from_ids([1]));
+        let plain = marked(set(), |_, _| {});
+        let memo = SplitMemo::default();
+        let mut split = plain.clone();
+        split.non_head_unapplied(word(1));
+        memo.keep(MRuleId(0), &plain, std::slice::from_ref(&split));
+        assert!(memo.get(MRuleId(0), &plain).is_some());
+
+        let flag = |bit| marked(set(), move |b, _| b.set_last_flags(bit));
+        let others = [
+            ("optional", flag(NodeFlags::OPTIONAL)),
+            ("iterative", flag(NodeFlags::ITERATIVE)),
+            ("pinned", flag(NodeFlags::PINNED)),
+            (
+                "segment set",
+                marked(CdSet::Members(CdBits::from_ids([2])), |_, _| {}),
+            ),
+            (
+                "rewrite mark",
+                marked(set(), |b, node| b.set_generated_full(node, &[0])),
+            ),
+            (
+                "variable mark",
+                marked(set(), |b, node| b.set_unresolved_variables(node, &[0])),
+            ),
+        ];
+        let hit: Vec<&str> = others
+            .iter()
+            .filter(|(_, other)| memo.get(MRuleId(0), other).is_some())
+            .map(|(name, _)| *name)
+            .collect();
+        assert!(hit.is_empty(), "read the row of another shape: {hit:?}");
     }
 
     #[test]
