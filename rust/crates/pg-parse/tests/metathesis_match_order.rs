@@ -1,4 +1,4 @@
-//! Iterative metathesis matches where C# HermitCrab (Machine 1ddef2bd) matches: each search resumes past the previous match, and at one start the furthest match wins. Expected analyses are C# replays of each grammar, except the skipped-optional cases and `asps`, which are forward generation (hc.dll `GenerateWords`, docs/divergences/evidence/132): the matcher of hc.dll keeps one pairing of a skipped node, whichever the direction, and PanGloss keeps every pairing that synthesises (divergence 132).
+//! Iterative metathesis synthesis matches where C# HermitCrab (Machine 1ddef2bd) matches: each search resumes past the previous match, and at one start the furthest match wins. Analysis unapplies every match. Expected analyses are C# replays of each grammar, except the skipped-optional cases and `asps`, which are forward generation (hc.dll `GenerateWords`, docs/divergences/evidence/132): the matcher of hc.dll keeps one pairing of a skipped node, whichever the direction, and PanGloss keeps every pairing that synthesises (divergence 132).
 
 use pg_parse::Morpher;
 use std::collections::BTreeSet;
@@ -17,14 +17,14 @@ fn set(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|s| s.to_string()).collect()
 }
 
-/// `IterativePhonologicalPatternRule.Apply` resumes the search past the node that ended the last match, so analysis never unions a switch the previous match covered (#389).
+/// Synthesis resumes past the node that ended the last match, as `IterativePhonologicalPatternRule.Apply` does (#389). Analysis unapplies every match, so it also gives `PR0+R2` for `sasasa`, which hc.dll generates and its parser misses (divergence 146). `tsta+tatap` swaps twice across morphs: hc.dll does so for the same sounds in one root, but swaps once in the derived word, whose morph annotations the first swap has tangled (divergence 133, sillsdev/machine#650).
 #[test]
 fn metathesis_resumes_past_the_previous_match() {
     for (xml, word, expected) in [
         (
             include_str!("data/metathesis-match-order/resume-v12-157.xml"),
             "sasasa",
-            &[][..],
+            &["PR0+R2"][..],
         ),
         (
             include_str!("data/metathesis-match-order/resume-v12-157.xml"),
@@ -34,7 +34,7 @@ fn metathesis_resumes_past_the_previous_match() {
         (
             include_str!("data/metathesis-match-order/resume-u11-021.xml"),
             "tsta+tatap",
-            &[][..],
+            &["CI2+PR1+R0"][..],
         ),
         (
             include_str!("data/metathesis-match-order/resume-u11-021.xml"),

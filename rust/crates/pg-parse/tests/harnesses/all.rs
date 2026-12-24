@@ -123,6 +123,8 @@ mod merged_analyses_fs_generalization;
 mod metathesis_after_deletion;
 #[path = "../metathesis_allomorph_env_extent.rs"]
 mod metathesis_allomorph_env_extent;
+#[path = "../metathesis_every_place.rs"]
+mod metathesis_every_place;
 #[path = "../metathesis_match_order.rs"]
 mod metathesis_match_order;
 #[path = "../metathesis_prefix_right_env.rs"]

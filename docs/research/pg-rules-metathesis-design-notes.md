@@ -148,7 +148,9 @@ input, so no attempt is made to reproduce a specific (undefined) C# outcome here
 C# `AnalysisMetathesisRuleSpec.ApplyRhs`: for each `(leftNode, rightNode)` pair (Segment-typed
 only — zipped over the two switch ranges, so a non-Segment or length-mismatched pairing is simply
 skipped, matching C#'s `if (tuple.Item1.Type() != Segment || tuple.Item2.Type() != Segment)
-continue;`), union each node's `FeatureStruct` into the other's and mark both dirty.
+continue;`), union each node's `FeatureStruct` into the other's. Every match of one pass reads the same snapshot, no node is
+refused for having been widened already, and passes repeat until none changes a node (a lane or a
+spelling is only ever added, so they end). One work unit is spent per match tried.
 
 `FeatureStruct.Union` (`FeatureStruct.cs:407-451`) keeps, per feature, the two sides' symbol-set
 union where both sides have that feature, and drops (unconstrains) any feature only one side has.
