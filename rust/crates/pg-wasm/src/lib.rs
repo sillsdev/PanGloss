@@ -160,20 +160,6 @@ impl PanGlossGrammar {
     pub fn session(&self) -> &Session {
         &self.session
     }
-
-    fn lexicon(&self) -> Result<&pg_lexicon::SuppliedLexiconRuntime, JsValue> {
-        self.session.lexicon().map_err(structured_js)
-    }
-}
-
-fn from_js<T: serde::de::DeserializeOwned>(value: JsValue) -> Result<T, JsValue> {
-    serde_wasm_bindgen::from_value(value).map_err(|error| {
-        structured_js(pg_lexicon::StructuredError {
-            code: "invalid_json".into(),
-            message: "request does not match the PanGloss JSON schema".into(),
-            details: serde_json::json!({"error":error.to_string()}),
-        })
-    })
 }
 
 fn to_js<T: Serialize + ?Sized>(value: &T) -> Result<JsValue, JsValue> {
