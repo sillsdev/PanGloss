@@ -30,6 +30,7 @@ See `README.md` for the full status table and the kind definitions.
 | `SynthesisRewriteRule` (`MatchingMethod.Subsumption`); `FeatureStruct.cs` (`SubsumesImpl`) | 129 |
 | `TraversalMethodBase.Advance`; `Fst.Transduce` (all matches) | 130 |
 | `TraversalMethodBase.Advance`; `AnalysisMetathesisRuleSpec.ApplyRhs` (zip of the switch captures) | 132 |
+| `AnalysisMetathesisRule.Apply`; `IterativePhonologicalPatternRule.Apply` | 146 |
 | `SynthesisMetathesisRuleSpec.ApplyRhs` (`newMorphAnn`); `AnnotationList.FindDepthFirst` | 133 |
 | `AllomorphEnvironment.IsMatch`; `Matcher.GetStartAnnotation`; `AnnotationList.Find` (swapped affix's right environment) | 133 |
 | `Word.cs` (`CheckBlocking`, `ValueEquals`); `Morpher.cs` (`SynthesizeSequential`) | 134 |
@@ -65,6 +66,7 @@ See `README.md` for the full status table and the kind definitions.
 | `pg-rules/src/morph.rs` (`copy_agreement_refuses_match`, `copies_can_align`) | 049 |
 | `pg-rules/src/morph/optional_runs.rs`; `pg-fst/src/traverse.rs` (`interchangeable_runs`) | 130 |
 | `pg-rules/src/metathesis.rs` (`analyze_with_pattern`) | 132 |
+| `pg-rules/src/metathesis.rs` (`analyze_with_pattern`, every matching place) | 146 |
 | `pg-rules/src/metathesis.rs` (`synthesize_with_permutation`); `pg-rules/src/word.rs` (`reorder_morphs`) | 133 |
 | `pg-rules/src/word.rs` (`WordKey`); `pg-parse/src/morpher.rs` (`dedup_key`) | 134 |
 | `pg-rules/src/stratum/synthesis_slots.rs` (`guided_synth`); `pg-rules/src/word.rs` (`WordKey`, `non_heads_mut`) | 145 |
@@ -91,6 +93,7 @@ See `README.md` for the full status table and the kind definitions.
 | `pg-parse/tests/featureless_modify_from_input.rs`; staged `featureless-modify-from-input` | 128 |
 | `pg-rules/tests/rewrite_gate.rs`; staged `unspecified-feature-minus-environment`, `unspecified-feature-minus-target` | 129 |
 | `pg-parse/tests/metathesis_match_order.rs`; suite `edge-cases/metathesis-deletion-restores-segment-between-switches`, `edge-cases/metathesis-skipped-optional-both-pairings`, `edge-cases/metathesis-swap-then-gap` (including cell `pos`, folded from retired `pos-scoped-deletion-blocks-metathesis` in `fpc` PR `#186`) | 132 |
+| `pg-parse/tests/metathesis_every_place.rs` | 146 |
 | `pg-parse/tests/optional_run_tilings.rs`; `pg-fst/tests/canonical_tilings.rs`; `pg-fst/tests/feasibility_prune.rs`; `pg-rules/src/morph/optional_runs.rs` (unit tests) | 130 |
 | `pg-grammar/tests/affix_max_applications.rs`; suite `affix-multiple-application` | 135 |
 | `pg-grammar/src/compile/tests.rs` (`duplicate_phoneme_and_boundary_representations_*`) | 136 |

@@ -72,7 +72,9 @@
 //!    oracle now keeps it too (retired divergence 127).
 //!
 //! Matched with `reverse(rule.dir)` over `Segment+Anchor` only (no boundaries), nondeterministic (C#:
-//! shape nodes can be underspecified during analysis). On a match, `ana_union` bitwise-ORs the two
+//! shape nodes can be underspecified during analysis). Every match is unapplied, again until nothing
+//! new appears, where C# unapplies one per start position (sillsdev/machine#649, #740; divergence
+//! 146); the synthesis check refuses the candidates nothing swapped. On a match, `ana_union` bitwise-ORs the two
 //! matched nodes' lanes onto each other (see its doc for why this equals C#'s `FeatureStruct.Union`
 //! under this port's dense-lane representation) and resets both nodes' `char_def` identity to
 //! `NO_CHAR_DEF` (mirroring `pg_rules::rewrite::syn_feature`'s identical, already-documented choice
@@ -291,24 +293,6 @@ fn match_candidates(pattern: &CompiledSwitchPattern, segs: &[Segment]) -> Vec<Ca
         .collect()
 }
 
-/// A candidate's first node in the matcher's direction, as a sort key: the C# matcher tries start nodes in that order.
-fn start_key(pattern: &CompiledSwitchPattern, cand: &Candidate) -> usize {
-    if pattern.right_to_left {
-        usize::MAX - cand.entire.1
-    } else {
-        cand.entire.0
-    }
-}
-
-/// How far `cand` reaches in the matcher's direction, as a sort key that puts the furthest first.
-fn reach_key(pattern: &CompiledSwitchPattern, cand: &Candidate) -> usize {
-    if pattern.right_to_left {
-        cand.entire.0
-    } else {
-        usize::MAX - cand.entire.1
-    }
-}
-
 /// The `ms.nodes` index of the node that ends `cand` in the matcher's direction.
 fn end_node(pattern: &CompiledSwitchPattern, node_of: &[usize], cand: &Candidate) -> usize {
     if pattern.right_to_left {
@@ -447,9 +431,13 @@ struct Widened {
     spellings: Option<Vec<u32>>,
 }
 
-/// C# `AnalysisMetathesisRuleSpec.ApplyRhs`: for each Segment-typed `(leftNode, rightNode)` pair, union each node's `FeatureStruct` into the other's (a plain bitwise OR over dense lanes, exact given this port's UNCONSTRAINED=u64::MAX representation) and mark both dirty; also resets both nodes' `char_def`, this port's own addition since C#'s `Union` has no analogous per-node identity to reset.
+/// C# `AnalysisMetathesisRuleSpec.ApplyRhs`: for each Segment-typed `(leftNode, rightNode)` pair, union each node's `FeatureStruct` into the other's (a plain bitwise OR over dense lanes, exact given this port's UNCONSTRAINED=u64::MAX representation); also resets both nodes' `char_def`, this port's own addition since C#'s `Union` has no analogous per-node identity to reset. Returns whether any node changed.
 /// See docs/research/pg-rules-metathesis-design-notes.md for the full union-semantics and char_def-reset argument.
-fn ana_union(ms: &mut MutShape, pairings: &[(Vec<usize>, Vec<usize>)], cd_count: Option<usize>) {
+fn ana_union(
+    ms: &mut MutShape,
+    pairings: &[(Vec<usize>, Vec<usize>)],
+    cd_count: Option<usize>,
+) -> bool {
     // Every pairing reads the unwidened nodes, and a node several pairings reach gets the OR of their results.
     let mut widened: Vec<(usize, Widened)> = Vec::new();
     for (left, right) in pairings {
@@ -487,24 +475,23 @@ fn ana_union(ms: &mut MutShape, pairings: &[(Vec<usize>, Vec<usize>)], cd_count:
             }
         }
     }
+    let mut changed = false;
     for (i, w) in widened {
-        ms.nodes[i].lanes = w.lanes;
-        ms.nodes[i].dirty = true;
-        match &w.spellings {
-            Some(all) if all.len() == 1 => {
-                ms.nodes[i].char_def = all[0];
-                ms.nodes[i].cd_set = CdSet::Unrestricted;
-            }
-            Some(all) => {
-                ms.nodes[i].char_def = pg_shape::NO_CHAR_DEF;
-                ms.nodes[i].cd_set = CdSet::Members(CdBits::from_ids(all.iter().copied()));
-            }
-            None => {
-                ms.nodes[i].char_def = pg_shape::NO_CHAR_DEF;
-                ms.nodes[i].cd_set = CdSet::Unrestricted;
-            }
-        }
+        let (char_def, cd_set) = match &w.spellings {
+            Some(all) if all.len() == 1 => (all[0], CdSet::Unrestricted),
+            Some(all) => (
+                pg_shape::NO_CHAR_DEF,
+                CdSet::Members(CdBits::from_ids(all.iter().copied())),
+            ),
+            None => (pg_shape::NO_CHAR_DEF, CdSet::Unrestricted),
+        };
+        let node = &mut ms.nodes[i];
+        changed |= node.lanes != w.lanes || node.char_def != char_def || node.cd_set != cd_set;
+        node.lanes = w.lanes;
+        node.char_def = char_def;
+        node.cd_set = cd_set;
     }
+    changed
 }
 
 fn merge_widened(into: &mut Widened, other: Widened) {
@@ -793,74 +780,47 @@ fn analyze_with_pattern(
     let middle_nodes = pattern.switches.0.abs_diff(pattern.switches.1) - 1;
     // With a middle node, any node but the switches may match an optional segment a deletion restored (a context node as well as the middle node).
     let restorable = if middle_nodes > 0 { pattern_len - 2 } else { 0 };
-    // Machine 1ddef2bd `IterativePhonologicalPatternRule.Apply`: after a match the matcher resumes at the node past the match's end in its direction, so a node the match covered, context included, is never scanned again.
-    let mut resume: Option<usize> = None;
+    // Which of several matching windows synthesis swapped is not knowable from the shape, so every one is unapplied, from one snapshot per pass; a widening can open further windows, and lanes and spellings only grow, so the passes end.
     loop {
         let (segs, node_of) = ms.segs(false);
-        let cands = match_candidates(pattern, &segs);
-        // The earliest start in the matcher's direction wins, as the C# matcher tries starts in order; at one start, Machine 1ddef2bd `Fst.ResultCompare` puts the match that reaches furthest first, so a span widened by skipped optional nodes beats the exact-width one (a51-155).
-        let exact = cands
-            .iter()
-            .filter(|c| c.entire.1 - c.entire.0 == pattern_len)
-            .map(|c| (c, false));
-        let skipping = cands
-            .iter()
-            .filter(|c| {
-                c.entire.1 - c.entire.0 > pattern_len && {
-                    let consumed = segs[c.entire.0..c.entire.1]
-                        .iter()
-                        .filter(|s| !s.optional)
-                        .count();
-                    // A rule with a middle node also accepts a match that consumed fewer non-optional segments than the pattern has nodes, by at most the number of nodes that are not switches, because a context or middle node matched an optional segment a deletion restored (divergence 132, PanGloss #763, #786). This is a count test: it does not say which node matched it, and each switch still has to consume a non-optional segment of its own.
-                    consumed == pattern_len
-                        || (consumed + restorable >= pattern_len
-                            && consumed < pattern_len
-                            && [c.left, c.right]
-                                .iter()
-                                .all(|&(from, to)| segs[from..to].iter().any(|s| !s.optional)))
-                }
-            })
-            .map(|c| (c, true));
-        let mut ordered: Vec<(&Candidate, bool)> = exact.chain(skipping).collect();
-        ordered.sort_by_key(|(c, _)| (start_key(pattern, c), reach_key(pattern, c)));
-        let mut acted = false;
-        for (cand, skip_optional) in ordered {
-            if !past_resume(pattern, &node_of, cand, resume) {
+        let mut pairings = Vec::new();
+        for cand in match_candidates(pattern, &segs) {
+            let width = cand.entire.1 - cand.entire.0;
+            let skip_optional = width > pattern_len && {
+                let consumed = segs[cand.entire.0..cand.entire.1]
+                    .iter()
+                    .filter(|s| !s.optional)
+                    .count();
+                // A rule with a middle node also accepts a match that consumed fewer non-optional segments than the pattern has nodes, by at most the number of nodes that are not switches, because a context or middle node matched an optional segment a deletion restored (divergence 132, PanGloss #763, #786). This is a count test: it does not say which node matched it, and each switch still has to consume a non-optional segment of its own.
+                consumed == pattern_len
+                    || (consumed + restorable >= pattern_len
+                        && consumed < pattern_len
+                        && [cand.left, cand.right]
+                            .iter()
+                            .all(|&(from, to)| segs[from..to].iter().any(|s| !s.optional)))
+            };
+            if width != pattern_len && !skip_optional {
                 continue;
+            }
+            if !pg_fst::work::consume() {
+                break;
             }
             let left_nodes = seg_range_to_nodes(&node_of, cand.left);
             let right_nodes = seg_range_to_nodes(&node_of, cand.right);
-            let pairings = if skip_optional {
+            if skip_optional {
                 let mut all =
-                    skipped_node_pairings(&ms, &segs, &node_of, cand, &left_nodes, &right_nodes);
+                    skipped_node_pairings(&ms, &segs, &node_of, &cand, &left_nodes, &right_nodes);
                 // With a middle node only the clean pairing is kept: splitting the skipped nodes would also split the ones the middle node matched. The clean pairing is exact to generation truth on `skipped-middle-context.xml` and no grammar is known to need a handover pairing for a middle-context rule (PanGloss #786), so it is not implemented.
                 if middle_nodes > 0 {
                     all.truncate(1);
                 }
-                all
+                pairings.extend(all);
             } else {
-                vec![(left_nodes, right_nodes)]
-            };
-            // The first pairing is the clean one, so a dirty node there rejects the candidate as it always did; a later pairing that touches a dirty node (a skipped node an earlier match widened) is dropped alone.
-            if pairings[0]
-                .0
-                .iter()
-                .chain(&pairings[0].1)
-                .any(|&n| ms.nodes[n].dirty)
-            {
-                continue;
+                pairings.push((left_nodes, right_nodes));
             }
-            let pairings: Vec<_> = pairings
-                .into_iter()
-                .filter(|(l, r)| !l.iter().chain(r).any(|&n| ms.nodes[n].dirty))
-                .collect();
-            ana_union(&mut ms, &pairings, strrep.map(|_| cd_count));
-            applied = true;
-            acted = true;
-            resume = Some(end_node(pattern, &node_of, cand));
-            break;
         }
-        if !acted {
+        applied |= !pairings.is_empty();
+        if !ana_union(&mut ms, &pairings, strrep.map(|_| cd_count)) {
             break;
         }
     }

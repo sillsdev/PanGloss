@@ -21,7 +21,7 @@ defect. A row is confirmed when a `sillsdev/machine` issue names the defect and 
 suite's `status.yaml` carries a `reference-defect` row for the word. Every such difference is a
 **temporary** entry here (status "remove when machine#N lands and the oracle pin moves"), its fixture
 pins the intended answer, and the harness grades those words against the intended answer instead of
-`hc.dll`'s row. Entries 132, 137, 138, 139, 141, 142 and 144 are of this kind.
+`hc.dll`'s row. Entries 132, 137, 138, 139, 141, 142, 144 and 146 are of this kind.
 
 ## What counts as an entry
 
@@ -96,6 +96,7 @@ hc.dll was built for the fully featured end. Where its behaviour on a featureles
 | 143 | [A compound rule can let its non-head carry affixes (FieldWorks LT-22721 options); hc.dll takes only a bare root](143-compound-non-head-before-compounding.md) | behavioural (opt-in extension, finds readings hc.dll cannot) | permanent unless Machine adds the option | `AnalysisCompoundingRule.Apply` (`AnalysisCompoundingRule.cs:61-66`), `SynthesisCompoundingRule.Apply` | `pg-grammar/src/compile/compounding.rs`, `pg-grammar/src/load.rs`; engine `pg-rules/src/morph/affixed_non_head.rs`, `pg-rules/src/morph/analysis_compound.rs`, `pg-rules/src/stratum/synthesis_slots.rs`; `pg-foma/src/cascade_intersect/refusal.rs` | `pg-grammar` `load::tests`; `pg-snapshot` `morphology::tests`; `pg-parse` `compound_affixed_nonhead_gate` |
 | 144 | [Four suite reference-defect cases where the reference gives a wrong or missing answer](144-reference-defects-awaiting-machine-fixes.md) | behavioural (C# defects) | temporary: `#500`, `#691`/`#692`, `#687`, `#727` open | `FeatureSynthesisRewriteSubruleSpec.cs` (`:30-34`), `HCLoader.cs` (featureless letters), compounding with metathesis (`machine#500`) | `pg-conformance-fixtures/tests/conformance_fixtures_gate.rs` (`PENDING_REFERENCE_DEFECT_ROWS`), `pg-rules` synthesis rewrite | suite `edge-cases/compound-metathesis-root-drop`, `edge-cases/simultaneous-rule-deleted-node-shift`, `edge-cases/underspecified-phoneme-cells-featureless`, `edge-cases/simultaneous-subrule-genuine-overlap`; `zero_width_root_morph.rs` |
 | 145 | [generate keeps compounding rules apart that join the same shapes with different output parts of speech or member forms](145-generate-words-compound-output-pos.md) | behavioural (generate only) | temporary: remove when `sillsdev/machine#700` lands and the oracle pin moves (`PanGloss #1142`, `PR #1336`) | `Morpher.GenerateWords`; `Word.MorphologicalRuleApplied`, `ValueEquals` | `pg-rules/src/stratum/synthesis_slots.rs` (`guided_synth`), `pg-rules/src/word.rs` (`WordKey`, `non_heads_mut`) | `pg-parse/tests/compound_member_features.rs`; suite `edge-cases/fieldworks-compound-rules` (`ParseWord` guard only) |
+| 146 | [analysis unapplies a swap rule at every matching place](146-swap-unapplied-at-every-place.md) | behavioural (C# defect) | temporary: `#649`, `#740` open | `AnalysisMetathesisRule.Apply`, `IterativePhonologicalPatternRule.Apply` | `pg-rules/src/metathesis.rs` (`analyze_with_pattern`) | `pg-parse/tests/metathesis_every_place.rs` |
 
 ## Retired entries
 
