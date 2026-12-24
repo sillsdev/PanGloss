@@ -1,4 +1,4 @@
-//! A rewrite environment whose pattern is all optional holds beside the target even when the word goes on past it. The grammars are invented.
+//! A rewrite or allomorph environment whose pattern is all optional holds beside the target even when the word goes on past it. The grammars are invented.
 
 use pg_parse::Morpher;
 
@@ -9,6 +9,12 @@ const LEFT_AT_WORD_START: &str =
     include_str!("data/environment-empty-match/left-optional-at-word-start.xml");
 const RIGHT_AFTER_DELETION: &str =
     include_str!("data/environment-empty-match/right-optional-after-deletion.xml");
+
+const ALLOMORPH_REQUIRED: &str =
+    include_str!("data/environment-empty-match/allomorph-required.xml");
+const ALLOMORPH_EXCLUDED: &str =
+    include_str!("data/environment-empty-match/allomorph-excluded.xml");
+const ALLOMORPH_EARLIER: &str = include_str!("data/environment-empty-match/allomorph-earlier.xml");
 
 /// Each analysis of `word` as its morpheme ids, sorted, repeats kept.
 fn analyses(xml: &str, word: &str) -> Vec<String> {
@@ -46,4 +52,23 @@ fn an_anchored_optional_environment_still_needs_the_word_start() {
 #[test]
 fn an_optional_right_environment_matches_nothing_before_a_restored_segment() {
     assert_eq!(analyses(RIGHT_AFTER_DELETION, "ta"), ["ROOT+AFFIX"]);
+}
+
+/// Allomorph environments read the same matcher: the root `t` requires `(i) _`, which holds after the prefix `tk-`.
+#[test]
+fn a_required_optional_allomorph_environment_holds_after_other_segments() {
+    assert_eq!(analyses(ALLOMORPH_REQUIRED, "tkt"), ["AFFIX+ROOT"]);
+}
+
+/// Excluding `(i) _` excludes every position, so the allomorph is refused mid-word as at the word start; C# agrees.
+#[test]
+fn an_excluded_optional_allomorph_environment_refuses_after_other_segments() {
+    assert_eq!(analyses(ALLOMORPH_EXCLUDED, "tkt"), Vec::<String>::new());
+}
+
+/// The earlier allomorph `t` applies wherever its environment holds, so the later `a` is blocked there; C# agrees.
+#[test]
+fn an_earlier_allomorph_whose_environment_holds_blocks_a_later_one() {
+    assert_eq!(analyses(ALLOMORPH_EARLIER, "tkt"), ["AFFIX+ROOT"]);
+    assert_eq!(analyses(ALLOMORPH_EARLIER, "tka"), Vec::<String>::new());
 }
