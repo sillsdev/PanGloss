@@ -47,6 +47,20 @@ pub struct ClassificationBudgets {
     pub max_time_ms: u64,
 }
 
+/// The most forms a matrix holds.
+pub const MAX_FORMS: usize = 128;
+
+impl ClassificationBudgets {
+    /// These budgets with each count and the time under its hard ceiling, so no request sizes the search's memory.
+    fn under_ceilings(mut self) -> Self {
+        self.max_derivations = self.max_derivations.min(1 << 18);
+        self.max_candidates = self.max_candidates.min(1 << 18);
+        self.max_steps = self.max_steps.min(1 << 22);
+        self.max_time_ms = self.max_time_ms.min(60_000);
+        self
+    }
+}
+
 impl Default for ClassificationBudgets {
     fn default() -> Self {
         Self {
@@ -68,6 +82,8 @@ pub enum TruncationReason {
     CandidateLimit,
     StepLimit,
     TimeLimit,
+    /// The caller cancelled the request.
+    Cancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +141,16 @@ pub fn classify(
     catalog: &ClassCatalog,
     request: ClassificationRequest,
 ) -> Result<ClassificationMatrix, StructuredError> {
+    classify_until(grammar, catalog, request, &|| None)
+}
+
+/// [`classify`] that asks `stop` between derivations and returns the matrix so far, truncated for the reason it gives.
+pub fn classify_until(
+    grammar: &Arc<Grammar>,
+    catalog: &ClassCatalog,
+    request: ClassificationRequest,
+    stop: &dyn Fn() -> Option<TruncationReason>,
+) -> Result<ClassificationMatrix, StructuredError> {
     crate::validate_shape(grammar, &request.stem).map_err(|message| StructuredError {
         code: "invalid_shape".into(),
         message,
@@ -138,7 +164,7 @@ pub fn classify(
         .collect();
     candidates.sort_by(|a, b| a.id.cmp(&b.id));
     let budgets = request.budgets;
-    if budgets.max_forms > 128 {
+    if budgets.max_forms > MAX_FORMS {
         return Err(budget_error(
             "maxForms cannot exceed the safety ceiling of 128",
         ));
@@ -153,6 +179,8 @@ pub fn classify(
     {
         return Err(budget_error("classification count budgets must be nonzero"));
     }
+
+    let budgets = budgets.under_ceilings();
 
     let morpher = Morpher::new(Arc::clone(grammar), usize::MAX);
     let mut queue = VecDeque::new();
@@ -174,6 +202,11 @@ pub fn classify(
     let mut completed_depth = 0usize;
 
     while let Some(work) = queue.pop_front() {
+        if let Some(reason) = stop() {
+            truncation = Some(reason);
+            queue.push_front(work);
+            break;
+        }
         if work.rules.len() > completed_depth {
             if useful_surface_count(&surfaces, candidates.len()) > budgets.max_forms {
                 truncation = Some(TruncationReason::FormLimit);
@@ -217,7 +250,8 @@ pub fn classify(
         for &rule in &stratum.mrules {
             let count = work.rules.iter().filter(|&&used| used == rule).count();
             let max = grammar.mrules[rule.0 as usize].max_apps() as usize;
-            if count < max {
+            // Work past the derivations still allowed is never popped; one extra keeps the queue non-empty at the limit.
+            if count < max && queue.len() <= budgets.max_derivations - derivations {
                 let mut rules = work.rules.clone();
                 rules.push(rule);
                 queue.push_back(Work {
@@ -238,17 +272,22 @@ pub fn classify(
     let mut useful: Vec<_> = surfaces
         .into_iter()
         .filter(|(_, predictions)| !predictions.is_empty() && predictions.len() < candidates.len())
-        .map(|(surface, predictions)| build_form(grammar, surface, predictions))
         .collect();
     useful.sort_by(|a, b| {
-        information_score(b, candidates.len())
-            .cmp(&information_score(a, candidates.len()))
-            .then_with(|| a.surface.cmp(&b.surface))
+        information_score(b.1.len(), candidates.len())
+            .cmp(&information_score(a.1.len(), candidates.len()))
+            .then_with(|| a.0.cmp(&b.0))
     });
     if useful.len() > budgets.max_forms {
         useful.truncate(budgets.max_forms);
-        truncation = Some(TruncationReason::FormLimit);
+        if truncation != Some(TruncationReason::Cancelled) {
+            truncation = Some(TruncationReason::FormLimit);
+        }
     }
+    let useful = useful
+        .into_iter()
+        .map(|(surface, predictions)| build_form(grammar, surface, predictions))
+        .collect();
     Ok(ClassificationMatrix {
         stem: request.stem,
         candidates,
@@ -404,8 +443,7 @@ fn rule_metadata(grammar: &Grammar, id: MRuleId) -> RuleMetadata {
     }
 }
 
-fn information_score(form: &DiagnosticForm, total: usize) -> usize {
-    let yes = form.predictions.len();
+fn information_score(yes: usize, total: usize) -> usize {
     yes.min(total.saturating_sub(yes))
 }
 
@@ -443,50 +481,79 @@ impl ClassificationGuide {
         Ok(())
     }
     pub fn remaining_signatures(&self) -> Vec<SignatureId> {
-        self.matrix
-            .candidates
-            .iter()
-            .filter(|candidate| {
-                self.answers.iter().all(|(id, judgment)| {
-                    let form = self
-                        .matrix
-                        .forms
-                        .iter()
-                        .find(|form| &form.id == id)
-                        .expect("answers validated");
-                    match judgment {
-                        Judgment::Yes => form.predicts(&candidate.id),
-                        Judgment::No => !form.predicts(&candidate.id),
-                        Judgment::Unknown => true,
-                    }
-                })
-            })
-            .map(|candidate| candidate.id.clone())
-            .collect()
+        self.standing(&|| false).unwrap_or_default().remaining
     }
     pub fn all_useful_forms(&self) -> Vec<DiagnosticForm> {
-        let remaining = self.remaining_signatures();
-        self.matrix
-            .forms
-            .iter()
-            .filter(|form| {
-                if self.answers.contains_key(&form.id) {
-                    return false;
-                }
-                let yes = remaining.iter().filter(|id| form.predicts(id)).count();
-                yes > 0 && yes < remaining.len()
-            })
-            .cloned()
-            .collect()
+        self.standing(&|| false).unwrap_or_default().useful
     }
     pub fn next_form(&self) -> Option<DiagnosticForm> {
-        let remaining = self.remaining_signatures();
-        self.all_useful_forms().into_iter().max_by(|a, b| {
-            information_score(a, remaining.len())
-                .cmp(&information_score(b, remaining.len()))
-                .then_with(|| b.surface.cmp(&a.surface))
+        self.standing(&|| false).unwrap_or_default().next
+    }
+    /// What the answers leave; `None` once `stop` says the work is no longer wanted.
+    pub fn standing(&self, stop: &dyn Fn() -> bool) -> Option<GuideStanding> {
+        let answered: Vec<_> = self
+            .matrix
+            .forms
+            .iter()
+            .filter_map(|form| Some((form, *self.answers.get(&form.id)?)))
+            .collect();
+        let mut remaining = Vec::new();
+        for candidate in &self.matrix.candidates {
+            if stop() {
+                return None;
+            }
+            let fits = answered.iter().all(|(form, judgment)| match judgment {
+                Judgment::Yes => form.predicts(&candidate.id),
+                Judgment::No => !form.predicts(&candidate.id),
+                Judgment::Unknown => true,
+            });
+            if fits {
+                remaining.push(candidate.id.clone());
+            }
+        }
+        let mut useful: Vec<DiagnosticForm> = Vec::new();
+        let mut best: Option<(usize, usize)> = None;
+        for form in &self.matrix.forms {
+            if self.answers.contains_key(&form.id) {
+                continue;
+            }
+            let mut yes = 0;
+            for id in &remaining {
+                if stop() {
+                    return None;
+                }
+                yes += usize::from(form.predicts(id));
+            }
+            if yes == 0 || yes >= remaining.len() {
+                continue;
+            }
+            let score = information_score(form.predictions.len(), remaining.len());
+            // The same order `Iterator::max_by` gave: the higher score, then the earlier surface, the later on a tie.
+            let better = best.is_none_or(|(at, top): (usize, usize)| {
+                score
+                    .cmp(&top)
+                    .then_with(|| useful[at].surface.cmp(&form.surface))
+                    .is_ge()
+            });
+            if better {
+                best = Some((useful.len(), score));
+            }
+            useful.push(form.clone());
+        }
+        Some(GuideStanding {
+            next: best.map(|(at, _)| useful[at].clone()),
+            remaining,
+            useful,
         })
     }
+}
+
+/// The classes a guide's answers leave, the form to ask about next and every form still worth asking.
+#[derive(Debug, Clone, Default)]
+pub struct GuideStanding {
+    pub remaining: Vec<SignatureId>,
+    pub next: Option<DiagnosticForm>,
+    pub useful: Vec<DiagnosticForm>,
 }
 
 #[cfg(test)]
