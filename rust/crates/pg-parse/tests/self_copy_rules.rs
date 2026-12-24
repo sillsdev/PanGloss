@@ -74,13 +74,21 @@ fn copy_only_slot_rules_finish() {
     assert_eq!(analyses(AFFIX_SLOT, "sag"), ["ROOT", "ROOT+AX"]);
 }
 
-/// `multipleApplication` bounds an ordinary affix rule.
+/// `multipleApplication` bounds an ordinary affix rule; hc.dll repeats the reading three times too.
 #[test]
 fn copy_only_affix_rules_finish() {
     assert_eq!(analyses(AFFIX_COPY_1, "sag"), ["ROOT", "ROOT+AX"]);
-    assert_eq!(analyses(AFFIX_COPY_3, "sag"), ["ROOT", "ROOT+AX"]);
-    assert_eq!(analyses(AFFIX_COPY_3_LINEAR, "sag"), ["ROOT", "ROOT+AX"]);
-    assert_eq!(analyses(AFFIX_COPY_9, "sag"), ["ROOT", "ROOT+AX"]);
+    assert_eq!(
+        analyses(AFFIX_COPY_3, "sag"),
+        ["ROOT", "ROOT+AX", "ROOT+AX", "ROOT+AX"]
+    );
+    assert_eq!(
+        analyses(AFFIX_COPY_3_LINEAR, "sag"),
+        ["ROOT", "ROOT+AX", "ROOT+AX", "ROOT+AX"]
+    );
+    let mut nine = analyses(AFFIX_COPY_9, "sag");
+    nine.dedup();
+    assert_eq!(nine, ["AX+ROOT", "ROOT", "ROOT+AX"]);
 }
 
 /// A compounding rule that keeps only its head.
@@ -89,4 +97,21 @@ fn copy_only_compounding_rules_finish() {
     assert_eq!(analyses(COMPOUND_COPY, "sag"), ["ROOT"]);
     assert_eq!(analyses(COMPOUND_COPY_9, "sag"), ["ROOT"]);
     assert_eq!(analyses(COMPOUND_REAL, "sag"), ["ROOT", "ROOT+RZ"]);
+}
+
+/// hc.dll's DTD stops `multipleApplication` at 9; this loader takes any `u16`, and a rule that changes nothing must not be undone that many times.
+#[test]
+fn a_very_large_multiple_application_count_finishes() {
+    let huge = AFFIX_COPY_9.replace(
+        r#"multipleApplication="9""#,
+        r#"multipleApplication="60000""#,
+    );
+    assert_ne!(huge, AFFIX_COPY_9);
+    assert!(analyses(&huge, "sag").contains(&"ROOT+AX".to_string()));
+    let huge = COMPOUND_COPY_9.replace(
+        r#"multipleApplication="9""#,
+        r#"multipleApplication="60000""#,
+    );
+    assert_ne!(huge, COMPOUND_COPY_9);
+    assert_eq!(analyses(&huge, "sag"), ["ROOT"]);
 }
