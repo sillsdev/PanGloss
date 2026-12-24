@@ -62,6 +62,7 @@ mod optional_runs;
 mod recorded_skip_tests;
 #[cfg(test)]
 mod shape_mark_tests;
+pub mod split_memo;
 pub mod synthesis_affix;
 pub(crate) mod synthesis_compound;
 mod synthesis_kernel;

@@ -45,6 +45,7 @@ impl Morpher {
             self.remove_redundant_deletion_unapplications = on;
         }
         let switches = &config.switches;
+        self.compound_rows = switches.compound_rows;
         self.prune_final_templates = switches.final_template_pruning;
         self.early_root_check_from = switches.early_root_check_from;
         self.prune_disagreeing_copies = switches.prune_disagreeing_copies;

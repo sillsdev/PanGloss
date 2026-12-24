@@ -91,6 +91,11 @@ pub trait NonHeadLookup {
         None
     }
 
+    /// Where this parse keeps the splits a compounding rule has found; `None` searches every time.
+    fn split_memo(&self) -> Option<&SplitMemo> {
+        None
+    }
+
     /// The lazy first-member walks of `shape`, taken over by the answer: its `roots_at(start, k, key)` is exactly what `search(stratum, key)` returns when `key` is a verbatim copy of segments `start..k`, and costs no more.
     /// `None` means no answer, and the caller must search as it always did.
     fn prefix_roots(
@@ -149,6 +154,10 @@ impl NonHeadLookup for SelectedLookup<'_> {
         self.inner.affixed_memo()
     }
 
+    fn split_memo(&self) -> Option<&SplitMemo> {
+        self.inner.split_memo()
+    }
+
     fn prefix_roots(&self, stratum: StratumId, shape: Shape) -> Option<Box<dyn PrefixRoots + '_>> {
         self.inner.prefix_roots(stratum, shape)
     }
@@ -159,6 +168,7 @@ impl NonHeadLookup for SelectedLookup<'_> {
 }
 
 pub use crate::morph::affixed_memo::AffixedMemo;
+pub use crate::morph::split_memo::{reuses as split_reuses, SplitMemo};
 
 /// The answer of `NonHeadLookup::root_ends`; a `false` is a promise.
 pub struct RootEnds {

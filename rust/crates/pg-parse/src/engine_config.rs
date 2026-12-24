@@ -28,6 +28,8 @@ pub struct EngineSwitches {
     pub mpr_pair_gate: bool,
     /// The lexicon filter of the bounded pass for an affixed compound non-head; it never changes an analysis, only which rules the pass unapplies.
     pub affixed_non_head_filter: bool,
+    /// Reuse of a compounding rule's splits of an equal shape within one word; it never changes an analysis, only work.
+    pub compound_rows: bool,
     /// The lookup-time stem-name and MPR replay; it never changes an analysis.
     pub lookup_replay: bool,
     /// The grammar-derived final-template pruning of analysis, including the partial-aware refusal in a stratum with a partial rule that no word can reach; `always_enforce_final_templates` still forces the plain form.
@@ -48,6 +50,7 @@ impl EngineSwitches {
             edge_index: true,
             mpr_pair_gate: true,
             affixed_non_head_filter: true,
+            compound_rows: true,
             lookup_replay: true,
             final_template_pruning: true,
             early_root_check_from: Some(EARLY_ROOT_CHECK_WORDS),

@@ -1,6 +1,6 @@
 # Owner-approved memoization exceptions
 
-No memo, cache, or retained state keyed by a word, shape, or request is permitted without prior owner approval (`docs/research/optimization/README.md`, "Owner policy on memos"). The owner gave standing approval (2026-12-21) for memos and memo-exception sites capped at 1 MiB of real bytes or less, each still listed here. Six owner-approved exceptions exist today; every other memo or cache requires owner approval before implementation.
+No memo, cache, or retained state keyed by a word, shape, or request is permitted without prior owner approval (`docs/research/optimization/README.md`, "Owner policy on memos"). The owner gave standing approval (2026-12-21) for memos and memo-exception sites capped at 1 MiB of real bytes or less, each still listed here. Seven owner-approved exceptions exist today; every other memo or cache requires owner approval before implementation.
 
 Also listed under the standing approval: `LetterScripts` (`rust/crates/pg-analyzer/src/script.rs`, #1527), a 4 KiB table keyed by character, built for each pass over a dictionary's words at load and dropped with it.
 
@@ -50,3 +50,12 @@ In the pass that finds a compound's first member with its affixes on (`AffixedMe
 - **Work accounting:** A repeat is charged 1 unit for the ends and `1 + words` for the members, never more than the first search cost. The capped flag is stored with the members and raised again on a repeat. Nothing is stored while the work meter is suspended or has stopped the word.
 - **Memory & lifetime:** At most 1 MiB of accounted heap bytes for one parse. A full memo stores nothing more and the search runs as without it. It is dropped with the parse.
 - **Tracing & stats:** The members carry their own trail, so a trace names the same rules on a repeat. A branch census turns the memo off, because it counts each search.
+
+## 7. Compound rows (standing approval 2026-12-21, #1685)
+
+In the analysis of a compounding rule (`SplitMemo`, `rust/crates/pg-rules/src/morph/split_memo.rs`, read by `ana_compound_cached`). The module's doc comment argues the key input by input.
+
+- **Key and value:** By rule, stratum and exact shape: each head shape with its resolved first member. The word's syntactic features are not in the key and not in the value; they gate the rule and label the output for every arriving word, and everything else on a head output is cloned from that word.
+- **Work accounting:** A repeat is charged `1 + splits` work units, never more than the search costs. Nothing is stored from a search the work meter stopped or did not pay for.
+- **Memory & lifetime:** At most 1 MiB for one parse, counting every shape as `Shape::heap_bytes` (as if held here alone), each first member by `estimate_word_bytes`, and three table entries a row. A full memo stores nothing more and the search runs as without it. It is dropped with the parse.
+- **Tracing & stats:** A tree trace never reads a row. Under a recorder, statistics or partials a repeat pays the same charge and then searches again with its reservations suspended, so the steps are those of an ordinary parse. A branch census turns the memo off.
