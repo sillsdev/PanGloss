@@ -920,6 +920,8 @@ const READINGS_HISTOGRAM_FLAGS: &[FlagSpec] = &[
     crate::diagnostics_out::FLAG,
 ];
 
+const RULE_DIAGNOSTICS_FLAGS: &[FlagSpec] = &[crate::cli_error::FAILURE_JSON_FLAG];
+
 const COST_COMPARE_FLAGS: &[FlagSpec] = &[FlagSpec {
     name: "--json",
     takes_value: false,
@@ -1092,7 +1094,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         summary: "Write a 4-column TSV (`rule`, `severity`, `shape`, `message`) of declined rule shapes in a grammar (conformance PROTOCOL.md section 15).",
         hidden: false,
         positionals: &["grammar", "output.tsv"],
-        flags: &[],
+        flags: RULE_DIAGNOSTICS_FLAGS,
         handler: dispatch_rule_diagnostics,
     },
     CommandSpec {

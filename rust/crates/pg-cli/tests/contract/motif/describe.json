@@ -996,7 +996,12 @@
               ]
             },
             {
-              "flags": [],
+              "flags": [
+                {
+                  "name": "--json",
+                  "takes_value": false
+                }
+              ],
               "hidden": false,
               "name": "rule-diagnostics",
               "positionals": [

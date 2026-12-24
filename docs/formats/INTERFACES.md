@@ -37,6 +37,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `cost-compare`, `readings-histogram` | compare batch TSVs | 0.13.0 | `pangloss.cost-compare` 1, `pangloss.readings-histogram` 1 | D | experimental |
 | `morpheme-stats` | count word shapes (stem class, root, affix sequence) of text files (#1338, #1389) | unreleased | `pangloss.morpheme-stats` 2 ([morpheme-stats.md](morpheme-stats.md)); main output `--out <path>` | none yet (spelling ranking, #1337) | experimental |
 | `screen` | FST-only yes/no/undecided per wordform | 0.37.0 | `pangloss.screen` 2, `pangloss.screen-row` 2 ([screen.md](screen.md)); main output `--out <path>`; `--summary-out` | M | experimental |
+| `rule-diagnostics` | write a 4-column TSV of declined rule shapes (`rule`, `severity`, `shape`, `message`) for the conformance suite (PROTOCOL.md section 15) | next release | `pangloss.rule-diagnostics-tsv` 1; positional `<output.tsv>` | D | experimental |
 | `--describe` | machine-readable surface (the `describe` subcommand was removed) | 0.3.0 | `pangloss.describe` 2 | M (capability gate) | stable |
 | `--version`, `-V` | version | 0.1.0 | text | M | stable |
 | `__compile-worker-child` | hidden, internal | | | D | experimental |
@@ -158,6 +159,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | cost-compare | `pangloss.cost-compare` | 1 | json | |
 | readings-histogram | `pangloss.readings-histogram` | 1 | json | |
 | morpheme stats | `pangloss.morpheme-stats` | 2 | json | [morpheme-stats.md](morpheme-stats.md) |
+| rule-diagnostics TSV | `pangloss.rule-diagnostics-tsv` | 1 | tsv | conformance `PROTOCOL.md` section 15 |
 | error document | `pangloss.error` | 1 | json | [error.md](error.md) |
 | describe | `pangloss.describe` | 2 | json | this file |
 | screen | `pangloss.screen`, rows `pangloss.screen-row` | 2, 2 | json, jsonl | [screen.md](screen.md) |
