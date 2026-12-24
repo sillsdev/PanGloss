@@ -208,6 +208,7 @@ pub(crate) fn run_checks(
     );
     diagnostics.extend(compared.diagnostics);
     diagnostics.extend(deletion_tail_diagnostic(
+        grammar,
         pg_rules::cache::RuleCache::build(grammar).deletion_tail_report(),
     ));
     diagnostics.extend(load_diagnostics(warnings));
@@ -220,12 +221,19 @@ pub(crate) fn run_checks(
 
 /// Whether the parser's deletion filter acts on this grammar, for a grammar with a deletion rule.
 pub(crate) fn deletion_tail_diagnostic(
+    grammar: &pg_grammar::model::Grammar,
     report: &pg_rules::cache::DeletionTailReport,
 ) -> Option<GrammarHealthDiagnostic> {
+    let message = report.message()?;
+    let mut subject =
+        pg_snapshot::FwObjectRef::new(pg_snapshot::FwClass::Project).project_settings();
+    if let Some(name) = grammar.name.as_deref() {
+        subject = subject.name(name);
+    }
     Some(GrammarHealthDiagnostic::from_check(
         GrammarHealthCode::DeletionTailFilter,
-        report.message()?,
-        Vec::new(),
+        message,
+        vec![subject.field("PhonologicalRules")],
     ))
 }
 

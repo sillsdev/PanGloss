@@ -718,7 +718,9 @@ fn run_batch_impl(
     .with_always_enforce_final_templates(Some(always_enforce_final_templates))
     .build(Arc::clone(&grammar));
     let morpher_build_ms = t_morpher.elapsed().as_secs_f64() * 1e3;
-    if let Some(found) = grammar_health::deletion_tail_diagnostic(morpher.deletion_tail_report()) {
+    if let Some(found) =
+        grammar_health::deletion_tail_diagnostic(&grammar, morpher.deletion_tail_report())
+    {
         diagnostics_out::record_items(std::slice::from_ref(&found));
     }
     let timing_engine = if engine.is_some() { "hc" } else { "default" };
