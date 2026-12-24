@@ -1,5 +1,6 @@
 //! Generation, `Morpher.GenerateWords`: the synthesis-only counterpart to `parse_word`, its budget and its seeds.
 
+use super::options::{ParseOptions, ParseRun};
 use super::*;
 use pg_grammar_model::chardef::CharDefTable;
 
@@ -8,17 +9,19 @@ use pg_grammar_model::chardef::CharDefTable;
 pub(super) enum Queueing {
     /// Outermost first, a realizational rule in its listed place with its own features.
     Outermost,
-    /// Each side of an analysis read the other way and a realizational rule left out, for an analysis the first gives no word for.
+    /// The suffix side read forwards, the prefix side backwards, and a realizational rule left out.
     Earlier,
 }
 
-/// What bounds one call's seeds, how they queue, and the morpheme order their words must have.
-struct SeedRun<'a> {
+/// What bounds one call's seeds and how they queue.
+struct SeedRun {
     timeout: Option<Duration>,
     cancel: Option<pg_fst::work::CancelFlag>,
     queueing: Queueing,
-    expected: Option<&'a [u32]>,
 }
+
+/// Words of a traced pass: each plain spelling with the spellings the trace shows for it.
+type TracedWords = std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
 
 /// The deadline and cancel of one generation from an analysis, asked between its affix orders.
 struct AnalysisStop {
@@ -254,17 +257,6 @@ fn queueing_matters(g: &Grammar, wa: &WordAnalysis, root_idx: usize) -> bool {
         })
 }
 
-/// The distinct ids in first-occurrence order, which is how two morpheme orders are compared: analyses differ in how they list a repeated morpheme.
-fn first_occurrences(ids: impl Iterator<Item = u32>) -> Vec<u32> {
-    let mut seen = Vec::new();
-    for id in ids {
-        if !seen.contains(&id) {
-            seen.push(id);
-        }
-    }
-    seen
-}
-
 /// Which kind of `Morpheme` a grammar-tier `MorphemeId` names; `Compounding` rules are never `Morpheme`s in C#, so they don't resolve here.
 pub(super) enum MorphemeOwner {
     Root(LexEntryId),
@@ -359,7 +351,6 @@ impl Morpher {
             timeout: self.word_timeout,
             cancel: None,
             queueing: Queueing::Outermost,
-            expected: None,
         };
         self.generate_words_limited(root, others, real_fs, filter, run)
     }
@@ -370,7 +361,7 @@ impl Morpher {
         others: &[GenMorpheme],
         real_fs: FeatureStruct,
         filter: &AllomorphFilter,
-        run: SeedRun<'_>,
+        run: SeedRun,
     ) -> GenerateWordsOutcome {
         let g = self.g.as_ref();
         let n_allomorphs = g.entries[root.0 as usize].allomorphs.len();
@@ -428,7 +419,7 @@ impl Morpher {
                     },
                     None,
                 );
-                self.collect_valid_surfaces(generated, run.expected, &mut words);
+                self.collect_valid_surfaces(generated, &mut words);
                 !budget.capped() && !budget.timed_out()
             });
             if !keep_going {
@@ -488,28 +479,70 @@ impl Morpher {
             return;
         }
         let root_idx = wa.root_morpheme_index as usize;
-        let expected = first_occurrences(wa.morpheme_ids.iter().copied());
-        let fit = Some(expected.as_slice());
-        self.walk_orders(wa, root_idx, Queueing::Outermost, fit, stop, words, cut);
-        if !queueing_matters(&self.g, wa, root_idx) && !words.is_empty() {
+        // The earlier order goes first and alone, so a stop in the second takes none of its words.
+        self.walk_orders(wa, root_idx, Queueing::Earlier, stop, words, cut);
+        if !queueing_matters(&self.g, wa, root_idx) {
             return;
         }
-        // The earlier order's fitting words stay too: a truncating affix lets both orders fit one analysis.
-        self.walk_orders(wa, root_idx, Queueing::Earlier, fit, stop, words, cut);
-        // Only a finished walk says that no word fits; a stopped one stays incomplete.
-        if words.is_empty() && cut.is_none() && stop.reached().is_none() {
-            self.walk_orders(wa, root_idx, Queueing::Earlier, None, stop, words, cut);
+        let mut outermost = std::collections::BTreeSet::new();
+        self.walk_orders(wa, root_idx, Queueing::Outermost, stop, &mut outermost, cut);
+        *words = self.settle_orders(wa, std::mem::take(words), outermost, stop);
+    }
+
+    /// The words of both orders that parse back to `wa`, when the outermost order adds any; otherwise, or when none does, `earlier`.
+    fn settle_orders(
+        &self,
+        wa: &WordAnalysis,
+        earlier: std::collections::BTreeSet<String>,
+        outermost: std::collections::BTreeSet<String>,
+        stop: &AnalysisStop,
+    ) -> std::collections::BTreeSet<String> {
+        if outermost.is_subset(&earlier) {
+            return earlier;
+        }
+        let kept: std::collections::BTreeSet<String> = earlier
+            .union(&outermost)
+            .filter(|word| self.may_parse_back(word, wa, stop))
+            .cloned()
+            .collect();
+        if kept.is_empty() {
+            earlier
+        } else {
+            kept
         }
     }
 
-    /// Every interleaving of the two sides as `queueing` takes them, keeping the words that fit `expected`.
-    #[allow(clippy::too_many_arguments)]
+    /// Whether `word` may parse to the morphemes and root of `wa`: `false` only after a complete parse without them.
+    fn may_parse_back(&self, word: &str, wa: &WordAnalysis, stop: &AnalysisStop) -> bool {
+        if stop.reached().is_some() {
+            return true;
+        }
+        let budget = self.bounded_word_budget(&crate::bounded::RunBounds {
+            timeout: stop.clock.remaining(),
+            cancel: stop.cancel.clone(),
+            ..Default::default()
+        });
+        let run = ParseRun {
+            budget: Some(&budget),
+            ..Default::default()
+        };
+        let opts = ParseOptions::default().with_guess_root(wa.guessed);
+        let outcome = self.parse_word_run(word, &opts, &run).0;
+        outcome.capped
+            || outcome.timed_out
+            || outcome.word_mem_capped
+            || outcome.structured.iter().any(|found| {
+                found.morpheme_ids == wa.morpheme_ids
+                    && found.root_morpheme_index == wa.root_morpheme_index
+            })
+    }
+
+    /// Every interleaving of the two sides as `queueing` takes them.
     fn walk_orders(
         &self,
         wa: &WordAnalysis,
         root_idx: usize,
         queueing: Queueing,
-        expected: Option<&[u32]>,
         stop: &AnalysisStop,
         words: &mut std::collections::BTreeSet<String>,
         cut: &mut Option<TracedStopReason>,
@@ -521,9 +554,7 @@ impl Morpher {
             .enumerate()
             .any(|(i, root)| i != root_idx && root.is_some())
         {
-            self.generate_analysis_with_runtime_non_heads(
-                wa, root_idx, queueing, expected, stop, words, cut,
-            );
+            self.generate_analysis_with_runtime_non_heads(wa, root_idx, queueing, stop, words, cut);
             return;
         }
         let (left, right) = sides(wa.morpheme_ids.len(), root_idx, queueing);
@@ -546,7 +577,7 @@ impl Morpher {
                 for other in others {
                     self.queue_other_morpheme(&mut seed, *other, queueing);
                 }
-                self.synthesize_until(seed, expected, stop, words, cut);
+                self.synthesize_until(seed, stop, words, cut);
             } else {
                 let Some(MorphemeOwner::Root(root_entry)) =
                     resolve_morpheme(g, MorphemeId(wa.morpheme_ids[root_idx]))
@@ -557,7 +588,6 @@ impl Morpher {
                     timeout: stop.clock.remaining(),
                     cancel: stop.cancel.clone(),
                     queueing,
-                    expected,
                 };
                 let outcome = self.generate_words_limited(
                     root_entry,
@@ -587,7 +617,6 @@ impl Morpher {
     fn synthesize_until(
         &self,
         seed: Word,
-        expected: Option<&[u32]>,
         stop: &AnalysisStop,
         words: &mut std::collections::BTreeSet<String>,
         cut: &mut Option<TracedStopReason>,
@@ -609,7 +638,7 @@ impl Morpher {
             },
             None,
         );
-        self.collect_valid_surfaces(generated, expected, words);
+        self.collect_valid_surfaces(generated, words);
         if budget.capped() {
             cut.get_or_insert(TracedStopReason::WorkLimit { limit });
         }
@@ -678,24 +707,25 @@ impl Morpher {
                 "stored analysis has a non-root morpheme without its exact allomorph".to_string(),
             );
         }
-        let expected = first_occurrences(wa.morpheme_ids.iter().copied());
         let root = if trace.is_tracing() {
             trace.generate_words()
         } else {
             TraceHandle::DUMMY
         };
-        let mut words = std::collections::BTreeSet::new();
         let mut renderer_notes = std::collections::BTreeSet::new();
-        let budget = pg_rules::stratum::WordBudget::without_reserve(self.work_cap)
-            .with_timeout(self.word_timeout);
-        let mut permutation_count = 0usize;
-        let mut permutation_capped = false;
-        let fit = Some(expected.as_slice());
-        for (queueing, expected) in [
-            (Queueing::Outermost, fit),
-            (Queueing::Earlier, fit),
-            (Queueing::Earlier, None),
-        ] {
+        let clock = AnalysisStop {
+            clock: pg_fst::work::WorkBudget::new(usize::MAX).with_timeout(self.word_timeout),
+            cancel: None,
+        };
+        let (mut capped, mut timed_out) = (false, false);
+        // Plain spelling to the trace's spellings of it, one map per order.
+        let mut passes: [TracedWords; 2] = Default::default();
+        let orders = [Queueing::Earlier, Queueing::Outermost];
+        let wanted = 1 + usize::from(queueing_matters(g, wa, root_idx));
+        for (queueing, found) in orders.into_iter().zip(&mut passes).take(wanted) {
+            let budget = pg_rules::stratum::WordBudget::without_reserve(self.work_cap)
+                .with_timeout(clock.clock.remaining());
+            let mut permutation_count = 0usize;
             let (left, right) = sides(wa.morpheme_ids.len(), root_idx, queueing);
             let left: Vec<PermItem> = left.into_iter().filter_map(exact_other).collect();
             let right: Vec<PermItem> = right.into_iter().filter_map(exact_other).collect();
@@ -704,7 +734,7 @@ impl Morpher {
                     return false;
                 }
                 if permutation_count >= self.work_cap {
-                    permutation_capped = true;
+                    capped = true;
                     return false;
                 }
                 permutation_count = permutation_count.saturating_add(1);
@@ -732,24 +762,27 @@ impl Morpher {
                         always_enforce: self.always_enforce_final_templates,
                     },
                 );
-                self.collect_valid_traced_surfaces(
-                    generated,
-                    expected,
-                    trace,
-                    &mut words,
-                    &mut renderer_notes,
-                );
+                self.collect_valid_traced_surfaces(generated, trace, found, &mut renderer_notes);
                 !budget.capped() && !budget.timed_out()
             });
-            let found_enough = !words.is_empty()
-                && (queueing == Queueing::Earlier || !queueing_matters(g, wa, root_idx));
-            if found_enough || budget.capped() || budget.timed_out() || permutation_capped {
-                break;
-            }
+            capped |= budget.capped();
+            timed_out |= budget.timed_out();
         }
-        let incomplete_reason = if budget.capped() || permutation_capped {
+        let [mut earlier, outermost] = passes;
+        let plain = |found: &TracedWords| found.keys().cloned().collect();
+        let kept = self.settle_orders(wa, plain(&earlier), plain(&outermost), &clock);
+        for (word, spellings) in outermost {
+            earlier.entry(word).or_default().extend(spellings);
+        }
+        let words: std::collections::BTreeSet<String> = kept
+            .iter()
+            .filter_map(|word| earlier.get(word))
+            .flatten()
+            .cloned()
+            .collect();
+        let incomplete_reason = if capped {
             Some("synthesis work cap reached")
-        } else if budget.timed_out() {
+        } else if timed_out || clock.reached().is_some() {
             Some("synthesis timed out")
         } else {
             None
@@ -768,7 +801,6 @@ impl Morpher {
         wa: &WordAnalysis,
         root_idx: usize,
         queueing: Queueing,
-        expected: Option<&[u32]>,
         stop: &AnalysisStop,
         words: &mut std::collections::BTreeSet<String>,
         cut: &mut Option<TracedStopReason>,
@@ -804,7 +836,7 @@ impl Morpher {
                 self.queue_other_morpheme(&mut seed, other, queueing);
             }
         }
-        self.synthesize_until(seed, expected, stop, words, cut);
+        self.synthesize_until(seed, stop, words, cut);
     }
 
     /// Seeds a `Word` on a runtime-supplied root (a `GUESSED` sentinel morph); `None` if segmentation fails, which callers treat as contributing nothing.
@@ -837,23 +869,14 @@ impl Morpher {
         }
     }
 
-    /// Whether `w`'s morphemes fit the order `expected` gives, repeats aside; anything fits no `expected`.
-    fn fits(&self, w: &Word, expected: Option<&[u32]>) -> bool {
-        expected.is_none_or(|expected| {
-            let morphs = self.allomorphs_in_morph_order(w);
-            first_occurrences(morphs.iter().map(|m| m.morpheme.0)) == expected
-        })
-    }
-
-    /// Keeps the rendered surface of every `Self::is_word_valid` survivor that fits `expected`; generation has no surface-match gate.
+    /// Keeps every `Self::is_word_valid` survivor's rendered surface; generation has no surface-match gate.
     fn collect_valid_surfaces(
         &self,
         generated: Vec<Word>,
-        expected: Option<&[u32]>,
         out: &mut std::collections::BTreeSet<String>,
     ) {
         for w in generated {
-            if self.is_word_valid(&w) && self.fits(&w, expected) {
+            if self.is_word_valid(&w) {
                 out.insert(self.written_surface_of(&w));
             }
         }
@@ -862,17 +885,18 @@ impl Morpher {
     fn collect_valid_traced_surfaces(
         &self,
         generated: Vec<Word>,
-        expected: Option<&[u32]>,
         trace: &TreeTraceSink,
-        out: &mut std::collections::BTreeSet<String>,
+        out: &mut TracedWords,
         renderer_notes: &mut std::collections::BTreeSet<String>,
     ) {
         for word in generated {
-            if !self.is_word_valid(&word) || !self.fits(&word, expected) {
+            if !self.is_word_valid(&word) {
                 continue;
             }
             let (surface, notes) = diagnostic_surface(&self.g, &word, trace);
-            out.insert(surface);
+            out.entry(self.written_surface_of(&word))
+                .or_default()
+                .insert(surface);
             renderer_notes.extend(notes);
         }
     }
@@ -1031,7 +1055,7 @@ impl Morpher {
             self.synthesis_pipeline(word)
         };
         let mut out = std::collections::BTreeSet::new();
-        self.collect_valid_surfaces(generated, None, &mut out);
+        self.collect_valid_surfaces(generated, &mut out);
         out.into_iter().collect()
     }
 }
