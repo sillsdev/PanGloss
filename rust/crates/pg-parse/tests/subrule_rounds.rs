@@ -116,3 +116,333 @@ fn a_traced_unapplication_gives_the_untraced_shape_on_every_path() {
         assert_eq!(events(&per_call, a), events(&cached, b), "{word}");
     }
 }
+
+fn pair_grammar(mode: &str, lhs: &str, subrules: &str, roots: &[&str]) -> String {
+    let segs = |s: &str| {
+        s.chars()
+            .map(|c| format!(r#"<Segment segment="c_{c}"/>"#))
+            .collect::<String>()
+    };
+    let entries: String = roots
+        .iter()
+        .map(|r| {
+            format!(
+                r#"<LexicalEntry id="e_{r}" partOfSpeech="v"><Allomorphs><Allomorph id="a_{r}"><PhoneticShape>{r}</PhoneticShape></Allomorph></Allomorphs><MorphemeId>r.{r}</MorphemeId></LexicalEntry>"#
+            )
+        })
+        .collect();
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>Pair</Name><PartsOfSpeech><PartOfSpeech id="v"><Name>v</Name></PartOfSpeech></PartsOfSpeech><PhonologicalFeatureSystem><SymbolicFeature id="f"><Name>f</Name><Symbols><Symbol id="fP">+</Symbol><Symbol id="fM">-</Symbol></Symbols></SymbolicFeature><SymbolicFeature id="g"><Name>g</Name><Symbols><Symbol id="gP">+</Symbol><Symbol id="gM">-</Symbol></Symbols></SymbolicFeature></PhonologicalFeatureSystem><CharacterDefinitionTable id="t"><Name>t</Name><SegmentDefinitions><SegmentDefinition id="c_a"><Representations><Representation>a</Representation></Representations><FeatureValue feature="f" symbolValues="fP"/><FeatureValue feature="g" symbolValues="gP"/></SegmentDefinition><SegmentDefinition id="c_b"><Representations><Representation>b</Representation></Representations><FeatureValue feature="f" symbolValues="fP"/><FeatureValue feature="g" symbolValues="gM"/></SegmentDefinition><SegmentDefinition id="c_c"><Representations><Representation>c</Representation></Representations><FeatureValue feature="f" symbolValues="fM"/><FeatureValue feature="g" symbolValues="gP"/></SegmentDefinition><SegmentDefinition id="c_d"><Representations><Representation>d</Representation></Representations><FeatureValue feature="f" symbolValues="fM"/><FeatureValue feature="g" symbolValues="gM"/></SegmentDefinition></SegmentDefinitions><BoundaryDefinitions><BoundaryDefinition id="bdry"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions></CharacterDefinitionTable><NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses><PhonologicalRuleDefinitions><PhonologicalRule id="P1" multipleApplicationOrder="{mode}"><Name>P1</Name><PhoneticInput><PhoneticSequence>{}</PhoneticSequence></PhoneticInput><PhonologicalSubrules>{subrules}</PhonologicalSubrules></PhonologicalRule></PhonologicalRuleDefinitions><Strata><Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" phonologicalRuleOrder="linear" phonologicalRules="P1"><Name>S1</Name><LexicalEntries>{entries}</LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#,
+        segs(lhs)
+    )
+}
+
+fn subrule(rhs: &str, left: Option<&str>, right: Option<&str>) -> String {
+    let seq = |s: &str| {
+        s.chars()
+            .map(|c| format!(r#"<Segment segment="c_{c}"/>"#))
+            .collect::<String>()
+    };
+    let l = left
+        .map(|s| {
+            if s == "#" {
+                r#"<LeftEnvironment><PhoneticTemplate initialBoundaryCondition="true"><PhoneticSequence/></PhoneticTemplate></LeftEnvironment>"#.to_string()
+            } else {
+                format!(r#"<LeftEnvironment><PhoneticTemplate><PhoneticSequence>{}</PhoneticSequence></PhoneticTemplate></LeftEnvironment>"#, seq(s))
+            }
+        })
+        .unwrap_or_default();
+    let r = right
+        .map(|s| {
+            if s == "#" {
+                r#"<RightEnvironment><PhoneticTemplate finalBoundaryCondition="true"><PhoneticSequence/></PhoneticTemplate></RightEnvironment>"#.to_string()
+            } else {
+                format!(r#"<RightEnvironment><PhoneticTemplate><PhoneticSequence>{}</PhoneticSequence></PhoneticTemplate></RightEnvironment>"#, seq(s))
+            }
+        })
+        .unwrap_or_default();
+    let env = if l.is_empty() && r.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<Environment>{l}{r}</Environment>"#)
+    };
+    format!(
+        r#"<PhonologicalSubrule><PhoneticOutput><PhoneticSequence>{}</PhoneticSequence></PhoneticOutput>{env}</PhonologicalSubrule>"#,
+        seq(rhs)
+    )
+}
+
+fn bounded_morpher(xml: &str, cap: usize) -> Morpher {
+    let g = Arc::new(pg_grammar::load(xml).expect("the grammar loads"));
+    Morpher::new(g, cap)
+}
+
+#[test]
+fn expansion_with_self_feeding_deletion_finishes_within_a_tight_work_cap() {
+    let el_dl = pair_grammar(
+        "leftToRightIterative",
+        "a",
+        &format!(
+            "{}{}",
+            subrule("dd", Some("b"), None),
+            subrule("", Some("a"), None)
+        ),
+        &["ba", "baa", "baaa", "a", "aa", "b"],
+    );
+    let m = bounded_morpher(&el_dl, 10_000);
+    let outcome = m.parse_word("bdd");
+    assert!(
+        !outcome.capped,
+        "EL_DL spun to work cap ({} steps)",
+        outcome.work_steps
+    );
+    assert_eq!(readings(&outcome), BTreeSet::from(["r.ba".to_string()]));
+}
+
+#[test]
+fn self_feeding_deletion_before_expansion_keeps_every_reading_and_terminates() {
+    let dl_el_b = pair_grammar(
+        "leftToRightIterative",
+        "a",
+        &format!(
+            "{}{}",
+            subrule("", Some("a"), None),
+            subrule("db", Some("b"), None)
+        ),
+        &["ba", "baa", "baaa", "bda"],
+    );
+    let dl_el_14 = pair_grammar(
+        "leftToRightIterative",
+        "a",
+        &format!(
+            "{}{}",
+            subrule("", Some("a"), None),
+            subrule("db", None, Some("a"))
+        ),
+        &["aa", "aaa", "aaaa", "a", "dba", "da"],
+    );
+    for (xml, word, expected) in [
+        (dl_el_b.as_str(), "bdb", &["r.ba"][..]),
+        (dl_el_14.as_str(), "dba", &["r.aa", "r.dba"][..]),
+    ] {
+        let m = bounded_morpher(xml, 10_000);
+        let outcome = m.parse_word(word);
+        assert!(
+            !outcome.capped,
+            "{word} spun to work cap ({} steps)",
+            outcome.work_steps
+        );
+        let expected: BTreeSet<String> = expected.iter().map(|s| (*s).to_string()).collect();
+        assert_eq!(readings(&outcome), expected, "{word}");
+        let (observed, _) = traced(&m, word);
+        assert_eq!(outcome.analyses, observed.analyses, "{word}");
+        assert_eq!(outcome.work_steps, observed.work_steps, "{word}");
+    }
+}
+
+#[test]
+fn merge_with_self_feeding_deletion_terminates_and_matches_observed_work() {
+    let merge_d = pair_grammar(
+        "leftToRightIterative",
+        "aa",
+        &format!(
+            "{}{}",
+            subrule("d", None, None),
+            subrule("", Some("a"), None)
+        ),
+        &["aa", "aaa", "aaaa", "d", "da"],
+    );
+    let merge_a = pair_grammar(
+        "leftToRightIterative",
+        "aa",
+        &format!(
+            "{}{}",
+            subrule("a", None, None),
+            subrule("", Some("a"), None)
+        ),
+        &["aa", "aaa", "aaaa", "a"],
+    );
+    for (xml, word, expected) in [
+        (merge_d.as_str(), "d", &["r.aa", "r.d"][..]),
+        (merge_a.as_str(), "a", &["r.a", "r.aa"][..]),
+    ] {
+        let m = bounded_morpher(xml, 10_000);
+        let outcome = m.parse_word(word);
+        assert!(
+            !outcome.capped,
+            "{word} spun to work cap ({} steps)",
+            outcome.work_steps
+        );
+        let expected: BTreeSet<String> = expected.iter().map(|s| (*s).to_string()).collect();
+        assert_eq!(readings(&outcome), expected, "{word}");
+        let (observed, _) = traced(&m, word);
+        assert_eq!(outcome.analyses, observed.analyses, "{word}");
+        assert_eq!(outcome.work_steps, observed.work_steps, "{word}");
+    }
+}
+
+#[test]
+fn narrow_chain_with_self_feeding_deletion_keeps_later_deletion_reading() {
+    let xml = pair_grammar(
+        "simultaneous",
+        "a",
+        &format!(
+            "{}{}{}",
+            subrule("", Some("a"), Some("a")),
+            subrule("db", None, Some("a")),
+            subrule("dc", None, Some("#"))
+        ),
+        &["a", "aa", "aaa", "aaaa"],
+    );
+    let m = bounded_morpher(&xml, 10_000);
+    let outcome = m.parse_word("dbdc");
+    assert!(
+        !outcome.capped,
+        "dbdc spun to work cap ({} steps)",
+        outcome.work_steps
+    );
+    assert_eq!(
+        readings(&outcome),
+        BTreeSet::from([
+            "r.aa".to_string(),
+            "r.aaa".to_string(),
+            "r.aaaa".to_string()
+        ])
+    );
+}
+
+fn alpha_one_to_two_grammar(mode: &str, roots: &[&str]) -> String {
+    let entries: String = roots
+        .iter()
+        .map(|r| {
+            format!(
+                r#"<LexicalEntry id="e_{r}" partOfSpeech="v"><Allomorphs><Allomorph id="a_{r}"><PhoneticShape>{r}</PhoneticShape></Allomorph></Allomorphs><MorphemeId>r.{r}</MorphemeId></LexicalEntry>"#
+            )
+        })
+        .collect();
+    let sym = r#"<SimpleContext naturalClass="ncAny"><AlphaVariables><AlphaVariable variableFeature="vf"/></AlphaVariables></SimpleContext>"#;
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>Pair</Name><PartsOfSpeech><PartOfSpeech id="v"><Name>v</Name></PartOfSpeech></PartsOfSpeech><PhonologicalFeatureSystem><SymbolicFeature id="f"><Name>f</Name><Symbols><Symbol id="fP">+</Symbol><Symbol id="fM">-</Symbol></Symbols></SymbolicFeature><SymbolicFeature id="g"><Name>g</Name><Symbols><Symbol id="gP">+</Symbol><Symbol id="gM">-</Symbol></Symbols></SymbolicFeature></PhonologicalFeatureSystem><CharacterDefinitionTable id="t"><Name>t</Name><SegmentDefinitions><SegmentDefinition id="c_a"><Representations><Representation>a</Representation></Representations><FeatureValue feature="f" symbolValues="fP"/><FeatureValue feature="g" symbolValues="gP"/></SegmentDefinition><SegmentDefinition id="c_b"><Representations><Representation>b</Representation></Representations><FeatureValue feature="f" symbolValues="fP"/><FeatureValue feature="g" symbolValues="gM"/></SegmentDefinition><SegmentDefinition id="c_c"><Representations><Representation>c</Representation></Representations><FeatureValue feature="f" symbolValues="fM"/><FeatureValue feature="g" symbolValues="gP"/></SegmentDefinition><SegmentDefinition id="c_d"><Representations><Representation>d</Representation></Representations><FeatureValue feature="f" symbolValues="fM"/><FeatureValue feature="g" symbolValues="gM"/></SegmentDefinition></SegmentDefinitions><BoundaryDefinitions><BoundaryDefinition id="bdry"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions></CharacterDefinitionTable><NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses><PhonologicalRuleDefinitions><PhonologicalRule id="P1" multipleApplicationOrder="{mode}"><Name>P1</Name><VariableFeatures><VariableFeature id="vf" name="alpha" phonologicalFeature="f"/></VariableFeatures><PhoneticInput><PhoneticSequence>{sym}</PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence/></PhoneticOutput><Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence>{sym}</PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment></PhonologicalSubrule><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="c_d"/><Segment segment="c_d"/></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule></PhonologicalRuleDefinitions><Strata><Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" phonologicalRuleOrder="linear" phonologicalRules="P1"><Name>S1</Name><LexicalEntries>{entries}</LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#
+    )
+}
+
+#[test]
+fn alpha_expansion_with_self_feeding_deletion_terminates_without_mixed_match_spin() {
+    for mode in ["leftToRightIterative", "simultaneous"] {
+        let xml = alpha_one_to_two_grammar(mode, &["d", "dd", "aa"]);
+        let m = bounded_morpher(&xml, 10_000);
+        let outcome = m.parse_word("dd");
+        assert!(
+            !outcome.capped,
+            "{mode} alpha 1->2 spun to work cap ({} steps)",
+            outcome.work_steps
+        );
+        assert!(
+            readings(&outcome).contains("r.d"),
+            "{mode}: {:?}",
+            readings(&outcome)
+        );
+        let (observed, _) = traced(&m, "dd");
+        assert_eq!(outcome.analyses, observed.analyses, "{mode}");
+        assert_eq!(outcome.work_steps, observed.work_steps, "{mode}");
+    }
+}
+
+#[test]
+fn three_to_two_merge_with_self_feeding_deletion_terminates_in_both_orders() {
+    let del_first = pair_grammar(
+        "leftToRightIterative",
+        "aaa",
+        &format!(
+            "{}{}",
+            subrule("", Some("a"), None),
+            subrule("aa", None, None)
+        ),
+        &["a", "aa", "aaa"],
+    );
+    let merge_first = pair_grammar(
+        "leftToRightIterative",
+        "aaa",
+        &format!(
+            "{}{}",
+            subrule("aa", None, None),
+            subrule("", Some("a"), None)
+        ),
+        &["a", "aa", "aaa"],
+    );
+    for (label, xml) in [("del_first", del_first), ("merge_first", merge_first)] {
+        let m = bounded_morpher(&xml, 10_000);
+        let outcome = m.parse_word("aa");
+        assert!(
+            !outcome.capped,
+            "{label} 3->2 merge spun to work cap ({} steps)",
+            outcome.work_steps
+        );
+        assert_eq!(
+            readings(&outcome),
+            BTreeSet::from(["r.aa".to_string(), "r.aaa".to_string()]),
+            "{label}"
+        );
+        let (observed, _) = traced(&m, "aa");
+        assert_eq!(outcome.analyses, observed.analyses, "{label}");
+        assert_eq!(outcome.work_steps, observed.work_steps, "{label}");
+    }
+}
+
+#[test]
+fn cross_subrule_merge_and_expansion_with_deletion_terminates() {
+    let merge_pair = pair_grammar(
+        "leftToRightIterative",
+        "ab",
+        &format!(
+            "{}{}{}",
+            subrule("b", None, None),
+            subrule("a", None, None),
+            subrule("", Some("a"), None)
+        ),
+        &["a", "b", "ab", "abab"],
+    );
+    let m = bounded_morpher(&merge_pair, 10_000);
+    let outcome = m.parse_word("b");
+    assert!(
+        !outcome.capped,
+        "ab>b|ab>a|ab>0/a_ spun to work cap ({} steps)",
+        outcome.work_steps
+    );
+    assert!(
+        readings(&outcome).contains("r.ab"),
+        "{:?}",
+        readings(&outcome)
+    );
+    assert!(
+        readings(&outcome).contains("r.b"),
+        "{:?}",
+        readings(&outcome)
+    );
+
+    let del_and_exp = pair_grammar(
+        "leftToRightIterative",
+        "a",
+        &format!(
+            "{}{}",
+            subrule("", Some("b"), None),
+            subrule("ab", None, None)
+        ),
+        &["b", "ba", "baa"],
+    );
+    let m2 = bounded_morpher(&del_and_exp, 10_000);
+    let out2 = m2.parse_word("b");
+    assert!(
+        !out2.capped,
+        "a>0/b_|a>ab/_ spun to work cap ({} steps)",
+        out2.work_steps
+    );
+    assert_eq!(
+        readings(&out2),
+        BTreeSet::from(["r.b".to_string(), "r.ba".to_string(), "r.baa".to_string()])
+    );
+}
