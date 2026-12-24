@@ -2,6 +2,8 @@
 
 use crate::{LexiconSnapshot, Revision, StructuredError, SuppliedLexiconRuntime};
 use pg_grammar::model::{MprIds, MprSet};
+use pg_parse::bounded::RunBounds;
+use pg_parse::morpher::TracedStopReason;
 use pg_parse::{AnalysisProvenance, WordAnalysis};
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +41,17 @@ impl SuppliedLexiconRuntime {
         &self,
         request: HostGenerationRequest,
     ) -> Result<GenerationResult, StructuredError> {
+        Ok(self
+            .generate_host_analysis_bounded(request, &RunBounds::default())?
+            .0)
+    }
+
+    /// `Self::generate_host_analysis` under `bounds`' deadline and cancel; the second member says what cut the words short.
+    pub fn generate_host_analysis_bounded(
+        &self,
+        request: HostGenerationRequest,
+        bounds: &RunBounds,
+    ) -> Result<(GenerationResult, Option<TracedStopReason>), StructuredError> {
         let snapshot = self.generation_snapshot(&request.revision)?;
         let analysis = request.analysis.try_map_mpr(|ids| {
             ids.into_set(self.grammar.mpr_features.len()).map_err(|id| {
@@ -48,7 +61,7 @@ impl SuppliedLexiconRuntime {
                 )
             })
         })?;
-        self.generate_analysis_in_snapshot(analysis, &snapshot)
+        self.generate_analysis_in_snapshot(analysis, &snapshot, bounds)
     }
 
     /// Regenerates using one immutable snapshot for revision, active identities and synthesis.
@@ -61,7 +74,9 @@ impl SuppliedLexiconRuntime {
         request: GenerationRequest,
     ) -> Result<GenerationResult, StructuredError> {
         let snapshot = self.generation_snapshot(&request.revision)?;
-        self.generate_analysis_in_snapshot(request.analysis, &snapshot)
+        Ok(self
+            .generate_analysis_in_snapshot(request.analysis, &snapshot, &RunBounds::default())?
+            .0)
     }
 
     fn generation_snapshot(
@@ -82,7 +97,8 @@ impl SuppliedLexiconRuntime {
         &self,
         mut analysis: WordAnalysis,
         snapshot: &LexiconSnapshot,
-    ) -> Result<GenerationResult, StructuredError> {
+        bounds: &RunBounds,
+    ) -> Result<(GenerationResult, Option<TracedStopReason>), StructuredError> {
         if analysis.guessed
             || analysis.guessed_string.is_some()
             || matches!(analysis.provenance, AnalysisProvenance::Guessed)
@@ -155,15 +171,16 @@ impl SuppliedLexiconRuntime {
             ));
         }
         analysis.supplied_root = head.clone();
-        let words = self
+        let (words, stop) = self
             .morpher(snapshot)
-            .generate_words_from_analysis(&analysis);
-        Ok(GenerationResult {
+            .generate_words_from_analysis_bounded(&analysis, bounds);
+        let result = GenerationResult {
             revision: snapshot.revision().clone(),
             analysis,
             words,
             completion: GenerationCompletion::NotAssessed,
-        })
+        };
+        Ok((result, stop))
     }
 }
 

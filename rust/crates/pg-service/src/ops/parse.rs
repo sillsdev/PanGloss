@@ -286,12 +286,13 @@ fn verdict_of(
 }
 
 #[cfg(feature = "schema")]
-fn verdict_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+fn verdict_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let status = generator.subschema_for::<crate::verdict::Status>();
     let flag = json!({"type": "boolean"});
     schemars::json_schema!({
         "type": "object",
         "properties": {
-            "status": {"type": "string"},
+            "status": status,
             "analyses": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}},
             "structured": {"type": "array", "items": {"type": "object"}},
             "capped": flag,

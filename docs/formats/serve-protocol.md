@@ -158,7 +158,7 @@ With `--timing`, a `result` response also carries `"timing":{"parseMs":N,"render
 
 `{status, analyses, structured, capped, captureCapped, wordMemCapped, invalidShape, timedOut, cancelled?, guessed, candidatesGenerated, revision}`
 
-- `status` is `accepted`, `misspelled` or `incomplete`. `analyses` is one `[morphemes, glosses]` text pair per entry of `structured`.
+- `status` is `accepted`, `misspelled` or `incomplete`. `accepted` can come with `capped: true` (or another limit flag): the word is right, and `structured` holds only the analyses found before the stop. `analyses` is one `[morphemes, glosses]` text pair per entry of `structured`.
 - Each entry of `structured` is one analysis. Send it back unchanged, with `revision`, as `generate`'s `analysis`. Treat its members as PanGloss's own.
 - The verdict never guesses a root, and `guessed` is `false`. It is exact as written, and is computed once per lexicon revision.
 - The request's bounds and `cancel` apply. A cancelled verdict is `incomplete`, carries `cancelled: true` and is never cached, nor is a timed-out one.
@@ -224,10 +224,11 @@ Without `trace` a surface is `{surface, derivations}` (plus `attested` when a li
 
 `{"id":"1","op":"generate","analysis":{"revision":"rev_...","analysis":{...}}}` generates the words of one structured analysis that `parse` with `verdict` gave. It needs no authored FieldWorks identity, so it works on an HC XML project.
 
-- The answer is `{revision, analysis, words, completion}`. `analysis` is the one sent, with each added stem's root as the lexicon holds it. `completion` is `notAssessed`: an empty or partial `words` is not proof that there is no other word.
-- `analysis` is exclusive with `request`, `trace`, `maxSeeds`, `maxTraceSteps`, `attestedWords` and `attestedWordsFile`, and takes no `maxWork`, `wordTimeoutMs` or `maxMemMib`: each is `bad_request`. A `cancel` does not stop it. `language` and `grammarId` choose the grammar as usual.
+- The answer is `{revision, analysis, words, complete, stopReason, completion}`. `analysis` is the one sent, with each added stem's root as the lexicon holds it. `completion` is `notAssessed`: even with `complete: true`, an empty or partial `words` is not proof that there is no other word.
+- The synthesis tries the orders of the prefixes and suffixes one at a time, and their number grows fast with the analysis. A `cancel` or the deadline (`wordTimeoutMs`, else the server's `--word-timeout-ms`) stops it: `complete: false`, `stopReason` `cancelled` or `deadline`, and `words` holds only those found first. `work_limit` and `seed_product_exceeds_budget` say the same of the generation cap.
+- `analysis` is exclusive with `request`, `trace`, `maxSeeds`, `maxTraceSteps`, `attestedWords` and `attestedWordsFile`, and takes no `maxWork` or `maxMemMib`: each is `bad_request`. `language` and `grammarId` choose the grammar as usual.
 - A lexicon that has moved on is `revision_conflict`. Any other refusal of the analysis is `bad_request` with the member `reason`: `invalid_analysis`, `invalid_mpr_id`, `invalid_supplied_root` or `unsupported_guessed_generation`.
-- A word does not always come back from its own analysis: the generation can give another order of the same morphemes, or nothing.
+- A word does not always come back from its own analysis: the generation can give another order of the same morphemes, or nothing. This happens for 1480 of the 3331 conformance parse rows, and why is not known yet.
 
 ## Op `inventory`: the grammar's natural classes and features
 

@@ -8,7 +8,7 @@ use pg_service::{CallCtx, CancelToken, GrammarSource, LoadReport, Session};
 use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
 
-/// The parse rows that do not come back, as `fixture<TAB>word<TAB>reason` lines.
+/// The parse rows that do not come back, as `fixture<TAB>word<TAB>reason` lines; why they do not is not known yet.
 const EXCEPTIONS: &str = "tests/data/analysis-round-trip-exceptions.txt";
 
 fn send(session: &Session, request: &Value) -> Value {

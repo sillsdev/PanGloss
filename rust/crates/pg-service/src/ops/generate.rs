@@ -163,7 +163,7 @@ pub fn describe() -> Value {
             "maxTraceSteps": "integer >= 1; counts retained trace nodes across every seed",
             "maxWork": "integer >= 1; lowers the generation cap for this request",
             "wordTimeoutMs": "integer >= 0; wall-clock deadline for this request",
-            "analysis": "{revision, analysis}: one structured analysis of parse verdict and that verdict's revision; the answer is revision, analysis, words and completion. Exclusive with request and with every other field but language and grammarId, and takes no bounds; a cancel does not stop it. A lexicon that has moved on is revision_conflict",
+            "analysis": "{revision, analysis}: one structured analysis of parse verdict and that verdict's revision; the answer is revision, analysis, words, complete, stopReason and completion. Exclusive with request and with every other field but language, grammarId and wordTimeoutMs; a cancel or the deadline stops it between affix orders and the answer is then complete false with its stopReason. A lexicon that has moved on is revision_conflict",
             "maxMemMib": "integer >= 1; most retained memory for this request, at most the server's --word-mem-cap-mib",
             "language": "target grammar by language tag (ASCII case-insensitive); exclusive with grammarId; required when the session holds more than one grammar",
             "grammarId": "target grammar by ready.grammars[].grammarId (exact); exclusive with language; required when the session holds more than one grammar",
@@ -175,7 +175,7 @@ pub fn describe() -> Value {
         },
         "stopReasons": STOP_REASONS,
         "errorCodes": ERROR_CODES,
-        "analysisResultFields": ["revision", "analysis", "words", "completion"],
+        "analysisResultFields": ["revision", "analysis", "words", "complete", "stopReason", "completion"],
         "resultFields": ["complete", "stopReason", "workUnits", "seedChoices", "traceSteps", "limits", "seeds"],
         "seedFields": ["seedKey", "allomorphs", "surfaces", "traceTruncated"],
         "surfaceFields": ["surface", "derivations", "attested", "steps", "stepsUnresolved", "alternatives", "normalized", "morphSpans"],
@@ -227,7 +227,7 @@ pub struct GenerateRequest {
     #[serde(default)]
     pub attested_words_file: Option<String>,
     /// `{revision, analysis}`: generate the words of one structured analysis that `parse` with `verdict` gave, with
-    /// that verdict's revision. Exclusive with `request` and with every other field but `language` and `grammarId`.
+    /// that verdict's revision. Exclusive with `request` and with every other field but `language`, `grammarId` and `wordTimeoutMs`.
     #[serde(default)]
     #[cfg_attr(feature = "schema", schemars(schema_with = "analysis_request_schema"))]
     pub analysis: Option<Value>,
@@ -414,7 +414,11 @@ pub struct AnalysisWords {
     #[cfg_attr(feature = "schema", schemars(schema_with = "opaque_object_schema"))]
     pub analysis: Value,
     pub words: Vec<String>,
-    /// `notAssessed`: the synthesis does not say whether a limit cut the words short.
+    /// `false` when a cancel, the deadline or a generation limit stopped the synthesis: `words` then holds only those found first.
+    pub complete: bool,
+    #[serde(rename = "stopReason")]
+    pub stop_reason: Option<StopReason>,
+    /// `notAssessed`: `complete` does not say there is no other word of this analysis.
     #[cfg_attr(feature = "schema", schemars(schema_with = "completion_schema"))]
     pub completion: GenerationCompletion,
 }
@@ -455,10 +459,8 @@ fn from_analysis(
     analysis: &Value,
     bounds: &Bounds,
 ) -> Result<AnalysisWords, ErrorBody> {
-    if bounds.names_a_bound() {
-        return Err(bad(
-            "\"analysis\" takes no \"maxWork\", \"wordTimeoutMs\" or \"maxMemMib\"",
-        ));
+    if bounds.requested_work().is_some() || bounds.mem_bytes().is_some() {
+        return Err(bad("\"analysis\" takes no \"maxWork\" or \"maxMemMib\""));
     }
     let request: HostGenerationRequest =
         serde_path_to_error::deserialize(analysis).map_err(|e| {
@@ -470,8 +472,13 @@ fn from_analysis(
     let lexicon = session
         .lexicon_of(slot_idx)
         .map_err(|e| ErrorBody::new(ErrorCode::LexiconUnavailable, e.message))?;
-    let result = lexicon
-        .generate_host_analysis(request)
+    let run = pg_parse::bounded::RunBounds {
+        timeout: bounds.requested_time(),
+        cancel: Some(bounds.cancel_flag()),
+        ..Default::default()
+    };
+    let (result, stop) = lexicon
+        .generate_host_analysis_bounded(request, &run)
         .map_err(|e| generation_error(e, lexicon.snapshot().revision()))?;
     let analysis = serde_json::to_value(result.analysis)
         .map_err(|e| ErrorBody::new(ErrorCode::RenderFailed, e.to_string()))?;
@@ -480,6 +487,8 @@ fn from_analysis(
         analysis,
         words: result.words,
         completion: result.completion,
+        complete: stop.is_none(),
+        stop_reason: stop.map(StopReason::from),
     })
 }
 
