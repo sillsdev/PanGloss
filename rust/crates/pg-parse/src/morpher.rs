@@ -78,6 +78,8 @@ pub struct Morpher {
     max_stem_count: u32,
     /// C# `Morpher.PruneDisagreeingCopies`; on by default, as in C#.
     prune_disagreeing_copies: bool,
+    /// `EngineSwitches::compound_rows`.
+    compound_rows: bool,
     /// Machine `Morpher.RemoveRedundantDeletionUnapplications`; on by default, as in Machine's constructors.
     remove_redundant_deletion_unapplications: bool,
     /// C# `Morpher.RequiredSlotLookahead`; on by default, as in C#. `HC_RSL=off|shadow|on` overrides it for diagnostics.
@@ -149,6 +151,7 @@ impl Morpher {
             lookup_replay: Some(crate::lookup_replay::LookupReplay::build(g)),
             max_stem_count: g.max_stem_count,
             prune_disagreeing_copies: true,
+            compound_rows: true,
             remove_redundant_deletion_unapplications: true,
             required_slot_lookahead: match std::env::var("HC_RSL").as_deref() {
                 Ok("off") => RequiredSlotLookahead::Off,

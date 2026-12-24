@@ -59,6 +59,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 
 | Idea | Status | Target blowup | Issues | Entry |
 |---|---|---|---|---|
+| compound-rows | in-progress | a compounding rule searching an equal shape again within one word | #1685; sillsdev/machine#653 | [entry](#compound-rows) |
 | affixed-non-head-filter | in-progress | every allowed affix tried on every compound split, twice over, in a grammar that sets a before-compounding option | #934 | [entry](#affixed-non-head-filter) |
 | screen-first-batch | in-progress (#1553, `batch --screen-first`, opt-in; measured: user CPU on 5,000 words down 43% on sme, 18% on tam, 8% on swh; Linux, provisional) | a full parse of words the grammar cannot parse | PanGloss #1553 | [entry](#screen-first-batch) |
 | query-one-pass-marks | idea (the read-out exists, #1437; its cost on real grammars is not measured) | one marked chain per query and word in `screen --query` | PanGloss #739 | [entry](#query-one-pass-marks) |
@@ -186,7 +187,7 @@ Do not re-propose without new evidence: machine#601 and PanGloss #103 list the d
 
 ## Owner policy on memos (2026-11-27)
 
-A memo, cache or retained table is allowed only when all of these hold: it is capped; it is scoped to one stratum or one word; it is freed when that scope ends; and the owner approved it before it was built. Since 2026-12-21 the owner's standing approval covers a memo whose hard cap is 1 MiB of real bytes or less; each one is still listed in [memoization-exceptions](../../development/memoization-exceptions.md), which holds six today. A larger one still needs the owner first. Measurement-only instrumentation (counters, censuses, behind an environment variable) needs no approval. The approval removes the wait, not the burden of proof: a rejected or parked memo below still needs a measured gain.
+A memo, cache or retained table is allowed only when all of these hold: it is capped; it is scoped to one stratum or one word; it is freed when that scope ends; and the owner approved it before it was built. Since 2026-12-21 the owner's standing approval covers a memo whose hard cap is 1 MiB of real bytes or less; each one is still listed in [memoization-exceptions](../../development/memoization-exceptions.md), which holds seven today. A larger one still needs the owner first. Measurement-only instrumentation (counters, censuses, behind an environment variable) needs no approval. The approval removes the wait, not the burden of proof: a rejected or parked memo below still needs a measured gain.
 
 A compiled artifact is not a memo. This is a lead decision, not a new owner approval: it applies the PanGloss lead's reading of the owner's memoization rules of 2026-11-25, "build once per revision is structural, not a memo". No repo document records that rule beyond the policy above. Data derived once from the grammar, or once per lexicon revision, and kept for as long as its source is unchanged needs no approval: the rule cache and the wildcard roots and parser of `stems` are examples (PanGloss #1269). The test is the key: a table keyed by a word, a shape or a request is a memo, and one keyed by the grammar or the lexicon revision is not.
 
@@ -1051,6 +1052,16 @@ Not a dead end, listed so nobody re-proposes it: shape graph, shape and feature-
 - **Parity risk:** none by argument; identity run of `stems` on tam (2,000 words) and swh (435 unknown words) at limit 5 and unlimited: see the PR.
 - **Memo/cache?** a build-once artifact per revision, shared; no cross-request memo.
 - **Next step:** none; lever 3 is [one-pass-wildcard-synthesis](#one-pass-wildcard-synthesis), approved.
+
+## compound-rows
+- **Status:** in-progress (measured, built, waits for review).
+- **Idea:** within one word, keep the splits a compounding rule found on a shape and read them when the same rule meets an equal shape.
+- **Blowup it targets:** on North Sámi, most compound-rule attempts repeat a shape the rule has already split in that word.
+- **Where in PanGloss:** `pg-rules/src/morph/split_memo.rs`, `analysis_compound.rs`. In C#: `AnalysisCompoundingRule.Apply` (sillsdev/machine#653).
+- **Parity risk:** none intended; it drops no branch. Readings are compared with the switch off by `pg-parse/tests/compound_rows_gate.rs`.
+- **Memo/cache?** yes, approved (standing approval 2026-12-21, exception 7 in `docs/development/memoization-exceptions.md`). The row for [compounding-rows-with-filter-key](#compounding-rows-with-filter-key) is the shape-graph form of this; here the lexicon filter is fixed for the parse that owns the memo, so it needs no key part.
+- **Issues:** sillsdev/PanGloss#1685.
+- **Next step:** land; then measure the rule mask (affix and compound rules that found nothing on a shape) on top.
 
 ## affixed-non-head-filter
 - **Status:** in-progress (measured, built, waits for review with #934).

@@ -224,6 +224,31 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
         record_mrule_none_residual(mstats, word.shape.len() as u64);
         return Vec::new();
     };
+    // Without a subrule a search costs nothing, so there is nothing to keep.
+    let mut memo = root_filter
+        .filter(|_| !rule.subrules.is_empty())
+        .and_then(|filter| filter.split_memo());
+    let mut _repeat = None;
+    if let Some(row) = memo.and_then(|memo| memo.get(mrid, word)) {
+        let Some(row) = row else {
+            return Vec::new();
+        };
+        if recorder.is_none() && mstats.is_none() && !word.collect_partials() {
+            return row
+                .iter()
+                .map(|(shape, member)| {
+                    let mut w = word.clone();
+                    w.shape = shape.clone();
+                    w.syn_fs = new_syn.clone();
+                    w.non_head_unapplied(member.clone());
+                    w
+                })
+                .collect();
+        }
+        // An observer must see the search itself, which the row has already paid for.
+        _repeat = pg_fst::work::active_budget().map(|budget| budget.suspend());
+        memo = None;
+    }
     let table = crate::cache::owning_table_for_mrule(g, mrid).unwrap_or(TableId(0));
     let (segs, node_of) = segs_of(g, table, &word.shape, false);
     record_analysis_segs_of(mstats);
@@ -282,6 +307,9 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
         record_analysis_reach(mstats, i as u32, segs.len() as u64, n, &mut reached);
     }
     record_mrule_invocation_end(mstats, reached, output.len() as u64, segs.len() as u64);
+    if let Some(memo) = memo {
+        memo.keep(mrid, word, &output);
+    }
     output
 }
 

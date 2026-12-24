@@ -77,6 +77,7 @@ pub(super) struct MorpherLookup<'m> {
     pub(super) morpher: &'m Morpher,
     pub(super) search_cache: &'m Mutex<crate::root_search_cache::RootSearchCache>,
     pub(super) affixed: pg_rules::stratum::AffixedMemo,
+    pub(super) splits: pg_rules::stratum::SplitMemo,
 }
 
 impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
@@ -140,6 +141,11 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
     fn affixed_memo(&self) -> Option<&pg_rules::stratum::AffixedMemo> {
         // The census counts every lookup, repeats included.
         (!pg_rules::branch_census::enabled()).then_some(&self.affixed)
+    }
+
+    fn split_memo(&self) -> Option<&pg_rules::stratum::SplitMemo> {
+        // The census counts every lookup, repeats included.
+        (self.morpher.compound_rows && !pg_rules::branch_census::enabled()).then_some(&self.splits)
     }
 
     fn prefix_roots(

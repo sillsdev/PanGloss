@@ -37,6 +37,8 @@ mod compound_member_features;
 mod compound_nonhead_prod_restriction_gate;
 #[path = "../compound_nonhead_stem_name.rs"]
 mod compound_nonhead_stem_name;
+#[path = "../compound_rows_gate.rs"]
+mod compound_rows_gate;
 #[path = "../compound_split_skip_gate.rs"]
 mod compound_split_skip_gate;
 #[path = "../copy_agreement_featureless.rs"]
