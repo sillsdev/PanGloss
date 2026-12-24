@@ -5,6 +5,49 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.51.0
+
+Released 2026-12-24.
+
+### Breaking and format changes
+
+- A word's structured analyses and generation from one of them are service ops, and the separate C calls are gone: `hc_abi_version()` is 8.
+  - Instead of `hc_analyze_word_json`, open a service and send `{"id":"1","op":"parse","word":"w","verdict":true}` to `hc_service_call`; the answer's `verdict` is the old `value`.
+  - Instead of `hc_generate_words_json`, send `{"id":"2","op":"generate","analysis":{"revision":"rev_...","analysis":{...}}}`, with the verdict's `revision` and one entry of its `structured`; the answer has `revision`, `analysis`, `words`, `complete`, `stopReason` and `completion`. A `cancel` or `wordTimeoutMs` stops it, and then `complete` is `false`. A refusal is an `error` with `code` (`revision_conflict`, or `bad_request` with `reason`).
+  - Every request needs an `id`, different from the `id` of every other request then running on any service that shares the grammar handle. An empty `word` is now `bad_request`.
+  - `serve` and the browser `call` answer both too.
+  - Generating from a parsed word's analysis does not always give the word back; the main engine cause, affixes going on in reverse order, is PanGloss #1692.
+- `classificationMatrix` and `classificationGuide` can be cancelled and take `wordTimeoutMs`, so neither can hold `serve`.
+  - A stopped matrix has `truncationReason` `cancelled` (a new value) or `timeLimit`. The guide's answer has two new members, `complete` and `stopReason`.
+  - Budgets over 262144 derivations or candidates, 4194304 steps or 60000 ms are lowered to those.
+  - A guide matrix with more than 128 forms, more than any `classificationMatrix` returns, is `bad_request` with `reason: "invalid_classification_matrix"`.
+- Class classification is two service ops that keep no state, `classificationMatrix` and `classificationGuide`, on `pangloss serve`, `hc_service_call` and the browser `call`. The separate calls are gone: `hc_abi_version()` is 9.
+  - `hc_classification_matrix_json` and `PanGlossGrammar.classificationMatrix(request)`: send `{"id":"1","op":"classificationMatrix","stem":"w"}` (`known` and `budgets` are optional); the answer's `matrix` is the old value.
+  - `hc_classification_guide_new_json` and `new ClassificationGuide(matrix)`: keep the matrix and a list of answers; there is nothing to create or free (`hc_classification_guide_free`, `HcClassificationGuideHandle`).
+  - `hc_classification_guide_answer_json` and `answer()`: append `{"formId":...,"judgment":...}` to the list and send `{"id":"2","op":"classificationGuide","matrix":{...},"answers":[...]}`. An unknown form is `bad_request` with `reason: "unknown_form"`.
+  - `hc_classification_guide_undo_json` and `undo()`: drop the last answer from the list.
+  - `hc_classification_guide_remaining_json` / `remainingSignatures()`, `..._next_json` / `nextForm()`, `..._useful_json` / `allUsefulForms()`: the answer's `remaining`, `next` and `useful`.
+  - `hc_classification_guide_selection_json` and `finalSelection()`: `signatures` is the answer's `remaining`, and `exhaustive` its `exhaustive`.
+  - `matrix()`: the host holds it.
+  - Every request needs an `id`, different from the `id` of every other request then running on any service that shares the grammar handle.
+  - A refused answer must be taken out of the list: the old `answer()` left the guide unchanged, but a bad answer kept in the list fails every later request.
+  - `invalid_shape` and `invalid_classification_budget` are now `error` answers with `code: "bad_request"` and that word in `reason`.
+  - The browser `call` returns the response as a JSON string, where the removed methods returned objects.
+
+### Parse results may change
+
+- Analysis no longer loses a reading when a rewrite rule's left environment can match nothing (for example `V? _`) and other segments come before the target (#1681). The same matcher reads allomorph environments, in parsing and generation: a required one of this kind now holds mid-word, and an excluded one now refuses there, so a grammar with such an environment can also lose a reading that was wrong, including a later allomorph that the earlier one now blocks.
+- Analysis no longer loses a reading when a root is deleted whole beside an affix that also loses that segment: the root and the affix now both read the one restored segment (#1682).
+- Analysis no longer loses a reading when two or more required affix slots need segments that one restored (deleted) segment stands for: the required-slot look-ahead now lets it stand for any number of them, as the affix rules do (#1683).
+- Analysis no longer loses a reading when a rewrite rule with a repeating environment must read a segment that analysis has already widened, as when one rule changes two vowels in a word (#1684).
+- A right environment that can match nothing before the word end (for example `_ (x) #`) now holds when only optional segments or boundaries follow the target (#1689). The same matcher reads allomorph environments, in parsing and generation: a required one of this kind now holds there and an excluded one now refuses, so a grammar with such an environment can also lose a reading that was wrong.
+
+### Changes
+
+- `pangloss batch --screen-first` and the `screen` op now use the template stage where it pays: for 800 words or more. It rejects more words that have no analysis and never one that has. `SCREENFIRST` ends with `template_stage=` and the `screen` answer carries `build.templateStage`, both with the reason when the plain screen was used. The op builds the stage in the background on the first long request, and the plain screen answers until it is ready, or for good if that build fails. So the same word can be `no` in a long request and `yes` in a short or an earlier one (neither answer loses an analysis). (#1663)
+- A grammar with compounding rules parses with less work: within one word, a compounding rule no longer splits an equal form a second time. Readings are the same (#1685).
+- A grammar that sets `inflectBeforeCompounding` or `deriveBeforeCompounding` parses with far less work: PanGloss asks the lexicon first which splits and affixes can lead to a root. On one real grammar the option cost 98 times the work without this and costs 1.2 times with it; on another it costs about what it costs with the option off. A word whose first member can carry many affixes can still cost about 3 times as much. Readings are the same, and a grammar without the options does the same work as before (#934).
+
 ## 0.50.0
 
 Released 2026-12-23.
