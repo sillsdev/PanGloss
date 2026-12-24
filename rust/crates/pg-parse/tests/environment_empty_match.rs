@@ -16,6 +16,16 @@ const ALLOMORPH_EXCLUDED: &str =
     include_str!("data/environment-empty-match/allomorph-excluded.xml");
 const ALLOMORPH_EARLIER: &str = include_str!("data/environment-empty-match/allomorph-earlier.xml");
 
+const RIGHT_BEFORE_WORD_END: &str =
+    include_str!("data/environment-empty-match/right-optional-before-word-end.xml");
+const EPENTHESIS_BEFORE_WORD_END: &str =
+    include_str!("data/environment-empty-match/right-optional-before-word-end-epenthesis.xml");
+
+const ALLOMORPH_RIGHT_REQUIRED: &str =
+    include_str!("data/environment-empty-match/allomorph-right-required.xml");
+const ALLOMORPH_RIGHT_EXCLUDED: &str =
+    include_str!("data/environment-empty-match/allomorph-right-excluded.xml");
+
 /// Each analysis of `word` as its morpheme ids, sorted, repeats kept.
 fn analyses(xml: &str, word: &str) -> Vec<String> {
     let grammar = std::sync::Arc::new(pg_grammar::load(xml).expect("probe grammar loads"));
@@ -71,4 +81,34 @@ fn an_excluded_optional_allomorph_environment_refuses_after_other_segments() {
 fn an_earlier_allomorph_whose_environment_holds_blocks_a_later_one() {
     assert_eq!(analyses(ALLOMORPH_EARLIER, "tkt"), ["AFFIX+ROOT"]);
     assert_eq!(analyses(ALLOMORPH_EARLIER, "tka"), Vec::<String>::new());
+}
+
+/// `C -> t / _ x? #` with a deleted `z` restored after the target: nothing is matched and the word end still follows.
+#[test]
+fn an_optional_right_environment_reaches_the_word_end_past_a_restored_segment() {
+    assert_eq!(analyses(RIGHT_BEFORE_WORD_END, "t"), ["k0"]);
+}
+
+/// The same environment on an epenthesis: `0 -> a / _ y? #`, then `i -> 0`.
+#[test]
+fn an_epenthesis_before_an_optional_word_end_is_undone_beside_a_restored_segment() {
+    assert_eq!(analyses(EPENTHESIS_BEFORE_WORD_END, "a"), ["i0"]);
+}
+
+/// The root requires `_ (i) #` and a suffix adds only a boundary after it, which is an optional node before the word end.
+#[test]
+fn a_required_right_allomorph_environment_holds_before_a_boundary() {
+    assert_eq!(
+        analyses(ALLOMORPH_RIGHT_REQUIRED, "t"),
+        ["ROOT", "ROOT+AFFIX"]
+    );
+}
+
+/// Excluding `_ (i) #` therefore refuses the root there as well; C# agrees.
+#[test]
+fn an_excluded_right_allomorph_environment_refuses_before_a_boundary() {
+    assert_eq!(
+        analyses(ALLOMORPH_RIGHT_EXCLUDED, "t"),
+        Vec::<String>::new()
+    );
 }
