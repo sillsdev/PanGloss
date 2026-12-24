@@ -1,6 +1,7 @@
 //! Rules that add nothing to a word must not make un-application repeat without end. The grammars are invented; the expected readings are hc.dll's where it finishes.
 
-use pg_parse::Morpher;
+use pg_parse::{Morpher, ParseOptions, ParseRun};
+use pg_rules::observations::{Decision, Recorder};
 
 const REAL_COPY: &str = include_str!("data/self-copy-rules/real-copy.xml");
 const REAL_COPY_LINEAR: &str = include_str!("data/self-copy-rules/real-copy-linear.xml");
@@ -114,4 +115,30 @@ fn a_very_large_multiple_application_count_finishes() {
     );
     assert_ne!(huge, COMPOUND_COPY_9);
     assert_eq!(analyses(&huge, "sag"), ["ROOT"]);
+}
+
+struct Listener;
+
+impl Recorder for Listener {
+    fn record(&self, _decision: Decision<'_>) {}
+}
+
+#[test]
+fn an_observed_parse_spends_the_steps_of_an_ordinary_one() {
+    for xml in [
+        REAL_SLOT_AFFIX,
+        REAL_TWO,
+        REAL_TRUNC,
+        AFFIX_COPY_9,
+        COMPOUND_REAL,
+    ] {
+        let grammar = std::sync::Arc::new(pg_grammar::load(xml).expect("probe grammar loads"));
+        let parser = Morpher::new(grammar, usize::MAX);
+        let options = ParseOptions::default();
+        let plain = parser.parse_word_opts("sag", &options);
+        let run = ParseRun::default().observer(&Listener);
+        let observed = parser.parse_word_run("sag", &options, &run).0;
+        assert_eq!(plain.analyses, observed.analyses);
+        assert_eq!(plain.work_steps, observed.work_steps);
+    }
 }
