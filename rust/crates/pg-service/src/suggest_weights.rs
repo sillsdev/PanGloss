@@ -41,6 +41,10 @@ pub struct Frequency {
     pub units_per_nat: f64,
     /// Blend weight in `0.0..=1.0` for live `documentStats` counts vs static training (`0.0` ignores documents).
     pub document_weight: f64,
+    /// Optional edit-unit bonus per `ln(1 + ln(1 + count))` for static attested surface-word counts (default `0.0`).
+    pub attested_word_weight: f64,
+    /// Optional edit-unit bonus per `ln(1 + count)` for raw open-document surface-word counts (default `0.0`).
+    pub doc_word_weight: f64,
 }
 
 /// One validated weights file.
@@ -136,6 +140,16 @@ impl SuggestWeights {
                 } else {
                     0.0
                 },
+                attested_word_weight: if d.has("frequency.attested_word_weight") {
+                    number(d, "frequency.attested_word_weight", MAX_SCALE)?
+                } else {
+                    0.0
+                },
+                doc_word_weight: if d.has("frequency.doc_word_weight") {
+                    number(d, "frequency.doc_word_weight", MAX_SCALE)?
+                } else {
+                    0.0
+                },
             },
             scale: number(d, "keyboard.scale", MAX_SCALE)?,
             id: String::new(),
@@ -148,13 +162,15 @@ impl SuggestWeights {
     /// Fills `id`: the SHA-256 of the values, so the same weights are one identity whatever the file's comments, order or layout.
     fn identified(mut self) -> Self {
         let canonical = format!(
-            "{FORMAT}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n",
+            "{FORMAT}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n",
             self.edit,
             [self.case, self.diacritic, self.script],
             self.offset,
             self.vouched_scale.to_bits(),
             self.frequency.units_per_nat.to_bits(),
             self.frequency.document_weight.to_bits(),
+            self.frequency.attested_word_weight.to_bits(),
+            self.frequency.doc_word_weight.to_bits(),
             self.scale.to_bits(),
         );
         self.id = format!("{:x}", Sha256::digest(canonical.as_bytes()));

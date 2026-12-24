@@ -36,6 +36,8 @@ fn the_default_scores_are_the_ones_that_gave_the_old_order() {
     assert_eq!(w.vouched(edit, 1), 0);
     assert_eq!(w.frequency.units_per_nat, 0.1 * UNIT as f64);
     assert_eq!(w.frequency.document_weight, 0.0);
+    assert_eq!(w.frequency.attested_word_weight, 0.0);
+    assert_eq!(w.frequency.doc_word_weight, 0.0);
 }
 
 #[test]
@@ -67,6 +69,8 @@ fn every_key_is_required_and_named() {
         if line.starts_with('#')
             || line.starts_with("format")
             || line.starts_with("document_weight = ")
+            || line.starts_with("attested_word_weight = ")
+            || line.starts_with("doc_word_weight = ")
         {
             continue;
         }
@@ -309,5 +313,43 @@ fn document_weight_defaults_to_zero_when_omitted_and_rejects_invalid_values() {
             message.contains("document_weight") || message.contains("decimal"),
             "bad={bad}: {message}"
         );
+    }
+}
+
+#[test]
+fn surface_word_weights_default_to_zero_and_reject_invalid_values() {
+    let default = SuggestWeights::default_weights();
+    let without_surface: String = DEFAULT
+        .lines()
+        .filter(|l| {
+            !l.starts_with("attested_word_weight = ") && !l.starts_with("doc_word_weight = ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let omitted = SuggestWeights::from_text(&without_surface).unwrap();
+    assert_eq!(omitted.frequency.attested_word_weight, 0.0);
+    assert_eq!(omitted.frequency.doc_word_weight, 0.0);
+    assert_eq!(omitted.id(), default.id());
+
+    for key in ["attested_word_weight", "doc_word_weight"] {
+        let from = format!("{key} = 0.0");
+        let neg_zero = held_with(&from, &format!("{key} = -0.0"));
+        assert_eq!(neg_zero.id(), default.id(), "{key} -0.0");
+
+        let positive = held_with(&from, &format!("{key} = 0.25"));
+        assert_ne!(positive.id(), default.id(), "{key} positive changes id");
+        if key == "attested_word_weight" {
+            assert_eq!(positive.frequency.attested_word_weight, 0.25);
+        } else {
+            assert_eq!(positive.frequency.doc_word_weight, 0.25);
+        }
+
+        for bad in ["-0.1", "101.0", "nan", "inf", "\"high\""] {
+            let message = refused(&DEFAULT.replace(&from, &format!("{key} = {bad}")));
+            assert!(
+                message.contains(key) || message.contains("decimal"),
+                "{key} bad={bad}: {message}"
+            );
+        }
     }
 }
