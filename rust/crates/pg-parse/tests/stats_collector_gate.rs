@@ -1088,11 +1088,11 @@ fn fact_work_is_segments_examined_not_the_word_work_steps_total() {
     assert_eq!(
         measured,
         vec![
-            ("sumulat", 649, 359),
-            ("keadilan", 936, 429),
-            ("katibɯd", 776, 336),
-            ("katibɯt", 540, 238),
-            ("pur", 313, 148),
+            ("sumulat", 542, 359),
+            ("keadilan", 984, 429),
+            ("katibɯd", 701, 336),
+            ("katibɯt", 444, 238),
+            ("pur", 287, 148),
             // `om` (cell `identity` of truncate-morphotactic-copy-u at fpc c21f442) measured by this test itself: its failure message printed work_steps 1104 and fact work 689.
             ("om", 1104, 689),
         ],

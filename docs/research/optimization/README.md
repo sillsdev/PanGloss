@@ -150,6 +150,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 | reject-path-edge-run | landed (#1305, merged 2026-12-19; Linux callgrind, provisional: tam prose rejects 555 words 9.704G to 9.067G (-6.57%), vern tam check replay 2,842 words 43.08G to 40.85G (-5.18%); same answers and order; work steps fall on rejected words, never rise) | the landed edge prefilter ignored an optional word edge, and 67% of rejected analysis allomorph calls end on an optional segment, so each ran the whole acceptance pass | PanGloss PR #1305; sillsdev/machine#698 (`AnalysisAffixProcessRule.cs:61-65` `EdgePasses` returns true on any optional node; same gap, read not replayed) | [entry](#reject-path-edge-run) |
 | reject-path-constraint-table | rejected: a per-rule-invocation constraint table raised instructions +0.73% (110 tam prose rejects, vern tam grammar), +0.85% (tam sweep first 500); Linux callgrind, provisional; PanGloss branch reject-path-constraint-table | the table hit only 50% (1.26 M of 2.52 M lookups over 6,137 rule invocations), not the 33x the research census counted per state, and a lookup costs about what `flat_unifiable` does | none: Machine has no `may_accept` | [entry](#reject-path-constraint-table) |
 | target-occurrence-rule-dispatch | rejected: 0 of 21,727 no-site calls lack a target on one production grammar (fable-pass r2 prefilter-census); Aweti win 0.65% of work | synthesis scans every phonological rule on every candidate, 90.9% of calls find no site: bound 1.31x to 1.62x work on Mbugwe | PanGloss #535 | [entry](#target-occurrence-rule-dispatch) |
+| rewrite-site-filter | in-progress (skip a rewrite rule on a shape with no place where left context, target and right context fit; Linux callgrind figures in the PR) | a phonological rule copies the shape and runs its matchers on forms it cannot change | PanGloss #535; sillsdev/machine#737 | [entry](#rewrite-site-filter) |
 | match-before-copy | idea | mutable shape built before any site is known (about 13 allocations per call) | PanGloss #535 | [entry](#match-before-copy) |
 | per-node-class-masks | idea (constant factor; the per-rule-invocation form is rejected, see reject-path-constraint-table) | the same (constraint, node) pair is tested by every allomorph and instance | none yet | [entry](#per-node-class-masks) |
 | trail-prefix-synthesis-sharing | idea | variants with a shared trail prefix are synthesised one by one | none yet | [entry](#trail-prefix-synthesis-sharing) |
@@ -735,6 +736,17 @@ Screen changes that landed after the 2026-12-08 pass without a row of their own.
 - **Prior art:** PanGloss #262 (adds the table, 4.5% figure).
 - **Issues:** sillsdev/PanGloss#559, #262.
 - **Next step:** phase B measurement (issue #559): one binary with the switch unset, off, walk and no-table; identity, callgrind and peak memory on the heavy and explosive words.
+
+### rewrite-site-filter
+- **Status:** in-progress.
+- **Blowup it targets:** most applications of a phonological rule change nothing, yet each builds a mutable shape and runs the matchers, in analysis and in synthesis.
+- **Mechanism:** walk the rule's compiled pattern nodes over the shape as sets of gaps (left context, then target, then right context), asking only whether lanes unify. No site means the rule would return the shape unchanged. Unlike target-occurrence-rule-dispatch, which was rejected for looking at the target alone, this one reads both contexts.
+- **Where in PanGloss:** `rust/crates/pg-rules/src/rewrite/site_filter.rs`; the module comment holds the soundness argument. A rule with joint deletion pairs, a synthesis target that is not a row of single segments, a shape over 63 nodes and metathesis are never skipped; traced or observed parses run the rule with work suspended when the filter would skip, so events match and steps match an ordinary parse.
+- **Parity risk:** a lost reading if the filter refuses a site a matcher accepts. `EngineSwitches::site_filter` has a checking mode that runs every skipped rule and panics on a change.
+- **Memo/cache?** no: nothing is kept between calls.
+- **Work charge:** one step per call and one per node tested against a constraint, as the matcher charges; a word's step count can rise, and a word near the work cap can stop or finish differently.
+- **Prior art:** bit-parallel pattern search over character classes (Baeza-Yates and Gonnet 1992); quick checks before unification (Munteanu and Penn 2004).
+- **Issues:** sillsdev/PanGloss#535, sillsdev/machine#737.
 
 ### match-before-copy
 - **Status:** idea (2026-11-27); extends #535.

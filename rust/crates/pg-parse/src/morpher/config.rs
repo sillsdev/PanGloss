@@ -20,7 +20,8 @@ impl Morpher {
                 .with_edge_prefilter(switches.edge_prefilter)
                 .with_edge_index(switches.edge_index)
                 .with_mpr_pair_gate(switches.mpr_pair_gate)
-                .with_affixed_non_head_filter(switches.affixed_non_head_filter),
+                .with_affixed_non_head_filter(switches.affixed_non_head_filter)
+                .with_site_filter(switches.site_filter),
         );
         morpher
     }

@@ -161,6 +161,8 @@ pub(crate) struct EnvFst {
     pub(super) fst: Fst,
     pub(super) anchor_start: bool,
     pub(super) anchor_end: bool,
+    /// The compiled pattern nodes where `binding_nodes` does not hold them; read them through [`Self::pattern`].
+    pub(super) unbound_nodes: Vec<AgreementNode>,
     /// The env is a bare word-boundary anchor (`#`) with no segment constraints.
     pub(super) only_anchor: bool,
     pub(super) node_vars: Vec<Vec<VarOccur>>,
@@ -359,6 +361,12 @@ fn try_compile_env_impl(
         }
     }
 
+    let (binding_nodes, unbound_nodes) = if synthesis || compiled.uses_alpha_vars {
+        (Some(compiled.agreement_nodes), Vec::new())
+    } else {
+        (None, compiled.agreement_nodes)
+    };
+
     Ok(Some(EnvFst {
         fst: compiled
             .input
@@ -369,7 +377,8 @@ fn try_compile_env_impl(
         node_vars: compiled.node_vars,
         group_names,
         agreement,
-        binding_nodes: (synthesis || compiled.uses_alpha_vars).then_some(compiled.agreement_nodes),
+        binding_nodes,
+        unbound_nodes,
         synthesis,
         containment,
         absent_sentinels: if id_lane {
@@ -398,6 +407,11 @@ fn try_compile_env_impl(
 }
 
 impl EnvFst {
+    /// The compiled pattern nodes, in document order.
+    pub(super) fn pattern(&self) -> &[AgreementNode] {
+        self.binding_nodes.as_deref().unwrap_or(&self.unbound_nodes)
+    }
+
     /// Every `(start, end)` span (half-open, in `segs` positions) where this pattern matches anywhere in `segs`, honouring its `#` anchors; sorted ascending and deduped. The query seam of `crate::pattern_match`; alpha-variable agreement is not resolved here.
     pub(crate) fn find_spans(&self, segs: &[Segment]) -> Vec<(usize, usize)> {
         if self.only_anchor {

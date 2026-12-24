@@ -9,11 +9,12 @@ use std::time::Duration;
 use pg_grammar_model::model::Grammar;
 
 use pg_rules::required_slots::RequiredSlotLookahead;
+use pg_rules::rewrite::site_filter::SiteFilterMode;
 
 use crate::morpher::{Morpher, DEFAULT_WORD_MEM_CAP_BYTES, EARLY_ROOT_CHECK_WORDS};
 
 /// The experiment switches: each turns one optimisation or one C# toggle off (or, for the lookahead, to another mode)
-/// so a gate test can prove it never changes an analysis. `Default` is production.
+/// so a gate test can prove a finished search has the same analyses either way, but the filter's work is counted, so a word near the work cap can differ. `Default` is production.
 ///
 /// These are for gate tests and measurements. No host request carries them: `serve`, the C ABI and WebAssembly take
 /// their configuration from a named [`EngineConfig`] constructor, which holds the defaults. A configuration that
@@ -40,6 +41,8 @@ pub struct EngineSwitches {
     pub prune_disagreeing_copies: bool,
     /// C# `Morpher.RequiredSlotLookahead`; `None` keeps the parser's own (`On`, or what `HC_RSL=off|shadow|on` names).
     pub required_slot_lookahead: Option<RequiredSlotLookahead>,
+    /// The skip of a rewrite rule with no site on a shape; its own work is counted, so a word near the work cap can stop or finish differently.
+    pub site_filter: SiteFilterMode,
 }
 
 impl EngineSwitches {
@@ -56,6 +59,7 @@ impl EngineSwitches {
             early_root_check_from: Some(EARLY_ROOT_CHECK_WORDS),
             prune_disagreeing_copies: true,
             required_slot_lookahead: None,
+            site_filter: SiteFilterMode::On,
         }
     }
 

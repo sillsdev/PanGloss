@@ -18,7 +18,7 @@ use pg_fst::{Direction, Fst};
 use pg_grammar_model::model::{Grammar, Pattern, RewriteRuleDef, TableId};
 
 use self::mut_shape::full_mask;
-use crate::bridge::{PatternBridge, UNCONSTRAINED};
+use crate::bridge::{CompiledPattern, PatternBridge, UNCONSTRAINED};
 
 pub mod agreement;
 pub mod analysis;
@@ -29,6 +29,7 @@ pub mod gating;
 pub mod joint_deletion;
 pub mod mut_shape;
 pub mod prule_cache;
+pub mod site_filter;
 pub mod synthesis;
 
 // Mutable working shape — C# `Shape` plus the Optional/Deleted/Dirty flags `pg_shape` omits.
@@ -76,16 +77,27 @@ pub(super) fn lhs_fst(
     dir: Direction,
     deterministic: bool,
 ) -> Fst {
-    let bridge = PatternBridge::new(g)
-        .with_table(table_id)
-        .strrep(true)
-        .deterministic(deterministic);
-    let mut compiled = bridge.compile_pattern(lhs).expect("LHS compiles");
+    let mut compiled = lhs_pattern(g, table_id, lhs, deterministic);
     // `pg_fst` never reorders internally (see `compile_lane_fst`); unreversed, a right-to-left multi-segment LHS matches only its own mirror image.
     if dir == Direction::RightToLeft {
         compiled.input.nodes.reverse();
     }
     compiled.input.compile_with_direction(dir)
+}
+
+/// `lhs_fst` before compilation, its nodes in document order.
+pub(super) fn lhs_pattern(
+    g: &Grammar,
+    table_id: TableId,
+    lhs: &Pattern,
+    deterministic: bool,
+) -> CompiledPattern {
+    PatternBridge::new(g)
+        .with_table(table_id)
+        .strrep(true)
+        .deterministic(deterministic)
+        .compile_pattern(lhs)
+        .expect("LHS compiles")
 }
 
 /// Regression pins for `compile_lane_fst_grouped`'s per-row `Group` capture: it recovers each row's REAL matched position across an interposed Optional non-matching segment, and WHICH tag half (start vs end) is reliable flips with compile direction, matching `ana_feature`'s `recover_pos` assumption.
