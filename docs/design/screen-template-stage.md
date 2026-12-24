@@ -44,6 +44,18 @@ may start", `R` is "a pass just ended, a pool token must come first".
 
 - **Budget.** The stage's cascade builds on the same `BuildMeter` (`pg-cascade`) as the plain one, so the screen's byte and step limits cover both; phonology net construction uses `pg-foma::meter::Meter`, which returns `Err(AdmissionRefusal)` immediately and drops partial `Fsm`s on budget refusal ([ADR 0026](../adr/0026-cascade-runtime-compiler-seam.md)). A build that runs out on the stage is refused with its budget code and the plain screen answers alone.
 
+## When it is built
+
+`screen --template-stage` asks for it by name. `batch --screen-first` and the `screen` op decide with one rule, `StageChoice::ForWords`:
+build it for 800 words or more (`STAGE_PAYS_WORDS`). Measured on the tam grammar in instructions (one thread, 3,000 random words): the stage
+adds 16.8 G to the build, and the share of parse steps saved goes from 18.1% to 38.3%, so it is repaid after 799 words; at 3,000 words
+the run costs 224.8 G against 271.1 G with the plain screen and 319.1 G with none.
+A stored stage in `--cache-dir` does not change the rule: on tam a warm run still pays 16.0 G for the stage against 17.6 G cold, because
+the layers are reduced and the co-reach table is built again after they are read.
+The op reuses the session's plain cascade for the second screen, so only the stage is built then. It builds in the background: the plain screen
+answers long requests until it is ready, and for the rest of the session when the build fails. Whether the grammar has a stage at all is decided
+in that build, so no request pays for the check. A session that got a long request holds both screens, and each build has the full byte limit.
+
 ## Required slots (off)
 
 `TemplateStage::required_slots` makes a non-empty pass fill every non-optional slot (HermitCrab `ApplySlots` returns

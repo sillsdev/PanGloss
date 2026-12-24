@@ -4,7 +4,8 @@
 //! session closes), never under a request's deadline. A request waits for it up to its own interrupt and answers
 //! "unavailable" if that fires first; the build carries on. A refused build is a kept [`ScreenSession`] and is not
 //! retried. A build that panics is kept as [`ScreenWaitError::BuildFailed`] and is not retried either; a thread that
-//! cannot be spawned is reported to that request and the next request tries again. Targets without threads (wasm32)
+//! cannot be spawned is reported to that request and the next request tries again. The second screen, with the template
+//! stage, never holds a request up: the plain one answers while it builds and when it failed. Targets without threads (wasm32)
 //! build on the first request with no deadline.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,7 +15,9 @@ use std::time::Duration;
 use pg_cascade::{CascadeLayers, Interrupt, InterruptReason};
 use pg_grammar::model::Grammar;
 
-use super::{BuildLimits, ScreenSession};
+#[cfg(not(target_arch = "wasm32"))]
+use super::StageStatus;
+use super::{BuildLimits, ScreenSession, StageChoice};
 
 /// How often a waiting request looks at its own interrupt; the end of a build wakes it at once.
 const POLL: Duration = Duration::from_millis(5);
@@ -69,7 +72,13 @@ pub(crate) struct ScreenBuilds {
     has_preloaded: AtomicBool,
     /// Whether the build adds the template stage; set before the first build, default off.
     #[cfg(not(target_arch = "wasm32"))]
-    template_stage: AtomicBool,
+    template_stage: Mutex<StageChoice>,
+    /// The second screen, with the template stage for long lists, or why there is none; empty until its one build ends.
+    #[cfg(not(target_arch = "wasm32"))]
+    staged: OnceLock<Result<ScreenSession, StageStatus>>,
+    /// A long list has asked for `staged`.
+    #[cfg(not(target_arch = "wasm32"))]
+    stage_begun: AtomicBool,
     /// Explicit opt-in disk cache for compiled `CascadeLayers`; set before the first build.
     #[cfg(not(target_arch = "wasm32"))]
     cascade_cache: Mutex<Option<super::CascadeCacheConfig>>,
@@ -102,6 +111,16 @@ fn lower_priority() {
 #[cfg(not(any(unix, windows, target_arch = "wasm32")))]
 fn lower_priority() {}
 
+/// What a request is told of a build that panicked.
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    let what = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("no message");
+    format!("the screen build panicked ({what}); it is not retried")
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -133,7 +152,11 @@ impl ScreenBuilds {
             preloaded: Mutex::new(preloaded),
             has_preloaded: AtomicBool::new(has_preloaded),
             #[cfg(not(target_arch = "wasm32"))]
-            template_stage: AtomicBool::new(false),
+            template_stage: Mutex::new(StageChoice::Off),
+            #[cfg(not(target_arch = "wasm32"))]
+            staged: OnceLock::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            stage_begun: AtomicBool::new(false),
             #[cfg(not(target_arch = "wasm32"))]
             cascade_cache: Mutex::new(None),
             prebuild_failure: Mutex::new(None),
@@ -161,10 +184,10 @@ impl ScreenBuilds {
         self.screen.bytes
     }
 
-    /// Asks the next build to add the template stage; a build already started is unchanged.
+    /// Tells the next build whether to add the template stage; a build already started is unchanged.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn use_template_stage(&self) {
-        self.template_stage.store(true, Ordering::Relaxed);
+    pub(crate) fn use_template_stage(&self, choice: StageChoice) {
+        *lock(&self.template_stage) = choice;
     }
 
     /// Enables explicit opt-in disk caching of compiled `CascadeLayers`; a build already started is unchanged.
@@ -176,6 +199,69 @@ impl ScreenBuilds {
     /// Stops every build in progress at its next poll; nothing starts after.
     pub(crate) fn close(&self) {
         self.closed.store(true, Ordering::Relaxed);
+    }
+
+    /// The screen for `words` words and how the stage stands. A long list starts the second screen, which has the
+    /// template stage; the plain one answers until that is ready, and for good when there is none.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn get_for_words<'a>(
+        self: &'a Arc<Self>,
+        words: usize,
+        interrupt: &Interrupt,
+    ) -> Result<(&'a ScreenSession, StageStatus), ScreenWaitError> {
+        let plain = self.get(interrupt)?;
+        let (StageStatus::Off, None, false, Some(analyzer)) = (
+            plain.template_stage(),
+            plain.refusal(),
+            self.has_preloaded.load(Ordering::Relaxed),
+            plain.analyzer.as_ref(),
+        ) else {
+            return Ok((plain, plain.template_stage().clone()));
+        };
+        if !StageChoice::ForWords(words).pays() {
+            return Ok((plain, StageStatus::FewWords));
+        }
+        if !self.stage_begun.swap(true, Ordering::SeqCst) {
+            self.start_stage(Arc::clone(analyzer));
+        }
+        Ok(match self.staged.get() {
+            None => (plain, StageStatus::Building),
+            Some(Ok(staged)) => (staged, staged.template_stage().clone()),
+            Some(Err(why)) => (plain, why.clone()),
+        })
+    }
+
+    /// Starts the one build of the stage over `analyzer`; a failure to start is kept like any other.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn start_stage(self: &Arc<Self>, analyzer: Arc<CascadeLayers>) {
+        let builds = Arc::clone(self);
+        if let Err(why) = self.spawn(move || builds.build_stage_slot(analyzer)) {
+            let _ = self.staged.set(Err(StageStatus::Failed(why)));
+        }
+    }
+
+    /// Builds the second screen, or keeps why there is none.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn build_stage_slot(self: &Arc<Self>, analyzer: Arc<CascadeLayers>) {
+        #[cfg(test)]
+        self.probe.stage_started.fetch_add(1, Ordering::SeqCst);
+        let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let limits = BuildLimits {
+                bytes: self.screen.bytes,
+                interrupt: self.session_interrupt(),
+                template_stage: StageChoice::On,
+                cache: None,
+            };
+            ScreenSession::build_stage_over(Arc::clone(&self.grammar), analyzer, limits)
+        }));
+        let built = match built {
+            Ok(Ok(built)) => built,
+            Ok(Err(_)) => Err(StageStatus::Failed("the session closed".into())),
+            Err(payload) => Err(StageStatus::Failed(panic_text(payload.as_ref()))),
+        };
+        let _ = self.staged.set(built);
+        #[cfg(test)]
+        self.probe.stage_finished.fetch_add(1, Ordering::SeqCst);
     }
 
     /// Starts the build now if none has started, and does not wait for it. A host calls this when it opens a grammar so
@@ -382,19 +468,14 @@ impl ScreenBuilds {
     ) -> Result<ScreenSession, InterruptReason> {
         #[cfg(not(target_arch = "wasm32"))]
         let cache = lock(&self.cascade_cache).clone();
-        ScreenSession::build_within(
-            Arc::clone(&self.grammar),
-            BuildLimits {
-                bytes,
-                interrupt,
-                template_stage: self
-                    .template_stage
-                    .load(Ordering::Relaxed)
-                    .then(pg_foma::cascade_intersect::TemplateStage::default),
-                #[cfg(not(target_arch = "wasm32"))]
-                cache,
-            },
-        )
+        let limits = BuildLimits {
+            bytes,
+            interrupt,
+            template_stage: *lock(&self.template_stage),
+            #[cfg(not(target_arch = "wasm32"))]
+            cache,
+        };
+        ScreenSession::build_within(Arc::clone(&self.grammar), limits)
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -421,8 +502,7 @@ impl ScreenBuilds {
                     BuildLimits {
                         bytes: slot.bytes,
                         interrupt,
-                        #[cfg(not(target_arch = "wasm32"))]
-                        template_stage: None,
+                        template_stage: StageChoice::Off,
                         #[cfg(not(target_arch = "wasm32"))]
                         cache: None,
                     },
@@ -440,34 +520,30 @@ impl ScreenBuilds {
                 *phase = Phase::Built;
             }
             Ok(Err(reason)) => *phase = Phase::Stopped(reason),
-            Err(payload) => {
-                let what = payload
-                    .downcast_ref::<&str>()
-                    .map(|m| (*m).to_string())
-                    .or_else(|| payload.downcast_ref::<String>().cloned())
-                    .unwrap_or_else(|| "no message".to_string());
-                *phase = Phase::Failed(format!(
-                    "the screen build panicked ({what}); it is not retried"
-                ));
-            }
+            Err(payload) => *phase = Phase::Failed(panic_text(payload.as_ref())),
         }
         slot.done.notify_all();
     }
 
-    /// The build thread gets the CLI worker's stack: an overflow in the deep cascade aborts the process.
     #[cfg(not(target_arch = "wasm32"))]
     fn start(self: &Arc<Self>) -> Result<(), String> {
+        let builds = Arc::clone(self);
+        self.spawn(move || builds.build_slot())
+    }
+
+    /// The build thread gets the CLI worker's stack: an overflow in the deep cascade aborts the process.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn spawn(&self, build: impl FnOnce() + Send + 'static) -> Result<(), String> {
         #[cfg(test)]
         if self.probe.refuse_spawn.swap(false, Ordering::SeqCst) {
             return Err("could not start the screen build thread: test refusal".to_string());
         }
-        let builds = Arc::clone(self);
         std::thread::Builder::new()
             .name("pg-screen-build".into())
             .stack_size(crate::WORKER_STACK_BYTES)
             .spawn(move || {
                 lower_priority();
-                builds.build_slot()
+                build()
             })
             .map(drop)
             .map_err(|e| format!("could not start the screen build thread: {e}"))

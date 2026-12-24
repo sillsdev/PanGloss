@@ -7120,7 +7120,7 @@
           "type": "string"
         },
         "templateStage": {
-          "description": "How the template stage stands on a built screen: `built`, `none` (no suffix-only template stratum), `none (vacuous)` (such strata exist but allow every rule sequence the plain screen does, so no stage is built), `none (short templates)` (no template has three or more slots, so the stage would cost more start-up than it saves), or the code that refused it, in which case the plain screen answers alone.",
+          "description": "How the template stage stands on a built screen: `built`, `none` (no suffix-only template stratum), `none (vacuous)` (such strata exist but allow every rule sequence the plain screen does, so no stage is built), `none (short templates)` (no template has three or more slots, so the stage would cost more start-up than it saves), `none (fewer than 800 words)` (the request is too short to repay the stage's build), `building` (the plain screen answers while the second screen builds), `failed (...)` (that build broke off for the reason named and is not tried again), or the code that refused it. In every case but `built` the plain screen answers alone.",
           "type": [
             "string",
             "null"

@@ -3,12 +3,11 @@ use std::sync::Arc;
 use pg_cascade::screen::ScreenCaps;
 use pg_cascade::QueryCaps;
 use pg_foma::cascade_intersect::query::{resolve, QueryObject, QuerySpec};
-use pg_foma::cascade_intersect::TemplateStage;
 use pg_grammar::model::Grammar;
 use pg_parse::{Morpher, ParseOptions};
 
 use super::query_run::{run_queries, Cell, Reasons, CELLS_BUDGET, CELL_BYTES, MAX_CELL_BYTES};
-use super::{BuildLimits, ScreenSession, Verdict, Word};
+use super::{BuildLimits, ScreenSession, StageChoice, Verdict, Word};
 
 const ROOTS_GRAMMAR: &str = include_str!("../../tests/data/screen-guess-roots-grammar.xml");
 const STAGE_GRAMMAR: &str = include_str!("../../tests/data/screen-template-stage-grammar.xml");
@@ -882,7 +881,7 @@ fn staged(xml: &str) -> ScreenSession {
     ScreenSession::build_within(
         Arc::new(grammar(xml)),
         BuildLimits {
-            template_stage: Some(TemplateStage::default()),
+            template_stage: StageChoice::On,
             ..BuildLimits::default()
         },
     )
@@ -925,7 +924,7 @@ fn staged_within(bytes: u64) -> Option<ScreenSession> {
         Arc::new(grammar(STAGE_GRAMMAR)),
         BuildLimits {
             bytes,
-            template_stage: Some(TemplateStage::default()),
+            template_stage: StageChoice::On,
             ..BuildLimits::default()
         },
     )
@@ -1313,7 +1312,7 @@ fn cascade_cache_hits_on_warm_build_for_plain_template_stage_and_queries() {
     let cold_staged = ScreenSession::build_within(
         Arc::clone(&g),
         BuildLimits {
-            template_stage: Some(TemplateStage::default()),
+            template_stage: StageChoice::On,
             cache: Some(cache.clone()),
             ..BuildLimits::default()
         },
@@ -1326,7 +1325,7 @@ fn cascade_cache_hits_on_warm_build_for_plain_template_stage_and_queries() {
     let warm_staged = ScreenSession::build_within(
         Arc::clone(&g),
         BuildLimits {
-            template_stage: Some(TemplateStage::default()),
+            template_stage: StageChoice::On,
             cache: Some(cache),
             ..BuildLimits::default()
         },
@@ -1460,7 +1459,7 @@ fn compact_cells_stream_identical_rows_and_summaries_for_normal_refused_stopped_
     let staged = ScreenSession::build_within(
         Arc::clone(&g),
         BuildLimits {
-            template_stage: Some(TemplateStage::default()),
+            template_stage: StageChoice::On,
             ..BuildLimits::default()
         },
     )
