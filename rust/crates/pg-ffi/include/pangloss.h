@@ -9,7 +9,6 @@ extern "C" {
 #endif
 
 typedef void *HcGrammarHandle;
-typedef void *HcClassificationGuideHandle;
 typedef struct { uint8_t *data; size_t len; size_t cap; } HcResultBuf;
 typedef struct { int32_t code; int32_t _pad; HcResultBuf message; } HcError;
 
@@ -22,7 +21,8 @@ enum {
     HC_ERR_INVALID_ARG = 5
 };
 
-int32_t hc_abi_version(void); /* 8: hc_analyze_word_json and hc_generate_words_json are gone; send parse with verdict and generate with analysis.
+int32_t hc_abi_version(void); /* 9: the hc_classification_* calls are gone; send classificationMatrix and classificationGuide.
+                                  8: hc_analyze_word_json and hc_generate_words_json are gone; send parse with verdict and generate with analysis.
                                   7: the hc_lexicon_*_json calls are gone; send lexicon and wordLists through hc_service_call.
                                   6: hc_service_open takes a sources JSON object (spelling marks).
                                   5: the binary parse ABI is gone; hc_service_* replaces it.
@@ -47,28 +47,9 @@ int32_t hc_service_open(HcGrammarHandle grammar, const uint8_t *sources_json, si
 int32_t hc_service_call(HcServiceHandle service, const uint8_t *request_json, size_t len, HcResultBuf *out);
 void hc_service_free(HcServiceHandle service);
 
-/* A user's words are added through hc_service_call alone: the lexicon op (added stems) and the wordLists op
- * (accepted and ignored words). A word's structured analyses are parse with "verdict":true, and generation from one of them is
- * generate with "analysis". The calls below answer what no service op does yet.
- *
- * All request strings are length-delimited UTF-8 and need not be NUL-terminated. JSON calls
- * return a PanGloss-owned UTF-8 envelope: {"ok":true,"value":...} or
- * {"ok":false,"error":{"code":...,"message":...,"details":...}}. Free every nonempty
- * output with hc_buf_free. Empty output is reserved for a transport error. */
-#define HC_GRAMMAR_JSON_FN(name) int32_t name(HcGrammarHandle, const uint8_t *, size_t, HcResultBuf *)
-HC_GRAMMAR_JSON_FN(hc_classification_matrix_json);
-#undef HC_GRAMMAR_JSON_FN
-
-int32_t hc_classification_guide_new_json(const uint8_t *, size_t, HcClassificationGuideHandle *, HcResultBuf *);
-#define HC_GUID_JSON_FN(name) int32_t name(HcClassificationGuideHandle, const uint8_t *, size_t, HcResultBuf *)
-HC_GUID_JSON_FN(hc_classification_guide_answer_json);
-HC_GUID_JSON_FN(hc_classification_guide_undo_json);
-HC_GUID_JSON_FN(hc_classification_guide_remaining_json);
-HC_GUID_JSON_FN(hc_classification_guide_next_json);
-HC_GUID_JSON_FN(hc_classification_guide_useful_json);
-HC_GUID_JSON_FN(hc_classification_guide_selection_json);
-#undef HC_GUID_JSON_FN
-void hc_classification_guide_free(HcClassificationGuideHandle);
+/* Everything else is a service op too: a user's words are the lexicon op (added stems) and the wordLists op (accepted and
+ * ignored words); a word's structured analyses are parse with "verdict":true, generation from one of them is generate with
+ * "analysis", and class classification is classificationMatrix and classificationGuide. */
 
 #ifdef __cplusplus
 }

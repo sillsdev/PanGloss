@@ -1,0 +1,16 @@
+# classificationMatrix and classificationGuide against the trace-family grammar
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","hasScriptInventory":"$any","capabilities":"$any"}
+
+# the matrix is the one member of its answer
+> {"id":"1","op":"classificationMatrix","stem":"vem"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"classificationMatrix","matrix":"$any"}
+> {"id":"2","op":"classificationMatrix","stem":"vem","budgets":{"maxForms":129,"maxDerivations":1,"maxCandidates":1,"maxSteps":1,"maxTimeMs":1}}
+< {"type":"error","id":"2","code":"bad_request","message":"maxForms cannot exceed the safety ceiling of 128","reason":"invalid_classification_budget"}
+> {"id":"3","op":"classificationMatrix","stem":"vem","maxWork":10}
+< {"type":"error","id":"3","code":"bad_request","message":"classification takes no \"maxWork\", \"wordTimeoutMs\" or \"maxMemMib\""}
+
+# the guide keeps no state: the matrix and every answer come with each request
+> {"id":"4","op":"classificationGuide","matrix":{"stem":"vem","candidates":[],"forms":[],"exhaustive":true,"truncationReason":null}}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4","op":"classificationGuide","remaining":[],"next":null,"useful":[],"exhaustive":true}
+> {"id":"5","op":"classificationGuide","matrix":{"stem":"vem","candidates":[],"forms":[],"exhaustive":true,"truncationReason":null},"answers":[{"formId":"missing","judgment":"yes"}]}
+< {"type":"error","id":"5","code":"bad_request","message":"unknown diagnostic form","reason":"unknown_form","formId":"missing"}

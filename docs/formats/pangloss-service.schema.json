@@ -442,6 +442,40 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/ClassificationMatrixAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "classificationMatrix",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ClassificationGuideAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "classificationGuide",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/CancelAnswer"
             }
           ],
@@ -1163,6 +1197,134 @@
       ],
       "type": "object"
     },
+    "ClassificationBudgets": {
+      "properties": {
+        "maxCandidates": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxDerivations": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxForms": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxSteps": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxTimeMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "maxForms",
+        "maxDerivations",
+        "maxCandidates",
+        "maxSteps",
+        "maxTimeMs"
+      ],
+      "type": "object"
+    },
+    "ClassificationGuideAnswer": {
+      "description": "Where the guide stands after the answers given.",
+      "properties": {
+        "exhaustive": {
+          "description": "The matrix's `exhaustive`: false means a budget stopped it, so `remaining` may miss a class.",
+          "type": "boolean"
+        },
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DiagnosticForm"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The form to ask about next, or `null` when none would tell the remaining classes apart."
+        },
+        "remaining": {
+          "description": "The classes the answers leave.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "useful": {
+          "description": "Every unanswered form that would.",
+          "items": {
+            "$ref": "#/definitions/DiagnosticForm"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "remaining",
+        "useful",
+        "exhaustive"
+      ],
+      "type": "object"
+    },
+    "ClassificationMatrix": {
+      "properties": {
+        "candidates": {
+          "items": {
+            "$ref": "#/definitions/ClassSignature"
+          },
+          "type": "array"
+        },
+        "exhaustive": {
+          "type": "boolean"
+        },
+        "forms": {
+          "items": {
+            "$ref": "#/definitions/DiagnosticForm"
+          },
+          "type": "array"
+        },
+        "stem": {
+          "type": "string"
+        },
+        "truncationReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TruncationReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "stem",
+        "candidates",
+        "forms",
+        "exhaustive"
+      ],
+      "type": "object"
+    },
+    "ClassificationMatrixAnswer": {
+      "description": "The classes a stem can belong to and the forms that tell them apart.",
+      "properties": {
+        "matrix": {
+          "$ref": "#/definitions/ClassificationMatrix"
+        }
+      },
+      "required": [
+        "matrix"
+      ],
+      "type": "object"
+    },
     "ClassifyAnswer": {
       "description": "The answer to `classify`.",
       "properties": {
@@ -1744,6 +1906,28 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "DiagnosticForm": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "predictions": {
+          "items": {
+            "$ref": "#/definitions/FormPrediction"
+          },
+          "type": "array"
+        },
+        "surface": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "surface",
+        "predictions"
+      ],
       "type": "object"
     },
     "DictionaryEntry": {
@@ -2642,6 +2826,27 @@
       ],
       "type": "object"
     },
+    "FormPrediction": {
+      "properties": {
+        "derivations": {
+          "items": {
+            "items": {
+              "$ref": "#/definitions/RuleMetadata"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "signatureId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "signatureId",
+        "derivations"
+      ],
+      "type": "object"
+    },
     "GenerateAnswer": {
       "description": "The answer to a `generate` `request`.",
       "properties": {
@@ -2856,6 +3061,23 @@
       ],
       "type": "object"
     },
+    "GuideAnswer": {
+      "additionalProperties": false,
+      "description": "One judgment on one diagnostic form.",
+      "properties": {
+        "formId": {
+          "type": "string"
+        },
+        "judgment": {
+          "$ref": "#/definitions/Judgment"
+        }
+      },
+      "required": [
+        "formId",
+        "judgment"
+      ],
+      "type": "object"
+    },
     "HyphenMode": {
       "description": "What a hyphen does to a word in a `words` request.",
       "oneOf": [
@@ -2966,6 +3188,14 @@
         "featureAbbreviations"
       ],
       "type": "object"
+    },
+    "Judgment": {
+      "enum": [
+        "yes",
+        "no",
+        "unknown"
+      ],
+      "type": "string"
     },
     "KeyboardCostTableAnswer": {
       "description": "The answer to `keyboardCostTable`.",
@@ -3083,6 +3313,51 @@
         "contextRules",
         "otherSkippedRules",
         "notes"
+      ],
+      "type": "object"
+    },
+    "KnownFacts": {
+      "properties": {
+        "features": {
+          "items": {
+            "$ref": "#/definitions/KnownFeature"
+          },
+          "type": "array"
+        },
+        "mprIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "posId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "features",
+        "mprIds"
+      ],
+      "type": "object"
+    },
+    "KnownFeature": {
+      "properties": {
+        "featureId": {
+          "type": "string"
+        },
+        "valueIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "featureId",
+        "valueIds"
       ],
       "type": "object"
     },
@@ -6743,6 +7018,185 @@
         },
         {
           "additionalProperties": false,
+          "description": "A `classificationMatrix` request.",
+          "properties": {
+            "budgets": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ClassificationBudgets"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId`. Exclusive with `language`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "known": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/KnownFacts"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Facts that rule classes out."
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "classificationMatrix",
+              "type": "string"
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "stem": {
+              "type": "string"
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "stem",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `classificationGuide` request: the matrix and every answer so far.",
+          "properties": {
+            "answers": {
+              "items": {
+                "$ref": "#/definitions/GuideAnswer"
+              },
+              "type": "array"
+            },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId`. Exclusive with `language`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "matrix": {
+              "$ref": "#/definitions/ClassificationMatrix"
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "classificationGuide",
+              "type": "string"
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "matrix",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "`cancel`: stop the request named `target`. A cancel is answered at once and the stop is the target's own answer.",
           "properties": {
             "id": {
@@ -7075,6 +7529,21 @@
           "type": "object"
         }
       ]
+    },
+    "RuleMetadata": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
     },
     "RuleRef": {
       "description": "A phonological rule as the grammar names it.",
@@ -9353,6 +9822,16 @@
         "message"
       ],
       "type": "object"
+    },
+    "TruncationReason": {
+      "enum": [
+        "formLimit",
+        "derivationLimit",
+        "candidateLimit",
+        "stepLimit",
+        "timeLimit"
+      ],
+      "type": "string"
     },
     "UnicodeNormalizationPolicy": {
       "description": "Unicode normalization applied to tokens before equivalence rewriting.",

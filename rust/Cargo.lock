@@ -953,7 +953,6 @@ dependencies = [
  "pg-parse",
  "pg-service",
  "pg-test-features",
- "serde",
  "serde_json",
 ]
 

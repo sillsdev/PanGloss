@@ -32,7 +32,7 @@ fn form(id: &str, surface: &str, predictions: Vec<SignatureId>) -> DiagnosticFor
 }
 
 #[test]
-fn guide_applies_strict_logic_and_supports_replace_and_undo() {
+fn guide_applies_strict_logic_and_a_later_answer_replaces_the_earlier() {
     let (a, b, c) = (sid('a'), sid('b'), sid('c'));
     let matrix = ClassificationMatrix {
         stem: "x".into(),
@@ -53,11 +53,8 @@ fn guide_applies_strict_logic_and_supports_replace_and_undo() {
     assert_eq!(guide.remaining_signatures(), vec![c.clone()]);
     guide.answer("one", Judgment::Yes).unwrap();
     assert_eq!(guide.remaining_signatures(), vec![a.clone(), b.clone()]);
-    assert!(guide.undo());
-    assert_eq!(guide.remaining_signatures(), vec![c]);
     guide.answer("one", Judgment::Unknown).unwrap();
     assert_eq!(guide.remaining_signatures().len(), 3);
-    assert!(guide.undo());
 }
 
 #[test]
@@ -81,5 +78,4 @@ fn adaptive_form_splits_the_remaining_set_and_unknown_forms_are_rejected() {
     assert_eq!(guide.next_form().unwrap().surface, "a");
     let err = guide.answer("missing", Judgment::Yes).unwrap_err();
     assert_eq!(err.code, "unknown_form");
-    assert!(!guide.final_selection().exhaustive);
 }

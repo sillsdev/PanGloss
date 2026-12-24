@@ -91,7 +91,7 @@ fn guide_can_consume_the_real_matrix_without_session_state_in_core() {
     let form = guide.next_form().unwrap();
     guide.answer(&form.id, Judgment::Yes).unwrap();
     assert_eq!(guide.remaining_signatures().len(), 1);
-    assert!(guide.undo());
+    guide.answer(&form.id, Judgment::Unknown).unwrap();
     assert_eq!(guide.remaining_signatures().len(), 2);
 }
 

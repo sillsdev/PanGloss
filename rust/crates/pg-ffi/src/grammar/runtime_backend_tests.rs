@@ -157,7 +157,7 @@ fn host_generation_rejects_out_of_inventory_mpr_in_every_payload_before_expansio
         pg_conformance_fixtures::require_fixture("edge-cases", "mpr-wide-inflection-classes");
     let xml = fixture.load_grammar_xml();
     let handle = GrammarHandle::new(&xml).unwrap();
-    assert_eq!(handle.grammar().mpr_features.len(), 303);
+    assert_eq!(handle.session.grammar_arc().mpr_features.len(), 303);
     let revision =
         serde_json::to_value(handle.session.lexicon().unwrap().snapshot().revision()).unwrap();
     let raw = Box::into_raw(handle).cast();

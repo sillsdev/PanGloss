@@ -1530,6 +1530,57 @@
                 ],
                 "version": 1
               },
+              "classificationGuide": {
+                "errorCodes": [
+                  "bad_request",
+                  "internal"
+                ],
+                "refusals": [
+                  "unknown_form"
+                ],
+                "request": [
+                  "matrix",
+                  "answers",
+                  "language",
+                  "grammarId"
+                ],
+                "requestFields": {
+                  "answers": "[{formId, judgment}] in the order given, judgment yes, no or unknown; a later answer on a form replaces the earlier one; drop the last to undo",
+                  "matrix": "the matrix member of a classificationMatrix answer, unchanged"
+                },
+                "resultFields": [
+                  "remaining",
+                  "next",
+                  "useful",
+                  "exhaustive"
+                ]
+              },
+              "classificationMatrix": {
+                "errorCodes": [
+                  "bad_request",
+                  "lexicon_unavailable",
+                  "internal"
+                ],
+                "refusals": [
+                  "invalid_shape",
+                  "invalid_classification_budget"
+                ],
+                "request": [
+                  "stem",
+                  "known",
+                  "budgets",
+                  "language",
+                  "grammarId"
+                ],
+                "requestFields": {
+                  "budgets": "{maxForms, maxDerivations, maxCandidates, maxSteps, maxTimeMs}, all five or none; maxForms is at most 128",
+                  "known": "{posId, features: [{featureId, valueIds}], mprIds}: facts that rule classes out; omit for none",
+                  "stem": "the unknown stem"
+                },
+                "resultFields": [
+                  "matrix"
+                ]
+              },
               "classify": {
                 "buckets": [
                   "accepted",

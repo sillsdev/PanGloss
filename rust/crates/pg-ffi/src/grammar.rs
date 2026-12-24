@@ -9,7 +9,6 @@
 //! another thread. This is the same "read-only while shared, exclusive to free" contract as any
 //! `Arc`-free C API; a future revision could enforce it with a refcount if FieldWorks needs it.
 
-use pg_grammar::model::Grammar;
 use pg_parse::EngineConfig;
 use pg_service::Session;
 use std::sync::Arc;
@@ -47,10 +46,6 @@ impl GrammarHandle {
             .lexicon()
             .map_err(|e| format!("initialize supplied lexicon: {}", e.message))?;
         Ok(Box::new(GrammarHandle { session }))
-    }
-
-    pub(crate) fn grammar(&self) -> &Arc<Grammar> {
-        self.session.grammar_arc()
     }
 }
 

@@ -182,17 +182,16 @@ try {
   check("WASM check rejects the stem before it is added", checkWord(runtime, BINDING_FIXTURE.stem).status !== "accepted");
   send("lexicon", lexicon([stemClass], [entry]));
 
-  const matrix = runtime.classificationMatrix({stem: BINDING_FIXTURE.stem});
+  const {matrix} = send("classificationMatrix", {stem: BINDING_FIXTURE.stem});
   const guideMatrix = structuredClone(matrix);
   guideMatrix.forms = [{id: "form-1", surface: "bs", predictions: [{signatureId: signature,
     derivations: [[{id: "rule-pl", label: "plural"}]]}]}];
-  const guide = new pkg.ClassificationGuide(guideMatrix);
-  const guideResult = {remaining: guide.remainingSignatures(), next: guide.nextForm(), useful: guide.allUsefulForms(),
-    selection: guide.finalSelection()};
-  guideResult.answer = guide.answer("form-1", "yes");
-  guideResult.afterAnswer = guide.remainingSignatures();
-  guideResult.undo = guide.undo();
-  guideResult.invalidAnswer = captureError(() => guide.answer("missing", "yes"));
+  const guide = (answers) => JSON.parse(runtime.call(JSON.stringify(
+    {id: "guide", op: "classificationGuide", matrix: guideMatrix, answers})));
+  const state = ({remaining, next, useful, exhaustive}) => ({remaining, next, useful, exhaustive});
+  const refused = guide([{formId: "missing", judgment: "yes"}]);
+  const guideResult = {initial: state(guide([])), answered: state(guide([{formId: "form-1", judgment: "yes"}])),
+    invalidAnswer: {message: refused.message, reason: refused.reason, formId: refused.formId}};
   const normalized = normalizeBinding({classificationMatrix: matrix, guide: guideResult}, signature);
   const expected = expandRefs(BINDING_FIXTURE.expectedTranscript, BINDING_FIXTURE.fragments);
   // The fixture's word verdicts are the native service's `parse` verdicts; the browser answers words through `call`, checked here.

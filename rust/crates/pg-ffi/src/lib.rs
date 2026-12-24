@@ -9,9 +9,10 @@
 //!   open a service on a grammar, send it JSON requests, read JSON responses. Every request goes through
 //!   `pg_service::handle`, so it is the same contract `pangloss serve` speaks (`docs/formats/serve-protocol.md`).
 //! - `error::hc_buf_free` — free a result/error-message buffer.
-//! - the `json::hc_classification_*` calls — class classification, which no service op answers yet. A word's
-//!   structured analyses (`parse` with `verdict`), generation from one of them (`generate` with `analysis`) and a
-//!   user's words (`lexicon`, `wordLists`) go through the service only.
+//!
+//! Everything else is a service op: a word's analyses (`parse` with `verdict`), generation from one (`generate` with
+//! `analysis`), class classification (`classificationMatrix`, `classificationGuide`) and a user's words (`lexicon`,
+//! `wordLists`).
 //!
 //! ## No panic crosses the boundary (plan §8 layer 7)
 //! **Every** entry point's entire body is wrapped in `std::panic::catch_unwind`, converting any
@@ -36,7 +37,6 @@
 
 pub mod error;
 pub mod grammar;
-pub mod json;
 pub mod service;
 
 pub use error::{
@@ -44,7 +44,6 @@ pub use error::{
     HC_ERR_PANIC, HC_ERR_UTF8, HC_OK,
 };
 pub use grammar::{hc_grammar_free, hc_grammar_load, HcGrammarHandle, DEFAULT_WORK_CAP};
-pub use json::*;
 pub use service::{hc_service_call, hc_service_free, hc_service_open, HcServiceHandle};
 
 /// A dev library carries the header it was built beside, so the header smoke can refuse a library built beside another.
@@ -76,7 +75,9 @@ static BUILT_BESIDE_HEADER: [u8; include_bytes!("../include/pangloss.h").len()] 
 ///   (`lexicon` and `wordLists`) and lists classes with `inventory`.
 /// - `8`: `hc_analyze_word_json` and `hc_generate_words_json` are removed. A host sends `parse` with `verdict` and
 ///   `generate` with `analysis` through `hc_service_call`.
-pub const HC_ABI_VERSION: i32 = 8;
+/// - `9`: the `hc_classification_*` calls and `HcClassificationGuideHandle` are removed. A host sends
+///   `classificationMatrix` and `classificationGuide` through `hc_service_call`.
+pub const HC_ABI_VERSION: i32 = 9;
 
 /// `hc_abi_version()` — the managed loader checks this before trusting the DLL.
 #[no_mangle]
