@@ -28,12 +28,31 @@ pub fn project_readings(
     reports: &ReadingReports,
     morph_spans: bool,
 ) -> (Vec<ReadingRow>, Vec<String>) {
-    if outcome.invalid_shape {
+    project_structured_readings(
+        word,
+        outcome.invalid_shape,
+        &outcome.structured,
+        grammar,
+        reports,
+        morph_spans,
+    )
+}
+
+/// Projects readings from already-extracted analysis fields (used for both fresh parses and cached verdicts).
+pub(crate) fn project_structured_readings(
+    word: &str,
+    invalid_shape: bool,
+    structured: &[pg_parse::WordAnalysis],
+    grammar: &Grammar,
+    reports: &ReadingReports,
+    morph_spans: bool,
+) -> (Vec<ReadingRow>, Vec<String>) {
+    if invalid_shape {
         return (Vec::new(), Vec::new());
     }
-    let mut analyses = Vec::with_capacity(outcome.structured.len());
+    let mut analyses = Vec::with_capacity(structured.len());
     let mut unavailable = Vec::new();
-    for (index, analysis) in outcome.structured.iter().enumerate() {
+    for (index, analysis) in structured.iter().enumerate() {
         let spans = morph_spans
             .then(|| render_morph_spans(word, reports.spans.get(index).and_then(Option::as_ref)));
         match project_parse_analysis(analysis, grammar) {

@@ -135,6 +135,9 @@ pub(crate) struct WorkspaceOverlay {
     documents: Mutex<crate::morpheme_stats::Documents>,
     /// Monotonic revision bumped whenever workspace-level overlay state (`word_lists`, `text_policy`, or `training`) changes.
     revision: AtomicU64,
+    /// Number of underlying `parse_word_run` calls made through `check` and `parse_readings`, for tests.
+    #[cfg(test)]
+    parse_runs: std::sync::atomic::AtomicUsize,
 }
 
 impl WorkspaceOverlay {
@@ -148,7 +151,19 @@ impl WorkspaceOverlay {
             text_policy: RwLock::default(),
             documents: Mutex::new(crate::morpheme_stats::Documents::default()),
             revision: AtomicU64::new(0),
+            #[cfg(test)]
+            parse_runs: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_parse_run(&self) {
+        self.parse_runs.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parse_runs(&self) -> usize {
+        self.parse_runs.load(Ordering::Relaxed)
     }
 
     #[cfg_attr(not(test), allow(dead_code))]

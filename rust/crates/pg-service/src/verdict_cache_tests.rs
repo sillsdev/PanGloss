@@ -2,7 +2,7 @@ use super::*;
 use crate::verdict::Status;
 
 fn verdict(status: Status, analyses: usize, revision: &Revision) -> Arc<WordVerdict> {
-    let mut verdict = not_word(7, revision.clone());
+    let mut verdict = not_word(7, 42, revision.clone());
     verdict.status = status;
     verdict.analyses = (0..analyses)
         .map(|index| (format!("m{index}"), "g".repeat(2000)))
@@ -21,6 +21,7 @@ fn a_not_word_comes_back_equal_and_costs_little() {
     let mut cache = VerdictCache::default();
     cache.insert("xyz", Arc::clone(&original));
     assert_eq!(cache.get(&revision, "xyz").as_deref(), Some(&*original));
+    assert_eq!(cache.get(&revision, "xyz").unwrap().work_steps, 42);
     assert!(cache.bytes() < 160, "a not-word costs {}", cache.bytes());
 }
 

@@ -518,7 +518,8 @@ fn run_slot_with_trace(
     if bounds.is_cancelled() {
         return Ok(ParseParts::cancelled());
     }
-    let morpher = session.parse_view_of(slot_idx).morpher;
+    let view = session.parse_view_of(slot_idx);
+    let morpher = &view.morpher;
     let grammar = session.grammar_of(slot_idx);
     let parse_opts = session.parse_options_of(slot_idx);
     let budget = morpher.bounded_word_budget(&bounds.run_bounds());
@@ -574,8 +575,10 @@ fn run_slot_with_trace(
         return parse_readings(
             session,
             slot_idx,
+            &view,
             word,
             request.morph_spans,
+            bounds,
             &budget,
             timing,
         );
@@ -649,25 +652,61 @@ fn signature_text(
     stdout
 }
 
-/// An untraced parse with each reading projected as `batch --analyses` does; the text is the plain head.
+/// An untraced parse with projected readings, sharing `session.overlay.verdicts` when safe (unspanned, default options, NFD); never stores stopped words.
+#[allow(clippy::too_many_arguments)]
 fn parse_readings(
     session: &Session,
     slot_idx: usize,
+    view: &crate::session::ParseView,
     word: &str,
     morph_spans: bool,
+    bounds: &Bounds,
     budget: &pg_rules::stratum::WordBudget,
     timing: impl Fn(u64, u64) -> Option<ParseTiming>,
 ) -> Result<ParseParts, ErrorBody> {
     let started = Instant::now();
+    let cacheable = !morph_spans
+        && session.parse_options_of(slot_idx) == &pg_parse::ParseOptions::default()
+        && !session.guess_of(slot_idx)
+        && unicode_normalization::is_nfd(word);
+    if cacheable {
+        if let Some(hit) = session.cached_verdict_of(slot_idx, &view.revision, word) {
+            let hit_usable = !hit.stopped()
+                && !hit.had_duplicates
+                && bounds.requested_work().is_none_or(|w| hit.work_steps <= w)
+                && bounds.mem_bytes().is_none();
+            if hit_usable {
+                let parse_ms = started.elapsed().as_millis() as u64;
+                return parse_parts_from_verdict(session, slot_idx, word, &hit, parse_ms, timing);
+            }
+        }
+    }
     let opts = session
         .parse_options_of(slot_idx)
         .with_morph_spans(morph_spans);
     let run = pg_parse::ParseRun::default().budget(budget);
-    let (mut outcome, reports) = session
-        .parse_view_of(slot_idx)
-        .morpher
-        .parse_word_run(word, &opts, &run);
+    #[cfg(test)]
+    session.overlay.record_parse_run();
+    let (mut outcome, reports) = view.morpher.parse_word_run(word, &opts, &run);
     let parse_ms = started.elapsed().as_millis() as u64;
+    let cancelled = budget.cancelled();
+    let finished = !outcome.capped
+        && !outcome.capture_capped
+        && !outcome.word_mem_capped
+        && !outcome.timed_out
+        && !cancelled;
+    if cacheable && finished {
+        let verdict = std::sync::Arc::new(verdict_preserving_outcome(
+            session,
+            &outcome,
+            view.revision.clone(),
+        ));
+        let had_duplicates = verdict.had_duplicates;
+        session.cache_verdict_of(slot_idx, word, std::sync::Arc::clone(&verdict));
+        if !had_duplicates {
+            return parse_parts_from_verdict(session, slot_idx, word, &verdict, parse_ms, timing);
+        }
+    }
     let render_started = Instant::now();
     let (analyses, unavailable) = readings::project_readings(
         word,
@@ -691,6 +730,102 @@ fn parse_readings(
         structured: std::mem::take(&mut outcome.structured),
         stops: outcome.stop_reasons(),
         unsegmentable_at: unsegmentable_at_of(word, &outcome, budget),
+        timing: timing(parse_ms, render_started.elapsed().as_millis() as u64),
+    })
+}
+
+fn verdict_preserving_outcome(
+    session: &Session,
+    outcome: &pg_parse::ParseOutcome,
+    revision: pg_lexicon::Revision,
+) -> crate::verdict::WordVerdict {
+    let cloned = pg_parse::ParseOutcome {
+        partials: Vec::new(),
+        analyses: outcome.analyses.clone(),
+        structured: outcome.structured.clone(),
+        capped: outcome.capped,
+        capture_capped: outcome.capture_capped,
+        word_mem_capped: outcome.word_mem_capped,
+        invalid_shape: outcome.invalid_shape,
+        invalid_shape_position: outcome.invalid_shape_position,
+        work_steps: outcome.work_steps,
+        timed_out: outcome.timed_out,
+        guessed: outcome.guessed,
+        candidates_generated: outcome.candidates_generated,
+        cost: None,
+        wildcard: outcome.wildcard,
+    };
+    session.verdict_from_outcome(cloned, false, revision)
+}
+
+fn parse_status_of_verdict(verdict: &crate::verdict::WordVerdict) -> ParseStatus {
+    if verdict.cancelled {
+        ParseStatus::Cancelled
+    } else if verdict.invalid_shape {
+        ParseStatus::Skipped
+    } else if verdict.timed_out {
+        ParseStatus::Timeout
+    } else if verdict.capture_capped || verdict.word_mem_capped {
+        ParseStatus::MemCap
+    } else if verdict.capped {
+        ParseStatus::Cap
+    } else {
+        ParseStatus::Ok
+    }
+}
+
+fn parse_parts_from_verdict(
+    session: &Session,
+    slot_idx: usize,
+    word: &str,
+    verdict: &crate::verdict::WordVerdict,
+    parse_ms: u64,
+    timing: impl Fn(u64, u64) -> Option<ParseTiming>,
+) -> Result<ParseParts, ErrorBody> {
+    let render_started = Instant::now();
+    let empty_reports = pg_parse::morpher::options::ReadingReports::default();
+    let (analyses, unavailable) = readings::project_structured_readings(
+        word,
+        verdict.invalid_shape,
+        &verdict.structured,
+        session.grammar_of(slot_idx),
+        &empty_reports,
+        false,
+    );
+    let render_err = |e: serde_json::Error| ErrorBody::new(ErrorCode::RenderFailed, e.to_string());
+    let head = format!(
+        "{}\t{}\n",
+        word,
+        pg_parse::result_signature(&verdict.analyses)
+    );
+    let unsegmentable_at = if verdict.cancelled {
+        None
+    } else {
+        verdict
+            .invalid_shape_position
+            .and_then(|pos| UnsegmentableAt::from_sent_and_nfd_char_index(word, pos))
+    };
+    let stops = pg_parse::StopReasons {
+        capped: verdict.capped,
+        capture_capped: verdict.capture_capped,
+        word_mem_capped: verdict.word_mem_capped,
+        invalid_shape: verdict.invalid_shape,
+        timed_out: verdict.timed_out,
+    };
+    Ok(ParseParts {
+        status: parse_status_of_verdict(verdict),
+        work_steps: verdict.work_steps,
+        guessed: verdict.guessed,
+        head,
+        document: Document::None,
+        rule_costs: None,
+        readings: Some((
+            serde_json::to_value(analyses).map_err(render_err)?,
+            unavailable,
+        )),
+        structured: verdict.structured.clone(),
+        stops,
+        unsegmentable_at,
         timing: timing(parse_ms, render_started.elapsed().as_millis() as u64),
     })
 }
@@ -776,3 +911,7 @@ fn analyses_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         }
     })
 }
+
+#[cfg(test)]
+#[path = "parse_cache_tests.rs"]
+mod cache_tests;
