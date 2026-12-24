@@ -37,19 +37,9 @@ const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[
         "PanGloss#1260",
     ),
     (
-        "edge-cases/simultaneous-subrule-genuine-overlap ччц",
+        "edge-cases/deletion-cells-required-slots U",
         "[]",
-        "PanGloss#1566",
-    ),
-    (
-        "edge-cases/simultaneous-subrule-genuine-overlap чччц",
-        "[]",
-        "PanGloss#1566",
-    ),
-    (
-        "edge-cases/simultaneous-subrule-genuine-overlap ччччц",
-        "[]",
-        "PanGloss#1566",
+        "PanGloss#1703",
     ),
 ];
 
@@ -346,6 +336,7 @@ fn staged_fixtures_have_upstream_pr_or_not_producible_reason() {
 struct GradedRow {
     key: String,
     reference: String,
+    wont_fix: bool,
     answered_as_intended: bool,
     /// What PanGloss gave instead, as the gate renders it, when it did not answer as intended.
     wrong_answer: Option<String>,
@@ -463,6 +454,7 @@ fn run_gate(
         .map(|(i, r)| GradedRow {
             key: r.key(),
             reference: r.reference.clone(),
+            wont_fix: r.wont_fix,
             answered_as_intended: answered[i],
             wrong_answer: wrong_answer[i].clone(),
         })
@@ -478,14 +470,23 @@ fn run_gate(
 /// Prints each word PanGloss was graded on `intended` for, so a row that closes upstream shows up in a bump's output next to the divergence entry that names it.
 #[allow(clippy::print_stderr)]
 fn report_graded_rows(run: &GradedRun) {
+    let graded_intended = run.graded.iter().filter(|g| !g.wont_fix).count();
+    let wont_fix = run.graded.len() - graded_intended;
     eprintln!(
-        "conformance_fixtures_gate: {} reference-defect rows graded on `intended` (temporary divergences from hc.dll; delete the divergence record when its row closes), {} answered as intended:",
-        run.graded.len(),
-        run.graded.iter().filter(|g| g.answered_as_intended).count()
+        "conformance_fixtures_gate: {graded_intended} reference-defect rows graded on `intended` (temporary divergences from hc.dll; delete the divergence record when its row closes), {} answered as intended; {wont_fix} `Won't fix:` rows (pass on expected or intended):",
+        run.graded
+            .iter()
+            .filter(|g| !g.wont_fix && g.answered_as_intended)
+            .count()
     );
     for g in &run.graded {
         eprintln!(
-            "  graded on intended: {} ({}){}",
+            "  {}: {} ({}){}",
+            if g.wont_fix {
+                "won't fix"
+            } else {
+                "graded on intended"
+            },
             g.key,
             g.reference,
             if g.answered_as_intended {
@@ -557,6 +558,7 @@ fn every_answered_reference_defect_case_is_a_known_conformance_divergence() {
     let missing: std::collections::BTreeSet<String> = suite_reference_defect_rows()
         .unwrap_or_else(|e| panic!("suite status.yaml: {e}"))
         .into_iter()
+        .filter(|r| !r.wont_fix)
         .filter(|r| {
             !PENDING_REFERENCE_DEFECT_ROWS
                 .iter()
@@ -588,6 +590,7 @@ fn a_reference_defect_row_pangloss_does_not_answer_as_intended_fails_the_gate() 
             word: word.clone(),
             reference: "sillsdev/machine#0".to_string(),
             intended: intended.to_string(),
+            wont_fix: false,
         }];
         let run = run_gate(&rows, &[], Some(&case));
         assert!(run.ungraded.is_empty(), "{:?}", run.ungraded);
@@ -605,6 +608,7 @@ fn graded_row(key: &str, answered: bool) -> GradedRow {
     GradedRow {
         key: key.to_string(),
         reference: "sillsdev/machine#0".to_string(),
+        wont_fix: false,
         answered_as_intended: answered,
         wrong_answer: (!answered).then(|| "[]".to_string()),
     }
@@ -647,6 +651,7 @@ fn a_pending_row_that_gives_a_different_wrong_answer_fails_the_gate() {
         word: word.clone(),
         reference: "sillsdev/machine#0".to_string(),
         intended: "R0|zz".to_string(),
+        wont_fix: false,
     }];
     let key: &'static str = Box::leak(format!("{case} {word}").into_boxed_str());
     let wrong = run_gate(&rows, &[], Some(&case));
@@ -677,10 +682,85 @@ fn a_reference_defect_row_for_a_word_the_fixture_does_not_hold_is_ungraded() {
         word: "no-such-word".to_string(),
         reference: "sillsdev/machine#0".to_string(),
         intended: "no parse".to_string(),
+        wont_fix: false,
     }];
     let run = run_gate(&rows, &[], Some(&case));
     assert_eq!(run.ungraded, vec![format!("{case} no-such-word")]);
     assert!(run.graded.is_empty());
+}
+
+/// A `Won't fix:` reference-defect row (PROTOCOL.md section 12, ADR 0014) passes when PanGloss returns either the expected (`words.yaml`) answer or `intended`, and fails on any third answer.
+#[test]
+fn a_wont_fix_reference_defect_row_passes_on_expected_or_intended_and_fails_otherwise() {
+    let fixture = discover()
+        .into_iter()
+        .find(|f| f.root == Root::Machine && f.load_words_yaml().skip_in_generic_replay().is_none())
+        .expect("a pinned fixture to grade");
+    let words = fixture.load_words_yaml();
+    let word_entry = &words.words[0];
+    let case = format!("{}/{}", fixture.category, fixture.name);
+    let expected_str = {
+        let m = word_entry.expected_multiset();
+        if m.is_empty() {
+            "no parse".to_string()
+        } else {
+            m.join("; ")
+        }
+    };
+    let make_row = |intended: &str| {
+        [pg_conformance_fixtures::ReferenceDefectRow {
+            variant: None,
+            case: case.clone(),
+            word: word_entry.word.clone(),
+            reference: "sillsdev/machine#0".to_string(),
+            intended: intended.to_string(),
+            wont_fix: true,
+        }]
+    };
+    // Passes when PanGloss matches expected (even though intended differs).
+    let run_expected = run_gate(&make_row("R0|zz"), &[], Some(&case));
+    assert!(run_expected.ungraded.is_empty());
+    assert!(
+        run_expected.mismatches.is_empty(),
+        "{:?}",
+        run_expected.mismatches
+    );
+    assert!(run_expected.graded[0].answered_as_intended);
+
+    // Passes when PanGloss matches intended (even though expected differs).
+    let mut altered = words.clone();
+    altered.words[0].parses = vec![];
+    altered.words[0].expect_fail = true;
+    let morpher = Morpher::new(std::sync::Arc::new(fixture.load_grammar()), usize::MAX);
+    let wf_row = pg_conformance_fixtures::ReferenceDefectRow {
+        variant: None,
+        case: case.clone(),
+        word: word_entry.word.clone(),
+        reference: "sillsdev/machine#0".to_string(),
+        intended: expected_str,
+        wont_fix: true,
+    };
+    let replay_intended =
+        pg_conformance_fixtures::replay_against_oracle_graded(&altered, &morpher, &[&wf_row]);
+    assert!(
+        replay_intended.mismatches.is_empty(),
+        "{:?}",
+        replay_intended.mismatches
+    );
+
+    // Fails when PanGloss matches neither expected nor intended.
+    let wf_neither = pg_conformance_fixtures::ReferenceDefectRow {
+        variant: None,
+        case,
+        word: word_entry.word.clone(),
+        reference: "sillsdev/machine#0".to_string(),
+        intended: "R0|zz".to_string(),
+        wont_fix: true,
+    };
+    let replay_neither =
+        pg_conformance_fixtures::replay_against_oracle_graded(&altered, &morpher, &[&wf_neither]);
+    assert_eq!(replay_neither.mismatches.len(), 1);
+    assert!(replay_neither.mismatches[0].what.contains("Won't fix:"));
 }
 
 /// The first word of the fixture's base list.

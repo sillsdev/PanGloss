@@ -11,7 +11,10 @@ const LEVELS: &[&str] = &["experimental", "stable", "frozen"];
 const VALUE_FORMS: &[&str] = &["required", "optional", "none"];
 
 /// Positionals that name an output and are not yet an `--out` flag. Any other positional named `out*` fails the gate.
-const OUTPUT_POSITIONALS_UNTIL_540: &[(&str, &str)] = &[];
+const OUTPUT_POSITIONALS_UNTIL_540: &[(&str, &str)] = &[
+    // Conformance PROTOCOL.md section 15 mandates `<engine-binary> rule-diagnostics <grammar> <output.tsv>`.
+    ("rule-diagnostics", "output.tsv"),
+];
 
 fn describe() -> Value {
     let out = Command::new(BIN)

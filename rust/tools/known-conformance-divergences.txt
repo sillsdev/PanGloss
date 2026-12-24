@@ -139,8 +139,8 @@ edge-cases/partial-inherited-output-target
 # sillsdev/machine#687); the cargo gate lists them in `PENDING_REFERENCE_DEFECT_ROWS`. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
 edge-cases/underspecified-phoneme-cells-featureless
 
-# edge-cases/simultaneous-subrule-genuine-overlap -- the words with an `intended` row, such as `kyyy`: PanGloss parses runs of a self-overlapping simultaneous rule as those rows say (PanGloss#1544,
-# sillsdev/machine#727), except three words pending on PanGloss#1566; hc.dll does not. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
+# edge-cases/simultaneous-subrule-genuine-overlap -- `Won't fix:` rows (`sillsdev/machine#727`, ADR 0014) plus `зи` (`sillsdev/machine#701`, PanGloss#1700): PanGloss passes `зи` and the words with
+# an `intended` row such as `kyyy`; hc.dll does not. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
 edge-cases/simultaneous-subrule-genuine-overlap
 
 # edge-cases/null-prefix-root-initial-deletion-later-suffix, edge-cases/prefix-required-environment-after-epenthesis-later-compound,
@@ -151,3 +151,17 @@ edge-cases/simultaneous-subrule-genuine-overlap
 edge-cases/null-prefix-root-initial-deletion-later-suffix
 edge-cases/prefix-required-environment-after-epenthesis-later-compound
 edge-cases/spelling-coverage-compound-singleton-boundary
+
+# edge-cases/archiphoneme-environment-surface-input (word `i`) and edge-cases/deletion-cells-required-slots -- `reference-defect` rows (sillsdev/machine#679): hc.dll loses readings at DelReapps 0
+# where several segments were deleted at one place; PanGloss gives the `intended` answers (except word `U`, pending on PanGloss#1703). The C# driver grades words.yaml and cannot read `intended`.
+# docs/divergences/141-deletion-star.md.
+edge-cases/archiphoneme-environment-surface-input
+edge-cases/deletion-cells-required-slots
+
+# edge-cases/epenthesis-then-swap-with-root-keeps-its-edge -- the words `mimimi` and `mimiim` (sillsdev/machine#650): PanGloss gives the `intended` answers; the C# driver cannot read them.
+# docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
+edge-cases/epenthesis-then-swap-with-root-keeps-its-edge
+
+# edge-cases/fieldworks-compound-rules -- `foberuda` (default and `three-roots`, sillsdev/machine#738, PanGloss#1701): PanGloss gives the `intended` answers; the C# driver cannot read them.
+# docs/divergences/149-compound-non-head-earlier-stratum.md.
+edge-cases/fieldworks-compound-rules

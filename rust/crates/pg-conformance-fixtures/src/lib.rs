@@ -919,7 +919,7 @@ pub fn divergence_doc_row_violations(
         rows.iter().map(|r| r.case.as_str()).collect();
     let required: std::collections::BTreeSet<&str> = rows
         .iter()
-        .filter(|r| !pending.contains(&r.key().as_str()))
+        .filter(|r| !r.wont_fix && !pending.contains(&r.key().as_str()))
         .map(|r| r.case.as_str())
         .collect();
     let mut violations: Vec<String> = required
@@ -2052,26 +2052,19 @@ pub fn replay_against_oracle_graded(
         }
         // See this function's doc comment: multiset, not joined-string, comparison.
         let got_multiset = comparable_multiset(&pg_parse::result_multiset(&outcome.analyses));
-        let defect: Option<&&ReferenceDefectRow> = rows.iter().find(|r| r.word == w.word);
+        let defect = rows.iter().find(|r| r.word == w.word).copied();
+        let expected_oracle = comparable_multiset(&w.expected_multiset());
         if defect.is_some() {
             replay.graded.push(w.word.clone());
         }
-        let expected_multiset = match defect {
-            Some(row) => row.intended_multiset(),
-            None => comparable_multiset(&w.expected_multiset()),
-        };
-        if got_multiset != expected_multiset {
+        if let Some((what, expected)) =
+            reference_defect::check_word_multiset(&got_multiset, &expected_oracle, defect)
+        {
             replay.mismatches.push(OracleMismatch {
                 word: w.word.clone(),
-                what: if defect.is_some() {
-                    "analysis multiset mismatch vs the status.yaml `intended` answer of a \
-                     reference-defect row (HC-Rust must give the fixed answer, not the reference's)"
-                } else {
-                    "analysis multiset mismatch vs oracle (HC-Rust must reproduce the oracle's \
-                     exact derivation count per entry, not only its set of distinct analyses)"
-                },
+                what,
                 got: format!("{got_multiset:?}"),
-                expected: format!("{expected_multiset:?}"),
+                expected,
             });
         }
     }

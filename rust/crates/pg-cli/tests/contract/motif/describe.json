@@ -1000,6 +1000,20 @@
                 {
                   "name": "--json",
                   "takes_value": false
+                }
+              ],
+              "hidden": false,
+              "name": "rule-diagnostics",
+              "positionals": [
+                "grammar",
+                "output.tsv"
+              ]
+            },
+            {
+              "flags": [
+                {
+                  "name": "--json",
+                  "takes_value": false
                 },
                 {
                   "name": "--out",

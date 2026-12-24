@@ -15,6 +15,8 @@ pub struct ReferenceDefectRow {
     pub reference: String,
     /// The `intended` field as written: `no parse`, or the sorted signatures joined by `; `.
     pub intended: String,
+    /// Whether `reason` carries `Won't fix: <URL>` (PROTOCOL.md section 12, ADR 0014): the word passes whether the consumer gives the expected result or `intended`.
+    pub wont_fix: bool,
 }
 
 impl ReferenceDefectRow {
@@ -68,6 +70,8 @@ pub fn parse_reference_defect_rows(yaml: &str) -> Result<Vec<ReferenceDefectRow>
         #[serde(default, rename = "ref")]
         reference: String,
         #[serde(default)]
+        reason: String,
+        #[serde(default)]
         intended: Option<String>,
     }
     let status: Status = serde_yaml::from_str(yaml).map_err(|e| format!("status.yaml: {e}"))?;
@@ -87,6 +91,7 @@ pub fn parse_reference_defect_rows(yaml: &str) -> Result<Vec<ReferenceDefectRow>
                     r.case
                 )
             })?,
+            wont_fix: has_wont_fix_marker(&r.reason, &r.reference),
             case: r.case,
             variant: r.variant,
             reference: r.reference,
@@ -98,6 +103,93 @@ pub fn parse_reference_defect_rows(yaml: &str) -> Result<Vec<ReferenceDefectRow>
         rows.push(row);
     }
     Ok(rows)
+}
+
+fn is_repo_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')
+}
+
+fn is_url_boundary(c: char) -> bool {
+    !(c.is_ascii_alphanumeric() || matches!(c, '_' | '#' | '/' | '-'))
+}
+
+/// Parses ` https://github.com/<owner>/<repo>/issues/<N>#issuecomment-<digits>` (PROTOCOL.md section 12) and returns `<owner>/<repo>#<N>`.
+fn parse_ruling_issue(after: &str) -> Option<String> {
+    let rest = after.strip_prefix(" https://github.com/")?;
+    let (owner, rest) = rest.split_once('/')?;
+    if owner.is_empty() || !owner.chars().all(is_repo_char) {
+        return None;
+    }
+    let (repo, rest) = rest.split_once("/issues/")?;
+    if repo.is_empty() || !repo.chars().all(is_repo_char) {
+        return None;
+    }
+    let (number, rest) = rest.split_once("#issuecomment-")?;
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let comment_len = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if comment_len == 0 {
+        return None;
+    }
+    if let Some(next) = rest[comment_len..].chars().next() {
+        if !is_url_boundary(next) {
+            return None;
+        }
+    }
+    Some(format!("{owner}/{repo}#{number}"))
+}
+
+/// Whether `reason` carries `Won't fix: <URL>` citing a comment on `reference` (PROTOCOL.md section 12, ADR 0014; matches `conformance/scripts/exceptions.py`).
+fn has_wont_fix_marker(reason: &str, reference: &str) -> bool {
+    const MARKER: &str = "Won't fix:";
+    let mut matched = false;
+    for (i, m) in reason.match_indices(MARKER) {
+        match parse_ruling_issue(&reason[i + m.len()..]) {
+            Some(issue) if issue == reference => matched = true,
+            _ => return false,
+        }
+    }
+    matched
+}
+
+/// Compares `got_multiset` against a word's expected oracle answer or its `reference-defect` row; returns `Some((what, expected))` on mismatch.
+pub(crate) fn check_word_multiset(
+    got: &[String],
+    expected_oracle: &[String],
+    defect: Option<&ReferenceDefectRow>,
+) -> Option<(&'static str, String)> {
+    match defect {
+        Some(row) if row.wont_fix => {
+            let intended = row.intended_multiset();
+            if got != expected_oracle && got != intended.as_slice() {
+                return Some((
+                    "analysis multiset mismatch vs both the expected (`words.yaml`) answer and \
+                     the status.yaml `intended` answer of a `Won't fix:` reference-defect row",
+                    format!("{expected_oracle:?} or {intended:?}"),
+                ));
+            }
+        }
+        Some(row) => {
+            let intended = row.intended_multiset();
+            if got != intended.as_slice() {
+                return Some((
+                    "analysis multiset mismatch vs the status.yaml `intended` answer of a \
+                     reference-defect row (HC-Rust must give the fixed answer, not the reference's)",
+                    format!("{intended:?}"),
+                ));
+            }
+        }
+        None if got != expected_oracle => {
+            return Some((
+                "analysis multiset mismatch vs oracle (HC-Rust must reproduce the oracle's \
+                 exact derivation count per entry, not only its set of distinct analyses)",
+                format!("{expected_oracle:?}"),
+            ));
+        }
+        None => {}
+    }
+    None
 }
 
 /// The rows of `rows` that name a word of the test case `case`, for replaying it (default-run and variant rows alike; each run takes its own).

@@ -32,6 +32,11 @@ const MUST_FLAG: &[(&str, &str, &str)] = &[
         "insert-many",
     ),
     (
+        "machine:edge-cases/iterative-epenthesis-cascade",
+        "prTwo",
+        "insert-many",
+    ),
+    (
         "machine:edge-cases/nullable-disagree-bounded-ltr-left",
         "prDoubleAlpha_bounded-ltr-left",
         "change-many-overlap",
@@ -183,7 +188,22 @@ const MUST_FLAG: &[(&str, &str, &str)] = &[
     ),
     (
         "machine:edge-cases/simultaneous-subrule-genuine-overlap",
+        "prSplit_lenv",
+        "change-many-overlap",
+    ),
+    (
+        "machine:edge-cases/simultaneous-subrule-genuine-overlap",
         "prTri_tri",
+        "change-many-overlap",
+    ),
+    (
+        "machine:edge-cases/simultaneous-subrule-genuine-overlap",
+        "pr_ltrpair",
+        "change-many-overlap",
+    ),
+    (
+        "machine:edge-cases/simultaneous-subrule-genuine-overlap",
+        "pr_rtlpair",
         "change-many-overlap",
     ),
     (

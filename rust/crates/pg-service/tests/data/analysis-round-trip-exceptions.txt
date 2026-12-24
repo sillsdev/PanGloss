@@ -53,6 +53,7 @@ machine:edge-cases/deletion-cells-infix-compound	\u{e2}x\u{e2}x	repeated-morphem
 machine:edge-cases/deletion-cells-infix-compound	jdjd	repeated-morpheme
 machine:edge-cases/deletion-cells-infix-compound	papa	repeated-morpheme
 machine:edge-cases/deletion-cells-infix-compound	snsn	repeated-morpheme
+machine:edge-cases/epenthesis-then-swap-with-root-keeps-its-edge	mimiim	no-analysis-reference-defect
 machine:edge-cases/featureless-target	aza	other-word-of-the-analysis
 machine:edge-cases/featureless-target	efe	other-word-of-the-analysis
 machine:edge-cases/fieldworks-default-compounding	kesukesu	repeated-morpheme
