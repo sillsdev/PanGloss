@@ -7,7 +7,7 @@ use super::env::{compile_env_analysis, compile_lane_fst, compile_lane_fst_groupe
 use super::gating::{classify, del_reapps, reapply_deletion, Kind};
 use super::joint_deletion::{joint_cached, joint_uncached};
 use super::mut_shape::MutShape;
-use super::prule_cache::SubruleCache;
+use super::prule_cache::PruleCache;
 use super::{dir_of, reverse};
 use crate::stats::PRuleStatsCtx;
 use crate::trace::{TraceHandle, TraceSink};
@@ -20,7 +20,7 @@ use pg_shape::Shape;
 /// Where a subrule's matchers come from: the grammar's cache, or a compile for this call.
 #[derive(Clone, Copy)]
 enum Matchers<'a> {
-    Cached(&'a [SubruleCache]),
+    Cached(&'a PruleCache),
     Compile(TableId, Option<&'a StarFacts>),
 }
 
@@ -43,7 +43,7 @@ impl Matchers<'_> {
         prune: bool,
     ) -> Option<StarBound> {
         match self {
-            Matchers::Cached(subrules) => subrules[i].star.filter(|_| prune),
+            Matchers::Cached(pc) => pc.subrules[i].star.filter(|_| prune),
             Matchers::Compile(_, facts) => {
                 star_bound(facts, g, table, rule, &rule.subrules[i], prune)
             }
@@ -59,8 +59,8 @@ impl Matchers<'_> {
         use_matcher: impl FnOnce(Matcher<'_>) -> R,
     ) -> R {
         match self {
-            Matchers::Cached(subrules) => {
-                let sc = &subrules[i];
+            Matchers::Cached(pc) => {
+                let sc = &pc.subrules[i];
                 use_matcher(Matcher {
                     target: sc.ana_target.as_ref(),
                     names: sc.ana_target_names.as_deref(),
@@ -97,9 +97,7 @@ impl Matchers<'_> {
     }
 }
 
-/// Un-apply the subrules of `rule` to `ms` and return whether any did. `observe` is told each subrule's index, whether it un-applied, and the shape after it; `spends_work` charges one work unit per subrule.
-// The arguments are the four entry points' differences, one each.
-#[allow(clippy::too_many_arguments)]
+/// Un-apply the subrules of `rule` to `ms` in rounds, telling `observe` each subrule run (in a later round, each that did), and return whether any did.
 fn unapply_subrules(
     g: &Grammar,
     table: &CharDefTable,
@@ -107,7 +105,6 @@ fn unapply_subrules(
     ms: &mut MutShape,
     prune: bool,
     matchers: Matchers<'_>,
-    spends_work: bool,
     mut observe: impl FnMut(usize, bool, &MutShape),
 ) -> bool {
     let mut applied = false;
@@ -118,10 +115,18 @@ fn unapply_subrules(
                 .bound(g, table, rule, i, prune)
                 .is_some_and(|b| b.feeds_itself)
         });
+    // One subrule's target or environment can need what a later one puts back, so while a round adds something up to one more round per subrule runs.
+    let mut later_rounds = 0;
+    let mut changed = vec![false; rule.subrules.len()];
     loop {
         let mut again = false;
+        let mut added = false;
         for (i, sr) in rule.subrules.iter().enumerate() {
-            if spends_work && !pg_fst::work::consume() {
+            // Restoring or inserting again would add another copy each round.
+            if later_rounds > 0 && changed[i] && !matches!(classify(rule, sr), Kind::Feature) {
+                continue;
+            }
+            if !pg_fst::work::consume() {
                 break;
             }
             let did = matchers.with(g, table, rule, i, |m| {
@@ -197,14 +202,76 @@ fn unapply_subrules(
                 }
             });
             applied |= did;
+            added |= did;
+            changed[i] |= did;
             again |= did && repeat && matches!(classify(rule, sr), Kind::Narrow);
-            observe(i, did, ms);
+            if did || later_rounds == 0 {
+                observe(i, did, ms);
+            }
         }
-        if !again {
+        if again && later_rounds == 0 {
+            continue;
+        }
+        if !added || rule.subrules.len() < 2 || later_rounds == rule.subrules.len() {
             break;
         }
+        later_rounds += 1;
     }
     applied
+}
+
+/// The one body of every entry point: the subrules, the joint deletion pass and the rule's statistics.
+#[allow(clippy::too_many_arguments)]
+fn unapply_rule(
+    g: &Grammar,
+    table: &CharDefTable,
+    rule: &RewriteRuleDef,
+    input: &Shape,
+    stats: Option<PRuleStatsCtx>,
+    prune: bool,
+    matchers: Matchers<'_>,
+    observe: impl FnMut(usize, bool, &MutShape),
+) -> Vec<Shape> {
+    if let Some(ctx) = stats {
+        ctx.stats
+            .record_prule_attempt(ctx.stratum, ctx.id, ctx.direction, input.len() as u64);
+    }
+    let mut ms = MutShape::for_rewrite(g, table, input);
+    let mut applied = unapply_subrules(g, table, rule, &mut ms, prune, matchers, observe);
+    applied |= match matchers {
+        Matchers::Cached(pc) => {
+            joint_cached(g, table, rule, &pc.joint, &pc.subrules, prune, &mut ms)
+        }
+        Matchers::Compile(table_id, star_facts) => {
+            joint_uncached(g, table, table_id, rule, star_facts, prune, &mut ms)
+        }
+    };
+    let result = if applied {
+        vec![ms.to_shape()]
+    } else {
+        Vec::new()
+    };
+    if let Some(ctx) = stats {
+        ctx.stats
+            .record_prule_outcome(ctx.stratum, ctx.id, ctx.direction, result.len() as u64);
+    }
+    result
+}
+
+/// The trace event one subrule's run reports.
+fn trace_subrule(
+    trace: &dyn TraceSink,
+    parent: TraceHandle,
+    pid: PRuleId,
+) -> impl FnMut(usize, bool, &MutShape) + '_ {
+    move |i, did, ms| {
+        let snap = Word::new(ms.to_shape(), StratumId(0));
+        if did {
+            trace.phonological_rule_unapplied(parent, pid, i as i32, &snap);
+        } else {
+            trace.phonological_rule_not_unapplied(parent, pid, i as i32, &snap);
+        }
+    }
 }
 
 /// Un-apply `rule` to `input` (C# `AnalysisRewriteRule.Apply`). Returns the un-applied shape in a
@@ -229,46 +296,18 @@ pub fn analyze_with(
     stats: Option<PRuleStatsCtx>,
     prune: bool,
 ) -> Vec<Shape> {
-    if let Some(ctx) = stats {
-        ctx.stats
-            .record_prule_attempt(ctx.stratum, ctx.id, ctx.direction, input.len() as u64);
-    }
     let table_id = TableId(0);
-    let table = &g.char_tables[table_id.0 as usize];
-    let mut ms = MutShape::for_rewrite(g, table, input);
-    let mut applied = false;
     let star_facts = StarFacts::of(g);
-
-    applied |= unapply_subrules(
+    unapply_rule(
         g,
-        table,
+        &g.char_tables[table_id.0 as usize],
         rule,
-        &mut ms,
+        input,
+        stats,
         prune,
         Matchers::Compile(table_id, star_facts.as_ref()),
-        false,
         |_, _, _| {},
-    );
-
-    applied |= joint_uncached(
-        g,
-        table,
-        table_id,
-        rule,
-        star_facts.as_ref(),
-        prune,
-        &mut ms,
-    );
-    let result = if applied {
-        vec![ms.to_shape()]
-    } else {
-        Vec::new()
-    };
-    if let Some(ctx) = stats {
-        ctx.stats
-            .record_prule_outcome(ctx.stratum, ctx.id, ctx.direction, result.len() as u64);
-    }
-    result
+    )
 }
 
 /// The cache-aware sibling of `analyze`, used by the real pipeline. See `synthesize_with_mpr_cached`
@@ -282,39 +321,18 @@ pub(crate) fn analyze_cached(
     stats: Option<PRuleStatsCtx>,
     prune: bool,
 ) -> Vec<Shape> {
-    if let Some(ctx) = stats {
-        ctx.stats
-            .record_prule_attempt(ctx.stratum, ctx.id, ctx.direction, input.len() as u64);
-    }
     // Owning-table resolution: see `synthesize_with_mpr_cached`.
     let table_id = crate::cache::owning_table_for_prule(g, pid).unwrap_or(TableId(0));
-    let table = &g.char_tables[table_id.0 as usize];
-    let mut ms = MutShape::for_rewrite(g, table, input);
-    let mut applied = false;
-    let pc = cache.prule_rewrite(pid);
-
-    applied |= unapply_subrules(
+    unapply_rule(
         g,
-        table,
+        &g.char_tables[table_id.0 as usize],
         rule,
-        &mut ms,
+        input,
+        stats,
         prune,
-        Matchers::Cached(&pc.subrules),
-        true,
+        Matchers::Cached(cache.prule_rewrite(pid)),
         |_, _, _| {},
-    );
-
-    applied |= joint_cached(g, table, rule, &pc.joint, &pc.subrules, prune, &mut ms);
-    let result = if applied {
-        vec![ms.to_shape()]
-    } else {
-        Vec::new()
-    };
-    if let Some(ctx) = stats {
-        ctx.stats
-            .record_prule_outcome(ctx.stratum, ctx.id, ctx.direction, result.len() as u64);
-    }
-    result
+    )
 }
 
 // Phonological rule tracing, analysis side: unlike synthesis's post-hoc readout, C# traces INLINE per subrule (no `FailureReason`, since analysis has no MPR/POS gate to attribute a failure to).
@@ -337,54 +355,19 @@ pub fn analyze_traced(
     if !trace.is_tracing() {
         return analyze_with(g, rule, input, stats, prune);
     }
-    if let Some(ctx) = stats {
-        ctx.stats
-            .record_prule_attempt(ctx.stratum, ctx.id, ctx.direction, input.len() as u64);
-    }
     // Owning-table resolution: see `synthesize_with_mpr_cached`.
     let table_id = crate::cache::owning_table_for_prule(g, pid).unwrap_or(TableId(0));
-    let table = &g.char_tables[table_id.0 as usize];
-    let mut ms = MutShape::for_rewrite(g, table, input);
-    let mut applied = false;
     let star_facts = StarFacts::of(g);
-
-    applied |= unapply_subrules(
+    unapply_rule(
         g,
-        table,
+        &g.char_tables[table_id.0 as usize],
         rule,
-        &mut ms,
+        input,
+        stats,
         prune,
         Matchers::Compile(table_id, star_facts.as_ref()),
-        true,
-        |i, did, ms| {
-            let snap = Word::new(ms.to_shape(), StratumId(0));
-            if did {
-                trace.phonological_rule_unapplied(parent, pid, i as i32, &snap);
-            } else {
-                trace.phonological_rule_not_unapplied(parent, pid, i as i32, &snap);
-            }
-        },
-    );
-
-    applied |= joint_uncached(
-        g,
-        table,
-        table_id,
-        rule,
-        star_facts.as_ref(),
-        prune,
-        &mut ms,
-    );
-    let result = if applied {
-        vec![ms.to_shape()]
-    } else {
-        Vec::new()
-    };
-    if let Some(ctx) = stats {
-        ctx.stats
-            .record_prule_outcome(ctx.stratum, ctx.id, ctx.direction, result.len() as u64);
-    }
-    result
+        trace_subrule(trace, parent, pid),
+    )
 }
 
 /// The cache-aware sibling of `analyze_traced`, called by the analysis stratum driver's prule
@@ -405,46 +388,18 @@ pub fn analyze_cached_traced(
     if !trace.is_tracing() {
         return analyze_cached(g, pid, rule, input, cache, stats, prune);
     }
-    if let Some(ctx) = stats {
-        ctx.stats
-            .record_prule_attempt(ctx.stratum, ctx.id, ctx.direction, input.len() as u64);
-    }
     // Owning-table resolution: see `synthesize_with_mpr_cached`.
     let table_id = crate::cache::owning_table_for_prule(g, pid).unwrap_or(TableId(0));
-    let table = &g.char_tables[table_id.0 as usize];
-    let mut ms = MutShape::for_rewrite(g, table, input);
-    let mut applied = false;
-    let pc = cache.prule_rewrite(pid);
-
-    applied |= unapply_subrules(
+    unapply_rule(
         g,
-        table,
+        &g.char_tables[table_id.0 as usize],
         rule,
-        &mut ms,
+        input,
+        stats,
         prune,
-        Matchers::Cached(&pc.subrules),
-        true,
-        |i, did, ms| {
-            let snap = Word::new(ms.to_shape(), StratumId(0));
-            if did {
-                trace.phonological_rule_unapplied(parent, pid, i as i32, &snap);
-            } else {
-                trace.phonological_rule_not_unapplied(parent, pid, i as i32, &snap);
-            }
-        },
-    );
-
-    applied |= joint_cached(g, table, rule, &pc.joint, &pc.subrules, prune, &mut ms);
-    let result = if applied {
-        vec![ms.to_shape()]
-    } else {
-        Vec::new()
-    };
-    if let Some(ctx) = stats {
-        ctx.stats
-            .record_prule_outcome(ctx.stratum, ctx.id, ctx.direction, result.len() as u64);
-    }
-    result
+        Matchers::Cached(cache.prule_rewrite(pid)),
+        trace_subrule(trace, parent, pid),
+    )
 }
 
 // Feature-change (LHS.count == RHS.count).
