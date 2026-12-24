@@ -23,20 +23,37 @@ struct SeedRun {
 /// Words of a traced pass: each plain spelling with the spellings the trace shows for it.
 type TracedWords = std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
 
-/// The deadline and cancel of one generation from an analysis, asked between its affix orders.
+/// The deadline, cancel, and shared parse-back step budget of one generation from an analysis.
 struct AnalysisStop {
     clock: pg_fst::work::WorkBudget,
     cancel: Option<pg_fst::work::CancelFlag>,
+    parse_back_remaining: Cell<usize>,
+    parse_back_stop: Cell<Option<TracedStopReason>>,
 }
 
 impl AnalysisStop {
+    fn new(
+        clock: pg_fst::work::WorkBudget,
+        cancel: Option<pg_fst::work::CancelFlag>,
+        work_cap: usize,
+    ) -> Self {
+        Self {
+            clock,
+            cancel,
+            parse_back_remaining: Cell::new(work_cap),
+            parse_back_stop: Cell::new(None),
+        }
+    }
+
     fn reached(&self) -> Option<TracedStopReason> {
-        if !self.clock.stopped() {
-            None
-        } else if self.clock.cancelled() {
-            Some(TracedStopReason::Cancelled)
+        if self.clock.stopped() {
+            if self.clock.cancelled() {
+                Some(TracedStopReason::Cancelled)
+            } else {
+                Some(TracedStopReason::Deadline)
+            }
         } else {
-            Some(TracedStopReason::Deadline)
+            self.parse_back_stop.get()
         }
     }
 }
@@ -453,12 +470,13 @@ impl Morpher {
         wa: &WordAnalysis,
         bounds: &crate::bounded::RunBounds,
     ) -> (Vec<String>, Option<TracedStopReason>) {
-        let stop = AnalysisStop {
-            clock: pg_fst::work::WorkBudget::new(usize::MAX)
+        let stop = AnalysisStop::new(
+            pg_fst::work::WorkBudget::new(usize::MAX)
                 .with_timeout(bounds.timeout.or(self.word_timeout))
                 .with_cancel(bounds.cancel.clone()),
-            cancel: bounds.cancel.clone(),
-        };
+            bounds.cancel.clone(),
+            self.work_cap,
+        );
         let mut words = std::collections::BTreeSet::new();
         let mut cut = None;
         self.walk_analysis(wa, &stop, &mut words, &mut cut);
@@ -517,7 +535,15 @@ impl Morpher {
         if stop.reached().is_some() {
             return true;
         }
+        let remaining = stop.parse_back_remaining.get();
+        if remaining == 0 {
+            stop.parse_back_stop.set(Some(TracedStopReason::WorkLimit {
+                limit: self.work_cap,
+            }));
+            return true;
+        }
         let budget = self.bounded_word_budget(&crate::bounded::RunBounds {
+            work_steps: Some(remaining),
             timeout: stop.clock.remaining(),
             cancel: stop.cancel.clone(),
             ..Default::default()
@@ -528,6 +554,16 @@ impl Morpher {
         };
         let opts = ParseOptions::default().with_guess_root(wa.guessed);
         let outcome = self.parse_word_run(word, &opts, &run).0;
+        stop.parse_back_remaining
+            .set(remaining.saturating_sub(outcome.work_steps));
+        if outcome.capped {
+            stop.parse_back_stop.set(Some(TracedStopReason::WorkLimit {
+                limit: self.work_cap,
+            }));
+        } else if outcome.word_mem_capped {
+            stop.parse_back_stop
+                .set(Some(TracedStopReason::MemoryLimit));
+        }
         outcome.capped
             || outcome.timed_out
             || outcome.word_mem_capped
@@ -713,10 +749,11 @@ impl Morpher {
             TraceHandle::DUMMY
         };
         let mut renderer_notes = std::collections::BTreeSet::new();
-        let clock = AnalysisStop {
-            clock: pg_fst::work::WorkBudget::new(usize::MAX).with_timeout(self.word_timeout),
-            cancel: None,
-        };
+        let clock = AnalysisStop::new(
+            pg_fst::work::WorkBudget::new(usize::MAX).with_timeout(self.word_timeout),
+            None,
+            self.work_cap,
+        );
         let (mut capped, mut timed_out) = (false, false);
         // Plain spelling to the trace's spellings of it, one map per order.
         let mut passes: [TracedWords; 2] = Default::default();
@@ -782,10 +819,17 @@ impl Morpher {
             .collect();
         let incomplete_reason = if capped {
             Some("synthesis work cap reached")
-        } else if timed_out || clock.reached().is_some() {
+        } else if timed_out {
             Some("synthesis timed out")
         } else {
-            None
+            match clock.reached() {
+                Some(TracedStopReason::WorkLimit { .. }) => Some("synthesis work cap reached"),
+                Some(TracedStopReason::MemoryLimit) => Some("synthesis memory limit reached"),
+                Some(TracedStopReason::Cancelled) => Some("synthesis cancelled"),
+                Some(TracedStopReason::Deadline) => Some("synthesis timed out"),
+                Some(_) => Some("synthesis stopped early"),
+                None => None,
+            }
         };
         Ok(TracedSynthesisOutcome {
             surfaces: words.into_iter().collect(),
