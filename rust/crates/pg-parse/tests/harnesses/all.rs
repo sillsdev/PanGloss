@@ -61,6 +61,8 @@ mod csharp_port_metathesis;
 mod csharp_port_morpher;
 #[path = "../csharp_port_rewrite.rs"]
 mod csharp_port_rewrite;
+#[path = "../deletion_star_only_stem.rs"]
+mod deletion_star_only_stem;
 #[path = "../deletion_star_reread.rs"]
 mod deletion_star_reread;
 #[path = "../deletion_unapplication_pruning.rs"]
