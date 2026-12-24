@@ -331,11 +331,10 @@ fn test_09_compounding_non_head_is_a_bare_lexical_shape() {
     let g = build(true, true);
     assert_eq!(analyses(&g, "hkx"), ["H+NH"], "bare lexical shape");
     assert!(analyses(&g, "hky").is_empty());
-    // PLAN AMENDED: TEST 9 (precision-only) -- a lower-stratum non-head is not reachable at all.
+    // Compound rule in stratum 1 with non-head in stratum 0: the bare shape is joined unchanged.
     let g = build(true, false);
-    for w in ["hkx", "hky"] {
-        assert!(analyses(&g, w).is_empty(), "{w}");
-    }
+    assert_eq!(analyses(&g, "hkx"), ["H+NH"], "bare lexical shape");
+    assert!(analyses(&g, "hky").is_empty());
 }
 
 /// TEST 2: blocking replaces the word by another family member's seed, so the identity HC reports is not the derivation that produced the surface. Forward side (plan line 730, "a replacement, not a removal"; sillsdev/PanGloss#423): `generate_words` for the blocked derivation returns no word at all, not the family relative's word. The parse side matches the plan: with the family the surface `aat` is analysed only as the bare root `B`, never as `A+T`, and a pin group {root A, rule T} confirms nothing.

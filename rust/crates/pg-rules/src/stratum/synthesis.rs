@@ -54,7 +54,7 @@ pub(super) fn owning_stratum(g: &Grammar, id: MRuleId) -> Option<StratumId> {
     None
 }
 
-/// The word still has a pending unapplied rule belonging to `stratum`, so it left without finishing; a null pending slot's stratum comes from the pending non-head instead.
+/// The word still has a pending unapplied rule belonging to `stratum`, so it left without finishing; a null pending slot's stratum comes from the pending non-head unless a later stratum holds a compounding rule that may consume it.
 pub(super) fn has_remaining_rules_from_stratum(g: &Grammar, w: &Word, stratum: StratumId) -> bool {
     if w.mrule_app_index < 0 {
         return false;
@@ -62,9 +62,20 @@ pub(super) fn has_remaining_rules_from_stratum(g: &Grammar, w: &Word, stratum: S
     let idx = w.mrule_app_index as usize;
     match w.trail.rule(idx) {
         Some(Some(cur)) => owning_stratum(g, cur) == Some(stratum),
-        Some(None) => w.current_non_head().map(|nh| nh.stratum) == Some(stratum),
+        Some(None) => {
+            w.current_non_head().map(|nh| nh.stratum) == Some(stratum)
+                && !has_later_compounding_rule(g, stratum)
+        }
         None => false,
     }
+}
+
+fn has_later_compounding_rule(g: &Grammar, stratum: StratumId) -> bool {
+    g.strata.iter().skip(stratum.0 as usize + 1).any(|sd| {
+        sd.mrules
+            .iter()
+            .any(|id| matches!(g.mrules[id.0 as usize], MorphRuleDef::Compounding(_)))
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
