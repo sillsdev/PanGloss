@@ -22,6 +22,7 @@ pub mod lint;
 pub mod load;
 pub mod stats_identity;
 pub mod trace_identity;
+pub mod unsupported_rules;
 
 pub use pg_grammar_model::{catalog, chardef, featsys, model, nfd, segment};
 

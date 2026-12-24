@@ -184,6 +184,19 @@ pub struct LoadedPackBundle {
     pub screen_layers: Option<pg_cascade::CascadeLayers>,
 }
 
+impl LoadedPackBundle {
+    /// The load diagnostics a pack's grammar has: a pack carries no import warnings, so only those read from the grammar itself.
+    pub fn load_diagnostics(&self) -> serde_json::Value {
+        let diagnostics: Vec<_> = pg_grammar::unsupported_rules::unsupported_rule_warnings(
+            &self.grammar,
+        )
+        .iter()
+        .map(pg_grammar::grammar_health::diagnostic::GrammarHealthDiagnostic::from_import_warning)
+        .collect();
+        serde_json::to_value(&diagnostics).expect("diagnostics serialize")
+    }
+}
+
 /// Binds `pg_cascade::DecodeLimits` from `limits.version.max_screen_bytes`.
 pub fn decode_limits_for_pack(limits: &PackLimits) -> pg_cascade::DecodeLimits {
     let max_bytes = usize::try_from(limits.version.max_screen_bytes).unwrap_or(usize::MAX);
@@ -584,6 +597,7 @@ impl Session {
     ) -> Result<Self, PackPayloadError> {
         let bundle = decode_pack_bundle(read, limits)?;
         let report = LoadReport {
+            diagnostics: bundle.load_diagnostics(),
             metadata: bundle.trace_metadata.clone(),
             ..Default::default()
         };

@@ -211,6 +211,7 @@ import_warning_codes! {
     NullAffixSegmentFailed => "grammar.null-affix.segment-failed",
     RuleBuildFailed => "grammar.rule.build-failed",
     RuleNodeDropped => "grammar.rule.node-dropped",
+    UnsupportedMultiSegmentInsertion => "grammar.rule.unsupported-multi-segment-insertion",
     FeatureConstraintUnresolved => "grammar.rule.feature-constraint-unresolved",
     FeatureConstraintPhonFeatureUnresolved => "grammar.rule.feature-constraint-phon-feature-unresolved",
     RuleFeatureUnresolved => "grammar.rule.rule-feature-unresolved",

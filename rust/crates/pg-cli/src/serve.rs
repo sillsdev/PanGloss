@@ -314,7 +314,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
                 config,
                 report: LoadReport {
                     load_ms: load_started.elapsed().as_millis() as u64,
-                    diagnostics: json!([]),
+                    diagnostics: bundle.load_diagnostics(),
                     timing: parsed.timing.then_some(LoadTiming {
                         import_ms: 0,
                         compile_ms: 0,

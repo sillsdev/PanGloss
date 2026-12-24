@@ -11,6 +11,7 @@ use pg_grammar::compile::{
     EnvironmentResolution,
 };
 use pg_grammar::model::Grammar;
+use pg_grammar::unsupported_rules::unsupported_rule_warnings;
 use pg_snapshot::{ConversionIssue, InventoryDelta, LoadDecision, Snapshot, Warning};
 
 use crate::{ImportDetail, LoadOptions, LoadRefusal, Source, SourceKind};
@@ -123,7 +124,8 @@ fn load_hc_xml(xml: &str, started: web_time::Instant) -> Result<Loaded, LoadRefu
         error,
         snapshot: None,
     })?;
-    let diagnostics = pg_grammar::char_def_skip_warnings(&grammar);
+    let mut diagnostics = pg_grammar::char_def_skip_warnings(&grammar);
+    diagnostics.extend(unsupported_rule_warnings(&grammar));
     Ok(Loaded {
         grammar: Arc::new(grammar),
         diagnostics,
@@ -323,9 +325,11 @@ fn compile(
             import_warnings,
         },
     )?;
+    let mut diagnostics = output.warnings;
+    diagnostics.extend(unsupported_rule_warnings(&output.grammar));
     Ok(Loaded {
         grammar: Arc::new(output.grammar),
-        diagnostics: output.warnings,
+        diagnostics,
         substrate: output.substrate,
         snapshot: None,
         #[cfg(feature = "fieldworks")]
@@ -459,6 +463,46 @@ mod tests {
             load(Source::SnapshotJson("{"), &LoadOptions::default()),
             Err(LoadRefusal::SnapshotJson(_))
         ));
+    }
+
+    const UNSUPPORTED: &str = "grammar.rule.unsupported-multi-segment-insertion";
+
+    #[test]
+    fn a_snapshot_grammar_with_a_two_sound_insertion_is_flagged() {
+        use pg_snapshot::phonology::{
+            PhonContext, PhonologicalRule, RewriteRhs, RewriteRule, RuleDirection,
+        };
+        let mut snapshot = sample();
+        let sound = || PhonContext::Segment {
+            phoneme: "ph-a".to_string(),
+        };
+        snapshot
+            .phonology
+            .rules
+            .push(PhonologicalRule::Rewrite(RewriteRule {
+                guid: "00000000-0000-0000-0000-0000000000cc".to_string(),
+                name: "Double a".to_string(),
+                direction: RuleDirection::LeftToRight,
+                structural_description: Vec::new(),
+                feature_constraint_variables: Vec::new(),
+                right_hand_sides: vec![RewriteRhs {
+                    structural_change: vec![sound(), sound()],
+                    ..RewriteRhs::default()
+                }],
+            }));
+        let loaded =
+            compile_snapshot(&snapshot, Vec::new(), &LoadOptions::default()).expect("compiles");
+        let found: Vec<_> = loaded
+            .diagnostics
+            .iter()
+            .filter(|warning| warning.code == UNSUPPORTED)
+            .collect();
+        assert_eq!(found.len(), 1, "{:?}", loaded.diagnostics);
+        assert_eq!(
+            found[0].subjects[0].guid.as_deref(),
+            Some("00000000-0000-0000-0000-0000000000cc")
+        );
+        assert_eq!(found[0].subjects[0].name.as_deref(), Some("Double a"));
     }
 
     #[test]
