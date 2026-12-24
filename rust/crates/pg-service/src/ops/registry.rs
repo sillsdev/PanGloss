@@ -161,8 +161,8 @@ macro_rules! define_service_ops {
 }
 
 define_service_ops! {
-    Parse(crate::ops::parse::ParseRequest) -> crate::ops::parse::ParseAnswer,
-    Generate(crate::ops::generate::GenerateRequest) -> crate::ops::generate::GenerateAnswer,
+    Parse(crate::ops::parse::ParseRequest) -> crate::ops::parse::ParseReply,
+    Generate(crate::ops::generate::GenerateRequest) -> crate::ops::generate::GenerateReply,
     Inventory(crate::ops::inventory::InventoryRequest) -> crate::ops::inventory::InventoryAnswer,
     Match(crate::ops::match_::MatchRequest) -> crate::ops::match_::MatchAnswer,
     Effects(crate::ops::effects::EffectsRequest) -> crate::ops::effects::EffectsAnswer,

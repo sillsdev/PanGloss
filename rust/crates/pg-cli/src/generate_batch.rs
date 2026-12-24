@@ -271,7 +271,9 @@ fn answer(
             id,
             grammar_id: None,
             config_hash: None,
-            body: AnswerBody::Generate(body),
+            body: AnswerBody::Generate(pg_service::ops::generate::GenerateReply::Request(
+                Box::new(body),
+            )),
         }),
         Ok(Err(error)) => Response::Error(error.with_id(id)),
         Err(_) => Response::Error(

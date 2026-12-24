@@ -100,13 +100,45 @@
       ],
       "type": "object"
     },
+    "AnalysisWords": {
+      "description": "The answer to `generate` with `analysis`.",
+      "properties": {
+        "analysis": {
+          "description": "The analysis the words were generated from, with each supplied root as the lexicon holds it.",
+          "type": "object"
+        },
+        "completion": {
+          "description": "`notAssessed`: the synthesis does not say whether a limit cut the words short.",
+          "enum": [
+            "notAssessed"
+          ],
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "words": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "revision",
+        "analysis",
+        "words",
+        "completion"
+      ],
+      "type": "object"
+    },
     "Answer": {
       "description": "A finished answer: the request's `id`, the identity it was computed under, then the op's own fields tagged by `op`.",
       "oneOf": [
         {
           "allOf": [
             {
-              "$ref": "#/definitions/ParseAnswer"
+              "$ref": "#/definitions/ParseReply"
             }
           ],
           "properties": {
@@ -123,7 +155,7 @@
         {
           "allOf": [
             {
-              "$ref": "#/definitions/GenerateAnswer"
+              "$ref": "#/definitions/GenerateReply"
             }
           ],
           "properties": {
@@ -2596,7 +2628,7 @@
       "type": "object"
     },
     "GenerateAnswer": {
-      "description": "The answer to `generate`.",
+      "description": "The answer to a `generate` `request`.",
       "properties": {
         "complete": {
           "description": "True when every seed was examined.",
@@ -2673,6 +2705,17 @@
         "maxTraceSteps"
       ],
       "type": "object"
+    },
+    "GenerateReply": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/GenerateAnswer"
+        },
+        {
+          "$ref": "#/definitions/AnalysisWords"
+        }
+      ],
+      "description": "The answer to `generate`: the seeds of a `request`, or the words of an `analysis`."
     },
     "GrammarEntry": {
       "description": "One grammar resident in a multi-grammar session (`ready.grammars[]`).",
@@ -4465,6 +4508,17 @@
       ],
       "type": "object"
     },
+    "ParseReply": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/ParseAnswer"
+        },
+        {
+          "$ref": "#/definitions/VerdictAnswer"
+        }
+      ],
+      "description": "A `parse` answer: the parse, or under `verdict` the word's verdict alone."
+    },
     "ParseStatus": {
       "description": "The `status` of a parse. Timeout counts are wall-clock dependent, so a `TIMEOUT` word is not reproducible.",
       "oneOf": [
@@ -4814,6 +4868,11 @@
               "description": "Answer with the `pangloss.trace-details` document as `result`.",
               "type": "boolean"
             },
+            "verdict": {
+              "default": false,
+              "description": "Answer with `verdict`, the word's verdict and its structured analyses, each of which `generate` takes back\nas `analysis`. The verdict never guesses. Cannot be combined with `analyses`, `traceDetails`, `ruleTrace` or\n`ruleCosts`.",
+              "type": "boolean"
+            },
             "word": {
               "description": "The word to parse; not empty.",
               "type": "string"
@@ -4839,6 +4898,27 @@
           "additionalProperties": false,
           "description": "A `generate` request: the `generate --request` v1 document, plus how far to go and what to mark.",
           "properties": {
+            "analysis": {
+              "additionalProperties": false,
+              "default": null,
+              "description": "`{revision, analysis}`: generate the words of one structured analysis that `parse` with `verdict` gave, with\nthat verdict's revision. Exclusive with `request` and with every other field but `language` and `grammarId`.",
+              "properties": {
+                "analysis": {
+                  "type": "object"
+                },
+                "revision": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "revision",
+                "analysis"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
             "attestedWords": {
               "default": null,
               "description": "Each surface then carries `attested`, true when its NFD form is in the list. At most one of the two lists.",
@@ -9377,6 +9457,81 @@
           "type": "string"
         }
       ]
+    },
+    "VerdictAnswer": {
+      "description": "The answer to `parse` with `verdict`.",
+      "properties": {
+        "verdict": {
+          "description": "The word verdict (`docs/formats/serve-protocol.md`, \"`parse` with `verdict`\").",
+          "properties": {
+            "analyses": {
+              "items": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "cancelled": {
+              "type": "boolean"
+            },
+            "candidatesGenerated": {
+              "type": "integer"
+            },
+            "capped": {
+              "type": "boolean"
+            },
+            "captureCapped": {
+              "type": "boolean"
+            },
+            "guessed": {
+              "type": "boolean"
+            },
+            "invalidShape": {
+              "type": "boolean"
+            },
+            "revision": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "structured": {
+              "items": {
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "timedOut": {
+              "type": "boolean"
+            },
+            "wordMemCapped": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "status",
+            "analyses",
+            "structured",
+            "capped",
+            "captureCapped",
+            "wordMemCapped",
+            "invalidShape",
+            "timedOut",
+            "guessed",
+            "candidatesGenerated",
+            "revision"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "verdict"
+      ],
+      "type": "object"
     },
     "Word": {
       "description": "One word, in the coordinates the request asked for.",

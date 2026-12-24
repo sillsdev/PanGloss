@@ -1,0 +1,24 @@
+# parse with verdict and generate with analysis against the trace-family grammar
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","hasScriptInventory":"$any","capabilities":"$any"}
+
+# the verdict is the one member of its answer
+> {"id":"1","op":"parse","word":"zzz","verdict":true}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"parse","verdict":"$any"}
+> {"id":"2","op":"parse","word":"vem","verdict":true,"analyses":true}
+< {"type":"error","id":"2","code":"bad_request","message":"\"verdict\" cannot be combined with \"analyses\", \"traceDetails\", \"ruleTrace\" or \"ruleCosts\""}
+
+# an analysis read at another revision is refused with the current one
+> {"id":"3","op":"generate","analysis":{"revision":"rev_99","analysis":{"morphemeIds":[0],"morphOccurrences":[],"rootMorphemeIndex":0,"posId":null,"synFs":{"entries":[]},"mpr":0,"guessed":false,"guessedString":null,"provenance":{"kind":"grammar"},"suppliedRoot":null,"morphemeRoots":[null]}}}
+< {"type":"error","id":"3","code":"revision_conflict","message":"generation revision does not match the runtime snapshot","revision":"$str"}
+
+# what cannot act with analysis is refused
+> {"id":"4","op":"generate","analysis":{"revision":"rev_0","analysis":{}},"request":{}}
+< {"type":"error","id":"4","code":"bad_request","message":"\"analysis\" cannot be combined with \"request\""}
+> {"id":"5","op":"generate","analysis":{"revision":"rev_0","analysis":{}},"trace":true}
+< {"type":"error","id":"5","code":"bad_request","message":"\"analysis\" cannot be combined with \"trace\""}
+> {"id":"6","op":"generate","analysis":{"revision":"rev_0","analysis":{"morphemeIds":[0],"morphOccurrences":[],"rootMorphemeIndex":0,"posId":null,"synFs":{"entries":[]},"mpr":0,"guessed":false,"guessedString":null,"provenance":{"kind":"grammar"},"suppliedRoot":null,"morphemeRoots":[null]}},"maxWork":10}
+< {"type":"error","id":"6","code":"bad_request","message":"\"analysis\" takes no \"maxWork\", \"wordTimeoutMs\" or \"maxMemMib\""}
+> {"id":"7","op":"generate","analysis":{"revision":"rev_0"}}
+< {"type":"error","id":"7","code":"bad_request","message":"$any"}
+> {"id":"8","op":"generate"}
+< {"type":"error","id":"8","code":"bad_request","message":"\"request\" is required"}

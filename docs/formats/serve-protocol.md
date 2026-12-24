@@ -111,7 +111,7 @@ One JSON object per line. Blank lines are ignored.
 - `schemaVersion` is optional: the contract version the caller was written against. Absent means current. A number greater than the server's is `unsupported_version`.
 - A request is refused at the first of these, in order: not JSON (`malformed_json`); a `schemaVersion` greater than the server's (`unsupported_version`); a missing, empty or mistyped `id` (`bad_request`); an `op` that is not a known op (`unknown_op`); a mistyped `schemaVersion` (`bad_request`); then the op's own fields (`bad_request`, or the op's own code).
 - An unknown field is `bad_request`, and the message names it (for every op). A field that is present and mistyped is `bad_request` too, named by path.
-- `parse`: `word` is a non-empty string. `traceDetails` is optional (default `false`). `ruleTrace` is optional (default `false`) and only affects `traceDetails: false`: the JSON rule-trace tree is built and appended to `result` only when it is `true`; `traceDetails: true` ignores it. `ruleCosts` is optional (default `false`): `true`, or a positive integer N (`true` is 8), adds a top-level `ruleCosts` object to the `result` response (see below); anything else is `bad_request`.
+- `parse`: `word` is a non-empty string. `traceDetails` is optional (default `false`). `ruleTrace` is optional (default `false`) and only affects `traceDetails: false`: the JSON rule-trace tree is built and appended to `result` only when it is `true`; `traceDetails: true` ignores it. `ruleCosts` is optional (default `false`): `true`, or a positive integer N (`true` is 8), adds a top-level `ruleCosts` object to the `result` response (see below); anything else is `bad_request`. `verdict` is optional (default `false`): see "`parse` with `verdict`".
 - `shutdown`: the process answers `bye`, then exits 0.
 - End of input on stdin drains the queue, then exits 0 (see Closing stdin). Cancellation is `shutdown` or the host killing the process.
 
@@ -152,6 +152,18 @@ When the request has `analyses: true`, the `result` response also carries `analy
 
 With `--timing`, a `result` response also carries `"timing":{"parseMs":N,"renderMs":N}`.
 
+### `parse` with `verdict`
+
+`{"id":"1","op":"parse","word":"w","verdict":true}` asks for the word's verdict and its structured analyses. The `result` response carries the one member `verdict` beside the usual `id`, `grammarId`, `configHash` and `op`, and none of `status`, `workSteps` or `result`:
+
+`{status, analyses, structured, capped, captureCapped, wordMemCapped, invalidShape, timedOut, cancelled?, guessed, candidatesGenerated, revision}`
+
+- `status` is `accepted`, `misspelled` or `incomplete`. `analyses` is one `[morphemes, glosses]` text pair per entry of `structured`.
+- Each entry of `structured` is one analysis. Send it back unchanged, with `revision`, as `generate`'s `analysis`. Treat its members as PanGloss's own.
+- The verdict never guesses a root, and `guessed` is `false`. It is exact as written, and is computed once per lexicon revision.
+- The request's bounds and `cancel` apply. A cancelled verdict is `incomplete`, carries `cancelled: true` and is never cached, nor is a timed-out one.
+- `verdict` with `analyses`, `traceDetails`, `ruleTrace` or `ruleCosts` is `bad_request`.
+
 ### Error codes
 
 The process keeps running after every `error`.
@@ -159,17 +171,17 @@ The process keeps running after every `error`.
 | code | meaning |
 |---|---|
 | `malformed_json` | the line is not valid JSON, or not valid UTF-8; `id` is `null` |
-| `bad_request` | not an object, or `id`, `op` or `word` (empty counts) missing or of the wrong type, `schemaVersion` not a non-negative integer, any field of the op present and mistyped, an unknown field, `morphSpans` without `analyses`, `analyses` with `traceDetails`, `ruleTrace` or `ruleCosts`, or `ruleCosts` present and not a boolean or positive integer; the message names the field; `id` is `null` when it could not be read |
+| `bad_request` | not an object, or `id`, `op` or `word` (empty counts) missing or of the wrong type, `schemaVersion` not a non-negative integer, any field of the op present and mistyped, an unknown field, `morphSpans` without `analyses`, `analyses` with `traceDetails`, `ruleTrace` or `ruleCosts`, `verdict` with any of those four, `analysis` with any other `generate` field or a bound, or `ruleCosts` present and not a boolean or positive integer; the message names the field; `id` is `null` when it could not be read |
 | `unknown_op` | `op` is a string other than `parse`, `generate`, `inventory`, `match`, `effects`, `segment`, `check`, `suggest`, `stems`, `lexicon`, `lexiconSearch`, `wordLists`, `textPolicy`, `morphemeStats`, `documentStats`, `keyboardCostTable` (a server built with it), `screen` (a server built with it) or `shutdown` |
 | `unsupported_version` | the request's `schemaVersion` is greater than the server's |
 | `request_too_large` | the line exceeds 1,048,576 bytes (newline excluded); the line is discarded, `id` is `null` |
 | `render_failed` | the trace document could not be built (the cold command would exit 1 with no output) |
 | `unknown_keyboard` | `keyboardCostTable`: `layout` names no embedded layout, or `language` no language the layout map holds or is not a BCP 47 tag; the member `field` is `layout` or `language`, and `hint` says where the valid layouts are. Retrying the same request changes nothing. |
-| `lexicon_unavailable` | `stems`, either mode, and `lexicon`: the grammar cannot hold a lexicon, so no class can be formed (for example an entry with two parts of speech); the message names the cause and `id` is echoed. Retrying changes nothing: a client hides the added-stem menu for this grammar. |
+| `lexicon_unavailable` | `stems`, either mode, `lexicon`, and `generate` with `analysis`: the grammar cannot hold a lexicon, so no class can be formed (for example an entry with two parts of speech); the message names the cause and `id` is echoed. Retrying changes nothing: a client hides the added-stem menu for this grammar. |
 | `lexicon_unreadable` | `lexicon`: the `path` cannot be read, or the file is over 16 MiB or not a regular file; the message names the path and the cause |
 | `lexicon_schema_unsupported` | `lexicon`: the document's `schemaVersion` is absent or not 2; `supported` is 2. There is no reader for schema 1: write the lexicon again |
 | `lexicon_invalid` | `lexicon`: the file is not JSON (`reason` `invalid_json`), the document has an unknown field, lacks one or has one mistyped (`malformed_document`; the message names the field), or the lexicon refused it, with the lexicon's own code as `reason` (`invalid_stem`, a stem of nothing but spaces; `duplicate_entry_id`, `missing_signature_mapping`, `invalid_override` and the others) |
-| `revision_conflict` | `lexicon`: `expectedRevision` was sent and the lexicon has moved on; the member `revision` is the current one. Read the answer's `revision`, apply the edit to the document again and resend. |
+| `revision_conflict` | `lexicon`: `expectedRevision` was sent and the lexicon has moved on; the member `revision` is the current one. Read the answer's `revision`, apply the edit to the document again and resend. `generate` with `analysis`: the analysis was read at another revision; the member `revision` is the current one. Parse the word again. |
 | `lexicon_grammar_mismatch` | `lexicon`: the document's `grammarName` is not this grammar's (`reason` `grammar_name`); the member `grammarName` is the one expected. A different `sourceGrammarFingerprint` is not refused: see Op `lexicon` |
 | `internal` | the parser panicked on this word; the details are on stderr |
 
@@ -207,6 +219,15 @@ With `trace: true` each surface also says which of its segments each requested m
 Without `trace` a surface is `{surface, derivations}` (plus `attested` when a list was sent). The attribution runs inside the same work budget and deadline as generation, so it can end a request with `work_limit` or `deadline`. The `version` in the `generate` capability versions the request and response shapes of this op.
 
 `stopReason` is `seed_product_exceeds_budget`, `work_limit`, `deadline`, `trace_limit` or `seed_limit`, or `null` when `complete` is `true`. Any stop sets `complete: false` and still returns the seeds finished so far, including the seed in which the cap hit (its surfaces may be incomplete); they are not the full set. Request errors (`bad_request`, `request_too_large`, `unsupported_schema_version`, `unsupported_msa_class`, `unsupported_form_selection`, `unknown_form`, `authored_identity_unavailable`, `unknown_entry`, `unknown_msa`, `msa_not_owned_by_entry`, `ambiguous_identity`) are `error` responses; a cap is never an error.
+
+### `generate` with `analysis`
+
+`{"id":"1","op":"generate","analysis":{"revision":"rev_...","analysis":{...}}}` generates the words of one structured analysis that `parse` with `verdict` gave. It needs no authored FieldWorks identity, so it works on an HC XML project.
+
+- The answer is `{revision, analysis, words, completion}`. `analysis` is the one sent, with each added stem's root as the lexicon holds it. `completion` is `notAssessed`: an empty or partial `words` is not proof that there is no other word.
+- `analysis` is exclusive with `request`, `trace`, `maxSeeds`, `maxTraceSteps`, `attestedWords` and `attestedWordsFile`, and takes no `maxWork`, `wordTimeoutMs` or `maxMemMib`: each is `bad_request`. A `cancel` does not stop it. `language` and `grammarId` choose the grammar as usual.
+- A lexicon that has moved on is `revision_conflict`. Any other refusal of the analysis is `bad_request` with the member `reason`: `invalid_analysis`, `invalid_mpr_id`, `invalid_supplied_root` or `unsupported_guessed_generation`.
+- A word does not always come back from its own analysis: the generation can give another order of the same morphemes, or nothing.
 
 ## Op `inventory`: the grammar's natural classes and features
 
@@ -364,7 +385,7 @@ Result:
 - **Spelling marks.** A person's decisions about wordforms come from a document, `pangloss-spelling-marks/v1` ([spelling-marks.md](spelling-marks.md)): `serve --spelling-marks <language>=<path>`, or, on a FieldWorks project (`.fwdata` or `.fwbackup`), the same document `serve` derives in process from each wordform's `SpellingStatus` in the default vernacular writing system. The C ABI takes the documents at open (`hc_service_open`'s `sources_json`). Marks bind to the language's one spelling source, a grammar or a dictionary. A marked wordform is looked up in the marks first and the source is not asked for it; a wordform marked correct is `accepted` and one marked incorrect is `misspelled`, each with `source: "fieldworks"` (the marks document is FieldWorks spelling status, whatever produced it), even if the source says otherwise (a rejected wordform that parses, or one that was `incomplete`). `form` keeps its meaning, which form matched: here the form the mark was found on, `written` or `lowercase` (under `written-then-lower` the written form's mark wins). Undecided wordforms change nothing. `suggest` follows the same marks: an approved word answers `accepted` with no suggestions, a rejected word gets suggestions even if it parses, and a rejected wordform is never offered as a suggestion; a dictionary group follows them too. The marks are no part of `grammarId` or `configHash`; `ready.spellingMarks` lists each document with its `sourceSha256`, which a host that caches final `check` answers adds to its key (it covers `provenance`, so a changed `projectGuid` is a new key); the field and capability are absent when no marks are held. Marks derived from a project that no spelling source holds, or that a `--spelling-marks` document for the same language replaces, are dropped with a stderr warning and `serve` still starts; an explicit `--spelling-marks` for a language no source holds is a fatal `bad_request`. A marked wordform still counts once in `wordforms`, as if it had been asked, though its lowercase form is not counted. The verdict cache holds no mark, so the marks never mask or are masked by a cached verdict. Marks are read once, at start or open: a mark changed in FieldWorks during a session is not seen until `serve` restarts or the service is reopened. The browser binding takes the same documents at construction: `withSources(sourcesJson)` reads the C ABI's `sources_json` with the same code, and `ready()` returns the same record. A mark that cannot be read (an unknown `SpellingStatus`, a marked wordform with no form in the default vernacular writing system, no vernacular writing system at all) or a form marked both correct and incorrect is reported as an import warning in `ready.diagnostics`, and the mark is ignored (a conflicting form is treated as incorrect).
 - **Dedupe.** Each distinct wordform (written or lowercase) is asked of the grammar once per request, whatever its repeats and languages; `wordforms` counts them (dictionary lookups are not counted, only words asked of the grammar).
 - **Bounds and cancel.** `maxWork`, `wordTimeoutMs` and `maxMemMib` are per word. A word a bound stops is `incomplete`. A cancel stops the request; the checks it did not reach are `skipped` and `stopReason` is `cancelled`. A verdict computed under a bound the request named is kept in the session cache only when no limit stopped it.
-- **The word verdict** the C ABI (`hc_analyze_word_json`) returns carries `cancelled`, present and `true` only when a cancel stopped that word's search; its `status` is then `incomplete`, and a cancelled or timed-out verdict is never cached, so asking again recomputes it.
+- **The word verdict** `parse` with `verdict` returns carries `cancelled`, present and `true` only when a cancel stopped that word's search; its `status` is then `incomplete`, and a cancelled or timed-out verdict is never cached, so asking again recomputes it.
 - **Stamp.** `inputsStamp` describes the exact session inputs (`ready.inputsStamp`) that this `check` reply used (one snapshot of the supplied lexicon, word lists, spelling marks, dictionaries, grammar and config). Request fields (`checks`, `languages`, `casePolicy`, `maxWork`, `wordTimeoutMs`, `maxMemMib`) are excluded, so a host keys its findings by `(inputsStamp, ...)` and drops any late reply whose `inputsStamp` is stale.
 - **No suggestions.** `check` carries none and `suggestions` is an unknown field (`bad_request`); use `suggest` for corrections.
 - **Text mode and sentence-level language detection (`#916`, additive, opt-in).**
