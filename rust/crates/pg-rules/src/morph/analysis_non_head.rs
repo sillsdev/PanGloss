@@ -1,4 +1,5 @@
-use super::affixed_non_head::rule_takes_affixed_non_head;
+use super::affixed_filter::IndexSet;
+use super::affixed_non_head::{self, rule_takes_affixed_non_head, FirstMemberEnds};
 use super::analysis_affix::AnalysisLhs;
 use super::analysis_compound::pattern_min_segments;
 use super::analysis_syntactic::{compound_gate, observed_syn_unifiable};
@@ -67,6 +68,8 @@ pub(super) struct NonHeadPrefix<'f> {
     pub(super) first_members: std::cell::RefCell<FirstMembers<'f>>,
     /// The input's segments as the non-head search sees any prefix of them.
     pub(super) probe: Shape,
+    /// For a rule that takes an affixed non-head: by prefix length, the rules that can be outermost in one that ends there; `ends` covers these ends too.
+    pub(super) affixed: Option<std::rc::Rc<FirstMemberEnds>>,
 }
 
 /// The first-member walks of one application: the input's segments as the non-head search sees any copy of them, until a split first asks, then the lookup's answer (`None` when it gave none).
@@ -84,6 +87,7 @@ impl<'f> NonHeadPrefix<'f> {
             filter: self.filter,
             first_members: std::cell::RefCell::new(FirstMembers::Probe(self.probe.clone())),
             probe: self.probe.clone(),
+            affixed: self.affixed.clone(),
         })
     }
 }
@@ -121,12 +125,9 @@ pub(super) fn non_head_prefix_walk<'f>(
     node_of: &[usize],
     root_filter: Option<NonHeadRootFilter<'f>>,
     recorded: bool,
+    affixed_ctx: Option<affixed_non_head::Ctx<'_>>,
 ) -> Option<NonHeadPrefix<'f>> {
     let filter = root_filter?;
-    // The walk answers only "is a bare root here"; an affixed first member is no bare root, so the rule gets the per-split search.
-    if rule_takes_affixed_non_head(rule) {
-        return None;
-    }
     if !rule.subrules.iter().any(|sr| {
         sr.non_head_lhs.len() == 1
             && matches!(
@@ -153,23 +154,37 @@ pub(super) fn non_head_prefix_walk<'f>(
         })
         .collect();
     let probe = freeze_out(g, &nodes);
+    let mut affixed = None;
     // A first member whose root fails the rule's productivity restriction is dropped after the search, so the walk drops it too.
-    let mut ends = filter.eligible_prefix_ends(
-        word.stratum,
-        rule.non_head_required_syn_fs,
-        &rule.non_head_prod_restrictions_mpr,
-        &probe,
-    )?;
+    let mut ends = if rule_takes_affixed_non_head(rule) {
+        let found =
+            affixed_non_head::first_member_ends(g, affixed_ctx, word.stratum, &probe, filter)?;
+        let ends = with_affixed(found.bare.as_deref(), &found.outermost);
+        affixed = Some(found);
+        ends
+    } else {
+        filter.eligible_prefix_ends(
+            word.stratum,
+            rule.non_head_required_syn_fs,
+            &rule.non_head_prod_restrictions_mpr,
+            &probe,
+        )?
+    };
     reach_over_stars(&mut ends, &word.shape, node_of);
     // A recorded parse names those drops, with its work suspended so it spends what an unrecorded one does.
     let report_ends = if recorded && !rule.non_head_prod_restrictions_mpr.is_empty() {
         let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
-        filter.eligible_prefix_ends(
-            word.stratum,
-            rule.non_head_required_syn_fs,
-            &pg_grammar_model::model::MprSet::EMPTY,
-            &probe,
-        )
+        filter
+            .eligible_prefix_ends(
+                word.stratum,
+                rule.non_head_required_syn_fs,
+                &pg_grammar_model::model::MprSet::EMPTY,
+                &probe,
+            )
+            .map(|bare| match &affixed {
+                Some(affixed) => with_affixed(Some(&bare), &affixed.outermost),
+                None => bare,
+            })
     } else {
         None
     }
@@ -183,6 +198,7 @@ pub(super) fn non_head_prefix_walk<'f>(
         filter,
         first_members: std::cell::RefCell::new(FirstMembers::Probe(probe.clone())),
         probe,
+        affixed,
     })
 }
 
@@ -192,6 +208,18 @@ fn reach_over_stars(ends: &mut [bool], shape: &Shape, node_of: &[usize]) {
         if is_star(shape, node_of[k]) && ends.get(k + 1) == Some(&true) {
             ends[k] = true;
         }
+    }
+}
+
+/// The prefix lengths where a first member can end when it may be a bare root (`bare`; without it every length counts) or carry affixes.
+fn with_affixed(bare: Option<&[bool]>, outermost: &[IndexSet]) -> Vec<bool> {
+    match bare {
+        Some(bare) => bare
+            .iter()
+            .zip(outermost)
+            .map(|(root, rules)| *root || !rules.is_empty())
+            .collect(),
+        None => vec![true; outermost.len()],
     }
 }
 

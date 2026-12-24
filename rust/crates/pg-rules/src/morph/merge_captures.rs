@@ -10,13 +10,9 @@ pub(super) struct Run {
     pub(super) len: usize,
 }
 
-pub(super) fn runs(
-    g: &Grammar,
-    table: TableId,
-    lhs_parts: &[(String, &Pattern)],
-    rhs: &[OutputAction],
-) -> Vec<Run> {
-    let mut uses = vec![0usize; lhs_parts.len()];
+/// How often each of `parts` input parts is copied or modified by `rhs`.
+fn uses(parts: usize, rhs: &[OutputAction]) -> Vec<usize> {
+    let mut uses = vec![0usize; parts];
     for action in rhs {
         if let OutputAction::Copy(PartRef::Input(i)) | OutputAction::Modify(PartRef::Input(i), _) =
             action
@@ -26,13 +22,45 @@ pub(super) fn runs(
             }
         }
     }
+    uses
+}
+
+/// Whether a part that captures nothing puts nothing back, so an empty capture is an empty copy.
+fn empty_capture_restores_nothing(g: &Grammar, table: TableId, part: &Pattern) -> bool {
+    min_segments(g, table, part) > 0 || restored_segments(g, table, &part.nodes) == 0
+}
+
+/// Whether `rhs` copies every input part once, in order and without a break, and undoing it therefore leaves one unbroken slice of the matched shape: nothing restored, changed, dropped or moved.
+pub(super) fn copies_whole_input(
+    g: &Grammar,
+    table: TableId,
+    lhs: &[Pattern],
+    rhs: &[OutputAction],
+) -> bool {
+    let is_part = |a: &OutputAction| matches!(a, OutputAction::Copy(_) | OutputAction::Modify(..));
+    let Some(first) = rhs.iter().position(is_part) else {
+        return false;
+    };
+    rhs.iter().filter(|a| is_part(a)).count() == lhs.len()
+        && lhs.iter().enumerate().all(|(i, part)| {
+            matches!(rhs.get(first + i), Some(OutputAction::Copy(PartRef::Input(at))) if *at as usize == i)
+                && empty_capture_restores_nothing(g, table, part)
+        })
+}
+
+pub(super) fn runs(
+    g: &Grammar,
+    table: TableId,
+    lhs_parts: &[(String, &Pattern)],
+    rhs: &[OutputAction],
+) -> Vec<Run> {
+    let uses = uses(lhs_parts.len(), rhs);
     let foldable = |action: &OutputAction| -> Option<u16> {
         let OutputAction::Copy(PartRef::Input(i)) = action else {
             return None;
         };
         let part = lhs_parts.get(*i as usize)?.1;
-        let matches_empty = min_segments(g, table, part) == 0;
-        let safe = !matches_empty || restored_segments(g, table, &part.nodes) == 0;
+        let safe = empty_capture_restores_nothing(g, table, part);
         (uses[*i as usize] == 1 && safe).then_some(*i)
     };
     let mut runs = Vec::new();

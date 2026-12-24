@@ -43,6 +43,8 @@ use crate::stratum::{FinalTemplateSynthesisPolicy, NonHeadRootFilter, RuleInvoca
 use crate::trace::{FailureReason, TraceHandle, TraceMode, TraceSink};
 use crate::word::{MorphRecord, Word};
 
+mod affixed_filter;
+pub(crate) mod affixed_memo;
 pub mod affixed_non_head;
 pub mod analysis_affix;
 pub(crate) mod analysis_compound;

@@ -1,0 +1,479 @@
+//! The lexicon filter of the bounded pass in `super::affixed_non_head`: at which splits, and by which rules, an affixed non-head is worth looking for.
+
+use pg_featstruct::{flat_unifiable, FeatureStruct};
+use pg_fst::Segment;
+use pg_grammar_model::model::{
+    CompoundingRuleDef, Grammar, LexEntryDef, MRuleId, MorphRuleDef, StratumId, TableId,
+};
+
+use super::analysis_affix::build_analysis_lhs_for;
+use super::analysis_syntactic::{ana_syn_fs, compound_gate};
+use super::merge_captures::copies_whole_input;
+use crate::word::Word;
+
+/// A set of small indices: affixes while walking, allowed rules in the answer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct IndexSet(Vec<u64>);
+
+impl IndexSet {
+    pub(super) fn heap_bytes(&self) -> usize {
+        self.0.capacity() * std::mem::size_of::<u64>() + 16
+    }
+
+    fn insert(&mut self, i: usize) {
+        if self.0.len() <= i / 64 {
+            self.0.resize(i / 64 + 1, 0);
+        }
+        self.0[i / 64] |= 1 << (i % 64);
+    }
+
+    pub(super) fn contains(&self, i: usize) -> bool {
+        self.0.get(i / 64).is_some_and(|w| w >> (i % 64) & 1 != 0)
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.iter().all(|w| *w == 0)
+    }
+
+    fn union(&mut self, other: &IndexSet) {
+        if self.0.len() < other.0.len() {
+            self.0.resize(other.0.len(), 0);
+        }
+        for (a, b) in self.0.iter_mut().zip(&other.0) {
+            *a |= b;
+        }
+    }
+}
+
+/// The inserted segments of the plain affixes on one side of the stem, as a trie over their constraint rows in left-to-right order.
+#[derive(Debug)]
+struct AffixTrie(Vec<AffixNode>);
+
+#[derive(Debug, Default)]
+struct AffixNode {
+    edges: Vec<(Vec<u64>, usize)>,
+    /// The affixes whose material ends here.
+    accepts: Vec<usize>,
+}
+
+impl AffixTrie {
+    fn new() -> Self {
+        AffixTrie(vec![AffixNode::default()])
+    }
+
+    fn add(&mut self, material: &[Vec<u64>], affix: usize) {
+        let mut at = 0;
+        for lanes in material {
+            at = match self.0[at].edges.iter().find(|(l, _)| l == lanes) {
+                Some(&(_, target)) => target,
+                None => {
+                    let target = self.0.len();
+                    self.0.push(AffixNode::default());
+                    self.0[at].edges.push((lanes.clone(), target));
+                    target
+                }
+            };
+        }
+        self.0[at].accepts.push(affix);
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0[0].edges.is_empty()
+    }
+
+    /// Every (affix, end) such that the affix's material can take the segments from `from` to `end`: an optional segment may be passed over anywhere, and a deletion star taken any number of times. `None` when the work budget ran out.
+    fn matches(&self, segs: &[Segment], from: usize) -> Option<Vec<(usize, usize)>> {
+        let mut out = Vec::new();
+        let mut states = vec![(0usize, from)];
+        let mut next = 0;
+        while next < states.len() {
+            let (node, at) = states[next];
+            next += 1;
+            out.extend(self.0[node].accepts.iter().map(|&affix| (affix, at)));
+            let Some(seg) = segs.get(at) else {
+                continue;
+            };
+            let mut reach = |state: (usize, usize)| {
+                if !states.contains(&state) {
+                    states.push(state);
+                }
+            };
+            if seg.optional {
+                reach((node, at + 1));
+            }
+            for (lanes, target) in &self.0[node].edges {
+                if !pg_fst::work::consume() {
+                    return None;
+                }
+                if flat_unifiable(&seg.lanes, lanes) {
+                    reach((*target, at + 1));
+                    if is_star(seg) {
+                        reach((*target, at));
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+}
+
+fn is_star(seg: &Segment) -> bool {
+    seg.optional && seg.iterative
+}
+
+/// `at` moved back over the deletion stars before it, but not before `floor`: a stem that meets an affix at a star keeps the star too.
+fn before_stars(segs: &[Segment], at: usize, floor: usize) -> usize {
+    let mut at = at;
+    while at > floor && is_star(&segs[at - 1]) {
+        at -= 1;
+    }
+    at
+}
+
+/// The material sides of one plain affix allomorph, and the allowed rule it belongs to.
+#[derive(Debug)]
+struct Affix {
+    rule: usize,
+    before: bool,
+    after: bool,
+}
+
+/// The allowed rules of one stratum, compiled for the filter; rules are named by their place in the allowed list.
+/// Why withholding the other rules loses nothing: docs/research/affixed-non-head-lexicon-filter.md.
+#[derive(Debug)]
+pub(crate) struct AffixTable {
+    pub(super) table: TableId,
+    affixes: Vec<Affix>,
+    before: AffixTrie,
+    after: AffixTrie,
+    /// Affixes that insert nothing.
+    null: Vec<usize>,
+    /// Rules with an opaque allomorph.
+    opaque: Vec<usize>,
+}
+
+/// Where a root can end that starts at a given segment: element `e` holds the asked states a root of the slice up to segment `e` fits.
+pub(super) type RootsFrom<'a> = dyn FnMut(usize, u64) -> Option<Vec<u64>> + 'a;
+
+impl AffixTable {
+    pub(super) fn build<'r>(
+        g: &Grammar,
+        stratum: StratumId,
+        rules: impl Iterator<Item = &'r MRuleId>,
+    ) -> AffixTable {
+        let mut out = AffixTable {
+            table: g.strata[stratum.0 as usize].table,
+            affixes: Vec::new(),
+            before: AffixTrie::new(),
+            after: AffixTrie::new(),
+            null: Vec::new(),
+            opaque: Vec::new(),
+        };
+        for (rule, id) in rules.enumerate() {
+            let MorphRuleDef::AffixProcess(def) = &g.mrules[id.0 as usize] else {
+                out.opaque.push(rule);
+                continue;
+            };
+            let table =
+                crate::cache::owning_table_for_morpheme(g, def.morpheme).unwrap_or(TableId(0));
+            for allo in &def.allomorphs {
+                // An allomorph whose pattern does not compile has no matcher either, so it never unapplies.
+                let Ok(lhs) = build_analysis_lhs_for(g, table, allo) else {
+                    continue;
+                };
+                let material = lhs.inserted_material();
+                if table != out.table
+                    || material.infix
+                    || !copies_whole_input(g, table, &allo.lhs, &allo.rhs)
+                {
+                    if out.opaque.last() != Some(&rule) {
+                        out.opaque.push(rule);
+                    }
+                    continue;
+                }
+                let affix = out.affixes.len();
+                let (before, after) = material.sequence.split_at(material.pre);
+                if before.is_empty() && after.is_empty() {
+                    out.null.push(affix);
+                }
+                if !before.is_empty() {
+                    out.before.add(before, affix);
+                }
+                if !after.is_empty() {
+                    out.after.add(after, affix);
+                }
+                out.affixes.push(Affix {
+                    rule,
+                    before: !before.is_empty(),
+                    after: !after.is_empty(),
+                });
+            }
+        }
+        out
+    }
+
+    /// For each end `e` of a slice of `segs` from its left edge, the allowed rules that can come off first there in a chain of at most `depth` that begins in state `from` and leaves a root its state takes. `None` when the work budget ran out or `roots` has no answer.
+    pub(super) fn outermost(
+        &self,
+        segs: &[Segment],
+        (chains, from): (&Chains, usize),
+        depth: usize,
+        roots: &mut RootsFrom<'_>,
+    ) -> Option<Vec<IndexSet>> {
+        let n = segs.len() + 1;
+        let mut out = vec![IndexSet::default(); n];
+        if !chains.leads_on(from, depth) {
+            return Some(out);
+        }
+        // The left edges a prefix chain can leave, and the prefixes between them.
+        let mut starts = vec![(0usize, 0usize)];
+        let mut prefixes: Vec<(usize, usize, usize)> = Vec::new();
+        let mut next = 0;
+        while next < starts.len() && !self.before.is_empty() {
+            let (start, taken) = starts[next];
+            if taken < depth {
+                for (affix, end) in self.before.matches(segs, start)? {
+                    let at = before_stars(segs, end, start);
+                    let to = starts.iter().position(|(s, _)| *s == at);
+                    prefixes.push((next, affix, to.unwrap_or(starts.len())));
+                    if to.is_none() {
+                        starts.push((at, taken + 1));
+                    }
+                }
+            }
+            next += 1;
+        }
+        // Per slice (by left edge, then end) the states it can be in and still reach a root, grown one application a round.
+        let wanted = chains.within(from, depth);
+        let mut fresh = Vec::with_capacity(starts.len() * n);
+        for &(start, _) in &starts {
+            fresh.extend(roots(start, wanted)?.into_iter().map(|mask| mask & wanted));
+        }
+        let mut reach = fresh.clone();
+        let mut after: Vec<Option<Vec<(usize, usize)>>> = vec![None; n];
+        for round in 1..=depth {
+            let mut grown = vec![0u64; fresh.len()];
+            let mut gives = |rule: usize, below: u64, left: usize, end: usize| {
+                let states = chains.above(rule, below);
+                grown[left * n + end] |= states;
+                if left == 0 && states >> from & 1 != 0 {
+                    out[end].insert(rule);
+                }
+                pg_fst::work::consume()
+            };
+            if round == 1 {
+                // Below an opaque rule the stem is unknown, so any slice may hold a root, at the price of that one rule.
+                for &rule in &self.opaque {
+                    for (left, &(start, _)) in starts.iter().enumerate() {
+                        for end in start..n {
+                            if !gives(rule, chains.live[depth - 1], left, end) {
+                                return None;
+                            }
+                        }
+                    }
+                }
+            }
+            for (cell, &below) in fresh.iter().enumerate().filter(|(_, below)| **below != 0) {
+                let (left, end) = (cell / n, cell % n);
+                for &affix in &self.null {
+                    if !gives(self.affixes[affix].rule, below, left, end) {
+                        return None;
+                    }
+                }
+                let suffixed: &[(usize, usize)] = if self.after.is_empty() {
+                    &[]
+                } else {
+                    let at = before_stars(segs, end, starts[left].0);
+                    if after[at].is_none() {
+                        after[at] = Some(self.after.matches(segs, at)?);
+                    }
+                    after[at].as_deref().expect("just matched")
+                };
+                for &(affix, end) in suffixed.iter().filter(|(a, _)| !self.affixes[*a].before) {
+                    if !gives(self.affixes[affix].rule, below, left, end) {
+                        return None;
+                    }
+                }
+                for &(outer, affix, _) in prefixes.iter().filter(|(.., inner)| *inner == left) {
+                    let rule = self.affixes[affix].rule;
+                    if !self.affixes[affix].after {
+                        if !gives(rule, below, outer, end) {
+                            return None;
+                        }
+                        continue;
+                    }
+                    for &(_, end) in suffixed.iter().filter(|(a, _)| *a == affix) {
+                        if !gives(rule, below, outer, end) {
+                            return None;
+                        }
+                    }
+                }
+            }
+            for (new, old) in grown.iter_mut().zip(&mut reach) {
+                *new &= wanted & !*old;
+                *old |= *new;
+            }
+            fresh = grown;
+        }
+        // A copy that ends before a run of stars keeps them, so what can end after the run can end before it.
+        for e in (0..segs.len()).rev() {
+            if is_star(&segs[e]) {
+                let (head, tail) = out.split_at_mut(e + 1);
+                head[e].union(&tail[0]);
+            }
+        }
+        Some(out)
+    }
+}
+
+/// The bit of `RootEnds::ends` that answers for a bare root the rule keeps; the bits below it are `Chains` states.
+pub(crate) const BARE: u32 = 63;
+
+/// The syntactic side of the chains one compounding rule allows in one stratum: what each sequence of unapplications leaves the stem to be, as `ana_syn_fs` works it out, numbered once per grammar.
+#[derive(Debug)]
+pub(crate) struct Chains {
+    /// The stem's features in each state, and whether a rule that can change the stem's restrictions was undone; the first state is the whole member's.
+    states: Vec<(FeatureStruct, bool)>,
+    /// With more states than fit a mask there is one that stands for all, and it takes every root.
+    coarse: bool,
+    rules: usize,
+    /// By state, then rule: the state undoing the rule leaves; `None` when the rule cannot have made such a stem.
+    next: Vec<Option<u8>>,
+    /// By rule, then state: the states the rule leads from into that one.
+    before: Vec<u64>,
+    /// By the number of unapplications left: the states from which some root of the grammar is in reach.
+    live: Vec<u64>,
+}
+
+impl Chains {
+    pub(super) fn build(
+        g: &Grammar,
+        stratum: StratumId,
+        compound: &CompoundingRuleDef,
+        rules: &[MRuleId],
+        longest: usize,
+    ) -> Chains {
+        let whole = g.fs_interner.get(compound.non_head_required_syn_fs).clone();
+        let mut states = vec![(whole, false)];
+        let mut next: Vec<Option<u8>> = Vec::new();
+        let mut coarse = false;
+        let mut at = 0;
+        'states: while at < states.len() {
+            let (syn, derived) = states[at].clone();
+            let mut stem = Word::new(pg_shape::Shape::default(), stratum);
+            stem.syn_fs = syn;
+            for id in rules {
+                let MorphRuleDef::AffixProcess(def) = &g.mrules[id.0 as usize] else {
+                    next.push(None);
+                    continue;
+                };
+                let left = ana_syn_fs(g, def.required_syn_fs, def.out_syn_fs, &stem, None)
+                    .map(|syn| (syn, derived || !def.is_template_rule));
+                next.push(left.map(|left| {
+                    let to = states.iter().position(|s| *s == left);
+                    to.unwrap_or_else(|| {
+                        states.push(left);
+                        states.len() - 1
+                    }) as u8
+                }));
+                if states.len() > BARE as usize {
+                    coarse = true;
+                    break 'states;
+                }
+            }
+            at += 1;
+        }
+        if coarse {
+            states.truncate(1);
+            next = vec![Some(0); rules.len()];
+        }
+        let mut out = Chains {
+            before: vec![0; rules.len() * states.len()],
+            coarse,
+            rules: rules.len(),
+            live: Vec::new(),
+            next,
+            states,
+        };
+        for from in 0..out.states.len() {
+            for rule in 0..out.rules {
+                if let Some(to) = out.after(from, rule) {
+                    out.before[rule * out.states.len() + to] |= 1 << from;
+                }
+            }
+        }
+        let rooted = (0..out.states.len())
+            .filter(|&s| g.entries.iter().any(|e| out.takes(g, compound, s, e)))
+            .fold(0, |mask, s| mask | 1 << s);
+        out.live.push(rooted);
+        for d in 0..longest {
+            let below = out.live[d];
+            out.live
+                .push((0..out.rules).fold(below, |mask, rule| mask | out.above(rule, below)));
+        }
+        out
+    }
+
+    /// The state that undoing `rule` in `state` leaves.
+    pub(super) fn after(&self, state: usize, rule: usize) -> Option<usize> {
+        self.next[state * self.rules + rule].map(usize::from)
+    }
+
+    /// The states from which undoing `rule` leads into one of `below`.
+    fn above(&self, rule: usize, below: u64) -> u64 {
+        (0..self.states.len())
+            .filter(|to| below >> to & 1 != 0)
+            .fold(0, |mask, to| {
+                mask | self.before[rule * self.states.len() + to]
+            })
+    }
+
+    /// The states within `depth` unapplications of `from`.
+    fn within(&self, from: usize, depth: usize) -> u64 {
+        let mut seen = 1u64 << from;
+        for _ in 0..depth {
+            let reached = seen;
+            for state in (0..self.states.len()).filter(|s| reached >> s & 1 != 0) {
+                for rule in 0..self.rules {
+                    seen |= self.after(state, rule).map_or(0, |to| 1 << to);
+                }
+            }
+        }
+        seen
+    }
+
+    /// Whether 1 to `depth` unapplications from `state` can leave a stem that some root of the grammar fits.
+    fn leads_on(&self, state: usize, depth: usize) -> bool {
+        depth > 0
+            && (0..self.rules)
+                .filter_map(|rule| self.after(state, rule))
+                .any(|to| self.live[depth - 1] >> to & 1 != 0)
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.states.len()
+    }
+
+    /// Whether `entry` can be the stem left in `state`.
+    pub(super) fn takes(
+        &self,
+        g: &Grammar,
+        compound: &CompoundingRuleDef,
+        state: usize,
+        entry: &LexEntryDef,
+    ) -> bool {
+        let (syn, derived) = &self.states[state];
+        self.coarse || stem_takes_root(g, compound, (syn, *derived), entry)
+    }
+}
+
+/// Whether `entry` can be the stem that a chain of unapplications left: its features fit what the chain left of them, and, unless a derivational rule came off (it can change them), it has the productivity restrictions the compounding rule asks of its non-head.
+pub(super) fn stem_takes_root(
+    g: &Grammar,
+    compound: &CompoundingRuleDef,
+    (syn, derived): (&FeatureStruct, bool),
+    entry: &LexEntryDef,
+) -> bool {
+    pg_featstruct::is_unifiable(syn, g.fs_interner.get(entry.syn_fs))
+        && (derived || compound_gate(None, &compound.non_head_prod_restrictions_mpr, &entry.mpr))
+}

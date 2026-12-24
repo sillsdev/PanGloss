@@ -173,6 +173,7 @@ impl Morpher {
         let lookup = MorpherLookup {
             morpher: self,
             search_cache: &search_cache,
+            affixed: Default::default(),
         };
         let filter: NonHeadRootFilter = &lookup;
         // One set per analysed stratum, in the order the strata ran.

@@ -196,6 +196,8 @@ pub struct RuleCache {
     mpr_dead_pairs: crate::pair_gate::MprDeadPairs,
     /// Whether analysis consults `mpr_dead_pairs`; pure speed, on by default.
     mpr_pair_gate: bool,
+    /// Whether the bounded pass for an affixed non-head asks the lexicon first which rules can lead to a root (`morph::affixed_filter`); pure speed, on by default.
+    affixed_non_head_filter: bool,
 }
 
 impl RuleCache {
@@ -253,6 +255,7 @@ impl RuleCache {
             edge_index_enabled: true,
             mpr_dead_pairs: crate::pair_gate::MprDeadPairs::build(g),
             mpr_pair_gate: true,
+            affixed_non_head_filter: true,
         };
         let templates = (0..g.templates.len())
             .map(|t| RequiredSlotMaterial::build(g, TemplateId(t as u32), Some(&cache)))
@@ -299,6 +302,27 @@ impl RuleCache {
     pub fn with_mpr_pair_gate(mut self, on: bool) -> Self {
         self.mpr_pair_gate = on;
         self
+    }
+
+    /// Turns the lexicon filter of the affixed non-head pass on or off; it never changes an analysis.
+    pub fn with_affixed_non_head_filter(mut self, on: bool) -> Self {
+        self.affixed_non_head_filter = on;
+        self
+    }
+
+    /// The kinds of root that compounding rule `mrid` asks its lexicon about for an affixed non-head in `stratum`; `None` for a rule that takes only bare roots.
+    pub fn affixed_non_head_roots<'a>(
+        &'a self,
+        g: &'a Grammar,
+        mrid: MRuleId,
+        stratum: pg_grammar_model::model::StratumId,
+    ) -> Option<crate::morph::affixed_non_head::RootKinds<'a>> {
+        crate::morph::affixed_non_head::root_kinds(g, self, mrid, stratum)
+    }
+
+    /// Whether the lexicon filter of the affixed non-head pass is enabled on this cache.
+    pub fn affixed_non_head_filter_enabled(&self) -> bool {
+        self.affixed_non_head_filter
     }
 
     /// Whether the analysis edge-segment prefilter is enabled on this cache.

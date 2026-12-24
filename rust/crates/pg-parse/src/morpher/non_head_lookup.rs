@@ -3,11 +3,11 @@
 use std::sync::Mutex;
 
 use pg_featstruct::FsId;
-use pg_grammar_model::model::{Grammar, LexEntryId, MprSet, StratumId};
+use pg_grammar_model::model::{Grammar, LexEntryId, MRuleId, MprSet, StratumId};
 use pg_rules::word::ResolvedRoot;
 
 use super::Morpher;
-use crate::root_trie::{EligibleNodes, RootAllomorphIndex};
+use crate::root_trie::{EligibleNodes, KindNodes, RootAllomorphIndex};
 
 /// Eligibility bits for each (stratum, requirement) pair a compounding rule of that stratum asks about; empty without compounding.
 pub(super) fn build_non_head_eligible(
@@ -47,10 +47,36 @@ pub(super) fn build_non_head_eligible(
     out
 }
 
+/// The root kinds of every compounding rule that takes an affixed non-head, marked on its stratum's trie; empty when none does.
+pub(super) fn build_affixed_non_head_kinds(
+    g: &Grammar,
+    cache: &pg_rules::cache::RuleCache,
+    index: &RootAllomorphIndex,
+) -> std::collections::HashMap<(StratumId, MRuleId), KindNodes> {
+    let mut out = std::collections::HashMap::new();
+    for (si, sd) in g.strata.iter().enumerate() {
+        let stratum = StratumId(si as u8);
+        for &mrid in &sd.mrules {
+            let Some(kinds) = cache.affixed_non_head_roots(g, mrid, stratum) else {
+                continue;
+            };
+            let mut of_entry = std::collections::HashMap::new();
+            let nodes = index.trie(stratum).kind_nodes(&mut |le: LexEntryId| {
+                *of_entry
+                    .entry(le)
+                    .or_insert_with(|| kinds.of(&g.entries[le.0 as usize]))
+            });
+            out.insert((stratum, mrid), nodes);
+        }
+    }
+    out
+}
+
 /// The lexicon as a compounding rule's non-head lookup: the root search with its per-word cache, and the prefix walk over the eligibility bits.
 pub(super) struct MorpherLookup<'m> {
     pub(super) morpher: &'m Morpher,
     pub(super) search_cache: &'m Mutex<crate::root_search_cache::RootSearchCache>,
+    pub(super) affixed: pg_rules::stratum::AffixedMemo,
 }
 
 impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
@@ -86,6 +112,34 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
         self.morpher
             .root_index
             .eligible_prefix_ends(&self.morpher.g, st, shape, eligible)
+    }
+
+    fn root_ends(
+        &self,
+        st: StratumId,
+        rule: MRuleId,
+        shape: &pg_shape::Shape,
+        start: usize,
+        wanted: u64,
+    ) -> Option<pg_rules::stratum::RootEnds> {
+        // The census counts every lookup, so it needs the search itself.
+        if pg_rules::branch_census::enabled() {
+            return None;
+        }
+        let kinds = self.morpher.affixed_non_head_kinds.get(&(st, rule))?;
+        let ends =
+            self.morpher
+                .root_index
+                .root_ends(&self.morpher.g, st, shape, start, kinds, wanted)?;
+        Some(pg_rules::stratum::RootEnds {
+            ends,
+            all_roots: self.morpher.overlay.is_none(),
+        })
+    }
+
+    fn affixed_memo(&self) -> Option<&pg_rules::stratum::AffixedMemo> {
+        // The census counts every lookup, repeats included.
+        (!pg_rules::branch_census::enabled()).then_some(&self.affixed)
     }
 
     fn prefix_roots(

@@ -1,6 +1,6 @@
 # Owner-approved memoization exceptions
 
-No memo, cache, or retained state keyed by a word, shape, or request is permitted without prior owner approval (`docs/research/optimization/README.md`, "Owner policy on memos"). The owner gave standing approval (2026-12-21) for memos and memo-exception sites capped at 1 MiB of real bytes or less, each still listed here. Five owner-approved exceptions exist today; every other memo or cache requires owner approval before implementation.
+No memo, cache, or retained state keyed by a word, shape, or request is permitted without prior owner approval (`docs/research/optimization/README.md`, "Owner policy on memos"). The owner gave standing approval (2026-12-21) for memos and memo-exception sites capped at 1 MiB of real bytes or less, each still listed here. Six owner-approved exceptions exist today; every other memo or cache requires owner approval before implementation.
 
 Also listed under the standing approval: `LetterScripts` (`rust/crates/pg-analyzer/src/script.rs`, #1527), a 4 KiB table keyed by character, built for each pass over a dictionary's words at load and dropped with it.
 
@@ -41,3 +41,12 @@ In the analysis stratum's morphological-rule cascade (`Cascade::permutation_prep
 - **Replay & work accounting:** The first twin of a class recurses as always, noting the range of the cascade's own accumulator items it added. Each later twin adds copies of that range in order, with its own trail prefix and the first's later steps, through the accumulator's own dedup, so output, order and every dedup key are what the recursion would have produced. A replay is charged `1 + words` work units, never more than the first twin's cost, and adds the first's invocation count to the cascade's, so `--work-cap` and the invocation cap still bound the word. Only a first twin whose every attempted add became an item (nothing deduplicated away, nothing refused, no cap, deadline or stop) is replayed; otherwise its twins recurse as before. A twin class never nests inside a recording first twin.
 - **Memory & lifetime:** No log or copy is retained beyond the accumulator the cascade already holds: the replayed items are charged to the word memory meter by the accumulator like any other item (the cap for this site is that meter, at most 256 KiB of state of its own, which is zero here). Each replayed item is cloned and added one at a time, so nothing is copied before the accumulator has charged it. Structural removal: #1536 (merging the environment passes into one HC allomorph, so same-form twins are never produced). The range and trail base live only while one rule application's results are looped, and nothing carries across inputs, cascades or words.
 - **Tracing & stats:** As exception 4: under a stats collector, a tree trace or a recorder a later twin pays the same charge and then recurses for real with its reservations suspended, bounded by twice the work cap.
+
+## 6. Affixed first members of a compound (standing approval 2026-12-21, #934)
+
+In the pass that finds a compound's first member with its affixes on (`AffixedMemo`, `rust/crates/pg-rules/src/morph/affixed_memo.rs`). Only a compound rule that sets `inflectBeforeCompounding` or `deriveBeforeCompounding` reaches it.
+
+- **Key and value:** By rule, stratum and exact shape: where the first members of a shape can end, and the members the pass found at a split. The pass starts from a new word with no trail, so those three determine the answer.
+- **Work accounting:** A repeat is charged 1 unit for the ends and `1 + words` for the members, never more than the first search cost. The capped flag is stored with the members and raised again on a repeat. Nothing is stored while the work meter is suspended or has stopped the word.
+- **Memory & lifetime:** At most 1 MiB of accounted heap bytes for one parse. A full memo stores nothing more and the search runs as without it. It is dropped with the parse.
+- **Tracing & stats:** The members carry their own trail, so a trace names the same rules on a repeat. A branch census turns the memo off, because it counts each search.
