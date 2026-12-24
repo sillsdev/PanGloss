@@ -178,6 +178,18 @@ impl AnalysisLhs {
         }
     }
 
+    /// Whether some constraint in `group`'s pattern unifies with `lanes`.
+    pub(super) fn group_meets(&self, group: &str, lanes: &[u64]) -> bool {
+        let Some(CompileNode::Group { children, .. }) = self
+            .nodes
+            .iter()
+            .find(|n| matches!(n, CompileNode::Group { name, .. } if name == group))
+        else {
+            return false;
+        };
+        run_meets(children, lanes)
+    }
+
     /// The inserted segments' constraints: the only top-level constraints, since copied and modified parts are capture groups.
     pub(crate) fn inserted_material(&self) -> InsertedMaterial {
         let is_part = |n: &CompileNode| !matches!(n, CompileNode::Constraint(_));
@@ -939,7 +951,17 @@ pub(super) fn ana_allomorph_matches(
                 .map(|(i, p)| (input_part_name('p', i), p))
                 .collect()
         });
-        let out = generate_shape(g, table, parts, lhs, fst, &result, node_of, &word.shape);
+        let out = generate_shape(
+            g,
+            table,
+            parts,
+            lhs,
+            fst,
+            &result,
+            segs,
+            node_of,
+            &word.shape,
+        );
         let mut w = word.clone();
         w.shape = freeze_out(g, &out);
         carry(&mut w);

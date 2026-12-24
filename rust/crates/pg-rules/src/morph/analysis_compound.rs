@@ -559,10 +559,21 @@ fn ana_compound_subrule_pass(
             lhs,
             fst,
             &result,
+            segs,
             node_of,
             &word.shape,
         );
-        let nh_out = generate_shape(g, table, &nh_parts, lhs, fst, &result, node_of, &word.shape);
+        let nh_out = generate_shape(
+            g,
+            table,
+            &nh_parts,
+            lhs,
+            fst,
+            &result,
+            segs,
+            node_of,
+            &word.shape,
+        );
         let nh_shape = freeze_out(g, &nh_out);
         match root_filter {
             None => {
@@ -687,7 +698,17 @@ fn record_masked_splits(
         if !head_captured {
             continue;
         }
-        let nh_out = generate_shape(g, table, nh_parts, lhs, fst, &result, node_of, &word.shape);
+        let nh_out = generate_shape(
+            g,
+            table,
+            nh_parts,
+            lhs,
+            fst,
+            &result,
+            segs,
+            node_of,
+            &word.shape,
+        );
         observe.not_root(&freeze_out(g, &nh_out));
     }
 }
