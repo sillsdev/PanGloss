@@ -2,9 +2,12 @@
 
 #[path = "csharp_port_common/mod.rs"]
 mod csharp_port_common;
-use csharp_port_common::assert_morphs_eq;
-use pg_grammar_model::model::Grammar;
-use pg_parse::Morpher;
+use csharp_port_common::{assert_morphs_eq, morpheme_ordinal};
+use pg_featstruct::FeatureStruct;
+use pg_grammar_model::model::{Grammar, LexEntryId, MRuleId, MorphRuleDef};
+use pg_parse::morpher::GenMorpheme;
+use pg_parse::{Morpher, ParseOptions, ParseRun};
+use pg_rules::observations::{Decision, Recorder};
 
 /// Lower (Morphophonemic-like) stratum: lexicon + `r3`; upper (Allophonic-like): `r0`/`r1`/`r2`, whose declared order `upper_mrule_ids` lets the caller vary independently.
 fn build_category_change_grammar(upper_mrule_ids: &str) -> Grammar {
@@ -302,4 +305,98 @@ fn merge_analyses_off_from_the_grammar_keeps_the_analyses_and_stops_folding() {
         merged.work_steps,
         unmerged.work_steps
     );
+}
+
+/// The outer stratum's suffix `ha` un-applies over restored `h` and `q`, so two inputs of the inner stratum give one output word.
+fn build_converging_inputs_grammar() -> Grammar {
+    let seg = |c: char| {
+        format!(
+            r#"<SegmentDefinition id="c{c}"><Representations><Representation>{c}</Representation></Representations></SegmentDefinition>"#
+        )
+    };
+    let suffix = |id: &str, shape: &str| {
+        format!(
+            r#"<MorphologicalRule id="{id}"><Name>{id}</Name><MorphologicalSubrules><MorphologicalSubrule id="{id}Sub">
+<MorphologicalInput><PhoneticSequence id="{id}In"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+<MorphologicalOutput><CopyFromInput index="{id}In" /><InsertSegments><PhoneticShape>{shape}</PhoneticShape></InsertSegments></MorphologicalOutput>
+</MorphologicalSubrule></MorphologicalSubrules><MorphemeId>{id}</MorphemeId></MorphologicalRule>"#
+        )
+    };
+    let segments: String = "tahkq".chars().map(seg).collect();
+    let (qk, h, ha) = (suffix("qk", "qk"), suffix("h", "h"), suffix("ha", "ha"));
+    let xml = format!(
+        r##"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput><Language><Name>ConvergingInputs</Name>
+<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+<CharacterDefinitionTable id="t1"><Name>Main</Name><SegmentDefinitions>{segments}</SegmentDefinitions></CharacterDefinitionTable>
+<NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+<PhonologicalRuleDefinitions>
+  <PhonologicalRule id="dropH"><Name>dropH</Name>
+    <PhoneticInput><PhoneticSequence><Segment segment="ch" /></PhoneticSequence></PhoneticInput>
+    <PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence /></PhoneticOutput>
+      <Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><OptionalSegmentSequence min="0" max="1"><Segment segment="ch" /></OptionalSegmentSequence><Segment segment="cq" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment>
+    </PhonologicalSubrule></PhonologicalSubrules>
+  </PhonologicalRule>
+  <PhonologicalRule id="dropQ"><Name>dropQ</Name>
+    <PhoneticInput><PhoneticSequence><Segment segment="cq" /></PhoneticSequence></PhoneticInput>
+    <PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence /></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules>
+  </PhonologicalRule>
+</PhonologicalRuleDefinitions>
+<Strata>
+  <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="qk h">
+    <Name>Inner</Name>
+    <MorphologicalRuleDefinitions>{qk}{h}</MorphologicalRuleDefinitions>
+    <LexicalEntries><LexicalEntry id="eRoot" partOfSpeech="posN"><MorphemeId>root</MorphemeId>
+      <Allomorphs><Allomorph id="aRoot"><PhoneticShape>ta</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries>
+  </Stratum>
+  <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="ha" phonologicalRules="dropH dropQ">
+    <Name>Outer</Name>
+    <MorphologicalRuleDefinitions>{ha}</MorphologicalRuleDefinitions>
+  </Stratum>
+</Strata></Language></HermitCrabInput>"##
+    );
+    pg_grammar::load(&xml)
+        .unwrap_or_else(|e| panic!("converging-inputs grammar failed to load: {e}\n---\n{xml}"))
+}
+
+/// A later input's word that stands for merged analyses must not be dropped for an equal earlier one.
+#[test]
+fn equal_words_from_two_inputs_of_a_stratum_keep_the_merged_analyses() {
+    struct Ignore;
+    impl Recorder for Ignore {
+        fn record(&self, _: Decision<'_>) {}
+    }
+
+    let g = std::sync::Arc::new(build_converging_inputs_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
+    let rule = |gloss: &str| {
+        let morpheme = morpheme_ordinal(&g, gloss);
+        let at = g
+            .mrules
+            .iter()
+            .position(|r| matches!(r, MorphRuleDef::AffixProcess(d) if d.morpheme.0 == morpheme));
+        GenMorpheme::Rule(MRuleId(at.expect("a suffix of the grammar") as u32))
+    };
+    let generated = m.generate_words(
+        LexEntryId(0),
+        // The last rule listed is applied first.
+        &[rule("ha"), rule("qk"), rule("h")],
+        FeatureStruct::EMPTY,
+    );
+    assert_eq!(
+        generated,
+        ["takha"],
+        "`h` before `qk` must surface as takha"
+    );
+
+    let ordinary = m.parse_word("takha");
+    assert_morphs_eq(&ordinary, &["root h qk ha", "root qk ha"]);
+    let observed = m
+        .parse_word_run(
+            "takha",
+            &ParseOptions::default(),
+            &ParseRun::default().observer(&Ignore),
+        )
+        .0;
+    assert_eq!(observed.work_steps, ordinary.work_steps);
 }
