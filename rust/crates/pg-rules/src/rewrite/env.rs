@@ -544,7 +544,12 @@ pub(crate) fn right_env_match(
     }
     let slice = env_input(env, &segs[right_start..]);
     let traversal = Transduce::new(&env.fst, slice).anchored(true, env.anchor_end);
-    env_matches(env, traversal)
+    env_matches(env, traversal).or_else(|| {
+        // The traversal seeds no position at the word end, so a pattern matching nothing before it is tested here.
+        (env.anchor_end && segs[right_start..].iter().all(|s| s.optional))
+            .then(|| empty_env_match(env))
+            .flatten()
+    })
 }
 
 fn env_matches(env: &EnvFst, traversal: Transduce<'_>) -> Option<Option<Vec<FstResult>>> {
