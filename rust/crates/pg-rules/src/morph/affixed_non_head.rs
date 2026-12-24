@@ -16,6 +16,7 @@
 //! A rule with both options off never reaches this module (`rule_takes_affixed_non_head`); `entries()` counts the calls so a
 //! test can prove it.
 
+use crate::rewrite::star_set::StarSets;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -59,6 +60,7 @@ pub(crate) fn rule_takes_affixed_non_head(rule: &CompoundingRuleDef) -> bool {
 pub(crate) struct Ctx<'a> {
     pub(crate) cache: &'a RuleCache,
     pub(crate) mrid: MRuleId,
+    pub(crate) sets: StarSets,
 }
 
 /// The rules `rule`'s options let a non-head of one stratum take: the derivational rules, and the slot rules of its non-final templates.
@@ -300,7 +302,7 @@ impl<'a> Filter<'a> {
         active_strata: &'a [StratumId],
         lookup: NonHeadRootFilter<'a>,
     ) -> Option<Self> {
-        let Ctx { cache, mrid } = ctx?;
+        let Ctx { cache, mrid, .. } = ctx?;
         let allowed = plan(cache, mrid, stratum)?;
         let compiled = allowed.lexicon.as_ref()?;
         cache.affixed_non_head_filter_enabled().then_some(Filter {
@@ -574,7 +576,9 @@ fn unapply_level(
             }
             // The cached path reuses the matchers compiled when the rule cache was built; the uncached one recompiles them per call.
             let unapplied = match ctx {
-                Some(Ctx { cache, .. }) => analyze_cached(g, id, w, def, cache, None, false, None),
+                Some(Ctx { cache, sets, .. }) => {
+                    analyze_cached(g, id, w, def, cache, None, false, None, sets)
+                }
                 None => analyze_stats(g, w, def, None, false),
             };
             let left = filter

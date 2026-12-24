@@ -13,6 +13,7 @@ use super::{
 };
 use crate::bridge::BridgeError;
 use crate::observations::{Decision, Recorder};
+use crate::rewrite::star_set::StarSets;
 use crate::stats::MRuleStatsCtx;
 use crate::stratum::NonHeadRootFilter;
 use crate::trace::{FailureReason, TraceHandle, TraceSink};
@@ -35,6 +36,7 @@ pub(super) fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
     mstats: Option<MRuleStatsCtx>,
     trace: &dyn TraceSink,
     parent: TraceHandle,
+    sets: StarSets,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
     let new_syn = ana_syn_fs(g, rule.head_required_syn_fs, rule.out_syn_fs, word, mstats);
@@ -59,7 +61,7 @@ pub(super) fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
         &node_of,
         root_filter,
         true,
-        Some(affixed_non_head::Ctx { cache, mrid }),
+        Some(affixed_non_head::Ctx { cache, mrid, sets }),
     );
     let cc = cache.compound(mrid);
     let mut output = Vec::new();
@@ -91,7 +93,8 @@ pub(super) fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
                 mstats,
                 Some(&mut prod_rejected),
                 None,
-                Some(affixed_non_head::Ctx { cache, mrid }),
+                Some(affixed_non_head::Ctx { cache, mrid, sets }),
+                sets,
             )
         };
         // C# `AnalysisCompoundingRule.cs` emits these while it searches the non-head roots, before this subrule's own outcome; `-1` is the rule-level index.
@@ -198,6 +201,7 @@ pub(super) fn ana_compound<const COLLECT_STATS: bool>(
             None,
             None,
             None,
+            StarSets::OFF,
         ));
         let n = (output.len() - before) as u64;
         record_analysis_reach(mstats, i as u32, segs.len() as u64, n, &mut reached);
@@ -217,6 +221,7 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
     root_filter: Option<NonHeadRootFilter>,
     mstats: Option<MRuleStatsCtx>,
     recorder: Option<&dyn Recorder>,
+    sets: StarSets,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
     let new_syn = ana_syn_fs(g, rule.head_required_syn_fs, rule.out_syn_fs, word, mstats);
@@ -261,7 +266,7 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
         &node_of,
         root_filter,
         recorder.is_some_and(|r| r.wants_compound_stops()),
-        Some(affixed_non_head::Ctx { cache, mrid }),
+        Some(affixed_non_head::Ctx { cache, mrid, sets }),
     );
     let cc = cache.compound(mrid);
     let mut output = Vec::new();
@@ -296,7 +301,8 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
             mstats,
             observer.is_some().then_some(&mut prod_rejected),
             observer.as_ref(),
-            Some(affixed_non_head::Ctx { cache, mrid }),
+            Some(affixed_non_head::Ctx { cache, mrid, sets }),
+            sets,
         ));
         if let Some(observer) = &observer {
             if let Some(refused) = prod_rejected.first().and_then(|w| w.non_heads().last()) {
@@ -403,6 +409,7 @@ pub(super) fn ana_compound_subrule(
     prod_rejected_sink: Option<&mut Vec<Word>>,
     observe: Option<&CompoundObserver<'_>>,
     affixed_ctx: Option<affixed_non_head::Ctx<'_>>,
+    sets: StarSets,
 ) -> Vec<Word> {
     let mut plain = Vec::new();
     let segs = super::analysis_affix::star_segs(segs, lhs, &mut plain);
@@ -426,6 +433,7 @@ pub(super) fn ana_compound_subrule(
             prod_rejected_sink,
             observe,
             affixed_ctx,
+            sets,
         );
     };
     let out = ana_compound_subrule_pass(
@@ -445,6 +453,7 @@ pub(super) fn ana_compound_subrule(
         None,
         None,
         affixed_ctx,
+        sets,
     );
     {
         let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
@@ -465,6 +474,7 @@ pub(super) fn ana_compound_subrule(
             prod_rejected_sink,
             observe,
             affixed_ctx,
+            sets,
         );
     }
     out
@@ -489,6 +499,7 @@ fn ana_compound_subrule_pass(
     prod_rejected_sink: Option<&mut Vec<Word>>,
     observe: Option<&CompoundObserver<'_>>,
     affixed_ctx: Option<affixed_non_head::Ctx<'_>>,
+    sets: StarSets,
 ) -> Vec<Word> {
     // The prefix answer applies only to a subrule whose non-head is a verbatim copy of a left-edge prefix of the input.
     let prefix = prefix.filter(|_| non_head_is_left_edge_copy(sr, lhs, g, table));
@@ -593,7 +604,7 @@ fn ana_compound_subrule_pass(
                 w.syn_fs = new_syn.clone();
                 // Must push the split-off non-head AND advance the index in lock-step, or `current_non_head()`'s index-based lookup leaves the just-split non-head invisible to `synth_compound`'s gate.
                 w.non_head_unapplied(Word::new(nh_shape, word.stratum));
-                push_remove_duplicates_compound(&mut sr_out, w);
+                push_remove_duplicates_compound(&mut sr_out, w, sets);
             }
             Some(filter) => {
                 let active_strata = active_strata.expect("built with root_filter");
@@ -683,14 +694,14 @@ fn ana_compound_subrule_pass(
                     w.shape = head_shape.clone();
                     w.syn_fs = new_syn.clone();
                     w.non_head_unapplied(resolved_nh);
-                    push_remove_duplicates_compound_pinned(&mut sr_out, w, mixed);
+                    push_remove_duplicates_compound_pinned(&mut sr_out, w, mixed, sets);
                 }
                 for affixed_nh in affixed.iter().cloned() {
                     let mut w = word.clone();
                     w.shape = head_shape.clone();
                     w.syn_fs = new_syn.clone();
                     w.non_head_unapplied(affixed_nh);
-                    push_remove_duplicates_compound_pinned(&mut sr_out, w, mixed);
+                    push_remove_duplicates_compound_pinned(&mut sr_out, w, mixed, sets);
                 }
             }
         }
@@ -778,20 +789,26 @@ pub(super) fn pattern_min_segments(g: &Grammar, table: TableId, nodes: &[Pattern
 }
 
 /// `push_remove_duplicates` extended to the (head, non-head) shape pair, for the lexicon-free path; "longer" is judged on the head shape alone, mirroring C#.
-fn push_remove_duplicates_compound(out: &mut Vec<Word>, w: Word) {
+fn push_remove_duplicates_compound(out: &mut Vec<Word>, w: Word, sets: StarSets) {
     push_keep_longer(out, w, |a, b| {
-        shape_duplicates(&a.shape, &b.shape)
+        shape_duplicates(&a.shape, &b.shape, sets)
             && shape_duplicates(
                 &a.non_heads().last().unwrap().shape,
                 &b.non_heads().last().unwrap().shape,
+                sets,
             )
     });
 }
 
 /// The root-allomorph-pinned sibling, used once the non-head is resolved: C#'s duplicate key is the head shape plus the same pinned allomorph id, not the non-head shape (which is already shared by construction), and one root under different unapplied rules (none for a bare root) is a different reading. Where the input holds stars of different segments (`mixed`), heads holding different stars are not duplicates: `shape_duplicates` skips optional nodes, and the head dropped may be the one that spells a root.
-fn push_remove_duplicates_compound_pinned(out: &mut Vec<Word>, w: Word, mixed: bool) {
+fn push_remove_duplicates_compound_pinned(
+    out: &mut Vec<Word>,
+    w: Word,
+    mixed: bool,
+    sets: StarSets,
+) {
     push_keep_longer(out, w, |a, b| {
-        shape_duplicates(&a.shape, &b.shape)
+        shape_duplicates(&a.shape, &b.shape, sets)
             && match (a.current_non_head(), b.current_non_head()) {
                 (Some(x), Some(y)) => {
                     x.root_allomorph == y.root_allomorph && x.trail.same_slots(&y.trail)
@@ -855,6 +872,7 @@ mod pinned_key_tests {
     use pg_shape::Shape;
 
     use super::push_remove_duplicates_compound_pinned;
+    use crate::rewrite::star_set::StarSets;
     use crate::word::Word;
 
     /// A split whose non-head is root allomorph 7, with `affix` unapplied from it.
@@ -872,7 +890,7 @@ mod pinned_key_tests {
     fn kept(pushed: [Option<MRuleId>; 2]) -> usize {
         let mut out = Vec::new();
         for affix in pushed {
-            push_remove_duplicates_compound_pinned(&mut out, split(affix), false);
+            push_remove_duplicates_compound_pinned(&mut out, split(affix), false, StarSets::OFF);
         }
         out.len()
     }

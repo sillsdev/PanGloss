@@ -23,6 +23,7 @@
 //! `ModifyFromInput` inversion widens the changed feature lanes back to `full_mask` and no further:
 //! the general nested/variable anti-feature-structure cases are not ported.
 
+use crate::rewrite::star_set::StarSets;
 use pg_featstruct::FeatureStruct;
 use pg_grammar_model::model::{
     AllomorphId, AllomorphOwner, Grammar, LexEntryId, MRuleId, MorphRuleDef,
@@ -47,6 +48,7 @@ mod affixed_filter;
 pub(crate) mod affixed_memo;
 pub mod affixed_non_head;
 pub mod analysis_affix;
+pub(crate) use analysis_affix::effective_cd_sets_eq;
 pub(crate) mod analysis_compound;
 mod analysis_non_head;
 mod analysis_realizational;
@@ -447,6 +449,7 @@ pub(crate) fn analyze_cached(
     mstats: Option<MRuleStatsCtx>,
     prune_disagreeing_copies: bool,
     graph: Option<&ShapeGraph>,
+    sets: StarSets,
 ) -> Vec<Word> {
     match rule {
         MorphRuleDef::AffixProcess(def) => {
@@ -461,14 +464,15 @@ pub(crate) fn analyze_cached(
                     mstats,
                     prune_disagreeing_copies,
                     None,
-                    graph
+                    graph,
+                    sets,
                 )
             )
         }
         MorphRuleDef::Compounding(def) => {
             with_mrule_stats!(
                 mstats,
-                ana_compound_cached(g, word, def, mrid, cache, None, mstats, None)
+                ana_compound_cached(g, word, def, mrid, cache, None, mstats, None, sets)
             )
         }
         MorphRuleDef::Realizational(def) => {
@@ -482,7 +486,8 @@ pub(crate) fn analyze_cached(
                     cache,
                     mstats,
                     prune_disagreeing_copies,
-                    graph
+                    graph,
+                    sets,
                 )
             )
         }
@@ -504,6 +509,7 @@ pub(crate) fn analyze_cached_with_root_filter(
     mstats: Option<MRuleStatsCtx>,
     prune_disagreeing_copies: bool,
     graph: Option<&ShapeGraph>,
+    sets: StarSets,
 ) -> Vec<Word> {
     match rule {
         MorphRuleDef::AffixProcess(def) => {
@@ -518,14 +524,25 @@ pub(crate) fn analyze_cached_with_root_filter(
                     mstats,
                     prune_disagreeing_copies,
                     None,
-                    graph
+                    graph,
+                    sets,
                 )
             )
         }
         MorphRuleDef::Compounding(def) => {
             with_mrule_stats!(
                 mstats,
-                ana_compound_cached(g, word, def, mrid, cache, Some(root_filter), mstats, None)
+                ana_compound_cached(
+                    g,
+                    word,
+                    def,
+                    mrid,
+                    cache,
+                    Some(root_filter),
+                    mstats,
+                    None,
+                    sets
+                )
             )
         }
         MorphRuleDef::Realizational(def) => {
@@ -539,7 +556,8 @@ pub(crate) fn analyze_cached_with_root_filter(
                     cache,
                     mstats,
                     prune_disagreeing_copies,
-                    graph
+                    graph,
+                    sets,
                 )
             )
         }
@@ -591,6 +609,7 @@ pub(crate) fn analyze_cached_traced(
     parent: TraceHandle,
     prune_disagreeing_copies: bool,
     graph: Option<&ShapeGraph>,
+    sets: StarSets,
 ) -> Vec<Word> {
     let mode = trace.mode();
     if let (Some(recorder), MorphRuleDef::AffixProcess(def)) = (mode.recorder(), rule) {
@@ -605,7 +624,8 @@ pub(crate) fn analyze_cached_traced(
                 mstats,
                 prune_disagreeing_copies,
                 Some(recorder),
-                graph
+                graph,
+                sets,
             )
         );
     }
@@ -619,6 +639,7 @@ pub(crate) fn analyze_cached_traced(
             mstats,
             prune_disagreeing_copies,
             graph,
+            sets,
         );
     }
     match rule {
@@ -635,12 +656,15 @@ pub(crate) fn analyze_cached_traced(
                 parent,
                 prune_disagreeing_copies,
                 graph,
+                sets,
             )
         ),
         MorphRuleDef::Compounding(def) => {
             with_mrule_stats!(
                 mstats,
-                ana_compound_cached_traced(g, word, def, mrid, cache, None, mstats, trace, parent)
+                ana_compound_cached_traced(
+                    g, word, def, mrid, cache, None, mstats, trace, parent, sets
+                )
             )
         }
         MorphRuleDef::Realizational(def) => with_mrule_stats!(
@@ -656,6 +680,7 @@ pub(crate) fn analyze_cached_traced(
                 parent,
                 prune_disagreeing_copies,
                 graph,
+                sets,
             )
         ),
     }
@@ -675,6 +700,7 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
     parent: TraceHandle,
     prune_disagreeing_copies: bool,
     graph: Option<&ShapeGraph>,
+    sets: StarSets,
 ) -> Vec<Word> {
     if let (Some(recorder), MorphRuleDef::Compounding(def)) = (trace.mode().recorder(), rule) {
         return with_mrule_stats!(
@@ -687,7 +713,8 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
                 cache,
                 Some(root_filter),
                 mstats,
-                Some(recorder)
+                Some(recorder),
+                sets,
             )
         );
     }
@@ -702,6 +729,7 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
             mstats,
             prune_disagreeing_copies,
             graph,
+            sets,
         );
     }
     match rule {
@@ -718,6 +746,7 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
                 parent,
                 prune_disagreeing_copies,
                 graph,
+                sets,
             )
         ),
         MorphRuleDef::Compounding(def) => with_mrule_stats!(
@@ -732,6 +761,7 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
                 mstats,
                 trace,
                 parent,
+                sets,
             )
         ),
         MorphRuleDef::Realizational(def) => with_mrule_stats!(
@@ -747,6 +777,7 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
                 parent,
                 prune_disagreeing_copies,
                 graph,
+                sets,
             )
         ),
     }

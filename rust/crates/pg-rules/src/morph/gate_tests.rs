@@ -5,6 +5,7 @@ use super::analysis_non_head::non_head_is_left_edge_copy;
 use super::analysis_syntactic::ana_syn_fs;
 use super::*;
 use crate::cache::RuleCache;
+use crate::rewrite::star_set::StarSets;
 use crate::stats::MRuleStatsCtx;
 use crate::stats::{Direction as StatsDirection, GateFeature, StatsCollector};
 use crate::stratum::FinalTemplateSynthesisPolicy;
@@ -111,12 +112,23 @@ fn analyze_path(g: &Grammar, word: &Word, stats: &StatsCollector, path: usize, i
     let cache = RuleCache::build(g);
     let outputs = match path {
         0 => analyze_stats(g, word, rule, ctx, false),
-        1 => analyze_cached(g, id, word, rule, &cache, ctx, false, None),
+        1 => analyze_cached(g, id, word, rule, &cache, ctx, false, None, StarSets::OFF),
         2 => {
             let trace = TreeTraceSink::new();
             let parent = trace.analyze_word(word);
-            let outputs =
-                analyze_cached_traced(g, id, word, rule, &cache, ctx, &trace, parent, false, None);
+            let outputs = analyze_cached_traced(
+                g,
+                id,
+                word,
+                rule,
+                &cache,
+                ctx,
+                &trace,
+                parent,
+                false,
+                None,
+                StarSets::OFF,
+            );
             assert!(trace.is_tracing());
             outputs
         }

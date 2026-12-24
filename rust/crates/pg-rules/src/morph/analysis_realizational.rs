@@ -4,6 +4,7 @@ use super::{
     record_analysis_reach, record_analysis_segs_of, record_mrule_invocation_end,
     record_mrule_none_residual,
 };
+use crate::rewrite::star_set::StarSets;
 use crate::shape_graph::{consult, Consult, ShapeGraph};
 use crate::stats::{MRuleStatsCtx, ObjectKind};
 use crate::trace::{FailureReason, TraceHandle, TraceSink};
@@ -24,6 +25,7 @@ pub(super) fn ana_realizational_cached_traced<const COLLECT_STATS: bool>(
     parent: TraceHandle,
     prune_disagreeing_copies: bool,
     graph: Option<&ShapeGraph>,
+    sets: StarSets,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
     let Some(real_fs) = ana_real_fs(g, rule.real_fs, word, mstats) else {
@@ -68,6 +70,7 @@ pub(super) fn ana_realizational_cached_traced<const COLLECT_STATS: bool>(
                 &node_of,
                 &real_fs,
                 prune_disagreeing_copies,
+                sets,
             )
         };
         for mut w in matches {
@@ -150,6 +153,7 @@ pub(super) fn ana_realizational<const COLLECT_STATS: bool>(
             &node_of,
             &real_fs,
             prune_disagreeing_copies,
+            StarSets::OFF,
         ));
         let n = (output.len() - before) as u64;
         record_analysis_reach(mstats, i as u32, segs.len() as u64, n, &mut reached);
@@ -169,6 +173,7 @@ pub(super) fn ana_realizational_cached<const COLLECT_STATS: bool>(
     mstats: Option<MRuleStatsCtx>,
     prune_disagreeing_copies: bool,
     graph: Option<&ShapeGraph>,
+    sets: StarSets,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
     let Some(real_fs) = ana_real_fs(g, rule.real_fs, word, mstats) else {
@@ -214,6 +219,7 @@ pub(super) fn ana_realizational_cached<const COLLECT_STATS: bool>(
             &node_of,
             &real_fs,
             prune_disagreeing_copies,
+            sets,
         ));
         drop(_allo_time);
         let n = (output.len() - before) as u64;
@@ -237,6 +243,7 @@ fn ana_realizational_allomorph(
     node_of: &[usize],
     real_fs: &FeatureStruct,
     prune_disagreeing_copies: bool,
+    sets: StarSets,
 ) -> Vec<Word> {
     ana_allomorph_matches(
         g,
@@ -250,5 +257,6 @@ fn ana_realizational_allomorph(
         |w| w.real_fs = real_fs.clone(),
         prune_disagreeing_copies,
         None,
+        sets,
     )
 }
