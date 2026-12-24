@@ -46,15 +46,15 @@ and against two true positives, so a future narrowing cannot quietly make the ga
 ## `divergence_catalogue_gate` — the catalogue's own conventions
 
 `docs/divergences/` broke inside the session that created it: three files numbered `001`, two
-numbered `002`, and the extras were evidence dumps rather than catalogue entries. A hand-maintained
-index cannot notice that. The gate holds three properties:
+numbered `002`, and the extras were evidence dumps rather than catalogue entries. Active entries are
+self-describing files (`NNN-slug.md` legacy or `gh-<issue>-slug.md` new) with no hand-maintained
+active index table, so parallel PRs never conflict on a shared file. The gate holds three properties:
 
-- **Ids are unique.** Two files sharing an id means `README.md`'s status table can describe only one
-  of them and the other is invisible. Supporting material moved under `evidence/`, which carries no
-  id by convention and is therefore not an entry.
-- **The index lists every entry and invents none.** A reader scanning the table must not miss a file
-  that exists.
-- **The gate can see entries at all.** It requires at least twenty. Change the naming convention and
+- **Ids are unique.** Two files sharing an `NNN` or `gh-<digits>` id collide. Supporting material
+  moved under `evidence/`, which carries no id by convention and is therefore not an entry.
+- **Every entry is well-formed.** Every entry file is non-empty and starts with a `# ` title
+  heading.
+- **The gate can see entries at all.** It requires at least ten. Change the naming convention and
   the two checks above would pass over an empty set; this one fails instead.
 
 ## `skills_never_instruct_bare_cargo` — no skill may contradict the hook
