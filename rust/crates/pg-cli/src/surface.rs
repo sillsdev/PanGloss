@@ -152,6 +152,13 @@ fn dispatch_stats(args: &[String]) -> ExitCode {
     });
     crate::cli_error::finish("stats", args, result)
 }
+fn dispatch_rule_diagnostics(args: &[String]) -> ExitCode {
+    dispatch(
+        "rule-diagnostics",
+        args,
+        crate::rule_diagnostics_cmd::run_rule_diagnostics,
+    )
+}
 fn dispatch_phonology_examples(args: &[String]) -> ExitCode {
     dispatch(
         "phonology-examples",
@@ -1079,6 +1086,14 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         positionals: &["project-or-grammar"],
         flags: STATS_FLAGS,
         handler: dispatch_stats,
+    },
+    CommandSpec {
+        name: "rule-diagnostics",
+        summary: "Write a 4-column TSV (`rule`, `severity`, `shape`, `message`) of declined rule shapes in a grammar (conformance PROTOCOL.md section 15).",
+        hidden: false,
+        positionals: &["grammar", "output.tsv"],
+        flags: &[],
+        handler: dispatch_rule_diagnostics,
     },
     CommandSpec {
         name: "phonology-examples",

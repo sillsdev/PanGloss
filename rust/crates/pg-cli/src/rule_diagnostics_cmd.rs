@@ -1,0 +1,88 @@
+//! `pangloss rule-diagnostics <grammar> <output.tsv>`: declined-rule report for the conformance suite (PROTOCOL.md section 15).
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+/// Writes one 4-column TSV line (`rule`, `severity`, `shape`, `message`) per declined rule, deduplicated by `rule_id`, and an empty file when none apply.
+pub(crate) fn run_rule_diagnostics(args: &[String]) -> Result<(), String> {
+    let parsed = crate::cli_args::parse("rule-diagnostics", args)?;
+    let [grammar_path, output_path] = parsed.positionals() else {
+        unreachable!("the parser enforces rule-diagnostics's two positionals");
+    };
+    let (grammar, _warnings) = crate::load_grammar(grammar_path)?;
+    let mut seen = BTreeSet::new();
+    let mut tsv = String::new();
+    format_findings(
+        &mut tsv,
+        &mut seen,
+        pg_grammar::unsupported_rules::unsupported_rule_findings(&grammar),
+    );
+    std::fs::write(output_path, tsv).map_err(|e| format!("write {output_path}: {e}"))
+}
+
+fn format_findings(
+    out: &mut String,
+    seen: &mut BTreeSet<String>,
+    findings: Vec<pg_grammar::unsupported_rules::UnsupportedRuleFinding>,
+) {
+    for finding in findings {
+        if !seen.insert(finding.rule_id.clone()) {
+            continue;
+        }
+        let message = finding.warning.message.replace(['\t', '\r', '\n'], " ");
+        let _ = writeln!(
+            out,
+            "{}\twarning\t{}\t{message}",
+            finding.rule_id, finding.shape
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pg_grammar::unsupported_rules::{UnsupportedRuleFinding, REQUEST_URL};
+    use pg_snapshot::{ImportWarningCode, Warning};
+
+    #[test]
+    fn deduplicates_by_rule_id_and_sanitizes_message_whitespace() {
+        let finding = |rule_id: &str, shape: &'static str, msg: &str| UnsupportedRuleFinding {
+            rule_id: rule_id.to_string(),
+            shape,
+            warning: Warning::new(ImportWarningCode::UnsupportedMultiSegmentInsertion, msg),
+        };
+        let mut seen = BTreeSet::new();
+        let mut out = String::new();
+        format_findings(
+            &mut out,
+            &mut seen,
+            vec![
+                finding("prOne", "insert-many", &format!("a\tb\nc\r {REQUEST_URL}")),
+                finding("prOne", "insert-many", "duplicate subrule"),
+                finding(
+                    "prTwo",
+                    "change-many-overlap",
+                    &format!("alt {REQUEST_URL}"),
+                ),
+            ],
+        );
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 2);
+        let cols: Vec<&str> = lines[0].split('\t').collect();
+        assert_eq!(cols.len(), 4);
+        assert_eq!(cols[0], "prOne");
+        assert_eq!(cols[1], "warning");
+        assert_eq!(cols[2], "insert-many");
+        assert!(cols[3].contains(REQUEST_URL));
+        assert!(!cols[3].contains(['\t', '\r', '\n']));
+        assert!(lines[1].starts_with("prTwo\twarning\tchange-many-overlap\t"));
+    }
+
+    #[test]
+    fn clean_grammar_produces_empty_output() {
+        let mut seen = BTreeSet::new();
+        let mut out = String::new();
+        format_findings(&mut out, &mut seen, Vec::new());
+        assert!(out.is_empty());
+    }
+}

@@ -106,6 +106,11 @@ pub(crate) const BATCH_TSV: Format = Format {
     schema_version: crate::BATCH_TSV_VERSION,
     form: Form::Tsv,
 };
+pub(crate) const RULE_DIAGNOSTICS_TSV: Format = Format {
+    schema: "pangloss.rule-diagnostics-tsv",
+    schema_version: 1,
+    form: Form::Tsv,
+};
 pub(crate) const FACTS: Format = Format {
     schema: pg_facts::FACT_FORMAT,
     schema_version: pg_facts::FACT_SCHEMA_VERSION,

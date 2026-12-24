@@ -105,28 +105,34 @@ dotnet run --no-build --project "$conformance_project" -- \
 driver_exit="${PIPESTATUS[0]}"
 set -e
 
-if [ "$driver_exit" != "1" ]; then
-  # 0 (all passed) or 2 (harness error) -- nothing for the known-divergences filter to do.
-  exit "$driver_exit"
+if [ "$driver_exit" = "2" ]; then
+  # 2 is a harness error -- nothing for the known-divergences filter or declined-rules check to do.
+  exit 2
 fi
 
-known_file="$(dirname "${BASH_SOURCE[0]}")/known-conformance-divergences.txt"
-known_ids="$(grep -v '^\s*#' "$known_file" | grep -v '^\s*$' || true)"
+if [ "$driver_exit" = "1" ]; then
+  known_file="$(dirname "${BASH_SOURCE[0]}")/known-conformance-divergences.txt"
+  known_ids="$(grep -v '^\s*#' "$known_file" | grep -v '^\s*$' || true)"
 
-failed_ids="$(sed -n 's/^\[FAIL\] \([^[:space:]]*\).*/\1/p' "$out" || true)"
-unexpected=""
-for id in $failed_ids; do
-  if ! grep -qxF "$id" <<<"$known_ids"; then
-    unexpected="$unexpected $id"
+  failed_ids="$(sed -n 's/^\[FAIL\] \([^[:space:]]*\).*/\1/p' "$out" || true)"
+  unexpected=""
+  for id in $failed_ids; do
+    if ! grep -qxF "$id" <<<"$known_ids"; then
+      unexpected="$unexpected $id"
+    fi
+  done
+
+  if [ -z "$unexpected" ]; then
+    echo
+    echo "[run-conformance] every failure is a documented known divergence -- treating as pass." >&2
+  else
+    echo
+    echo "[run-conformance] UNEXPECTED failure(s), not in $known_file:$unexpected" >&2
+    exit 1
   fi
-done
+fi
 
-if [ -z "$unexpected" ]; then
-  echo
-  echo "[run-conformance] every failure is a documented known divergence -- treating as pass." >&2
-  exit 0
-else
-  echo
-  echo "[run-conformance] UNEXPECTED failure(s), not in $known_file:$unexpected" >&2
-  exit 1
+if [ -z "$tree" ]; then
+  echo "[run-conformance] checking declined rules (compare_declined.py)..." >&2
+  python3 "$conformance_dir/scripts/compare_declined.py" --capabilities phonology "$pangloss_bin"
 fi

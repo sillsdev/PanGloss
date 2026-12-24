@@ -97,6 +97,7 @@ mod formats;
 mod grammar_digest;
 mod output_paths;
 mod retire;
+mod rule_diagnostics_cmd;
 #[cfg(test)]
 #[path = "../tests/scratch_support.rs"]
 mod test_scratch;

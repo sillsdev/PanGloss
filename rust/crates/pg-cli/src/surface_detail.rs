@@ -314,6 +314,7 @@ pub(crate) fn command_level(command: &str) -> Option<Level> {
         | "morpheme-stats"
         | "pack"
         | "readings-histogram"
+        | "rule-diagnostics"
         | "screen" => Experimental,
         _ => return None,
     })
@@ -397,6 +398,12 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             OK_OR_FAIL,
             &["usage", "grammar_load_failed", "bad_request", "internal"],
             Some("pangloss serve --project project.fwdata"),
+        ),
+        "rule-diagnostics" => row(
+            &[f::RULE_DIAGNOSTICS_TSV],
+            OK_OR_FAIL,
+            &["usage", "grammar_load_failed", "internal"],
+            Some("pangloss rule-diagnostics grammar.xml diagnostics.tsv"),
         ),
         "why-not" => row(
             &[f::WHY_NOT, f::WHY_NOT_ROWS, f::DIAGNOSTICS],
