@@ -71,6 +71,8 @@ mod deletion_review_cases;
 mod deletion_star_only_stem;
 #[path = "../deletion_star_reread.rs"]
 mod deletion_star_reread;
+#[path = "../deletion_tails.rs"]
+mod deletion_tails;
 #[path = "../deletion_unapplication_pruning.rs"]
 mod deletion_unapplication_pruning;
 #[path = "../disjunctive_recheck_gate.rs"]

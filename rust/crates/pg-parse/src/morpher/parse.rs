@@ -167,6 +167,7 @@ impl Morpher {
             max_stem_count: self.max_stem_count,
             prune_disagreeing_copies: self.prune_disagreeing_copies,
             remove_redundant_deletion_unapplications: self.remove_redundant_deletion_unapplications,
+            deletion_tails: self.deletion_tails_hold(),
             required_slot_lookahead: self.required_slot_lookahead,
         };
         // Closure lives here because `pg-parse` owns `RootAllomorphIndex` and `pg-rules` cannot depend on `pg-parse`.

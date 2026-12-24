@@ -589,6 +589,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                             self.trace,
                             self.parent,
                             self.cfg.remove_redundant_deletion_unapplications,
+                            self.cfg.deletion_tails,
                         ),
                         None => rewrite::analysis::analyze_traced(
                             self.g,

@@ -397,6 +397,7 @@ pub(super) fn ana_narrow_deletion(
     left: &Option<EnvFst>,
     right: &Option<EnvFst>,
     bound: Option<StarBound>,
+    tail: Option<&super::deletion_tail::DeletionTail>,
 ) -> bool {
     debug_assert!(
         sr.rhs.nodes.is_empty(),
@@ -467,8 +468,17 @@ pub(super) fn ana_narrow_deletion(
     // Apply descending so earlier insertions don't shift later site indices.
     count_class_identity(&lhs_nodes, sites.len());
     let mut changed = false;
+    let fits = tail.map(|t| t.fits(table, &ms.nodes));
     for (site_node, bindings) in sites.iter().rev() {
         let mut inserted = lhs_nodes.clone();
+        if let Some(ids) = fits.as_ref().map(|f| &f[site_node + 1]) {
+            if ids.count() == 0 {
+                continue;
+            }
+            inserted[0].char_def = pg_shape::NO_CHAR_DEF;
+            inserted[0].cd_set = CdSet::Members(ids.clone());
+            inserted[0].pinned = !g.phon_features.is_empty();
+        }
         for (node, vars) in inserted.iter_mut().zip(&lhs_vars) {
             node.unresolved_variables = vars.iter().map(|occ| occ.feature as u32).collect();
             apply_variable_bindings(g, node, vars, bindings);

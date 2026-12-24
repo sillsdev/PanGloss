@@ -1624,6 +1624,7 @@ fn traced_analysis_cached_matches_uncached() {
         &sink,
         root,
         true,
+        true,
     );
     assert_eq!(out.len(), 1);
     let ev = sink.node(children_of(&sink, root)[0]);
