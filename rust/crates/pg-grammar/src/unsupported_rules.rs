@@ -2,8 +2,12 @@
 //!
 //! A shape is one `UnsupportedShape` in `SHAPES`, under its own [`ImportWarningCode`]. The check reads the compiled [`Grammar`] and changes nothing in it.
 
-use crate::chardef::{CharDefKind, CharDefTable};
-use crate::model::{Grammar, PatternNode, PhonRuleDef, RewriteRuleDef, RewriteSubruleDef};
+use crate::chardef::{CharDef, CharDefId, CharDefKind, CharDefTable};
+use crate::featsys::{FlatIndex, PhonFeatureSystem, TYPE_SEGMENT_BITS};
+use crate::model::{
+    AlphaVar, Grammar, NaturalClassKind, PatternNode, PhonRuleDef, RewriteMode, RewriteRuleDef,
+    RewriteSubruleDef, VarId,
+};
 use pg_shape::NodeKind;
 use pg_snapshot::{canonical_guid, FwClass, FwObjectRef, ImportWarningCode, Warning};
 use std::collections::BTreeSet;
@@ -23,7 +27,7 @@ pub(crate) struct UnsupportedShape {
     why: &'static str,
     /// What to write instead.
     pub(crate) instead: &'static str,
-    matches: fn(&CharDefTable, &RewriteRuleDef, &RewriteSubruleDef) -> bool,
+    matches: fn(&Grammar, &CharDefTable, &RewriteRuleDef, &RewriteSubruleDef) -> bool,
 }
 
 /// One unsupported-rule match with the rule id, shape id, and warning (severity comes from the import catalog).
@@ -38,17 +42,319 @@ pub struct UnsupportedRuleFinding {
 }
 
 /// A new shape is one entry here, its [`ImportWarningCode`] and that code's arm in the import catalog.
-const SHAPES: &[UnsupportedShape] = &[UnsupportedShape {
-    id: "insert-many",
-    code: ImportWarningCode::UnsupportedMultiSegmentInsertion,
-    title: "Rule inserts several sounds",
-    explanation: "A phonological rule part with an empty input inserts two or more sounds. PanGloss does not support this shape, and some words may get no reading.",
-    why: "it inserts two or more sounds at once",
-    instead: "write one rule for each inserted sound, in order, so that each rule inserts one sound next to the one before it (for example, replace \"0 > dd / # _\" with \"0 > d / # _\" followed by \"0 > d / # _ d\")",
-    matches: |table, rule, part| {
-        rule.lhs.nodes.is_empty() && most_sounds(table, &part.rhs.nodes) >= 2
+const SHAPES: &[UnsupportedShape] = &[
+    UnsupportedShape {
+        id: "insert-many",
+        code: ImportWarningCode::UnsupportedMultiSegmentInsertion,
+        title: "Rule inserts several sounds",
+        explanation: "A phonological rule part with an empty input inserts two or more sounds. PanGloss does not support this shape, and some words may get no reading.",
+        why: "it inserts two or more sounds at once",
+        instead: "write one rule for each inserted sound, in order, so that each rule inserts one sound next to the one before it (for example, replace \"0 > dd / # _\" with \"0 > d / # _\" followed by \"0 > d / # _ d\")",
+        matches: |_grammar, table, rule, part| {
+            rule.lhs.nodes.is_empty() && most_sounds(table, &part.rhs.nodes) >= 2
+        },
     },
-}];
+    UnsupportedShape {
+        id: "change-many-overlap",
+        code: ImportWarningCode::UnsupportedSelfOverlappingMultiSegmentChange,
+        title: "Rule changes several overlapping sounds",
+        explanation: "A phonological rule part changes two or more sounds to two or more sounds that can overlap themselves (in the output, or in the input when simultaneous). PanGloss does not support this shape, and some words may get no reading.",
+        why: "it changes two or more sounds to two or more sounds that can overlap themselves",
+        instead: "Split into one rule per sound in order, each with context (for example, replace \"bb > pp\" with \"b > p / _ b\" followed by \"b > p / p _\").",
+        matches: change_many_overlap,
+    },
+];
+
+/// Max variable-binding cartesian product size before conservatively assuming overlap.
+const MAX_ALPHA_BINDINGS: usize = 4096;
+
+struct Slot {
+    members: Vec<u64>,
+    alphas: Vec<AlphaVar>,
+}
+
+fn change_many_overlap(
+    grammar: &Grammar,
+    table: &CharDefTable,
+    rule: &RewriteRuleDef,
+    part: &RewriteSubruleDef,
+) -> bool {
+    let before = to_slots(grammar, table, &rule.lhs.nodes);
+    if before.len() < 2 {
+        return false;
+    }
+    let after = to_slots(grammar, table, &part.rhs.nodes);
+    if after.len() < 2 {
+        return false;
+    }
+    if can_overlap(&after, table, &grammar.phon_features) {
+        return true;
+    }
+    rule.mode == RewriteMode::Simultaneous && can_overlap(&before, table, &grammar.phon_features)
+}
+
+fn set_bit(words: &mut [u64], id: u32) {
+    words[id as usize / 64] |= 1u64 << (id % 64);
+}
+
+fn bitset_intersects(left: &[u64], right: &[u64]) -> bool {
+    left.iter().zip(right).any(|(l, r)| l & r != 0)
+}
+
+fn iter_ones(words: &[u64]) -> impl Iterator<Item = u32> + '_ {
+    words.iter().enumerate().flat_map(|(wi, &w)| {
+        let mut rem = w;
+        std::iter::from_fn(move || {
+            if rem == 0 {
+                return None;
+            }
+            let bit = rem.trailing_zeros();
+            rem &= rem - 1;
+            Some((wi * 64) as u32 + bit)
+        })
+    })
+}
+
+fn seg_feat_bits(def: &CharDef, feat: FlatIndex) -> u64 {
+    if def.feature_is_defaulted(feat) {
+        0
+    } else {
+        def.feature_lanes()[feat.0 as usize]
+    }
+}
+
+fn to_slots(grammar: &Grammar, table: &CharDefTable, nodes: &[PatternNode]) -> Vec<Slot> {
+    let words = table.len().div_ceil(64);
+    let type_flat = grammar.phon_features.type_flat();
+    let mut slots = Vec::new();
+    for node in nodes {
+        match node {
+            PatternNode::CharDef(id) => {
+                if id.0 as usize >= table.len() || table.get(*id).kind() != CharDefKind::Segment {
+                    continue;
+                }
+                let mut members = vec![0u64; words];
+                set_bit(&mut members, id.0);
+                slots.push(Slot {
+                    members,
+                    alphas: Vec::new(),
+                });
+            }
+            PatternNode::Context(ctx) => {
+                let mut members = vec![0u64; words];
+                if let Some(nc) = grammar.natural_classes.get(ctx.nat_class.0 as usize) {
+                    match &nc.kind {
+                        NaturalClassKind::Segments(ids) => {
+                            for &cd in ids {
+                                if (cd.0 as usize) < table.len()
+                                    && table.get(cd).kind() == CharDefKind::Segment
+                                {
+                                    set_bit(&mut members, cd.0);
+                                }
+                            }
+                        }
+                        NaturalClassKind::Feature(constraints) => {
+                            for (cd, def) in table.iter() {
+                                if def.kind() != CharDefKind::Segment {
+                                    continue;
+                                }
+                                let matches = constraints.iter().all(|&(flat, allowed)| {
+                                    if allowed.0 == 0 {
+                                        return true;
+                                    }
+                                    if flat == type_flat {
+                                        return TYPE_SEGMENT_BITS & allowed.0 != 0;
+                                    }
+                                    seg_feat_bits(def, flat) & allowed.0 != 0
+                                });
+                                if matches {
+                                    set_bit(&mut members, cd.0);
+                                }
+                            }
+                        }
+                    }
+                }
+                slots.push(Slot {
+                    members,
+                    alphas: ctx.vars.clone(),
+                });
+            }
+            PatternNode::Segments { shape, .. } => {
+                for (_, kind, cd, _) in shape.shape.interior() {
+                    if kind != NodeKind::Segment {
+                        continue;
+                    }
+                    let mut members = vec![0u64; words];
+                    if (cd as usize) < table.len()
+                        && table.get(CharDefId(cd)).kind() == CharDefKind::Segment
+                    {
+                        set_bit(&mut members, cd);
+                    }
+                    slots.push(Slot {
+                        members,
+                        alphas: Vec::new(),
+                    });
+                }
+            }
+            // Boundaries and optional/repeated groups are not counted in declined-rule overlap.
+            PatternNode::Anchor(_) | PatternNode::Quantifier { .. } => {}
+        }
+    }
+    slots
+}
+
+fn slot_ok(
+    def: &CharDef,
+    alphas: &[AlphaVar],
+    vars: &[(VarId, FlatIndex)],
+    binding: &[u32],
+) -> bool {
+    for alpha in alphas {
+        let bits = seg_feat_bits(def, alpha.feature);
+        if bits == 0 {
+            return false;
+        }
+        let Some(vi) = vars.iter().position(|&(v, _)| v == alpha.var) else {
+            return false;
+        };
+        let val_bit = 1u64 << binding[vi];
+        if alpha.plus {
+            if bits & val_bit == 0 {
+                return false;
+            }
+        } else if bits & !val_bit == 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether `slots` (len >= 2) can overlap itself for some shift `1 <= k < m` across independent alpha bindings.
+fn can_overlap(slots: &[Slot], table: &CharDefTable, phon_features: &PhonFeatureSystem) -> bool {
+    let m = slots.len();
+    if m < 2 {
+        return false;
+    }
+    let shifts: Vec<usize> = (1..m)
+        .filter(|&k| {
+            (0..m - k).all(|i| bitset_intersects(&slots[i].members, &slots[i + k].members))
+        })
+        .collect();
+    if shifts.is_empty() {
+        return false;
+    }
+
+    let mut vars: Vec<(VarId, FlatIndex)> = Vec::new();
+    for slot in slots {
+        for alpha in &slot.alphas {
+            if !vars.iter().any(|&(v, _)| v == alpha.var) {
+                vars.push((alpha.var, alpha.feature));
+            }
+        }
+    }
+    if vars.is_empty() {
+        return true;
+    }
+
+    let mut domains: Vec<Vec<u32>> = Vec::with_capacity(vars.len());
+    for &(var, feat) in &vars {
+        let sym_count = phon_features.symbol_count(feat) as u32;
+        if sym_count == 0 {
+            return true;
+        }
+        let mut candidates = 0u64;
+        for slot in slots {
+            for alpha in &slot.alphas {
+                if alpha.var != var {
+                    continue;
+                }
+                if !alpha.plus {
+                    candidates |= phon_features.mask(feat);
+                } else {
+                    for seg_id in iter_ones(&slot.members) {
+                        candidates |= seg_feat_bits(table.get(CharDefId(seg_id)), alpha.feature);
+                    }
+                }
+            }
+        }
+        let domain: Vec<u32> = (0..sym_count)
+            .filter(|&idx| candidates & (1u64 << idx) != 0)
+            .collect();
+        if domain.is_empty() {
+            return false;
+        }
+        domains.push(domain);
+    }
+
+    let mut total: usize = 1;
+    for domain in &domains {
+        total = match total.checked_mul(domain.len()) {
+            Some(t) if t <= MAX_ALPHA_BINDINGS => t,
+            _ => return true,
+        };
+    }
+
+    let words = table.len().div_ceil(64);
+    let mut valid: BTreeSet<Vec<u64>> = BTreeSet::new();
+    let mut binding = vec![0u32; vars.len()];
+    let mut combo = vec![0usize; vars.len()];
+    loop {
+        for (vi, &ci) in combo.iter().enumerate() {
+            binding[vi] = domains[vi][ci];
+        }
+        let mut tuple = vec![0u64; m * words];
+        let mut all_non_empty = true;
+        for (si, slot) in slots.iter().enumerate() {
+            let base = si * words;
+            let mut non_empty = false;
+            for seg_id in iter_ones(&slot.members) {
+                if slot_ok(table.get(CharDefId(seg_id)), &slot.alphas, &vars, &binding) {
+                    tuple[base + (seg_id as usize / 64)] |= 1u64 << (seg_id % 64);
+                    non_empty = true;
+                }
+            }
+            if !non_empty {
+                all_non_empty = false;
+                break;
+            }
+        }
+        if all_non_empty {
+            valid.insert(tuple);
+        }
+        let mut pos = combo.len();
+        let mut done = false;
+        while pos > 0 {
+            pos -= 1;
+            combo[pos] += 1;
+            if combo[pos] < domains[pos].len() {
+                break;
+            }
+            combo[pos] = 0;
+            if pos == 0 {
+                done = true;
+            }
+        }
+        if done {
+            break;
+        }
+    }
+
+    for k in shifts {
+        for b1 in &valid {
+            for b2 in &valid {
+                let overlaps = (0..m - k).all(|i| {
+                    let s2 = &b2[i * words..(i + 1) * words];
+                    let s1 = &b1[(i + k) * words..(i + k + 1) * words];
+                    bitset_intersects(s2, s1)
+                });
+                if overlaps {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
 
 /// The largest number of sounds `nodes` can stand for; boundaries are not sounds, and an unbounded repeat saturates.
 fn most_sounds(table: &CharDefTable, nodes: &[PatternNode]) -> u64 {
@@ -91,7 +397,7 @@ pub fn unsupported_rule_findings(grammar: &Grammar) -> Vec<UnsupportedRuleFindin
             };
             for (index, part) in rule.subrules.iter().enumerate() {
                 for shape in SHAPES {
-                    if (shape.matches)(table, rule, part) {
+                    if (shape.matches)(grammar, table, rule, part) {
                         findings.push(UnsupportedRuleFinding {
                             rule_id: rule.xml_id.clone(),
                             shape: shape.id,
@@ -124,9 +430,10 @@ fn warning(shape: &UnsupportedShape, rule: &RewriteRuleDef, index: usize) -> War
     let subrule = part
         .as_ref()
         .map_or_else(String::new, |part| format!(", {part},"));
+    let instead = shape.instead.trim_end_matches('.');
     let message = format!(
-        "Rule \"{name}\"{subrule} is not supported: {}, and some words may get no reading. Do this instead: {}. If your language needs this rule, open an issue at {REQUEST_URL} and say which rule is needed for which language.",
-        shape.why, shape.instead
+        "Rule \"{name}\"{subrule} is not supported: {}, and some words may get no reading. Do this instead: {instead}. If your language needs this rule, open an issue at {REQUEST_URL} and say which rule is needed for which language.",
+        shape.why
     );
     let mut subject = FwObjectRef::new(FwClass::PhRegularRule).name(name);
     if let Some(guid) = canonical_guid(&rule.xml_id) {

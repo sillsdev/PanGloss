@@ -212,6 +212,7 @@ import_warning_codes! {
     RuleBuildFailed => "grammar.rule.build-failed",
     RuleNodeDropped => "grammar.rule.node-dropped",
     UnsupportedMultiSegmentInsertion => "grammar.rule.unsupported-multi-segment-insertion",
+    UnsupportedSelfOverlappingMultiSegmentChange => "grammar.rule.unsupported-change-many-overlap",
     FeatureConstraintUnresolved => "grammar.rule.feature-constraint-unresolved",
     FeatureConstraintPhonFeatureUnresolved => "grammar.rule.feature-constraint-phon-feature-unresolved",
     RuleFeatureUnresolved => "grammar.rule.rule-feature-unresolved",
