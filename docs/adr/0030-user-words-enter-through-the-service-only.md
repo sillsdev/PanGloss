@@ -17,8 +17,14 @@ The C library had twelve `hc_lexicon_*_json` calls and the browser build twelve 
 - The separate C and browser calls are deleted, with no shim or deprecation period. The C ABI version is 7.
 - A browser host uses the same service.
 
-Analysis, generation from an analysis and class classification stay, and will move into the service (owner direction,
-2026-12-23). Until then they are calls beside it.
+Analysis, generation from an analysis and class classification move into the service (owner direction, 2026-12-23).
+
+## Amendment: analysis and generation are service ops
+
+- A host reads a word's structured analyses with `parse` and `verdict`, and generates from one with `generate` and `analysis`.
+  `hc_analyze_word_json` and `hc_generate_words_json` are deleted, with no shim or deprecation period. The C ABI version is 8.
+- An analysis goes out and comes back as an opaque JSON object, tied to the lexicon revision it was read at.
+- Class classification is still a set of calls beside the service until it has ops of its own.
 
 ## Rejected
 

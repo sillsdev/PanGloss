@@ -1,6 +1,7 @@
 use pangloss_ffi::*;
 use serde_json::{json, Value};
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const XML: &str = r#"<HermitCrabInput><Language><Name>FfiJson</Name><PartsOfSpeech><PartOfSpeech id="posN"><Name>Noun</Name></PartOfSpeech></PartsOfSpeech><CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions><SegmentDefinition id="a"><Representations><Representation>a</Representation></Representations></SegmentDefinition><SegmentDefinition id="b"><Representations><Representation>b</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><Strata><Stratum characterDefinitionTable="t"><Name>S</Name><LexicalEntries><LexicalEntry id="official-a" partOfSpeech="posN"><Allomorphs><Allomorph id="aa"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#;
 
@@ -66,6 +67,18 @@ fn send(handle: HcGrammarHandle, request: &Value) -> Value {
     value
 }
 
+/// The word verdict of `word`, through the service.
+fn verdict(handle: HcGrammarHandle, word: &str) -> Value {
+    // The session refuses an id that is already running, on whichever service it came from.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let id = format!("parse-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    send(
+        handle,
+        &json!({"id":id,"op":"parse","word":word,"verdict":true}),
+    )["verdict"]
+        .clone()
+}
+
 /// The grammar's first class as `inventory` lists it, in the shape a LexiconDocument holds.
 fn first_class(handle: HcGrammarHandle) -> Value {
     let answer = send(handle, &json!({"id":"classes","op":"inventory"}));
@@ -102,8 +115,8 @@ fn send_lexicon(
 }
 
 #[test]
-fn abi_version_is_7_and_the_json_api_exposes_structured_errors() {
-    assert_eq!(hc_abi_version(), 7);
+fn abi_version_is_8_and_the_json_api_exposes_structured_errors() {
+    assert_eq!(hc_abi_version(), 8);
     let handle = load();
 
     let mut out = HcResultBuf::EMPTY;
@@ -146,20 +159,17 @@ fn invalid_utf8_is_an_enveloped_error_but_null_nonempty_input_is_transport_failu
 fn an_added_stem_sent_to_the_service_is_analyzed_with_its_provenance() {
     let handle = load();
     send_lexicon(handle, "FfiJson", json!("en"), Some(("b", "bee")));
-    let analysis = unsafe { call(hc_analyze_word_json, handle, &json!({"word":"b"})) };
-    let provenance = &analysis["value"]["structured"][0]["provenance"];
+    let analysis = verdict(handle, "b");
+    let provenance = &analysis["structured"][0]["provenance"];
     assert_eq!(provenance["kind"], "supplied", "{analysis}");
     assert_eq!(provenance["entryId"], "pgl_BwcHBwcHBwcHBwcHBwcHBw");
-    let invalid = unsafe { call(hc_analyze_word_json, handle, &json!({"word":"z"})) };
-    assert_eq!(invalid["value"]["status"], "incomplete", "{invalid}");
-    assert_eq!(invalid["value"]["invalidShape"], true, "{invalid}");
-    assert!(
-        invalid["value"].get("invalidShapePosition").is_none(),
-        "{invalid}"
-    );
+    let invalid = verdict(handle, "z");
+    assert_eq!(invalid["status"], "incomplete", "{invalid}");
+    assert_eq!(invalid["invalidShape"], true, "{invalid}");
+    assert!(invalid.get("invalidShapePosition").is_none(), "{invalid}");
     send_lexicon(handle, "FfiJson", Value::Null, None);
-    let removed = unsafe { call(hc_analyze_word_json, handle, &json!({"word":"b"})) };
-    assert_eq!(removed["value"]["structured"], json!([]), "{removed}");
+    let removed = verdict(handle, "b");
+    assert_eq!(removed["structured"], json!([]), "{removed}");
     unsafe { hc_grammar_free(handle) };
 }
 
@@ -222,8 +232,7 @@ fn json_reads_and_mutations_can_share_a_live_handle() {
         threads.push(std::thread::spawn(move || {
             let h = handle as HcGrammarHandle;
             for _ in 0..20 {
-                let value = unsafe { call(hc_analyze_word_json, h, &json!({"word":"a"})) };
-                assert_eq!(value["ok"], true);
+                assert_eq!(verdict(h, "a")["status"], "accepted");
             }
         }));
     }
@@ -291,16 +300,16 @@ fn shared_binding_fixture_normalizes_native_json_contract() {
         )
     };
     unsafe { hc_classification_guide_free(guide) };
-    let supplied_analysis = unsafe { call(hc_analyze_word_json, handle, &json!({"word":"b"})) };
-    let grammar_analysis = unsafe { call(hc_analyze_word_json, handle, &json!({"word":"a"})) };
+    let supplied_analysis = verdict(handle, "b");
+    let grammar_analysis = verdict(handle, "a");
     let case_handle = load_handle_from_xml(fixture["grammarXml"].as_str().unwrap());
     send_lexicon(case_handle, "BindingFixture", Value::Null, Some(("B", "")));
-    let case_analysis = unsafe { call(hc_analyze_word_json, case_handle, &json!({"word":"B"})) };
+    let case_analysis = verdict(case_handle, "B");
     let transcript = json!({
         "classificationMatrix": matrix["value"],
         "guide": {"remaining":guide_remaining["value"],"next":guide_next["value"],"useful":guide_useful["value"],"selection":guide_selection["value"],"answer":guide_answer["value"],"afterAnswer":guide_after_answer["value"],"undo":guide_undo["value"],"invalidAnswer":guide_error["error"]},
-        "analysis":{"supplied":supplied_analysis["value"],"grammar":grammar_analysis["value"]},
-        "authoredCase":{"analysis":case_analysis["value"]}
+        "analysis":{"supplied":supplied_analysis,"grammar":grammar_analysis},
+        "authoredCase":{"analysis":case_analysis}
     });
     let normalized = normalize_binding(transcript, signature);
     let expected =

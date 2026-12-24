@@ -8,7 +8,5 @@ mod json_api;
 #[path = "../service_transcripts.rs"]
 mod service_transcripts;
 
-#[path = "../analysis_ops_identity.rs"]
-mod analysis_ops_identity;
 #[path = "../grammar_load_panic_boundary.rs"]
 mod grammar_load_panic_boundary;

@@ -1,10 +1,47 @@
 use super::*;
 use crate::{
-    hc_analyze_word_json, hc_buf_free, hc_service_call, hc_service_free, hc_service_open, HcError,
-    HcResultBuf, HC_OK,
+    hc_buf_free, hc_service_call, hc_service_free, hc_service_open, HcError, HcResultBuf,
+    HcServiceHandle, HC_OK,
 };
+use serde_json::{json, Value};
 
 const XML: &str = r#"<HermitCrabInput><Language><Name>BackendTest</Name><PartsOfSpeech><PartOfSpeech id="p"><Name>N</Name></PartOfSpeech></PartsOfSpeech><CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions><SegmentDefinition id="a"><Representations><Representation>a</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><Strata><Stratum characterDefinitionTable="t"><Name>S</Name><LexicalEntries><LexicalEntry id="official-a" partOfSpeech="p"><Allomorphs><Allomorph id="aa"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#;
+
+fn open(grammar: HcGrammarHandle) -> HcServiceHandle {
+    let mut service = std::ptr::null_mut();
+    let mut error = HcError::EMPTY;
+    assert_eq!(
+        unsafe {
+            hc_service_open(
+                grammar,
+                std::ptr::null(),
+                0,
+                &mut service,
+                std::ptr::null_mut(),
+                &mut error,
+            )
+        },
+        HC_OK
+    );
+    service
+}
+
+fn call(service: HcServiceHandle, request: &[u8]) -> Value {
+    let mut out = HcResultBuf::EMPTY;
+    assert_eq!(
+        unsafe { hc_service_call(service, request.as_ptr(), request.len(), &mut out) },
+        HC_OK
+    );
+    let value =
+        serde_json::from_slice(unsafe { std::slice::from_raw_parts(out.data, out.len) }).unwrap();
+    unsafe { hc_buf_free(&mut out) };
+    value
+}
+
+/// A `generate` request from a structured analysis, `{"revision", "analysis"}`.
+fn generate(analysis: &Value) -> Vec<u8> {
+    serde_json::to_vec(&json!({"id":"generate","op":"generate","analysis":analysis})).unwrap()
+}
 
 #[test]
 fn mutation_panic_is_structured_and_same_handle_remains_mutable_and_analyzable() {
@@ -19,49 +56,18 @@ fn mutation_panic_is_structured_and_same_handle_remains_mutable_and_analyzable()
     let bytes = serde_json::to_vec(&request).unwrap();
     lexicon.force_next_mutation_panic_for_test();
     let raw = Box::into_raw(handle).cast();
-    let mut service = std::ptr::null_mut();
-    let mut error = HcError::EMPTY;
-    assert_eq!(
-        unsafe {
-            hc_service_open(
-                raw,
-                std::ptr::null(),
-                0,
-                &mut service,
-                std::ptr::null_mut(),
-                &mut error,
-            )
-        },
-        HC_OK
-    );
-    let send = || {
-        let mut out = HcResultBuf::EMPTY;
-        assert_eq!(
-            unsafe { hc_service_call(service, bytes.as_ptr(), bytes.len(), &mut out) },
-            HC_OK
-        );
-        let value: serde_json::Value =
-            serde_json::from_slice(unsafe { std::slice::from_raw_parts(out.data, out.len) })
-                .unwrap();
-        unsafe { hc_buf_free(&mut out) };
-        value
-    };
-    let first = send();
+    let service = open(raw);
+    let first = call(service, &bytes);
     assert_eq!(first["code"], "internal", "{first}");
-    let second = send();
+    let second = call(service, &bytes);
     assert_eq!(second["type"], "result", "{second}");
 
-    let mut out = HcResultBuf::EMPTY;
-    let analyze = br#"{"word":"a"}"#;
-    assert_eq!(
-        unsafe { hc_analyze_word_json(raw, analyze.as_ptr(), analyze.len(), &mut out) },
-        HC_OK
+    let third = call(
+        service,
+        br#"{"id":"2","op":"parse","word":"a","verdict":true}"#,
     );
-    let third: serde_json::Value =
-        serde_json::from_slice(unsafe { std::slice::from_raw_parts(out.data, out.len) }).unwrap();
-    assert_eq!(third["ok"], true);
+    assert_eq!(third["verdict"]["status"], "accepted", "{third}");
     unsafe {
-        hc_buf_free(&mut out);
         hc_service_free(service);
         crate::hc_grammar_free(raw)
     };
@@ -96,18 +102,14 @@ fn wide_mpr_native_json_round_trips_supplied_generation() {
         })
         .unwrap();
     let raw = Box::into_raw(handle).cast();
-    let request = br#"{"word":"palasaaaaaai"}"#;
-    let mut out = HcResultBuf::EMPTY;
-    assert_eq!(
-        unsafe { hc_analyze_word_json(raw, request.as_ptr(), request.len(), &mut out) },
-        HC_OK
+    let service = open(raw);
+    let parsed = call(
+        service,
+        br#"{"id":"1","op":"parse","word":"palasaaaaaai","verdict":true}"#,
     );
-    let parsed: serde_json::Value =
-        serde_json::from_slice(unsafe { std::slice::from_raw_parts(out.data, out.len) }).unwrap();
-    unsafe { hc_buf_free(&mut out) };
-    assert_eq!(parsed["ok"], true);
-    assert_eq!(parsed["value"]["capped"], false);
-    let analysis = parsed["value"]["structured"]
+    let verdict = &parsed["verdict"];
+    assert_eq!(verdict["capped"], false, "{parsed}");
+    let analysis = verdict["structured"]
         .as_array()
         .unwrap()
         .iter()
@@ -115,27 +117,15 @@ fn wide_mpr_native_json_round_trips_supplied_generation() {
         .unwrap();
     assert_eq!(
         analysis["suppliedRoot"]["mpr"],
-        serde_json::json!({"version":1,"ids":[299]})
+        json!({"version":1,"ids":[299]})
     );
-    let generation = serde_json::to_vec(
-        &serde_json::json!({"revision":parsed["value"]["revision"], "analysis":analysis}),
-    )
-    .unwrap();
-    assert_eq!(
-        unsafe {
-            crate::hc_generate_words_json(raw, generation.as_ptr(), generation.len(), &mut out)
-        },
-        HC_OK
+    let generated = call(
+        service,
+        &generate(&json!({"revision":verdict["revision"], "analysis":analysis})),
     );
-    let generated: serde_json::Value =
-        serde_json::from_slice(unsafe { std::slice::from_raw_parts(out.data, out.len) }).unwrap();
-    assert_eq!(generated["ok"], true);
-    assert_eq!(
-        generated["value"]["words"],
-        serde_json::json!(["palasaaaaaai"])
-    );
+    assert_eq!(generated["words"], json!(["palasaaaaaai"]), "{generated}");
     unsafe {
-        hc_buf_free(&mut out);
+        hc_service_free(service);
         crate::hc_grammar_free(raw);
     }
 }
@@ -148,31 +138,17 @@ fn untrusted_mpr_ids_do_not_expand_before_host_validation() {
         pg_conformance_fixtures::require_fixture("edge-cases", "mpr-wide-inflection-classes");
     let xml = fixture.load_grammar_xml();
     let raw = Box::into_raw(GrammarHandle::new(&xml).unwrap()).cast();
-    for handle in [std::ptr::null_mut(), raw] {
-        for id in [0, 67_108_863, 268_435_455] {
-            let request = serde_json::to_vec(&mpr_allocation::request(id)).unwrap();
-            let mut out = HcResultBuf::EMPTY;
-            let (code, largest) = mpr_allocation::measured(|| unsafe {
-                crate::hc_generate_words_json(handle, request.as_ptr(), request.len(), &mut out)
-            });
-            let response: serde_json::Value =
-                serde_json::from_slice(unsafe { std::slice::from_raw_parts(out.data, out.len) })
-                    .unwrap();
-            unsafe { hc_buf_free(&mut out) };
-            assert_eq!(code, HC_OK);
-            assert!(largest < 65_536, "ID {id} allocated {largest} bytes");
-            assert_eq!(response["ok"], false);
-            assert_eq!(
-                response["error"]["code"],
-                if handle.is_null() {
-                    "null_handle"
-                } else {
-                    "revision_conflict"
-                }
-            );
-        }
+    let service = open(raw);
+    for id in [0, 67_108_863, 268_435_455] {
+        let request = generate(&mpr_allocation::request(id));
+        let (response, largest) = mpr_allocation::measured(|| call(service, &request));
+        assert!(largest < 65_536, "ID {id} allocated {largest} bytes");
+        assert_eq!(response["code"], "revision_conflict", "{response}");
     }
-    unsafe { crate::hc_grammar_free(raw) };
+    unsafe {
+        hc_service_free(service);
+        crate::hc_grammar_free(raw);
+    }
 }
 
 #[test]
@@ -185,27 +161,23 @@ fn host_generation_rejects_out_of_inventory_mpr_in_every_payload_before_expansio
     let revision =
         serde_json::to_value(handle.session.lexicon().unwrap().snapshot().revision()).unwrap();
     let raw = Box::into_raw(handle).cast();
+    let service = open(raw);
     for id in [303, 67_108_863, 268_435_455, u32::MAX] {
         for location in 0..3 {
             let mut request = mpr_allocation::request_at(id, location);
             request["revision"] = revision.clone();
-            let request = serde_json::to_vec(&request).unwrap();
-            let mut out = HcResultBuf::EMPTY;
-            let (code, largest) = mpr_allocation::measured(|| unsafe {
-                crate::hc_generate_words_json(raw, request.as_ptr(), request.len(), &mut out)
-            });
-            let response: serde_json::Value =
-                serde_json::from_slice(unsafe { std::slice::from_raw_parts(out.data, out.len) })
-                    .unwrap();
-            unsafe { hc_buf_free(&mut out) };
-            assert_eq!(code, HC_OK);
+            let request = generate(&request);
+            let (response, largest) = mpr_allocation::measured(|| call(service, &request));
             assert!(
                 largest < 65_536,
                 "ID {id} at {location} allocated {largest} bytes"
             );
-            assert_eq!(response["ok"], false);
-            assert_eq!(response["error"]["code"], "invalid_mpr_id", "{response}");
+            assert_eq!(response["code"], "bad_request", "{response}");
+            assert_eq!(response["reason"], "invalid_mpr_id", "{response}");
         }
     }
-    unsafe { crate::hc_grammar_free(raw) };
+    unsafe {
+        hc_service_free(service);
+        crate::hc_grammar_free(raw);
+    }
 }

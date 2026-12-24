@@ -59,7 +59,7 @@ Full wire contract and TypeScript definitions: [`formats/serve-protocol.md`](for
 Call `hc_abi_version()` before trusting a loaded DLL/shared library:
 
 ```c
-int32_t hc_abi_version(void); /* currently returns 7 */
+int32_t hc_abi_version(void); /* currently returns 8 */
 ```
 
 Return codes: `HC_OK` (`0`), `HC_ERR_UTF8` (`1`), `HC_ERR_GRAMMAR_LOAD` (`2`), `HC_ERR_NULL_ARG` (`3`), `HC_ERR_PANIC` (`4`), `HC_ERR_INVALID_ARG` (`5`).
@@ -99,7 +99,8 @@ void    hc_service_free(HcServiceHandle service);
 - **Cancellation:** From another thread, call `hc_service_call` with `{"id":"stop","op":"cancel","target":"<in-flight id>"}`. It returns immediately, and the target call finishes with `stopReason: "cancelled"`.
 - **Feature limits:** `hc_grammar_load` accepts HermitCrab XML only (no `.fwdata` importer or Hunspell `--dictionary` packs). `screen` and `keyboardCostTable` are not offered (`unknown_op`): a screen build would run inside one call, past its `timeoutMs` and out of reach of `cancel`, so `suggest` and `classify` answer as with no screen.
 - **User words:** a host adds a user's words through `hc_service_call` only: the `lexicon` op (added stems; the host keeps the LexiconDocument and sends the whole of it) and the `wordLists` op (accepted and ignored words). See [ADR 0030](adr/0030-user-words-enter-through-the-service-only.md).
-- **Calls beside the service:** `hc_analyze_word_json`, `hc_generate_words_json`, `hc_classification_matrix_json` and the `hc_classification_guide_*_json` functions in `pangloss.h` answer what no service op does yet.
+- **Structured analyses:** `{"id":"1","op":"parse","word":"w","verdict":true}` answers `verdict`, with each analysis in `verdict.structured`; `{"id":"2","op":"generate","analysis":{"revision":verdict.revision,"analysis":verdict.structured[0]}}` answers its `words`. See [serve-protocol.md](formats/serve-protocol.md).
+- **Calls beside the service:** `hc_classification_matrix_json` and the `hc_classification_guide_*_json` functions in `pangloss.h` answer what no service op does yet.
 
 ---
 
