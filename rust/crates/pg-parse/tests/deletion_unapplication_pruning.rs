@@ -182,15 +182,17 @@ fn an_allomorph_that_generates_the_word_is_found() {
     assert!(root_ids(&grammar, "bu", false).is_empty());
 }
 
-/// C# review finding F1 (sillsdev/machine#670): `delI` deletes `i` before `t i` or `k i`, all at once, so `aitiki` and `atiki` both surface as `atki`. The `i` restored before `t` needs a right context `t i` made of a restored copy, so undoing the rule repeats until it adds nothing: `AITIKI` is found with `ATIKI` and `ATKI`. The off switch gives hc.dll's two.
+/// C# review finding F1 (sillsdev/machine#670): `delI` deletes `i` before `t i` or `k i`, all at once, so `aitiki` and `atiki` both surface as `atki`. The `i` restored before `t` needs a right context `t i` made of a restored copy, so undoing the rule repeats until it adds nothing: `AITIKI` is found with `ATIKI` and `ATKI`, with the deletion-star switch on or off (with it off, subrule rounds still re-run subrule 0 after subrule 1 restores `i`; hc.dll finds only `ATIKI` and `ATKI`).
 #[test]
 fn restored_copies_create_new_deletion_sites() {
     let grammar = std::sync::Arc::new(pg_grammar::load(RESTORED_COPY_NEW_SITE).unwrap());
-    assert_eq!(
-        root_ids(&grammar, "atki", true),
-        ["AITIKI", "ATIKI", "ATKI"]
-    );
-    assert_eq!(root_ids(&grammar, "atki", false), ["ATIKI", "ATKI"]);
+    for default in [true, false] {
+        assert_eq!(
+            root_ids(&grammar, "atki", default),
+            ["AITIKI", "ATIKI", "ATKI"],
+            "deletion-star switch {default}"
+        );
+    }
 }
 
 /// C# review finding F2 (sillsdev/machine#670): every `t` deletes and the suffix `TT` is "tt", so `KA+TT` (`katt`) surfaces as `ka` like `KA`. The suffix takes two of the deleted copies, one star node each, so both readings are found. The off switch gives hc.dll's `KA` only.
