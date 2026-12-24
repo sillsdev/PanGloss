@@ -735,6 +735,8 @@ enum Exclusion {
     Realizational,
     /// A compound rule that lets its non-head carry affixes (#905, divergence 143): the reading's spans omit the non-head's own rules and `generate` takes only a bare non-head root, so no seed reproduces it.
     AffixedNonHead,
+    /// The reading's spans are written with the table of the stratum its word stopped in, `generate` writes with the surface table, and here the two spell differently.
+    OtherTable,
 }
 
 impl Exclusion {
@@ -743,6 +745,7 @@ impl Exclusion {
             Exclusion::AmbiguousCompounds => 0,
             Exclusion::Realizational => 3,
             Exclusion::AffixedNonHead => 6,
+            Exclusion::OtherTable => 6,
         }
     }
 }
@@ -755,6 +758,14 @@ fn exclusion(g: &std::sync::Arc<Grammar>, r: &Reading) -> Option<Exclusion> {
     });
     if realizational {
         return Some(Exclusion::Realizational);
+    }
+    let surface_table = g.strata.last().map(|s| s.table);
+    let other_table = r.morphemes.iter().any(|&m| {
+        let stratum = g.morphemes[m as usize].stratum;
+        Some(g.strata[stratum.0 as usize].table) != surface_table
+    });
+    if other_table {
+        return Some(Exclusion::OtherTable);
     }
     (compounding_steps(g, r) >= 1
         && g.mrules.iter().any(|m| {

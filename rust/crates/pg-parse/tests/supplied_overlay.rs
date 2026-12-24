@@ -364,9 +364,10 @@ fn nested_compound_with_supplied_and_official_non_heads_round_trips() {
     analysis.morpheme_ids.push(official_non_head.morpheme.0);
     analysis.morpheme_roots.push(None);
 
+    // The analysis lists `das` before `bupu`, so the word has them in that order.
     assert_eq!(
         m.generate_words_from_analysis(&analysis),
-        vec!["pʰutbupudas".to_string()]
+        vec!["pʰutdasbupu".to_string()]
     );
 }
 

@@ -46,18 +46,16 @@ pub(super) fn diagnostic_surface(
     word: &Word,
     trace: &TreeTraceSink,
 ) -> (String, Vec<String>) {
-    let Some(stratum) = grammar.strata.get(word.stratum.0 as usize) else {
+    let Some(stratum) = grammar.strata.last() else {
         return (
             String::new(),
-            vec!["surface display limit: output stratum has no character table".to_string()],
+            vec!["surface display limit: the grammar has no surface stratum".to_string()],
         );
     };
     let Some(table) = grammar.char_tables.get(stratum.table.0 as usize) else {
         return (
             String::new(),
-            vec![
-                "surface display limit: output stratum character table is unavailable".to_string(),
-            ],
+            vec!["surface display limit: the surface character table is unavailable".to_string()],
         );
     };
     let ordinary = surface::to_plain_string(table, &word.shape, false);

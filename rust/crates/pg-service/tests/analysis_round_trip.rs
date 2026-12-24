@@ -3,7 +3,10 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use pg_grammar::model::Grammar;
+use pg_parse::surface::is_match;
 use pg_parse::EngineConfig;
+use pg_rules::shape_feat::segment_with_features;
 use pg_service::{CallCtx, CancelToken, GrammarSource, LoadReport, Session};
 use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
@@ -29,8 +32,17 @@ fn nfd(word: &str) -> String {
     word.nfd().collect()
 }
 
+/// Whether the parser matches `word` against the shape of the `generated` spelling.
+fn spells(grammar: &Grammar, generated: &str, word: &str) -> bool {
+    let surface = grammar.strata.last().expect("a grammar has a stratum");
+    let table = &grammar.char_tables[surface.table.0 as usize];
+    nfd(generated) == nfd(word)
+        || segment_with_features(grammar, table, generated)
+            .is_ok_and(|shape| is_match(table, &shape, word))
+}
+
 /// Why `word` does not come back, or `None` when every analysis of it generates it.
-fn lost(session: &Session, word: &str, analyses: &mut usize) -> Option<String> {
+fn lost(session: &Session, grammar: &Grammar, word: &str, analyses: &mut usize) -> Option<String> {
     let parsed = send(
         session,
         &json!({"id":"p","op":"parse","word":word,"verdict":true}),
@@ -56,7 +68,7 @@ fn lost(session: &Session, word: &str, analyses: &mut usize) -> Option<String> {
         };
         if words
             .iter()
-            .any(|w| w.as_str().is_some_and(|w| nfd(w) == nfd(word)))
+            .any(|w| w.as_str().is_some_and(|w| spells(grammar, w, word)))
         {
             continue;
         }
@@ -84,8 +96,9 @@ fn every_parse_row_comes_back_through_generate() {
         if yaml.skip_in_generic_replay().is_some() {
             continue;
         }
+        let grammar = Arc::new(fixture.load_grammar());
         let session = Session::open(
-            Arc::new(fixture.load_grammar()),
+            grammar.clone(),
             GrammarSource {
                 semantic_hash: "ab".repeat(32),
                 writing_system_digest: None,
@@ -96,7 +109,7 @@ fn every_parse_row_comes_back_through_generate() {
         let case = format!("{}/{}", fixture.category, fixture.name);
         for row in yaml.words.iter().filter(|row| !row.parses.is_empty()) {
             rows += 1;
-            let Some(mut reason) = lost(&session, &row.word, &mut analyses) else {
+            let Some(mut reason) = lost(&session, &grammar, &row.word, &mut analyses) else {
                 continue;
             };
             if reason == "no-analysis" {
