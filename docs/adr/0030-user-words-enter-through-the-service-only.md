@@ -24,7 +24,9 @@ Analysis, generation from an analysis and class classification move into the ser
 - A host reads a word's structured analyses with `parse` and `verdict`, and generates from one with `generate` and `analysis`.
   `hc_analyze_word_json` and `hc_generate_words_json` are deleted, with no shim or deprecation period. The C ABI version is 8.
 - An analysis goes out and comes back as an opaque JSON object, tied to the lexicon revision it was read at.
-- Class classification is still a set of calls beside the service until it has ops of its own.
+- Class classification is the ops `classificationMatrix` and `classificationGuide`. Neither keeps state: the host holds the
+  matrix and its answers. The `hc_classification_*` calls and the browser's `classificationMatrix` method and
+  `ClassificationGuide` class are deleted, and the C ABI version is 9. No call is left beside the service.
 
 ## Rejected
 

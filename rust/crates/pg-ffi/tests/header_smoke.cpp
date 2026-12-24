@@ -9,9 +9,7 @@ extern "C" void pangloss_header_cpp_smoke() {
     auto open = &hc_service_open;
     auto call = &hc_service_call;
     auto release = &hc_service_free;
-    auto guide = &hc_classification_guide_answer_json;
     (void)load; (void)open; (void)call; (void)release;
-    (void)guide;
 }
 
 int main() {

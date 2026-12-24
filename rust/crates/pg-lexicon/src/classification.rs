@@ -1,4 +1,4 @@
-//! Stateless grammatical classification and the optional in-process answer guide.
+//! Stateless grammatical classification and the guide that applies a user's answers to it.
 
 use crate::{CanonicalFeature, CanonicalFeatureValue, ClassCatalog, SignatureId, StructuredError};
 use pg_grammar::model::{Grammar, MRuleId, MorphRuleDef};
@@ -418,18 +418,10 @@ pub enum Judgment {
     Unknown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GuideSelection {
-    pub signatures: Vec<SignatureId>,
-    pub exhaustive: bool,
-}
-
 #[derive(Debug, Clone)]
 pub struct ClassificationGuide {
     matrix: ClassificationMatrix,
     answers: BTreeMap<String, Judgment>,
-    history: Vec<(String, Option<Judgment>)>,
 }
 
 impl ClassificationGuide {
@@ -437,7 +429,6 @@ impl ClassificationGuide {
         Self {
             matrix,
             answers: BTreeMap::new(),
-            history: Vec::new(),
         }
     }
     pub fn answer(&mut self, form_id: &str, judgment: Judgment) -> Result<(), StructuredError> {
@@ -448,20 +439,8 @@ impl ClassificationGuide {
                 details: serde_json::json!({"formId":form_id}),
             });
         }
-        let previous = self.answers.insert(form_id.to_string(), judgment);
-        self.history.push((form_id.to_string(), previous));
+        self.answers.insert(form_id.to_string(), judgment);
         Ok(())
-    }
-    pub fn undo(&mut self) -> bool {
-        let Some((id, previous)) = self.history.pop() else {
-            return false;
-        };
-        if let Some(value) = previous {
-            self.answers.insert(id, value);
-        } else {
-            self.answers.remove(&id);
-        }
-        true
     }
     pub fn remaining_signatures(&self) -> Vec<SignatureId> {
         self.matrix
@@ -507,15 +486,6 @@ impl ClassificationGuide {
                 .cmp(&information_score(b, remaining.len()))
                 .then_with(|| b.surface.cmp(&a.surface))
         })
-    }
-    pub fn final_selection(&self) -> GuideSelection {
-        GuideSelection {
-            signatures: self.remaining_signatures(),
-            exhaustive: self.matrix.exhaustive,
-        }
-    }
-    pub fn matrix(&self) -> &ClassificationMatrix {
-        &self.matrix
     }
 }
 

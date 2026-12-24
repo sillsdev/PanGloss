@@ -8,7 +8,7 @@ Index of PanGloss documentation, organized by reader. For machine-readable CLI a
 - [**Serve protocol**](formats/serve-protocol.md) — full `pangloss.serve` (`schemaVersion` 4) JSONL contract: startup `ready`, ops, bounds, partials, and `cancel`.
 - **Generated schemas & types** — [`pangloss-service.schema.json`](formats/pangloss-service.schema.json) (JSON Schema) and [`packages/service-types/index.d.ts`](../packages/service-types/index.d.ts) (TypeScript definitions for `Request`, `Response`, `Ready`, and every op payload).
 - **C ABI header** — [`pangloss.h`](../rust/crates/pg-ffi/include/pangloss.h) (`hc_abi_version`, `hc_grammar_load`, `hc_service_open`, `hc_service_call`, `hc_service_free`, `hc_buf_free`).
-- **WebAssembly bindings** — [`pg-wasm/src/lib.rs`](../rust/crates/pg-wasm/src/lib.rs) (`PanGlossGrammar`, `PgPack`, `ClassificationGuide`).
+- **WebAssembly bindings** — [`pg-wasm/src/lib.rs`](../rust/crates/pg-wasm/src/lib.rs) (`PanGlossGrammar`, `PgPack`, `PanGlossSession`).
 - [**Deployment profiles**](deployment.md) — inference, native build/diagnostics, and reference oracle capabilities, plus the `.pgpack` model.
 - [**Speller 1.0 design**](design/speller-1.0.md) — host spell-checking integration design.
 

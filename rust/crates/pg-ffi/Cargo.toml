@@ -20,9 +20,7 @@ path = "tests/harnesses/all.rs"
 [dependencies]
 pg-parse.workspace = true
 pg-grammar.workspace = true
-pg-lexicon.workspace = true
 pg-service.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

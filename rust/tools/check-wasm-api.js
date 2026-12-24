@@ -2,19 +2,9 @@ const fs = require("fs");
 const path = require("path");
 
 const EXPECTED = {
-  ClassificationGuide: {
-    allUsefulForms: "allUsefulForms\\(\\): any;",
-    answer: "answer\\(form_id: string, judgment: any\\): any;",
-    finalSelection: "finalSelection\\(\\): any;",
-    matrix: "matrix\\(\\): any;",
-    nextForm: "nextForm\\(\\): any;",
-    remainingSignatures: "remainingSignatures\\(\\): any;",
-    undo: "undo\\(\\): boolean;",
-  },
   PanGlossGrammar: {
     call: "call\\(request_json: string, on_partial\\?: Function \\| null\\): string;",
     callWithCancel: "callWithCancel\\(request_json: string, cancel_view\\?: Int32Array \\| null, on_partial\\?: Function \\| null\\): string;",
-    classificationMatrix: "classificationMatrix\\(request: any\\): any;",
     ready: "ready\\(\\): string;",
     withDocumentStatsLimits: "withDocumentStatsLimits\\(max_bytes: number, max_docs: number\\): PanGlossGrammar;",
     withSources: "withSources\\(sources_json: string\\): PanGlossGrammar;",

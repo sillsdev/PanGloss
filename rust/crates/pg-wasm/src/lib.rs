@@ -1,7 +1,7 @@
 //! Browser entry point for the PanGloss demo (`PanGloss-demo`, a sibling repo): a thin
 //! `wasm-bindgen` wrapper over the shared service session. `call` answers every service request through
 //! the same dispatcher as `pangloss serve` and the C ABI, and is the one way to add a user's words (`lexicon` and
-//! `wordLists`). Class classification is the one surface beside it.
+//! `wordLists`).
 //!
 #![forbid(unsafe_code)]
 
@@ -104,18 +104,6 @@ impl PanGlossGrammar {
     #[wasm_bindgen(getter, js_name = configHash)]
     pub fn config_hash(&self) -> String {
         self.session.config_hash().to_string()
-    }
-
-    #[wasm_bindgen(js_name = classificationMatrix)]
-    pub fn classification_matrix(&self, request: JsValue) -> Result<JsValue, JsValue> {
-        let request = from_js(request)?;
-        let matrix = pg_lexicon::classify(
-            self.session.grammar_arc(),
-            self.lexicon()?.catalog(),
-            request,
-        )
-        .map_err(structured_js)?;
-        to_js(&matrix)
     }
 
     /// Holds the sources this grammar answers with, `{"spellingMarks":[<pangloss-spelling-marks/v1 document>, ...]}`: the `sources_json` of the C ABI's `hc_service_open`, read by the same code. Marks stay out of `grammarId` and `configHash`; `ready()` lists each document's `sourceSha256`. A source that is malformed, or binds to a language no spelling source holds, is an error and nothing is held. Empty text means none. Replaces any sources given before.
@@ -315,56 +303,6 @@ fn pack_load_err_to_js(err: pack::PackLoadError) -> JsValue {
         }
     };
     structured_js(structured)
-}
-
-#[wasm_bindgen]
-pub struct ClassificationGuide {
-    inner: pg_lexicon::ClassificationGuide,
-}
-
-#[wasm_bindgen]
-impl ClassificationGuide {
-    #[wasm_bindgen(constructor)]
-    pub fn new(matrix: JsValue) -> Result<ClassificationGuide, JsValue> {
-        Ok(Self {
-            inner: pg_lexicon::ClassificationGuide::new(from_js(matrix)?),
-        })
-    }
-
-    pub fn answer(&mut self, form_id: &str, judgment: JsValue) -> Result<JsValue, JsValue> {
-        self.inner
-            .answer(form_id, from_js(judgment)?)
-            .map_err(structured_js)?;
-        to_js(&serde_json::json!({"answered":true}))
-    }
-
-    pub fn undo(&mut self) -> bool {
-        self.inner.undo()
-    }
-
-    #[wasm_bindgen(js_name = remainingSignatures)]
-    pub fn remaining_signatures(&self) -> Result<JsValue, JsValue> {
-        to_js(&self.inner.remaining_signatures())
-    }
-
-    #[wasm_bindgen(js_name = nextForm)]
-    pub fn next_form(&self) -> Result<JsValue, JsValue> {
-        to_js(&self.inner.next_form())
-    }
-
-    #[wasm_bindgen(js_name = allUsefulForms)]
-    pub fn all_useful_forms(&self) -> Result<JsValue, JsValue> {
-        to_js(&self.inner.all_useful_forms())
-    }
-
-    #[wasm_bindgen(js_name = finalSelection)]
-    pub fn final_selection(&self) -> Result<JsValue, JsValue> {
-        to_js(&self.inner.final_selection())
-    }
-
-    pub fn matrix(&self) -> Result<JsValue, JsValue> {
-        to_js(self.inner.matrix())
-    }
 }
 
 fn js_err(action: &str, e: &dyn std::fmt::Debug) -> JsValue {

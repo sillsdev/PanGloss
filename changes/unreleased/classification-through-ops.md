@@ -1,0 +1,11 @@
+---
+breaking: true
+---
+- Class classification is two service ops that keep no state, `classificationMatrix` and `classificationGuide`, on `pangloss serve`, `hc_service_call` and the browser `call`. The separate calls are gone: `hc_abi_version()` is 9.
+  - `hc_classification_matrix_json` and `PanGlossGrammar.classificationMatrix(request)`: send `{"op":"classificationMatrix","stem":...,"known":...,"budgets":...}`; the answer's `matrix` is the old value.
+  - `hc_classification_guide_new_json` and `new ClassificationGuide(matrix)`: keep the matrix and a list of answers; there is nothing to create or free (`hc_classification_guide_free`, `HcClassificationGuideHandle`).
+  - `hc_classification_guide_answer_json` and `answer()`: append `{"formId":...,"judgment":...}` to the list and send `{"op":"classificationGuide","matrix":...,"answers":[...]}`. An unknown form is `bad_request` with `reason: "unknown_form"`.
+  - `hc_classification_guide_undo_json` and `undo()`: drop the last answer from the list.
+  - `hc_classification_guide_remaining_json` / `remainingSignatures()`, `..._next_json` / `nextForm()`, `..._useful_json` / `allUsefulForms()`: the answer's `remaining`, `next` and `useful`.
+  - `hc_classification_guide_selection_json` and `finalSelection()`: `signatures` is the answer's `remaining`, and `exhaustive` its `exhaustive`.
+  - `matrix()`: the host holds it.

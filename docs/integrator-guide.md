@@ -59,7 +59,7 @@ Full wire contract and TypeScript definitions: [`formats/serve-protocol.md`](for
 Call `hc_abi_version()` before trusting a loaded DLL/shared library:
 
 ```c
-int32_t hc_abi_version(void); /* currently returns 8 */
+int32_t hc_abi_version(void); /* currently returns 9 */
 ```
 
 Return codes: `HC_OK` (`0`), `HC_ERR_UTF8` (`1`), `HC_ERR_GRAMMAR_LOAD` (`2`), `HC_ERR_NULL_ARG` (`3`), `HC_ERR_PANIC` (`4`), `HC_ERR_INVALID_ARG` (`5`).
@@ -93,14 +93,14 @@ void    hc_service_free(HcServiceHandle service);
 3. **Call the service:** `hc_service_call` accepts the same JSON request objects as `pangloss serve` and writes one final JSON response to `out` (there is no `partial` callback on the C ABI). Request-level errors (`"type":"error"`) return `HC_OK` with the error JSON in `out`; non-zero codes (`HC_ERR_NULL_ARG`, `HC_ERR_UTF8`, `HC_ERR_PANIC`) leave `out` empty.
 4. **Free handles:** Call `hc_service_free` and `hc_grammar_free`. Because the service holds a reference-counted session, `hc_grammar_free` may be called before `hc_service_free`. Never free a handle while a call using it is in flight.
 
-### Threading, cancellation, and legacy calls
+### Threading, cancellation and limits
 
 - **Thread safety:** `HcGrammarHandle` and `HcServiceHandle` are `Send + Sync`. Concurrent `hc_service_call` calls from multiple threads on the same `HcServiceHandle` are supported.
 - **Cancellation:** From another thread, call `hc_service_call` with `{"id":"stop","op":"cancel","target":"<in-flight id>"}`. It returns immediately, and the target call finishes with `stopReason: "cancelled"`.
 - **Feature limits:** `hc_grammar_load` accepts HermitCrab XML only (no `.fwdata` importer or Hunspell `--dictionary` packs). `screen` and `keyboardCostTable` are not offered (`unknown_op`): a screen build would run inside one call, past its `timeoutMs` and out of reach of `cancel`, so `suggest` and `classify` answer as with no screen.
 - **User words:** a host adds a user's words through `hc_service_call` only: the `lexicon` op (added stems; the host keeps the LexiconDocument and sends the whole of it) and the `wordLists` op (accepted and ignored words). See [ADR 0030](adr/0030-user-words-enter-through-the-service-only.md).
 - **Structured analyses:** `{"id":"1","op":"parse","word":"w","verdict":true}` answers `verdict`, with each analysis in `verdict.structured`; `{"id":"2","op":"generate","analysis":{"revision":verdict.revision,"analysis":verdict.structured[0]}}` answers its `words`. See [serve-protocol.md](formats/serve-protocol.md).
-- **Calls beside the service:** `hc_classification_matrix_json` and the `hc_classification_guide_*_json` functions in `pangloss.h` answer what no service op does yet.
+- **Class classification:** `classificationMatrix` with a `stem`, then `classificationGuide` with that `matrix` and the user's `answers` so far. See [serve-protocol.md](formats/serve-protocol.md).
 
 ---
 
@@ -143,13 +143,12 @@ const finalJson = configured.call(
 - **Poll-bound partials (`stageBound: "poll"`):** Because WebAssembly has no timer thread, `onPartial` runs synchronously before `call` returns when the search polls between two candidates. A synchronous `screen` build or one slow word verdict can delay `onPartial`. Without `onPartial`, only the final frame is returned. Exceptions thrown by `onPartial` are caught and ignored.
 - **No mid-flight `cancel` in one thread:** Calling `cancel` while `call` blocks the thread is not possible without a worker host; only a `cancel` sent *before* its target (`pending`) takes effect on a single thread.
 - **No throws from `call`:** Request refusals return a `"type":"error"` JSON string. (`withSources` throws a structured `{code, message, details}` JS error if sources are invalid or bind to an unheld language.)
-- **User words:** send the `lexicon` and `wordLists` ops through `call`, with an inline `document`. `inventory` lists the classes a stem can be stored in (`stemClasses`). `classificationMatrix(req)` is the one method beside `call`.
+- **User words:** send the `lexicon` and `wordLists` ops through `call`, with an inline `document`. `inventory` lists the classes a stem can be stored in (`stemClasses`).
 - **Cleanup:** Call `configured.free()` when done to release WASM linear memory.
 
-### `PgPack` and `ClassificationGuide`
+### `PgPack`
 
 - **`PgPack`:** `const pack = new PgPack(bytes)` validates a `.pgpack` container and enforces ADR 0004 `required ⊆ provided` runtime-feature compatibility without any FST/lexc compilation (throws `{code, message, details}` with `pack_container_invalid` or `pack_incompatible_runtime_features`). Exposes `grammarId()`, `signatureState()`, `fstHealthAdmission()`, `fstHealthReport()`, `requiredRuntimeFeatures()`, and `free()`.
-- **`ClassificationGuide`:** `const guide = new ClassificationGuide(matrix)` exposes `answer(formId, judgment)`, `undo()`, `remainingSignatures()`, `nextForm()`, `allUsefulForms()`, `finalSelection()`, `matrix()`, and `free()`.
 
 ### WASM surface boundaries
 

@@ -221,19 +221,9 @@ Test-Case 'check-wasm-api.js accepts an explicit package dir and fails on a chan
     try {
         $checkScript = Join-Path $PSScriptRoot '..\check-wasm-api.js'
         Assert-True (Test-Path -LiteralPath $checkScript) 'check-wasm-api.js exists'
-        $methods = @(
-            'allUsefulForms(): any;',
-            'answer(form_id: string, judgment: any): any;',
-            'finalSelection(): any;',
-            'matrix(): any;',
-            'nextForm(): any;',
-            'remainingSignatures(): any;',
-            'undo(): boolean;'
-        )
         $pgMethods = @(
             'call(request_json: string, on_partial?: Function | null): string;',
             'callWithCancel(request_json: string, cancel_view?: Int32Array | null, on_partial?: Function | null): string;',
-            'classificationMatrix(request: any): any;',
             'ready(): string;',
             'withDocumentStatsLimits(max_bytes: number, max_docs: number): PanGlossGrammar;',
             'withSources(sources_json: string): PanGlossGrammar;'
@@ -254,10 +244,9 @@ Test-Case 'check-wasm-api.js accepts an explicit package dir and fails on a chan
             'withWordMemCapMib(mib: number): PanGlossSessionBuilder;',
             'withoutWorkLimits(): PanGlossSessionBuilder;'
         )
-        $dts = "export class ClassificationGuide {`n" + ($methods -join "`n") + "`n}`nexport class PanGlossGrammar {`n" + ($pgMethods -join "`n") + "`n}`nexport class PanGlossSession {`n" + ($sessionMethods -join "`n") + "`n}`nexport class PanGlossSessionBuilder {`n" + ($builderMethods -join "`n") + "`n}`n"
-        $jsNames = @('allUsefulForms', 'answer', 'finalSelection', 'matrix', 'nextForm', 'remainingSignatures', 'undo')
-        $pgJsNames = @('call', 'callWithCancel', 'classificationMatrix', 'ready', 'withDocumentStatsLimits', 'withSources')
-        $js = "class ClassificationGuide {`n" + (($jsNames | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`nclass PanGlossGrammar {`n" + (($pgJsNames | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`nclass PanGlossSession {`n" + ((@('call', 'callWithCancel', 'ready') | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`nclass PanGlossSessionBuilder {`n" + ((@('addDictionary', 'addGrammarXml', 'addPack', 'build', 'withDocumentStatsLimits', 'withSources', 'withTextPolicy', 'withWordMemCapMib', 'withoutWorkLimits') | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`n"
+        $dts = "export class PanGlossGrammar {`n" + ($pgMethods -join "`n") + "`n}`nexport class PanGlossSession {`n" + ($sessionMethods -join "`n") + "`n}`nexport class PanGlossSessionBuilder {`n" + ($builderMethods -join "`n") + "`n}`n"
+        $pgJsNames = @('call', 'callWithCancel', 'ready', 'withDocumentStatsLimits', 'withSources')
+        $js = "class PanGlossGrammar {`n" + (($pgJsNames | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`nclass PanGlossSession {`n" + ((@('call', 'callWithCancel', 'ready') | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`nclass PanGlossSessionBuilder {`n" + ((@('addDictionary', 'addGrammarXml', 'addPack', 'build', 'withDocumentStatsLimits', 'withSources', 'withTextPolicy', 'withWordMemCapMib', 'withoutWorkLimits') | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`n"
         $future = [DateTime]::UtcNow.AddMinutes(5)
         foreach ($pair in @(@('pg_wasm.d.ts', $dts), @('pg_wasm.js', $js), @('pg_wasm_bg.wasm', 'wasm'))) {
             $p = Join-Path $temp $pair[0]
