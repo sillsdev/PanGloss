@@ -1539,8 +1539,6 @@
                   "unknown_form"
                 ],
                 "request": [
-                  "id",
-                  "op",
                   "matrix",
                   "answers",
                   "language",
@@ -1568,8 +1566,6 @@
                   "invalid_classification_budget"
                 ],
                 "request": [
-                  "id",
-                  "op",
                   "stem",
                   "known",
                   "budgets",

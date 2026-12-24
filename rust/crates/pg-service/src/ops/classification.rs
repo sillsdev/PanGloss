@@ -30,7 +30,7 @@ impl ServiceOp for ClassificationMatrixRequest {
 
     fn describe() -> Option<Value> {
         Some(json!({
-            "request": ["id", "op", "stem", "known", "budgets", "language", "grammarId"],
+            "request": ["stem", "known", "budgets", "language", "grammarId"],
             "requestFields": {
                 "stem": "the unknown stem",
                 "known": "{posId, features: [{featureId, valueIds}], mprIds}: facts that rule classes out; omit for none",
@@ -82,7 +82,7 @@ impl ServiceOp for ClassificationGuideRequest {
 
     fn describe() -> Option<Value> {
         Some(json!({
-            "request": ["id", "op", "matrix", "answers", "language", "grammarId"],
+            "request": ["matrix", "answers", "language", "grammarId"],
             "requestFields": {
                 "matrix": "the matrix member of a classificationMatrix answer, unchanged",
                 "answers": "[{formId, judgment}] in the order given, judgment yes, no or unknown; a later answer on a form replaces the earlier one; drop the last to undo"
