@@ -106,11 +106,12 @@ Profiles live in `rust/.config/nextest.toml`:
 | `ci` | GitHub Actions | `default` plus a JUnit report (`target/nextest/ci/junit.xml`), one process per CPU, no retries |
 | `census` | `--profile census` | 30 min ceiling for the deliberately long measurement tests |
 
-Rust CI and Release run the Linux tests in one job of `.github/workflows/rust-gates.yml`, one build for them all.
+Rust CI and Release run the Linux tests in `.github/workflows/rust-gates.yml` as one archive build (`build + test (archive)`)
+followed by four parallel nextest shards (`build + test shard N/4`), with the conformance suite running in parallel.
 When the diff can reach the FST it builds every member, so `pg-foma` and `pg-cascade-gates` (outside
-`default-members`) run too, and the `FST build + test (required)` check fails unless that job passes. The
-`FST job coverage guard` check fails unless the fuzz sweeps reach their floors, read from the job's
-`nextest-junit` artifact (`target/nextest/ci/junit.xml`). The heavy cascade fuzz sweeps
+`default-members`) run too, and the `FST build + test (required)` check fails unless the archive build and all shards pass. The
+`FST job coverage guard` check fails unless the fuzz sweeps reach their floors, read from the shards'
+`nextest-junit-*` artifacts (`target/nextest/ci/junit.xml`). The heavy cascade fuzz sweeps
 (`cascade_w5/w6/w9_fuzz` and the 16 `w6_nets_contain_single_rule_synthesis_shard*` tests) follow
 `PANGLOSS_FUZZ_SCALE`: `full` in the merge queue, otherwise every eighth seed (and two of the 16 shards), the offset set by
 `small@<commit>`. An unset `PANGLOSS_FUZZ_SCALE` means `small` (offset 0), so a plain local `cargo nextest run` runs the small sample; set `PANGLOSS_FUZZ_SCALE=full` for the whole sweep.

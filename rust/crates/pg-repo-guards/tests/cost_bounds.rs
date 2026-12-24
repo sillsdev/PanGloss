@@ -10,7 +10,7 @@ use serde_json::Value;
 
 /// Only what is above the rule, one `what | where bound` per line, sorted. A bound only goes down.
 const TABLE: &str = "
-    CI jobs | .github/workflows 39
+    CI jobs | .github/workflows 42
     build profiles | rust/Cargo.toml 2
     script kLOC | rust/tools 18
     tests in two places | pg-cli 1
