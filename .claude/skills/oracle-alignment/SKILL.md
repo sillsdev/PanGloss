@@ -109,7 +109,7 @@ Check branch and PR state before building: a reused path is not an immutable rev
 ## 5. Reconcile the ledger
 
 A difference planned to stay gets an entry under `docs/divergences/`; a fix or speedup still to be done is a GitHub issue. Reference extra
-conformance grammars by name. Keep entry numbers stable and update `by-module.md`.
+conformance grammars by name. Name new entries `gh-<issue>-short-slug.md` (legacy `NNN-short-slug.md` numbers stay stable) and keep `## C# site` / `## Rust site` lines accurate so the folder stays greppable.
 For each entry record independently:
 - Current Rust implementation and commit.
 - Current C# implementation and commit.

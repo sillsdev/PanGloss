@@ -41,12 +41,13 @@ fn rule_counts_has_no_reader_outside_the_state_key_and_the_max_apps_gate() {
     );
     assert_eq!(
         count(&stratum_src),
-        2,
-        "apply_one_mrule reads rule counts twice: the `>= max_apps` gate, and the no-op cut at \
-         FieldWorks' ceiling, which only acts below `max_apps`, where the key keeps counts apart. A changed \
-         count means a reader appeared or disappeared -- audit by hand whether the state key's \
-         max_apps saturation (`crate::analysis_state_key`'s module doc) is still recall-safe \
-         before updating this number."
+        1,
+        "apply_one_mrule reads rule counts once and reuses `prior_apps` for the `>= max_apps` \
+         gate and the affix no-op cut at FieldWorks' ceiling (which only acts below `max_apps`, \
+         where the key keeps counts apart). A changed count means a reader appeared or \
+         disappeared -- audit by hand whether the state key's max_apps saturation \
+         (`crate::analysis_state_key`'s module doc) is still recall-safe before updating this \
+         number."
     );
     assert_eq!(
         count(key_src),

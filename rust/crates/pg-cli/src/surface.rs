@@ -669,7 +669,7 @@ const IMPORT_FIELDWORKS_WORDS_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--dir",
         takes_value: true,
-        summary: "the folder of FieldWorks .dic files (fil_Latn_PH.dic): the file whose tag equals --language, else the nearest shorter tag. Without --dic and --dir, Windows reads %APPDATA%\\hunspell",
+        summary: "the folder of FieldWorks .dic files (fil_Latn_PH.dic): the file whose tag equals --language, else the nearest shorter tag (never shorter than the name after x for private-use, mis, mul, or und tags). Without --dic and --dir, Windows reads %APPDATA%\\hunspell",
     },
     FlagSpec {
         name: "--out",

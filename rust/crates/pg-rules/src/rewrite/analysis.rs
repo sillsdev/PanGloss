@@ -116,19 +116,30 @@ fn unapply_subrules(
                 .bound(g, table, rule, i, prune)
                 .is_some_and(|b| b.feeds_itself)
         });
-    // One subrule's target or environment can need what a later one puts back, so while a round adds something up to one more round per subrule runs.
+    let multi = rule.subrules.len() >= 2;
+    // One subrule's target or environment can need what a later one puts back, so while a round adds something another round runs, with `pg_fst::work::consume()` as the backstop.
     let mut later_rounds = 0;
-    let mut changed = vec![false; rule.subrules.len()];
-    loop {
+    let mut prev_last_changed: Option<usize> = None;
+    let mut changed = if multi {
+        vec![false; rule.subrules.len()]
+    } else {
+        Vec::new()
+    };
+    'rounds: loop {
         let mut again = false;
         let mut added = false;
+        let mut last_changed: Option<usize> = None;
         for (i, sr) in rule.subrules.iter().enumerate() {
-            // Restoring or inserting again would add another copy each round.
+            // Nothing changed after `prev_last_changed` in the previous round or so far in this one, so the tail sees the same shape it just declined.
+            if later_rounds > 0 && !added && prev_last_changed.is_some_and(|last| i > last) {
+                break;
+            }
+            // A non-Feature subrule that already changed the shape does not run again in later rounds, preventing repeated restorations or extra edits.
             if later_rounds > 0 && changed[i] && !matches!(classify(rule, sr), Kind::Feature) {
                 continue;
             }
             if !pg_fst::work::consume() {
-                break;
+                break 'rounds;
             }
             let did = matchers.with(g, table, rule, i, |m| {
                 let (left, right) = (m.left, m.right);
@@ -202,9 +213,14 @@ fn unapply_subrules(
                     }
                 }
             });
-            applied |= did;
-            added |= did;
-            changed[i] |= did;
+            if did {
+                applied = true;
+                added = true;
+                last_changed = Some(i);
+                if multi {
+                    changed[i] = true;
+                }
+            }
             again |= did && repeat && matches!(classify(rule, sr), Kind::Narrow);
             if did || later_rounds == 0 {
                 observe(i, did, ms);
@@ -213,9 +229,10 @@ fn unapply_subrules(
         if again && later_rounds == 0 {
             continue;
         }
-        if !added || rule.subrules.len() < 2 || later_rounds == rule.subrules.len() {
+        if !added || !multi {
             break;
         }
+        prev_last_changed = last_changed;
         later_rounds += 1;
     }
     applied

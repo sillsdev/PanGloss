@@ -49,7 +49,7 @@ Index of PanGloss documentation, organized by reader. For machine-readable CLI a
 
 ## Conformance & divergences
 
-- [**Divergences (`divergences/`)**](divergences/README.md) and [**by-module index**](divergences/by-module.md) — intentional and temporary differences from C# `SIL.Machine.Morphology.HermitCrab` (`hc.dll`).
+- [**Divergences (`divergences/`)**](divergences/README.md) — intentional and temporary differences from C# `SIL.Machine.Morphology.HermitCrab` (`hc.dll`).
 - [**HermitCrab Rust port audit**](hermitcrab-rust-port-audit.md) — what was ported and known differences.
 - [**Conformance suite**](design/conformance-suite.md), [**staging plan**](conformance-staging-plan.md), and [**conformance notes (`conformance/`)**](conformance/) — oracle replay, synthetic fixtures, and typology/representation notes.
 - [**Suspected upstream issues**](suspected-upstream-issues.md) — upstream HermitCrab/Machine findings.

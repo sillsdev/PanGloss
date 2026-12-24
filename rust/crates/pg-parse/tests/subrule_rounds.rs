@@ -446,3 +446,36 @@ fn cross_subrule_merge_and_expansion_with_deletion_terminates() {
         BTreeSet::from(["r.b".to_string(), "r.ba".to_string(), "r.baa".to_string()])
     );
 }
+
+/// Two mutually-feeding `Kind::Feature` subrules run past the old `later_rounds == subrules.len()` cap until widening stops.
+#[test]
+fn alternating_feature_subrules_run_past_the_old_round_cap() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>Chain</Name><PartsOfSpeech><PartOfSpeech id="v"><Name>v</Name></PartOfSpeech></PartsOfSpeech><PhonologicalFeatureSystem><SymbolicFeature id="f"><Name>f</Name><Symbols><Symbol id="fP">+</Symbol><Symbol id="fM">-</Symbol></Symbols></SymbolicFeature><SymbolicFeature id="g"><Name>g</Name><Symbols><Symbol id="gP">+</Symbol><Symbol id="gM">-</Symbol></Symbols></SymbolicFeature></PhonologicalFeatureSystem><CharacterDefinitionTable id="t"><Name>t</Name><SegmentDefinitions><SegmentDefinition id="c_a"><Representations><Representation>a</Representation></Representations><FeatureValue feature="f" symbolValues="fP"/><FeatureValue feature="g" symbolValues="gP"/></SegmentDefinition><SegmentDefinition id="c_b"><Representations><Representation>b</Representation></Representations><FeatureValue feature="f" symbolValues="fP"/><FeatureValue feature="g" symbolValues="gM"/></SegmentDefinition><SegmentDefinition id="c_c"><Representations><Representation>c</Representation></Representations><FeatureValue feature="f" symbolValues="fM"/><FeatureValue feature="g" symbolValues="gP"/></SegmentDefinition><SegmentDefinition id="c_d"><Representations><Representation>d</Representation></Representations><FeatureValue feature="f" symbolValues="fM"/><FeatureValue feature="g" symbolValues="gM"/></SegmentDefinition></SegmentDefinitions><BoundaryDefinitions><BoundaryDefinition id="bdry"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions></CharacterDefinitionTable><NaturalClasses><FeatureNaturalClass id="ncGplus"><Name>Gplus</Name><FeatureValue feature="g" symbolValues="gP"/></FeatureNaturalClass></NaturalClasses><PhonologicalRuleDefinitions><PhonologicalRule id="P1" multipleApplicationOrder="leftToRightIterative"><Name>P1</Name><PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncGplus"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="c_b"/></PhoneticSequence></PhoneticOutput><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="c_c"/></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="c_d"/></PhoneticSequence></PhoneticOutput><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="c_a"/></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule></PhonologicalRuleDefinitions><Strata><Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" phonologicalRuleOrder="linear" phonologicalRules="P1"><Name>S1</Name><LexicalEntries><LexicalEntry id="e_a" partOfSpeech="v"><Allomorphs><Allomorph id="a_a"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs><MorphemeId>r.a</MorphemeId></LexicalEntry></LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#;
+    let g = pg_grammar::load(xml).expect("the grammar loads");
+    let PhonRuleDef::Rewrite(rule) = &g.prules[0] else {
+        panic!("a rewrite rule")
+    };
+    let shape = segment_with_features(&g, &g.char_tables[0], "bdbdbda").expect("segments");
+    let original_first = shape.node_lanes(1).to_vec();
+    let sink = TreeTraceSink::new();
+    let root = sink.generate_words();
+    let out = analyze_traced(&g, PRuleId(0), rule, &shape, None, &sink, root, true);
+    assert_eq!(out.len(), 1);
+    assert_ne!(
+        out[0].node_lanes(1),
+        original_first.as_slice(),
+        "round 3 must widen the first segment once the round cap is lifted"
+    );
+    // In round 0 sr1 (index 1) fires before sr0 (index 0) can fire in round 1.
+    let fired: Vec<i32> = sink
+        .node(root)
+        .children
+        .iter()
+        .map(|&c| sink.node(c))
+        .filter(|n| n.output.is_some())
+        .filter_map(|n| n.subrule_index)
+        .collect();
+    assert_eq!(fired, vec![1, 0, 1, 0, 1, 0]);
+}

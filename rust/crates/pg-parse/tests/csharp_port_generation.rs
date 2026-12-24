@@ -829,7 +829,7 @@ fn generate_words_from_analysis_keeps_earlier_words_when_second_order_hits_the_c
         .into_iter()
         .find(|wa| wa.morpheme_ids == order)
         .expect("sags has this analysis");
-    // On this grammar, `sags` completes under a 145-step cap; the earlier order finishes while the old shared cap stopped before `sags`.
+    // Earlier and Outermost each get `self.work_cap`, while parse-back shares one `self.work_cap` across candidates.
     for cap in [139, 145, 200] {
         let m = Morpher::new(g.clone(), cap);
         let plain = m.generate_words_from_analysis(&wa);
@@ -841,8 +841,84 @@ fn generate_words_from_analysis_keeps_earlier_words_when_second_order_hits_the_c
             traced.surfaces.contains(&"sags".to_string()),
             "cap {cap}: {traced:?}"
         );
-        assert_eq!(traced.incomplete_reason, None, "cap {cap}: {traced:?}");
     }
+    let sads_steps = full.parse_word("sads").work_steps;
+    let sags_steps = full.parse_word("sags").work_steps;
+    let roomy_cap = sads_steps + sags_steps + 200;
+    let roomy = Morpher::new(g.clone(), roomy_cap)
+        .generate_words_from_analysis_traced(&wa, &pg_rules::trace::TreeTraceSink::new())
+        .expect("the analysis traces");
+    assert!(roomy.surfaces.contains(&"sags".to_string()), "{roomy:?}");
+    assert_eq!(
+        roomy.incomplete_reason, None,
+        "sads={sads_steps} sags={sags_steps} roomy_cap={roomy_cap}: {roomy:?}"
+    );
+}
+
+/// A parse-back cap (or second-pass cap) surfaces `incomplete_reason` while keeping earlier words.
+#[test]
+fn generate_words_from_analysis_surfaces_work_cap_while_keeping_earlier_words() {
+    let copy = r#"<CopyFromInput index="1" />"#;
+    let insert = |shape: &str| {
+        format!(r#"{copy}<InsertSegments><PhoneticShape>{shape}</PhoneticShape></InsertSegments>"#)
+    };
+    let all_but_last = format!(
+        r#"{WHOLE}<PhoneticSequence id="2"><SimpleContext naturalClass="ncAny" /></PhoneticSequence>"#
+    );
+    let mrules = [
+        affix("CUT", &all_but_last, copy),
+        affix("D", WHOLE, &insert("+d")),
+        affix("S", WHOLE, &insert("+s")),
+        affix(
+            "DI",
+            WHOLE,
+            &format!(
+                r#"<InsertSegments><PhoneticShape>di+</PhoneticShape></InsertSegments>{copy}"#
+            ),
+        ),
+    ]
+    .concat();
+    let g = std::sync::Arc::new(build_grammar("", "", &mrules, "mrCUT mrD mrS mrDI", ""));
+    let full = Morpher::new(g.clone(), usize::MAX);
+    let order: Vec<u32> = ["32", "CUT", "D", "S"]
+        .iter()
+        .map(|id| morpheme_ordinal(&g, id))
+        .collect();
+    let wa = full
+        .parse_word("sags")
+        .structured
+        .into_iter()
+        .find(|wa| wa.morpheme_ids == order)
+        .expect("sags has this analysis");
+    let mut saw_capped_with_earlier = false;
+    for cap in (1..140).rev() {
+        let m = Morpher::new(g.clone(), cap);
+        let traced = m
+            .generate_words_from_analysis_traced(&wa, &pg_rules::trace::TreeTraceSink::new())
+            .expect("the analysis traces");
+        if traced.incomplete_reason.is_some() && traced.surfaces.contains(&"sags".to_string()) {
+            assert_eq!(traced.incomplete_reason, Some("synthesis work cap reached"));
+            let (bounded_words, reason) = m.generate_words_from_analysis_bounded(
+                &wa,
+                &pg_parse::bounded::RunBounds::default(),
+            );
+            assert!(
+                bounded_words.contains(&"sags".to_string()),
+                "cap {cap}: {bounded_words:?}"
+            );
+            assert_eq!(
+                reason,
+                Some(pg_parse::morpher::TracedStopReason::WorkLimit { limit: cap }),
+                "cap {cap}"
+            );
+            saw_capped_with_earlier = true;
+            break;
+        }
+    }
+    assert!(
+        saw_capped_with_earlier,
+        "expected a cap in 1..140 to stop parse-back or pass 2 while retaining Earlier's `sags`"
+    );
 }
 
 /// A truncating affix lets one analysis fit two words; each word the parser reads back stays.

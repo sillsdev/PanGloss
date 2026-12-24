@@ -7,7 +7,7 @@ No `Reference-defect rows:` line yet: the pinned conformance suite has no row fo
 
 ## Decision
 
-When analysis undoes a rewrite rule with two or more subrules, a subrule's target or environment can need what a later subrule puts back. PanGloss runs the subrules again while a round adds something, up to one further round per subrule. In those further rounds a deletion, narrowing or insertion subrule that has already changed the shape does not run again: each run would add another copy, which costs much work on real grammars. Every candidate is still confirmed by synthesis, so no reading is added that the grammar does not generate.
+When analysis undoes a rewrite rule with two or more subrules, a subrule's target or environment can need what a later subrule puts back. PanGloss runs the subrules again while a round adds something, stopping at the work cap if needed. In those further rounds a non-Feature subrule (deletion, narrowing, or epenthesis) that has already changed the shape does not run again, preventing repeated restorations or extra edits that cost much work on real grammars. Every candidate is still confirmed by synthesis, so no reading is added that the grammar does not generate.
 
 ## C# site
 
