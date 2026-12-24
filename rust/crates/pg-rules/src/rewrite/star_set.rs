@@ -211,4 +211,10 @@ fn join(g: &Grammar, star: &mut MutNode, node: &MutNode) -> bool {
         || star.char_def != before.char_def
         || star.cd_set != before.cd_set
         || star.generated_full.len() != before.generated_full.len()
+        || star.pinned != before.pinned
+        || star.unresolved_variables != before.unresolved_variables
 }
+
+#[cfg(test)]
+#[path = "star_set_tests.rs"]
+mod tests;

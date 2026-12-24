@@ -105,6 +105,15 @@ impl CdBits {
         self.0.iter().map(|w| w.count_ones() as usize).sum()
     }
 
+    /// Bytes allocated on the heap when this bitset exceeds its inline storage.
+    pub fn heap_bytes(&self) -> usize {
+        if self.0.spilled() {
+            self.0.capacity() * std::mem::size_of::<u64>()
+        } else {
+            0
+        }
+    }
+
     /// Build from an iterator of member ids (order-independent; duplicate ids fold harmlessly).
     pub fn from_ids(ids: impl IntoIterator<Item = u32>) -> Self {
         let mut s = CdBits::empty();

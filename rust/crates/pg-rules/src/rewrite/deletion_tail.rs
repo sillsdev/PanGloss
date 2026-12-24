@@ -78,7 +78,7 @@ const NOTHING: u32 = 0;
 /// An arc that reads no segment because a segment this deletion takes stood here and is gone.
 const DROPPED: u32 = 1;
 
-/// Why a deletion is undone everywhere. `CanMeet` and `MadeByRule` switch the filter off for the whole grammar.
+/// Why a deletion is undone everywhere. `CanMeet`, `MadeByRule` and `ChangesItsOwnRun` switch the filter off for the whole grammar.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum TailOff {
     /// An affix, root, compound or earlier rule does something the test does not follow.
@@ -89,7 +89,7 @@ pub enum TailOff {
     HeldElsewhere,
     /// The test would take more states or memory than it may.
     TooLarge,
-    /// Two segments the deletions take can stand in one gap.
+    /// Two segments this deletion takes can stand in one gap.
     CanMeet,
     /// Another rule turns a segment into one the deletion takes, or into one deleted in every environment.
     MadeByRule,
@@ -759,6 +759,11 @@ impl DeletionTail {
             .iter()
             .rposition(|s| s.prules.iter().any(|p| p.0 as usize == id))
             .ok_or(TailOff::NotFollowed)?;
+        let last_pos = g.strata[last]
+            .prules
+            .iter()
+            .rposition(|p| p.0 as usize == id)
+            .ok_or(TailOff::NotFollowed)?;
         if !std::ptr::eq(&g.char_tables[g.strata[last].table.0 as usize], table) {
             return Err(TailOff::NotFollowed);
         }
@@ -783,7 +788,7 @@ impl DeletionTail {
         let mut entry = CdBits::empty();
         for (i, s) in g.strata[..=last].iter().enumerate() {
             let start = before.len();
-            for p in &s.prules {
+            for (pos, p) in s.prules.iter().enumerate() {
                 let PhonRuleDef::Rewrite(r) = &g.prules[p.0 as usize] else {
                     return Err(TailOff::NotFollowed);
                 };
@@ -798,7 +803,7 @@ impl DeletionTail {
                         .origins(&rule.lhs.nodes[0], &before[run..])
                         .ok_or(TailOff::NotFollowed)?;
                     bits(&ids).into_iter().for_each(|x| entry.insert(x));
-                    if i == last {
+                    if i == last && pos == last_pos {
                         break;
                     }
                 }
@@ -931,6 +936,7 @@ impl DeletionTail {
         std::mem::size_of_val(&self.states[..])
             + std::mem::size_of_val(&self.arcs[..])
             + std::mem::size_of_val(&self.sets[..])
+            + self.sets.iter().map(CdBits::heap_bytes).sum::<usize>()
     }
 
     /// The condition under which this test is not to be trusted, for the whole grammar.
@@ -1287,32 +1293,40 @@ impl<'a, 'b> Builder<'a, 'b> {
         type Reading = (u32, Known, Bits);
         let mut found: HashMap<Reading, u32> = HashMap::default();
         let mut todo: Vec<Reading> = Vec::new();
-        let mut state = |t: u32, known: Known, uses: &Bits, todo: &mut Vec<Reading>| -> u32 {
-            let uses = uses.meet(&trie.nodes[t as usize].below);
-            let next = found.len() as u32;
-            *found.entry((t, known, uses)).or_insert_with_key(|k| {
-                todo.push(k.clone());
-                next
-            })
-        };
+        let mut state =
+            |t: u32, known: Known, uses: &Bits, todo: &mut Vec<Reading>| -> Result<u32, TailOff> {
+                let uses = uses.meet(&trie.nodes[t as usize].below);
+                let key = (t, known, uses);
+                if let Some(&existing) = found.get(&key) {
+                    return Ok(existing);
+                }
+                if found.len() >= MAX_STATES {
+                    return Err(TailOff::TooLarge);
+                }
+                let next = found.len() as u32;
+                todo.push(key.clone());
+                found.insert(key, next);
+                Ok(next)
+            };
         let every = trie.nodes[0].below.clone();
-        state(root, Known::default(), &every, &mut todo);
+        state(root, Known::default(), &every, &mut todo)?;
         if self.facts.root_after {
             // Anything can have been read.
             let mut all = Known::default();
             for (s, sub) in self.subs.iter().enumerate() {
                 if let Some((_, items)) = &sub.right {
+                    let s16 = u16::try_from(s).map_err(|_| TailOff::TooLarge)?;
                     let most = items.len() + usize::from(sub.target == 0);
-                    all.right.extend((0..most).map(|p| (s as u16, p as u16)));
+                    for p in 0..most {
+                        let p16 = u16::try_from(p).map_err(|_| TailOff::TooLarge)?;
+                        all.right.push((s16, p16));
+                    }
                 }
             }
-            out.anywhere = Some(state(root, all, &every, &mut todo));
+            out.anywhere = Some(state(root, all, &every, &mut todo)?);
         }
         let mut i = 0;
         while i < todo.len() {
-            if i >= MAX_STATES {
-                return Err(TailOff::TooLarge);
-            }
             let (t, known, uses) = todo[i].clone();
             i += 1;
             let applies = self.applies(&known);
@@ -1327,12 +1341,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                 }
             }
             for uses in inner.into_iter().filter(|i| !i.is_empty()) {
-                arcs.push((NOTHING, state(root, known.clone(), uses, &mut todo)));
+                arcs.push((NOTHING, state(root, known.clone(), uses, &mut todo)?));
             }
             if changes.gained.count() > 0 {
                 let mut to = known.clone();
                 self.close(&mut to);
-                arcs.push((set(&changes.gained, out), state(t, to, &uses, &mut todo)));
+                arcs.push((set(&changes.gained, out), state(t, to, &uses, &mut todo)?));
             }
             let mut fits = CdBits::empty();
             for &(x, child) in &node.next {
@@ -1347,13 +1361,13 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let kept = self.step(&known, x, false);
                 let becomes = &changes.becomes[x as usize];
                 if becomes.count() > 0 {
-                    arcs.push((set(becomes, out), state(child, kept, &uses, &mut todo)));
+                    arcs.push((set(becomes, out), state(child, kept, &uses, &mut todo)?));
                 }
                 if changes.lost.contains(x) {
                     let gone = self.step(&known, x, true);
                     let trigger = started_as.iter().any(|s| s.contains(x));
                     let reads = if trigger { DROPPED } else { NOTHING };
-                    arcs.push((reads, state(child, gone, &uses, &mut todo)));
+                    arcs.push((reads, state(child, gone, &uses, &mut todo)?));
                 }
             }
             out.arcs
