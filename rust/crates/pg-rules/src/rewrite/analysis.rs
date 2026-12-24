@@ -2,17 +2,210 @@ use super::analysis_narrowing::{
     ana_epenthesis, ana_epenthesis_target_lanes, ana_feature, ana_feature_target_lanes,
     ana_narrow_deletion, ana_narrow_general,
 };
-use super::deletion_star::{star_bound, StarFacts};
-use super::env::{compile_env_analysis, compile_lane_fst, compile_lane_fst_grouped};
+use super::deletion_star::{star_bound, StarBound, StarFacts};
+use super::env::{compile_env_analysis, compile_lane_fst, compile_lane_fst_grouped, EnvFst};
 use super::gating::{classify, del_reapps, reapply_deletion, Kind};
 use super::joint_deletion::{joint_cached, joint_uncached};
 use super::mut_shape::MutShape;
+use super::prule_cache::SubruleCache;
 use super::{dir_of, reverse};
 use crate::stats::PRuleStatsCtx;
 use crate::trace::{TraceHandle, TraceSink};
 use crate::word::Word;
+use pg_fst::Fst;
+use pg_grammar_model::chardef::CharDefTable;
 use pg_grammar_model::model::{Grammar, PRuleId, RewriteRuleDef, StratumId, TableId};
 use pg_shape::Shape;
+
+/// Where a subrule's matchers come from: the grammar's cache, or a compile for this call.
+#[derive(Clone, Copy)]
+enum Matchers<'a> {
+    Cached(&'a [SubruleCache]),
+    Compile(TableId, Option<&'a StarFacts>),
+}
+
+/// The matchers one subrule is un-applied with.
+struct Matcher<'a> {
+    target: Option<&'a Fst>,
+    names: Option<&'a [String]>,
+    left: &'a Option<EnvFst>,
+    right: &'a Option<EnvFst>,
+}
+
+impl Matchers<'_> {
+    /// The deletion star of subrule `i`, `None` with `prune` off.
+    fn bound(
+        self,
+        g: &Grammar,
+        table: &CharDefTable,
+        rule: &RewriteRuleDef,
+        i: usize,
+        prune: bool,
+    ) -> Option<StarBound> {
+        match self {
+            Matchers::Cached(subrules) => subrules[i].star.filter(|_| prune),
+            Matchers::Compile(_, facts) => {
+                star_bound(facts, g, table, rule, &rule.subrules[i], prune)
+            }
+        }
+    }
+
+    fn with<R>(
+        self,
+        g: &Grammar,
+        table: &CharDefTable,
+        rule: &RewriteRuleDef,
+        i: usize,
+        use_matcher: impl FnOnce(Matcher<'_>) -> R,
+    ) -> R {
+        match self {
+            Matchers::Cached(subrules) => {
+                let sc = &subrules[i];
+                use_matcher(Matcher {
+                    target: sc.ana_target.as_ref(),
+                    names: sc.ana_target_names.as_deref(),
+                    left: &sc.ana_left,
+                    right: &sc.ana_right,
+                })
+            }
+            Matchers::Compile(table_id, _) => {
+                let sr = &rule.subrules[i];
+                let grouped = |lanes: Vec<_>| {
+                    let (fst, names) =
+                        compile_lane_fst_grouped(&lanes, reverse(dir_of(rule)), false);
+                    (Some(fst), Some(names))
+                };
+                let (target, names) = match classify(rule, sr) {
+                    Kind::Feature => grouped(ana_feature_target_lanes(g, table, rule, sr)),
+                    Kind::Narrow if sr.rhs.nodes.is_empty() => (None, None),
+                    Kind::Narrow => grouped(ana_epenthesis_target_lanes(g, table, sr)),
+                    Kind::Epenthesis => {
+                        let lanes = ana_epenthesis_target_lanes(g, table, sr);
+                        let target = (!lanes.is_empty())
+                            .then(|| compile_lane_fst(&lanes, reverse(dir_of(rule)), false));
+                        (target, None)
+                    }
+                };
+                use_matcher(Matcher {
+                    target: target.as_ref(),
+                    names: names.as_deref(),
+                    left: &compile_env_analysis(g, table_id, sr.left_env.as_ref()),
+                    right: &compile_env_analysis(g, table_id, sr.right_env.as_ref()),
+                })
+            }
+        }
+    }
+}
+
+/// Un-apply the subrules of `rule` to `ms` and return whether any did. `observe` is told each subrule's index, whether it un-applied, and the shape after it; `spends_work` charges one work unit per subrule.
+// The arguments are the four entry points' differences, one each.
+#[allow(clippy::too_many_arguments)]
+fn unapply_subrules(
+    g: &Grammar,
+    table: &CharDefTable,
+    rule: &RewriteRuleDef,
+    ms: &mut MutShape,
+    prune: bool,
+    matchers: Matchers<'_>,
+    spends_work: bool,
+    mut observe: impl FnMut(usize, bool, &MutShape),
+) -> bool {
+    let mut applied = false;
+    // A subrule's restored copy can be the context another subrule of the rule needs, so a rule that feeds itself runs its subrules again until a round adds nothing.
+    let repeat = rule.subrules.len() > 1
+        && (0..rule.subrules.len()).any(|i| {
+            matchers
+                .bound(g, table, rule, i, prune)
+                .is_some_and(|b| b.feeds_itself)
+        });
+    loop {
+        let mut again = false;
+        for (i, sr) in rule.subrules.iter().enumerate() {
+            if spends_work && !pg_fst::work::consume() {
+                break;
+            }
+            let did = matchers.with(g, table, rule, i, |m| {
+                let (left, right) = (m.left, m.right);
+                // `sr.self_opaquing` (Feature/Epenthesis only, always false for Narrow) gates a repeat-until-fixpoint loop, matching C#'s repeat-until-no-change.
+                match classify(rule, sr) {
+                    Kind::Feature => {
+                        let target = m
+                            .target
+                            .expect("Feature subrule always has a compiled ana target");
+                        let names = m
+                            .names
+                            .expect("Feature subrule always has compiled ana target group names");
+                        let mut pass =
+                            || ana_feature(g, table, rule, sr, ms, target, names, left, right);
+                        if sr.self_opaquing {
+                            let mut any = false;
+                            while pass() {
+                                any = true;
+                            }
+                            any
+                        } else {
+                            pass()
+                        }
+                    }
+                    Kind::Narrow => {
+                        let bound = matchers.bound(g, table, rule, i, prune);
+                        reapply_deletion(
+                            del_reapps(g, bound),
+                            bound.is_some_and(|b| b.feeds_itself),
+                            || {
+                                if sr.rhs.nodes.is_empty() {
+                                    ana_narrow_deletion(g, table, rule, sr, ms, left, right, bound)
+                                } else {
+                                    let names = m.names.expect(
+                                        "Narrow-general subrule always has compiled group names",
+                                    );
+                                    let target = m.target.expect(
+                                        "Narrow-general subrule always has a compiled ana target",
+                                    );
+                                    ana_narrow_general(
+                                        g, table, rule, sr, ms, target, names, left, right,
+                                    )
+                                }
+                            },
+                        )
+                    }
+                    Kind::Epenthesis => {
+                        let mut pass = || {
+                            ana_epenthesis(
+                                g,
+                                table,
+                                sr,
+                                ms,
+                                m.target,
+                                sr.rhs.nodes.len(),
+                                left,
+                                right,
+                                rule.mode,
+                                reverse(dir_of(rule)),
+                            )
+                        };
+                        if sr.self_opaquing {
+                            let mut any = false;
+                            while pass() {
+                                any = true;
+                            }
+                            any
+                        } else {
+                            pass()
+                        }
+                    }
+                }
+            });
+            applied |= did;
+            again |= did && repeat && matches!(classify(rule, sr), Kind::Narrow);
+            observe(i, did, ms);
+        }
+        if !again {
+            break;
+        }
+    }
+    applied
+}
 
 /// Un-apply `rule` to `input` (C# `AnalysisRewriteRule.Apply`). Returns the un-applied shape in a
 /// one-element vec if any subrule un-applied, else an empty vec.
@@ -46,104 +239,16 @@ pub fn analyze_with(
     let mut applied = false;
     let star_facts = StarFacts::of(g);
 
-    // A subrule's restored copy can be the context another subrule of the rule needs, so a rule that feeds itself runs its subrules again until a round adds nothing.
-    let repeat = rule.subrules.len() > 1
-        && rule.subrules.iter().any(|sr| {
-            star_bound(star_facts.as_ref(), g, table, rule, sr, prune)
-                .is_some_and(|b| b.feeds_itself)
-        });
-    loop {
-        let mut again = false;
-        for sr in &rule.subrules {
-            // `sr.self_opaquing` (Feature/Epenthesis only, always false for Narrow) gates a repeat-until-fixpoint loop, matching C#'s repeat-until-no-change.
-            let did = match classify(rule, sr) {
-                Kind::Feature => {
-                    let target_lanes = ana_feature_target_lanes(g, table, rule, sr);
-                    let (target, names) =
-                        compile_lane_fst_grouped(&target_lanes, reverse(dir_of(rule)), false);
-                    let left = compile_env_analysis(g, table_id, sr.left_env.as_ref());
-                    let right = compile_env_analysis(g, table_id, sr.right_env.as_ref());
-                    if sr.self_opaquing {
-                        let mut any = false;
-                        while ana_feature(
-                            g, table, rule, sr, &mut ms, &target, &names, &left, &right,
-                        ) {
-                            any = true;
-                        }
-                        any
-                    } else {
-                        ana_feature(g, table, rule, sr, &mut ms, &target, &names, &left, &right)
-                    }
-                }
-                Kind::Narrow => {
-                    let bound = star_bound(star_facts.as_ref(), g, table, rule, sr, prune);
-                    reapply_deletion(
-                        del_reapps(g, bound),
-                        bound.is_some_and(|b| b.feeds_itself),
-                        || {
-                            let left = compile_env_analysis(g, table_id, sr.left_env.as_ref());
-                            let right = compile_env_analysis(g, table_id, sr.right_env.as_ref());
-                            if sr.rhs.nodes.is_empty() {
-                                ana_narrow_deletion(
-                                    g, table, rule, sr, &mut ms, &left, &right, bound,
-                                )
-                            } else {
-                                let lanes = ana_epenthesis_target_lanes(g, table, sr);
-                                let (target, names) =
-                                    compile_lane_fst_grouped(&lanes, reverse(dir_of(rule)), false);
-                                ana_narrow_general(
-                                    g, table, rule, sr, &mut ms, &target, &names, &left, &right,
-                                )
-                            }
-                        },
-                    )
-                }
-                Kind::Epenthesis => {
-                    let target_lanes = ana_epenthesis_target_lanes(g, table, sr);
-                    let target = (!target_lanes.is_empty())
-                        .then(|| compile_lane_fst(&target_lanes, reverse(dir_of(rule)), false));
-                    let left = compile_env_analysis(g, table_id, sr.left_env.as_ref());
-                    let right = compile_env_analysis(g, table_id, sr.right_env.as_ref());
-                    if sr.self_opaquing {
-                        let mut any = false;
-                        while ana_epenthesis(
-                            g,
-                            table,
-                            sr,
-                            &mut ms,
-                            target.as_ref(),
-                            sr.rhs.nodes.len(),
-                            &left,
-                            &right,
-                            rule.mode,
-                            reverse(dir_of(rule)),
-                        ) {
-                            any = true;
-                        }
-                        any
-                    } else {
-                        ana_epenthesis(
-                            g,
-                            table,
-                            sr,
-                            &mut ms,
-                            target.as_ref(),
-                            sr.rhs.nodes.len(),
-                            &left,
-                            &right,
-                            rule.mode,
-                            reverse(dir_of(rule)),
-                        )
-                    }
-                }
-            };
-            applied |= did;
-            again |= did && repeat && matches!(classify(rule, sr), Kind::Narrow);
-        }
-        if !again {
-            break;
-        }
-    }
+    applied |= unapply_subrules(
+        g,
+        table,
+        rule,
+        &mut ms,
+        prune,
+        Matchers::Compile(table_id, star_facts.as_ref()),
+        false,
+        |_, _, _| {},
+    );
 
     applied |= joint_uncached(
         g,
@@ -188,140 +293,16 @@ pub(crate) fn analyze_cached(
     let mut applied = false;
     let pc = cache.prule_rewrite(pid);
 
-    // A subrule's restored copy can be the context another subrule of the rule needs, so a rule that feeds itself runs its subrules again until a round adds nothing.
-    let repeat = rule.subrules.len() > 1
-        && prune
-        && pc
-            .subrules
-            .iter()
-            .any(|sc| sc.star.is_some_and(|b| b.feeds_itself));
-    loop {
-        let mut again = false;
-        for (i, sr) in rule.subrules.iter().enumerate() {
-            if !pg_fst::work::consume() {
-                break;
-            }
-            let sc = &pc.subrules[i];
-            // Same `self_opaquing` repeat-wrapper as `analyze` (§4.4) -- see that function's doc.
-            let did = match classify(rule, sr) {
-                Kind::Feature => {
-                    let target = sc
-                        .ana_target
-                        .as_ref()
-                        .expect("Feature subrule always has a compiled ana target");
-                    let names = sc
-                        .ana_target_names
-                        .as_ref()
-                        .expect("Feature subrule always has compiled ana target group names");
-                    if sr.self_opaquing {
-                        let mut any = false;
-                        while ana_feature(
-                            g,
-                            table,
-                            rule,
-                            sr,
-                            &mut ms,
-                            target,
-                            names,
-                            &sc.ana_left,
-                            &sc.ana_right,
-                        ) {
-                            any = true;
-                        }
-                        any
-                    } else {
-                        ana_feature(
-                            g,
-                            table,
-                            rule,
-                            sr,
-                            &mut ms,
-                            target,
-                            names,
-                            &sc.ana_left,
-                            &sc.ana_right,
-                        )
-                    }
-                }
-                Kind::Narrow => {
-                    let bound = sc.star.filter(|_| prune);
-                    reapply_deletion(
-                        del_reapps(g, bound),
-                        bound.is_some_and(|b| b.feeds_itself),
-                        || {
-                            if sr.rhs.nodes.is_empty() {
-                                ana_narrow_deletion(
-                                    g,
-                                    table,
-                                    rule,
-                                    sr,
-                                    &mut ms,
-                                    &sc.ana_left,
-                                    &sc.ana_right,
-                                    bound,
-                                )
-                            } else {
-                                let names = sc.ana_target_names.as_deref().expect(
-                                    "Narrow-general subrule always has compiled group names",
-                                );
-                                ana_narrow_general(
-                                    g,
-                                    table,
-                                    rule,
-                                    sr,
-                                    &mut ms,
-                                    sc.ana_target.as_ref().expect(
-                                        "Narrow-general subrule always has a compiled ana target",
-                                    ),
-                                    names,
-                                    &sc.ana_left,
-                                    &sc.ana_right,
-                                )
-                            }
-                        },
-                    )
-                }
-                Kind::Epenthesis => {
-                    if sr.self_opaquing {
-                        let mut any = false;
-                        while ana_epenthesis(
-                            g,
-                            table,
-                            sr,
-                            &mut ms,
-                            sc.ana_target.as_ref(),
-                            sr.rhs.nodes.len(),
-                            &sc.ana_left,
-                            &sc.ana_right,
-                            rule.mode,
-                            reverse(dir_of(rule)),
-                        ) {
-                            any = true;
-                        }
-                        any
-                    } else {
-                        ana_epenthesis(
-                            g,
-                            table,
-                            sr,
-                            &mut ms,
-                            sc.ana_target.as_ref(),
-                            sr.rhs.nodes.len(),
-                            &sc.ana_left,
-                            &sc.ana_right,
-                            rule.mode,
-                            reverse(dir_of(rule)),
-                        )
-                    }
-                }
-            };
-            applied |= did;
-            again |= did && repeat && matches!(classify(rule, sr), Kind::Narrow);
-        }
-        if !again {
-            break;
-        }
-    }
+    applied |= unapply_subrules(
+        g,
+        table,
+        rule,
+        &mut ms,
+        prune,
+        Matchers::Cached(&pc.subrules),
+        true,
+        |_, _, _| {},
+    );
 
     applied |= joint_cached(g, table, rule, &pc.joint, &pc.subrules, prune, &mut ms);
     let result = if applied {
@@ -367,112 +348,23 @@ pub fn analyze_traced(
     let mut applied = false;
     let star_facts = StarFacts::of(g);
 
-    // A subrule's restored copy can be the context another subrule of the rule needs, so a rule that feeds itself runs its subrules again until a round adds nothing.
-    let repeat = rule.subrules.len() > 1
-        && rule.subrules.iter().any(|sr| {
-            star_bound(star_facts.as_ref(), g, table, rule, sr, prune)
-                .is_some_and(|b| b.feeds_itself)
-        });
-    loop {
-        let mut again = false;
-        for (i, sr) in rule.subrules.iter().enumerate() {
-            if !pg_fst::work::consume() {
-                break;
-            }
-            let did = match classify(rule, sr) {
-                Kind::Feature => {
-                    let target_lanes = ana_feature_target_lanes(g, table, rule, sr);
-                    let (target, names) =
-                        compile_lane_fst_grouped(&target_lanes, reverse(dir_of(rule)), false);
-                    let left = compile_env_analysis(g, table_id, sr.left_env.as_ref());
-                    let right = compile_env_analysis(g, table_id, sr.right_env.as_ref());
-                    if sr.self_opaquing {
-                        let mut any = false;
-                        while ana_feature(
-                            g, table, rule, sr, &mut ms, &target, &names, &left, &right,
-                        ) {
-                            any = true;
-                        }
-                        any
-                    } else {
-                        ana_feature(g, table, rule, sr, &mut ms, &target, &names, &left, &right)
-                    }
-                }
-                Kind::Narrow => {
-                    let bound = star_bound(star_facts.as_ref(), g, table, rule, sr, prune);
-                    reapply_deletion(
-                        del_reapps(g, bound),
-                        bound.is_some_and(|b| b.feeds_itself),
-                        || {
-                            let left = compile_env_analysis(g, table_id, sr.left_env.as_ref());
-                            let right = compile_env_analysis(g, table_id, sr.right_env.as_ref());
-                            if sr.rhs.nodes.is_empty() {
-                                ana_narrow_deletion(
-                                    g, table, rule, sr, &mut ms, &left, &right, bound,
-                                )
-                            } else {
-                                let lanes = ana_epenthesis_target_lanes(g, table, sr);
-                                let (target, names) =
-                                    compile_lane_fst_grouped(&lanes, reverse(dir_of(rule)), false);
-                                ana_narrow_general(
-                                    g, table, rule, sr, &mut ms, &target, &names, &left, &right,
-                                )
-                            }
-                        },
-                    )
-                }
-                Kind::Epenthesis => {
-                    let target_lanes = ana_epenthesis_target_lanes(g, table, sr);
-                    let target = (!target_lanes.is_empty())
-                        .then(|| compile_lane_fst(&target_lanes, reverse(dir_of(rule)), false));
-                    let left = compile_env_analysis(g, table_id, sr.left_env.as_ref());
-                    let right = compile_env_analysis(g, table_id, sr.right_env.as_ref());
-                    if sr.self_opaquing {
-                        let mut any = false;
-                        while ana_epenthesis(
-                            g,
-                            table,
-                            sr,
-                            &mut ms,
-                            target.as_ref(),
-                            sr.rhs.nodes.len(),
-                            &left,
-                            &right,
-                            rule.mode,
-                            reverse(dir_of(rule)),
-                        ) {
-                            any = true;
-                        }
-                        any
-                    } else {
-                        ana_epenthesis(
-                            g,
-                            table,
-                            sr,
-                            &mut ms,
-                            target.as_ref(),
-                            sr.rhs.nodes.len(),
-                            &left,
-                            &right,
-                            rule.mode,
-                            reverse(dir_of(rule)),
-                        )
-                    }
-                }
-            };
-            applied |= did;
-            again |= did && repeat && matches!(classify(rule, sr), Kind::Narrow);
+    applied |= unapply_subrules(
+        g,
+        table,
+        rule,
+        &mut ms,
+        prune,
+        Matchers::Compile(table_id, star_facts.as_ref()),
+        true,
+        |i, did, ms| {
             let snap = Word::new(ms.to_shape(), StratumId(0));
             if did {
                 trace.phonological_rule_unapplied(parent, pid, i as i32, &snap);
             } else {
                 trace.phonological_rule_not_unapplied(parent, pid, i as i32, &snap);
             }
-        }
-        if !again {
-            break;
-        }
-    }
+        },
+    );
 
     applied |= joint_uncached(
         g,
@@ -524,145 +416,23 @@ pub fn analyze_cached_traced(
     let mut applied = false;
     let pc = cache.prule_rewrite(pid);
 
-    // A subrule's restored copy can be the context another subrule of the rule needs, so a rule that feeds itself runs its subrules again until a round adds nothing.
-    let repeat = rule.subrules.len() > 1
-        && prune
-        && pc
-            .subrules
-            .iter()
-            .any(|sc| sc.star.is_some_and(|b| b.feeds_itself));
-    loop {
-        let mut again = false;
-        for (i, sr) in rule.subrules.iter().enumerate() {
-            if !pg_fst::work::consume() {
-                break;
-            }
-            let sc = &pc.subrules[i];
-            let did = match classify(rule, sr) {
-                Kind::Feature => {
-                    let target = sc
-                        .ana_target
-                        .as_ref()
-                        .expect("Feature subrule always has a compiled ana target");
-                    let names = sc
-                        .ana_target_names
-                        .as_ref()
-                        .expect("Feature subrule always has compiled ana target group names");
-                    if sr.self_opaquing {
-                        let mut any = false;
-                        while ana_feature(
-                            g,
-                            table,
-                            rule,
-                            sr,
-                            &mut ms,
-                            target,
-                            names,
-                            &sc.ana_left,
-                            &sc.ana_right,
-                        ) {
-                            any = true;
-                        }
-                        any
-                    } else {
-                        ana_feature(
-                            g,
-                            table,
-                            rule,
-                            sr,
-                            &mut ms,
-                            target,
-                            names,
-                            &sc.ana_left,
-                            &sc.ana_right,
-                        )
-                    }
-                }
-                Kind::Narrow => {
-                    let bound = sc.star.filter(|_| prune);
-                    reapply_deletion(
-                        del_reapps(g, bound),
-                        bound.is_some_and(|b| b.feeds_itself),
-                        || {
-                            if sr.rhs.nodes.is_empty() {
-                                ana_narrow_deletion(
-                                    g,
-                                    table,
-                                    rule,
-                                    sr,
-                                    &mut ms,
-                                    &sc.ana_left,
-                                    &sc.ana_right,
-                                    bound,
-                                )
-                            } else {
-                                let names = sc.ana_target_names.as_deref().expect(
-                                    "Narrow-general subrule always has compiled group names",
-                                );
-                                ana_narrow_general(
-                                    g,
-                                    table,
-                                    rule,
-                                    sr,
-                                    &mut ms,
-                                    sc.ana_target.as_ref().expect(
-                                        "Narrow-general subrule always has a compiled ana target",
-                                    ),
-                                    names,
-                                    &sc.ana_left,
-                                    &sc.ana_right,
-                                )
-                            }
-                        },
-                    )
-                }
-                Kind::Epenthesis => {
-                    if sr.self_opaquing {
-                        let mut any = false;
-                        while ana_epenthesis(
-                            g,
-                            table,
-                            sr,
-                            &mut ms,
-                            sc.ana_target.as_ref(),
-                            sr.rhs.nodes.len(),
-                            &sc.ana_left,
-                            &sc.ana_right,
-                            rule.mode,
-                            reverse(dir_of(rule)),
-                        ) {
-                            any = true;
-                        }
-                        any
-                    } else {
-                        ana_epenthesis(
-                            g,
-                            table,
-                            sr,
-                            &mut ms,
-                            sc.ana_target.as_ref(),
-                            sr.rhs.nodes.len(),
-                            &sc.ana_left,
-                            &sc.ana_right,
-                            rule.mode,
-                            reverse(dir_of(rule)),
-                        )
-                    }
-                }
-            };
-            applied |= did;
-            again |= did && repeat && matches!(classify(rule, sr), Kind::Narrow);
+    applied |= unapply_subrules(
+        g,
+        table,
+        rule,
+        &mut ms,
+        prune,
+        Matchers::Cached(&pc.subrules),
+        true,
+        |i, did, ms| {
             let snap = Word::new(ms.to_shape(), StratumId(0));
             if did {
                 trace.phonological_rule_unapplied(parent, pid, i as i32, &snap);
             } else {
                 trace.phonological_rule_not_unapplied(parent, pid, i as i32, &snap);
             }
-        }
-        if !again {
-            break;
-        }
-    }
+        },
+    );
 
     applied |= joint_cached(g, table, rule, &pc.joint, &pc.subrules, prune, &mut ms);
     let result = if applied {
