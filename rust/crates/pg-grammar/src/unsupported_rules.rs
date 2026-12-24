@@ -1,6 +1,6 @@
 //! Rule shapes PanGloss has decided not to support, and the message that says so.
 //!
-//! A shape is one [`UnsupportedShape`] in [`SHAPES`], under its own [`ImportWarningCode`]. The check reads the compiled [`Grammar`] and changes nothing in it.
+//! A shape is one `UnsupportedShape` in `SHAPES`, under its own [`ImportWarningCode`]. The check reads the compiled [`Grammar`] and changes nothing in it.
 
 use crate::chardef::{CharDefKind, CharDefTable};
 use crate::model::{Grammar, PatternNode, PhonRuleDef, RewriteRuleDef, RewriteSubruleDef};
@@ -74,7 +74,7 @@ pub(crate) fn shape_for(code: &ImportWarningCode) -> Option<&'static Unsupported
     SHAPES.iter().find(|shape| shape.code == *code)
 }
 
-/// One finding for each rule part of `grammar` that has an unsupported shape, over the rules a stratum runs.
+/// One finding per matching subrule over active stratum rules; callers that report once per rule (such as `rule-diagnostics` / `compare_declined.py`) must deduplicate by `rule_id`.
 pub fn unsupported_rule_findings(grammar: &Grammar) -> Vec<UnsupportedRuleFinding> {
     let mut findings = Vec::new();
     let mut seen = BTreeSet::new();
