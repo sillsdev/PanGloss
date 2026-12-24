@@ -42,7 +42,7 @@ on:
         default: true
         type: boolean
       run_test:
-        description: Run the build + test job (and the conformance step). Rust CI passes false when the preflight maps the diff to jobs that do not include it.
+        description: Run the build + test jobs (and the conformance job). Rust CI passes false when the preflight maps the diff to jobs that do not include it.
         required: false
         default: true
         type: boolean
@@ -57,7 +57,7 @@ on:
         default: true
         type: boolean
       run_conformance:
-        description: Run the conformance suite (a step of the FST job; the `build + test` aggregate reads its outcome). Rust CI passes false for a pull request whose diff cannot reach the pangloss crates or the suite inputs; the merge queue always passes true.
+        description: Run the conformance suite (its own job; the `build + test` aggregate waits for it). Rust CI passes false for a pull request whose diff cannot reach the pangloss crates or the suite inputs; the merge queue always passes true.
         required: false
         default: true
         type: boolean
@@ -318,10 +318,13 @@ jobs:
   # the runner minutes a failed lint wastes cost nothing. A needs list cannot depend on the event, so this holds for
   # pull requests too.
   #
-  # One native feature set, so the queue's Linux tests are one job with one build. It runs the default members, and every
-  # member (with pg-foma and pg-cascade-gates) when the diff can reach the FST, then grades conformance.
-  linux-tests:
-    name: build + test (Linux)
+  # One archive build, four parallel nextest shards, and a parallel conformance job (all sharing the native feature set).
+  # linux-tests-build compiles the default members (and every member, with pg-foma and pg-cascade-gates, when the diff
+  # can reach the FST) once, runs doctests while target/ is warm, and ships the compiled binaries as a nextest archive.
+  # linux-tests-shard runs a quarter of the tests (`hash:` partition, so adding a test moves only that test) from that
+  # archive on each runner. conformance builds `pg-cli` in parallel from t=0 with sccache and grades the C# suite.
+  linux-tests-build:
+    name: build + test (archive)
     needs: preflight
     if: ${{ !failure() && !cancelled() && inputs.run_gates && (inputs.run_test || inputs.run_fst) }}
     runs-on: ubuntu-latest
@@ -329,18 +332,9 @@ jobs:
     timeout-minutes: ${{ inputs.timeout_minutes > 60 && inputs.timeout_minutes || 60 }}
     permissions:
       contents: read
-    outputs:
-      tests: ${{ steps.nextest.outcome }}
-      conformance: ${{ steps.conformance.outcome }}
     env:
       # Fixture discovery refuses an unclaimed run; claim both roots, as `pg.ps1 -Mode test` does.
       PANGLOSS_CONFORMANCE_SCOPE: all
-      FST: ${{ inputs.run_fst }}
-      CONFORMANCE: ${{ inputs.run_test && inputs.run_conformance && !inputs.include_release_gates }}
-      # The one fuzz knob (rust/crates/pg-cascade-gates/tests/cascade_fuzz/mod.rs): the merge queue runs every
-      # seed of the cascade fuzz sweeps; a pull request runs one eighth, the window picked by its head commit
-      # so successive pushes cover different seeds. Named, witness, mutation and gate tests never scale.
-      PANGLOSS_FUZZ_SCALE: ${{ github.event_name == 'merge_group' && 'full' || format('small@{0}', github.event.pull_request.head.sha || github.sha) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -360,42 +354,128 @@ jobs:
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
           tool: nextest@0.9.152
-      - name: nextest (ci profile)
-        id: nextest
+      - name: build test archive
         working-directory: rust
-        run: cargo nextest run --profile ci --no-fail-fast --locked ${{ inputs.run_fst && '--workspace' || '' }}
+        run: cargo nextest archive --archive-file "$RUNNER_TEMP/tests.tar.zst" --locked ${{ inputs.run_fst && '--workspace' || '' }}
+      - name: archive size
+        run: ls -lh "$RUNNER_TEMP/tests.tar.zst"
       # nextest does not run doctests; run them while target/ is warm.
       - name: doctests
-        if: ${{ !cancelled() }}
         working-directory: rust
         run: cargo test --doc --no-fail-fast --locked ${{ inputs.run_fst && '--workspace' || '' }}
+      # nextest already writes zstd; compressing again only costs time.
+      - name: Upload test archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-tests-archive
+          path: ${{ runner.temp }}/tests.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+  linux-tests-shard:
+    name: build + test shard ${{ matrix.shard }}/4
+    needs: linux-tests-build
+    if: ${{ !failure() && !cancelled() && inputs.run_gates && (inputs.run_test || inputs.run_fst) }}
+    runs-on: ubuntu-latest
+    # A queue run passes less than the hour the FST build can need; nightly and release pass more.
+    timeout-minutes: ${{ inputs.timeout_minutes > 60 && inputs.timeout_minutes || 60 }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      # Fixture discovery refuses an unclaimed run; claim both roots, as `pg.ps1 -Mode test` does.
+      PANGLOSS_CONFORMANCE_SCOPE: all
+      # The one fuzz knob (rust/crates/pg-cascade-gates/tests/cascade_fuzz/mod.rs): the merge queue runs every
+      # seed of the cascade fuzz sweeps; a pull request runs one eighth, the window picked by its head commit
+      # so successive pushes cover different seeds. Named, witness, mutation and gate tests never scale.
+      PANGLOSS_FUZZ_SCALE: ${{ github.event_name == 'merge_group' && 'full' || format('small@{0}', github.event.pull_request.head.sha || github.sha) }}
+    steps:
+      # The checkout supplies the fixtures, the conformance suite and the nextest config; the binaries come from the archive.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          submodules: true
+          fetch-depth: 0
+      - name: Fetch the conformance suite
+        uses: ./.github/actions/conformance-suite
+      # Kept because tests (e.g. pg-repo-guards cost_bounds) invoke cargo directly.
+      - uses: ./.github/actions/rust-toolchain
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
+        with:
+          tool: nextest@0.9.152
+      - name: Download test archive
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: linux-tests-archive
+          path: ${{ runner.temp }}/archive
+      # Tests write scratch files under rust/target/tmp, which a build creates and an archive does not carry.
+      - name: Scratch directory the archive does not carry
+        run: mkdir -p rust/target/tmp
+      # Extract into rust/target, the path the archive was built at: tests bake `env!("CARGO_BIN_EXE_...")`
+      # in at compile time, so binaries must sit at the build-time path.
+      - name: nextest (ci profile, shard ${{ matrix.shard }}/4)
+        working-directory: rust
+        run: >-
+          cargo nextest run --archive-file "$RUNNER_TEMP/archive/tests.tar.zst" --extract-to . --extract-overwrite --workspace-remap .
+          --profile ci --no-fail-fast --partition hash:${{ matrix.shard }}/4
       - name: Upload JUnit report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: nextest-junit
+          name: nextest-junit-${{ matrix.shard }}
           path: rust/target/nextest/ci/junit.xml
           if-no-files-found: error
           overwrite: true
+          retention-days: 1
+
+  # The conformance suite runs in parallel with the archive build and test shards from t=0: it needs the shipped
+  # feature set of `pg-cli` (cargo unifies features across a nextest build), so it builds that binary itself
+  # with sccache and no longer sits on the tail of the test job.
+  conformance:
+    name: conformance suite (default engine)
+    needs: preflight
+    if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_test && inputs.run_conformance && !inputs.include_release_gates }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      PANGLOSS_CONFORMANCE_SCOPE: all
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          submodules: true
+          fetch-depth: 0
+      - name: Fetch the conformance suite
+        uses: ./.github/actions/conformance-suite
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          shared-key: gate-test
+          # Only main's warm run (cache-warm.yml) saves: pull-request and queue refs write entries no other ref can read.
+          save-if: false
       - name: sccache (workspace crates, restored from main)
-        if: ${{ !cancelled() && env.CONFORMANCE == 'true' }}
         uses: ./.github/actions/sccache
         with:
           key: linux
       # The engine-agnostic conformance suite, diffed through the suite's own C# driver and the `pangloss batch`
       # binary (`rust/tools/run-conformance.sh`). nextest reads the same fixtures through the Rust loader but
       # never runs the driver, so nextest does not cover this. A release-only difference is graded by the
-      # nightly workflow and by release-extras, which build release and run the suite themselves, so this step is
+      # nightly workflow and by release-extras, which build release and run the suite themselves, so this job is
       # skipped for a release.
       - name: Setup .NET (conformance driver)
-        if: ${{ !cancelled() && env.CONFORMANCE == 'true' }}
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: |
             10.0.x
       - name: conformance suite (default engine)
-        id: conformance
-        if: ${{ !cancelled() && env.CONFORMANCE == 'true' }}
         env:
           PANGLOSS_BIN: ${{ github.workspace }}/rust/target/debug/pangloss
         run: |
@@ -415,18 +495,19 @@ jobs:
           fi
           exit "$exit_code"
       - name: sccache stats
-        if: ${{ !cancelled() && env.CONFORMANCE == 'true' }}
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: sccache --show-stats || true
 
   # The required check. Its name is what branch protection reads, so it stays "build + test". It fails unless the
-  # default tests and conformance either succeeded or were legitimately skipped (a pull request that cannot reach the
-  # pangloss crates, or a release); a cancelled or failed job is a failure.
+  # archive build, all four shards, and conformance either succeeded or were legitimately skipped (a pull request
+  # that cannot reach the pangloss crates, or a release); a cancelled or failed job is a failure.
   test:
     name: build + test
-    needs: [linux-tests]
+    needs: [linux-tests-build, linux-tests-shard, conformance]
     # Runs even when the tests were not selected, so the required check reports success through this aggregate with a
-    # log line naming the rule, rather than as a bare skipped job. Selected, it still fails unless the tests pass.
+    # log line naming the rule, rather than as a bare skipped job. Selected, it still fails unless build, shards and
+    # expected conformance pass.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -435,28 +516,33 @@ jobs:
         env:
           SELECTED: ${{ inputs.run_gates && inputs.run_test }}
           REASON: ${{ inputs.skip_reason }}
-          TESTS: ${{ needs.linux-tests.result }}
-          CONFORMANCE: ${{ needs.linux-tests.outputs.conformance }}
+          BUILD: ${{ needs.linux-tests-build.result }}
+          SHARDS: ${{ needs.linux-tests-shard.result }}
+          CONFORMANCE: ${{ needs.conformance.result }}
           FST: ${{ inputs.run_gates && inputs.run_fst }}
           EXPECT_CONFORMANCE: ${{ inputs.run_gates && inputs.run_test && !inputs.include_release_gates && inputs.run_conformance }}
         run: |
           if [ "$SELECTED" != true ]; then
-            echo "skipped: build + test (${REASON:-not selected for this run}); linux-tests: $TESTS"
-            # The same job runs for the FST alone.
-            [ "$TESTS" = skipped ] || [ "$FST" = true ]
+            echo "skipped: build + test (${REASON:-not selected for this run}); linux-tests-build: $BUILD; linux-tests-shard: $SHARDS; conformance: $CONFORMANCE"
+            # The build and shards run for the FST alone when run_test is false and run_fst is true.
+            if [ "$FST" = true ]; then
+              [ "$CONFORMANCE" = skipped ]
+            else
+              [ "$BUILD" = skipped ] && [ "$SHARDS" = skipped ] && [ "$CONFORMANCE" = skipped ]
+            fi
             exit
           fi
-          echo "linux-tests: $TESTS; conformance: ${CONFORMANCE:-did not run} (expected to run: $EXPECT_CONFORMANCE)"
-          [ "$TESTS" = success ] || exit 1
+          echo "linux-tests-build: $BUILD; linux-tests-shard (4 of 4 expected): $SHARDS; conformance: $CONFORMANCE (expected to run: $EXPECT_CONFORMANCE)"
+          [ "$BUILD" = success ] && [ "$SHARDS" = success ] || exit 1
           if [ "$EXPECT_CONFORMANCE" = true ]; then [ "$CONFORMANCE" = success ]; fi
 
   # The required check. Its name is what branch protection reads, so it stays "FST build + test (required)". It fails
-  # unless the tests passed; a skipped or cancelled run is a failure, not a pass.
+  # unless the archive build and every shard passed; a skipped or cancelled run is a failure, not a pass.
   fst-test:
     name: FST build + test (required)
-    needs: [linux-tests]
+    needs: [linux-tests-build, linux-tests-shard]
     # Runs even when FST was not selected, so the required check reports success through this aggregate with a log
-    # line naming the rule, rather than as a bare skipped job. Selected, it still fails unless the tests pass.
+    # line naming the rule, rather than as a bare skipped job. Selected, it still fails unless build and shards pass.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -465,22 +551,22 @@ jobs:
         env:
           SELECTED: ${{ inputs.run_gates && inputs.run_fst }}
           REASON: ${{ inputs.skip_reason }}
-          JOB: ${{ needs.linux-tests.result }}
-          TESTS: ${{ needs.linux-tests.outputs.tests }}
+          BUILD: ${{ needs.linux-tests-build.result }}
+          SHARDS: ${{ needs.linux-tests-shard.result }}
         run: |
           if [ "$SELECTED" != true ]; then
             echo "skipped: FST build + test (${REASON:-FST not selected for this diff or run})"
             exit
           fi
-          echo "linux-tests: $JOB; nextest step: ${TESTS:-did not run}"
-          [ "$JOB" = success ] && [ "$TESTS" = success ]
+          echo "linux-tests-build: $BUILD; linux-tests-shard (4 of 4 expected): $SHARDS"
+          [ "$BUILD" = success ] && [ "$SHARDS" = success ]
 
   # The W5/W6/W9 and conformance fuzz sweeps run as several tests; their whole-sweep floors are checked here, over
-  # their parts in the test job's JUnit report.
+  # their parts in the shards' JUnit reports.
   fst-coverage-guard:
     name: FST job coverage guard
-    needs: [linux-tests, fst-test]
-    if: ${{ !cancelled() && inputs.run_gates && inputs.run_fst && needs.fst-test.result == 'success' && needs.linux-tests.result == 'success' }}
+    needs: [linux-tests-shard, fst-test]
+    if: ${{ !cancelled() && inputs.run_gates && inputs.run_fst && needs.fst-test.result == 'success' && needs.linux-tests-shard.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -491,8 +577,9 @@ jobs:
           ref: ${{ inputs.source_sha || github.sha }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: nextest-junit
+          pattern: nextest-junit-*
           path: junit
+          merge-multiple: false
       - name: the fuzz sweeps reach their floors
         run: python3 -I rust/tools/fuzz-part-floors.py --expect w5,w6,w9,conformance junit
 
