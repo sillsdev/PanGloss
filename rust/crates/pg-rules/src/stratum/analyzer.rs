@@ -38,6 +38,9 @@ mod twins_tests;
 
 use final_template_policy::analysis_state_after_mrule;
 
+/// The most `HCLoader` lets an affix rule apply in one word.
+const FIELDWORKS_MAX_APPLICATIONS: u32 = 10;
+
 /// Where `apply_mrules`/`apply_templates` push each produced word instead of returning an owned `Vec<Word>` for the caller to concatenate -- the fix for the multiplicative re-flattening `docs/research/live-frontier-memory-bound.md` measured (`push` is the stratum's own dedup fold; `remaining`, when set, is `AnalyzerConfig::max_unapplications`'s live budget).
 struct WordSink<'x> {
     push: &'x mut dyn FnMut(Word),
@@ -383,6 +386,10 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         if pg_fst::work::stopped() {
             self.cut(w);
             return Vec::new();
+        }
+        // Past FieldWorks' own ceiling a no-op is not repeated, or a huge `multipleApplication` exhausts the stack.
+        if w.trail.count_of(id) >= FIELDWORKS_MAX_APPLICATIONS {
+            outs.retain(|o| o.shape != w.shape || o.syn_fs != w.syn_fs);
         }
         // PORT-CORRESPONDENCE: `AnalysisAffixProcessRule` leaves `FinalTemplateState` alone for a clitic rule, in a template slot or not.
         let keeps_template_state =

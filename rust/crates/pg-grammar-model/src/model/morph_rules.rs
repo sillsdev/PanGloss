@@ -114,18 +114,12 @@ pub enum MorphRuleDef {
 }
 
 impl MorphRuleDef {
-    /// `multipleApplication` cap (C# `MaxApplicationCount`), regardless of rule kind. `AffixProcess`
-    /// and `Compounding` carry their own `max_apps: u16` (DTD default `1`); `RealizationalRule` has
-    /// no such field or gate at all in C# (`RealizationalAffixProcessRule`/`SynthesisRealizational
-    /// AffixProcessRule`/`AnalysisRealizationalAffixProcessRule` never reference `MaxApplicationCount`
-    /// or check an unapplication count), so it reports `u16::MAX` — every real word's per-rule
-    /// unapplication count is far below that, making the `apply_one_mrule` gate a practical no-op,
-    /// matching C#'s unconditional application.
+    /// `multipleApplication` cap (C# `MaxApplicationCount`). A `RealizationalRule` has no such attribute and reports 1: synthesis applies it at most once in a word, so a second un-application can confirm nothing, and a copy-only, truncating or reordering rule would otherwise be undone without end.
     pub fn max_apps(&self) -> u16 {
         match self {
             MorphRuleDef::AffixProcess(def) => def.max_apps,
             MorphRuleDef::Compounding(def) => def.max_apps,
-            MorphRuleDef::Realizational(_) => u16::MAX,
+            MorphRuleDef::Realizational(_) => 1,
         }
     }
 

@@ -112,7 +112,7 @@ fn ana_real_fs(
     unified
 }
 
-/// C# `Apply`: one rule-level gate (the realizational-FS unify), after which every allomorph's matches carry that same unified value; unlike `ana_affix`, no max-application or syn-FS gate exists here.
+/// C# `Apply`: one rule-level gate (the realizational-FS unify), after which every allomorph's matches carry that same unified value; unlike `ana_affix`, no syn-FS gate exists here; the caller's `max_apps` gate caps the rule at one un-application.
 pub(super) fn ana_realizational<const COLLECT_STATS: bool>(
     g: &Grammar,
     word: &Word,
