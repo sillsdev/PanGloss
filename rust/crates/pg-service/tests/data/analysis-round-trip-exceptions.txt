@@ -160,7 +160,7 @@ machine:edge-cases/simultaneous-partial-segment-focus	kantk	no-analysis-recorded
 machine:edge-cases/simultaneous-partial-segment-focus	kkt	no-analysis-recorded-divergence
 machine:edge-cases/simultaneous-partial-segment-focus	knt	no-analysis-recorded-divergence
 machine:edge-cases/spelling-coverage-compound-affix-feeds	\u{105}+\u{105}	repeated-morpheme
-machine:edge-cases/spelling-coverage-compound-affix-feeds	\u{105}+\u{10b}\u{10d}	other-word-of-the-analysis
+machine:edge-cases/spelling-coverage-compound-affix-feeds	\u{105}+\u{10b}\u{10d}	generated-other
 machine:edge-cases/spelling-coverage-compound-affix-feeds	\u{105}+\u{448}	written-boundary
 machine:edge-cases/spelling-coverage-compound-affix-feeds	\u{105}\u{105}	repeated-morpheme
 machine:edge-cases/spelling-coverage-compound-affix-feeds	\u{109}\u{109}	repeated-morpheme
@@ -171,7 +171,7 @@ machine:edge-cases/spelling-coverage-compound-affix-feeds	\u{109}\u{113}\u{447}	
 machine:edge-cases/spelling-coverage-compound-affix-feeds	\u{109}\u{447}	repeated-morpheme
 machine:edge-cases/spelling-coverage-compound-affix-feeds	\u{109}\u{447}\u{109}	repeated-morpheme
 machine:edge-cases/spelling-coverage-compound-affix-feeds	\u{109}\u{447}\u{447}	repeated-morpheme
-machine:edge-cases/spelling-coverage-compound-affix-feeds	\u{10b}\u{10d}+\u{105}	other-word-of-the-analysis
+machine:edge-cases/spelling-coverage-compound-affix-feeds	\u{10b}\u{10d}+\u{105}	generated-other
 machine:edge-cases/spelling-coverage-compound-affix-feeds	\u{10b}\u{10d}+\u{10b}\u{10d}	repeated-morpheme
 machine:edge-cases/spelling-coverage-compound-affix-feeds	\u{10b}\u{10d}+\u{448}	repeated-morpheme
 machine:edge-cases/spelling-coverage-compound-affix-feeds	\u{10b}\u{10d}\u{10b}\u{10d}	repeated-morpheme
@@ -635,14 +635,14 @@ machine:edge-cases/spelling-coverage-compound-singleton-boundary	e+\u{f8}	writte
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	e+e	repeated-morpheme
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	e\u{f6}e	repeated-morpheme
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	ee	repeated-morpheme
-machine:edge-cases/spelling-coverage-compound-singleton-boundary	h+\u{e48}j	other-word-of-the-analysis
+machine:edge-cases/spelling-coverage-compound-singleton-boundary	h+\u{e48}j	generated-other
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	p+a	written-boundary
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	p+p	repeated-morpheme
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	r+r	repeated-morpheme
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	r\u{e2}\u{e3}	repeated-morpheme
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	r\u{e4}	repeated-morpheme
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	rr	repeated-morpheme
-machine:edge-cases/spelling-coverage-compound-singleton-quote-segment	a\"+p	other-word-of-the-analysis
+machine:edge-cases/spelling-coverage-compound-singleton-quote-segment	a\"+p	generated-other
 machine:edge-cases/spelling-coverage-copy-slots	\u{e3}^0\u{17a}\u{e4}	other-word-of-the-analysis
 machine:edge-cases/spelling-coverage-copy-slots	\u{e3}^0\u{e0}\u{e4}	other-word-of-the-analysis
 machine:edge-cases/spelling-coverage-copy-slots	\u{e3}^0\u{e5}\u{e6}\u{e4}	other-word-of-the-analysis
@@ -674,8 +674,6 @@ machine:edge-cases/swap-across-a-deleted-node-keeps-the-gap-before-suffix	+pa	wr
 machine:edge-cases/swap-across-a-deleted-node-keeps-the-gap-before-suffix	+paa	written-boundary
 machine:edge-cases/swap-across-a-deleted-node-keeps-the-gap-before-suffix	+pas	written-boundary
 machine:edge-cases/truncate-morphotactic-copy-u	gau	generated-nothing
-machine:edge-cases/truncate-morphotactic-copy-u	om	generated-nothing
-machine:edge-cases/truncate-morphotactic-copy-u	vp	generated-nothing
 machine:languages/metathesis-phase-isolation	mu+i	written-boundary
 machine:languages/polysynthetic-stratal-derivation-chain	palapala	repeated-morpheme
 machine:languages/polysynthetic-stratal-derivation-chain	sassas	repeated-morpheme
