@@ -560,7 +560,35 @@ pub(super) fn same_star(a: &MutNode, b: &MutNode) -> bool {
         && a.unresolved_variables == b.unresolved_variables
 }
 
-/// The non-empty-RHS branch zips LHS segments into captured RHS nodes, inserts LHS leftovers as Optional, and marks surplus RHS nodes Optional. Matches apply descending because index-based nodes do not survive insertion.
+/// Whether `nodes` already holds `leftovers` (restored by `by`) in the single surface gap's restored run at `at`.
+fn leftovers_present(nodes: &[MutNode], at: usize, by: usize, leftovers: &[MutNode]) -> bool {
+    let mine: Vec<&MutNode> = nodes[at..]
+        .iter()
+        .take_while(|n| {
+            n.deleted || (n.kind == NodeKind::Segment && n.optional && n.restored_by != 0)
+        })
+        .filter(|n| !n.deleted && n.restored_by == by)
+        .collect();
+    !leftovers.is_empty()
+        && mine
+            .windows(leftovers.len())
+            .any(|w| w.iter().zip(leftovers).all(|(a, b)| same_narrow_node(a, b)))
+}
+
+fn same_narrow_node(a: &MutNode, b: &MutNode) -> bool {
+    a.kind == b.kind
+        && a.optional == b.optional
+        && a.iterative == b.iterative
+        && a.pinned == b.pinned
+        && a.char_def == b.char_def
+        && a.cd_set == b.cd_set
+        && a.lanes == b.lanes
+        && a.explicit_full == b.explicit_full
+        && a.generated_full == b.generated_full
+        && a.unresolved_variables == b.unresolved_variables
+}
+
+/// The non-empty-RHS branch zips LHS segments into captured RHS nodes, inserts LHS leftovers as Optional, and marks surplus RHS nodes Optional. Matches apply descending because index-based nodes do not survive insertion. Returns `true` only when `ms` actually changes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ana_narrow_general(
     g: &Grammar,
@@ -641,8 +669,16 @@ pub(super) fn ana_narrow_general(
         return false;
     }
 
+    let sr_id = std::ptr::from_ref(sr) as usize;
+    // Check leftover duplicates only on repeat calls so single-pass matches preserve C#'s exact shape.
+    let prior_sr = ms.nodes.iter().any(|n| n.restored_by == sr_id);
+    let mut applied = false;
     // Apply descending (by match start) so earlier splices don't shift not-yet-applied matches' node indices.
     for (_, _, target_nodes, bindings) in matches.into_iter().rev() {
+        // Nodes restored inside this rule application are already pre-rule material, not subrule outputs to un-apply again.
+        if target_nodes.iter().any(|&n| ms.nodes[n].restored_by != 0) {
+            continue;
+        }
         // Resolve RHS alpha-variable bindings onto the reconstructed LHS before unioning or inserting it.
         let mut resolved_lhs = lhs_template.clone();
         for (node, vars) in resolved_lhs.iter_mut().zip(&lhs_vars) {
@@ -666,7 +702,8 @@ pub(super) fn ana_narrow_general(
                     .filter(|&node| ms.nodes[node].unresolved_variables.is_empty())
                 {
                     target_segments.next();
-                    union_narrowing_node(g, table, &mut ms.nodes[target_node], &lhs_node);
+                    applied |=
+                        union_narrowing_node(g, table, &mut ms.nodes[target_node], &lhs_node);
                     continue;
                 }
             }
@@ -674,16 +711,32 @@ pub(super) fn ana_narrow_general(
             leftovers.push(lhs_node);
         }
         for target_node in target_segments {
-            ms.nodes[target_node].optional = true;
+            if !ms.nodes[target_node].optional {
+                ms.nodes[target_node].optional = true;
+                applied = true;
+            }
         }
         let insert_at = *target_nodes.last().unwrap() + 1;
-        ms.nodes.splice(insert_at..insert_at, leftovers);
+        if !leftovers.is_empty()
+            && !(prior_sr && leftovers_present(&ms.nodes, insert_at, sr_id, &leftovers))
+        {
+            for node in &mut leftovers {
+                node.restored_by = sr_id;
+            }
+            ms.nodes.splice(insert_at..insert_at, leftovers);
+            applied = true;
+        }
     }
-    true
+    applied
 }
 
-/// Unions a resolved LHS Segment into a captured RHS Segment: lane-wise OR, and StrRep union unless either side is unrestricted, as `FeatureStruct.Union` drops a missing key.
-fn union_narrowing_node(g: &Grammar, table: &CharDefTable, target: &mut MutNode, lhs: &MutNode) {
+/// Unions a resolved LHS Segment into a captured RHS Segment: lane-wise OR, and StrRep union unless either side is unrestricted, as `FeatureStruct.Union` drops a missing key. Returns `true` only when `target` changes.
+fn union_narrowing_node(
+    g: &Grammar,
+    table: &CharDefTable,
+    target: &mut MutNode,
+    lhs: &MutNode,
+) -> bool {
     debug_assert_eq!(target.kind, NodeKind::Segment);
     debug_assert_eq!(lhs.kind, NodeKind::Segment);
     debug_assert_eq!(
@@ -691,6 +744,7 @@ fn union_narrowing_node(g: &Grammar, table: &CharDefTable, target: &mut MutNode,
         lhs.lanes.len(),
         "narrowing union nodes must use the same feature-lane width"
     );
+    let mut changed = false;
     let target_has_strrep =
         target.char_def != pg_shape::NO_CHAR_DEF || matches!(&target.cd_set, CdSet::Members(_));
     let lhs_has_strrep = lhs.char_def != pg_shape::NO_CHAR_DEF;
@@ -701,27 +755,45 @@ fn union_narrowing_node(g: &Grammar, table: &CharDefTable, target: &mut MutNode,
         let lhs_present = lhs.lanes[f] != mask || lhs.is_explicit_full(f);
         let target_present = before != mask || target.is_explicit_full(f);
         target.lanes[f] |= lhs.lanes[f];
+        changed |= target.lanes[f] != before;
         if f < g.phon_features.len() && target.lanes[f] == mask {
             if !lhs_present || !target_present {
+                let len_before = target.generated_full.len();
                 target
                     .generated_full
                     .retain(|&feature| feature as usize != f);
+                changed |= target.generated_full.len() != len_before;
             } else if (before != mask || lhs.generated_full.contains(&(f as u32)))
                 && !target.generated_full.contains(&(f as u32))
             {
                 target.generated_full.push(f as u32);
+                changed = true;
             }
         }
     }
 
     if target_has_strrep && lhs_has_strrep {
+        let membership = pg_grammar_model::membership::width(&g.phon_features) - 1;
+        let lane_before = target.lanes[membership];
+        let strrep_changed = if target.char_def != pg_shape::NO_CHAR_DEF {
+            true
+        } else if let CdSet::Members(bits) = &target.cd_set {
+            !bits.contains(lhs.char_def)
+        } else {
+            false
+        };
         target.add_strrep(g, table, lhs.char_def);
+        changed |= strrep_changed || target.lanes[membership] != lane_before;
     } else {
+        let prev_char_def = target.char_def;
+        let prev_unrestricted = matches!(&target.cd_set, CdSet::Unrestricted);
         target.char_def = pg_shape::NO_CHAR_DEF;
         if !target.pinned {
             target.cd_set = CdSet::Unrestricted;
         }
+        changed |= prev_char_def != pg_shape::NO_CHAR_DEF || (!target.pinned && !prev_unrestricted);
     }
+    changed
 }
 
 // Epenthesis (LHS empty).
