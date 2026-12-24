@@ -18,6 +18,40 @@ const cache =
 
 const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
 
+// Retries 429, 5xx, and network errors up to TRIES times using Retry-After (clamped to RETRY_AFTER_MAX_MS) or WAITS_MS.
+const TRIES = 5;
+const WAITS_MS = [2000, 5000, 15000, 30000];
+const RETRY_AFTER_MAX_MS = 60000;
+
+function retryAfterMs(res) {
+  const h = res.headers.get("retry-after");
+  if (h === null) return undefined;
+  const ms = /^\s*\d+\s*$/.test(h) ? Number(h) * 1000 : Date.parse(h) - Date.now();
+  return Number.isFinite(ms) && ms >= 0 ? Math.min(ms, RETRY_AFTER_MAX_MS) : undefined;
+}
+
+async function fetchBytes(url) {
+  for (let attempt = 1; ; attempt++) {
+    let why;
+    let retry = true;
+    let retryAfter;
+    try {
+      const res = await fetch(url);
+      if (res.ok) return Buffer.from(await res.arrayBuffer());
+      why = `HTTP ${res.status}`;
+      retry = res.status === 429 || (res.status >= 500 && res.status <= 599);
+      retryAfter = retryAfterMs(res);
+    } catch (e) {
+      why = `network error: ${e.message}`;
+    }
+    if (!retry) throw new Error(`${url}: ${why}`);
+    if (attempt === TRIES) throw new Error(`${url}: ${why} on each of ${TRIES} tries`);
+    const wait = retryAfter ?? WAITS_MS[attempt - 1];
+    console.error(`${url}: ${why}; try ${attempt + 1} of ${TRIES} in ${wait / 1000} s`);
+    await new Promise((r) => setTimeout(r, wait));
+  }
+}
+
 /** Layout id `fr-windows-azerty` is platform `windows`, file `fr-t-k0-windows-azerty.xml`. */
 function fileOf(id) {
   const m = /^(.+?)-(windows|osx)(-.+)?$/.exec(id);
@@ -34,9 +68,7 @@ async function source(id) {
   let bytes = fs.existsSync(local) ? fs.readFileSync(local) : undefined;
   if (!bytes || sha(bytes) !== want) {
     const url = `${pins.urlBase}${platform}/${file}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-    bytes = Buffer.from(await res.arrayBuffer());
+    bytes = await fetchBytes(url);
     if (sha(bytes) !== want) throw new Error(`${url}: sha256 ${sha(bytes)} is not the pinned ${want}`);
     fs.mkdirSync(cache, { recursive: true });
     fs.writeFileSync(local, bytes);

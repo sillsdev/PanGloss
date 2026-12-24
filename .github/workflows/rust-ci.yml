@@ -320,6 +320,12 @@ jobs:
       - name: Shipped wasm passes the smoke and stays within its brotli size budget
         working-directory: rust
         run: bash tools/wasm-size-budget.sh check
+      # Restores the pinned CLDR files warmed on main by cache-warm.yml; on a miss gen-keyboard-layouts.js fetches them (#1702).
+      - name: Restore the pinned CLDR keyboard files
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/pangloss/cldr-keyboards
+          key: cldr-keyboards-${{ hashFiles('rust/crates/pg-keyboard/data/cldr-pins.json') }}
       # The embedded keyboard layouts must reproduce from the pinned CLDR release-42 files (#1052).
       - name: Keyboard layout data reproduces from the pinned CLDR files
         working-directory: rust
