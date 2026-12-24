@@ -43,7 +43,7 @@ If startup fails, it prints one `{"type":"fatal","code":...,"message":...}` line
 Send one JSON object per line (max 1,048,576 bytes, non-empty `id` and `op`). Request-level failures return `{"id":...,"type":"error","code":...,"message":...}` and keep the process alive.
 
 - **Staged `suggest` (`partial` frames):** Include `"firstAnswerMs"` (e.g. from `ready.suggestStaging`) alongside `"timeoutMs"`. A timer thread emits `{"id":"...","type":"partial","op":"suggest","stage":1,...}` at `firstAnswerMs` if the search is still running, followed by `{"id":"...","type":"result","op":"suggest","stage":2,...}`. Always replace the partial list with the final `result`—never append.
-- **Cancellation:** Send `{"id":"c1","op":"cancel","target":"<in-flight id>"}`. The stdin reader answers it immediately with `state` (`"running"`, `"pending"`, or `"finished"`), and a running target stops with `stopReason: "cancelled"`.
+- **Cancellation:** Send `{"id":"c1","op":"cancel","target":"<in-flight id>"}`. The stdin reader answers it immediately with `state` (`"running"`, `"pending"`, or `"finished"`), and a running target stops with `stopReason: "cancelled"` (`classificationMatrix` says it in `matrix.truncationReason`).
 - **Shutdown:** Send `{"id":"end","op":"shutdown"}` (answers `{"id":"end","type":"bye"}` and exits `0`), or close `stdin` to drain queued requests and exit `0`.
 
 Full wire contract and TypeScript definitions: [`formats/serve-protocol.md`](formats/serve-protocol.md), [`formats/pangloss-service.schema.json`](formats/pangloss-service.schema.json), and [`packages/service-types/index.d.ts`](../packages/service-types/index.d.ts).
@@ -96,7 +96,7 @@ void    hc_service_free(HcServiceHandle service);
 ### Threading, cancellation and limits
 
 - **Thread safety:** `HcGrammarHandle` and `HcServiceHandle` are `Send + Sync`. Concurrent `hc_service_call` calls from multiple threads on the same `HcServiceHandle` are supported.
-- **Cancellation:** From another thread, call `hc_service_call` with `{"id":"stop","op":"cancel","target":"<in-flight id>"}`. It returns immediately, and the target call finishes with `stopReason: "cancelled"`.
+- **Cancellation:** From another thread, call `hc_service_call` with `{"id":"stop","op":"cancel","target":"<in-flight id>"}`. It returns immediately, and the target call finishes with `stopReason: "cancelled"` (`classificationMatrix` says it in `matrix.truncationReason`).
 - **Feature limits:** `hc_grammar_load` accepts HermitCrab XML only (no `.fwdata` importer or Hunspell `--dictionary` packs). `screen` and `keyboardCostTable` are not offered (`unknown_op`): a screen build would run inside one call, past its `timeoutMs` and out of reach of `cancel`, so `suggest` and `classify` answer as with no screen.
 - **User words:** a host adds a user's words through `hc_service_call` only: the `lexicon` op (added stems; the host keeps the LexiconDocument and sends the whole of it) and the `wordLists` op (accepted and ignored words). See [ADR 0030](adr/0030-user-words-enter-through-the-service-only.md).
 - **Structured analyses:** `{"id":"1","op":"parse","word":"w","verdict":true}` answers `verdict`, with each analysis in `verdict.structured`; `{"id":"2","op":"generate","analysis":{"revision":verdict.revision,"analysis":verdict.structured[0]}}` answers its `words`. See [serve-protocol.md](formats/serve-protocol.md).

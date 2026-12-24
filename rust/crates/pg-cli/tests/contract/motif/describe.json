@@ -1536,7 +1536,8 @@
                   "internal"
                 ],
                 "refusals": [
-                  "unknown_form"
+                  "unknown_form",
+                  "invalid_classification_matrix"
                 ],
                 "request": [
                   "matrix",
@@ -1552,7 +1553,9 @@
                   "remaining",
                   "next",
                   "useful",
-                  "exhaustive"
+                  "exhaustive",
+                  "complete",
+                  "stopReason"
                 ]
               },
               "classificationMatrix": {
@@ -1573,7 +1576,7 @@
                   "grammarId"
                 ],
                 "requestFields": {
-                  "budgets": "{maxForms, maxDerivations, maxCandidates, maxSteps, maxTimeMs}, all five or none; maxForms is at most 128",
+                  "budgets": "{maxForms, maxDerivations, maxCandidates, maxSteps, maxTimeMs}, all five or none; maxForms is at most 128, and the others are lowered to 262144, 262144, 4194304 and 60000",
                   "known": "{posId, features: [{featureId, valueIds}], mprIds}: facts that rule classes out; omit for none",
                   "stem": "the unknown stem"
                 },

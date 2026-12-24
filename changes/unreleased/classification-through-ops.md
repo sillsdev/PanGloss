@@ -10,3 +10,6 @@ breaking: true
   - `hc_classification_guide_selection_json` and `finalSelection()`: `signatures` is the answer's `remaining`, and `exhaustive` its `exhaustive`.
   - `matrix()`: the host holds it.
   - Every request needs an `id`, different from the `id` of every other request then running on any service that shares the grammar handle.
+  - A refused answer must be taken out of the list: the old `answer()` left the guide unchanged, but a bad answer kept in the list fails every later request.
+  - `invalid_shape` and `invalid_classification_budget` are now `error` answers with `code: "bad_request"` and that word in `reason`.
+  - The browser `call` returns the response as a JSON string, where the removed methods returned objects.

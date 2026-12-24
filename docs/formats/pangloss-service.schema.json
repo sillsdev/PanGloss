@@ -1237,6 +1237,10 @@
     "ClassificationGuideAnswer": {
       "description": "Where the guide stands after the answers given.",
       "properties": {
+        "complete": {
+          "description": "`false` when a cancel or the deadline stopped the request: the other lists are then empty and say nothing.",
+          "type": "boolean"
+        },
         "exhaustive": {
           "description": "The matrix's `exhaustive`: false means a budget stopped it, so `remaining` may miss a class.",
           "type": "boolean"
@@ -1259,6 +1263,16 @@
           },
           "type": "array"
         },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "useful": {
           "description": "Every unanswered form that would.",
           "items": {
@@ -1270,7 +1284,8 @@
       "required": [
         "remaining",
         "useful",
-        "exhaustive"
+        "exhaustive",
+        "complete"
       ],
       "type": "object"
     },
@@ -9824,14 +9839,23 @@
       "type": "object"
     },
     "TruncationReason": {
-      "enum": [
-        "formLimit",
-        "derivationLimit",
-        "candidateLimit",
-        "stepLimit",
-        "timeLimit"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "formLimit",
+            "derivationLimit",
+            "candidateLimit",
+            "stepLimit",
+            "timeLimit"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "cancelled",
+          "description": "The caller cancelled the request.",
+          "type": "string"
+        }
+      ]
     },
     "UnicodeNormalizationPolicy": {
       "description": "Unicode normalization applied to tokens before equivalence rewriting.",

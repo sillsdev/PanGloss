@@ -9,6 +9,8 @@ mod build_script_worktree;
 mod check;
 #[path = "../check_sentence_lid.rs"]
 mod check_sentence_lid;
+#[path = "../classification.rs"]
+mod classification;
 #[path = "../classify.rs"]
 mod classify;
 #[path = "../dependency_graph.rs"]

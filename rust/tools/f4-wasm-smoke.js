@@ -188,7 +188,7 @@ try {
     derivations: [[{id: "rule-pl", label: "plural"}]]}]}];
   const guide = (answers) => JSON.parse(runtime.call(JSON.stringify(
     {id: "guide", op: "classificationGuide", matrix: guideMatrix, answers})));
-  const state = ({remaining, next, useful, exhaustive}) => ({remaining, next, useful, exhaustive});
+  const state = ({remaining, next, useful, exhaustive, complete, stopReason}) => ({remaining, next, useful, exhaustive, complete, stopReason});
   const refused = guide([{formId: "missing", judgment: "yes"}]);
   const guideResult = {initial: state(guide([])), answered: state(guide([{formId: "form-1", judgment: "yes"}])),
     invalidAnswer: {message: refused.message, reason: refused.reason, formId: refused.formId}};

@@ -4,6 +4,7 @@ use pg_lexicon::{
     ClassificationBudgets, ClassificationGuide, ClassificationMatrix, ClassificationRequest,
     DiagnosticForm, Judgment, KnownFacts, SignatureId,
 };
+use pg_lexicon::{TruncationReason, MAX_FORMS};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -34,7 +35,7 @@ impl ServiceOp for ClassificationMatrixRequest {
             "requestFields": {
                 "stem": "the unknown stem",
                 "known": "{posId, features: [{featureId, valueIds}], mprIds}: facts that rule classes out; omit for none",
-                "budgets": "{maxForms, maxDerivations, maxCandidates, maxSteps, maxTimeMs}, all five or none; maxForms is at most 128"
+                "budgets": "{maxForms, maxDerivations, maxCandidates, maxSteps, maxTimeMs}, all five or none; maxForms is at most 128, and the others are lowered to 262144, 262144, 4194304 and 60000"
             },
             "resultFields": ["matrix"],
             "refusals": ["invalid_shape", "invalid_classification_budget"],
@@ -57,8 +58,19 @@ impl ServiceOp for ClassificationMatrixRequest {
             known: self.known.unwrap_or_default(),
             budgets: self.budgets.unwrap_or_default(),
         };
-        let matrix = pg_lexicon::classify(session.grammar_arc_of(slot), lexicon.catalog(), request)
-            .map_err(refused)?;
+        let stop = || {
+            bounds.stop_now(0).map(|reason| match reason {
+                crate::StopReason::Cancelled => TruncationReason::Cancelled,
+                _ => TruncationReason::TimeLimit,
+            })
+        };
+        let matrix = pg_lexicon::classify_until(
+            session.grammar_arc_of(slot),
+            lexicon.catalog(),
+            request,
+            &stop,
+        )
+        .map_err(refused)?;
         Ok((
             slot,
             AnswerBody::ClassificationMatrix(Box::new(ClassificationMatrixAnswer { matrix })),
@@ -87,8 +99,8 @@ impl ServiceOp for ClassificationGuideRequest {
                 "matrix": "the matrix member of a classificationMatrix answer, unchanged",
                 "answers": "[{formId, judgment}] in the order given, judgment yes, no or unknown; a later answer on a form replaces the earlier one; drop the last to undo"
             },
-            "resultFields": ["remaining", "next", "useful", "exhaustive"],
-            "refusals": ["unknown_form"],
+            "resultFields": ["remaining", "next", "useful", "exhaustive", "complete", "stopReason"],
+            "refusals": ["unknown_form", "invalid_classification_matrix"],
             "errorCodes": Self::ERROR_CODES,
         }))
     }
@@ -100,31 +112,47 @@ impl ServiceOp for ClassificationGuideRequest {
     ) -> Result<(usize, AnswerBody), ErrorBody> {
         refuse_bounds(bounds)?;
         let slot = session.resolve_grammar(self.language.as_deref(), self.grammar_id.as_deref())?;
+        if self.matrix.forms.len() > MAX_FORMS {
+            return Err(refused(pg_lexicon::StructuredError {
+                code: "invalid_classification_matrix".into(),
+                message: format!("a matrix holds at most {MAX_FORMS} forms"),
+                details: Value::Null,
+            }));
+        }
         let exhaustive = self.matrix.exhaustive;
         let mut guide = ClassificationGuide::new(self.matrix);
         for answer in &self.answers {
+            if bounds.stop_now(0).is_some() {
+                break;
+            }
             guide
                 .answer(&answer.form_id, answer.judgment)
                 .map_err(refused)?;
         }
+        let standing = guide.standing(&|| bounds.stop_now(0).is_some());
+        let stop_reason = bounds.stop_now(0);
+        let complete = stop_reason.is_none() && standing.is_some();
+        let standing = standing.filter(|_| complete).unwrap_or_default();
         Ok((
             slot,
             AnswerBody::ClassificationGuide(Box::new(ClassificationGuideAnswer {
-                remaining: guide.remaining_signatures(),
-                next: guide.next_form(),
-                useful: guide.all_useful_forms(),
+                remaining: standing.remaining,
+                next: standing.next,
+                useful: standing.useful,
                 exhaustive,
+                complete,
+                stop_reason,
             })),
         ))
     }
 }
 
-/// Both ops are bounded by the matrix's own `budgets`, so a request bound would not act.
+/// The search is sized by `budgets`, so a request's work or memory bound would not act.
 fn refuse_bounds(bounds: &Bounds) -> Result<(), ErrorBody> {
-    if bounds.names_a_bound() {
+    if bounds.requested_work().is_some() || bounds.mem_bytes().is_some() {
         return Err(ErrorBody::new(
             ErrorCode::BadRequest,
-            "classification takes no \"maxWork\", \"wordTimeoutMs\" or \"maxMemMib\"",
+            "classification takes no \"maxWork\" or \"maxMemMib\"",
         ));
     }
     Ok(())
@@ -219,4 +247,8 @@ pub struct ClassificationGuideAnswer {
     pub useful: Vec<DiagnosticForm>,
     /// The matrix's `exhaustive`: false means a budget stopped it, so `remaining` may miss a class.
     pub exhaustive: bool,
+    /// `false` when a cancel or the deadline stopped the request: the other lists are then empty and say nothing.
+    pub complete: bool,
+    #[serde(rename = "stopReason")]
+    pub stop_reason: Option<crate::StopReason>,
 }
