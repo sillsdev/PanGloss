@@ -214,8 +214,8 @@ impl RuleCache {
     }
 
     /// Whether a parse that uses the deletion filter (`tails`) holds one star per gap.
-    pub(crate) fn star_sets(&self, _tails: bool) -> StarSets {
-        StarSets::decide(false)
+    pub(crate) fn star_sets(&self, tails: bool) -> StarSets {
+        StarSets::decide(tails && self.deletion_tails.acts())
     }
 
     /// Whether roots from outside the grammar, which hold the segments `held`, leave every deletion's tail test true.

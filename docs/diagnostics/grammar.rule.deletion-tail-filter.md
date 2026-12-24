@@ -6,7 +6,7 @@ Level: **info**
 
 ## Explanation
 
-When PanGloss analyses a word it must undo every deletion rule. For a rule that deletes a segment found only in suffixes, it can restore the segment only where the rest of the word can follow it, which saves work. The description says which rules this applies to, or which condition stops it: an affix, root, compound or earlier rule that the test does not follow, a rule that takes several segments at once, a root or prefix that holds the segment, two deleted segments that can stand in the same place, a rule that turns another segment into a deleted one, a rule that looks across a repeated part holding segments it changes, or a test over its size limit. A supplied root holding such a segment switches the filter off for that session.
+When PanGloss analyses a word it must undo every deletion rule. For a rule that deletes a segment found only in suffixes, it can restore the segment only where the rest of the word can follow it, which saves work. The description says which rules this applies to, or which condition stops it: an affix, root, compound or earlier rule that the test does not follow, a rule that takes several segments at once, a root or prefix that holds the segment, two deleted segments that can stand in the same place, a rule that turns another segment into a deleted one, a rule that looks across a repeated part holding segments it changes, or a test over its size limit. A supplied root holding such a segment switches the filter off for that session. Where the filter acts, the restored segments of one gap are also held together as one set of sounds.
 
 ## What to do
 

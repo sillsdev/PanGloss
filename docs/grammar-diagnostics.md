@@ -221,6 +221,11 @@ found by testing and are not proved. It acts only if all of these hold, read fro
   a repeated part that can hold segments the rule changes. In both shapes PanGloss has read words only because undoing the deletion
   everywhere left an optional segment in a helpful place.
 
+Where the filter acts, PanGloss also keeps one restored-segment node in each gap between sounds, holding the set of
+sounds any deletion rule can put there, in place of one node for each rule. It then skips HermitCrab's pruning of
+redundant restorations, which the one node makes unnecessary. A grammar the filter does not act on is parsed as if
+neither change existed.
+
 A grammar with a rule failing the last two conditions has the filter off altogether.
 
 A supplied root that holds such a segment turns the filter off for that session; the diagnostic describes the grammar without supplied roots.
