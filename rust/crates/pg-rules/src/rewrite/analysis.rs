@@ -97,7 +97,7 @@ impl Matchers<'_> {
     }
 }
 
-/// Un-apply the subrules of `rule` to `ms` and return whether any did. `observe` is told each subrule's index, whether it un-applied, and the shape after it.
+/// Un-apply the subrules of `rule` to `ms` in rounds, telling `observe` each subrule run (in a later round, each that did), and return whether any did.
 fn unapply_subrules(
     g: &Grammar,
     table: &CharDefTable,
@@ -115,9 +115,17 @@ fn unapply_subrules(
                 .bound(g, table, rule, i, prune)
                 .is_some_and(|b| b.feeds_itself)
         });
+    // One subrule's target or environment can need what a later one puts back, so while a round adds something up to one more round per subrule runs.
+    let mut later_rounds = 0;
+    let mut changed = vec![false; rule.subrules.len()];
     loop {
         let mut again = false;
+        let mut added = false;
         for (i, sr) in rule.subrules.iter().enumerate() {
+            // Restoring or inserting again would add another copy each round.
+            if later_rounds > 0 && changed[i] && !matches!(classify(rule, sr), Kind::Feature) {
+                continue;
+            }
             if !pg_fst::work::consume() {
                 break;
             }
@@ -194,12 +202,20 @@ fn unapply_subrules(
                 }
             });
             applied |= did;
+            added |= did;
+            changed[i] |= did;
             again |= did && repeat && matches!(classify(rule, sr), Kind::Narrow);
-            observe(i, did, ms);
+            if did || later_rounds == 0 {
+                observe(i, did, ms);
+            }
         }
-        if !again {
+        if again && later_rounds == 0 {
+            continue;
+        }
+        if !added || rule.subrules.len() < 2 || later_rounds == rule.subrules.len() {
             break;
         }
+        later_rounds += 1;
     }
     applied
 }

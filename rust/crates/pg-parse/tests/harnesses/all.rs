@@ -153,6 +153,8 @@ mod shadowed_allomorphs_gate;
 mod slot_clitic_multiple_application;
 #[path = "../stats_collector_gate.rs"]
 mod stats_collector_gate;
+#[path = "../subrule_rounds.rs"]
+mod subrule_rounds;
 #[path = "../supplied_overlay.rs"]
 mod supplied_overlay;
 #[path = "../trace_gate.rs"]

@@ -38,6 +38,7 @@ See `README.md` for the full status table and the kind definitions.
 | `CharacterDefinitionTable.cs` (`Add`) | 136 |
 | `AnalysisCompoundingRule.cs` (`Apply`, lines 61-66); `SynthesisCompoundingRule.cs` (`Apply`) | 143 |
 | `Morpher.cs` (`GenerateWords`); `Word.cs` (`MorphologicalRuleApplied`, `ValueEquals`) | 145 |
+| `AnalysisRewriteRule.cs` (`Apply`) | 147 |
 
 ## By Rust module
 
@@ -70,6 +71,7 @@ See `README.md` for the full status table and the kind definitions.
 | `pg-rules/src/metathesis.rs` (`synthesize_with_permutation`); `pg-rules/src/word.rs` (`reorder_morphs`) | 133 |
 | `pg-rules/src/word.rs` (`WordKey`); `pg-parse/src/morpher.rs` (`dedup_key`) | 134 |
 | `pg-rules/src/stratum/synthesis_slots.rs` (`guided_synth`); `pg-rules/src/word.rs` (`WordKey`, `non_heads_mut`) | 145 |
+| `pg-rules/src/rewrite/analysis.rs` (`unapply_subrules`) | 147 |
 | `pg-fwdata/src/parser_params.rs` (`HC/AffixRules`); `pg-grammar/src/compile/affixes.rs` (`max_apps` lookup) | 135 |
 | `pg-grammar/src/compile/chardef.rs` (`build_raw`) | 136 |
 | `pg-grammar/src/compile/strata.rs` (`create`) | 120 |
@@ -98,6 +100,7 @@ See `README.md` for the full status table and the kind definitions.
 | `pg-grammar/tests/affix_max_applications.rs`; suite `affix-multiple-application` | 135 |
 | `pg-grammar/src/compile/tests.rs` (`duplicate_phoneme_and_boundary_representations_*`) | 136 |
 | `pg-parse/tests/compound_member_features.rs` (`generation_keeps_rules_that_differ_only_in_output`, `generation_keeps_nested_rules_that_differ_only_in_output`); suite `edge-cases/fieldworks-compound-rules` (`ParseWord` guard only) | 145 |
+| `pg-parse/tests/subrule_rounds.rs` | 147 |
 
 ## Provisional-definition seams
 
