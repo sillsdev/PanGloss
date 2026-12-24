@@ -26,6 +26,15 @@ struct Delta {
     base: u32,
 }
 
+impl Stored {
+    fn alternatives(&self) -> &Alternatives {
+        match self {
+            Stored::Delta(delta) => &delta.alternatives,
+            Stored::Whole(w) => &w.alternatives,
+        }
+    }
+}
+
 /// A `WordKey`-deduped set of stratum output words in first-insertion order, each stored against the input of the analysis that made it.
 pub struct Canonicals {
     /// The inputs the stored words are differences from: one for each analysis whose words the set took.
@@ -200,7 +209,7 @@ impl Canonicals {
         (0..self.words.len()).map(|at| self.rest(at).stratum)
     }
 
-    /// Adds the words of `other`, the set of one analysis, whose key this set does not hold, in `other`'s order; the first word wins a key. With `merge_phonological_rules`, a word whose key is held adds its applied phonological rules to the held word's.
+    /// Adds the words of `other`, the set of one analysis, in `other`'s order; the first word wins a key, and a later word that stands for more than one analysis is kept as its alternative. With `merge_phonological_rules`, a word whose key is held adds its applied phonological rules to the held word's.
     pub fn absorb(&mut self, other: Canonicals, merge_phonological_rules: bool) {
         self.absorb_impl(other, merge_phonological_rules, None);
     }
@@ -246,14 +255,22 @@ impl Canonicals {
                     if let Some(recorder) = recorder {
                         recorder.merged(&self.to_word(&stored), self.trace_at(at), true);
                     }
-                    // The dropped word is held no more, so its charge goes back.
+                    let rules = merge_phonological_rules
+                        .then(|| fields.rest.applied_phonological_rules().to_vec());
+                    // Equal keys do not make equal expansions: the words merged into this one, or into an input it came from, are read only through it.
+                    let folded = !stored.alternatives().is_empty()
+                        || fields.rest.source.as_deref().is_some_and(fans_out);
+                    // The word leaves this set's words, so its charge goes back; folding charges it anew.
                     if self.memory.metered() {
                         let dropped =
                             crate::word::bytes::retained_word_bytes(&self.to_word(&stored));
                         self.memory.release(dropped);
                     }
-                    if merge_phonological_rules {
-                        let rules = fields.rest.applied_phonological_rules().to_vec();
+                    if folded {
+                        let word = self.to_word(&stored);
+                        self.fold_alternative(at, word);
+                    }
+                    if let Some(rules) = rules {
                         self.merge_phonological_rules(at, &rules);
                     }
                 }
@@ -292,6 +309,11 @@ impl Canonicals {
             }
         }
     }
+}
+
+/// Whether `w` stands for more than one analysis: words were merged into it or into an input it came from.
+fn fans_out(w: &Word) -> bool {
+    !w.alternatives.is_empty() || w.source.as_deref().is_some_and(fans_out)
 }
 
 #[cfg(test)]
