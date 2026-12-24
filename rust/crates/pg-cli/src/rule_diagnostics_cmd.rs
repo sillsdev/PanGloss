@@ -29,12 +29,9 @@ fn format_findings(
         if !seen.insert(finding.rule_id.clone()) {
             continue;
         }
+        let rule_id = finding.rule_id.replace(['\t', '\r', '\n'], " ");
         let message = finding.warning.message.replace(['\t', '\r', '\n'], " ");
-        let _ = writeln!(
-            out,
-            "{}\twarning\t{}\t{message}",
-            finding.rule_id, finding.shape
-        );
+        let _ = writeln!(out, "{rule_id}\twarning\t{}\t{message}", finding.shape);
     }
 }
 
@@ -60,7 +57,7 @@ mod tests {
                 finding("prOne", "insert-many", &format!("a\tb\nc\r {REQUEST_URL}")),
                 finding("prOne", "insert-many", "duplicate subrule"),
                 finding(
-                    "prTwo",
+                    "pr\tTwo\n",
                     "change-many-overlap",
                     &format!("alt {REQUEST_URL}"),
                 ),
@@ -75,7 +72,11 @@ mod tests {
         assert_eq!(cols[2], "insert-many");
         assert!(cols[3].contains(REQUEST_URL));
         assert!(!cols[3].contains(['\t', '\r', '\n']));
-        assert!(lines[1].starts_with("prTwo\twarning\tchange-many-overlap\t"));
+        let cols2: Vec<&str> = lines[1].split('\t').collect();
+        assert_eq!(cols2.len(), 4);
+        assert_eq!(cols2[0], "pr Two ");
+        assert_eq!(cols2[1], "warning");
+        assert_eq!(cols2[2], "change-many-overlap");
     }
 
     #[test]

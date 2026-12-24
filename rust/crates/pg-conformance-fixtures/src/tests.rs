@@ -1243,16 +1243,46 @@ fn a_malformed_or_duplicate_reference_defect_row_is_refused() {
 }
 
 #[test]
-fn wont_fix_marker_is_parsed_only_with_github_url() {
+fn wont_fix_marker_is_parsed_only_with_matching_issue_comment_url() {
     let yaml = r#"
 version: 1
 exceptions:
   - case: c/x
-    word: wf
+    word: wf_valid
     kind: reference-defect
     ref: "sillsdev/machine#727"
     reason: "Declined rule. Won't fix: https://github.com/sillsdev/machine/issues/727#issuecomment-123"
     intended: "R0|wf"
+  - case: c/x
+    word: wf_period
+    kind: reference-defect
+    ref: "sillsdev/machine#727"
+    reason: "Won't fix: https://github.com/sillsdev/machine/issues/727#issuecomment-123."
+    intended: "R0|wf"
+  - case: c/x
+    word: bare_url
+    kind: reference-defect
+    ref: "sillsdev/machine#727"
+    reason: "Won't fix: https://github.com/"
+    intended: "no parse"
+  - case: c/x
+    word: wrong_issue
+    kind: reference-defect
+    ref: "sillsdev/machine#727"
+    reason: "Won't fix: https://github.com/sillsdev/machine/issues/728#issuecomment-123"
+    intended: "no parse"
+  - case: c/x
+    word: pr_url
+    kind: reference-defect
+    ref: "sillsdev/machine#727"
+    reason: "Won't fix: https://github.com/sillsdev/machine/pull/727#issuecomment-123"
+    intended: "no parse"
+  - case: c/x
+    word: trailing_slash
+    kind: reference-defect
+    ref: "sillsdev/machine#727"
+    reason: "Won't fix: https://github.com/sillsdev/machine/issues/727#issuecomment-123/extra"
+    intended: "no parse"
   - case: c/x
     word: normal
     kind: reference-defect
@@ -1261,8 +1291,19 @@ exceptions:
     intended: "no parse"
 "#;
     let rows = parse_reference_defect_rows(yaml).unwrap();
-    assert!(rows[0].wont_fix);
-    assert!(!rows[1].wont_fix);
+    let got: Vec<(&str, bool)> = rows.iter().map(|r| (r.word.as_str(), r.wont_fix)).collect();
+    assert_eq!(
+        got,
+        [
+            ("wf_valid", true),
+            ("wf_period", true),
+            ("bare_url", false),
+            ("wrong_issue", false),
+            ("pr_url", false),
+            ("trailing_slash", false),
+            ("normal", false),
+        ]
+    );
 }
 
 #[test]

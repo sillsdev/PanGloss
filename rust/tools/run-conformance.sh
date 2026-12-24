@@ -105,9 +105,9 @@ dotnet run --no-build --project "$conformance_project" -- \
 driver_exit="${PIPESTATUS[0]}"
 set -e
 
-if [ "$driver_exit" = "2" ]; then
-  # 2 is a harness error -- nothing for the known-divergences filter or declined-rules check to do.
-  exit 2
+if [ "$driver_exit" != "0" ] && [ "$driver_exit" != "1" ]; then
+  # Pass through harness errors (2) and crashes/signals (e.g. 127, 134, 137, 139, 143).
+  exit "$driver_exit"
 fi
 
 if [ "$driver_exit" = "1" ]; then
@@ -134,5 +134,5 @@ fi
 
 if [ -z "$tree" ]; then
   echo "[run-conformance] checking declined rules (compare_declined.py)..." >&2
-  python3 "$conformance_dir/scripts/compare_declined.py" --capabilities phonology "$pangloss_bin"
+  python3 "$conformance_dir/scripts/compare_declined.py" --capabilities phonology -- "$pangloss_bin"
 fi
