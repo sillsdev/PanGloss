@@ -7,7 +7,7 @@ name: Cache warm
 #
 # The same run also saves two sccache directories (workspace crates, keyed by content): the pg-cli build for
 # conformance (`sccache-conformance`, Linux) and the Windows dev build (`windows-release`), pruning the older ones so they cannot crowd the rust-cache entries out of the
-# repository's 10 GB cache budget. It runs when the dependency inputs change on main, daily (an entry unused for 7 days is evicted), and on demand.
+# repository's 10 GB cache budget, plus the pinned CLDR keyboard XML files (`cldr-keyboards`). It runs when the dependency inputs change on main, daily (an entry unused for 7 days is evicted), and on demand.
 # Keep each job's build commands equal to the matching Rust CI job's; the shared-key names are the contract.
 on:
   push:
@@ -19,6 +19,7 @@ on:
       - rust-toolchain
       - rust-toolchain.toml
       - .cargo/**
+      - rust/crates/pg-keyboard/data/cldr-pins.json
       - .github/workflows/cache-warm.yml
       - .github/actions/sccache/**
       - .github/actions/rust-toolchain/**
@@ -202,3 +203,29 @@ jobs:
             while IFS= read -r key; do
               if [[ "$key" != "$KEEP" ]]; then gh cache delete -R "${{ github.repository }}" "$key"; fi
             done
+
+  cldr-keyboards:
+    name: warm CLDR keyboard cache
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Restore existing CLDR keyboard cache
+        id: cldr-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/pangloss/cldr-keyboards
+          key: cldr-keyboards-${{ hashFiles('rust/crates/pg-keyboard/data/cldr-pins.json') }}
+      - name: Populate and verify pinned CLDR keyboard files
+        if: ${{ steps.cldr-cache.outputs.cache-hit != 'true' }}
+        working-directory: rust
+        run: node tools/gen-keyboard-layouts.js --check
+      - name: Save the CLDR keyboard cache
+        if: ${{ github.ref == 'refs/heads/main' && success() && steps.cldr-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/pangloss/cldr-keyboards
+          key: cldr-keyboards-${{ hashFiles('rust/crates/pg-keyboard/data/cldr-pins.json') }}
