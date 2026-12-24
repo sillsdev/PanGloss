@@ -597,17 +597,18 @@ Which grammatical class does an unknown stem belong to? `classificationMatrix` d
 
 `{"id":"1","op":"classificationMatrix","stem":"w","known":{"posId":null,"features":[],"mprIds":[]},"budgets":{"maxForms":128,"maxDerivations":16384,"maxCandidates":65536,"maxSteps":65536,"maxTimeMs":2000}}`
 
-- `known` and `budgets` are optional; each given must be whole. The defaults are the ones shown, and `maxForms` is at most 128.
-- The answer is `{matrix}`: `{stem, candidates, forms, exhaustive, truncationReason}`. A matrix a budget stopped has `exhaustive: false`.
+- `known` and `budgets` are optional; each given must be whole. The defaults are the ones shown. `maxForms` over 128 is refused; `maxDerivations` and `maxCandidates` over 262144, `maxSteps` over 4194304 and `maxTimeMs` over 60000 are lowered to those, and a matrix they stop says so in `truncationReason`.
+- The answer is `{matrix}`: `{stem, candidates, forms, exhaustive, truncationReason}`. A matrix that a budget, `wordTimeoutMs` (`truncationReason` `timeLimit`) or a `cancel` (`cancelled`) stopped holds the forms found so far and has `exhaustive: false`.
 - The classes are the session's lexicon's (`inventory`, `stemClasses`); a grammar that cannot hold one is `lexicon_unavailable`.
 
 `{"id":"2","op":"classificationGuide","matrix":{...},"answers":[{"formId":"form_...","judgment":"yes"}]}`
 
 - `matrix` is the member of the first answer, unchanged. `answers` (default empty) holds every judgment so far, in order: `yes`, `no` or `unknown`. A later answer on a form replaces the earlier one. To undo, drop the last.
-- The answer is `{remaining, next, useful, exhaustive}`: the class ids left, the form to ask about next (or `null`), every unanswered form that would tell the remaining classes apart, and the matrix's `exhaustive`.
-- Refusals are `bad_request` with `reason`: `invalid_shape`, `invalid_classification_budget`, or `unknown_form` (with `formId`).
-- Both ops are bounded by `budgets` alone: `maxWork`, `wordTimeoutMs` and `maxMemMib` are `bad_request`, and a `cancel` does not stop them.
-- A matrix goes back whole. `pangloss serve` refuses a line over 1,048,576 bytes (`request_too_large`); ask for a smaller `maxForms` if a matrix is that large. The C ABI and the browser have no line limit.
+- The answer is `{remaining, next, useful, exhaustive, complete, stopReason}`: the class ids left, the form to ask about next (or `null`), every unanswered form that would tell the remaining classes apart, and the matrix's `exhaustive`. A `cancel` or `wordTimeoutMs` gives `complete: false` with its `stopReason`, and the three lists are then empty.
+- Refusals are `bad_request` with `reason`: `invalid_shape`, `invalid_classification_budget`, `unknown_form` (with `formId`), or `invalid_classification_matrix` (more than 128 forms).
+- Both ops take `wordTimeoutMs` and stop on a `cancel`; `maxWork` and `maxMemMib` are `bad_request`.
+- When the session holds several grammars, both need `language` or `grammarId`: send the one the matrix was made with. `classificationGuide` reads only the matrix and does not check this.
+- A matrix goes back whole. `pangloss serve` refuses a line over 1,048,576 bytes (`request_too_large`, with `id: null`). A smaller `maxForms` makes a smaller matrix, but one that may tell fewer classes apart (`truncationReason` `formLimit`). The C ABI and the browser have no line limit.
 
 ## Op `documentStats`: live word-shape counts for open documents
 

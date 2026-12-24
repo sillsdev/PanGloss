@@ -1149,7 +1149,8 @@ export type TextPolicyMode = "get" | "set" | "clear";
  */
 export type DocumentStatsInclude = "stats";
 export type Judgment = "yes" | "no" | "unknown";
-export type TruncationReason = "formLimit" | "derivationLimit" | "candidateLimit" | "stepLimit" | "timeLimit";
+export type TruncationReason =
+  ("formLimit" | "derivationLimit" | "candidateLimit" | "stepLimit" | "timeLimit") | "cancelled";
 /**
  * One line the server writes after `ready`, tagged by `type`.
  */
@@ -3816,6 +3817,10 @@ export interface ClassificationMatrixAnswer {
  */
 export interface ClassificationGuideAnswer {
   /**
+   * `false` when a cancel or the deadline stopped the request: the other lists are then empty and say nothing.
+   */
+  complete: boolean;
+  /**
    * The matrix's `exhaustive`: false means a budget stopped it, so `remaining` may miss a class.
    */
   exhaustive: boolean;
@@ -3827,6 +3832,7 @@ export interface ClassificationGuideAnswer {
    * The classes the answers leave.
    */
   remaining: string[];
+  stopReason?: StopReason | null;
   /**
    * Every unanswered form that would.
    */
