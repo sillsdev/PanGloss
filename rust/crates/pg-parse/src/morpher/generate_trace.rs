@@ -1,5 +1,6 @@
 //! Bounded generation keeping each seed's allomorph choices and rule trace, for `pangloss serve`'s `generate` op.
 
+use super::generate::Queueing;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
@@ -323,7 +324,13 @@ impl Morpher {
                 outcome.seed_choices = outcome.seed_choices.saturating_add(1);
                 let seed_key = format!("r{allo_idx}/p{permutation_index}");
                 permutation_index += 1;
-                let mut seed = self.build_generation_seed(root, allo_idx, perm, real_fs.clone());
+                let mut seed = self.build_generation_seed(
+                    root,
+                    allo_idx,
+                    perm,
+                    real_fs.clone(),
+                    Queueing::Outermost,
+                );
                 seed.set_track_spans(limits.max_trace_nodes.is_some());
                 let seed_shape = seed.shape.clone();
                 let items = self.seed_items(root, allo_idx, perm);
@@ -346,7 +353,7 @@ impl Morpher {
                         let mut found: BTreeMap<String, usize> = BTreeMap::new();
                         for word in &generated {
                             if self.is_word_valid(word) {
-                                *found.entry(self.generated_surface_of(word)).or_default() += 1;
+                                *found.entry(self.written_surface_of(word)).or_default() += 1;
                             }
                         }
                         let surfaces = found
@@ -513,7 +520,7 @@ impl Morpher {
             let attributed = log
                 .as_ref()
                 .and_then(|log| self.attribute(log, sink, &parents, &word, seed_shape));
-            let surface = self.generated_surface_of(&word);
+            let surface = self.written_surface_of(&word);
             // Equal WordKeys share their whole history, so a merged word's marks equal the survivor's.
             let spans = self.word_spans(&word, &surface, items);
             let tally = found.entry(surface).or_default();

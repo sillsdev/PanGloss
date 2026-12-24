@@ -295,7 +295,7 @@ fn direct_api_compounding_two_non_heads_resolve_distinct_slots() {
     );
 }
 
-/// PORT-CORRESPONDENCE: pins that generation reverses the left-prefix slice to match C#'s stack-based confirmation order; the grammar's POS chain makes only the C#-correct order synthesize anything.
+/// The prefix listed first is the outermost one (sillsdev/machine#735). The grammar's POS chain lets only `OUTER` then `INNER` apply, so `INNER` is outermost and listed first.
 #[test]
 fn generate_words_from_analysis_two_prefixes_confirm_in_the_correct_relative_order() {
     let mrules = r#"
@@ -315,11 +315,11 @@ fn generate_words_from_analysis_two_prefixes_confirm_in_the_correct_relative_ord
     let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrOuter mrInner", ""));
     let m = Morpher::new(g.clone(), usize::MAX);
 
-    // Word-position order: OUTER (leftmost) then INNER (adjacent to root) then the root "32" ("sag", V).
+    // Word-position order: INNER (leftmost) then OUTER (adjacent to root) then the root "32" ("sag", V).
     let wa = WordAnalysis {
         morpheme_ids: vec![
-            morpheme_ordinal(&g, "OUTER"),
             morpheme_ordinal(&g, "INNER"),
+            morpheme_ordinal(&g, "OUTER"),
             morpheme_ordinal(&g, "32"),
         ],
         morph_occurrences: vec![],
@@ -336,6 +336,535 @@ fn generate_words_from_analysis_two_prefixes_confirm_in_the_correct_relative_ord
     };
     let words: BTreeSet<String> = m.generate_words_from_analysis(&wa).into_iter().collect();
     assert_eq!(words, BTreeSet::from(["iosag".to_string()]));
+}
+
+/// Every analysis the parser gives for `word` generates exactly `word` again.
+fn assert_analyses_generate_their_word(mrules: &str, rules: &str, word: &str) {
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, rules, ""));
+    let m = Morpher::new(g, usize::MAX);
+    let analyses = m.parse_word(word).structured;
+    assert!(!analyses.is_empty(), "{word} does not parse");
+    for wa in analyses {
+        let words = m.generate_words_from_analysis(&wa);
+        assert_eq!(words, vec![word.to_string()], "{:?}", wa.morpheme_ids);
+    }
+}
+
+#[test]
+fn generate_words_from_analysis_applies_two_suffixes_in_the_parsed_order() {
+    let mrules = r#"
+      <MorphologicalRule id="mrD" requiredPartsOfSpeech="posV"><Name>mrD</Name><MorphemeId>PAST</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrD">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><CopyFromInput index="1" /><InsertSegments><PhoneticShape>+d</PhoneticShape></InsertSegments></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+      <MorphologicalRule id="mrS" requiredPartsOfSpeech="posV"><Name>mrS</Name><MorphemeId>PL</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrS">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><CopyFromInput index="1" /><InsertSegments><PhoneticShape>+s</PhoneticShape></InsertSegments></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+    "#;
+    assert_analyses_generate_their_word(mrules, "mrD mrS", "sagds");
+}
+
+#[test]
+fn generate_words_from_analysis_applies_two_prefixes_in_the_parsed_order() {
+    let mrules = r#"
+      <MorphologicalRule id="mrD" requiredPartsOfSpeech="posV"><Name>mrD</Name><MorphemeId>1SG</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrD">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><InsertSegments><PhoneticShape>di+</PhoneticShape></InsertSegments><CopyFromInput index="1" /></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+      <MorphologicalRule id="mrS" requiredPartsOfSpeech="posV"><Name>mrS</Name><MorphemeId>3SG</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrS">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><InsertSegments><PhoneticShape>su+</PhoneticShape></InsertSegments><CopyFromInput index="1" /></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+    "#;
+    assert_analyses_generate_their_word(mrules, "mrD mrS", "disusag");
+}
+
+#[test]
+fn generate_words_from_analysis_places_an_infix_inside_a_prefix() {
+    let mrules = r#"
+      <MorphologicalRule id="mrDi" requiredPartsOfSpeech="posV"><Name>mrDi</Name><MorphemeId>1SG</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrDi">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><InsertSegments><PhoneticShape>di+</PhoneticShape></InsertSegments><CopyFromInput index="1" /></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+      <MorphologicalRule id="mrU" requiredPartsOfSpeech="posV"><Name>mrU</Name><MorphemeId>INF</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrU">
+          <MorphologicalInput><PhoneticSequence id="1"><SimpleContext naturalClass="ncAny" /></PhoneticSequence><PhoneticSequence id="2"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><CopyFromInput index="1" /><InsertSegments><PhoneticShape>u</PhoneticShape></InsertSegments><CopyFromInput index="2" /></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+    "#;
+    assert_analyses_generate_their_word(mrules, "mrDi mrU", "duisag");
+}
+
+#[test]
+fn generate_words_from_analysis_places_a_circumfix_around_a_suffix() {
+    let mrules = r#"
+      <MorphologicalRule id="mrC" requiredPartsOfSpeech="posV"><Name>mrC</Name><MorphemeId>CIRC</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrC">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><InsertSegments><PhoneticShape>da+</PhoneticShape></InsertSegments><CopyFromInput index="1" /><InsertSegments><PhoneticShape>+s</PhoneticShape></InsertSegments></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+      <MorphologicalRule id="mrD" requiredPartsOfSpeech="posV"><Name>mrD</Name><MorphemeId>PAST</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrD">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><CopyFromInput index="1" /><InsertSegments><PhoneticShape>+d</PhoneticShape></InsertSegments></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+    "#;
+    assert_analyses_generate_their_word_among_others(mrules, "mrD mrC", "dasagds");
+}
+
+#[test]
+fn generate_words_from_analysis_places_a_truncation_under_a_prefix() {
+    let mrules = r#"
+      <MorphologicalRule id="mrT" requiredPartsOfSpeech="posV"><Name>mrT</Name><MorphemeId>TRUNC</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrT">
+          <MorphologicalInput><PhoneticSequence id="1"><SimpleContext naturalClass="ncAny" /></PhoneticSequence><PhoneticSequence id="2"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><CopyFromInput index="2" /></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+      <MorphologicalRule id="mrDi" requiredPartsOfSpeech="posV"><Name>mrDi</Name><MorphemeId>1SG</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrDi">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><InsertSegments><PhoneticShape>di+</PhoneticShape></InsertSegments><CopyFromInput index="1" /></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+    "#;
+    assert_analyses_generate_their_word_among_others(mrules, "mrT mrDi", "diag");
+}
+
+#[test]
+fn generate_words_from_analysis_places_a_copying_prefix_under_a_prefix() {
+    let mrules = r#"
+      <MorphologicalRule id="mrR" requiredPartsOfSpeech="posV"><Name>mrR</Name><MorphemeId>RED</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrR">
+          <MorphologicalInput><PhoneticSequence id="1"><SimpleContext naturalClass="ncAny" /></PhoneticSequence><PhoneticSequence id="2"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><CopyFromInput index="1" /><CopyFromInput index="1" /><CopyFromInput index="2" /></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+      <MorphologicalRule id="mrDi" requiredPartsOfSpeech="posV"><Name>mrDi</Name><MorphemeId>1SG</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrDi">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><InsertSegments><PhoneticShape>di+</PhoneticShape></InsertSegments><CopyFromInput index="1" /></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+    "#;
+    assert_analyses_generate_their_word_among_others(mrules, "mrR mrDi", "dissag");
+}
+
+/// An analysis naming `morphemes` in this order, `root` among them being the root.
+fn hand_built_analysis(
+    g: &pg_grammar_model::model::Grammar,
+    morphemes: &[&str],
+    root: i32,
+) -> WordAnalysis {
+    WordAnalysis {
+        morpheme_ids: morphemes.iter().map(|m| morpheme_ordinal(g, m)).collect(),
+        morph_occurrences: vec![],
+        root_morpheme_index: root,
+        pos_id: None,
+        syn_fs: pg_featstruct::FeatureStruct::EMPTY,
+        mpr: pg_grammar_model::model::MprSet::EMPTY,
+        guessed: false,
+        guessed_string: None,
+        guessed_pattern: None,
+        provenance: AnalysisProvenance::Grammar,
+        supplied_root: None,
+        morpheme_roots: vec![None; morphemes.len()],
+    }
+}
+
+/// Every analysis the parser gives for `word` generates `word`, possibly among other words in the same morpheme order.
+fn assert_analyses_generate_their_word_among_others(mrules: &str, rules: &str, word: &str) {
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, rules, ""));
+    let m = Morpher::new(g, usize::MAX);
+    let analyses = m.parse_word(word).structured;
+    assert!(!analyses.is_empty(), "{word} does not parse");
+    for wa in analyses {
+        let words = m.generate_words_from_analysis(&wa);
+        assert!(
+            words.iter().any(|w| w == word),
+            "{:?} gave {words:?}",
+            wa.morpheme_ids
+        );
+        let traced = m
+            .generate_words_from_analysis_traced(&wa, &pg_rules::trace::TreeTraceSink::new())
+            .expect("a parsed analysis traces")
+            .surfaces;
+        assert_eq!(traced, words, "{:?}", wa.morpheme_ids);
+    }
+}
+
+#[test]
+fn generate_words_from_analysis_applies_a_zero_realizational_affix() {
+    let mrules = r#"
+
+      <RealizationalRule id="rrZ"><Name>rrZ</Name>
+        <MorphologicalSubrules><MorphologicalSubrule id="subrrZ">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><CopyFromInput index="1" /></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules><RealizationalFeatures><FeatureValue feature="featTense" symbolValues="symPast" /></RealizationalFeatures><MorphemeId>RZERO</MorphemeId>
+      </RealizationalRule>
+      <MorphologicalRule id="mrDi" requiredPartsOfSpeech="posV"><Name>mrDi</Name><MorphemeId>1SG</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrDi">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><InsertSegments><PhoneticShape>di+</PhoneticShape></InsertSegments><CopyFromInput index="1" /></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+    "#;
+    let template = r#"<AffixTemplate requiredPartsOfSpeech="posV"><Name>t</Name><Slot optional="true" morphologicalRules="rrZ"><Name>s</Name></Slot></AffixTemplate>"#;
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrDi", template));
+    let m = Morpher::new(g, 1_000_000);
+    for word in ["sag", "disag"] {
+        let analyses = m.parse_word(word).structured;
+        assert!(
+            analyses.iter().any(|wa| wa.morpheme_ids.len() > 1),
+            "{word}"
+        );
+        for wa in analyses {
+            let words = m.generate_words_from_analysis(&wa);
+            assert_eq!(words, vec![word.to_string()], "{:?}", wa.morpheme_ids);
+        }
+    }
+}
+
+#[test]
+fn generate_words_from_analysis_lets_no_wrong_word_through_two_zero_affixes() {
+    let mrules = r#"
+      <MorphologicalRule id="mrY" requiredPartsOfSpeech="posV"><Name>mrY</Name><MorphemeId>Y</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrY">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><CopyFromInput index="1" /></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+      <MorphologicalRule id="mrZ" requiredPartsOfSpeech="posV"><Name>mrZ</Name><MorphemeId>Z</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrZ">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><CopyFromInput index="1" /></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+      <MorphologicalRule id="mrPl" requiredPartsOfSpeech="posV"><Name>mrPl</Name><MorphemeId>PL</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrPl">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><CopyFromInput index="1" /><InsertSegments><PhoneticShape>+d</PhoneticShape></InsertSegments></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+    "#;
+    assert_analyses_generate_their_word(mrules, "mrY mrPl mrZ", "sagd");
+}
+
+/// An analysis built for another language can list a prefix after the root or a suffix before it.
+#[test]
+fn generate_words_from_analysis_keeps_the_word_for_an_order_the_surface_does_not_have() {
+    let mrules = r#"
+      <MorphologicalRule id="mrDi" requiredPartsOfSpeech="posV"><Name>mrDi</Name><MorphemeId>1SG</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrDi">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><InsertSegments><PhoneticShape>di+</PhoneticShape></InsertSegments><CopyFromInput index="1" /></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+      <MorphologicalRule id="mrPl" requiredPartsOfSpeech="posV"><Name>mrPl</Name><MorphemeId>PL</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrPl">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><CopyFromInput index="1" /><InsertSegments><PhoneticShape>+d</PhoneticShape></InsertSegments></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+    "#;
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrDi mrPl", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
+    for (morphemes, root, word) in [
+        (["32", "1SG"].as_slice(), 0, "disag"),
+        (&["PL", "32"], 1, "sagd"),
+        (&["PL", "32", "1SG"], 1, "disagd"),
+    ] {
+        let wa = hand_built_analysis(&g, morphemes, root);
+        assert_eq!(m.generate_words_from_analysis(&wa), vec![word.to_string()]);
+    }
+}
+
+#[test]
+fn a_cancelled_generation_from_an_analysis_says_it_stopped() {
+    let g = std::sync::Arc::new(build_grammar(
+        "",
+        "",
+        r#"
+      <MorphologicalRule id="mrDi" requiredPartsOfSpeech="posV"><Name>mrDi</Name><MorphemeId>1SG</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="submrDi">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><InsertSegments><PhoneticShape>di+</PhoneticShape></InsertSegments><CopyFromInput index="1" /></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+    "#,
+        "mrDi",
+        "",
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
+    let cancel = pg_fst::work::CancelFlag::default();
+    cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+    let bounds = pg_parse::bounded::RunBounds {
+        cancel: Some(cancel),
+        ..Default::default()
+    };
+    let wa = hand_built_analysis(&g, &["32", "1SG"], 0);
+    let (words, stopped) = m.generate_words_from_analysis_bounded(&wa, &bounds);
+    assert!(
+        words.is_empty() && stopped.is_some(),
+        "{words:?} {stopped:?}"
+    );
+}
+
+/// The word the parser reads back may have morphemes that generation lists in another order.
+#[test]
+fn generate_words_from_analysis_keeps_a_word_whose_order_a_truncation_hides() {
+    let affix = |id: &str, morpheme: &str, output: &str| {
+        format!(
+            r#"<MorphologicalRule id="{id}" requiredPartsOfSpeech="posV"><Name>{id}</Name><MorphemeId>{morpheme}</MorphemeId><MorphologicalSubrules><MorphologicalSubrule id="sub{id}"><MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="1" /><InsertSegments><PhoneticShape>{output}</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>"#
+        )
+    };
+    let cut = r#"<MorphologicalRule id="mrCut" requiredPartsOfSpeech="posV"><Name>cut</Name><MorphemeId>CUT</MorphemeId><MorphologicalSubrules><MorphologicalSubrule id="subCut"><MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence><PhoneticSequence id="2"><SimpleContext naturalClass="ncAny" /></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="1" /></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>"#;
+    let mrules = format!(
+        "{cut}{}{}",
+        affix("mrD", "PAST", "+d"),
+        affix("mrS", "PL", "+s")
+    );
+    let g = std::sync::Arc::new(build_grammar("", "", &mrules, "mrCut mrD mrS", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
+    let order: Vec<u32> = ["32", "CUT", "PAST", "PL"]
+        .iter()
+        .map(|id| morpheme_ordinal(&g, id))
+        .collect();
+    let wa = m
+        .parse_word("sags")
+        .structured
+        .into_iter()
+        .find(|wa| wa.morpheme_ids == order)
+        .expect("sags has this analysis");
+    let words = m.generate_words_from_analysis(&wa);
+    assert!(words.contains(&"sags".to_string()), "{words:?}");
+    assert!(words.contains(&"sads".to_string()), "{words:?}");
+    let traced = m
+        .generate_words_from_analysis_traced(&wa, &pg_rules::trace::TreeTraceSink::new())
+        .expect("the analysis traces")
+        .surfaces;
+    assert_eq!(traced, words);
+}
+
+#[test]
+fn generate_words_from_analysis_applies_a_realizational_suffix() {
+    let mrules = r#"
+      <RealizationalRule id="rrD"><Name>rrD</Name>
+        <MorphologicalSubrules><MorphologicalSubrule id="subrrD">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><CopyFromInput index="1" /><InsertSegments><PhoneticShape>+d</PhoneticShape></InsertSegments></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules><RealizationalFeatures><FeatureValue feature="featTense" symbolValues="symPast" /></RealizationalFeatures><MorphemeId>RPAST</MorphemeId>
+      </RealizationalRule>
+    "#;
+    let template = r#"<AffixTemplate requiredPartsOfSpeech="posV"><Name>t</Name><Slot optional="true" morphologicalRules="rrD"><Name>s</Name></Slot></AffixTemplate>"#;
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "", template));
+    let m = Morpher::new(g, 1_000_000);
+    let analyses = m.parse_word("sagd").structured;
+    assert!(!analyses.is_empty());
+    for wa in analyses {
+        assert_eq!(
+            m.generate_words_from_analysis(&wa),
+            vec!["sagd".to_string()]
+        );
+    }
+}
+
+/// The word `word` parses to the analysis listing `order`, and generating from that analysis gives it.
+fn assert_word_comes_back(
+    m: &Morpher,
+    g: &pg_grammar_model::model::Grammar,
+    order: &[&str],
+    word: &str,
+) {
+    let order: Vec<u32> = order.iter().map(|id| morpheme_ordinal(g, id)).collect();
+    let wa = m
+        .parse_word(word)
+        .structured
+        .into_iter()
+        .find(|wa| wa.morpheme_ids == order)
+        .unwrap_or_else(|| panic!("{word} has no analysis {order:?}"));
+    let words = m.generate_words_from_analysis(&wa);
+    assert!(
+        words.contains(&word.to_string()),
+        "{order:?} gave {words:?}"
+    );
+}
+
+const WHOLE: &str = r#"<PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence>"#;
+
+fn affix(morpheme: &str, input: &str, output: &str) -> String {
+    format!(
+        r#"<MorphologicalRule id="mr{morpheme}" requiredPartsOfSpeech="posV"><Name>{morpheme}</Name><MorphemeId>{morpheme}</MorphemeId><MorphologicalSubrules><MorphologicalSubrule id="sub{morpheme}"><MorphologicalInput>{input}</MorphologicalInput><MorphologicalOutput>{output}</MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>"#
+    )
+}
+
+/// The cases sillsdev/machine#736 reports as lost there: zero affixes and an infix leave the order unreadable.
+#[test]
+fn generate_words_from_analysis_keeps_a_word_with_zero_affixes_around_an_infix() {
+    let copy = r#"<CopyFromInput index="1" />"#;
+    let prefix =
+        format!(r#"<InsertSegments><PhoneticShape>di+</PhoneticShape></InsertSegments>{copy}"#);
+    let suffix =
+        format!(r#"{copy}<InsertSegments><PhoneticShape>+d</PhoneticShape></InsertSegments>"#);
+    let split = format!(
+        r#"<PhoneticSequence id="1"><SimpleContext naturalClass="ncAny" /></PhoneticSequence>{}"#,
+        WHOLE.replace(r#"id="1""#, r#"id="2""#)
+    );
+    let infix = format!(
+        r#"{copy}<InsertSegments><PhoneticShape>u</PhoneticShape></InsertSegments><CopyFromInput index="2" />"#
+    );
+    let mrules = [
+        affix("1SG", WHOLE, &prefix),
+        affix("INF", &split, &infix),
+        affix("Y", WHOLE, copy),
+        affix("Z", WHOLE, copy),
+        affix("PL", WHOLE, &suffix),
+    ]
+    .concat();
+    let g = std::sync::Arc::new(build_grammar(
+        "",
+        "",
+        &mrules,
+        "mr1SG mrINF mrY mrZ mrPL",
+        "",
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
+    for (first, second) in [("Z", "Y"), ("Y", "Z")] {
+        let order = ["1SG", first, "INF", "32", second, "PL"];
+        assert_word_comes_back(&m, &g, &order, "duisagd");
+    }
+}
+
+/// The other two cases of sillsdev/machine#736: a truncation lets two words share the analysis.
+#[test]
+fn generate_words_from_analysis_keeps_both_words_of_a_truncated_suffix_pair() {
+    let copy = r#"<CopyFromInput index="1" />"#;
+    let insert = |shape: &str| {
+        format!(r#"{copy}<InsertSegments><PhoneticShape>{shape}</PhoneticShape></InsertSegments>"#)
+    };
+    let all_but_last = format!(
+        r#"{WHOLE}<PhoneticSequence id="2"><SimpleContext naturalClass="ncAny" /></PhoneticSequence>"#
+    );
+    let mrules = [
+        affix("PAST", WHOLE, &insert("+d")),
+        affix("PL", WHOLE, &insert("+s")),
+        affix("TRUNC", &all_but_last, copy),
+    ]
+    .concat();
+    let g = std::sync::Arc::new(build_grammar("", "", &mrules, "mrPAST mrPL mrTRUNC", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
+    // Every parsed analysis keeps its word; the literal machine#736 orders are not parsed here and fall back to Earlier.
+    for word in ["sass", "sasd"] {
+        let analyses = m.parse_word(word).structured;
+        assert!(!analyses.is_empty(), "{word} has no analyses");
+        for wa in analyses {
+            let words = m.generate_words_from_analysis(&wa);
+            assert!(
+                words.contains(&word.to_string()),
+                "{word} {:?} gave {words:?}",
+                wa.morpheme_ids
+            );
+        }
+    }
+    let template = m.parse_word("sass").structured[0].clone();
+    for (order, fallback) in [
+        (["33", "PAST", "TRUNC", "PL"], "sasd"),
+        (["33", "PL", "TRUNC", "PAST"], "sass"),
+    ] {
+        let mut wa = template.clone();
+        wa.morpheme_ids = order.iter().map(|id| morpheme_ordinal(&g, id)).collect();
+        wa.root_morpheme_index = 0;
+        let words = m.generate_words_from_analysis(&wa);
+        assert_eq!(words, vec![fallback.to_string()], "{order:?}");
+    }
+}
+
+/// A work cap reached in the second order keeps the earlier order's words; traced passes do not share one cap.
+#[test]
+fn generate_words_from_analysis_keeps_earlier_words_when_second_order_hits_the_cap() {
+    let copy = r#"<CopyFromInput index="1" />"#;
+    let insert = |shape: &str| {
+        format!(r#"{copy}<InsertSegments><PhoneticShape>{shape}</PhoneticShape></InsertSegments>"#)
+    };
+    let all_but_last = format!(
+        r#"{WHOLE}<PhoneticSequence id="2"><SimpleContext naturalClass="ncAny" /></PhoneticSequence>"#
+    );
+    let mrules = [
+        affix("CUT", &all_but_last, copy),
+        affix("D", WHOLE, &insert("+d")),
+        affix("S", WHOLE, &insert("+s")),
+        affix(
+            "DI",
+            WHOLE,
+            &format!(
+                r#"<InsertSegments><PhoneticShape>di+</PhoneticShape></InsertSegments>{copy}"#
+            ),
+        ),
+    ]
+    .concat();
+    let g = std::sync::Arc::new(build_grammar("", "", &mrules, "mrCUT mrD mrS mrDI", ""));
+    let full = Morpher::new(g.clone(), usize::MAX);
+    let order: Vec<u32> = ["32", "CUT", "D", "S"]
+        .iter()
+        .map(|id| morpheme_ordinal(&g, id))
+        .collect();
+    let wa = full
+        .parse_word("sags")
+        .structured
+        .into_iter()
+        .find(|wa| wa.morpheme_ids == order)
+        .expect("sags has this analysis");
+    // On this grammar, `sags` completes under a 145-step cap; the earlier order finishes while the old shared cap stopped before `sags`.
+    for cap in [139, 145, 200] {
+        let m = Morpher::new(g.clone(), cap);
+        let plain = m.generate_words_from_analysis(&wa);
+        assert!(plain.contains(&"sags".to_string()), "cap {cap}: {plain:?}");
+        let traced = m
+            .generate_words_from_analysis_traced(&wa, &pg_rules::trace::TreeTraceSink::new())
+            .expect("the analysis traces");
+        assert!(
+            traced.surfaces.contains(&"sags".to_string()),
+            "cap {cap}: {traced:?}"
+        );
+        assert_eq!(traced.incomplete_reason, None, "cap {cap}: {traced:?}");
+    }
+}
+
+/// A truncating affix lets one analysis fit two words; each word the parser reads back stays.
+#[test]
+fn generate_words_from_analysis_keeps_every_word_a_truncation_allows() {
+    let mrules = r#"
+      <MorphologicalRule id="mrCut" requiredPartsOfSpeech="posV"><Name>cut</Name><MorphemeId>CUT</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="subCut">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence><PhoneticSequence id="2"><SimpleContext naturalClass="ncAny" /></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><CopyFromInput index="1" /></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+      <MorphologicalRule id="mrD" requiredPartsOfSpeech="posV"><Name>d</Name><MorphemeId>PAST</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="subD">
+          <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><CopyFromInput index="1" /><InsertSegments><PhoneticShape>+d</PhoneticShape></InsertSegments></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+    "#;
+    for word in ["sag", "sad"] {
+        assert_analyses_generate_their_word_among_others(mrules, "mrCut mrD", word);
+    }
 }
 
 /// PORT-CORRESPONDENCE: ports `AnalyzeWord_CanAnalyze_ReturnsCorrectAnalysis` -- the structured `WordAnalysis`-return path (`ParseOutcome::structured`), unlike the sibling port that checks only the signature string.

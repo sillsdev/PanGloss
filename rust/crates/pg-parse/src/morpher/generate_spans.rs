@@ -1,5 +1,6 @@
 //! Per-morpheme surface spans for a traced generation, read from the engine's own morph ranges on the final shape.
 
+use pg_grammar_model::chardef::CharDefTable;
 use pg_grammar_model::model::PRuleId;
 use pg_rules::word::Word;
 use unicode_normalization::UnicodeNormalization;
@@ -70,7 +71,13 @@ impl Morpher {
             })
             .collect();
         let surface = self.generated_surface_of(word);
-        let spans = self.word_spans_with(word, &surface, &items, Some(&record_sets));
+        let spans = self.word_spans_with(
+            word,
+            self.stratum_table(word),
+            &surface,
+            &items,
+            Some(&record_sets),
+        );
         Some(ParseSpans {
             surface: surface.nfd().collect(),
             spans,
@@ -91,21 +98,27 @@ impl Morpher {
         surface: &str,
         items: &[SeedItem],
     ) -> SurfaceSpans {
-        self.word_spans_with(word, surface, items, None)
+        self.word_spans_with(word, self.surface_table(), surface, items, None)
+    }
+
+    /// The table of the stratum `word` stopped in.
+    fn stratum_table(&self, word: &Word) -> &CharDefTable {
+        let g = self.g.as_ref();
+        &g.char_tables[g.strata[word.stratum.0 as usize].table.0 as usize]
     }
 
     /// `word_spans`, with each item's records given explicitly (a parse knows which record is which half of a circumfix) instead of found by morpheme.
     pub(super) fn word_spans_with(
         &self,
         word: &Word,
+        table: &CharDefTable,
         surface: &str,
         items: &[SeedItem],
         record_sets: Option<&[Vec<usize>]>,
     ) -> SurfaceSpans {
         let g = self.g.as_ref();
-        let table = &g.char_tables[g.strata[word.stratum.0 as usize].table.0 as usize];
         let interior = word.shape.len().saturating_sub(2);
-        // Each segment's interior node and rendering, as `generated_surface_of` makes them.
+        // Each segment's interior node and rendering, as `surface` was written.
         let mut segments: Vec<(usize, String)> = Vec::new();
         for node in 0..interior {
             let index = node + 1;

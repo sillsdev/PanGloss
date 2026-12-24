@@ -364,6 +364,9 @@ fn nested_compound_with_supplied_and_official_non_heads_round_trips() {
     analysis.morpheme_ids.push(official_non_head.morpheme.0);
     analysis.morpheme_roots.push(None);
 
+    // Neither 3-stem word parses back under default max_stem_count=2 / max_apps=1, so generation falls back to Earlier.
+    assert!(m.parse_word("pʰutdasbupu").structured.is_empty());
+    assert!(m.parse_word("pʰutbupudas").structured.is_empty());
     assert_eq!(
         m.generate_words_from_analysis(&analysis),
         vec!["pʰutbupudas".to_string()]
