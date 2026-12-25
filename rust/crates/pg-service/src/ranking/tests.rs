@@ -51,12 +51,14 @@ fn default_scorer_matches_default_toml_formula_for_every_kind_tier_vouch_and_cla
     assert!(!policy.has_dynamic_signals);
     assert_eq!(policy.stage_floors, weights.stage_floors(UNIT));
     assert_eq!(scorer.weights_used(), weights.used());
-    assert!(!scorer.uses_document());
+    assert!(scorer.uses_document());
+    assert!(!scorer.uses_word_shape_document());
+    assert!(scorer.uses_doc_word_counts());
     assert!(scorer.uses_word_shape_signals());
     assert!(!scorer.wants_document_class_probabilities());
     assert_eq!(scorer.flat_edit_costs(), None);
 
-    let zero_freq_toml = DEFAULT_TOML.replace("units_per_nat = 0.1", "units_per_nat = 0.0");
+    let zero_freq_toml = DEFAULT_TOML.replace("units_per_nat = 0.033", "units_per_nat = 0.0");
     let zero_freq_scorer = WeightedLinearScorer::new(Arc::new(
         SuggestWeights::from_text(&zero_freq_toml).unwrap(),
     ));
@@ -189,7 +191,7 @@ fn default_scorer_matches_blended_penalty_and_rerank_parity() {
 
     let custom_toml = DEFAULT_TOML
         .replace("document_weight = 0.0", "document_weight = 0.5")
-        .replace("units_per_nat = 0.1", "units_per_nat = 0.5");
+        .replace("units_per_nat = 0.033", "units_per_nat = 0.5");
     let weights = Arc::new(SuggestWeights::from_text(&custom_toml).unwrap());
     let scorer = WeightedLinearScorer::new(Arc::clone(&weights));
 
@@ -658,7 +660,7 @@ fn custom_scorer_swaps_suggest_stems_and_predict_without_touching_ops_or_session
 }
 
 #[test]
-fn surface_word_weights_are_zero_by_default_and_rank_attested_and_doc_words_monotonically() {
+fn surface_word_weights_activate_by_default_and_rank_attested_and_doc_words_monotonically() {
     let attested = SurfaceWordCounts::from_entries([("fom", 1u32), ("foma", 10u32)]);
     let doc_words = SurfaceWordCounts::from_entries([("vem", 1u32), ("vema", 10u32)]);
     let populated = SignalStore::empty()
@@ -667,18 +669,41 @@ fn surface_word_weights_are_zero_by_default_and_rank_attested_and_doc_words_mono
 
     let default_scorer = WeightedLinearScorer::default_scorer();
     assert!(
-        default_scorer
+        !default_scorer
             .suggest_policy(&populated)
             .stages_strictly_ordered
     );
     assert!(
-        !default_scorer
+        default_scorer
             .suggest_policy(&populated)
             .has_dynamic_signals
     );
-    assert_eq!(default_scorer.max_surface_word_bonus(&populated), 0);
+    assert!(
+        default_scorer
+            .suggest_policy(&SignalStore::empty())
+            .stages_strictly_ordered
+    );
+    assert!(default_scorer.max_surface_word_bonus(&populated) > 0);
+
+    let zero_surface_toml = DEFAULT_TOML
+        .replace("attested_word_weight = 0.662", "attested_word_weight = 0.0")
+        .replace("doc_word_weight = 0.032", "doc_word_weight = 0.0");
+    let zero_surface_scorer = WeightedLinearScorer::new(Arc::new(
+        SuggestWeights::from_text(&zero_surface_toml).unwrap(),
+    ));
+    assert!(
+        zero_surface_scorer
+            .suggest_policy(&populated)
+            .stages_strictly_ordered
+    );
+    assert!(
+        !zero_surface_scorer
+            .suggest_policy(&populated)
+            .has_dynamic_signals
+    );
+    assert_eq!(zero_surface_scorer.max_surface_word_bonus(&populated), 0);
     for word in ["fom", "foma", "vem", "vema", "unseen"] {
-        let got = default_scorer.score_suggest(
+        let got = zero_surface_scorer.score_suggest(
             &SuggestFeatures {
                 word,
                 kind: SuggestionKind::Edit,
@@ -692,14 +717,14 @@ fn surface_word_weights_are_zero_by_default_and_rank_attested_and_doc_words_mono
         );
         assert_eq!(
             got.cost_units, UNIT,
-            "{word}: default weights stay identical"
+            "{word}: zero surface-word weights stay identical"
         );
         assert_eq!(got.base_cost_units, UNIT);
         assert_eq!(got.penalty_units, 0);
     }
 
     let attested_toml =
-        DEFAULT_TOML.replace("attested_word_weight = 0.0", "attested_word_weight = 0.25");
+        zero_surface_toml.replace("attested_word_weight = 0.0", "attested_word_weight = 0.25");
     let attested_scorer =
         WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&attested_toml).unwrap()));
     assert!(!attested_scorer.uses_document());
@@ -785,7 +810,7 @@ fn surface_word_weights_are_zero_by_default_and_rank_attested_and_doc_words_mono
     assert_eq!(script_score.cost_units, max_att);
     assert_eq!(script_score.base_cost_units, 0);
 
-    let doc_toml = DEFAULT_TOML.replace("doc_word_weight = 0.0", "doc_word_weight = 0.2");
+    let doc_toml = zero_surface_toml.replace("doc_word_weight = 0.0", "doc_word_weight = 0.2");
     let doc_scorer =
         WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&doc_toml).unwrap()));
     assert!(doc_scorer.uses_document());
@@ -820,11 +845,8 @@ fn surface_word_weights_are_zero_by_default_and_rank_attested_and_doc_words_mono
 
 #[test]
 fn surface_word_bonus_shift_prevents_zero_clamp_collapse_at_a4_scale() {
-    let toml = DEFAULT_TOML
-        .replace("units_per_nat = 0.1", "units_per_nat = 0.033")
-        .replace("attested_word_weight = 0.0", "attested_word_weight = 0.662")
-        .replace("doc_word_weight = 0.0", "doc_word_weight = 0.032");
-    let scorer = WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&toml).unwrap()));
+    let scorer =
+        WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(DEFAULT_TOML).unwrap()));
     let attested = SurfaceWordCounts::from_entries([("hi", 5_000u32), ("mid", 1_000u32)]);
     let doc_words = SurfaceWordCounts::from_entries([("hi", 100u32), ("mid", 50u32)]);
     let signals = SignalStore::empty()
@@ -928,8 +950,11 @@ fn surface_word_bonus_shift_prevents_zero_clamp_collapse_at_a4_scale() {
 
     // At w = 100.0, 2-edit vouched stays behind unseen 0-edit Case/Diacritic and 1-edit grammar.
     let extreme_toml = DEFAULT_TOML
-        .replace("attested_word_weight = 0.0", "attested_word_weight = 100.0")
-        .replace("doc_word_weight = 0.0", "doc_word_weight = 100.0");
+        .replace(
+            "attested_word_weight = 0.662",
+            "attested_word_weight = 100.0",
+        )
+        .replace("doc_word_weight = 0.032", "doc_word_weight = 100.0");
     let extreme_scorer =
         WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&extreme_toml).unwrap()));
     let extreme_max = extreme_scorer.max_surface_word_bonus(&signals);
@@ -1129,10 +1154,7 @@ fn surface_word_counts_nfc_exact_first_sparse_folded_and_validation() {
         .with_doc_word_counts(Some(&empty_wc));
     assert!(!empty_signals.has_attested_word_counts());
     assert!(!empty_signals.has_doc_word_counts());
-    let toml = DEFAULT_TOML
-        .replace("units_per_nat = 0.1", "units_per_nat = 0.0")
-        .replace("attested_word_weight = 0.0", "attested_word_weight = 0.662")
-        .replace("doc_word_weight = 0.0", "doc_word_weight = 0.032");
+    let toml = DEFAULT_TOML.replace("units_per_nat = 0.033", "units_per_nat = 0.0");
     let scorer = WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&toml).unwrap()));
     let policy = scorer.suggest_policy(&empty_signals);
     assert!(!policy.has_dynamic_signals);
@@ -1143,8 +1165,11 @@ fn surface_word_counts_nfc_exact_first_sparse_folded_and_validation() {
 fn doc_word_weight_keeps_stage_floors_sound_across_extreme_counts() {
     for dw in ["0.032", "25.0", "100.0"] {
         let toml = DEFAULT_TOML
-            .replace("units_per_nat = 0.1", "units_per_nat = 0.0")
-            .replace("doc_word_weight = 0.0", &format!("doc_word_weight = {dw}"));
+            .replace("units_per_nat = 0.033", "units_per_nat = 0.0")
+            .replace(
+                "doc_word_weight = 0.032",
+                &format!("doc_word_weight = {dw}"),
+            );
         let scorer = WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&toml).unwrap()));
         let doc_words = SurfaceWordCounts::from_entries([("common", 50_000u32), ("rare", 1u32)]);
         let signals = SignalStore::empty().with_doc_word_counts(Some(&doc_words));

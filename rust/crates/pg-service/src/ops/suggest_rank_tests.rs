@@ -523,7 +523,7 @@ fn blended_document_weight_interpolates_training_and_live_document_probabilities
     let with_weight = |w: &str| {
         default_toml
             .replace("document_weight = 0.0", &format!("document_weight = {w}"))
-            .replace("units_per_nat = 0.1", "units_per_nat = 0.5")
+            .replace("units_per_nat = 0.033", "units_per_nat = 0.5")
     };
 
     // w = 0.0: training wins (`a` first), even with `documentId` pointing at `b`-heavy doc.
@@ -622,7 +622,7 @@ fn blended_document_weight_interpolates_training_and_live_document_probabilities
 fn active_doc_word_counts_bypass_suggest_cache_read_and_write() {
     let session = open(XML);
     let default_toml = include_str!("../../weights/default.toml");
-    let wc_toml = default_toml.replace("doc_word_weight = 0.0", "doc_word_weight = 0.5");
+    let wc_toml = default_toml.replace("doc_word_weight = 0.032", "doc_word_weight = 0.5");
 
     // Prime SuggestCache with a complete doc-free answer for the same weights.
     let doc_free = ask(
@@ -672,7 +672,7 @@ fn active_doc_word_counts_bypass_suggest_cache_read_and_write() {
     );
 
     // Fresh weights (would INSERT into cache if use_cache were true): must leave len and stats unchanged.
-    let wc_toml_2 = default_toml.replace("doc_word_weight = 0.0", "doc_word_weight = 1.0");
+    let wc_toml_2 = default_toml.replace("doc_word_weight = 0.032", "doc_word_weight = 1.0");
     let with_doc_fresh = ask(
         &session,
         "suggest",
@@ -699,8 +699,10 @@ fn active_doc_word_counts_bypass_suggest_cache_read_and_write() {
 }
 
 #[test]
-fn default_doc_word_weight_never_materializes_cached_word_counts() {
+fn zero_doc_word_weight_never_materializes_cached_word_counts() {
     let session = open(XML);
+    let zero_wc = include_str!("../../weights/default.toml")
+        .replace("doc_word_weight = 0.032", "doc_word_weight = 0.0");
     assert_eq!(
         ask(
             &session,
@@ -710,15 +712,27 @@ fn default_doc_word_weight_never_materializes_cached_word_counts() {
         "result"
     );
     let before = ask(&session, "suggest", json!({"word": "vom", "maxEdits": 1}));
-    let with_doc = ask(
+    let with_doc_off = ask(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "documentId": "d0", "suggestWeights": zero_wc}),
+    );
+    assert_eq!(suggestions(&before), suggestions(&with_doc_off));
+    assert_eq!(with_doc_off["documentCoverage"], "partial");
+    {
+        let docs = session.documents().lock().unwrap();
+        assert!(!docs.get("d0").unwrap().has_cached_word_counts());
+    }
+
+    // With default weights (doc_word_weight = 0.032), `documentId` materializes cached word counts automatically.
+    let with_doc_default = ask(
         &session,
         "suggest",
         json!({"word": "vom", "maxEdits": 1, "documentId": "d0"}),
     );
-    assert_eq!(suggestions(&before), suggestions(&with_doc));
-    assert_eq!(with_doc["documentCoverage"], "partial");
+    assert_eq!(with_doc_default["documentCoverage"], "partial");
     {
         let docs = session.documents().lock().unwrap();
-        assert!(!docs.get("d0").unwrap().has_cached_word_counts());
+        assert!(docs.get("d0").unwrap().has_cached_word_counts());
     }
 }

@@ -34,10 +34,10 @@ fn the_default_scores_are_the_ones_that_gave_the_old_order() {
     assert!(w.score(edit, 1, 100 * UNIT, false) < w.score(edit, 2, 0, false));
     assert_eq!(w.vouched(edit, 2), 101 * UNIT);
     assert_eq!(w.vouched(edit, 1), 0);
-    assert_eq!(w.frequency.units_per_nat, 0.1 * UNIT as f64);
+    assert_eq!(w.frequency.units_per_nat, 0.033 * UNIT as f64);
     assert_eq!(w.frequency.document_weight, 0.0);
-    assert_eq!(w.frequency.attested_word_weight, 0.0);
-    assert_eq!(w.frequency.doc_word_weight, 0.0);
+    assert_eq!(w.frequency.attested_word_weight, 0.662);
+    assert_eq!(w.frequency.doc_word_weight, 0.032);
 }
 
 #[test]
@@ -111,7 +111,7 @@ fn an_unknown_key_is_named() {
 fn a_wrong_type_is_named() {
     let message = refused(&DEFAULT.replace("sub = 1.0", "sub = \"high\""));
     assert!(message.contains("sub"), "{message}");
-    let message = refused(&DEFAULT.replace("units_per_nat = 0.1", "units_per_nat = \"high\""));
+    let message = refused(&DEFAULT.replace("units_per_nat = 0.033", "units_per_nat = \"high\""));
     assert!(message.contains("units_per_nat"), "{message}");
 }
 
@@ -122,7 +122,7 @@ fn a_value_out_of_range_is_named() {
         ("sub = 1.0", "sub = 101.0", "edit.sub"),
         ("scale = 1.0", "scale = nan", "decimal"),
         (
-            "units_per_nat = 0.1",
+            "units_per_nat = 0.033",
             "units_per_nat = 11.0",
             "frequency.units_per_nat",
         ),
@@ -257,8 +257,8 @@ fn the_removed_frequency_keys_are_refused_by_name() {
         "stays_inside_cost_step = true",
     ] {
         let message = refused(&DEFAULT.replace(
-            "units_per_nat = 0.1",
-            &format!("units_per_nat = 0.1\n{key}"),
+            "units_per_nat = 0.033",
+            &format!("units_per_nat = 0.033\n{key}"),
         ));
         let name = key.split(' ').next().unwrap();
         assert!(message.contains(name), "{name}: {message}");
@@ -268,7 +268,7 @@ fn the_removed_frequency_keys_are_refused_by_name() {
 #[test]
 fn zero_nats_weigh_nothing() {
     assert!(SuggestWeights::default_weights().counts_weigh());
-    assert!(!held_with("units_per_nat = 0.1", "units_per_nat = 0.0").counts_weigh());
+    assert!(!held_with("units_per_nat = 0.033", "units_per_nat = 0.0").counts_weigh());
 }
 
 #[test]
@@ -286,7 +286,9 @@ fn sha_is_lowercase_sha256_of_raw_toml_bytes() {
 #[test]
 fn document_weight_defaults_to_zero_when_omitted_and_rejects_invalid_values() {
     let default = SuggestWeights::default_weights();
-    assert!(!default.uses_document());
+    assert!(!default.uses_word_shape_document());
+    assert!(default.uses_doc_word_counts());
+    assert!(default.uses_document());
     let without_doc_weight: String = DEFAULT
         .lines()
         .filter(|l| !l.starts_with("document_weight = "))
@@ -302,11 +304,13 @@ fn document_weight_defaults_to_zero_when_omitted_and_rejects_invalid_values() {
 
     let half = held_with("document_weight = 0.0", "document_weight = 0.5");
     assert_eq!(half.frequency.document_weight, 0.5);
+    assert!(half.uses_word_shape_document());
     assert!(half.uses_document());
     assert_ne!(half.id(), default.id());
 
     let one = held_with("document_weight = 0.0", "document_weight = 1.0");
     assert_eq!(one.frequency.document_weight, 1.0);
+    assert!(one.uses_word_shape_document());
     assert!(one.uses_document());
 
     for bad in ["-0.1", "1.1", "nan", "inf", "\"high\""] {
@@ -320,8 +324,14 @@ fn document_weight_defaults_to_zero_when_omitted_and_rejects_invalid_values() {
 }
 
 #[test]
-fn surface_word_weights_default_to_zero_and_reject_invalid_values() {
+fn surface_word_weights_parse_as_zero_when_omitted_and_reject_invalid_values() {
     let default = SuggestWeights::default_weights();
+    let zeroed = SuggestWeights::from_text(
+        &DEFAULT
+            .replace("attested_word_weight = 0.662", "attested_word_weight = 0.0")
+            .replace("doc_word_weight = 0.032", "doc_word_weight = 0.0"),
+    )
+    .unwrap();
     let without_surface: String = DEFAULT
         .lines()
         .filter(|l| {
@@ -332,15 +342,25 @@ fn surface_word_weights_default_to_zero_and_reject_invalid_values() {
     let omitted = SuggestWeights::from_text(&without_surface).unwrap();
     assert_eq!(omitted.frequency.attested_word_weight, 0.0);
     assert_eq!(omitted.frequency.doc_word_weight, 0.0);
-    assert_eq!(omitted.id(), default.id());
+    assert_eq!(omitted.id(), zeroed.id());
+    assert_ne!(omitted.id(), default.id());
 
-    for key in ["attested_word_weight", "doc_word_weight"] {
-        let from = format!("{key} = 0.0");
+    for (key, shipped) in [
+        ("attested_word_weight", "0.662"),
+        ("doc_word_weight", "0.032"),
+    ] {
+        let from = format!("{key} = {shipped}");
         let neg_zero = held_with(&from, &format!("{key} = -0.0"));
-        assert_eq!(neg_zero.id(), default.id(), "{key} -0.0");
+        let pos_zero = held_with(&from, &format!("{key} = 0.0"));
+        assert_eq!(neg_zero.id(), pos_zero.id(), "{key} -0.0");
 
         let positive = held_with(&from, &format!("{key} = 0.25"));
         assert_ne!(positive.id(), default.id(), "{key} positive changes id");
+        assert_ne!(
+            positive.id(),
+            pos_zero.id(),
+            "{key} positive differs from 0"
+        );
         if key == "attested_word_weight" {
             assert_eq!(positive.frequency.attested_word_weight, 0.25);
         } else {
@@ -363,13 +383,18 @@ fn document_signal_predicates_distinguish_word_shape_and_surface_word_counts() {
 
     let default = SuggestWeights::default_weights();
     assert!(!default.uses_word_shape_document());
-    assert!(!default.uses_doc_word_counts());
-    assert!(!default.uses_document());
+    assert!(default.uses_doc_word_counts());
+    assert!(default.uses_document());
     assert!(!Weights::Shipped.any_uses_word_shape_document());
-    assert!(!Weights::Shipped.any_uses_doc_word_counts());
-    assert!(!Weights::Shipped.any_uses_document());
+    assert!(Weights::Shipped.any_uses_doc_word_counts());
+    assert!(Weights::Shipped.any_uses_document());
 
-    let shape_only = held_with("document_weight = 0.0", "document_weight = 0.5");
+    let shape_only = SuggestWeights::from_text(
+        &DEFAULT
+            .replace("document_weight = 0.0", "document_weight = 0.5")
+            .replace("doc_word_weight = 0.032", "doc_word_weight = 0.0"),
+    )
+    .unwrap();
     assert!(shape_only.uses_word_shape_document());
     assert!(!shape_only.uses_doc_word_counts());
     assert!(shape_only.uses_document());
@@ -378,7 +403,7 @@ fn document_signal_predicates_distinguish_word_shape_and_surface_word_counts() {
     assert!(!shape_w.any_uses_doc_word_counts());
     assert!(shape_w.any_uses_document());
 
-    let wc_only = held_with("doc_word_weight = 0.0", "doc_word_weight = 0.2");
+    let wc_only = held_with("doc_word_weight = 0.032", "doc_word_weight = 0.2");
     assert!(!wc_only.uses_word_shape_document());
     assert!(wc_only.uses_doc_word_counts());
     assert!(wc_only.uses_document());
@@ -390,7 +415,7 @@ fn document_signal_predicates_distinguish_word_shape_and_surface_word_counts() {
     let both = SuggestWeights::from_text(
         &DEFAULT
             .replace("document_weight = 0.0", "document_weight = 0.5")
-            .replace("doc_word_weight = 0.0", "doc_word_weight = 0.2"),
+            .replace("doc_word_weight = 0.032", "doc_word_weight = 0.2"),
     )
     .unwrap();
     assert!(both.uses_word_shape_document());

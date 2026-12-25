@@ -1,6 +1,6 @@
 # `pangloss-suggest-weights/v1`
 
-Every number that orders a `suggest` answer lives in one TOML file. A suggestion's `cost` is its score; lower ranks first, and a client sorts by `cost` alone. The built-in default is `rust/crates/pg-service/weights/default.toml`, compiled into the binary and commented key by key; it gives the order PanGloss had before weights existed. No weights are learned at run time: a file is tuned offline and ships with PanGloss (#1384).
+Every number that orders a `suggest` answer lives in one TOML file. A suggestion's `cost` is its score; lower ranks first, and a client sorts by `cost` alone. The built-in default is `rust/crates/pg-service/weights/default.toml`, compiled into the binary and commented key by key; it keeps the pre-weights edit, variant, tier, wordlist, and keyboard order while activating the shared Layer-1 `A4_4wt` counts-only ratio (ADR 0032, `#1757`). No weights are learned at run time: a file is tuned offline and ships with PanGloss (#1384).
 
 ## Choosing a file
 
@@ -31,7 +31,7 @@ At the default `edit2_offset` of 101 (more than the dearest single edit, 100) no
 
 ## Keys
 
-Every key is required except `frequency.document_weight`, `frequency.attested_word_weight`, and `frequency.doc_word_weight` (all optional, default `0.0`); an unknown key, another missing key or table, a wrong type or a value out of range is a `bad_request` that names it. `format` must be `pangloss-suggest-weights/v1`. Numbers are from 0 up; a cost is at most 100, an offset at most 10000, a scale at most 100, and `frequency.document_weight` is in `0.0..=1.0`.
+Every key is required except `frequency.document_weight`, `frequency.attested_word_weight`, and `frequency.doc_word_weight` (all optional; they parse as `0.0` when omitted from a custom file); an unknown key, another missing key or table, a wrong type or a value out of range is a `bad_request` that names it. `format` must be `pangloss-suggest-weights/v1`. Numbers are from 0 up; a cost is at most 100, an offset at most 10000, a scale at most 100, and `frequency.document_weight` is in `0.0..=1.0`.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -41,13 +41,13 @@ Every key is required except `frequency.document_weight`, `frequency.attested_wo
 | `variant.script` | 0.0 | added once to every suggestion made from a script-swapped word |
 | `tier.edit1_offset`, `tier.edit2_offset` | 0.0, 101.0 | added by edit count |
 | `wordlist.vouched_cost_scale` | 0.0 | multiplies a vouched word's edit cost |
-| `frequency.units_per_nat` | 0.1 | cost of a nat of a word's surprise under the loaded counts, 0 to 10; 0 makes counts change nothing |
-| `frequency.document_weight` | 0.0 | optional blend weight (`0.0..=1.0`) for an open `documentStats` document's word-shape counts vs static training; `0.0` ignores open documents |
-| `frequency.attested_word_weight` | 0.0 | optional Layer-1 bonus (`0.0..=100.0`) per `ln(1 + ln(1 + c_train))` from static corpus surface-word counts carried in `TRNG` v2 |
-| `frequency.doc_word_weight` | 0.0 | optional Layer-1 bonus (`0.0..=100.0`) per `ln(1 + c_doc)` from open-document surface-word counts |
+| `frequency.units_per_nat` | 0.033 | cost of a nat of a word's surprise under the loaded counts, 0 to 10; 0 makes counts change nothing |
+| `frequency.document_weight` | 0.0 | optional blend weight (`0.0..=1.0`, `0.0` when omitted) for an open `documentStats` document's word-shape counts vs static training; `0.0` ignores open-document word-shape blending |
+| `frequency.attested_word_weight` | 0.662 | optional Layer-1 bonus (`0.0..=100.0`, `0.0` when omitted from a custom file) per `ln(1 + ln(1 + c_train))` from static corpus surface-word counts carried in `TRNG` v2 |
+| `frequency.doc_word_weight` | 0.032 | optional Layer-1 bonus (`0.0..=100.0`, `0.0` when omitted from a custom file) per `ln(1 + c_doc)` from open-document surface-word counts |
 | `keyboard.scale` | 1.0 | multiplies every `costTable` price when scoring |
 
-The Layer-1 `A4_4wt_doc_causal_w` ratio preset (`#1757`, Swahili `cv_nll` `es=1.0`, `document_weight = 0.0`) sets:
+`weights/default.toml` ships the shared Layer-1 `A4_4wt` counts-only ratio (`#1757`, ADR 0032, `document_weight = 0.0`):
 
 ```toml
 [frequency]
@@ -57,7 +57,7 @@ attested_word_weight = 0.662
 doc_word_weight = 0.032
 ```
 
-`weights/default.toml` keeps `attested_word_weight = 0.0` and `doc_word_weight = 0.0` so callers that do not opt in remain byte-identical.
+When a pack omits `TRNG` v2 `wordCounts` or a request omits `documentId`, the corresponding surface-word count term is `0` with no hidden legacy fallback; custom `suggestWeights` files that omit `attested_word_weight` or `doc_word_weight` parse them as `0.0`.
 
 The keyboard `costTable` stays its own document ([cost-table.md](cost-table.md)): it is per layout and generated. This file holds only `keyboard.scale`; the priors that generate a table live in `pg-keyboard`.
 
