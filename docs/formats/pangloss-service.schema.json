@@ -7419,7 +7419,7 @@
                 }
               ],
               "default": null,
-              "description": "`\"get\"`, `\"set\"`, or `\"clear\"`; defaults to `\"set\"` when `document` or `path` is sent, else `\"get\"`."
+              "description": "`\"get\"`, `\"set\"`, `\"clear\"`, or `\"validate\"`; defaults to `\"set\"` when `document` or `path` is sent, else `\"get\"`."
             },
             "op": {
               "const": "textPolicy",
@@ -10321,6 +10321,27 @@
         "changed": {
           "type": "boolean"
         },
+        "effectivePolicy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveTextPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present only for `mode: \"validate\"` when `ok` is `true`: the effective merged policy `set` would produce."
+        },
+        "errors": {
+          "description": "Present only for `mode: \"validate\"`: validation errors (empty when `ok` is `true`).",
+          "items": {
+            "$ref": "#/definitions/TextPolicyValidationError"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "hasPgpackBaseline": {
           "type": "boolean"
         },
@@ -10329,6 +10350,13 @@
         },
         "inputsStamp": {
           "type": "string"
+        },
+        "ok": {
+          "description": "Present only for `mode: \"validate\"`: `true` when the document is valid and merges cleanly.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "policy": {
           "$ref": "#/definitions/EffectiveTextPolicy"
@@ -10356,7 +10384,8 @@
       "enum": [
         "get",
         "set",
-        "clear"
+        "clear",
+        "validate"
       ],
       "type": "string"
     },
@@ -10389,6 +10418,43 @@
         "segmentation",
         "nonWordRules",
         "contactLanguages"
+      ],
+      "type": "object"
+    },
+    "TextPolicyValidationError": {
+      "description": "One validation error reported by `textPolicy` in `mode: \"validate\"`.",
+      "properties": {
+        "column": {
+          "description": "1-based column number in Unicode scalar values on `line`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "Offending TOML key or rule name when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "1-based line number (counting `\\n`-delimited lines after stripping an optional leading BOM).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
       ],
       "type": "object"
     },

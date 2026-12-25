@@ -104,12 +104,12 @@ fn unreadable(what: &str, path: &str, why: impl std::fmt::Display) -> ErrorBody 
     .with_field("reason", "unreadable")
 }
 
-/// A regular file of at most `max_bytes` as UTF-8; `what` names the document in a refusal.
-pub(crate) fn read_text_with_limit(
+/// Reads a regular UTF-8 file of at most `max_bytes`. Returns `Ok(None)` when it exceeds `max_bytes`.
+pub(crate) fn read_text_or_oversized(
     what: &str,
     path: &str,
     max_bytes: u64,
-) -> Result<String, ErrorBody> {
+) -> Result<Option<String>, ErrorBody> {
     let unreadable = |path: &str, why: &dyn std::fmt::Display| unreadable(what, path, why);
     // Stat first: opening a FIFO blocks until a writer appears.
     let stat = std::fs::metadata(path).map_err(|e| unreadable(path, &e))?;
@@ -125,9 +125,27 @@ pub(crate) fn read_text_with_limit(
         .read_to_end(&mut bytes)
         .map_err(|e| unreadable(path, &e))?;
     if bytes.len() as u64 > max_bytes {
-        return Err(unreadable(path, &format!("it is over {max_bytes} bytes")));
+        return Ok(None);
     }
-    String::from_utf8(bytes).map_err(|e| unreadable(path, &e))
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|e| unreadable(path, &e))
+}
+
+/// A regular file of at most `max_bytes` as UTF-8; `what` names the document in a refusal.
+pub(crate) fn read_text_with_limit(
+    what: &str,
+    path: &str,
+    max_bytes: u64,
+) -> Result<String, ErrorBody> {
+    match read_text_or_oversized(what, path, max_bytes)? {
+        Some(text) => Ok(text),
+        None => Err(unreadable(
+            what,
+            path,
+            format!("it is over {max_bytes} bytes"),
+        )),
+    }
 }
 
 /// A regular file of at most [`MAX_DOCUMENT_BYTES`] as UTF-8; `what` names the document in a refusal.

@@ -431,6 +431,16 @@ impl WorkspaceOverlay {
         Ok((before, after))
     }
 
+    pub(crate) fn preview_workspace_text_policy(
+        &self,
+        delta: &crate::text_policy::TextPolicyDelta,
+    ) -> Result<crate::text_policy::TextPolicySnapshot, ErrorBody> {
+        self.text_policy
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .preview_workspace_override(delta)
+    }
+
     pub(crate) fn clear_workspace_text_policy(
         &self,
     ) -> Result<

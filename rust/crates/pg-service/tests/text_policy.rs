@@ -711,3 +711,259 @@ fn authored_letterless_root_is_ignored_by_default_and_accepted_with_no_letter_of
         "{classified}"
     );
 }
+
+#[test]
+fn text_policy_validate_valid_document_and_path_match_set_without_mutating() {
+    let base_toml = r#"
+format = "pangloss-text-policy/v1"
+language = "xx"
+
+[non_word_rules]
+urls = true
+
+[segmentation]
+joiners = ["'", "-"]
+"#;
+    let manifest = pack_manifest_with_policy(Some(base_toml));
+    let session = toy_session(Some("xx"))
+        .with_pack_manifest(&manifest)
+        .expect("pack text_policy loads");
+
+    let before_get = ask(&session, "textPolicy", json!({"mode": "get"}));
+    assert!(before_get.get("ok").is_none(), "{before_get}");
+    assert!(before_get.get("errors").is_none(), "{before_get}");
+    assert!(before_get.get("effectivePolicy").is_none(), "{before_get}");
+    let stamp_before = before_get["inputsStamp"].clone();
+
+    let ws_toml = r#"
+format = "pangloss-text-policy/v1"
+language = "xx"
+
+[non_word_rules]
+emails = true
+
+[segmentation.joiners]
+add = ["’"]
+"#;
+    let validated_doc = ask(
+        &session,
+        "textPolicy",
+        json!({"mode": "validate", "document": ws_toml}),
+    );
+    assert_eq!(validated_doc["type"], "result", "{validated_doc}");
+    assert_eq!(validated_doc["ok"], true, "{validated_doc}");
+    assert_eq!(validated_doc["errors"], json!([]), "{validated_doc}");
+    assert_eq!(validated_doc["changed"], false, "{validated_doc}");
+    assert_eq!(
+        validated_doc["inputsStamp"], stamp_before,
+        "{validated_doc}"
+    );
+    assert_eq!(
+        validated_doc["hasWorkspaceOverride"], false,
+        "{validated_doc}"
+    );
+    assert_eq!(
+        validated_doc["effectivePolicy"]["nonWordRules"]["urls"], true,
+        "{validated_doc}"
+    );
+    assert_eq!(
+        validated_doc["effectivePolicy"]["nonWordRules"]["emails"], true,
+        "{validated_doc}"
+    );
+    assert_eq!(
+        validated_doc["effectivePolicy"]["segmentation"]["joiners"],
+        json!(["'", "-", "’"]),
+        "{validated_doc}"
+    );
+    assert_eq!(
+        validated_doc["policy"], before_get["policy"],
+        "active policy must remain unchanged after validate"
+    );
+
+    // Same via path.
+    let dir = tempfile::tempdir().unwrap();
+    let policy_path = dir.path().join("candidate.toml");
+    std::fs::write(&policy_path, ws_toml).unwrap();
+    let validated_path = ask(
+        &session,
+        "textPolicy",
+        json!({"mode": "validate", "path": policy_path.to_str().unwrap()}),
+    );
+    assert_eq!(validated_path["ok"], true, "{validated_path}");
+    assert_eq!(
+        validated_path["effectivePolicy"], validated_doc["effectivePolicy"],
+        "{validated_path}"
+    );
+    assert_eq!(validated_path["inputsStamp"], stamp_before);
+
+    // Session state is still unchanged, and `set` produces the exact same effective policy.
+    let after_get = ask(&session, "textPolicy", json!({"mode": "get"}));
+    assert_eq!(after_get, before_get);
+
+    let applied = ask(
+        &session,
+        "textPolicy",
+        json!({"mode": "set", "document": ws_toml}),
+    );
+    assert!(applied.get("ok").is_none(), "{applied}");
+    assert!(applied.get("errors").is_none(), "{applied}");
+    assert!(applied.get("effectivePolicy").is_none(), "{applied}");
+    assert_eq!(applied["changed"], true, "{applied}");
+    assert_eq!(
+        applied["policy"], validated_doc["effectivePolicy"],
+        "effectivePolicy must match what set produces"
+    );
+    let cleared = ask(&session, "textPolicy", json!({"mode": "clear"}));
+    assert!(cleared.get("ok").is_none(), "{cleared}");
+    assert!(cleared.get("errors").is_none(), "{cleared}");
+    assert!(cleared.get("effectivePolicy").is_none(), "{cleared}");
+}
+
+#[test]
+fn text_policy_validate_collects_multiple_errors_including_language_and_merge() {
+    let base_toml = r#"
+format = "pangloss-text-policy/v1"
+language = "xx"
+
+[normalization]
+equivalences = [{ id = "base_eq", from = "ʼ", to = "'" }]
+"#;
+    let manifest = pack_manifest_with_policy(Some(base_toml));
+    let session = toy_session(Some("xx"))
+        .with_pack_manifest(&manifest)
+        .expect("pack text_policy loads");
+    let stamp_before = session.ready().inputs_stamp;
+
+    let bad_doc = "\
+format = \"pangloss-text-policy/v1\"
+language = \"fr\"
+bogus = 1
+
+[normalization]
+unicode = \"bad\"
+
+[normalization.equivalences]
+add = [{ id = \"base_eq\", from = \"x\", to = \"y\" }]
+";
+    let res = ask(
+        &session,
+        "textPolicy",
+        json!({"mode": "validate", "document": bad_doc}),
+    );
+    assert_eq!(res["type"], "result", "{res}");
+    assert_eq!(res["ok"], false, "{res}");
+    assert_eq!(res["changed"], false, "{res}");
+    assert_eq!(res["inputsStamp"], stamp_before, "{res}");
+    assert!(res.get("effectivePolicy").is_none(), "{res}");
+
+    let errors = res["errors"].as_array().expect("errors array");
+    assert!(errors.len() >= 4, "expected >= 4 errors: {res}");
+    let keys: Vec<_> = errors.iter().filter_map(|e| e["key"].as_str()).collect();
+    for expected in [
+        "bogus",
+        "normalization.unicode",
+        "language",
+        "normalization.equivalences",
+    ] {
+        assert!(keys.contains(&expected), "missing {expected} in {errors:?}");
+    }
+    let lang_err = errors.iter().find(|e| e["key"] == "language").unwrap();
+    assert_eq!(lang_err["line"], 2, "{lang_err}");
+    assert_eq!(lang_err["column"], 12, "{lang_err}");
+    let bogus_err = errors.iter().find(|e| e["key"] == "bogus").unwrap();
+    assert_eq!(bogus_err["line"], 3, "{bogus_err}");
+    assert_eq!(bogus_err["column"], 1, "{bogus_err}");
+    let merge_err = errors
+        .iter()
+        .find(|e| e["key"] == "normalization.equivalences")
+        .unwrap();
+    assert!(merge_err.get("line").is_none(), "{merge_err}");
+    assert!(merge_err.get("column").is_none(), "{merge_err}");
+    assert_eq!(session.ready().inputs_stamp, stamp_before);
+}
+
+#[test]
+fn text_policy_validate_syntax_error_over_cap_and_bad_requests() {
+    let session = toy_session(Some("xx"));
+    let stamp_before = session.ready().inputs_stamp;
+
+    // TOML syntax error -> normal result with ok: false and 1 positioned error.
+    let syntax = ask(
+        &session,
+        "textPolicy",
+        json!({"mode": "validate", "document": "format = \"pangloss-text-policy/v1\"\n# e\u{0301}\nbad = @\n"}),
+    );
+    assert_eq!(syntax["type"], "result", "{syntax}");
+    assert_eq!(syntax["ok"], false, "{syntax}");
+    assert!(syntax.get("effectivePolicy").is_none(), "{syntax}");
+    let errs = syntax["errors"].as_array().unwrap();
+    assert_eq!(errs.len(), 1, "{syntax}");
+    assert_eq!(errs[0]["line"], 3, "{syntax}");
+    assert_eq!(errs[0]["column"], 7, "{syntax}");
+
+    // Unicode scalar column counting on the offending line.
+    let combining = ask(
+        &session,
+        "textPolicy",
+        json!({"mode": "validate", "document": "format = \"pangloss-text-policy/v1\"\n[contact_languages]\nordered = [\"e\u{0301}\", 1]\n"}),
+    );
+    assert_eq!(combining["ok"], false, "{combining}");
+    assert_eq!(combining["errors"][0]["line"], 3, "{combining}");
+    assert_eq!(combining["errors"][0]["column"], 18, "{combining}");
+    assert_eq!(
+        combining["errors"][0]["key"], "contact_languages.ordered",
+        "{combining}"
+    );
+
+    // Over-cap inline document -> ok: false.
+    let too_big = format!(
+        "format = \"pangloss-text-policy/v1\"\n# {}\n",
+        "x".repeat(MAX_TEXT_POLICY_BYTES + 1)
+    );
+    let over_doc = ask(
+        &session,
+        "textPolicy",
+        json!({"mode": "validate", "document": too_big}),
+    );
+    assert_eq!(over_doc["type"], "result", "{over_doc}");
+    assert_eq!(over_doc["ok"], false, "{over_doc}");
+    assert_eq!(
+        over_doc["errors"].as_array().unwrap().len(),
+        1,
+        "{over_doc}"
+    );
+    assert!(over_doc["errors"][0].get("line").is_none(), "{over_doc}");
+    assert!(over_doc.get("effectivePolicy").is_none(), "{over_doc}");
+
+    // Over-cap file via path -> ok: false.
+    let dir = tempfile::tempdir().unwrap();
+    let big_path = dir.path().join("too-big.toml");
+    std::fs::write(&big_path, &too_big).unwrap();
+    let over_path = ask(
+        &session,
+        "textPolicy",
+        json!({"mode": "validate", "path": big_path.to_str().unwrap()}),
+    );
+    assert_eq!(over_path["type"], "result", "{over_path}");
+    assert_eq!(over_path["ok"], false, "{over_path}");
+    assert_eq!(
+        over_path["errors"].as_array().unwrap().len(),
+        1,
+        "{over_path}"
+    );
+
+    // Missing/unreadable path and invalid request shapes stay bad_request.
+    let missing_path = dir.path().join("does-not-exist.toml");
+    for bad in [
+        json!({"mode": "validate"}),
+        json!({"mode": "validate", "document": "format = \"pangloss-text-policy/v1\"", "path": "/tmp/x.toml"}),
+        json!({"mode": "validate", "path": ""}),
+        json!({"mode": "validate", "document": "format = \"pangloss-text-policy/v1\"", "unknownField": true}),
+        json!({"mode": "validate", "path": missing_path.to_str().unwrap()}),
+    ] {
+        let err = ask(&session, "textPolicy", bad.clone());
+        assert_eq!(err["type"], "error", "expected error for {bad}: {err}");
+        assert_eq!(err["code"], "bad_request", "for {bad}: {err}");
+    }
+    assert_eq!(session.ready().inputs_stamp, stamp_before);
+}

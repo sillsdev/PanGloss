@@ -903,7 +903,7 @@ export type Request =
        */
       maxWork?: number | null;
       /**
-       * `"get"`, `"set"`, or `"clear"`; defaults to `"set"` when `document` or `path` is sent, else `"get"`.
+       * `"get"`, `"set"`, `"clear"`, or `"validate"`; defaults to `"set"` when `document` or `path` is sent, else `"get"`.
        */
       mode?: TextPolicyMode | null;
       op: "textPolicy";
@@ -1263,7 +1263,7 @@ export type MorphemeKind = "root" | "prefix" | "suffix" | "infix" | "clitic" | "
 /**
  * Operation mode for `textPolicy`.
  */
-export type TextPolicyMode = "get" | "set" | "clear";
+export type TextPolicyMode = "get" | "set" | "clear" | "validate";
 /**
  * Optional extra payload to return from `documentStats`.
  */
@@ -3874,9 +3874,21 @@ export interface WordListsAnswer {
  */
 export interface TextPolicyAnswer {
   changed: boolean;
+  /**
+   * Present only for `mode: "validate"` when `ok` is `true`: the effective merged policy `set` would produce.
+   */
+  effectivePolicy?: EffectiveTextPolicy | null;
+  /**
+   * Present only for `mode: "validate"`: validation errors (empty when `ok` is `true`).
+   */
+  errors?: TextPolicyValidationError[] | null;
   hasPgpackBaseline: boolean;
   hasWorkspaceOverride: boolean;
   inputsStamp: string;
+  /**
+   * Present only for `mode: "validate"`: `true` when the document is valid and merges cleanly.
+   */
+  ok?: boolean | null;
   policy: EffectiveTextPolicy;
   provenance: TextPolicyProvenance;
   sourceSha256: string;
@@ -3957,6 +3969,24 @@ export interface PackPolicyInfo {
 export interface SegmentationPolicy {
   joiners?: string[];
   strippableEdgeChars?: string[];
+}
+/**
+ * One validation error reported by `textPolicy` in `mode: "validate"`.
+ */
+export interface TextPolicyValidationError {
+  /**
+   * 1-based column number in Unicode scalar values on `line`.
+   */
+  column?: number | null;
+  /**
+   * Offending TOML key or rule name when known.
+   */
+  key?: string | null;
+  /**
+   * 1-based line number (counting `\n`-delimited lines after stripping an optional leading BOM).
+   */
+  line?: number | null;
+  message: string;
 }
 /**
  * Per-key provenance across all effective keys.

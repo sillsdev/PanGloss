@@ -1,16 +1,17 @@
-//! `textPolicy`: inspect, set, or clear Layer 3 (`workspace`) of the session's `pangloss-text-policy/v1` policy.
+//! `textPolicy`: inspect, set, clear, or validate Layer 3 (`workspace`) of the session's `pangloss-text-policy/v1` policy.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::bounds::Bounds;
 use crate::envelope::{AnswerBody, ErrorBody, OpRequest};
-use crate::ops::word_lists::read_text_with_limit;
+use crate::ops::word_lists::{read_text_or_oversized, read_text_with_limit};
 use crate::ops::ServiceOp;
 use crate::session::Session;
+use crate::text_policy::parse::{error_body_to_validation, validate_text_policy};
 use crate::text_policy::{
-    EffectiveTextPolicy, TextPolicyDelta, TextPolicyProvenance, MAX_TEXT_POLICY_BYTES,
-    TEXT_POLICY_FORMAT,
+    EffectiveTextPolicy, TextPolicyDelta, TextPolicyProvenance, TextPolicyValidationError,
+    MAX_TEXT_POLICY_BYTES, TEXT_POLICY_FORMAT,
 };
 
 const VERSION: u32 = 1;
@@ -42,6 +43,7 @@ pub enum TextPolicyMode {
     Get,
     Set,
     Clear,
+    Validate,
 }
 
 /// A `textPolicy` request.
@@ -49,7 +51,7 @@ pub enum TextPolicyMode {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TextPolicyRequest {
-    /// `"get"`, `"set"`, or `"clear"`; defaults to `"set"` when `document` or `path` is sent, else `"get"`.
+    /// `"get"`, `"set"`, `"clear"`, or `"validate"`; defaults to `"set"` when `document` or `path` is sent, else `"get"`.
     #[serde(default)]
     pub mode: Option<TextPolicyMode>,
     /// Inline `pangloss-text-policy/v1` TOML document (at most 256 KiB).
@@ -92,6 +94,9 @@ impl OpRequest for TextPolicyRequest {
             TextPolicyMode::Set if self.document.is_none() && self.path.is_none() => {
                 Err("mode \"set\" requires \"document\" or \"path\"".to_string())
             }
+            TextPolicyMode::Validate if self.document.is_none() && self.path.is_none() => {
+                Err("mode \"validate\" requires \"document\" or \"path\"".to_string())
+            }
             _ => Ok(()),
         }
     }
@@ -109,6 +114,15 @@ pub struct TextPolicyAnswer {
     pub has_workspace_override: bool,
     pub changed: bool,
     pub inputs_stamp: String,
+    /// Present only for `mode: "validate"`: `true` when the document is valid and merges cleanly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ok: Option<bool>,
+    /// Present only for `mode: "validate"`: validation errors (empty when `ok` is `true`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub errors: Option<Vec<TextPolicyValidationError>>,
+    /// Present only for `mode: "validate"` when `ok` is `true`: the effective merged policy `set` would produce.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_policy: Option<EffectiveTextPolicy>,
 }
 
 /// The `interfaces.serveOps.textPolicy` capability object.
@@ -118,7 +132,7 @@ pub fn describe() -> Value {
         "readOnly": false,
         "serveOnly": false,
         "request": TextPolicyRequest::REQUEST_FIELDS,
-        "modes": ["get", "set", "clear"],
+        "modes": ["get", "set", "clear", "validate"],
         "documentFormat": TEXT_POLICY_FORMAT,
         "answer": [
             "policy",
@@ -128,10 +142,83 @@ pub fn describe() -> Value {
             "hasWorkspaceOverride",
             "changed",
             "inputsStamp",
+            "ok",
+            "errors",
+            "effectivePolicy",
         ],
         "errors": TextPolicyRequest::ERROR_CODES,
         "limits": {"documentBytes": MAX_TEXT_POLICY_BYTES},
     })
+}
+
+fn infer_merge_error_key(message: &str) -> Option<String> {
+    if message.contains("duplicate equivalence") {
+        return Some("normalization.equivalences".to_string());
+    }
+    let start = message.find('"')? + 1;
+    let end = start + message[start..].find('"')?;
+    Some(message[start..end].to_string())
+}
+
+fn validate_candidate(
+    session: &Session,
+    request: &TextPolicyRequest,
+) -> Result<
+    (
+        bool,
+        Vec<TextPolicyValidationError>,
+        Option<EffectiveTextPolicy>,
+    ),
+    ErrorBody,
+> {
+    let text = match (&request.document, &request.path) {
+        (Some(doc), None) => doc.clone(),
+        (None, Some(path)) => {
+            let Some(text) =
+                read_text_or_oversized("text policy", path, MAX_TEXT_POLICY_BYTES as u64)?
+            else {
+                return Ok((
+                    false,
+                    vec![TextPolicyValidationError {
+                        message: "text policy exceeds the maximum allowed byte limit".to_string(),
+                        line: None,
+                        column: None,
+                        key: None,
+                    }],
+                    None,
+                ));
+            };
+            text
+        }
+        _ => unreachable!("validate ensures exactly one of document or path"),
+    };
+
+    let parsed = validate_text_policy(&text);
+    let mut errors = parsed.errors;
+
+    if let Err(err) = session.validate_text_policy_language(&parsed.delta) {
+        let mut item = error_body_to_validation(err, Some("language".to_string()));
+        if let Some((line, column)) = parsed.language_pos {
+            item.line = Some(line);
+            item.column = Some(column);
+        }
+        errors.push(item);
+    }
+
+    let effective_policy = match session.overlay.preview_workspace_text_policy(&parsed.delta) {
+        Ok(snapshot) => Some(snapshot.effective),
+        Err(err) => {
+            let key = infer_merge_error_key(&err.message);
+            errors.push(error_body_to_validation(err, key));
+            None
+        }
+    };
+
+    if errors.is_empty() {
+        Ok((true, errors, effective_policy))
+    } else {
+        Ok((false, errors, None))
+    }
 }
 
 /// Answers one `textPolicy` request.
@@ -140,8 +227,8 @@ pub(crate) fn run(
     request: &TextPolicyRequest,
     bounds: &Bounds,
 ) -> Result<TextPolicyAnswer, ErrorBody> {
-    let (snapshot, changed) = match request.resolved_mode() {
-        TextPolicyMode::Get => (session.text_policy(), false),
+    let (snapshot, changed, ok, errors, effective_policy) = match request.resolved_mode() {
+        TextPolicyMode::Get => (session.text_policy(), false, None, None, None),
         TextPolicyMode::Set => {
             let text = match (&request.document, &request.path) {
                 (Some(doc), None) => doc.clone(),
@@ -155,14 +242,24 @@ pub(crate) fn run(
             let changed = before.source_sha256 != after.source_sha256
                 || before.provenance != after.provenance
                 || before.has_workspace_override != after.has_workspace_override;
-            (after, changed)
+            (after, changed, None, None, None)
         }
         TextPolicyMode::Clear => {
             let (before, after) = session.clear_workspace_text_policy()?;
             let changed = before.source_sha256 != after.source_sha256
                 || before.provenance != after.provenance
                 || before.has_workspace_override != after.has_workspace_override;
-            (after, changed)
+            (after, changed, None, None, None)
+        }
+        TextPolicyMode::Validate => {
+            let (ok, errors, effective_policy) = validate_candidate(session, request)?;
+            (
+                session.text_policy(),
+                false,
+                Some(ok),
+                Some(errors),
+                effective_policy,
+            )
         }
     };
 
@@ -181,5 +278,8 @@ pub(crate) fn run(
         has_workspace_override: snapshot.has_workspace_override,
         changed,
         inputs_stamp,
+        ok,
+        errors,
+        effective_policy,
     })
 }

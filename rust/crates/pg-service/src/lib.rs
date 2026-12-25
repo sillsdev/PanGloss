@@ -146,8 +146,9 @@ pub use text_policy::{
     ContactLanguagesPolicy, ContactLanguagesProvenance, EffectiveTextPolicy, EquivalenceRule,
     NormalizationPolicy, NormalizationProvenance, PackPolicyInfo, PackPolicyProvenance,
     PolicyCasePolicy, PolicyOrigin, SegmentationPolicy, SegmentationProvenance, TextPolicyDelta,
-    TextPolicyProvenance, TextPolicySnapshot, UnicodeNormalizationPolicy, MAX_EQUIVALENCES,
-    MAX_LIST_ENTRIES, MAX_TEXT_POLICY_BYTES, TEXT_POLICY_FORMAT,
+    TextPolicyProvenance, TextPolicySnapshot, TextPolicyValidationError,
+    UnicodeNormalizationPolicy, MAX_EQUIVALENCES, MAX_LIST_ENTRIES, MAX_TEXT_POLICY_BYTES,
+    TEXT_POLICY_FORMAT,
 };
 pub use verdict::{OfficialOutcome, Status, WordVerdict};
 pub use word_lists::{WordListsDocument, WORD_LISTS_FORMAT};

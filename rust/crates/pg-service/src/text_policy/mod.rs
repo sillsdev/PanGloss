@@ -2,6 +2,7 @@
 
 pub mod merge;
 pub mod parse;
+mod parse_values;
 pub mod rewrite;
 
 #[cfg(test)]
@@ -307,6 +308,23 @@ impl TextPolicySnapshot {
     }
 }
 
+/// One validation error reported by `textPolicy` in `mode: "validate"`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TextPolicyValidationError {
+    pub message: String,
+    /// 1-based line number (counting `\n`-delimited lines after stripping an optional leading BOM).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    /// 1-based column number in Unicode scalar values on `line`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<usize>,
+    /// Offending TOML key or rule name when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
 /// Session state holding Layer 2 (`pgpack`) and Layer 3 (`workspace`) overrides plus the merged snapshot.
 #[derive(Debug, Clone)]
 pub(crate) struct TextPolicyState {
@@ -353,6 +371,13 @@ impl TextPolicyState {
         self.workspace_override = Some(override_doc);
         self.snapshot = Arc::clone(&next);
         Ok((before, next))
+    }
+
+    pub(crate) fn preview_workspace_override(
+        &self,
+        override_doc: &TextPolicyDelta,
+    ) -> Result<TextPolicySnapshot, crate::envelope::ErrorBody> {
+        merge::build_snapshot(self.pgpack_baseline.as_ref(), Some(override_doc))
     }
 
     pub(crate) fn clear_workspace_override(
