@@ -195,6 +195,10 @@ pub struct RuleCache {
     edge_index_enabled: bool,
     /// Adjacent affix pairs whose outer required-feature gate can never pass.
     mpr_dead_pairs: crate::pair_gate::MprDeadPairs,
+    /// Immutable projections of affix allomorph `required_syn_fs` constraints.
+    immutable_syn: crate::immutable_syn::ImmutableSyn,
+    /// Whether analysis and lookup replay consult `immutable_syn`; pure speed, on by default.
+    allo_req_syn_prune: bool,
     /// Whether analysis consults `mpr_dead_pairs`; pure speed, on by default.
     mpr_pair_gate: bool,
     /// Whether the bounded pass for an affixed non-head asks the lexicon first which rules can lead to a root (`morph::affixed_filter`); pure speed, on by default.
@@ -257,6 +261,8 @@ impl RuleCache {
             edge_index: EdgeIndex::default(),
             edge_index_enabled: true,
             mpr_dead_pairs: crate::pair_gate::MprDeadPairs::build(g),
+            immutable_syn: crate::immutable_syn::ImmutableSyn::build(g),
+            allo_req_syn_prune: true,
             mpr_pair_gate: true,
             affixed_non_head_filter: true,
             site_filter: SiteFilterMode::On,
@@ -352,6 +358,34 @@ impl RuleCache {
     /// Whether the adjacent-rule MPR pair gate is enabled on this cache.
     pub fn mpr_pair_gate_enabled(&self) -> bool {
         self.mpr_pair_gate
+    }
+
+    /// Turns immutable `allo.required_syn_fs` and right-edge required-segment pruning on or off; it never changes an analysis.
+    pub fn with_allo_req_syn_prune(mut self, on: bool) -> Self {
+        self.allo_req_syn_prune = on;
+        self
+    }
+
+    /// Whether immutable `allo.required_syn_fs` and right-edge required-segment pruning is enabled on this cache.
+    pub fn allo_req_syn_prune_enabled(&self) -> bool {
+        self.allo_req_syn_prune
+    }
+
+    /// Precomputed immutable projections of affix allomorph `required_syn_fs` constraints.
+    pub fn immutable_syn(&self) -> &crate::immutable_syn::ImmutableSyn {
+        &self.immutable_syn
+    }
+
+    pub(crate) fn rule_immutable_allo_syn(&self, mrid: MRuleId) -> &pg_featstruct::FeatureStruct {
+        if self.allo_req_syn_prune {
+            self.immutable_syn.rule(mrid)
+        } else {
+            &pg_featstruct::FeatureStruct::EMPTY
+        }
+    }
+
+    pub(crate) fn rule_requires_right_seg(&self, mrid: MRuleId) -> bool {
+        self.allo_req_syn_prune && self.immutable_syn.rule_requires_right_seg(mrid)
     }
 
     /// The dead adjacent affix pairs, or `None` when the gate is off or no pair is dead.

@@ -24,6 +24,7 @@ pub mod cascade;
 pub mod dead;
 pub mod extras;
 mod gates;
+pub mod immutable_syn;
 pub mod metathesis;
 pub mod morph;
 pub mod observations;

@@ -74,11 +74,14 @@ impl LookupReplay {
     pub(crate) fn is_feasible(
         &self,
         g: &Grammar,
+        immutable_syn: &pg_rules::immutable_syn::ImmutableSyn,
+        allo_req_syn_prune: bool,
         alt: &Word,
         stats: Option<&StatsCollector>,
         recorder: Option<&dyn Recorder>,
     ) -> bool {
-        if !self.checks_mpr {
+        let checks_syn = allo_req_syn_prune && immutable_syn.has_any_allo_req();
+        if !self.checks_mpr && !checks_syn {
             return true;
         }
         let Some(root_id) = alt.root_allomorph else {
@@ -98,7 +101,11 @@ impl LookupReplay {
         let mut work = 0;
         let feasible = self.trail_is_feasible(
             g,
+            immutable_syn,
+            checks_syn,
             alt,
+            le,
+            g.fs_interner.get(entry.syn_fs),
             &entry.mpr,
             entry.allomorphs[idx as usize].stem_name,
             &mut work,
@@ -116,7 +123,11 @@ impl LookupReplay {
     fn trail_is_feasible(
         &self,
         g: &Grammar,
+        immutable_syn: &pg_rules::immutable_syn::ImmutableSyn,
+        checks_syn: bool,
         alt: &Word,
+        root_entry: pg_grammar_model::model::LexEntryId,
+        root_syn_fs: &pg_featstruct::FeatureStruct,
         root_mpr: &MprSet,
         root_stem: Option<pg_grammar_model::model::StemNameId>,
         work: &mut u64,
@@ -126,6 +137,7 @@ impl LookupReplay {
         let mut extra = self.realizational_out.clone();
         let mut excluded_ok = !self.overwrite_reachable;
         let mut stem_ok = true;
+        let mut syn_ok = checks_syn;
         for (entry, _) in alt.trail.slots_rev() {
             let rule = entry.and_then(|id| match &g.mrules[id.0 as usize] {
                 MorphRuleDef::AffixProcess(rule) => Some(rule),
@@ -138,6 +150,7 @@ impl LookupReplay {
                 }
                 excluded_ok = false;
                 stem_ok = false;
+                syn_ok = false;
                 continue;
             };
             let rule_id = entry.expect("affix rule has an id");
@@ -181,6 +194,10 @@ impl LookupReplay {
             if !any_allomorph_possible(
                 g,
                 rule,
+                immutable_syn,
+                syn_ok,
+                root_entry,
+                root_syn_fs,
                 root_mpr,
                 &extra,
                 excluded_ok,
@@ -213,6 +230,10 @@ impl LookupReplay {
 fn any_allomorph_possible(
     g: &Grammar,
     rule: &AffixProcessRuleDef,
+    immutable_syn: &pg_rules::immutable_syn::ImmutableSyn,
+    syn_ok: bool,
+    root_entry: pg_grammar_model::model::LexEntryId,
+    root_syn_fs: &pg_featstruct::FeatureStruct,
     root_mpr: &MprSet,
     extra: &MprSet,
     excluded_ok: bool,
@@ -221,7 +242,27 @@ fn any_allomorph_possible(
     observation: Option<(&dyn Recorder, AllomorphId, &Word)>,
 ) -> bool {
     let upper = root_mpr.union(extra);
-    rule.allomorphs.iter().any(|allo| {
+    let mut syn_rejected: Option<&pg_featstruct::FeatureStruct> = None;
+    let possible = rule.allomorphs.iter().any(|allo| {
+        if syn_ok {
+            let req = immutable_syn.allomorph(allo.id);
+            if !req.is_empty() {
+                *work += 1;
+                let passed = pg_featstruct::subsumes(req, root_syn_fs);
+                if let Some((stats, kind, id)) = owner {
+                    stats.record_gate(
+                        kind,
+                        id,
+                        GateFeature::Syntactic(allo.required_syn_fs.0),
+                        passed,
+                    );
+                }
+                if !passed {
+                    syn_rejected.get_or_insert(req);
+                    return false;
+                }
+            }
+        }
         let check = |test: &MprSet, actual: &MprSet, excluded| {
             if let Some((recorder, candidate, word)) = observation {
                 mpr_check_observed(g, test, actual, excluded, owner, |group, bucket| {
@@ -252,5 +293,19 @@ fn any_allomorph_possible(
         }
         *work += 1;
         check(&allo.excluded_mpr, root_mpr, true)
-    })
+    });
+    if !possible {
+        if let (Some(required), Some((recorder, candidate, word))) = (syn_rejected, observation) {
+            recorder.record_at(
+                word,
+                Decision::LookupFeatures {
+                    entry: root_entry,
+                    candidate,
+                    required,
+                    actual: root_syn_fs,
+                },
+            );
+        }
+    }
+    possible
 }

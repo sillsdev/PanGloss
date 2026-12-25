@@ -13,6 +13,8 @@ mod adhoc_morpheme_variant_copies;
 mod adjacent_copy_captures;
 #[path = "../affixed_nonhead_filter_gate.rs"]
 mod affixed_nonhead_filter_gate;
+#[path = "../allo_req_syn_fs_prune_gate.rs"]
+mod allo_req_syn_fs_prune_gate;
 #[path = "../analysis_order_gate.rs"]
 mod analysis_order_gate;
 #[path = "../batch_determinism.rs"]

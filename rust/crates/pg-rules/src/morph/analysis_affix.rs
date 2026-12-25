@@ -41,7 +41,10 @@ pub(super) fn ana_affix_cached_traced<const COLLECT_STATS: bool>(
     graph: Option<&ShapeGraph>,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
-    let new_syn = ana_syn_fs(g, rule.required_syn_fs, rule.out_syn_fs, word, mstats);
+    let new_syn =
+        ana_syn_fs(g, rule.required_syn_fs, rule.out_syn_fs, word, mstats).and_then(|syn| {
+            crate::immutable_syn::narrow_syn_fs(syn, cache.rule_immutable_allo_syn(mrid))
+        });
     let Some(new_syn) = new_syn else {
         trace.morphological_rule_not_unapplied(
             parent,
@@ -53,6 +56,11 @@ pub(super) fn ana_affix_cached_traced<const COLLECT_STATS: bool>(
         record_mrule_none_residual(mstats, word.shape.len() as u64);
         return Vec::new();
     };
+    if word.trail.is_empty() && word.non_heads().is_empty() && cache.rule_requires_right_seg(mrid) {
+        trace.morphological_rule_not_unapplied(parent, mrid, -1, word, FailureReason::Environments);
+        record_mrule_none_residual(mstats, word.shape.len() as u64);
+        return Vec::new();
+    }
     // A trace reads every allomorph's events, so a stored row only sets the charge here.
     let run = match consult(graph, mrid, prune_disagreeing_copies, &word.shape, true) {
         Consult::Run(run) => run,
@@ -591,13 +599,30 @@ pub(super) fn ana_affix_cached<const COLLECT_STATS: bool>(
     prune_disagreeing_copies: bool,
     recorder: Option<&dyn Recorder>,
     graph: Option<&ShapeGraph>,
+    is_non_head: bool,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
-    let new_syn = ana_syn_fs(g, rule.required_syn_fs, rule.out_syn_fs, word, mstats);
+    let new_syn =
+        ana_syn_fs(g, rule.required_syn_fs, rule.out_syn_fs, word, mstats).and_then(|syn| {
+            // Compounding discards a non-head's `syn_fs` and checks allomorph features on the head's `syn_fs` (`synthesis_compound.rs:567`, `validity.rs:1194`).
+            if is_non_head {
+                Some(syn)
+            } else {
+                crate::immutable_syn::narrow_syn_fs(syn, cache.rule_immutable_allo_syn(mrid))
+            }
+        });
     let Some(new_syn) = new_syn else {
         record_mrule_none_residual(mstats, word.shape.len() as u64);
         return Vec::new();
     };
+    if !is_non_head
+        && word.trail.is_empty()
+        && word.non_heads().is_empty()
+        && cache.rule_requires_right_seg(mrid)
+    {
+        record_mrule_none_residual(mstats, word.shape.len() as u64);
+        return Vec::new();
+    }
     let observed = recorder.is_some() || mstats.is_some();
     let run = match consult(graph, mrid, prune_disagreeing_copies, &word.shape, observed) {
         Consult::Replay(row) => {

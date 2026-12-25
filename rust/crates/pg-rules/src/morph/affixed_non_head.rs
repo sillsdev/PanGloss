@@ -30,7 +30,7 @@ use super::affixed_filter::{stem_takes_root, AffixTable, Chains, IndexSet, BARE}
 use super::affixed_memo::Members;
 use super::analysis_non_head::lexicon_non_head_word;
 use super::transfer::segs_of;
-use super::{analyze_cached, analyze_stats};
+use super::{analyze_cached_non_head, analyze_stats};
 use crate::cache::RuleCache;
 use crate::stratum::synthesis_slots::member_can_finish;
 use crate::stratum::{NonHeadRootFilter, RootEnds, RuleRef};
@@ -574,7 +574,7 @@ fn unapply_level(
             }
             // The cached path reuses the matchers compiled when the rule cache was built; the uncached one recompiles them per call.
             let unapplied = match ctx {
-                Some(Ctx { cache, .. }) => analyze_cached(g, id, w, def, cache, None, false, None),
+                Some(Ctx { cache, .. }) => analyze_cached_non_head(g, id, w, def, cache),
                 None => analyze_stats(g, w, def, None, false),
             };
             let left = filter

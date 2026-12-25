@@ -392,6 +392,10 @@ fn an_engine_override_no_request_can_set_changes_the_config_hash() {
             ..production
         }),
         off(EngineSwitches {
+            allo_req_syn_prune: false,
+            ..production
+        }),
+        off(EngineSwitches {
             lookup_replay: false,
             ..production
         }),
