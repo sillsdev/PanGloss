@@ -1365,3 +1365,39 @@ fn atomic_write_replaces_an_existing_file_and_leaves_no_temporary() {
         .collect();
     assert_eq!(names, vec![std::ffi::OsString::from("snapshot.json")]);
 }
+
+#[test]
+fn command_reports_deletion_tail_filter_with_project_subject() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("deletion-tail.xml");
+    let output = dir.path().join("health.json");
+    fs::write(
+        &path,
+        include_str!("../../../pg-parse/tests/deletion_star_sets_cases/inside-a-star.xml"),
+    )
+    .unwrap();
+    run_grammar_health(&[
+        path.to_string_lossy().into_owned(),
+        "--out".to_string(),
+        output.to_string_lossy().into_owned(),
+    ])
+    .expect("grammar-health succeeds when the deletion filter acts");
+    let report: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&output).unwrap()).unwrap();
+    let finding = report["diagnostics"]
+        .as_array()
+        .expect("diagnostics array")
+        .iter()
+        .find(|d| d["code"] == "grammar.rule.deletion-tail-filter")
+        .expect("deletion-tail-filter diagnostic is emitted");
+    assert_eq!(finding["level"], "info");
+    assert_eq!(finding["scope"], "project_settings");
+    assert_eq!(finding["subjects"][0]["kind"], "Project");
+    assert_eq!(
+        finding["subjects"][0]["fieldworks"]["status"],
+        "unavailable"
+    );
+    assert!(finding["description"]
+        .as_str()
+        .is_some_and(|text| text.contains("The deletion filter acts")));
+}

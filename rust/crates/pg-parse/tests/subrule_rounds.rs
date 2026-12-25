@@ -102,7 +102,7 @@ fn a_traced_unapplication_gives_the_untraced_shape_on_every_path() {
         let traced = analyze_traced(&g, PRuleId(0), rule, &shape, None, &per_call, a, true);
         let id = PRuleId(0);
         let from_cache =
-            analyze_cached_traced(&g, id, rule, &shape, &cache, None, &cached, b, true);
+            analyze_cached_traced(&g, id, rule, &shape, &cache, None, &cached, b, true, false);
         assert!(!plain.is_empty(), "{word}: the rule un-applies");
         assert_eq!(plain, traced, "{word}");
         assert_eq!(plain, from_cache, "{word}");

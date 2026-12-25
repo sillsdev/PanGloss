@@ -84,6 +84,16 @@ impl CdBits {
         self.0[word] |= 1u64 << bit;
     }
 
+    /// Adds every member of `other`.
+    pub fn add(&mut self, other: &CdBits) {
+        if self.0.len() < other.0.len() {
+            self.0.resize(other.0.len(), 0);
+        }
+        for (a, b) in self.0.iter_mut().zip(&other.0) {
+            *a |= b;
+        }
+    }
+
     pub fn contains(&self, id: u32) -> bool {
         let word = id as usize / 64;
         let bit = id as usize % 64;
@@ -93,6 +103,15 @@ impl CdBits {
     /// Number of member ids in the set.
     pub fn count(&self) -> usize {
         self.0.iter().map(|w| w.count_ones() as usize).sum()
+    }
+
+    /// Bytes allocated on the heap when this bitset exceeds its inline storage.
+    pub fn heap_bytes(&self) -> usize {
+        if self.0.spilled() {
+            self.0.capacity() * std::mem::size_of::<u64>()
+        } else {
+            0
+        }
     }
 
     /// Build from an iterator of member ids (order-independent; duplicate ids fold harmlessly).

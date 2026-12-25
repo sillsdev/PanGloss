@@ -3,12 +3,14 @@ use super::analysis_narrowing::{
     ana_narrow_deletion, ana_narrow_general,
 };
 use super::deletion_star::{star_bound, StarBound, StarFacts};
+use super::deletion_tail::DeletionTail;
 use super::env::{compile_env_analysis, compile_lane_fst, compile_lane_fst_grouped, EnvFst};
 use super::gating::{classify, del_reapps, reapply_deletion, Kind};
 use super::joint_deletion::{joint_cached, joint_uncached};
 use super::mut_shape::MutShape;
 use super::prule_cache::PruleCache;
 use super::site_filter::{self, Verdict};
+use super::star_set::StarSets;
 use super::{dir_of, reverse};
 use crate::stats::PRuleStatsCtx;
 use crate::trace::{TraceHandle, TraceSink};
@@ -21,7 +23,8 @@ use pg_shape::Shape;
 /// Where a subrule's matchers come from: the grammar's cache, or a compile for this call.
 #[derive(Clone, Copy)]
 enum Matchers<'a> {
-    Cached(&'a PruleCache),
+    /// The flag: whether a cached deletion tail test is used.
+    Cached(&'a PruleCache, bool),
     Compile(TableId, Option<&'a StarFacts>),
 }
 
@@ -31,6 +34,7 @@ struct Matcher<'a> {
     names: Option<&'a [String]>,
     left: &'a Option<EnvFst>,
     right: &'a Option<EnvFst>,
+    tail: Option<&'a DeletionTail>,
 }
 
 impl Matchers<'_> {
@@ -44,7 +48,7 @@ impl Matchers<'_> {
         prune: bool,
     ) -> Option<StarBound> {
         match self {
-            Matchers::Cached(pc) => pc.subrules[i].star.filter(|_| prune),
+            Matchers::Cached(pc, _) => pc.subrules[i].star.filter(|_| prune),
             Matchers::Compile(_, facts) => {
                 star_bound(facts, g, table, rule, &rule.subrules[i], prune)
             }
@@ -60,13 +64,14 @@ impl Matchers<'_> {
         use_matcher: impl FnOnce(Matcher<'_>) -> R,
     ) -> R {
         match self {
-            Matchers::Cached(pc) => {
+            Matchers::Cached(pc, tails) => {
                 let sc = &pc.subrules[i];
                 use_matcher(Matcher {
                     target: sc.ana_target.as_ref(),
                     names: sc.ana_target_names.as_deref(),
                     left: &sc.ana_left,
                     right: &sc.ana_right,
+                    tail: sc.tail.as_deref().filter(|_| tails),
                 })
             }
             Matchers::Compile(table_id, _) => {
@@ -92,6 +97,7 @@ impl Matchers<'_> {
                     names: names.as_deref(),
                     left: &compile_env_analysis(g, table_id, sr.left_env.as_ref()),
                     right: &compile_env_analysis(g, table_id, sr.right_env.as_ref()),
+                    tail: None,
                 })
             }
         }
@@ -99,12 +105,14 @@ impl Matchers<'_> {
 }
 
 /// Un-apply the subrules of `rule` to `ms` in rounds, telling `observe` each subrule run (in a later round, each that did), and return whether any did.
+#[allow(clippy::too_many_arguments)]
 fn unapply_subrules(
     g: &Grammar,
     table: &CharDefTable,
     rule: &RewriteRuleDef,
     ms: &mut MutShape,
     prune: bool,
+    sets: StarSets,
     matchers: Matchers<'_>,
     mut observe: impl FnMut(usize, bool, &MutShape),
 ) -> bool {
@@ -156,8 +164,9 @@ fn unapply_subrules(
                         let names = m
                             .names
                             .expect("Feature subrule always has compiled ana target group names");
-                        let mut pass =
-                            || ana_feature(g, table, rule, sr, ms, target, names, left, right);
+                        let mut pass = || {
+                            ana_feature(g, table, rule, sr, ms, target, names, left, right, sets)
+                        };
                         if sr.self_opaquing {
                             let mut any = false;
                             while pass() {
@@ -175,7 +184,10 @@ fn unapply_subrules(
                             bound.is_some_and(|b| b.feeds_itself),
                             || {
                                 if sr.rhs.nodes.is_empty() {
-                                    ana_narrow_deletion(g, table, rule, sr, ms, left, right, bound)
+                                    let tail = m.tail.filter(|_| bound.is_some());
+                                    ana_narrow_deletion(
+                                        g, table, rule, sr, ms, left, right, bound, tail, sets,
+                                    )
                                 } else {
                                     let names = m.names.expect(
                                         "Narrow-general subrule always has compiled group names",
@@ -184,7 +196,7 @@ fn unapply_subrules(
                                         "Narrow-general subrule always has a compiled ana target",
                                     );
                                     ana_narrow_general(
-                                        g, table, rule, sr, ms, target, names, left, right,
+                                        g, table, rule, sr, ms, target, names, left, right, sets,
                                     )
                                 }
                             },
@@ -203,6 +215,7 @@ fn unapply_subrules(
                                 right,
                                 rule.mode,
                                 reverse(dir_of(rule)),
+                                sets,
                             )
                         };
                         if sr.self_opaquing {
@@ -247,6 +260,7 @@ fn unapply_rule(
     input: &Shape,
     stats: Option<PRuleStatsCtx>,
     prune: bool,
+    sets: StarSets,
     matchers: Matchers<'_>,
     observe: impl FnMut(usize, bool, &MutShape),
 ) -> Vec<Shape> {
@@ -255,11 +269,18 @@ fn unapply_rule(
             .record_prule_attempt(ctx.stratum, ctx.id, ctx.direction, input.len() as u64);
     }
     let mut ms = MutShape::for_rewrite(g, table, input);
-    let mut applied = unapply_subrules(g, table, rule, &mut ms, prune, matchers, observe);
+    let mut applied = unapply_subrules(g, table, rule, &mut ms, prune, sets, matchers, observe);
     applied |= match matchers {
-        Matchers::Cached(pc) => {
-            joint_cached(g, table, rule, &pc.joint, &pc.subrules, prune, &mut ms)
-        }
+        Matchers::Cached(pc, _) => joint_cached(
+            g,
+            table,
+            rule,
+            &pc.joint,
+            &pc.subrules,
+            prune,
+            &mut ms,
+            sets,
+        ),
         Matchers::Compile(table_id, star_facts) => {
             joint_uncached(g, table, table_id, rule, star_facts, prune, &mut ms)
         }
@@ -323,6 +344,7 @@ pub fn analyze_with(
         input,
         stats,
         prune,
+        StarSets::OFF,
         Matchers::Compile(table_id, star_facts.as_ref()),
         |_, _, _| {},
     )
@@ -358,6 +380,7 @@ pub fn analyze_traced(
         input,
         stats,
         prune,
+        StarSets::OFF,
         Matchers::Compile(table_id, star_facts.as_ref()),
         trace_subrule(trace, parent, pid),
     )
@@ -377,6 +400,7 @@ pub fn analyze_cached_traced(
     trace: &dyn TraceSink,
     parent: TraceHandle,
     prune: bool,
+    tails: bool,
 ) -> Vec<Shape> {
     // Owning-table resolution: see `synthesize_with_mpr_cached`.
     let table_id = crate::cache::owning_table_for_prule(g, pid).unwrap_or(TableId(0));
@@ -407,7 +431,8 @@ pub fn analyze_cached_traced(
         input,
         stats,
         prune,
-        Matchers::Cached(pc),
+        cache.star_sets(tails),
+        Matchers::Cached(pc, tails),
         |i, did, ms| {
             if tracing {
                 trace_subrule(trace, parent, pid)(i, did, ms);

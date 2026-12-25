@@ -355,6 +355,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                     node_parent,
                     self.cfg.prune_disagreeing_copies,
                     Some(self.budget.shape_graph()),
+                    cache.star_sets(self.cfg.deletion_tails),
                 ),
                 None => morph::analyze_with_root_filter_stats(
                     self.g,
@@ -377,6 +378,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                     node_parent,
                     self.cfg.prune_disagreeing_copies,
                     Some(self.budget.shape_graph()),
+                    cache.star_sets(self.cfg.deletion_tails),
                 ),
                 None => {
                     morph::analyze_stats(self.g, w, rule, mstats, self.cfg.prune_disagreeing_copies)
@@ -589,6 +591,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                             self.trace,
                             self.parent,
                             self.cfg.remove_redundant_deletion_unapplications,
+                            self.cfg.deletion_tails,
                         ),
                         None => rewrite::analysis::analyze_traced(
                             self.g,

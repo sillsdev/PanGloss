@@ -13,6 +13,7 @@ use super::mut_shape::{
 };
 use super::prule_cache::PruleCache;
 use super::site_filter::{self, Verdict};
+use super::star_set::{Ends, Pass};
 use super::{dir_of, lhs_fst};
 use crate::bridge::{pattern_var_occurrences, VarOccur};
 use crate::observations::{Decision, Recorder};
@@ -223,7 +224,15 @@ pub(super) fn synthesize_sites(
                 }
                 let (left, right) = envs[sr.index];
                 let bindings = if target.is_none() {
-                    environment_bindings(g, &segs, s, e, left, right, Bindings::default())
+                    environment_bindings(
+                        g,
+                        &segs,
+                        Ends::whole(s, e),
+                        Pass::Synthesis,
+                        left,
+                        right,
+                        Bindings::default(),
+                    )
                 } else {
                     let Some(lm) = left_env_match_for_binding(left, &segs, s) else {
                         continue;
@@ -237,14 +246,13 @@ pub(super) fn synthesize_sites(
                         &node_of,
                         &nodes,
                         &segs,
-                        s,
-                        e,
+                        Ends::whole(s, e),
                         &lhs_vars,
                         left,
                         &lm,
                         right,
                         &rm,
-                        true,
+                        Pass::Synthesis,
                         dir == Direction::RightToLeft,
                     )
                 };
@@ -338,7 +346,13 @@ pub(super) fn apply_synthesis_site(
                         .generated_full
                         .retain(|&feature| feature as usize != f);
                 }
-                apply_variable_bindings(g, &mut ms.nodes[node], &rhs_vars[k], &site.bindings);
+                apply_variable_bindings(
+                    g,
+                    &mut ms.nodes[node],
+                    &rhs_vars[k],
+                    &site.bindings,
+                    Pass::Synthesis,
+                );
                 ms.nodes[node].dirty = true;
                 ms.nodes[node].rewrite_identity(g, table, &sr.rhs.nodes[k], ms.strrep.is_some());
             }
@@ -351,7 +365,7 @@ pub(super) fn apply_synthesis_site(
         Kind::Narrow => {
             let mut inserted = prepared.rhs_nodes.clone();
             for (node, vars) in inserted.iter_mut().zip(rhs_vars) {
-                apply_variable_bindings(g, node, vars, &site.bindings);
+                apply_variable_bindings(g, node, vars, &site.bindings, Pass::Synthesis);
             }
             let key = ms.nodes[first].input_key;
             for node in &mut inserted {
@@ -398,7 +412,7 @@ pub(super) fn apply_synthesis_site(
             }
             let mut inserted = prepared.rhs_nodes.clone();
             for (node, vars) in inserted.iter_mut().zip(rhs_vars) {
-                apply_variable_bindings(g, node, vars, &site.bindings);
+                apply_variable_bindings(g, node, vars, &site.bindings, Pass::Synthesis);
             }
             if rule.mode == RewriteMode::Iterative && dir_of(rule) == Direction::RightToLeft {
                 inserted.reverse();

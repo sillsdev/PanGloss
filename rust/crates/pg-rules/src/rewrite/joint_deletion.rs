@@ -7,6 +7,7 @@ use super::deletion_star::{env_holds_target, star_bound, StarBound, StarFacts};
 use super::env::{compile_env_analysis, EnvFst};
 use super::mut_shape::{MutNode, MutShape};
 use super::prule_cache::SubruleCache;
+use super::star_set::{Ends, Pass, StarSets};
 use crate::bridge::pattern_var_occurrences;
 use pg_grammar_model::chardef::CharDefTable;
 use pg_grammar_model::model::{
@@ -117,6 +118,7 @@ pub(super) fn ana_joint_deletion(
     pairs: &[(usize, usize)],
     members: &[JointMember<'_>],
     ms: &mut MutShape,
+    sets: StarSets,
 ) -> bool {
     let optional: Vec<Vec<MutNode>> = members
         .iter()
@@ -147,13 +149,15 @@ pub(super) fn ana_joint_deletion(
             if !pg_fst::work::consume() {
                 return false;
             }
-            if pick
-                .iter()
-                .all(|&m| own_copy_at(&ms.nodes, at, optional[m][0].restored_by, |_| true))
+            // With sets the gap's one star takes every run, so a run already there can still add to it.
+            if !sets.on()
+                && pick
+                    .iter()
+                    .all(|&m| own_copy_at(&ms.nodes, at, optional[m][0].restored_by, |_| true))
             {
                 continue;
             }
-            let run: Vec<MutNode> = pick
+            let mut run: Vec<MutNode> = pick
                 .iter()
                 .map(|&m| {
                     let mut n = optional[m][0].clone();
@@ -162,31 +166,45 @@ pub(super) fn ana_joint_deletion(
                     n
                 })
                 .collect();
+            // The run can stand between two parts of what the gap's star holds, so the star is put on both sides.
+            let star = node_of
+                .get(gi)
+                .map(|&i| &ms.nodes[i])
+                .filter(|n| sets.holds(n));
+            let lead = usize::from(star.is_some());
+            if let Some(star) = star {
+                run.insert(0, star.clone());
+            }
+            let gi_run = gi + lead;
             ms.nodes.splice(at..at, run);
             let (segs, _) = ms.segs(false);
             let holds = pick.iter().enumerate().all(|(k, &m)| {
                 environment_bindings(
                     g,
                     &segs,
-                    gi + k,
-                    gi + k + 1,
+                    Ends::whole(gi_run + k, gi_run + k + 1),
+                    Pass::Analysis(sets),
                     members[m].left,
                     members[m].right,
                     Bindings::default(),
                 )
                 .is_some()
             });
-            ms.nodes.drain(at..at + pick.len());
+            ms.nodes.drain(at..at + pick.len() + lead);
             if holds {
                 found.push((gi, pick.clone()));
             }
         }
     }
     // Apply descending so earlier insertions don't shift later gaps.
-    let changed = !found.is_empty();
+    let mut changed = !sets.on() && !found.is_empty();
     for (gi, pick) in found.iter().rev() {
         let at = place(ms, *gi);
         let run: Vec<MutNode> = pick.iter().map(|&m| optional[m][0].clone()).collect();
+        if sets.on() {
+            changed |= sets.restore(g, ms, at, &run);
+            continue;
+        }
         ms.nodes.splice(at..at, run);
     }
     changed
@@ -231,10 +249,11 @@ pub(super) fn joint_uncached(
             }
         })
         .collect();
-    ana_joint_deletion(g, table, rule, &pairs, &members, ms)
+    ana_joint_deletion(g, table, rule, &pairs, &members, ms, StarSets::OFF)
 }
 
 /// The joint pass for a rule whose members and environments the cache holds.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn joint_cached(
     g: &Grammar,
     table: &CharDefTable,
@@ -243,6 +262,7 @@ pub(super) fn joint_cached(
     subrules: &[SubruleCache],
     prune: bool,
     ms: &mut MutShape,
+    sets: StarSets,
 ) -> bool {
     if pairs.is_empty() {
         return false;
@@ -257,7 +277,7 @@ pub(super) fn joint_cached(
             bound: subrules[i].star.filter(|_| prune),
         })
         .collect();
-    ana_joint_deletion(g, table, rule, pairs, &members, ms)
+    ana_joint_deletion(g, table, rule, pairs, &members, ms, sets)
 }
 
 /// The subrules (indices, ascending) that `pairs` names.

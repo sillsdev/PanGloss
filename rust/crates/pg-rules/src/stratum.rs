@@ -538,6 +538,8 @@ pub struct AnalyzerConfig {
     pub prune_disagreeing_copies: bool,
     /// Mirrors Machine `Morpher.RemoveRedundantDeletionUnapplications` (default `true`): a one-subrule, one-node pure-deletion rule skips re-insertions that only repeat the candidate another gap builds.
     pub remove_redundant_deletion_unapplications: bool,
+    /// A restored segment that only suffixes hold is put back only where the rest of the word can follow it (`rewrite::deletion_tail`). Off when a root from outside the grammar holds one.
+    pub deletion_tails: bool,
     /// Mirrors C# `Morpher.RequiredSlotLookahead` (default `On`): drop template partials whose required slot can no longer find the segments its affix inserts.
     pub required_slot_lookahead: RequiredSlotLookahead,
 }
@@ -550,6 +552,7 @@ impl Default for AnalyzerConfig {
             max_stem_count: 2,
             prune_disagreeing_copies: true,
             remove_redundant_deletion_unapplications: true,
+            deletion_tails: true,
             required_slot_lookahead: RequiredSlotLookahead::default(),
         }
     }

@@ -50,6 +50,7 @@ impl Morpher {
         self.prune_final_templates = switches.final_template_pruning;
         self.early_root_check_from = switches.early_root_check_from;
         self.prune_disagreeing_copies = switches.prune_disagreeing_copies;
+        self.deletion_tails = switches.deletion_tails;
         if let Some(mode) = switches.required_slot_lookahead {
             self.required_slot_lookahead = mode;
         }

@@ -13,6 +13,7 @@ use super::{
 };
 use crate::bridge::{BridgeError, PatternBridge, StrRepMatcher};
 use crate::observations::{Decision, Recorder};
+use crate::rewrite::star_set::StarSets;
 use crate::shape_graph::{consult, Consult, ShapeGraph};
 use crate::stats::MRuleStatsCtx;
 use crate::trace::{FailureReason, TraceHandle, TraceSink};
@@ -39,6 +40,7 @@ pub(super) fn ana_affix_cached_traced<const COLLECT_STATS: bool>(
     parent: TraceHandle,
     prune_disagreeing_copies: bool,
     graph: Option<&ShapeGraph>,
+    sets: StarSets,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
     let new_syn = ana_syn_fs(g, rule.required_syn_fs, rule.out_syn_fs, word, mstats);
@@ -101,6 +103,7 @@ pub(super) fn ana_affix_cached_traced<const COLLECT_STATS: bool>(
                 &new_syn,
                 prune_disagreeing_copies,
                 None,
+                sets,
             )
         };
         for mut w in matches {
@@ -571,6 +574,7 @@ pub(super) fn ana_affix<const COLLECT_STATS: bool>(
             &new_syn,
             prune_disagreeing_copies,
             None,
+            StarSets::OFF,
         ));
         let n = (output.len() - before) as u64;
         record_analysis_reach(mstats, i as u32, segs.len() as u64, n, &mut reached);
@@ -591,6 +595,7 @@ pub(super) fn ana_affix_cached<const COLLECT_STATS: bool>(
     prune_disagreeing_copies: bool,
     recorder: Option<&dyn Recorder>,
     graph: Option<&ShapeGraph>,
+    sets: StarSets,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
     let new_syn = ana_syn_fs(g, rule.required_syn_fs, rule.out_syn_fs, word, mstats);
@@ -654,6 +659,7 @@ pub(super) fn ana_affix_cached<const COLLECT_STATS: bool>(
             &new_syn,
             prune_disagreeing_copies,
             recorder,
+            sets,
         ));
         drop(_allo_time);
         let n = (output.len() - before) as u64;
@@ -876,6 +882,7 @@ pub(super) fn ana_allomorph_matches(
     carry: impl Fn(&mut Word),
     prune_disagreeing_copies: bool,
     recorder: Option<&dyn Recorder>,
+    sets: StarSets,
 ) -> Vec<Word> {
     // Named once, and only for an allomorph that matches at all: most never do.
     let mut parts: Option<Vec<(std::borrow::Cow<'static, str>, &Pattern)>> = None;
@@ -965,7 +972,7 @@ pub(super) fn ana_allomorph_matches(
         let mut w = word.clone();
         w.shape = freeze_out(g, &out);
         carry(&mut w);
-        push_remove_duplicates(&mut allo_out, w);
+        push_remove_duplicates(&mut allo_out, w, sets);
     }
     allo_out
 }
@@ -983,6 +990,7 @@ pub(super) fn ana_affix_allomorph(
     new_syn: &FeatureStruct,
     prune_disagreeing_copies: bool,
     recorder: Option<&dyn Recorder>,
+    sets: StarSets,
 ) -> Vec<Word> {
     ana_allomorph_matches(
         g,
@@ -999,17 +1007,18 @@ pub(super) fn ana_affix_allomorph(
         },
         prune_disagreeing_copies,
         recorder,
+        sets,
     )
 }
 
 // Realizational affix process — analysis.
 
 /// C# `RemoveDuplicates`: inserts `w` unless `out` holds a candidate with an identical **non-Optional** sequence, keeping the longer shape — not cosmetic, since Optional-segment proliferation is otherwise a combinatorial blow-up nothing downstream ever unifies away.
-pub(super) fn push_remove_duplicates(out: &mut Vec<Word>, w: Word) {
+pub(super) fn push_remove_duplicates(out: &mut Vec<Word>, w: Word, sets: StarSets) {
     // `web_time::Instant`, since std's `Instant` panics on wasm32-unknown-unknown, which this crate is built for.
     let start = web_time::Instant::now();
     let out_len = out.len();
-    push_keep_longer(out, w, |a, b| shape_duplicates(&a.shape, &b.shape));
+    push_keep_longer(out, w, |a, b| shape_duplicates(&a.shape, &b.shape, sets));
     dedup_profile::record(start.elapsed().as_nanos(), out_len);
 }
 
@@ -1066,8 +1075,8 @@ pub mod dedup_profile {
     }
 }
 
-/// C# `Duplicates`: two shapes duplicate each other iff their **non-Optional** nodes carry an identical feature structure (lanes AND `StrRep`, load-bearing since it is a boundary's only identity); this port is deliberately finer than C# here, so err toward finer, never coarser, if you touch it.
-pub(super) fn shape_duplicates(a: &Shape, b: &Shape) -> bool {
+/// C# `Duplicates`, and with star sets equal stars too: two shapes duplicate each other iff their **non-Optional** nodes carry an identical feature structure (lanes AND `StrRep`, load-bearing since it is a boundary's only identity); this port is deliberately finer than C# here, so err toward finer, never coarser, if you touch it.
+pub(super) fn shape_duplicates(a: &Shape, b: &Shape, sets: StarSets) -> bool {
     let idx = |s: &Shape| -> Vec<usize> {
         (0..s.len())
             .filter(|&i| !s.flags(i).is_optional())
@@ -1080,10 +1089,11 @@ pub(super) fn shape_duplicates(a: &Shape, b: &Shape) -> bool {
             a.node_lanes(x) == b.node_lanes(y)
                 && effective_cd_sets_eq(a.node_cd_set(x), b.node_cd_set(y))
         })
+        && sets.same_stars(a, b)
 }
 
 /// Set-equality over `EffectiveCdSet` — `shape_duplicates`'s `StrRep` dimension; `Unrestricted` equals only `Unrestricted`, since a node with `StrRep` and one without are different feature structures.
-fn effective_cd_sets_eq(a: EffectiveCdSet, b: EffectiveCdSet) -> bool {
+pub(crate) fn effective_cd_sets_eq(a: EffectiveCdSet, b: EffectiveCdSet) -> bool {
     match (a, b) {
         (EffectiveCdSet::Singleton(x), EffectiveCdSet::Singleton(y)) => x == y,
         (EffectiveCdSet::Unrestricted, EffectiveCdSet::Unrestricted) => true,
