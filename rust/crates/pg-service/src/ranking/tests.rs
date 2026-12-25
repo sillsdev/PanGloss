@@ -1152,3 +1152,48 @@ fn doc_word_weight_keeps_stage_floors_sound_across_extreme_counts() {
         }
     }
 }
+
+#[test]
+fn surface_word_counts_prefix_matches_and_turkish_case_folding() {
+    let counts = SurfaceWordCounts::from_entries([
+        ("ipin", 5u32),
+        ("İzmir", 9u32),
+        ("ısık", 7u32),
+        ("Irma", 4u32),
+        ("kala", 3u32),
+        ("kalalar", 8u32),
+    ]);
+
+    let kal = counts.prefix_matches("kal", false, 10);
+    assert_eq!(
+        kal,
+        vec![("kalalar".to_string(), 8), ("kala".to_string(), 3)]
+    );
+
+    let dotted: Vec<String> = counts
+        .prefix_matches("İ", true, 10)
+        .into_iter()
+        .map(|(w, _)| w)
+        .collect();
+    assert!(dotted.contains(&"ipin".to_string()), "{dotted:?}");
+    assert!(dotted.contains(&"İzmir".to_string()), "{dotted:?}");
+    assert!(!dotted.contains(&"ısık".to_string()), "{dotted:?}");
+    assert!(!dotted.contains(&"Irma".to_string()), "{dotted:?}");
+
+    let dotless: Vec<String> = counts
+        .prefix_matches("I", true, 10)
+        .into_iter()
+        .map(|(w, _)| w)
+        .collect();
+    assert!(dotless.contains(&"ısık".to_string()), "{dotless:?}");
+    assert!(dotless.contains(&"Irma".to_string()), "{dotless:?}");
+    assert!(!dotless.contains(&"ipin".to_string()), "{dotless:?}");
+    assert!(!dotless.contains(&"İzmir".to_string()), "{dotless:?}");
+
+    let decomposed: Vec<String> = counts
+        .prefix_matches("I\u{0307}p", true, 10)
+        .into_iter()
+        .map(|(w, _)| w)
+        .collect();
+    assert_eq!(decomposed, vec!["ipin".to_string()]);
+}

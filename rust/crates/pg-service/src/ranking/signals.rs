@@ -228,6 +228,30 @@ impl<'a> SignalStore<'a> {
         self.doc_word_counts.map_or(0, |counts| counts.get(word))
     }
 
+    /// Returns up to `limit` static attested `(word, count)` prefix matches.
+    pub fn attested_prefix_matches(
+        &self,
+        prefix: &str,
+        turkish: bool,
+        limit: usize,
+    ) -> Vec<(String, u32)> {
+        self.attested_word_counts.map_or_else(Vec::new, |counts| {
+            counts.prefix_matches(prefix, turkish, limit)
+        })
+    }
+
+    /// Returns up to `limit` open-document `(word, count)` prefix matches.
+    pub fn doc_prefix_matches(
+        &self,
+        prefix: &str,
+        turkish: bool,
+        limit: usize,
+    ) -> Vec<(String, u32)> {
+        self.doc_word_counts.map_or_else(Vec::new, |counts| {
+            counts.prefix_matches(prefix, turkish, limit)
+        })
+    }
+
     /// Returns the maximum static attested surface-word count (`0` when empty or unattached).
     pub fn max_attested_word_count(&self) -> u32 {
         self.attested_word_counts

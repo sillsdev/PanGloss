@@ -1048,6 +1048,92 @@ impl Morpher {
         surface::to_plain_string(self.surface_table(), &w.shape, false)
     }
 
+    /// Synthesizes one official `(entry, allo_idx)` root with `rules` queued outermost-first under `budget`, returning valid rendered surface strings.
+    pub fn synthesize_official_root_bounded(
+        &self,
+        entry: LexEntryId,
+        allo_idx: usize,
+        rules: &[MRuleId],
+        budget: &SynthesisBudget,
+    ) -> Vec<String> {
+        let g = self.g.as_ref();
+        let Some(lex) = g.entries.get(entry.0 as usize) else {
+            return Vec::new();
+        };
+        if allo_idx >= lex.allomorphs.len() {
+            return Vec::new();
+        }
+        let mut word = self.build_root_seed(entry, allo_idx, FeatureStruct::EMPTY);
+        for &rule in rules {
+            if rule.0 as usize >= g.mrules.len() {
+                return Vec::new();
+            }
+            queue_rule(g, &mut word, rule, Queueing::Outermost);
+        }
+        let sink = NoopSink;
+        let generated = self.synthesis_pipeline_selected(
+            word,
+            &sink,
+            TraceHandle::DUMMY,
+            None,
+            &budget.work,
+            None,
+            Some(budget),
+        );
+        let mut out = std::collections::BTreeSet::new();
+        self.collect_valid_surfaces(generated, &mut out);
+        out.into_iter().collect()
+    }
+
+    /// Synthesizes a supplied root using an already-resolved `FeatureStruct` (no `fs_interner` mutation needed).
+    pub fn synthesize_supplied_stem_bounded(
+        &self,
+        shape_text: &str,
+        syn_fs: &FeatureStruct,
+        mpr: &MprSet,
+        stratum: StratumId,
+        rules: &[MRuleId],
+        budget: &SynthesisBudget,
+    ) -> Vec<String> {
+        let g = self.g.as_ref();
+        if stratum.0 as usize >= g.strata.len() {
+            return Vec::new();
+        }
+        let realization_id = format!("predict:{shape_text}");
+        let supplied = pg_rules::word::SuppliedRootData {
+            entry_id: realization_id.clone(),
+            realization_id,
+            authority: pg_rules::word::SuppliedAuthorityData::Supplied,
+            lexical_spelling: shape_text.to_string(),
+            gloss: String::new(),
+            syn_fs: syn_fs.clone(),
+            mpr: mpr.clone(),
+            stratum,
+        };
+        let Some(mut word) = self.supplied_root_seed(supplied) else {
+            return Vec::new();
+        };
+        for &rule in rules {
+            if rule.0 as usize >= g.mrules.len() {
+                return Vec::new();
+            }
+            queue_rule(g, &mut word, rule, Queueing::Outermost);
+        }
+        let sink = NoopSink;
+        let generated = self.synthesis_pipeline_selected(
+            word,
+            &sink,
+            TraceHandle::DUMMY,
+            None,
+            &budget.work,
+            None,
+            Some(budget),
+        );
+        let mut out = std::collections::BTreeSet::new();
+        self.collect_valid_surfaces(generated, &mut out);
+        out.into_iter().collect()
+    }
+
     /// Synthesizes a supplied root whose grammatical class is resolved, replaying a whole multi-rule derivation; bounding is the caller's.
     pub fn synthesize_resolved_stem(
         &self,

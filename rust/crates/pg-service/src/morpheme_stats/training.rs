@@ -50,13 +50,18 @@ pub struct Loaded {
     pub parsed_types: u64,
 }
 
-/// Shared mapping from grammar morpheme/class ids to dense shape ids.
+/// Shared mapping from grammar morpheme/class ids to dense shape ids and back.
 #[derive(Debug, Clone)]
 pub struct ShapeMapper {
     class_ids: HashMap<String, u32>,
     added_class: u32,
     roles: Vec<Role>,
     classes: usize,
+    root_by_morpheme: Vec<Option<u32>>,
+    affix_keys: Vec<Box<str>>,
+    affix_morpheme: Vec<Option<u32>>,
+    affix_ids: HashMap<Box<str>, u32>,
+    root_ids: HashMap<Box<str>, u32>,
 }
 
 impl ShapeMapper {
@@ -66,17 +71,83 @@ impl ShapeMapper {
             .iter()
             .position(|k| k == super::inventory::NO_CLASS_KEY)
             .map_or(ids.lexicon.classes() as u32, |i| i as u32);
+        let mut root_by_morpheme = vec![None; ids.roles.len()];
+        let mut affix_morpheme = vec![None; ids.affixes.len()];
+        for (morph_ord, role) in ids.roles.iter().enumerate() {
+            match *role {
+                Role::Root { id, .. } => {
+                    root_by_morpheme[morph_ord] = Some(id);
+                }
+                Role::Affix(affix_id) => {
+                    if let Some(slot) = affix_morpheme.get_mut(affix_id as usize) {
+                        if slot.is_none() {
+                            *slot = Some(morph_ord as u32);
+                        }
+                    }
+                }
+            }
+        }
+        let affix_keys: Vec<Box<str>> = ids.affixes.iter().map(|s| s.as_str().into()).collect();
+        let affix_ids: HashMap<Box<str>, u32> = affix_keys
+            .iter()
+            .enumerate()
+            .map(|(i, k)| (k.clone(), i as u32))
+            .collect();
+        let root_ids: HashMap<Box<str>, u32> = ids
+            .roots
+            .iter()
+            .enumerate()
+            .map(|(i, k)| (k.as_str().into(), i as u32))
+            .collect();
         Self {
             class_ids: ids.class_ids.clone(),
             added_class,
             roles: ids.roles.clone(),
             classes: ids.lexicon.classes(),
+            root_by_morpheme,
+            affix_keys,
+            affix_morpheme,
+            affix_ids,
+            root_ids,
         }
     }
 
     /// Dense class id for a stem class signature key, if the grammar has it.
     pub fn class_id(&self, key: &str) -> Option<u32> {
         self.class_ids.get(key).copied()
+    }
+
+    /// Dense shape root id for a grammar morpheme ordinal, if it is a root.
+    pub fn root_id_for_morpheme(&self, morpheme_ordinal: usize) -> Option<u32> {
+        self.root_by_morpheme
+            .get(morpheme_ordinal)
+            .copied()
+            .flatten()
+    }
+
+    /// Dense shape root id for a root's authored `xml_key`.
+    pub fn root_id_for_key(&self, key: &str) -> Option<u32> {
+        self.root_ids.get(key).copied()
+    }
+
+    /// Dense shape affix id for an affix's authored `xml_key`.
+    pub fn affix_id_for_key(&self, key: &str) -> Option<u32> {
+        self.affix_ids.get(key).copied()
+    }
+
+    /// Authored `xml_key` for a dense shape affix id.
+    pub fn affix_key(&self, dense_affix_id: u32) -> Option<&str> {
+        self.affix_keys
+            .get(dense_affix_id as usize)
+            .map(Box::as_ref)
+    }
+
+    /// Representative grammar morpheme ordinal for a dense shape affix id.
+    pub fn morpheme_for_affix(&self, dense_affix_id: u32) -> Option<u32> {
+        self.affix_morpheme
+            .get(dense_affix_id as usize)
+            .copied()
+            .flatten()
     }
 
     /// Active added stems per class in `session`'s supplied lexicon for slot `0`; empty when no stems are added.
@@ -163,6 +234,16 @@ impl LiveShape {
 
     pub fn mapper(&self) -> &ShapeMapper {
         &self.mapper
+    }
+
+    /// Rounded whole-unit count of parsed readings for dense lexical `root` in this live document.
+    pub fn doc_root_count(&self, root: u32) -> u32 {
+        let units = self.shape.root_total(root);
+        if units == 0 {
+            return 0;
+        }
+        let scale = SPLIT_SCALE;
+        ((units + scale / 2) / scale).min(u64::from(u32::MAX)) as u32
     }
 }
 

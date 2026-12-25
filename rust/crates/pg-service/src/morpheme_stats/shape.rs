@@ -820,6 +820,49 @@ impl Shape {
         (real(own) + u / size) / (n + u)
     }
 
+    /// Total count recorded for lexical `root`, or `0` if unseen.
+    pub fn root_total(&self, root: u32) -> u64 {
+        self.root_node(root).map_or(0, |n| n.total)
+    }
+
+    /// Top `limit` `(affix_seq, count)` entries observed for lexical `root`, sorted by descending count then sequence.
+    pub fn top_root_seqs(&self, root: u32, limit: usize) -> Vec<(&[u32], u64)> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let Some(node) = self.root_node(root) else {
+            return Vec::new();
+        };
+        let rows = node.off as usize..(node.off + node.len) as usize;
+        let mut out: Vec<(&[u32], u64)> = self.root_seq[rows.clone()]
+            .iter()
+            .zip(&self.root_cnt[rows])
+            .map(|(&seq_id, &cnt)| (self.seq_slice(seq_id), cnt))
+            .collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        out.truncate(limit);
+        out
+    }
+
+    /// Top `limit` `(affix_seq, count)` entries observed for stem `class`, sorted by descending count then sequence.
+    pub fn top_class_seqs(&self, class: u32, limit: usize) -> Vec<(&[u32], u64)> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let Some(node) = self.classes.get(class as usize) else {
+            return Vec::new();
+        };
+        let rows = node.off as usize..(node.off + node.len) as usize;
+        let mut out: Vec<(&[u32], u64)> = self.class_seq[rows.clone()]
+            .iter()
+            .zip(&self.class_cnt[rows])
+            .map(|(&seq_id, &cnt)| (self.seq_slice(seq_id), cnt))
+            .collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        out.truncate(limit);
+        out
+    }
+
     fn root_node(&self, root: u32) -> Option<&RootNode> {
         self.roots
             .binary_search_by_key(&root, |r| r.id)

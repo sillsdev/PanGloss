@@ -211,4 +211,10 @@ fn live_replies_carry_every_member_their_schema_requires() {
         r#"{"id":"t2","op":"templates","includeDerivation":true}"#,
     );
     assert_has_required(&schema, "TemplatesAnswer", &tmpl_deriv);
+
+    let pred = call_line(&session, r#"{"id":"pr1","op":"predict","prefix":"v"}"#);
+    assert_has_required(&schema, "PredictAnswer", &pred);
+    for cand in pred["candidates"].as_array().unwrap() {
+        assert_has_required(&schema, "PredictCandidate", cand);
+    }
 }

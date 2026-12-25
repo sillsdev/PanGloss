@@ -208,6 +208,53 @@ impl SuggestWeights {
         }
     }
 
+    /// Returns a copy with validated Layer-1 `[frequency]` overrides applied (`units_per_nat` in edit-unit nats, before `* UNIT`).
+    pub(crate) fn with_frequency_override(
+        &self,
+        units_per_nat: Option<f64>,
+        document_weight: Option<f64>,
+        attested_word_weight: Option<f64>,
+        doc_word_weight: Option<f64>,
+    ) -> Result<Self, String> {
+        let mut out = self.clone();
+        if let Some(v) = units_per_nat {
+            if !v.is_finite() || !(0.0..=MAX_NATS).contains(&v) {
+                return Err(format!(
+                    "\"suggestWeights.unitsPerNat\" must be a number from 0 to {}",
+                    shown(MAX_NATS)
+                ));
+            }
+            out.frequency.units_per_nat = (v + 0.0) * UNIT as f64;
+        }
+        if let Some(v) = document_weight {
+            if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+                return Err(
+                    "\"suggestWeights.documentWeight\" must be a number from 0 to 1".to_string(),
+                );
+            }
+            out.frequency.document_weight = v + 0.0;
+        }
+        if let Some(v) = attested_word_weight {
+            if !v.is_finite() || !(0.0..=MAX_SCALE).contains(&v) {
+                return Err(format!(
+                    "\"suggestWeights.attestedWordWeight\" must be a number from 0 to {}",
+                    shown(MAX_SCALE)
+                ));
+            }
+            out.frequency.attested_word_weight = v + 0.0;
+        }
+        if let Some(v) = doc_word_weight {
+            if !v.is_finite() || !(0.0..=MAX_SCALE).contains(&v) {
+                return Err(format!(
+                    "\"suggestWeights.docWordWeight\" must be a number from 0 to {}",
+                    shown(MAX_SCALE)
+                ));
+            }
+            out.frequency.doc_word_weight = v + 0.0;
+        }
+        Ok(out.identified())
+    }
+
     /// The cheapest `[edit]` price.
     pub(crate) fn cheapest_flat_edit(&self) -> u64 {
         self.edit.iter().copied().min().unwrap_or(UNIT)

@@ -37,6 +37,8 @@ mod lexicon_supplied_roots;
 mod multi_grammar;
 #[path = "../parse_trace_agreement.rs"]
 mod parse_trace_agreement;
+#[path = "../predict.rs"]
+mod predict;
 #[path = "../schema_drift.rs"]
 mod schema_drift;
 #[path = "../screen_stop.rs"]
