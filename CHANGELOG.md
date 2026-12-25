@@ -5,6 +5,20 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.55.0
+
+Released 2026-12-25.
+
+### Breaking and format changes
+
+- Rename `predict` request field `preferredShells` to `preferredFrames` (and schema type `PreferredShell` to `PreferredFrame`) with no legacy alias, and fix `constrain` `order: "surface"` when a prefix chain precedes a required suffix slot so it returns `valid: true, canEnd: false` with the required suffix slots in `nextSlots` (#1545). Clients calling `predict` must rename `preferredShells` to `preferredFrames`.
+
+### Changes
+
+- Extend the read-only `predict` serve op (`#1545` Slice D) with `maxEdits: 1` Damerau-Levenshtein fuzzy prefix matching (with optional `pangloss.costTable/1` weighting) across official and `pgl_...` supplied root tries and attested `SurfaceWordCounts`, grading final candidate `edits` and `kind` (`"exact" | "prefix" | "edit"`) from the realized surface word so stem-final softening (e.g. `kitab` -> `kitap` -> `kitabı`) returns `edits: 0, kind: "prefix"`. Add a lazily cached, bounded pure-Rust 1–2 edge-prefix surface coalescence table so phonologically fused prefix pairs (e.g. `tu- + a- -> twa-`, `ku- + e- -> kwe-`) match at `maxEdits: 0`.
+- Cache `ClassCatalog` inside `EdgePrefixIndex`, replace Turkish `get_folded` linear scan with a sparse `O(1)` `folded_turkish` map in `SurfaceWordCounts`, defer Stage-1 `predict` live parsing to final winning attested candidates (reading `VerdictCache` only during Stage 1), add bounded doc-version-safe `PredictCache` on `WorkspaceOverlay`, align `predict` `complete: true` cap honesty with ADR 0032 (`deadline` wording), protect exact supplied stems ahead of official edit-1 stems in `merge_stems_with_quota` (and query the supplied overlay before official fuzzy trie walks), and merge required-suffix surface prefix states in `constrain` even when another template also accepts the prefix (#1545).
+- Activate the shared Layer-1 `A4_4wt` counts-only ranking ratio in `rust/crates/pg-service/weights/default.toml` (`frequency.units_per_nat = 0.033`, `attested_word_weight = 0.662`, `doc_word_weight = 0.032`, `document_weight = 0.0`) so packs carrying `TRNG` v2 `wordCounts` and `suggest` calls supplying `documentId` participate automatically with zero host config (custom files omitting the optional surface-word keys still parse them as `0.0`) (ADR 0032, #1757, #1545).
+
 ## 0.54.0
 
 Released 2026-12-25.
