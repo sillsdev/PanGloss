@@ -59,7 +59,7 @@ impl ServiceOp for ClassificationMatrixRequest {
             budgets: self.budgets.unwrap_or_default(),
         };
         let stop = || {
-            bounds.stop_now(0).map(|reason| match reason {
+            stop_now_with_server_time(bounds).map(|reason| match reason {
                 crate::StopReason::Cancelled => TruncationReason::Cancelled,
                 _ => TruncationReason::TimeLimit,
             })
@@ -124,15 +124,15 @@ impl ServiceOp for ClassificationGuideRequest {
         let exhaustive = self.matrix.exhaustive;
         let mut guide = ClassificationGuide::new(self.matrix);
         for answer in &self.answers {
-            if bounds.stop_now(0).is_some() {
+            if stop_now_with_server_time(bounds).is_some() {
                 break;
             }
             guide
                 .answer(&answer.form_id, answer.judgment)
                 .map_err(refused)?;
         }
-        let standing = guide.standing(&|| bounds.stop_now(0).is_some());
-        let stop_reason = bounds.stop_now(0);
+        let standing = guide.standing(&|| stop_now_with_server_time(bounds).is_some());
+        let stop_reason = stop_now_with_server_time(bounds);
         let complete = stop_reason.is_none() && standing.is_some();
         let standing = standing.filter(|_| complete).unwrap_or_default();
         Ok((
@@ -146,6 +146,17 @@ impl ServiceOp for ClassificationGuideRequest {
                 stop_reason,
             })),
         ))
+    }
+}
+
+/// Cancel, or the effective deadline (request `wordTimeoutMs`, else server `wordTimeout`).
+fn stop_now_with_server_time(bounds: &Bounds) -> Option<crate::StopReason> {
+    if bounds.is_cancelled() {
+        Some(crate::StopReason::Cancelled)
+    } else if bounds.remaining_time().is_some_and(|d| d.is_zero()) {
+        Some(crate::StopReason::Deadline)
+    } else {
+        None
     }
 }
 

@@ -47,6 +47,7 @@ fn guide_applies_strict_logic_and_a_later_answer_replaces_the_earlier() {
         ],
         exhaustive: true,
         truncation_reason: None,
+        clamped_budgets: Vec::new(),
     };
     let mut guide = ClassificationGuide::new(matrix);
     guide.answer("one", Judgment::No).unwrap();
@@ -73,6 +74,7 @@ fn adaptive_form_splits_the_remaining_set_and_unknown_forms_are_rejected() {
         ],
         exhaustive: false,
         truncation_reason: Some(TruncationReason::DerivationLimit),
+        clamped_budgets: Vec::new(),
     };
     let mut guide = ClassificationGuide::new(matrix);
     assert_eq!(guide.next_form().unwrap().surface, "a");

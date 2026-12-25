@@ -49,15 +49,36 @@ pub struct ClassificationBudgets {
 
 /// The most forms a matrix holds.
 pub const MAX_FORMS: usize = 128;
+/// Safety ceiling for `maxDerivations`.
+pub const MAX_DERIVATIONS: usize = 1 << 18;
+/// Safety ceiling for `maxCandidates`.
+pub const MAX_CANDIDATES: usize = 1 << 18;
+/// Safety ceiling for `maxSteps`.
+pub const MAX_STEPS: usize = 1 << 22;
+/// Safety ceiling for `maxTimeMs`.
+pub const MAX_TIME_MS: u64 = 60_000;
 
 impl ClassificationBudgets {
-    /// These budgets with each count and the time under its hard ceiling, so no request sizes the search's memory.
-    fn under_ceilings(mut self) -> Self {
-        self.max_derivations = self.max_derivations.min(1 << 18);
-        self.max_candidates = self.max_candidates.min(1 << 18);
-        self.max_steps = self.max_steps.min(1 << 22);
-        self.max_time_ms = self.max_time_ms.min(60_000);
-        self
+    /// These budgets with each count and the time under its hard ceiling, plus the camelCase names of any lowered fields.
+    fn under_ceilings(mut self) -> (Self, Vec<String>) {
+        let mut clamped = Vec::new();
+        if self.max_derivations > MAX_DERIVATIONS {
+            self.max_derivations = MAX_DERIVATIONS;
+            clamped.push("maxDerivations".into());
+        }
+        if self.max_candidates > MAX_CANDIDATES {
+            self.max_candidates = MAX_CANDIDATES;
+            clamped.push("maxCandidates".into());
+        }
+        if self.max_steps > MAX_STEPS {
+            self.max_steps = MAX_STEPS;
+            clamped.push("maxSteps".into());
+        }
+        if self.max_time_ms > MAX_TIME_MS {
+            self.max_time_ms = MAX_TIME_MS;
+            clamped.push("maxTimeMs".into());
+        }
+        (self, clamped)
     }
 }
 
@@ -128,6 +149,9 @@ pub struct ClassificationMatrix {
     pub forms: Vec<DiagnosticForm>,
     pub exhaustive: bool,
     pub truncation_reason: Option<TruncationReason>,
+    /// CamelCase names of requested budget fields that exceeded their safety ceiling and were lowered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clamped_budgets: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -192,7 +216,7 @@ pub fn classify_with_limits(
         return Err(budget_error("classification count budgets must be nonzero"));
     }
 
-    let budgets = budgets.under_ceilings();
+    let (budgets, clamped_budgets) = budgets.under_ceilings();
 
     let morpher = Morpher::new(Arc::clone(grammar), usize::MAX);
     let mut queue = VecDeque::new();
@@ -308,6 +332,7 @@ pub fn classify_with_limits(
         forms: useful,
         exhaustive: exhaustive && truncation.is_none(),
         truncation_reason: truncation,
+        clamped_budgets,
     })
 }
 

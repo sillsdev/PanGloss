@@ -2085,6 +2085,10 @@ export interface GuideAnswer {
 }
 export interface ClassificationMatrix {
   candidates: ClassSignature[];
+  /**
+   * CamelCase names of requested budget fields that exceeded their safety ceiling and were lowered.
+   */
+  clampedBudgets?: string[];
   exhaustive: boolean;
   forms: DiagnosticForm[];
   stem: string;

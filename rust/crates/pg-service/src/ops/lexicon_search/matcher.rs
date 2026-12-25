@@ -2,11 +2,11 @@
 
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
-use unicode_script::{Script, UnicodeScript};
 
 use super::{IndexedRow, MatchedField, MatchedSpan};
 use crate::candidates::EditOp;
 use crate::cost_table::{self, CostTable};
+use crate::script::is_indic_mark;
 
 /// One unit (base scalar + trailing combining marks) with its exact UTF-8 byte span in the source text.
 #[derive(Debug, Clone)]
@@ -18,23 +18,6 @@ pub(super) struct TextUnit {
     /// Same unit with all combining marks stripped, used only in the fallback edit-tier pass.
     folded_base: String,
     is_token_char: bool,
-}
-
-fn is_indic_mark(ch: char) -> bool {
-    is_combining_mark(ch)
-        && matches!(
-            ch.script(),
-            Script::Devanagari
-                | Script::Bengali
-                | Script::Gurmukhi
-                | Script::Gujarati
-                | Script::Oriya
-                | Script::Tamil
-                | Script::Telugu
-                | Script::Kannada
-                | Script::Malayalam
-                | Script::Sinhala
-        )
 }
 
 fn fold_unit(slice: &str, match_case: bool) -> (String, String, bool) {
