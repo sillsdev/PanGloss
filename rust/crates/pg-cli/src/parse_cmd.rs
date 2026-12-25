@@ -177,6 +177,7 @@ fn run_parse_impl(
         analyses: false,
         morph_spans: false,
         verdict: false,
+        case_policy: None,
         language: None,
         grammar_id: None,
     };
@@ -370,6 +371,7 @@ mod tests {
             analyses: matches!(mode, RequestMode::Readings),
             morph_spans: false,
             verdict: false,
+            case_policy: None,
             language: None,
             grammar_id: None,
         }

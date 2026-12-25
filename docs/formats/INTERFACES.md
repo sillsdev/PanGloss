@@ -97,7 +97,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 
 | Op | Added | CLI twin | Callers | Level |
 |---|---|---|---|---|
-| `parse` (`traceDetails`, `ruleTrace`, `ruleCosts`, `analyses`, `morphSpans` unreleased, optional `unsegmentableAt` when `SKIPPED`; answered by `pg-service`) | 0.3.1 | `parse` | M | stable |
+| `parse` (`traceDetails`, `ruleTrace`, `ruleCosts`, `analyses`, `morphSpans` unreleased, optional `casePolicy` / `form` unreleased (#1584), optional `unsegmentableAt` when `SKIPPED`; answered by `pg-service`) | 0.3.1 | `parse` | M | stable |
 | `generate` (answered by `pg-service`) | 0.29.0 | `generate --request(s)` | M | stable; `--out`, `target`/`cell`, `--trace-all` experimental |
 | `inventory` (answered by `pg-service`; `stemClasses` unreleased, #1080; `featureAbbreviations` unreleased, #1308; `grammarName` unreleased; `includeRootClasses` / `rootClasses` unreleased, #1545, caller linguistic-assistant morph LM) | 0.3.0 | none | M | stable; `includeRootClasses` / `rootClasses` experimental until the morph-LM schema is locked (#1545) |
 | `match` (`boundaryMarkers` 0.35.3; answered by `pg-service`) | 0.29.0 | none | M | stable |

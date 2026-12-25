@@ -29,6 +29,12 @@ export type Request =
        */
       analyses?: boolean;
       /**
+       * Parse as `check` reads a word under this policy: `written-then-lower` (try the word as written, then its
+       * lowercase form when that differs, using the session text policy's locale) or `exact`. When sent, the answer
+       * carries `form` (`written` or `lowercase`). Absent: parse `word` as sent and omit `form`.
+       */
+      casePolicy?: CasePolicy | null;
+      /**
        * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
        */
       grammarId?: string | null;
@@ -74,8 +80,8 @@ export type Request =
       traceDetails?: boolean;
       /**
        * Answer with `verdict`, the word's verdict and its structured analyses, each of which `generate` takes back
-       * as `analysis`. The verdict never guesses. Cannot be combined with `analyses`, `traceDetails`, `ruleTrace` or
-       * `ruleCosts`.
+       * as `analysis`. The verdict never guesses. Cannot be combined with `analyses`, `traceDetails`, `ruleTrace`,
+       * `ruleCosts` or `casePolicy`.
        */
       verdict?: boolean;
       /**
@@ -1154,6 +1160,10 @@ export type Request =
       wordTimeoutMs?: number | null;
     };
 /**
+ * How a word's case is treated before the grammar sees it. The engine itself is case-exact.
+ */
+export type CasePolicy = "written-then-lower" | "exact";
+/**
  * How a segment is tested against a pattern.
  */
 export type SegmentTest = "engine" | "identity";
@@ -1169,10 +1179,6 @@ export type HyphenMode = "end" | "join";
  * What a `segment` request asks.
  */
 export type SegmentMode = "isWordForming" | "joinsWords" | "words";
-/**
- * How a word's case is treated before the grammar sees it. The engine itself is case-exact.
- */
-export type CasePolicy = "written-then-lower" | "exact";
 export type EntryAuthority =
   | "supplied"
   | {
@@ -1320,6 +1326,10 @@ export type Answer1 =
  */
 export type ParseReply = ParseAnswer | VerdictAnswer;
 /**
+ * The form of the word that matched: as written, or its lowercase.
+ */
+export type CaseForm = "written" | "lowercase";
+/**
  * The `status` of a parse. Timeout counts are wall-clock dependent, so a `TIMEOUT` word is not reproducible.
  */
 export type ParseStatus = "ok" | "CAP" | "MEMCAP" | "TIMEOUT" | "SKIPPED" | "CANCELLED";
@@ -1384,10 +1394,6 @@ export type MayApply = "unknown" | "notOnForm";
  * What makes a character in a checked word an encoding defect rather than ordinary text.
  */
 export type EncodingDefectKind = "compatibility-ligature" | "replacement-char" | "control-char";
-/**
- * The form of the word that matched: as written, or its lowercase.
- */
-export type CaseForm = "written" | "lowercase";
 /**
  * Stable wire identifier for a matched non-word rule.
  */
@@ -2266,6 +2272,11 @@ export interface ParseAnswer {
    * The cold command's exit code; always 0, a stopped word is a result.
    */
   exitCode: number;
+  /**
+   * Which form of the word was read (`written` or `lowercase`), using `check`'s naming. Present only when the
+   * request sent `casePolicy` and at least one form ran.
+   */
+  form?: CaseForm | null;
   /**
    * Whether the guesser found the analyses, whatever the `--guess` flag.
    */

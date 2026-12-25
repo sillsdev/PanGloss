@@ -5012,6 +5012,17 @@
           "format": "int32",
           "type": "integer"
         },
+        "form": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CaseForm"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which form of the word was read (`written` or `lowercase`), using `check`'s naming. Present only when the\nrequest sent `casePolicy` and at least one form ran."
+        },
         "guessed": {
           "description": "Whether the guesser found the analyses, whatever the `--guess` flag.",
           "type": "boolean"
@@ -5415,6 +5426,18 @@
               "description": "Add `analyses` and `unavailable`: the readings of a `pangloss.parse-analysis` row, with no trace tree built.\nCannot be combined with `traceDetails`, `ruleTrace` or `ruleCosts`.",
               "type": "boolean"
             },
+            "casePolicy": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/CasePolicy"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Parse as `check` reads a word under this policy: `written-then-lower` (try the word as written, then its\nlowercase form when that differs, using the session text policy's locale) or `exact`. When sent, the answer\ncarries `form` (`written` or `lowercase`). Absent: parse `word` as sent and omit `form`."
+            },
             "grammarId": {
               "default": null,
               "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
@@ -5496,7 +5519,7 @@
             },
             "verdict": {
               "default": false,
-              "description": "Answer with `verdict`, the word's verdict and its structured analyses, each of which `generate` takes back\nas `analysis`. The verdict never guesses. Cannot be combined with `analyses`, `traceDetails`, `ruleTrace` or\n`ruleCosts`.",
+              "description": "Answer with `verdict`, the word's verdict and its structured analyses, each of which `generate` takes back\nas `analysis`. The verdict never guesses. Cannot be combined with `analyses`, `traceDetails`, `ruleTrace`,\n`ruleCosts` or `casePolicy`.",
               "type": "boolean"
             },
             "word": {
