@@ -1676,6 +1676,99 @@
                 ],
                 "version": 1
               },
+              "constrain": {
+                "answer": [
+                  "phonologyChecked",
+                  "valid",
+                  "canEnd",
+                  "canTakeRoot",
+                  "currentPos",
+                  "stemClass",
+                  "nextSlots",
+                  "nextMorphemes",
+                  "complete",
+                  "stopReason"
+                ],
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "morphemeFields": [
+                  "kind",
+                  "ruleId",
+                  "entryGuid",
+                  "senseGuid",
+                  "msaGuid",
+                  "msaClass",
+                  "zone",
+                  "slotGuid",
+                  "slot",
+                  "side",
+                  "forms",
+                  "gloss",
+                  "features",
+                  "stratum",
+                  "outPos"
+                ],
+                "morphemeKinds": [
+                  "affix",
+                  "compound"
+                ],
+                "orders": [
+                  "firing",
+                  "surface"
+                ],
+                "readOnly": true,
+                "reasons": [
+                  "conflicting_selector",
+                  "missing_selector",
+                  "unknown_entry",
+                  "unknown_msa",
+                  "unknown_supplied_root",
+                  "unknown_stem_class",
+                  "unknown_morpheme",
+                  "invalid_sequence"
+                ],
+                "request": [
+                  "root",
+                  "stemClass",
+                  "morphemes",
+                  "order",
+                  "includeDerivation",
+                  "includeCompounding",
+                  "language",
+                  "grammarId",
+                  "maxWork",
+                  "wordTimeoutMs",
+                  "maxMemMib"
+                ],
+                "serveOnly": true,
+                "sides": [
+                  "prefix",
+                  "suffix",
+                  "infix",
+                  "circumfix",
+                  "affix"
+                ],
+                "slotFields": [
+                  "guid",
+                  "name",
+                  "zone",
+                  "optional",
+                  "templateGuid"
+                ],
+                "slotZones": [
+                  "prefix",
+                  "suffix",
+                  "unspecified"
+                ],
+                "stopReasons": [
+                  "work_limit",
+                  "deadline",
+                  "cancelled"
+                ],
+                "version": 1
+              },
               "documentStats": {
                 "answer": [
                   "documentId",

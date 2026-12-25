@@ -419,6 +419,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/ConstrainAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "constrain",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/StemsBody"
             }
           ],
@@ -1892,6 +1909,294 @@
         "output",
         "inflectBeforeCompounding",
         "deriveBeforeCompounding"
+      ],
+      "type": "object"
+    },
+    "ConstrainAnswer": {
+      "description": "The answer to `constrain`.",
+      "properties": {
+        "canEnd": {
+          "description": "`true` when the word may legally terminate here with no further morphemes.",
+          "type": "boolean"
+        },
+        "canTakeRoot": {
+          "description": "Present in `surface` mode before a root or `stemClass` is fixed; `true` when a stem may follow the prefix chain.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "currentPos": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PosEntry"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nextMorphemes": {
+          "items": {
+            "$ref": "#/definitions/ConstrainMorphemeEntry"
+          },
+          "type": "array"
+        },
+        "nextSlots": {
+          "items": {
+            "$ref": "#/definitions/ConstrainSlotEntry"
+          },
+          "type": "array"
+        },
+        "phonologyChecked": {
+          "description": "Always `false`: `constrain` checks morphosyntactic and template legality without running phonology.",
+          "type": "boolean"
+        },
+        "stemClass": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "valid": {
+          "description": "`true` when the supplied `morphemes` sequence is morphosyntactically legal from the starting state.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "phonologyChecked",
+        "valid",
+        "canEnd",
+        "nextSlots",
+        "nextMorphemes",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "ConstrainMorphemeEntry": {
+      "description": "One legal next affix or compounding rule at the current state.",
+      "properties": {
+        "entryGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "features": {
+          "items": {
+            "$ref": "#/definitions/CanonicalFeature"
+          },
+          "type": "array"
+        },
+        "forms": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "gloss": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/definitions/ConstrainMorphemeKind"
+        },
+        "msaClass": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "msaGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outPos": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PosEntry"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ruleId": {
+          "type": "string"
+        },
+        "senseGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "side": {
+          "description": "Position kind aligned with `templates` and `batch --analyses` (`\"prefix\"`, `\"suffix\"`, `\"infix\"`, `\"circumfix\"`, or `\"affix\"`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "slot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "slotGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stratum": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "zone": {
+          "$ref": "#/definitions/SlotZone"
+        }
+      },
+      "required": [
+        "kind",
+        "ruleId",
+        "zone",
+        "forms",
+        "features"
+      ],
+      "type": "object"
+    },
+    "ConstrainMorphemeKind": {
+      "description": "Kind of continuation rule emitted by `constrain`.",
+      "enum": [
+        "affix",
+        "compound"
+      ],
+      "type": "string"
+    },
+    "ConstrainMorphemeRef": {
+      "additionalProperties": false,
+      "description": "One affix or compounding rule step in `constrain.morphemes`.",
+      "properties": {
+        "entryGuid": {
+          "description": "Optional FieldWorks `LexEntry.Guid` (cross-checked when `ruleId` is also supplied).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "msaGuid": {
+          "description": "Optional FieldWorks MSA GUID (cross-checked when `ruleId` is also supplied).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ruleId": {
+          "description": "Rule key matching `templates` and `rulesFired`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ConstrainOrder": {
+      "description": "Traversal order for `morphemes` in a `constrain` request.",
+      "oneOf": [
+        {
+          "const": "firing",
+          "description": "Innermost-first morphological rule application order (`root -> inner -> outer`).",
+          "type": "string"
+        },
+        {
+          "const": "surface",
+          "description": "Left-to-right surface order (`prefixes -> root -> suffixes`).",
+          "type": "string"
+        }
+      ]
+    },
+    "ConstrainRootRef": {
+      "additionalProperties": false,
+      "description": "Concrete starting root for `constrain`: either an official grammar entry or an active supplied root.",
+      "properties": {
+        "entryGuid": {
+          "description": "Official FieldWorks `LexEntry.Guid`. Exclusive with `suppliedEntry`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "msaGuid": {
+          "description": "Official FieldWorks stem `MoStemMsa.Guid` owned by `entryGuid`. Optional when the entry has one stem MSA.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "suppliedEntry": {
+          "description": "Active runtime-supplied root entry id (`pgl_...`). Exclusive with `entryGuid` and `msaGuid`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ConstrainSlotEntry": {
+      "description": "One reachable template slot at the current state.",
+      "properties": {
+        "guid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "templateGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zone": {
+          "$ref": "#/definitions/SlotZone"
+        }
+      },
+      "required": [
+        "zone",
+        "optional"
       ],
       "type": "object"
     },
@@ -7492,6 +7797,124 @@
               "minimum": 0,
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `constrain` request: query morphosyntactically legal next slots and rules from a starting root or class and optional partial morpheme sequence.",
+          "properties": {
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "includeCompounding": {
+              "default": true,
+              "description": "Include compounding rules (default `true`).",
+              "type": "boolean"
+            },
+            "includeDerivation": {
+              "default": true,
+              "description": "Include derivational and non-template affix rules (default `true`).",
+              "type": "boolean"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "morphemes": {
+              "default": [],
+              "description": "Partial morpheme sequence already chosen, interpreted in `order`.",
+              "items": {
+                "$ref": "#/definitions/ConstrainMorphemeRef"
+              },
+              "type": "array"
+            },
+            "op": {
+              "const": "constrain",
+              "type": "string"
+            },
+            "order": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/ConstrainOrder"
+                }
+              ],
+              "default": "firing",
+              "description": "Order in which `morphemes` are supplied (`\"firing\"` default, or `\"surface\"`)."
+            },
+            "root": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ConstrainRootRef"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Starting official entry or active `pgl_...` supplied root. Exclusive with `stemClass`."
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "stemClass": {
+              "default": null,
+              "description": "Abstract stem class signature (`sig_...`). Exclusive with `root`.",
+              "type": [
+                "string",
                 "null"
               ]
             },

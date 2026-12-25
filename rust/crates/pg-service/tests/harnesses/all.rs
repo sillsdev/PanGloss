@@ -13,6 +13,8 @@ mod check_sentence_lid;
 mod classification;
 #[path = "../classify.rs"]
 mod classify;
+#[path = "../constrain.rs"]
+mod constrain;
 #[path = "../dependency_graph.rs"]
 mod dependency_graph;
 #[path = "../dictionaries.rs"]

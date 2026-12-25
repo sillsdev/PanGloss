@@ -172,6 +172,7 @@ define_service_ops! {
     Suggest(crate::ops::suggest::SuggestRequest) -> crate::ops::suggest::SuggestAnswer,
     Predict(crate::ops::predict::PredictRequest) -> Box<crate::ops::predict::PredictAnswer>,
     Templates(crate::ops::templates::TemplatesRequest) -> crate::ops::templates::TemplatesAnswer,
+    Constrain(crate::ops::constrain::ConstrainRequest) -> crate::ops::constrain::ConstrainAnswer,
     Stems(crate::ops::stems::StemsRequest) -> crate::ops::stems::StemsBody,
     Lexicon(crate::ops::lexicon::LexiconRequest) -> crate::ops::lexicon::LexiconAnswer,
     LexiconEntry(crate::ops::lexicon_entry::LexiconEntryRequest) -> Box<crate::ops::lexicon_entry::LexiconEntryAnswer>,
