@@ -294,7 +294,12 @@ fn parser_budget_instrumentation_is_shared_and_ordinary_synthesis_stays_unbounde
 fn form_limit_never_overwrites_earlier_truncation_reason() {
     use std::cell::Cell;
 
-    let (grammar, catalog) = setup();
+    let xml = fixture::TOY_XML.replace(
+        "<MorphologicalRule id=\"mrPl\"",
+        "<MorphologicalRule id=\"mrPl\" multipleApplication=\"2\"",
+    );
+    let grammar = std::sync::Arc::new(pg_grammar::load(&xml).unwrap());
+    let catalog = ClassCatalog::from_grammar(&grammar).unwrap();
     for reason in [TruncationReason::TimeLimit, TruncationReason::StepLimit] {
         let calls = Cell::new(0usize);
         let matrix = pg_lexicon::classify_with_limits(
@@ -313,11 +318,12 @@ fn form_limit_never_overwrites_earlier_truncation_reason() {
             &|| {
                 let n = calls.get() + 1;
                 calls.set(n);
-                // Let depth 0 (2 calls) and depth 1 (2 calls, yielding 2 useful forms > max_forms=1) finish before stopping.
+                // Let depth 0 (2 calls) and depth 1 (2 calls, yielding 2 useful forms > max_forms=1) finish before stopping at depth 2.
                 (n >= 5).then_some(reason)
             },
         )
         .unwrap();
+        assert!(calls.get() >= 5, "stop closure never fired at depth 2");
         assert_eq!(matrix.forms.len(), 1);
         assert!(!matrix.exhaustive);
         assert_eq!(matrix.truncation_reason, Some(reason));
