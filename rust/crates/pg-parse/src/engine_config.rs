@@ -27,6 +27,8 @@ pub struct EngineSwitches {
     pub edge_index: bool,
     /// The adjacent-rule MPR pair gate; it never changes an analysis, only search work.
     pub mpr_pair_gate: bool,
+    /// Immutable `allo.required_syn_fs` narrowing/replay and right-edge required-segment pruning (#1691); it never changes an analysis.
+    pub allo_req_syn_prune: bool,
     /// The lexicon filter of the bounded pass for an affixed compound non-head; it never changes an analysis, only which rules the pass unapplies.
     pub affixed_non_head_filter: bool,
     /// Reuse of a compounding rule's splits of an equal shape within one word; it never changes an analysis, only work.
@@ -52,6 +54,7 @@ impl EngineSwitches {
             edge_prefilter: true,
             edge_index: true,
             mpr_pair_gate: true,
+            allo_req_syn_prune: true,
             affixed_non_head_filter: true,
             compound_rows: true,
             lookup_replay: true,

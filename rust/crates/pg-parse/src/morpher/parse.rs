@@ -395,6 +395,7 @@ impl Morpher {
                                 !replay.is_feasible(
                                     g,
                                     self.cache.immutable_syn(),
+                                    self.cache.allo_req_syn_prune_enabled(),
                                     &alt,
                                     stats,
                                     recorder,

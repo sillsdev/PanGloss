@@ -75,11 +75,12 @@ impl LookupReplay {
         &self,
         g: &Grammar,
         immutable_syn: &pg_rules::immutable_syn::ImmutableSyn,
+        allo_req_syn_prune: bool,
         alt: &Word,
         stats: Option<&StatsCollector>,
         recorder: Option<&dyn Recorder>,
     ) -> bool {
-        let checks_syn = immutable_syn.has_any_allo_req();
+        let checks_syn = allo_req_syn_prune && immutable_syn.has_any_allo_req();
         if !self.checks_mpr && !checks_syn {
             return true;
         }
@@ -103,6 +104,7 @@ impl LookupReplay {
             immutable_syn,
             checks_syn,
             alt,
+            le,
             g.fs_interner.get(entry.syn_fs),
             &entry.mpr,
             entry.allomorphs[idx as usize].stem_name,
@@ -124,6 +126,7 @@ impl LookupReplay {
         immutable_syn: &pg_rules::immutable_syn::ImmutableSyn,
         checks_syn: bool,
         alt: &Word,
+        root_entry: pg_grammar_model::model::LexEntryId,
         root_syn_fs: &pg_featstruct::FeatureStruct,
         root_mpr: &MprSet,
         root_stem: Option<pg_grammar_model::model::StemNameId>,
@@ -193,6 +196,7 @@ impl LookupReplay {
                 rule,
                 immutable_syn,
                 syn_ok,
+                root_entry,
                 root_syn_fs,
                 root_mpr,
                 &extra,
@@ -228,6 +232,7 @@ fn any_allomorph_possible(
     rule: &AffixProcessRuleDef,
     immutable_syn: &pg_rules::immutable_syn::ImmutableSyn,
     syn_ok: bool,
+    root_entry: pg_grammar_model::model::LexEntryId,
     root_syn_fs: &pg_featstruct::FeatureStruct,
     root_mpr: &MprSet,
     extra: &MprSet,
@@ -237,12 +242,23 @@ fn any_allomorph_possible(
     observation: Option<(&dyn Recorder, AllomorphId, &Word)>,
 ) -> bool {
     let upper = root_mpr.union(extra);
-    rule.allomorphs.iter().any(|allo| {
+    let mut syn_rejected: Option<&pg_featstruct::FeatureStruct> = None;
+    let possible = rule.allomorphs.iter().any(|allo| {
         if syn_ok {
             let req = immutable_syn.allomorph(allo.id);
             if !req.is_empty() {
                 *work += 1;
-                if !pg_featstruct::subsumes(req, root_syn_fs) {
+                let passed = pg_featstruct::subsumes(req, root_syn_fs);
+                if let Some((stats, kind, id)) = owner {
+                    stats.record_gate(
+                        kind,
+                        id,
+                        GateFeature::Syntactic(allo.required_syn_fs.0),
+                        passed,
+                    );
+                }
+                if !passed {
+                    syn_rejected.get_or_insert(req);
                     return false;
                 }
             }
@@ -277,5 +293,19 @@ fn any_allomorph_possible(
         }
         *work += 1;
         check(&allo.excluded_mpr, root_mpr, true)
-    })
+    });
+    if !possible {
+        if let (Some(required), Some((recorder, candidate, word))) = (syn_rejected, observation) {
+            recorder.record_at(
+                word,
+                Decision::LookupFeatures {
+                    entry: root_entry,
+                    candidate,
+                    required,
+                    actual: root_syn_fs,
+                },
+            );
+        }
+    }
+    possible
 }

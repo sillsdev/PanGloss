@@ -448,6 +448,42 @@ pub(crate) fn analyze_cached(
     prune_disagreeing_copies: bool,
     graph: Option<&ShapeGraph>,
 ) -> Vec<Word> {
+    analyze_cached_mode(
+        g,
+        mrid,
+        word,
+        rule,
+        cache,
+        mstats,
+        prune_disagreeing_copies,
+        graph,
+        false,
+    )
+}
+
+/// `analyze_cached` for affixed compound non-heads, which must not apply head-scoped `allo.required_syn_fs` narrowing.
+pub(crate) fn analyze_cached_non_head(
+    g: &Grammar,
+    mrid: MRuleId,
+    word: &Word,
+    rule: &MorphRuleDef,
+    cache: &crate::cache::RuleCache,
+) -> Vec<Word> {
+    analyze_cached_mode(g, mrid, word, rule, cache, None, false, None, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn analyze_cached_mode(
+    g: &Grammar,
+    mrid: MRuleId,
+    word: &Word,
+    rule: &MorphRuleDef,
+    cache: &crate::cache::RuleCache,
+    mstats: Option<MRuleStatsCtx>,
+    prune_disagreeing_copies: bool,
+    graph: Option<&ShapeGraph>,
+    is_non_head: bool,
+) -> Vec<Word> {
     match rule {
         MorphRuleDef::AffixProcess(def) => {
             with_mrule_stats!(
@@ -461,7 +497,8 @@ pub(crate) fn analyze_cached(
                     mstats,
                     prune_disagreeing_copies,
                     None,
-                    graph
+                    graph,
+                    is_non_head
                 )
             )
         }
@@ -518,7 +555,8 @@ pub(crate) fn analyze_cached_with_root_filter(
                     mstats,
                     prune_disagreeing_copies,
                     None,
-                    graph
+                    graph,
+                    false
                 )
             )
         }
@@ -605,7 +643,8 @@ pub(crate) fn analyze_cached_traced(
                 mstats,
                 prune_disagreeing_copies,
                 Some(recorder),
-                graph
+                graph,
+                false
             )
         );
     }

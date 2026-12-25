@@ -179,6 +179,7 @@ impl Morpher {
         self.cache.edge_prefilter_enabled() == switches.edge_prefilter
             && self.cache.edge_index_enabled() == switches.edge_index
             && self.cache.mpr_pair_gate_enabled() == switches.mpr_pair_gate
+            && self.cache.allo_req_syn_prune_enabled() == switches.allo_req_syn_prune
             && self.cache.affixed_non_head_filter_enabled() == switches.affixed_non_head_filter
             && self.cache.site_filter() == switches.site_filter
     }

@@ -71,12 +71,15 @@ fn build_xml(
           <SegmentDefinition id="sS"><Representations><Representation>s</Representation></Representations><FeatureValue feature="fCons" symbolValues="fCons_p" /><FeatureValue feature="fId" symbolValues="sIdS" /></SegmentDefinition>
           <SegmentDefinition id="sX"><Representations><Representation>x</Representation></Representations><FeatureValue feature="fCons" symbolValues="fCons_p" /><FeatureValue feature="fId" symbolValues="sIdX" /></SegmentDefinition>
         </SegmentDefinitions>
-        <BoundaryDefinitions />
+        <BoundaryDefinitions>
+          <BoundaryDefinition id="cBnd"><Representations><Representation>+</Representation></Representations></BoundaryDefinition>
+        </BoundaryDefinitions>
       </CharacterDefinitionTable>
     </CharacterDefinitionTables>
     <NaturalClasses>
       <FeatureNaturalClass id="ncAny"><Name>any</Name></FeatureNaturalClass>
       <SegmentNaturalClass id="ncX"><Name>x</Name><Segments><Segment>x</Segment></Segments></SegmentNaturalClass>
+      <SegmentNaturalClass id="ncBnd"><Name>bnd</Name><Segments><Segment>+</Segment></Segments></SegmentNaturalClass>
     </NaturalClasses>
     <PhonologicalRuleDefinitions>{prules_xml}</PhonologicalRuleDefinitions>
     {families_xml}
@@ -112,6 +115,7 @@ fn morphers(g: &Arc<Grammar>) -> (Morpher, Morpher) {
         .with_work_cap(usize::MAX)
         .with_switches(EngineSwitches {
             lookup_replay: true,
+            allo_req_syn_prune: true,
             ..Default::default()
         })
         .build(Arc::clone(g));
@@ -119,6 +123,7 @@ fn morphers(g: &Arc<Grammar>) -> (Morpher, Morpher) {
         .with_work_cap(usize::MAX)
         .with_switches(EngineSwitches {
             lookup_replay: false,
+            allo_req_syn_prune: false,
             ..Default::default()
         })
         .build(Arc::clone(g));
@@ -571,7 +576,14 @@ fn right_edge_required_env_prunes_empty_trail_and_keeps_followed_suffix() {
         .immutable_syn()
         .rule_requires_right_seg(rule_id(&g, "mrTitle")));
 
-    let (on, _) = morphers(&g);
+    let (on, off) = morphers(&g);
+    for word in ["baxa", "bax", "ba", "bxa"] {
+        assert_eq!(
+            sorted_analyses(&on, word).0,
+            sorted_analyses(&off, word).0,
+            "{word}"
+        );
+    }
     assert!(!sorted_analyses(&on, "baxa").0.is_empty());
     assert!(sorted_analyses(&on, "bax").0.is_empty());
 
@@ -599,4 +611,112 @@ fn right_edge_required_env_prunes_empty_trail_and_keeps_followed_suffix() {
     assert!(!cache_ins
         .immutable_syn()
         .rule_requires_right_seg(rule_id(&g_ins, "mrTitle")));
+}
+
+#[test]
+fn affixed_non_head_preserves_compound_when_head_satisfies_allo_req_syn_fs() {
+    let mrules = r#"
+      <MorphologicalRule id="mrS" requiredPartsOfSpeech="posN" outputPartOfSpeech="posN">
+        <Name>mrS</Name>
+        <MorphologicalSubrules>
+          <MorphologicalSubrule id="subS">
+            <RequiredHeadFeatures><FeatureValue feature="featTitle" symbolValues="symYes" /></RequiredHeadFeatures>
+            <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+            <MorphologicalOutput><CopyFromInput index="1" /><InsertSegments><PhoneticShape>x</PhoneticShape></InsertSegments></MorphologicalOutput>
+          </MorphologicalSubrule>
+        </MorphologicalSubrules>
+        <MorphemeId>SUF</MorphemeId>
+      </MorphologicalRule>
+      <CompoundingRule id="crDer" headPartsOfSpeech="posN" nonHeadPartsOfSpeech="posN" outputPartOfSpeech="posN" deriveBeforeCompounding="true">
+        <Name>crDer</Name>
+        <CompoundingSubrules>
+          <CompoundingSubrule>
+            <HeadMorphologicalInput><PhoneticSequence id="h"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+            <NonHeadMorphologicalInput><PhoneticSequence id="n"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+            <MorphologicalOutput><CopyFromInput index="n" /><CopyFromInput index="h" /></MorphologicalOutput>
+          </CompoundingSubrule>
+        </CompoundingSubrules>
+      </CompoundingRule>"#;
+    let lexicon = r#"
+      <LexicalEntry id="eMod" partOfSpeech="posN">
+        <AssignedHeadFeatures><FeatureValue feature="featTitle" symbolValues="symNo" /></AssignedHeadFeatures>
+        <Allomorphs><Allomorph id="aMod"><PhoneticShape>ca</PhoneticShape></Allomorph></Allomorphs>
+        <MorphemeId>mod</MorphemeId>
+      </LexicalEntry>
+      <LexicalEntry id="eHead" partOfSpeech="posN">
+        <AssignedHeadFeatures><FeatureValue feature="featTitle" symbolValues="symYes" /></AssignedHeadFeatures>
+        <Allomorphs><Allomorph id="aHead"><PhoneticShape>ba</PhoneticShape></Allomorph></Allomorphs>
+        <MorphemeId>head</MorphemeId>
+      </LexicalEntry>"#;
+    let g = Arc::new(build_xml("", "", mrules, "mrS crDer", "", lexicon, ""));
+    let cache = pg_rules::cache::RuleCache::build(&g);
+    assert!(
+        !cache.immutable_syn().rule(rule_id(&g, "mrS")).is_empty(),
+        "mrS's allomorph constrains untouched featTitle; head narrowing stays enabled"
+    );
+
+    let (on, off) = morphers(&g);
+    let (a_on, _) = sorted_analyses(&on, "caxba");
+    let (a_off, _) = sorted_analyses(&off, "caxba");
+    assert_eq!(a_on, a_off, "pruned must match unpruned baseline");
+    assert!(
+        !a_on.is_empty(),
+        "compound [eMod(title=no)+mrS(allo req title=yes)]+eHead(title=yes) is valid on the head's syn_fs"
+    );
+}
+
+#[test]
+fn boundary_epenthesis_and_boundary_in_segment_class_are_not_pruned() {
+    let prules = r#"
+      <PhonologicalRule id="insBnd" multipleApplicationOrder="leftToRightIterative">
+        <Name>insBnd</Name>
+        <PhoneticInput><PhoneticSequence /></PhoneticInput>
+        <PhonologicalSubrules>
+          <PhonologicalSubrule>
+            <PhoneticOutput><PhoneticSequence><BoundaryMarker boundary="cBnd" /></PhoneticSequence></PhoneticOutput>
+            <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncX" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment><RightEnvironment><PhoneticTemplate finalBoundaryCondition="true" /></RightEnvironment></Environment>
+          </PhonologicalSubrule>
+        </PhonologicalSubrules>
+      </PhonologicalRule>"#;
+    let mrules = r#"
+      <MorphologicalRule id="mrBnd" requiredPartsOfSpeech="posN" outputPartOfSpeech="posN">
+        <Name>mrBnd</Name>
+        <MorphologicalSubrules>
+          <MorphologicalSubrule id="subBnd">
+            <RequiredEnvironments><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncBnd" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></RequiredEnvironments>
+            <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+            <MorphologicalOutput><CopyFromInput index="1" /><InsertSegments><PhoneticShape>x</PhoneticShape></InsertSegments></MorphologicalOutput>
+          </MorphologicalSubrule>
+        </MorphologicalSubrules>
+        <MorphemeId>BND</MorphemeId>
+      </MorphologicalRule>"#;
+    let lexicon = r#"
+      <LexicalEntry id="eHead" partOfSpeech="posN">
+        <Allomorphs><Allomorph id="aHead"><PhoneticShape>ba</PhoneticShape></Allomorph></Allomorphs>
+        <MorphemeId>head</MorphemeId>
+      </LexicalEntry>"#;
+    let g = Arc::new(build_xml(
+        prules, "insBnd", mrules, "mrBnd", "", lexicon, "",
+    ));
+    let cache = pg_rules::cache::RuleCache::build(&g);
+    assert!(
+        !cache
+            .immutable_syn()
+            .rule_requires_right_seg(rule_id(&g, "mrBnd")),
+        "boundary-only epenthesis and boundary-containing SegmentNaturalClass must disable right-edge pruning"
+    );
+
+    let (on, off) = morphers(&g);
+    let (a_on, _) = sorted_analyses(&on, "bax");
+    let (a_off, _) = sorted_analyses(&off, "bax");
+    assert_eq!(a_on, a_off);
+
+    let g_class = Arc::new(build_xml("", "", mrules, "mrBnd", "", lexicon, ""));
+    let cache_class = pg_rules::cache::RuleCache::build(&g_class);
+    assert!(
+        !cache_class
+            .immutable_syn()
+            .rule_requires_right_seg(rule_id(&g_class, "mrBnd")),
+        "a SegmentNaturalClass containing a boundary must drop its minimum segment count to 0 even without epenthesis"
+    );
 }

@@ -9,8 +9,8 @@
 use pg_featstruct::{FeatId, FeatureStruct, FeatureStructBuilder, FeatureValue};
 use pg_grammar_model::chardef::CharDefKind;
 use pg_grammar_model::model::{
-    AllomorphId, AllomorphOwner, Grammar, MRuleId, MorphRuleDef, OutputAction, Pattern,
-    PatternNode, PhonRuleDef, TableId,
+    AllomorphId, AllomorphOwner, Grammar, MRuleId, MorphRuleDef, NaturalClassKind, OutputAction,
+    Pattern, PatternNode, PhonRuleDef, TableId,
 };
 
 /// Syntactic feature paths that some rule or family swap can add, narrow, overwrite, or remove.
@@ -245,15 +245,16 @@ impl ImmutableSyn {
                 }
                 let table =
                     crate::cache::owning_table_for_morpheme(g, def.morpheme).unwrap_or(TableId(0));
+                // `validity.rs:82` resolves allomorph environments against `TableId(0)`; check both tables when they differ so multi-table grammars never disagree.
+                let env_requires_seg = |p: &Pattern| {
+                    pattern_seg_bounds(g, table, p).0 >= 1
+                        && (table == TableId(0) || pattern_seg_bounds(g, TableId(0), p).0 >= 1)
+                };
                 def.allomorphs.iter().all(|allo| {
                     !allo.environments.is_empty()
                         && rhs_ends_with_segment_insert(&allo.rhs)
                         && allo.environments.iter().all(|env| {
-                            env.require
-                                && env
-                                    .right
-                                    .as_ref()
-                                    .is_some_and(|p| pattern_seg_bounds(g, table, p).0 >= 1)
+                            env.require && env.right.as_ref().is_some_and(env_requires_seg)
                         })
                 })
             })
@@ -319,22 +320,58 @@ fn no_right_insertion_after_morph(g: &Grammar) -> bool {
     }) {
         return false;
     }
-    for (idx, prule) in g.prules.iter().enumerate() {
+    for prule in &g.prules {
         let PhonRuleDef::Rewrite(def) = prule else {
             return false;
         };
-        let table =
-            crate::cache::owning_table_for_prule(g, pg_grammar_model::model::PRuleId(idx as u32))
-                .unwrap_or(TableId(0));
-        let (lhs_min, _) = pattern_seg_bounds(g, table, &def.lhs);
+        // Count both segments and boundaries so boundary-only epenthesis (`[] -> [bnd]`) disables right-edge pruning as well.
+        let (lhs_min, _) = nodes_any_bounds(&def.lhs.nodes);
         if def.subrules.iter().any(|sub| {
-            let (_, rhs_max) = pattern_seg_bounds(g, table, &sub.rhs);
+            let (_, rhs_max) = nodes_any_bounds(&sub.rhs.nodes);
             !rhs_max.is_some_and(|hi| hi <= lhs_min)
         }) {
             return false;
         }
     }
     true
+}
+
+fn nodes_any_bounds(nodes: &[PatternNode]) -> (usize, Option<usize>) {
+    let mut min_total = 0usize;
+    let mut max_total = Some(0usize);
+    for node in nodes {
+        let (lo, hi) = match node {
+            PatternNode::Context(_) | PatternNode::CharDef(_) => (1, Some(1)),
+            PatternNode::Anchor(_) => (0, Some(0)),
+            PatternNode::Segments { shape, .. } => {
+                let n = (0..shape.shape.len())
+                    .filter(|&i| {
+                        matches!(
+                            shape.shape.kind(i),
+                            pg_shape::NodeKind::Segment | pg_shape::NodeKind::Boundary
+                        )
+                    })
+                    .count();
+                (n, Some(n))
+            }
+            PatternNode::Quantifier { min, max, children } => {
+                let (c_lo, c_hi) = nodes_any_bounds(children);
+                let lo = (*min as usize).saturating_mul(c_lo);
+                let hi = match (max, c_hi) {
+                    (Some(m), Some(ch)) => (*m as usize).checked_mul(ch),
+                    (_, Some(0)) => Some(0),
+                    _ => None,
+                };
+                (lo, hi)
+            }
+        };
+        min_total = min_total.saturating_add(lo);
+        max_total = match (max_total, hi) {
+            (Some(a), Some(b)) => a.checked_add(b),
+            _ => None,
+        };
+    }
+    (min_total, max_total)
 }
 
 fn rhs_ends_with_segment_insert(rhs: &[OutputAction]) -> bool {
@@ -356,7 +393,27 @@ fn nodes_seg_bounds(g: &Grammar, table: TableId, nodes: &[PatternNode]) -> (usiz
     let mut max_total = Some(0usize);
     for node in nodes {
         let (lo, hi) = match node {
-            PatternNode::Context(_) => (1, Some(1)),
+            PatternNode::Context(ctx) => {
+                // `SegmentNaturalClass` can list `CharDefKind::Boundary` (`membership.rs:31`); drop its lower bound to 0 when it does or is empty.
+                let seg_only = g
+                    .natural_classes
+                    .get(ctx.nat_class.0 as usize)
+                    .is_some_and(|nc| match &nc.kind {
+                        NaturalClassKind::Feature(_) => true,
+                        NaturalClassKind::Segments(ids) => {
+                            !ids.is_empty()
+                                && g.char_tables.get(table.0 as usize).is_some_and(|t| {
+                                    ids.iter()
+                                        .all(|id| t.get(*id).kind() == CharDefKind::Segment)
+                                })
+                        }
+                    });
+                if seg_only {
+                    (1, Some(1))
+                } else {
+                    (0, Some(1))
+                }
+            }
             PatternNode::CharDef(id) => {
                 let is_seg = g
                     .char_tables
