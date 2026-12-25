@@ -76,6 +76,10 @@ impl SynthesisBudget {
             candidates_capped: Cell::new(false),
         }
     }
+    pub fn with_cancel(mut self, flag: Option<pg_fst::work::CancelFlag>) -> Self {
+        self.work = self.work.with_cancel(flag);
+        self
+    }
     pub(super) fn admit_candidate(&self) -> bool {
         if self.candidates.get() >= self.candidate_cap {
             self.candidates_capped.set(true);
@@ -98,6 +102,9 @@ impl SynthesisBudget {
     }
     pub fn timed_out(&self) -> bool {
         self.work.timed_out()
+    }
+    pub fn cancelled(&self) -> bool {
+        self.work.cancelled()
     }
 }
 

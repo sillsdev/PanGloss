@@ -140,3 +140,48 @@ fn a_cancel_stops_a_large_matrix() {
         );
     });
 }
+
+#[test]
+fn a_cancel_stops_a_classification_guide() {
+    let (session, stem) = session();
+    let matrix = matrix(&session, &stem);
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let request = json!({"id":"g","op":"classificationGuide","matrix":matrix,"answers":[]});
+    let response = pg_service::handle_line(
+        &session,
+        &request.to_string(),
+        &CallCtx {
+            cancel: &cancel,
+            marks: None,
+        },
+    );
+    let answer = serde_json::to_value(response).expect("a response serializes");
+    assert_eq!(answer["complete"], json!(false), "{answer}");
+    assert_eq!(answer["stopReason"], json!("cancelled"), "{answer}");
+}
+
+#[test]
+fn server_word_timeout_stops_classification_matrix() {
+    let fixture = pg_conformance_fixtures::discover()
+        .into_iter()
+        .find(|f| f.name == "spelling-coverage-compound-depth-prefix-zone")
+        .expect("the fixture is in the suite");
+    let stem = fixture.load_words_yaml().words[0].word.clone();
+    let session = Session::open(
+        Arc::new(fixture.load_grammar()),
+        GrammarSource {
+            semantic_hash: "ab".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::native_abi().with_word_timeout(Some(Duration::from_millis(100))),
+        LoadReport::default(),
+    );
+    let answer = send(&session, &huge(&stem));
+    assert_eq!(
+        answer["matrix"]["truncationReason"],
+        json!("timeLimit"),
+        "{answer}"
+    );
+    assert_eq!(answer["matrix"]["exhaustive"], json!(false));
+}

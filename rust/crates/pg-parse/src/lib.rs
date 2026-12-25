@@ -50,6 +50,7 @@ pub use parse_morph::{
     ParseAnalysis, ParseMorph, ParseProjectionError, ProjectedMorphs, PARSE_ANALYSIS_PROFILE,
     PARSE_ANALYSIS_SCHEMA_VERSION,
 };
+pub use pg_fst::work::CancelFlag;
 pub use phonology::{
     measure_phonology, PhonologyCompletion, PhonologyContext, PhonologyMeasurement,
     PhonologyRequest, PhonologyResult, PhonologyStopReason, PhonologyUnavailableReason,
