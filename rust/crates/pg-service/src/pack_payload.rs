@@ -159,6 +159,8 @@ pub struct PackMetadata {
     pub sense_glosses: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub entry_citation_forms: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lexicon_catalog: Option<pg_grammar::catalog::CatalogLexicon>,
 }
 
 impl PackMetadata {
@@ -168,6 +170,7 @@ impl PackMetadata {
             self.sense_glosses.clone(),
             self.entry_citation_forms.clone(),
         )
+        .with_lexicon_catalog(self.lexicon_catalog.clone())
     }
 }
 
@@ -250,6 +253,7 @@ struct PureGrammar<'a> {
     sense_msas: &'a BTreeMap<String, (String, String)>,
     sense_glosses: &'a BTreeMap<String, String>,
     entry_citation_forms: &'a BTreeMap<String, String>,
+    lexicon_catalog: &'a Option<pg_grammar::catalog::CatalogLexicon>,
     guess_roots: bool,
     rejected_kinds: &'a BTreeSet<InventoryKind>,
     unplaced_environments: &'a BTreeSet<String>,
@@ -299,6 +303,7 @@ pub fn encode_runtime_payload(grammar: &Grammar) -> Result<EncodedRuntime, PackP
             sense_msas: &grammar.sense_msas,
             sense_glosses: &empty,
             entry_citation_forms: &empty,
+            lexicon_catalog: &None,
             guess_roots: grammar.guess_roots,
             rejected_kinds: &grammar.rejected_kinds,
             unplaced_environments: &grammar.unplaced_environments,
@@ -341,6 +346,7 @@ pub fn build_pack_metadata(
         exemplar_characters: metadata.exemplar_characters.clone(),
         sense_glosses: catalog.sense_glosses,
         entry_citation_forms: catalog.entry_citation_forms,
+        lexicon_catalog: catalog.lexicon_catalog,
     }
 }
 
@@ -631,6 +637,7 @@ mod tests {
             exemplar_characters: vec![],
             sense_glosses: BTreeMap::new(),
             entry_citation_forms: BTreeMap::new(),
+            lexicon_catalog: None,
         }
     }
 
@@ -772,6 +779,7 @@ mod tests {
             sense_msas: BTreeMap::new(),
             sense_glosses: BTreeMap::new(),
             entry_citation_forms: BTreeMap::new(),
+            lexicon_catalog: None,
             guess_roots: false,
             rejected_kinds: BTreeSet::new(),
             unplaced_environments: BTreeSet::new(),
@@ -906,6 +914,7 @@ mod tests {
             sense_msas: BTreeMap::new(),
             sense_glosses: BTreeMap::new(),
             entry_citation_forms: BTreeMap::new(),
+            lexicon_catalog: None,
             guess_roots: false,
             rejected_kinds: BTreeSet::new(),
             unplaced_environments: BTreeSet::new(),

@@ -3,7 +3,7 @@
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
-use super::{IndexedRow, MatchedField, MatchedSpan};
+use super::{IndexedRow, MatchKind, MatchedField, MatchedSpan};
 use crate::candidates::EditOp;
 use crate::cost_table::{self, CostTable};
 use crate::script::is_indic_mark;
@@ -309,9 +309,18 @@ fn weighted_osa(
 #[derive(Debug, Clone)]
 pub(super) struct FieldMatch {
     pub(super) score: f64,
+    pub(super) match_kind: MatchKind,
     pub(super) spans: Vec<MatchedSpan>,
     pub(super) is_fuzzy: bool,
     pub(super) suggestion: String,
+}
+
+fn tier_match_kind(is_fuzzy: bool, non_fuzzy: MatchKind) -> MatchKind {
+    if is_fuzzy {
+        MatchKind::Fuzzy
+    } else {
+        non_fuzzy
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -338,6 +347,7 @@ fn match_units_tier(
     ) {
         return Some(FieldMatch {
             score: score_offset + level.penalty(),
+            match_kind: tier_match_kind(is_fuzzy, MatchKind::Exact),
             spans: vec![MatchedSpan {
                 start: 0,
                 end: target_text.len(),
@@ -368,6 +378,7 @@ fn match_units_tier(
     if let Some(level) = best_token_level {
         return Some(FieldMatch {
             score: score_offset + 0.10 + level.penalty(),
+            match_kind: tier_match_kind(is_fuzzy, MatchKind::Exact),
             spans: token_spans,
             is_fuzzy,
             suggestion: target_text.to_string(),
@@ -389,6 +400,7 @@ fn match_units_tier(
         ) {
             return Some(FieldMatch {
                 score: score_offset + 0.20 + level.penalty(),
+                match_kind: tier_match_kind(is_fuzzy, MatchKind::Prefix),
                 spans: vec![span_of(t_units, 0, q_len)],
                 is_fuzzy,
                 suggestion: target_text.to_string(),
@@ -419,6 +431,7 @@ fn match_units_tier(
     if let Some(level) = best_tp_level {
         return Some(FieldMatch {
             score: score_offset + 0.30 + level.penalty(),
+            match_kind: tier_match_kind(is_fuzzy, MatchKind::Prefix),
             spans: tp_spans,
             is_fuzzy,
             suggestion: target_text.to_string(),
@@ -451,6 +464,7 @@ fn match_units_tier(
         if let Some(level) = best_sub_level {
             return Some(FieldMatch {
                 score: score_offset + 0.40 + level.penalty(),
+                match_kind: tier_match_kind(is_fuzzy, MatchKind::Substring),
                 spans: sub_spans,
                 is_fuzzy,
                 suggestion: target_text.to_string(),
@@ -554,6 +568,7 @@ fn match_text(
         let suggestion = target_text[span.start..span.end].to_string();
         FieldMatch {
             score: 1.0 + (cost_units as f64 / cost_table::UNIT as f64),
+            match_kind: MatchKind::Fuzzy,
             spans: vec![span],
             is_fuzzy: true,
             suggestion,
@@ -564,6 +579,7 @@ fn match_text(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn match_row(
     row: &IndexedRow,
+    selected_gloss: Option<&str>,
     q_nfd: &str,
     query_units: &[TextUnit],
     match_case: bool,
@@ -628,7 +644,7 @@ pub(super) fn match_row(
             ),
         );
     }
-    if let Some(gloss) = &row.gloss {
+    if let Some(gloss) = selected_gloss {
         consider(
             MatchedField::Gloss,
             match_text(

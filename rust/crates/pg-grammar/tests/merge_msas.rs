@@ -228,6 +228,7 @@ fn snapshot(merge: bool, extracted: bool) -> Snapshot {
         Lexicon {
             entries,
             msa_equality: extracted.then_some(equality),
+            homograph_numbers: Default::default(),
         },
     )
 }

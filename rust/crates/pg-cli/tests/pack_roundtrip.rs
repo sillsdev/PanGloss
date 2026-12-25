@@ -127,6 +127,7 @@ fn synthetic_snapshot(tag: &str) -> Snapshot {
         },
         Lexicon {
             msa_equality: None,
+            homograph_numbers: Default::default(),
             entries: vec![
                 stem_entry(tag, "ka", "ka", "go"),
                 stem_entry(tag, "kala", "kala", "stay"),

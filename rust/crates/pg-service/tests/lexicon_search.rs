@@ -965,3 +965,287 @@ fn grammar_id_unchanged_by_citation_form_and_per_sense_glosses() {
         ready_without.grammar_id_parts.semantic
     );
 }
+
+#[test]
+fn lexeme_form_headword_homograph_and_circumfix_display() {
+    use pg_snapshot::lexicon::{Allomorph, LexEntry, Msa, Sense};
+    use pg_snapshot::morphology::MorphType;
+    use pg_snapshot::WsForm;
+
+    let mut snapshot = load_kat_snapshot();
+    // `kat`: distinct citationForm ("kattus") vs lexemeForm ("kat"), homograph 2.
+    let kat = snapshot
+        .lexicon
+        .entries
+        .iter_mut()
+        .find(|e| e.guid == "00000000-0000-0000-0000-000000000030")
+        .unwrap();
+    kat.citation_form = vec![WsForm {
+        ws: "fx".into(),
+        form: "kattus".into(),
+    }];
+    snapshot
+        .lexicon
+        .homograph_numbers
+        .insert("00000000-0000-0000-0000-000000000030".into(), 2);
+
+    // `ranna`: no citationForm, so headword falls back to lexemeForm; homograph 0 omitted.
+    let ranna = snapshot
+        .lexicon
+        .entries
+        .iter_mut()
+        .find(|e| e.guid == "00000000-0000-0000-0000-000000000040")
+        .unwrap();
+    ranna.citation_form.clear();
+
+    // Circumfix entry: display form is `ka- ... -ta`, real lexemeForm is `ka-...-ta`.
+    let circ_guid = "00000000-0000-0000-0000-000000000060".to_string();
+    let circ_msa = "00000000-0000-0000-0000-000000000062".to_string();
+    let circ_sense = "00000000-0000-0000-0000-000000000063".to_string();
+    snapshot.lexicon.entries.push(LexEntry {
+        guid: circ_guid.clone(),
+        citation_form: Vec::new(),
+        lexeme_morph_type: MorphType::Circumfix,
+        allomorphs: vec![
+            Allomorph {
+                guid: "00000000-0000-0000-0000-00000000006a".into(),
+                morph_type: MorphType::Prefix,
+                is_abstract: false,
+                forms: vec![WsForm {
+                    ws: "fx".into(),
+                    form: "ka".into(),
+                }],
+                environments: Vec::new(),
+                positions: Vec::new(),
+                stem_name: None,
+                inflection_classes: Vec::new(),
+                ms_env_features: None,
+                ms_env_part_of_speech: None,
+                process: None,
+            },
+            Allomorph {
+                guid: "00000000-0000-0000-0000-00000000006b".into(),
+                morph_type: MorphType::Suffix,
+                is_abstract: false,
+                forms: vec![WsForm {
+                    ws: "fx".into(),
+                    form: "ta".into(),
+                }],
+                environments: Vec::new(),
+                positions: Vec::new(),
+                stem_name: None,
+                inflection_classes: Vec::new(),
+                ms_env_features: None,
+                ms_env_part_of_speech: None,
+                process: None,
+            },
+            Allomorph {
+                guid: "00000000-0000-0000-0000-00000000006c".into(),
+                morph_type: MorphType::Circumfix,
+                is_abstract: false,
+                forms: vec![WsForm {
+                    ws: "fx".into(),
+                    form: "ka...ta".into(),
+                }],
+                environments: Vec::new(),
+                positions: Vec::new(),
+                stem_name: None,
+                inflection_classes: Vec::new(),
+                ms_env_features: None,
+                ms_env_part_of_speech: None,
+                process: None,
+            },
+        ],
+        msas: vec![Msa::Inflectional {
+            guid: circ_msa.clone(),
+            part_of_speech: Some("00000000-0000-0000-0000-00000000000c".into()),
+            slots: vec!["00000000-0000-0000-0000-00000000000d".into()],
+            features: None,
+            exception_features: Vec::new(),
+        }],
+        senses: vec![Sense {
+            guid: circ_sense,
+            gloss: vec![WsForm {
+                ws: "en".into(),
+                form: "circumfix.pst".into(),
+            }],
+            definition: Vec::new(),
+            msa: Some(circ_msa),
+        }],
+        entry_refs: Vec::new(),
+    });
+
+    let session = session_of_snapshot(&snapshot);
+
+    let kat_res = search(
+        &session,
+        json!({"query": "kat", "entryGuids": ["00000000-0000-0000-0000-000000000030"]}),
+    );
+    let kat_row = &kat_res["rows"][0];
+    assert_eq!(kat_row["form"], "kat");
+    assert_eq!(kat_row["lexemeForm"], "kat");
+    assert_eq!(kat_row["citationForm"], "kattus");
+    assert_eq!(kat_row["headword"], "kattus");
+    assert_eq!(kat_row["homograph"], 2);
+    assert_eq!(kat_row["matchKind"], "exact");
+
+    let ranna_res = search(
+        &session,
+        json!({"query": "ranna", "entryGuids": ["00000000-0000-0000-0000-000000000040"]}),
+    );
+    let ranna_row = &ranna_res["rows"][0];
+    assert_eq!(ranna_row["lexemeForm"], "ranna");
+    assert_eq!(ranna_row["headword"], "ranna");
+    assert!(ranna_row.get("citationForm").is_none());
+    assert!(ranna_row.get("homograph").is_none());
+
+    let circ_res = search(
+        &session,
+        json!({"query": "circumfix.pst", "kind": "circumfix"}),
+    );
+    assert_eq!(circ_res["totalMatched"], 1, "{circ_res}");
+    let circ_row = &circ_res["rows"][0];
+    assert_eq!(circ_row["form"], "ka- ... -ta");
+    assert_eq!(circ_row["lexemeForm"], "ka...ta");
+    assert_eq!(circ_row["headword"], "ka...ta");
+    assert_eq!(circ_row["kind"], "circumfix");
+}
+
+#[test]
+fn gloss_ws_selection_multi_ws_map_and_fallback() {
+    use pg_snapshot::WsForm;
+
+    let mut snapshot = load_kat_snapshot();
+    let kat = snapshot
+        .lexicon
+        .entries
+        .iter_mut()
+        .find(|e| e.guid == "00000000-0000-0000-0000-000000000030")
+        .unwrap();
+    kat.senses[0].gloss = vec![
+        WsForm {
+            ws: "en".into(),
+            form: "cat".into(),
+        },
+        WsForm {
+            ws: "fr".into(),
+            form: "chat".into(),
+        },
+    ];
+    let session = session_of_snapshot(&snapshot);
+
+    // Default WS returns `en` plus the full multi-WS `glosses` map.
+    let def = search(
+        &session,
+        json!({"query": "kat", "entryGuids": ["00000000-0000-0000-0000-000000000030"]}),
+    );
+    assert_eq!(def["rows"][0]["gloss"], "cat");
+    assert_eq!(def["rows"][0]["glossWs"], "en");
+    assert_eq!(
+        def["rows"][0]["glosses"],
+        json!({"en": "cat", "fr": "chat"})
+    );
+
+    // Requesting `fr` selects and matches `chat`.
+    let fr = search(&session, json!({"query": "chat", "glossWs": "FR"}));
+    assert_eq!(fr["totalMatched"], 1, "{fr}");
+    assert_eq!(fr["rows"][0]["gloss"], "chat");
+    assert_eq!(fr["rows"][0]["glossWs"], "fr");
+    assert_eq!(fr["rows"][0]["matchedField"], "gloss");
+    assert_eq!(fr["rows"][0]["matchKind"], "exact");
+
+    // Requesting an absent WS falls back cleanly and reports the actual returned `glossWs`.
+    let de = search(
+        &session,
+        json!({"query": "kat", "glossWs": "de", "entryGuids": ["00000000-0000-0000-0000-000000000030"]}),
+    );
+    assert_eq!(de["rows"][0]["gloss"], "cat");
+    assert_eq!(de["rows"][0]["glossWs"], "en");
+
+    // Empty `glossWs` is rejected as bad_request.
+    let err = call_op(&session, "lexiconSearch", json!({"query": "", "glossWs": "  "}));
+    assert_eq!(err["type"], "error", "{err}");
+    assert_eq!(err["code"], "bad_request");
+}
+
+#[test]
+fn guid_filters_match_case_insensitively_and_match_kind_distinguishes_tiers() {
+    let snapshot = load_kat_snapshot();
+    let session = session_of_snapshot(&snapshot);
+
+    let by_entry = search(
+        &session,
+        json!({"query": "", "entryGuids": ["00000000-0000-0000-0000-000000000030".to_uppercase()]}),
+    );
+    assert_eq!(by_entry["totalMatched"], 1, "{by_entry}");
+    assert!(by_entry["rows"][0].get("matchKind").is_none());
+
+    let by_sense = search(
+        &session,
+        json!({"query": "", "senseGuids": ["00000000-0000-0000-0000-000000000043".to_uppercase()]}),
+    );
+    assert_eq!(by_sense["totalMatched"], 1, "{by_sense}");
+    assert_eq!(by_sense["rows"][0]["form"], "ranna");
+
+    let by_msa = search(
+        &session,
+        json!({"query": "", "msaGuids": ["00000000-0000-0000-0000-000000000052".to_uppercase()]}),
+    );
+    assert_eq!(by_msa["totalMatched"], 1, "{by_msa}");
+    assert_eq!(by_msa["rows"][0]["entryGuid"], "00000000-0000-0000-0000-000000000050");
+
+    let empty_filter = search(&session, json!({"query": "", "entryGuids": []}));
+    assert_eq!(empty_filter["totalMatched"], 0, "{empty_filter}");
+
+    // Match kinds across exact, prefix, substring, and fuzzy tiers.
+    let xml = session_of(SEARCH_XML);
+    assert_eq!(
+        search(&xml, json!({"query": "kitabu"}))["rows"][0]["matchKind"],
+        "exact"
+    );
+    assert_eq!(
+        search(&xml, json!({"query": "kit"}))["rows"][0]["matchKind"],
+        "prefix"
+    );
+    assert_eq!(
+        search(&xml, json!({"query": "tabu"}))["rows"][0]["matchKind"],
+        "substring"
+    );
+    assert_eq!(
+        search(&xml, json!({"query": "kitaba"}))["rows"][0]["matchKind"],
+        "fuzzy"
+    );
+}
+
+#[test]
+fn grammar_id_unchanged_by_homograph_and_lexicon_catalog() {
+    let mut snapshot = load_kat_snapshot();
+    snapshot
+        .lexicon
+        .homograph_numbers
+        .insert("00000000-0000-0000-0000-000000000030".into(), 3);
+    let (with_catalog, _) = pg_grammar::compile::test_support::compile_grammar(&snapshot).unwrap();
+    assert!(with_catalog.lexicon_catalog.is_some());
+
+    let (mut without_catalog, _) =
+        pg_grammar::compile::test_support::compile_grammar(&snapshot).unwrap();
+    without_catalog.lexicon_catalog = None;
+
+    let source = GrammarSource {
+        semantic_hash: snapshot.grammar_hash(),
+        writing_system_digest: Some(snapshot.writing_system_digest()),
+    };
+    let s1 = Session::open(
+        Arc::new(with_catalog),
+        source.clone(),
+        EngineConfig::cli(),
+        LoadReport::default(),
+    );
+    let s2 = Session::open(
+        Arc::new(without_catalog),
+        source,
+        EngineConfig::cli(),
+        LoadReport::default(),
+    );
+    assert_eq!(s1.ready().grammar_id, s2.ready().grammar_id);
+}

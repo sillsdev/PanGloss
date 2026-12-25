@@ -264,6 +264,7 @@ fn build_snapshot(edit: impl FnOnce(&mut Snapshot)) -> Snapshot {
         morphology,
         Lexicon {
             msa_equality: None,
+            homograph_numbers: Default::default(),
             entries: vec![
                 stem_entry(STEM_KUMA, MSA_KUMA, "kuma", POS_NOUN),
                 stem_entry(STEM_SATA, MSA_SATA, "sata", POS_NOUN),

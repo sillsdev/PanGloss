@@ -3637,8 +3637,53 @@
             "null"
           ]
         },
+        "glossWs": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "glosses": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "headword": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "homograph": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "kind": {
           "$ref": "#/definitions/MorphemeKind"
+        },
+        "lexemeForm": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "matchKind": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MatchKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "matchedField": {
           "$ref": "#/definitions/MatchedField"
@@ -3776,6 +3821,16 @@
         "words"
       ],
       "type": "object"
+    },
+    "MatchKind": {
+      "description": "Whether a hit matched the whole field/token, a prefix, a substring, or by fuzzy edit.",
+      "enum": [
+        "exact",
+        "prefix",
+        "substring",
+        "fuzzy"
+      ],
+      "type": "string"
     },
     "MatchSpan": {
       "description": "One matched span.",
@@ -6544,6 +6599,25 @@
               "default": null,
               "description": "Optional `pangloss.costTable/1` weighting fuzzy edits; absent prices every edit at 1.0."
             },
+            "entryGuids": {
+              "default": null,
+              "description": "Optional case-insensitive filter restricting rows to these entry GUIDs.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "glossWs": {
+              "default": null,
+              "description": "Optional analysis writing-system tag to select for `gloss` (falls back to default when absent).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "grammarId": {
               "default": null,
               "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
@@ -6612,6 +6686,17 @@
                 "null"
               ]
             },
+            "msaGuids": {
+              "default": null,
+              "description": "Optional case-insensitive filter restricting rows to these MSA GUIDs.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "op": {
               "const": "lexiconSearch",
               "type": "string"
@@ -6626,6 +6711,17 @@
               "minimum": 0,
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "senseGuids": {
+              "default": null,
+              "description": "Optional case-insensitive filter restricting rows to these sense GUIDs.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
                 "null"
               ]
             },

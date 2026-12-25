@@ -186,6 +186,7 @@ fn snapshot() -> Snapshot {
         Lexicon {
             entries,
             msa_equality: None,
+            homograph_numbers: Default::default(),
         },
     )
 }

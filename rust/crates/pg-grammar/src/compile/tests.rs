@@ -1201,6 +1201,7 @@ pub(super) fn fixture() -> (Snapshot, Fixture) {
         },
         Lexicon {
             msa_equality: None,
+            homograph_numbers: Default::default(),
             entries: vec![stem_entry, suffix_entry],
         },
     );

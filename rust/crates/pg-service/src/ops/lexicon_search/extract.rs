@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use pg_featstruct::{FeatureStruct, FeatureValue, FsId};
+use pg_grammar::catalog::best_ws_value;
 use pg_grammar::model::{
     AffixAllomorphDef, Grammar, LexEntryDef, MorphRuleDef, MorphemeId, SynFeatureKind,
 };
@@ -214,9 +215,13 @@ struct RowDraft {
     sort_key: String,
     kind: MorphemeKind,
     form: String,
+    lexeme_form: Option<String>,
     citation_form: Option<String>,
+    homograph: Option<u32>,
     allomorphs: Vec<String>,
     gloss: Option<String>,
+    gloss_ws: Option<String>,
+    glosses: BTreeMap<String, String>,
     pos_display: Vec<String>,
     category_keys: Vec<String>,
     slot_facets: Vec<String>,
@@ -232,11 +237,21 @@ impl RowDraft {
         extend_unique(&mut self.slot_facets, other.slot_facets);
         extend_unique(&mut self.slot_keys, other.slot_keys);
         extend_unique(&mut self.features, other.features);
+        if self.lexeme_form.is_none() {
+            self.lexeme_form = other.lexeme_form;
+        }
         if self.gloss.is_none() {
             self.gloss = other.gloss;
+            self.gloss_ws = other.gloss_ws;
+        }
+        if self.glosses.is_empty() {
+            self.glosses = other.glosses;
         }
         if self.citation_form.is_none() {
             self.citation_form = other.citation_form;
+        }
+        if self.homograph.is_none() {
+            self.homograph = other.homograph;
         }
     }
 
@@ -248,9 +263,13 @@ impl RowDraft {
             sort_key: self.sort_key,
             kind: self.kind,
             form: self.form,
+            lexeme_form: self.lexeme_form,
             citation_form: self.citation_form,
+            homograph: self.homograph,
             allomorphs: self.allomorphs,
             gloss: self.gloss,
+            gloss_ws: self.gloss_ws,
+            glosses: self.glosses,
             category: (!self.pos_display.is_empty()).then(|| self.pos_display.join(", ")),
             category_keys: self.category_keys,
             slot: (!self.slot_facets.is_empty()).then(|| self.slot_facets.join(", ")),
@@ -259,6 +278,56 @@ impl RowDraft {
             features: self.features,
         }
     }
+}
+
+fn entry_catalog_fields(
+    grammar: &Grammar,
+    entry_guid: Option<&str>,
+) -> (Option<String>, Option<u32>) {
+    let Some(guid) = entry_guid else {
+        return (None, None);
+    };
+    let Some(entry) = grammar.catalog_entry(guid) else {
+        return (None, None);
+    };
+    let pref_vern = grammar
+        .lexicon_catalog
+        .as_ref()
+        .and_then(|c| c.default_vernacular_ws.as_deref());
+    let lexeme_form = best_ws_value(&entry.lexeme_form, pref_vern)
+        .and_then(|(_, v)| trim_nfc(v));
+    let homograph = entry.homograph.filter(|&n| n > 0);
+    (lexeme_form, homograph)
+}
+
+fn sense_catalog_glosses(
+    grammar: &Grammar,
+    entry_guid: &str,
+    sense_guid: &str,
+) -> (Option<String>, Option<String>, BTreeMap<String, String>) {
+    let pref_analysis = grammar
+        .lexicon_catalog
+        .as_ref()
+        .and_then(|c| c.default_analysis_ws.as_deref());
+    if let Some(glosses) = grammar
+        .catalog_entry(entry_guid)
+        .and_then(|e| e.senses.iter().find(|s| s.id == sense_guid))
+        .map(|s| s.gloss.clone())
+        .filter(|g| !g.is_empty())
+    {
+        if let Some((ws, text)) = best_ws_value(&glosses, pref_analysis) {
+            return (
+                trim_nfc(text),
+                Some(ws.to_string()),
+                glosses,
+            );
+        }
+    }
+    let fallback = grammar
+        .sense_glosses
+        .get(sense_guid)
+        .and_then(|g| trim_nfc(g));
+    (fallback, None, BTreeMap::new())
 }
 
 #[derive(Default)]
@@ -288,7 +357,7 @@ impl RowAccumulator {
         &mut self,
         base: RowDraft,
         senses_by_msa: &[(SenseMsaRef, SenseMsaRef)],
-        sense_glosses: &BTreeMap<String, String>,
+        grammar: &Grammar,
     ) {
         if let (Some(entry_guid), Some(rep_msa)) = (&base.entry_guid, &base.msa_guid) {
             let key = (entry_guid.clone(), rep_msa.clone());
@@ -302,7 +371,11 @@ impl RowAccumulator {
                 let mut draft = base.clone();
                 draft.sense_guid = Some(sense_guid.clone());
                 draft.msa_guid = Some(sense_msa_guid.clone());
-                draft.gloss = sense_glosses.get(sense_guid).and_then(|g| trim_nfc(g));
+                let (gloss, gloss_ws, glosses) =
+                    sense_catalog_glosses(grammar, entry_guid, sense_guid);
+                draft.gloss = gloss;
+                draft.gloss_ws = gloss_ws;
+                draft.glosses = glosses;
                 self.push(draft);
             }
             if matched {
@@ -398,6 +471,7 @@ pub(crate) fn extract_grammar_rows(grammar: &Grammar) -> Vec<IndexedRow> {
         collect_syn_features(grammar, fs, "", &mut features);
         push_mpr_features(grammar, &entry.mpr, &mut features);
 
+        let (lexeme_form, homograph) = entry_catalog_fields(grammar, entry.source_guid.as_deref());
         let citation_form = entry
             .source_guid
             .as_deref()
@@ -410,16 +484,20 @@ pub(crate) fn extract_grammar_rows(grammar: &Grammar) -> Vec<IndexedRow> {
             sort_key: entry.authored_id.clone(),
             kind,
             form,
+            lexeme_form,
             citation_form,
+            homograph,
             allomorphs,
             gloss,
+            gloss_ws: None,
+            glosses: BTreeMap::new(),
             pos_display,
             category_keys,
             slot_facets: Vec::new(),
             slot_keys: Vec::new(),
             features,
         };
-        acc.expand_and_push(base, &senses_by_msa, &grammar.sense_glosses);
+        acc.expand_and_push(base, &senses_by_msa, grammar);
     }
 
     for (rule_idx, rule) in grammar.mrules.iter().enumerate() {
@@ -537,6 +615,7 @@ pub(crate) fn extract_grammar_rows(grammar: &Grammar) -> Vec<IndexedRow> {
             }
         }
 
+        let (lexeme_form, homograph) = entry_catalog_fields(grammar, entry_guid.as_deref());
         let citation_form = entry_guid
             .as_deref()
             .and_then(|g| grammar.entry_citation_form(g))
@@ -548,16 +627,20 @@ pub(crate) fn extract_grammar_rows(grammar: &Grammar) -> Vec<IndexedRow> {
             sort_key: info.xml_key.nfc().collect(),
             kind,
             form,
+            lexeme_form,
             citation_form,
+            homograph,
             allomorphs,
             gloss,
+            gloss_ws: None,
+            glosses: BTreeMap::new(),
             pos_display,
             category_keys,
             slot_facets,
             slot_keys,
             features,
         };
-        acc.expand_and_push(base, &senses_by_msa, &grammar.sense_glosses);
+        acc.expand_and_push(base, &senses_by_msa, grammar);
     }
 
     acc.finish()
@@ -608,9 +691,13 @@ pub(super) fn build_supplied_rows(session: &Session, slot_idx: usize) -> Vec<Ind
             sort_key: entry.id.as_str().to_string(),
             kind: MorphemeKind::Root,
             form,
+            lexeme_form: None,
             citation_form: None,
+            homograph: None,
             allomorphs: Vec::new(),
             gloss,
+            gloss_ws: None,
+            glosses: BTreeMap::new(),
             category: (!pos_display.is_empty()).then(|| pos_display.join(", ")),
             category_keys,
             slot: None,

@@ -253,6 +253,7 @@ fn base_snapshot() -> Snapshot {
         morphology,
         Lexicon {
             msa_equality: None,
+            homograph_numbers: Default::default(),
             entries,
         },
     )

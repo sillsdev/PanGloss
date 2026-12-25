@@ -159,6 +159,7 @@ fn snapshot() -> Snapshot {
         },
         Lexicon {
             msa_equality: None,
+            homograph_numbers: Default::default(),
             entries: vec![
                 stem_entry("kuma", "kuma"),
                 stem_entry("timas", "timas"),

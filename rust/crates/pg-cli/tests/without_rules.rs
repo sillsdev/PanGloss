@@ -202,6 +202,7 @@ fn snapshot() -> Snapshot {
         morphology,
         Lexicon {
             msa_equality: None,
+            homograph_numbers: Default::default(),
             entries: vec![
                 stem_entry("kat", "kat"),
                 stem_entry("ma", "ma"),

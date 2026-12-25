@@ -770,6 +770,7 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
         sense_msas: Default::default(),
         sense_glosses: Default::default(),
         entry_citation_forms: Default::default(),
+        lexicon_catalog: None,
         guess_roots: false,
     };
     grammar.shrink_to_fit();

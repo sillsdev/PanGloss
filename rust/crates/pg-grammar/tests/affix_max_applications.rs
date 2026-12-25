@@ -135,6 +135,7 @@ fn snapshot(counts: &[(&str, u32)]) -> Snapshot {
                 entry("appl", MorphType::Suffix, "el", deriv("msa-appl")),
             ],
             msa_equality: None,
+            homograph_numbers: Default::default(),
         },
     )
 }

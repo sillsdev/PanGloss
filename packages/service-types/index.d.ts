@@ -679,6 +679,14 @@ export type Request =
        */
       costTable?: CostTableWire | null;
       /**
+       * Optional case-insensitive filter restricting rows to these entry GUIDs.
+       */
+      entryGuids?: string[] | null;
+      /**
+       * Optional analysis writing-system tag to select for `gloss` (falls back to default when absent).
+       */
+      glossWs?: string | null;
+      /**
        * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
        */
       grammarId?: string | null;
@@ -710,6 +718,10 @@ export type Request =
        * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
        */
       maxWork?: number | null;
+      /**
+       * Optional case-insensitive filter restricting rows to these MSA GUIDs.
+       */
+      msaGuids?: string[] | null;
       op: "lexiconSearch";
       /**
        * Search query matched against form, allomorphs, gloss, citation form and feature abbreviations in NFD. Empty or whitespace-only browses all filtered rows.
@@ -720,6 +732,10 @@ export type Request =
        * `unsupported_version`.
        */
       schemaVersion?: number | null;
+      /**
+       * Optional case-insensitive filter restricting rows to these sense GUIDs.
+       */
+      senseGuids?: string[] | null;
       /**
        * Optional template slot filter (slot name or GUID).
        */
@@ -1400,6 +1416,10 @@ export type StemsReason = "already_parses";
  * What a proposal came to.
  */
 export type StemsStatus = "choices" | "none" | "accepted";
+/**
+ * Whether a hit matched the whole field/token, a prefix, a substring, or by fuzzy edit.
+ */
+export type MatchKind = "exact" | "prefix" | "substring" | "fuzzy";
 /**
  * Which field produced the winning match on a row.
  */
@@ -3530,7 +3550,15 @@ export interface LexiconSearchRow {
   features?: string[] | null;
   form: string;
   gloss?: string | null;
+  glossWs?: string | null;
+  glosses?: {
+    [k: string]: string;
+  } | null;
+  headword?: string | null;
+  homograph?: number | null;
   kind: MorphemeKind;
+  lexemeForm?: string | null;
+  matchKind?: MatchKind | null;
   matchedField: MatchedField;
   matchedSpans: MatchedSpan[];
   msaGuid?: string | null;

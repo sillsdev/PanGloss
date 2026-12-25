@@ -161,6 +161,7 @@ fn snapshot(process: bool, derivational: bool) -> Snapshot {
         },
         Lexicon {
             msa_equality: None,
+            homograph_numbers: Default::default(),
             entries: vec![
                 stem("root-a", "kat", "ic-a"),
                 stem("root-b", "pit", "ic-b"),

@@ -29,9 +29,18 @@ pub fn extract_lexicon(
             super::msa_equality::equal_msas(ctx, &guids)
         })
         .collect();
+    let homograph_numbers = entries
+        .iter()
+        .filter_map(|entry| {
+            let num = ctx.get(&entry.guid)?.node.val_int("HomographNumber")?;
+            let pos = u32::try_from(num).ok().filter(|&n| n > 0)?;
+            Some((entry.guid.clone(), pos))
+        })
+        .collect();
     Lexicon {
         entries,
         msa_equality: Some(msa_equality),
+        homograph_numbers,
     }
 }
 

@@ -98,6 +98,7 @@ fn snapshot(markers: Vec<BoundaryMarker>) -> Snapshot {
         },
         Lexicon {
             msa_equality: None,
+            homograph_numbers: Default::default(),
             entries: vec![entry],
         },
     )

@@ -4,8 +4,9 @@
 mod extract;
 mod matcher;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use pg_grammar::catalog::best_ws_value;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
@@ -36,6 +37,10 @@ impl ServiceOp for LexiconSearchRequest {
         "kind",
         "category",
         "slot",
+        "glossWs",
+        "entryGuids",
+        "senseGuids",
+        "msaGuids",
         "matchCase",
         "wholeWord",
         "limit",
@@ -98,6 +103,17 @@ impl MorphemeKind {
     }
 }
 
+/// Whether a hit matched the whole field/token, a prefix, a substring, or by fuzzy edit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum MatchKind {
+    Exact,
+    Prefix,
+    Substring,
+    Fuzzy,
+}
+
 /// Which field produced the winning match on a row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -126,6 +142,18 @@ pub struct LexiconSearchRequest {
     /// Optional template slot filter (slot name or GUID).
     #[serde(default)]
     pub slot: Option<String>,
+    /// Optional analysis writing-system tag to select for `gloss` (falls back to default when absent).
+    #[serde(default)]
+    pub gloss_ws: Option<String>,
+    /// Optional case-insensitive filter restricting rows to these entry GUIDs.
+    #[serde(default)]
+    pub entry_guids: Option<Vec<String>>,
+    /// Optional case-insensitive filter restricting rows to these sense GUIDs.
+    #[serde(default)]
+    pub sense_guids: Option<Vec<String>>,
+    /// Optional case-insensitive filter restricting rows to these MSA GUIDs.
+    #[serde(default)]
+    pub msa_guids: Option<Vec<String>>,
     /// Require case-sensitive matching (default `false`).
     #[serde(default)]
     pub match_case: Option<bool>,
@@ -171,6 +199,13 @@ impl OpRequest for LexiconSearchRequest {
         if self.slot.as_deref().is_some_and(|s| s.trim().is_empty()) {
             return Err("\"slot\" must not be empty".to_string());
         }
+        if self
+            .gloss_ws
+            .as_deref()
+            .is_some_and(|s| s.trim().is_empty())
+        {
+            return Err("\"glossWs\" must not be empty".to_string());
+        }
         if let Some(table) = &self.cost_table {
             table.validate()?;
         }
@@ -200,11 +235,21 @@ pub struct LexiconSearchRow {
     pub kind: MorphemeKind,
     pub form: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lexeme_form: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headword: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub citation_form: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub homograph: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allomorphs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gloss: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gloss_ws: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glosses: Option<BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -212,6 +257,8 @@ pub struct LexiconSearchRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub features: Option<Vec<String>>,
     pub matched_field: MatchedField,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub match_kind: Option<MatchKind>,
     pub matched_spans: Vec<MatchedSpan>,
     /// Match score; lower is better (`0.0` is an exact match, `< 0.5` non-fuzzy, `>= 1.0` fuzzy).
     pub score: f64,
@@ -248,6 +295,7 @@ pub fn describe() -> Value {
         "request": crate::envelope::with_bounds(LexiconSearchRequest::REQUEST_FIELDS),
         "kinds": KINDS,
         "matchedFields": ["form", "allomorph", "citationForm", "gloss", "feature"],
+        "matchKinds": ["exact", "prefix", "substring", "fuzzy"],
         "offsets": "utf8ByteOffsetsInMatchedFieldText",
         "answer": ["rows", "totalMatched", "didYouMean", "counts", "stopReason"],
         "errors": LexiconSearchRequest::ERROR_CODES,
@@ -266,9 +314,13 @@ pub(crate) struct IndexedRow {
     pub(super) sort_key: String,
     pub(super) kind: MorphemeKind,
     pub(super) form: String,
+    pub(super) lexeme_form: Option<String>,
     pub(super) citation_form: Option<String>,
+    pub(super) homograph: Option<u32>,
     pub(super) allomorphs: Vec<String>,
     pub(super) gloss: Option<String>,
+    pub(super) gloss_ws: Option<String>,
+    pub(super) glosses: BTreeMap<String, String>,
     pub(super) category: Option<String>,
     pub(super) category_keys: Vec<String>,
     pub(super) slot: Option<String>,
@@ -287,27 +339,79 @@ fn key_matches_filter(keys: &[String], needle: &str) -> bool {
     })
 }
 
+fn guid_filter_set(list: Option<&[String]>) -> Option<BTreeSet<String>> {
+    list.map(|items| {
+        items
+            .iter()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .collect()
+    })
+}
+
+fn guid_matches_set(value: Option<&str>, set: &Option<BTreeSet<String>>) -> bool {
+    let Some(allowed) = set else {
+        return true;
+    };
+    value.is_some_and(|v| allowed.contains(&v.trim().to_ascii_lowercase()))
+}
+
+fn select_gloss<'a>(
+    row: &'a IndexedRow,
+    requested_ws: Option<&str>,
+) -> (Option<&'a str>, Option<&'a str>) {
+    if let Some(req) = requested_ws {
+        if let Some((ws, text)) = row
+            .glosses
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(req.trim()))
+        {
+            return (Some(text.as_str()), Some(ws.as_str()));
+        }
+    }
+    if let Some(text) = row.gloss.as_deref() {
+        return (Some(text), row.gloss_ws.as_deref());
+    }
+    if let Some((ws, text)) = best_ws_value(&row.glosses, requested_ws) {
+        return (Some(text), Some(ws));
+    }
+    (None, None)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn to_output_row(
     row: &IndexedRow,
+    gloss: Option<&str>,
+    gloss_ws: Option<&str>,
     matched_field: MatchedField,
+    match_kind: Option<MatchKind>,
     matched_spans: Vec<MatchedSpan>,
     score: f64,
 ) -> LexiconSearchRow {
     let show_allomorphs =
         row.allomorphs.len() > 1 || (row.allomorphs.len() == 1 && row.allomorphs[0] != row.form);
+    let headword = row
+        .citation_form
+        .clone()
+        .or_else(|| row.lexeme_form.clone());
     LexiconSearchRow {
         entry_guid: row.entry_guid.clone(),
         sense_guid: row.sense_guid.clone(),
         msa_guid: row.msa_guid.clone(),
         kind: row.kind,
         form: row.form.clone(),
+        lexeme_form: row.lexeme_form.clone(),
+        headword,
         citation_form: row.citation_form.clone(),
+        homograph: row.homograph.filter(|&n| n > 0),
         allomorphs: show_allomorphs.then(|| row.allomorphs.clone()),
-        gloss: row.gloss.clone(),
+        gloss: gloss.map(str::to_string),
+        gloss_ws: gloss_ws.map(str::to_string),
+        glosses: (!row.glosses.is_empty()).then(|| row.glosses.clone()),
         category: row.category.clone(),
         slot: row.slot.clone(),
         features: (!row.features.is_empty()).then(|| row.features.clone()),
         matched_field,
+        match_kind,
         matched_spans,
         score,
     }
@@ -344,6 +448,11 @@ pub(crate) fn run_slot(
         tokenize_units(&q_nfd, match_case)
     };
 
+    let entry_filter = guid_filter_set(request.entry_guids.as_deref());
+    let sense_filter = guid_filter_set(request.sense_guids.as_deref());
+    let msa_filter = guid_filter_set(request.msa_guids.as_deref());
+    let requested_gloss_ws = request.gloss_ws.as_deref().map(str::trim);
+
     let grammar_rows = session.lexicon_search_rows_of(slot_idx);
     let supplied_rows = build_supplied_rows(session, slot_idx);
 
@@ -360,12 +469,28 @@ pub(crate) fn run_slot(
                 break;
             }
         }
+        if !guid_matches_set(row.entry_guid.as_deref(), &entry_filter)
+            || !guid_matches_set(row.sense_guid.as_deref(), &sense_filter)
+            || !guid_matches_set(row.msa_guid.as_deref(), &msa_filter)
+        {
+            continue;
+        }
 
-        let (matched_field, matched_spans, score, is_fuzzy, suggestion) = if browse_mode {
-            (MatchedField::Form, Vec::new(), 0.0, false, String::new())
+        let (selected_gloss, selected_gloss_ws) = select_gloss(row, requested_gloss_ws);
+        let (matched_field, match_kind, matched_spans, score, is_fuzzy, suggestion) = if browse_mode
+        {
+            (
+                MatchedField::Form,
+                None,
+                Vec::new(),
+                0.0,
+                false,
+                String::new(),
+            )
         } else {
             let Some((field, hit)) = match_row(
                 row,
+                selected_gloss,
                 &q_nfd,
                 &query_units,
                 match_case,
@@ -376,7 +501,14 @@ pub(crate) fn run_slot(
             ) else {
                 continue;
             };
-            (field, hit.spans, hit.score, hit.is_fuzzy, hit.suggestion)
+            (
+                field,
+                Some(hit.match_kind),
+                hit.spans,
+                hit.score,
+                hit.is_fuzzy,
+                hit.suggestion,
+            )
         };
 
         let kind_ok = request.kind.is_none_or(|k| row.kind == k);
@@ -411,7 +543,15 @@ pub(crate) fn run_slot(
                 has_non_fuzzy = true;
             }
             matched.push((
-                to_output_row(row, matched_field, matched_spans, score),
+                to_output_row(
+                    row,
+                    selected_gloss,
+                    selected_gloss_ws,
+                    matched_field,
+                    match_kind,
+                    matched_spans,
+                    score,
+                ),
                 row.sort_key.clone(),
                 is_fuzzy,
                 suggestion,

@@ -140,6 +140,7 @@ fn two_stem_fixture() -> Snapshot {
         },
         Lexicon {
             msa_equality: None,
+            homograph_numbers: Default::default(),
             entries: vec![stem_a, stem_b],
         },
     )
