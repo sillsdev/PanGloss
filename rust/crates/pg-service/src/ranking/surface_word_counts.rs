@@ -122,6 +122,8 @@ fn prefix_edit_distance_le1_bytes(p: &[u8], w: &[u8]) -> Option<u8> {
 pub struct SurfaceWordCounts {
     exact: HashMap<Box<str>, u32>,
     folded: HashMap<Box<str>, u32>,
+    /// Sparse Turkish-folded lookup (`İ -> i`, `I -> ı`), populated only when `tr_folded != lower` or `tr_folded` contains `i`/`ı`.
+    folded_turkish: HashMap<Box<str>, u32>,
     sorted: Vec<(Box<str>, u32)>,
     /// Indices into `sorted` for keys that contain uppercase/mixed-case characters (sparse in lowercase corpora).
     mixed_case_indices: Vec<usize>,
@@ -140,6 +142,7 @@ impl SurfaceWordCounts {
         Self {
             exact: HashMap::new(),
             folded: HashMap::new(),
+            folded_turkish: HashMap::new(),
             sorted: Vec::new(),
             mixed_case_indices: Vec::new(),
             max_count: 0,
@@ -159,6 +162,7 @@ impl SurfaceWordCounts {
         }
         let mut exact: HashMap<Box<str>, u32> = HashMap::with_capacity(pairs.len());
         let mut folded: HashMap<Box<str>, u32> = HashMap::new();
+        let mut folded_turkish: HashMap<Box<str>, u32> = HashMap::new();
         let mut sorted: Vec<(Box<str>, u32)> = Vec::with_capacity(pairs.len());
         let mut mixed_case_indices: Vec<usize> = Vec::new();
         let mut max_count = 0u32;
@@ -188,6 +192,13 @@ impl SurfaceWordCounts {
             let lower = lower_nfc(word);
             if lower != *word {
                 mixed_case_indices.push(idx);
+                let tr_folded = fold_nfc(word, true);
+                if tr_folded != lower || tr_folded.contains(['i', '\u{0131}']) {
+                    let tr_entry = folded_turkish
+                        .entry(tr_folded.into_boxed_str())
+                        .or_insert(0);
+                    *tr_entry = (*tr_entry).max(*count);
+                }
                 let entry = folded.entry(lower.into_boxed_str()).or_insert(0);
                 *entry = (*entry).max(*count);
             }
@@ -196,6 +207,7 @@ impl SurfaceWordCounts {
         Ok(Self {
             exact,
             folded,
+            folded_turkish,
             sorted,
             mixed_case_indices,
             max_count,
@@ -225,6 +237,7 @@ impl SurfaceWordCounts {
     fn from_merged(merged: BTreeMap<String, u32>) -> Self {
         let mut exact: HashMap<Box<str>, u32> = HashMap::with_capacity(merged.len());
         let mut folded: HashMap<Box<str>, u32> = HashMap::new();
+        let mut folded_turkish: HashMap<Box<str>, u32> = HashMap::new();
         let mut sorted: Vec<(Box<str>, u32)> = Vec::with_capacity(merged.len());
         let mut mixed_case_indices: Vec<usize> = Vec::new();
         let mut max_count = 0u32;
@@ -235,6 +248,13 @@ impl SurfaceWordCounts {
             let lower = lower_nfc(&word);
             if lower != word {
                 mixed_case_indices.push(idx);
+                let tr_folded = fold_nfc(&word, true);
+                if tr_folded != lower || tr_folded.contains(['i', '\u{0131}']) {
+                    let tr_entry = folded_turkish
+                        .entry(tr_folded.into_boxed_str())
+                        .or_insert(0);
+                    *tr_entry = (*tr_entry).max(count);
+                }
                 let entry = folded.entry(lower.into_boxed_str()).or_insert(0);
                 *entry = (*entry).max(count);
             }
@@ -244,6 +264,7 @@ impl SurfaceWordCounts {
         Self {
             exact,
             folded,
+            folded_turkish,
             sorted,
             mixed_case_indices,
             max_count,
@@ -398,12 +419,15 @@ impl SurfaceWordCounts {
         if folded != nfc.as_ref() {
             best = best.max(self.exact.get(folded.as_str()).copied().unwrap_or(0));
         }
-        // Scan only mixed-case entries with Turkish folding so dotless `I` never leaks into dotted `i`.
-        for &idx in &self.mixed_case_indices {
-            let (entry_word, count) = &self.sorted[idx];
-            if fold_nfc(entry_word, true) == folded {
-                best = best.max(*count);
-            }
+        best = best.max(
+            self.folded_turkish
+                .get(folded.as_str())
+                .copied()
+                .unwrap_or(0),
+        );
+        // Only fall back to `folded` when no `i`/`ı` is present so dotless `I` never leaks into dotted `i`.
+        if !folded.contains(['i', '\u{0131}']) {
+            best = best.max(self.folded.get(folded.as_str()).copied().unwrap_or(0));
         }
         best
     }
@@ -422,6 +446,12 @@ impl SurfaceWordCounts {
     #[cfg(test)]
     pub(crate) fn folded_len(&self) -> usize {
         self.folded.len()
+    }
+
+    /// Returns the number of sparse Turkish-folded fallback entries stored.
+    #[cfg(test)]
+    pub(crate) fn folded_turkish_len(&self) -> usize {
+        self.folded_turkish.len()
     }
 
     /// Maximum count held in the table (`0` when empty). Guaranteed `>= self.get(word)` for all `word`.

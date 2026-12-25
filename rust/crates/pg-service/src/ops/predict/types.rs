@@ -65,7 +65,7 @@ fn default_true() -> bool {
 }
 
 /// Optional constraint selecting one official grammar root or one active `pgl_...` supplied root.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PredictRootRef {
@@ -81,7 +81,7 @@ pub struct PredictRootRef {
 }
 
 /// Caller-supplied priority affix frame tried ahead of static `Shape` `top_class_seqs`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PreferredFrame {

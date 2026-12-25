@@ -25,8 +25,8 @@ pub use types::{
 };
 use types::{ERROR_CODES, REQUEST_FIELDS};
 use walker::{
-    collect_next_for_states, current_pos, run_surface_prefix_before_required_suffix, step_rule,
-    GrammarIndex, WalkState,
+    collect_next_for_states, current_pos, dedup_states, run_surface_prefix_before_required_suffix,
+    step_rule, GrammarIndex, WalkState,
 };
 
 impl ServiceOp for ConstrainRequest {
@@ -586,6 +586,24 @@ pub(crate) fn run_slot(
                         bounds,
                         &mut work,
                     )
+                }
+                Ok(Some(mut accepted)) if !has_suffix && !prefixes_rev.is_empty() => {
+                    match run_surface_prefix_before_required_suffix(
+                        &idx,
+                        &initial_states,
+                        &prefixes_rev,
+                        request.include_derivation,
+                        request.include_compounding,
+                        bounds,
+                        &mut work,
+                    ) {
+                        Ok(Some(extra)) => {
+                            accepted.extend(extra);
+                            Ok(Some(dedup_states(accepted)))
+                        }
+                        Ok(None) => Ok(Some(accepted)),
+                        Err(reason) => Err(reason),
+                    }
                 }
                 other => other,
             };

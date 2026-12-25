@@ -310,8 +310,19 @@ pub(crate) fn run_slot(
                 .with_field("grammarId", session.grammar_id_of(owner)));
             }
         }
-        if docs.close(&request.document_id) {
+        let closed = docs.close(&request.document_id);
+        let limits = docs.limits();
+        let open_docs = docs.doc_count();
+        let used_bytes = docs.bytes();
+        drop(docs);
+        if closed {
             session.overlay.bump_revision();
+            session
+                .overlay
+                .predictions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .evict_document(slot_idx, &request.document_id);
         }
         return Ok(DocumentStatsAnswer {
             document_id: request.document_id.clone(),
@@ -320,9 +331,9 @@ pub(crate) fn run_slot(
             totals: None,
             stats: None,
             stop_reason: None,
-            limits: docs.limits(),
-            open_docs: docs.doc_count(),
-            used_bytes: docs.bytes(),
+            limits,
+            open_docs,
+            used_bytes,
         });
     }
 

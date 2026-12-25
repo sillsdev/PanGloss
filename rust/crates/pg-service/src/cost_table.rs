@@ -284,7 +284,7 @@ impl CostTableWire {
     }
 
     /// The SHA-256 of the table's canonical JSON: the same content in any key order is one hash.
-    fn content_hash(&self) -> [u8; 32] {
+    pub(crate) fn content_hash(&self) -> [u8; 32] {
         let bytes = serde_json::to_vec(self).expect("a cost table serializes");
         Sha256::digest(bytes).into()
     }

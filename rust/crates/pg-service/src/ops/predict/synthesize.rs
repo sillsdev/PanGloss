@@ -233,26 +233,44 @@ fn extract_pos_abbr(grammar: &Grammar, fs: &pg_featstruct::FeatureStruct) -> Opt
     None
 }
 
-/// Reserves `>= max(4, max_stems / 4)` slots for `pgl_...` supplied roots so user roots are not starved at short prefixes.
+/// Reserves `>= max(4, max_stems / 4)` slots for `pgl_...` supplied roots, keeping exact (`edits == 0`) supplied stems ahead of official edit-1 stems.
 pub fn merge_stems_with_quota(
-    mut official: Vec<MatchedStem>,
-    mut supplied: Vec<MatchedStem>,
+    official: Vec<MatchedStem>,
+    supplied: Vec<MatchedStem>,
     max_stems: usize,
 ) -> Vec<MatchedStem> {
-    official.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
-    supplied.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+    let (mut off_exact, mut off_edit): (Vec<_>, Vec<_>) =
+        official.into_iter().partition(|s| s.edits() == 0);
+    let (mut sup_exact, mut sup_edit): (Vec<_>, Vec<_>) =
+        supplied.into_iter().partition(|s| s.edits() == 0);
+    off_exact.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+    off_edit.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+    sup_exact.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+    sup_edit.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+
     let quota = (max_stems / 4).max(4).min(max_stems);
-    let take_supplied = supplied.len().min(quota);
-    let take_official = official.len().min(max_stems.saturating_sub(take_supplied));
-    let mut out = Vec::with_capacity(take_official + take_supplied);
-    out.extend(official.drain(..take_official));
-    out.extend(supplied.drain(..take_supplied));
+    let take_sup_exact = sup_exact.len().min(quota);
+    let take_sup_edit = sup_edit.len().min(quota.saturating_sub(take_sup_exact));
+    let reserved_sup = take_sup_exact + take_sup_edit;
+    let max_official = max_stems.saturating_sub(reserved_sup);
+    let take_off_exact = off_exact.len().min(max_official);
+    let take_off_edit = off_edit
+        .len()
+        .min(max_official.saturating_sub(take_off_exact));
+
+    let mut out = Vec::with_capacity(max_stems);
+    // Exact supplied stems go first so multi-chain synthesis caps never starve them behind official edit-1 stems.
+    out.extend(sup_exact.drain(..take_sup_exact));
+    out.extend(off_exact.drain(..take_off_exact));
+    out.extend(sup_edit.drain(..take_sup_edit));
+    out.extend(off_edit.drain(..take_off_edit));
     // Fill any leftover slots if one pool had fewer matches than its share.
-    while out.len() < max_stems && !official.is_empty() {
-        out.push(official.remove(0));
-    }
-    while out.len() < max_stems && !supplied.is_empty() {
-        out.push(supplied.remove(0));
+    for pool in [&mut sup_exact, &mut off_exact, &mut sup_edit, &mut off_edit] {
+        if out.len() >= max_stems {
+            break;
+        }
+        let take = pool.len().min(max_stems - out.len());
+        out.extend(pool.drain(..take));
     }
     out
 }

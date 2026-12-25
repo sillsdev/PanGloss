@@ -75,6 +75,7 @@ pub mod morpheme_stats;
 pub mod non_word_rules;
 pub mod ops;
 pub mod pack_payload;
+mod predict_cache;
 pub mod ranking;
 pub mod readings;
 pub mod resource_profile;

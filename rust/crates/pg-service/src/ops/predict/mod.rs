@@ -26,6 +26,7 @@ use crate::bounds::Bounds;
 use crate::cost_table::UNIT;
 use crate::envelope::{ErrorBody, ErrorCode};
 use crate::morpheme_stats::LiveShape;
+use crate::predict_cache::PredictKey;
 use crate::ranking::{
     fold_nfc, CandidateScorer, ContextSignals, PredictFeatures, SignalStore, SurfaceWordCounts,
     WeightedLinearScorer,
@@ -242,8 +243,10 @@ struct MergedCandidate {
     source: PredictSource,
     kind: PredictKind,
     edits: u8,
+    base_cost_units: u64,
     cost_units: u64,
     verified: bool,
+    enriched_from_verdict: bool,
     primary_root: Option<PredictRootMeta>,
     primary_affixes: Vec<PredictAffixMeta>,
     alt_readings: Vec<PredictAltReading>,
@@ -314,13 +317,7 @@ pub(crate) fn run_slot(
     let grammar = session.grammar_of(slot_idx);
     let view = session.parse_view_of(slot_idx);
     let morpher = &view.morpher;
-    let catalog = ClassCatalog::from_grammar(grammar).ok();
-    let prefix_index = session.grammars[slot_idx]
-        .predict_prefix_index
-        .get_or_init(|| EdgePrefixIndex::build(grammar, morpher));
-    let rule_meta = &prefix_index.rule_meta;
-    let affix_lookup = &prefix_index.affix_lookup;
-    let morph_to_rule = &prefix_index.morph_to_rule;
+    let cost_table_hash = request.cost_table.as_ref().map(|w| w.content_hash());
     let cost_table = match &request.cost_table {
         Some(wire) => Some(
             session
@@ -346,8 +343,88 @@ pub(crate) fn run_slot(
         .unwrap_or_default();
     let prefix_folded: String = fold_nfc(&prefix_nfd, turkish);
 
-    // Load Layer-1 signals (TRNG + open-doc SurfaceWordCounts / optional LiveShape when parsed).
+    // Load Layer-1 identity metadata and check PredictCache before materializing snapshots.
     let training = session.training_of(slot_idx);
+    let training_key = training.as_deref().map_or(0, |t| t.id());
+    let base_weights = SuggestWeights::default_weights();
+    let weights = match &request.suggest_weights {
+        Some(ov) => Arc::new(
+            base_weights
+                .with_frequency_override(
+                    ov.units_per_nat,
+                    ov.document_weight,
+                    ov.attested_word_weight,
+                    ov.doc_word_weight,
+                )
+                .map_err(|m| ErrorBody::new(ErrorCode::BadRequest, m))?,
+        ),
+        None => Arc::clone(base_weights),
+    };
+    let weights_sha = weights.id().to_string();
+
+    let doc_state: Option<(String, u64, u64, u64)> =
+        if let Some(doc_id) = request.document_id.as_deref() {
+            let docs = session.documents().lock().expect("documents lock poisoned");
+            let (owner, gen, wv, sv) = docs.doc_state(doc_id).ok_or_else(|| {
+                ErrorBody::new(
+                    ErrorCode::BadRequest,
+                    format!("unknown document {doc_id:?}"),
+                )
+                .with_field("reason", "unknown_document")
+            })?;
+            if owner != slot_idx {
+                return Err(ErrorBody::new(
+                    ErrorCode::BadRequest,
+                    format!("document {doc_id:?} belongs to a different grammar slot"),
+                ));
+            }
+            Some((doc_id.to_string(), gen, wv, sv))
+        } else {
+            None
+        };
+
+    let mut cache_key = PredictKey {
+        grammar_slot: slot_idx,
+        slot_revision: view.revision.clone(),
+        training_key,
+        doc_state,
+        weights_sha,
+        cost_table_hash,
+        turkish,
+        prefix: prefix_nfc.clone(),
+        root: request.root.clone(),
+        max_edits: request.max_edits,
+        max_candidates,
+        max_stems,
+        max_synthesized,
+        include_supplied: request.include_supplied,
+        include_metadata: request.include_metadata,
+        include_prefix_branches: request.include_prefix_branches,
+        preferred_frames: request.preferred_frames.clone(),
+        preferred_classes: request.preferred_classes.clone(),
+        max_work: bounds.requested_work(),
+        word_timeout_ms: bounds.requested_time().map(|d| d.as_millis() as u64),
+        max_mem_mib: bounds.mem_bytes(),
+    };
+    if let Some(hit) = session
+        .overlay
+        .predictions
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&cache_key)
+    {
+        return Ok((*hit).clone());
+    }
+
+    let prefix_index = session.grammars[slot_idx]
+        .predict_prefix_index
+        .get_or_init(|| EdgePrefixIndex::build(grammar, morpher));
+    let catalog = prefix_index.class_catalog();
+    let rule_meta = &prefix_index.rule_meta;
+    let affix_lookup = &prefix_index.affix_lookup;
+    let morph_to_rule = &prefix_index.morph_to_rule;
+
+    // Load Layer-1 signals (TRNG + open-doc SurfaceWordCounts / optional LiveShape when parsed).
     let attested_wc: Option<&SurfaceWordCounts> = training.as_deref().and_then(|t| t.word_counts());
 
     let mut doc_wc: Option<Arc<SurfaceWordCounts>> = None;
@@ -371,25 +448,17 @@ pub(crate) fn run_slot(
         let snap = docs
             .rank_snapshot(doc_id, session, true, true)
             .map_err(|e| ErrorBody::new(ErrorCode::BadRequest, e.to_string()))?;
+        cache_key.doc_state = Some((
+            doc_id.to_string(),
+            snap.generation,
+            snap.word_version,
+            snap.shape_version,
+        ));
         doc_wc = snap.word_counts;
         doc_live_shape = snap.live_shape;
         doc_has_parsed = snap.has_parsed;
     }
 
-    let base_weights = SuggestWeights::default_weights();
-    let weights = match &request.suggest_weights {
-        Some(ov) => Arc::new(
-            base_weights
-                .with_frequency_override(
-                    ov.units_per_nat,
-                    ov.document_weight,
-                    ov.attested_word_weight,
-                    ov.doc_word_weight,
-                )
-                .map_err(|m| ErrorBody::new(ErrorCode::BadRequest, m))?,
-        ),
-        None => Arc::clone(base_weights),
-    };
     let scorer = WeightedLinearScorer::new(weights);
     let shape = training.as_deref().map(|t| t.shape());
     let mapper = training
@@ -431,7 +500,7 @@ pub(crate) fn run_slot(
         Some(root_ref) => Some(resolve_explicit_root(
             session,
             slot_idx,
-            catalog.as_ref(),
+            catalog,
             mapper,
             root_ref,
             request.include_supplied,
@@ -513,64 +582,51 @@ pub(crate) fn run_slot(
                 };
                 attested_hits += 1;
                 let mut verified = false;
+                let mut enriched_from_verdict = false;
                 let mut readings: Vec<(Option<PredictRootMeta>, Vec<PredictAffixMeta>)> =
                     Vec::new();
                 let mut first_dense_root = None;
                 let mut structured_for_score: &[pg_parse::WordAnalysis] = &[];
-                let exact_verdict;
-                let lower_verdict;
-                let chosen_holder;
+                let cached_verdict;
                 if request.include_metadata {
+                    // Read VerdictCache only during seed collection; live parses wait until winning candidates are chosen.
                     let nfd_exact: String = word.nfd().collect();
-                    exact_verdict = session.check_word_bounded_of(slot_idx, &nfd_exact, bounds);
-                    chosen_holder = if exact_verdict.status == Status::Accepted
-                        || exact_verdict.cancelled
-                        || exact_verdict.timed_out
-                        || exact_verdict.capped
-                    {
-                        exact_verdict
-                    } else {
-                        let nfd_lower: String = word_folded.nfd().collect();
-                        if nfd_lower != nfd_exact {
-                            lower_verdict =
-                                session.check_word_bounded_of(slot_idx, &nfd_lower, bounds);
-                            lower_verdict
-                        } else {
-                            exact_verdict
+                    let exact_hit = session.cached_verdict_of(slot_idx, &view.revision, &nfd_exact);
+                    let chosen_hit = match exact_hit {
+                        Some(v) if v.status == Status::Accepted => Some(v),
+                        _ => {
+                            let nfd_lower: String = word_folded.nfd().collect();
+                            if nfd_lower != nfd_exact {
+                                session.cached_verdict_of(slot_idx, &view.revision, &nfd_lower)
+                            } else {
+                                None
+                            }
                         }
                     };
-                    if chosen_holder.status == Status::Accepted {
-                        verified = true;
-                        structured_for_score = chosen_holder.structured.as_slice();
-                        for analysis in &chosen_holder.structured {
-                            if first_dense_root.is_none() {
-                                first_dense_root = analysis
-                                    .morpheme_ids
-                                    .iter()
-                                    .filter(|&&id| id != u32::MAX)
-                                    .find_map(|&id| {
-                                        mapper.and_then(|m| m.root_id_for_morpheme(id as usize))
-                                    });
+                    if let Some(v) = chosen_hit {
+                        if v.status == Status::Accepted {
+                            cached_verdict = v;
+                            verified = true;
+                            enriched_from_verdict = true;
+                            structured_for_score = cached_verdict.structured.as_slice();
+                            for analysis in &cached_verdict.structured {
+                                if first_dense_root.is_none() {
+                                    first_dense_root = analysis
+                                        .morpheme_ids
+                                        .iter()
+                                        .filter(|&&id| id != u32::MAX)
+                                        .find_map(|&id| {
+                                            mapper.and_then(|m| m.root_id_for_morpheme(id as usize))
+                                        });
+                                }
+                                readings.push(reading_meta_from_analysis(
+                                    grammar,
+                                    catalog,
+                                    rule_meta,
+                                    morph_to_rule,
+                                    analysis,
+                                ));
                             }
-                            readings.push(reading_meta_from_analysis(
-                                grammar,
-                                catalog.as_ref(),
-                                rule_meta,
-                                morph_to_rule,
-                                analysis,
-                            ));
-                        }
-                    } else if chosen_holder.cancelled
-                        || chosen_holder.timed_out
-                        || chosen_holder.capped
-                    {
-                        complete = false;
-                        if chosen_holder.cancelled {
-                            stop_reason = Some(StopReason::Cancelled);
-                        } else if chosen_holder.timed_out {
-                            stop_reason = Some(StopReason::Deadline);
-                        } else if chosen_holder.capped {
-                            stop_reason = Some(StopReason::WorkLimit);
                         }
                     }
                 }
@@ -599,8 +655,10 @@ pub(crate) fn run_slot(
                     source: PredictSource::Attested,
                     kind,
                     edits,
+                    base_cost_units: base_cost,
                     cost_units,
                     verified,
+                    enriched_from_verdict,
                     primary_root: None,
                     primary_affixes: Vec::new(),
                     alt_readings: Vec::new(),
@@ -718,6 +776,76 @@ pub(crate) fn run_slot(
                 } else {
                     Vec::new()
                 };
+                // Search the small supplied overlay first so official fuzzy walks cannot exhaust `trie_budget` ahead of user roots.
+                if request.include_supplied {
+                    if let Some(ov) = morpher.supplied_overlay() {
+                        let (sup_hits, sup_ok) = if request.max_edits == 0 {
+                            let (h, ok) = ov.subtree_at_prefix(
+                                grammar,
+                                stratum,
+                                &prefix_shape,
+                                |data| chain.accepts_root(&data.syn_fs, &data.mpr),
+                                collect_limit,
+                            );
+                            (
+                                h.into_iter()
+                                    .map(|d| (d, 0u8, pg_parse::root_trie::TrieEdit::None))
+                                    .collect(),
+                                ok,
+                            )
+                        } else {
+                            ov.subtree_at_prefix_fuzzy(
+                                grammar,
+                                stratum,
+                                &prefix_shape,
+                                |data| chain.accepts_root(&data.syn_fs, &data.mpr),
+                                collect_limit,
+                            )
+                        };
+                        if !sup_ok {
+                            if trie_budget.cancelled() {
+                                complete = false;
+                                stop_reason = stop_reason.or(Some(StopReason::Cancelled));
+                                break 'chains;
+                            } else if trie_budget.timed_out() {
+                                complete = false;
+                                stop_reason = stop_reason.or(Some(StopReason::Deadline));
+                                break 'chains;
+                            } else if trie_budget.capped() {
+                                complete = false;
+                                stop_reason = stop_reason.or(Some(StopReason::WorkLimit));
+                                break 'chains;
+                            }
+                        }
+                        for (data, edits, trie_edit) in sup_hits {
+                            let (meta, stem_class) = supplied_root_meta(grammar, catalog, &data);
+                            let dense_class = stem_class
+                                .as_deref()
+                                .and_then(|sc| mapper.and_then(|m| m.class_id(sc)));
+                            let preferred_rank = stem_class
+                                .as_deref()
+                                .and_then(|sc| preferred_map.get(sc).copied())
+                                .unwrap_or(usize::MAX);
+                            let edit_cost_units = trie_edit_cost_units(
+                                grammar,
+                                stratum,
+                                &query_segs,
+                                trie_edit,
+                                turkish,
+                                cost_table_ref,
+                            );
+                            supplied_matches.push(MatchedStem::Supplied {
+                                data,
+                                stem_class,
+                                dense_class,
+                                preferred_rank,
+                                edits,
+                                edit_cost_units,
+                                meta,
+                            });
+                        }
+                    }
+                }
                 let official_filter =
                     |allo_id: pg_grammar::model::AllomorphId, entry_id: LexEntryId| -> bool {
                         let entry = &grammar.entries[entry_id.0 as usize];
@@ -759,13 +887,16 @@ pub(crate) fn run_slot(
                         collect_limit,
                     )
                 };
+                // Only abort flags (`cancelled`/`timed_out`/`capped`) clear `complete`; normal `collect_limit` caps keep `complete: true`.
                 if !ok {
-                    complete = false;
                     if trie_budget.cancelled() {
+                        complete = false;
                         stop_reason = stop_reason.or(Some(StopReason::Cancelled));
                     } else if trie_budget.timed_out() {
+                        complete = false;
                         stop_reason = stop_reason.or(Some(StopReason::Deadline));
                     } else if trie_budget.capped() {
+                        complete = false;
                         stop_reason = stop_reason.or(Some(StopReason::WorkLimit));
                     }
                 }
@@ -776,8 +907,7 @@ pub(crate) fn run_slot(
                         .iter()
                         .position(|a| a.id == allo_id)
                         .unwrap_or(0);
-                    let (meta, stem_class) =
-                        official_root_meta(grammar, catalog.as_ref(), entry_id);
+                    let (meta, stem_class) = official_root_meta(grammar, catalog, entry_id);
                     let dense_root =
                         mapper.and_then(|m| m.root_id_for_morpheme(entry.morpheme.0 as usize));
                     let dense_class = stem_class
@@ -812,65 +942,6 @@ pub(crate) fn run_slot(
                         meta,
                     });
                 }
-
-                if request.include_supplied {
-                    if let Some(ov) = morpher.supplied_overlay() {
-                        let (sup_hits, sup_ok) = if request.max_edits == 0 {
-                            let (h, ok) = ov.subtree_at_prefix(
-                                grammar,
-                                stratum,
-                                &prefix_shape,
-                                |data| chain.accepts_root(&data.syn_fs, &data.mpr),
-                                collect_limit,
-                            );
-                            (
-                                h.into_iter()
-                                    .map(|d| (d, 0u8, pg_parse::root_trie::TrieEdit::None))
-                                    .collect(),
-                                ok,
-                            )
-                        } else {
-                            ov.subtree_at_prefix_fuzzy(
-                                grammar,
-                                stratum,
-                                &prefix_shape,
-                                |data| chain.accepts_root(&data.syn_fs, &data.mpr),
-                                collect_limit,
-                            )
-                        };
-                        if !sup_ok {
-                            complete = false;
-                        }
-                        for (data, edits, trie_edit) in sup_hits {
-                            let (meta, stem_class) =
-                                supplied_root_meta(grammar, catalog.as_ref(), &data);
-                            let dense_class = stem_class
-                                .as_deref()
-                                .and_then(|sc| mapper.and_then(|m| m.class_id(sc)));
-                            let preferred_rank = stem_class
-                                .as_deref()
-                                .and_then(|sc| preferred_map.get(sc).copied())
-                                .unwrap_or(usize::MAX);
-                            let edit_cost_units = trie_edit_cost_units(
-                                grammar,
-                                stratum,
-                                &query_segs,
-                                trie_edit,
-                                turkish,
-                                cost_table_ref,
-                            );
-                            supplied_matches.push(MatchedStem::Supplied {
-                                data,
-                                stem_class,
-                                dense_class,
-                                preferred_rank,
-                                edits,
-                                edit_cost_units,
-                                meta,
-                            });
-                        }
-                    }
-                }
             }
             let selected = merge_stems_with_quota(official_matches, supplied_matches, max_stems);
             for stem in selected {
@@ -885,7 +956,6 @@ pub(crate) fn run_slot(
                 }
                 stem_chain_pairs.push((stem, c_idx));
                 if stem_chain_pairs.len() >= max_stems * 2 {
-                    complete = false;
                     break 'chains;
                 }
             }
@@ -925,8 +995,6 @@ pub(crate) fn run_slot(
         let seqs = plan_affix_sequences(&plan_ctx, stem, chain, per_stem_seq_limit);
         for (seq_idx, seq) in seqs.iter().enumerate() {
             if synthesized >= max_synthesized {
-                complete = false;
-                stop_reason = stop_reason.or(Some(StopReason::WorkLimit));
                 break 'synth;
             }
             if let Some(reason) = bounds.stop_now(budget.work_steps()) {
@@ -1005,17 +1073,23 @@ pub(crate) fn run_slot(
                     },
                     &signals,
                 );
-                let tr_cnt = signals.attested_word_count_folded(&word, turkish);
-                let doc_cnt = signals.doc_word_count_folded(&word, turkish);
+                let (tr_cnt, doc_cnt) = if request.include_metadata {
+                    (
+                        signals.attested_word_count_folded(&word, turkish),
+                        signals.doc_word_count_folded(&word, turkish),
+                    )
+                } else {
+                    (0, 0)
+                };
                 match merged.get_mut(&word) {
                     Some(existing) => {
-                        let keep_attested =
-                            existing.source == PredictSource::Attested && existing.verified;
+                        let keep_attested = existing.source == PredictSource::Attested;
                         let better = (edits, cost_units) < (existing.edits, existing.cost_units);
                         let prefer_new = !keep_attested && (is_preferred || better);
                         if better {
                             existing.edits = edits;
                             existing.kind = kind;
+                            existing.base_cost_units = model_cost;
                             existing.cost_units = cost_units;
                             if !keep_attested {
                                 existing.source = source;
@@ -1037,8 +1111,10 @@ pub(crate) fn run_slot(
                             source,
                             kind,
                             edits,
+                            base_cost_units: model_cost,
                             cost_units,
                             verified: true,
+                            enriched_from_verdict: false,
                             primary_root: None,
                             primary_affixes: Vec::new(),
                             alt_readings: Vec::new(),
@@ -1080,6 +1156,102 @@ pub(crate) fn run_slot(
     });
     ranked.truncate(max_candidates);
 
+    // Enrich winning attested candidates without full verdict readings, then rescore so cold/warm runs agree.
+    if request.include_metadata {
+        let mut rescored = false;
+        for c in &mut ranked {
+            if c.source != PredictSource::Attested || c.enriched_from_verdict {
+                continue;
+            }
+            if let Some(reason) = bounds.stop_now(0) {
+                complete = false;
+                stop_reason = stop_reason.or(Some(reason));
+                break;
+            }
+            let nfd_exact: String = c.word.nfd().collect();
+            let exact_verdict = session.check_word_in_view_of(slot_idx, &nfd_exact, bounds, &view);
+            let chosen_holder = if exact_verdict.status == Status::Accepted
+                || exact_verdict.cancelled
+                || exact_verdict.timed_out
+                || exact_verdict.capped
+                || exact_verdict.word_mem_capped
+                || exact_verdict.capture_capped
+            {
+                exact_verdict
+            } else {
+                let nfd_lower: String = fold_nfc(&c.word, turkish).nfd().collect();
+                if nfd_lower != nfd_exact {
+                    session.check_word_in_view_of(slot_idx, &nfd_lower, bounds, &view)
+                } else {
+                    exact_verdict
+                }
+            };
+            if chosen_holder.status == Status::Accepted {
+                c.verified = true;
+                c.enriched_from_verdict = true;
+                for analysis in &chosen_holder.structured {
+                    if c.doc_root_count.is_none() {
+                        let dense_root = analysis
+                            .morpheme_ids
+                            .iter()
+                            .filter(|&&id| id != u32::MAX)
+                            .find_map(|&id| {
+                                mapper.and_then(|m| m.root_id_for_morpheme(id as usize))
+                            });
+                        c.doc_root_count = doc_root_of(dense_root);
+                    }
+                    let (r_meta, a_meta) = reading_meta_from_analysis(
+                        grammar,
+                        catalog,
+                        rule_meta,
+                        morph_to_rule,
+                        analysis,
+                    );
+                    c.push_reading(r_meta, a_meta, false);
+                }
+                let updated_cost = scorer.score_predict(
+                    &PredictFeatures {
+                        word: &c.word,
+                        prefix: prefix_nfc.as_deref().unwrap_or(""),
+                        model_cost_units: c.base_cost_units,
+                        readings: chosen_holder.structured.as_slice(),
+                    },
+                    &signals,
+                );
+                if updated_cost != c.cost_units {
+                    c.cost_units = updated_cost;
+                    rescored = true;
+                }
+            } else if chosen_holder.cancelled
+                || chosen_holder.timed_out
+                || chosen_holder.capped
+                || chosen_holder.word_mem_capped
+                || chosen_holder.capture_capped
+            {
+                complete = false;
+                if chosen_holder.cancelled {
+                    stop_reason = stop_reason.or(Some(StopReason::Cancelled));
+                } else if chosen_holder.timed_out {
+                    stop_reason = stop_reason.or(Some(StopReason::Deadline));
+                } else if chosen_holder.word_mem_capped || chosen_holder.capture_capped {
+                    stop_reason = stop_reason.or(Some(StopReason::MemoryLimit));
+                } else if chosen_holder.capped {
+                    stop_reason = stop_reason.or(Some(StopReason::WorkLimit));
+                }
+            } else {
+                c.enriched_from_verdict = true;
+            }
+        }
+        if rescored {
+            ranked.sort_by(|a, b| {
+                a.edits
+                    .cmp(&b.edits)
+                    .then_with(|| a.cost_units.cmp(&b.cost_units))
+                    .then_with(|| a.word.cmp(&b.word))
+            });
+        }
+    }
+
     let candidates = ranked
         .into_iter()
         .map(|c| PredictCandidate {
@@ -1101,7 +1273,7 @@ pub(crate) fn run_slot(
         })
         .collect();
 
-    Ok(PredictAnswer {
+    let answer = PredictAnswer {
         prefix: prefix_nfc,
         complete,
         stop_reason,
@@ -1113,5 +1285,14 @@ pub(crate) fn run_slot(
             synthesized,
             attested_hits,
         },
-    })
+    };
+    if answer.complete && answer.stop_reason.is_none() {
+        session
+            .overlay
+            .predictions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(cache_key, Arc::new(answer.clone()));
+    }
+    Ok(answer)
 }

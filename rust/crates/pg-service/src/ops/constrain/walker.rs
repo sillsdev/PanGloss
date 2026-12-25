@@ -490,7 +490,7 @@ fn stratum_entries(grammar: &Grammar, state: &WalkState) -> Vec<WalkState> {
     dedup_states(out)
 }
 
-fn dedup_states(states: Vec<WalkState>) -> Vec<WalkState> {
+pub(super) fn dedup_states(states: Vec<WalkState>) -> Vec<WalkState> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for st in states {
