@@ -171,6 +171,7 @@ fn sample_snapshot() -> Snapshot {
     let lexicon = Lexicon {
         msa_equality: None,
         homograph_numbers: Default::default(),
+        missing_lexeme_forms: Default::default(),
         entries: vec![LexEntry {
             guid: entry_guid,
             citation_form: vec![ws("sen", "kanga")],
@@ -802,6 +803,11 @@ const LEFT_OUT_OF_DIGEST: &[(&str, &str, &str)] = &[
         "homographNumbers",
         "display homograph numbers on entries; no rule, token or spelling reads them",
     ),
+    (
+        "lexicon",
+        "missingLexemeForms",
+        "tracks entries whose LexemeFormOA was absent or rejected for display metadata only; no rule, token or spelling reads it",
+    ),
     ("conversionProvenance", "", "how the import went, not what it kept"),
 ];
 
@@ -832,7 +838,7 @@ fn own_values() -> serde_json::Value {
             "lexEntryInflTypes": [{"guid": guid, "name": "t", "abbreviation": "t", "glossPrepend": "", "glossAppend": "", "slots": []}],
             "descriptions": {guid: "text"},
         },
-        "lexicon": {"msaEquality": [], "homographNumbers": {guid: 2}},
+        "lexicon": {"msaEquality": [], "homographNumbers": {guid: 2}, "missingLexemeForms": [guid]},
         "phonology": {"featureConstraints": [{"guid": guid, "feature": guid}]},
     })
 }

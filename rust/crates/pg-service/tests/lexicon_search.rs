@@ -1204,6 +1204,16 @@ fn guid_filters_match_case_insensitively_and_match_kind_distinguishes_tiers() {
     let empty_filter = search(&session, json!({"query": "", "entryGuids": []}));
     assert_eq!(empty_filter["totalMatched"], 0, "{empty_filter}");
 
+    for field in ["entryGuids", "senseGuids", "msaGuids"] {
+        let err = call_op(
+            &session,
+            "lexiconSearch",
+            json!({"query": "", field: ["  "]}),
+        );
+        assert_eq!(err["type"], "error", "{err}");
+        assert_eq!(err["code"], "bad_request", "{err}");
+    }
+
     // Match kinds across exact, prefix, substring, and fuzzy tiers.
     let xml = session_of(SEARCH_XML);
     assert_eq!(
@@ -1255,4 +1265,58 @@ fn grammar_id_unchanged_by_homograph_and_lexicon_catalog() {
         LoadReport::default(),
     );
     assert_eq!(s1.ready().grammar_id, s2.ready().grammar_id);
+}
+
+#[test]
+fn missing_lexeme_form_does_not_report_alternate_as_lexeme_form() {
+    use pg_snapshot::lexicon::Allomorph;
+    use pg_snapshot::morphology::MorphType;
+    use pg_snapshot::WsForm;
+
+    let mut snapshot = load_kat_snapshot();
+    let kat = snapshot
+        .lexicon
+        .entries
+        .iter_mut()
+        .find(|e| e.guid == "00000000-0000-0000-0000-000000000030")
+        .unwrap();
+    kat.citation_form.clear();
+    kat.allomorphs = vec![Allomorph {
+        guid: "00000000-0000-0000-0000-00000000003a".into(),
+        morph_type: MorphType::Stem,
+        is_abstract: false,
+        forms: vec![WsForm {
+            ws: "fx".into(),
+            form: "kat".into(),
+        }],
+        environments: Vec::new(),
+        positions: Vec::new(),
+        stem_name: None,
+        inflection_classes: Vec::new(),
+        ms_env_features: None,
+        ms_env_part_of_speech: None,
+        process: None,
+    }];
+    snapshot
+        .lexicon
+        .missing_lexeme_forms
+        .insert("00000000-0000-0000-0000-000000000030".into());
+
+    let session = session_of_snapshot(&snapshot);
+    let res = search(
+        &session,
+        json!({"query": "kat", "entryGuids": ["00000000-0000-0000-0000-000000000030"]}),
+    );
+    assert_eq!(res["totalMatched"], 1, "{res}");
+    assert_eq!(res["rows"][0]["form"], "kat");
+    assert!(
+        res["rows"][0].get("lexemeForm").is_none(),
+        "alternate form must not masquerade as lexemeForm: {}",
+        res["rows"][0]
+    );
+    assert!(
+        res["rows"][0].get("headword").is_none(),
+        "headword must be omitted when both citationForm and lexemeForm are absent: {}",
+        res["rows"][0]
+    );
 }

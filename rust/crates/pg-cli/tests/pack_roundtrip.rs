@@ -128,6 +128,7 @@ fn synthetic_snapshot(tag: &str) -> Snapshot {
         Lexicon {
             msa_equality: None,
             homograph_numbers: Default::default(),
+            missing_lexeme_forms: Default::default(),
             entries: vec![
                 stem_entry(tag, "ka", "ka", "go"),
                 stem_entry(tag, "kala", "kala", "stay"),
@@ -810,6 +811,7 @@ fn attach_training_counts_preserves_signature_and_handles_edits_and_mismatch() {
             runtime_flags: 0,
             foma_payload: b"",
             meta_payload: Some(bad_meta),
+            meta_flags: 0,
             screen_payload: None,
             screen_flags: 0,
             tier0_payload: None,

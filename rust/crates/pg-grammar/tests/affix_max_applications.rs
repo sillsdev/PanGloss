@@ -136,6 +136,7 @@ fn snapshot(counts: &[(&str, u32)]) -> Snapshot {
             ],
             msa_equality: None,
             homograph_numbers: Default::default(),
+            missing_lexeme_forms: Default::default(),
         },
     )
 }

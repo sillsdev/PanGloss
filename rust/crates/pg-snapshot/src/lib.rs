@@ -368,7 +368,7 @@ impl<'a> From<&'a Morphology> for MorphologyHashInput<'a> {
     }
 }
 
-/// `Lexicon` less its display-only `homograph_numbers` map, serialized identically to `Lexicon` before `homograph_numbers` existed so existing `grammarId` hashes hold.
+/// `Lexicon` less its display-only `homograph_numbers` and `missing_lexeme_forms` metadata, serialized identically to `Lexicon` before those fields existed so existing `grammarId` hashes hold.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LexiconHashInput<'a> {
@@ -383,6 +383,7 @@ impl<'a> From<&'a Lexicon> for LexiconHashInput<'a> {
             entries,
             msa_equality,
             homograph_numbers: _,
+            missing_lexeme_forms: _,
         } = lexicon;
         LexiconHashInput {
             entries,

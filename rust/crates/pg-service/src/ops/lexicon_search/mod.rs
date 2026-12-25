@@ -206,6 +206,17 @@ impl OpRequest for LexiconSearchRequest {
         {
             return Err("\"glossWs\" must not be empty".to_string());
         }
+        for (field, list) in [
+            ("entryGuids", self.entry_guids.as_deref()),
+            ("senseGuids", self.sense_guids.as_deref()),
+            ("msaGuids", self.msa_guids.as_deref()),
+        ] {
+            if let Some(items) = list {
+                if items.iter().any(|s| s.trim().is_empty()) {
+                    return Err(format!("\"{field}\" must not contain empty GUIDs"));
+                }
+            }
+        }
         if let Some(table) = &self.cost_table {
             table.validate()?;
         }

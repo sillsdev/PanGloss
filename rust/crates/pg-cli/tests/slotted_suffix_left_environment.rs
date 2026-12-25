@@ -169,6 +169,7 @@ fn snapshot(slotted: bool, extra_letters: u32) -> Snapshot {
         Lexicon {
             msa_equality: None,
             homograph_numbers: Default::default(),
+            missing_lexeme_forms: Default::default(),
             entries: vec![
                 stem_entry("vowelstem", "kuma"),
                 stem_entry("consstem", "kam"),

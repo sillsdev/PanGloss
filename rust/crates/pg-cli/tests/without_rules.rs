@@ -203,6 +203,7 @@ fn snapshot() -> Snapshot {
         Lexicon {
             msa_equality: None,
             homograph_numbers: Default::default(),
+            missing_lexeme_forms: Default::default(),
             entries: vec![
                 stem_entry("kat", "kat"),
                 stem_entry("ma", "ma"),

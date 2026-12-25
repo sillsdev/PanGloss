@@ -150,6 +150,7 @@ fn snapshot_typed(
         Lexicon {
             msa_equality: None,
             homograph_numbers: Default::default(),
+            missing_lexeme_forms: Default::default(),
             entries: vec![
                 stem("root-a", "kat", "ic-a"),
                 stem("root-b", "pit", "ic-b"),

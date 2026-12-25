@@ -253,6 +253,7 @@ struct PureGrammar<'a> {
     sense_msas: &'a BTreeMap<String, (String, String)>,
     sense_glosses: &'a BTreeMap<String, String>,
     entry_citation_forms: &'a BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     lexicon_catalog: &'a Option<pg_grammar::catalog::CatalogLexicon>,
     guess_roots: bool,
     rejected_kinds: &'a BTreeSet<InventoryKind>,
@@ -476,10 +477,16 @@ pub fn decode_pack_bundle(
     let mut runtime: RuntimePayload = serde_json::from_slice(&runtime_bytes)
         .map_err(|e| PackPayloadError::DecodeRuntime(e.to_string()))?;
 
-    let meta_bytes = read
+    let raw_meta = read
         .meta_payload
         .as_deref()
         .ok_or(PackPayloadError::MissingMetadata)?;
+    let meta_bytes = maybe_gunzip(
+        "META",
+        raw_meta,
+        read.meta_flags,
+        limits.version.max_meta_bytes,
+    )?;
     let max_meta = usize::try_from(limits.version.max_meta_bytes).unwrap_or(usize::MAX);
     if meta_bytes.len() > max_meta {
         return Err(PackPayloadError::MetadataExceedsLimit {
@@ -492,14 +499,14 @@ pub fn decode_pack_bundle(
     struct MetaVersionPeek {
         metadata_version: u32,
     }
-    let meta_ver: MetaVersionPeek = serde_json::from_slice(meta_bytes)
+    let meta_ver: MetaVersionPeek = serde_json::from_slice(&meta_bytes)
         .map_err(|e| PackPayloadError::DecodeMetadata(e.to_string()))?;
     if meta_ver.metadata_version != PACK_METADATA_VERSION {
         return Err(PackPayloadError::UnsupportedMetadataVersion {
             found: meta_ver.metadata_version,
         });
     }
-    let pack_metadata: PackMetadata = serde_json::from_slice(meta_bytes)
+    let pack_metadata: PackMetadata = serde_json::from_slice(&meta_bytes)
         .map_err(|e| PackPayloadError::DecodeMetadata(e.to_string()))?;
     verify_metadata_identity(&read.manifest.grammar_id, &pack_metadata)?;
 
@@ -729,6 +736,7 @@ mod tests {
                 runtime_flags: 0,
                 foma_payload: b"",
                 meta_payload: Some(meta),
+                meta_flags: 0,
                 screen_payload: None,
                 screen_flags: 0,
                 tier0_payload: None,
@@ -803,6 +811,7 @@ mod tests {
                 runtime_flags: 0,
                 foma_payload: b"",
                 meta_payload: Some(meta),
+                meta_flags: 0,
                 screen_payload: None,
                 screen_flags: 0,
                 tier0_payload: None,
@@ -986,6 +995,7 @@ mod tests {
                 runtime_flags: 0,
                 foma_payload: b"",
                 meta_payload: Some(&meta_bytes),
+                meta_flags: 0,
                 screen_payload: None,
                 screen_flags: 0,
                 tier0_payload: None,
@@ -1001,5 +1011,194 @@ mod tests {
             Some("cite-a")
         );
         assert_eq!(bundle.pack_metadata.catalog(), grammar.catalog());
+    }
+
+    #[test]
+    fn large_meta_catalog_round_trips_uncompressed_and_gzipped_under_untrusted_limits() {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        use pg_grammar::catalog::{
+            CatalogAllomorph, CatalogEntry, CatalogLexicon, CatalogMsa, CatalogMsaKind,
+            CatalogSense,
+        };
+        use pg_snapshot::MorphType;
+        use std::io::Write;
+
+        let mut grammar = pg_grammar::model::Grammar {
+            name: Some("LargeMeta".to_string()),
+            phon_features: Default::default(),
+            char_tables: vec![],
+            syn_features: pg_grammar::model::SynFeatureSystem::new(
+                vec![],
+                pg_featstruct::FeatId(0),
+                None,
+                None,
+            ),
+            fs_interner: Default::default(),
+            mpr_names: vec![],
+            mpr_features: vec![],
+            mpr_groups: vec![],
+            stem_names: vec![],
+            families: vec![],
+            natural_classes: vec![],
+            morphemes: vec![],
+            allomorph_owners: vec![],
+            allomorph_sources: vec![],
+            prules: vec![],
+            skipped_prules: vec![],
+            skipped_class_members: vec![],
+            skipped_pattern_nodes: vec![],
+            skipped_allomorph_parts: vec![],
+            mrules: vec![],
+            templates: vec![],
+            entries: vec![],
+            strata: vec![],
+            deletion_reapplications: 0,
+            max_stem_count: 2,
+            always_enforce_final_templates: false,
+            merge_equivalent_analyses: true,
+            representative_msas: BTreeMap::new(),
+            sense_msas: BTreeMap::new(),
+            sense_glosses: BTreeMap::new(),
+            entry_citation_forms: BTreeMap::new(),
+            lexicon_catalog: None,
+            guess_roots: false,
+            rejected_kinds: BTreeSet::new(),
+            unplaced_environments: BTreeSet::new(),
+            class_names_collide: false,
+        };
+
+        // Build > 4 MiB uncompressed META containing a realistic CatalogLexicon.
+        let mut entries = BTreeMap::new();
+        for i in 0..15_000usize {
+            let id = format!("00000000-0000-0000-0000-{i:012x}");
+            let mut lexeme_form = BTreeMap::new();
+            lexeme_form.insert("und".to_string(), format!("stem-{i}"));
+            let mut gloss = BTreeMap::new();
+            gloss.insert(
+                "en".to_string(),
+                format!("gloss entry description number {i}"),
+            );
+            entries.insert(
+                id.clone(),
+                CatalogEntry {
+                    citation_form: BTreeMap::new(),
+                    lexeme_form: lexeme_form.clone(),
+                    morph_type: MorphType::Stem,
+                    homograph: None,
+                    allomorphs: vec![CatalogAllomorph {
+                        id: format!("allo-{i}"),
+                        forms: lexeme_form,
+                        morph_type: MorphType::Stem,
+                    }],
+                    senses: vec![CatalogSense {
+                        id: format!("sense-{i}"),
+                        gloss,
+                        definition: BTreeMap::new(),
+                        msa_id: Some(format!("msa-{i}")),
+                    }],
+                    msas: vec![CatalogMsa {
+                        id: format!("msa-{i}"),
+                        kind: CatalogMsaKind::Stem,
+                        part_of_speech: None,
+                        from_part_of_speech: None,
+                        to_part_of_speech: None,
+                    }],
+                },
+            );
+        }
+        grammar.lexicon_catalog = Some(CatalogLexicon {
+            default_analysis_ws: Some("en".to_string()),
+            default_vernacular_ws: Some("und".to_string()),
+            parts_of_speech: BTreeMap::new(),
+            entries,
+        });
+
+        let encoded = encode_runtime_payload(&grammar).unwrap();
+        let source = GrammarSource {
+            semantic_hash: "a".repeat(64),
+            writing_system_digest: Some("b".repeat(64)),
+        };
+        let grammar_id = format!(
+            "pg1:{}:{}:0.51.0+000000000000",
+            &source.semantic_hash[..32],
+            &source.writing_system_digest.as_deref().unwrap()[..16]
+        );
+        let raw_meta = encode_pack_metadata(&build_pack_metadata(
+            grammar_id.clone(),
+            &source,
+            &TraceMetadata::default(),
+            encoded.catalog,
+        ))
+        .unwrap();
+        assert!(
+            raw_meta.len() > 4 * 1024 * 1024,
+            "expected > 4 MiB META, got {} bytes",
+            raw_meta.len()
+        );
+
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&raw_meta).unwrap();
+        let gz_meta = enc.finish().unwrap();
+
+        for (meta_bytes, meta_flags) in [
+            (&raw_meta[..], 0u32),
+            (&gz_meta[..], pg_pack::SECTION_FLAG_GZIP),
+        ] {
+            let manifest = pg_pack::PackManifest {
+                manifest_schema_version: pg_pack::MANIFEST_SCHEMA_VERSION,
+                grammar_id: grammar_id.clone(),
+                package_fingerprint: pg_pack::fingerprint_v2_hex(
+                    &encoded.bytes,
+                    b"",
+                    Some(meta_bytes),
+                    None,
+                    None,
+                ),
+                required_runtime_features: pg_pack::RequiredRuntimeFeatures {
+                    payload_format_version: RUNTIME_PAYLOAD_FORMAT_VERSION,
+                    runtime_operations: vec![],
+                    foma_feature_level: 1,
+                    hc_port_semver: (0, 51, 0),
+                    extensions: vec![],
+                },
+                fst_health: pg_health::health::HealthReport::new(vec![]),
+                backend_assessments: vec![],
+                license: None,
+                created_by: "test".to_string(),
+                created_at: String::new(),
+                text_policy: None,
+                signature: None,
+            };
+            let pack = pg_pack::write_pack_v2(
+                &manifest,
+                &pg_pack::PackV2Sections {
+                    runtime_payload: &encoded.bytes,
+                    runtime_flags: 0,
+                    foma_payload: b"",
+                    meta_payload: Some(meta_bytes),
+                    meta_flags,
+                    screen_payload: None,
+                    screen_flags: 0,
+                    tier0_payload: None,
+                    training_payload: None,
+                },
+            )
+            .unwrap();
+            for limits in [PackLimits::untrusted_native(), PackLimits::untrusted_wasm()] {
+                let read = pg_pack::read_pack_with_limits(&pack, limits).unwrap();
+                let bundle = decode_pack_bundle(&read, &limits).unwrap();
+                assert_eq!(
+                    bundle
+                        .grammar
+                        .lexicon_catalog
+                        .as_ref()
+                        .unwrap()
+                        .entries
+                        .len(),
+                    15_000
+                );
+            }
+        }
     }
 }

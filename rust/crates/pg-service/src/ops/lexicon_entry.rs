@@ -284,7 +284,11 @@ fn item_from_catalog(
             markers: markers_for(a.morph_type),
         })
         .collect();
-    let msa_pos: HashMap<&str, &str> = entry
+    let pos_ci: HashMap<String, &CatalogPos> = pos_map
+        .iter()
+        .map(|(k, v)| (k.to_ascii_lowercase(), v))
+        .collect();
+    let msa_pos: HashMap<String, &str> = entry
         .msas
         .iter()
         .filter_map(|m| {
@@ -292,7 +296,7 @@ fn item_from_catalog(
                 .part_of_speech
                 .as_deref()
                 .or(m.to_part_of_speech.as_deref())?;
-            Some((m.id.as_str(), pos))
+            Some((m.id.to_ascii_lowercase(), pos))
         })
         .collect();
     let senses = entry
@@ -302,8 +306,8 @@ fn item_from_catalog(
             let pos = s
                 .msa_id
                 .as_deref()
-                .and_then(|id| msa_pos.get(id).copied())
-                .and_then(|pos_id| pos_map.get(pos_id));
+                .and_then(|id| msa_pos.get(&id.to_ascii_lowercase()).copied())
+                .and_then(|pos_id| pos_ci.get(&pos_id.to_ascii_lowercase()).copied());
             LexiconEntrySense {
                 id: s.id.clone(),
                 gloss: s.gloss.clone(),
@@ -368,11 +372,60 @@ fn trim_nfc(text: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.nfc().collect())
 }
 
+fn merge_into_item(
+    target: &mut LexiconEntryItem,
+    allomorphs: Vec<LexiconEntryAllomorph>,
+    senses: Vec<LexiconEntrySense>,
+    msas: Vec<LexiconEntryMsa>,
+    citation_form: Option<BTreeMap<String, String>>,
+    lexeme_form: BTreeMap<String, String>,
+) {
+    if target.citation_form.is_none() {
+        target.citation_form = citation_form;
+    }
+    if target.lexeme_form.is_empty() && !lexeme_form.is_empty() {
+        target.lexeme_form = lexeme_form;
+    }
+    if target.headword.is_empty() {
+        target.headword = target
+            .citation_form
+            .clone()
+            .unwrap_or_else(|| target.lexeme_form.clone());
+    }
+    for allo in allomorphs {
+        if !target
+            .allomorphs
+            .iter()
+            .any(|existing| existing.id.eq_ignore_ascii_case(&allo.id))
+        {
+            target.allomorphs.push(allo);
+        }
+    }
+    for sense in senses {
+        if !target
+            .senses
+            .iter()
+            .any(|existing| existing.id.eq_ignore_ascii_case(&sense.id))
+        {
+            target.senses.push(sense);
+        }
+    }
+    for msa in msas {
+        if !target
+            .msas
+            .iter()
+            .any(|existing| existing.id.eq_ignore_ascii_case(&msa.id))
+        {
+            target.msas.push(msa);
+        }
+    }
+}
+
 fn build_from_grammar(grammar: &Grammar) -> LexiconEntryIndex {
     let mut entries = HashMap::new();
     let mut senses = HashMap::new();
     let mut msas = HashMap::new();
-    let mut items = Vec::new();
+    let mut items: Vec<LexiconEntryItem> = Vec::new();
 
     for entry in &grammar.entries {
         let info = &grammar.morphemes[entry.morpheme.0 as usize];
@@ -406,9 +459,8 @@ fn build_from_grammar(grammar: &Grammar) -> LexiconEntryIndex {
             .and_then(|g| grammar.entry_citation_form(g))
             .map(|c| single_ws("und", c))
             .filter(|m| !m.is_empty());
-        let headword = citation_form.clone().unwrap_or_else(|| lexeme_form.clone());
         let msa_id = info.source_msa_guid.clone();
-        let entry_msas = msa_id
+        let entry_msas: Vec<LexiconEntryMsa> = msa_id
             .iter()
             .map(|mid| LexiconEntryMsa {
                 id: mid.clone(),
@@ -434,25 +486,40 @@ fn build_from_grammar(grammar: &Grammar) -> LexiconEntryIndex {
             })
             .unwrap_or_default();
 
-        let idx = items.len();
-        entries.insert(id.to_ascii_lowercase(), idx);
+        let id_key = id.to_ascii_lowercase();
+        let idx = if let Some(&existing) = entries.get(&id_key) {
+            merge_into_item(
+                &mut items[existing],
+                allomorphs,
+                entry_senses,
+                entry_msas,
+                citation_form,
+                lexeme_form,
+            );
+            existing
+        } else {
+            let headword = citation_form.clone().unwrap_or_else(|| lexeme_form.clone());
+            let idx = items.len();
+            entries.insert(id_key, idx);
+            items.push(LexiconEntryItem {
+                id,
+                headword,
+                citation_form,
+                lexeme_form,
+                morph_type: morph_type_map(mt),
+                homograph: None,
+                allomorphs,
+                senses: entry_senses,
+                msas: entry_msas,
+            });
+            idx
+        };
         entries
             .entry(entry.authored_id.to_ascii_lowercase())
             .or_insert(idx);
         if let Some(mid) = &msa_id {
             msas.entry(mid.to_ascii_lowercase()).or_insert(idx);
         }
-        items.push(LexiconEntryItem {
-            id,
-            headword,
-            citation_form,
-            lexeme_form,
-            morph_type: morph_type_map(mt),
-            homograph: None,
-            allomorphs,
-            senses: entry_senses,
-            msas: entry_msas,
-        });
     }
 
     for rule in &grammar.mrules {
@@ -465,9 +532,6 @@ fn build_from_grammar(grammar: &Grammar) -> LexiconEntryIndex {
             .as_ref()
             .map(|o| o.entry_guid.clone())
             .unwrap_or_else(|| info.xml_key.clone());
-        if entries.contains_key(&id.to_ascii_lowercase()) {
-            continue;
-        }
         let mt = match rule {
             MorphRuleDef::AffixProcess(def) if grammar.affix_rule_is_clitic(def) => {
                 MorphType::Clitic
@@ -514,7 +578,7 @@ fn build_from_grammar(grammar: &Grammar) -> LexiconEntryIndex {
             .map(|a| a.form.clone())
             .unwrap_or_default();
         let msa_id = info.source_msa_guid.clone();
-        let entry_msas = msa_id
+        let entry_msas: Vec<LexiconEntryMsa> = msa_id
             .iter()
             .map(|m| LexiconEntryMsa {
                 id: m.clone(),
@@ -540,25 +604,39 @@ fn build_from_grammar(grammar: &Grammar) -> LexiconEntryIndex {
             })
             .unwrap_or_default();
 
-        let idx = items.len();
-        entries.insert(id.to_ascii_lowercase(), idx);
+        let id_key = id.to_ascii_lowercase();
+        let idx = if let Some(&existing) = entries.get(&id_key) {
+            merge_into_item(
+                &mut items[existing],
+                allomorphs,
+                entry_senses,
+                entry_msas,
+                None,
+                lexeme_form,
+            );
+            existing
+        } else {
+            let idx = items.len();
+            entries.insert(id_key, idx);
+            items.push(LexiconEntryItem {
+                id,
+                headword: lexeme_form.clone(),
+                citation_form: None,
+                lexeme_form,
+                morph_type: morph_type_map(mt),
+                homograph: None,
+                allomorphs,
+                senses: entry_senses,
+                msas: entry_msas,
+            });
+            idx
+        };
         entries
             .entry(info.xml_key.to_ascii_lowercase())
             .or_insert(idx);
         if let Some(m) = &msa_id {
             msas.entry(m.to_ascii_lowercase()).or_insert(idx);
         }
-        items.push(LexiconEntryItem {
-            id,
-            headword: lexeme_form.clone(),
-            citation_form: None,
-            lexeme_form,
-            morph_type: morph_type_map(mt),
-            homograph: None,
-            allomorphs,
-            senses: entry_senses,
-            msas: entry_msas,
-        });
     }
 
     // Wire `grammar.sense_msas` onto fallback entries when present (older packs lacking `lexiconCatalog`).

@@ -516,12 +516,16 @@ fn build_lexicon_catalog(
     let mut entries = BTreeMap::new();
     for entry in &snapshot.lexicon.entries {
         let citation_form = ws_forms_to_map(&entry.citation_form);
-        // `AlternateFormsOS` come first and `LexemeFormOA` is last.
-        let lexeme_form = entry
-            .allomorphs
-            .last()
-            .map(|a| ws_forms_to_map(&a.forms))
-            .unwrap_or_default();
+        // `AlternateFormsOS` come first and `LexemeFormOA` is last; do not report an alternate as `lexemeForm` when `LexemeFormOA` is absent/rejected.
+        let lexeme_form = if snapshot.lexicon.missing_lexeme_forms.contains(&entry.guid) {
+            BTreeMap::new()
+        } else {
+            entry
+                .allomorphs
+                .last()
+                .map(|a| ws_forms_to_map(&a.forms))
+                .unwrap_or_default()
+        };
         let homograph = snapshot
             .lexicon
             .homograph_numbers

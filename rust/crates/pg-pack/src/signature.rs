@@ -137,7 +137,7 @@ pub fn domain_separated_signed_bytes(
 /// Builds the domain-separated byte sequence signed for a container v2 pack.
 ///
 /// Covers the domain tag, container version, unsigned canonical manifest JSON, `RUNT` (with
-/// directory `flags`), `FOMA`, and any present `META`, `SCRN` (with directory `flags`), and
+/// directory `flags`), `FOMA`, and any present `META`, `SCRN` (each with directory `flags`), and
 /// `T0AC` sections — deliberately **excluding** `TRNG` so training-text counts can be attached or
 /// recounted without invalidating the publisher signature.
 #[allow(clippy::too_many_arguments)]
@@ -148,6 +148,7 @@ pub fn domain_separated_signed_bytes_v2(
     runtime_flags: u32,
     foma_payload: &[u8],
     meta_payload: Option<&[u8]>,
+    meta_flags: u32,
     screen_payload: Option<&[u8]>,
     screen_flags: u32,
     tier0_payload: Option<&[u8]>,
@@ -160,7 +161,7 @@ pub fn domain_separated_signed_bytes_v2(
     );
     buf.extend_from_slice(&runtime_flags.to_le_bytes());
     for (tag, flags, payload) in [
-        (*b"META", 0u32, meta_payload),
+        (*b"META", meta_flags, meta_payload),
         (*b"SCRN", screen_flags, screen_payload),
         (*b"T0AC", 0u32, tier0_payload),
     ] {

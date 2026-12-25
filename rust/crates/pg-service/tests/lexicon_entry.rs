@@ -56,6 +56,7 @@ fn session_of_snapshot(snapshot: &pg_snapshot::Snapshot) -> Session {
 
 fn rich_snapshot() -> pg_snapshot::Snapshot {
     let mut snapshot = load_kat_snapshot();
+    snapshot.lexicon.msa_equality = Some(Vec::new());
     let noun_pos = "00000000-0000-0000-0000-00000000000b".to_string();
     let verb_pos = "00000000-0000-0000-0000-00000000000c".to_string();
     let slot_v = "00000000-0000-0000-0000-00000000000d".to_string();
@@ -302,4 +303,144 @@ fn hc_xml_fallback_returns_available_entry_and_rule_metadata() {
     assert_eq!(ans["entries"][0]["id"], entry_id);
     assert_eq!(ans["entries"][0]["morphType"], json!({"en": "stem"}));
     assert_eq!(ans["missingIds"], json!(["no-such-id"]));
+}
+
+#[test]
+fn fallback_merges_multiple_msas_for_same_stem_and_affix_entry() {
+    // Strip `lexicon_catalog` after compiling to exercise `build_from_grammar`.
+    let mut snapshot = load_kat_snapshot();
+    snapshot.lexicon.msa_equality = Some(Vec::new());
+    let noun_pos = "00000000-0000-0000-0000-00000000000b".to_string();
+    let verb_pos = "00000000-0000-0000-0000-00000000000c".to_string();
+    let slot_v = "00000000-0000-0000-0000-00000000000d".to_string();
+
+    let kat = snapshot
+        .lexicon
+        .entries
+        .iter_mut()
+        .find(|e| e.guid == "00000000-0000-0000-0000-000000000030")
+        .unwrap();
+    let kat_msa2 = "00000000-0000-0000-0000-000000000332".to_string();
+    kat.msas.push(Msa::Stem {
+        guid: kat_msa2.clone(),
+        part_of_speech: Some(verb_pos.clone()),
+        inflection_class: None,
+        features: None,
+        exception_features: Vec::new(),
+        from_parts_of_speech: Vec::new(),
+        slots: Vec::new(),
+    });
+    kat.senses.push(Sense {
+        guid: "00000000-0000-0000-0000-000000000333".into(),
+        gloss: vec![ws("en", "cat.verb")],
+        definition: Vec::new(),
+        msa: Some(kat_msa2.clone()),
+    });
+
+    let suf = snapshot
+        .lexicon
+        .entries
+        .iter_mut()
+        .find(|e| e.guid == "00000000-0000-0000-0000-000000000050")
+        .unwrap();
+    let suf_msa2 = "00000000-0000-0000-0000-000000000552".to_string();
+    suf.msas.push(Msa::Derivational {
+        guid: suf_msa2.clone(),
+        from_part_of_speech: Some(verb_pos),
+        to_part_of_speech: Some(noun_pos),
+        from_features: None,
+        to_features: None,
+        from_inflection_class: None,
+        to_inflection_class: None,
+        from_exception_features: Vec::new(),
+        to_exception_features: Vec::new(),
+        from_stem_name: None,
+    });
+    suf.senses.push(Sense {
+        guid: "00000000-0000-0000-0000-000000000553".into(),
+        gloss: vec![ws("en", "nmlz.alt")],
+        definition: Vec::new(),
+        msa: Some(suf_msa2.clone()),
+    });
+    let _ = slot_v;
+
+    let (mut grammar, _) = pg_grammar::compile::test_support::compile_grammar(&snapshot).unwrap();
+    grammar.lexicon_catalog = None;
+    let session = Session::open(
+        Arc::new(grammar),
+        GrammarSource {
+            semantic_hash: snapshot.grammar_hash(),
+            writing_system_digest: Some(snapshot.writing_system_digest()),
+        },
+        EngineConfig::cli(),
+        LoadReport::default(),
+    );
+
+    let ans = call_op(
+        &session,
+        json!({
+            "msaIds": [
+                "00000000-0000-0000-0000-000000000032",
+                kat_msa2,
+                "00000000-0000-0000-0000-000000000052",
+                suf_msa2,
+            ]
+        }),
+    );
+    assert_eq!(ans["type"], "result", "{ans}");
+    assert!(ans.get("missingIds").is_none(), "{ans}");
+    let entries = ans["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2, "{ans}");
+
+    let kat_msas: Vec<&str> = entries[0]["msas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert!(kat_msas.contains(&"00000000-0000-0000-0000-000000000032"));
+    assert!(kat_msas.contains(&"00000000-0000-0000-0000-000000000332"));
+
+    let suf_msas: Vec<&str> = entries[1]["msas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert!(suf_msas.contains(&"00000000-0000-0000-0000-000000000052"));
+    assert!(suf_msas.contains(&"00000000-0000-0000-0000-000000000552"));
+}
+
+#[test]
+fn catalog_pos_lookup_is_case_insensitive() {
+    let mut snapshot = rich_snapshot();
+    // Uppercase `part_of_speech` and `msa_id` references on the catalog entry.
+    let (mut grammar, _) = pg_grammar::compile::test_support::compile_grammar(&snapshot).unwrap();
+    let entry = grammar
+        .lexicon_catalog
+        .as_mut()
+        .unwrap()
+        .entries
+        .get_mut("00000000-0000-0000-0000-000000000030")
+        .unwrap();
+    entry.senses[0].msa_id = Some("00000000-0000-0000-0000-000000000032".to_uppercase());
+    entry.msas[0].part_of_speech = Some("00000000-0000-0000-0000-00000000000B".to_string());
+    let _ = &mut snapshot;
+    let session = Session::open(
+        Arc::new(grammar),
+        GrammarSource {
+            semantic_hash: snapshot.grammar_hash(),
+            writing_system_digest: Some(snapshot.writing_system_digest()),
+        },
+        EngineConfig::cli(),
+        LoadReport::default(),
+    );
+    let ans = call_op(
+        &session,
+        json!({"entryIds": ["00000000-0000-0000-0000-000000000030"]}),
+    );
+    assert_eq!(
+        ans["entries"][0]["senses"][0]["posAbbr"],
+        json!({"en": "n"})
+    );
 }

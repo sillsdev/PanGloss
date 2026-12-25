@@ -440,6 +440,7 @@ fn snapshot_fixture() -> Snapshot {
             ],
             msa_equality: None,
             homograph_numbers: Default::default(),
+            missing_lexeme_forms: Default::default(),
         },
     )
 }
