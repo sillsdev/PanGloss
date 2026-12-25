@@ -128,6 +128,7 @@ fn focus_node(table: &CharDefTable, width: usize, node: &BlockNode) -> MutNode {
         deleted: false,
         dirty: false,
         input_key: None,
+        replaced_key: None,
         restored_by: 0,
         pinned: false,
     }

@@ -40,6 +40,8 @@ pub enum FiredRule {
 pub struct SpanMarks {
     /// Interior node indices a rewrite inserted, with the rule that did.
     pub inserted: Vec<(u32, PRuleId)>,
+    /// Interior node indices a narrow rewrite replaced (bare for morph order), with the morph run that owned the replaced node.
+    pub replaced: Vec<(u32, (AllomorphId, u16, u16))>,
     /// Morphs (allomorph, application, run 0) with a run whose segments a rule made ambiguous, with the rule that did; every run of the morph shares the mark, so renumbered runs cannot escape it.
     pub lost: Vec<((AllomorphId, u16, u16), PRuleId)>,
     /// Morphs (allomorph, application) an affix that inserts nothing left as a positional placeholder on a real segment.
@@ -53,6 +55,7 @@ pub struct SpanMarks {
 impl SpanMarks {
     pub fn is_empty(&self) -> bool {
         self.inserted.is_empty()
+            && self.replaced.is_empty()
             && self.lost.is_empty()
             && self.positional.is_empty()
             && self.poisoned.is_none()
@@ -82,6 +85,20 @@ impl SpanMarks {
         }
         inserted.sort_unstable();
         self.inserted = inserted;
+        let mut replaced = Vec::with_capacity(self.replaced.len());
+        for &(old, run) in &self.replaced {
+            let mut targets = origins
+                .iter()
+                .enumerate()
+                .filter(|(_, origin)| **origin == Some(old))
+                .map(|(new, _)| new as u32);
+            // A directed reduplication leaves one target (its copy carries `Origin::Affix`); an ambiguous 2-target copy is handled by `ambiguous_copy` rather than poisoning here.
+            if let (Some(new), None) = (targets.next(), targets.next()) {
+                replaced.push((new, run));
+            }
+        }
+        replaced.sort_unstable();
+        self.replaced = replaced;
     }
 }
 
