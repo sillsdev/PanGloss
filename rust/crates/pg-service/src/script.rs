@@ -12,8 +12,7 @@ pub use pg_analyzer::script::{
 
 use crate::Session;
 
-/// Whether `ch` is a combining mark (dependent vowel sign, virama/pulli, etc.) in one of the
-/// 10 South Asian Indic scripts, where such marks are phonemic rather than optional diacritics.
+/// Whether `ch` is a combining mark in the 10 South Asian Indic scripts (phonemic vowel signs and viramas).
 pub(crate) fn is_indic_mark(ch: char) -> bool {
     is_combining_mark(ch)
         && matches!(

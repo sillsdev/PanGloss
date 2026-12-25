@@ -30,9 +30,7 @@ fn key(s: &Suggestion) -> (u8, u8) {
     (rank(s.kind), s.edits)
 }
 
-/// The base letters of an NFD word, lowercased, into `out`: what `edits` counts over.
-/// Indic combining marks (dependent vowel signs, virama/pulli) are preserved so vowel-sign
-/// differences count as real edits rather than zero-cost diacritic variants.
+/// The base letters (plus Indic vowel signs/viramas) of an NFD word, lowercased, into `out`: what `edits` counts over.
 fn base_into(out: &mut Vec<char>, nfd: &str) {
     out.clear();
     out.extend(
@@ -361,10 +359,30 @@ mod tests {
         let (mut x, mut y) = (Vec::new(), Vec::new());
         // Synthetic Tamil: கல்ி vs கேல் (2 mark edits) vs கல்லி (1 consonant edit); Latin cafe vs café stays 0.
         let pairs = [
-            ("\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}", "\u{0b95}\u{0bc7}\u{0bb2}\u{0bcd}", SuggestionKind::Edit, 2),
-            ("\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}", "\u{0b95}\u{0bb2}\u{0bcd}\u{0bb2}\u{0bbf}", SuggestionKind::Edit, 1),
-            ("\u{0b95}\u{0bb2}\u{0bbf}", "\u{0b95}\u{0bb2}\u{0bc0}", SuggestionKind::Edit, 1),
-            ("\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}", "\u{0b95}\u{0bb2}\u{0bbf}", SuggestionKind::Edit, 1),
+            (
+                "\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}",
+                "\u{0b95}\u{0bc7}\u{0bb2}\u{0bcd}",
+                SuggestionKind::Edit,
+                2,
+            ),
+            (
+                "\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}",
+                "\u{0b95}\u{0bb2}\u{0bcd}\u{0bb2}\u{0bbf}",
+                SuggestionKind::Edit,
+                1,
+            ),
+            (
+                "\u{0b95}\u{0bb2}\u{0bbf}",
+                "\u{0b95}\u{0bb2}\u{0bc0}",
+                SuggestionKind::Edit,
+                1,
+            ),
+            (
+                "\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}",
+                "\u{0b95}\u{0bb2}\u{0bbf}",
+                SuggestionKind::Edit,
+                1,
+            ),
             ("cafe", "caf\u{e9}", SuggestionKind::Diacritic, 0),
         ];
         for (a, b, want_kind, want_edits) in pairs {
@@ -381,15 +399,29 @@ mod tests {
         }
         // In merge/sort order, the 1-edit word outranks the 2-mark vowel-sign change.
         let list = Some(Source::Wordlist);
-        let one = classify("\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}", "\u{0b95}\u{0bb2}\u{0bcd}\u{0bb2}\u{0bbf}");
-        let two = classify("\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}", "\u{0b95}\u{0bc7}\u{0bb2}\u{0bcd}");
+        let one = classify(
+            "\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}",
+            "\u{0b95}\u{0bb2}\u{0bcd}\u{0bb2}\u{0bbf}",
+        );
+        let two = classify(
+            "\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}",
+            "\u{0b95}\u{0bc7}\u{0bb2}\u{0bcd}",
+        );
         let vouched = finish_for_test(vec![
             s("\u{0b95}\u{0bc7}\u{0bb2}\u{0bcd}", two.0, two.1 as u8, list),
-            s("\u{0b95}\u{0bb2}\u{0bcd}\u{0bb2}\u{0bbf}", one.0, one.1 as u8, list),
+            s(
+                "\u{0b95}\u{0bb2}\u{0bcd}\u{0bb2}\u{0bbf}",
+                one.0,
+                one.1 as u8,
+                list,
+            ),
         ]);
         assert_eq!(
             words(&vouched),
-            ["\u{0b95}\u{0bb2}\u{0bcd}\u{0bb2}\u{0bbf}", "\u{0b95}\u{0bc7}\u{0bb2}\u{0bcd}"]
+            [
+                "\u{0b95}\u{0bb2}\u{0bcd}\u{0bb2}\u{0bbf}",
+                "\u{0b95}\u{0bc7}\u{0bb2}\u{0bcd}"
+            ]
         );
     }
 

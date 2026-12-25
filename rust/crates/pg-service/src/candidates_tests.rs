@@ -736,9 +736,7 @@ const FROZEN_WORDS: &[&str] = &[
     "\u{161}addu",
 ];
 
-/// What `tier0` produces for vowel signs, a two-piece letter, pulli, Latin and Sami.
-/// Since #1761, Indic virama/pulli is preserved instead of being stripped as a zero-cost diacritic;
-/// Latin and Sami entries stay identical to main.
+/// Expected `tier0` outputs: Indic virama/pulli stays preserved (#1761); Latin and Sami match main.
 const FROZEN_TIER0: [&[&str]; 7] = [
     &[],
     &[],
@@ -779,7 +777,10 @@ fn indic_marks_are_never_zero_cost_diacritics_in_tier0() {
         "\u{0b95}\u{0bb2}\u{0bcd}\u{0bb2}\u{0bbf}",
     ] {
         let (c, _) = tier0(word, &a);
-        assert!(c.is_empty(), "expected no tier0 variants for {word:?}, got {c:?}");
+        assert!(
+            c.is_empty(),
+            "expected no tier0 variants for {word:?}, got {c:?}"
+        );
     }
     // Substituting bare ல with ல் is now a real edit-1 substitution even when listed.
     let e = edit1(&units("\u{0b95}\u{0bb2}\u{0bbf}"), &a);

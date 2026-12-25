@@ -47,9 +47,7 @@ fn base_of(unit: &str) -> char {
     unit.chars().next().expect("a unit is not empty")
 }
 
-/// The unit without its non-Indic combining marks. Decomposition pieces that are not marks and
-/// Indic dependent vowel signs / viramas stay, so neither `U+0BCA` nor pulli/virama is cut down
-/// to a zero-cost diacritic variant.
+/// The unit without its non-Indic combining marks; decomposition pieces and Indic vowel signs/viramas stay.
 pub(crate) fn strip(unit: &str) -> String {
     bare_chars(unit).collect()
 }
