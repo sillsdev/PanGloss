@@ -114,7 +114,7 @@ pub fn allowed_rule_ids(
 }
 
 /// Backward syntactic-feature closure for a flagged compounding rule's non-head candidates over
-/// `0..=MAX_AFFIXES` allowed affix unapplications, reusing [`Chains`].
+/// `0..=MAX_AFFIXES` allowed affix unapplications, reusing `Chains`.
 ///
 /// Returns `None` when the rule sets neither option or when the closure hits `Chains`'s state cap,
 /// in which case callers must admit all entries in strata `0..=stratum`.
