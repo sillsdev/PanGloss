@@ -818,7 +818,10 @@ fn suggest_and_stems_reject_unknown_or_closed_document_id_with_document_unknown(
 fn suggest_document_ranking_updates_across_cache_hits_and_never_counts_unparsed_query_word() {
     let session = suggest_diacritic_session();
     let default_toml = include_str!("../weights/default.toml");
-    let weighted_toml = default_toml.replace("document_weight = 0.0", "document_weight = 0.5");
+    // Isolate word-shape blending from Layer-1 raw doc_word_counts so unparsed words do not shift max_surface_word_bonus.
+    let weighted_toml = default_toml
+        .replace("document_weight = 0.0", "document_weight = 0.5")
+        .replace("doc_word_weight = 0.032", "doc_word_weight = 0.0");
 
     let base_ans = call_op(&session, "suggest", json!({"word": "vom", "maxEdits": 1}));
     let base_words = suggest_words_of(&base_ans);
@@ -835,7 +838,8 @@ fn suggest_document_ranking_updates_across_cache_hits_and_never_counts_unparsed_
         }
     };
 
-    // Open doc with `second` attested across multiple parsed forms; with default weights (`document_weight = 0.0`), scores are identical.
+    // Open doc with `second` attested across multiple parsed forms; with explicit zero doc weights, scores are identical.
+    let zero_doc_toml = default_toml.replace("doc_word_weight = 0.032", "doc_word_weight = 0.0");
     assert_eq!(
         ask(
             &session,
@@ -849,7 +853,12 @@ fn suggest_document_ranking_updates_across_cache_hits_and_never_counts_unparsed_
     let zero_weight = call_op(
         &session,
         "suggest",
-        json!({"word": "vom", "maxEdits": 1, "documentId": "d1"}),
+        json!({
+            "word": "vom",
+            "maxEdits": 1,
+            "documentId": "d1",
+            "suggestWeights": zero_doc_toml,
+        }),
     );
     assert_eq!(zero_weight["documentCoverage"], "complete");
     assert_eq!(suggest_costs_of(&zero_weight), suggest_costs_of(&base_ans));
@@ -1053,7 +1062,7 @@ fn suggest_ranks_zero_parse_max_checks_zero_doc_word_counts_and_updates_on_edits
     let default_toml = include_str!("../weights/default.toml");
     let weights_toml = default_toml
         .replace("edit2_offset = 101.0", "edit2_offset = 2.0")
-        .replace("doc_word_weight = 0.0", "doc_word_weight = 5.0");
+        .replace("doc_word_weight = 0.032", "doc_word_weight = 5.0");
 
     // Open with maxChecks: 0 so zero words are morphologically parsed, yet `dada` (edit-2 from `dax`) occurs 10 times.
     let opened = ask(
@@ -1129,7 +1138,7 @@ fn suggest_cache_is_isolated_across_documents_and_doc_free_requests() {
     let default_toml = include_str!("../weights/default.toml");
     let weights_toml = default_toml
         .replace("edit2_offset = 101.0", "edit2_offset = 2.0")
-        .replace("doc_word_weight = 0.0", "doc_word_weight = 5.0");
+        .replace("doc_word_weight = 0.032", "doc_word_weight = 5.0");
 
     assert_eq!(
         ask(

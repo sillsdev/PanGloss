@@ -41,9 +41,9 @@ pub struct Frequency {
     pub units_per_nat: f64,
     /// Blend weight in `0.0..=1.0` for live `documentStats` counts vs static training (`0.0` ignores documents).
     pub document_weight: f64,
-    /// Optional edit-unit bonus per `ln(1 + ln(1 + count))` for static attested surface-word counts (default `0.0`).
+    /// Optional edit-unit bonus per `ln(1 + ln(1 + count))` for static attested surface-word counts (`0.0` when omitted from a custom file; shipped default `0.662`).
     pub attested_word_weight: f64,
-    /// Optional edit-unit bonus per `ln(1 + count)` for raw open-document surface-word counts (default `0.0`).
+    /// Optional edit-unit bonus per `ln(1 + count)` for raw open-document surface-word counts (`0.0` when omitted from a custom file; shipped default `0.032`).
     pub doc_word_weight: f64,
 }
 

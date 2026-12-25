@@ -1025,10 +1025,10 @@ fn pack_word_counts_trng_v2_lifts_attested_candidates_only_when_weighted() {
 
     // Serve and compare attested_word_weight = 0.0 vs 0.662 (with units_per_nat = 0.0).
     let default_toml = include_str!("../../pg-service/weights/default.toml");
-    let w_off = default_toml.replace("units_per_nat = 0.1", "units_per_nat = 0.0");
-    let w_on = default_toml
-        .replace("units_per_nat = 0.1", "units_per_nat = 0.0")
-        .replace("attested_word_weight = 0.0", "attested_word_weight = 0.662");
+    let w_off = default_toml
+        .replace("units_per_nat = 0.033", "units_per_nat = 0.0")
+        .replace("attested_word_weight = 0.662", "attested_word_weight = 0.0");
+    let w_on = default_toml.replace("units_per_nat = 0.033", "units_per_nat = 0.0");
 
     let mut child = Command::new(BIN)
         .args(["serve", "--grammar"])

@@ -1,7 +1,8 @@
 # pangloss-suggest-weights/v1: every number that orders a `suggest` answer. Format and meaning: docs/formats/suggest-weights.md.
 # A suggestion's `cost` is its score, and a lower score ranks first. Every value is a number of at least 0; a cost is in
 # whole edits (1.0 is the price of one substituted letter).
-# This file is the built-in default. It reproduces the order of PanGloss before weights existed.
+# This file is the built-in default. It activates the shared Layer-1 A4_4wt counts-only ratio (ADR 0032, #1757)
+# while keeping edit, variant, tier, wordlist, keyboard, and open-document word-shape blending defaults unchanged.
 
 format = "pangloss-suggest-weights/v1"
 # The BCP 47 tag this file is for, or "default" for the built-in. A shipped per-language file is chosen by this tag.
@@ -47,14 +48,15 @@ vouched_cost_scale = 0.0
 # What the word-shape counts of a `morphemeStats` document add to a grammar suggestion's score. Unused without one.
 [frequency]
 # The cost of one nat (the natural-log unit) of a word's surprise. 0 makes counts change nothing. A typical word has 12 to 25 nats.
-units_per_nat = 0.1
+# Shared Layer-1 A4_4wt ratio (ADR 0032, #1757).
+units_per_nat = 0.033
 # Weight of the open document's live word-shape counts vs the loaded training snapshot, 0.0 to 1.0 (optional; default 0.0).
 # 0.0 ignores open documents (identical to pre-document ranking); 1.0 uses only the open document when it has parsed tokens.
 document_weight = 0.0
-# Optional edit-unit bonus per ln(1 + ln(1 + count)) for static attested surface-word counts (default 0.0, disabled).
-attested_word_weight = 0.0
-# Optional edit-unit bonus per ln(1 + count) for raw open-document surface-word counts, requiring no parsing (default 0.0, disabled).
-doc_word_weight = 0.0
+# Optional edit-unit bonus per ln(1 + ln(1 + count)) for static attested surface-word counts (0.0 when omitted from a custom file).
+attested_word_weight = 0.662
+# Optional edit-unit bonus per ln(1 + count) for raw open-document surface-word counts, requiring no parsing (0.0 when omitted from a custom file).
+doc_word_weight = 0.032
 
 # How a keyboard costTable is scored. The costTable is its own document (docs/formats/cost-table.md), per layout and generated.
 [keyboard]
