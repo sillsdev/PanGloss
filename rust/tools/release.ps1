@@ -53,6 +53,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $toolRoot = $PSScriptRoot
+. (Join-Path $toolRoot '_common.ps1')
 $repoRoot = (Resolve-Path (Join-Path $toolRoot '..\..')).Path
 $cargoToml = Join-Path $repoRoot 'rust\Cargo.toml'
 $cargoLock = Join-Path $repoRoot 'rust\Cargo.lock'
@@ -246,7 +247,7 @@ function Invoke-LaneCorpusCheck {
         Push-Location $repoRoot
         try { & $pwsh -NoProfile -NonInteractive -File (Join-Path $toolRoot 'pg.ps1') -Mode build -Package pg-cli -MaxConcurrent $MaxConcurrent 2>&1 | ForEach-Object { Write-Host $_ } } finally { Pop-Location }
         if ($LASTEXITCODE -ne 0) { Write-Host "[release] lane-corpus check: candidate build failed (exit $LASTEXITCODE)" -ForegroundColor Red; return 1 }
-        $after = Join-Path $repoRoot "rust/target/release/$exe"
+        $after = Join-Path (Get-CargoTargetDir -RustRoot (Join-Path $repoRoot 'rust')) "release/$exe"
     }
     $argv = @('-NoProfile', '-NonInteractive', '-File', (Join-Path $toolRoot 'release-corpus-check.ps1'), '-Before', $before, '-After', $after)
     if ($DeclaredDifferences) { $argv += @('-Declared', $DeclaredDifferences) }

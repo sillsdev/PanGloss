@@ -113,7 +113,7 @@ function Save-PgRunReceipt {
         $total = $script:PgRunClock.Elapsed.TotalSeconds
         $work = if ($script:PgTryClock) { $script:PgTryClock.Elapsed.TotalSeconds } else { 0.0 }
         $build = if ($null -ne $script:PgBuildMark) { $script:PgBuildMark } else { $work }
-        $output = if ($script:PgBuildSince) { Get-PgBuildOutput -SinceUtc $script:PgBuildSince -TargetDir $(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path (Get-RustRoot) 'target' }) }
+        $output = if ($script:PgBuildSince) { Get-PgBuildOutput -SinceUtc $script:PgBuildSince -TargetDir (Get-CargoTargetDir -RustRoot (Get-RustRoot)) }
         $rec = New-PgTimingRecord -Mode $Mode -RepoRoot (Get-RepoRoot) -ExitCode $ExitCode `
             -SlotSeconds $script:PgSlotSeconds -BuildSeconds $build -TestSeconds ($work - $build) -TotalSeconds $total `
             -Output $output -TestWriteBytes $script:PgTestWriteBytes `
@@ -981,14 +981,15 @@ if ($code -eq 4 -and $Filter -and -not $TestTarget) {
     }
 }
 
-if ($Mode -eq 'release' -and $code -eq 0 -and $targetDir) {
+if ($Mode -eq 'release' -and $code -eq 0) {
     # A failed build has no deliverable to export, so this runs only after cargo itself reports success.
+    $exportTargetDir = if ($targetDir) { $targetDir } else { Get-CargoTargetDir -RustRoot $rustRoot }
     $version = Get-WorkspaceVersion -RustRoot $rustRoot
     if (-not $version) {
         Write-Host '[pg] release: could not read the workspace version from rust/Cargo.toml -- the binary is NOT exported and stays only in the target dir, which goes with the worktree.' -ForegroundColor Red
         $code = $script:ExitCodeReleaseArtifactNotExported
     } else {
-        $export = Export-ReleaseArtifact -TargetDir $targetDir -RepoRoot $repoRoot -Version $version
+        $export = Export-ReleaseArtifact -TargetDir $exportTargetDir -RepoRoot $repoRoot -Version $version
         if (-not $export.Ok) {
             Write-Host "[pg] release: $($export.Detail) -- nothing exported. A release build that produces no binary is a failure, not a pass." -ForegroundColor Red
             $code = $script:ExitCodeReleaseArtifactNotExported

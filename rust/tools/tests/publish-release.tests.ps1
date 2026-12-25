@@ -39,6 +39,9 @@ Test-Case 'default RootClone and WorktreesRoot contain no hardcoded user path an
     New-Item -ItemType Directory -Force -Path $fakeTools | Out-Null
     $copied = Join-Path $fakeTools 'publish-release.ps1'
     Copy-Item -LiteralPath $scriptPath -Destination $copied
+    foreach ($helper in @('_common.ps1', '_slots.ps1', '_test-tmp.ps1', '_conformance-driver.ps1', '_platform_linux.ps1', '_linux_gc.ps1')) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\$helper") -Destination (Join-Path $fakeTools $helper)
+    }
 
     $out = & pwsh -NoProfile -File $copied -Phase Cleanup -Version 99.99.99 2>&1 | Out-String
     Assert-Equal 0 $LASTEXITCODE $out

@@ -67,6 +67,9 @@ edition.workspace = true
         [System.IO.File]::WriteAllText((Join-Path $packageRoot 'src\lib.rs'), 'pub fn fixture() {}', [System.Text.UTF8Encoding]::new($false))
     }
     Copy-Item -LiteralPath $releaseSource -Destination (Join-Path $repository 'rust\tools\release.ps1')
+    foreach ($helper in @('_common.ps1', '_slots.ps1', '_test-tmp.ps1', '_conformance-driver.ps1', '_platform_linux.ps1', '_linux_gc.ps1')) {
+        Copy-Item -LiteralPath (Join-Path $repoRoot "rust\tools\$helper") -Destination (Join-Path $repository "rust\tools\$helper")
+    }
 
 $managedStub = @'
 param([string]$Mode, [int]$MaxConcurrent, [Parameter(ValueFromRemainingArguments = $true)][string[]]$ExtraArgs)
@@ -110,7 +113,7 @@ exit 0
 '@
     [System.IO.File]::WriteAllText((Join-Path $repository 'rust\tools\pg.ps1'), $managedStub, [System.Text.UTF8Encoding]::new($false))
 
-    $fixturePaths = @('rust/Cargo.toml', 'rust/Cargo.lock', 'CHANGELOG.md', 'rust/tools/release.ps1', 'rust/tools/pg.ps1')
+    $fixturePaths = @('rust/Cargo.toml', 'rust/Cargo.lock', 'CHANGELOG.md', 'rust/tools/release.ps1', 'rust/tools/_common.ps1', 'rust/tools/_slots.ps1', 'rust/tools/_test-tmp.ps1', 'rust/tools/_conformance-driver.ps1', 'rust/tools/_platform_linux.ps1', 'rust/tools/_linux_gc.ps1', 'rust/tools/pg.ps1')
     $fixturePaths += 'rust/crates/pg-cli/Cargo.toml'
     foreach ($name in $Fragments.Keys) {
         New-Item -ItemType Directory -Force -Path (Join-Path $repository 'changes\unreleased') | Out-Null

@@ -49,4 +49,10 @@ Test-Case 'Get-WorkspaceVersion reads the stamped [workspace.package] version, a
     Remove-Item -Recurse -Force $rustRoot, $empty -ErrorAction SilentlyContinue
 }
 
+Test-Case 'pg.ps1 exports release artifacts even when Resolve-TargetDir returns null (Linux default)' {
+    $pg = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\pg.ps1') -Raw
+    Assert-True ($pg -match [regex]::Escape("if (`$Mode -eq 'release' -and `$code -eq 0)")) 'release export must not skip when targetDir is null'
+    Assert-True ($pg -match [regex]::Escape('Get-CargoTargetDir -RustRoot $rustRoot')) 'release export must fall back to Get-CargoTargetDir'
+}
+
 Write-TestSummary

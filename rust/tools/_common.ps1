@@ -873,6 +873,16 @@ function Get-FreeSpaceGB {
     return [math]::Round($d.Free / 1GB, 1)
 }
 
+function Get-CargoTargetDir {
+    <# .DESCRIPTION Directory where Cargo writes build artifacts: CARGO_TARGET_DIR when set (relative resolved against RustRoot), else RustRoot/target. #>
+    param([Parameter(Mandatory)][string]$RustRoot)
+    if ($env:CARGO_TARGET_DIR) {
+        if ([IO.Path]::IsPathRooted($env:CARGO_TARGET_DIR)) { return $env:CARGO_TARGET_DIR }
+        return [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR, $RustRoot)
+    }
+    return Join-Path $RustRoot 'target'
+}
+
 function Resolve-TargetDir {
     param([string]$RustRoot, [scriptblock]$DirectoryCreator)
     if ($IsLinux) {
