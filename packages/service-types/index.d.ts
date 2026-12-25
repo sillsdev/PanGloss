@@ -524,6 +524,10 @@ export type Request =
     }
   | {
       /**
+       * Optional `pangloss.costTable/1` document weighting edit-1 prefix steps when `maxEdits: 1`.
+       */
+      costTable?: CostTableWire | null;
+      /**
        * Optional open `documentStats` document id (reads surface word counts even when `maxChecks: 0`).
        */
       documentId?: string | null;
@@ -556,7 +560,7 @@ export type Request =
        */
       maxCandidates?: number | null;
       /**
-       * Maximum edit distance. Slice C supports `0` only; values `> 0` return `bad_request` (`reason: "unsupported_max_edits"`).
+       * Maximum edit distance (`0` or `1`). Values `> 1` return `bad_request` (`reason: "unsupported_max_edits"`).
        */
       maxEdits?: number;
       /**
@@ -1780,7 +1784,7 @@ export type SuggestionKind = "script" | "case" | "diacritic" | "edit";
 /**
  * How a predicted candidate matched the request prefix.
  */
-export type PredictKind = "exact" | "prefix";
+export type PredictKind = "exact" | "prefix" | "edit";
 /**
  * Where a predicted candidate originated.
  */

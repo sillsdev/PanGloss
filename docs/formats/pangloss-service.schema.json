@@ -6112,7 +6112,8 @@
       "description": "How a predicted candidate matched the request prefix.",
       "enum": [
         "exact",
-        "prefix"
+        "prefix",
+        "edit"
       ],
       "type": "string"
     },
@@ -7550,6 +7551,18 @@
           "additionalProperties": false,
           "description": "A read-only `predict` request: complete a typed `prefix`, generate a single-root paradigm for `root`, or both.",
           "properties": {
+            "costTable": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/CostTableWire"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Optional `pangloss.costTable/1` document weighting edit-1 prefix steps when `maxEdits: 1`."
+            },
             "documentId": {
               "default": null,
               "description": "Optional open `documentStats` document id (reads surface word counts even when `maxChecks: 0`).",
@@ -7605,7 +7618,7 @@
             },
             "maxEdits": {
               "default": 0,
-              "description": "Maximum edit distance. Slice C supports `0` only; values `> 0` return `bad_request` (`reason: \"unsupported_max_edits\"`).",
+              "description": "Maximum edit distance (`0` or `1`). Values `> 1` return `bad_request` (`reason: \"unsupported_max_edits\"`).",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,

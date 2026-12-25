@@ -675,3 +675,76 @@ fn prefix_roots_equal_searching_each_slice() {
         }
     }
 }
+
+#[test]
+fn fuzzy_prefix_walk_handles_sub_ins_del_trans_and_exact_first() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>FuzzyTrie</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cB"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cI"><Representations><Representation>i</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cL"><Representations><Representation>l</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cO"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cP"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cX"><Representations><Representation>x</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered">
+        <Name>S</Name>
+        <LexicalEntries>
+          <LexicalEntry id="eKitap" partOfSpeech="posN"><Allomorphs><Allomorph id="aKitap"><PhoneticShape>kitap</PhoneticShape></Allomorph></Allomorphs><Gloss>book</Gloss></LexicalEntry>
+          <LexicalEntry id="eKitab" partOfSpeech="posN"><Allomorphs><Allomorph id="aKitab"><PhoneticShape>kitab</PhoneticShape></Allomorph></Allomorphs><Gloss>exact</Gloss></LexicalEntry>
+          <LexicalEntry id="eKola" partOfSpeech="posN"><Allomorphs><Allomorph id="aKola"><PhoneticShape>kola</PhoneticShape></Allomorph></Allomorphs><Gloss>cola</Gloss></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let grammar = pg_grammar::load(xml).unwrap();
+    let table = &grammar.char_tables[0];
+    let trie = RootAllomorphTrie::build(&grammar, StratumId(0));
+    let entry_id_of = |entry: LexEntryId| {
+        grammar.entries[entry.0 as usize].allomorphs[0]
+            .xml_key
+            .as_str()
+    };
+    let run = |q: &str| {
+        let shape = pg_rules::shape_feat::segment_with_features(&grammar, table, q).unwrap();
+        let (hits, ok) = trie.subtree_at_prefix_fuzzy(&grammar, &shape, |_, _| true, 16);
+        assert!(ok);
+        hits.into_iter()
+            .map(|(_, le, edits, edit)| (entry_id_of(le).to_string(), edits, edit))
+            .collect::<Vec<_>>()
+    };
+
+    // Exact match comes strictly ahead of edit-1 substitution.
+    let sub = run("kitab");
+    assert_eq!(sub[0].0, "aKitab");
+    assert_eq!(sub[0].1, 0);
+    assert!(sub.iter().any(|(id, e, _)| id == "aKitap" && *e == 1));
+
+    // Intermediate shorter root accepts at edit 1 (`kitabi` -> `kitap`).
+    let short = run("kitabi");
+    assert!(
+        short.iter().any(|(id, e, _)| id == "aKitap" && *e == 1),
+        "{short:?}"
+    );
+
+    // Substitution (`kxla` -> `kola`), deletion (`kxola` -> `kola`), insertion (`kla` -> `kola`), transposition (`kloa` -> `kola`).
+    for q in ["kxla", "kxola", "kla", "kloa"] {
+        let got = run(q);
+        assert!(
+            got.iter().any(|(id, e, _)| id == "aKola" && *e == 1),
+            "query {q} missed aKola: {got:?}"
+        );
+    }
+}

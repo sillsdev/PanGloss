@@ -1,11 +1,13 @@
-//! `predict`: read-only live prefix and single-root paradigm prediction (`#1545` Slice C).
+//! `predict`: read-only live prefix and single-root paradigm prediction (`#1545` Slices C & D).
 //!
 //! Pure-Rust, `wasm32`-clean 4-stage engine:
-//! 1. Attested-word warm seed (`TRNG` `word_counts` + open-doc `SurfaceWordCounts`, Turkish-aware folding).
-//! 2. Edge-affix prefix-chain index (emits `prefixBranches[]` and stem residuals for prefixing languages).
-//! 3. Forward root prefix-trie walk (official `RootAllomorphIndex` + `SuppliedRootOverlay` with reserved quota).
-//! 4. `preferredShells` / `Shape`-guided bounded `Morpher` synthesis + `WeightedLinearScorer::score_predict`.
+//! 1. Attested-word warm seed (`TRNG` `word_counts` + open-doc `SurfaceWordCounts`, Turkish-aware folding, optional edit-1).
+//! 2. Cached edge-affix prefix-chain index with precomputed 1–2 prefix-pair coalescence table (`twa-`, `kwe-`).
+//! 3. Forward root prefix-trie walk (official `RootAllomorphIndex` + `SuppliedRootOverlay`, exact or edit-1 with reserved quota).
+//! 4. `preferredShells` / `Shape`-guided bounded `Morpher` synthesis + `costTable`-weighted edit verification + `score_predict`.
 
+mod coalesce;
+mod fuzzy;
 mod prefix_index;
 mod synthesize;
 mod types;
@@ -14,7 +16,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use pg_grammar::model::{LexEntryId, StratumId};
-use pg_grammar::trace_identity::TraceRuleIdentities;
 use pg_lexicon::ClassCatalog;
 use pg_parse::SynthesisBudget;
 use pg_rules::shape_feat::segment_with_features;
@@ -34,11 +35,13 @@ use crate::suggest_weights::SuggestWeights;
 use crate::verdict::Status;
 use crate::StopReason;
 
-use prefix_index::{build_rule_meta, collect_edge_prefixes, match_prefix_chains};
+use fuzzy::{best_prefix_edit, segment_spellings_nfd, trie_edit_cost_units};
+use prefix_index::match_prefix_chains;
+pub(crate) use prefix_index::EdgePrefixIndex;
 use synthesize::{
-    affix_meta_for_seq, build_affix_id_lookup, build_synth_analysis, merge_stems_with_quota,
-    official_root_meta, plan_affix_sequences, reading_meta_from_analysis, supplied_root_meta,
-    supplied_to_data, synthesize_sequence, MatchedStem, PlanContext,
+    affix_meta_for_seq, build_synth_analysis, merge_stems_with_quota, official_root_meta,
+    plan_affix_sequences, reading_meta_from_analysis, supplied_root_meta, supplied_to_data,
+    synthesize_sequence, MatchedStem, PlanContext,
 };
 
 pub use types::{
@@ -51,6 +54,8 @@ pub use types::{
 
 /// Model cost offset separating bare/attested/grammar candidates before Layer-1 frequency terms.
 const BASE_MODEL_COST_UNITS: u64 = 10 * UNIT;
+/// Base penalty added to edit-1 candidates so exact/prefix (`edits == 0`) candidates always rank first.
+const EDIT_1_PENALTY_UNITS: u64 = 5 * UNIT;
 /// Priority boost applied per `preferredShells` match so caller hints outrank static order on ties.
 const PREFERRED_SHELL_DISCOUNT_UNITS: u64 = 2 * UNIT;
 /// Slight cost discount for exact prefix matches vs strict extensions.
@@ -120,6 +125,8 @@ fn resolve_explicit_root(
             stem_class,
             dense_class,
             preferred_rank,
+            edits: 0,
+            edit_cost_units: 0,
             meta,
         }]);
     }
@@ -196,6 +203,8 @@ fn resolve_explicit_root(
             dense_class,
             root_freq: 0,
             preferred_rank,
+            edits: 0,
+            edit_cost_units: 0,
             meta: meta.clone(),
         });
     }
@@ -208,6 +217,8 @@ fn resolve_explicit_root(
             dense_class,
             root_freq: 0,
             preferred_rank,
+            edits: 0,
+            edit_cost_units: 0,
             meta,
         });
     }
@@ -230,6 +241,7 @@ struct MergedCandidate {
     word: String,
     source: PredictSource,
     kind: PredictKind,
+    edits: u8,
     cost_units: u64,
     verified: bool,
     primary_root: Option<PredictRootMeta>,
@@ -287,10 +299,10 @@ pub(crate) fn run_slot(
     request: &PredictRequest,
     bounds: &Bounds,
 ) -> Result<PredictAnswer, ErrorBody> {
-    if request.max_edits > 0 {
+    if request.max_edits > 1 {
         return Err(ErrorBody::new(
             ErrorCode::BadRequest,
-            "predict maxEdits > 0 is not supported yet (Slice C supports maxEdits: 0 only)",
+            "predict maxEdits > 1 is not supported (supports maxEdits: 0 or 1)",
         )
         .with_field("reason", "unsupported_max_edits"));
     }
@@ -303,15 +315,21 @@ pub(crate) fn run_slot(
     let view = session.parse_view_of(slot_idx);
     let morpher = &view.morpher;
     let catalog = ClassCatalog::from_grammar(grammar).ok();
-    let identities = TraceRuleIdentities::build(grammar);
-    let rule_meta = build_rule_meta(grammar, &identities);
-    let affix_lookup = build_affix_id_lookup(&rule_meta);
-    let mut morph_to_rule: HashMap<u32, u32> = HashMap::new();
-    for (idx, def) in grammar.mrules.iter().enumerate() {
-        if let Some(m) = def.morpheme() {
-            morph_to_rule.entry(m.0).or_insert(idx as u32);
-        }
-    }
+    let prefix_index = session.grammars[slot_idx]
+        .predict_prefix_index
+        .get_or_init(|| EdgePrefixIndex::build(grammar, morpher));
+    let rule_meta = &prefix_index.rule_meta;
+    let affix_lookup = &prefix_index.affix_lookup;
+    let morph_to_rule = &prefix_index.morph_to_rule;
+    let cost_table = match &request.cost_table {
+        Some(wire) => Some(
+            session
+                .cost_table_of(slot_idx, wire)
+                .map_err(|m| ErrorBody::new(ErrorCode::BadRequest, m))?,
+        ),
+        None => None,
+    };
+    let cost_table_ref = cost_table.as_deref();
 
     let turkish = is_turkish_locale(
         request.language.as_deref(),
@@ -446,29 +464,53 @@ pub(crate) fn run_slot(
     // Attested-word warm seed (skipped in single-root paradigm mode).
     if explicit_root.is_none() {
         if let Some(p) = prefix_nfc.as_deref() {
-            let mut seed_map: HashMap<String, (u32, u32)> = HashMap::new();
-            for (w, c) in signals.attested_prefix_matches(p, turkish, max_candidates * 2) {
-                seed_map.entry(w).or_default().0 = c;
+            let mut seed_map: HashMap<String, (u32, u32, u8)> = HashMap::new();
+            let seed_limit = max_candidates * 2;
+            if request.max_edits == 0 {
+                for (w, c) in signals.attested_prefix_matches(p, turkish, seed_limit) {
+                    seed_map.entry(w).or_insert((0, 0, 0)).0 = c;
+                }
+                for (w, c) in signals.doc_prefix_matches(p, turkish, seed_limit) {
+                    seed_map.entry(w).or_insert((0, 0, 0)).1 = c;
+                }
+            } else {
+                for (w, c, e) in signals.attested_prefix_matches_edit1(p, turkish, seed_limit) {
+                    let slot = seed_map.entry(w).or_insert((0, 0, e));
+                    slot.0 = c;
+                    slot.2 = slot.2.min(e);
+                }
+                for (w, c, e) in signals.doc_prefix_matches_edit1(p, turkish, seed_limit) {
+                    let slot = seed_map.entry(w).or_insert((0, 0, e));
+                    slot.1 = c;
+                    slot.2 = slot.2.min(e);
+                }
             }
-            for (w, c) in signals.doc_prefix_matches(p, turkish, max_candidates * 2) {
-                seed_map.entry(w).or_default().1 = c;
-            }
-            // Parse highest-frequency attested hits first so tight budgets keep frequent words.
-            let mut seed_words: Vec<(String, (u32, u32))> = seed_map.into_iter().collect();
+            // Parse exact hits before edit-1 hits, highest frequency first.
+            let mut seed_words: Vec<(String, (u32, u32, u8))> = seed_map.into_iter().collect();
             seed_words.sort_by(|a, b| {
                 let total_a = u64::from(a.1 .0) + u64::from(a.1 .1);
                 let total_b = u64::from(b.1 .0) + u64::from(b.1 .1);
-                total_b
-                    .cmp(&total_a)
+                a.1 .2
+                    .cmp(&b.1 .2)
+                    .then_with(|| total_b.cmp(&total_a))
                     .then_with(|| b.1 .0.cmp(&a.1 .0))
                     .then_with(|| a.0.cmp(&b.0))
             });
-            for (word, (tr_cnt, doc_cnt)) in seed_words {
+            for (word, (tr_cnt, doc_cnt, _seed_edits)) in seed_words {
                 if let Some(reason) = bounds.stop_now(0) {
                     complete = false;
                     stop_reason = Some(reason);
                     break;
                 }
+                let word_folded = fold_nfc(&word, turkish);
+                let (edits, kind, edit_cost_units) = if request.max_edits == 0 {
+                    (0u8, kind_of(&word), 0u64)
+                } else {
+                    match best_prefix_edit(&prefix_folded, &word_folded, cost_table_ref) {
+                        Some(hit) => hit,
+                        None => continue,
+                    }
+                };
                 attested_hits += 1;
                 let mut verified = false;
                 let mut readings: Vec<(Option<PredictRootMeta>, Vec<PredictAffixMeta>)> =
@@ -488,7 +530,7 @@ pub(crate) fn run_slot(
                     {
                         exact_verdict
                     } else {
-                        let nfd_lower: String = fold_nfc(&word, turkish).nfd().collect();
+                        let nfd_lower: String = word_folded.nfd().collect();
                         if nfd_lower != nfd_exact {
                             lower_verdict =
                                 session.check_word_bounded_of(slot_idx, &nfd_lower, bounds);
@@ -513,8 +555,8 @@ pub(crate) fn run_slot(
                             readings.push(reading_meta_from_analysis(
                                 grammar,
                                 catalog.as_ref(),
-                                &rule_meta,
-                                &morph_to_rule,
+                                rule_meta,
+                                morph_to_rule,
                                 analysis,
                             ));
                         }
@@ -532,9 +574,13 @@ pub(crate) fn run_slot(
                         }
                     }
                 }
-                let kind = kind_of(&word);
-                let base_cost =
-                    BASE_MODEL_COST_UNITS.saturating_sub(if kind == PredictKind::Exact {
+                let base_cost = BASE_MODEL_COST_UNITS
+                    .saturating_add(if edits > 0 {
+                        EDIT_1_PENALTY_UNITS.saturating_add(edit_cost_units)
+                    } else {
+                        0
+                    })
+                    .saturating_sub(if kind == PredictKind::Exact {
                         EXACT_MATCH_DISCOUNT_UNITS
                     } else {
                         0
@@ -552,6 +598,7 @@ pub(crate) fn run_slot(
                     word,
                     source: PredictSource::Attested,
                     kind,
+                    edits,
                     cost_units,
                     verified,
                     primary_root: None,
@@ -570,9 +617,14 @@ pub(crate) fn run_slot(
         }
     }
 
-    // Edge-affix prefix index (empty chain `ε` always included).
-    let edge_prefixes = collect_edge_prefixes(grammar, &rule_meta, turkish);
-    let chains = match_prefix_chains(grammar, &edge_prefixes, &prefix_nfd, turkish);
+    // Cached edge-affix prefix index (empty chain `ε` always included; coalesced 2-prefix pairs match at `maxEdits: 0`).
+    let chains = match_prefix_chains(
+        grammar,
+        &prefix_index.edge_prefixes,
+        &prefix_index.coalesced_pairs,
+        &prefix_nfd,
+        turkish,
+    );
     let prefix_branches: Option<Vec<PredictPrefixBranch>> = if request.include_prefix_branches {
         Some(
             chains
@@ -648,11 +700,13 @@ pub(crate) fn run_slot(
                 let Ok(prefix_shape) = seg_res else {
                     continue;
                 };
-                let (hits, ok) = morpher.root_index().subtree_at_prefix(
-                    grammar,
-                    stratum,
-                    &prefix_shape,
-                    |allo_id, entry_id| {
+                let query_segs = if request.max_edits == 1 {
+                    segment_spellings_nfd(grammar, stratum, &chain.residual_nfd, turkish)
+                } else {
+                    Vec::new()
+                };
+                let official_filter =
+                    |allo_id: pg_grammar::model::AllomorphId, entry_id: LexEntryId| -> bool {
                         let entry = &grammar.entries[entry_id.0 as usize];
                         if request.include_supplied {
                             if let Some(ov) = morpher.supplied_overlay() {
@@ -668,13 +722,34 @@ pub(crate) fn run_slot(
                         let syn = grammar.fs_interner.get(entry.syn_fs);
                         let _ = allo_id;
                         chain.accepts_root(syn, &entry.mpr)
-                    },
-                    collect_limit,
-                );
+                    };
+                let (hits, ok) = if request.max_edits == 0 {
+                    let (h, ok) = morpher.root_index().subtree_at_prefix(
+                        grammar,
+                        stratum,
+                        &prefix_shape,
+                        official_filter,
+                        collect_limit,
+                    );
+                    (
+                        h.into_iter()
+                            .map(|(a, e)| (a, e, 0u8, pg_parse::root_trie::TrieEdit::None))
+                            .collect(),
+                        ok,
+                    )
+                } else {
+                    morpher.root_index().subtree_at_prefix_fuzzy(
+                        grammar,
+                        stratum,
+                        &prefix_shape,
+                        official_filter,
+                        collect_limit,
+                    )
+                };
                 if !ok {
                     complete = false;
                 }
-                for (allo_id, entry_id) in hits {
+                for (allo_id, entry_id, edits, trie_edit) in hits {
                     let entry = &grammar.entries[entry_id.0 as usize];
                     let allo_idx = entry
                         .allomorphs
@@ -696,6 +771,14 @@ pub(crate) fn run_slot(
                         .as_deref()
                         .and_then(|sc| preferred_map.get(sc).copied())
                         .unwrap_or(usize::MAX);
+                    let edit_cost_units = trie_edit_cost_units(
+                        grammar,
+                        stratum,
+                        &query_segs,
+                        trie_edit,
+                        turkish,
+                        cost_table_ref,
+                    );
                     official_matches.push(MatchedStem::Official {
                         entry: entry_id,
                         allo_idx,
@@ -704,23 +787,41 @@ pub(crate) fn run_slot(
                         dense_class,
                         root_freq,
                         preferred_rank,
+                        edits,
+                        edit_cost_units,
                         meta,
                     });
                 }
 
                 if request.include_supplied {
                     if let Some(ov) = morpher.supplied_overlay() {
-                        let (sup_hits, sup_ok) = ov.subtree_at_prefix(
-                            grammar,
-                            stratum,
-                            &prefix_shape,
-                            |data| chain.accepts_root(&data.syn_fs, &data.mpr),
-                            collect_limit,
-                        );
+                        let (sup_hits, sup_ok) = if request.max_edits == 0 {
+                            let (h, ok) = ov.subtree_at_prefix(
+                                grammar,
+                                stratum,
+                                &prefix_shape,
+                                |data| chain.accepts_root(&data.syn_fs, &data.mpr),
+                                collect_limit,
+                            );
+                            (
+                                h.into_iter()
+                                    .map(|d| (d, 0u8, pg_parse::root_trie::TrieEdit::None))
+                                    .collect(),
+                                ok,
+                            )
+                        } else {
+                            ov.subtree_at_prefix_fuzzy(
+                                grammar,
+                                stratum,
+                                &prefix_shape,
+                                |data| chain.accepts_root(&data.syn_fs, &data.mpr),
+                                collect_limit,
+                            )
+                        };
                         if !sup_ok {
                             complete = false;
                         }
-                        for data in sup_hits {
+                        for (data, edits, trie_edit) in sup_hits {
                             let (meta, stem_class) =
                                 supplied_root_meta(grammar, catalog.as_ref(), &data);
                             let dense_class = stem_class
@@ -730,11 +831,21 @@ pub(crate) fn run_slot(
                                 .as_deref()
                                 .and_then(|sc| preferred_map.get(sc).copied())
                                 .unwrap_or(usize::MAX);
+                            let edit_cost_units = trie_edit_cost_units(
+                                grammar,
+                                stratum,
+                                &query_segs,
+                                trie_edit,
+                                turkish,
+                                cost_table_ref,
+                            );
                             supplied_matches.push(MatchedStem::Supplied {
                                 data,
                                 stem_class,
                                 dense_class,
                                 preferred_rank,
+                                edits,
+                                edit_cost_units,
                                 meta,
                             });
                         }
@@ -783,8 +894,8 @@ pub(crate) fn run_slot(
     let plan_ctx = PlanContext {
         grammar,
         preferred_shells,
-        affix_lookup: &affix_lookup,
-        rule_meta: &rule_meta,
+        affix_lookup,
+        rule_meta,
         shape,
         mapper,
         live_shape: doc_live_shape.as_ref(),
@@ -804,8 +915,8 @@ pub(crate) fn run_slot(
                 break 'synth;
             }
             synthesized += 1;
-            let surfaces = synthesize_sequence(grammar, morpher, stem, seq, &rule_meta, &budget);
-            let synth_analysis = build_synth_analysis(grammar, stem, seq, &rule_meta);
+            let surfaces = synthesize_sequence(grammar, morpher, stem, seq, rule_meta, &budget);
+            let synth_analysis = build_synth_analysis(grammar, stem, seq, rule_meta);
             let synth_readings = std::slice::from_ref(&synth_analysis);
             let is_preferred = !preferred_shells.is_empty()
                 && preferred_shells.iter().any(|sh| {
@@ -820,7 +931,7 @@ pub(crate) fn run_slot(
                         })
                 });
             let affixes = if request.include_metadata {
-                affix_meta_for_seq(seq, &rule_meta)
+                affix_meta_for_seq(seq, rule_meta)
             } else {
                 Vec::new()
             };
@@ -832,15 +943,29 @@ pub(crate) fn run_slot(
             };
             let root_doc_count = doc_root_of(stem.dense_root());
             for word in surfaces {
-                if !prefix_folded.is_empty() {
+                let (edits, kind, edit_cost_units) = if prefix_folded.is_empty() {
+                    (0u8, kind_of(&word), 0u64)
+                } else {
                     let word_folded = fold_nfc(&word, turkish);
-                    if !word_folded.starts_with(&prefix_folded) {
-                        continue;
+                    if request.max_edits == 0 {
+                        if !word_folded.starts_with(&prefix_folded) {
+                            continue;
+                        }
+                        (0u8, kind_of(&word), 0u64)
+                    } else {
+                        match best_prefix_edit(&prefix_folded, &word_folded, cost_table_ref) {
+                            Some(hit) => hit,
+                            None => continue,
+                        }
                     }
-                }
-                let kind = kind_of(&word);
-                let mut model_cost =
-                    BASE_MODEL_COST_UNITS.saturating_add((seq_idx as u64) * (UNIT / 10));
+                };
+                let mut model_cost = BASE_MODEL_COST_UNITS
+                    .saturating_add((seq_idx as u64) * (UNIT / 10))
+                    .saturating_add(if edits > 0 {
+                        EDIT_1_PENALTY_UNITS.saturating_add(edit_cost_units)
+                    } else {
+                        0
+                    });
                 if is_preferred {
                     model_cost = model_cost.saturating_sub(PREFERRED_SHELL_DISCOUNT_UNITS);
                 }
@@ -865,9 +990,11 @@ pub(crate) fn run_slot(
                     Some(existing) => {
                         let keep_attested =
                             existing.source == PredictSource::Attested && existing.verified;
-                        let prefer_new =
-                            !keep_attested && (is_preferred || cost_units < existing.cost_units);
-                        if cost_units < existing.cost_units {
+                        let better = (edits, cost_units) < (existing.edits, existing.cost_units);
+                        let prefer_new = !keep_attested && (is_preferred || better);
+                        if better {
+                            existing.edits = edits;
+                            existing.kind = kind;
                             existing.cost_units = cost_units;
                             if !keep_attested {
                                 existing.source = source;
@@ -888,6 +1015,7 @@ pub(crate) fn run_slot(
                             word: word.clone(),
                             source,
                             kind,
+                            edits,
                             cost_units,
                             verified: true,
                             primary_root: None,
@@ -924,8 +1052,9 @@ pub(crate) fn run_slot(
 
     let mut ranked: Vec<MergedCandidate> = merged.into_values().collect();
     ranked.sort_by(|a, b| {
-        a.cost_units
-            .cmp(&b.cost_units)
+        a.edits
+            .cmp(&b.edits)
+            .then_with(|| a.cost_units.cmp(&b.cost_units))
             .then_with(|| a.word.cmp(&b.word))
     });
     ranked.truncate(max_candidates);
@@ -936,7 +1065,7 @@ pub(crate) fn run_slot(
             word: c.word,
             source: c.source,
             kind: c.kind,
-            edits: 0,
+            edits: c.edits,
             cost_units: c.cost_units,
             verified: c.verified,
             root: request.include_metadata.then_some(c.primary_root).flatten(),
