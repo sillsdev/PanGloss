@@ -408,6 +408,20 @@ impl DocumentCounts {
         self.uncounted_tokens
     }
 
+    /// Returns the rounded whole-unit count of parsed readings for dense lexical `root` in this document (`0` when unparsed or absent).
+    pub fn doc_root_count(&self, root: u32) -> u32 {
+        let units = self
+            .shape
+            .root_totals()
+            .find_map(|(r, u)| (r == root).then_some(u))
+            .unwrap_or(0);
+        if units == 0 {
+            return 0;
+        }
+        let scale = super::document::SPLIT_SCALE;
+        ((units + scale / 2) / scale).min(u64::from(u32::MAX)) as u32
+    }
+
     /// Underlying sparse v2 shape-count tables.
     pub fn shape(&self) -> &ShapeCounts {
         &self.shape
@@ -657,7 +671,7 @@ impl DocumentCounts {
     }
 }
 
-/// Ranking snapshot read from an open document for one `suggest` request.
+/// Ranking snapshot read from an open document for one `suggest` or `predict` request.
 pub(crate) struct RankSnapshot {
     pub(crate) slot_idx: usize,
     pub(crate) coverage: CoverageState,
@@ -665,6 +679,7 @@ pub(crate) struct RankSnapshot {
     pub(crate) word_version: u64,
     pub(crate) live_shape: Option<LiveShape>,
     pub(crate) word_counts: Option<Arc<SurfaceWordCounts>>,
+    pub(crate) has_parsed: bool,
 }
 
 /// Per-session container of live counted documents under a shared memory and document cap.
@@ -871,6 +886,7 @@ impl Documents {
                 word_version,
                 live_shape: None,
                 word_counts,
+                has_parsed,
             });
         }
         let inventory = self.inventory(session, slot_idx)?;
@@ -883,6 +899,7 @@ impl Documents {
             word_version,
             live_shape: Some(LiveShape::new(&inventory.shape, shape)),
             word_counts,
+            has_parsed,
         })
     }
 

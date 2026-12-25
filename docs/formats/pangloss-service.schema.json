@@ -385,6 +385,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/PredictAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "predict",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/TemplatesAnswer"
             }
           ],
@@ -5503,6 +5520,472 @@
       ],
       "type": "object"
     },
+    "PredictAffixMeta": {
+      "description": "One affix morpheme metadata record aligned with `batch --analyses` `{ id, slot, side }`.",
+      "properties": {
+        "gloss": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "msaClass": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "msaGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ruleId": {
+          "type": "string"
+        },
+        "side": {
+          "type": "string"
+        },
+        "slot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zone": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "ruleId",
+        "side",
+        "zone"
+      ],
+      "type": "object"
+    },
+    "PredictAltReading": {
+      "description": "An additional distinct morphological reading that realizes the same surface `word`.",
+      "properties": {
+        "affixes": {
+          "items": {
+            "$ref": "#/definitions/PredictAffixMeta"
+          },
+          "type": "array"
+        },
+        "root": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PredictRootMeta"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "affixes"
+      ],
+      "type": "object"
+    },
+    "PredictAnswer": {
+      "description": "The answer to `predict`.",
+      "properties": {
+        "candidates": {
+          "items": {
+            "$ref": "#/definitions/PredictCandidate"
+          },
+          "type": "array"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "prefix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prefixBranches": {
+          "items": {
+            "$ref": "#/definitions/PredictPrefixBranch"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "sources": {
+          "$ref": "#/definitions/PredictSources"
+        },
+        "stats": {
+          "$ref": "#/definitions/PredictStats"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "complete",
+        "sources",
+        "candidates",
+        "stats"
+      ],
+      "type": "object"
+    },
+    "PredictBranchMorpheme": {
+      "description": "One prefix-chain morpheme entry in `prefixBranches[]`.",
+      "properties": {
+        "forms": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "gloss": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "msaClass": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "msaGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ruleId": {
+          "type": "string"
+        },
+        "side": {
+          "type": "string"
+        },
+        "slot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zone": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "ruleId",
+        "side",
+        "zone",
+        "forms"
+      ],
+      "type": "object"
+    },
+    "PredictCandidate": {
+      "description": "One ranked wordform prediction.",
+      "properties": {
+        "affixes": {
+          "items": {
+            "$ref": "#/definitions/PredictAffixMeta"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "alternativeReadings": {
+          "items": {
+            "$ref": "#/definitions/PredictAltReading"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "costUnits": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "counts": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PredictCounts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "edits": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/definitions/PredictKind"
+        },
+        "root": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PredictRootMeta"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "$ref": "#/definitions/PredictSource"
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "word": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "word",
+        "source",
+        "kind",
+        "edits",
+        "costUnits",
+        "verified"
+      ],
+      "type": "object"
+    },
+    "PredictCounts": {
+      "description": "Layer-1 surface and optional root-level open-document counts for one candidate.",
+      "properties": {
+        "docRootCount": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "document": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "training": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "training",
+        "document"
+      ],
+      "type": "object"
+    },
+    "PredictKind": {
+      "description": "How a predicted candidate matched the request prefix.",
+      "enum": [
+        "exact",
+        "prefix"
+      ],
+      "type": "string"
+    },
+    "PredictPrefixBranch": {
+      "description": "One legal prefix chain whose surface starts with or extends the typed `prefix`.",
+      "properties": {
+        "morphemes": {
+          "items": {
+            "$ref": "#/definitions/PredictBranchMorpheme"
+          },
+          "type": "array"
+        },
+        "nextZones": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "surfacePrefix": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "morphemes",
+        "surfacePrefix",
+        "nextZones"
+      ],
+      "type": "object"
+    },
+    "PredictRootMeta": {
+      "description": "Root metadata attached to a predicted candidate or alternative reading.",
+      "properties": {
+        "entryGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inflectionClass": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "msaGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pos": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stemClass": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "suppliedEntry": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PredictRootRef": {
+      "additionalProperties": false,
+      "description": "Optional constraint selecting one official grammar root or one active `pgl_...` supplied root.",
+      "properties": {
+        "entryGuid": {
+          "description": "Official grammar `LexEntry` GUID (or authored id / xml key).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "msaGuid": {
+          "description": "Official grammar MSA GUID constraining which sense/MSA of `entryGuid` to synthesize.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "suppliedEntry": {
+          "description": "Active supplied root id (`pgl_...`) from `lexicon`. Exclusive with `entryGuid`/`msaGuid`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PredictSource": {
+      "description": "Where a predicted candidate originated.",
+      "enum": [
+        "grammar",
+        "supplied",
+        "attested"
+      ],
+      "type": "string"
+    },
+    "PredictSources": {
+      "description": "Which Layer-1 signal sources participated in ranking this `predict` reply.",
+      "properties": {
+        "documentWords": {
+          "type": "boolean"
+        },
+        "trainingShape": {
+          "type": "boolean"
+        },
+        "wordCounts": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "trainingShape",
+        "wordCounts",
+        "documentWords"
+      ],
+      "type": "object"
+    },
+    "PredictStats": {
+      "description": "Execution counters for a `predict` call.",
+      "properties": {
+        "attestedHits": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stemsMatched": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "synthesized": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "stemsMatched",
+        "synthesized",
+        "attestedHits"
+      ],
+      "type": "object"
+    },
+    "PreferredShell": {
+      "additionalProperties": false,
+      "description": "Caller-supplied priority inflectional walk tried ahead of static `Shape` `top_class_seqs`.",
+      "properties": {
+        "affixIds": {
+          "description": "Ordered affix identifiers (morpheme `xml_key` or `ruleId`) in surface left-to-right order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "stemClass": {
+          "description": "Optional `sig_...` stem class limiting where this shell applies.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "affixIds"
+      ],
+      "type": "object"
+    },
     "Ready": {
       "description": "The first line of a session. Hosts gate on `capabilities`, and check `schema` and `schemaVersion` before anything else.",
       "properties": {
@@ -6754,6 +7237,192 @@
           "required": [
             "op",
             "word",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A read-only `predict` request: complete a typed `prefix`, generate a single-root paradigm for `root`, or both.",
+          "properties": {
+            "documentId": {
+              "default": null,
+              "description": "Optional open `documentStats` document id (reads surface word counts even when `maxChecks: 0`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "includeMetadata": {
+              "default": true,
+              "description": "Populate `root`, `affixes`, `alternativeReadings`, and `counts` on candidates (default `true`).",
+              "type": "boolean"
+            },
+            "includePrefixBranches": {
+              "default": true,
+              "description": "Emit `prefixBranches` for active legal prefix chains (default `true`).",
+              "type": "boolean"
+            },
+            "includeSupplied": {
+              "default": true,
+              "description": "Include active `pgl_...` supplied roots (default `true`).",
+              "type": "boolean"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "maxCandidates": {
+              "default": null,
+              "description": "Maximum candidates to return (default `20`, cap `200`).",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxEdits": {
+              "default": 0,
+              "description": "Maximum edit distance. Slice C supports `0` only; values `> 0` return `bad_request` (`reason: \"unsupported_max_edits\"`).",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxStems": {
+              "default": null,
+              "description": "Maximum matched stems to expand (default `32`, cap `256`).",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxSynthesized": {
+              "default": null,
+              "description": "Maximum `(stem, affix_seq)` realizations to synthesize (default `64`, cap `512`).",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "predict",
+              "type": "string"
+            },
+            "preferredClasses": {
+              "default": null,
+              "description": "Caller-supplied priority `sig_...` stem classes boosted ahead of static ordering.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "preferredShells": {
+              "default": null,
+              "description": "Caller-supplied priority inflectional walks tried ahead of static `Shape` `top_class_seqs`.",
+              "items": {
+                "$ref": "#/definitions/PreferredShell"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "prefix": {
+              "default": null,
+              "description": "Typed word prefix (NFC on wire; NFD internally). Optional when `root` is supplied.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "root": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/PredictRootRef"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Optional single-root constraint (official grammar entry or active `pgl_...` supplied root)."
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "suggestWeights": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SuggestWeightsOverride"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Optional Layer-1 `[frequency]` weight overrides."
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
             "id"
           ],
           "type": "object"
@@ -10334,6 +11003,45 @@
           "type": "string"
         }
       ]
+    },
+    "SuggestWeightsOverride": {
+      "additionalProperties": false,
+      "description": "Optional Layer-1 `[frequency]` weight overrides for `predict`; absent fields keep the session weights.",
+      "properties": {
+        "attestedWordWeight": {
+          "description": "Bonus weight per `ln(1 + ln(1 + count))` for static attested word counts (`0..=100`).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "docWordWeight": {
+          "description": "Bonus weight per `ln(1 + count)` for open-document surface word counts (`0..=100`).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "documentWeight": {
+          "description": "Blend weight in `0..=1` for open-document shape counts vs static training.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "unitsPerNat": {
+          "description": "Cost of one nat of shape-model surprise, in edit units (`0..=10`).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     },
     "SuggestWeightsUsed": {
       "description": "Which `pangloss-suggest-weights/v1` file ranked a `suggest` group: its `language` tag (`\"default\"` for the built-in default) and the lowercase hex SHA-256 of its raw TOML bytes.",

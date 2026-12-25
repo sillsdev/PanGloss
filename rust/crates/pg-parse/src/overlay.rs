@@ -188,15 +188,32 @@ impl SuppliedRootOverlay {
             && self.has_roots.iter().all(|&has| !has)
     }
 
-    pub(crate) fn suppresses(&self, authored_id: &str) -> bool {
+    pub fn suppresses(&self, authored_id: &str) -> bool {
         self.suppressed_official.contains(authored_id)
     }
 
-    pub(crate) fn has_roots_in(&self, stratum: StratumId) -> bool {
+    pub fn has_roots_in(&self, stratum: StratumId) -> bool {
         self.has_roots
             .get(stratum.0 as usize)
             .copied()
             .unwrap_or(false)
+    }
+
+    /// Walks `prefix` forward from `stratum`'s supplied-root trie root and collects up to `limit`
+    /// matching supplied roots in the reached subtrees.
+    /// Returns `(matches, complete)` where `complete` is `false` when `limit` or work budget stopped collection.
+    pub fn subtree_at_prefix(
+        &self,
+        grammar: &Grammar,
+        stratum: StratumId,
+        prefix: &Shape,
+        accept: impl FnMut(&SuppliedRootData) -> bool,
+        limit: usize,
+    ) -> (Vec<SuppliedRootData>, bool) {
+        if limit == 0 || !self.has_roots_in(stratum) {
+            return (Vec::new(), true);
+        }
+        self.tries[stratum.0 as usize].subtree_at_prefix(grammar, prefix, accept, limit)
     }
 
     pub(crate) fn search(
@@ -313,6 +330,97 @@ impl OverlayTrie {
             }
         }
         out
+    }
+
+    fn subtree_at_prefix(
+        &self,
+        grammar: &Grammar,
+        prefix: &Shape,
+        mut accept: impl FnMut(&SuppliedRootData) -> bool,
+        limit: usize,
+    ) -> (Vec<SuppliedRootData>, bool) {
+        let table = &grammar.char_tables[self.table.0 as usize];
+        let closure = table.unif_closure_rows();
+        let segments: Vec<_> = (0..prefix.len())
+            .filter(|&i| prefix.kind(i) == NodeKind::Segment)
+            .map(|i| (prefix.char_def(i), lanes(prefix, i, table, self.feat_width)))
+            .collect();
+        let mut active = vec![0usize];
+        let mut out = Vec::new();
+        let mut push_accepts = |node: usize, out: &mut Vec<SuppliedRootData>| -> bool {
+            for root in &self.nodes[node].accepts {
+                if !pg_fst::work::consume() {
+                    return false;
+                }
+                if !accept(root) {
+                    continue;
+                }
+                if out.len() >= limit {
+                    return false;
+                }
+                out.push(root.clone());
+            }
+            true
+        };
+        let mut dead_branch = false;
+        for (cd, query_lanes) in segments {
+            if !pg_fst::work::consume() {
+                return (out, false);
+            }
+            // Collect supplied roots shorter than `prefix` so suffixed forms still match.
+            for &node in &active {
+                if !push_accepts(node, &mut out) {
+                    return (out, false);
+                }
+            }
+            let mut next = Vec::new();
+            for node in &active {
+                for edge in &self.nodes[*node].edges {
+                    if !pg_fst::work::consume() {
+                        return (out, false);
+                    }
+                    let identity = cd == NO_CHAR_DEF
+                        || edge.char_def == cd
+                        || (edge.char_def != NO_CHAR_DEF
+                            && closure
+                                .is_some_and(|rows| rows[edge.char_def as usize].contains(cd)));
+                    if identity
+                        && flat_unifiable(&query_lanes, &edge.lanes)
+                        && !next.contains(&edge.target)
+                    {
+                        next.push(edge.target);
+                    }
+                }
+            }
+            if next.is_empty() {
+                dead_branch = true;
+                break;
+            }
+            active = next;
+        }
+        if dead_branch {
+            return (out, true);
+        }
+        let mut stack: Vec<usize> = active.into_iter().rev().collect();
+        let mut visited = vec![false; self.nodes.len()];
+        while let Some(node) = stack.pop() {
+            if visited[node] {
+                continue;
+            }
+            visited[node] = true;
+            if !pg_fst::work::consume() {
+                return (out, false);
+            }
+            if !push_accepts(node, &mut out) {
+                return (out, false);
+            }
+            for edge in self.nodes[node].edges.iter().rev() {
+                if !visited[edge.target] {
+                    stack.push(edge.target);
+                }
+            }
+        }
+        (out, true)
     }
 }
 

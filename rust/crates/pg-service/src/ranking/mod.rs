@@ -33,6 +33,7 @@ pub use scorer::{
     StemScorer, SuggestFeatures, SuggestScore, SuggestSearchPolicy,
 };
 pub use signals::{ContextSignalSource, ContextSignals, SignalStore};
+pub(crate) use surface_word_counts::fold_nfc;
 pub use surface_word_counts::SurfaceWordCounts;
 pub use weighted_linear::WeightedLinearScorer;
 

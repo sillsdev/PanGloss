@@ -90,6 +90,7 @@ fn ready_names_the_contract_the_engine_and_what_it_answers() {
             "check",
             "classify",
             "suggest",
+            "predict",
             "templates",
             "stems",
             "lexicon",

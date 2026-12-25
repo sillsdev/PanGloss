@@ -233,6 +233,16 @@ impl Morpher {
             .as_deref()
             .is_some_and(|overlay| !overlay.is_empty())
     }
+
+    /// The compiled per-stratum root-allomorph trie index.
+    pub fn root_index(&self) -> &RootAllomorphIndex {
+        &self.root_index
+    }
+
+    /// The active supplied-root overlay, if any.
+    pub fn supplied_overlay(&self) -> Option<&SuppliedRootOverlay> {
+        self.overlay.as_deref()
+    }
 }
 
 mod config;

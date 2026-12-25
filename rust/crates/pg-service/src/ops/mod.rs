@@ -17,6 +17,7 @@ pub mod lexicon_supplied_roots;
 pub mod match_;
 pub mod morpheme_stats;
 pub mod parse;
+pub mod predict;
 pub mod registry;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod screen;

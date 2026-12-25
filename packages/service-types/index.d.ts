@@ -524,6 +524,90 @@ export type Request =
     }
   | {
       /**
+       * Optional open `documentStats` document id (reads surface word counts even when `maxChecks: 0`).
+       */
+      documentId?: string | null;
+      /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`.
+       */
+      grammarId?: string | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Populate `root`, `affixes`, `alternativeReadings`, and `counts` on candidates (default `true`).
+       */
+      includeMetadata?: boolean;
+      /**
+       * Emit `prefixBranches` for active legal prefix chains (default `true`).
+       */
+      includePrefixBranches?: boolean;
+      /**
+       * Include active `pgl_...` supplied roots (default `true`).
+       */
+      includeSupplied?: boolean;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.
+       */
+      language?: string | null;
+      /**
+       * Maximum candidates to return (default `20`, cap `200`).
+       */
+      maxCandidates?: number | null;
+      /**
+       * Maximum edit distance. Slice C supports `0` only; values `> 0` return `bad_request` (`reason: "unsupported_max_edits"`).
+       */
+      maxEdits?: number;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Maximum matched stems to expand (default `32`, cap `256`).
+       */
+      maxStems?: number | null;
+      /**
+       * Maximum `(stem, affix_seq)` realizations to synthesize (default `64`, cap `512`).
+       */
+      maxSynthesized?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "predict";
+      /**
+       * Caller-supplied priority `sig_...` stem classes boosted ahead of static ordering.
+       */
+      preferredClasses?: string[] | null;
+      /**
+       * Caller-supplied priority inflectional walks tried ahead of static `Shape` `top_class_seqs`.
+       */
+      preferredShells?: PreferredShell[] | null;
+      /**
+       * Typed word prefix (NFC on wire; NFD internally). Optional when `root` is supplied.
+       */
+      prefix?: string | null;
+      /**
+       * Optional single-root constraint (official grammar entry or active `pgl_...` supplied root).
+       */
+      root?: PredictRootRef | null;
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Optional Layer-1 `[frequency]` weight overrides.
+       */
+      suggestWeights?: SuggestWeightsOverride | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
        * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
        */
       grammarId?: string | null;
@@ -1446,6 +1530,9 @@ export type Answer1 =
   | (SuggestAnswer & {
       op: "suggest";
     })
+  | (PredictAnswer & {
+      op: "predict";
+    })
   | (TemplatesAnswer & {
       op: "templates";
     })
@@ -1627,6 +1714,14 @@ export type SuggestStatus = "suggestions" | "none" | "accepted" | "ignored" | "u
  * What kind of change a suggestion is.
  */
 export type SuggestionKind = "script" | "case" | "diacritic" | "edit";
+/**
+ * How a predicted candidate matched the request prefix.
+ */
+export type PredictKind = "exact" | "prefix";
+/**
+ * Where a predicted candidate originated.
+ */
+export type PredictSource = "grammar" | "supplied" | "attested";
 /**
  * How a stratum orders its morphological rules.
  */
@@ -2198,6 +2293,57 @@ export interface DefaultCosts {
    * Two adjacent graphemes typed in the wrong order; absent is 0.8.
    */
   trans?: number | null;
+}
+/**
+ * Caller-supplied priority inflectional walk tried ahead of static `Shape` `top_class_seqs`.
+ */
+export interface PreferredShell {
+  /**
+   * Ordered affix identifiers (morpheme `xml_key` or `ruleId`) in surface left-to-right order.
+   */
+  affixIds: string[];
+  /**
+   * Optional `sig_...` stem class limiting where this shell applies.
+   */
+  stemClass?: string | null;
+}
+/**
+ * Optional constraint selecting one official grammar root or one active `pgl_...` supplied root.
+ */
+export interface PredictRootRef {
+  /**
+   * Official grammar `LexEntry` GUID (or authored id / xml key).
+   */
+  entryGuid?: string | null;
+  /**
+   * Official grammar MSA GUID constraining which sense/MSA of `entryGuid` to synthesize.
+   */
+  msaGuid?: string | null;
+  /**
+   * Active supplied root id (`pgl_...`) from `lexicon`. Exclusive with `entryGuid`/`msaGuid`.
+   */
+  suppliedEntry?: string | null;
+}
+/**
+ * Optional Layer-1 `[frequency]` weight overrides for `predict`; absent fields keep the session weights.
+ */
+export interface SuggestWeightsOverride {
+  /**
+   * Bonus weight per `ln(1 + ln(1 + count))` for static attested word counts (`0..=100`).
+   */
+  attestedWordWeight?: number | null;
+  /**
+   * Bonus weight per `ln(1 + count)` for open-document surface word counts (`0..=100`).
+   */
+  docWordWeight?: number | null;
+  /**
+   * Blend weight in `0..=1` for open-document shape counts vs static training.
+   */
+  documentWeight?: number | null;
+  /**
+   * Cost of one nat of shape-model surprise, in edit units (`0..=10`).
+   */
+  unitsPerNat?: number | null;
 }
 export interface LexiconDocument {
   entries: SuppliedEntry[];
@@ -3450,6 +3596,110 @@ export interface SuggestWeightsUsed {
    * Lowercase hex SHA-256 of the raw TOML bytes of the weights file used.
    */
   sha: string;
+}
+/**
+ * The answer to `predict`.
+ */
+export interface PredictAnswer {
+  candidates: PredictCandidate[];
+  complete: boolean;
+  prefix?: string | null;
+  prefixBranches?: PredictPrefixBranch[] | null;
+  sources: PredictSources;
+  stats: PredictStats;
+  stopReason?: StopReason | null;
+}
+/**
+ * One ranked wordform prediction.
+ */
+export interface PredictCandidate {
+  affixes?: PredictAffixMeta[] | null;
+  alternativeReadings?: PredictAltReading[] | null;
+  costUnits: number;
+  counts?: PredictCounts | null;
+  edits: number;
+  kind: PredictKind;
+  root?: PredictRootMeta | null;
+  source: PredictSource;
+  verified: boolean;
+  word: string;
+}
+/**
+ * One affix morpheme metadata record aligned with `batch --analyses` `{ id, slot, side }`.
+ */
+export interface PredictAffixMeta {
+  gloss?: string | null;
+  id: string;
+  msaClass?: string | null;
+  msaGuid?: string | null;
+  ruleId: string;
+  side: string;
+  slot?: string | null;
+  zone: string;
+}
+/**
+ * An additional distinct morphological reading that realizes the same surface `word`.
+ */
+export interface PredictAltReading {
+  affixes: PredictAffixMeta[];
+  root?: PredictRootMeta | null;
+}
+/**
+ * Root metadata attached to a predicted candidate or alternative reading.
+ */
+export interface PredictRootMeta {
+  entryGuid?: string | null;
+  inflectionClass?: string | null;
+  msaGuid?: string | null;
+  pos?: string | null;
+  stemClass?: string | null;
+  suppliedEntry?: string | null;
+}
+/**
+ * Layer-1 surface and optional root-level open-document counts for one candidate.
+ */
+export interface PredictCounts {
+  docRootCount?: number | null;
+  document: number;
+  training: number;
+}
+/**
+ * One legal prefix chain whose surface starts with or extends the typed `prefix`.
+ */
+export interface PredictPrefixBranch {
+  morphemes: PredictBranchMorpheme[];
+  nextZones: string[];
+  surfacePrefix: string;
+}
+/**
+ * One prefix-chain morpheme entry in `prefixBranches[]`.
+ */
+export interface PredictBranchMorpheme {
+  forms: string[];
+  gloss?: string | null;
+  id: string;
+  msaClass?: string | null;
+  msaGuid?: string | null;
+  ruleId: string;
+  side: string;
+  slot?: string | null;
+  zone: string;
+}
+/**
+ * Which Layer-1 signal sources participated in ranking this `predict` reply.
+ */
+export interface PredictSources {
+  documentWords: boolean;
+  trainingShape: boolean;
+  wordCounts: boolean;
+}
+/**
+ * Execution counters for a `predict` call.
+ */
+export interface PredictStats {
+  attestedHits: number;
+  stemsMatched: number;
+  synthesized: number;
 }
 /**
  * The answer to `templates`.

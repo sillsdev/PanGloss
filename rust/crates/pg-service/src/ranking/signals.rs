@@ -50,6 +50,7 @@ pub struct SignalStore<'a> {
     live_document: Option<&'a LiveShape>,
     attested_word_counts: Option<&'a SurfaceWordCounts>,
     doc_word_counts: Option<&'a SurfaceWordCounts>,
+    turkish_surface_folding: bool,
     added_roots: Vec<u32>,
     cost_table: Option<&'a CostTable>,
     max_cost_units: Option<u64>,
@@ -76,6 +77,7 @@ impl<'a> SignalStore<'a> {
             live_document: None,
             attested_word_counts: None,
             doc_word_counts: None,
+            turkish_surface_folding: false,
             added_roots: Vec::new(),
             cost_table: None,
             max_cost_units: None,
@@ -117,6 +119,12 @@ impl<'a> SignalStore<'a> {
     /// Attaches optional raw open-document surface-word counts (requiring no parsing).
     pub fn with_doc_word_counts(mut self, counts: Option<&'a SurfaceWordCounts>) -> Self {
         self.doc_word_counts = counts;
+        self
+    }
+
+    /// Enables Turkish `İ -> i` / `I -> ı` folding for surface-word lookups on this store (default `false`).
+    pub fn with_turkish_surface_folding(mut self, turkish: bool) -> Self {
+        self.turkish_surface_folding = turkish;
         self
     }
 
@@ -219,13 +227,48 @@ impl<'a> SignalStore<'a> {
 
     /// Returns the static attested surface-word count for `word` (`0` when absent or unattached).
     pub fn attested_word_count(&self, word: &str) -> u32 {
-        self.attested_word_counts
-            .map_or(0, |counts| counts.get(word))
+        self.attested_word_count_folded(word, self.turkish_surface_folding)
     }
 
     /// Returns the raw open-document surface-word count for `word` (`0` when absent or unattached).
     pub fn doc_word_count(&self, word: &str) -> u32 {
-        self.doc_word_counts.map_or(0, |counts| counts.get(word))
+        self.doc_word_count_folded(word, self.turkish_surface_folding)
+    }
+
+    /// Returns the static attested surface-word count with explicit Turkish case-folding control.
+    pub fn attested_word_count_folded(&self, word: &str, turkish: bool) -> u32 {
+        self.attested_word_counts
+            .map_or(0, |counts| counts.get_folded(word, turkish))
+    }
+
+    /// Returns the raw open-document surface-word count with explicit Turkish case-folding control.
+    pub fn doc_word_count_folded(&self, word: &str, turkish: bool) -> u32 {
+        self.doc_word_counts
+            .map_or(0, |counts| counts.get_folded(word, turkish))
+    }
+
+    /// Returns up to `limit` static attested `(word, count)` prefix matches.
+    pub fn attested_prefix_matches(
+        &self,
+        prefix: &str,
+        turkish: bool,
+        limit: usize,
+    ) -> Vec<(String, u32)> {
+        self.attested_word_counts.map_or_else(Vec::new, |counts| {
+            counts.prefix_matches(prefix, turkish, limit)
+        })
+    }
+
+    /// Returns up to `limit` open-document `(word, count)` prefix matches.
+    pub fn doc_prefix_matches(
+        &self,
+        prefix: &str,
+        turkish: bool,
+        limit: usize,
+    ) -> Vec<(String, u32)> {
+        self.doc_word_counts.map_or_else(Vec::new, |counts| {
+            counts.prefix_matches(prefix, turkish, limit)
+        })
     }
 
     /// Returns the maximum static attested surface-word count (`0` when empty or unattached).

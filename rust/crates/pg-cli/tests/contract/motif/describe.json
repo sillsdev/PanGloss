@@ -2726,6 +2726,60 @@
                 "ruleTrace": "with traceDetails false, the JSON rule-trace tree is appended to result only when ruleTrace is true; it is neither built nor sent otherwise. traceDetails true ignores ruleTrace",
                 "verdict": "true answers with the one member verdict: status, analyses, structured, revision and the stop flags of the word, never guessed. Each structured analysis goes back to generate as analysis, with the verdict's revision. It cannot be combined with analyses, traceDetails, ruleTrace or ruleCosts"
               },
+              "predict": {
+                "caps": {
+                  "maxCandidates": 200,
+                  "maxEdits": 0,
+                  "maxStems": 256,
+                  "maxSynthesized": 512
+                },
+                "defaults": {
+                  "includeMetadata": true,
+                  "includePrefixBranches": true,
+                  "includeSupplied": true,
+                  "maxCandidates": 20,
+                  "maxEdits": 0,
+                  "maxStems": 32,
+                  "maxSynthesized": 64
+                },
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "notes": "Read-only live prefix and single-root paradigm prediction backed by root tries, edge-affix prefix chains, Training::Shape, TRNG word_counts, open-doc SurfaceWordCounts, and optional preferredShells/preferredClasses.",
+                "readOnly": true,
+                "request": [
+                  "prefix",
+                  "root",
+                  "maxEdits",
+                  "maxCandidates",
+                  "maxStems",
+                  "maxSynthesized",
+                  "documentId",
+                  "suggestWeights",
+                  "includeSupplied",
+                  "includeMetadata",
+                  "includePrefixBranches",
+                  "preferredShells",
+                  "preferredClasses",
+                  "language",
+                  "grammarId",
+                  "maxWork",
+                  "wordTimeoutMs",
+                  "maxMemMib"
+                ],
+                "response": [
+                  "prefix",
+                  "complete",
+                  "stopReason",
+                  "sources",
+                  "prefixBranches",
+                  "candidates",
+                  "stats"
+                ],
+                "serveOnly": true,
+                "version": 1
+              },
               "screen": {
                 "casePolicies": [
                   "written-then-lower",

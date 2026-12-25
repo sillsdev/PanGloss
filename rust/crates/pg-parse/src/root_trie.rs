@@ -202,6 +202,94 @@ impl RootAllomorphTrie {
         self.nodes.len()
     }
 
+    /// Walks `prefix` forward from the trie root (exact segment match, honoring phonological
+    /// closure and `flat_unifiable`) and collects up to `limit` distinct `(allomorph, entry)` pairs
+    /// from the reached subtrees for which `accept` returns `true`.
+    /// Returns `(matches, complete)` where `complete` is `false` when `limit` or work budget stopped collection.
+    pub fn subtree_at_prefix(
+        &self,
+        grammar: &Grammar,
+        prefix: &Shape,
+        mut accept: impl FnMut(AllomorphId, LexEntryId) -> bool,
+        limit: usize,
+    ) -> (Vec<(AllomorphId, LexEntryId)>, bool) {
+        if limit == 0 {
+            return (Vec::new(), true);
+        }
+        let table_ref = &grammar.char_tables[self.table.0 as usize];
+        let segs = shape_search_segments(prefix, table_ref, self.feat_width);
+        let closure = table_ref.unif_closure_rows();
+        let mut active: Vec<usize> = vec![0];
+        let mut out: Vec<(AllomorphId, LexEntryId)> = Vec::new();
+        let mut push_accepts = |node: usize, out: &mut Vec<(AllomorphId, LexEntryId)>| -> bool {
+            for &(allo, entry) in &self.nodes[node].accepts {
+                if !pg_fst::work::consume() {
+                    return false;
+                }
+                if !accept(allo, entry) || out.contains(&(allo, entry)) {
+                    continue;
+                }
+                if out.len() >= limit {
+                    return false;
+                }
+                out.push((allo, entry));
+            }
+            true
+        };
+        let mut dead_branch = false;
+        for (cd, lanes, _) in &segs {
+            if !pg_fst::work::consume() {
+                return (out, false);
+            }
+            // Collect roots shorter than the full prefix so suffixed forms (e.g. `kolam` -> `kola`+`ma`) still match.
+            for &node in &active {
+                if !push_accepts(node, &mut out) {
+                    return (out, false);
+                }
+            }
+            let mut next = Vec::new();
+            for &node in &active {
+                for edge in &self.nodes[node].edges {
+                    if !pg_fst::work::consume() {
+                        return (out, false);
+                    }
+                    if Self::edge_matches(edge, *cd, lanes, closure) && !next.contains(&edge.target)
+                    {
+                        next.push(edge.target);
+                    }
+                }
+            }
+            if next.is_empty() {
+                dead_branch = true;
+                break;
+            }
+            active = next;
+        }
+        if dead_branch {
+            return (out, true);
+        }
+        let mut stack: Vec<usize> = active.into_iter().rev().collect();
+        let mut visited = vec![false; self.nodes.len()];
+        while let Some(node) = stack.pop() {
+            if visited[node] {
+                continue;
+            }
+            visited[node] = true;
+            if !pg_fst::work::consume() {
+                return (out, false);
+            }
+            if !push_accepts(node, &mut out) {
+                return (out, false);
+            }
+            for edge in self.nodes[node].edges.iter().rev() {
+                if !visited[edge.target] {
+                    stack.push(edge.target);
+                }
+            }
+        }
+        (out, true)
+    }
+
     /// Adds one root allomorph path, grouping edges by `char_def` so shared prefixes share a path; a pattern-derived edge also requires matching `cd_set`/lanes to reuse an edge.
     fn add_path<L: AsRef<[u64]>>(
         &mut self,
@@ -1012,6 +1100,19 @@ impl RootAllomorphIndex {
         shape: &Shape,
     ) -> PrefixRootWalks<'t> {
         self.tries[stratum.0 as usize].prefix_root_walks(grammar, shape)
+    }
+
+    /// Walks `prefix` forward from `stratum`'s trie root and collects up to `limit` distinct
+    /// matching `(allomorph, entry)` pairs in the reached subtrees.
+    pub fn subtree_at_prefix(
+        &self,
+        grammar: &Grammar,
+        stratum: StratumId,
+        prefix: &Shape,
+        accept: impl FnMut(AllomorphId, LexEntryId) -> bool,
+        limit: usize,
+    ) -> (Vec<(AllomorphId, LexEntryId)>, bool) {
+        self.tries[stratum.0 as usize].subtree_at_prefix(grammar, prefix, accept, limit)
     }
 
     /// The per-stratum trie (introspection for reports/tests).
