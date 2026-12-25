@@ -90,6 +90,10 @@ pub struct WordAnalysis<Mpr = pg_grammar_model::model::MprSet> {
     pub supplied_root: Option<SuppliedRoot<Mpr>>,
     /// Runtime supplied payload aligned one-for-one with `morpheme_ids`.
     pub morpheme_roots: Vec<Option<SuppliedRoot<Mpr>>>,
+    /// Replay plan for a compound reading whose non-head carries affixes (#905, #1662).
+    /// Omitted when no non-head in `Word::non_heads()` has affix rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compound_plan: Option<CompoundPlan>,
 }
 
 impl<Mpr> WordAnalysis<Mpr> {
@@ -118,8 +122,43 @@ impl<Mpr> WordAnalysis<Mpr> {
                 .into_iter()
                 .map(|root| root.map(|root| root.try_map_mpr(&mut map)).transpose())
                 .collect::<Result<_, E>>()?,
+            compound_plan: self.compound_plan,
         })
     }
+}
+
+/// Replay plan for a compound reading whose non-head carries affixes (#905, #1662).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CompoundPlan {
+    /// Head-side trail slots in outermost-first (analysis) order.
+    /// `Some(id)` names an `MRuleId` (`AffixProcess`, `Realizational`, or `Compounding`);
+    /// `None` is a wildcard compounding slot. Each compounding slot consumes the next
+    /// entry from `non_heads` in LIFO order (matching `Word::non_head_app_index`).
+    pub head_rules: Vec<Option<u32>>,
+    /// Every entry of `Word::non_heads()` in push order (0..len).
+    /// Bare non-heads inside a mixed nested compound carry `rules: []`.
+    pub non_heads: Vec<NonHeadPlan>,
+}
+
+/// One non-head member inside a [`CompoundPlan`].
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NonHeadPlan {
+    /// Root allomorph ordinal (`AllomorphOwner::Root`) for the non-head.
+    pub root_allomorph_id: u32,
+    /// Non-head affix steps in outermost-first (analysis) order, excluding the trailing
+    /// compounding rule appended by `guided_synth`.
+    pub rules: Vec<NonHeadRule>,
+}
+
+/// One affix rule step on a [`NonHeadPlan`].
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NonHeadRule {
+    pub rule_id: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allomorph_id: Option<u32>,
 }
 
 /// Dense ids of the lexical-pattern root allomorph and its owning morpheme behind a guessed root.

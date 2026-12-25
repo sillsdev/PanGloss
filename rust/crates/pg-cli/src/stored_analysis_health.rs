@@ -820,6 +820,7 @@ fn resolve_analysis(
                 provenance: AnalysisProvenance::Grammar,
                 supplied_root: None,
                 morpheme_roots: vec![None; resolved.len()],
+                compound_plan: None,
             })
         })
         .collect()

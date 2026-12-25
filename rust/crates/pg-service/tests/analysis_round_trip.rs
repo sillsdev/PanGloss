@@ -100,12 +100,12 @@ fn cause(
     analysis: &Value,
     words: &[&str],
 ) -> &'static str {
+    if words.is_empty() {
+        return "generated-nothing";
+    }
     let length = nfd(word).chars().count();
     if holds_a_morpheme_twice(analysis) && words.iter().all(|w| nfd(w).chars().count() < length) {
         return "repeated-morpheme";
-    }
-    if words.is_empty() {
-        return "generated-nothing";
     }
     let bare = without_boundaries(grammar, word);
     if words.iter().any(|w| without_boundaries(grammar, w) == bare) {

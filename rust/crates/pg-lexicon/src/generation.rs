@@ -170,6 +170,10 @@ impl SuppliedLexiconRuntime {
                 "head provenance disagrees with the canonical root authority",
             ));
         }
+        if let Some(plan) = &analysis.compound_plan {
+            pg_parse::morpher::validate_compound_plan(&self.grammar, &analysis, plan)
+                .map_err(|msg| error("invalid_analysis", msg))?;
+        }
         analysis.supplied_root = head.clone();
         let (words, stop) = self
             .morpher(snapshot)

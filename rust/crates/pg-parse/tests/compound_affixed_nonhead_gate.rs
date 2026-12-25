@@ -980,3 +980,230 @@ fn a_non_head_root_with_a_null_or_substituting_affix_still_answers_to_its_stem_n
         "valid subsumed non-head root should pass stem-name check: {good_sub_ids:?}"
     );
 }
+
+fn assert_round_trips(m: &Morpher, word: &str, expect_plan: bool) {
+    let outcome = m.parse_word_opts(word, &ParseOptions::default());
+    assert!(!outcome.structured.is_empty(), "{word} did not parse");
+    for (idx, wa) in outcome.structured.iter().enumerate() {
+        assert_eq!(
+            wa.compound_plan.is_some(),
+            expect_plan,
+            "{word}[{idx}] compound_plan presence mismatch: {:?}",
+            wa.compound_plan
+        );
+        let generated = m.generate_words_from_analysis(wa);
+        assert_eq!(
+            generated,
+            vec![word.to_string()],
+            "untraced round-trip for {word}[{idx}] ({:?})",
+            outcome.analyses[idx]
+        );
+        let sink = TreeTraceSink::new();
+        let traced = m
+            .generate_words_from_analysis_traced(wa, &sink)
+            .unwrap_or_else(|err| panic!("traced round-trip failed for {word}[{idx}]: {err}"));
+        assert_eq!(
+            traced.incomplete_reason, None,
+            "traced round-trip incomplete for {word}[{idx}]"
+        );
+        assert_eq!(
+            traced.surfaces,
+            vec![word.to_string()],
+            "traced round-trip for {word}[{idx}] ({:?})",
+            outcome.analyses[idx]
+        );
+    }
+}
+
+#[test]
+fn all_six_inflect_before_compounds_round_trip_untraced_and_traced() {
+    let on = morpher(load(&grammar_xml("grammar.xml", INFLECT)).expect("load"));
+    for word in SIX {
+        assert_round_trips(&on, word, true);
+    }
+    // Bare non-head compounds still omit `compound_plan` and round-trip identically.
+    for word in ["mkal-tum", "nsop-tum"] {
+        assert_round_trips(&on, word, false);
+    }
+}
+
+#[test]
+fn multi_affix_derived_non_head_round_trips() {
+    let on = morpher(load(&grammar_xml("grammar-derive.xml", DERIVE)).expect("load"));
+    assert_round_trips(&on, "mkal-optum", true);
+}
+
+#[test]
+fn genitive_first_member_compounds_round_trip_with_stem_name_allomorph() {
+    let on = morpher(load(&grammar_xml("grammar-genitive.xml", INFLECT)).expect("load"));
+    for word in ["balstok", "balstoki", "vornartok"] {
+        assert_round_trips(&on, word, true);
+    }
+}
+
+#[test]
+fn nested_mixed_and_both_affixed_compounds_round_trip() {
+    let mut g = load(&grammar_xml("grammar.xml", INFLECT)).expect("load");
+    g.max_stem_count = 3;
+    for rule in &mut g.mrules {
+        if let MorphRuleDef::Compounding(def) = rule {
+            def.max_apps = 2;
+        }
+    }
+    let on = morpher(g);
+    // Mixed: inner non-head `tum` is bare, outer non-head `mtum` is affixed.
+    assert_round_trips(&on, "mkal-tum-mtum", true);
+    // Mixed reversed: inner non-head `mtum` is affixed, outer non-head `tum` is bare.
+    assert_round_trips(&on, "mkal-mtum-tum", true);
+    // Both non-heads affixed.
+    assert_round_trips(&on, "mkal-mtum-mtum", true);
+    assert_round_trips(&on, "mkal-mtum-nsop", true);
+}
+
+#[test]
+fn shared_affix_rule_on_head_and_non_head_round_trips() {
+    // Put `rcA` on both head and non-head so `morpheme_ids` deduplicates `CMPA`.
+    let xml = grammar_xml("grammar.xml", INFLECT).replace(
+        r#"<Slot morphologicalRules="rA rB"><Name>NC</Name></Slot>"#,
+        r#"<Slot morphologicalRules="rA rB rcA"><Name>NC</Name></Slot>"#,
+    );
+    let on = morpher(load(&xml).expect("load"));
+    let word = "mkal-mtum";
+    let outcome = on.parse_word_opts(word, &ParseOptions::default());
+    assert!(
+        outcome.structured.len() >= 2,
+        "expected both rA and rcA readings on head, got {:?}",
+        outcome.analyses
+    );
+    let shared_idx = outcome
+        .analyses
+        .iter()
+        .position(|(m, _)| m.starts_with("CMPA+"))
+        .unwrap_or_else(|| {
+            panic!(
+                "no shared CMPA head+non-head reading in {:?}",
+                outcome.analyses
+            )
+        });
+    let wa = &outcome.structured[shared_idx];
+    assert!(wa.compound_plan.is_some());
+    assert_eq!(on.generate_words_from_analysis(wa), vec![word.to_string()]);
+    let sink = TreeTraceSink::new();
+    let traced = on
+        .generate_words_from_analysis_traced(wa, &sink)
+        .expect("traced shared affix");
+    assert_eq!(traced.surfaces, vec![word.to_string()]);
+}
+
+#[test]
+fn compound_plan_serde_is_backwards_compatible() {
+    let on = morpher(load(&grammar_xml("grammar.xml", INFLECT)).expect("load"));
+
+    let bare = &on
+        .parse_word_opts("mkal-tum", &ParseOptions::default())
+        .structured[0];
+    assert!(bare.compound_plan.is_none());
+    let bare_json = serde_json::to_value(bare).expect("serialize bare");
+    assert!(bare_json.get("compoundPlan").is_none());
+    let bare_back: pg_parse::WordAnalysis =
+        serde_json::from_value(bare_json).expect("deserialize legacy without compoundPlan");
+    assert!(bare_back.compound_plan.is_none());
+
+    let affixed = &on
+        .parse_word_opts("mkal-mtum", &ParseOptions::default())
+        .structured[0];
+    assert!(affixed.compound_plan.is_some());
+    let affixed_json = serde_json::to_value(affixed).expect("serialize affixed");
+    assert!(affixed_json.get("compoundPlan").is_some());
+    let affixed_back: pg_parse::WordAnalysis =
+        serde_json::from_value(affixed_json).expect("deserialize with compoundPlan");
+    assert_eq!(affixed_back.compound_plan, affixed.compound_plan);
+    assert_eq!(
+        on.generate_words_from_analysis(&affixed_back),
+        vec!["mkal-mtum".to_string()]
+    );
+}
+
+#[test]
+fn malformed_compound_plan_fails_safely_without_panicking() {
+    let g = load(&grammar_xml("grammar.xml", INFLECT)).expect("load");
+    let affix_allo = g
+        .allomorph_owners
+        .iter()
+        .position(|o| matches!(o, pg_grammar::model::AllomorphOwner::Affix(_, _)))
+        .expect("affix allomorph") as u32;
+    let compound_rule = g
+        .mrules
+        .iter()
+        .position(|r| matches!(r, MorphRuleDef::Compounding(_)))
+        .expect("compound rule") as u32;
+    let other_affix_allo = g
+        .allomorph_owners
+        .iter()
+        .enumerate()
+        .find_map(|(i, o)| match o {
+            pg_grammar::model::AllomorphOwner::Affix(id, _)
+                if matches!(g.mrules[id.0 as usize], MorphRuleDef::AffixProcess(_)) =>
+            {
+                Some((i as u32, id.0))
+            }
+            _ => None,
+        })
+        .expect("affix allomorph pair");
+
+    let on = morpher(g);
+    let base = on
+        .parse_word_opts("mkal-mtum", &ParseOptions::default())
+        .structured[0]
+        .clone();
+    let valid_plan = base.compound_plan.clone().expect("valid compound plan");
+
+    let mut bad_plans = Vec::new();
+    // 1. Empty non_heads
+    let mut p = valid_plan.clone();
+    p.non_heads.clear();
+    bad_plans.push(p);
+    // 2. Out-of-range non-head root_allomorph_id
+    let mut p = valid_plan.clone();
+    p.non_heads[0].root_allomorph_id = 999_999;
+    bad_plans.push(p);
+    // 3. Non-root owner for root_allomorph_id
+    let mut p = valid_plan.clone();
+    p.non_heads[0].root_allomorph_id = affix_allo;
+    bad_plans.push(p);
+    // 4. Out-of-range non-head rule_id
+    let mut p = valid_plan.clone();
+    p.non_heads[0].rules[0].rule_id = 999_999;
+    bad_plans.push(p);
+    // 5. Non-affix rule_id on non-head
+    let mut p = valid_plan.clone();
+    p.non_heads[0].rules[0].rule_id = compound_rule;
+    bad_plans.push(p);
+    // 6. Wrong owner for non-head rule allomorph_id
+    let mut p = valid_plan.clone();
+    p.non_heads[0].rules[0].rule_id = other_affix_allo.1;
+    p.non_heads[0].rules[0].allomorph_id = Some(other_affix_allo.0.wrapping_add(1));
+    bad_plans.push(p);
+    // 7. Out-of-range head rule
+    let mut p = valid_plan.clone();
+    p.head_rules.push(Some(999_999));
+    bad_plans.push(p);
+    // 8. Mismatched compounding-slot count
+    let mut p = valid_plan;
+    p.head_rules.push(None);
+    bad_plans.push(p);
+
+    for (idx, bad) in bad_plans.into_iter().enumerate() {
+        let mut wa = base.clone();
+        wa.compound_plan = Some(bad);
+        assert!(
+            on.generate_words_from_analysis(&wa).is_empty(),
+            "bad plan #{idx} should yield empty words"
+        );
+        let sink = TreeTraceSink::new();
+        assert!(
+            on.generate_words_from_analysis_traced(&wa, &sink).is_err(),
+            "bad plan #{idx} should return Err from traced generation"
+        );
+    }
+}

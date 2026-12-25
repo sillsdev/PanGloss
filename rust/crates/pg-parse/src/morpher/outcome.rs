@@ -292,6 +292,65 @@ impl Morpher {
                     _ => None,
                 })
                 .collect(),
+            compound_plan: self.compound_plan(w),
         }
+    }
+
+    /// Captures head and per-member affix trails when any non-head has `AffixProcess` rules and all are grammar roots (#905, #1662).
+    fn compound_plan(&self, w: &Word) -> Option<crate::CompoundPlan> {
+        let non_heads = w.non_heads();
+        if non_heads.is_empty() {
+            return None;
+        }
+        let mut has_affix = false;
+        let mut built_non_heads = Vec::with_capacity(non_heads.len());
+        for nh in non_heads {
+            let root_allo = nh.root_allomorph?;
+            if root_allo == AllomorphId::GUESSED {
+                return None;
+            }
+            let mut rules = Vec::new();
+            for (rule, allo) in nh.trail.rules().into_iter().zip(nh.trail.allomorphs()) {
+                let rid = rule?;
+                match &self.g.mrules[rid.0 as usize] {
+                    MorphRuleDef::AffixProcess(_) => {
+                        has_affix = true;
+                        rules.push(crate::NonHeadRule {
+                            rule_id: rid.0,
+                            allomorph_id: allo.map(|a| a.0),
+                        });
+                    }
+                    MorphRuleDef::Compounding(_) => {}
+                    MorphRuleDef::Realizational(_) => return None,
+                }
+            }
+            built_non_heads.push(crate::NonHeadPlan {
+                root_allomorph_id: root_allo.0,
+                rules,
+            });
+        }
+        if !has_affix {
+            return None;
+        }
+        let head_rules: Vec<Option<u32>> = w
+            .trail
+            .rules()
+            .into_iter()
+            .map(|r| r.map(|id| id.0))
+            .collect();
+        let compounding_slots = head_rules
+            .iter()
+            .filter(|slot| match slot {
+                None => true,
+                Some(r) => matches!(self.g.mrules[*r as usize], MorphRuleDef::Compounding(_)),
+            })
+            .count();
+        if compounding_slots != built_non_heads.len() {
+            return None;
+        }
+        Some(crate::CompoundPlan {
+            head_rules,
+            non_heads: built_non_heads,
+        })
     }
 }

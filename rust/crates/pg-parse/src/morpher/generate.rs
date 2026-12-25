@@ -21,10 +21,11 @@ struct SeedRun {
 }
 
 /// Words of a traced pass: each plain spelling with the spellings the trace shows for it.
-type TracedWords = std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
+pub(super) type TracedWords =
+    std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
 
 /// The deadline, cancel, and shared parse-back step budget of one generation from an analysis.
-struct AnalysisStop {
+pub(super) struct AnalysisStop {
     clock: pg_fst::work::WorkBudget,
     cancel: Option<pg_fst::work::CancelFlag>,
     parse_back_remaining: Cell<usize>,
@@ -45,7 +46,7 @@ impl AnalysisStop {
         }
     }
 
-    fn reached(&self) -> Option<TracedStopReason> {
+    pub(super) fn reached(&self) -> Option<TracedStopReason> {
         if self.clock.stopped() {
             if self.clock.cancelled() {
                 Some(TracedStopReason::Cancelled)
@@ -245,7 +246,7 @@ pub(super) fn generation_seed_product(
 }
 
 /// Queues `id` on a generation seed. A realizational rule applies only with a place of its own in the trail and its own features.
-fn queue_rule(g: &Grammar, seed: &mut Word, id: MRuleId, queueing: Queueing) {
+pub(super) fn queue_rule(g: &Grammar, seed: &mut Word, id: MRuleId, queueing: Queueing) {
     let MorphRuleDef::Realizational(rule) = &g.mrules[id.0 as usize] else {
         seed.morphological_rule_unapplied(false, Some(id));
         return;
@@ -503,6 +504,10 @@ impl Morpher {
         if wa.root_morpheme_index < 0 || wa.root_morpheme_index as usize >= wa.morpheme_ids.len() {
             return;
         }
+        if let Some(plan) = &wa.compound_plan {
+            self.generate_compound_plan(wa, plan, stop, words, cut);
+            return;
+        }
         let root_idx = wa.root_morpheme_index as usize;
         // The earlier order goes first and alone, so a stop in the second takes none of its words.
         self.walk_orders(wa, root_idx, Queueing::Earlier, stop, words, cut);
@@ -657,7 +662,7 @@ impl Morpher {
     }
 
     /// One seed's synthesis under the generation cap and the request's `stop`.
-    fn synthesize_until(
+    pub(super) fn synthesize_until(
         &self,
         seed: Word,
         stop: &AnalysisStop,
@@ -698,6 +703,9 @@ impl Morpher {
             || wa.root_morpheme_index as usize >= wa.morpheme_ids.len()
         {
             return Err("stored analysis has no valid root morpheme".to_string());
+        }
+        if let Some(plan) = &wa.compound_plan {
+            return self.generate_compound_plan_traced(wa, plan, trace);
         }
         let g = self.g.as_ref();
         let root_idx = wa.root_morpheme_index as usize;
@@ -891,7 +899,10 @@ impl Morpher {
     }
 
     /// Seeds a `Word` on a runtime-supplied root (a `GUESSED` sentinel morph); `None` if segmentation fails, which callers treat as contributing nothing.
-    fn supplied_root_seed(&self, data: pg_rules::word::SuppliedRootData) -> Option<Word> {
+    pub(super) fn supplied_root_seed(
+        &self,
+        data: pg_rules::word::SuppliedRootData,
+    ) -> Option<Word> {
         let g = self.g.as_ref();
         let table = &g.char_tables[g.strata[data.stratum.0 as usize].table.0 as usize];
         let shape = segment_with_features(g, table, &data.lexical_spelling).ok()?;
@@ -933,7 +944,7 @@ impl Morpher {
         }
     }
 
-    fn collect_valid_traced_surfaces(
+    pub(super) fn collect_valid_traced_surfaces(
         &self,
         generated: Vec<Word>,
         trace: &TreeTraceSink,
@@ -1004,7 +1015,11 @@ impl Morpher {
     }
 
     /// `Self::build_root_seed` for an `AllomorphId` already known to be a root allomorph, resolved via `Grammar::allomorph_owners`.
-    fn build_allomorph_seed(&self, allo_id: AllomorphId, real_fs: FeatureStruct) -> Word {
+    pub(super) fn build_allomorph_seed(
+        &self,
+        allo_id: AllomorphId,
+        real_fs: FeatureStruct,
+    ) -> Word {
         let g = self.g.as_ref();
         let AllomorphOwner::Root(le, idx) = g.allomorph_owners[allo_id.0 as usize] else {
             unreachable!(

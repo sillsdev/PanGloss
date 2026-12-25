@@ -62,6 +62,7 @@ fn analysis(occurrences: Vec<MorphOccurrence>, guessed_string: Option<&str>) -> 
         },
         supplied_root: None,
         morpheme_roots: Vec::new(),
+        compound_plan: None,
     }
 }
 
