@@ -300,3 +300,95 @@ fn refuses_invalid_toml_shapes_language_mismatch_and_bad_edits() {
     let empty_edits = patch_word_lists(Some(valid), None, &[]).unwrap_err();
     assert_eq!(empty_edits.code, ErrorCode::BadRequest);
 }
+
+#[test]
+fn handles_next_line_commas_multiline_strings_and_comment_before_comma() {
+    let next_line_comma = "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = [\n  \"a\"\n  ,\n  \"b\",\n]\nignored = []\n";
+    let out = patch_word_lists(
+        Some(next_line_comma),
+        None,
+        &[remove(WordListName::Accepted, &["a"])],
+    )
+    .unwrap();
+    assert_eq!(out.document.accepted, ["b"]);
+    assert_eq!(
+        out.text,
+        "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = [\n  \"b\",\n]\nignored = []\n"
+    );
+
+    let comment_before_comma = "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = [\n  \"a\" # keep\n  ,\n  \"b\",\n]\nignored = []\n";
+    let out_comment = patch_word_lists(
+        Some(comment_before_comma),
+        None,
+        &[remove(WordListName::Accepted, &["a"])],
+    )
+    .unwrap();
+    assert_eq!(out_comment.document.accepted, ["b"]);
+    assert!(out_comment.text.contains("# keep"), "{}", out_comment.text);
+
+    let add_after_next_line_comma = "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = [\n  \"a\"\n  ,\n]\nignored = []\n";
+    let out_add = patch_word_lists(
+        Some(add_after_next_line_comma),
+        None,
+        &[add(WordListName::Accepted, &["b"])],
+    )
+    .unwrap();
+    assert_eq!(out_add.document.accepted, ["a", "b"]);
+
+    let multiline_str = "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = [\n  \"\"\"\nalpha\"\"\",\n]\nignored = []\n";
+    let out_multi = patch_word_lists(
+        Some(multiline_str),
+        None,
+        &[remove(WordListName::Accepted, &["alpha"])],
+    )
+    .unwrap();
+    assert!(out_multi.document.accepted.is_empty());
+    assert_eq!(
+        out_multi.text,
+        "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = []\nignored = []\n"
+    );
+
+    let multiline_str_kept = "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = [\n  \"\"\"\nalpha\"\"\",\n  \"beta\",\n]\nignored = []\n";
+    let out_multi_kept = patch_word_lists(
+        Some(multiline_str_kept),
+        None,
+        &[remove(WordListName::Accepted, &["alpha"])],
+    )
+    .unwrap();
+    assert_eq!(out_multi_kept.document.accepted, ["beta"]);
+}
+
+#[test]
+fn remove_last_on_multi_item_line_without_trailing_comma_and_add_at_end() {
+    let two_items = "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = [\n  \"a\", \"b\"\n]\nignored = []\n";
+    let out = patch_word_lists(
+        Some(two_items),
+        None,
+        &[
+            remove(WordListName::Accepted, &["b"]),
+            add(WordListName::Accepted, &["c"]),
+        ],
+    )
+    .unwrap();
+    assert_eq!(out.document.accepted, ["a", "c"]);
+    assert_eq!(
+        out.text,
+        "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = [\n  \"a\",\n  \"c\",\n]\nignored = []\n"
+    );
+
+    let three_items = "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = [\n  \"a\", \"b\", \"c\"\n]\nignored = []\n";
+    let out3 = patch_word_lists(
+        Some(three_items),
+        None,
+        &[
+            remove(WordListName::Accepted, &["c"]),
+            add(WordListName::Accepted, &["d"]),
+        ],
+    )
+    .unwrap();
+    assert_eq!(out3.document.accepted, ["a", "b", "d"]);
+    assert_eq!(
+        out3.text,
+        "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = [\n  \"a\", \"b\",\n  \"d\",\n]\nignored = []\n"
+    );
+}

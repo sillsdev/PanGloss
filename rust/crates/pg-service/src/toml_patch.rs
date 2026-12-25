@@ -117,7 +117,10 @@ pub(crate) fn apply_edits(text: &str, edits: &[SpanEdit]) -> Result<String, Erro
 
 /// Returns `(line_start, line_end_after_eol)` for the line containing byte `offset`.
 pub(crate) fn line_bounds(text: &str, offset: usize) -> (usize, usize) {
-    let clamped = offset.min(text.len());
+    let mut clamped = offset.min(text.len());
+    while !text.is_char_boundary(clamped) {
+        clamped -= 1;
+    }
     let start = text[..clamped].rfind('\n').map_or(0, |idx| idx + 1);
     let end = text[clamped..]
         .find('\n')
@@ -281,7 +284,7 @@ impl ParsedToml {
                     let open = event.span().start();
                     cursor.idx += 1;
                     let (path, _) = cursor.read_key_path()?;
-                    cursor.skip_trivia();
+                    cursor.skip_inline_ws();
                     let close_kind = if is_array_table {
                         EventKind::ArrayTableClose
                     } else {
@@ -331,12 +334,6 @@ impl ParsedToml {
             entries,
             comments,
         })
-    }
-
-    pub(crate) fn has_comment_in(&self, start: usize, end: usize) -> bool {
-        self.comments
-            .iter()
-            .any(|c| c.start() >= start && c.end() <= end)
     }
 }
 
@@ -556,11 +553,14 @@ pub(crate) fn plan_string_array_edits(
     item_keys: &[String],
     remove_indices: &BTreeSet<usize>,
     inserts: &[(String, String)],
-    has_comments: bool,
+    comments: &[Span],
 ) -> Vec<SpanEdit> {
     if remove_indices.is_empty() && inserts.is_empty() {
         return Vec::new();
     }
+    let has_comments = comments
+        .iter()
+        .any(|c| c.start() > open && c.end() <= close);
     let surviving: Vec<usize> = (0..elements.len())
         .filter(|i| !remove_indices.contains(i))
         .collect();
@@ -660,18 +660,40 @@ pub(crate) fn plan_string_array_edits(
         .unwrap_or(&default_item_indent);
 
     let mut edits = Vec::new();
+    let mut removed_comma_of: BTreeSet<usize> = BTreeSet::new();
 
     // 1. Removals.
     for &idx in remove_indices {
         let elem = &elements[idx];
         let span = elem.value.span();
         let end_after_comma = elem.comma_span.map_or(span.end(), |c| c.end());
-        let (ls, le) = line_bounds(text, span.start());
+        let (ls, _) = line_bounds(text, span.start());
+        let (_, le) = line_bounds(text, end_after_comma);
         let shares_bracket = (ls <= open && open < le) || (ls <= close && close < le);
         let leading_only_ws = is_horizontal_ws(&text[ls..span.start()]);
         let tail_empty = is_line_tail_empty(&text[end_after_comma..le]);
+        let has_comment_before_comma = elem.comma_span.is_some_and(|cs| {
+            comments
+                .iter()
+                .any(|c| c.start() >= span.end() && c.end() <= cs.start())
+        });
 
-        if leading_only_ws && tail_empty && !shares_bracket {
+        if has_comment_before_comma {
+            edits.push(SpanEdit::delete(span.start(), span.end()));
+            if let Some(cs) = elem.comma_span {
+                let (cls, cle) = line_bounds(text, cs.start());
+                let comma_shares_bracket =
+                    (cls <= open && open < cle) || (cls <= close && close < cle);
+                if is_horizontal_ws(&text[cls..cs.start()])
+                    && is_line_tail_empty(&text[cs.end()..cle])
+                    && !comma_shares_bracket
+                {
+                    edits.push(SpanEdit::delete(cls, cle));
+                } else {
+                    edits.push(SpanEdit::delete(cs.start(), cs.end()));
+                }
+            }
+        } else if leading_only_ws && tail_empty && !shares_bracket {
             edits.push(SpanEdit::delete(ls, le));
         } else if elem.comma_span.is_none()
             && idx > 0
@@ -682,15 +704,17 @@ pub(crate) fn plan_string_array_edits(
             // Last element on the same line as a surviving previous element without trailing comma.
             let prev_end = elements[idx - 1].value.span().end();
             edits.push(SpanEdit::delete(prev_end, span.end()));
+            removed_comma_of.insert(idx - 1);
         } else {
             let mut del_end = end_after_comma;
-            let rest = &text[del_end..le.min(close)];
+            let limit = le.min(close);
+            let rest = &text[del_end..limit];
             let ws_len = rest
                 .bytes()
                 .take_while(|b| *b == b' ' || *b == b'\t')
                 .count();
             // Drop trailing horizontal whitespace only when followed by another token or comment.
-            if ws_len > 0 && del_end + ws_len < le.min(close) {
+            if ws_len > 0 && del_end + ws_len < limit {
                 del_end += ws_len;
             }
             edits.push(SpanEdit::delete(span.start(), del_end));
@@ -735,10 +759,11 @@ pub(crate) fn plan_string_array_edits(
         if let Some(&last_idx) = surviving.last() {
             let last = &elements[last_idx];
             let lspan = last.value.span();
-            if last.comma_span.is_none() {
+            let last_end = last.comma_span.map_or(lspan.end(), |c| c.end());
+            if last.comma_span.is_none() || removed_comma_of.contains(&last_idx) {
                 edits.push(SpanEdit::insert(lspan.end(), ","));
             }
-            let (_, lle) = line_bounds(text, lspan.end());
+            let (_, lle) = line_bounds(text, last_end);
             if close < lle {
                 edits.push(SpanEdit::insert(
                     close,

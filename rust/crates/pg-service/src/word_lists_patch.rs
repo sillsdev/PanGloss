@@ -175,7 +175,7 @@ pub(crate) fn patch_word_lists(
             ignored.iter().map(String::as_str),
         )?;
         let text = doc.to_file_text();
-        let verified = verify_round_trip(&text, &accepted, &ignored)?;
+        let verified = verify_round_trip(&text, lang, &accepted, &ignored)?;
         return Ok(PatchedWordLists {
             document: verified,
             text,
@@ -270,7 +270,6 @@ pub(crate) fn patch_word_lists(
             }
             item_keys.push(key_nfd);
         }
-        let has_comments = parsed.has_comment_in(*open + 1, *close);
         span_edits.extend(plan_string_array_edits(
             body,
             eol,
@@ -280,13 +279,18 @@ pub(crate) fn patch_word_lists(
             &item_keys,
             &remove_indices,
             &inserts,
-            has_comments,
+            &parsed.comments,
         ));
     }
 
     let patched_body = apply_edits(body, &span_edits)?;
     let patched_text = restore_bom(has_bom, patched_body);
-    let verified = verify_round_trip(&patched_text, &target_accepted, &target_ignored)?;
+    let verified = verify_round_trip(
+        &patched_text,
+        &initial.language,
+        &target_accepted,
+        &target_ignored,
+    )?;
     let document_changed = patched_text != raw_text;
 
     Ok(PatchedWordLists {
@@ -298,16 +302,20 @@ pub(crate) fn patch_word_lists(
 
 fn verify_round_trip(
     text: &str,
+    expected_language: &str,
     expected_accepted: &BTreeSet<String>,
     expected_ignored: &BTreeSet<String>,
 ) -> Result<WordListsDocument, ErrorBody> {
     let parsed = WordListsDocument::from_text(text)?;
     let got_accepted: BTreeSet<String> = parsed.accepted.iter().cloned().collect();
     let got_ignored: BTreeSet<String> = parsed.ignored.iter().cloned().collect();
-    if got_accepted != *expected_accepted || got_ignored != *expected_ignored {
+    if parsed.language != expected_language
+        || got_accepted != *expected_accepted
+        || got_ignored != *expected_ignored
+    {
         return Err(ErrorBody::new(
             ErrorCode::Internal,
-            "word lists patch round-trip verification failed: output did not match expected sets",
+            "word lists patch round-trip verification failed: output did not match expected document",
         ));
     }
     Ok(parsed)
