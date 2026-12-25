@@ -259,6 +259,18 @@ impl<'a> SignalStore<'a> {
         })
     }
 
+    /// Returns up to `limit` static attested `(word, count, edits)` edit-1 prefix matches (exact first).
+    pub fn attested_prefix_matches_edit1(
+        &self,
+        prefix: &str,
+        turkish: bool,
+        limit: usize,
+    ) -> Vec<(String, u32, u8)> {
+        self.attested_word_counts.map_or_else(Vec::new, |counts| {
+            counts.prefix_matches_edit1(prefix, turkish, limit)
+        })
+    }
+
     /// Returns up to `limit` open-document `(word, count)` prefix matches.
     pub fn doc_prefix_matches(
         &self,
@@ -268,6 +280,18 @@ impl<'a> SignalStore<'a> {
     ) -> Vec<(String, u32)> {
         self.doc_word_counts.map_or_else(Vec::new, |counts| {
             counts.prefix_matches(prefix, turkish, limit)
+        })
+    }
+
+    /// Returns up to `limit` open-document `(word, count, edits)` edit-1 prefix matches (exact first).
+    pub fn doc_prefix_matches_edit1(
+        &self,
+        prefix: &str,
+        turkish: bool,
+        limit: usize,
+    ) -> Vec<(String, u32, u8)> {
+        self.doc_word_counts.map_or_else(Vec::new, |counts| {
+            counts.prefix_matches_edit1(prefix, turkish, limit)
         })
     }
 

@@ -1066,6 +1066,42 @@ impl Morpher {
         surface::to_plain_string(self.surface_table(), &w.shape, false)
     }
 
+    /// Applies `stratum`'s ordered phonological rules to `surface_nfd` under `budget`, returning plain surface text when complete.
+    pub fn apply_phonological_stratum_bounded(
+        &self,
+        stratum: StratumId,
+        surface_nfd: &str,
+        mpr: &MprSet,
+        budget: &SynthesisBudget,
+    ) -> Option<String> {
+        let g = self.g.as_ref();
+        let sd = g.strata.get(stratum.0 as usize)?;
+        if sd.prules.is_empty() {
+            return None;
+        }
+        let table = &g.char_tables[sd.table.0 as usize];
+        let shape = segment_with_features(g, table, surface_nfd).ok()?;
+        let mut word = Word::new(shape, stratum);
+        word.mpr = mpr.clone();
+        let sink = NoopSink;
+        let outcome =
+            pg_rules::stratum::phonological_stratum::synthesize_phonological_stratum_traced(
+                g,
+                stratum,
+                word,
+                &self.cache,
+                &budget.work,
+                None,
+                &sink,
+                TraceHandle::DUMMY,
+            );
+        if outcome.capped || outcome.timed_out {
+            return None;
+        }
+        let out = outcome.output?;
+        Some(surface::to_plain_string(table, &out.shape, false))
+    }
+
     /// Synthesizes one official `(entry, allo_idx)` root with `rules` queued outermost-first under `budget`, returning valid rendered surface strings.
     pub fn synthesize_official_root_bounded(
         &self,

@@ -22,6 +22,8 @@ pub enum MatchedStem {
         dense_class: Option<u32>,
         root_freq: u64,
         preferred_rank: usize,
+        edits: u8,
+        edit_cost_units: u64,
         meta: PredictRootMeta,
     },
     Supplied {
@@ -29,6 +31,8 @@ pub enum MatchedStem {
         stem_class: Option<String>,
         dense_class: Option<u32>,
         preferred_rank: usize,
+        edits: u8,
+        edit_cost_units: u64,
         meta: PredictRootMeta,
     },
 }
@@ -80,12 +84,31 @@ impl MatchedStem {
         }
     }
 
-    pub fn sort_key(&self) -> (usize, std::cmp::Reverse<u64>, bool, &str) {
+    pub fn edits(&self) -> u8 {
+        match self {
+            Self::Official { edits, .. } | Self::Supplied { edits, .. } => *edits,
+        }
+    }
+
+    pub fn edit_cost_units(&self) -> u64 {
+        match self {
+            Self::Official {
+                edit_cost_units, ..
+            }
+            | Self::Supplied {
+                edit_cost_units, ..
+            } => *edit_cost_units,
+        }
+    }
+
+    pub fn sort_key(&self) -> (u8, u64, usize, std::cmp::Reverse<u64>, bool, &str) {
         let key = match self {
             Self::Official { meta, .. } => meta.entry_guid.as_deref().unwrap_or(""),
             Self::Supplied { data, .. } => data.entry_id.as_str(),
         };
         (
+            self.edits(),
+            self.edit_cost_units(),
             self.preferred_rank(),
             std::cmp::Reverse(self.root_freq()),
             self.is_supplied(),

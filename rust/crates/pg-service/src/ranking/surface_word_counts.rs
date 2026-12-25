@@ -54,6 +54,69 @@ pub(crate) fn fold_nfc(text: &str, turkish: bool) -> String {
     }
 }
 
+/// Returns `Some(0)` for an exact prefix, `Some(1)` for one Damerau-Levenshtein prefix edit (sub/del/ins/trans), or `None`.
+pub(crate) fn prefix_edit_distance_le1_units(p: &[&str], w: &[&str]) -> Option<u8> {
+    if w.len() + 1 < p.len() {
+        return None;
+    }
+    let mut i = 0;
+    while i < p.len() && i < w.len() && p[i] == w[i] {
+        i += 1;
+    }
+    if i == p.len() {
+        return Some(0);
+    }
+    if i == w.len() {
+        return (i + 1 == p.len()).then_some(1);
+    }
+    if w[i + 1..].starts_with(&p[i + 1..])
+        || w[i..].starts_with(&p[i + 1..])
+        || w[i + 1..].starts_with(&p[i..])
+    {
+        return Some(1);
+    }
+    if i + 1 < p.len()
+        && i + 1 < w.len()
+        && p[i] == w[i + 1]
+        && p[i + 1] == w[i]
+        && w[i + 2..].starts_with(&p[i + 2..])
+    {
+        return Some(1);
+    }
+    None
+}
+
+fn prefix_edit_distance_le1_bytes(p: &[u8], w: &[u8]) -> Option<u8> {
+    if w.len() + 1 < p.len() {
+        return None;
+    }
+    let mut i = 0;
+    while i < p.len() && i < w.len() && p[i] == w[i] {
+        i += 1;
+    }
+    if i == p.len() {
+        return Some(0);
+    }
+    if i == w.len() {
+        return (i + 1 == p.len()).then_some(1);
+    }
+    if w[i + 1..].starts_with(&p[i + 1..])
+        || w[i..].starts_with(&p[i + 1..])
+        || w[i + 1..].starts_with(&p[i..])
+    {
+        return Some(1);
+    }
+    if i + 1 < p.len()
+        && i + 1 < w.len()
+        && p[i] == w[i + 1]
+        && p[i + 1] == w[i]
+        && w[i + 2..].starts_with(&p[i + 2..])
+    {
+        return Some(1);
+    }
+    None
+}
+
 /// Compact NFC word-count table with sparse lowercase fallback and sorted NFC vector for `O(log N + K)` prefix lookup (`exact` first; bounded by `max_count`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SurfaceWordCounts {
@@ -211,6 +274,84 @@ impl SurfaceWordCounts {
             best.into_iter().map(|(w, c)| (w.to_string(), c)).collect();
         out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         out.truncate(limit);
+        out
+    }
+
+    /// Up to `limit` `(nfc_word, count, edits)` prefix matches allowing `<= 1` edit (exact first, then `count desc, word asc`).
+    pub fn prefix_matches_edit1(
+        &self,
+        prefix: &str,
+        turkish: bool,
+        limit: usize,
+    ) -> Vec<(String, u32, u8)> {
+        const MAX_EDIT1_SCAN: usize = 100_000;
+        if self.sorted.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        let exact = self.prefix_matches(prefix, turkish, limit);
+        let mut out: Vec<(String, u32, u8)> =
+            exact.iter().map(|(w, c)| (w.clone(), *c, 0u8)).collect();
+        if out.len() >= limit {
+            return out;
+        }
+        let exact_set: std::collections::HashSet<&str> =
+            exact.iter().map(|(w, _)| w.as_str()).collect();
+        let nfc_prefix = normalize_nfc(prefix);
+        let folded_prefix = fold_nfc(nfc_prefix.as_ref(), turkish);
+        let prefix_nfd: String = folded_prefix.nfd().collect();
+        let prefix_units = crate::candidates::units(&prefix_nfd);
+        let prefix_ascii =
+            folded_prefix.is_ascii() && !folded_prefix.bytes().any(|b| b.is_ascii_uppercase());
+
+        let mut edit1: BTreeMap<&str, u32> = BTreeMap::new();
+        let mut mixed_set: Option<std::collections::HashSet<usize>> = None;
+        if !self.mixed_case_indices.is_empty() {
+            mixed_set = Some(self.mixed_case_indices.iter().copied().collect());
+        }
+        for (idx, (word, count)) in self.sorted.iter().enumerate() {
+            if idx >= MAX_EDIT1_SCAN {
+                break;
+            }
+            if exact_set.contains(word.as_ref()) {
+                continue;
+            }
+            let is_mixed = mixed_set.as_ref().is_some_and(|s| s.contains(&idx));
+            let matched = if !is_mixed && prefix_ascii && word.is_ascii() {
+                prefix_edit_distance_le1_bytes(folded_prefix.as_bytes(), word.as_bytes()) == Some(1)
+            } else {
+                // Zero-alloc length lower bound: `word.chars().count() >= word_units.len()` always holds.
+                if word.chars().count() + 1 < prefix_units.len() {
+                    continue;
+                }
+                let word_folded = if !is_mixed {
+                    // Entries outside `mixed_case_indices` contain no `I` or `İ`, so Turkish folding is identity.
+                    Cow::Borrowed(word.as_ref())
+                } else {
+                    Cow::Owned(fold_nfc(word.as_ref(), turkish))
+                };
+                let word_nfd: Cow<'_, str> = if word_folded.is_ascii() {
+                    Cow::Borrowed(word_folded.as_ref())
+                } else {
+                    Cow::Owned(word_folded.nfd().collect())
+                };
+                let word_units = crate::candidates::units(word_nfd.as_ref());
+                prefix_edit_distance_le1_units(&prefix_units, &word_units) == Some(1)
+            };
+            if matched {
+                edit1
+                    .entry(word.as_ref())
+                    .and_modify(|c| *c = (*c).max(*count))
+                    .or_insert(*count);
+            }
+        }
+        let mut edit1_vec: Vec<(String, u32, u8)> = edit1
+            .into_iter()
+            .map(|(w, c)| (w.to_string(), c, 1u8))
+            .collect();
+        edit1_vec.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let remaining = limit.saturating_sub(out.len());
+        edit1_vec.truncate(remaining);
+        out.extend(edit1_vec);
         out
     }
 

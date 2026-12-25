@@ -2822,7 +2822,7 @@
               "predict": {
                 "caps": {
                   "maxCandidates": 200,
-                  "maxEdits": 0,
+                  "maxEdits": 1,
                   "maxStems": 256,
                   "maxSynthesized": 512
                 },
@@ -2839,7 +2839,7 @@
                   "bad_request",
                   "internal"
                 ],
-                "notes": "Read-only live prefix and single-root paradigm prediction backed by root tries, edge-affix prefix chains, Training::Shape, TRNG word_counts, open-doc SurfaceWordCounts, and optional preferredShells/preferredClasses.",
+                "notes": "Read-only live prefix (maxEdits 0 or 1 with optional costTable) and single-root paradigm prediction backed by root tries, edge-affix prefix chains with precomputed prefix-pair coalescence, Training::Shape, TRNG word_counts, open-doc SurfaceWordCounts, and optional preferredShells/preferredClasses.",
                 "readOnly": true,
                 "request": [
                   "prefix",
@@ -2855,6 +2855,7 @@
                   "includePrefixBranches",
                   "preferredShells",
                   "preferredClasses",
+                  "costTable",
                   "language",
                   "grammarId",
                   "maxWork",

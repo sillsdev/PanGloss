@@ -1,3 +1,4 @@
+use crate::root_trie::TrieEdit;
 use pg_featstruct::{flat_unifiable, FeatureStruct};
 use pg_grammar_model::chardef::CharDefId;
 use pg_grammar_model::model::{Grammar, MprSet, StratumId, TableId};
@@ -216,6 +217,21 @@ impl SuppliedRootOverlay {
         self.tries[stratum.0 as usize].subtree_at_prefix(grammar, prefix, accept, limit)
     }
 
+    /// Walks `prefix` forward allowing up to 1 Damerau-Levenshtein edit; exact matches come first.
+    pub fn subtree_at_prefix_fuzzy(
+        &self,
+        grammar: &Grammar,
+        stratum: StratumId,
+        prefix: &Shape,
+        accept: impl FnMut(&SuppliedRootData) -> bool,
+        limit: usize,
+    ) -> (Vec<(SuppliedRootData, u8, TrieEdit)>, bool) {
+        if limit == 0 || !self.has_roots_in(stratum) {
+            return (Vec::new(), true);
+        }
+        self.tries[stratum.0 as usize].subtree_at_prefix_fuzzy(grammar, prefix, accept, limit)
+    }
+
     pub(crate) fn search(
         &self,
         grammar: &Grammar,
@@ -422,6 +438,217 @@ impl OverlayTrie {
         }
         (out, true)
     }
+
+    fn subtree_at_prefix_fuzzy(
+        &self,
+        grammar: &Grammar,
+        prefix: &Shape,
+        mut accept: impl FnMut(&SuppliedRootData) -> bool,
+        limit: usize,
+    ) -> (Vec<(SuppliedRootData, u8, TrieEdit)>, bool) {
+        let table = &grammar.char_tables[self.table.0 as usize];
+        let closure = table.unif_closure_rows();
+        let segments: Vec<_> = (0..prefix.len())
+            .filter(|&i| prefix.kind(i) == NodeKind::Segment)
+            .map(|i| (prefix.char_def(i), lanes(prefix, i, table, self.feat_width)))
+            .collect();
+        if segments.is_empty() {
+            let (exact, ok) = self.subtree_at_prefix(grammar, prefix, accept, limit);
+            return (
+                exact.into_iter().map(|r| (r, 0, TrieEdit::None)).collect(),
+                ok,
+            );
+        }
+        let mut out: Vec<(SuppliedRootData, u8, TrieEdit)> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut push_accepts = |node: usize,
+                                edits: u8,
+                                edit: TrieEdit,
+                                out: &mut Vec<(SuppliedRootData, u8, TrieEdit)>|
+         -> bool {
+            for root in &self.nodes[node].accepts {
+                if !pg_fst::work::consume() {
+                    return false;
+                }
+                if seen.contains(&root.entry_id) || !accept(root) {
+                    continue;
+                }
+                if out.len() >= limit {
+                    return false;
+                }
+                seen.insert(root.entry_id.clone());
+                out.push((root.clone(), edits, edit));
+            }
+            true
+        };
+        let edge_ok = |edge: &OverlayEdge, cd: u32, query_lanes: &[u64]| -> bool {
+            let identity = cd == NO_CHAR_DEF
+                || edge.char_def == cd
+                || (edge.char_def != NO_CHAR_DEF
+                    && closure.is_some_and(|rows| rows[edge.char_def as usize].contains(cd)));
+            identity && flat_unifiable(query_lanes, &edge.lanes)
+        };
+
+        let m = segments.len();
+        let mut e0_visited: std::collections::HashSet<(usize, usize)> =
+            std::collections::HashSet::new();
+        e0_visited.insert((0, 0));
+        let mut e1_queue: std::collections::VecDeque<(usize, usize, TrieEdit)> =
+            std::collections::VecDeque::new();
+        let mut e1_visited: std::collections::HashSet<(usize, usize)> =
+            std::collections::HashSet::new();
+
+        let mut active_e0 = vec![0usize];
+        let mut e0_dead = false;
+        for (qi, (cd, query_lanes)) in segments.iter().enumerate() {
+            if !pg_fst::work::consume() {
+                return (out, false);
+            }
+            for &node in &active_e0 {
+                if !push_accepts(node, 0, TrieEdit::None, &mut out) {
+                    return (out, false);
+                }
+            }
+            let mut next_e0 = Vec::new();
+            for &node in &active_e0 {
+                if e1_visited.insert((node, qi + 1)) {
+                    e1_queue.push_back((node, qi + 1, TrieEdit::Delete { query_idx: qi }));
+                }
+                for edge in &self.nodes[node].edges {
+                    if !pg_fst::work::consume() {
+                        return (out, false);
+                    }
+                    if edge_ok(edge, *cd, query_lanes) {
+                        if e0_visited.insert((edge.target, qi + 1)) {
+                            next_e0.push(edge.target);
+                        }
+                    } else if e1_visited.insert((edge.target, qi + 1)) {
+                        e1_queue.push_back((
+                            edge.target,
+                            qi + 1,
+                            TrieEdit::Substitute {
+                                query_idx: qi,
+                                edge_cd: edge.char_def,
+                            },
+                        ));
+                    }
+                    if e1_visited.insert((edge.target, qi)) {
+                        e1_queue.push_back((
+                            edge.target,
+                            qi,
+                            TrieEdit::Insert {
+                                query_idx: qi,
+                                edge_cd: edge.char_def,
+                            },
+                        ));
+                    }
+                    if qi + 1 < m {
+                        let (cd1, lanes1) = &segments[qi + 1];
+                        if (*cd != *cd1 || query_lanes != lanes1) && edge_ok(edge, *cd1, lanes1) {
+                            for e2 in &self.nodes[edge.target].edges {
+                                if !pg_fst::work::consume() {
+                                    return (out, false);
+                                }
+                                if edge_ok(e2, *cd, query_lanes)
+                                    && e1_visited.insert((e2.target, qi + 2))
+                                {
+                                    e1_queue.push_back((
+                                        e2.target,
+                                        qi + 2,
+                                        TrieEdit::Transpose { query_idx: qi },
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if next_e0.is_empty() {
+                e0_dead = true;
+                break;
+            }
+            active_e0 = next_e0;
+        }
+        if !e0_dead {
+            let mut stack: Vec<usize> = active_e0.into_iter().rev().collect();
+            let mut visited = vec![false; self.nodes.len()];
+            while let Some(node) = stack.pop() {
+                if visited[node] {
+                    continue;
+                }
+                visited[node] = true;
+                if !pg_fst::work::consume() {
+                    return (out, false);
+                }
+                if !push_accepts(node, 0, TrieEdit::None, &mut out) {
+                    return (out, false);
+                }
+                for edge in self.nodes[node].edges.iter().rev() {
+                    if !visited[edge.target] {
+                        stack.push(edge.target);
+                    }
+                }
+            }
+        }
+
+        let mut full_e1: Vec<(usize, TrieEdit)> = Vec::new();
+        let mut short_e1: Vec<(usize, usize, TrieEdit)> = Vec::new();
+        while let Some((node, qi, edit)) = e1_queue.pop_front() {
+            if !pg_fst::work::consume() {
+                return (out, false);
+            }
+            if e0_visited.contains(&(node, qi)) {
+                continue;
+            }
+            if qi == m {
+                full_e1.push((node, edit));
+                continue;
+            }
+            if qi > 0 && !self.nodes[node].accepts.is_empty() {
+                short_e1.push((qi, node, edit));
+            }
+            let (cd, query_lanes) = &segments[qi];
+            for edge in &self.nodes[node].edges {
+                if !pg_fst::work::consume() {
+                    return (out, false);
+                }
+                if edge_ok(edge, *cd, query_lanes)
+                    && !e0_visited.contains(&(edge.target, qi + 1))
+                    && e1_visited.insert((edge.target, qi + 1))
+                {
+                    e1_queue.push_back((edge.target, qi + 1, edit));
+                }
+            }
+        }
+        let mut visited_sub = vec![false; self.nodes.len()];
+        for (start_node, edit) in full_e1 {
+            let mut stack = vec![start_node];
+            while let Some(node) = stack.pop() {
+                if visited_sub[node] {
+                    continue;
+                }
+                visited_sub[node] = true;
+                if !pg_fst::work::consume() {
+                    return (out, false);
+                }
+                if !push_accepts(node, 1, edit, &mut out) {
+                    return (out, false);
+                }
+                for edge in self.nodes[node].edges.iter().rev() {
+                    if !visited_sub[edge.target] {
+                        stack.push(edge.target);
+                    }
+                }
+            }
+        }
+        short_e1.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        for (_, node, edit) in short_e1 {
+            if !push_accepts(node, 1, edit, &mut out) {
+                return (out, false);
+            }
+        }
+        (out, true)
+    }
 }
 
 impl<Mpr> SuppliedRoot<Mpr> {
@@ -516,5 +743,60 @@ fn lanes(
         Vec::new()
     } else {
         table.get(CharDefId(shape.char_def(i))).matching_lanes()
+    }
+}
+
+#[cfg(test)]
+mod fuzzy_tests {
+    use super::*;
+
+    #[test]
+    fn overlay_fuzzy_prefix_walk_finds_edit1_and_puts_exact_first() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>OverlayFuzzy</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cL"><Representations><Representation>l</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cO"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cX"><Representations><Representation>x</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered"><Name>S</Name></Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+        let grammar = pg_grammar::load(xml).unwrap();
+        let make = |id: &str, sp: &str| SuppliedRoot {
+            entry_id: id.to_string(),
+            realization_id: format!("{id}:r"),
+            lexical_spelling: sp.to_string(),
+            gloss: "g".to_string(),
+            syn_fs: FeatureStruct::EMPTY,
+            mpr: MprSet::EMPTY,
+            stratum: StratumId(0),
+            authority: RootAuthority::Supplied,
+        };
+        let overlay = SuppliedRootOverlay::build(
+            &grammar,
+            vec![make("pgl_exact", "kxla"), make("pgl_edit", "kola")],
+        )
+        .unwrap();
+        let table = &grammar.char_tables[0];
+        let shape = segment_with_features(&grammar, table, "kxla").unwrap();
+        let (hits, ok) =
+            overlay.subtree_at_prefix_fuzzy(&grammar, StratumId(0), &shape, |_| true, 8);
+        assert!(ok);
+        assert_eq!(hits[0].0.entry_id, "pgl_exact");
+        assert_eq!(hits[0].1, 0);
+        assert!(hits
+            .iter()
+            .any(|(r, e, _)| r.entry_id == "pgl_edit" && *e == 1));
     }
 }

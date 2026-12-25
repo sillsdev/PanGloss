@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::bounds::Bounds;
+use crate::cost_table::CostTableWire;
 use crate::envelope::{AnswerBody, ErrorBody, OpRequest};
 use crate::ops::ServiceOp;
 use crate::session::Session;
@@ -35,6 +36,7 @@ impl ServiceOp for PredictRequest {
         "includePrefixBranches",
         "preferredShells",
         "preferredClasses",
+        "costTable",
         "language",
         "grammarId",
         "maxWork",
@@ -120,7 +122,7 @@ pub struct PredictRequest {
     /// Optional single-root constraint (official grammar entry or active `pgl_...` supplied root).
     #[serde(default)]
     pub root: Option<PredictRootRef>,
-    /// Maximum edit distance. Slice C supports `0` only; values `> 0` return `bad_request` (`reason: "unsupported_max_edits"`).
+    /// Maximum edit distance (`0` or `1`). Values `> 1` return `bad_request` (`reason: "unsupported_max_edits"`).
     #[serde(default)]
     pub max_edits: u8,
     /// Maximum candidates to return (default `20`, cap `200`).
@@ -153,6 +155,9 @@ pub struct PredictRequest {
     /// Caller-supplied priority `sig_...` stem classes boosted ahead of static ordering.
     #[serde(default)]
     pub preferred_classes: Option<Vec<String>>,
+    /// Optional `pangloss.costTable/1` document weighting edit-1 prefix steps when `maxEdits: 1`.
+    #[serde(default)]
+    pub cost_table: Option<Box<CostTableWire>>,
     /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.
     #[serde(default)]
     pub language: Option<String>,
@@ -217,6 +222,9 @@ impl OpRequest for PredictRequest {
             if doc_id.trim().is_empty() {
                 return Err("\"documentId\" must not be empty".into());
             }
+        }
+        if let Some(table) = &self.cost_table {
+            table.validate()?;
         }
         Ok(())
     }
@@ -338,6 +346,7 @@ pub enum PredictSource {
 pub enum PredictKind {
     Exact,
     Prefix,
+    Edit,
 }
 
 /// One ranked wordform prediction.
@@ -414,12 +423,12 @@ pub fn describe() -> Value {
             "includePrefixBranches": true
         },
         "caps": {
-            "maxEdits": 0,
+            "maxEdits": 1,
             "maxCandidates": CAP_MAX_CANDIDATES,
             "maxStems": CAP_MAX_STEMS,
             "maxSynthesized": CAP_MAX_SYNTHESIZED
         },
         "readOnly": true,
-        "notes": "Read-only live prefix and single-root paradigm prediction backed by root tries, edge-affix prefix chains, Training::Shape, TRNG word_counts, open-doc SurfaceWordCounts, and optional preferredShells/preferredClasses."
+        "notes": "Read-only live prefix (maxEdits 0 or 1 with optional costTable) and single-root paradigm prediction backed by root tries, edge-affix prefix chains with precomputed prefix-pair coalescence, Training::Shape, TRNG word_counts, open-doc SurfaceWordCounts, and optional preferredShells/preferredClasses."
     })
 }

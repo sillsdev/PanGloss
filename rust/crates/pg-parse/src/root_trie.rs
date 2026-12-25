@@ -133,6 +133,38 @@ pub struct RootAllomorphTrie {
     allomorph_count: usize,
 }
 
+/// Sentinel `edge_cd` on [`TrieEdit`] when a fuzzy trie edge carries no concrete char-def.
+pub const NO_EDGE_CHAR_DEF: u32 = NO_CHAR_DEF;
+
+/// Returns each `Segment` node's concrete char-def id (`None` for pattern/anchor-free segments).
+pub fn shape_segment_char_defs(shape: &Shape) -> Vec<Option<u32>> {
+    (0..shape.len())
+        .filter(|&i| shape.kind(i) == NodeKind::Segment)
+        .map(|i| {
+            let cd = shape.char_def(i);
+            (cd != NO_CHAR_DEF).then_some(cd)
+        })
+        .collect()
+}
+
+/// The single edit that aligned a fuzzy prefix query segment with a trie edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrieEdit {
+    /// Exact match (`edits == 0`).
+    None,
+    /// Query segment `query_idx` was replaced by trie edge `edge_cd`.
+    Substitute { query_idx: usize, edge_cd: u32 },
+    /// Query segment `query_idx` was extra (skipped in the trie).
+    Delete { query_idx: usize },
+    /// Trie edge `edge_cd` was missing before query segment `query_idx`.
+    Insert { query_idx: usize, edge_cd: u32 },
+    /// Query segments `query_idx` and `query_idx + 1` were transposed.
+    Transpose { query_idx: usize },
+}
+
+/// One root match returned by a fuzzy prefix trie walk.
+pub type FuzzyTrieMatch = (AllomorphId, LexEntryId, u8, TrieEdit);
+
 impl RootAllomorphTrie {
     /// Build the trie for one stratum: index every **non-pattern** root allomorph of every
     /// lexical entry the stratum owns (`Morpher.cs:39-47`). P11 chunk 2: `IsPattern` allomorphs
@@ -285,6 +317,223 @@ impl RootAllomorphTrie {
                 if !visited[edge.target] {
                     stack.push(edge.target);
                 }
+            }
+        }
+        (out, true)
+    }
+
+    /// Walks `prefix` forward allowing up to 1 Damerau-Levenshtein edit (substitution, insertion,
+    /// deletion, adjacent transposition). Exact (`edits == 0`) matches are always emitted ahead of
+    /// `edits == 1` matches, and full-prefix subtrees ahead of shorter intermediate accepts.
+    pub fn subtree_at_prefix_fuzzy(
+        &self,
+        grammar: &Grammar,
+        prefix: &Shape,
+        mut accept: impl FnMut(AllomorphId, LexEntryId) -> bool,
+        limit: usize,
+    ) -> (Vec<FuzzyTrieMatch>, bool) {
+        if limit == 0 {
+            return (Vec::new(), true);
+        }
+        let table_ref = &grammar.char_tables[self.table.0 as usize];
+        let segs = shape_search_segments(prefix, table_ref, self.feat_width);
+        if segs.is_empty() {
+            let (exact, ok) = self.subtree_at_prefix(grammar, prefix, accept, limit);
+            return (
+                exact
+                    .into_iter()
+                    .map(|(a, e)| (a, e, 0, TrieEdit::None))
+                    .collect(),
+                ok,
+            );
+        }
+
+        let closure = table_ref.unif_closure_rows();
+        let mut out: Vec<FuzzyTrieMatch> = Vec::new();
+        let mut seen: std::collections::HashSet<(u32, u32)> = std::collections::HashSet::new();
+        let mut push_match =
+            |node: usize, edits: u8, edit: TrieEdit, out: &mut Vec<FuzzyTrieMatch>| -> bool {
+                for &(allo, entry) in &self.nodes[node].accepts {
+                    if !pg_fst::work::consume() {
+                        return false;
+                    }
+                    if seen.contains(&(allo.0, entry.0)) || !accept(allo, entry) {
+                        continue;
+                    }
+                    if out.len() >= limit {
+                        return false;
+                    }
+                    seen.insert((allo.0, entry.0));
+                    out.push((allo, entry, edits, edit));
+                }
+                true
+            };
+
+        let m = segs.len();
+        let mut e0_visited: std::collections::HashSet<(usize, usize)> =
+            std::collections::HashSet::new();
+        e0_visited.insert((0, 0));
+        let mut e1_queue: std::collections::VecDeque<(usize, usize, TrieEdit)> =
+            std::collections::VecDeque::new();
+        let mut e1_visited: std::collections::HashSet<(usize, usize)> =
+            std::collections::HashSet::new();
+
+        // Phase 1: exact walk (`edits == 0`), recording every reachable edit-1 frontier step.
+        let mut active_e0: Vec<usize> = vec![0];
+        let mut e0_dead = false;
+        for (qi, (cd, lanes, _)) in segs.iter().enumerate() {
+            if !pg_fst::work::consume() {
+                return (out, false);
+            }
+            for &node in &active_e0 {
+                if !push_match(node, 0, TrieEdit::None, &mut out) {
+                    return (out, false);
+                }
+            }
+            let mut next_e0 = Vec::new();
+            for &node in &active_e0 {
+                // Delete query segment qi (extra char typed).
+                if e1_visited.insert((node, qi + 1)) {
+                    e1_queue.push_back((node, qi + 1, TrieEdit::Delete { query_idx: qi }));
+                }
+                for edge in &self.nodes[node].edges {
+                    if !pg_fst::work::consume() {
+                        return (out, false);
+                    }
+                    if Self::edge_matches(edge, *cd, lanes, closure) {
+                        if e0_visited.insert((edge.target, qi + 1)) {
+                            next_e0.push(edge.target);
+                        }
+                    } else if e1_visited.insert((edge.target, qi + 1)) {
+                        e1_queue.push_back((
+                            edge.target,
+                            qi + 1,
+                            TrieEdit::Substitute {
+                                query_idx: qi,
+                                edge_cd: edge.char_def,
+                            },
+                        ));
+                    }
+                    // Insert trie edge before qi (missing char typed).
+                    if e1_visited.insert((edge.target, qi)) {
+                        e1_queue.push_back((
+                            edge.target,
+                            qi,
+                            TrieEdit::Insert {
+                                query_idx: qi,
+                                edge_cd: edge.char_def,
+                            },
+                        ));
+                    }
+                    // Transpose adjacent query segments qi and qi + 1.
+                    if qi + 1 < m {
+                        let (cd1, lanes1, _) = &segs[qi + 1];
+                        if (*cd != *cd1 || lanes != lanes1)
+                            && Self::edge_matches(edge, *cd1, lanes1, closure)
+                        {
+                            for e2 in &self.nodes[edge.target].edges {
+                                if !pg_fst::work::consume() {
+                                    return (out, false);
+                                }
+                                if Self::edge_matches(e2, *cd, lanes, closure)
+                                    && e1_visited.insert((e2.target, qi + 2))
+                                {
+                                    e1_queue.push_back((
+                                        e2.target,
+                                        qi + 2,
+                                        TrieEdit::Transpose { query_idx: qi },
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if next_e0.is_empty() {
+                e0_dead = true;
+                break;
+            }
+            active_e0 = next_e0;
+        }
+        if !e0_dead {
+            let mut stack: Vec<usize> = active_e0.into_iter().rev().collect();
+            let mut visited = vec![false; self.nodes.len()];
+            while let Some(node) = stack.pop() {
+                if visited[node] {
+                    continue;
+                }
+                visited[node] = true;
+                if !pg_fst::work::consume() {
+                    return (out, false);
+                }
+                if !push_match(node, 0, TrieEdit::None, &mut out) {
+                    return (out, false);
+                }
+                for edge in self.nodes[node].edges.iter().rev() {
+                    if !visited[edge.target] {
+                        stack.push(edge.target);
+                    }
+                }
+            }
+        }
+
+        // Phase 2: expand edit-1 states strictly matching remaining query segments.
+        let mut full_e1: Vec<(usize, TrieEdit)> = Vec::new();
+        let mut short_e1: Vec<(usize, usize, TrieEdit)> = Vec::new();
+        while let Some((node, qi, edit)) = e1_queue.pop_front() {
+            if !pg_fst::work::consume() {
+                return (out, false);
+            }
+            if e0_visited.contains(&(node, qi)) {
+                continue;
+            }
+            if qi == m {
+                full_e1.push((node, edit));
+                continue;
+            }
+            if qi > 0 && !self.nodes[node].accepts.is_empty() {
+                short_e1.push((qi, node, edit));
+            }
+            let (cd, lanes, _) = &segs[qi];
+            for edge in &self.nodes[node].edges {
+                if !pg_fst::work::consume() {
+                    return (out, false);
+                }
+                if Self::edge_matches(edge, *cd, lanes, closure)
+                    && !e0_visited.contains(&(edge.target, qi + 1))
+                    && e1_visited.insert((edge.target, qi + 1))
+                {
+                    e1_queue.push_back((edge.target, qi + 1, edit));
+                }
+            }
+        }
+
+        // Collect full-prefix edit-1 subtrees first, then shorter intermediate accepts longest-first.
+        let mut visited_sub = vec![false; self.nodes.len()];
+        for (start_node, edit) in full_e1 {
+            let mut stack = vec![start_node];
+            while let Some(node) = stack.pop() {
+                if visited_sub[node] {
+                    continue;
+                }
+                visited_sub[node] = true;
+                if !pg_fst::work::consume() {
+                    return (out, false);
+                }
+                if !push_match(node, 1, edit, &mut out) {
+                    return (out, false);
+                }
+                for edge in self.nodes[node].edges.iter().rev() {
+                    if !visited_sub[edge.target] {
+                        stack.push(edge.target);
+                    }
+                }
+            }
+        }
+        short_e1.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        for (_, node, edit) in short_e1 {
+            if !push_match(node, 1, edit, &mut out) {
+                return (out, false);
             }
         }
         (out, true)
@@ -1113,6 +1362,18 @@ impl RootAllomorphIndex {
         limit: usize,
     ) -> (Vec<(AllomorphId, LexEntryId)>, bool) {
         self.tries[stratum.0 as usize].subtree_at_prefix(grammar, prefix, accept, limit)
+    }
+
+    /// Walks `prefix` forward allowing up to 1 Damerau-Levenshtein edit; exact matches come first.
+    pub fn subtree_at_prefix_fuzzy(
+        &self,
+        grammar: &Grammar,
+        stratum: StratumId,
+        prefix: &Shape,
+        accept: impl FnMut(AllomorphId, LexEntryId) -> bool,
+        limit: usize,
+    ) -> (Vec<FuzzyTrieMatch>, bool) {
+        self.tries[stratum.0 as usize].subtree_at_prefix_fuzzy(grammar, prefix, accept, limit)
     }
 
     /// The per-stratum trie (introspection for reports/tests).
