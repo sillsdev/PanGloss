@@ -206,10 +206,39 @@ fn mark_for(pass: Pass, query: &ResolvedQuery) -> MarkSpec {
 
 /// Answers every query for every word, one plain chain per word and set of queries; queries needing no screen keep one answer for all rows.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn run_queries(
     session: &ScreenSession,
     specs: &[QuerySpec],
     resolve: impl Fn(&QuerySpec) -> ResolvedQuery,
+    words: &[Word],
+    plain_no: &[bool],
+    reasons: &mut Reasons,
+    max_cell_bytes: u64,
+    threads: usize,
+    interrupt: &Interrupt,
+) -> (Vec<QueryRun>, Option<InterruptReason>) {
+    run_queries_with_extra(
+        session,
+        specs,
+        resolve,
+        None,
+        words,
+        plain_no,
+        reasons,
+        max_cell_bytes,
+        threads,
+        interrupt,
+    )
+}
+
+/// Like [`run_queries`], attaching an optional supplied-root overlay layer `S` (#1582).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_queries_with_extra(
+    session: &ScreenSession,
+    specs: &[QuerySpec],
+    resolve: impl Fn(&QuerySpec) -> ResolvedQuery,
+    extra_top: Option<&pg_cascade::NfaLayer>,
     words: &[Word],
     plain_no: &[bool],
     reasons: &mut Reasons,
@@ -451,8 +480,9 @@ pub(super) fn run_queries(
                 mark: &plan.passes[0].1.mark,
                 needs: &plan.passes[0].1.needs,
             };
-            if let Err(reason) = QueryEngine::run_pass_on_stack(
+            if let Err(reason) = QueryEngine::run_pass_on_stack_with_extra(
                 &layers,
+                extra_top,
                 session.query_caps,
                 job,
                 &mut states,
@@ -505,8 +535,9 @@ pub(super) fn run_queries(
                         .load(std::sync::atomic::Ordering::Relaxed) as u64,
                 )
                 .with_skip_magg(skip_magg);
-            if let Err(reason) = QueryEngine::run_full_passes(
+            if let Err(reason) = QueryEngine::run_full_passes_with_extra(
                 &analyzer.layers,
+                extra_top,
                 &full_jobs,
                 &mut states,
                 &word_tokens,

@@ -10,14 +10,18 @@ use pg_cascade::Interrupt;
 #[cfg(not(target_arch = "wasm32"))]
 use pg_cascade::InterruptReason;
 #[cfg(not(target_arch = "wasm32"))]
-use pg_foma::cascade_intersect::query::{resolve, QuerySpec};
+use pg_foma::cascade_intersect::query::{
+    resolve_with_supplied, MemberStatus, QuerySpec, SuppliedQueryEntry, SuppliedQueryState,
+};
 use serde::ser::{Serialize, SerializeMap, Serializer};
 use serde::Serialize as SerializeDerive;
 
 use super::outcome::Verdict;
 #[cfg(not(target_arch = "wasm32"))]
+use super::outcome::SUPPLIED_ROOTS;
+#[cfg(not(target_arch = "wasm32"))]
 use super::query_run::{
-    affected, run_queries, stopped_runs, Cell, QueryRun, Reasons, MAX_CELL_BYTES,
+    affected, run_queries_with_extra, stopped_runs, Cell, QueryRun, Reasons, MAX_CELL_BYTES,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use super::query_summary::summary_json;
@@ -291,6 +295,7 @@ impl ScreenSession {
             specs,
             false,
             &SuppliedOverlay::None,
+            &[],
             threads,
             mem_bytes,
             interrupt,
@@ -299,7 +304,7 @@ impl ScreenSession {
         )
     }
 
-    /// [`Self::run_until`] with supplied roots: plain runs use `supplied`; query runs keep `added_stems` until Slice 2.
+    /// [`Self::run_until`] with supplied roots: uses the `ExtraTop` overlay for both plain and query runs when ready (#1582).
     #[cfg(not(target_arch = "wasm32"))]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_over(
@@ -308,6 +313,7 @@ impl ScreenSession {
         specs: &[QuerySpec],
         added_stems: bool,
         supplied: &SuppliedOverlay,
+        supplied_entries: &[SuppliedQueryEntry],
         threads: usize,
         mem_bytes: Option<u64>,
         interrupt: &Interrupt,
@@ -328,18 +334,22 @@ impl ScreenSession {
         if let Some(screen) = screen.as_mut() {
             screen.begin_run(mem_bytes);
         }
+        let (mut guard, plain_added_stems) = TopGuard::attach(screen.as_deref_mut(), supplied);
+        let effective_added = added_stems || plain_added_stems;
         let mut tally = Tally::default();
         let mut distinct = HashSet::new();
         let mut interned = Reasons {
-            added_stems,
+            added_stems: effective_added,
             ..Reasons::default()
         };
-        let parallel_plain =
-            screen.is_some() && !cfg!(target_arch = "wasm32") && threads > 1 && words.len() > BLOCK;
+        let parallel_plain = guard.screen_ref().is_some()
+            && !cfg!(target_arch = "wasm32")
+            && threads > 1
+            && words.len() > BLOCK;
         let (plain_answers, plain_stopped) = if parallel_plain {
-            let primary = screen.as_deref_mut().expect("checked is_some");
+            let primary = guard.screen_mut().expect("checked is_some");
             let Answers::Ready(iter, _) =
-                self.answer_in_parallel(primary, words, added_stems, threads, interrupt)
+                self.answer_in_parallel(primary, words, effective_added, threads, interrupt)
             else {
                 unreachable!("parallel answerer returns Ready");
             };
@@ -355,13 +365,14 @@ impl ScreenSession {
                     short = true;
                     break;
                 }
-                let answer = self.answer(screen.as_deref_mut(), &word.wordform, added_stems);
-                let after = screen.as_deref().map_or(0, |s| s.stats().steps);
+                let answer = self.answer(guard.screen_mut(), &word.wordform, effective_added);
+                let after = guard.screen_ref().map_or(0, |s| s.stats().steps);
                 collected.push((answer, after.saturating_sub(steps)));
                 steps = after;
             }
             (collected, short)
         };
+        drop(guard);
         let stats = screen.as_ref().map(|screen| screen.stats());
         drop(screen);
         let plain_no: Vec<bool> = (0..words.len())
@@ -371,10 +382,25 @@ impl ScreenSession {
                     .is_some_and(|((verdict, _, _), _)| *verdict == Verdict::No)
             })
             .collect();
-        let (query_runs, queries_stopped) = run_queries(
+        let fallback_active = effective_added;
+        let (query_runs, queries_stopped) = run_queries_with_extra(
             self,
             specs,
-            |spec| resolve(&self.grammar, phonology, spec),
+            |spec| {
+                let mut q = resolve_with_supplied(&self.grammar, phonology, spec, supplied_entries);
+                if fallback_active
+                    && q.status == MemberStatus::Followed
+                    && q.undecided.is_none()
+                    && supplied_entries.iter().any(|e| match &e.state {
+                        SuppliedQueryState::Active { tag, .. } => q.mark.tags.contains(tag),
+                        _ => false,
+                    })
+                {
+                    q.undecided = Some(SUPPLIED_ROOTS);
+                }
+                q
+            },
+            supplied.extra_raw(),
             words,
             &plain_no,
             &mut interned,

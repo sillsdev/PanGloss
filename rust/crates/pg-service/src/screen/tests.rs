@@ -1687,6 +1687,7 @@ fn a_cased_run_with_tight_query_caps_answers_every_row() {
             &specs,
             false,
             &crate::screen::SuppliedOverlay::None,
+            &[],
             None,
             |_| false,
             |row| {

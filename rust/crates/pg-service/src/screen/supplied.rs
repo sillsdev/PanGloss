@@ -1,24 +1,45 @@
 //! Pure-Rust root-only overlay layer (`S`) for plain `screen` with supplied roots (#1582, #1698).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use pg_cascade::screen::Screen;
 use pg_cascade::{
-    BuildMeter, ExtraTop, Input, NfaBuilder, Output, ReduceCaps, SUPPLIED_TOP_MAX_BYTES,
+    BuildMeter, ExtraTop, Input, NfaBuilder, NfaLayer, Output, ReduceCaps, Tag,
+    SUPPLIED_TOP_MAX_BYTES,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use pg_foma::cascade_intersect::query::{
+    SuppliedQueryEntry, SuppliedQueryState, SuppliedRealization,
 };
 use pg_grammar::model::{Grammar, MRuleId, MorphRuleDef};
 use pg_lexicon::LexiconSnapshot;
+#[cfg(not(target_arch = "wasm32"))]
+use pg_lexicon::{EntryAuthority, ValidationState};
 use pg_parse::SuppliedRoot;
 
 /// Compiled, bounded overlay table for one `(slot_idx, lexicon_revision, universe)`.
 pub(crate) struct SuppliedTop {
     extra_top: ExtraTop,
+    #[cfg(not(target_arch = "wasm32"))]
+    raw: NfaLayer,
+    #[cfg(not(target_arch = "wasm32"))]
+    query_entries: Vec<SuppliedQueryEntry>,
 }
 
 impl SuppliedTop {
     pub(crate) fn extra_top(&self) -> &ExtraTop {
         &self.extra_top
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn raw(&self) -> &NfaLayer {
+        &self.raw
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn query_entries(&self) -> &[SuppliedQueryEntry] {
+        &self.query_entries
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -32,7 +53,7 @@ impl SuppliedTop {
     }
 }
 
-/// How plain `screen` should handle supplied roots for one request.
+/// How `screen` should handle supplied roots for one request.
 #[derive(Clone, Default)]
 pub(crate) enum SuppliedOverlay {
     /// No active supplied roots (official entries only, or suppressions only in `Lex`).
@@ -42,6 +63,16 @@ pub(crate) enum SuppliedOverlay {
     Ready(Arc<SuppliedTop>),
     /// Overlay ineligible or over [`SUPPLIED_TOP_MAX_BYTES`]; keep `undecided(lexicon.supplied-roots)`.
     Fallback,
+}
+
+impl SuppliedOverlay {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn extra_raw(&self) -> Option<&NfaLayer> {
+        match self {
+            SuppliedOverlay::Ready(top) => Some(top.raw()),
+            SuppliedOverlay::None | SuppliedOverlay::Fallback => None,
+        }
+    }
 }
 
 /// RAII guard restoring `TopMode::Base` on a locked `Screen` after reuse of its `Scratch`.
@@ -173,16 +204,36 @@ pub(crate) fn non_head_admits_any(g: &Grammar, roots: &[&SuppliedRoot]) -> bool 
 }
 
 /// Builds a bounded root-only [`SuppliedTop`] over `g`'s single char table (`None` if ineligible or over cap).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn build_supplied_top<'a>(
     g: &Grammar,
     universe: u32,
     roots: impl IntoIterator<Item = &'a SuppliedRoot>,
 ) -> Option<SuppliedTop> {
+    let tagged: Vec<(&SuppliedRoot, Option<Tag>)> = roots.into_iter().map(|r| (r, None)).collect();
+    let (_raw, extra_top) = build_supplied_top_tagged(g, universe, &tagged)?;
+    Some(SuppliedTop {
+        extra_top,
+        #[cfg(not(target_arch = "wasm32"))]
+        raw: _raw,
+        #[cfg(not(target_arch = "wasm32"))]
+        query_entries: Vec::new(),
+    })
+}
+
+fn build_supplied_top_tagged(
+    g: &Grammar,
+    universe: u32,
+    roots: &[(&SuppliedRoot, Option<Tag>)],
+) -> Option<(NfaLayer, ExtraTop)> {
     if g.char_tables.len() != 1 {
         return None;
     }
-    let roots: Vec<&SuppliedRoot> = roots.into_iter().collect();
-    if roots.is_empty() || non_head_admits_any(g, &roots) {
+    if roots.is_empty() {
+        return None;
+    }
+    let plain_roots: Vec<&SuppliedRoot> = roots.iter().map(|(r, _)| *r).collect();
+    if non_head_admits_any(g, &plain_roots) {
         return None;
     }
     let table = &g.char_tables[0];
@@ -193,7 +244,7 @@ pub(crate) fn build_supplied_top<'a>(
     b.set_start(start);
     let end = b.add_state(true).ok()?;
     let mut children: HashMap<(u32, u32), u32> = HashMap::new();
-    for root in roots {
+    for (root, tag) in roots {
         let shape = pg_grammar::segment::segment(table, &root.lexical_spelling).ok()?;
         let mut at = start;
         for (_, _, cd, _) in shape.interior() {
@@ -211,13 +262,92 @@ pub(crate) fn build_supplied_top<'a>(
                 }
             };
         }
-        b.add_arc(at, Input::Eps, Output::Eps, end, &[], 0, 0)
+        let tags: &[Tag] = match tag {
+            Some(t) => std::slice::from_ref(t),
+            None => &[],
+        };
+        b.add_arc(at, Input::Eps, Output::Eps, end, tags, 0, 0)
             .ok()?;
     }
     let raw = b.finish();
     let reduced = raw.reduced(ReduceCaps::default());
     let extra_top = ExtraTop::read(&reduced, SUPPLIED_TOP_MAX_BYTES).ok()?;
-    Some(SuppliedTop { extra_top })
+    Some((raw, extra_top))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn build_query_entries_with_tags(
+    snapshot: &LexiconSnapshot,
+    by_entry: &BTreeMap<&str, Vec<&SuppliedRoot>>,
+    entry_tags: &HashMap<&str, Tag>,
+) -> Vec<SuppliedQueryEntry> {
+    let mut out = Vec::with_capacity(snapshot.entries().len());
+    for entry in snapshot.entries() {
+        let id = entry.id.as_str().to_string();
+        let state = match &entry.state {
+            ValidationState::Active => {
+                let Some(&tag) = entry_tags.get(entry.id.as_str()) else {
+                    continue;
+                };
+                let overrides_official_id = match &entry.authority {
+                    EntryAuthority::Supplied => None,
+                    EntryAuthority::SuppliedOverride {
+                        official_entry_id, ..
+                    } => Some(official_entry_id.clone()),
+                };
+                let realizations = by_entry
+                    .get(entry.id.as_str())
+                    .map(|roots| {
+                        roots
+                            .iter()
+                            .map(|r| SuppliedRealization {
+                                stratum: r.stratum.0 as u32,
+                                syn_fs: r.syn_fs.clone(),
+                                mpr: r.mpr.clone(),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                SuppliedQueryState::Active {
+                    tag,
+                    overrides_official_id,
+                    realizations,
+                }
+            }
+            ValidationState::Superseded { official_entry_id } => SuppliedQueryState::Superseded {
+                official_entry_id: official_entry_id.clone(),
+            },
+            ValidationState::Inactive { .. } => SuppliedQueryState::Inactive,
+        };
+        out.push(SuppliedQueryEntry { id, state });
+    }
+    out
+}
+
+/// Builds query metadata for a snapshot without compiling `S` (used for `None`/`Fallback` cases).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn build_query_entries(
+    g: &Grammar,
+    snapshot: &LexiconSnapshot,
+) -> Vec<SuppliedQueryEntry> {
+    let active = snapshot.active_roots();
+    let mut by_entry: BTreeMap<&str, Vec<&SuppliedRoot>> = BTreeMap::new();
+    for root in active.values() {
+        by_entry
+            .entry(root.entry_id.as_str())
+            .or_default()
+            .push(root);
+    }
+    let base = g.entries.len() as u64;
+    let max_tags = (1u64 << Tag::ID_BITS).saturating_sub(base);
+    let mut entry_tags: HashMap<&str, Tag> = HashMap::new();
+    for (k, &entry_id) in by_entry.keys().enumerate() {
+        if (k as u64) >= max_tags {
+            break;
+        }
+        entry_tags.insert(entry_id, Tag::root((base + k as u64) as u32));
+    }
+    build_query_entries_with_tags(snapshot, &by_entry, &entry_tags)
 }
 
 /// Compiles a cacheable [`SuppliedTop`]: `Ok(None)` if suppressions only, `Err(())` to fall back.
@@ -233,7 +363,34 @@ pub(crate) fn compile_snapshot_top(
     if active.is_empty() {
         return Ok(None);
     }
-    build_supplied_top(g, universe, active.values())
-        .map(|top| Some(Arc::new(top)))
-        .ok_or(())
+    let mut by_entry: BTreeMap<&str, Vec<&SuppliedRoot>> = BTreeMap::new();
+    for root in active.values() {
+        by_entry
+            .entry(root.entry_id.as_str())
+            .or_default()
+            .push(root);
+    }
+    let base = g.entries.len() as u64;
+    if base.saturating_add(by_entry.len() as u64) >= (1u64 << Tag::ID_BITS) {
+        return Err(());
+    }
+    let mut entry_tags: HashMap<&str, Tag> = HashMap::with_capacity(by_entry.len());
+    let mut tagged_roots: Vec<(&SuppliedRoot, Option<Tag>)> = Vec::with_capacity(active.len());
+    for (k, (entry_id, roots)) in by_entry.iter().enumerate() {
+        let tag = Tag::root((base + k as u64) as u32);
+        entry_tags.insert(*entry_id, tag);
+        for root in roots {
+            tagged_roots.push((*root, Some(tag)));
+        }
+    }
+    let (_raw, extra_top) = build_supplied_top_tagged(g, universe, &tagged_roots).ok_or(())?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let query_entries = build_query_entries_with_tags(snapshot, &by_entry, &entry_tags);
+    Ok(Some(Arc::new(SuppliedTop {
+        extra_top,
+        #[cfg(not(target_arch = "wasm32"))]
+        raw: _raw,
+        #[cfg(not(target_arch = "wasm32"))]
+        query_entries,
+    })))
 }

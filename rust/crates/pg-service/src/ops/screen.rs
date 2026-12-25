@@ -292,9 +292,8 @@ pub(crate) fn run_slot(
         stop_reason.is_some()
     };
     // Capture the lexicon snapshot ONCE per request to avoid revision races.
-    let snapshot = session.lexicon_snapshot_of(slot_idx);
-    let added_stems = snapshot.is_some();
-    let supplied = if specs.is_empty() && snapshot.is_some() {
+    let snapshot = session.lexicon_entries_snapshot_of(slot_idx);
+    let supplied = if snapshot.as_deref().is_some_and(|s| s.has_roots()) {
         match screen.universe() {
             Some(universe) => session.overlay.supplied_overlay_of(
                 slot_idx,
@@ -306,6 +305,21 @@ pub(crate) fn run_slot(
         }
     } else {
         crate::screen::SuppliedOverlay::None
+    };
+    let added_stems = matches!(supplied, crate::screen::SuppliedOverlay::Fallback);
+    let owned_entries;
+    let supplied_entries: &[pg_foma::cascade_intersect::query::SuppliedQueryEntry] = match &supplied
+    {
+        crate::screen::SuppliedOverlay::Ready(top) => top.query_entries(),
+        crate::screen::SuppliedOverlay::None | crate::screen::SuppliedOverlay::Fallback => {
+            match snapshot.as_deref() {
+                Some(snap) if !specs.is_empty() => {
+                    owned_entries = crate::screen::build_query_entries(screen.grammar(), snap);
+                    &owned_entries
+                }
+                _ => &[],
+            }
+        }
     };
     let run = match request.case_policy {
         None => {
@@ -324,6 +338,7 @@ pub(crate) fn run_slot(
                 &specs,
                 added_stems,
                 &supplied,
+                supplied_entries,
                 1,
                 bounds.mem_bytes().map(|bytes| bytes as u64),
                 &pg_cascade::Interrupt::never(),
@@ -341,6 +356,7 @@ pub(crate) fn run_slot(
             policy,
             added_stems,
             &supplied,
+            supplied_entries,
             bounds,
             screen,
             &specs,
@@ -411,6 +427,7 @@ fn run_as_check(
     policy: CasePolicy,
     added_stems: bool,
     supplied: &crate::screen::SuppliedOverlay,
+    supplied_entries: &[pg_foma::cascade_intersect::query::SuppliedQueryEntry],
     bounds: &Bounds,
     screen: &ScreenSession,
     specs: &[pg_foma::cascade_intersect::query::QuerySpec],
@@ -479,6 +496,7 @@ fn run_as_check(
         specs,
         added_stems,
         supplied,
+        supplied_entries,
         bounds.mem_bytes().map(|bytes| bytes as u64),
         stop,
         |mut row| {

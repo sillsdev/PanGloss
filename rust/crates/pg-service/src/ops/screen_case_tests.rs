@@ -250,31 +250,27 @@ fn stem_request(policy: bool, query: bool) -> Value {
     request
 }
 
-fn assert_never_no(session: &Session, policy: bool, query: bool) {
-    let answer = ask(session, stem_request(policy, query));
-    let at = format!("casePolicy {policy}, query {query}: {answer}");
+fn assert_query_screens_overlay(session: &Session, policy: bool) {
+    let answer = ask(session, stem_request(policy, true));
+    let at = format!("casePolicy {policy}: {answer}");
     assert_eq!(
         answer["counts"],
-        json!({"yes": 1, "no": 0, "undecided": 2}),
+        json!({"yes": 2, "no": 1, "undecided": 0}),
         "{at}"
     );
-    for row in [0, 2] {
-        let row = &answer["rows"][row];
-        assert_eq!(row["outcome"], "undecided", "{at}");
-        assert_eq!(row["reason"], "lexicon.supplied-roots", "{at}");
-        assert!(row.get("unsegmentableAt").is_none(), "{at}");
+    assert_eq!(answer["rows"][0]["outcome"], "yes", "{at}");
+    assert_eq!(answer["rows"][1]["outcome"], "yes", "{at}");
+    assert_eq!(answer["rows"][2]["outcome"], "no", "{at}");
+    assert_eq!(answer["rows"][2]["reason"], "shape.invalid", "{at}");
+    for row in answer["rows"].as_array().unwrap() {
+        assert_eq!(row["affected"], "no", "{at}");
+        assert!(row.get("queryReasons").is_none(), "{at}");
     }
-    if query {
-        for row in answer["rows"].as_array().unwrap() {
-            assert_eq!(row["affected"], "undecided", "{at}");
-            assert_eq!(row["queryReasons"]["q"], "lexicon.supplied-roots", "{at}");
-        }
-        assert_eq!(
-            answer["queries"]["q"]["counts"],
-            json!({"maybe": 0, "no": 0, "undecided": 3}),
-            "{at}"
-        );
-    }
+    assert_eq!(
+        answer["queries"]["q"]["counts"],
+        json!({"maybe": 0, "no": 3, "undecided": 0}),
+        "{at}"
+    );
 }
 
 #[test]
@@ -294,10 +290,10 @@ fn with_an_added_stem_the_plain_screen_screens_the_overlay_and_rules_out_misses(
 }
 
 #[test]
-fn with_an_added_stem_a_plain_query_never_answers_no() {
+fn with_an_added_stem_a_plain_query_screens_the_overlay_and_rules_out_misses() {
     let session = two_roots();
     assert!(add_stem(&session, "tak"));
-    assert_never_no(&session, false, true);
+    assert_query_screens_overlay(&session, false);
 }
 
 #[test]
@@ -324,10 +320,10 @@ fn with_an_added_stem_a_case_policy_screens_the_overlay_and_rules_out_misses() {
 }
 
 #[test]
-fn with_an_added_stem_a_cased_query_never_answers_no() {
+fn with_an_added_stem_a_cased_query_screens_the_overlay_and_rules_out_misses() {
     let session = two_roots();
     assert!(add_stem(&session, "tak"));
-    assert_never_no(&session, true, true);
+    assert_query_screens_overlay(&session, true);
 }
 
 /// Imports a one-entry lexicon whose entry has the identity of the official `kat`.

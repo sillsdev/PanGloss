@@ -6,10 +6,12 @@ use std::sync::PoisonError;
 use pg_analyzer::intake::{judge_case_policy, CaseEval, FormOutcome};
 use pg_analyzer::CaseForm;
 use pg_cascade::Interrupt;
-use pg_foma::cascade_intersect::query::{resolve, QuerySpec};
+use pg_foma::cascade_intersect::query::{
+    resolve_with_supplied, MemberStatus, QuerySpec, SuppliedQueryEntry, SuppliedQueryState,
+};
 
-use super::outcome::Verdict;
-use super::query_run::{run_queries, Cell, Cells, Reasons, MAX_CELL_BYTES};
+use super::outcome::{Verdict, SUPPLIED_ROOTS};
+use super::query_run::{run_queries_with_extra, Cell, Cells, Reasons, MAX_CELL_BYTES};
 use super::query_summary::summary_json;
 use super::run::{row_of, Answer};
 use super::supplied::{SuppliedOverlay, TopGuard};
@@ -84,6 +86,7 @@ impl ScreenSession {
         specs: &[QuerySpec],
         added_stems: bool,
         supplied: &SuppliedOverlay,
+        supplied_entries: &[SuppliedQueryEntry],
         mem_bytes: Option<u64>,
         mut stop: impl FnMut(u64) -> bool,
         mut emit: impl FnMut(ScreenRow) -> Result<(), String>,
@@ -95,15 +98,8 @@ impl ScreenSession {
         if let Some(screen) = screen.as_mut() {
             screen.begin_run(mem_bytes);
         }
-        // Plain cased runs use the supplied-root overlay; query runs keep `added_stems` until Slice 2.
-        let (mut guard, plain_added_stems) = if specs.is_empty() {
-            TopGuard::attach(screen.as_deref_mut(), supplied)
-        } else {
-            (
-                TopGuard::attach(screen.as_deref_mut(), &SuppliedOverlay::None).0,
-                added_stems,
-            )
-        };
+        let (mut guard, plain_added_stems) = TopGuard::attach(screen.as_deref_mut(), supplied);
+        let effective_added = added_stems || plain_added_stems;
         let mut forms: Vec<Word> = Vec::new();
         let mut answers: Vec<Answer> = Vec::new();
         // Each answered word's forms, as a range of `forms`: the written one, then the lowercase one if there is one.
@@ -123,7 +119,7 @@ impl ScreenSession {
                     answers.truncate(start);
                     break 'words;
                 }
-                let answer = self.answer(guard.screen_mut(), &form.wordform, plain_added_stems);
+                let answer = self.answer(guard.screen_mut(), &form.wordform, effective_added);
                 // Without queries a written `yes` settles the word, so its lowercase form is not screened.
                 let settled = specs.is_empty() && answer.0 == Verdict::Yes;
                 answers.push(answer);
@@ -144,14 +140,28 @@ impl ScreenSession {
             .map_or(&[][..], |a| a.phonology.as_slice());
         let staged = *self.template_stage() == StageStatus::Built;
         let mut interned = Reasons {
-            added_stems,
+            added_stems: effective_added,
             ..Reasons::default()
         };
         let plain_no: Vec<bool> = answers.iter().map(|a| a.0 == Verdict::No).collect();
-        let (mut query_runs, _) = run_queries(
+        let (mut query_runs, _) = run_queries_with_extra(
             self,
             specs,
-            |spec| resolve(&self.grammar, phonology, spec),
+            |spec| {
+                let mut q = resolve_with_supplied(&self.grammar, phonology, spec, supplied_entries);
+                if effective_added
+                    && q.status == MemberStatus::Followed
+                    && q.undecided.is_none()
+                    && supplied_entries.iter().any(|e| match &e.state {
+                        SuppliedQueryState::Active { tag, .. } => q.mark.tags.contains(tag),
+                        _ => false,
+                    })
+                {
+                    q.undecided = Some(SUPPLIED_ROOTS);
+                }
+                q
+            },
+            supplied.extra_raw(),
             &forms,
             &plain_no,
             &mut interned,

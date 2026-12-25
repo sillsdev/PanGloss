@@ -303,8 +303,26 @@ impl QueryEngine {
         threads: usize,
         interrupt: &Interrupt,
     ) -> Result<(), InterruptReason> {
+        Self::run_pass_on_stack_with_extra(
+            layers, None, caps, job, states, words, plain_no, threads, interrupt,
+        )
+    }
+
+    /// Like [`Self::run_pass_on_stack`], attaching an optional supplied-root overlay layer `S` (#1582).
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_pass_on_stack_with_extra(
+        layers: &[NfaLayer],
+        extra_top: Option<&NfaLayer>,
+        caps: QueryCaps,
+        job: FullPassJob<'_>,
+        states: &mut [QueryState],
+        words: &[Option<&[Token]>],
+        plain_no: &[bool],
+        threads: usize,
+        interrupt: &Interrupt,
+    ) -> Result<(), InterruptReason> {
         let started = Instant::now();
-        let base = QueryBase::new(layers, caps, interrupt)?;
+        let base = QueryBase::new_with_extra(layers, extra_top, caps, interrupt)?;
         let member = base.build_query(job.mark, interrupt)?;
         let set = base.build_set(vec![member]);
         let build = started.elapsed().as_secs_f64();
@@ -340,16 +358,36 @@ impl QueryEngine {
         config: QueryEngineConfig,
         interrupt: &Interrupt,
     ) -> Result<(), InterruptReason> {
-        let res =
-            Self::run_full_passes_inner(layers, jobs, states, words, plain_no, config, interrupt);
+        Self::run_full_passes_with_extra(
+            layers, None, jobs, states, words, plain_no, config, interrupt,
+        )
+    }
+
+    /// Like [`Self::run_full_passes`], attaching an optional supplied-root overlay layer `S` (#1582).
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_full_passes_with_extra(
+        layers: &[NfaLayer],
+        extra_top: Option<&NfaLayer>,
+        jobs: &[FullPassJob<'_>],
+        states: &mut [QueryState],
+        words: &[Option<&[Token]>],
+        plain_no: &[bool],
+        config: QueryEngineConfig,
+        interrupt: &Interrupt,
+    ) -> Result<(), InterruptReason> {
+        let res = Self::run_full_passes_inner(
+            layers, extra_top, jobs, states, words, plain_no, config, interrupt,
+        );
         if res.is_err() {
             clear_unfinished_states(states);
         }
         res
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_full_passes_inner(
         layers: &[NfaLayer],
+        extra_top: Option<&NfaLayer>,
         jobs: &[FullPassJob<'_>],
         states: &mut [QueryState],
         words: &[Option<&[Token]>],
@@ -361,7 +399,7 @@ impl QueryEngine {
             return Ok(());
         }
         let base_started = Instant::now();
-        let base = QueryBase::new(layers, config.caps, interrupt)?;
+        let base = QueryBase::new_with_extra(layers, extra_top, config.caps, interrupt)?;
         let mut build = base_started.elapsed().as_secs_f64();
         let groups = deduplicate_jobs(jobs, words.len());
         let agg_eligible: Vec<bool> = groups.iter().map(|g| is_agg_eligible(g.mark)).collect();

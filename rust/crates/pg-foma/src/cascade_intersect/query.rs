@@ -174,6 +174,76 @@ pub struct Expands {
     pub phon_rules: usize,
 }
 
+/// One active supplied root realization's syntactic, MPR, and stratum metadata (#1582).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SuppliedRealization {
+    pub stratum: u32,
+    pub syn_fs: pg_featstruct::FeatureStruct,
+    pub mpr: pg_grammar::model::MprSet,
+}
+
+/// How one supplied lexicon entry (`pgl_...`) maps into query resolution (#1582).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SuppliedQueryState {
+    /// Active supplied root(s) tagged with `tag` in the overlay layer `S`.
+    Active {
+        tag: Tag,
+        /// Official grammar entry key overridden by this entry, if any.
+        overrides_official_id: Option<String>,
+        realizations: Vec<SuppliedRealization>,
+    },
+    /// Superseded by an official grammar entry; delegates to that official entry's marks.
+    Superseded { official_entry_id: String },
+    /// Inactive supplied entry: recognized (not `mark.unknown-id`) with `MemberStatus::Absent`.
+    Inactive,
+}
+
+/// Borrowed metadata for one supplied lexicon entry (`pgl_...`) passed to [`resolve_with_supplied`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SuppliedQueryEntry {
+    pub id: String,
+    pub state: SuppliedQueryState,
+}
+
+/// Planted defects for mutation tests of [`resolve_with_supplied_fault`].
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ResolveFault {
+    #[default]
+    None,
+    /// Re-enable `narrow_null_rules` even when active supplied entries exist.
+    NarrowNullRulesWithSupplied,
+    /// Drop active supplied-override tags when resolving an official root GUID.
+    DropOverrideTag,
+}
+
+fn has_active_supplied(supplied: &[SuppliedQueryEntry]) -> bool {
+    supplied
+        .iter()
+        .any(|e| matches!(e.state, SuppliedQueryState::Active { .. }))
+}
+
+fn supplied_override_tags(
+    supplied: &[SuppliedQueryEntry],
+    official_id: &str,
+    fault: ResolveFault,
+) -> Vec<Tag> {
+    if fault == ResolveFault::DropOverrideTag {
+        return Vec::new();
+    }
+    supplied
+        .iter()
+        .filter_map(|e| match &e.state {
+            SuppliedQueryState::Active {
+                tag,
+                overrides_official_id: Some(off),
+                ..
+            } if off.eq_ignore_ascii_case(official_id) => Some(*tag),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A query ready for the marked screen. A query is `Refused` when any member is, `Absent` when
 /// every member is, and `Followed` otherwise (then `mark` is the union of the followed members).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -347,12 +417,13 @@ fn affix_morphemes(g: &Grammar, id: &str) -> Vec<u32> {
     out
 }
 
-fn any_other_family(g: &Grammar, id: &str, skip: &str) -> bool {
+fn any_other_family(g: &Grammar, id: &str, skip: &str, supplied: &[SuppliedQueryEntry]) -> bool {
     let rep = g.representative_msa(id);
     // For a `root` object that matched nothing, an entry GUID that owns morphemes owns affixes: another family.
     let roots = (skip != KIND_ROOT
         && (g.entries.iter().any(|e| entry_key(e) == id)
-            || g.sense_msas.values().any(|(entry, _)| entry == id)))
+            || g.sense_msas.values().any(|(entry, _)| entry == id)
+            || supplied.iter().any(|e| e.id == id)))
         || g.morphemes
             .iter()
             .any(|m| m.owner.as_ref().is_some_and(|o| o.entry_guid == id));
@@ -392,11 +463,13 @@ fn follow_reference(
     kind: &str,
     id: &str,
     classes: &std::cell::OnceCell<HeadClasses>,
-) -> Result<(follow::Referrers, usize), &'static str> {
+    supplied: &[SuppliedQueryEntry],
+) -> Result<(follow::Referrers, Vec<Tag>, usize), &'static str> {
     use follow::FeatureKind;
     if follow::references_may_be_lost(g) {
         return Err(REFERENCE_UNRESOLVED);
     }
+    let mut supplied_tags = Vec::new();
     let (referrers, matched) = match kind {
         KIND_NATURAL_CLASS => {
             // Environment tokens and affix patterns resolve a class by its name, the first of equal names winning: with a shared name an edit can move a reference to a class that was not queried.
@@ -411,7 +484,7 @@ fn follow_reference(
                 .map(|(i, _)| i as u32)
                 .collect();
             if classes.is_empty() {
-                return Ok((follow::Referrers::default(), 0));
+                return Ok((follow::Referrers::default(), supplied_tags, 0));
             }
             (follow::class_referrers(g, &classes), classes.len())
         }
@@ -422,11 +495,23 @@ fn follow_reference(
             follow::environment_referrers(g, id)
         }
         _ => match follow::feature_kind(g, id) {
-            None => return Ok((follow::Referrers::default(), 0)),
+            None => return Ok((follow::Referrers::default(), supplied_tags, 0)),
             Some(FeatureKind::Phonological) => return Err(UNFOLLOWABLE_ALPHABET),
             Some(FeatureKind::Category) => return Err(UNFOLLOWABLE_CATEGORY),
             Some(FeatureKind::Defaulted) => return Err(REFERENCE_UNRESOLVED),
-            Some(FeatureKind::Mpr(bit)) => (follow::mpr_referrers(g, bit), 1),
+            Some(FeatureKind::Mpr(bit)) => {
+                for entry in supplied {
+                    if let SuppliedQueryState::Active {
+                        tag, realizations, ..
+                    } = &entry.state
+                    {
+                        if realizations.iter().any(|r| r.mpr.contains(bit)) {
+                            supplied_tags.push(*tag);
+                        }
+                    }
+                }
+                (follow::mpr_referrers(g, bit), 1)
+            }
             Some(FeatureKind::Syntactic(feat)) => {
                 if follow::non_head_names(g, feat) {
                     return Err(UNFOLLOWABLE_NON_HEAD);
@@ -439,6 +524,19 @@ fn follow_reference(
                 {
                     return Err(UNFOLLOWABLE_CATEGORY_TRACK);
                 }
+                for entry in supplied {
+                    if let SuppliedQueryState::Active {
+                        tag, realizations, ..
+                    } = &entry.state
+                    {
+                        if realizations
+                            .iter()
+                            .any(|r| follow::mentions(&r.syn_fs, feat))
+                        {
+                            supplied_tags.push(*tag);
+                        }
+                    }
+                }
                 (follow::syntactic_referrers(g, feat), 1)
             }
         },
@@ -446,7 +544,7 @@ fn follow_reference(
     if referrers.template {
         return Err(UNFOLLOWABLE_TEMPLATE);
     }
-    Ok((referrers, matched))
+    Ok((referrers, supplied_tags, matched))
 }
 
 fn any_reference_kind(g: &Grammar, id: &str, skip: &str) -> bool {
@@ -499,11 +597,33 @@ fn union_marks(a: &MarkSpec, b: &MarkSpec) -> MarkSpec {
 
 /// Resolves `spec` against the grammar and the phonology layers its cascade placed.
 pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> ResolvedQuery {
+    resolve_with_supplied(g, phonology, spec, &[])
+}
+
+/// Like [`resolve`], also resolving `pgl_...` supplied-root IDs and checking supplied roots directly (#1582).
+pub fn resolve_with_supplied(
+    g: &Grammar,
+    phonology: &[PhonologyLayer],
+    spec: &QuerySpec,
+    supplied: &[SuppliedQueryEntry],
+) -> ResolvedQuery {
+    resolve_with_supplied_fault(g, phonology, spec, supplied, ResolveFault::None)
+}
+
+/// Like [`resolve_with_supplied`] with a planted defect for mutation tests.
+#[doc(hidden)]
+pub fn resolve_with_supplied_fault(
+    g: &Grammar,
+    phonology: &[PhonologyLayer],
+    spec: &QuerySpec,
+    supplied: &[SuppliedQueryEntry],
+    fault: ResolveFault,
+) -> ResolvedQuery {
     // Built at most once per resolve, by whichever of the feature refusal or the head split needs it first.
     let classes = std::cell::OnceCell::new();
     let has_env = spec.objects.iter().any(|o| o.kind == KIND_ENVIRONMENT);
     let has_other = spec.objects.iter().any(|o| o.kind != KIND_ENVIRONMENT);
-    let combined = resolve_inner(g, phonology, spec, &classes);
+    let combined = resolve_inner(g, phonology, spec, &classes, supplied, fault);
     if !(has_env && has_other)
         || combined.status != MemberStatus::Followed
         || combined.undecided.is_some()
@@ -528,8 +648,8 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
             .cloned()
             .collect(),
     };
-    let res_e = resolve_inner(g, phonology, &spec_e, &classes);
-    let res_o = resolve_inner(g, phonology, &spec_o, &classes);
+    let res_e = resolve_inner(g, phonology, &spec_e, &classes, supplied, fault);
+    let res_o = resolve_inner(g, phonology, &spec_o, &classes, supplied, fault);
     if res_o.status != MemberStatus::Followed || mark_is_empty(&res_o.mark) {
         return ResolvedQuery {
             mark: res_e.mark,
@@ -567,21 +687,86 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
     combined
 }
 
+fn supplied_template_tags(g: &Grammar, tis: &[usize], supplied: &[SuppliedQueryEntry]) -> Vec<Tag> {
+    let mut tags = Vec::new();
+    for &ti in tis {
+        let Some(max_si) = g
+            .strata
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                s.templates
+                    .contains(&pg_grammar::model::TemplateId(ti as u32))
+            })
+            .map(|(si, _)| si)
+            .max()
+        else {
+            continue;
+        };
+        let target = g.fs_interner.get(g.templates[ti].required_syn_fs);
+        for entry in supplied {
+            if let SuppliedQueryState::Active {
+                tag, realizations, ..
+            } = &entry.state
+            {
+                if realizations.iter().any(|r| {
+                    (r.stratum as usize) <= max_si && pg_featstruct::is_unifiable(target, &r.syn_fs)
+                }) {
+                    tags.push(*tag);
+                }
+            }
+        }
+    }
+    tags
+}
+
+fn supplied_category_tags(
+    g: &Grammar,
+    bits: pg_featstruct::SymbolBits,
+    supplied: &[SuppliedQueryEntry],
+) -> Vec<Tag> {
+    let mut b = pg_featstruct::FeatureStructBuilder::new();
+    b.add(
+        g.syn_features.pos,
+        pg_featstruct::FeatureValue::Symbolic(bits),
+    );
+    let target = b.build();
+    let mut tags = Vec::new();
+    for entry in supplied {
+        if let SuppliedQueryState::Active {
+            tag, realizations, ..
+        } = &entry.state
+        {
+            if realizations
+                .iter()
+                .any(|r| pg_featstruct::is_unifiable(&target, &r.syn_fs))
+            {
+                tags.push(*tag);
+            }
+        }
+    }
+    tags
+}
+
 fn resolve_inner(
     g: &Grammar,
     phonology: &[PhonologyLayer],
     spec: &QuerySpec,
     classes: &std::cell::OnceCell<HeadClasses>,
+    supplied: &[SuppliedQueryEntry],
+    fault: ResolveFault,
 ) -> ResolvedQuery {
     let mut mark = MarkSpec::default();
     let mut undecided = None;
     let mut members = Vec::new();
     let mut expands = Expands::default();
     let mut roots_marked: Vec<u32> = Vec::new();
+    let mut supplied_roots_marked: Vec<Tag> = Vec::new();
     let mut rules_marked: Vec<u32> = Vec::new();
     let mut phon_marked: Vec<u32> = Vec::new();
     // set when an absent compound rule displaces or is displaced by the synthesised defaults
     let mut defaults_marked = false;
+    let active_supplied = has_active_supplied(supplied);
     for object in &spec.objects {
         let kind = object.kind.as_str();
         let id = object.id.as_deref();
@@ -602,27 +787,49 @@ fn resolve_inner(
             ));
             continue;
         }
-        // (entries, rules, phon rules) this object marks
+        // (entries, rules, phon rules, supplied tags) this object marks
         let mut entries: Vec<u32> = Vec::new();
         let mut rules: Vec<u32> = Vec::new();
         let mut phons: Vec<u32> = Vec::new();
+        let mut supplied_tags: Vec<Tag> = Vec::new();
         let mut found: Option<usize> = None;
         match (kind, id) {
             (KIND_NATURAL_CLASS | KIND_ENVIRONMENT | KIND_FEATURE, Some(id)) => {
-                match follow_reference(g, kind, id, classes) {
+                match follow_reference(g, kind, id, classes, supplied) {
                     Err(code) => {
                         members.push(report(object, MemberStatus::Refused, Some(code), 0));
                         continue;
                     }
-                    Ok((referrers, matched)) => {
+                    Ok((referrers, stags, matched)) => {
                         entries = referrers.entries.into_iter().collect();
                         rules = referrers.rules.into_iter().collect();
                         phons = referrers.phons.into_iter().collect();
+                        supplied_tags = stags;
                         found = Some(matched);
                     }
                 }
             }
-            (KIND_ROOT, Some(id)) => (entries, rules) = root_marks(g, id),
+            (KIND_ROOT, Some(id)) => {
+                if let Some(sup) = supplied.iter().find(|e| e.id == id) {
+                    match &sup.state {
+                        SuppliedQueryState::Active { tag, .. } => {
+                            supplied_tags.push(*tag);
+                        }
+                        SuppliedQueryState::Superseded { official_entry_id } => {
+                            (entries, rules) = root_marks(g, official_entry_id);
+                            supplied_tags =
+                                supplied_override_tags(supplied, official_entry_id, fault);
+                        }
+                        SuppliedQueryState::Inactive => {
+                            members.push(report(object, MemberStatus::Absent, None, 0));
+                            continue;
+                        }
+                    }
+                } else {
+                    (entries, rules) = root_marks(g, id);
+                    supplied_tags = supplied_override_tags(supplied, id, fault);
+                }
+            }
             (KIND_AFFIX, Some(id)) => {
                 let ms = affix_morphemes(g, id);
                 for (i, r) in g.mrules.iter().enumerate() {
@@ -662,6 +869,9 @@ fn resolve_inner(
                 found = Some(tis.len());
                 if !tis.is_empty() {
                     (entries, rules) = reach::resolve_templates(g, &tis);
+                    if active_supplied {
+                        supplied_tags = supplied_template_tags(g, &tis, supplied);
+                    }
                 }
             }
             (KIND_SLOT, Some(id)) => {
@@ -669,12 +879,18 @@ fn resolve_inner(
                 found = Some(matched);
                 if matched > 0 {
                     (entries, rules) = reach::resolve_templates(g, &tis);
+                    if active_supplied {
+                        supplied_tags = supplied_template_tags(g, &tis, supplied);
+                    }
                 }
             }
             (KIND_CATEGORY | KIND_PART_OF_SPEECH, Some(id)) => {
                 if let Some((bits, matched)) = reach::pos_bits(g, id) {
                     found = Some(matched);
                     (entries, rules, phons) = reach::resolve_category(g, bits);
+                    if active_supplied {
+                        supplied_tags = supplied_category_tags(g, bits, supplied);
+                    }
                 } else {
                     found = Some(0);
                 }
@@ -684,12 +900,13 @@ fn resolve_inner(
                 continue;
             }
         }
-        let matched = found.unwrap_or(entries.len() + rules.len() + phons.len());
+        let matched =
+            found.unwrap_or(entries.len() + rules.len() + phons.len() + supplied_tags.len());
         if matched == 0 {
             let (status, code) = match id {
                 // `compound-default` with no defaults in the grammar is absent with no flag
                 None => (MemberStatus::Absent, None),
-                Some(id) if any_other_family(g, id, kind) => {
+                Some(id) if any_other_family(g, id, kind, supplied) => {
                     (MemberStatus::Refused, Some(KIND_MISMATCH))
                 }
                 Some(_) if object.may_be_absent => {
@@ -720,6 +937,12 @@ fn resolve_inner(
                 roots_marked.push(i);
             }
         }
+        for &tag in &supplied_tags {
+            mark.tags.insert(tag);
+            if !supplied_roots_marked.contains(&tag) {
+                supplied_roots_marked.push(tag);
+            }
+        }
         for &i in &rules {
             mark.tags.insert(Tag::rule(i));
             if !rules_marked.contains(&i) {
@@ -746,7 +969,7 @@ fn resolve_inner(
     }
     mark.changed_layers.sort_unstable();
     mark.changed_layers.dedup();
-    expands.roots = roots_marked.len();
+    expands.roots = roots_marked.len() + supplied_roots_marked.len();
     expands.rules = rules_marked.len();
     expands.phon_rules = phon_marked.len();
     let refused = members.iter().find(|m| m.status == MemberStatus::Refused);
@@ -768,7 +991,12 @@ fn resolve_inner(
         (None, None)
     };
     let head = if status == MemberStatus::Followed {
-        let active_rules = narrow_null_rules(g, &mut mark, &rules_marked);
+        let active_rules = if active_supplied && fault != ResolveFault::NarrowNullRulesWithSupplied
+        {
+            rules_marked.clone()
+        } else {
+            narrow_null_rules(g, &mut mark, &rules_marked)
+        };
         head_split(g, classes, &mark, &active_rules)
     } else {
         None

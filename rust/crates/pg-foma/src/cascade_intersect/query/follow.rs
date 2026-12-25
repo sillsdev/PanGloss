@@ -251,7 +251,7 @@ fn syntactic(g: &Grammar, feat: FeatId, f: &pg_grammar::model::SynFeature) -> Fe
     }
 }
 
-fn mentions(fs: &FeatureStruct, feat: FeatId) -> bool {
+pub(super) fn mentions(fs: &FeatureStruct, feat: FeatId) -> bool {
     fs.entries().iter().any(|(f, v)| {
         *f == feat
             || match v {

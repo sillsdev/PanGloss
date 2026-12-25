@@ -140,6 +140,8 @@ pub(super) fn encode_screen_into(screen: &Screen, out: &mut Vec<u8>) -> bool {
         || !screen.marks.is_empty()
         || !screen.source.is_empty()
         || !screen.top_mode.is_base()
+        || screen.extra_top.is_some()
+        || screen.extra_mark.is_some()
     {
         return false;
     }
@@ -296,6 +298,8 @@ pub(super) fn decode_screen_bytes(
         ok_above: Arc::new(Vec::new()),
         coreach: Arc::new(None),
         top_mode: TopMode::Base,
+        extra_top: None,
+        extra_mark: None,
         found: false,
         cur_ok: false,
         witness_steps: 0,
