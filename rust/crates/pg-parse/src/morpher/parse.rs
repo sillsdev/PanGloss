@@ -391,10 +391,15 @@ impl Morpher {
                             break;
                         }
                         if !tree_tracing
-                            && self
-                                .lookup_replay
-                                .as_ref()
-                                .is_some_and(|replay| !replay.is_feasible(g, &alt, stats, recorder))
+                            && self.lookup_replay.as_ref().is_some_and(|replay| {
+                                !replay.is_feasible(
+                                    g,
+                                    self.cache.immutable_syn(),
+                                    &alt,
+                                    stats,
+                                    recorder,
+                                )
+                            })
                         {
                             if budget.search_stopped() {
                                 record_cut(recorder, budget, &alt);
