@@ -381,7 +381,9 @@ impl OverlayTrie {
                     }
                     let identity = cd == NO_CHAR_DEF
                         || edge.char_def == cd
-                        || closure.is_some_and(|rows| rows[edge.char_def as usize].contains(cd));
+                        || (edge.char_def != NO_CHAR_DEF
+                            && closure
+                                .is_some_and(|rows| rows[edge.char_def as usize].contains(cd)));
                     if identity
                         && flat_unifiable(&query_lanes, &edge.lanes)
                         && !next.contains(&edge.target)

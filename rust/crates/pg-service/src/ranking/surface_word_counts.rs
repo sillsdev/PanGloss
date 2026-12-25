@@ -239,10 +239,32 @@ impl SurfaceWordCounts {
         if !turkish {
             return self.get(word);
         }
-        let exact = self.get(word);
-        let folded = fold_nfc(word, true);
-        let from_exact = self.exact.get(folded.as_str()).copied().unwrap_or(0);
-        exact.max(from_exact)
+        if self.exact.is_empty() {
+            return 0;
+        }
+        let nfc = normalize_nfc(word);
+        let mut best = self
+            .exact
+            .get(word)
+            .copied()
+            .or_else(|| {
+                matches!(nfc, Cow::Owned(_))
+                    .then(|| self.exact.get(nfc.as_ref()).copied())
+                    .flatten()
+            })
+            .unwrap_or(0);
+        let folded = fold_nfc(nfc.as_ref(), true);
+        if folded != nfc.as_ref() {
+            best = best.max(self.exact.get(folded.as_str()).copied().unwrap_or(0));
+        }
+        // Scan only mixed-case entries with Turkish folding so dotless `I` never leaks into dotted `i`.
+        for &idx in &self.mixed_case_indices {
+            let (entry_word, count) = &self.sorted[idx];
+            if fold_nfc(entry_word, true) == folded {
+                best = best.max(*count);
+            }
+        }
+        best
     }
 
     /// Returns the number of exact NFC word types stored.

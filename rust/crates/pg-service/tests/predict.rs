@@ -399,7 +399,11 @@ fn suffixing_exact_prefix_returns_bare_and_inflected_with_rich_metadata() {
     let affixes = plural["affixes"].as_array().unwrap();
     assert_eq!(affixes.len(), 1);
     assert_eq!(affixes[0]["id"], "mrPl");
-    assert_eq!(affixes[0]["slot"], "Number");
+    assert!(
+        affixes[0].get("slot").is_none(),
+        "HC XML slot has no source_guid (aligned with batch --analyses --rules-fired): {}",
+        affixes[0]
+    );
     assert_eq!(affixes[0]["side"], "suffix");
     assert_eq!(affixes[0]["zone"], "suffix");
 }
@@ -775,4 +779,207 @@ fn shape_top_seqs_and_reverse_mapper_order_by_descending_count() {
     assert_eq!(top_class_keys, vec!["mrPl"]);
     assert_eq!(shape.top_root_seqs(dense_root, 0).len(), 0);
     assert_eq!(shape.top_class_seqs(dense_class, 0).len(), 0);
+}
+
+#[test]
+fn precomposed_non_ascii_prefix_and_decomposed_turkish_prefix_crossing() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>TurkNonAscii</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cE"><Representations><Representation>e</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cG"><Representations><Representation>g</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cI"><Representations><Representation>i</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cL"><Representations><Representation>l</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cR"><Representations><Representation>r</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cUml"><Representations><Representation>ü</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <SegmentNaturalClass id="ncAll">
+        <Name>All</Name>
+        <Segment segment="cA" /><Segment segment="cE" /><Segment segment="cG" /><Segment segment="cI" />
+        <Segment segment="cK" /><Segment segment="cL" /><Segment segment="cR" /><Segment segment="cUml" />
+      </SegmentNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered">
+        <Name>S</Name>
+        <AffixTemplates>
+          <AffixTemplate id="tmplN" requiredPartsOfSpeech="posN" final="true">
+            <Name>N</Name>
+            <Slot id="slotPre" optional="true" morphologicalRules="mrI">
+              <Name>Pre</Name>
+            </Slot>
+            <Slot id="slotPl" optional="true" morphologicalRules="mrLer">
+              <Name>Pl</Name>
+            </Slot>
+          </AffixTemplate>
+        </AffixTemplates>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrI" requiredPartsOfSpeech="posN" outputPartOfSpeech="posN">
+            <Name>pre</Name><MorphemeId>PRE</MorphemeId><Gloss>pre</Gloss>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subI">
+                <MorphologicalInput><PhoneticSequence id="s1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAll" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>i</PhoneticShape></InsertSegments><CopyFromInput index="s1" /></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrLer" requiredPartsOfSpeech="posN" outputPartOfSpeech="posN">
+            <Name>pl</Name><MorphemeId>PL</MorphemeId><Gloss>pl</Gloss>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subLer">
+                <MorphologicalInput><PhoneticSequence id="s1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAll" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="s1" /><InsertSegments><PhoneticShape>ler</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="eGul" partOfSpeech="posN"><Allomorphs><Allomorph id="aGul"><PhoneticShape>gül</PhoneticShape></Allomorph></Allomorphs><Gloss>rose</Gloss></LexicalEntry>
+          <LexicalEntry id="eKala" partOfSpeech="posN"><Allomorphs><Allomorph id="aKala"><PhoneticShape>kala</PhoneticShape></Allomorph></Allomorphs><Gloss>pen</Gloss></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let session = open_xml_with_lang(xml, "tr");
+
+    // Precomposed NFC `gü` must match synthesized `gül` and `güller`.
+    let precomposed = ask(&session, "predict", json!({"prefix": "gü"}));
+    assert_eq!(precomposed["type"], "result", "{precomposed}");
+    let words: Vec<&str> = precomposed["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["word"].as_str().unwrap())
+        .collect();
+    assert!(words.contains(&"gül"), "missing gül: {words:?}");
+    assert!(words.contains(&"güller"), "missing güller: {words:?}");
+
+    // Decomposed Turkish `I\u{0307}k` crossing prefix `i-` must leave residual `k` (not `\u{0307}k`).
+    let decomposed = ask(&session, "predict", json!({"prefix": "I\u{0307}k"}));
+    assert_eq!(decomposed["type"], "result", "{decomposed}");
+    let dec_words: Vec<&str> = decomposed["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["word"].as_str().unwrap())
+        .collect();
+    assert!(
+        dec_words.contains(&"ikala"),
+        "expected ikala crossing decomposed I+dot prefix: {dec_words:?}"
+    );
+}
+
+#[test]
+fn turkish_get_folded_and_small_max_work_and_multi_allomorph_root() {
+    let counts = SurfaceWordCounts::from_entries([("İzmir", 50u32), ("Irmak", 30u32)]);
+    assert_eq!(counts.get_folded("izmir", true), 50);
+    assert_eq!(counts.get_folded("irmak", true), 0);
+    assert_eq!(counts.get_folded("ırmak", true), 30);
+
+    // Explicit root with two allomorphs synthesizes both in single-root paradigm mode.
+    let multi_xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>MultiAllo</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cB"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cL"><Representations><Representation>l</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cM"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered">
+        <Name>S</Name>
+        <LexicalEntries>
+          <LexicalEntry id="eTwo" partOfSpeech="posN">
+            <Allomorphs>
+              <Allomorph id="aOne"><PhoneticShape>kala</PhoneticShape></Allomorph>
+              <Allomorph id="aTwo"><PhoneticShape>bama</PhoneticShape></Allomorph>
+            </Allomorphs>
+            <Gloss>pair</Gloss>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let multi = open_xml(multi_xml);
+    let reply = ask(&multi, "predict", json!({"root": {"entryGuid": "eTwo"}}));
+    assert_eq!(reply["type"], "result", "{reply}");
+    let words: Vec<&str> = reply["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["word"].as_str().unwrap())
+        .collect();
+    assert!(words.contains(&"kala"), "{words:?}");
+    assert!(words.contains(&"bama"), "{words:?}");
+
+    // Tiny maxWork reports incomplete with stopReason work_limit.
+    let session = open_xml(suffix_template_xml());
+    let capped = ask(&session, "predict", json!({"prefix": "kal", "maxWork": 1}));
+    assert_eq!(capped["type"], "result", "{capped}");
+    assert_eq!(capped["complete"], false, "{capped}");
+    assert_eq!(capped["stopReason"], "work_limit", "{capped}");
+}
+
+#[test]
+fn overlap_keeps_attested_source_and_stage4_applies_shape_penalty() {
+    let session = open_xml(suffix_template_xml());
+    let stats = count_texts(
+        &session,
+        [std::io::Cursor::new("kalalar kamalar kanalar kala")],
+        1,
+    )
+    .unwrap();
+    let wc = SurfaceWordCounts::from_entries([("kala", 2u32)]);
+    let wc_pairs = wc.to_sorted_pairs();
+    let blob =
+        encode_pack_morpheme_stats_with_words(&stats, None, None, None, None, Some(&wc_pairs))
+            .unwrap();
+    let decoded = decode_pack_morpheme_stats(&blob, 4 * 1024 * 1024).unwrap();
+    let training = Training::load(&session, &decoded.stats)
+        .unwrap()
+        .with_word_counts(Arc::new(
+            SurfaceWordCounts::from_sorted_pairs(&decoded.word_counts.unwrap()).unwrap(),
+        ));
+    session.replace_training_of(0, Some(training));
+
+    let reply = ask(
+        &session,
+        "predict",
+        json!({
+            "prefix": "kal",
+            "suggestWeights": {"unitsPerNat": 2.0, "attestedWordWeight": 0.0}
+        }),
+    );
+    assert_eq!(reply["type"], "result", "{reply}");
+    let cands = reply["candidates"].as_array().unwrap();
+    let kala = cands.iter().find(|c| c["word"] == "kala").unwrap();
+    assert_eq!(
+        kala["source"], "attested",
+        "Stage 4 overlap must not flip verified attested source: {kala}"
+    );
+    let kalalar = cands.iter().find(|c| c["word"] == "kalalar").unwrap();
+    assert!(
+        kalalar["costUnits"].as_u64().unwrap() > 10_000,
+        "Stage 4 must pass synthesized reading into score_predict for Shape penalty: {kalalar}"
+    );
 }

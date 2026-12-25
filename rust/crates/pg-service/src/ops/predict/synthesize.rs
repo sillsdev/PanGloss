@@ -558,6 +558,93 @@ pub fn reading_meta_from_analysis(
     (root_meta, affixes)
 }
 
+/// Builds a lightweight surface-ordered `WordAnalysis` for `(stem, seq)` so `score_predict` applies the real `Shape` surprise penalty.
+pub fn build_synth_analysis(
+    grammar: &Grammar,
+    stem: &MatchedStem,
+    seq: &[MRuleId],
+    rule_meta: &HashMap<u32, RuleSlotMeta>,
+) -> pg_parse::WordAnalysis {
+    let mut prefix_ids = Vec::new();
+    let mut suffix_ids = Vec::new();
+    for &rule_id in seq {
+        let Some(morph_ord) = grammar
+            .mrules
+            .get(rule_id.0 as usize)
+            .and_then(|d| d.morpheme())
+            .map(|m| m.0)
+        else {
+            continue;
+        };
+        let is_prefix = rule_meta
+            .get(&rule_id.0)
+            .is_some_and(|m| m.zone == "prefix" || m.side == "prefix");
+        if is_prefix {
+            prefix_ids.push(morph_ord);
+        } else {
+            suffix_ids.push(morph_ord);
+        }
+    }
+    let root_idx = prefix_ids.len() as i32;
+    let mut morpheme_ids = prefix_ids;
+    let (supplied_root, syn_fs, mpr, provenance) = match stem {
+        MatchedStem::Official { entry, .. } => {
+            let lex = &grammar.entries[entry.0 as usize];
+            morpheme_ids.push(lex.morpheme.0);
+            (
+                None,
+                grammar.fs_interner.get(lex.syn_fs).clone(),
+                lex.mpr.clone(),
+                pg_parse::AnalysisProvenance::Grammar,
+            )
+        }
+        MatchedStem::Supplied { data, .. } => {
+            morpheme_ids.push(u32::MAX);
+            let sr = SuppliedRoot {
+                entry_id: data.entry_id.clone(),
+                realization_id: data.realization_id.clone(),
+                lexical_spelling: data.lexical_spelling.clone(),
+                gloss: data.gloss.clone(),
+                syn_fs: data.syn_fs.clone(),
+                mpr: data.mpr.clone(),
+                stratum: data.stratum,
+                authority: match &data.authority {
+                    pg_rules::word::SuppliedAuthorityData::Supplied => {
+                        pg_parse::RootAuthority::Supplied
+                    }
+                    pg_rules::word::SuppliedAuthorityData::Override { official_entry_id } => {
+                        pg_parse::RootAuthority::SuppliedOverride {
+                            official_entry_id: official_entry_id.clone(),
+                        }
+                    }
+                },
+            };
+            let prov = sr.provenance();
+            (Some(sr), data.syn_fs.clone(), data.mpr.clone(), prov)
+        }
+    };
+    morpheme_ids.extend(suffix_ids);
+    let mut morpheme_roots = vec![None; morpheme_ids.len()];
+    if let Some(ref sr) = supplied_root {
+        morpheme_roots[root_idx as usize] = Some(sr.clone());
+    }
+    pg_parse::WordAnalysis {
+        morpheme_ids,
+        morph_occurrences: Vec::new(),
+        root_morpheme_index: root_idx,
+        pos_id: None,
+        syn_fs,
+        mpr,
+        guessed: false,
+        guessed_string: None,
+        guessed_pattern: None,
+        provenance,
+        supplied_root,
+        morpheme_roots,
+        compound_plan: None,
+    }
+}
+
 /// Maps `SuppliedRoot` from `pg_lexicon::SuppliedLexiconRuntime` into `SuppliedRootData` for direct single-root synthesis.
 pub fn supplied_to_data(root: &SuppliedRoot) -> pg_rules::word::SuppliedRootData {
     pg_rules::word::SuppliedRootData {

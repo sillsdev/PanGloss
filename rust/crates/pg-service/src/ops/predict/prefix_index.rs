@@ -158,7 +158,8 @@ pub fn build_rule_meta(
     grammar: &Grammar,
     identities: &TraceRuleIdentities,
 ) -> HashMap<u32, RuleSlotMeta> {
-    let mut slot_of_rule: HashMap<u32, (String, &'static str)> = HashMap::new();
+    // Match `batch --analyses --rules-fired`: emit `slot.source_guid` only (`None` on HC XML grammars).
+    let mut slot_of_rule: HashMap<u32, (Option<String>, &'static str)> = HashMap::new();
     for template in &grammar.templates {
         for slot in &template.slots {
             let zone = match slot.zone {
@@ -166,17 +167,11 @@ pub fn build_rule_meta(
                 TemplateSlotZone::Suffix => "suffix",
                 TemplateSlotZone::LegacyUnspecified => "unspecified",
             };
-            let slot_name = slot
-                .name
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .or_else(|| slot.source_guid.clone());
+            let slot_guid = slot.source_guid.clone();
             for rule in &slot.rules {
                 slot_of_rule
                     .entry(rule.0)
-                    .or_insert_with(|| (slot_name.clone().unwrap_or_default(), zone));
+                    .or_insert_with(|| (slot_guid.clone(), zone));
             }
         }
     }
@@ -197,7 +192,7 @@ pub fn build_rule_meta(
         };
         let (slot, zone_str) = slot_of_rule
             .get(&(idx as u32))
-            .map(|(s, z)| ((!s.is_empty()).then(|| s.clone()), *z))
+            .map(|(s, z)| (s.clone(), *z))
             .unwrap_or((None, "unspecified"));
         let allomorphs = def.affix_allomorphs().unwrap_or(&[]);
         let mut forms = Vec::new();
@@ -316,7 +311,7 @@ pub fn collect_edge_prefixes(
             if !seen.insert((idx as u32, surface_nfd.clone())) {
                 continue;
             }
-            let surface_folded = fold_nfc(&surface_nfd, turkish).nfd().collect();
+            let surface_folded = fold_nfc(&surface_nfd, turkish);
             out.push(EdgePrefixRule {
                 rule: MRuleId(idx as u32),
                 stratum,
@@ -350,7 +345,8 @@ pub fn match_prefix_chains(
     if prefixes.is_empty() || query_prefix_nfd.is_empty() {
         return chains;
     }
-    let query_folded: String = fold_nfc(query_prefix_nfd, turkish).nfd().collect();
+    let query_nfc: String = query_prefix_nfd.nfc().collect();
+    let query_folded = fold_nfc(&query_nfc, turkish);
 
     struct Frame {
         rules: Vec<MRuleId>,
@@ -432,7 +428,7 @@ pub fn match_prefix_chains(
             let stratum = Some(edge.stratum);
 
             let (residual_nfd, ready_for_stem) = if is_chain_prefix_of_query {
-                let residual = residual_after_folded(query_prefix_nfd, &cand_folded, turkish);
+                let residual = residual_after_folded(&query_nfc, &cand_folded, turkish);
                 (residual, true)
             } else {
                 (String::new(), false)
@@ -468,25 +464,24 @@ pub fn match_prefix_chains(
     chains
 }
 
-/// Computes the tail of `query_nfd` after matching `matched_folded` characters (preserves NFD segments).
-fn residual_after_folded(query_nfd: &str, matched_folded: &str, turkish: bool) -> String {
-    let target_chars = matched_folded.chars().count();
+/// Returns the NFD tail of `query_nfc` after consuming `matched_folded_nfc`, preserving original case without stranding combining marks.
+fn residual_after_folded(query_nfc: &str, matched_folded_nfc: &str, turkish: bool) -> String {
+    let target_chars = matched_folded_nfc.chars().count();
     let mut consumed = 0usize;
     let mut byte_idx = 0usize;
-    for (idx, ch) in query_nfd.char_indices() {
+    for (idx, ch) in query_nfc.char_indices() {
         if consumed >= target_chars {
             byte_idx = idx;
             break;
         }
         let folded = fold_nfc(&ch.to_string(), turkish);
-        let nfd_len = folded.nfd().count();
-        consumed += nfd_len.max(1);
+        consumed += folded.chars().count().max(1);
         byte_idx = idx + ch.len_utf8();
     }
     if consumed < target_chars {
         String::new()
     } else {
-        query_nfd[byte_idx..].to_string()
+        query_nfc[byte_idx..].nfd().collect()
     }
 }
 
