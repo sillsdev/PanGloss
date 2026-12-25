@@ -438,7 +438,7 @@ fn slot_affixes(
         push_affix_senses(grammar, rule_id, info, forms, features, &mut affixes);
         if with_class {
             for affix in &mut affixes[first..] {
-                affix.msa_class = info.source_msa_class.map(class_name);
+                affix.msa_class = info.source_msa_class.and_then(class_name);
             }
         }
     }
@@ -602,12 +602,20 @@ fn constraint(grammar: &Grammar, fs: &FeatureStruct) -> Result<ConstraintEntry, 
     Ok(ConstraintEntry { pos, features })
 }
 
-/// The first position kind an allomorph of the rule states.
+/// The first specific position kind an allomorph states, falling back to the first kind reported.
 fn affix_kind(grammar: &Grammar, allomorphs: &[AffixAllomorphDef]) -> Option<String> {
-    allomorphs
-        .iter()
-        .find_map(|allo| affix_allomorph_display(grammar, allo).1)
-        .map(str::to_owned)
+    let mut fallback = None;
+    for allo in allomorphs {
+        if let Some(kind) = affix_allomorph_display(grammar, allo).1 {
+            if kind != "affix" {
+                return Some(kind.to_owned());
+            }
+            if fallback.is_none() {
+                fallback = Some(kind);
+            }
+        }
+    }
+    fallback.map(str::to_owned)
 }
 
 type DerivationLayers = (
@@ -624,8 +632,25 @@ fn derivation_layers(
     let mut strata = Vec::with_capacity(grammar.strata.len());
     let mut stratum_of_rule: HashMap<u32, u32> = HashMap::new();
     for (index, stratum) in grammar.strata.iter().enumerate() {
-        for rule in &stratum.mrules {
+        let mut seen_rules: HashSet<u32> = HashSet::new();
+        let mut rules = Vec::with_capacity(stratum.mrules.len());
+        for &rule in &stratum.mrules {
             stratum_of_rule.entry(rule.0).or_insert(index as u32);
+            if seen_rules.insert(rule.0) {
+                rules.push(identities.morph_rule(rule).key.clone());
+            }
+        }
+        for &template_id in &stratum.templates {
+            if let Some(template) = grammar.templates.get(template_id.0 as usize) {
+                for slot in &template.slots {
+                    for &rule in &slot.rules {
+                        stratum_of_rule.entry(rule.0).or_insert(index as u32);
+                        if seen_rules.insert(rule.0) {
+                            rules.push(identities.morph_rule(rule).key.clone());
+                        }
+                    }
+                }
+            }
         }
         strata.push(StratumEntry {
             index: index as u32,
@@ -634,11 +659,7 @@ fn derivation_layers(
                 MorphRuleOrder::Linear => RuleOrder::Linear,
                 MorphRuleOrder::Unordered => RuleOrder::Unordered,
             },
-            rules: stratum
-                .mrules
-                .iter()
-                .map(|&r| identities.morph_rule(r).key.clone())
-                .collect(),
+            rules,
         });
     }
 
@@ -703,10 +724,12 @@ fn derivation_layers(
         let requires = constraint(grammar, grammar.fs_interner.get(requires_fs))?;
         let produces = constraint(grammar, grammar.fs_interner.get(produces_fs))?;
         let kind = affix_kind(grammar, allomorphs);
-        let stratum = stratum_of_rule
-            .get(&(idx as u32))
-            .copied()
-            .unwrap_or_else(|| u32::from(info.stratum.0));
+        let Some(stratum) = stratum_of_rule.get(&(idx as u32)).copied().or_else(|| {
+            ((info.stratum.0 as usize) < grammar.strata.len()).then_some(u32::from(info.stratum.0))
+        }) else {
+            // An orphaned rule whose stored stratum is out of range cannot index `strata`.
+            continue;
+        };
         let mut senses = Vec::new();
         push_affix_senses(
             grammar,
@@ -722,7 +745,7 @@ fn derivation_layers(
                 entry_guid: sense.entry_guid,
                 sense_guid: sense.sense_guid,
                 msa_guid: sense.msa_guid,
-                msa_class: info.source_msa_class.map(class_name),
+                msa_class: info.source_msa_class.and_then(class_name),
                 forms: sense.forms,
                 gloss: sense.gloss,
                 kind: kind.clone(),
@@ -735,7 +758,192 @@ fn derivation_layers(
     Ok((strata, affix_rules, compound_rules))
 }
 
-/// The LCM class name of an MSA, which is the variant name.
-fn class_name(class: FwClass) -> String {
-    format!("{class:?}")
+/// The LCM class name of a known MSA, omitting unknown or non-MSA variants.
+fn class_name(class: FwClass) -> Option<String> {
+    let name = crate::ops::generate::request::format_msa_class(class);
+    (name != "unsupported").then_some(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pg_grammar::model::{AllomorphSource, SourceMorphPlacement};
+
+    #[test]
+    fn class_name_matches_generate_and_omits_non_msa_variants() {
+        assert_eq!(class_name(FwClass::MoStemMsa).as_deref(), Some("MoStemMsa"));
+        assert_eq!(
+            class_name(FwClass::MoInflAffMsa).as_deref(),
+            Some("MoInflAffMsa")
+        );
+        assert_eq!(
+            class_name(FwClass::MoDerivAffMsa).as_deref(),
+            Some("MoDerivAffMsa")
+        );
+        assert_eq!(
+            class_name(FwClass::MoUnclassifiedAffixMsa).as_deref(),
+            Some("MoUnclassifiedAffixMsa")
+        );
+        assert_eq!(class_name(FwClass::LexEntry), None);
+    }
+
+    #[test]
+    fn affix_kind_prefers_specific_kind_over_generic_affix_fallback() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language id="lang">
+    <Name>Test</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1"><Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+      <BoundaryDefinitions><BoundaryDefinition id="b1"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+    <Strata>
+      <Stratum id="s1" characterDefinitionTable="t1" morphologicalRules="mrTwo">
+        <Name>Morph</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrTwo" requiredPartsOfSpeech="posN">
+            <Name>Two</Name>
+            <MorphemeId>TWO</MorphemeId>
+            <Gloss>TWO</Gloss>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="srCopy">
+                <MorphologicalInput>
+                  <PhoneticSequence id="seq0">
+                    <OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="seq0" /></MorphologicalOutput>
+              </MorphologicalSubrule>
+              <MorphologicalSubrule id="srSuffix">
+                <MorphologicalInput>
+                  <PhoneticSequence id="seq1">
+                    <OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="seq1" />
+                  <InsertSegments><PhoneticShape>s</PhoneticShape></InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+        let mut grammar = pg_grammar::load::load(xml).expect("xml loads");
+        grammar.allomorph_sources = vec![
+            AllomorphSource {
+                form_guids: vec![None],
+                form_texts: vec![Some("a".into())],
+                omitted: false,
+                placement: SourceMorphPlacement::Append,
+            },
+            AllomorphSource {
+                form_guids: vec![None],
+                form_texts: vec![Some("-s".into())],
+                omitted: false,
+                placement: SourceMorphPlacement::Append,
+            },
+        ];
+        let allomorphs = match &grammar.mrules[0] {
+            MorphRuleDef::AffixProcess(d) => d.allomorphs.as_slice(),
+            _ => panic!("expected affix process"),
+        };
+        assert_eq!(allomorphs.len(), 2);
+        // Guard that allomorph 0 really yields the generic "affix" fallback.
+        assert_eq!(
+            affix_allomorph_display(&grammar, &allomorphs[0]).1,
+            Some("affix")
+        );
+        assert_eq!(affix_kind(&grammar, allomorphs).as_deref(), Some("suffix"));
+    }
+
+    #[test]
+    fn derivation_layers_includes_hc_slot_only_rules_and_skips_out_of_range_stratum() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language id="lang">
+    <Name>Test</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1"><Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+      <BoundaryDefinitions><BoundaryDefinition id="b1"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+    <Strata>
+      <Stratum id="s1" characterDefinitionTable="t1">
+        <Name>Morph</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrSlotOnly" requiredPartsOfSpeech="posN">
+            <Name>SlotOnly</Name>
+            <MorphemeId>SO</MorphemeId>
+            <Gloss>SO</Gloss>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="sr1">
+                <MorphologicalInput>
+                  <PhoneticSequence id="seqStem">
+                    <OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="seqStem" />
+                  <InsertSegments><PhoneticShape>s</PhoneticShape></InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrOrphan" requiredPartsOfSpeech="posN">
+            <Name>Orphan</Name>
+            <MorphemeId>OR</MorphemeId>
+            <Gloss>OR</Gloss>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="sr2">
+                <MorphologicalInput>
+                  <PhoneticSequence id="seqStem2">
+                    <OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="seqStem2" />
+                  <InsertSegments><PhoneticShape>k</PhoneticShape></InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <AffixTemplates>
+          <AffixTemplate id="atN" requiredPartsOfSpeech="posN" final="true">
+            <Name>NounTmpl</Name>
+            <Slot optional="true" morphologicalRules="mrSlotOnly"><Name>NumSlot</Name></Slot>
+          </AffixTemplate>
+        </AffixTemplates>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+        let mut grammar = pg_grammar::load::load(xml).expect("xml loads");
+        let orphan_morpheme = match &grammar.mrules[1] {
+            MorphRuleDef::AffixProcess(d) => d.morpheme.0 as usize,
+            _ => panic!("expected affix process"),
+        };
+        grammar.morphemes[orphan_morpheme].stratum = pg_grammar::model::StratumId(9);
+        let identities = TraceRuleIdentities::build(&grammar);
+        let (strata, affix_rules, _) = derivation_layers(&grammar, &identities).expect("layers");
+        assert_eq!(strata[0].rules, vec!["mrSlotOnly"]);
+        assert!(
+            affix_rules.iter().all(|r| r.rule_id != "mrOrphan"),
+            "out-of-range orphaned rule must be skipped: {affix_rules:?}"
+        );
+    }
 }

@@ -917,6 +917,51 @@ fn include_derivation_gives_msa_class_to_template_and_derivational_affixes() {
     assert_eq!(deriv["requires"]["pos"][0]["guid"], "pos-verb");
     assert_eq!(deriv["produces"]["pos"][0]["guid"], "pos-noun");
     assert_eq!(deriv["stratum"], 0);
+
+    // Snapshot template-only inflectional rules must appear in strata[].rules with no duplicates.
+    let strata = ok["strata"].as_array().unwrap();
+    assert_eq!(strata.len(), 3, "{ok}");
+    assert_eq!(strata[0]["name"], "Morphology");
+    assert_eq!(strata[1]["name"], "Clitics");
+    assert_eq!(strata[2]["name"], "Surface");
+    let stratum_rules: Vec<&str> = strata[0]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        stratum_rules,
+        vec![
+            "Default Left Head Compounding",
+            "Default Right Head Compounding",
+            "msa-deriv",
+            "msa-tense",
+            "msa-subj",
+            "msa-obj",
+            "msa-num",
+        ],
+        "mrules order first, then template/slot order, no duplicates: {ok}"
+    );
+    let unique_rules: std::collections::HashSet<&str> = stratum_rules.iter().copied().collect();
+    assert_eq!(stratum_rules.len(), unique_rules.len());
+    let deriv_rule_id = deriv["ruleId"].as_str().unwrap();
+    assert!(unique_rules.contains(deriv_rule_id));
+    let template_rule_ids: std::collections::HashSet<&str> = ok["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|t| t["slots"].as_array().unwrap())
+        .flat_map(|s| s["affixes"].as_array().unwrap())
+        .map(|a| a["ruleId"].as_str().unwrap())
+        .collect();
+    assert!(!template_rule_ids.is_empty(), "expected template affixes");
+    for rule_id in &template_rule_ids {
+        assert!(
+            unique_rules.contains(rule_id),
+            "template-only rule {rule_id} missing from strata[0].rules: {stratum_rules:?}"
+        );
+    }
 }
 
 #[test]
@@ -1018,6 +1063,23 @@ fn include_derivation_keeps_derivational_and_compounding_rules_inside_template_s
     assert_eq!(cmp["stratum"], 0);
     assert_eq!(cmp["inflectBeforeCompounding"], true);
     assert_eq!(cmp["deriveBeforeCompounding"], true);
+
+    let stratum_rules: Vec<&str> = ok["strata"][0]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r.as_str().unwrap())
+        .collect();
+    let unique_rules: std::collections::HashSet<&str> = stratum_rules.iter().copied().collect();
+    assert_eq!(
+        stratum_rules.len(),
+        unique_rules.len(),
+        "rules present in both mrules and template slots must not duplicate: {stratum_rules:?}"
+    );
+    let deriv_rule_id = deriv["ruleId"].as_str().unwrap();
+    let cmp_rule_id = cmp["ruleId"].as_str().unwrap();
+    assert!(unique_rules.contains(deriv_rule_id));
+    assert!(unique_rules.contains(cmp_rule_id));
 }
 
 #[test]
