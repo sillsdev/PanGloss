@@ -2535,6 +2535,7 @@
       ]
     },
     "EquivalenceRule": {
+      "additionalProperties": false,
       "description": "One ordered equivalence rewrite rule in `[normalization].equivalences`.",
       "properties": {
         "from": {

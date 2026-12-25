@@ -212,18 +212,30 @@ pub(super) fn delete_inline_entry_edits(
         let prev = &entries[idx - 1];
         if let Some(comma) = prev.trailing_comma {
             if !has_comment_in_spans(&parsed.comments, comma.end(), target.key_span.start()) {
-                vec![SpanEdit::delete(comma.start(), target.value.span().end())]
+                let mut edits = vec![SpanEdit::delete(comma.start(), target.value.span().end())];
+                if let Some(tc) = target.trailing_comma {
+                    edits.push(SpanEdit::delete(tc.start(), tc.end()));
+                }
+                edits
             } else {
-                vec![
+                let mut edits = vec![
                     SpanEdit::delete(comma.start(), comma.end()),
                     SpanEdit::delete(target.key_span.start(), target.value.span().end()),
-                ]
+                ];
+                if let Some(tc) = target.trailing_comma {
+                    edits.push(SpanEdit::delete(tc.start(), tc.end()));
+                }
+                edits
             }
         } else {
-            vec![SpanEdit::delete(
+            let mut edits = vec![SpanEdit::delete(
                 prev.value.span().end(),
                 target.value.span().end(),
-            )]
+            )];
+            if let Some(tc) = target.trailing_comma {
+                edits.push(SpanEdit::delete(tc.start(), tc.end()));
+            }
+            edits
         }
     }
 }
@@ -242,11 +254,10 @@ pub(super) fn cleanup_empty_table(text: &str, path: &[&str]) -> Result<String, E
     if table_has_entries(&parsed, path) {
         return Ok(text.to_string());
     }
-    let body = &text[table.body_start..table.body_end];
-    if body.lines().any(is_comment_only_line) {
+    let (hstart, _) = line_bounds(text, table.open);
+    if has_comment_in_spans(&parsed.comments, hstart, table.body_end) {
         return Ok(text.to_string());
     }
-    let (hstart, _) = line_bounds(text, table.open);
     let mut del_end = table.body_end;
     // Collapse a redundant blank line when the header sits between two blank lines.
     if hstart > 0 && del_end < text.len() {
@@ -606,10 +617,14 @@ fn plan_ordered_string_array_edits(
             let (cls, _) = line_bounds(text, close);
             if let Some(&last_idx) = kept_indices.last() {
                 let last = &elements[last_idx];
-                if last.comma_span.is_none() {
-                    edits.push(SpanEdit::insert(last.value.span().end(), ","));
+                let last_end_pos = last.value.span().end();
+                let comma_was_removed = edits.iter().any(|e| {
+                    e.start == last_end_pos && e.end > last_end_pos && e.replacement.is_empty()
+                });
+                if last.comma_span.is_none() || comma_was_removed {
+                    edits.push(SpanEdit::insert(last_end_pos, ","));
                 }
-                let last_end = last.comma_span.map_or(last.value.span().end(), |c| c.end());
+                let last_end = last.comma_span.map_or(last_end_pos, |c| c.end());
                 let (_, lle) = line_bounds(text, last_end);
                 if close < lle {
                     edits.push(SpanEdit::insert(

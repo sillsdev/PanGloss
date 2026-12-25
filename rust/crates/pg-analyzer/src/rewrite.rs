@@ -32,7 +32,7 @@ pub enum PolicyCasePolicy {
 /// One ordered equivalence rewrite rule in `[normalization].equivalences`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EquivalenceRule {
     pub id: String,
     pub from: String,

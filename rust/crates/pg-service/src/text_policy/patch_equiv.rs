@@ -166,7 +166,23 @@ fn find_array_table_blocks(
     blocks
 }
 
-fn delete_range_tidy_blank(text: &str, start: usize, end: usize) -> SpanEdit {
+fn delete_range_tidy_blank(
+    text: &str,
+    parsed: &ParsedToml,
+    start: usize,
+    body_start: usize,
+    end: usize,
+    eol: &str,
+) -> SpanEdit {
+    if let Some(c) = parsed
+        .comments
+        .iter()
+        .find(|c| c.start() >= start && c.end() <= body_start)
+    {
+        let (_, cle) = line_bounds(text, c.start());
+        let comment = text[c.start()..cle].trim_end();
+        return SpanEdit::replace(start, end, format!("{comment}{eol}"));
+    }
     let mut ds = start;
     let mut de = end;
     if ds > 0 && de < text.len() {
@@ -214,8 +230,14 @@ fn rewrite_equiv_array_tables(
     if desired.is_empty() {
         // Delete all blocks back-to-front.
         let mut cur = text.to_string();
-        for &(start, _, _, keep, _) in blocks.iter().rev() {
-            cur = apply_edits(&cur, &[delete_range_tidy_blank(&cur, start, keep)])?;
+        for &(start, body_start, _, keep, _) in blocks.iter().rev() {
+            let p = ParsedToml::parse("text policy", &cur)?;
+            cur = apply_edits(
+                &cur,
+                &[delete_range_tidy_blank(
+                    &cur, &p, start, body_start, keep, eol,
+                )],
+            )?;
         }
         match empty_as {
             EmptyArrayTarget::FullEquivalences => {
@@ -262,10 +284,21 @@ fn rewrite_equiv_array_tables(
     let mut cur = text.to_string();
 
     // Update or remove existing blocks back-to-front so earlier offsets stay stable.
-    for (idx, (start, _, _, keep, kvs)) in blocks.iter().enumerate().rev() {
+    for (idx, (start, body_start, _, keep, kvs)) in blocks.iter().enumerate().rev() {
         let old_rule = &current[idx];
         if !desired_ids.contains(old_rule.id.as_str()) {
-            cur = apply_edits(&cur, &[delete_range_tidy_blank(&cur, *start, *keep)])?;
+            let p = ParsedToml::parse("text policy", &cur)?;
+            cur = apply_edits(
+                &cur,
+                &[delete_range_tidy_blank(
+                    &cur,
+                    &p,
+                    *start,
+                    *body_start,
+                    *keep,
+                    eol,
+                )],
+            )?;
             continue;
         }
         let new_rule = desired
@@ -350,6 +383,63 @@ fn rewrite_inline_rule_array(
     }
     let additions = &desired[d_pos..];
     let is_simple_delta = kept_pairs.len() + additions.len() == desired.len();
+    let is_multiline = has_comments || text[open + 1..close].contains('\n');
+    if is_simple_delta && !elements.is_empty() && !is_multiline {
+        let first_span = elements[0].value.span();
+        let lead_ws = &text[open + 1..first_span.start()];
+        let last_el = elements.last().expect("elements non-empty");
+        let last_end = last_el
+            .comma_span
+            .map_or(last_el.value.span().end(), |c| c.end());
+        let trail_ws = &text[last_end..close];
+        let has_trailing = last_el.comma_span.is_some();
+        let sep = if elements.len() >= 2 {
+            elements[0].comma_span.map_or(", ".to_string(), |cs| {
+                format!(",{}", &text[cs.end()..elements[1].value.span().start()])
+            })
+        } else {
+            ", ".to_string()
+        };
+        let mut parts: Vec<String> = Vec::with_capacity(kept_pairs.len() + additions.len());
+        for &(idx, new_rule) in &kept_pairs {
+            let el_span = elements[idx].value.span();
+            let old_rule = &current[idx];
+            if new_rule == old_rule {
+                parts.push(text[el_span.start()..el_span.end()].to_string());
+            } else {
+                let ValueSpan::InlineTable {
+                    open: ro,
+                    close: rc,
+                    entries,
+                } = &elements[idx].value
+                else {
+                    unreachable!();
+                };
+                let raw_edits = update_rule_kv_edits(
+                    text,
+                    parsed,
+                    entries,
+                    old_rule,
+                    new_rule,
+                    Some((*ro, *rc)),
+                    eol,
+                );
+                let base = el_span.start();
+                let shifted: Vec<SpanEdit> = raw_edits
+                    .into_iter()
+                    .map(|e| SpanEdit::replace(e.start - base, e.end - base, e.replacement))
+                    .collect();
+                parts.push(apply_edits(&text[base..el_span.end()], &shifted)?);
+            }
+        }
+        parts.extend(additions.iter().map(format_inline_rule));
+        let mut rendered = format!("{lead_ws}{}", parts.join(&sep));
+        if has_trailing && !parts.is_empty() {
+            rendered.push(',');
+        }
+        rendered.push_str(trail_ws);
+        return apply_edits(text, &[SpanEdit::replace(open + 1, close, rendered)]);
+    }
     if is_simple_delta && !elements.is_empty() {
         // Apply field-level updates to kept inline rules.
         for &(idx, new_rule) in &kept_pairs {
@@ -389,7 +479,7 @@ fn rewrite_inline_rule_array(
                 &parsed.comments,
             ));
         }
-        // Apply tail appends.
+        // Apply multiline tail appends.
         if !additions.is_empty() {
             let base_indent = line_indent(text, open);
             let default_indent = format!("{base_indent}  ");
@@ -401,53 +491,39 @@ fn rewrite_inline_rule_array(
                     is_horizontal_ws(&text[ls..s]).then_some(&text[ls..s])
                 })
                 .unwrap_or(&default_indent);
-            let is_multiline = has_comments || text[open + 1..close].contains('\n');
-            if !is_multiline {
-                let sep = if kept_pairs.is_empty() { "" } else { ", " };
-                let tail: String = additions
-                    .iter()
-                    .map(format_inline_rule)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                if let Some(&(last_idx, _)) = kept_pairs.last() {
-                    edits.push(SpanEdit::insert(
-                        elements[last_idx].value.span().end(),
-                        format!("{sep}{tail}"),
-                    ));
-                } else {
-                    edits.push(SpanEdit::insert(close, tail));
+            let block: String = additions
+                .iter()
+                .map(|r| format!("{item_indent}{},{eol}", format_inline_rule(r)))
+                .collect();
+            let (cls, _) = line_bounds(text, close);
+            if let Some(&(last_idx, _)) = kept_pairs.last() {
+                let last = &elements[last_idx];
+                let last_end_pos = last.value.span().end();
+                let comma_was_removed = edits.iter().any(|e| {
+                    e.start == last_end_pos && e.end > last_end_pos && e.replacement.is_empty()
+                });
+                if last.comma_span.is_none() || comma_was_removed {
+                    edits.push(SpanEdit::insert(last_end_pos, ","));
                 }
-            } else {
-                let block: String = additions
-                    .iter()
-                    .map(|r| format!("{item_indent}{},{eol}", format_inline_rule(r)))
-                    .collect();
-                let (cls, _) = line_bounds(text, close);
-                if let Some(&(last_idx, _)) = kept_pairs.last() {
-                    let last = &elements[last_idx];
-                    if last.comma_span.is_none() {
-                        edits.push(SpanEdit::insert(last.value.span().end(), ","));
-                    }
-                    let last_end = last.comma_span.map_or(last.value.span().end(), |c| c.end());
-                    let (_, lle) = line_bounds(text, last_end);
-                    if close < lle {
-                        edits.push(SpanEdit::insert(
-                            close,
-                            format!("{eol}{block}{base_indent}"),
-                        ));
-                    } else if has_comments && is_horizontal_ws(&text[cls..close]) {
-                        edits.push(SpanEdit::insert(cls, block));
-                    } else {
-                        edits.push(SpanEdit::insert(lle, block));
-                    }
-                } else if is_horizontal_ws(&text[cls..close]) {
-                    edits.push(SpanEdit::insert(cls, block));
-                } else {
+                let last_end = last.comma_span.map_or(last_end_pos, |c| c.end());
+                let (_, lle) = line_bounds(text, last_end);
+                if close < lle {
                     edits.push(SpanEdit::insert(
                         close,
                         format!("{eol}{block}{base_indent}"),
                     ));
+                } else if has_comments && is_horizontal_ws(&text[cls..close]) {
+                    edits.push(SpanEdit::insert(cls, block));
+                } else {
+                    edits.push(SpanEdit::insert(lle, block));
                 }
+            } else if is_horizontal_ws(&text[cls..close]) {
+                edits.push(SpanEdit::insert(cls, block));
+            } else {
+                edits.push(SpanEdit::insert(
+                    close,
+                    format!("{eol}{block}{base_indent}"),
+                ));
             }
         }
         return apply_edits(text, &edits);

@@ -657,7 +657,7 @@ line 2\"\"\"\n";
                 value: "'".to_string(),
             },
             TextPolicyEdit::EquivalenceUpdate {
-                rule: rule("ml", "\na", "c", Some("line 1\nline 2")),
+                rule: rule("ml", "a", "c", Some("line 1\nline 2")),
             },
         ],
     )
@@ -666,4 +666,230 @@ line 2\"\"\"\n";
     assert!(out.contains("# apostrophe"));
     let parsed = round_trip_delta(&patched);
     assert_eq!(parsed.joiners, Some(ListDelta::Replace(vec!["-".into()])));
+    assert_eq!(
+        parsed.equivalences,
+        Some(EquivalencesDelta::Replace(vec![rule(
+            "ml",
+            "a",
+            "c",
+            Some("line 1\nline 2"),
+        )]))
+    );
+}
+
+#[test]
+fn single_line_inline_equivalences_mixed_batches_never_overlap() {
+    let single = "format = \"pangloss-text-policy/v1\"\n\
+language = \"en\"\n\
+[normalization]\n\
+equivalences = [{ id = \"a\", from = \"x\", to = \"y\" }, { id = \"b\", from = \"p\", to = \"q\" }]\n";
+
+    // (a) remove + update
+    let rem_upd = patch_text_policy(
+        Some(single),
+        None,
+        &[
+            TextPolicyEdit::EquivalenceRemove { id: "b".into() },
+            TextPolicyEdit::EquivalenceUpdate {
+                rule: rule("a", "x", "z", Some("updated")),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        round_trip_delta(&rem_upd).equivalences,
+        Some(EquivalencesDelta::Replace(vec![rule(
+            "a",
+            "x",
+            "z",
+            Some("updated"),
+        )]))
+    );
+
+    // (b) remove + add
+    let rem_add = patch_text_policy(
+        Some(single),
+        None,
+        &[
+            TextPolicyEdit::EquivalenceRemove { id: "b".into() },
+            TextPolicyEdit::EquivalenceAdd {
+                rule: rule("c", "m", "n", None),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        round_trip_delta(&rem_add).equivalences,
+        Some(EquivalencesDelta::Replace(vec![
+            rule("a", "x", "y", None),
+            rule("c", "m", "n", None),
+        ]))
+    );
+
+    // (c) remove all + add
+    let rem_all_add = patch_text_policy(
+        Some(single),
+        None,
+        &[
+            TextPolicyEdit::EquivalenceRemove { id: "a".into() },
+            TextPolicyEdit::EquivalenceRemove { id: "b".into() },
+            TextPolicyEdit::EquivalenceAdd {
+                rule: rule("c", "m", "n", None),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        round_trip_delta(&rem_all_add).equivalences,
+        Some(EquivalencesDelta::Replace(vec![rule("c", "m", "n", None)]))
+    );
+
+    // Also test sparse single-line add = [...] remove+update+add.
+    let sparse_single = "format = \"pangloss-text-policy/v1\"\n\
+language = \"en\"\n\
+[normalization.equivalences]\n\
+add = [{ id = \"a\", from = \"x\", to = \"y\" }, { id = \"b\", from = \"p\", to = \"q\" }]\n";
+    let sparse_patched = patch_text_policy(
+        Some(sparse_single),
+        None,
+        &[
+            TextPolicyEdit::EquivalenceRemove { id: "b".into() },
+            TextPolicyEdit::EquivalenceUpdate {
+                rule: rule("a", "x", "w", None),
+            },
+            TextPolicyEdit::EquivalenceAdd {
+                rule: rule("c", "m", "n", None),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        round_trip_delta(&sparse_patched).equivalences,
+        Some(EquivalencesDelta::Modify {
+            add: vec![rule("a", "x", "w", None), rule("c", "m", "n", None)],
+            remove: vec![],
+        })
+    );
+}
+
+#[test]
+fn multiline_tail_append_after_same_line_removal_restores_comma() {
+    let joiners = "format = \"pangloss-text-policy/v1\"\n\
+language = \"en\"\n\
+[segmentation]\n\
+joiners = [\n\
+  \"'\", \"-\"\n\
+]\n";
+    let patched_j = patch_text_policy(
+        Some(joiners),
+        None,
+        &[
+            TextPolicyEdit::ListRemove {
+                list: PolicyListField::Joiners,
+                value: "-".into(),
+            },
+            TextPolicyEdit::ListAdd {
+                list: PolicyListField::Joiners,
+                value: "_".into(),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        round_trip_delta(&patched_j).joiners,
+        Some(ListDelta::Replace(vec!["'".into(), "_".into()]))
+    );
+
+    let equivs = "format = \"pangloss-text-policy/v1\"\n\
+language = \"en\"\n\
+[normalization]\n\
+equivalences = [\n\
+  { id = \"a\", from = \"x\", to = \"y\" }, { id = \"b\", from = \"p\", to = \"q\" }\n\
+]\n";
+    let patched_e = patch_text_policy(
+        Some(equivs),
+        None,
+        &[
+            TextPolicyEdit::EquivalenceRemove { id: "b".into() },
+            TextPolicyEdit::EquivalenceAdd {
+                rule: rule("c", "m", "n", None),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        round_trip_delta(&patched_e).equivalences,
+        Some(EquivalencesDelta::Replace(vec![
+            rule("a", "x", "y", None),
+            rule("c", "m", "n", None),
+        ]))
+    );
+}
+
+#[test]
+fn preserves_header_inline_comment_and_cleans_trailing_comma_after_comment() {
+    // [non_word_rules] # note must stay and prevent bare removed: true.
+    let header_note = "format = \"pangloss-text-policy/v1\"\n\
+language = \"en\"\n\
+[non_word_rules] # user note about rules\n\
+urls = true\n";
+    let cleared = patch_text_policy(
+        Some(header_note),
+        None,
+        &[TextPolicyEdit::SetNonWordRule {
+            key: NonWordRuleKey::Urls,
+            value: None,
+        }],
+    )
+    .unwrap();
+    assert!(!cleared.removed);
+    assert!(cleared.document_changed);
+    let out = cleared.text.as_deref().unwrap();
+    assert!(
+        out.contains("[non_word_rules] # user note about rules"),
+        "{out}"
+    );
+    assert_eq!(round_trip_delta(&cleared).non_word_rules.urls, None);
+
+    // Removing `note` when preceded by a comment and followed by a trailing comma.
+    let comment_comma = "format = \"pangloss-text-policy/v1\"\n\
+language = \"en\"\n\
+[normalization]\n\
+equivalences = [{ id = \"a\", from = \"x\", to = \"y\", # keep\n\
+  note = \"old\", }]\n";
+    let updated = patch_text_policy(
+        Some(comment_comma),
+        None,
+        &[TextPolicyEdit::EquivalenceUpdate {
+            rule: rule("a", "x", "y", None),
+        }],
+    )
+    .unwrap();
+    let out = updated.text.as_deref().unwrap();
+    assert!(out.contains("# keep"), "{out}");
+    assert_eq!(
+        round_trip_delta(&updated).equivalences,
+        Some(EquivalencesDelta::Replace(vec![rule("a", "x", "y", None,)]))
+    );
+
+    // Inline comment on `[[normalization.equivalences]] # note` is preserved on remove/reset.
+    let arr_header_note = "format = \"pangloss-text-policy/v1\"\n\
+language = \"en\"\n\
+[[normalization.equivalences]] # rule header note\n\
+id = \"a\"\n\
+from = \"x\"\n\
+to = \"y\"\n";
+    let reset_eq = patch_text_policy(
+        Some(arr_header_note),
+        None,
+        &[TextPolicyEdit::EquivalenceReset],
+    )
+    .unwrap();
+    assert!(!reset_eq.removed);
+    assert!(reset_eq
+        .text
+        .as_deref()
+        .unwrap()
+        .contains("# rule header note"));
+    assert_eq!(round_trip_delta(&reset_eq).equivalences, None);
 }
