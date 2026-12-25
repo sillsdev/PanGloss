@@ -648,6 +648,62 @@ export type Request =
     }
   | {
       /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+       */
+      grammarId?: string | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Include compounding rules (default `true`).
+       */
+      includeCompounding?: boolean;
+      /**
+       * Include derivational and non-template affix rules (default `true`).
+       */
+      includeDerivation?: boolean;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+       */
+      language?: string | null;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      /**
+       * Partial morpheme sequence already chosen, interpreted in `order`.
+       */
+      morphemes?: ConstrainMorphemeRef[];
+      op: "constrain";
+      /**
+       * Order in which `morphemes` are supplied (`"firing"` default, or `"surface"`).
+       */
+      order?: ConstrainOrder & string;
+      /**
+       * Starting official entry or active `pgl_...` supplied root. Exclusive with `stemClass`.
+       */
+      root?: ConstrainRootRef | null;
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Abstract stem class signature (`sig_...`). Exclusive with `root`.
+       */
+      stemClass?: string | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
        * The class to preview the stem in: a `class.id` from an earlier answer (`sig_` and 64 hex digits); with `stem`.
        */
       class?: string | null;
@@ -1337,6 +1393,10 @@ export type HyphenMode = "end" | "join";
  * What a `segment` request asks.
  */
 export type SegmentMode = "isWordForming" | "joinsWords" | "words";
+/**
+ * Traversal order for `morphemes` in a `constrain` request.
+ */
+export type ConstrainOrder = "firing" | "surface";
 export type EntryAuthority =
   | "supplied"
   | {
@@ -1536,6 +1596,9 @@ export type Answer1 =
   | (TemplatesAnswer & {
       op: "templates";
     })
+  | (ConstrainAnswer & {
+      op: "constrain";
+    })
   | (StemsBody & {
       op: "stems";
     })
@@ -1730,6 +1793,10 @@ export type RuleOrder = "linear" | "unordered";
  * Which side of the stem a template slot attaches on.
  */
 export type SlotZone = "prefix" | "suffix" | "unspecified";
+/**
+ * Kind of continuation rule emitted by `constrain`.
+ */
+export type ConstrainMorphemeKind = "affix" | "compound";
 /**
  * The answer to `stems`: a proposals batch, or the one preview.
  */
@@ -2344,6 +2411,40 @@ export interface SuggestWeightsOverride {
    * Cost of one nat of shape-model surprise, in edit units (`0..=10`).
    */
   unitsPerNat?: number | null;
+}
+/**
+ * One affix or compounding rule step in `constrain.morphemes`.
+ */
+export interface ConstrainMorphemeRef {
+  /**
+   * Optional FieldWorks `LexEntry.Guid` (cross-checked when `ruleId` is also supplied).
+   */
+  entryGuid?: string | null;
+  /**
+   * Optional FieldWorks MSA GUID (cross-checked when `ruleId` is also supplied).
+   */
+  msaGuid?: string | null;
+  /**
+   * Rule key matching `templates` and `rulesFired`.
+   */
+  ruleId?: string | null;
+}
+/**
+ * Concrete starting root for `constrain`: either an official grammar entry or an active supplied root.
+ */
+export interface ConstrainRootRef {
+  /**
+   * Official FieldWorks `LexEntry.Guid`. Exclusive with `suppliedEntry`.
+   */
+  entryGuid?: string | null;
+  /**
+   * Official FieldWorks stem `MoStemMsa.Guid` owned by `entryGuid`. Optional when the entry has one stem MSA.
+   */
+  msaGuid?: string | null;
+  /**
+   * Active runtime-supplied root entry id (`pgl_...`). Exclusive with `entryGuid` and `msaGuid`.
+   */
+  suppliedEntry?: string | null;
 }
 export interface LexiconDocument {
   entries: SuppliedEntry[];
@@ -3842,6 +3943,66 @@ export interface AffixEntry {
   msaGuid?: string | null;
   ruleId: string;
   senseGuid?: string | null;
+}
+/**
+ * The answer to `constrain`.
+ */
+export interface ConstrainAnswer {
+  /**
+   * `true` when the word may legally terminate here with no further morphemes.
+   */
+  canEnd: boolean;
+  /**
+   * Present in `surface` mode before a root or `stemClass` is fixed; `true` when a stem may follow the prefix chain.
+   */
+  canTakeRoot?: boolean | null;
+  complete: boolean;
+  currentPos?: PosEntry | null;
+  nextMorphemes: ConstrainMorphemeEntry[];
+  nextSlots: ConstrainSlotEntry[];
+  /**
+   * Always `false`: `constrain` checks morphosyntactic and template legality without running phonology.
+   */
+  phonologyChecked: boolean;
+  stemClass?: string | null;
+  stopReason?: StopReason | null;
+  /**
+   * `true` when the supplied `morphemes` sequence is morphosyntactically legal from the starting state.
+   */
+  valid: boolean;
+}
+/**
+ * One legal next affix or compounding rule at the current state.
+ */
+export interface ConstrainMorphemeEntry {
+  entryGuid?: string | null;
+  features: CanonicalFeature[];
+  forms: string[];
+  gloss?: string | null;
+  kind: ConstrainMorphemeKind;
+  msaClass?: string | null;
+  msaGuid?: string | null;
+  outPos?: PosEntry | null;
+  ruleId: string;
+  senseGuid?: string | null;
+  /**
+   * Position kind aligned with `templates` and `batch --analyses` (`"prefix"`, `"suffix"`, `"infix"`, `"circumfix"`, or `"affix"`).
+   */
+  side?: string | null;
+  slot?: string | null;
+  slotGuid?: string | null;
+  stratum?: number | null;
+  zone: SlotZone;
+}
+/**
+ * One reachable template slot at the current state.
+ */
+export interface ConstrainSlotEntry {
+  guid?: string | null;
+  name?: string | null;
+  optional: boolean;
+  templateGuid?: string | null;
+  zone: SlotZone;
 }
 /**
  * The answer to proposals: one result per word asked, in input order.
