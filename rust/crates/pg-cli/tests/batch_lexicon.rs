@@ -82,6 +82,7 @@ fn batch_lexicon_parses_added_root_on_hc_xml_and_query_fields() {
         .unwrap();
     });
     let added_id = doc.entries[0].id.as_str().to_string();
+    let expected_sig = doc.entries[0].signatures[0].as_str().to_string();
 
     let words_path = dir.path().join("words.txt");
     std::fs::write(&words_path, "lumi\nlumisi\n").unwrap();
@@ -98,6 +99,7 @@ fn batch_lexicon_parses_added_root_on_hc_xml_and_query_fields() {
             "--analyses",
             analyses_path.to_str().unwrap(),
             "--query-fields",
+            "--analysis-facts",
             "--lexicon",
             lex_path.to_str().unwrap(),
             "--threads",
@@ -126,6 +128,47 @@ fn batch_lexicon_parses_added_root_on_hc_xml_and_query_fields() {
     assert_eq!(added_morph["signature"], format!("{added_id}:-"));
     assert!(added_morph["form"].is_null());
     assert!(added_morph["msa"].is_null());
+    let fact_morph = &rows[0]["analyses"][0]["facts"]["morphs"][0];
+    assert_eq!(fact_morph["role"], "root", "{}", rows[0]);
+    assert_eq!(fact_morph["class"], expected_sig, "{}", rows[0]);
+    assert!(fact_morph.get("classAbsent").is_none(), "{}", rows[0]);
+
+    // Same root parses identically with --threads 2.
+    let out_mt = dir.path().join("out-mt.tsv");
+    let analyses_mt = dir.path().join("analyses-mt.jsonl");
+    let mt_status = bin()
+        .args([
+            "batch",
+            grammar_path.to_str().unwrap(),
+            words_path.to_str().unwrap(),
+            "--out",
+            out_mt.to_str().unwrap(),
+            "--analyses",
+            analyses_mt.to_str().unwrap(),
+            "--lexicon",
+            lex_path.to_str().unwrap(),
+            "--threads",
+            "2",
+        ])
+        .output()
+        .expect("run batch --threads 2");
+    assert!(
+        mt_status.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&mt_status.stderr)
+    );
+    let mt_first: Value = serde_json::from_str(
+        std::fs::read_to_string(&analyses_mt)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        mt_first["analyses"][0]["morphs"][0]["suppliedEntry"],
+        added_id
+    );
 
     // On raw HC XML the plural affix has no FieldWorks MSA GUID, so TSV reports ok while `unavailable` states why it cannot project.
     assert_eq!(rows[1]["word"], "lumisi");
@@ -300,12 +343,21 @@ fn batch_lexicon_refuses_missing_malformed_and_incompatible_flags() {
     let bad_path = dir.path().join("bad.json");
     std::fs::write(&bad_path, "{not json").unwrap();
 
+    let out_keep = dir.path().join("keep.tsv");
+    let ana_keep = dir.path().join("keep.jsonl");
+    std::fs::write(&out_keep, "sentinel-tsv\n").unwrap();
+    std::fs::write(&ana_keep, "sentinel-jsonl\n").unwrap();
+
     for path in [dir.path().join("missing.json"), bad_path] {
         let out = bin()
             .args([
                 "batch",
                 grammar_path.to_str().unwrap(),
                 words_path.to_str().unwrap(),
+                "--out",
+                out_keep.to_str().unwrap(),
+                "--analyses",
+                ana_keep.to_str().unwrap(),
                 "--lexicon",
                 path.to_str().unwrap(),
             ])
@@ -315,6 +367,16 @@ fn batch_lexicon_refuses_missing_malformed_and_incompatible_flags() {
             !out.status.success(),
             "expected failure for {}",
             path.display()
+        );
+        assert_eq!(
+            std::fs::read_to_string(&out_keep).unwrap(),
+            "sentinel-tsv\n",
+            "existing --out must not be truncated"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&ana_keep).unwrap(),
+            "sentinel-jsonl\n",
+            "existing --analyses must not be truncated"
         );
     }
 
@@ -375,6 +437,7 @@ fn generate_requests_lexicon_on_fwdata_generates_supplied_root_and_refuses_unkno
         json!({"id":"1","op":"generate","request":{"schemaVersion":1,"root":{"entryGuid":id},"morphemes":[]}}),
         json!({"id":"2","op":"generate","request":{"schemaVersion":1,"root":{"entryGuid":missing},"morphemes":[]}}),
         json!({"id":"3","op":"generate","request":{"schemaVersion":1,"root":{"entryGuid":malformed},"morphemes":[]}}),
+        json!({"id":"4","op":"generate","request":{"schemaVersion":1,"root":{"entryGuid":id},"morphemes":[{"entryGuid":id}]}}),
     ];
     std::fs::write(
         &requests_path,
@@ -408,7 +471,7 @@ fn generate_requests_lexicon_on_fwdata_generates_supplied_root_and_refuses_unkno
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 4);
     assert_eq!(rows[0]["type"], "result", "{}", rows[0]);
     assert_eq!(rows[0]["seeds"][0]["surfaces"][0]["surface"], "kad");
     assert_eq!(rows[0]["seeds"][0]["allomorphs"][0]["entryGuid"], id);
@@ -418,4 +481,31 @@ fn generate_requests_lexicon_on_fwdata_generates_supplied_root_and_refuses_unkno
     assert_eq!(rows[2]["type"], "error", "{}", rows[2]);
     assert_eq!(rows[2]["code"], "bad_request");
     assert_eq!(rows[2]["reason"], "invalid_supplied_id");
+    assert_eq!(rows[3]["type"], "error", "{}", rows[3]);
+    assert_eq!(rows[3]["code"], "bad_request");
+    assert_eq!(rows[3]["reason"], "supplied_root_unavailable");
+
+    // Cold `generate --requests` without `--lexicon` reports `supplied_root_unavailable`.
+    let cold_out = bin()
+        .args([
+            "generate",
+            fwdata_path.to_str().unwrap(),
+            "--requests",
+            requests_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run cold generate --requests");
+    assert!(
+        cold_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&cold_out.stderr)
+    );
+    let cold_rows: Vec<Value> = String::from_utf8(cold_out.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(cold_rows[0]["type"], "error", "{}", cold_rows[0]);
+    assert_eq!(cold_rows[0]["code"], "bad_request");
+    assert_eq!(cold_rows[0]["reason"], "supplied_root_unavailable");
 }

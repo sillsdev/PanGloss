@@ -777,7 +777,7 @@ fn run_generate_requests(grammar_path: &str, cli: &cli_args::Parsed) -> Result<(
                     loaded_lex.report.inactive_entries.len()
                 ));
             }
-            Some(Some((loaded_lex.morpher, loaded_lex.snapshot)))
+            Some((loaded_lex.morpher, loaded_lex.snapshot))
         }
         None => None,
     };

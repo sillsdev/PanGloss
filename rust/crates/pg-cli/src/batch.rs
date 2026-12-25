@@ -698,32 +698,7 @@ fn run_batch_impl(
             .pack_on_finish();
     }
 
-    // start_idx=0 is a fresh run (truncate); >0 is a resume (append to the prior partial TSV).
-    let sink: Box<dyn Write + Send> = match out_path {
-        None => Box::new(std::io::stdout()),
-        Some(out_path) if start_idx == 0 => {
-            Box::new(fs::File::create(out_path).map_err(|e| format!("create {out_path}: {e}"))?)
-        }
-        Some(out_path) => Box::new(
-            OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(out_path)
-                .map_err(|e| format!("open {out_path} for append: {e}"))?,
-        ),
-    };
-    let mut w = BufWriter::new(sink);
-    let mut analyses_w = analyses_path_arg
-        .as_deref()
-        .map(|path| {
-            fs::File::create(path)
-                .map(BufWriter::new)
-                .map_err(|e| format!("create {path}: {e}"))
-        })
-        .transpose()?;
-
-    let mut counts = batch_stream::BatchCounts::default();
-
+    // Load and validate `--lexicon` before opening `--out` / `--analyses` so a refusal never truncates existing outputs.
     let t_morpher = Instant::now();
     let config = engine_config(
         work_cap,
@@ -763,6 +738,32 @@ fn run_batch_impl(
         None => morpher,
     };
     let morpher_build_ms = t_morpher.elapsed().as_secs_f64() * 1e3;
+
+    // start_idx=0 is a fresh run (truncate); >0 is a resume (append to the prior partial TSV).
+    let sink: Box<dyn Write + Send> = match out_path {
+        None => Box::new(std::io::stdout()),
+        Some(out_path) if start_idx == 0 => {
+            Box::new(fs::File::create(out_path).map_err(|e| format!("create {out_path}: {e}"))?)
+        }
+        Some(out_path) => Box::new(
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(out_path)
+                .map_err(|e| format!("open {out_path} for append: {e}"))?,
+        ),
+    };
+    let mut w = BufWriter::new(sink);
+    let mut analyses_w = analyses_path_arg
+        .as_deref()
+        .map(|path| {
+            fs::File::create(path)
+                .map(BufWriter::new)
+                .map_err(|e| format!("create {path}: {e}"))
+        })
+        .transpose()?;
+
+    let mut counts = batch_stream::BatchCounts::default();
     let timing_engine = if engine.is_some() { "hc" } else { "default" };
     grammar_health::echo_note(&format!("LOADTIME\tengine={timing_engine}\tgrammar_load_ms={grammar_load_ms:.3}\tmorpher_build_ms={morpher_build_ms:.3}\ttotal_ms={:.3}",
         grammar_load_ms + morpher_build_ms));

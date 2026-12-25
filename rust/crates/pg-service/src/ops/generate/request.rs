@@ -189,13 +189,22 @@ struct GenerateRequestV1 {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AuthoredMorphemeRef {
     entry_guid: String,
-    /// Required for a grammar entry; a supplied root has no MSA, so it is refused there.
-    #[serde(default)]
-    msa_guid: Option<String>,
+    /// Required for a grammar entry; absent (not even `null`) for a supplied root.
+    #[serde(default, deserialize_with = "deserialize_present_string")]
+    msa_guid: Option<Option<String>>,
     #[serde(default)]
     msa_class: Option<AuthoredMsaClass>,
-    #[serde(default)]
-    form_guid: Option<String>,
+    /// Absent (not even `null`) for a supplied root; nullable for a grammar entry.
+    #[serde(default, deserialize_with = "deserialize_present_string")]
+    form_guid: Option<Option<String>>,
+}
+
+/// Preserves field presence vs explicit JSON `null`: absent -> `None`, `null` -> `Some(None)`, string -> `Some(Some(s))`.
+fn deserialize_present_string<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Option::deserialize(deserializer)?))
 }
 
 #[derive(Debug)]
@@ -385,7 +394,7 @@ fn validate_morpheme_ref(
         if let Some(msa_guid) = item.msa_guid {
             return Err(GenerateRequestError::SuppliedRootField {
                 field: "msaGuid",
-                found: msa_guid,
+                found: msa_guid.unwrap_or_else(|| "null".into()),
             });
         }
         if let Some(class) = &item.msa_class {
@@ -399,7 +408,7 @@ fn validate_morpheme_ref(
         if let Some(form_guid) = item.form_guid {
             return Err(GenerateRequestError::SuppliedRootField {
                 field: "formGuid",
-                found: form_guid,
+                found: form_guid.unwrap_or_else(|| "null".into()),
             });
         }
         return Ok(ValidatedMorphemeRef {
@@ -409,9 +418,20 @@ fn validate_morpheme_ref(
             form_guid: None,
         });
     }
-    let msa_guid = item.msa_guid.ok_or_else(|| {
-        GenerateRequestError::InvalidJson(format!("{path}: missing field `msaGuid`"))
-    })?;
+    let msa_guid = match item.msa_guid {
+        Some(Some(guid)) => guid,
+        Some(None) => {
+            return Err(GenerateRequestError::InvalidJson(format!(
+                "{path}: msaGuid must be a string, got null"
+            )));
+        }
+        None => {
+            return Err(GenerateRequestError::InvalidJson(format!(
+                "{path}: missing field `msaGuid`"
+            )));
+        }
+    };
+    let form_guid = item.form_guid.flatten();
     let msa_class = match item.msa_class {
         Some(class) => {
             let Some(resolved) = class.class() else {
@@ -432,7 +452,7 @@ fn validate_morpheme_ref(
             });
         }
     }
-    if let Some(form_guid) = item.form_guid.as_deref() {
+    if let Some(form_guid) = form_guid.as_deref() {
         if !is_canonical_guid(form_guid) {
             return Err(GenerateRequestError::NonCanonicalGuid {
                 path: format!("{path}.formGuid"),
@@ -444,7 +464,7 @@ fn validate_morpheme_ref(
         entry_guid: item.entry_guid,
         msa_guid,
         msa_class,
-        form_guid: item.form_guid,
+        form_guid,
     })
 }
 
@@ -801,5 +821,32 @@ mod tests {
         );
         let parsed = parse_request_json(null_class.as_bytes()).expect("null msaClass parses");
         assert_eq!(parsed.root.msa_class, None);
+    }
+
+    #[test]
+    fn generate_request_refuses_explicit_null_msa_or_form_on_supplied_root() {
+        let id = pg_lexicon::EntryId::from_bytes([0x11; 16])
+            .as_str()
+            .to_string();
+        for field in ["msaGuid", "formGuid"] {
+            let json = format!(
+                r#"{{"schemaVersion":1,"root":{{"entryGuid":"{id}","{field}":null}},"morphemes":[]}}"#
+            );
+            assert_eq!(
+                parse_request_json(json.as_bytes()),
+                Err(GenerateRequestError::SuppliedRootField {
+                    field,
+                    found: "null".into(),
+                }),
+                "{field}"
+            );
+        }
+        let null_grammar_msa = format!(
+            r#"{{"schemaVersion":1,"root":{{"entryGuid":"{ENTRY}","msaGuid":null}},"morphemes":[]}}"#
+        );
+        assert!(matches!(
+            parse_request_json(null_grammar_msa.as_bytes()),
+            Err(GenerateRequestError::InvalidJson(msg)) if msg.contains("got null")
+        ));
     }
 }

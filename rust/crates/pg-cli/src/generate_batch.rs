@@ -29,7 +29,7 @@ pub(crate) struct BatchConfig<'a> {
     /// Stop after the line that brings the rows written to at least this many, when input remains.
     pub(crate) max_rows: Option<usize>,
     /// Active supplied-root parser and lexicon snapshot when `--lexicon` was passed.
-    pub(crate) supplied: Option<SuppliedView>,
+    pub(crate) supplied: SuppliedView,
 }
 
 /// What a finished batch counted.
@@ -269,7 +269,7 @@ fn answer(
         answer_with_lexicon(
             grammar,
             morpher,
-            &|| config.supplied.clone().flatten(),
+            &|| config.supplied.clone(),
             generate,
             config.attested,
             &bounds,

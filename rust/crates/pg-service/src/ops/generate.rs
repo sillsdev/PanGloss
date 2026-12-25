@@ -185,7 +185,7 @@ pub fn describe() -> Value {
         "unattributedFields": ["segments", "offsets", "reason", "rule"],
         "spanReasons": SPAN_REASONS,
         "allomorphFields": ["role", "entryGuid", "msaGuid", "allomorphId", "formGuid", "shape", "ruleName"],
-        "suppliedRoot": "request.root may be {entryGuid: a pgl_ id the session's lexicon holds as an active root, msaClass?: MoStemMsa | null}; msaGuid and formGuid are refused (a supplied root has neither), the class comes from the entry's class signature, one seed set per class signature (seedKey s<n>/r0/p<selection> when there are several); an id the lexicon does not hold is bad_request with reason unknown_supplied_root naming it; morphemes[] stays grammar-only",
+        "suppliedRoot": "request.root may be {entryGuid: a pgl_ id the active lexicon holds as an active root, msaClass?: MoStemMsa | null}; msaGuid and formGuid (including null) are refused with reason supplied_root_field; a malformed pgl_ id is bad_request with reason invalid_supplied_id; an active lexicon missing the id is bad_request with reason unknown_supplied_root; no lexicon or a pgl_ id in morphemes[] is bad_request with reason supplied_root_unavailable. Official UUIDs target the unoverridden grammar entry. One seed set per class signature (seedKey s<n>/r0/p<selection> when there are several)",
         "ruleFields": ["kind", "id", "name", "guid"],
         "stepFields": ["stratum", "rule", "input", "output", "subrule"],
         "batch": {
@@ -612,13 +612,14 @@ pub(crate) fn run_slot(
     request: &GenerateRequest,
     bounds: &Bounds,
 ) -> Result<GenerateAnswer, ErrorBody> {
-    // A supplied root generates on the session's parser view, which sees the lexicon; the grammar's own parser does not. Built only when the request names a supplied root.
+    let morpher = session.grammar_morpher_of(slot_idx);
+    // Supplied-root synthesis never reads the parse overlay, so reusing the grammar morpher avoids overlay build/lock and revision skew.
     answer_with_lexicon(
         session.grammar_of(slot_idx),
-        session.grammar_morpher_of(slot_idx),
+        morpher,
         &|| {
             let snapshot = session.lexicon_of(slot_idx).ok()?.snapshot();
-            Some((session.parse_view_of(slot_idx).morpher, snapshot))
+            Some((std::sync::Arc::clone(morpher), snapshot))
         },
         request,
         None,
@@ -677,15 +678,14 @@ pub fn answer_with_lexicon(
     let bytes = serde_json::to_vec(document).map_err(|e| bad(e.to_string()))?;
     let validated = request::parse_request_json(&bytes).map_err(request_error)?;
     if request::is_supplied_entry_id(&validated.root.entry_guid) {
-        let supplied = supplied();
-        return answer_supplied(
-            grammar,
-            supplied
-                .as_ref()
-                .map(|(morpher, lexicon)| (&**morpher, &**lexicon)),
-            &validated,
-            &options,
-        );
+        let Some((supplied_morpher, lexicon)) = supplied() else {
+            return Err(bad(format!(
+                "root.entryGuid {} is a supplied root, and no lexicon is available here (send the `lexicon` op or pass --lexicon to generate --requests)",
+                validated.root.entry_guid
+            ))
+            .with_field("reason", "supplied_root_unavailable"));
+        };
+        return answer_supplied(grammar, &supplied_morpher, &lexicon, &validated, &options);
     }
     let request::ResolvedRequest {
         root,
@@ -716,20 +716,19 @@ pub fn answer_with_lexicon(
 /// The `generate` answer for a supplied root: one run per active realization of the entry (one per class signature), their seeds in one answer. Limits are shared so the combined answer never exceeds one run's bounds.
 fn answer_supplied(
     grammar: &Grammar,
-    supplied: Option<(&Morpher, &pg_lexicon::LexiconSnapshot)>,
+    morpher: &Morpher,
+    lexicon: &pg_lexicon::LexiconSnapshot,
     validated: &request::ValidatedGenerateRequest,
     options: &Options,
 ) -> Result<GenerateAnswer, ErrorBody> {
     let id = &validated.root.entry_guid;
-    let roots = supplied
-        .map(|(_, lexicon)| lexicon.roots_of(id))
-        .unwrap_or_default();
-    let Some((morpher, _)) = supplied.filter(|_| !roots.is_empty()) else {
+    let roots = lexicon.roots_of(id);
+    if roots.is_empty() {
         return Err(bad(format!(
             "root.entryGuid {id} is not an active supplied root in this lexicon; load the LexiconDocument that adds it first (an entry that is inactive, superseded, or was removed is not one)"
         ))
         .with_field("reason", "unknown_supplied_root"));
-    };
+    }
     let others = request::resolve_others(grammar, validated).map_err(request_error)?;
     let mut merged = TracedGenerateOutcome {
         seeds: Vec::new(),

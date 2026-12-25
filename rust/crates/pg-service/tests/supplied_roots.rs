@@ -234,6 +234,15 @@ fn supplied_root_generates_bare_inflected_derived_and_traced() {
         1,
         "{inflected}"
     );
+    let spans = inflected["seeds"][0]["surfaces"][0]["morphSpans"]
+        .as_array()
+        .expect("morphSpans");
+    assert_eq!(spans.len(), 1, "{inflected}");
+    assert_eq!(spans[0]["segmentCount"], 6, "{inflected}");
+    let span_morphemes = spans[0]["morphemes"].as_array().expect("morphemes");
+    assert_eq!(span_morphemes.len(), 2, "{inflected}");
+    assert_eq!(span_morphemes[0]["spans"][0]["segments"], json!([0, 4]));
+    assert_eq!(span_morphemes[1]["spans"][0]["segments"], json!([4, 6]));
 
     // Derived with diminutive affix.
     let derived = ask(
@@ -328,6 +337,19 @@ fn supplied_root_errors_are_typed_and_replacement_drops_old_id() {
     );
     assert_eq!(with_form["code"], "bad_request", "{with_form}");
     assert_eq!(with_form["reason"], "supplied_root_field", "{with_form}");
+
+    for field in ["msaGuid", "formGuid"] {
+        let with_null = ask(
+            &session,
+            "generate",
+            json!({"request": {"schemaVersion": 1, "root": {"entryGuid": id_a, field: null}, "morphemes": []}}),
+        );
+        assert_eq!(with_null["code"], "bad_request", "{field}: {with_null}");
+        assert_eq!(
+            with_null["reason"], "supplied_root_field",
+            "{field}: {with_null}"
+        );
+    }
 
     let wrong_class = ask(
         &session,

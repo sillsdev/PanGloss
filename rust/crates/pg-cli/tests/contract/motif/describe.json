@@ -2032,7 +2032,7 @@
                   "memory_limit",
                   "cancelled"
                 ],
-                "suppliedRoot": "request.root may be {entryGuid: a pgl_ id the session's lexicon holds as an active root, msaClass?: MoStemMsa | null}; msaGuid and formGuid are refused (a supplied root has neither), the class comes from the entry's class signature, one seed set per class signature (seedKey s<n>/r0/p<selection> when there are several); an id the lexicon does not hold is bad_request with reason unknown_supplied_root naming it; morphemes[] stays grammar-only",
+                "suppliedRoot": "request.root may be {entryGuid: a pgl_ id the active lexicon holds as an active root, msaClass?: MoStemMsa | null}; msaGuid and formGuid (including null) are refused with reason supplied_root_field; a malformed pgl_ id is bad_request with reason invalid_supplied_id; an active lexicon missing the id is bad_request with reason unknown_supplied_root; no lexicon or a pgl_ id in morphemes[] is bad_request with reason supplied_root_unavailable. Official UUIDs target the unoverridden grammar entry. One seed set per class signature (seedKey s<n>/r0/p<selection> when there are several)",
                 "surfaceFields": [
                   "surface",
                   "derivations",
