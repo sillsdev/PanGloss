@@ -5,4 +5,4 @@ rust/crates/pg-conformance-fixtures/src/lib.rs	2102
 rust/crates/pg-facts/src/stats.rs	2267
 rust/crates/pg-grammar/src/compile/affixes.rs	1764
 rust/crates/pg-grammar/src/compile/tests.rs	8496
-rust/crates/pg-grammar/src/load.rs	2363
+rust/crates/pg-grammar/src/load.rs	2361
