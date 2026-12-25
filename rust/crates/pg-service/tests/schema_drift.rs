@@ -203,4 +203,12 @@ fn live_replies_carry_every_member_their_schema_requires() {
 
     let supplied = call_line(&session, r#"{"id":"l3","op":"lexiconSuppliedRoots"}"#);
     assert_has_required(&schema, "LexiconSuppliedRootsAnswer", &supplied);
+
+    let tmpl_default = call_line(&session, r#"{"id":"t1","op":"templates"}"#);
+    assert_has_required(&schema, "TemplatesAnswer", &tmpl_default);
+    let tmpl_deriv = call_line(
+        &session,
+        r#"{"id":"t2","op":"templates","includeDerivation":true}"#,
+    );
+    assert_has_required(&schema, "TemplatesAnswer", &tmpl_deriv);
 }

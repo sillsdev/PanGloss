@@ -1,11 +1,11 @@
 //! `templates`: lists inflectional templates, their ordered slots, and the affix senses in each slot for a part of speech (or all templates when `pos` is omitted). Wire shape: `docs/formats/serve-protocol.md`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use pg_featstruct::{FeatureStruct, FeatureStructBuilder, FeatureValue, SymbolBits};
 use pg_grammar::model::{
-    AffixAllomorphDef, Grammar, MRuleId, MorphRuleDef, MorphemeInfo, SynFeatureKind,
-    TemplateSlotZone,
+    AffixAllomorphDef, Grammar, MRuleId, MorphRuleDef, MorphRuleOrder, MorphemeInfo,
+    SynFeatureKind, TemplateSlotZone,
 };
 use pg_grammar::trace_identity::TraceRuleIdentities;
 use pg_lexicon::{resolve_features, CanonicalFeature};
@@ -27,6 +27,7 @@ impl ServiceOp for TemplatesRequest {
     const PANIC_MESSAGE: &'static str = "templates panicked; see stderr";
     const REQUEST_FIELDS: &'static [&'static str] = &[
         "pos",
+        "includeDerivation",
         "language",
         "grammarId",
         "maxWork",
@@ -57,6 +58,9 @@ pub struct TemplatesRequest {
     /// Part of speech to query (FieldWorks GUID, abbreviation, or name, case-insensitively). Omit or send `null` for all inflectional templates.
     #[serde(default)]
     pub pos: Option<String>,
+    /// Also answer `strata`, `affixRules`, and `compoundRules` (grammar-wide, not filtered by `pos`), and attach `msaClass` to each template affix. Absent or `false`: the answer is unchanged.
+    #[serde(default)]
+    pub include_derivation: bool,
     /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
     #[serde(default)]
     pub language: Option<String>,
@@ -111,10 +115,96 @@ pub struct AffixEntry {
     pub sense_guid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub msa_guid: Option<String>,
+    /// FieldWorks class of `msaGuid` (`MoInflAffMsa`, `MoDerivAffMsa`, `MoUnclassifiedAffixMsa`); only with `includeDerivation`, and omitted when the source has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub msa_class: Option<String>,
     pub forms: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gloss: Option<String>,
     pub features: Vec<CanonicalFeature>,
+}
+
+/// A part-of-speech and feature constraint, as a rule requires it or produces it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ConstraintEntry {
+    /// Parts of speech the constraint names; empty when it names none.
+    pub pos: Vec<PosEntry>,
+    /// Head and foot features, as in `affixes[].features`.
+    pub features: Vec<CanonicalFeature>,
+}
+
+/// One affix rule not emitted as an inflectional template slot affix (derivational including any placed in a template slot, unclassified, or unslotted inflectional), with what it requires and produces.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AffixRuleEntry {
+    pub rule_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_guid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sense_guid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub msa_guid: Option<String>,
+    /// FieldWorks class of `msaGuid`; omitted when the source has none (HC XML grammars).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub msa_class: Option<String>,
+    pub forms: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gloss: Option<String>,
+    /// Position kind from the first allomorph that states one: `prefix`, `suffix`, `infix`, `circumfix`, or `affix`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Index into `strata` of the stratum that owns the rule.
+    pub stratum: u32,
+    pub requires: ConstraintEntry,
+    pub produces: ConstraintEntry,
+}
+
+/// One compounding rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CompoundRuleEntry {
+    /// The id `rulesFired` reports for the rule.
+    pub rule_id: String,
+    /// FieldWorks `MoCompoundRule` GUID; omitted for HC XML grammars.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Index into `strata`, omitted when no stratum lists the rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stratum: Option<u32>,
+    pub max_apps: u16,
+    pub head: ConstraintEntry,
+    pub non_head: ConstraintEntry,
+    pub output: ConstraintEntry,
+    pub inflect_before_compounding: bool,
+    pub derive_before_compounding: bool,
+}
+
+/// How a stratum orders its morphological rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RuleOrder {
+    Linear,
+    Unordered,
+}
+
+/// One stratum, in grammar order (innermost first).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct StratumEntry {
+    pub index: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub rule_order: RuleOrder,
+    /// Ids of the stratum's morphological rules in their listed order (affix and compounding rules, template rules included).
+    pub rules: Vec<String>,
 }
 
 /// One slot in an inflectional template.
@@ -152,6 +242,15 @@ pub struct TemplatesAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pos: Option<PosEntry>,
     pub templates: Vec<TemplateEntry>,
+    /// With `includeDerivation`: the strata in grammar order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strata: Option<Vec<StratumEntry>>,
+    /// With `includeDerivation`: affix rules outside inflectional template slots, plus any `MoDerivAffMsa` rule placed inside a template slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub affix_rules: Option<Vec<AffixRuleEntry>>,
+    /// With `includeDerivation`: every compounding rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compound_rules: Option<Vec<CompoundRuleEntry>>,
 }
 
 /// The `interfaces.serveOps.templates` capability object; derived from the same constants the handler uses.
@@ -164,11 +263,18 @@ pub fn describe() -> Value {
         "errors": TemplatesRequest::ERROR_CODES,
         "reasons": ["pos_unknown"],
         "answer": ["pos", "templates"],
+        "derivationAnswer": ["strata", "affixRules", "compoundRules"],
         "posFields": ["guid", "abbreviation", "name"],
         "templateFields": ["guid", "name", "final", "slots"],
         "slotFields": ["guid", "name", "optional", "zone", "affixes"],
         "slotZones": ["prefix", "suffix", "unspecified"],
         "affixFields": ["ruleId", "entryGuid", "senseGuid", "msaGuid", "forms", "gloss", "features"],
+        "derivationAffixFields": ["msaClass"],
+        "affixRuleFields": ["ruleId", "entryGuid", "senseGuid", "msaGuid", "msaClass", "forms", "gloss", "kind", "stratum", "requires", "produces"],
+        "constraintFields": ["pos", "features"],
+        "compoundRuleFields": ["ruleId", "guid", "name", "stratum", "maxApps", "head", "nonHead", "output", "inflectBeforeCompounding", "deriveBeforeCompounding"],
+        "stratumFields": ["index", "name", "ruleOrder", "rules"],
+        "ruleOrders": ["linear", "unordered"],
     })
 }
 
@@ -293,6 +399,7 @@ fn slot_affixes(
     grammar: &Grammar,
     rules: &[MRuleId],
     identities: &TraceRuleIdentities,
+    with_class: bool,
 ) -> Result<Vec<AffixEntry>, ErrorBody> {
     let mut affixes = Vec::new();
     for &mrule_id in rules {
@@ -327,7 +434,13 @@ fn slot_affixes(
             extract_inflection_features(grammar, grammar.fs_interner.get(fs_id), &mut features)?;
         }
         let rule_id = identities.morph_rule(mrule_id).key.clone();
+        let first = affixes.len();
         push_affix_senses(grammar, rule_id, info, forms, features, &mut affixes);
+        if with_class {
+            for affix in &mut affixes[first..] {
+                affix.msa_class = info.source_msa_class.map(class_name);
+            }
+        }
     }
     Ok(affixes)
 }
@@ -357,6 +470,7 @@ fn push_affix_senses(
                     entry_guid: Some(entry.clone()),
                     sense_guid: Some(sense_guid.clone()),
                     msa_guid: Some(msa.clone()),
+                    msa_class: None,
                     forms: forms.clone(),
                     gloss: clean_text(grammar.sense_gloss(sense_guid)),
                     features: features.clone(),
@@ -370,6 +484,7 @@ fn push_affix_senses(
         entry_guid,
         sense_guid: None,
         msa_guid,
+        msa_class: None,
         forms,
         gloss: clean_text(info.gloss.as_deref()),
         features,
@@ -416,7 +531,12 @@ pub(crate) fn run_slot(
         }
         let mut slots = Vec::with_capacity(tmpl.slots.len());
         for slot in &tmpl.slots {
-            let affixes = slot_affixes(grammar, &slot.rules, &identities)?;
+            let affixes = slot_affixes(
+                grammar,
+                &slot.rules,
+                &identities,
+                request.include_derivation,
+            )?;
             slots.push(SlotEntry {
                 guid: slot.source_guid.clone(),
                 name: slot.name.clone().unwrap_or_default(),
@@ -433,8 +553,189 @@ pub(crate) fn run_slot(
         });
     }
 
+    let (strata, affix_rules, compound_rules) = if request.include_derivation {
+        let layers = derivation_layers(grammar, &identities)?;
+        (Some(layers.0), Some(layers.1), Some(layers.2))
+    } else {
+        (None, None, None)
+    };
     Ok(TemplatesAnswer {
         pos: resolved.map(|r| r.entry),
         templates,
+        strata,
+        affix_rules,
+        compound_rules,
     })
+}
+
+/// The parts of speech named by `fs`, then its head and foot features.
+fn constraint(grammar: &Grammar, fs: &FeatureStruct) -> Result<ConstraintEntry, ErrorBody> {
+    let mut pos = Vec::new();
+    if let Some(FeatureValue::Symbolic(bits)) = fs.get(grammar.syn_features.pos) {
+        let info = grammar.syn_features.pos_info();
+        if !info.is_empty() {
+            pos.extend(info.iter().filter(|p| bits.get(p.bit)).map(|p| PosEntry {
+                guid: p.guid.clone(),
+                abbreviation: p.abbreviation.clone(),
+                name: p.name.clone(),
+            }));
+        } else if let SynFeatureKind::Symbolic { symbols, .. } =
+            &grammar.syn_features.features[grammar.syn_features.pos.0 as usize].kind
+        {
+            for (bit, (id, label)) in symbols.iter().enumerate() {
+                if bits.get(bit as u32) {
+                    pos.push(PosEntry {
+                        guid: None,
+                        abbreviation: if label.is_empty() {
+                            id.clone()
+                        } else {
+                            label.clone()
+                        },
+                        name: (!label.is_empty()).then(|| label.clone()),
+                    });
+                }
+            }
+        }
+    }
+    let mut features = Vec::new();
+    extract_inflection_features(grammar, fs, &mut features)?;
+    Ok(ConstraintEntry { pos, features })
+}
+
+/// The first position kind an allomorph of the rule states.
+fn affix_kind(grammar: &Grammar, allomorphs: &[AffixAllomorphDef]) -> Option<String> {
+    allomorphs
+        .iter()
+        .find_map(|allo| affix_allomorph_display(grammar, allo).1)
+        .map(str::to_owned)
+}
+
+type DerivationLayers = (
+    Vec<StratumEntry>,
+    Vec<AffixRuleEntry>,
+    Vec<CompoundRuleEntry>,
+);
+
+/// Strata, non-template affix rules (plus any `MoDerivAffMsa` rule placed inside a template slot), and all compounding rules, each in grammar order.
+fn derivation_layers(
+    grammar: &Grammar,
+    identities: &TraceRuleIdentities,
+) -> Result<DerivationLayers, ErrorBody> {
+    let mut strata = Vec::with_capacity(grammar.strata.len());
+    let mut stratum_of_rule: HashMap<u32, u32> = HashMap::new();
+    for (index, stratum) in grammar.strata.iter().enumerate() {
+        for rule in &stratum.mrules {
+            stratum_of_rule.entry(rule.0).or_insert(index as u32);
+        }
+        strata.push(StratumEntry {
+            index: index as u32,
+            name: clean_text(stratum.name.as_deref()),
+            rule_order: match stratum.mrule_order {
+                MorphRuleOrder::Linear => RuleOrder::Linear,
+                MorphRuleOrder::Unordered => RuleOrder::Unordered,
+            },
+            rules: stratum
+                .mrules
+                .iter()
+                .map(|&r| identities.morph_rule(r).key.clone())
+                .collect(),
+        });
+    }
+
+    let in_slot: HashSet<u32> = grammar
+        .templates
+        .iter()
+        .flat_map(|t| &t.slots)
+        .flat_map(|s| &s.rules)
+        .map(|r| r.0)
+        .collect();
+
+    let mut affix_rules = Vec::new();
+    let mut compound_rules = Vec::new();
+    for (idx, def) in grammar.mrules.iter().enumerate() {
+        let mrule_id = MRuleId(idx as _);
+        let rule_id = identities.morph_rule(mrule_id).key.clone();
+        let (morpheme, allomorphs, requires_fs, produces_fs, in_template) = match def {
+            MorphRuleDef::AffixProcess(d) => (
+                d.morpheme,
+                d.allomorphs.as_slice(),
+                d.required_syn_fs,
+                d.out_syn_fs,
+                d.is_template_rule || in_slot.contains(&(idx as u32)),
+            ),
+            MorphRuleDef::Realizational(d) => (
+                d.morpheme,
+                d.allomorphs.as_slice(),
+                d.required_syn_fs,
+                d.real_fs,
+                in_slot.contains(&(idx as u32)),
+            ),
+            MorphRuleDef::Compounding(d) => {
+                compound_rules.push(CompoundRuleEntry {
+                    rule_id,
+                    guid: d.source_guid.clone(),
+                    name: clean_text(d.name.as_deref()),
+                    stratum: stratum_of_rule.get(&(idx as u32)).copied(),
+                    max_apps: d.max_apps,
+                    head: constraint(grammar, grammar.fs_interner.get(d.head_required_syn_fs))?,
+                    non_head: constraint(
+                        grammar,
+                        grammar.fs_interner.get(d.non_head_required_syn_fs),
+                    )?,
+                    output: constraint(grammar, grammar.fs_interner.get(d.out_syn_fs))?,
+                    inflect_before_compounding: d.inflect_before_compounding,
+                    derive_before_compounding: d.derive_before_compounding,
+                });
+                continue;
+            }
+        };
+        let Some(info) = grammar.morphemes.get(morpheme.0 as usize) else {
+            continue;
+        };
+        // Keep MoDerivAffMsa rules even inside template slots because slot_affixes omits them.
+        if in_template && info.source_msa_class != Some(FwClass::MoDerivAffMsa) {
+            continue;
+        }
+        // Synthetic null-affix rules for irregular stems have no authored entry or form.
+        if info.source_infl_type_guid.is_some() && info.source_msa_guid.is_none() {
+            continue;
+        }
+        let requires = constraint(grammar, grammar.fs_interner.get(requires_fs))?;
+        let produces = constraint(grammar, grammar.fs_interner.get(produces_fs))?;
+        let kind = affix_kind(grammar, allomorphs);
+        let stratum = stratum_of_rule
+            .get(&(idx as u32))
+            .copied()
+            .unwrap_or_else(|| u32::from(info.stratum.0));
+        let mut senses = Vec::new();
+        push_affix_senses(
+            grammar,
+            rule_id,
+            info,
+            collect_forms(grammar, allomorphs),
+            Vec::new(),
+            &mut senses,
+        );
+        for sense in senses {
+            affix_rules.push(AffixRuleEntry {
+                rule_id: sense.rule_id,
+                entry_guid: sense.entry_guid,
+                sense_guid: sense.sense_guid,
+                msa_guid: sense.msa_guid,
+                msa_class: info.source_msa_class.map(class_name),
+                forms: sense.forms,
+                gloss: sense.gloss,
+                kind: kind.clone(),
+                stratum,
+                requires: requires.clone(),
+                produces: produces.clone(),
+            });
+        }
+    }
+    Ok((strata, affix_rules, compound_rules))
+}
+
+/// The LCM class name of an MSA, which is the variant name.
+fn class_name(class: FwClass) -> String {
+    format!("{class:?}")
 }
