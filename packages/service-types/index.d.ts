@@ -907,9 +907,17 @@ export type Request =
        */
       document?: string | null;
       /**
+       * Atomic edits applied in order in `mode: "patch"`; rejected on other modes.
+       */
+      edits?: TextPolicyEdit[] | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
+      /**
+       * Language tag used only in `mode: "patch"`: required when `document`/`path` is omitted or blank; must match document `language` when both are sent.
+       */
+      language?: string | null;
       /**
        * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
        */
@@ -919,7 +927,7 @@ export type Request =
        */
       maxWork?: number | null;
       /**
-       * `"get"`, `"set"`, `"clear"`, or `"validate"`; defaults to `"set"` when `document` or `path` is sent, else `"get"`.
+       * `"get"`, `"set"`, `"clear"`, `"validate"`, or `"patch"`; defaults to `"set"` when `document` or `path` is sent, else `"get"`.
        */
       mode?: TextPolicyMode | null;
       op: "textPolicy";
@@ -1304,9 +1312,75 @@ export type WordListConflict = "move" | "skip";
  */
 export type WordListsMode = "replace" | "patch";
 /**
+ * One atomic edit in a `textPolicy` `mode: "patch"` request.
+ */
+export type TextPolicyEdit =
+  | {
+      key: NonWordRuleKey;
+      op: "setNonWordRule";
+      value?: boolean | null;
+    }
+  | {
+      op: "setAllCapsMinLen";
+      value?: number | null;
+    }
+  | {
+      list: PolicyListField;
+      op: "listAdd";
+      value: string;
+    }
+  | {
+      list: PolicyListField;
+      op: "listRemove";
+      value: string;
+    }
+  | {
+      list: PolicyListField;
+      op: "listReplace";
+      values: string[];
+    }
+  | {
+      list: PolicyListField;
+      op: "listReset";
+    }
+  | {
+      op: "equivalenceAdd";
+      rule: EquivalenceRule;
+    }
+  | {
+      op: "equivalenceUpdate";
+      rule: EquivalenceRule;
+    }
+  | {
+      id: string;
+      op: "equivalenceRemove";
+    }
+  | {
+      op: "equivalenceReset";
+    };
+/**
+ * One of the 11 boolean switch keys under `[non_word_rules]`.
+ */
+export type NonWordRuleKey =
+  | "noLetter"
+  | "urls"
+  | "emails"
+  | "mentions"
+  | "hashtags"
+  | "pathsAndDates"
+  | "allCaps"
+  | "camelCase"
+  | "snakeCase"
+  | "digitMixed"
+  | "emojiMixed";
+/**
+ * One of the editable string-list fields in a `pangloss-text-policy/v1` document.
+ */
+export type PolicyListField = "joiners" | "strippableEdgeChars" | "contactLanguages";
+/**
  * Operation mode for `textPolicy`.
  */
-export type TextPolicyMode = "get" | "set" | "clear" | "validate";
+export type TextPolicyMode = ("get" | "set" | "clear" | "validate") | "patch";
 /**
  * Optional extra payload to return from `documentStats`.
  */
@@ -2158,6 +2232,15 @@ export interface CanonicalFeature {
 export interface AuthoredRef {
   id: string;
   label: string;
+}
+/**
+ * One ordered equivalence rewrite rule in `[normalization].equivalences`.
+ */
+export interface EquivalenceRule {
+  from: string;
+  id: string;
+  note?: string | null;
+  to: string;
 }
 /**
  * The counts of one or more texts, bound to the inventory they refer to; key tables are sorted and other tables index them.
@@ -4020,6 +4103,10 @@ export interface WordListsAnswer {
 export interface TextPolicyAnswer {
   changed: boolean;
   /**
+   * Present only for `mode: "patch"`: `true` when the patched text differs from the input (or a fresh doc was created / non-bare doc removed).
+   */
+  documentChanged?: boolean | null;
+  /**
    * Present only for `mode: "validate"` when `ok` is `true`: the effective merged policy `set` would produce.
    */
   effectivePolicy?: EffectiveTextPolicy | null;
@@ -4034,8 +4121,16 @@ export interface TextPolicyAnswer {
    * Present only for `mode: "validate"`: `true` when the document is valid and merges cleanly.
    */
   ok?: boolean | null;
+  /**
+   * Present only for `mode: "patch"` when `removed` is not `true`: the updated `pangloss-text-policy/v1` TOML text.
+   */
+  patchedDocument?: string | null;
   policy: EffectiveTextPolicy;
   provenance: TextPolicyProvenance;
+  /**
+   * Present only for `mode: "patch"`: `true` when the document became bare (only `format`, optional `language`, empty tables, and no comments).
+   */
+  removed?: boolean | null;
   sourceSha256: string;
 }
 /**
@@ -4091,15 +4186,6 @@ export interface NormalizationPolicy {
   casePolicy: PolicyCasePolicy;
   equivalences?: EquivalenceRule[];
   unicode: UnicodeNormalizationPolicy;
-}
-/**
- * One ordered equivalence rewrite rule in `[normalization].equivalences`.
- */
-export interface EquivalenceRule {
-  from: string;
-  id: string;
-  note?: string | null;
-  to: string;
 }
 /**
  * Informational `[pack]` provenance metadata (PanGloss never fetches URLs).

@@ -967,3 +967,165 @@ fn text_policy_validate_syntax_error_over_cap_and_bad_requests() {
     }
     assert_eq!(session.ready().inputs_stamp, stamp_before);
 }
+
+#[test]
+fn text_policy_patch_is_read_only_allows_non_session_language_and_preserves_comments() {
+    let session = toy_session(Some("swh"));
+    let ready_before = session.ready();
+    let check_before = ask(&session, "check", json!({"text": "https://example.org"}));
+    let verdict_stats_before = session.verdict_cache_stats();
+
+    let desc = pg_service::ops::text_policy::describe();
+    assert!(desc["modes"].as_array().unwrap().contains(&json!("patch")));
+    assert!(desc["request"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("language")));
+    assert!(desc["request"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("edits")));
+    assert!(desc["answer"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("patchedDocument")));
+    assert!(desc["answer"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("removed")));
+    assert!(desc["answer"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("documentChanged")));
+
+    // Fresh document for a language NOT held by the session.
+    let created = ask(
+        &session,
+        "textPolicy",
+        json!({
+            "mode": "patch",
+            "language": "fr-FR",
+            "edits": [
+                {"op": "setNonWordRule", "key": "urls", "value": true},
+                {"op": "setAllCapsMinLen", "value": 3},
+                {"op": "listAdd", "list": "joiners", "value": "'"},
+                {"op": "listReplace", "list": "contactLanguages", "values": ["en", "es"]},
+                {"op": "equivalenceAdd", "rule": {"id": "glottal", "from": "\u{02BC}", "to": "'", "note": "saltillo"}},
+            ],
+        }),
+    );
+    assert_eq!(created["type"], "result", "{created}");
+    assert_eq!(created["changed"], false, "{created}");
+    assert_eq!(created["removed"], false, "{created}");
+    assert_eq!(created["documentChanged"], true, "{created}");
+    assert_eq!(created["hasWorkspaceOverride"], false, "{created}");
+    assert_eq!(created["inputsStamp"], ready_before.inputs_stamp);
+    let patched_doc = created["patchedDocument"].as_str().unwrap().to_string();
+    assert!(
+        patched_doc.contains("language = \"fr-FR\""),
+        "{patched_doc}"
+    );
+    assert!(patched_doc.contains("urls = true"), "{patched_doc}");
+    assert!(
+        patched_doc.contains("all_caps_min_len = 3"),
+        "{patched_doc}"
+    );
+
+    // Patching via `path` preserves comments and updates atomically without touching session.
+    let dir = tempfile::tempdir().unwrap();
+    let policy_path = dir.path().join("policy.toml");
+    let raw = "# Workspace comment\n\
+format = \"pangloss-text-policy/v1\"\n\
+language = \"de-DE\"\n\
+\n\
+[non_word_rules]\n\
+urls = true # keep inline\n";
+    std::fs::write(&policy_path, raw).unwrap();
+    let via_path = ask(
+        &session,
+        "textPolicy",
+        json!({
+            "mode": "patch",
+            "path": policy_path.to_str().unwrap(),
+            "edits": [{"op": "setNonWordRule", "key": "urls", "value": false}],
+        }),
+    );
+    assert_eq!(via_path["type"], "result", "{via_path}");
+    assert_eq!(via_path["changed"], false, "{via_path}");
+    assert_eq!(via_path["documentChanged"], true, "{via_path}");
+    let via_path_doc = via_path["patchedDocument"].as_str().unwrap();
+    assert!(via_path_doc.contains("# Workspace comment\n"));
+    assert!(via_path_doc.contains("urls = false # keep inline\n"));
+
+    // Clearing the only key from a comment-free document returns removed: true.
+    let bare_src = "format = \"pangloss-text-policy/v1\"\nlanguage = \"de-DE\"\n[non_word_rules]\nurls = true\n";
+    let removed = ask(
+        &session,
+        "textPolicy",
+        json!({
+            "mode": "patch",
+            "document": bare_src,
+            "edits": [{"op": "setNonWordRule", "key": "urls", "value": null}],
+        }),
+    );
+    assert_eq!(removed["type"], "result", "{removed}");
+    assert_eq!(removed["removed"], true, "{removed}");
+    assert_eq!(removed["documentChanged"], true, "{removed}");
+    assert!(removed.get("patchedDocument").is_none(), "{removed}");
+
+    // Invalid TOML returns bad_request with 1-based line and column.
+    let syntax = ask(
+        &session,
+        "textPolicy",
+        json!({
+            "mode": "patch",
+            "document": "format = \"pangloss-text-policy/v1\"\n[non_word_rules]\nurls = [bad\n",
+            "edits": [{"op": "setNonWordRule", "key": "urls", "value": true}],
+        }),
+    );
+    assert_eq!(syntax["type"], "error", "{syntax}");
+    assert_eq!(syntax["code"], "bad_request", "{syntax}");
+    assert_eq!(syntax["line"], 3, "{syntax}");
+    assert!(syntax["column"].as_u64().is_some(), "{syntax}");
+
+    // Request-shape refusals and rejecting language/edits on other modes.
+    for bad in [
+        json!({"mode": "patch"}),
+        json!({"mode": "patch", "language": "en"}),
+        json!({"mode": "patch", "language": "en", "edits": []}),
+        json!({"mode": "patch", "document": "   ", "edits": [{"op": "setNonWordRule", "key": "urls", "value": true}]}),
+        json!({"mode": "get", "language": "en"}),
+        json!({"mode": "clear", "edits": [{"op": "equivalenceReset"}]}),
+        json!({"mode": "set", "document": bare_src, "language": "de-DE"}),
+        json!({"mode": "validate", "document": bare_src, "edits": [{"op": "equivalenceReset"}]}),
+        json!({"mode": "patch", "language": "en", "edits": [{"op": "setAllCapsMinLen", "value": 0}]}),
+        json!({"mode": "patch", "document": bare_src, "language": "fr-FR", "edits": [{"op": "setNonWordRule", "key": "urls", "value": false}]}),
+    ] {
+        let err = ask(&session, "textPolicy", bad.clone());
+        assert_eq!(err["type"], "error", "expected error for {bad}: {err}");
+        assert_eq!(err["code"], "bad_request", "for {bad}: {err}");
+    }
+
+    // Session policy, inputsStamp, check output, and VerdictCache are untouched (second check hits cache).
+    assert_eq!(session.ready().inputs_stamp, ready_before.inputs_stamp);
+    assert_eq!(session.verdict_cache_stats(), verdict_stats_before);
+    assert_eq!(
+        ask(&session, "check", json!({"text": "https://example.org"})),
+        check_before
+    );
+    let verdict_stats_after = session.verdict_cache_stats();
+    assert_eq!(verdict_stats_after.misses, verdict_stats_before.misses);
+    assert_eq!(
+        verdict_stats_after.insertions,
+        verdict_stats_before.insertions
+    );
+    assert_eq!(
+        verdict_stats_after.evictions,
+        verdict_stats_before.evictions
+    );
+    assert_eq!(
+        verdict_stats_after.invalidations,
+        verdict_stats_before.invalidations
+    );
+    assert!(verdict_stats_after.hits > verdict_stats_before.hits);
+}

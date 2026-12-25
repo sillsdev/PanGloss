@@ -3165,7 +3165,10 @@
                   "inputsStamp",
                   "ok",
                   "errors",
-                  "effectivePolicy"
+                  "effectivePolicy",
+                  "patchedDocument",
+                  "removed",
+                  "documentChanged"
                 ],
                 "documentFormat": "pangloss-text-policy/v1",
                 "errors": [
@@ -3179,13 +3182,16 @@
                   "get",
                   "set",
                   "clear",
-                  "validate"
+                  "validate",
+                  "patch"
                 ],
                 "readOnly": false,
                 "request": [
                   "mode",
                   "document",
-                  "path"
+                  "path",
+                  "language",
+                  "edits"
                 ],
                 "serveOnly": false,
                 "version": 1
