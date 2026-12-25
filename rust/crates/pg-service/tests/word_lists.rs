@@ -133,6 +133,16 @@ fn a_hostile_document_is_refused_and_leaves_the_lists_as_they_were() {
         json_text["message"].as_str().unwrap().contains("line 1"),
         "{json_text}"
     );
+    assert_eq!(json_text["line"], 1, "{json_text}");
+    assert_eq!(json_text["column"], 1, "{json_text}");
+    assert!(
+        both.get("line").is_none() && both.get("column").is_none(),
+        "{both}"
+    );
+    assert!(
+        wrong.get("line").is_none() && wrong.get("column").is_none(),
+        "{wrong}"
+    );
     let object = ask(&session, "wordLists", json!({"document": {"format": "x"}}));
     assert_eq!(object["code"], "bad_request", "{object}");
     let neither = ask(&session, "wordLists", json!({}));

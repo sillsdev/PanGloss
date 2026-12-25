@@ -237,3 +237,46 @@ fn literal_strings_escapes_and_a_missing_final_newline_are_read() {
     let d = read("accepted = ['kit', \"caf\\u00e9\"]\nignored = []").unwrap();
     assert_eq!(d.accepted, ["cafe\u{301}", "kit"]);
 }
+
+#[test]
+fn syntax_and_shape_refusals_emit_1_based_line_and_scalar_column_while_semantic_refusals_omit_them()
+{
+    // Combining mark `e\u{0301}` counts as 2 Unicode scalar values (1 for `e`, 1 for U+0301).
+    let line3 = "accepted = [\"e\u{0301}\", 1]\nignored = []\n";
+    let err = read(line3).unwrap_err();
+    assert_eq!(err.fields.get("line").and_then(|v| v.as_u64()), Some(3));
+    assert_eq!(err.fields.get("column").and_then(|v| v.as_u64()), Some(19));
+    assert!(
+        err.message.contains("at line 3, column 19"),
+        "{}",
+        err.message
+    );
+
+    // Non-BMP emoji counts as 1 Unicode scalar value (not 2 UTF-16 units, not 4 UTF-8 bytes).
+    let emoji = "accepted = [\"\u{1f600}\", 1]\nignored = []\n";
+    let err = read(emoji).unwrap_err();
+    assert_eq!(err.fields.get("line").and_then(|v| v.as_u64()), Some(3));
+    assert_eq!(err.fields.get("column").and_then(|v| v.as_u64()), Some(18));
+
+    // Leading UTF-8 BOM is stripped before line/column counting.
+    let bom = "\u{feff}{\"bad\": 1}";
+    let err = WordListsDocument::from_text(bom).unwrap_err();
+    assert_eq!(err.fields.get("line").and_then(|v| v.as_u64()), Some(1));
+    assert_eq!(err.fields.get("column").and_then(|v| v.as_u64()), Some(1));
+
+    // Semantic / whole-document refusals omit `line` and `column`.
+    for text in [
+        "language = \"swh\"\naccepted = []\nignored = []\n",
+        "format = \"pangloss-word-lists/v1\"\nlanguage = \"swh\"\naccepted = []\nignored = []\n",
+        "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = []\n",
+        "format = \"pangloss-word-lists/v2\"\nlanguage = \" \"\naccepted = []\nignored = []\n",
+        "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = [\"a b\"]\nignored = []\n",
+        "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = [\"dup\"]\nignored = [\"dup\"]\n",
+    ] {
+        let err = WordListsDocument::from_text(text).unwrap_err();
+        assert!(
+            !err.fields.contains_key("line") && !err.fields.contains_key("column"),
+            "semantic refusal should omit line/column for {text:?}: {err:?}"
+        );
+    }
+}
