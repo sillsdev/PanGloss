@@ -2430,3 +2430,127 @@ fn class_info_carries_fwdata_abbreviation_and_description_without_moving_grammar
         assert_eq!(info, &desc_noun["info"]);
     }
 }
+
+#[test]
+fn group_by_stem_omitted_or_false_leaves_candidates_absent() {
+    let session = session(GUESSING);
+    let omitted = ask(&session, "stems", json!({"words": ["dad", "da"]}));
+    assert_eq!(omitted["type"], "result", "{omitted}");
+    assert!(omitted.get("candidates").is_none(), "{omitted}");
+
+    let disabled = ask(
+        &session,
+        "stems",
+        json!({"words": ["dad", "da"], "groupByStem": false}),
+    );
+    assert_eq!(disabled["type"], "result", "{disabled}");
+    assert!(disabled.get("candidates").is_none(), "{disabled}");
+}
+
+#[test]
+fn group_by_stem_and_word_counts_validation_rejects_bad_requests() {
+    let session = session(GUESSING);
+    let without_flag = ask(
+        &session,
+        "stems",
+        json!({"words": ["dad"], "wordCounts": {"dad": 3}}),
+    );
+    assert_eq!(without_flag["type"], "error", "{without_flag}");
+    assert_eq!(without_flag["code"], "bad_request", "{without_flag}");
+
+    let preview_flag = ask(
+        &session,
+        "stems",
+        json!({"word": "dad", "stem": "dad", "class": "sig_".to_string() + &"0".repeat(64), "groupByStem": true}),
+    );
+    assert_eq!(preview_flag["type"], "error", "{preview_flag}");
+    assert_eq!(preview_flag["code"], "bad_request", "{preview_flag}");
+
+    let negative_count = ask(
+        &session,
+        "stems",
+        json!({"words": ["dad"], "groupByStem": true, "wordCounts": {"dad": -1}}),
+    );
+    assert_eq!(negative_count["type"], "error", "{negative_count}");
+    assert_eq!(negative_count["code"], "bad_request", "{negative_count}");
+
+    let float_count = ask(
+        &session,
+        "stems",
+        json!({"words": ["dad"], "groupByStem": true, "wordCounts": {"dad": 1.5}}),
+    );
+    assert_eq!(float_count["type"], "error", "{float_count}");
+    assert_eq!(float_count["code"], "bad_request", "{float_count}");
+}
+
+#[test]
+fn group_by_stem_groups_across_words_with_counts_dedup_and_morpheme_info() {
+    let session = session(GUESSING);
+    let reply = ask(
+        &session,
+        "stems",
+        json!({
+            "words": ["dad", "da", "da"],
+            "groupByStem": true,
+            "wordCounts": {"dad": 10, "da": 3}
+        }),
+    );
+    assert_eq!(reply["type"], "result", "{reply}");
+    assert_eq!(reply["complete"], true, "{reply}");
+    let candidates = reply["candidates"].as_array().expect("candidates array");
+    assert_eq!(candidates.len(), 2, "{reply}");
+
+    let first = &candidates[0];
+    assert_eq!(first["stem"], "da", "{first}");
+    assert_eq!(first["wordCount"], 2, "{first}");
+    assert_eq!(first["tokens"], 13, "{first}");
+    let words = first["words"].as_array().expect("words array");
+    assert_eq!(words.len(), 2, "{first}");
+    assert_eq!(words[0]["word"], "dad", "{words:?}");
+    assert_eq!(words[0]["count"], 10, "{words:?}");
+    assert_eq!(words[0]["parse"]["morphemes"], json!(["da", "mrEd"]));
+    assert_eq!(
+        words[0]["morphemeInfo"]["mrEd"],
+        reply["morphemeInfo"]["mrEd"]
+    );
+    assert_eq!(words[1]["word"], "da", "{words:?}");
+    assert_eq!(words[1]["count"], 3, "{words:?}");
+    assert!(words[1].get("morphemeInfo").is_none(), "{words:?}");
+
+    for cls in first["classes"].as_array().unwrap() {
+        let id = cls["id"].as_str().unwrap();
+        assert!(
+            reply["classInfo"].get(id).is_some(),
+            "missing classInfo for {id}"
+        );
+    }
+
+    let second = &candidates[1];
+    assert_eq!(second["stem"], "dad", "{second}");
+    assert_eq!(second["wordCount"], 1, "{second}");
+    assert_eq!(second["tokens"], 10, "{second}");
+
+    // Default count is 1 for words omitted from wordCounts.
+    let defaults = ask(
+        &session,
+        "stems",
+        json!({"words": ["dad", "da"], "groupByStem": true}),
+    );
+    let def_first = &defaults["candidates"][0];
+    assert_eq!(def_first["stem"], "da", "{defaults}");
+    assert_eq!(def_first["wordCount"], 2, "{defaults}");
+    assert_eq!(def_first["tokens"], 2, "{defaults}");
+}
+
+#[test]
+fn group_by_stem_returns_empty_array_when_no_stems_proposed() {
+    let session = session(GUESSING);
+    let reply = ask(
+        &session,
+        "stems",
+        json!({"words": ["ga", "zzz"], "groupByStem": true}),
+    );
+    assert_eq!(reply["type"], "result", "{reply}");
+    assert_eq!(reply["complete"], true, "{reply}");
+    assert_eq!(reply["candidates"], json!([]), "{reply}");
+}
