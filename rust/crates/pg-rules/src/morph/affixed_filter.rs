@@ -429,7 +429,7 @@ impl Chains {
     }
 
     /// The states within `depth` unapplications of `from`.
-    fn within(&self, from: usize, depth: usize) -> u64 {
+    pub(super) fn within(&self, from: usize, depth: usize) -> u64 {
         let mut seen = 1u64 << from;
         for _ in 0..depth {
             let reached = seen;
@@ -440,6 +440,19 @@ impl Chains {
             }
         }
         seen
+    }
+
+    pub(super) fn is_coarse(&self) -> bool {
+        self.coarse
+    }
+
+    pub(super) fn syn_states_in(&self, mask: u64) -> Vec<FeatureStruct> {
+        self.states
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| (mask >> i) & 1 != 0)
+            .map(|(_, (syn, _))| syn.clone())
+            .collect()
     }
 
     /// Whether 1 to `depth` unapplications from `state` can leave a stem that some root of the grammar fits.

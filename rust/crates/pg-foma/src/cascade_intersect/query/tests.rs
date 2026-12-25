@@ -1252,9 +1252,9 @@ mod non_head_sets {
         MRuleId(i as u32)
     }
 
-    fn entries_of(g: &Grammar, id: MRuleId) -> Vec<u32> {
+    fn entries_of(g: &Grammar, stratum: usize, id: MRuleId) -> Vec<u32> {
         let sets = non_head_sets(g, &non_head_lexicon(g));
-        let mut out: Vec<u32> = sets[&id].iter().map(|(e, _)| *e).collect();
+        let mut out: Vec<u32> = sets[&(stratum, id)].iter().map(|(e, _)| *e).collect();
         out.dedup();
         out
     }
@@ -1268,7 +1268,7 @@ mod non_head_sets {
     #[test]
     fn a_rule_with_no_restriction_takes_every_entry() {
         let g = grammar(true);
-        assert_eq!(entries_of(&g, endo(&g)), all_entries(&g));
+        assert_eq!(entries_of(&g, 0, endo(&g)), all_entries(&g));
     }
 
     #[test]
@@ -1289,7 +1289,7 @@ mod non_head_sets {
         };
         c.non_head_prod_restrictions_mpr = MprSet::EMPTY;
         c.non_head_prod_restrictions_mpr.insert(MprId(0));
-        assert_eq!(entries_of(&g, id), all_entries(&g));
+        assert_eq!(entries_of(&g, 0, id), all_entries(&g));
     }
 
     #[test]
@@ -1315,10 +1315,10 @@ mod non_head_sets {
         g.strata.push(second);
         let morpheme = g.entries[stem].morpheme.0 as usize;
         g.morphemes[morpheme].stratum = StratumId(1);
-        assert!(!entries_of(&g, id).contains(&(stem as u32)));
+        assert!(!entries_of(&g, 0, id).contains(&(stem as u32)));
         // a rule the second stratum also lists may be the one HC attaches to it
         g.strata[1].mrules.push(id);
-        assert!(entries_of(&g, id).contains(&(stem as u32)));
+        assert!(entries_of(&g, 1, id).contains(&(stem as u32)));
     }
 
     #[test]
@@ -1340,10 +1340,11 @@ mod non_head_sets {
             templates: Vec::new(),
             entries: Vec::new(),
         };
-        // Move the compounding rule to stratum 1 while leaving the entry in stratum 0.
+        // Move the compounding rule to the new later stratum while leaving the entry in stratum 0.
         g.strata[0].mrules.retain(|&m| m != id);
+        let added = g.strata.len();
         g.strata.push(second);
-        assert!(entries_of(&g, id).contains(&(stem as u32)));
+        assert!(entries_of(&g, added, id).contains(&(stem as u32)));
     }
 }
 

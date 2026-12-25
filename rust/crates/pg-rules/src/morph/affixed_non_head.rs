@@ -102,6 +102,39 @@ pub(crate) fn build_plans(g: &Grammar, rule: &CompoundingRuleDef) -> Option<Vec<
     })
 }
 
+/// The affix rules a compounding rule's options allow on a non-head in `stratum`, in the order
+/// the bounded pass tries them (derivational rules, then deduplicated slot rules of non-final
+/// templates).
+pub fn allowed_rule_ids(
+    g: &Grammar,
+    rule: &CompoundingRuleDef,
+    stratum: StratumId,
+) -> Vec<MRuleId> {
+    allowed(g, rule, stratum).rules().copied().collect()
+}
+
+/// Backward syntactic-feature closure for a flagged compounding rule's non-head candidates over
+/// `0..=MAX_AFFIXES` allowed affix unapplications, reusing `Chains`.
+///
+/// Returns `None` when the rule sets neither option or when the closure hits `Chains`'s state cap,
+/// in which case callers must admit all entries in strata `0..=stratum`.
+pub fn non_head_syn_closure(
+    g: &Grammar,
+    rule: &CompoundingRuleDef,
+    stratum: StratumId,
+) -> Option<Vec<pg_featstruct::FeatureStruct>> {
+    if !rule_takes_affixed_non_head(rule) {
+        return None;
+    }
+    let rules = allowed_rule_ids(g, rule, stratum);
+    let chains = Chains::build(g, stratum, rule, &rules, MAX_AFFIXES);
+    if chains.is_coarse() {
+        return None;
+    }
+    let mask = chains.within(0, MAX_AFFIXES);
+    Some(chains.syn_states_in(mask))
+}
+
 fn allowed(g: &Grammar, rule: &CompoundingRuleDef, stratum: StratumId) -> Allowed {
     let sd = &g.strata[stratum.0 as usize];
     let affix = |id: &MRuleId| matches!(g.mrules[id.0 as usize], MorphRuleDef::AffixProcess(_));

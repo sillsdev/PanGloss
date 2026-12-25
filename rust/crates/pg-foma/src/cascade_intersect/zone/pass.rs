@@ -146,7 +146,7 @@ pub fn build_pass_zone(
                     }
                 }
                 if let Some(nh) = a.nonhead.as_ref().filter(|n| n.prefix) {
-                    nh_block(&mut sk, from, to, nh, tag, &mut cache)?;
+                    nh_block(&mut sk, from, to, nh, tag, boundaries, &mut cache)?;
                 }
             }
         }
@@ -248,7 +248,7 @@ fn suffix_arcs(
         }
     }
     if let Some(nh) = a.nonhead.as_ref().filter(|n| !n.prefix) {
-        nh_block(sk, from, to, nh, tag, cache)?;
+        nh_block(sk, from, to, nh, tag, boundaries, cache)?;
     }
     Ok(())
 }

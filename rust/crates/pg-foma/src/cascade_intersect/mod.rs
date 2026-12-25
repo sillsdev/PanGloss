@@ -30,4 +30,6 @@ pub use phon::OpCaps;
 pub use refusal::{check_all, BuildError, Refusal};
 
 #[cfg(test)]
+mod affixed_nh_tests;
+#[cfg(test)]
 mod pass_tests;
