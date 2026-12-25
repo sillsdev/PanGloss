@@ -2268,7 +2268,7 @@ export interface ParseAnswer {
   /**
    * The readings of the word, when `analyses` was asked for.
    */
-  analyses: {
+  analyses?: {
     morphSpans?: null | {
       morphemes: {
         item: number;
@@ -2332,7 +2332,7 @@ export interface ParseAnswer {
   /**
    * The `ruleCosts` object, when asked for and not already inside the trace-details document.
    */
-  ruleCosts: {
+  ruleCosts?: {
     attributedWorkSteps: number;
     objectCount: number;
     objects: {}[];

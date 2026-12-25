@@ -5188,9 +5188,7 @@
         "status",
         "workSteps",
         "guessed",
-        "result",
-        "ruleCosts",
-        "analyses"
+        "result"
       ],
       "type": "object"
     },

@@ -245,11 +245,11 @@ pub struct ParseAnswer {
     #[cfg_attr(feature = "schema", schemars(schema_with = "result_schema"))]
     pub result: Value,
     /// The `ruleCosts` object, when asked for and not already inside the trace-details document.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(schema_with = "rule_costs_answer_schema"))]
     pub rule_costs: Option<Value>,
     /// The readings of the word, when `analyses` was asked for.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(schema_with = "analyses_schema"))]
     pub analyses: Option<Value>,
     /// One diagnostic per reading that could not be projected, when `analyses` was asked for.

@@ -102,3 +102,105 @@ fn a_real_ready_line_without_packs_carries_every_member_the_schema_requires() {
     assert!(line.get("dictionaries").is_none());
     assert!(!required.iter().any(|name| name == "dictionaries"));
 }
+
+fn assert_has_required(schema: &Value, def_name: &str, value: &Value) {
+    let required = schema["definitions"][def_name]["required"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{def_name} has a required array"));
+    for name in required {
+        let name = name.as_str().unwrap();
+        assert!(
+            value.get(name).is_some(),
+            "{def_name} lacks required member {name}: {value}"
+        );
+    }
+}
+
+fn call_line(session: &pg_service::Session, line: &str) -> Value {
+    let cancel = pg_service::CancelToken::new();
+    let response = pg_service::handle_line(
+        session,
+        line,
+        &pg_service::CallCtx {
+            cancel: &cancel,
+            marks: None,
+        },
+    );
+    let value = serde_json::to_value(response).unwrap();
+    assert_eq!(value["type"], "result", "request {line} failed: {value}");
+    value
+}
+
+#[test]
+fn parse_answer_schema_omits_conditionally_skipped_fields() {
+    let schema = service_schema();
+    let required = schema["definitions"]["ParseAnswer"]["required"]
+        .as_array()
+        .expect("ParseAnswer has a required array");
+    for optional in [
+        "ruleCosts",
+        "analyses",
+        "stopReason",
+        "unsegmentableAt",
+        "form",
+        "unavailable",
+        "timing",
+    ] {
+        assert!(
+            !required.iter().any(|name| name == optional),
+            "ParseAnswer.required must not include conditionally omitted field {optional}: {required:?}"
+        );
+    }
+}
+
+#[test]
+fn live_replies_carry_every_member_their_schema_requires() {
+    let xml = std::fs::read_to_string(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../pg-parse/tests/data/trace-family.xml"),
+    )
+    .unwrap();
+    let session = pg_service::Session::open_hc_xml(&xml, pg_parse::EngineConfig::cli()).unwrap();
+    let schema = service_schema();
+
+    let parse_plain = call_line(
+        &session,
+        r#"{"id":"p1","op":"parse","word":"vem","analyses":false}"#,
+    );
+    assert!(parse_plain.get("ruleCosts").is_none());
+    assert!(parse_plain.get("analyses").is_none());
+    assert_has_required(&schema, "ParseAnswer", &parse_plain);
+
+    for line in [
+        r#"{"id":"p2","op":"parse","word":"vem","analyses":true}"#,
+        r#"{"id":"p3","op":"parse","word":"vem","ruleCosts":true}"#,
+        r#"{"id":"p4","op":"parse","word":"vem","traceDetails":true}"#,
+    ] {
+        let reply = call_line(&session, line);
+        assert_has_required(&schema, "ParseAnswer", &reply);
+    }
+
+    let check = call_line(
+        &session,
+        r#"{"id":"c1","op":"check","checks":[{"word":"vem"}]}"#,
+    );
+    assert_has_required(&schema, "CheckAnswer", &check);
+
+    let screen = call_line(&session, r#"{"id":"s1","op":"screen","words":["vem"]}"#);
+    assert_has_required(&schema, "ScreenAnswer", &screen);
+    for row in screen["rows"].as_array().unwrap() {
+        assert_has_required(&schema, "ScreenRow", row);
+    }
+
+    let search = call_line(&session, r#"{"id":"l1","op":"lexiconSearch","query":""}"#);
+    assert_has_required(&schema, "LexiconSearchAnswer", &search);
+
+    let entry = call_line(
+        &session,
+        r#"{"id":"l2","op":"lexiconEntry","entryIds":["00000000-0000-0000-0000-000000000000"]}"#,
+    );
+    assert_has_required(&schema, "LexiconEntryAnswer", &entry);
+
+    let supplied = call_line(&session, r#"{"id":"l3","op":"lexiconSuppliedRoots"}"#);
+    assert_has_required(&schema, "LexiconSuppliedRootsAnswer", &supplied);
+}
