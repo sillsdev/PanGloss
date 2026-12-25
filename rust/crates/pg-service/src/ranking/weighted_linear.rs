@@ -238,10 +238,11 @@ impl CandidateScorer for WeightedLinearScorer {
         features: &SuggestFeatures<'_>,
         signals: &SignalStore<'_>,
     ) -> SuggestScore {
+        let max_bonus = self.max_surface_word_bonus(signals);
         if matches!(features.origin, CandidateOrigin::Vouched(_)) {
             let cost = self.weights.vouched(features.kind, features.edits);
             return SuggestScore {
-                cost_units: cost,
+                cost_units: cost.saturating_add(max_bonus),
                 base_cost_units: cost,
                 penalty_units: 0,
             };
@@ -254,9 +255,8 @@ impl CandidateScorer for WeightedLinearScorer {
         );
         let penalty = self.frequency_penalty(features.readings, signals);
         let shift = if features.kind == SuggestionKind::Script {
-            0
+            max_bonus
         } else {
-            let max_bonus = self.max_surface_word_bonus(signals);
             let bonus = self.surface_word_bonus(features.word, signals);
             max_bonus.saturating_sub(bonus)
         };
@@ -290,10 +290,10 @@ impl CandidateScorer for WeightedLinearScorer {
             features.raw_edit_cost_units,
             features.script_swapped,
         );
+        let max_bonus = self.max_surface_word_bonus(signals);
         let shift = if features.kind == SuggestionKind::Script {
-            0
+            max_bonus
         } else {
-            let max_bonus = self.max_surface_word_bonus(signals);
             let bonus = self.surface_word_bonus(features.word, signals);
             max_bonus.saturating_sub(bonus)
         };
@@ -320,15 +320,15 @@ impl CandidateScorer for WeightedLinearScorer {
         cached: &CachedSuggestFeatures<'_>,
         signals: &SignalStore<'_>,
     ) -> SuggestScore {
+        let max_bonus = self.max_surface_word_bonus(signals);
         if !cached.from_grammar || cached.kind == SuggestionKind::Script {
             return SuggestScore {
-                cost_units: cached.base_cost_units,
+                cost_units: cached.base_cost_units.saturating_add(max_bonus),
                 base_cost_units: cached.base_cost_units,
                 penalty_units: 0,
             };
         }
         let penalty = self.frequency_penalty(cached.readings, signals);
-        let max_bonus = self.max_surface_word_bonus(signals);
         let bonus = self.surface_word_bonus(cached.word, signals);
         if penalty == 0 && bonus == 0 && max_bonus == 0 {
             return SuggestScore {

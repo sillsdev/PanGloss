@@ -1077,4 +1077,65 @@ fn pack_word_counts_trng_v2_lifts_attested_candidates_only_when_weighted() {
         "attested_word_weight = 0.662 must lift attested `tal` ahead of `kal`: {}",
         lines[2]
     );
+
+    // Empty `--word-counts` file is refused.
+    let empty_wc = dir.path().join("empty.tsv");
+    std::fs::write(&empty_wc, "").unwrap();
+    let empty_status = Command::new(BIN)
+        .args(["pack"])
+        .arg(&snap)
+        .args(["--out"])
+        .arg(&bad_pack)
+        .args(["--training-counts"])
+        .arg(&stats)
+        .args(["--word-counts"])
+        .arg(&empty_wc)
+        .args(["--no-screen"])
+        .status()
+        .unwrap();
+    assert!(!empty_status.success());
+
+    // Attaching JSON `--word-counts` to an existing `.pgpack` writes valid TRNG v2.
+    let base_pack = dir.path().join("base.pgpack");
+    assert!(Command::new(BIN)
+        .args(["pack"])
+        .arg(&snap)
+        .args(["--out"])
+        .arg(&base_pack)
+        .args(["--no-screen"])
+        .status()
+        .unwrap()
+        .success());
+    let json_wc = dir.path().join("words.json");
+    std::fs::write(&json_wc, r#"[["kal", 900], ["tal", 2]]"#).unwrap();
+    let attached_pack = dir.path().join("attached.pgpack");
+    assert!(Command::new(BIN)
+        .args(["pack"])
+        .arg(&base_pack)
+        .args(["--out"])
+        .arg(&attached_pack)
+        .args(["--training-counts"])
+        .arg(&stats)
+        .args(["--word-counts"])
+        .arg(&json_wc)
+        .status()
+        .unwrap()
+        .success());
+    let attached_raw = std::fs::read(&attached_pack).unwrap();
+    let attached_read =
+        pg_pack::read_pack_with_limits(&attached_raw, pg_pack::PackLimits::untrusted_native())
+            .expect("read attached TRNG v2 pack");
+    let attached_env: Value = serde_json::from_slice(
+        attached_read
+            .training_payload
+            .as_deref()
+            .expect("TRNG present"),
+    )
+    .unwrap();
+    assert_eq!(attached_env["schemaVersion"], 2);
+    assert_eq!(
+        attached_env["wordCounts"],
+        json!([["kal", 900], ["tal", 2]])
+    );
+    assert!(attached_env["wordCountsSha256"].is_string());
 }

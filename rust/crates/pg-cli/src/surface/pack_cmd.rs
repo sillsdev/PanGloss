@@ -575,6 +575,11 @@ fn read_word_counts(path: &str, max_bytes: u64) -> Result<Vec<(String, u32)>, St
             ))
         })?;
     }
+    if merged.is_empty() {
+        return Err(cli_error::bad_request(format!(
+            "--word-counts {path} must not be empty"
+        )));
+    }
     Ok(merged.into_iter().collect())
 }
 

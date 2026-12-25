@@ -91,32 +91,31 @@ pub(crate) fn rerank_suggest_group(
     let need_readings = scorer.uses_word_shape_signals() && signals.has_word_shape_counts();
     if policy.has_dynamic_signals {
         for suggestion in &mut group.suggestions {
-            if suggestion.from_grammar
-                && suggestion.kind != crate::ops::suggest::SuggestionKind::Script
-            {
-                let verdict = need_readings.then(|| {
-                    let nfd: String = suggestion.word.nfd().collect();
-                    session.check_word_bounded_of(slot_idx, &nfd, bounds)
-                });
-                let readings = match verdict.as_deref() {
-                    Some(v) if v.status == Status::Accepted => v.structured.as_slice(),
-                    _ => &[],
-                };
-                let score = scorer.rerank_cached_suggest(
-                    &CachedSuggestFeatures {
-                        word: &suggestion.word,
-                        kind: suggestion.kind,
-                        edits: suggestion.edits,
-                        base_cost_units: suggestion.base_cost_units,
-                        script_swapped: !suggestion.changes.is_empty(),
-                        from_grammar: suggestion.from_grammar,
-                        readings,
-                    },
-                    signals,
-                );
-                suggestion.penalty_units = score.penalty_units;
-                suggestion.cost_units = score.cost_units;
-            }
+            let check_readings = need_readings
+                && suggestion.from_grammar
+                && suggestion.kind != crate::ops::suggest::SuggestionKind::Script;
+            let verdict = check_readings.then(|| {
+                let nfd: String = suggestion.word.nfd().collect();
+                session.check_word_bounded_of(slot_idx, &nfd, bounds)
+            });
+            let readings = match verdict.as_deref() {
+                Some(v) if v.status == Status::Accepted => v.structured.as_slice(),
+                _ => &[],
+            };
+            let score = scorer.rerank_cached_suggest(
+                &CachedSuggestFeatures {
+                    word: &suggestion.word,
+                    kind: suggestion.kind,
+                    edits: suggestion.edits,
+                    base_cost_units: suggestion.base_cost_units,
+                    script_swapped: !suggestion.changes.is_empty(),
+                    from_grammar: suggestion.from_grammar,
+                    readings,
+                },
+                signals,
+            );
+            suggestion.penalty_units = score.penalty_units;
+            suggestion.cost_units = score.cost_units;
         }
     }
     scorer.sort_suggest(&mut group.suggestions);

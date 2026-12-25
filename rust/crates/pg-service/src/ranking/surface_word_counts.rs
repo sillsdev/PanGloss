@@ -55,6 +55,9 @@ impl SurfaceWordCounts {
 
     /// Validates strictly ascending, unique, non-empty NFC `(word, count)` pairs (`count >= 1`, `<= MAX_TYPES_PER_TEXT`).
     pub fn from_sorted_pairs(pairs: &[(String, u32)]) -> Result<Self, String> {
+        if pairs.is_empty() {
+            return Err("wordCounts must not be empty".to_string());
+        }
         if pairs.len() > MAX_TYPES_PER_TEXT {
             return Err(format!(
                 "wordCounts has {} entries, exceeding limit of {MAX_TYPES_PER_TEXT}",

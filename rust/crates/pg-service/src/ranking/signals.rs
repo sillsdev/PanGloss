@@ -207,14 +207,14 @@ impl<'a> SignalStore<'a> {
         self.training.is_some() || self.live_document.is_some()
     }
 
-    /// True when a static attested surface-word count table is attached.
+    /// True when a non-empty static attested surface-word count table is attached.
     pub fn has_attested_word_counts(&self) -> bool {
-        self.attested_word_counts.is_some()
+        self.attested_word_counts.is_some_and(|c| !c.is_empty())
     }
 
-    /// True when a raw open-document surface-word count table is attached.
+    /// True when a non-empty raw open-document surface-word count table is attached.
     pub fn has_doc_word_counts(&self) -> bool {
-        self.doc_word_counts.is_some()
+        self.doc_word_counts.is_some_and(|c| !c.is_empty())
     }
 
     /// Returns the static attested surface-word count for `word` (`0` when absent or unattached).
