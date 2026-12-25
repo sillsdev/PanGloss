@@ -292,7 +292,7 @@ pub(crate) fn run_slot(
         stop_reason.is_some()
     };
     // Capture the lexicon snapshot ONCE per request to avoid revision races.
-    let snapshot = session.lexicon_entries_snapshot_of(slot_idx);
+    let snapshot = session.overlay.lexicon_entries_snapshot_of(slot_idx);
     let supplied = if snapshot.as_deref().is_some_and(|s| s.has_roots()) {
         match screen.universe() {
             Some(universe) => session.overlay.supplied_overlay_of(
@@ -306,7 +306,7 @@ pub(crate) fn run_slot(
     } else {
         crate::screen::SuppliedOverlay::None
     };
-    let added_stems = matches!(supplied, crate::screen::SuppliedOverlay::Fallback);
+    let mut added_stems = matches!(supplied, crate::screen::SuppliedOverlay::Fallback);
     let owned_entries;
     let supplied_entries: &[pg_foma::cascade_intersect::query::SuppliedQueryEntry] = match &supplied
     {
@@ -314,8 +314,16 @@ pub(crate) fn run_slot(
         crate::screen::SuppliedOverlay::None | crate::screen::SuppliedOverlay::Fallback => {
             match snapshot.as_deref() {
                 Some(snap) if !specs.is_empty() => {
-                    owned_entries = crate::screen::build_query_entries(screen.grammar(), snap);
-                    &owned_entries
+                    match crate::screen::build_query_entries(screen.grammar(), snap) {
+                        Some(entries) => {
+                            owned_entries = entries;
+                            &owned_entries
+                        }
+                        None => {
+                            added_stems = true;
+                            &[]
+                        }
+                    }
                 }
                 _ => &[],
             }

@@ -324,12 +324,12 @@ fn build_query_entries_with_tags(
     out
 }
 
-/// Builds query metadata for a snapshot without compiling `S` (used for `None`/`Fallback` cases).
+/// Builds query metadata for a snapshot without compiling `S` (`None` if active entries overflow `Tag::ID_BITS`).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn build_query_entries(
     g: &Grammar,
     snapshot: &LexiconSnapshot,
-) -> Vec<SuppliedQueryEntry> {
+) -> Option<Vec<SuppliedQueryEntry>> {
     let active = snapshot.active_roots();
     let mut by_entry: BTreeMap<&str, Vec<&SuppliedRoot>> = BTreeMap::new();
     for root in active.values() {
@@ -339,15 +339,18 @@ pub(crate) fn build_query_entries(
             .push(root);
     }
     let base = g.entries.len() as u64;
-    let max_tags = (1u64 << Tag::ID_BITS).saturating_sub(base);
-    let mut entry_tags: HashMap<&str, Tag> = HashMap::new();
+    if base.saturating_add(by_entry.len() as u64) >= (1u64 << Tag::ID_BITS) {
+        return None;
+    }
+    let mut entry_tags: HashMap<&str, Tag> = HashMap::with_capacity(by_entry.len());
     for (k, &entry_id) in by_entry.keys().enumerate() {
-        if (k as u64) >= max_tags {
-            break;
-        }
         entry_tags.insert(entry_id, Tag::root((base + k as u64) as u32));
     }
-    build_query_entries_with_tags(snapshot, &by_entry, &entry_tags)
+    Some(build_query_entries_with_tags(
+        snapshot,
+        &by_entry,
+        &entry_tags,
+    ))
 }
 
 /// Compiles a cacheable [`SuppliedTop`]: `Ok(None)` if suppressions only, `Err(())` to fall back.

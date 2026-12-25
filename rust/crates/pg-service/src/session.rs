@@ -946,14 +946,6 @@ impl Session {
         self.overlay.lexicon_snapshot_of(slot_idx)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn lexicon_entries_snapshot_of(
-        &self,
-        slot_idx: usize,
-    ) -> Option<Arc<pg_lexicon::LexiconSnapshot>> {
-        self.overlay.lexicon_entries_snapshot_of(slot_idx)
-    }
-
     /// The parser a `parse` request runs on: the primary grammar's, plus every supplied root added so far.
     pub fn parse_morpher(&self) -> Arc<Morpher> {
         self.parse_view_of(0).morpher
