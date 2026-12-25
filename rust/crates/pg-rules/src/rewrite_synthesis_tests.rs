@@ -797,3 +797,157 @@ fn span_marks_replaced_counts_as_non_empty_and_remaps_across_metathesis() {
     assert_eq!(marks.replaced, vec![(1, (AllomorphId(9), 0, 0))]);
     assert_eq!(marks.inserted, vec![(0, PRuleId(3))]);
 }
+
+#[test]
+fn span_attribution_resolves_replaced_owner_to_subsumed_child() {
+    use crate::word::{MorphRecord, MorphStatus, SegmentOwner};
+    use pg_grammar_model::model::{AllomorphId, MorphemeId};
+
+    let mut builder = pg_shape::ShapeBuilder::new();
+    builder.push_segment(0);
+    builder.push_segment(1);
+    let mut word = Word::new(builder.finish(), StratumId(0));
+    word.set_track_spans(true);
+    let mut child = MorphRecord::new(AllomorphId(1), MorphemeId(1), 0);
+    child.status = MorphStatus::SubsumedChild;
+    word.morphs.push(child);
+    word.morphs
+        .push(MorphRecord::new(AllomorphId(2), MorphemeId(2), 0));
+    word.extras.set_shape_marks(vec![], vec![0]);
+    word.extras
+        .span_marks_mut()
+        .replaced
+        .push((0, (AllomorphId(1), 0, 0)));
+
+    let attr = word.span_attribution();
+    assert!(attr.records[0].nested);
+    assert!(attr.records[1].nested);
+    assert_eq!(
+        attr.owners,
+        vec![SegmentOwner::Record(0), SegmentOwner::Record(1)]
+    );
+}
+
+#[test]
+fn note_rewrite_spans_preserves_original_owner_across_chained_replacement() {
+    use crate::word::{MorphRecord, MorphStatus, SegmentOwner};
+    use pg_grammar_model::model::{AllomorphId, MorphemeId};
+
+    let mut builder = pg_shape::ShapeBuilder::new();
+    builder.push_segment(0);
+    let shape_a = builder.finish();
+    let mut builder = pg_shape::ShapeBuilder::new();
+    builder.push_segment(1);
+    let shape_b = builder.finish();
+    let mut builder = pg_shape::ShapeBuilder::new();
+    builder.push_segment(2);
+    let shape_c = builder.finish();
+
+    let mut word = Word::new(shape_a, StratumId(0));
+    word.set_track_spans(true);
+    word.morphs
+        .push(MorphRecord::new(AllomorphId(5), MorphemeId(5), 0));
+
+    // Rewrite 1: a -> b (replaces node 0; anchor_key=1, span_key=2).
+    word.note_rewrite_spans(&shape_b, &[1], &[2], PRuleId(1));
+    word.remap_morph_orders(word.shape.len(), &[1]);
+    word.shape = shape_b;
+    assert_eq!(word.morphs[0].status, MorphStatus::Floating);
+    assert_eq!(
+        word.extras.span_marks().unwrap().replaced,
+        vec![(0, (AllomorphId(5), 0, 0))]
+    );
+
+    // Rewrite 2: b -> c (replaces node 0 again; anchor_key=1, span_key=2).
+    word.note_rewrite_spans(&shape_c, &[1], &[2], PRuleId(2));
+    word.remap_morph_orders(word.shape.len(), &[1]);
+    word.shape = shape_c;
+    assert_eq!(
+        word.extras.span_marks().unwrap().replaced,
+        vec![(0, (AllomorphId(5), 0, 0))]
+    );
+    assert_eq!(
+        word.span_attribution().owners,
+        vec![SegmentOwner::Record(0)]
+    );
+}
+
+#[test]
+fn note_rewrite_spans_keeps_inserted_rule_when_inserted_node_is_later_replaced() {
+    use crate::word::{MorphRecord, SegmentOwner};
+    use pg_grammar_model::model::{AllomorphId, MorphemeId};
+
+    let mut builder = pg_shape::ShapeBuilder::new();
+    builder.push_segment(0);
+    let shape_a = builder.finish();
+    let mut builder = pg_shape::ShapeBuilder::new();
+    builder.push_segment(0);
+    builder.push_segment(1);
+    let shape_ab = builder.finish();
+    let mut builder = pg_shape::ShapeBuilder::new();
+    builder.push_segment(0);
+    builder.push_segment(2);
+    let shape_ac = builder.finish();
+
+    let mut word = Word::new(shape_a, StratumId(0));
+    word.set_track_spans(true);
+    word.morphs
+        .push(MorphRecord::new(AllomorphId(1), MorphemeId(1), 0));
+
+    // Rule 1 inserts node 1 after node 0 (anchor_key=3, span_key=1).
+    word.note_rewrite_spans(&shape_ab, &[2, 3], &[2, 1], PRuleId(1));
+    word.remap_morph_orders(word.shape.len(), &[2, 3]);
+    word.shape = shape_ab;
+    assert_eq!(
+        word.extras.span_marks().unwrap().inserted,
+        vec![(1, PRuleId(1))]
+    );
+
+    // Rule 2 replaces inserted node 1 (anchor_key=3, span_key=4).
+    word.note_rewrite_spans(&shape_ac, &[2, 3], &[2, 4], PRuleId(2));
+    word.remap_morph_orders(word.shape.len(), &[2, 3]);
+    word.shape = shape_ac;
+    let marks = word.extras.span_marks().unwrap();
+    assert_eq!(marks.inserted, vec![(1, PRuleId(1))]);
+    assert!(marks.replaced.is_empty());
+    assert_eq!(
+        word.span_attribution().owners,
+        vec![SegmentOwner::Record(0), SegmentOwner::Inserted(PRuleId(1))]
+    );
+}
+
+#[test]
+fn note_rewrite_spans_marks_lose_on_replaced_only_floating_morph() {
+    use crate::word::{MorphRecord, MorphStatus, SegmentOwner};
+    use pg_grammar_model::model::{AllomorphId, MorphemeId};
+
+    let mut builder = pg_shape::ShapeBuilder::new();
+    builder.push_segment(0);
+    builder.push_segment(1);
+    let shape_pd = builder.finish();
+    let mut builder = pg_shape::ShapeBuilder::new();
+    builder.push_segment(2);
+    let shape_t = builder.finish();
+
+    let mut word = Word::new(shape_pd, StratumId(0));
+    word.set_track_spans(true);
+    word.morphs
+        .push(MorphRecord::new(AllomorphId(1), MorphemeId(1), 0));
+    let mut floating = MorphRecord::new(AllomorphId(2), MorphemeId(2), 1);
+    floating.status = MorphStatus::Floating;
+    word.morphs.push(floating);
+    word.extras.set_shape_marks(vec![], vec![1]);
+    word.extras
+        .span_marks_mut()
+        .replaced
+        .push((1, (AllomorphId(2), 0, 0)));
+
+    // Delete morph 0's segment (old node 0) while morph 1's replaced segment (old node 1) changes to char_def 2.
+    word.note_rewrite_spans(&shape_t, &[4], &[4], PRuleId(7));
+    word.remap_morph_orders(word.shape.len(), &[4]);
+    word.shape = shape_t;
+
+    let attr = word.span_attribution();
+    assert_eq!(attr.owners, vec![SegmentOwner::Record(1)]);
+    assert_eq!(attr.records[1].lost, Some(PRuleId(7)));
+}
