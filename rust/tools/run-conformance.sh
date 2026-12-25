@@ -81,7 +81,12 @@ if [ "$skip_build" != "1" ]; then
     "-p:CustomAfterMicrosoftCommonTargets=$repo_root/rust/tools/conformance-driver-overrides.targets"
 fi
 
-pangloss_bin="${PANGLOSS_BIN:-$repo_root/rust/target/release/pangloss}"
+target_dir="${CARGO_TARGET_DIR:-$repo_root/rust/target}"
+case "$target_dir" in
+  /*) ;;
+  *) target_dir="$repo_root/rust/$target_dir" ;;
+esac
+pangloss_bin="${PANGLOSS_BIN:-$target_dir/release/pangloss}"
 if [ ! -x "$pangloss_bin" ] && [ -x "$pangloss_bin.exe" ]; then
   pangloss_bin="$pangloss_bin.exe"
 fi

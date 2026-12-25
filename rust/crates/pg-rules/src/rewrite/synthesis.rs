@@ -259,13 +259,20 @@ pub(super) fn synthesize_sites(
                 }
             }
             if let Some(site) = matching {
-                let live = ms.nodes.iter().filter(|n| !n.deleted).count();
-                if target.is_none()
-                    && rule.mode == RewriteMode::Iterative
-                    && (rule.subrules[site.subrule].rhs.nodes.is_empty()
-                        || live.saturating_add(rule.subrules[site.subrule].rhs.nodes.len()) > 256)
-                {
-                    break;
+                if target.is_none() && rule.mode == RewriteMode::Iterative {
+                    let rhs_len = rule.subrules[site.subrule].rhs.nodes.len();
+                    if rhs_len == 0
+                        || (ms.nodes.len().saturating_add(rhs_len) > 256
+                            && ms
+                                .nodes
+                                .iter()
+                                .filter(|n| !n.deleted)
+                                .count()
+                                .saturating_add(rhs_len)
+                                > 256)
+                    {
+                        break;
+                    }
                 }
                 outcomes[site.subrule] = SubruleOutcome::Applied;
                 if rule.mode == RewriteMode::Simultaneous {

@@ -231,12 +231,8 @@ impl Word {
                 } else if let Some(&(_, run)) =
                     marks.replaced.iter().find(|&&(n, _)| n as usize == node)
                 {
-                    match layout
-                        .groups
-                        .iter()
-                        .find(|group| self.run_key(group.host) == run)
-                    {
-                        Some(group) => SegmentOwner::Record(group.host),
+                    match (0..self.morphs.len()).find(|&idx| self.run_key(idx) == run) {
+                        Some(idx) => SegmentOwner::Record(idx),
                         None => SegmentOwner::Unowned,
                     }
                 } else {

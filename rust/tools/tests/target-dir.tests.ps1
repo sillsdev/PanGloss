@@ -27,6 +27,16 @@ try {
         Set-Content -LiteralPath (Join-Path $rust '.cargo/config.toml') -Value "[build]`ntarget-dir = `"x`""
         Assert-True ($null -eq (Resolve-WindowsTargetDir -RustRoot $rust)) 'cargo reads its own config'
     }
+
+    Test-Case 'Get-CargoTargetDir honors unset, absolute, and relative CARGO_TARGET_DIR' {
+        $env:CARGO_TARGET_DIR = $null
+        Assert-Equal (Join-Path $rust 'target') (Get-CargoTargetDir -RustRoot $rust)
+        $abs = Join-Path $rust 'custom-abs'
+        $env:CARGO_TARGET_DIR = $abs
+        Assert-Equal $abs (Get-CargoTargetDir -RustRoot $rust)
+        $env:CARGO_TARGET_DIR = 'custom-rel'
+        Assert-Equal ([IO.Path]::GetFullPath('custom-rel', $rust)) (Get-CargoTargetDir -RustRoot $rust)
+    }
 } finally {
     $env:CARGO_TARGET_DIR = $saved.t; $env:PANGLOSS_SSD_CACHE_ROOT = $saved.s; $env:PANGLOSS_CARGO_CACHE_ROOT = $saved.c
 }

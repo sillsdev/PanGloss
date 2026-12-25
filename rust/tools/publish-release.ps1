@@ -32,6 +32,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_common.ps1')
 
 if (-not $RootClone) {
     $RootClone = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -111,7 +112,7 @@ function Invoke-Prepare {
     }
 
     $binName = if ($IsWindows) { 'pangloss.exe' } else { 'pangloss' }
-    $bin = Join-Path $WorktreePath (Join-Path 'rust/target/release' $binName)
+    $bin = Join-Path (Get-CargoTargetDir -RustRoot (Join-Path $WorktreePath 'rust')) (Join-Path 'release' $binName)
     if (Test-Path -LiteralPath $bin -PathType Leaf) {
         Write-Step 'Verifying pangloss --describe exits 0'
         & $bin --describe | Out-Null
