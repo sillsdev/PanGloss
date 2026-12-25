@@ -195,7 +195,13 @@ impl MutShape {
         let mut keys = Vec::new();
         let mut previous = 0;
         for node in &self.nodes {
-            if matches!(node.kind, NodeKind::LeftAnchor | NodeKind::RightAnchor) || node.deleted {
+            if matches!(node.kind, NodeKind::LeftAnchor | NodeKind::RightAnchor) {
+                continue;
+            }
+            if node.deleted {
+                if let Some(key) = node.input_key {
+                    previous = key;
+                }
                 continue;
             }
             let key = node.input_key.unwrap_or(previous | 1);

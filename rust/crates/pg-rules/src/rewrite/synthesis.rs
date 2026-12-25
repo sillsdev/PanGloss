@@ -353,10 +353,6 @@ pub(super) fn apply_synthesis_site(
             for (node, vars) in inserted.iter_mut().zip(rhs_vars) {
                 apply_variable_bindings(g, node, vars, &site.bindings);
             }
-            let key = ms.nodes[first].input_key;
-            for node in &mut inserted {
-                node.input_key = key;
-            }
             let count = inserted.len();
             ms.nodes.splice(last + 1..last + 1, inserted);
             if probe && rule.mode == RewriteMode::Simultaneous {
