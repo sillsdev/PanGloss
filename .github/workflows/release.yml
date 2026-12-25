@@ -426,8 +426,12 @@ jobs:
 
           # The binaries are bare files, so the licence record for their dependencies ships beside them.
           cp THIRD_PARTY_NOTICES.md release-assets/THIRD_PARTY_NOTICES.md
+          # Attach the generated serve protocol schema and TypeScript types so downstream hosts can pin them.
+          cp docs/formats/pangloss-service.schema.json release-assets/pangloss-service.schema.json
+          cp packages/service-types/index.d.ts release-assets/pangloss-service-types.d.ts
 
-          mapfile -t expected < <(printf '%s\n' "${programs[@]}" THIRD_PARTY_NOTICES.md | sort)
+          extras=(THIRD_PARTY_NOTICES.md pangloss-service.schema.json pangloss-service-types.d.ts)
+          mapfile -t expected < <(printf '%s\n' "${programs[@]}" "${extras[@]}" | sort)
           mapfile -t actual < <(find release-assets -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | sort)
           if [[ "${actual[*]}" != "${expected[*]}" ]]; then
             printf '::error::unexpected release asset inventory\nexpected:\n%s\nactual:\n%s\n' \
@@ -491,6 +495,8 @@ jobs:
               "pangloss-linux-x64", "pangloss-linux-arm64",
               "pangloss-osx-x64", "pangloss-osx-arm64",
               "THIRD_PARTY_NOTICES.md",
+              "pangloss-service.schema.json",
+              "pangloss-service-types.d.ts",
           }
           assets = release.get("assets", [])
           names = [asset.get("name") for asset in assets]

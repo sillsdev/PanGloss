@@ -79,7 +79,7 @@ starts `.github/workflows/release.yml`, which requires that run to be green (a `
 that bypassed the queue) and polls only while it is still going. Release does not re-run lint, build + test or FST on that commit. Before building, release preflight confirms the tag commit is reachable
 from `origin/main`, the tag is annotated and matches the workspace version, `Cargo.lock` passes
 locked metadata validation, and the changelog has the version section. The workflow then runs
-`rust-gates.yml` with release gates only (version, WordMaker parity and conformance), builds and smoke-checks six platform binaries (each runs `--version` and a tiny parse of a committed grammar), checks the release files and their values, and publishes a GitHub release on the existing tag. The release has these files and `THIRD_PARTY_NOTICES.md`:
+`rust-gates.yml` with release gates only (version, WordMaker parity and conformance), builds and smoke-checks six platform binaries (each runs `--version` and a tiny parse of a committed grammar), checks the release files and their values, and publishes a GitHub release on the existing tag. The release has these files alongside `THIRD_PARTY_NOTICES.md`, `pangloss-service.schema.json` (from `docs/formats/pangloss-service.schema.json`), and `pangloss-service-types.d.ts` (from `packages/service-types/index.d.ts`):
 
 | File | Target | GitHub-hosted runner |
 |---|---|---|
