@@ -1075,8 +1075,8 @@ fn surface_word_counts_nfc_exact_first_sparse_folded_and_validation() {
     assert_eq!(wc.folded_len(), 1, "only mixed-case 'Dog' populates folded");
     assert_eq!(
         wc.folded_turkish_len(),
-        1,
-        "only mixed-case 'Dog' populates folded_turkish"
+        0,
+        "non-Turkish mixed-case 'Dog' stays out of folded_turkish"
     );
     assert_eq!(wc.max_count(), 10);
     assert_eq!(wc.get(&nfd_e), 5);
@@ -1086,21 +1086,29 @@ fn surface_word_counts_nfc_exact_first_sparse_folded_and_validation() {
     assert_eq!(wc.get("DOG"), 5);
     assert_eq!(wc.get("Cat"), 10);
     assert_eq!(wc.get("missing"), 0);
+    assert_eq!(wc.get_folded("dog", true), 5);
 
-    // Sparse Turkish folding keeps dotted `i` and dotless `ı` distinct in O(1).
+    // Sparse Turkish folding keeps dotted `i` and dotless `ı` distinct in O(1), including `Biz` vs `Irma`.
     let tr_lower_only = SurfaceWordCounts::from_entries([("ip", 2u32), ("\u{0131}p", 7u32)]);
     assert_eq!(tr_lower_only.folded_turkish_len(), 0);
     let tr_wc = SurfaceWordCounts::from_entries([
         ("\u{0130}stanbul", 11u32),
         ("Is\u{0131}", 5u32),
         ("isi", 3u32),
+        ("Biz", 4u32),
+        ("Irma", 9u32),
+        ("Dog", 6u32),
     ]);
-    assert_eq!(tr_wc.folded_turkish_len(), 2);
+    assert_eq!(tr_wc.folded_turkish_len(), 4);
     assert_eq!(tr_wc.get_folded("istanbul", true), 11);
     assert_eq!(tr_wc.get_folded("Istanbul", true), 0);
     assert_eq!(tr_wc.get_folded("\u{0131}s\u{0131}", true), 5);
     assert_eq!(tr_wc.get_folded("isi", true), 3);
     assert_eq!(tr_wc.get_folded("ISI", true), 5);
+    assert_eq!(tr_wc.get_folded("biz", true), 4);
+    assert_eq!(tr_wc.get_folded("irma", true), 0);
+    assert_eq!(tr_wc.get_folded("\u{0131}rma", true), 9);
+    assert_eq!(tr_wc.get_folded("dog", true), 6);
     assert_eq!(tr_wc.get_folded("I\u{0307}stanbul", true), 11);
 
     let sorted = wc.to_sorted_pairs();

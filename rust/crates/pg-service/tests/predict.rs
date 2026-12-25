@@ -1829,6 +1829,137 @@ fn predict_cache_hits_and_isolates_doc_lexicon_weights_frames_and_cost_table() {
             .any(|c| c["root"]["suppliedEntry"] == ids[0]),
         "expected new supplied root after lexicon invalidation: {after_lex}"
     );
+
+    // Closing and reopening the same documentId with different text must never serve stale PredictCache entries.
+    assert_eq!(
+        ask(
+            &session,
+            "documentStats",
+            json!({"documentId": "doc-reopen", "replace": "kalata kalata", "maxChecks": 0})
+        )["type"],
+        "result"
+    );
+    let reopen_1 = ask(
+        &session,
+        "predict",
+        json!({
+            "prefix": "kal",
+            "documentId": "doc-reopen",
+            "suggestWeights": {"docWordWeight": 5.0}
+        }),
+    );
+    assert_eq!(reopen_1["candidates"][0]["word"], "kalata", "{reopen_1}");
+    assert_eq!(
+        ask(
+            &session,
+            "documentStats",
+            json!({"documentId": "doc-reopen", "close": true})
+        )["type"],
+        "result"
+    );
+    assert_eq!(
+        ask(
+            &session,
+            "documentStats",
+            json!({"documentId": "doc-reopen", "replace": "kalozu kalozu", "maxChecks": 0})
+        )["type"],
+        "result"
+    );
+    let reopen_2 = ask(
+        &session,
+        "predict",
+        json!({
+            "prefix": "kal",
+            "documentId": "doc-reopen",
+            "suggestWeights": {"docWordWeight": 5.0}
+        }),
+    );
+    assert_eq!(
+        reopen_2["candidates"][0]["word"], "kalozu",
+        "reopened doc-reopen must never hit stale closed PredictCache entry: {reopen_2}"
+    );
+
+    // Changing maxMemMib produces a distinct cache key.
+    let misses_before_mem = session.overlay.predictions.lock().unwrap().stats().misses;
+    let mem_reply = ask(
+        &session,
+        "predict",
+        json!({"prefix": "kal", "maxMemMib": 16}),
+    );
+    assert_eq!(mem_reply["type"], "result", "{mem_reply}");
+    assert_eq!(
+        session.overlay.predictions.lock().unwrap().stats().misses,
+        misses_before_mem + 1,
+        "maxMemMib must participate in PredictKey"
+    );
+}
+
+#[test]
+fn attested_overlap_with_synthesis_still_enriches_alt_readings_and_rescores() {
+    let session = open_xml(ambiguous_xml());
+    let stats = count_texts(&session, [std::io::Cursor::new("kolama")], 1).unwrap();
+    let wc = SurfaceWordCounts::from_entries([("kolama", 3u32)]);
+    let blob = encode_pack_morpheme_stats_with_words(
+        &stats,
+        None,
+        None,
+        None,
+        None,
+        Some(&wc.to_sorted_pairs()),
+    )
+    .unwrap();
+    let decoded = decode_pack_morpheme_stats(&blob, 4 * 1024 * 1024).unwrap();
+    let training = Training::load(&session, &decoded.stats)
+        .unwrap()
+        .with_word_counts(Arc::new(
+            SurfaceWordCounts::from_sorted_pairs(&decoded.word_counts.unwrap()).unwrap(),
+        ));
+    session.replace_training_of(0, Some(training));
+
+    let cold = ask(
+        &session,
+        "predict",
+        json!({
+            "prefix": "kolam",
+            "suggestWeights": {"unitsPerNat": 2.0, "attestedWordWeight": 0.0}
+        }),
+    );
+    assert_eq!(cold["type"], "result", "{cold}");
+    let cold_cand = cold["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["word"] == "kolama")
+        .expect("kolama");
+    assert_eq!(cold_cand["source"], "attested", "{cold_cand}");
+    assert_eq!(cold_cand["verified"], true, "{cold_cand}");
+    assert!(
+        cold_cand["alternativeReadings"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()),
+        "overlap with synthesis must still enrich all alternative readings: {cold_cand}"
+    );
+
+    // A second uncached call (different maxCandidates) with warm VerdictCache must produce identical costUnits.
+    let warm = ask(
+        &session,
+        "predict",
+        json!({
+            "prefix": "kolam",
+            "maxCandidates": 5,
+            "suggestWeights": {"unitsPerNat": 2.0, "attestedWordWeight": 0.0}
+        }),
+    );
+    let warm_cand = warm["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["word"] == "kolama")
+        .expect("kolama");
+    assert_eq!(
+        warm_cand["costUnits"], cold_cand["costUnits"],
+        "cold vs warm VerdictCache must produce identical costUnits for winning attested candidate"
+    );
 }
 
 #[test]

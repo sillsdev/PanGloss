@@ -21,8 +21,8 @@ pub struct PredictKey {
     pub grammar_slot: usize,
     pub slot_revision: Revision,
     pub training_key: u64,
-    /// `(document_id, word_version, shape_version)` when `documentId` is set; `None` otherwise.
-    pub doc_state: Option<(String, u64, u64)>,
+    /// `(document_id, generation, word_version, shape_version)` when `documentId` is set; `None` otherwise.
+    pub doc_state: Option<(String, u64, u64, u64)>,
     pub weights_sha: String,
     pub cost_table_hash: Option<[u8; 32]>,
     pub turkish: bool,
@@ -39,6 +39,7 @@ pub struct PredictKey {
     pub preferred_classes: Option<Vec<String>>,
     pub max_work: Option<usize>,
     pub word_timeout_ms: Option<u64>,
+    pub max_mem_mib: Option<usize>,
 }
 
 /// Bounded workspace-level cache of finished `predict` answers.
@@ -53,22 +54,82 @@ impl Default for PredictCache {
 }
 
 fn weigh(key: &PredictKey, answer: &PredictAnswer) -> usize {
+    let opt_str = |s: &Option<String>| s.as_ref().map_or(0, String::len);
+    let affix_bytes = |a: &crate::ops::predict::PredictAffixMeta| {
+        a.id.len()
+            + a.rule_id.len()
+            + opt_str(&a.msa_guid)
+            + opt_str(&a.msa_class)
+            + opt_str(&a.slot)
+            + a.side.len()
+            + a.zone.len()
+            + opt_str(&a.gloss)
+            + 64
+    };
+    let root_bytes = |r: &crate::ops::predict::PredictRootMeta| {
+        opt_str(&r.entry_guid)
+            + opt_str(&r.msa_guid)
+            + opt_str(&r.supplied_entry)
+            + opt_str(&r.stem_class)
+            + opt_str(&r.pos)
+            + opt_str(&r.inflection_class)
+            + 48
+    };
     let candidates: usize = answer
         .candidates
         .iter()
         .map(|c| {
-            let affixes = c.affixes.as_ref().map_or(0, |a| a.len() * 96);
-            let alts = c.alternative_readings.as_ref().map_or(0, |r| r.len() * 128);
-            c.word.len() + 96 + affixes + alts
+            let root = c.root.as_ref().map_or(0, root_bytes);
+            let affixes: usize = c
+                .affixes
+                .as_ref()
+                .map_or(0, |a| a.iter().map(affix_bytes).sum());
+            let alts: usize = c.alternative_readings.as_ref().map_or(0, |rs| {
+                rs.iter()
+                    .map(|r| {
+                        r.root.as_ref().map_or(0, root_bytes)
+                            + r.affixes.iter().map(affix_bytes).sum::<usize>()
+                            + 32
+                    })
+                    .sum()
+            });
+            c.word.len() + 96 + root + affixes + alts
         })
         .sum();
-    let branches: usize = answer
-        .prefix_branches
-        .as_ref()
-        .map_or(0, |bs| bs.iter().map(|b| b.surface_prefix.len() + 64).sum());
-    let key_bytes = key.prefix.as_ref().map_or(0, String::len)
+    let branches: usize = answer.prefix_branches.as_ref().map_or(0, |bs| {
+        bs.iter()
+            .map(|b| {
+                let morphs: usize = b
+                    .morphemes
+                    .iter()
+                    .map(|m| {
+                        m.id.len()
+                            + m.rule_id.len()
+                            + m.forms.iter().map(String::len).sum::<usize>()
+                            + 64
+                    })
+                    .sum();
+                b.surface_prefix.len() + morphs + 64
+            })
+            .sum()
+    });
+    let key_bytes = opt_str(&key.prefix)
         + key.weights_sha.len()
-        + key.doc_state.as_ref().map_or(0, |(id, _, _)| id.len())
+        + key.doc_state.as_ref().map_or(0, |(id, _, _, _)| id.len())
+        + key.root.as_ref().map_or(0, |r| {
+            opt_str(&r.entry_guid) + opt_str(&r.msa_guid) + opt_str(&r.supplied_entry)
+        })
+        + key.preferred_frames.as_ref().map_or(0, |fs| {
+            fs.iter()
+                .map(|f| {
+                    opt_str(&f.stem_class) + f.affix_ids.iter().map(String::len).sum::<usize>() + 16
+                })
+                .sum()
+        })
+        + key
+            .preferred_classes
+            .as_ref()
+            .map_or(0, |cs| cs.iter().map(String::len).sum::<usize>() + 16)
         + 192;
     key_bytes + candidates + branches
 }
@@ -98,6 +159,17 @@ impl PredictCache {
         self.cache.get(key).map(Arc::clone)
     }
 
+    /// Evicts cached answers bound to `(slot, doc_id)` when a document is closed.
+    pub fn evict_document(&mut self, slot: usize, doc_id: &str) {
+        self.cache.retain(|existing, _| {
+            !(existing.grammar_slot == slot
+                && existing
+                    .doc_state
+                    .as_ref()
+                    .is_some_and(|(id, _, _, _)| id == doc_id))
+        });
+    }
+
     /// Inserts a `complete: true` answer, dropping stale entries for the same slot revision/training or modified document version.
     pub fn insert(&mut self, key: PredictKey, answer: Arc<PredictAnswer>) {
         if !answer.complete || answer.stop_reason.is_some() {
@@ -109,7 +181,7 @@ impl PredictCache {
         let doc_id_and_ver = key
             .doc_state
             .as_ref()
-            .map(|(id, wv, sv)| (id.as_str(), *wv, *sv));
+            .map(|(id, gen, wv, sv)| (id.as_str(), *gen, *wv, *sv));
         self.cache.retain(|existing, _| {
             if existing.grammar_slot != slot {
                 return true;
@@ -117,10 +189,10 @@ impl PredictCache {
             if existing.slot_revision != *rev || existing.training_key != training {
                 return false;
             }
-            if let (Some((doc_id, wv, sv)), Some((ed_id, ew, es))) =
+            if let (Some((doc_id, gen, wv, sv)), Some((ed_id, eg, ew, es))) =
                 (doc_id_and_ver, existing.doc_state.as_ref())
             {
-                if ed_id == doc_id && (*ew != wv || *es != sv) {
+                if ed_id == doc_id && (*eg != gen || *ew != wv || *es != sv) {
                     return false;
                 }
             }
@@ -169,6 +241,7 @@ mod tests {
             preferred_classes: None,
             max_work: None,
             word_timeout_ms: None,
+            max_mem_mib: None,
         }
     }
 
@@ -196,15 +269,19 @@ mod tests {
     fn skips_incomplete_entries_and_isolates_revision_training_and_doc_versions() {
         let mut cache = PredictCache::default();
         let k_doc1_v0 = PredictKey {
-            doc_state: Some(("doc1".into(), 0, 0)),
+            doc_state: Some(("doc1".into(), 1, 0, 0)),
             ..base_key("ab")
         };
         let k_doc1_v1 = PredictKey {
-            doc_state: Some(("doc1".into(), 1, 0)),
+            doc_state: Some(("doc1".into(), 1, 1, 0)),
+            ..base_key("ab")
+        };
+        let k_doc1_reopen = PredictKey {
+            doc_state: Some(("doc1".into(), 2, 0, 0)),
             ..base_key("ab")
         };
         let k_doc2_v0 = PredictKey {
-            doc_state: Some(("doc2".into(), 0, 0)),
+            doc_state: Some(("doc2".into(), 1, 0, 0)),
             ..base_key("ab")
         };
         let k_nodoc = base_key("ab");
@@ -222,6 +299,13 @@ mod tests {
         cache.insert(k_doc1_v1.clone(), answer(true, None));
         assert!(cache.get(&k_doc1_v0).is_none());
         assert!(cache.get(&k_doc1_v1).is_some());
+        assert!(cache.get(&k_doc2_v0).is_some());
+        assert!(cache.get(&k_nodoc).is_some());
+
+        // Reopening doc1 with a new generation never hits the old entry.
+        assert!(cache.get(&k_doc1_reopen).is_none());
+        cache.evict_document(0, "doc1");
+        assert!(cache.get(&k_doc1_v1).is_none());
         assert!(cache.get(&k_doc2_v0).is_some());
         assert!(cache.get(&k_nodoc).is_some());
 

@@ -243,8 +243,10 @@ struct MergedCandidate {
     source: PredictSource,
     kind: PredictKind,
     edits: u8,
+    base_cost_units: u64,
     cost_units: u64,
     verified: bool,
+    enriched_from_verdict: bool,
     primary_root: Option<PredictRootMeta>,
     primary_affixes: Vec<PredictAffixMeta>,
     alt_readings: Vec<PredictAltReading>,
@@ -360,26 +362,26 @@ pub(crate) fn run_slot(
     };
     let weights_sha = weights.id().to_string();
 
-    let doc_state: Option<(String, u64, u64)> = if let Some(doc_id) = request.document_id.as_deref()
-    {
-        let docs = session.documents().lock().expect("documents lock poisoned");
-        let (owner, wv, sv) = docs.doc_state(doc_id).ok_or_else(|| {
-            ErrorBody::new(
-                ErrorCode::BadRequest,
-                format!("unknown document {doc_id:?}"),
-            )
-            .with_field("reason", "unknown_document")
-        })?;
-        if owner != slot_idx {
-            return Err(ErrorBody::new(
-                ErrorCode::BadRequest,
-                format!("document {doc_id:?} belongs to a different grammar slot"),
-            ));
-        }
-        Some((doc_id.to_string(), wv, sv))
-    } else {
-        None
-    };
+    let doc_state: Option<(String, u64, u64, u64)> =
+        if let Some(doc_id) = request.document_id.as_deref() {
+            let docs = session.documents().lock().expect("documents lock poisoned");
+            let (owner, gen, wv, sv) = docs.doc_state(doc_id).ok_or_else(|| {
+                ErrorBody::new(
+                    ErrorCode::BadRequest,
+                    format!("unknown document {doc_id:?}"),
+                )
+                .with_field("reason", "unknown_document")
+            })?;
+            if owner != slot_idx {
+                return Err(ErrorBody::new(
+                    ErrorCode::BadRequest,
+                    format!("document {doc_id:?} belongs to a different grammar slot"),
+                ));
+            }
+            Some((doc_id.to_string(), gen, wv, sv))
+        } else {
+            None
+        };
 
     let mut cache_key = PredictKey {
         grammar_slot: slot_idx,
@@ -402,6 +404,7 @@ pub(crate) fn run_slot(
         preferred_classes: request.preferred_classes.clone(),
         max_work: bounds.requested_work(),
         word_timeout_ms: bounds.requested_time().map(|d| d.as_millis() as u64),
+        max_mem_mib: bounds.mem_bytes(),
     };
     if let Some(hit) = session
         .overlay
@@ -445,7 +448,12 @@ pub(crate) fn run_slot(
         let snap = docs
             .rank_snapshot(doc_id, session, true, true)
             .map_err(|e| ErrorBody::new(ErrorCode::BadRequest, e.to_string()))?;
-        cache_key.doc_state = Some((doc_id.to_string(), snap.word_version, snap.shape_version));
+        cache_key.doc_state = Some((
+            doc_id.to_string(),
+            snap.generation,
+            snap.word_version,
+            snap.shape_version,
+        ));
         doc_wc = snap.word_counts;
         doc_live_shape = snap.live_shape;
         doc_has_parsed = snap.has_parsed;
@@ -574,6 +582,7 @@ pub(crate) fn run_slot(
                 };
                 attested_hits += 1;
                 let mut verified = false;
+                let mut enriched_from_verdict = false;
                 let mut readings: Vec<(Option<PredictRootMeta>, Vec<PredictAffixMeta>)> =
                     Vec::new();
                 let mut first_dense_root = None;
@@ -598,6 +607,7 @@ pub(crate) fn run_slot(
                         if v.status == Status::Accepted {
                             cached_verdict = v;
                             verified = true;
+                            enriched_from_verdict = true;
                             structured_for_score = cached_verdict.structured.as_slice();
                             for analysis in &cached_verdict.structured {
                                 if first_dense_root.is_none() {
@@ -645,8 +655,10 @@ pub(crate) fn run_slot(
                     source: PredictSource::Attested,
                     kind,
                     edits,
+                    base_cost_units: base_cost,
                     cost_units,
                     verified,
+                    enriched_from_verdict,
                     primary_root: None,
                     primary_affixes: Vec::new(),
                     alt_readings: Vec::new(),
@@ -794,12 +806,15 @@ pub(crate) fn run_slot(
                             if trie_budget.cancelled() {
                                 complete = false;
                                 stop_reason = stop_reason.or(Some(StopReason::Cancelled));
+                                break 'chains;
                             } else if trie_budget.timed_out() {
                                 complete = false;
                                 stop_reason = stop_reason.or(Some(StopReason::Deadline));
+                                break 'chains;
                             } else if trie_budget.capped() {
                                 complete = false;
                                 stop_reason = stop_reason.or(Some(StopReason::WorkLimit));
+                                break 'chains;
                             }
                         }
                         for (data, edits, trie_edit) in sup_hits {
@@ -1074,6 +1089,7 @@ pub(crate) fn run_slot(
                         if better {
                             existing.edits = edits;
                             existing.kind = kind;
+                            existing.base_cost_units = model_cost;
                             existing.cost_units = cost_units;
                             if !keep_attested {
                                 existing.source = source;
@@ -1095,8 +1111,10 @@ pub(crate) fn run_slot(
                             source,
                             kind,
                             edits,
+                            base_cost_units: model_cost,
                             cost_units,
                             verified: true,
+                            enriched_from_verdict: false,
                             primary_root: None,
                             primary_affixes: Vec::new(),
                             alt_readings: Vec::new(),
@@ -1138,10 +1156,11 @@ pub(crate) fn run_slot(
     });
     ranked.truncate(max_candidates);
 
-    // Enrich only winning attested candidates not already verified via VerdictCache or synthesis.
+    // Enrich winning attested candidates without full verdict readings, then rescore so cold/warm runs agree.
     if request.include_metadata {
+        let mut rescored = false;
         for c in &mut ranked {
-            if c.source != PredictSource::Attested || c.verified {
+            if c.source != PredictSource::Attested || c.enriched_from_verdict {
                 continue;
             }
             if let Some(reason) = bounds.stop_now(0) {
@@ -1150,23 +1169,26 @@ pub(crate) fn run_slot(
                 break;
             }
             let nfd_exact: String = c.word.nfd().collect();
-            let exact_verdict = session.check_word_bounded_of(slot_idx, &nfd_exact, bounds);
+            let exact_verdict = session.check_word_in_view_of(slot_idx, &nfd_exact, bounds, &view);
             let chosen_holder = if exact_verdict.status == Status::Accepted
                 || exact_verdict.cancelled
                 || exact_verdict.timed_out
                 || exact_verdict.capped
+                || exact_verdict.word_mem_capped
+                || exact_verdict.capture_capped
             {
                 exact_verdict
             } else {
                 let nfd_lower: String = fold_nfc(&c.word, turkish).nfd().collect();
                 if nfd_lower != nfd_exact {
-                    session.check_word_bounded_of(slot_idx, &nfd_lower, bounds)
+                    session.check_word_in_view_of(slot_idx, &nfd_lower, bounds, &view)
                 } else {
                     exact_verdict
                 }
             };
             if chosen_holder.status == Status::Accepted {
                 c.verified = true;
+                c.enriched_from_verdict = true;
                 for analysis in &chosen_holder.structured {
                     if c.doc_root_count.is_none() {
                         let dense_root = analysis
@@ -1187,16 +1209,46 @@ pub(crate) fn run_slot(
                     );
                     c.push_reading(r_meta, a_meta, false);
                 }
-            } else if chosen_holder.cancelled || chosen_holder.timed_out || chosen_holder.capped {
+                let updated_cost = scorer.score_predict(
+                    &PredictFeatures {
+                        word: &c.word,
+                        prefix: prefix_nfc.as_deref().unwrap_or(""),
+                        model_cost_units: c.base_cost_units,
+                        readings: chosen_holder.structured.as_slice(),
+                    },
+                    &signals,
+                );
+                if updated_cost != c.cost_units {
+                    c.cost_units = updated_cost;
+                    rescored = true;
+                }
+            } else if chosen_holder.cancelled
+                || chosen_holder.timed_out
+                || chosen_holder.capped
+                || chosen_holder.word_mem_capped
+                || chosen_holder.capture_capped
+            {
                 complete = false;
                 if chosen_holder.cancelled {
                     stop_reason = stop_reason.or(Some(StopReason::Cancelled));
                 } else if chosen_holder.timed_out {
                     stop_reason = stop_reason.or(Some(StopReason::Deadline));
+                } else if chosen_holder.word_mem_capped || chosen_holder.capture_capped {
+                    stop_reason = stop_reason.or(Some(StopReason::MemoryLimit));
                 } else if chosen_holder.capped {
                     stop_reason = stop_reason.or(Some(StopReason::WorkLimit));
                 }
+            } else {
+                c.enriched_from_verdict = true;
             }
+        }
+        if rescored {
+            ranked.sort_by(|a, b| {
+                a.edits
+                    .cmp(&b.edits)
+                    .then_with(|| a.cost_units.cmp(&b.cost_units))
+                    .then_with(|| a.word.cmp(&b.word))
+            });
         }
     }
 
