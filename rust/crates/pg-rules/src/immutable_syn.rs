@@ -403,8 +403,10 @@ fn nodes_seg_bounds(g: &Grammar, table: TableId, nodes: &[PatternNode]) -> (usiz
                         NaturalClassKind::Segments(ids) => {
                             !ids.is_empty()
                                 && g.char_tables.get(table.0 as usize).is_some_and(|t| {
-                                    ids.iter()
-                                        .all(|id| t.get(*id).kind() == CharDefKind::Segment)
+                                    ids.iter().all(|id| {
+                                        (id.0 as usize) < t.len()
+                                            && t.get(*id).kind() == CharDefKind::Segment
+                                    })
                                 })
                         }
                     });
@@ -415,10 +417,9 @@ fn nodes_seg_bounds(g: &Grammar, table: TableId, nodes: &[PatternNode]) -> (usiz
                 }
             }
             PatternNode::CharDef(id) => {
-                let is_seg = g
-                    .char_tables
-                    .get(table.0 as usize)
-                    .is_some_and(|t| t.get(*id).kind() == CharDefKind::Segment);
+                let is_seg = g.char_tables.get(table.0 as usize).is_some_and(|t| {
+                    (id.0 as usize) < t.len() && t.get(*id).kind() == CharDefKind::Segment
+                });
                 if is_seg {
                     (1, Some(1))
                 } else {

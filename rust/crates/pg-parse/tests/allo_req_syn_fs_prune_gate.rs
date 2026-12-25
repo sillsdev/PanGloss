@@ -78,8 +78,8 @@ fn build_xml(
     </CharacterDefinitionTables>
     <NaturalClasses>
       <FeatureNaturalClass id="ncAny"><Name>any</Name></FeatureNaturalClass>
-      <SegmentNaturalClass id="ncX"><Name>x</Name><Segments><Segment>x</Segment></Segments></SegmentNaturalClass>
-      <SegmentNaturalClass id="ncBnd"><Name>bnd</Name><Segments><Segment>+</Segment></Segments></SegmentNaturalClass>
+      <SegmentNaturalClass id="ncX"><Name>x</Name><Segment segment="sX" /></SegmentNaturalClass>
+      <SegmentNaturalClass id="ncBnd"><Name>bnd</Name><Segment segment="cBnd" /></SegmentNaturalClass>
     </NaturalClasses>
     <PhonologicalRuleDefinitions>{prules_xml}</PhonologicalRuleDefinitions>
     {families_xml}
@@ -698,6 +698,15 @@ fn boundary_epenthesis_and_boundary_in_segment_class_are_not_pruned() {
     let g = Arc::new(build_xml(
         prules, "insBnd", mrules, "mrBnd", "", lexicon, "",
     ));
+    let nc_bnd = g
+        .natural_classes
+        .iter()
+        .find(|nc| nc.xml_id == "ncBnd")
+        .expect("ncBnd loaded");
+    assert!(
+        matches!(&nc_bnd.kind, pg_grammar_model::model::NaturalClassKind::Segments(ids) if ids.len() == 1),
+        "ncBnd must contain the cBnd boundary chardef"
+    );
     let cache = pg_rules::cache::RuleCache::build(&g);
     assert!(
         !cache
@@ -710,6 +719,10 @@ fn boundary_epenthesis_and_boundary_in_segment_class_are_not_pruned() {
     let (a_on, _) = sorted_analyses(&on, "bax");
     let (a_off, _) = sorted_analyses(&off, "bax");
     assert_eq!(a_on, a_off);
+    assert!(
+        !a_on.is_empty(),
+        "boundary-only epenthesis must satisfy _ [ncBnd] so the reading exists"
+    );
 
     let g_class = Arc::new(build_xml("", "", mrules, "mrBnd", "", lexicon, ""));
     let cache_class = pg_rules::cache::RuleCache::build(&g_class);
