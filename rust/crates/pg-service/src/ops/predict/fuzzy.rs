@@ -2,8 +2,7 @@
 
 use pg_grammar::chardef::CharDefId;
 use pg_grammar::model::{Grammar, StratumId};
-use pg_parse::root_trie::{shape_segment_char_defs, TrieEdit, NO_EDGE_CHAR_DEF};
-use pg_rules::shape_feat::segment_with_features;
+use pg_parse::root_trie::{TrieEdit, NO_EDGE_CHAR_DEF};
 use unicode_normalization::UnicodeNormalization;
 
 use super::types::PredictKind;
@@ -109,20 +108,16 @@ pub fn best_prefix_edit(
     best_cost.map(|cost| (1, PredictKind::Edit, cost))
 }
 
-/// Extracts lowercased NFD grapheme spellings for each `Segment` node of `residual_nfd` in `stratum`.
-pub fn segment_spellings_nfd(
+/// Extracts lowercased NFD grapheme spellings for each `Segment` char-def id from an already-segmented shape.
+pub fn segment_spellings_from_cds(
     grammar: &Grammar,
     stratum: StratumId,
-    residual_nfd: &str,
+    cds: &[Option<u32>],
     turkish: bool,
 ) -> Vec<String> {
     let table = &grammar.char_tables[grammar.strata[stratum.0 as usize].table.0 as usize];
-    let folded: String = fold_nfc(residual_nfd, turkish).nfd().collect();
-    let Ok(shape) = segment_with_features(grammar, table, &folded) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for cd in shape_segment_char_defs(&shape) {
+    let mut out = Vec::with_capacity(cds.len());
+    for &cd in cds {
         let s = match cd {
             None => String::new(),
             Some(id) => table
@@ -136,6 +131,8 @@ pub fn segment_spellings_nfd(
     }
     out
 }
+
+pub use pg_parse::root_trie::shape_segment_char_defs as segment_cds_of;
 
 /// Weighted edit cost (in `UNIT`s) for a trie-walk `TrieEdit`, prioritizing lower-cost edit-1 stems under `maxStems`.
 pub fn trie_edit_cost_units(

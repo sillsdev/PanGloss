@@ -319,13 +319,22 @@ impl SurfaceWordCounts {
             let matched = if !is_mixed && prefix_ascii && word.is_ascii() {
                 prefix_edit_distance_le1_bytes(folded_prefix.as_bytes(), word.as_bytes()) == Some(1)
             } else {
-                let word_folded = if !is_mixed && !turkish {
+                // Zero-alloc length lower bound: `word.chars().count() >= word_units.len()` always holds.
+                if word.chars().count() + 1 < prefix_units.len() {
+                    continue;
+                }
+                let word_folded = if !is_mixed {
+                    // Entries outside `mixed_case_indices` contain no `I` or `İ`, so Turkish folding is identity.
                     Cow::Borrowed(word.as_ref())
                 } else {
                     Cow::Owned(fold_nfc(word.as_ref(), turkish))
                 };
-                let word_nfd: String = word_folded.nfd().collect();
-                let word_units = crate::candidates::units(&word_nfd);
+                let word_nfd: Cow<'_, str> = if word_folded.is_ascii() {
+                    Cow::Borrowed(word_folded.as_ref())
+                } else {
+                    Cow::Owned(word_folded.nfd().collect())
+                };
+                let word_units = crate::candidates::units(word_nfd.as_ref());
                 prefix_edit_distance_le1_units(&prefix_units, &word_units) == Some(1)
             };
             if matched {

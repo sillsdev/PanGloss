@@ -35,7 +35,7 @@ use crate::suggest_weights::SuggestWeights;
 use crate::verdict::Status;
 use crate::StopReason;
 
-use fuzzy::{best_prefix_edit, segment_spellings_nfd, trie_edit_cost_units};
+use fuzzy::{best_prefix_edit, segment_cds_of, segment_spellings_from_cds, trie_edit_cost_units};
 use prefix_index::match_prefix_chains;
 pub(crate) use prefix_index::EdgePrefixIndex;
 use synthesize::{
@@ -641,8 +641,12 @@ pub(crate) fn run_slot(
         None
     };
 
-    // Forward root prefix-trie walk (or explicit single root).
-    let collect_limit = max_stems.saturating_mul(16).max(256);
+    // Forward root prefix-trie walk (wider scan when `costTable` weights edit-1 stems).
+    let collect_limit = if request.max_edits == 1 && cost_table_ref.is_some() {
+        max_stems.saturating_mul(64).max(1_024)
+    } else {
+        max_stems.saturating_mul(16).max(256)
+    };
     let mut stem_chain_pairs: Vec<(MatchedStem, usize)> = Vec::new();
     let mut stems_matched = 0usize;
 
@@ -673,12 +677,16 @@ pub(crate) fn run_slot(
             }
         }
     } else {
+        let trie_budget = pg_fst::work::WorkBudget::new(bounds.work_or(200_000))
+            .with_timeout(bounds.remaining_time())
+            .with_cancel(Some(bounds.cancel_flag()));
+        let _trie_scope = trie_budget.enter();
         let mut seen_stems: HashMap<(bool, String), usize> = HashMap::new();
         'chains: for (c_idx, chain) in chains.iter().enumerate() {
             if !chain.ready_for_stem {
                 continue;
             }
-            if let Some(reason) = bounds.stop_now(0) {
+            if let Some(reason) = bounds.stop_now(trie_budget.used()) {
                 complete = false;
                 stop_reason = Some(reason);
                 break;
@@ -701,7 +709,12 @@ pub(crate) fn run_slot(
                     continue;
                 };
                 let query_segs = if request.max_edits == 1 {
-                    segment_spellings_nfd(grammar, stratum, &chain.residual_nfd, turkish)
+                    segment_spellings_from_cds(
+                        grammar,
+                        stratum,
+                        &segment_cds_of(&prefix_shape),
+                        turkish,
+                    )
                 } else {
                     Vec::new()
                 };
@@ -748,6 +761,13 @@ pub(crate) fn run_slot(
                 };
                 if !ok {
                     complete = false;
+                    if trie_budget.cancelled() {
+                        stop_reason = stop_reason.or(Some(StopReason::Cancelled));
+                    } else if trie_budget.timed_out() {
+                        stop_reason = stop_reason.or(Some(StopReason::Deadline));
+                    } else if trie_budget.capped() {
+                        stop_reason = stop_reason.or(Some(StopReason::WorkLimit));
+                    }
                 }
                 for (allo_id, entry_id, edits, trie_edit) in hits {
                     let entry = &grammar.entries[entry_id.0 as usize];

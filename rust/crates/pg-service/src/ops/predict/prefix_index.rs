@@ -408,109 +408,8 @@ pub fn match_prefix_chains(
     }];
     let mut seen_chains: BTreeSet<(Vec<u32>, String)> = BTreeSet::new();
 
-    // Seed precomputed fused 2-prefix realizations (e.g. `tu- + a- -> twa-`) at `maxEdits: 0`.
-    for pair in coalesced_pairs {
-        if chains.len() >= MAX_CHAINS {
-            break;
-        }
-        let Some(e1) = prefixes
-            .iter()
-            .find(|e| e.rule == pair.first_rule && e.surface_nfd == pair.first_surface_nfd)
-        else {
-            continue;
-        };
-        let Some(e2) = prefixes
-            .iter()
-            .find(|e| e.rule == pair.second_rule && e.surface_nfd == pair.second_surface_nfd)
-        else {
-            continue;
-        };
-        let cand_nfc: String = pair.surface_nfd.nfc().collect();
-        let cand_folded = fold_nfc(&cand_nfc, turkish);
-        let is_chain_prefix_of_query = query_folded.starts_with(&cand_folded);
-        let is_query_prefix_of_chain =
-            !is_chain_prefix_of_query && cand_folded.starts_with(&query_folded);
-        if !is_chain_prefix_of_query && !is_query_prefix_of_chain {
-            continue;
-        }
-        let req_fs = if e1.required_syn_fs.is_empty() {
-            e2.required_syn_fs.clone()
-        } else if e2.required_syn_fs.is_empty() {
-            e1.required_syn_fs.clone()
-        } else {
-            let Some(u) = unify(&e1.required_syn_fs, &e2.required_syn_fs) else {
-                continue;
-            };
-            u
-        };
-        let req_mpr = e1.required_mpr.union(&e2.required_mpr);
-        let excl_mpr = e1.excluded_mpr.union(&e2.excluded_mpr);
-        let rules = vec![e1.rule, e2.rule];
-        let rule_key = vec![e1.rule.0, e2.rule.0];
-        if !seen_chains.insert((rule_key, cand_folded.clone())) {
-            continue;
-        }
-        let morphemes = vec![
-            PredictBranchMorpheme {
-                id: e1.meta.id.clone(),
-                rule_id: e1.meta.rule_id.clone(),
-                msa_guid: e1.meta.msa_guid.clone(),
-                msa_class: e1.meta.msa_class.clone(),
-                slot: e1.meta.slot.clone(),
-                side: e1.meta.side.clone(),
-                zone: e1.meta.zone.clone(),
-                gloss: e1.meta.gloss.clone(),
-                forms: e1.meta.forms.clone(),
-            },
-            PredictBranchMorpheme {
-                id: e2.meta.id.clone(),
-                rule_id: e2.meta.rule_id.clone(),
-                msa_guid: e2.meta.msa_guid.clone(),
-                msa_class: e2.meta.msa_class.clone(),
-                slot: e2.meta.slot.clone(),
-                side: e2.meta.side.clone(),
-                zone: e2.meta.zone.clone(),
-                gloss: e2.meta.gloss.clone(),
-                forms: e2.meta.forms.clone(),
-            },
-        ];
-        let last_pos = e2
-            .template_idx
-            .zip(e2.slot_idx)
-            .or_else(|| e1.template_idx.zip(e1.slot_idx));
-        let next_zones = next_zones_after(grammar, last_pos, rules.len());
-        let (residual_nfd, ready_for_stem) = if is_chain_prefix_of_query {
-            let residual = residual_after_folded(&query_nfc, &cand_folded, turkish);
-            (residual, true)
-        } else {
-            (String::new(), false)
-        };
-        chains.push(MatchedChain {
-            rules: rules.clone(),
-            morphemes: morphemes.clone(),
-            surface_prefix: cand_nfc,
-            residual_nfd,
-            ready_for_stem,
-            next_zones,
-            stratum: Some(pair.stratum),
-            required_syn_fs: req_fs.clone(),
-            required_mpr: req_mpr.clone(),
-            excluded_mpr: excl_mpr.clone(),
-        });
-        if is_chain_prefix_of_query && rules.len() < MAX_PREFIX_DEPTH {
-            stack.push(Frame {
-                rules,
-                morphemes,
-                surface_nfd: pair.surface_nfd.clone(),
-                surface_folded: cand_folded,
-                last_pos,
-                req_fs,
-                req_mpr,
-                excl_mpr,
-            });
-        }
-    }
-
+    // Run uncoalesced DFS chains first so coalesced pairs never crowd out exact literal chains inside `MAX_CHAINS`.
+    let mut push_coalesced = true;
     while let Some(frame) = stack.pop() {
         if frame.rules.len() >= MAX_PREFIX_DEPTH || chains.len() >= MAX_CHAINS {
             continue;
@@ -604,6 +503,111 @@ pub fn match_prefix_chains(
                     req_mpr,
                     excl_mpr,
                 });
+            }
+        }
+        // Seed coalesced 2-prefix realizations after the first uncoalesced pass so they also extend to depth 3–4.
+        if push_coalesced {
+            push_coalesced = false;
+            for pair in coalesced_pairs {
+                if chains.len() >= MAX_CHAINS {
+                    break;
+                }
+                let Some(e1) = prefixes
+                    .iter()
+                    .find(|e| e.rule == pair.first_rule && e.surface_nfd == pair.first_surface_nfd)
+                else {
+                    continue;
+                };
+                let Some(e2) = prefixes.iter().find(|e| {
+                    e.rule == pair.second_rule && e.surface_nfd == pair.second_surface_nfd
+                }) else {
+                    continue;
+                };
+                let cand_nfc: String = pair.surface_nfd.nfc().collect();
+                let cand_folded = fold_nfc(&cand_nfc, turkish);
+                let is_chain_prefix_of_query = query_folded.starts_with(&cand_folded);
+                let is_query_prefix_of_chain =
+                    !is_chain_prefix_of_query && cand_folded.starts_with(&query_folded);
+                if !is_chain_prefix_of_query && !is_query_prefix_of_chain {
+                    continue;
+                }
+                let req_fs = if e1.required_syn_fs.is_empty() {
+                    e2.required_syn_fs.clone()
+                } else if e2.required_syn_fs.is_empty() {
+                    e1.required_syn_fs.clone()
+                } else {
+                    let Some(u) = unify(&e1.required_syn_fs, &e2.required_syn_fs) else {
+                        continue;
+                    };
+                    u
+                };
+                let req_mpr = e1.required_mpr.union(&e2.required_mpr);
+                let excl_mpr = e1.excluded_mpr.union(&e2.excluded_mpr);
+                let rules = vec![e1.rule, e2.rule];
+                if !seen_chains.insert((vec![e1.rule.0, e2.rule.0], cand_folded.clone())) {
+                    continue;
+                }
+                let morphemes = vec![
+                    PredictBranchMorpheme {
+                        id: e1.meta.id.clone(),
+                        rule_id: e1.meta.rule_id.clone(),
+                        msa_guid: e1.meta.msa_guid.clone(),
+                        msa_class: e1.meta.msa_class.clone(),
+                        slot: e1.meta.slot.clone(),
+                        side: e1.meta.side.clone(),
+                        zone: e1.meta.zone.clone(),
+                        gloss: e1.meta.gloss.clone(),
+                        forms: e1.meta.forms.clone(),
+                    },
+                    PredictBranchMorpheme {
+                        id: e2.meta.id.clone(),
+                        rule_id: e2.meta.rule_id.clone(),
+                        msa_guid: e2.meta.msa_guid.clone(),
+                        msa_class: e2.meta.msa_class.clone(),
+                        slot: e2.meta.slot.clone(),
+                        side: e2.meta.side.clone(),
+                        zone: e2.meta.zone.clone(),
+                        gloss: e2.meta.gloss.clone(),
+                        forms: e2.meta.forms.clone(),
+                    },
+                ];
+                let last_pos = e2
+                    .template_idx
+                    .zip(e2.slot_idx)
+                    .or_else(|| e1.template_idx.zip(e1.slot_idx));
+                let next_zones = next_zones_after(grammar, last_pos, rules.len());
+                let (residual_nfd, ready_for_stem) = if is_chain_prefix_of_query {
+                    (
+                        residual_after_folded(&query_nfc, &cand_folded, turkish),
+                        true,
+                    )
+                } else {
+                    (String::new(), false)
+                };
+                chains.push(MatchedChain {
+                    rules: rules.clone(),
+                    morphemes: morphemes.clone(),
+                    surface_prefix: cand_nfc,
+                    residual_nfd,
+                    ready_for_stem,
+                    next_zones,
+                    stratum: Some(pair.stratum),
+                    required_syn_fs: req_fs.clone(),
+                    required_mpr: req_mpr.clone(),
+                    excluded_mpr: excl_mpr.clone(),
+                });
+                if is_chain_prefix_of_query && rules.len() < MAX_PREFIX_DEPTH {
+                    stack.push(Frame {
+                        rules,
+                        morphemes,
+                        surface_nfd: pair.surface_nfd.clone(),
+                        surface_folded: cand_folded,
+                        last_pos,
+                        req_fs,
+                        req_mpr,
+                        excl_mpr,
+                    });
+                }
             }
         }
     }

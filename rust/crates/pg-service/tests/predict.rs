@@ -1101,6 +1101,22 @@ fn edit1_turkish_stem_final_softening_returns_edit0_prefix_and_exact() {
         .unwrap_or_else(|| panic!("expected kitabı in {full}"));
     assert_eq!(kitabi_exact["edits"], 0, "{kitabi_exact}");
     assert_eq!(kitabi_exact["kind"], "exact", "{kitabi_exact}");
+
+    // Turkish uppercase `I` folds to dotless `ı` at `maxEdits: 1`, matching `kitabı` at `edits: 0`.
+    let upper_i = ask(
+        &session,
+        "predict",
+        json!({"prefix": "kitabI", "maxEdits": 1}),
+    );
+    assert_eq!(upper_i["type"], "result", "{upper_i}");
+    let upper_hit = upper_i["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["word"] == "kitabı")
+        .unwrap_or_else(|| panic!("expected kitabı from kitabI: {upper_i}"));
+    assert_eq!(upper_hit["edits"], 0, "{upper_hit}");
+    assert_eq!(upper_hit["kind"], "exact", "{upper_hit}");
 }
 
 #[test]
@@ -1398,7 +1414,7 @@ fn coalescence_table_matches_fused_prefix_pair_at_max_edits_zero() {
         "expected twakona from twak: {twak}"
     );
 
-    // Also verify `kwe` (`ku- + e- -> kwe-`)!
+    // Also verify `kwe` (`ku- + e- -> kwe-`).
     let kwe = ask(&session, "predict", json!({"prefix": "kwe", "maxEdits": 0}));
     assert_eq!(kwe["type"], "result", "{kwe}");
     assert!(
@@ -1408,5 +1424,236 @@ fn coalescence_table_matches_fused_prefix_pair_at_max_edits_zero() {
             .iter()
             .any(|b| b["surfacePrefix"] == "kwe"),
         "expected kwe branch: {kwe}"
+    );
+
+    // Negative control: raw literal `tua` does NOT yield `twa` branch or `twakona`.
+    let tua = ask(&session, "predict", json!({"prefix": "tua", "maxEdits": 0}));
+    assert_eq!(tua["type"], "result", "{tua}");
+    assert!(
+        !tua["prefixBranches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["surfacePrefix"] == "twa"),
+        "tua must not emit coalesced twa branch: {tua}"
+    );
+    assert!(
+        !tua["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["word"] == "twakona"),
+        "tua must not match twakona at maxEdits: 0: {tua}"
+    );
+
+    // Negative control: removing phonological rules prevents `twa` from matching at maxEdits: 0.
+    let no_prules_xml = xml.replace(" phonologicalRules=\"prGlide\"", "");
+    let no_prules = open_xml(&no_prules_xml);
+    let twa_off = ask(
+        &no_prules,
+        "predict",
+        json!({"prefix": "twa", "maxEdits": 0}),
+    );
+    assert_eq!(twa_off["type"], "result", "{twa_off}");
+    assert!(
+        twa_off["prefixBranches"].as_array().unwrap().is_empty(),
+        "without prules, twa must not match: {twa_off}"
+    );
+    assert!(
+        twa_off["candidates"].as_array().unwrap().is_empty(),
+        "without prules, twa must return no candidates: {twa_off}"
+    );
+}
+
+#[test]
+fn coalescence_table_ignores_word_final_rules() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>WordFinalGuard</Name>
+    <PartsOfSpeech><PartOfSpeech id="posV"><Name>v</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cN"><Representations><Representation>n</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cO"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cU"><Representations><Representation>u</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <SegmentNaturalClass id="ncAll">
+        <Name>All</Name>
+        <Segment segment="cA" /><Segment segment="cK" /><Segment segment="cN" />
+        <Segment segment="cO" /><Segment segment="cT" /><Segment segment="cU" />
+      </SegmentNaturalClass>
+    </NaturalClasses>
+    <PhonologicalRuleDefinitions>
+      <PhonologicalRule id="prFinalDrop">
+        <Name>finalDrop</Name>
+        <PhoneticInput><PhoneticSequence><Segment segment="cA" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules>
+          <PhonologicalSubrule>
+            <PhoneticOutput><PhoneticSequence><Segment segment="cO" /></PhoneticSequence></PhoneticOutput>
+            <Environment>
+              <RightEnvironment><PhoneticTemplate finalBoundaryCondition="true" /></RightEnvironment>
+            </Environment>
+          </PhonologicalSubrule>
+        </PhonologicalSubrules>
+      </PhonologicalRule>
+    </PhonologicalRuleDefinitions>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" phonologicalRules="prFinalDrop">
+        <Name>S</Name>
+        <AffixTemplates>
+          <AffixTemplate id="tmplV" requiredPartsOfSpeech="posV" final="true">
+            <Name>VerbTmpl</Name>
+            <Slot id="slotTense" optional="true" morphologicalRules="mrNa"><Name>Tense</Name></Slot>
+            <Slot id="slotSubj" optional="false" morphologicalRules="mrTu"><Name>Subject</Name></Slot>
+          </AffixTemplate>
+        </AffixTemplates>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrTu" requiredPartsOfSpeech="posV" outputPartOfSpeech="posV">
+            <Name>1pl</Name><MorphemeId>SBJ1P</MorphemeId><Gloss>1pl</Gloss>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subTu">
+                <MorphologicalInput><PhoneticSequence id="s1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAll" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>tu</PhoneticShape></InsertSegments><CopyFromInput index="s1" /></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrNa" requiredPartsOfSpeech="posV" outputPartOfSpeech="posV">
+            <Name>prs</Name><MorphemeId>PRS</MorphemeId><Gloss>prs</Gloss>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subNa">
+                <MorphologicalInput><PhoneticSequence id="s1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAll" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>na</PhoneticShape></InsertSegments><CopyFromInput index="s1" /></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="eKona" partOfSpeech="posV">
+            <Allomorphs><Allomorph id="aKona"><PhoneticShape>kon</PhoneticShape></Allomorph></Allomorphs>
+            <Gloss>see</Gloss>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let session = open_xml(xml);
+    // Word-final rule `a -> o / _#` must NOT fire on `tu- + na-` because a stem follows `na-`.
+    let bogus = ask(
+        &session,
+        "predict",
+        json!({"prefix": "tuno", "maxEdits": 0}),
+    );
+    assert_eq!(bogus["type"], "result", "{bogus}");
+    assert!(
+        !bogus["prefixBranches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["surfacePrefix"] == "tuno"),
+        "word-final _# rule must not pollute prefixBranches with tuno: {bogus}"
+    );
+}
+
+#[test]
+fn coalescence_table_rejects_single_root_stem_initial_context_rule() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>StemInitGuard</Name>
+    <PartsOfSpeech><PartOfSpeech id="posV"><Name>v</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cN"><Representations><Representation>n</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cO"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cP"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cU"><Representations><Representation>u</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <SegmentNaturalClass id="ncAll">
+        <Name>All</Name>
+        <Segment segment="cA" /><Segment segment="cK" /><Segment segment="cN" />
+        <Segment segment="cO" /><Segment segment="cP" /><Segment segment="cT" /><Segment segment="cU" />
+      </SegmentNaturalClass>
+    </NaturalClasses>
+    <PhonologicalRuleDefinitions>
+      <PhonologicalRule id="prBeforeP">
+        <Name>beforeP</Name>
+        <PhoneticInput><PhoneticSequence><Segment segment="cA" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules>
+          <PhonologicalSubrule>
+            <PhoneticOutput><PhoneticSequence><Segment segment="cO" /></PhoneticSequence></PhoneticOutput>
+            <Environment>
+              <RightEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="cP" /></PhoneticSequence></PhoneticTemplate></RightEnvironment>
+            </Environment>
+          </PhonologicalSubrule>
+        </PhonologicalSubrules>
+      </PhonologicalRule>
+    </PhonologicalRuleDefinitions>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" phonologicalRules="prBeforeP">
+        <Name>S</Name>
+        <AffixTemplates>
+          <AffixTemplate id="tmplV" requiredPartsOfSpeech="posV" final="true">
+            <Name>VerbTmpl</Name>
+            <Slot id="slotTense" optional="true" morphologicalRules="mrNa"><Name>Tense</Name></Slot>
+            <Slot id="slotSubj" optional="false" morphologicalRules="mrTu"><Name>Subject</Name></Slot>
+          </AffixTemplate>
+        </AffixTemplates>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrTu" requiredPartsOfSpeech="posV" outputPartOfSpeech="posV">
+            <Name>1pl</Name><MorphemeId>SBJ1P</MorphemeId><Gloss>1pl</Gloss>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subTu">
+                <MorphologicalInput><PhoneticSequence id="s1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAll" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>tu</PhoneticShape></InsertSegments><CopyFromInput index="s1" /></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrNa" requiredPartsOfSpeech="posV" outputPartOfSpeech="posV">
+            <Name>prs</Name><MorphemeId>PRS</MorphemeId><Gloss>prs</Gloss>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subNa">
+                <MorphologicalInput><PhoneticSequence id="s1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAll" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>na</PhoneticShape></InsertSegments><CopyFromInput index="s1" /></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="eKona" partOfSpeech="posV"><Allomorphs><Allomorph id="aKona"><PhoneticShape>kon</PhoneticShape></Allomorph></Allomorphs><Gloss>see</Gloss></LexicalEntry>
+          <LexicalEntry id="ePona" partOfSpeech="posV"><Allomorphs><Allomorph id="aPona"><PhoneticShape>pon</PhoneticShape></Allomorph></Allomorphs><Gloss>heal</Gloss></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let session = open_xml(xml);
+    // `a -> o / _p` triggers only on `pon`, not `kon`; two-probe consensus must reject it.
+    let reply = ask(
+        &session,
+        "predict",
+        json!({"prefix": "tuno", "maxEdits": 0}),
+    );
+    assert_eq!(reply["type"], "result", "{reply}");
+    assert!(
+        !reply["prefixBranches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["surfacePrefix"] == "tuno"),
+        "stem-initial context rule must not pollute global coalescence table with tuno: {reply}"
     );
 }
