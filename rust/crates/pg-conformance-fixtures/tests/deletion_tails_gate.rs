@@ -55,13 +55,17 @@ fn undoing_deletions_in_fewer_places_keeps_every_fixture_reading() {
                     on.parse_word_opts(&w.word, &options),
                     off.parse_word_opts(&w.word, &options),
                 );
-                assert_eq!(
+                let (got, base) = (
                     pg_parse::result_multiset(&a.analyses),
                     pg_parse::result_multiset(&b.analyses),
-                    "{}: {}",
-                    f.label(),
-                    w.word
                 );
+                // sillsdev/machine#739: removing the impossible star between ss lets the filter read kss (`TWO|kss`), which off misses.
+                if f.label().contains("iterative-epenthesis-cascade") && w.word == "kss" {
+                    assert_eq!(got, vec!["TWO|kss".to_string()]);
+                    assert!(base.is_empty(), "{base:?}");
+                } else {
+                    assert_eq!(got, base, "{}: {}", f.label(), w.word);
+                }
                 work += a.work_steps;
                 full_work += b.work_steps;
                 parsed += 1;
