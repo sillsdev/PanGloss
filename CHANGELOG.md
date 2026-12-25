@@ -5,6 +5,74 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.52.0
+
+Released 2026-12-25.
+
+### Parse results may change
+
+- Generating from a word's analysis now gives the word back in cases where it did not (#1692).
+  - Affixes also go on outermost first on each side of the root, so two prefixes or two suffixes are no longer swapped. When that adds a word, each word is parsed and those with the analysis are kept, so some requests take longer.
+  - When no word parses back, or nothing is added, the answer is the same as before.
+  - A realizational affix that an analysis or a `generate` request names now applies.
+  - Generated words are written with the surface character table.
+  - Stem classification and stem detail use the same generation, so their words change the same way.
+- A phonological rule with several subrules is now un-applied until nothing new appears, so a word whose
+  subrules depend on one another in either order is read; hc.dll gives no parse for such words
+  (#1700, sillsdev/machine#701)
+- Analysis no longer loses a reading when a swap (metathesis) rule could have applied at more than one place in a word, as when a later rule changes or deletes sounds beside it: every place is now undone, not only the first (#1700).
+- A compounding rule in a later stratum now finds non-head roots from its own and earlier strata
+  with their raw lexical shape, and the screen includes them (#1701, sillsdev/machine#738)
+- Parsing no longer overflows the stack on a realizational rule that adds nothing, shortens or reorders its input: analysis undoes a realizational rule at most once, as often as synthesis applies it (#1704)
+- An affix rule that changes nothing is no longer undone more than ten times, so a very large `multipleApplication` count cannot exhaust the stack (#1704)
+- Analysis no longer loses a reading when two inputs of a stratum give the same output word and the second stands for merged analyses, for example the second order of two affixes (#1709).
+- An affix or compound rule whose part re-reads a restored deletion beside a different restored deletion no longer loses the reading when the raw capture span contains only skipped unmatchable stars (#1711)
+- Un-applying a rewrite rule with two or more subrules no longer stops mutually-feeding `Kind::Feature` chains at `rule.subrules.len()` later rounds; `pg_fst::work::consume()` remains the backstop (#1734)
+- Narrow rewrite replacement nodes (`Kind::Narrow`) stay bare for morph order while `anchor_keys` advances past deleted nodes and every synthesis entry point soft-deletes (`probe = true`), matching HermitCrab's morph-order nesting for whole-root, partial-root, and cross-edge rewrites in both iterative and simultaneous modes. Morph-span attribution is decoupled via `replaced_key` and `SpanMarks::replaced` so replaced nodes remain attributed to their source morph and cross-edge mergers still report `span_lost_by_rule` (#1735).
+- Rules pairing a self-feeding deletion with an expansion or merge subrule no longer spin until
+  timeout or work cap during analysis; narrowing now reports a change only when a node's features,
+  spelling set, optional flag, or leftover insertions actually change, and skips nodes restored
+  within the same rule application (#1736)
+- Stop `unapply_subrules` from looping at round 0 on non-star deletions when a rule pairs a self-feeding star deletion with a non-star deletion (#1741), while keeping non-empty `Kind::Narrow` subrules and self-feeding star deletions eligible to re-run across later rounds.
+- Deduplicate iterative deletion stars per subrule across other restored nodes in the same gap so multi-round star re-runs do not insert duplicate stars or spin.
+
+### Changes
+
+- `pangloss screen --cache-dir` now stores the finished reduced screen tables and co-reachability bitset (`.pgsr`) beside the uncomposed cascade layers (`.pgcl`), keyed with `ReduceCaps` and `screen_max_bytes`, so warm starts skip layer composition and table construction for both plain and template-stage screens while keeping `.pgcl` for `--query` (#1557)
+- Keep Indic dependent vowel signs and viramas during exact/prefix/substring `lexiconSearch` matching, falling back to vowel-sign-stripped matching ranked as an edit (`score >= 1.0`) so typed-vowel prefix matches outrank unrelated words while Latin/Greek diacritic folding is unchanged (#1589).
+- Do not let a FieldWorks sense without a gloss inherit the entry-level gloss in `lexiconSearch` (#1590).
+- Render parse morph spans (`parse_spans`) with the surface stratum's character table rather than the word's stopping stratum table, matching `generate` (#1705).
+- Honor `CARGO_TARGET_DIR` (absolute or relative to `rust/`) in `release.ps1`, `publish-release.ps1`, and `run-conformance.sh` via shared `Get-CargoTargetDir`, and export `pg.ps1 -Mode release` artifacts on Linux even when `Resolve-TargetDir` returns null (#1653)
+- `import-fieldworks-words --dir` no longer takes a more general dictionary such as `qaa.dic` for a language named only after `x`, such as `qaa-x-abc` (#1659)
+- Prune affix-process candidates early when `AffixAllomorphDef::required_syn_fs` constrains syntactic feature paths that no rule or stem family swap can modify: propagate the generalized common requirement onto `syn_fs` during analysis and reject non-subsumed roots in `lookup_replay` before synthesis (#1691).
+- Skip suffix rules whose required environments all demand a following segment when nothing has been stripped to their right and no rule in the grammar can insert or move segments after the suffix (#1691).
+- Share the session verdict cache between `check` and untraced `parse` requests with `analyses: true` and `morphSpans: false` when the session uses default parse options and the word is NFD, so repeated `check` and `parse` calls reuse finished readings without re-parsing (#1697).
+- Never store a word stopped by a limit or cancel as finished from `parse`, and bypass the cached entry when a `parse` request specifies `maxWork` or `maxMemMib`.
+- Forward the request cancel flag and effective wall-clock deadline (including the server's default `wordTimeout`) into each `classificationMatrix` derivation's `SynthesisBudget`, so cancellation and timeouts stop mid-derivation instead of only between derivations (#1708).
+- Preserve earlier truncation reasons (such as `timeLimit`) instead of letting `formLimit` overwrite them when truncating `classificationMatrix` output (#1708).
+- Add optional `glossWs`, `entryGuids`, `senseGuids`, and `msaGuids` request fields and optional `lexemeForm`, `headword`, `homograph`, `glossWs`, `glosses`, and `matchKind` row fields to `lexiconSearch`, backed by display-only snapshot/pack metadata excluded from `grammarId` (#1715).
+- A grammar with a phonological rule part that inserts two or more sounds at once now gets the warning
+  `grammar.rule.unsupported-multi-segment-insertion`, naming the rule, what to write instead and where
+  to ask for it. Readings and exit codes are unchanged. (#1717)
+- `import-fieldworks-words --dir` now lists the tags actually tried from `tag_chain` when no dictionary matches, and `--dir` help notes the private-use fallback rule (#1718)
+- Add the `rule-diagnostics <grammar> <output.tsv>` conformance adapter command reporting declined rule shapes (`insert-many`, `change-many-overlap`) once per rule, grade `Won't fix:` reference-defect rows on either the expected or intended answer, and move the conformance pin to `b84221e8` (#1719).
+- Warn when a grammar contains an unsupported self-overlapping multi-sound change rule
+  (`change-many-overlap`, `grammar.rule.unsupported-change-many-overlap`), naming the rule, how to
+  split it into one rule per sound with context, and the issue form link (#1731).
+- `generate_words_from_analysis` now shares one parse-back work-step budget across candidates and reports parse-back capping or memory limits in `incomplete_reason` (#1737)
+- Skip cross-table earlier strata during compound non-head lookup, avoid single-stratum heap allocations, and precompute overlay root presence per stratum (#1743).
+- Bypass the shared `parse`/`check` verdict cache on any request specifying `maxWork`, avoid redundant verdict clones on cache hits/fills, and expand edge-case coverage (#1754).
+- Add optional `attested_word_weight` and `doc_word_weight` fields (default `0.0`, byte-identical when off) to `pangloss-suggest-weights/v1` `[frequency]` and wire read-only surface-word count lookups into `SignalStore` and `WeightedLinearScorer` (#1726).
+- Emit optional LDML `exemplar`, `auxiliary`, and `punctuation` character sets on `ready.writingSystems` entries (parsed from project-local `WritingSystemStore/*.ldml`, omitted when absent) (#1745).
+- Make `msaClass` optional in `generate` requests (and `cell.msas` refs): when omitted or `null`, resolve the MSA class from the compiled grammar using the same path shared with `effects` (#1748).
+- Attach `pangloss-service.schema.json` and `pangloss-service-types.d.ts` as GitHub release assets alongside the platform binaries and `THIRD_PARTY_NOTICES.md` (#1750)
+- Add read-only batch `lexiconEntry` serve op resolving `entryIds`, `senseIds`, and `msaIds` case-insensitively across `.fwdata`, `.fwbackup`, `.pgpack`, and HC XML grammars with multi-WS `glossWs` filtering, `allomorphs[].markers`, `senses[]` POS labels, and `msas[].kind` (`stem`, `inflectional`, `derivational`, `affix`) (#1751).
+- `suggest` and candidate generation preserve Indic combining vowel signs and viramas (10 South Asian scripts) so vowel-sign changes count as edits rather than zero-cost `diacritic` variants (#1761)
+- `classificationGuide` honors the server default `wordTimeout`, `classificationMatrix` checks server timeout before seed lookup and reports lowered ceilings in optional `matrix.clampedBudgets` (#1765)
+- `batch --screen-first skip|check` now allows `--work-columns`, emitting `0` in `work_steps` for `SCREENED` rows and normal `work_steps` for parsed rows (#1763).
+- Resolve `SpanMarks::replaced` owners across `SubsumedChild` records in `Word::span_attribution` so replaced spans owned by subsumed morphs report `nested_morph` instead of `no_morph_owner`, and skip counting live synthesis nodes when `ms.nodes.len() + rhs_len <= 256` (#1770)
+- Parsing does less work: a phonological rule is no longer run on a form that has no place where it could apply. The test's own work is counted in work steps, so a word near the work cap can now finish, or now stop, where it did not before.
+
 ## 0.51.0
 
 Released 2026-12-24.

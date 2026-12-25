@@ -1,1 +1,0 @@
-- Add the `rule-diagnostics <grammar> <output.tsv>` conformance adapter command reporting declined rule shapes (`insert-many`, `change-many-overlap`) once per rule, grade `Won't fix:` reference-defect rows on either the expected or intended answer, and move the conformance pin to `b84221e8` (#1719).
