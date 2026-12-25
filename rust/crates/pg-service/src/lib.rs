@@ -96,6 +96,7 @@ mod toml_doc;
 pub mod trace_render;
 pub mod verdict;
 mod verdict_cache;
+mod verdict_invalidation;
 mod wire;
 mod word_lists;
 mod workspace_overlay;

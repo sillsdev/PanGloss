@@ -103,6 +103,11 @@ where
         self.entries.contains_key(key)
     }
 
+    /// Iterates over every cached `(key, value)` pair without changing recency or stats.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.entries.iter().map(|(key, entry)| (key, &entry.value))
+    }
+
     /// Looks up `key`, marking it referenced on a hit and updating hit/miss counters.
     pub(crate) fn get<Q>(&mut self, key: &Q) -> Option<&V>
     where
@@ -158,10 +163,15 @@ where
 
     /// Drops every entry for which `keep(key, value)` returns `false`, returning the number removed.
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&K, &V) -> bool) -> usize {
+        self.retain_mut(|key, value| keep(key, value))
+    }
+
+    /// Drops every entry for which `keep(key, value)` returns `false`, allowing in-place mutation of kept values.
+    pub(crate) fn retain_mut(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) -> usize {
         let mut removed = 0usize;
         let mut freed = 0usize;
         self.entries.retain(|key, entry| {
-            if keep(key, &entry.value) {
+            if keep(key, &mut entry.value) {
                 true
             } else {
                 removed += 1;

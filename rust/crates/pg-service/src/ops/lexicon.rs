@@ -263,14 +263,18 @@ fn replace(
     bounds: &Bounds,
 ) -> Result<LexiconAnswer, ErrorBody> {
     let name = document.grammar_name.clone();
+    let mut published = None;
     let report = lexicon
-        .import_document_expecting(document, expected)
+        .import_document_expecting_with_hook(document, expected, |old, new, report| {
+            crate::verdict_invalidation::apply_lexicon_diff(session, slot_idx, old, new, report);
+            published = Some(std::sync::Arc::clone(new));
+        })
         .map_err(|e| {
             let grammar = session.grammar_of(slot_idx);
             let grammar_name = lexicon_grammar_name(grammar).unwrap_or_default();
             import_error(e, &name, &grammar_name)
         })?;
-    let snapshot = lexicon.snapshot();
+    let snapshot = published.unwrap_or_else(|| lexicon.snapshot());
     let inactive: Vec<InactiveEntry> = snapshot
         .entries()
         .iter()
