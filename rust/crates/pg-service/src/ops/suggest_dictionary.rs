@@ -29,11 +29,12 @@ pub(super) struct Found {
     pub(super) more_after_full: bool,
 }
 
-/// The word in lowercase NFD with its combining marks removed: what `edits` counts over.
+/// The word in lowercase NFD with its non-Indic combining marks removed: what `edits` counts over.
+/// Indic dependent vowel signs and viramas stay so they are scored as real edits, not diacritics.
 fn base_letters(word: &str) -> Vec<char> {
     word.to_lowercase()
         .nfd()
-        .filter(|c| !is_combining_mark(*c))
+        .filter(|c| !is_combining_mark(*c) || crate::script::is_indic_mark(*c))
         .collect()
 }
 
@@ -266,5 +267,29 @@ mod tests {
         assert_eq!(classify("abc", "xyz"), (SuggestionKind::Edit, 3));
         // A word break is an inserted space.
         assert_eq!(classify("aabora", "a abora"), (SuggestionKind::Edit, 1));
+    }
+
+    #[test]
+    fn classify_scores_indic_vowel_signs_and_viramas_as_edits() {
+        // Tamil: கல்ி vs கேல் (2 edits, NOT diacritic 0) and vs கல்லி (1 edit, outranks கேல்).
+        let two = classify("\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}", "\u{0b95}\u{0bc7}\u{0bb2}\u{0bcd}");
+        let one = classify("\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}", "\u{0b95}\u{0bb2}\u{0bcd}\u{0bb2}\u{0bbf}");
+        assert_eq!(two, (SuggestionKind::Edit, 2));
+        assert_eq!(one, (SuggestionKind::Edit, 1));
+        assert!(one.1 < two.1);
+        // Tamil pulli/virama drop and vowel-sign swap.
+        assert_eq!(
+            classify("\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}", "\u{0b95}\u{0bb2}\u{0bbf}"),
+            (SuggestionKind::Edit, 1)
+        );
+        assert_eq!(
+            classify("\u{0b95}\u{0bb2}\u{0bbf}", "\u{0b95}\u{0bb2}\u{0bc0}"),
+            (SuggestionKind::Edit, 1)
+        );
+        // Other Indic scripts: Devanagari (1-char vowel sign) and Kannada (`\u{0cc7}` decomposes in NFD to `\u{0cc6}\u{0cd5}`).
+        assert_eq!(classify("\u{0915}\u{093f}", "\u{0915}\u{0940}"), (SuggestionKind::Edit, 1));
+        assert_eq!(classify("\u{0c95}\u{0cbf}", "\u{0c95}\u{0cc7}"), (SuggestionKind::Edit, 2));
+        // Latin combining diacritic stays zero-cost diacritic.
+        assert_eq!(classify("cafe", "caf\u{e9}"), (SuggestionKind::Diacritic, 0));
     }
 }

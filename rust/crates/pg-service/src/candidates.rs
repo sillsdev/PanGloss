@@ -47,7 +47,9 @@ fn base_of(unit: &str) -> char {
     unit.chars().next().expect("a unit is not empty")
 }
 
-/// The unit without its combining marks. A decomposition piece that is no mark stays, so a vowel sign such as U+0BCA is not cut down to U+0BC6.
+/// The unit without its non-Indic combining marks. Decomposition pieces that are not marks and
+/// Indic dependent vowel signs / viramas stay, so neither `U+0BCA` nor pulli/virama is cut down
+/// to a zero-cost diacritic variant.
 pub(crate) fn strip(unit: &str) -> String {
     bare_chars(unit).collect()
 }
@@ -55,7 +57,7 @@ pub(crate) fn strip(unit: &str) -> String {
 fn bare_chars(unit: &str) -> impl Iterator<Item = char> + '_ {
     let mut chars = unit.chars();
     let first = chars.next().expect("a unit is not empty");
-    std::iter::once(first).chain(chars.filter(|c| !is_mark(*c)))
+    std::iter::once(first).chain(chars.filter(|c| !is_mark(*c) || crate::script::is_indic_mark(*c)))
 }
 
 /// The most attested-only units an alphabet keeps. Tamil's lexicon attests 21; a script with a virama (Devanagari) needs about 40 consonant-plus-mark units, so 64 keeps every unit of those scripts. Each unit adds about two candidates per letter position to every edit-1 pass, so 64 units cost a ten-letter word about 1,300 candidates, the size of the listed alphabet's own pass; a lexicon of thousands of distinct letters (CJK) is cut to the 64 most frequent.
@@ -297,7 +299,7 @@ pub(crate) fn edit1_with<'a>(
     substitute_and_insert(row, attested.iter().map(|u| (u, true)), emit);
 }
 
-/// Substitutions then insertions of `pass`'s units. A unit that carries its own mark may replace a letter with the same base (an added pulli is one edit); a listed unit may not, because the diacritic tier already restores a listed mark.
+/// Substitutions then insertions of `pass`'s units. A unit that carries its own non-Indic mark may replace a letter with the same base; an Indic virama/pulli stays in `bare_chars`, so replacing a bare consonant with a marked one is always a real edit.
 fn substitute_and_insert<'a, I: Iterator<Item = (&'a String, bool)> + Clone>(
     row: &[&'a str],
     pass: I,

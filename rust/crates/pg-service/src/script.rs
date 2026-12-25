@@ -2,12 +2,34 @@
 
 use std::ops::Deref;
 
+use unicode_normalization::char::is_combining_mark;
+use unicode_script::{Script, UnicodeScript};
+
 pub use pg_analyzer::script::{
     foreign_if_wholly_other_script, scan_encoding_defects, Analysis, EncodingDefect,
     EncodingDefectKind, ForeignLetter, ScriptChange, ScriptFix,
 };
 
 use crate::Session;
+
+/// Whether `ch` is a combining mark (dependent vowel sign, virama/pulli, etc.) in one of the
+/// 10 South Asian Indic scripts, where such marks are phonemic rather than optional diacritics.
+pub(crate) fn is_indic_mark(ch: char) -> bool {
+    is_combining_mark(ch)
+        && matches!(
+            ch.script(),
+            Script::Devanagari
+                | Script::Bengali
+                | Script::Gurmukhi
+                | Script::Gujarati
+                | Script::Oriya
+                | Script::Tamil
+                | Script::Telugu
+                | Script::Kannada
+                | Script::Malayalam
+                | Script::Sinhala
+        )
+}
 
 /// Wrapper around [`pg_analyzer::script::Inventory`] attaching `Session` slot construction.
 #[derive(Debug, Default)]

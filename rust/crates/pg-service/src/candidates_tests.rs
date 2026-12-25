@@ -736,12 +736,14 @@ const FROZEN_WORDS: &[&str] = &[
     "\u{161}addu",
 ];
 
-/// What `tier0` produced on main (before letter-plus-mark units), one list per word above; it must not move.
+/// What `tier0` produces for vowel signs, a two-piece letter, pulli, Latin and Sami.
+/// Since #1761, Indic virama/pulli is preserved instead of being stripped as a zero-cost diacritic;
+/// Latin and Sami entries stay identical to main.
 const FROZEN_TIER0: [&[&str]; 7] = [
-    &["கெ\u{bbe}ல"],
-    &["கே\u{bbe}ல"],
     &[],
-    &["கபபல", "கபபல\u{bcd}", "கப\u{bcd}பல"],
+    &[],
+    &[],
+    &[],
     &["Cafe\u{301}", "cafe", "cafe\u{300}"],
     &["a\u{301}igi", "aigi"],
     &["S\u{30c}addu", "saddu"],
@@ -754,6 +756,40 @@ fn tier0_is_what_main_produced_for_vowel_signs_a_two_piece_letter_pulli_latin_an
         let (c, _) = tier0(word, &a);
         assert_eq!(words(&c), want, "tier 0 of {word:?}");
     }
+}
+
+#[test]
+fn indic_marks_are_never_zero_cost_diacritics_in_tier0() {
+    let a = alphabet(&[
+        "\u{0b95}",
+        "\u{0b95}\u{0bcd}",
+        "\u{0bb2}",
+        "\u{0bb2}\u{0bcd}",
+        "\u{0bbf}",
+        "\u{0bc0}",
+        "\u{0bc7}",
+        "\u{0bcd}",
+        "e",
+        "e\u{301}",
+    ]);
+    // Tamil கல்ி, கேல், கல்லி produce no zero-cost diacritic variants.
+    for word in [
+        "\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}",
+        "\u{0b95}\u{0bc7}\u{0bb2}\u{0bcd}",
+        "\u{0b95}\u{0bb2}\u{0bcd}\u{0bb2}\u{0bbf}",
+    ] {
+        let (c, _) = tier0(word, &a);
+        assert!(c.is_empty(), "expected no tier0 variants for {word:?}, got {c:?}");
+    }
+    // Substituting bare ல with ல் is now a real edit-1 substitution even when listed.
+    let e = edit1(&units("\u{0b95}\u{0bb2}\u{0bbf}"), &a);
+    assert!(
+        e.contains(&"\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}".to_string()),
+        "{e:?}"
+    );
+    // Latin combining diacritic stays in tier0.
+    let (latin, _) = tier0("cafe\u{301}", &a);
+    assert!(words(&latin).contains(&"cafe"), "{latin:?}");
 }
 
 #[test]

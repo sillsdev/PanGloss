@@ -31,12 +31,14 @@ fn key(s: &Suggestion) -> (u8, u8) {
 }
 
 /// The base letters of an NFD word, lowercased, into `out`: what `edits` counts over.
+/// Indic combining marks (dependent vowel signs, virama/pulli) are preserved so vowel-sign
+/// differences count as real edits rather than zero-cost diacritic variants.
 fn base_into(out: &mut Vec<char>, nfd: &str) {
     out.clear();
     out.extend(
         nfd.chars()
             .flat_map(char::to_lowercase)
-            .filter(|c| !is_combining_mark(*c)),
+            .filter(|c| !is_combining_mark(*c) || crate::script::is_indic_mark(*c)),
     );
 }
 
@@ -351,5 +353,47 @@ mod tests {
         assert!(!prepend(&mut found, &vouched, 3));
         assert_eq!(words(&found), ["p2", "q", "p1"]);
         assert_eq!(found[0].source, Some(Source::Wordlist));
+    }
+
+    #[test]
+    fn indic_vowel_signs_and_pulli_count_as_edits_not_zero_cost_diacritics() {
+        let mut rows: [Vec<usize>; 3] = Default::default();
+        let (mut x, mut y) = (Vec::new(), Vec::new());
+        // Synthetic Tamil: கல்ி vs கேல் (2 mark edits) vs கல்லி (1 consonant edit); Latin cafe vs café stays 0.
+        let pairs = [
+            ("\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}", "\u{0b95}\u{0bc7}\u{0bb2}\u{0bcd}", SuggestionKind::Edit, 2),
+            ("\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}", "\u{0b95}\u{0bb2}\u{0bcd}\u{0bb2}\u{0bbf}", SuggestionKind::Edit, 1),
+            ("\u{0b95}\u{0bb2}\u{0bbf}", "\u{0b95}\u{0bb2}\u{0bc0}", SuggestionKind::Edit, 1),
+            ("\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}", "\u{0b95}\u{0bb2}\u{0bbf}", SuggestionKind::Edit, 1),
+            ("cafe", "caf\u{e9}", SuggestionKind::Diacritic, 0),
+        ];
+        for (a, b, want_kind, want_edits) in pairs {
+            assert_eq!(classify(a, b), (want_kind, want_edits), "{a:?} -> {b:?}");
+            base_into(&mut x, &a.nfd().collect::<String>());
+            base_into(&mut y, &b.nfd().collect::<String>());
+            for cap in 0..=2 {
+                assert_eq!(
+                    within(&x, &y, cap, &mut rows),
+                    want_edits <= cap,
+                    "{a:?} -> {b:?} cap={cap}"
+                );
+            }
+        }
+        // In merge/sort order, the 1-edit word outranks the 2-mark vowel-sign change.
+        let list = Some(Source::Wordlist);
+        let one = classify("\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}", "\u{0b95}\u{0bb2}\u{0bcd}\u{0bb2}\u{0bbf}");
+        let two = classify("\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}", "\u{0b95}\u{0bc7}\u{0bb2}\u{0bcd}");
+        let vouched = finish_for_test(vec![
+            s("\u{0b95}\u{0bc7}\u{0bb2}\u{0bcd}", two.0, two.1 as u8, list),
+            s("\u{0b95}\u{0bb2}\u{0bcd}\u{0bb2}\u{0bbf}", one.0, one.1 as u8, list),
+        ]);
+        assert_eq!(
+            words(&vouched),
+            ["\u{0b95}\u{0bb2}\u{0bcd}\u{0bb2}\u{0bbf}", "\u{0b95}\u{0bc7}\u{0bb2}\u{0bcd}"]
+        );
+    }
+
+    fn finish_for_test(found: Vec<Suggestion>) -> Vec<Suggestion> {
+        finish(found)
     }
 }
