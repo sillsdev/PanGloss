@@ -27,8 +27,10 @@ pub(crate) struct MutNode {
     /// C# `Modified == Dirty` — set after a node is (un)rewritten so the iterative matcher, whose
     /// LHS carries `Modified=Clean`, will not re-match it.
     pub(crate) dirty: bool,
-    /// Where the node sat in the rule's input, for re-anchoring morphs after synthesis: twice its input index for an input node or a node that replaced one, `None` for an inserted node.
+    /// Where the node sat in the rule's input, for re-anchoring morphs after synthesis: twice its input index for a kept input node, `None` for a replacement or inserted node.
     pub(crate) input_key: Option<u32>,
+    /// For a `Kind::Narrow` replacement node, the `input_key` of the first LHS node it replaced (used only for morph-span attribution, never morph order).
+    pub(crate) replaced_key: Option<u32>,
     /// The deletion subrule (by address) that restored this node in the current rule application; 0 for every other node.
     pub(crate) restored_by: usize,
     /// `NodeFlags::PINNED`: a restored deletion copy whose `cd_set` no featured rewrite widens until its stratum's phonological rules are undone.
@@ -151,6 +153,7 @@ impl MutShape {
                 deleted: false,
                 dirty: false,
                 input_key: Some(2 * i as u32),
+                replaced_key: None,
                 restored_by: 0,
                 pinned: s.flags(i).is_pinned(),
             })
@@ -190,12 +193,18 @@ impl MutShape {
         result
     }
 
-    /// The input key of each node `to_shape` keeps, an inserted node taking the odd key just after the node before it; `None` when the rule kept every one of `input_len` interior nodes in place and inserted none. C# keeps a deleted node in the shape, so its morph annotations stay put; `Word::remap_morph_orders` uses these keys to keep morph positions aligned the same way.
+    /// The input key of each node `to_shape` keeps, an inserted or replacement node taking the odd key just after the node before it (including deleted nodes); `None` when the rule kept every one of `input_len` interior nodes in place and inserted none. C# keeps a deleted node in the shape, so its morph annotations stay put; `Word::remap_morph_orders` uses these keys to keep morph positions aligned the same way.
     pub(crate) fn anchor_keys(&self, input_len: usize) -> Option<Vec<u32>> {
         let mut keys = Vec::new();
         let mut previous = 0;
         for node in &self.nodes {
-            if matches!(node.kind, NodeKind::LeftAnchor | NodeKind::RightAnchor) || node.deleted {
+            if matches!(node.kind, NodeKind::LeftAnchor | NodeKind::RightAnchor) {
+                continue;
+            }
+            if node.deleted {
+                if let Some(key) = node.input_key {
+                    previous = key;
+                }
                 continue;
             }
             let key = node.input_key.unwrap_or(previous | 1);
@@ -208,6 +217,27 @@ impl MutShape {
                 .enumerate()
                 .all(|(index, &key)| key == 2 * (index as u32 + 1));
         (!unchanged).then_some(keys)
+    }
+
+    /// Like `anchor_keys`, except a `Kind::Narrow` replacement reads `replaced_key` so morph-span attribution sees which input node it replaced without affecting morph order.
+    pub(crate) fn span_keys(&self) -> Vec<u32> {
+        let mut keys = Vec::new();
+        let mut previous = 0;
+        for node in &self.nodes {
+            if matches!(node.kind, NodeKind::LeftAnchor | NodeKind::RightAnchor) {
+                continue;
+            }
+            if node.deleted {
+                if let Some(key) = node.input_key.or(node.replaced_key) {
+                    previous = key;
+                }
+                continue;
+            }
+            let key = node.input_key.or(node.replaced_key).unwrap_or(previous | 1);
+            keys.push(key);
+            previous = key;
+        }
+        keys
     }
 
     /// Freeze back to an immutable `Shape`: drop deleted nodes, carry Optional (segments via the
@@ -541,6 +571,7 @@ pub(super) fn new_seg_node_dirty(
         deleted: false,
         dirty,
         input_key: None,
+        replaced_key: None,
         restored_by: 0,
         pinned: false,
     }

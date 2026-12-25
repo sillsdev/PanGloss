@@ -259,14 +259,11 @@ pub(super) fn synthesize_sites(
                 }
             }
             if let Some(site) = matching {
+                let live = ms.nodes.iter().filter(|n| !n.deleted).count();
                 if target.is_none()
                     && rule.mode == RewriteMode::Iterative
                     && (rule.subrules[site.subrule].rhs.nodes.is_empty()
-                        || ms
-                            .nodes
-                            .len()
-                            .saturating_add(rule.subrules[site.subrule].rhs.nodes.len())
-                            > 256)
+                        || live.saturating_add(rule.subrules[site.subrule].rhs.nodes.len()) > 256)
                 {
                     break;
                 }
@@ -353,9 +350,9 @@ pub(super) fn apply_synthesis_site(
             for (node, vars) in inserted.iter_mut().zip(rhs_vars) {
                 apply_variable_bindings(g, node, vars, &site.bindings);
             }
-            let key = ms.nodes[first].input_key;
+            let replaced_key = ms.nodes[first].input_key;
             for node in &mut inserted {
-                node.input_key = key;
+                node.replaced_key = replaced_key;
             }
             let count = inserted.len();
             ms.nodes.splice(last + 1..last + 1, inserted);
@@ -391,7 +388,13 @@ pub(super) fn apply_synthesis_site(
         }
         Kind::Epenthesis => {
             if rule.mode == RewriteMode::Iterative
-                && (ms.nodes.len().saturating_add(sr.rhs.nodes.len()) > 256
+                && (ms
+                    .nodes
+                    .iter()
+                    .filter(|n| !n.deleted)
+                    .count()
+                    .saturating_add(sr.rhs.nodes.len())
+                    > 256
                     || sr.rhs.nodes.is_empty())
             {
                 return None;
@@ -444,7 +447,7 @@ pub(super) fn synthesis_envs(pc: &PruleCache) -> Vec<(&Option<EnvFst>, &Option<E
 }
 
 fn shape_for_outcomes(ms: &MutShape, outcomes: &[SubruleOutcome], input: &Shape) -> Vec<Shape> {
-    rewrite_for_outcomes(ms, outcomes, input)
+    rewrite_for_outcomes(ms, outcomes, input, false)
         .map(|rewritten| rewritten.shape)
         .into_iter()
         .collect()
@@ -455,19 +458,27 @@ pub(crate) struct SynthesisRewrite {
     pub(crate) shape: Shape,
     /// `MutShape::anchor_keys` of the result: where each kept node sat in the input. `None` when no node was deleted or inserted.
     pub(crate) anchor_keys: Option<Vec<u32>>,
+    /// `MutShape::span_keys` of the result when span tracking was requested and `anchor_keys` is `Some`.
+    pub(crate) span_keys: Option<Vec<u32>>,
 }
 
 fn rewrite_for_outcomes(
     ms: &MutShape,
     outcomes: &[SubruleOutcome],
     input: &Shape,
+    track_spans: bool,
 ) -> Option<SynthesisRewrite> {
     outcomes
         .iter()
         .any(|o| matches!(o, SubruleOutcome::Applied))
-        .then(|| SynthesisRewrite {
-            shape: ms.to_shape(),
-            anchor_keys: ms.anchor_keys(input.len().saturating_sub(2)),
+        .then(|| {
+            let anchor_keys = ms.anchor_keys(input.len().saturating_sub(2));
+            let span_keys = (track_spans && anchor_keys.is_some()).then(|| ms.span_keys());
+            SynthesisRewrite {
+                shape: ms.to_shape(),
+                anchor_keys,
+                span_keys,
+            }
         })
 }
 
@@ -505,13 +516,14 @@ pub(super) fn synthesize_with_mpr(
         &envs,
         syn_fs,
         mpr,
-        false,
+        true,
         None,
         None,
     );
     shape_for_outcomes(&ms, &outcomes, input)
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn synthesize_with_mpr_cached_stats(
     g: &Grammar,
@@ -522,6 +534,21 @@ pub(crate) fn synthesize_with_mpr_cached_stats(
     mpr: &MprSet,
     cache: &crate::cache::RuleCache,
     stats: Option<PRuleStatsCtx>,
+) -> Option<SynthesisRewrite> {
+    synthesize_with_mpr_cached_stats_impl(g, pid, rule, input, syn_fs, mpr, cache, stats, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn synthesize_with_mpr_cached_stats_impl(
+    g: &Grammar,
+    pid: PRuleId,
+    rule: &RewriteRuleDef,
+    input: &Shape,
+    syn_fs: &FeatureStruct,
+    mpr: &MprSet,
+    cache: &crate::cache::RuleCache,
+    stats: Option<PRuleStatsCtx>,
+    track_spans: bool,
 ) -> Option<SynthesisRewrite> {
     let table_id = crate::cache::owning_table_for_prule(g, pid).unwrap_or(TableId(0));
     let table = &g.char_tables[table_id.0 as usize];
@@ -553,11 +580,11 @@ pub(crate) fn synthesize_with_mpr_cached_stats(
         &synthesis_envs(pc),
         syn_fs,
         mpr,
-        false,
+        true,
         stats,
         None,
     );
-    let result = rewrite_for_outcomes(&ms, &outcomes, input);
+    let result = rewrite_for_outcomes(&ms, &outcomes, input, track_spans);
     site_filter::confirm(verdict, result.is_some(), pid, input);
     result
 }
@@ -628,7 +655,7 @@ pub fn synthesize_with_mpr_traced(
         &envs,
         syn_fs,
         mpr,
-        false,
+        true,
         None,
         None,
     );
@@ -677,7 +704,7 @@ pub(crate) fn synthesize_with_mpr_cached_traced_stats(
 ) -> Option<SynthesisRewrite> {
     let mode = trace.mode();
     if matches!(mode, crate::trace::TraceMode::Off) {
-        return synthesize_with_mpr_cached_stats(
+        return synthesize_with_mpr_cached_stats_impl(
             g,
             pid,
             rule,
@@ -686,6 +713,7 @@ pub(crate) fn synthesize_with_mpr_cached_traced_stats(
             &input.mpr,
             cache,
             stats,
+            input.track_spans(),
         );
     }
     let table_id = crate::cache::owning_table_for_prule(g, pid).unwrap_or(TableId(0));
@@ -715,11 +743,11 @@ pub(crate) fn synthesize_with_mpr_cached_traced_stats(
         &synthesis_envs(pc),
         &input.syn_fs,
         &input.mpr,
-        false,
+        true,
         stats,
         observation.as_ref(),
     );
-    let result = rewrite_for_outcomes(&ms, &outcomes, &input.shape);
+    let result = rewrite_for_outcomes(&ms, &outcomes, &input.shape, input.track_spans());
     if let Some(observation) = observation {
         if result.is_none() {
             crate::observations::record_or_cut(

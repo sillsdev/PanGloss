@@ -41,12 +41,25 @@ impl Word {
         if marks.inserted.iter().any(|&(node, _)| node as usize == old) {
             return None;
         }
+        if let Some(&(_, run)) = marks
+            .replaced
+            .iter()
+            .find(|&&(node, _)| node as usize == old)
+        {
+            return Some(run);
+        }
         let group = layout.node_owners.get(old).copied().flatten()?;
         Some(self.run_key(layout.groups[group].host))
     }
 
-    /// Before a synthesis rewrite replaces the shape (`self` still holds the old one and its morphs): records the nodes it inserts and the morphs whose segments it merges across an edge.
-    pub(crate) fn note_rewrite_spans(&mut self, new_shape: &Shape, keys: &[u32], rule: PRuleId) {
+    /// Before a synthesis rewrite replaces the shape (`self` still holds the old one and its morphs): records the nodes it inserts or replaces and the morphs whose segments it merges across an edge.
+    pub(crate) fn note_rewrite_spans(
+        &mut self,
+        new_shape: &Shape,
+        anchor_keys: &[u32],
+        span_keys: &[u32],
+        rule: PRuleId,
+    ) {
         if !self.track_spans() {
             return;
         }
@@ -54,21 +67,37 @@ impl Word {
         let interior = old_len.saturating_sub(2);
         let layout = MorphLayout::decode(&self.morphs, old_len, &self.extras);
         let mut marks = self.extras.span_marks().cloned().unwrap_or_default();
-        let kept = |old: usize| keys.iter().position(|&key| key == 2 * (old as u32 + 1));
-        let mut inserted: Vec<(u32, PRuleId)> = marks
-            .inserted
-            .iter()
-            .filter_map(|&(old, by)| kept(old as usize).map(|new| (new as u32, by)))
-            .collect();
-        inserted.extend(
-            keys.iter()
-                .enumerate()
-                .filter(|(_, key)| *key % 2 == 1)
-                .map(|(new, _)| (new as u32, rule)),
-        );
-        inserted.sort_unstable();
         let old_marks = marks.clone();
+        let mut inserted: Vec<(u32, PRuleId)> = Vec::new();
+        let mut replaced: Vec<(u32, (AllomorphId, u16, u16))> = Vec::new();
+        for (new, (&anchor_key, &span_key)) in anchor_keys.iter().zip(span_keys).enumerate() {
+            if span_key % 2 == 1 {
+                inserted.push((new as u32, rule));
+            } else {
+                let old = (span_key / 2 - 1) as usize;
+                if let Some(&(_, by)) = old_marks.inserted.iter().find(|&&(n, _)| n as usize == old)
+                {
+                    inserted.push((new as u32, by));
+                } else if anchor_key % 2 == 1 {
+                    if let Some(run) = self.node_run(&layout, &old_marks, old) {
+                        replaced.push((new as u32, run));
+                    }
+                } else if let Some(&(_, run)) =
+                    old_marks.replaced.iter().find(|&&(n, _)| n as usize == old)
+                {
+                    replaced.push((new as u32, run));
+                }
+            }
+        }
+        inserted.sort_unstable();
+        replaced.sort_unstable();
         marks.inserted = inserted;
+        marks.replaced = replaced;
+        let kept = |old: usize| {
+            span_keys
+                .iter()
+                .position(|&key| key == 2 * (old as u32 + 1))
+        };
         let is_boundary = |old: usize| self.shape.kind(old + 1) == NodeKind::Boundary;
         let differs = |old: usize, new: usize| {
             let (a, b) = (old + 1, new + 1);
@@ -144,6 +173,10 @@ impl Word {
             *node = new_of_old[*node as usize];
         }
         marks.inserted.sort_unstable();
+        for (node, _) in &mut marks.replaced {
+            *node = new_of_old[*node as usize];
+        }
+        marks.replaced.sort_unstable();
         *self.extras.span_marks_mut() = marks;
     }
 
@@ -172,7 +205,9 @@ impl Word {
                     record.nested = true;
                 }
             }
-            if self.morphs[group.host].status == MorphStatus::Real {
+            let host_run = self.run_key(group.host);
+            let owns_replaced = marks.replaced.iter().any(|&(_, run)| run == host_run);
+            if self.morphs[group.host].status == MorphStatus::Real || owns_replaced {
                 let run = (
                     self.morphs[group.host].allomorph,
                     self.morphs[group.host].observation_occurrence,
@@ -193,6 +228,17 @@ impl Word {
                 if let Some(&(_, rule)) = marks.inserted.iter().find(|&&(n, _)| n as usize == node)
                 {
                     SegmentOwner::Inserted(rule)
+                } else if let Some(&(_, run)) =
+                    marks.replaced.iter().find(|&&(n, _)| n as usize == node)
+                {
+                    match layout
+                        .groups
+                        .iter()
+                        .find(|group| self.run_key(group.host) == run)
+                    {
+                        Some(group) => SegmentOwner::Record(group.host),
+                        None => SegmentOwner::Unowned,
+                    }
                 } else {
                     match owner {
                         Some(group) => SegmentOwner::Record(layout.groups[*group].host),

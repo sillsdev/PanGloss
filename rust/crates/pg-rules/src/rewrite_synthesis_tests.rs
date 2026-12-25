@@ -658,3 +658,142 @@ fn containment_encoding_limits_are_stated_by_a_test() {
         "a mask using bit 63 collides with the reserved bit"
     );
 }
+
+#[test]
+fn prefix_plus_whole_root_narrow_rewrite_sets_order_and_gaps_and_preserves_span_owner() {
+    use crate::rewrite::synthesis::synthesize_with_mpr_cached_traced_stats;
+    use crate::trace::{TraceSink, TreeTraceSink};
+    use crate::word::{MorphRecord, MorphStatus, SegmentOwner};
+    use pg_grammar_model::model::{AllomorphId, MorphemeId, PhonRuleDef};
+
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput><Language><Name>PrefixNarrow</Name>
+<PartsOfSpeech><PartOfSpeech id="v"><Name>v</Name></PartOfSpeech></PartsOfSpeech>
+<PhonologicalFeatureSystem>
+<SymbolicFeature id="f"><Name>f</Name><Symbols><Symbol id="fP">+</Symbol><Symbol id="fM">-</Symbol></Symbols></SymbolicFeature>
+<SymbolicFeature id="g"><Name>g</Name><Symbols><Symbol id="gP">+</Symbol><Symbol id="gM">-</Symbol></Symbols></SymbolicFeature>
+</PhonologicalFeatureSystem>
+<CharacterDefinitionTable id="t"><Name>t</Name><SegmentDefinitions>
+<SegmentDefinition id="c_a"><Representations><Representation>a</Representation></Representations><FeatureValue feature="f" symbolValues="fP"/><FeatureValue feature="g" symbolValues="gP"/></SegmentDefinition>
+<SegmentDefinition id="c_d"><Representations><Representation>d</Representation></Representations><FeatureValue feature="f" symbolValues="fM"/><FeatureValue feature="g" symbolValues="gP"/></SegmentDefinition>
+<SegmentDefinition id="c_p"><Representations><Representation>p</Representation></Representations><FeatureValue feature="f" symbolValues="fM"/><FeatureValue feature="g" symbolValues="gM"/></SegmentDefinition>
+</SegmentDefinitions><BoundaryDefinitions/></CharacterDefinitionTable>
+<NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+<PhonologicalRuleDefinitions>
+<PhonologicalRule id="P1" multipleApplicationOrder="leftToRightIterative"><Name>P1</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="c_a"/><Segment segment="c_a"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="c_d"/></PhoneticSequence></PhoneticOutput><Environment/></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+<PhonologicalRule id="P1r" multipleApplicationOrder="rightToLeftIterative"><Name>P1r</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="c_a"/><Segment segment="c_a"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="c_d"/></PhoneticSequence></PhoneticOutput><Environment/></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+<PhonologicalRule id="P1s" multipleApplicationOrder="simultaneous"><Name>P1s</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="c_a"/><Segment segment="c_a"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="c_d"/></PhoneticSequence></PhoneticOutput><Environment/></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+</PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" phonologicalRuleOrder="linear" phonologicalRules="P1 P1r P1s"><Name>S1</Name></Stratum></Strata>
+</Language></HermitCrabInput>"#;
+    let g = pg_grammar::load(xml).expect("load");
+    let cache = crate::cache::RuleCache::build(&g);
+    let shape =
+        crate::shape_feat::segment_with_features(&g, &g.char_tables[0], "paa").expect("shape");
+    let sink = TreeTraceSink::new();
+    let parent = sink.generate_words();
+
+    for (idx, mode_name) in ["ltr", "rtl", "sim"].into_iter().enumerate() {
+        let PhonRuleDef::Rewrite(rule) = &g.prules[idx] else {
+            panic!("rewrite rule");
+        };
+        let mut word = Word::new(shape.clone(), StratumId(0));
+        word.morphs
+            .push(MorphRecord::new(AllomorphId(1), MorphemeId(1), 0));
+        word.morphs
+            .push(MorphRecord::new(AllomorphId(2), MorphemeId(2), 1));
+        word.set_track_spans(true);
+
+        let rewritten = synthesize_with_mpr_cached_traced_stats(
+            &g,
+            PRuleId(idx as u32),
+            rule,
+            &word,
+            &cache,
+            &sink,
+            parent,
+            None,
+        )
+        .expect("rule applies");
+        assert_eq!(
+            rewritten.anchor_keys.as_deref(),
+            Some(&[2, 7][..]),
+            "{mode_name}"
+        );
+        assert_eq!(
+            rewritten.span_keys.as_deref(),
+            Some(&[2, 4][..]),
+            "{mode_name}"
+        );
+
+        let ak = rewritten.anchor_keys.unwrap();
+        let sk = rewritten.span_keys.unwrap();
+        word.note_rewrite_spans(&rewritten.shape, &ak, &sk, PRuleId(idx as u32));
+        word.remap_morph_orders(word.shape.len(), &ak);
+        word.shape = rewritten.shape;
+
+        assert_eq!(word.morphs[0].order, 0, "{mode_name}: prefix order");
+        assert_eq!(word.morphs[0].status, MorphStatus::Real, "{mode_name}");
+        assert_eq!(word.morphs[1].order, 1, "{mode_name}: root order");
+        assert_eq!(word.morphs[1].status, MorphStatus::Floating, "{mode_name}");
+        assert_eq!(
+            word.extras.deleted_gaps(),
+            &[1],
+            "{mode_name}: deleted gaps"
+        );
+        assert_eq!(word.extras.bare_nodes(), &[1], "{mode_name}: bare nodes");
+
+        let attr = word.span_attribution();
+        assert_eq!(
+            attr.owners,
+            vec![SegmentOwner::Record(0), SegmentOwner::Record(1)],
+            "{mode_name}: replacement stays attributed to emptied root"
+        );
+        assert!(attr.poisoned.is_none(), "{mode_name}");
+
+        // Follow through a directed reduplication (copy has Origin::Affix, base has Origin::Head(1)).
+        word.extras
+            .span_marks_mut()
+            .follow(&[None, Some(0), Some(1)]);
+        assert_eq!(
+            word.extras.span_marks().unwrap().replaced,
+            vec![(2, (AllomorphId(2), 0, 0))],
+            "{mode_name}: replaced follows base"
+        );
+        // An ambiguous 2-target copy drops replaced without poisoning.
+        word.extras.span_marks_mut().follow(&[Some(2), Some(2)]);
+        assert!(
+            word.extras.span_marks().unwrap().replaced.is_empty(),
+            "{mode_name}"
+        );
+        assert!(
+            word.extras.span_marks().unwrap().poisoned.is_none(),
+            "{mode_name}"
+        );
+    }
+}
+
+#[test]
+fn span_marks_replaced_counts_as_non_empty_and_remaps_across_metathesis() {
+    use pg_grammar_model::model::AllomorphId;
+    let mut builder = pg_shape::ShapeBuilder::new();
+    builder.push_segment(0);
+    builder.push_segment(1);
+    let mut word = Word::new(builder.finish(), StratumId(0));
+    word.set_track_spans(true);
+    assert!(word.extras.span_marks().is_none());
+    let marks = word.extras.span_marks_mut();
+    marks.replaced.push((0, (AllomorphId(9), 0, 0)));
+    marks.inserted.push((1, PRuleId(3)));
+    assert!(!marks.is_empty());
+    word.note_metathesis_spans(&[0, 2, 1, 3], PRuleId(4));
+    let marks = word.extras.span_marks().unwrap();
+    assert_eq!(marks.replaced, vec![(1, (AllomorphId(9), 0, 0))]);
+    assert_eq!(marks.inserted, vec![(0, PRuleId(3))]);
+}

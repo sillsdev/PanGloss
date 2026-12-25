@@ -64,6 +64,7 @@ pub fn synthesize_phonological_stratum_traced(
         }
         let mut reordered_morphs = None;
         let mut anchor_keys = None;
+        let mut span_keys = None;
         let result = match &g.prules[pid.0 as usize] {
             pg_grammar_model::model::PhonRuleDef::Rewrite(r) => {
                 match rewrite::synthesis::synthesize_with_mpr_cached_traced_stats(
@@ -78,6 +79,7 @@ pub fn synthesize_phonological_stratum_traced(
                 ) {
                     Some(rewritten) => {
                         anchor_keys = rewritten.anchor_keys;
+                        span_keys = rewritten.span_keys;
                         vec![rewritten.shape]
                     }
                     None => Vec::new(),
@@ -113,7 +115,9 @@ pub fn synthesize_phonological_stratum_traced(
                     .push(crate::extras::FiredRule::Phonological { rule: pid });
             }
             if let Some(keys) = anchor_keys {
-                input.note_rewrite_spans(&shape, &keys, pid);
+                if let Some(skeys) = span_keys {
+                    input.note_rewrite_spans(&shape, &keys, &skeys, pid);
+                }
                 input.remap_morph_orders(input.shape.len(), &keys);
             }
             input.shape = shape;
