@@ -1594,3 +1594,89 @@ fn surface_order_prefix_before_required_suffix_stays_valid_and_pending() {
     );
     assert_eq!(wrong_pos["valid"], false, "{wrong_pos}");
 }
+
+#[test]
+fn surface_order_merges_required_suffix_template_with_optional_template() {
+    let mut snapshot = build_snapshot(false, false);
+    let slot_req_suf = AffixSlot {
+        guid: "slot-req-suf".into(),
+        name: "RequiredFinal".into(),
+        optional: false,
+    };
+    let verb_pos = snapshot
+        .morphology
+        .parts_of_speech
+        .iter_mut()
+        .find(|p| p.guid == "pos-verb")
+        .expect("pos-verb");
+    for slot in &mut verb_pos.affix_slots {
+        if slot.guid == "slot-subj" || slot.guid == "slot-tense" || slot.guid == "slot-suf" {
+            slot.optional = true;
+        }
+    }
+    verb_pos.affix_slots.push(slot_req_suf.clone());
+    // Second verb template requires `slot-req-suf` after the shared optional `slot-subj` prefix.
+    verb_pos.affix_templates.push(AffixTemplate {
+        guid: "tmpl-verb-req-suf".into(),
+        name: "VerbReqSuf".into(),
+        is_final: false,
+        disabled: false,
+        prefix_slots: vec!["slot-subj".into()],
+        suffix_slots: vec!["slot-req-suf".into()],
+    });
+    snapshot.lexicon.entries.push(LexEntry {
+        guid: "entry-req-suf-e".into(),
+        citation_form: vec![ws("en", "-e")],
+        lexeme_morph_type: MorphType::Suffix,
+        allomorphs: vec![simple_allo("all-req-suf-e", MorphType::Suffix, "e")],
+        msas: vec![Msa::Inflectional {
+            guid: "msa-req-suf-e".into(),
+            part_of_speech: Some("pos-verb".into()),
+            slots: vec!["slot-req-suf".into()],
+            features: None,
+            exception_features: Vec::new(),
+        }],
+        senses: vec![simple_sense("sense-req-suf-e", "REQ", "msa-req-suf-e")],
+        entry_refs: Vec::new(),
+    });
+
+    let (grammar, _) = compile_grammar(&snapshot).expect("snapshot compiles");
+    let session = session_of_grammar(Arc::new(grammar));
+
+    let start = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "order": "surface",
+            "includeDerivation": false,
+            "includeCompounding": false,
+        }),
+    );
+    let subj_id = rule_id_for(&start, "entry-subj-ni");
+
+    // First template allows ending after `subj_id`, while the second template requires `slot-req-suf`.
+    let reply = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "order": "surface",
+            "morphemes": [{ "ruleId": subj_id }],
+            "includeDerivation": false,
+            "includeCompounding": false,
+        }),
+    );
+    assert_eq!(reply["valid"], true, "{reply}");
+    assert_eq!(reply["canEnd"], true, "{reply}");
+    assert!(
+        reply["nextSlots"]
+            .as_array()
+            .expect("nextSlots")
+            .iter()
+            .any(|s| s["guid"].as_str() == Some("slot-req-suf")),
+        "nextSlots must include required suffix slot from second template: {reply}"
+    );
+    assert!(
+        has_entry(&reply, "entry-req-suf-e"),
+        "nextMorphemes must include required suffix rule from second template: {reply}"
+    );
+}

@@ -8,6 +8,7 @@ use pg_grammar::model::{
     TemplateSlotZone,
 };
 use pg_grammar::trace_identity::TraceRuleIdentities;
+use pg_lexicon::ClassCatalog;
 use pg_parse::Morpher;
 use pg_snapshot::FwClass;
 use unicode_normalization::UnicodeNormalization;
@@ -17,8 +18,9 @@ use super::synthesize::build_affix_id_lookup;
 use super::types::PredictBranchMorpheme;
 use crate::ranking::fold_nfc;
 
-/// Lazily cached per-grammar edge-affix metadata and precomputed 1–2 prefix-pair coalescence table.
+/// Lazily cached per-grammar edge-affix metadata, stem-class catalog, and precomputed 1–2 prefix-pair coalescence table.
 pub(crate) struct EdgePrefixIndex {
+    class_catalog: Option<ClassCatalog>,
     pub rule_meta: HashMap<u32, RuleSlotMeta>,
     pub affix_lookup: HashMap<String, Vec<MRuleId>>,
     pub morph_to_rule: HashMap<u32, u32>,
@@ -27,8 +29,9 @@ pub(crate) struct EdgePrefixIndex {
 }
 
 impl EdgePrefixIndex {
-    /// Builds the locale-independent NFD edge-prefix index and bounded coalescence table once per grammar.
+    /// Builds the locale-independent NFD edge-prefix index, stem-class catalog, and bounded coalescence table once per grammar.
     pub(crate) fn build(grammar: &Grammar, morpher: &Morpher) -> Self {
+        let class_catalog = ClassCatalog::from_grammar(grammar).ok();
         let identities = TraceRuleIdentities::build(grammar);
         let rule_meta = build_rule_meta(grammar, &identities);
         let affix_lookup = build_affix_id_lookup(&rule_meta);
@@ -41,12 +44,17 @@ impl EdgePrefixIndex {
         let edge_prefixes = collect_edge_prefixes(grammar, &rule_meta, false);
         let coalesced_pairs = build_coalescence_table(grammar, morpher, &edge_prefixes);
         Self {
+            class_catalog,
             rule_meta,
             affix_lookup,
             morph_to_rule,
             edge_prefixes,
             coalesced_pairs,
         }
+    }
+
+    pub(crate) fn class_catalog(&self) -> Option<&ClassCatalog> {
+        self.class_catalog.as_ref()
     }
 }
 

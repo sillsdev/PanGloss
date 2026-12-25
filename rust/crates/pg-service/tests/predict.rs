@@ -1669,3 +1669,231 @@ fn coalescence_table_rejects_single_root_stem_initial_context_rule() {
         "stem-initial context rule must not pollute global coalescence table with tuno: {reply}"
     );
 }
+
+#[test]
+fn predict_cache_hits_and_isolates_doc_lexicon_weights_frames_and_cost_table() {
+    let session = open_xml(suffix_template_xml());
+    let first = ask(&session, "predict", json!({"prefix": "kal"}));
+    assert_eq!(first["type"], "result", "{first}");
+    assert_eq!(first["complete"], true, "{first}");
+    let stats_after_first = session.overlay.predictions.lock().unwrap().stats();
+    assert_eq!(stats_after_first.insertions, 1);
+    assert_eq!(stats_after_first.hits, 0);
+
+    // Identical repeat hits PredictCache.
+    let second = ask(&session, "predict", json!({"prefix": "kal"}));
+    assert_eq!(second["candidates"], first["candidates"]);
+    let stats_after_second = session.overlay.predictions.lock().unwrap().stats();
+    assert_eq!(stats_after_second.hits, 1);
+
+    // Changing suggestWeights never collides with the cached entry.
+    let weighted = ask(
+        &session,
+        "predict",
+        json!({"prefix": "kal", "suggestWeights": {"attestedWordWeight": 2.0}}),
+    );
+    assert_eq!(weighted["type"], "result", "{weighted}");
+    assert_eq!(
+        session.overlay.predictions.lock().unwrap().stats().misses,
+        2
+    );
+
+    // Changing preferredFrames never collides.
+    let framed = ask(
+        &session,
+        "predict",
+        json!({"prefix": "kal", "preferredFrames": [{"affixIds": ["PL"]}]}),
+    );
+    assert_eq!(framed["type"], "result", "{framed}");
+    assert_eq!(
+        session.overlay.predictions.lock().unwrap().stats().misses,
+        3
+    );
+
+    // Changing costTable never collides.
+    let costed = ask(
+        &session,
+        "predict",
+        json!({
+            "prefix": "kal",
+            "maxEdits": 1,
+            "costTable": {
+                "schema": "pangloss.costTable",
+                "schemaVersion": 1,
+                "id": "ct-1",
+                "version": "1",
+                "source": "user",
+                "defaultCosts": {"sub": 0.5}
+            }
+        }),
+    );
+    assert_eq!(costed["type"], "result", "{costed}");
+    assert_eq!(
+        session.overlay.predictions.lock().unwrap().stats().misses,
+        4
+    );
+
+    // Open two documents; editing doc-a invalidates doc-a without contaminating doc-b or doc-free.
+    assert_eq!(
+        ask(
+            &session,
+            "documentStats",
+            json!({"documentId": "doc-a", "replace": "kalata kalata", "maxChecks": 0})
+        )["type"],
+        "result"
+    );
+    assert_eq!(
+        ask(
+            &session,
+            "documentStats",
+            json!({"documentId": "doc-b", "replace": "kalain kalain", "maxChecks": 0})
+        )["type"],
+        "result"
+    );
+    let a1 = ask(
+        &session,
+        "predict",
+        json!({
+            "prefix": "kal",
+            "documentId": "doc-a",
+            "suggestWeights": {"docWordWeight": 5.0}
+        }),
+    );
+    let b1 = ask(
+        &session,
+        "predict",
+        json!({
+            "prefix": "kal",
+            "documentId": "doc-b",
+            "suggestWeights": {"docWordWeight": 5.0}
+        }),
+    );
+    assert_eq!(a1["candidates"][0]["word"], "kalata", "{a1}");
+    assert_eq!(b1["candidates"][0]["word"], "kalain", "{b1}");
+
+    // Bump doc-a word_version by replacing its text.
+    assert_eq!(
+        ask(
+            &session,
+            "documentStats",
+            json!({"documentId": "doc-a", "replace": "kalozu kalozu kalozu", "maxChecks": 0})
+        )["type"],
+        "result"
+    );
+    let a2 = ask(
+        &session,
+        "predict",
+        json!({
+            "prefix": "kal",
+            "documentId": "doc-a",
+            "suggestWeights": {"docWordWeight": 5.0}
+        }),
+    );
+    assert_eq!(a2["candidates"][0]["word"], "kalozu", "{a2}");
+    let hits_before_b2 = session.overlay.predictions.lock().unwrap().stats().hits;
+    let b2 = ask(
+        &session,
+        "predict",
+        json!({
+            "prefix": "kal",
+            "documentId": "doc-b",
+            "suggestWeights": {"docWordWeight": 5.0}
+        }),
+    );
+    assert_eq!(b2["candidates"][0]["word"], "kalain", "{b2}");
+    assert_eq!(
+        session.overlay.predictions.lock().unwrap().stats().hits,
+        hits_before_b2 + 1,
+        "editing doc-a must not evict doc-b"
+    );
+
+    // Adding a supplied root bumps lexicon revision and invalidates prior slot entries.
+    let (doc, ids) = supplied_doc(&session, &["kalo"]);
+    assert_eq!(
+        ask(&session, "lexicon", json!({"document": doc}))["type"],
+        "result"
+    );
+    let hits_before_rev = session.overlay.predictions.lock().unwrap().stats().hits;
+    let after_lex = ask(&session, "predict", json!({"prefix": "kal"}));
+    assert_eq!(after_lex["type"], "result", "{after_lex}");
+    assert_eq!(
+        session.overlay.predictions.lock().unwrap().stats().hits,
+        hits_before_rev,
+        "lexicon revision bump must miss old cached entry"
+    );
+    assert!(
+        after_lex["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["root"]["suppliedEntry"] == ids[0]),
+        "expected new supplied root after lexicon invalidation: {after_lex}"
+    );
+}
+
+#[test]
+fn predict_cap_reports_complete_true_and_protects_exact_supplied_stem_under_edit1() {
+    // Build a grammar with many official stems within edit distance 1 of `bap` (`baa`, `bab`, ..., `baz`).
+    let mut entries_xml = String::new();
+    for ch in 'a'..='p' {
+        entries_xml.push_str(&format!(
+            r#"<LexicalEntry id="e_{ch}" partOfSpeech="posN"><Allomorphs><Allomorph id="a_{ch}"><PhoneticShape>ba{ch}u</PhoneticShape></Allomorph></Allomorphs><Gloss>g{ch}</Gloss></LexicalEntry>"#
+        ));
+    }
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>QuotaEdit1</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="cdt">
+      <Name>CDT</Name>
+      <SegmentDefinitions>
+        {}
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <Strata>
+      <Stratum id="s0" characterDefinitionTable="cdt">
+        <Name>Main</Name>
+        <LexicalEntries>{entries_xml}</LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#,
+        ('a'..='z')
+            .map(|c| format!(
+                r#"<SegmentDefinition id="s_{c}"><Representations><Representation>{c}</Representation></Representations></SegmentDefinition>"#
+            ))
+            .collect::<Vec<_>>()
+            .join("")
+    );
+    let session = open_xml(&xml);
+    let (doc, ids) = supplied_doc(&session, &["baqu"]);
+    assert_eq!(
+        ask(&session, "lexicon", json!({"document": doc}))["type"],
+        "result"
+    );
+
+    // Under tight caps and maxEdits: 1, exact supplied `baqu` survives official edit-1 matches with complete: true.
+    let reply = ask(
+        &session,
+        "predict",
+        json!({
+            "prefix": "baq",
+            "maxEdits": 1,
+            "maxStems": 4,
+            "maxSynthesized": 4,
+            "maxCandidates": 4
+        }),
+    );
+    assert_eq!(reply["type"], "result", "{reply}");
+    assert_eq!(reply["complete"], true, "{reply}");
+    assert!(reply.get("stopReason").is_none(), "{reply}");
+    let cands = reply["candidates"].as_array().unwrap();
+    assert!(
+        cands
+            .iter()
+            .any(|c| c["word"] == "baqu" && c["root"]["suppliedEntry"] == ids[0]),
+        "exact supplied root baqu must survive official edit-1 competition: {cands:?}"
+    );
+}

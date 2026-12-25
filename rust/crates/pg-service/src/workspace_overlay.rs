@@ -186,6 +186,8 @@ pub(crate) struct WorkspaceOverlay {
     pub(crate) verdicts: Mutex<crate::verdict::VerdictCache>,
     /// Session-wide finished `suggest` answers cache.
     pub(crate) suggestions: Mutex<crate::suggest_cache::SuggestCache>,
+    /// Session-wide finished (`complete: true`) `predict` answers cache.
+    pub(crate) predictions: Mutex<crate::predict_cache::PredictCache>,
     /// A person's accepted and ignored words, replaced by `wordLists`. Never part of a verdict cache key: read after it.
     word_lists: RwLock<crate::held_word_lists::HeldWordLists>,
     /// Three-layer effective text policy (`default` -> `pgpack` -> `workspace`), replaced by `textPolicy`.
@@ -206,6 +208,7 @@ impl WorkspaceOverlay {
             slots,
             verdicts: Mutex::new(crate::verdict::VerdictCache::default()),
             suggestions: Mutex::new(crate::suggest_cache::SuggestCache::default()),
+            predictions: Mutex::new(crate::predict_cache::PredictCache::default()),
             word_lists: RwLock::default(),
             text_policy: RwLock::default(),
             documents: Mutex::new(crate::morpheme_stats::Documents::default()),
@@ -250,6 +253,10 @@ impl WorkspaceOverlay {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .set_limits(profile.suggest_cache_limits());
+        self.predictions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_limits(profile.predict_cache_limits());
     }
 
     pub(crate) fn set_document_stats_limits(

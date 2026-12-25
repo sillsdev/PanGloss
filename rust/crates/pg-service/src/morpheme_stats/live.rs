@@ -313,6 +313,7 @@ pub struct DocumentCounts {
     words: HashMap<Box<str>, Entry>,
     words_bytes: usize,
     word_version: u64,
+    shape_version: u64,
     cached_word_counts: Option<(u64, Arc<SurfaceWordCounts>)>,
     shape: ShapeCounts,
     totals: Totals,
@@ -331,6 +332,7 @@ impl DocumentCounts {
             words: HashMap::new(),
             words_bytes: 0,
             word_version: 0,
+            shape_version: 0,
             cached_word_counts: None,
             shape: ShapeCounts::new(),
             totals: Totals::default(),
@@ -345,6 +347,10 @@ impl DocumentCounts {
     fn bump_word_version(&mut self) {
         self.word_version = self.word_version.wrapping_add(1);
         self.cached_word_counts = None;
+    }
+
+    fn bump_shape_version(&mut self) {
+        self.shape_version = self.shape_version.wrapping_add(1);
     }
 
     /// Lazily builds and caches the NFC surface-word count snapshot for the current `word_version` (`None` when empty).
@@ -486,6 +492,7 @@ impl DocumentCounts {
         self.words.shrink_to_fit();
         self.words_bytes = 0;
         self.shape = ShapeCounts::new();
+        self.bump_shape_version();
         self.totals = Totals::default();
         self.revision = revision;
         self.pending_types = 0;
@@ -499,6 +506,7 @@ impl DocumentCounts {
             return;
         }
         self.shape = ShapeCounts::new();
+        self.bump_shape_version();
         self.totals.parsed_types = 0;
         self.totals.unparsed_types = 0;
         self.totals.incomplete_types = 0;
@@ -559,6 +567,7 @@ impl DocumentCounts {
             Record::Parsed(data) => {
                 self.totals.parsed_types -= 1;
                 data.uncredit_from(&mut self.shape)?;
+                self.bump_shape_version();
             }
         }
         if self.words.is_empty() {
@@ -599,6 +608,7 @@ impl DocumentCounts {
             Record::Parsed(data) => {
                 self.totals.parsed_types += 1;
                 data.credit_to(&mut self.shape);
+                self.bump_shape_version();
             }
         }
         self.totals.types += 1;
@@ -663,6 +673,7 @@ impl DocumentCounts {
             Record::Parsed(data) => {
                 self.totals.parsed_types += 1;
                 data.credit_to(&mut self.shape);
+                self.bump_shape_version();
             }
         }
         self.words_bytes += extra_entry;
@@ -675,8 +686,8 @@ impl DocumentCounts {
 pub(crate) struct RankSnapshot {
     pub(crate) slot_idx: usize,
     pub(crate) coverage: CoverageState,
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) word_version: u64,
+    pub(crate) shape_version: u64,
     pub(crate) live_shape: Option<LiveShape>,
     pub(crate) word_counts: Option<Arc<SurfaceWordCounts>>,
     pub(crate) has_parsed: bool,
@@ -738,6 +749,13 @@ impl Documents {
     /// Grammar slot owning an open `doc_id`, if any.
     pub(crate) fn owner_of(&self, doc_id: &str) -> Option<usize> {
         self.docs.get(doc_id).map(|d| d.slot_idx)
+    }
+
+    /// `(slot_idx, word_version, shape_version)` for an open `doc_id` without materializing snapshots.
+    pub(crate) fn doc_state(&self, doc_id: &str) -> Option<(usize, u64, u64)> {
+        self.docs
+            .get(doc_id)
+            .map(|d| (d.slot_idx, d.word_version, d.shape_version))
     }
 
     fn check_owner(&self, doc_id: &str, slot_idx: usize) -> Result<(), LiveError> {
@@ -867,6 +885,7 @@ impl Documents {
             })?;
         let slot_idx = doc.slot_idx;
         let word_version = doc.word_version;
+        let shape_version = doc.shape_version;
         let coverage =
             if doc.revision() != &current_rev || doc.coverage().state == CoverageState::Partial {
                 CoverageState::Partial
@@ -884,6 +903,7 @@ impl Documents {
                 slot_idx,
                 coverage,
                 word_version,
+                shape_version,
                 live_shape: None,
                 word_counts,
                 has_parsed,
@@ -897,6 +917,7 @@ impl Documents {
             slot_idx,
             coverage,
             word_version,
+            shape_version,
             live_shape: Some(LiveShape::new(&inventory.shape, shape)),
             word_counts,
             has_parsed,

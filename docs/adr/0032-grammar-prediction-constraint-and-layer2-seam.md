@@ -42,7 +42,7 @@ models or apps integrate the APIs:
 4. **Bounded top-K `predict` and conditional caching.** `predict` intentionally stops at
    caller-bounded caps (`maxStems`, `maxSynthesized`, `maxCandidates`) and reports
    `complete: true` for normal caps, reserving `complete: false` strictly for `work_limit`,
-   `timeout`, or `cancelled` aborts. Target p95 latency is `<= 15 ms` native (`<= 30 ms` WASM).
+   `deadline`, or `cancelled` aborts. Target p95 latency is `<= 15 ms` native (`<= 30 ms` WASM).
    A `PredictCache` is added only if real-pack profiling requires it.
 5. **Single-vector `weights/default.toml`.** Once verified end-to-end in Rust on real packs,
    `weights/default.toml` uses one transparent weight vector with no hidden conditional fallback

@@ -37,11 +37,11 @@ impl EngineTarget {
 
 /// Named resource preset balancing memory footprint against CPU throughput across parser, cascade screen, and live document stats.
 ///
-/// | Profile | `word_mem_cap` | `capture_cap` | Cascade `BuildLimits::bytes` | `DocumentStatsLimits` (native / `wasm32`, `max_docs`) | Verdict cache (entries / bytes) | Suggest cache (entries / bytes) |
-/// |---|---|---|---|---|---|---|
-/// | `low-memory` | 32 MiB | 64 MiB | 512 MiB | 2 MiB / 1 MiB, 4 | 32,768 / 8 MiB | 4,096 / 4 MiB |
-/// | `balanced` (default) | 100 MiB | 256 MiB | 4096 MiB (4 GiB) | 8 MiB / 4 MiB, 8 | 131,072 / 32 MiB | 16,384 / 16 MiB |
-/// | `throughput` | 256 MiB | 512 MiB | 8192 MiB (8 GiB) | 32 MiB / 8 MiB, 16 | 262,144 / 64 MiB | 65,536 / 64 MiB |
+/// | Profile | `word_mem_cap` | `capture_cap` | Cascade `BuildLimits::bytes` | `DocumentStatsLimits` (native / `wasm32`, `max_docs`) | Verdict cache (entries / bytes) | Suggest cache (entries / bytes) | Predict cache (entries / bytes) |
+/// |---|---|---|---|---|---|---|---|
+/// | `low-memory` | 32 MiB | 64 MiB | 512 MiB | 2 MiB / 1 MiB, 4 | 32,768 / 8 MiB | 4,096 / 4 MiB | 1,024 / 2 MiB |
+/// | `balanced` (default) | 100 MiB | 256 MiB | 4096 MiB (4 GiB) | 8 MiB / 4 MiB, 8 | 131,072 / 32 MiB | 16,384 / 16 MiB | 4,096 / 8 MiB |
+/// | `throughput` | 256 MiB | 512 MiB | 8192 MiB (8 GiB) | 32 MiB / 8 MiB, 16 | 262,144 / 64 MiB | 65,536 / 64 MiB | 16,384 / 32 MiB |
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -171,6 +171,20 @@ impl ResourceProfile {
         }
     }
 
+    /// Predict answer cache entry and byte caps for `self`.
+    ///
+    /// [`ResourceProfile::Balanced`] matches `predict_cache` defaults.
+    pub const fn predict_cache_limits(&self) -> CacheLimits {
+        match self {
+            Self::LowMemory => CacheLimits::new(1_024, 2 * MIB),
+            Self::Balanced => CacheLimits::new(
+                crate::predict_cache::MAX_ENTRIES,
+                crate::predict_cache::MAX_BYTES,
+            ),
+            Self::Throughput => CacheLimits::new(16_384, 32 * MIB),
+        }
+    }
+
     /// Untrusted `.pgpack` container and decompression limits for `self`.
     pub const fn untrusted_pack_limits(self) -> pg_pack::PackLimits {
         match self {
@@ -245,6 +259,13 @@ mod tests {
                 crate::suggest_cache::MAX_BYTES
             )
         );
+        assert_eq!(
+            profile.predict_cache_limits(),
+            CacheLimits::new(
+                crate::predict_cache::MAX_ENTRIES,
+                crate::predict_cache::MAX_BYTES
+            )
+        );
         assert_eq!(profile.screen_build_bytes(), 4096 * CASCADE_MIB);
         assert_eq!(profile.screen_query_table_bytes(), 256 * MIB);
         assert_eq!(
@@ -310,6 +331,12 @@ mod tests {
         let s_hi = hi.suggest_cache_limits();
         assert!(s_low.max_entries <= s_bal.max_entries && s_bal.max_entries <= s_hi.max_entries);
         assert!(s_low.max_bytes <= s_bal.max_bytes && s_bal.max_bytes <= s_hi.max_bytes);
+
+        let p_low = low.predict_cache_limits();
+        let p_bal = bal.predict_cache_limits();
+        let p_hi = hi.predict_cache_limits();
+        assert!(p_low.max_entries <= p_bal.max_entries && p_bal.max_entries <= p_hi.max_entries);
+        assert!(p_low.max_bytes <= p_bal.max_bytes && p_bal.max_bytes <= p_hi.max_bytes);
 
         let pack_low = low.untrusted_pack_limits();
         let pack_bal = bal.untrusted_pack_limits();
