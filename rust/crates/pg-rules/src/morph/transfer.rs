@@ -314,12 +314,22 @@ fn copied_group_positions(
         .collect()
 }
 
-fn transfer_children(source: &Word, group: &MorphGroup, host_order: u32) -> Vec<MorphRecord> {
+fn transfer_children(
+    source: &Word,
+    group: &MorphGroup,
+    host_order: u32,
+    occurrence_offset: u16,
+    application_offset: u8,
+) -> Vec<MorphRecord> {
     source.morphs[group.children.clone()]
         .iter()
         .cloned()
         .map(|mut child| {
             child.order = host_order;
+            child.observation_occurrence = child
+                .observation_occurrence
+                .saturating_add(occurrence_offset);
+            child.application = child.application.saturating_add(application_offset);
             child.status = MorphStatus::SubsumedChild;
             child
         })
@@ -359,24 +369,31 @@ fn append_source_groups(
         let input = &source.word.morphs[group.host];
         let mut positions =
             copied_group_positions(out, source.layout, group_index, source.head_source);
-        // A top-level childless morph whose only node a zero-width rule took has no owned node now, so it is re-marked over its old range, as C# `SynthesisCompoundingRule` does (Machine #500, PanGloss#1242).
-        if positions.is_empty()
-            && source.head_source
-            && some_group_kept_a_node
-            && input.status == MorphStatus::Real
-            && group.children.is_empty()
-        {
+        let mut remarked = false;
+        // Re-mark displaced morphs over their old range: childless `Real` on heads (Machine #500, PanGloss#1242), plus `Floating`/`SubsumedFirst` and child-bearing hosts on non-heads (#1675).
+        let can_remark = if source.head_source {
+            input.status == MorphStatus::Real && group.children.is_empty()
+        } else {
+            matches!(
+                input.status,
+                MorphStatus::Real | MorphStatus::Floating | MorphStatus::SubsumedFirst
+            )
+        };
+        if positions.is_empty() && some_group_kept_a_node && can_remark {
             let range = source.layout.groups[group_index].range;
             positions = out
                 .iter()
                 .enumerate()
-                .filter_map(|(position, node)| match node.origin {
-                    Origin::Head(old) if (range.0..=range.1).contains(&(old as u32)) => {
+                .filter_map(|(position, node)| match (source.head_source, node.origin) {
+                    (true, Origin::Head(old)) | (false, Origin::NonHead(old))
+                        if (range.0..=range.1).contains(&(old as u32)) =>
+                    {
                         Some(position as u32)
                     }
                     _ => None,
                 })
                 .collect();
+            remarked = !positions.is_empty();
         }
         let runs = morph_runs(&positions);
         if !runs.is_empty() {
@@ -393,34 +410,62 @@ fn append_source_groups(
                     .observation_occurrence
                     .saturating_add(source.occurrence_offset);
                 record.application = record.application.saturating_add(source.application_offset);
-                record.status = MorphStatus::Real;
+                // Keep a displaced non-Real non-head morph floating so it does not claim node ownership later.
+                record.status =
+                    if remarked && !source.head_source && input.status != MorphStatus::Real {
+                        MorphStatus::Floating
+                    } else {
+                        MorphStatus::Real
+                    };
                 let children = if run_index == primary && source.transfer_descendants {
-                    transfer_children(source.word, group, start)
+                    transfer_children(
+                        source.word,
+                        group,
+                        start,
+                        source.occurrence_offset,
+                        source.application_offset,
+                    )
                 } else {
                     Vec::new()
                 };
                 let id =
                     add_pending_group(pending, record, (start, start + len - 1), children, false);
-                for position in start..start + len {
-                    output_owners[position as usize] = Some(id);
+                if source.head_source || !remarked {
+                    for position in start..start + len {
+                        output_owners[position as usize] = Some(id);
+                    }
                 }
             }
         } else if source.head_source && !marked_allomorphs.contains(&input.allomorph) {
             if let Some(host) = new_host {
                 let host_order = pending[host].range.0;
                 let mut children = if source.transfer_descendants {
-                    transfer_children(source.word, group, host_order)
+                    transfer_children(
+                        source.word,
+                        group,
+                        host_order,
+                        source.occurrence_offset,
+                        source.application_offset,
+                    )
                 } else {
                     Vec::new()
                 };
                 let mut record = input.clone();
                 record.order = host_order;
+                record.observation_occurrence = record
+                    .observation_occurrence
+                    .saturating_add(source.occurrence_offset);
+                record.application = record.application.saturating_add(source.application_offset);
                 record.status = MorphStatus::SubsumedChild;
                 children.push(record);
                 pending[host].children.extend(children);
             } else if source.first_fallback && !out.is_empty() {
                 let mut record = input.clone();
                 record.order = 0;
+                record.observation_occurrence = record
+                    .observation_occurrence
+                    .saturating_add(source.occurrence_offset);
+                record.application = record.application.saturating_add(source.application_offset);
                 record.status = MorphStatus::SubsumedFirst;
                 let id = add_pending_group(pending, record, (0, 0), Vec::new(), true);
                 output_owners[0] = Some(id);
@@ -522,8 +567,8 @@ pub(super) fn attribute_morphs(
                 layout,
                 head_source: false,
                 first_fallback: false,
-                transfer_descendants: false,
-                remark_zero_width: false,
+                transfer_descendants: true,
+                remark_zero_width: true,
                 occurrence_offset: next_occurrence,
                 application_offset: next_application,
             },

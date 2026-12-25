@@ -614,3 +614,369 @@ fn an_affixed_first_member_is_read_through_a_deleted_segment() {
         }
     }
 }
+
+/// Grammar for #1675 with true zero-width affixes (no `^0`), substituting `DSUB` (`a` -> `x`), and optional `snGen` stem-name gating on `a`.
+#[allow(clippy::too_many_arguments)]
+fn non_head_null_affix_xml(
+    cr_attrs: &str,
+    head_first: bool,
+    extra_rules: &str,
+    derive_rules: &str,
+    template_slots: &str,
+    stem_name_on_a: bool,
+    aff0_case: Option<&str>,
+    dsub_case: Option<&str>,
+    head_case: Option<&str>,
+) -> String {
+    let output_order = if head_first {
+        r#"<CopyFromInput index="h0" /><InsertSegments><PhoneticShape>-</PhoneticShape></InsertSegments><CopyFromInput index="n0" />"#
+    } else {
+        r#"<CopyFromInput index="n0" /><InsertSegments><PhoneticShape>-</PhoneticShape></InsertSegments><CopyFromInput index="h0" />"#
+    };
+    let head_feat_decl = r#"<HeadFeatures><SymbolicFeature id="featCase"><Name>case</Name><Symbols><Symbol id="symNom">nom</Symbol><Symbol id="symGen">gen</Symbol></Symbols></SymbolicFeature></HeadFeatures>"#;
+    let stem_names = if stem_name_on_a {
+        r#"<StemNames><StemName id="snGen" partsOfSpeech="posN"><Name>gen</Name><Regions><Region><AssignedHeadFeatures><FeatureValue feature="featCase" symbolValues="symGen" /></AssignedHeadFeatures></Region></Regions></StemName></StemNames>"#
+    } else {
+        ""
+    };
+    let out_case = |c: Option<&str>| match c {
+        Some(sym) => format!(
+            r#"<OutputHeadFeatures><FeatureValue feature="featCase" symbolValues="{sym}" /></OutputHeadFeatures>"#
+        ),
+        None => String::new(),
+    };
+    let entry_case = |c: Option<&str>| match c {
+        Some(sym) => format!(
+            r#"<AssignedHeadFeatures><FeatureValue feature="featCase" symbolValues="{sym}" /></AssignedHeadFeatures>"#
+        ),
+        None => String::new(),
+    };
+    let allo_sn = if stem_name_on_a {
+        r#" stemName="snGen""#
+    } else {
+        ""
+    };
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+  <Language>
+    <Name>NonHeadNullAffix1675</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+    {head_feat_decl}
+    {stem_names}
+    <CharacterDefinitionTable id="table1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="csep"><Representations><Representation>-</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="ca"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cb"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="ct"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cp"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cx"><Representations><Representation>x</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cq"><Representations><Representation>q</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="table1" morphologicalRuleOrder="unordered" morphologicalRules="{derive_rules}cr1">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <CompoundingRule id="cr1" {cr_attrs} headPartsOfSpeech="posN" nonHeadPartsOfSpeech="posN" outputPartOfSpeech="posN">
+            <Name>NN</Name>
+            <CompoundingSubrules>
+              <CompoundingSubrule>
+                <HeadMorphologicalInput><PhoneticSequence id="h0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+                <NonHeadMorphologicalInput><PhoneticSequence id="n0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+                <MorphologicalOutput>{output_order}</MorphologicalOutput>
+              </CompoundingSubrule>
+            </CompoundingSubrules>
+          </CompoundingRule>
+          <MorphologicalRule id="rAff0" requiredPartsOfSpeech="posN" outputPartOfSpeech="posN">
+            <Name>rAff0</Name>
+            {aff0_out}
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="s_aff0">
+                <MorphologicalInput><PhoneticSequence id="st_aff0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="st_aff0" /></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>AFF0</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="rDaff0" requiredPartsOfSpeech="posN" outputPartOfSpeech="posN">
+            <Name>rDaff0</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="s_daff0">
+                <MorphologicalInput><PhoneticSequence id="st_daff0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="st_daff0" /></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>DAFF0</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="rDsub" requiredPartsOfSpeech="posN" outputPartOfSpeech="posN">
+            <Name>rDsub</Name>
+            {dsub_out}
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="s_dsub">
+                <MorphologicalInput><PhoneticSequence id="st_dsub"><Segment segment="ca" /></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>x</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>DSUB</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="rDummy" requiredPartsOfSpeech="posN" outputPartOfSpeech="posN">
+            <Name>rDummy</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="s_dummy">
+                <MorphologicalInput><PhoneticSequence id="st_dummy"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="st_dummy" /><InsertSegments><PhoneticShape>q</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>DUM</MorphemeId>
+          </MorphologicalRule>
+          {extra_rules}
+        </MorphologicalRuleDefinitions>
+        <AffixTemplates>
+          {final_template}
+          {template_slots}
+        </AffixTemplates>
+        <LexicalEntries>
+          <LexicalEntry id="ea" partOfSpeech="posN">
+            {a_feat}
+            <Allomorphs><Allomorph id="aa"{allo_sn}><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>A</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="eab" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="aab"><PhoneticShape>ab</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>AB</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="etap" partOfSpeech="posN">
+            {tap_feat}
+            <Allomorphs><Allomorph id="atap"><PhoneticShape>tap</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>TAP</MorphemeId>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#,
+        aff0_out = out_case(aff0_case),
+        dsub_out = out_case(dsub_case),
+        a_feat = if stem_name_on_a {
+            entry_case(Some("symNom"))
+        } else {
+            String::new()
+        },
+        tap_feat = entry_case(head_case),
+        final_template = if template_slots.is_empty() {
+            ""
+        } else {
+            r#"<AffixTemplate requiredPartsOfSpeech="posN"><Name>Main</Name><Slot morphologicalRules="rDummy" optional="true"><Name>Opt</Name></Slot></AffixTemplate>"#
+        },
+    )
+}
+
+#[test]
+fn a_one_segment_non_head_with_a_true_zero_width_affix_keeps_its_root() {
+    let tmpl = r#"<AffixTemplate requiredPartsOfSpeech="posN" final="false"><Name>Cmp</Name><Slot morphologicalRules="rAff0" optional="true"><Name>Z</Name></Slot></AffixTemplate>"#;
+    // inflectBeforeCompounding, non-head first.
+    let g = load(&non_head_null_affix_xml(
+        INFLECT, false, "", "", tmpl, false, None, None, None,
+    ))
+    .expect("load");
+    let m = morpher(g);
+    let out = m.parse_word_opts("a-tap", &ParseOptions::default());
+    let ids: Vec<String> = out.analyses.iter().map(|a| a.0.clone()).collect();
+    assert!(
+        ids.contains(&"A+AFF0+TAP".to_string()),
+        "got {ids:?} (invalid_shape={}, capped={})",
+        out.invalid_shape,
+        out.capped
+    );
+    assert!(
+        !ids.iter().any(|id| id == "AFF0+TAP"),
+        "non-head root A must not be dropped: {ids:?}"
+    );
+
+    // deriveBeforeCompounding, non-head first.
+    let g = load(&non_head_null_affix_xml(
+        DERIVE, false, "", "rDaff0 ", "", false, None, None, None,
+    ))
+    .expect("load");
+    let ids = readings(&morpher(g), "a-tap");
+    assert!(ids.contains(&"A+DAFF0+TAP".to_string()), "got {ids:?}");
+    assert!(
+        !ids.iter().any(|id| id == "DAFF0+TAP"),
+        "non-head root A must not be dropped: {ids:?}"
+    );
+
+    // Head-first order places non-head root and its null affix after the head.
+    let g = load(&non_head_null_affix_xml(
+        INFLECT, true, "", "", tmpl, false, None, None, None,
+    ))
+    .expect("load");
+    let ids = readings(&morpher(g), "tap-a");
+    assert!(ids.contains(&"TAP+A+AFF0".to_string()), "got {ids:?}");
+    assert!(
+        !ids.iter().any(|id| id == "TAP+AFF0"),
+        "non-head root A must not be dropped: {ids:?}"
+    );
+}
+
+#[test]
+fn a_non_head_with_two_zero_width_affixes_keeps_its_root_and_both_affixes() {
+    let tmpl = r#"<AffixTemplate requiredPartsOfSpeech="posN" final="false"><Name>Cmp</Name><Slot morphologicalRules="rAff0" optional="true"><Name>Z1</Name></Slot></AffixTemplate>"#;
+    let g = load(&non_head_null_affix_xml(
+        &format!("{INFLECT} {DERIVE}"),
+        false,
+        "",
+        "rDaff0 ",
+        tmpl,
+        false,
+        None,
+        None,
+        None,
+    ))
+    .expect("load");
+    let m = morpher(g);
+
+    let ab_ids = readings(&m, "ab-tap");
+    assert!(
+        ab_ids.contains(&"AB+AFF0+DAFF0+TAP".to_string())
+            || ab_ids.contains(&"AB+DAFF0+AFF0+TAP".to_string()),
+        "2-seg non-head with two null affixes dropped one: {ab_ids:?}"
+    );
+
+    // 1-seg non-head with two stacked zero-width affixes keeps root and both affixes.
+    let a_ids = readings(&m, "a-tap");
+    assert!(
+        !a_ids.iter().any(|id| !id.split('+').any(|p| p == "A")),
+        "a-tap dropped root A: {a_ids:?}"
+    );
+    assert!(
+        a_ids.contains(&"A+AFF0+DAFF0+TAP".to_string())
+            || a_ids.contains(&"A+DAFF0+AFF0+TAP".to_string()),
+        "1-seg non-head with two null affixes dropped one: {a_ids:?}"
+    );
+}
+
+#[test]
+fn a_non_head_root_under_a_substituting_affix_keeps_its_root() {
+    let g = load(&non_head_null_affix_xml(
+        DERIVE, false, "", "rDsub ", "", false, None, None, None,
+    ))
+    .expect("load");
+    let ids = readings(&morpher(g), "x-tap");
+    assert!(ids.contains(&"A+DSUB+TAP".to_string()), "got {ids:?}");
+    assert!(
+        !ids.iter().any(|id| id == "DSUB+TAP"),
+        "subsumed non-head root A must not be dropped: {ids:?}"
+    );
+
+    // Head-first order keeps A+DSUB after TAP.
+    let g = load(&non_head_null_affix_xml(
+        DERIVE, true, "", "rDsub ", "", false, None, None, None,
+    ))
+    .expect("load");
+    let ids = readings(&morpher(g), "tap-x");
+    assert!(ids.contains(&"TAP+A+DSUB".to_string()), "got {ids:?}");
+
+    // Substituting affix followed by a true zero-width affix keeps root A, DSUB, and AFF0.
+    let tmpl = r#"<AffixTemplate requiredPartsOfSpeech="posN" final="false"><Name>Cmp</Name><Slot morphologicalRules="rAff0" optional="true"><Name>Z</Name></Slot></AffixTemplate>"#;
+    let g = load(&non_head_null_affix_xml(
+        &format!("{INFLECT} {DERIVE}"),
+        false,
+        "",
+        "rDsub ",
+        tmpl,
+        false,
+        None,
+        None,
+        None,
+    ))
+    .expect("load");
+    let ids = readings(&morpher(g), "x-tap");
+    assert!(
+        ids.contains(&"A+DSUB+AFF0+TAP".to_string()),
+        "DSUB + zero-width affix on non-head must keep A, DSUB, and AFF0: {ids:?}"
+    );
+}
+
+#[test]
+fn a_non_head_root_with_a_null_or_substituting_affix_still_answers_to_its_stem_name() {
+    let tmpl = r#"<AffixTemplate requiredPartsOfSpeech="posN" final="false"><Name>Cmp</Name><Slot morphologicalRules="rAff0"><Name>Z</Name></Slot></AffixTemplate>"#;
+    // Non-head root `a` requires symGen, head `tap` has symGen, AFF0 keeps symNom -> must be rejected.
+    let bad = load(&non_head_null_affix_xml(
+        INFLECT,
+        false,
+        "",
+        "",
+        tmpl,
+        true,
+        Some("symNom"),
+        None,
+        Some("symGen"),
+    ))
+    .expect("load");
+    let bad_ids = readings(&morpher(bad), "a-tap");
+    assert!(
+        !bad_ids.iter().any(|id| id.contains("AFF0")),
+        "invalid non-head root with null affix bypassed stem-name check: {bad_ids:?}"
+    );
+
+    // Same grammar, but AFF0 supplies symGen while head `tap` stays symNom -> must be accepted.
+    let good = load(&non_head_null_affix_xml(
+        INFLECT,
+        false,
+        "",
+        "",
+        tmpl,
+        true,
+        Some("symGen"),
+        None,
+        Some("symNom"),
+    ))
+    .expect("load");
+    let good_ids = readings(&morpher(good), "a-tap");
+    assert!(
+        good_ids.contains(&"A+AFF0+TAP".to_string()),
+        "valid non-head root with null affix should pass stem-name check: {good_ids:?}"
+    );
+
+    // Subsumed non-head root `a` under DSUB must read its member's features (application_offset), not the head's.
+    let bad_sub = load(&non_head_null_affix_xml(
+        DERIVE,
+        false,
+        "",
+        "rDsub ",
+        "",
+        true,
+        None,
+        Some("symNom"),
+        Some("symGen"),
+    ))
+    .expect("load");
+    let bad_sub_ids = readings(&morpher(bad_sub), "x-tap");
+    assert!(
+        !bad_sub_ids.iter().any(|id| id.contains("DSUB")),
+        "invalid subsumed non-head root bypassed stem-name check: {bad_sub_ids:?}"
+    );
+
+    let good_sub = load(&non_head_null_affix_xml(
+        DERIVE,
+        false,
+        "",
+        "rDsub ",
+        "",
+        true,
+        None,
+        Some("symGen"),
+        Some("symNom"),
+    ))
+    .expect("load");
+    let good_sub_ids = readings(&morpher(good_sub), "x-tap");
+    assert!(
+        good_sub_ids.contains(&"A+DSUB+TAP".to_string()),
+        "valid subsumed non-head root should pass stem-name check: {good_sub_ids:?}"
+    );
+}
