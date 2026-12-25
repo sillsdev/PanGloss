@@ -307,11 +307,48 @@ fn affix_mpr(a: &AffixAllomorphDef, feature: MprId) -> bool {
         || a.out_mpr.contains(feature)
 }
 
-/// Whether a compounding rule's non-head requirement names `feat`, so deleting it widens the rule's non-head set unseen by the Baseline.
+/// Whether a compounding rule's non-head requirement (or an allowed affix rule of a flagged
+/// compounding rule) names `feat`, so deleting it widens the rule's non-head set unseen by the
+/// Baseline.
+#[cfg(test)]
+pub(crate) fn non_head_names(g: &Grammar, feat: FeatId) -> bool {
+    non_head_names_inner(g, feat)
+}
+
+#[cfg(not(test))]
 pub(super) fn non_head_names(g: &Grammar, feat: FeatId) -> bool {
-    g.mrules.iter().any(|r| {
-        matches!(r, MorphRuleDef::Compounding(c)
-            if mentions(g.fs_interner.get(c.non_head_required_syn_fs), feat))
+    non_head_names_inner(g, feat)
+}
+
+fn non_head_names_inner(g: &Grammar, feat: FeatId) -> bool {
+    g.mrules.iter().enumerate().any(|(i, r)| {
+        let MorphRuleDef::Compounding(c) = r else {
+            return false;
+        };
+        if mentions(g.fs_interner.get(c.non_head_required_syn_fs), feat) {
+            return true;
+        }
+        if !c.inflect_before_compounding && !c.derive_before_compounding {
+            return false;
+        }
+        super::super::lex::strata_listing(g, pg_grammar::model::MRuleId(i as u32))
+            .into_iter()
+            .any(|si| {
+                pg_rules::morph::affixed_non_head::allowed_rule_ids(
+                    g,
+                    c,
+                    pg_grammar::model::StratumId(si as u8),
+                )
+                .into_iter()
+                .any(|aff_id| {
+                    matches!(
+                        &g.mrules[aff_id.0 as usize],
+                        MorphRuleDef::AffixProcess(def)
+                            if mentions(g.fs_interner.get(def.required_syn_fs), feat)
+                                || mentions(g.fs_interner.get(def.out_syn_fs), feat)
+                    )
+                })
+            })
     })
 }
 

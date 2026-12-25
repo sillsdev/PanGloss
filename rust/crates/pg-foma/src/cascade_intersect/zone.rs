@@ -252,14 +252,64 @@ pub struct Alt {
     pub nonhead: Option<NhBlock>,
 }
 
+/// Allowed affix choices for a compounding rule whose `inflectBeforeCompounding` or
+/// `deriveBeforeCompounding` option is set, emitted as factored `P_{<=2} · T_nh · S_{<=2}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AffixedNh {
+    pub pre_edges: Vec<(MRuleId, Vec<u32>)>,
+    pub suf_edges: Vec<(MRuleId, Vec<u32>)>,
+    pub pre_redups: Vec<(MRuleId, Vec<Piece>)>,
+    pub suf_redups: Vec<(MRuleId, Vec<Piece>)>,
+    pub null_rules: Vec<MRuleId>,
+    pub units: std::sync::Arc<[u32]>,
+}
+
 /// A block `before · NH · after` written on one side of the stem; `NH` is one of `lexicon`, the
-/// entries HermitCrab can take as this rule's non-head (`lex::non_head_sets`).
+/// entries HermitCrab can take as this rule's non-head (`lex::non_head_sets`), optionally wrapped
+/// by [`AffixedNh`] when the compounding rule enables a before-compounding option.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NhBlock {
     pub prefix: bool,
     pub before: Vec<u32>,
     pub after: Vec<u32>,
     pub lexicon: std::sync::Arc<NhLexicon>,
+    pub affixed: Option<std::sync::Arc<AffixedNh>>,
+}
+
+/// Planted faults for affixed non-head mutation tests; each must turn a test red.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(test)]
+pub(crate) enum AffixedFault {
+    /// Enforce `p + s <= 2` instead of independent `p <= 2` and `s <= 2` (breaks 2-circumfix).
+    SumCapTwo,
+    /// Cap `P` and `S` depth to 1 instead of 2.
+    DepthOne,
+    /// Filter `non_head_sets` using bare `non_head_required_syn_fs` instead of backward closure.
+    BareSynFsFilter,
+    /// Omit `Tag::rule(affix_id)` on `P`/`S` and null self-loop arcs.
+    DropAffixTag,
+    /// Omit `Tag::nonhead(ei)` in `query::narrow_null_rules`.
+    NarrowNullNoNonHead,
+    /// Omit the `affixed` pointer from `TrieCache` keys.
+    TrieCacheAlias,
+    /// Admit only `own == stratum` instead of `own <= stratum`.
+    OwnStratumEq,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static AFFIXED_FAULT: std::cell::Cell<Option<AffixedFault>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn affixed_fault(f: AffixedFault) -> bool {
+    AFFIXED_FAULT.with(|c| c.get()) == Some(f)
+}
+
+#[cfg(not(test))]
+#[allow(dead_code)]
+pub(crate) fn affixed_fault(_: ()) -> bool {
+    false
 }
 
 /// Every `(entry, token string)` of the lexicon's allomorphs: what a non-head can be.
@@ -448,8 +498,68 @@ impl Skel {
         out
     }
 
+    /// Emits `tokens` from `from` to `to`, tagging the first arc and duplicating boundary tokens with same-tagged `Eps/Eps` skip edges.
+    fn path_opt_skip(
+        &mut self,
+        from: usize,
+        to: usize,
+        tokens: &[u32],
+        tag: Option<Tag>,
+        boundaries: &[u32],
+    ) {
+        let mut cur = from;
+        for (k, &t) in tokens.iter().enumerate() {
+            let last = k + 1 == tokens.len();
+            let next = if last { to } else { self.state(false) };
+            let tag_buf = [tag.unwrap_or(Tag(0))];
+            let tags: &[Tag] = if k == 0 && tag.is_some() {
+                &tag_buf
+            } else {
+                &[]
+            };
+            self.arc(cur, Input::Eps, Output::Tok(t), next, tags);
+            if boundaries.contains(&t) {
+                self.arc(cur, Input::Eps, Output::Eps, next, tags);
+            }
+            cur = next;
+        }
+    }
+
+    /// Writes `pieces` (never empty) from `from` to `to`, duplicating boundary tokens with `Eps/Eps` skip edges.
+    fn block_opt_skip(
+        &mut self,
+        from: usize,
+        to: usize,
+        pieces: &[Piece],
+        tag: Option<Tag>,
+        units: &[u32],
+        boundaries: &[u32],
+    ) {
+        let mut cur = self.state(false);
+        let tag_buf = [tag.unwrap_or(Tag(0))];
+        let tags: &[Tag] = if tag.is_some() { &tag_buf } else { &[] };
+        self.arc(from, Input::Eps, Output::Eps, cur, tags);
+        for (i, p) in pieces.iter().enumerate() {
+            let next = if i + 1 == pieces.len() {
+                to
+            } else {
+                self.state(false)
+            };
+            match p {
+                Piece::Tok(t) => self.path_opt_skip(cur, next, t, None, boundaries),
+                Piece::Free(bound) => self.free_copy(cur, next, *bound, units, boundaries),
+            }
+            cur = next;
+        }
+    }
+
     /// A lexicon trie copy ending at `exit` (entries end in a `nonhead` arc); its root.
     fn trie(&mut self, lexicon: &NhLexicon, exit: usize) -> usize {
+        self.trie_opt_skip(lexicon, exit, &[])
+    }
+
+    /// A lexicon trie copy with optional parallel `Eps/Eps` skip edges on boundary tokens.
+    fn trie_opt_skip(&mut self, lexicon: &NhLexicon, exit: usize, boundaries: &[u32]) -> usize {
         let root = self.state(false);
         let mut children: std::collections::HashMap<(usize, u32), usize> = Default::default();
         let mut ends = std::collections::HashSet::new();
@@ -461,6 +571,9 @@ impl Skel {
                     None => {
                         let n = self.state(false);
                         self.arc(at, Input::Eps, Output::Tok(t), n, &[]);
+                        if boundaries.contains(&t) {
+                            self.arc(at, Input::Eps, Output::Eps, n, &[]);
+                        }
                         children.insert((at, t), n);
                         n
                     }
@@ -474,41 +587,261 @@ impl Skel {
     }
 }
 
-/// Trie copies already placed in a zone, by `(after, to, candidate set)`; the root of each.
-type TrieCache = std::collections::HashMap<(Vec<u32>, usize, usize), usize>;
+/// Trie copies already placed in a zone, by `(after, to, candidate set, affixed set)`; the root of each.
+type TrieCache = std::collections::HashMap<(Vec<u32>, usize, usize, usize), usize>;
 
-/// A non-head block from `from` to `to`: tagged entering arc, `before`, a trie, `after`.
+fn affixed_extra_states(aff: Option<&AffixedNh>) -> usize {
+    let Some(aff) = aff else {
+        return 0;
+    };
+    let edge_len =
+        |edges: &[(MRuleId, Vec<u32>)]| -> usize { edges.iter().map(|(_, t)| t.len()).sum() };
+    let redup_len = |redups: &[(MRuleId, Vec<Piece>)]| -> usize {
+        redups
+            .iter()
+            .flat_map(|(_, ps)| ps)
+            .map(|p| match p {
+                Piece::Tok(t) => t.len().saturating_add(1),
+                Piece::Free(b) => usize::try_from(
+                    b.max
+                        .filter(|&m| m <= MAX_FREE_BOUND)
+                        .unwrap_or(MAX_FREE_BOUND),
+                )
+                .unwrap_or(MAX_FREE_BOUND as usize)
+                .saturating_add(2),
+            })
+            .sum::<usize>()
+            .saturating_add(redups.len())
+    };
+    let pre = if !aff.pre_edges.is_empty() || !aff.pre_redups.is_empty() {
+        3 + 2 * edge_len(&aff.pre_edges).saturating_add(redup_len(&aff.pre_redups))
+    } else {
+        0
+    };
+    let suf = if !aff.suf_edges.is_empty() || !aff.suf_redups.is_empty() {
+        3 + 2 * edge_len(&aff.suf_edges).saturating_add(redup_len(&aff.suf_redups))
+    } else {
+        0
+    };
+    pre.saturating_add(suf)
+}
+
+fn emit_affix_step(
+    sk: &mut Skel,
+    from: usize,
+    to: usize,
+    edges: &[(MRuleId, Vec<u32>)],
+    redups: &[(MRuleId, Vec<Piece>)],
+    units: &[u32],
+    boundaries: &[u32],
+) {
+    #[cfg(test)]
+    let drop_tag = affixed_fault(AffixedFault::DropAffixTag);
+    #[cfg(not(test))]
+    let drop_tag = false;
+    for (id, tokens) in edges {
+        let tag = (!drop_tag).then_some(Tag::rule(id.0));
+        sk.path_opt_skip(from, to, tokens, tag, boundaries);
+    }
+    for (id, pieces) in redups {
+        let tag = (!drop_tag).then_some(Tag::rule(id.0));
+        sk.block_opt_skip(from, to, pieces, tag, units, boundaries);
+    }
+}
+
+fn emit_null_loops(sk: &mut Skel, exit: usize, null_rules: &[MRuleId]) {
+    #[cfg(test)]
+    let drop_tag = affixed_fault(AffixedFault::DropAffixTag);
+    #[cfg(not(test))]
+    let drop_tag = false;
+    for id in null_rules {
+        let tag_buf = [Tag::rule(id.0)];
+        let tags: &[Tag] = if drop_tag { &[] } else { &tag_buf };
+        sk.arc(exit, Input::Eps, Output::Eps, exit, tags);
+    }
+}
+
+fn build_affixed_nh_block(
+    sk: &mut Skel,
+    lexicon: &NhLexicon,
+    aff: &AffixedNh,
+    after_entry: usize,
+    boundaries: &[u32],
+) -> usize {
+    let has_pre = !aff.pre_edges.is_empty() || !aff.pre_redups.is_empty();
+    let has_suf = !aff.suf_edges.is_empty() || !aff.suf_redups.is_empty();
+    #[cfg(test)]
+    let depth = if affixed_fault(AffixedFault::DepthOne) {
+        1usize
+    } else {
+        2usize
+    };
+    #[cfg(not(test))]
+    let depth = 2usize;
+    #[cfg(test)]
+    let sum_cap = affixed_fault(AffixedFault::SumCapTwo);
+    #[cfg(not(test))]
+    let sum_cap = false;
+
+    if sum_cap && has_pre && has_suf {
+        // Faulty `p + s <= depth` construction: separate trie copy per prefix count `p`.
+        let entry = sk.state(false);
+        for p_count in 0..=depth {
+            let s_budget = depth - p_count;
+            let mut p_cur = entry;
+            for _ in 0..p_count {
+                let p_next = sk.state(false);
+                emit_affix_step(
+                    sk,
+                    p_cur,
+                    p_next,
+                    &aff.pre_edges,
+                    &aff.pre_redups,
+                    &aff.units,
+                    boundaries,
+                );
+                p_cur = p_next;
+            }
+            let exit = sk.state(false);
+            let trie_root = sk.trie_opt_skip(lexicon, exit, boundaries);
+            emit_null_loops(sk, exit, &aff.null_rules);
+            sk.eps.push((p_cur, trie_root));
+            let s_states: Vec<usize> = (0..=s_budget).map(|_| sk.state(false)).collect();
+            sk.eps.push((exit, s_states[0]));
+            for w in s_states.windows(2) {
+                emit_affix_step(
+                    sk,
+                    w[0],
+                    w[1],
+                    &aff.suf_edges,
+                    &aff.suf_redups,
+                    &aff.units,
+                    boundaries,
+                );
+            }
+            for &s in &s_states {
+                sk.eps.push((s, after_entry));
+            }
+        }
+        return entry;
+    }
+
+    let exit = sk.state(false);
+    let trie_root = sk.trie_opt_skip(lexicon, exit, boundaries);
+    emit_null_loops(sk, exit, &aff.null_rules);
+
+    if has_suf {
+        let s_states: Vec<usize> = (0..=depth).map(|_| sk.state(false)).collect();
+        sk.eps.push((exit, s_states[0]));
+        for w in s_states.windows(2) {
+            emit_affix_step(
+                sk,
+                w[0],
+                w[1],
+                &aff.suf_edges,
+                &aff.suf_redups,
+                &aff.units,
+                boundaries,
+            );
+        }
+        for &s in &s_states {
+            sk.eps.push((s, after_entry));
+        }
+    } else {
+        sk.eps.push((exit, after_entry));
+    }
+
+    if has_pre {
+        let p_states: Vec<usize> = (0..=depth).map(|_| sk.state(false)).collect();
+        for w in p_states.windows(2) {
+            emit_affix_step(
+                sk,
+                w[0],
+                w[1],
+                &aff.pre_edges,
+                &aff.pre_redups,
+                &aff.units,
+                boundaries,
+            );
+        }
+        for &p in &p_states {
+            sk.eps.push((p, trie_root));
+        }
+        p_states[0]
+    } else {
+        trie_root
+    }
+}
+
+/// A non-head block from `from` to `to`: tagged entering arc, `before`, optional `P_{<=2}`, trie, optional `S_{<=2}`, `after`.
 fn nh_block(
     sk: &mut Skel,
     from: usize,
     to: usize,
     nh: &NhBlock,
     tag: Tag,
+    boundaries: &[u32],
     cache: &mut TrieCache,
 ) -> Result<(), BuildRefused> {
     let lexicon: &NhLexicon = &nh.lexicon;
     let trie_states: usize = lexicon.iter().map(|(_, t)| t.len()).sum::<usize>() + 2;
-    if sk.finals.len().saturating_add(trie_states) > SKELETON_STATE_LIMIT {
+    let extra = affixed_extra_states(nh.affixed.as_deref())
+        .saturating_add(nh.before.len())
+        .saturating_add(nh.after.len());
+    if sk
+        .finals
+        .len()
+        .saturating_add(trie_states.saturating_add(extra))
+        > SKELETON_STATE_LIMIT
+    {
         return Err(BuildRefused {
             dim: BuildStop::SkeletonStates,
             what: "compounding non-head trie copies".to_string(),
         });
     }
+    #[cfg(test)]
+    let affixed_key = if affixed_fault(AffixedFault::TrieCacheAlias) {
+        0
+    } else {
+        nh.affixed
+            .as_ref()
+            .map_or(0, |a| std::sync::Arc::as_ptr(a) as usize)
+    };
+    #[cfg(not(test))]
+    let affixed_key = nh
+        .affixed
+        .as_ref()
+        .map_or(0, |a| std::sync::Arc::as_ptr(a) as usize);
     let key = (
         nh.after.clone(),
         to,
         std::sync::Arc::as_ptr(&nh.lexicon) as usize,
+        affixed_key,
     );
     let root = match cache.get(&key) {
         Some(&r) => r,
         None => {
-            let exit = sk.state(false);
-            if nh.after.is_empty() {
-                sk.eps.push((exit, to));
-            } else {
-                sk.path_untagged(exit, to, &nh.after);
-            }
-            let r = sk.trie(lexicon, exit);
+            let r = match &nh.affixed {
+                Some(aff) => {
+                    let after_entry = if nh.after.is_empty() {
+                        to
+                    } else {
+                        let a0 = sk.state(false);
+                        sk.path_untagged(a0, to, &nh.after);
+                        a0
+                    };
+                    build_affixed_nh_block(sk, lexicon, aff, after_entry, boundaries)
+                }
+                None => {
+                    let exit = sk.state(false);
+                    if nh.after.is_empty() {
+                        sk.eps.push((exit, to));
+                    } else {
+                        sk.path_untagged(exit, to, &nh.after);
+                    }
+                    sk.trie(lexicon, exit)
+                }
+            };
             cache.insert(key, r);
             r
         }
@@ -583,7 +916,7 @@ pub fn build_zone(
                     }
                     if let Some(nh) = &a.nonhead {
                         let side = if nh.prefix { start } else { suffix };
-                        nh_block(&mut sk, side, side, nh, tag, &mut cache)?;
+                        nh_block(&mut sk, side, side, nh, tag, boundaries, &mut cache)?;
                     }
                 }
             }
@@ -611,7 +944,7 @@ pub fn build_zone(
                         }
                         if let Some(nh) = a.nonhead.as_ref().filter(|n| n.prefix) {
                             let to = if p.looping { cur } else { next };
-                            nh_block(&mut sk, cur, to, nh, tag, &mut cache)?;
+                            nh_block(&mut sk, cur, to, nh, tag, boundaries, &mut cache)?;
                         }
                     }
                     cur = next;
@@ -640,7 +973,7 @@ pub fn build_zone(
                         if let Some(nh) = a.nonhead.as_ref().filter(|n| !n.prefix) {
                             let to = if p.looping { r } else { next };
                             let tag = Tag::rule(a.rule.0);
-                            nh_block(&mut sk, r, to, nh, tag, &mut cache)?;
+                            nh_block(&mut sk, r, to, nh, tag, boundaries, &mut cache)?;
                         }
                     }
                     r = next;

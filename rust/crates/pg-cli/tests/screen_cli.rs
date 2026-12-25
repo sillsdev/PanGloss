@@ -178,49 +178,61 @@ fn before_compounding_grammar(attrs: &str) -> String {
 }
 
 #[test]
-fn a_rule_that_lets_its_non_head_carry_affixes_is_refused_by_name_never_answered_no() {
-    // The cascade's non-heads are bare roots; answering `no` for an affixed compound HC parses would be silently wrong.
-    for attrs in [
-        r#"inflectBeforeCompounding="true""#,
-        r#"deriveBeforeCompounding="true""#,
+fn edge_only_before_compounding_screens_cleanly_while_interior_affix_stays_refused() {
+    // Edge-only before-compounding grammars are screened through the factored non-head block (#1658).
+    for (attrs, expected_compound) in [
+        (r#"inflectBeforeCompounding="true""#, "yes"),
+        // No derivational rules exist in this fixture, so deriveBeforeCompounding alone rejects mkal-mtum.
+        (r#"deriveBeforeCompounding="true""#, "no"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let o = run(
             dir.path(),
             &before_compounding_grammar(attrs),
-            "mkal-mtum\t2\nmtum\t1\n",
+            "mkal-mtum\t2\nmtum\t1\nzzzz\t1\n",
             &[],
         );
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         let rows = rows(dir.path());
-        assert_eq!(rows.len(), 2, "{attrs}");
-        for r in &rows {
-            assert_eq!(r["outcome"], "undecided", "{attrs}");
-            assert_eq!(
-                r["reason"], "construct.before-compounding-compound-rule-option",
-                "{attrs}"
-            );
-        }
-        let s = summary(dir.path());
-        assert_eq!(s["counts"]["no"], 0, "{attrs}");
-        assert!(
-            s["build"]["detail"]
-                .as_str()
-                .unwrap()
-                .contains(attrs.split('=').next().unwrap()),
-            "the refusal names the option: {s}"
+        assert_eq!(rows.len(), 3, "{attrs}");
+        assert_eq!(
+            rows[0]["outcome"], expected_compound,
+            "{attrs}: {:?}",
+            rows[0]
         );
+        assert_eq!(rows[1]["outcome"], "yes", "{attrs}: {:?}", rows[1]);
+        assert_eq!(rows[2]["outcome"], "no", "{attrs}: {:?}", rows[2]);
     }
-    // The same grammar with neither option set is not refused for this construct.
+    // An interior affix rule in an allowed non-head position stays honestly refused.
+    let infix = r#"<MorphologicalRule id="rInfix" requiredPartsOfSpeech="posN"><Name>rInfix</Name><MorphologicalSubrules><MorphologicalSubrule id="s_rInfix"><MorphologicalInput><PhoneticSequence id="st_a"><SimpleContext naturalClass="ncAny" /></PhoneticSequence><PhoneticSequence id="st_b"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="st_a" /><InsertSegments><PhoneticShape>m</PhoneticShape></InsertSegments><CopyFromInput index="st_b" /></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><MorphemeId>INF</MorphemeId></MorphologicalRule>"#;
+    let refused_xml = before_compounding_grammar(r#"inflectBeforeCompounding="true""#)
+        .replace(
+            "</MorphologicalRuleDefinitions>",
+            &format!("{infix}</MorphologicalRuleDefinitions>"),
+        )
+        .replace(
+            r#"<Slot morphologicalRules="rcA rcB"><Name>NC.cmp</Name></Slot>"#,
+            r#"<Slot morphologicalRules="rcA rcB rInfix"><Name>NC.cmp</Name></Slot>"#,
+        );
     let dir = tempfile::tempdir().unwrap();
-    let o = run(dir.path(), &before_compounding_grammar(""), "mtum\n", &[]);
+    let o = run(dir.path(), &refused_xml, "mkal-mtum\t2\nmtum\t1\n", &[]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    for r in rows(dir.path()) {
-        assert_ne!(
+    let rows = rows(dir.path());
+    assert_eq!(rows.len(), 2);
+    for r in &rows {
+        assert_eq!(r["outcome"], "undecided");
+        assert_eq!(
             r["reason"],
             "construct.before-compounding-compound-rule-option"
         );
     }
+    let s = summary(dir.path());
+    assert_eq!(s["counts"]["no"], 0);
+    let detail = s["build"]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("inflectBeforeCompounding") && detail.contains("rInfix"),
+        "the refusal names the option and interior rule: {s}"
+    );
 }
 
 #[test]

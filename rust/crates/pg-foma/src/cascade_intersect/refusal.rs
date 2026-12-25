@@ -5,9 +5,10 @@
 //! this module cannot classify is refused as `unclassified`.
 
 use pg_cascade::BuildRefused;
-use pg_grammar::model::{Grammar, MorphRuleDef, PatternNode, PhonRuleDef};
+use pg_grammar::model::{Grammar, MRuleId, MorphRuleDef, PatternNode, PhonRuleDef, StratumId};
 
 use super::compound::classify_subrule;
+use super::lex::strata_listing;
 use super::zone::{classify, AlloShape, InteriorKind};
 
 /// Constructs the refusal function names. The first eight are the plan's refused constructs.
@@ -146,19 +147,37 @@ pub fn check_all(g: &Grammar, supplied_roots: bool) -> Vec<Refusal> {
     }
     for (i, rule) in g.mrules.iter().enumerate() {
         if let MorphRuleDef::Compounding(c) = rule {
-            // The cascade's non-heads are bare lexical entries, so a rule that lets its non-head carry affixes (#905) would be answered "no" for words HC parses.
-            for (set, option) in [
-                (c.inflect_before_compounding, "inflectBeforeCompounding"),
-                (c.derive_before_compounding, "deriveBeforeCompounding"),
-            ] {
-                if set {
-                    out.push(Refusal::new(
-                        construct::BEFORE_COMPOUNDING,
-                        format!(
-                            "compounding rule {} sets {option}; its non-head may carry affixes, which this backend does not model",
-                            rule_label(rule, i)
-                        ),
-                    ));
+            // Edge, redup, and null non-head affixes are factored; interior non-head affixes stay refused by name.
+            if c.inflect_before_compounding || c.derive_before_compounding {
+                let option = match (c.inflect_before_compounding, c.derive_before_compounding) {
+                    (true, true) => "inflectBeforeCompounding/deriveBeforeCompounding",
+                    (true, false) => "inflectBeforeCompounding",
+                    (false, true) => "deriveBeforeCompounding",
+                    (false, false) => unreachable!(),
+                };
+                for si in strata_listing(g, MRuleId(i as u32)) {
+                    for aff_id in pg_rules::morph::affixed_non_head::allowed_rule_ids(
+                        g,
+                        c,
+                        StratumId(si as u8),
+                    ) {
+                        let aff_rule = &g.mrules[aff_id.0 as usize];
+                        let Some(allos) = aff_rule.affix_allomorphs() else {
+                            continue;
+                        };
+                        for (k, a) in allos.iter().enumerate() {
+                            if let AlloShape::Interior(kind) = classify(a) {
+                                out.push(Refusal::new(
+                                    construct::BEFORE_COMPOUNDING,
+                                    format!(
+                                        "compounding rule {} sets {option}; allowed non-head affix rule {} (allomorph {k}) has interior shape {kind:?}",
+                                        rule_label(rule, i),
+                                        rule_label(aff_rule, aff_id.0 as usize),
+                                    ),
+                                ));
+                            }
+                        }
+                    }
                 }
             }
             for (k, sub) in c.subrules.iter().enumerate() {

@@ -8,6 +8,9 @@
 //! object it names. One function decides what an id means, so the command and the tests cannot drift.
 
 pub mod env_gate;
+#[cfg(test)]
+pub(super) mod follow;
+#[cfg(not(test))]
 mod follow;
 mod reach;
 
@@ -1032,9 +1035,20 @@ fn narrow_null_rules(g: &Grammar, mark: &mut MarkSpec, rules_marked: &[u32]) -> 
         mark.tags.remove(&Tag::rule(*r));
         active.remove(r);
     }
+    let has_before_compounding = g.mrules.iter().any(|r| {
+        matches!(r, MorphRuleDef::Compounding(c)
+            if c.inflect_before_compounding || c.derive_before_compounding)
+    });
+    #[cfg(test)]
+    let omit_nonhead = super::zone::affixed_fault(super::zone::AffixedFault::NarrowNullNoNonHead);
+    #[cfg(not(test))]
+    let omit_nonhead = false;
     for (_, entries, rules) in replacements {
         for ei in entries {
             mark.tags.insert(Tag::root(ei));
+            if has_before_compounding && !omit_nonhead {
+                mark.tags.insert(Tag::nonhead(ei));
+            }
         }
         for ri in rules {
             mark.tags.insert(Tag::rule(ri));
