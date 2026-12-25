@@ -193,12 +193,17 @@ fn default_scorer_matches_blended_penalty_and_rerank_parity() {
     let weights = Arc::new(SuggestWeights::from_text(&custom_toml).unwrap());
     let scorer = WeightedLinearScorer::new(Arc::clone(&weights));
 
-    let (_owner, _cov, doc_shape) = {
+    let snap = {
         let mut docs = session.documents().lock().unwrap();
-        docs.rank_snapshot("d1", &session, scorer.uses_document())
-            .unwrap()
+        docs.rank_snapshot(
+            "d1",
+            &session,
+            scorer.uses_word_shape_document(),
+            scorer.uses_doc_word_counts(),
+        )
+        .unwrap()
     };
-    let doc_shape = doc_shape.expect("live document shape built");
+    let doc_shape = snap.live_shape.expect("live document shape built");
     let bounds = Bounds::unbounded(&cancel);
     let signals = suggest_signals(
         &session,
@@ -206,6 +211,7 @@ fn default_scorer_matches_blended_penalty_and_rerank_parity() {
         &bounds,
         Some(&training),
         Some(&doc_shape),
+        None,
         None,
         None,
         Some(UNIT),
@@ -520,11 +526,11 @@ fn custom_scorer_swaps_suggest_stems_and_predict_without_touching_ops_or_session
     }))
     .unwrap();
     crate::handle(&session, doc_req, &ctx);
-    let (_owner, _cov, doc_shape) = {
+    let snap = {
         let mut docs = session.documents().lock().unwrap();
-        docs.rank_snapshot("doc1", &session, true).unwrap()
+        docs.rank_snapshot("doc1", &session, true, false).unwrap()
     };
-    let doc_shape = doc_shape.expect("live doc shape");
+    let doc_shape = snap.live_shape.expect("live doc shape");
     let bounds = Bounds::unbounded(&cancel);
     let mut req: SuggestRequest =
         serde_json::from_value(json!({"word": "vom", "maxEdits": 1})).unwrap();
@@ -782,7 +788,9 @@ fn surface_word_weights_are_zero_by_default_and_rank_attested_and_doc_words_mono
     let doc_toml = DEFAULT_TOML.replace("doc_word_weight = 0.0", "doc_word_weight = 0.2");
     let doc_scorer =
         WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&doc_toml).unwrap()));
-    assert!(!doc_scorer.uses_document());
+    assert!(doc_scorer.uses_document());
+    assert!(!doc_scorer.uses_word_shape_document());
+    assert!(doc_scorer.uses_doc_word_counts());
     assert!(doc_scorer.suggest_policy(&populated).has_dynamic_signals);
     let max_doc = (0.2 * 10.0_f64.ln_1p() * UNIT as f64).ceil() as u64;
     let b_doc1 = (0.2 * 1.0_f64.ln_1p() * UNIT as f64).round() as u64;

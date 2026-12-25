@@ -38,6 +38,7 @@ impl Search<'_> {
         let went_on = self.run_tier(edit1.candidates.iter().cloned(), can_edit2);
         self.settle = None;
         if !went_on {
+            self.scorer.sort_suggest(&mut self.found);
             self.found.truncate(self.max);
             return;
         }

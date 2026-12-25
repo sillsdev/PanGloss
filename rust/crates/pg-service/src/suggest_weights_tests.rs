@@ -356,3 +356,44 @@ fn surface_word_weights_default_to_zero_and_reject_invalid_values() {
         }
     }
 }
+
+#[test]
+fn document_signal_predicates_distinguish_word_shape_and_surface_word_counts() {
+    use super::Weights;
+
+    let default = SuggestWeights::default_weights();
+    assert!(!default.uses_word_shape_document());
+    assert!(!default.uses_doc_word_counts());
+    assert!(!default.uses_document());
+    assert!(!Weights::Shipped.any_uses_word_shape_document());
+    assert!(!Weights::Shipped.any_uses_doc_word_counts());
+    assert!(!Weights::Shipped.any_uses_document());
+
+    let shape_only = held_with("document_weight = 0.0", "document_weight = 0.5");
+    assert!(shape_only.uses_word_shape_document());
+    assert!(!shape_only.uses_doc_word_counts());
+    assert!(shape_only.uses_document());
+    let shape_w = Weights::Host(Arc::new(shape_only));
+    assert!(shape_w.any_uses_word_shape_document());
+    assert!(!shape_w.any_uses_doc_word_counts());
+    assert!(shape_w.any_uses_document());
+
+    let wc_only = held_with("doc_word_weight = 0.0", "doc_word_weight = 0.2");
+    assert!(!wc_only.uses_word_shape_document());
+    assert!(wc_only.uses_doc_word_counts());
+    assert!(wc_only.uses_document());
+    let wc_w = Weights::Host(Arc::new(wc_only));
+    assert!(!wc_w.any_uses_word_shape_document());
+    assert!(wc_w.any_uses_doc_word_counts());
+    assert!(wc_w.any_uses_document());
+
+    let both = SuggestWeights::from_text(
+        &DEFAULT
+            .replace("document_weight = 0.0", "document_weight = 0.5")
+            .replace("doc_word_weight = 0.0", "doc_word_weight = 0.2"),
+    )
+    .unwrap();
+    assert!(both.uses_word_shape_document());
+    assert!(both.uses_doc_word_counts());
+    assert!(both.uses_document());
+}

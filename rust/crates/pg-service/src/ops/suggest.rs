@@ -21,7 +21,7 @@ use crate::envelope::{ErrorBody, ErrorCode};
 use crate::morpheme_stats::{CoverageState, LiveShape, Training};
 use crate::ranking::{
     self, CandidateOrigin, CandidateScorer, SignalStore, SuggestFeatures, SuggestScore,
-    SuggestSearchPolicy, WeightedLinearScorer,
+    SuggestSearchPolicy, SurfaceWordCounts, WeightedLinearScorer,
 };
 use crate::session::{Session, SpellingSource};
 use crate::suggest_weights::{SuggestWeights, Weights};
@@ -665,12 +665,14 @@ fn weights_of(request: &SuggestRequest) -> Result<Weights, ErrorBody> {
 }
 
 /// Re-applies frequency ranking (training + optional live document) to a cached unranked answer.
+#[allow(clippy::too_many_arguments)]
 fn rerank_cached_answer(
     session: &Session,
     answer: &mut SuggestAnswer,
     bounds: &Bounds,
     doc_owner: Option<usize>,
     doc: Option<&LiveShape>,
+    doc_word_counts: Option<&SurfaceWordCounts>,
     weights: &Weights,
     max_cost: Option<u64>,
 ) {
@@ -691,11 +693,15 @@ fn rerank_cached_answer(
             .unwrap_or(0);
         let counts_active = scorer.uses_word_shape_signals();
         let attested_active = scorer.uses_attested_word_counts();
+        let doc_wc_active = scorer.uses_doc_word_counts();
         let slot_training = (counts_active || attested_active)
             .then(|| session.training_of(slot_idx))
             .flatten();
-        let active_doc =
-            doc.filter(|_| counts_active && scorer.uses_document() && doc_owner == Some(slot_idx));
+        let active_doc = doc.filter(|_| {
+            counts_active && scorer.uses_word_shape_document() && doc_owner == Some(slot_idx)
+        });
+        let active_doc_wc =
+            doc_word_counts.filter(|_| doc_wc_active && doc_owner == Some(slot_idx));
         let signals = ranking::suggest_signals(
             session,
             slot_idx,
@@ -706,6 +712,7 @@ fn rerank_cached_answer(
                 .as_deref()
                 .filter(|_| attested_active)
                 .and_then(Training::word_counts),
+            active_doc_wc,
             None,
             max_cost,
             scorer.cheapest_flat_edit(),
@@ -729,20 +736,31 @@ fn run_with_training(
         .with_field("reason", "languages_required"));
     }
     let weights = weights_of(request)?;
-    let (doc_owner, doc_coverage, doc_shape) = match &request.document_id {
+    let (doc_owner, doc_coverage, doc_shape, doc_word_counts) = match &request.document_id {
         Some(doc_id) => {
-            let (owner, cov, shape) = {
+            let snap = {
                 let mut docs = session
                     .documents()
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                docs.rank_snapshot(doc_id, session, weights.any_uses_document())
-                    .map_err(|e| super::document_stats::rank_document_error("suggest", e))?
+                docs.rank_snapshot(
+                    doc_id,
+                    session,
+                    weights.any_uses_word_shape_document(),
+                    weights.any_uses_doc_word_counts(),
+                )
+                .map_err(|e| super::document_stats::rank_document_error("suggest", e))?
             };
-            (Some(owner), Some(cov), shape)
+            (
+                Some(snap.slot_idx),
+                Some(snap.coverage),
+                snap.live_shape,
+                snap.word_counts,
+            )
         }
-        None => (None, None, None),
+        None => (None, None, None, None),
     };
+    let use_cache = doc_shape.is_none() && doc_word_counts.is_none();
     let slot_revisions: Vec<(usize, pg_lexicon::Revision)> = (0..session.grammar_count())
         .map(|i| (i, session.lexicon_revision_of(i)))
         .collect();
@@ -764,23 +782,26 @@ fn run_with_training(
         slot_revisions,
         &weights,
     );
-    // A cancelled request is answered by the search, which stops at once, never by a hit.
-    if let Some(hit) = stage::lookup(session, &key).filter(|_| !bounds.is_cancelled()) {
-        let mut answer = SuggestAnswer {
-            stage: request.first_answer_ms.map(|_| 2),
-            document_coverage: doc_coverage,
-            ..(*hit).clone()
-        };
-        rerank_cached_answer(
-            session,
-            &mut answer,
-            bounds,
-            doc_owner,
-            doc_shape.as_ref(),
-            &weights,
-            request.max_cost.map(CostTable::units_of),
-        );
-        return Ok(answer);
+    // Active open-document signals skip SuggestCache to prevent cross-document poisoning; a cancelled request always stops via the search.
+    if use_cache {
+        if let Some(hit) = stage::lookup(session, &key).filter(|_| !bounds.is_cancelled()) {
+            let mut answer = SuggestAnswer {
+                stage: request.first_answer_ms.map(|_| 2),
+                document_coverage: doc_coverage,
+                ..(*hit).clone()
+            };
+            rerank_cached_answer(
+                session,
+                &mut answer,
+                bounds,
+                doc_owner,
+                doc_shape.as_ref(),
+                doc_word_counts.as_deref(),
+                &weights,
+                request.max_cost.map(CostTable::units_of),
+            );
+            return Ok(answer);
+        }
     }
     let answer = run_pooled_with_doc(
         session,
@@ -788,15 +809,16 @@ fn run_with_training(
         bounds,
         true,
         candidates::MAX_COSTED_CANDIDATES,
-        (
+        RankContext {
             training,
             doc_owner,
-            doc_shape.as_ref(),
-            doc_coverage,
-            &weights,
-        ),
+            doc_shape: doc_shape.as_ref(),
+            doc_word_counts: doc_word_counts.as_deref(),
+            document_coverage: doc_coverage,
+            weights: &weights,
+        },
     )?;
-    if stage::cacheable(&answer) {
+    if use_cache && stage::cacheable(&answer) {
         stage::keep(session, key, &answer);
     }
     Ok(answer)
@@ -812,7 +834,11 @@ fn search_grammar_slot(
     (started, timeout): (Instant, Duration),
     language: Option<String>,
     (costing, pool_cap): (Option<&Costing>, usize),
-    (slot_training, active_doc): (Option<&crate::morpheme_stats::Training>, Option<&LiveShape>),
+    (slot_training, active_doc, active_doc_word_counts): (
+        Option<&crate::morpheme_stats::Training>,
+        Option<&LiveShape>,
+        Option<&SurfaceWordCounts>,
+    ),
     scorer: &dyn CandidateScorer,
 ) -> SuggestGroup {
     // Scorers that price flat edits other than 1.0 give a request with no costTable the table of those prices.
@@ -837,6 +863,7 @@ fn search_grammar_slot(
         slot_training.filter(|_| counts_active),
         active_doc.filter(|_| counts_active),
         slot_training.and_then(Training::word_counts),
+        active_doc_word_counts,
         effective_costing.map(|c| c.table.as_ref()),
         max_cost_units,
         min_edit,
@@ -891,7 +918,7 @@ pub(crate) fn run_grammar_with_scorer(
         (started, timeout),
         language,
         (costing.as_ref(), candidates::MAX_COSTED_CANDIDATES),
-        (training, live_document),
+        (training, live_document, None),
         scorer,
     ))
 }
@@ -932,8 +959,24 @@ fn run_pooled(
         bounds,
         use_ball,
         pool_cap,
-        (training, None, None, None, weights),
+        RankContext {
+            training,
+            doc_owner: None,
+            doc_shape: None,
+            doc_word_counts: None,
+            document_coverage: None,
+            weights,
+        },
     )
+}
+
+struct RankContext<'a> {
+    training: Option<&'a Training>,
+    doc_owner: Option<usize>,
+    doc_shape: Option<&'a LiveShape>,
+    doc_word_counts: Option<&'a SurfaceWordCounts>,
+    document_coverage: Option<CoverageState>,
+    weights: &'a Weights,
 }
 
 fn run_pooled_with_doc(
@@ -942,14 +985,16 @@ fn run_pooled_with_doc(
     bounds: &Bounds,
     use_ball: bool,
     pool_cap: usize,
-    (training, doc_owner, doc_shape, document_coverage, weights): (
-        Option<&crate::morpheme_stats::Training>,
-        Option<usize>,
-        Option<&LiveShape>,
-        Option<CoverageState>,
-        &Weights,
-    ),
+    ctx: RankContext<'_>,
 ) -> Result<SuggestAnswer, ErrorBody> {
+    let RankContext {
+        training,
+        doc_owner,
+        doc_shape,
+        doc_word_counts,
+        document_coverage,
+        weights,
+    } = ctx;
     let started = Instant::now();
     let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
     let order: Vec<Option<&str>> = match &request.languages {
@@ -1046,8 +1091,10 @@ fn run_pooled_with_doc(
                 } else {
                     held_training.as_deref()
                 };
-                let active_doc =
-                    doc_shape.filter(|_| scorer.uses_document() && doc_owner == Some(slot_idx));
+                let active_doc = doc_shape
+                    .filter(|_| scorer.uses_word_shape_document() && doc_owner == Some(slot_idx));
+                let active_doc_wc = doc_word_counts
+                    .filter(|_| scorer.uses_doc_word_counts() && doc_owner == Some(slot_idx));
                 search_grammar_slot(
                     (session, slot_idx),
                     request,
@@ -1056,7 +1103,7 @@ fn run_pooled_with_doc(
                     (started, timeout),
                     language,
                     (costing.as_ref(), pool_cap),
-                    (slot_training, active_doc),
+                    (slot_training, active_doc, active_doc_wc),
                     &scorer,
                 )
             }
