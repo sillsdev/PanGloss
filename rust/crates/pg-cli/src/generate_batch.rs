@@ -8,7 +8,7 @@ use pg_grammar::model::Grammar;
 use pg_parse::Morpher;
 use serde_json::{json, Value};
 
-use pg_service::ops::generate::{answer as generate_answer, AttestedSet};
+use pg_service::ops::generate::{answer_with_lexicon, AttestedSet, SuppliedView};
 use pg_service::{Answer, AnswerBody, ErrorBody, ErrorCode, Op, Request, Response};
 
 use crate::generate_target;
@@ -28,6 +28,8 @@ pub(crate) struct BatchConfig<'a> {
     pub(crate) start_line: usize,
     /// Stop after the line that brings the rows written to at least this many, when input remains.
     pub(crate) max_rows: Option<usize>,
+    /// Active supplied-root parser and lexicon snapshot when `--lexicon` was passed.
+    pub(crate) supplied: Option<SuppliedView>,
 }
 
 /// What a finished batch counted.
@@ -264,7 +266,14 @@ fn answer(
         Err(refused) => return vec![row(Response::Error(refused.with_id(id)))],
     };
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        generate_answer(grammar, morpher, generate, config.attested, &bounds)
+        answer_with_lexicon(
+            grammar,
+            morpher,
+            &|| config.supplied.clone().flatten(),
+            generate,
+            config.attested,
+            &bounds,
+        )
     }));
     vec![row(match outcome {
         Ok(Ok(body)) => Response::Result(Answer {

@@ -321,6 +321,11 @@ const BATCH_FLAGS: &[FlagSpec] = &[
         summary: "add a facts member to each --analyses reading: the word's part of speech and features after derivation, each root's class id, listed by inventory stemClasses or rootClasses (null with a reason when it has none); combines with --query-fields; requires --analyses, refuses --partials and a diagnostic run",
     },
     FlagSpec {
+        name: "--lexicon",
+        takes_value: true,
+        summary: "a LexiconDocument JSON file (the one serve's `lexicon` op reads): parse with its active added roots as well as the grammar's, so a supplied root takes affixes and its morph carries suppliedEntry (its `pgl_` entry id) and null form/msa; refused with --result-cache, --cache, --stats, --engine, --retire, --without, --screen-first and a diagnostic run; absent, the output is byte for byte what it was",
+    },
+    FlagSpec {
         name: "--result-cache",
         takes_value: true,
         summary: "<dir>|auto: replay rows of an unchanged grammar, options and word from a size-capped cache; requires --analyses, refuses --stats, --cache, --partials, --start, --engine, --cost-column and --trace-*; refuses an <out.tsv> or --analyses path that is the grammar or word list; keyed by the grammar bytes and the running executable's bytes",
@@ -482,6 +487,11 @@ const GENERATE_FLAGS: &[FlagSpec] = &[
         name: "--trace-all",
         takes_value: false,
         summary: "with --requests: every `target` row carries trace and per-surface rule steps, not only its none rows",
+    },
+    FlagSpec {
+        name: "--lexicon",
+        takes_value: true,
+        summary: "with --requests: a LexiconDocument JSON file (the one serve's `lexicon` op reads), so request.root.entryGuid may name an active supplied `pgl_` root",
     },
     crate::diagnostics_out::FLAG,
 ];

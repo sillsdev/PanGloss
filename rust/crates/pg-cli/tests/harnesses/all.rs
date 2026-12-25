@@ -9,6 +9,8 @@ mod analyze_text_cli;
 mod authored_generate_request;
 #[path = "../batch_engine.rs"]
 mod batch_engine;
+#[path = "../batch_lexicon.rs"]
+mod batch_lexicon;
 #[path = "../batch_screen_first.rs"]
 mod batch_screen_first;
 #[cfg(unix)]

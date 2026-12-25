@@ -637,6 +637,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             "--trace-all",
             "--max-rows",
             "--start-line",
+            "--lexicon",
         ]
         .contains(&g.name)
     }) {
@@ -737,15 +738,55 @@ fn run_generate_requests(grammar_path: &str, cli: &cli_args::Parsed) -> Result<(
             std::fs::File::open(source).map_err(|e| format!("cannot read {source}: {e}"))?,
         ))
     };
-    let (grammar, warnings) = load_grammar(grammar_path)?;
-    grammar_health::echo_load_warnings(&warnings);
+    let lexicon_path = cli.value("--lexicon");
+    let loaded = load_grammar_impl(
+        grammar_path,
+        lexicon_path.is_some(),
+        StatsIdentityRequest::None,
+    )
+    .map_err(|error| error.into_command_error())?;
+    grammar_health::echo_substrate_report(&loaded.substrate);
+    grammar_health::echo_load_warnings(&loaded.warnings);
+    let grammar = loaded.grammar;
+    let lexicon_grammar_hash = loaded
+        .metadata
+        .as_ref()
+        .and_then(|metadata| metadata.grammar_hash.clone());
     // The defaults `pangloss serve` starts with, so a row equals the serve op's answer.
-    let morpher = pg_parse::EngineConfig::cli().build(Arc::clone(&grammar));
+    let engine_config = pg_parse::EngineConfig::cli();
+    let morpher = Arc::new(engine_config.build(Arc::clone(&grammar)));
+    let supplied = match lexicon_path {
+        Some(path) => {
+            let loaded_lex = pg_service::ops::lexicon::supplied_morpher(
+                path,
+                Arc::clone(&grammar),
+                lexicon_grammar_hash.as_deref().unwrap_or_default(),
+                engine_config,
+                &morpher,
+            )
+            .map_err(|error| {
+                crate::cli_error::bad_request(format!(
+                    "--lexicon {path}: {} ({})",
+                    error.message,
+                    error.code.wire()
+                ))
+            })?;
+            if !loaded_lex.report.inactive_entries.is_empty() {
+                grammar_health::echo_note(&format!(
+                    "pangloss generate: --lexicon {path}: {} entries are inactive and add no root",
+                    loaded_lex.report.inactive_entries.len()
+                ));
+            }
+            Some(Some((loaded_lex.morpher, loaded_lex.snapshot)))
+        }
+        None => None,
+    };
     let config = generate_batch::BatchConfig {
         attested: attested.as_ref(),
         trace_all,
         start_line,
         max_rows,
+        supplied,
     };
     // Opened last: a run that fails before generating must not truncate an existing --out file.
     let out_file = out_path

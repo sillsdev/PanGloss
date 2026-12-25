@@ -30,6 +30,22 @@
       "description": "Canonical lowercase hyphenated GUID text."
     },
     "root": {
+      "oneOf": [
+        { "$ref": "#/$defs/grammarRoot" },
+        { "$ref": "#/$defs/suppliedRoot" }
+      ]
+    },
+    "suppliedRoot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entryGuid"],
+      "description": "An active supplied root in a serve session whose `lexicon` op holds it (or `pangloss generate --requests --lexicon`). Its class comes from its class signature, so there is no msaGuid or formGuid; msaClass is optional (MoStemMsa or null).",
+      "properties": {
+        "entryGuid": { "type": "string", "pattern": "^pgl_", "description": "The canonical pgl_ entry id of the active supplied root." },
+        "msaClass": { "oneOf": [{ "const": "MoStemMsa" }, { "type": "null" }] }
+      }
+    },
+    "grammarRoot": {
       "type": "object",
       "additionalProperties": false,
       "required": ["entryGuid", "msaGuid"],

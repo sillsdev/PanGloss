@@ -57,6 +57,8 @@ mod suggest_order_golden;
 mod suggest_weights;
 #[path = "../supplied_readings.rs"]
 mod supplied_readings;
+#[path = "../supplied_roots.rs"]
+mod supplied_roots;
 #[path = "../templates.rs"]
 mod templates;
 #[path = "../text_policy.rs"]

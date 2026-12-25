@@ -185,6 +185,7 @@ pub fn describe() -> Value {
         "unattributedFields": ["segments", "offsets", "reason", "rule"],
         "spanReasons": SPAN_REASONS,
         "allomorphFields": ["role", "entryGuid", "msaGuid", "allomorphId", "formGuid", "shape", "ruleName"],
+        "suppliedRoot": "request.root may be {entryGuid: a pgl_ id the session's lexicon holds as an active root, msaClass?: MoStemMsa | null}; msaGuid and formGuid are refused (a supplied root has neither), the class comes from the entry's class signature, one seed set per class signature (seedKey s<n>/r0/p<selection> when there are several); an id the lexicon does not hold is bad_request with reason unknown_supplied_root naming it; morphemes[] stays grammar-only",
         "ruleFields": ["kind", "id", "name", "guid"],
         "stepFields": ["stratum", "rule", "input", "output", "subrule"],
         "batch": {
@@ -376,24 +377,39 @@ pub fn batch_bounds(limits: Option<&crate::envelope::Limits>) -> Result<Bounds, 
 /// The `stopReason` of an op error for a failed nested `request` document.
 pub fn request_error(error: GenerateRequestError) -> ErrorBody {
     let message = error.to_string();
-    let code = match error {
-        GenerateRequestError::RequestTooLarge { .. } => ErrorCode::RequestTooLarge,
+    let (code, reason) = match error {
+        GenerateRequestError::RequestTooLarge { .. } => (ErrorCode::RequestTooLarge, None),
         GenerateRequestError::UnsupportedSchemaVersion { .. } => {
-            ErrorCode::UnsupportedSchemaVersion
+            (ErrorCode::UnsupportedSchemaVersion, None)
         }
-        GenerateRequestError::UnsupportedMsaClass { .. } => ErrorCode::UnsupportedMsaClass,
+        GenerateRequestError::UnsupportedMsaClass { .. } => (ErrorCode::UnsupportedMsaClass, None),
         GenerateRequestError::UnsupportedFormSelection { .. } => {
-            ErrorCode::UnsupportedFormSelection
+            (ErrorCode::UnsupportedFormSelection, None)
         }
-        GenerateRequestError::UnknownForm { .. } => ErrorCode::UnknownForm,
-        GenerateRequestError::AuthoredIdentityUnavailable => ErrorCode::AuthoredIdentityUnavailable,
-        GenerateRequestError::UnknownEntry { .. } => ErrorCode::UnknownEntry,
-        GenerateRequestError::UnknownMsa { .. } => ErrorCode::UnknownMsa,
-        GenerateRequestError::MsaNotOwnedByEntry { .. } => ErrorCode::MsaNotOwnedByEntry,
-        GenerateRequestError::AmbiguousIdentity { .. } => ErrorCode::AmbiguousIdentity,
-        _ => ErrorCode::BadRequest,
+        GenerateRequestError::UnknownForm { .. } => (ErrorCode::UnknownForm, None),
+        GenerateRequestError::AuthoredIdentityUnavailable => {
+            (ErrorCode::AuthoredIdentityUnavailable, None)
+        }
+        GenerateRequestError::UnknownEntry { .. } => (ErrorCode::UnknownEntry, None),
+        GenerateRequestError::UnknownMsa { .. } => (ErrorCode::UnknownMsa, None),
+        GenerateRequestError::MsaNotOwnedByEntry { .. } => (ErrorCode::MsaNotOwnedByEntry, None),
+        GenerateRequestError::AmbiguousIdentity { .. } => (ErrorCode::AmbiguousIdentity, None),
+        GenerateRequestError::SuppliedRootUnavailable { .. } => {
+            (ErrorCode::BadRequest, Some("supplied_root_unavailable"))
+        }
+        GenerateRequestError::SuppliedRootField { .. } => {
+            (ErrorCode::BadRequest, Some("supplied_root_field"))
+        }
+        GenerateRequestError::InvalidSuppliedId { .. } => {
+            (ErrorCode::BadRequest, Some("invalid_supplied_id"))
+        }
+        _ => (ErrorCode::BadRequest, None),
     };
-    ErrorBody::new(code, message)
+    let body = ErrorBody::new(code, message);
+    match reason {
+        Some(reason) => body.with_field("reason", reason),
+        None => body,
+    }
 }
 
 /// The answer to `generate`: the seeds of a `request`, or the words of an `analysis`.
@@ -596,9 +612,14 @@ pub(crate) fn run_slot(
     request: &GenerateRequest,
     bounds: &Bounds,
 ) -> Result<GenerateAnswer, ErrorBody> {
-    answer(
+    // A supplied root generates on the session's parser view, which sees the lexicon; the grammar's own parser does not. Built only when the request names a supplied root.
+    answer_with_lexicon(
         session.grammar_of(slot_idx),
         session.grammar_morpher_of(slot_idx),
+        &|| {
+            let snapshot = session.lexicon_of(slot_idx).ok()?.snapshot();
+            Some((session.parse_view_of(slot_idx).morpher, snapshot))
+        },
         request,
         None,
         bounds,
@@ -613,11 +634,36 @@ pub fn refuse_analysis(request: &GenerateRequest) -> Result<(), ErrorBody> {
     }
 }
 
+/// The parser that sees the supplied roots and the lexicon snapshot that holds them.
+pub type SuppliedView = Option<(
+    std::sync::Arc<Morpher>,
+    std::sync::Arc<pg_lexicon::LexiconSnapshot>,
+)>;
+
 /// The `generate` answer on a grammar and parser without a session, with the attested list a request without its own falls back to.
-/// The cold `generate --requests` rows are this answer.
+/// The cold `generate --requests` rows without `--lexicon` are this answer.
 pub fn answer(
     grammar: &Grammar,
     morpher: &Morpher,
+    request: &GenerateRequest,
+    default_attested: Option<&AttestedSet>,
+    bounds: &Bounds,
+) -> Result<GenerateAnswer, ErrorBody> {
+    answer_with_lexicon(
+        grammar,
+        morpher,
+        &|| None,
+        request,
+        default_attested,
+        bounds,
+    )
+}
+
+/// [`answer`] where `supplied` gives the parser and lexicon snapshot holding active user-supplied roots: a `root.entryGuid` that is a `pgl_` id generates from that entry's active roots on that parser, and one the lexicon does not hold is `bad_request` with `reason: "unknown_supplied_root"` naming the id.
+pub fn answer_with_lexicon(
+    grammar: &Grammar,
+    morpher: &Morpher,
+    supplied: &dyn Fn() -> SuppliedView,
     request: &GenerateRequest,
     default_attested: Option<&AttestedSet>,
     bounds: &Bounds,
@@ -630,6 +676,17 @@ pub fn answer(
         .ok_or_else(|| bad("\"request\" is required"))?;
     let bytes = serde_json::to_vec(document).map_err(|e| bad(e.to_string()))?;
     let validated = request::parse_request_json(&bytes).map_err(request_error)?;
+    if request::is_supplied_entry_id(&validated.root.entry_guid) {
+        let supplied = supplied();
+        return answer_supplied(
+            grammar,
+            supplied
+                .as_ref()
+                .map(|(morpher, lexicon)| (&**morpher, &**lexicon)),
+            &validated,
+            &options,
+        );
+    }
     let request::ResolvedRequest {
         root,
         others,
@@ -654,6 +711,70 @@ pub fn answer(
         },
     );
     Ok(render(&options, &outcome))
+}
+
+/// The `generate` answer for a supplied root: one run per active realization of the entry (one per class signature), their seeds in one answer. Limits are shared so the combined answer never exceeds one run's bounds.
+fn answer_supplied(
+    grammar: &Grammar,
+    supplied: Option<(&Morpher, &pg_lexicon::LexiconSnapshot)>,
+    validated: &request::ValidatedGenerateRequest,
+    options: &Options,
+) -> Result<GenerateAnswer, ErrorBody> {
+    let id = &validated.root.entry_guid;
+    let roots = supplied
+        .map(|(_, lexicon)| lexicon.roots_of(id))
+        .unwrap_or_default();
+    let Some((morpher, _)) = supplied.filter(|_| !roots.is_empty()) else {
+        return Err(bad(format!(
+            "root.entryGuid {id} is not an active supplied root in this lexicon; load the LexiconDocument that adds it first (an entry that is inactive, superseded, or was removed is not one)"
+        ))
+        .with_field("reason", "unknown_supplied_root"));
+    };
+    let others = request::resolve_others(grammar, validated).map_err(request_error)?;
+    let mut merged = TracedGenerateOutcome {
+        seeds: Vec::new(),
+        stop_reason: None,
+        work_units: 0,
+        seed_choices: 0,
+        trace_nodes: 0,
+    };
+    let many = roots.len() > 1;
+    for (index, root) in roots.into_iter().enumerate() {
+        let limits = TracedGenerateLimits {
+            work_limit: options.max_work.saturating_sub(merged.work_units),
+            timeout: options.timeout.or(morpher.word_timeout()),
+            max_seeds: options.max_seeds.saturating_sub(merged.seed_choices),
+            max_trace_nodes: options
+                .trace
+                .then_some(options.max_trace_steps.saturating_sub(merged.trace_nodes)),
+        };
+        let mut outcome = morpher.generate_words_traced_supplied(
+            root,
+            &others.others,
+            pg_featstruct::FeatureStruct::EMPTY,
+            &limits,
+            &others.filter,
+            &pg_parse::bounded::RunBounds {
+                word_mem_cap: options.word_mem_cap,
+                cancel: options.cancel.clone(),
+                ..Default::default()
+            },
+        );
+        if many {
+            for seed in &mut outcome.seeds {
+                seed.seed_key = format!("s{index}/{}", seed.seed_key);
+            }
+        }
+        merged.seeds.append(&mut outcome.seeds);
+        merged.work_units = merged.work_units.saturating_add(outcome.work_units);
+        merged.seed_choices = merged.seed_choices.saturating_add(outcome.seed_choices);
+        merged.trace_nodes = merged.trace_nodes.saturating_add(outcome.trace_nodes);
+        if outcome.stop_reason.is_some() {
+            merged.stop_reason = outcome.stop_reason;
+            break;
+        }
+    }
+    Ok(render(options, &merged))
 }
 
 /// An outcome as the answer's members.

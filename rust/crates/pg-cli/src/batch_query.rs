@@ -124,11 +124,14 @@ pub(crate) fn reading(
         } else {
             morpheme
         };
-        let entry = grammar
-            .morphemes
-            .get(morpheme as usize)
-            .and_then(|info| info.owner.as_ref())
-            .map(|owner| owner.entry_guid.clone());
+        // A supplied root names its own `pgl_` entry id on `suppliedEntry`.
+        let entry = morph.supplied_entry.clone().or_else(|| {
+            grammar
+                .morphemes
+                .get(morpheme as usize)
+                .and_then(|info| info.owner.as_ref())
+                .map(|owner| owner.entry_guid.clone())
+        });
         let signature = signature(entry.as_deref(), &morph);
         morphs.push(QueryMorph {
             morph,
