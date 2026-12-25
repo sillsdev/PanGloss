@@ -61,6 +61,15 @@ impl SlotOverlay {
         snapshot.has_roots().then_some(snapshot)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn lexicon_entries_snapshot(&self) -> Option<Arc<pg_lexicon::LexiconSnapshot>> {
+        let Some(Ok(lexicon)) = self.lexicon.get() else {
+            return None;
+        };
+        let snapshot = lexicon.snapshot();
+        (snapshot.has_roots() || !snapshot.entries().is_empty()).then_some(snapshot)
+    }
+
     fn supplied_overlay(
         &self,
         grammar: &pg_grammar::model::Grammar,
@@ -289,6 +298,14 @@ impl WorkspaceOverlay {
         slot_idx: usize,
     ) -> Option<Arc<pg_lexicon::LexiconSnapshot>> {
         self.slots[slot_idx].lexicon_snapshot()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn lexicon_entries_snapshot_of(
+        &self,
+        slot_idx: usize,
+    ) -> Option<Arc<pg_lexicon::LexiconSnapshot>> {
+        self.slots[slot_idx].lexicon_entries_snapshot()
     }
 
     pub(crate) fn supplied_overlay_of(

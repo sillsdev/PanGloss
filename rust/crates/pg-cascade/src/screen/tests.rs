@@ -1053,7 +1053,9 @@ mod chain {
                 | Mutation::Fused(_)
                 | Mutation::IdentityAlways
                 | Mutation::SkipExtraTop
-                | Mutation::ExtraTopUsesCoreach,
+                | Mutation::ExtraTopUsesCoreach
+                | Mutation::SkipExtraTopMarked
+                | Mutation::SkipExtraMark,
             ) => true,
         }
     }

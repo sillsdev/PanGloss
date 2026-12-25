@@ -381,3 +381,580 @@ fn measure_100_supplied_roots_build_time_and_bytes() {
         top.state_count()
     );
 }
+
+#[test]
+fn affix_and_pgl_queries_screen_over_supplied_roots_and_rule_out_misses() {
+    let session = open(STAGE_GRAMMAR);
+    let id_sat = add_root(&session, "sat");
+    let id_mas = add_root(&session, "mas");
+    let pgl_sat = id_sat.as_str().to_string();
+    let pgl_mas = id_mas.as_str().to_string();
+
+    let words = vec![
+        "ta", "tak", "tas", "tam", "sat", "satk", "sats", "satm", "satksm", "mas", "mask", "kak",
+    ];
+    let ans = send(
+        &session,
+        &json!({
+            "op": "screen",
+            "id": "q1",
+            "words": words,
+            "queries": [
+                {"name": "affix-k", "objects": [{"kind": "affix", "id": "mr0"}]},
+                {"name": "sup-sat", "objects": [{"kind": "root", "id": pgl_sat}]},
+                {"name": "mixed-mas-s", "objects": [{"kind": "root", "id": pgl_mas}, {"kind": "affix", "id": "mr1"}]},
+                {"name": "cat-v", "objects": [{"kind": "category", "id": "posV"}]},
+                {"name": "off-ta", "objects": [{"kind": "root", "id": "le1"}]}
+            ]
+        }),
+    );
+
+    let rows = ans["rows"].as_array().unwrap();
+    let uses = |w: &str| -> Vec<String> {
+        let i = words.iter().position(|x| *x == w).unwrap();
+        rows[i]["uses"]
+            .as_array()
+            .map(|a| a.iter().map(|v| v.as_str().unwrap().to_string()).collect())
+            .unwrap_or_default()
+    };
+    let row = |w: &str| {
+        let i = words.iter().position(|x| *x == w).unwrap();
+        &rows[i]
+    };
+
+    // Unrelated word is ruled out cleanly as `no`, never `undecided(lexicon.supplied-roots)`.
+    assert_eq!(row("kak")["outcome"], "no", "{ans}");
+    assert_eq!(row("kak")["affected"], "no", "{ans}");
+    assert!(row("kak").get("queryReasons").is_none(), "{ans}");
+
+    // Affix query hits inflected supplied stem `satk` and rules out bare `sat`/`ta`.
+    assert!(uses("satk").contains(&"affix-k".to_string()), "{ans}");
+    assert!(uses("satksm").contains(&"affix-k".to_string()), "{ans}");
+    assert!(uses("tak").contains(&"affix-k".to_string()), "{ans}");
+    assert!(!uses("sat").contains(&"affix-k".to_string()), "{ans}");
+    assert!(!uses("ta").contains(&"affix-k".to_string()), "{ans}");
+
+    // Active `pgl_...` query matches its own bare and inflected forms only.
+    assert!(uses("sat").contains(&"sup-sat".to_string()), "{ans}");
+    assert!(uses("satksm").contains(&"sup-sat".to_string()), "{ans}");
+    assert!(!uses("ta").contains(&"sup-sat".to_string()), "{ans}");
+    assert!(!uses("tak").contains(&"sup-sat".to_string()), "{ans}");
+    assert!(!uses("mas").contains(&"sup-sat".to_string()), "{ans}");
+    assert!(!uses("mask").contains(&"sup-sat".to_string()), "{ans}");
+
+    // Mixed `pgl_...` + affix query matches either.
+    assert!(uses("mas").contains(&"mixed-mas-s".to_string()), "{ans}");
+    assert!(uses("mask").contains(&"mixed-mas-s".to_string()), "{ans}");
+    assert!(uses("sats").contains(&"mixed-mas-s".to_string()), "{ans}");
+    assert!(uses("tas").contains(&"mixed-mas-s".to_string()), "{ans}");
+    assert!(!uses("sat").contains(&"mixed-mas-s".to_string()), "{ans}");
+    assert!(!uses("tak").contains(&"mixed-mas-s".to_string()), "{ans}");
+
+    // Category query includes supplied roots in posV.
+    assert!(uses("sat").contains(&"cat-v".to_string()), "{ans}");
+    assert!(uses("mas").contains(&"cat-v".to_string()), "{ans}");
+    assert!(uses("ta").contains(&"cat-v".to_string()), "{ans}");
+
+    // Official root query still excludes supplied roots.
+    assert!(uses("ta").contains(&"off-ta".to_string()), "{ans}");
+    assert!(!uses("sat").contains(&"off-ta".to_string()), "{ans}");
+}
+
+#[test]
+fn pgl_queries_cover_superseded_inactive_override_and_error_contracts() {
+    use pg_lexicon::{EntryAuthority, EntryId, ValidationState};
+
+    let guid = "07070707-0707-0707-0707-070707070707";
+    let xml = STAGE_GRAMMAR.replace("id=\"le1\"", &format!("id=\"{guid}\""));
+    let session = open(&xml);
+    let lexicon = session.lexicon().unwrap();
+    let sig = lexicon.catalog().signatures()[0].id.clone();
+
+    // Start with ONLY a Superseded and an Inactive entry (`active_roots()` is empty!).
+    let id_sup = EntryId::from_bytes([7; 16]);
+    let id_ina = lexicon
+        .add(AddRequest {
+            stem: "sat".into(),
+            gloss: String::new(),
+            signatures: vec![sig.clone()],
+            expected_revision: None,
+        })
+        .unwrap()
+        .value
+        .id;
+    let mut doc = lexicon.export_document();
+    let now = doc.entries[0].date_created.clone();
+    // Make `id_ina` unsegmentable so import_document reconciles it to `Inactive`.
+    doc.entries[0].stem = "z".into();
+    // Add an entry whose EntryId matches `guid` so import_document reconciles it to `Superseded`.
+    doc.entries.push(pg_lexicon::SuppliedEntry {
+        id: id_sup.clone(),
+        stem: "ta".into(),
+        gloss: String::new(),
+        signatures: vec![sig.clone()],
+        date_created: now.clone(),
+        date_modified: now.clone(),
+        authority: EntryAuthority::Supplied,
+        state: ValidationState::Active,
+    });
+    let report = lexicon.import_document(doc).unwrap();
+    assert!(report.superseded_entries.contains(&id_sup), "{report:?}");
+    assert!(report.inactive_entries.contains(&id_ina), "{report:?}");
+    assert!(lexicon.snapshot().active_roots().is_empty());
+
+    let ans_empty = send(
+        &session,
+        &json!({
+            "op": "screen",
+            "id": "e1",
+            "words": ["ta", "tak", "sat", "mas"],
+            "queries": [
+                {"name": "sup", "objects": [{"kind": "root", "id": id_sup.as_str()}]},
+                {"name": "ina", "objects": [{"kind": "root", "id": id_ina.as_str()}]},
+                {"name": "unk", "objects": [{"kind": "root", "id": "pgl_nonexistent"}]},
+                {"name": "bad-kind", "objects": [{"kind": "affix", "id": id_sup.as_str()}]}
+            ]
+        }),
+    );
+    assert_eq!(
+        ans_empty["queries"]["sup"]["status"], "followed",
+        "{ans_empty}"
+    );
+    assert_eq!(
+        ans_empty["queries"]["sup"]["counts"],
+        json!({"maybe": 2, "no": 2, "undecided": 0}),
+        "{ans_empty}"
+    );
+    assert_eq!(
+        ans_empty["queries"]["ina"]["status"], "absent",
+        "{ans_empty}"
+    );
+    assert_eq!(
+        ans_empty["queries"]["ina"]["counts"],
+        json!({"maybe": 0, "no": 4, "undecided": 0}),
+        "{ans_empty}"
+    );
+    assert_eq!(
+        ans_empty["queries"]["unk"]["status"], "refused",
+        "{ans_empty}"
+    );
+    assert_eq!(
+        ans_empty["queries"]["unk"]["code"], "mark.unknown-id",
+        "{ans_empty}"
+    );
+    assert_eq!(
+        ans_empty["queries"]["bad-kind"]["status"], "refused",
+        "{ans_empty}"
+    );
+    assert_eq!(
+        ans_empty["queries"]["bad-kind"]["code"], "mark.kind-mismatch",
+        "{ans_empty}"
+    );
+
+    // Now replace the entry for `guid` ("ta") with an active override of `guid` -> "mas" (same 128-bit id).
+    let mut doc = lexicon.export_document();
+    let ov_entry = doc.entries.iter_mut().find(|e| e.id == id_sup).unwrap();
+    ov_entry.stem = "mas".into();
+    ov_entry.authority = EntryAuthority::SuppliedOverride {
+        official_entry_id: guid.into(),
+        note: None,
+    };
+    ov_entry.state = ValidationState::Active;
+    lexicon.import_document(doc).unwrap();
+
+    let ans_ov = send(
+        &session,
+        &json!({
+            "op": "screen",
+            "id": "ov1",
+            "words": ["mas", "mask", "sat"],
+            "queries": [
+                {"name": "by-pgl", "objects": [{"kind": "root", "id": id_sup.as_str()}]},
+                {"name": "by-guid", "objects": [{"kind": "root", "id": guid}]}
+            ]
+        }),
+    );
+    // Both match the active override stem `mas` and its inflection `mask`, and reject `sat`.
+    for q in ["by-pgl", "by-guid"] {
+        assert_eq!(ans_ov["queries"][q]["status"], "followed", "{q}: {ans_ov}");
+        assert_eq!(
+            ans_ov["queries"][q]["counts"],
+            json!({"maybe": 2, "no": 1, "undecided": 0}),
+            "{q}: {ans_ov}"
+        );
+    }
+}
+
+#[test]
+fn case_policy_written_then_lower_and_fallback_work_with_queries() {
+    let session = open(STAGE_GRAMMAR);
+    let id_sat = add_root(&session, "sat");
+    let ans = send(
+        &session,
+        &json!({
+            "op": "screen",
+            "id": "cp1",
+            "casePolicy": "written-then-lower",
+            "words": ["Satk", "Sat", "Kak"],
+            "queries": [
+                {"name": "affix-k", "objects": [{"kind": "affix", "id": "mr0"}]},
+                {"name": "sup-sat", "objects": [{"kind": "root", "id": id_sat.as_str()}]}
+            ]
+        }),
+    );
+    assert_eq!(ans["rows"][0]["form"], "lowercase", "{ans}");
+    assert_eq!(
+        ans["rows"][0]["uses"],
+        json!(["affix-k", "sup-sat"]),
+        "{ans}"
+    );
+    assert_eq!(ans["rows"][1]["uses"], json!(["sup-sat"]), "{ans}");
+    assert_eq!(ans["rows"][2]["outcome"], "no", "{ans}");
+    assert_eq!(ans["rows"][2]["affected"], "no", "{ans}");
+
+    // Compounding non-head fallback marks active supplied ids undecided and refuses unknown ids.
+    let csession = open(COMPOUND_XML);
+    let clex = csession.lexicon().unwrap();
+    let with_mpr = clex
+        .catalog()
+        .signatures()
+        .iter()
+        .find(|s| !s.mpr.is_empty())
+        .unwrap()
+        .clone();
+    let id_bad = clex
+        .add(AddRequest {
+            stem: "ban".into(),
+            gloss: String::new(),
+            signatures: vec![with_mpr.id],
+            expected_revision: None,
+        })
+        .unwrap()
+        .value
+        .id;
+    let fb = send(
+        &csession,
+        &json!({
+            "op": "screen",
+            "id": "fb1",
+            "words": ["ban", "bbb"],
+            "queries": [
+                {"name": "sup-bad", "objects": [{"kind": "root", "id": id_bad.as_str()}]},
+                {"name": "unk", "objects": [{"kind": "root", "id": "pgl_nonexistent"}]}
+            ]
+        }),
+    );
+    assert_eq!(fb["queries"]["sup-bad"]["status"], "followed", "{fb}");
+    assert_eq!(
+        fb["queries"]["sup-bad"]["counts"],
+        json!({"maybe": 0, "no": 0, "undecided": 2}),
+        "{fb}"
+    );
+    assert_eq!(
+        fb["rows"][0]["queryReasons"]["sup-bad"], "lexicon.supplied-roots",
+        "{fb}"
+    );
+    assert_eq!(fb["queries"]["unk"]["status"], "refused", "{fb}");
+    assert_eq!(fb["queries"]["unk"]["code"], "mark.unknown-id", "{fb}");
+}
+
+#[test]
+fn differential_queries_match_hc_and_full_rebuild_with_supplied_roots() {
+    let added = ["sat", "mas"];
+    let session = open(STAGE_GRAMMAR);
+    let ids: Vec<_> = added.iter().map(|s| add_root(&session, s)).collect();
+
+    let lex_rt = session.lexicon().unwrap();
+    let snap = lex_rt.snapshot();
+    let morpher = lex_rt.morpher(&snap);
+    let g_plus = grammar_with_roots(STAGE_GRAMMAR, &added);
+    let (rebuilt_layers, _) =
+        build_cascade(&g_plus, false, &mut BuildMeter::default_limits()).unwrap();
+
+    let mut words = Vec::new();
+    for stem in ["ta", "sat", "mas", "kak"] {
+        for s0 in ["", "k"] {
+            for s1 in ["", "s"] {
+                for s2 in ["", "m"] {
+                    words.push(format!("{stem}{s0}{s1}{s2}"));
+                }
+            }
+        }
+    }
+
+    let queries = json!([
+        {"name": "affix-k", "objects": [{"kind": "affix", "id": "mr0"}]},
+        {"name": "affix-s", "objects": [{"kind": "affix", "id": "mr1"}]},
+        {"name": "affix-m", "objects": [{"kind": "affix", "id": "mr2"}]},
+        {"name": "cat-v", "objects": [{"kind": "category", "id": "posV"}]},
+        {"name": "sup-0", "objects": [{"kind": "root", "id": ids[0].as_str()}]},
+        {"name": "sup-1", "objects": [{"kind": "root", "id": ids[1].as_str()}]},
+        {"name": "mixed", "objects": [{"kind": "root", "id": ids[0].as_str()}, {"kind": "affix", "id": "mr2"}]}
+    ]);
+    let ans = send(
+        &session,
+        &json!({"op": "screen", "id": "diff1", "words": words, "queries": queries}),
+    );
+    assert_eq!(ans["queriesRefused"], 0, "{ans}");
+
+    // Compare against full rebuild over `g_plus` (mapping `sup-0`/`sup-1` to `supE0`/`supE1`).
+    let rebuilt_specs = [
+        ("affix-k", "affix", "mr0"),
+        ("affix-s", "affix", "mr1"),
+        ("affix-m", "affix", "mr2"),
+        ("cat-v", "category", "posV"),
+        ("sup-0", "root", "supE0"),
+        ("sup-1", "root", "supE1"),
+    ];
+    let word_toks: Vec<Vec<u32>> = words
+        .iter()
+        .map(|w| w.chars().map(|c| rebuilt_layers.char_ids[&c]).collect())
+        .collect();
+    let word_refs: Vec<Option<&[u32]>> = word_toks.iter().map(|w| Some(w.as_slice())).collect();
+    let tasks: Vec<_> = rebuilt_specs
+        .iter()
+        .map(|(name, kind, id)| {
+            let spec = pg_foma::cascade_intersect::query::QuerySpec {
+                name: (*name).into(),
+                objects: vec![pg_foma::cascade_intersect::query::QueryObject {
+                    kind: (*kind).into(),
+                    id: Some((*id).into()),
+                    may_be_absent: false,
+                }],
+            };
+            let resolved = pg_foma::cascade_intersect::query::resolve(
+                &g_plus,
+                &rebuilt_layers.phonology,
+                &spec,
+            );
+            assert_eq!(
+                resolved.status,
+                pg_foma::cascade_intersect::query::MemberStatus::Followed,
+                "query {name} must resolve: {resolved:?}"
+            );
+            assert_eq!(ans["queries"][*name]["status"], "followed", "{ans}");
+            pg_cascade::QueryTask {
+                passes: vec![pg_cascade::QueryPass {
+                    mark: resolved.mark,
+                    needs: pg_cascade::BitSet::filled(words.len(), true),
+                }],
+            }
+        })
+        .collect();
+    let plain_no = vec![false; words.len()];
+    let rebuilt = pg_cascade::QueryEngine::run(
+        &rebuilt_layers.layers,
+        &word_refs,
+        &tasks,
+        &plain_no,
+        pg_cascade::QueryEngineConfig::default(),
+        &pg_cascade::Interrupt::never(),
+    );
+
+    let rows = ans["rows"].as_array().unwrap();
+    for (wi, word) in words.iter().enumerate() {
+        let uses: Vec<&str> = rows[wi]["uses"]
+            .as_array()
+            .map(|a| a.iter().map(|v| v.as_str().unwrap()).collect())
+            .unwrap_or_default();
+        for (qi, (qname, _, _)) in rebuilt_specs.iter().enumerate() {
+            let got_maybe = uses.contains(qname);
+            let exp_maybe = rebuilt.queries[qi].answers[wi] == Some(pg_cascade::QueryAnswer::Maybe);
+            assert_eq!(
+                got_maybe, exp_maybe,
+                "query {qname} on {word:?} diverged from full rebuild"
+            );
+        }
+        // Zero wrong `no` against HC for affix-k / affix-s / affix-m / sup-0 / sup-1.
+        let parsed = morpher.parse_word(word);
+        for analysis in &parsed.analyses {
+            let text = format!("{analysis:?}");
+            if text.contains(ids[0].as_str()) {
+                assert!(
+                    uses.contains(&"sup-0"),
+                    "HC used sup-0 on {word:?} but screen missed it"
+                );
+                assert!(
+                    uses.contains(&"mixed"),
+                    "HC used sup-0 on {word:?} but mixed missed it"
+                );
+            }
+            if text.contains(ids[1].as_str()) {
+                assert!(
+                    uses.contains(&"sup-1"),
+                    "HC used sup-1 on {word:?} but screen missed it"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn planted_faults_narrow_null_rules_and_drop_override_tag_go_red() {
+    use pg_foma::cascade_intersect::query::{
+        resolve_with_supplied_fault, QueryObject, QuerySpec, ResolveFault, SuppliedQueryEntry,
+        SuppliedQueryState, SuppliedRealization,
+    };
+
+    // Null-rule narrowing fault: two official entries make narrowing strictly drop the supplied posV root.
+    let null_xml = r#"<?xml version="1.0" encoding="utf-8"?><HermitCrabInput><Language><Name>n</Name><PartsOfSpeech><PartOfSpeech id="posV"><Name>v</Name></PartOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech><CharacterDefinitionTable id="t1"><Name>t1</Name><SegmentDefinitions><SegmentDefinition id="c0"><Representations><Representation>a</Representation></Representations></SegmentDefinition><SegmentDefinition id="c1"><Representations><Representation>t</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses><Strata><Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="mrNull"><Name>S</Name><MorphologicalRuleDefinitions><MorphologicalRule id="mrNull" requiredPartsOfSpeech="posV" outputPartOfSpeech="posN" multipleApplication="1"><Name>null</Name><MorphologicalSubrules><MorphologicalSubrule id="ms0"><MorphologicalInput><PhoneticSequence id="mi0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="mi0" /></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><MorphemeId>Mnull</MorphemeId></MorphologicalRule></MorphologicalRuleDefinitions><LexicalEntries><LexicalEntry id="le1" partOfSpeech="posV"><Allomorphs><Allomorph id="a1"><PhoneticShape>ta</PhoneticShape></Allomorph></Allomorphs><MorphemeId>Rle1</MorphemeId></LexicalEntry><LexicalEntry id="le2" partOfSpeech="posN"><Allomorphs><Allomorph id="a2"><PhoneticShape>at</PhoneticShape></Allomorph></Allomorphs><MorphemeId>Rle2</MorphemeId></LexicalEntry></LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#;
+    let g_null = pg_grammar::load(null_xml).unwrap();
+    let sup_tag = pg_cascade::Tag::root(g_null.entries.len() as u32);
+    let supplied_null = [SuppliedQueryEntry {
+        id: "pgl_nulltest".into(),
+        state: SuppliedQueryState::Active {
+            tag: sup_tag,
+            overrides_official_id: None,
+            realizations: vec![SuppliedRealization {
+                stratum: 0,
+                syn_fs: g_null.fs_interner.get(g_null.entries[0].syn_fs).clone(),
+                mpr: g_null.entries[0].mpr.clone(),
+            }],
+        },
+    }];
+    let spec_null = QuerySpec {
+        name: "null-affix".into(),
+        objects: vec![QueryObject {
+            kind: "affix".into(),
+            id: Some("mrNull".into()),
+            may_be_absent: false,
+        }],
+    };
+    let rule_tag = pg_cascade::Tag::rule(0);
+    let good =
+        resolve_with_supplied_fault(&g_null, &[], &spec_null, &supplied_null, ResolveFault::None);
+    assert!(
+        good.mark.tags.contains(&rule_tag),
+        "safe resolve must keep null rule tag when supplied roots are active: {:?}",
+        good.mark.tags
+    );
+    let faulty = resolve_with_supplied_fault(
+        &g_null,
+        &[],
+        &spec_null,
+        &supplied_null,
+        ResolveFault::NarrowNullRulesWithSupplied,
+    );
+    assert!(
+        !faulty.mark.tags.contains(&rule_tag) && !faulty.mark.tags.contains(&sup_tag),
+        "planted NarrowNullRulesWithSupplied fault must drop the rule tag and miss the supplied root: {:?}",
+        faulty.mark.tags
+    );
+
+    // 2. DropOverrideTag fault: official GUID query with active override must carry override tag.
+    let guid = "22222222-2222-2222-2222-222222222222";
+    let g_ov =
+        pg_grammar::load(&STAGE_GRAMMAR.replace("id=\"le1\"", &format!("id=\"{guid}\""))).unwrap();
+    let ov_tag = pg_cascade::Tag::root(g_ov.entries.len() as u32);
+    let supplied_ov = [SuppliedQueryEntry {
+        id: "pgl_ovtest".into(),
+        state: SuppliedQueryState::Active {
+            tag: ov_tag,
+            overrides_official_id: Some(guid.into()),
+            realizations: vec![SuppliedRealization {
+                stratum: 0,
+                syn_fs: g_ov.fs_interner.get(g_ov.entries[0].syn_fs).clone(),
+                mpr: g_ov.entries[0].mpr.clone(),
+            }],
+        },
+    }];
+    let spec_ov = QuerySpec {
+        name: "off".into(),
+        objects: vec![QueryObject {
+            kind: "root".into(),
+            id: Some(guid.into()),
+            may_be_absent: false,
+        }],
+    };
+    let good_ov =
+        resolve_with_supplied_fault(&g_ov, &[], &spec_ov, &supplied_ov, ResolveFault::None);
+    assert!(
+        good_ov.mark.tags.contains(&ov_tag),
+        "safe resolve must include active override tag"
+    );
+    let faulty_ov = resolve_with_supplied_fault(
+        &g_ov,
+        &[],
+        &spec_ov,
+        &supplied_ov,
+        ResolveFault::DropOverrideTag,
+    );
+    assert!(
+        !faulty_ov.mark.tags.contains(&ov_tag),
+        "planted DropOverrideTag fault must drop the override tag"
+    );
+}
+
+#[test]
+fn template_slot_and_feature_queries_include_supplied_roots() {
+    use pg_foma::cascade_intersect::query::{
+        resolve_with_supplied, QueryObject, QuerySpec, SuppliedQueryEntry, SuppliedQueryState,
+        SuppliedRealization,
+    };
+
+    // Official entry is `posN` (empty for `posV` template/slot); supplied entry is `posV` with feature and MPR.
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?><HermitCrabInput><Language><Name>f</Name><PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech><PartOfSpeech id="posV"><Name>v</Name></PartOfSpeech></PartsOfSpeech><HeadFeatures><SymbolicFeature id="sfNum"><Name>num</Name><Symbols><Symbol id="sfSg"><Name>sg</Name></Symbol></Symbols></SymbolicFeature></HeadFeatures><MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="mprA">mprA</MorphologicalPhonologicalRuleFeature></MorphologicalPhonologicalRuleFeatures><CharacterDefinitionTable id="t1"><Name>t1</Name><SegmentDefinitions><SegmentDefinition id="c0"><Representations><Representation>a</Representation></Representations></SegmentDefinition><SegmentDefinition id="c1"><Representations><Representation>t</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses><Strata><Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules=""><Name>S</Name><MorphologicalRuleDefinitions><MorphologicalRule id="mr0" requiredPartsOfSpeech="posV" outputPartOfSpeech="posV" multipleApplication="1"><Name>mr0</Name><MorphologicalSubrules><MorphologicalSubrule id="ms0"><MorphologicalInput><PhoneticSequence id="mi0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="mi0" /><InsertSegments><PhoneticShape>a</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><MorphemeId>M0</MorphemeId></MorphologicalRule></MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate final="true" requiredPartsOfSpeech="posV"><Name>tv</Name><Slot optional="true" morphologicalRules="mr0"><Name>sv</Name></Slot></AffixTemplate></AffixTemplates><LexicalEntries><LexicalEntry id="leN" partOfSpeech="posN"><Allomorphs><Allomorph id="aN"><PhoneticShape>ta</PhoneticShape></Allomorph></Allomorphs><MorphemeId>Rn</MorphemeId></LexicalEntry></LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#;
+    let mut g = pg_grammar::load(xml).unwrap();
+    g.templates[0].source_guid = Some("tmpl-v-guid".into());
+    g.templates[0].slots[0].source_guid = Some("slot-v-guid".into());
+
+    let sf_num = g
+        .syn_features
+        .features
+        .iter()
+        .position(|f| f.xml_id == "sfNum")
+        .expect("sfNum loaded");
+    let mpr_a = g
+        .mpr_features
+        .iter()
+        .position(|f| f.xml_id == "mprA")
+        .expect("mprA loaded");
+    let mut b = pg_featstruct::FeatureStructBuilder::new();
+    b.add(
+        g.syn_features.pos,
+        pg_featstruct::FeatureValue::Symbolic(pg_featstruct::SymbolBits(1 << 1)),
+    );
+    b.add(
+        pg_featstruct::FeatId(sf_num as u16),
+        pg_featstruct::FeatureValue::Symbolic(pg_featstruct::SymbolBits(1)),
+    );
+    let sup_fs = b.build();
+    let mut sup_mpr = pg_grammar::model::MprSet::default();
+    sup_mpr.insert(pg_grammar::model::MprId::try_from(mpr_a).unwrap());
+
+    let sup_tag = pg_cascade::Tag::root(g.entries.len() as u32);
+    let supplied = [SuppliedQueryEntry {
+        id: "pgl_feat".into(),
+        state: SuppliedQueryState::Active {
+            tag: sup_tag,
+            overrides_official_id: None,
+            realizations: vec![SuppliedRealization {
+                stratum: 0,
+                syn_fs: sup_fs,
+                mpr: sup_mpr,
+            }],
+        },
+    }];
+
+    for (kind, id) in [
+        ("template", "tmpl-v-guid"),
+        ("slot", "slot-v-guid"),
+        ("feature", "sfNum"),
+        ("feature", "mprA"),
+        ("category", "posV"),
+    ] {
+        let spec = QuerySpec {
+            name: format!("{kind}:{id}"),
+            objects: vec![QueryObject {
+                kind: kind.into(),
+                id: Some(id.into()),
+                may_be_absent: false,
+            }],
+        };
+        let resolved = resolve_with_supplied(&g, &[], &spec, &supplied);
+        assert!(
+            resolved.mark.tags.contains(&sup_tag),
+            "{kind} query {id} must include supplied root tag {sup_tag:?}: {resolved:?}"
+        );
+    }
+}

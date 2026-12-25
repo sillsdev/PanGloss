@@ -19,7 +19,7 @@ use super::layer::{
     LayerMark, MarkFault, NfaBuilder, NfaLayer, ReduceCaps, ScreenLayers, Tag, TagKind, Token,
 };
 use super::screen::chain::CarrierLayers;
-use super::screen::shared::TableCache;
+use super::screen::shared::{CachedTable, TableCache};
 use super::screen::trace::UTrace;
 use super::screen::{Scratch, Screen, ScreenCaps, ScreenReason, ScreenStats, Screened};
 
@@ -232,6 +232,8 @@ fn screen_caps_for(caps: QueryCaps) -> ScreenCaps {
 /// Pre-reduced plain layers and cached `Table`s shared across queries on one layer stack (#739).
 pub struct QueryBase<'l> {
     layers: &'l [NfaLayer],
+    extra_top: Option<&'l NfaLayer>,
+    extra_top_table: Option<Result<CachedTable, ScreenReason>>,
     caps: QueryCaps,
     plain_cache: PlainLayerCache<'l>,
     table_cache: TableCache,
@@ -244,11 +246,27 @@ impl<'l> QueryBase<'l> {
         caps: QueryCaps,
         interrupt: &Interrupt,
     ) -> Result<Self, InterruptReason> {
+        Self::new_with_extra(layers, None, caps, interrupt)
+    }
+
+    /// Like [`Self::new`], also attaching an optional supplied-root overlay layer `S` (#1582).
+    pub fn new_with_extra(
+        layers: &'l [NfaLayer],
+        extra_top: Option<&'l NfaLayer>,
+        caps: QueryCaps,
+        interrupt: &Interrupt,
+    ) -> Result<Self, InterruptReason> {
         let screen_caps = screen_caps_for(caps);
         let plain_cache = PlainLayerCache::build(layers, caps.reduce, interrupt)?;
         let table_cache = TableCache::new(screen_caps.max_bytes);
+        let extra_top_table = extra_top.map(|layer| {
+            let reduced = layer.reduced(caps.reduce);
+            CachedTable::read(&reduced, screen_caps.max_bytes)
+        });
         Ok(QueryBase {
             layers,
+            extra_top,
+            extra_top_table,
             caps,
             plain_cache,
             table_cache,
@@ -264,6 +282,7 @@ impl<'l> QueryBase<'l> {
         query_screen_with(
             self.layers,
             Some(self),
+            self.extra_top,
             spec,
             self.caps,
             MarkFault::None,
@@ -357,7 +376,7 @@ pub fn with_query_screen_fault<R>(
     fault: MarkFault,
     f: impl FnOnce(&mut QueryScreen) -> R,
 ) -> R {
-    match query_screen_with(layers, None, spec, caps, fault, &Interrupt::never()) {
+    match query_screen_with(layers, None, None, spec, caps, fault, &Interrupt::never()) {
         Ok(marked) => f(&mut QueryScreen::of(layers, caps, marked)),
         Err(reason) => unreachable!("a build that is never interrupted stopped: {reason:?}"),
     }
@@ -370,12 +389,13 @@ pub fn build_marked_query(
     caps: QueryCaps,
     interrupt: &Interrupt,
 ) -> Result<MarkedQuery, InterruptReason> {
-    query_screen_with(layers, None, spec, caps, MarkFault::None, interrupt)
+    query_screen_with(layers, None, None, spec, caps, MarkFault::None, interrupt)
 }
 
 fn query_screen_with(
     layers: &[NfaLayer],
     base: Option<&QueryBase<'_>>,
+    extra_top: Option<&NfaLayer>,
     spec: &MarkSpec,
     caps: QueryCaps,
     fault: MarkFault,
@@ -414,13 +434,29 @@ fn query_screen_with(
             Err(_) => refused = Some(QueryReason::Build),
         }
     }
+    let mut extra_marked: Option<NfaLayer> = None;
+    if let Some(et) = extra_top {
+        let mark = LayerMark {
+            tag: &tag,
+            changes: false,
+        };
+        match et.marked_with_fault(&mark, fault, &mut meter) {
+            Ok(Some(m)) => extra_marked = Some(m),
+            Ok(None) => {}
+            Err(stop) if stop.dim.is_interrupt() => {
+                return Err(interrupt.why().unwrap_or(InterruptReason::Cancelled))
+            }
+            Err(_) => refused = Some(QueryReason::Build),
+        }
+    }
     if refused.is_some() {
         marked.clear();
+        extra_marked = None;
     }
     if let Some(reason) = interrupt.why() {
         return Err(reason);
     }
-    let carriers = marked.len();
+    let carriers = marked.len() + usize::from(extra_marked.is_some());
     if carriers == 0 {
         return Ok(MarkedQuery {
             screen: None,
@@ -435,26 +471,51 @@ fn query_screen_with(
         marked
             .iter()
             .filter(|_| fault != MarkFault::UnpinnedCarriers)
-            .map(|(li, _, _)| *li),
+            .map(|(li, _, _)| *li)
+            .chain(extra_marked.as_ref().map(|_| 0)),
     );
+    let need_extra_plain = !marked.is_empty();
     let own: Vec<NfaLayer> = marked
         .iter()
         .flat_map(|(_, m, sites)| std::iter::once(m.clone()).chain(sites.clone()))
+        .chain(extra_marked.clone())
         .collect();
     let reduced = ScreenLayers::build_per_layer(&own, caps.reduce);
+    let extra_marked_ref = extra_marked.as_ref().map(|_| {
+        reduced
+            .refs()
+            .last()
+            .copied()
+            .expect("reduced extra_marked layer present")
+    });
+    let marked_refs_len = reduced.refs().len() - usize::from(extra_marked.is_some());
     let screen = if let Some(base) = base {
         let plain = base.plain_cache.compose_pinned(&pinned, interrupt)?;
-        let carrier_layers =
-            build_carrier_layers(&marked, fault, |li| plain.position(li), reduced.refs());
-        Screen::from_cached(
+        let carrier_layers = build_carrier_layers(
+            &marked,
+            fault,
+            |li| plain.position(li),
+            reduced.refs()[..marked_refs_len].to_vec(),
+        );
+        let extra_top_table = if need_extra_plain {
+            base.extra_top_table
+                .as_ref()
+                .map(|res| res.as_ref().map_err(|r| *r))
+        } else {
+            None
+        };
+        Screen::from_cached_with_extra(
             &plain.ids,
             &plain.refs(),
             &carrier_layers,
+            extra_top_table,
+            extra_marked_ref,
             plain.source_layers(),
             &base.table_cache,
             screen_caps,
         )
     } else {
+        debug_assert!(extra_top.is_none(), "extra_top queries require QueryBase");
         let plain = ScreenLayers::build_pinned(layers, caps.reduce, &pinned);
         let carrier_layers =
             build_carrier_layers(&marked, fault, |li| plain.position(li), reduced.refs());

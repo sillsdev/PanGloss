@@ -274,6 +274,10 @@ pub(crate) enum Mutation {
     SkipExtraTop,
     /// Planted fault: passes `Lex`'s `CoReach` table to `ExtraTop`'s fused search.
     ExtraTopUsesCoreach,
+    /// Planted fault: skips `S ∘ Marked(Z)` in `chain::run_marked` / `fused_marked_last`.
+    SkipExtraTopMarked,
+    /// Planted fault: skips `Marked(S) ∘ Z` in `chain::run_marked`.
+    SkipExtraMark,
 }
 
 /// Why one word stopped.
@@ -698,6 +702,10 @@ pub struct Screen {
     coreach: Arc<Option<coreach::CoReach>>,
     /// Active top-layer overlay mode (`Base`, `Union(S)`, or `Replace(S)`).
     top_mode: TopMode,
+    /// Extra top-layer table index in `self.tables` for `S ∘ Marked(Z)` in query chains (#1582).
+    extra_top: Option<usize>,
+    /// Marked extra top-layer table index in `self.tables` for `Marked(S) ∘ Z` in query chains (#1582).
+    extra_mark: Option<usize>,
     /// The current word is known `Yes` by an early test.
     found: bool,
     /// The block being run has the identity above every one of its passes.
@@ -738,6 +746,8 @@ impl Screen {
             ok_above: Arc::new(Vec::new()),
             coreach: Arc::new(None),
             top_mode: TopMode::Base,
+            extra_top: None,
+            extra_mark: None,
             found: false,
             cur_ok: false,
             witness_steps: 0,
@@ -872,6 +882,8 @@ impl Screen {
             ok_above: Arc::clone(&self.ok_above),
             coreach: Arc::clone(&self.coreach),
             top_mode: self.top_mode.clone(),
+            extra_top: self.extra_top,
+            extra_mark: self.extra_mark,
             found: false,
             cur_ok: false,
             witness_steps: 0,

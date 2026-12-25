@@ -121,7 +121,7 @@ impl Screen {
 
     /// How many layers carry the query.
     pub fn carrier_count(&self) -> usize {
-        self.marks.iter().flatten().count()
+        self.marks.iter().flatten().count() + usize::from(self.extra_mark.is_some())
     }
 
     /// Reads the plain chain by source layer: `tops[k]` is the highest source layer built layer `k` stands for.
@@ -137,17 +137,28 @@ impl Screen {
 
     /// The lowest layer that carries the query.
     pub fn first_carrier(&self) -> Option<usize> {
+        if self.extra_mark.is_some() {
+            return Some(0);
+        }
         self.marks.iter().position(Option::is_some)
     }
 
     /// The source layer of each carrier: the layers whose input the query reads from the plain chain.
     pub fn carrier_sources(&self) -> Vec<usize> {
-        self.marks
+        let mut sources: Vec<usize> = self
+            .marks
             .iter()
             .enumerate()
             .filter(|(_, m)| m.is_some())
             .map(|(k, _)| self.source_of(k))
-            .collect()
+            .collect();
+        if self.extra_mark.is_some() {
+            let s0 = self.source_of(0);
+            if !sources.contains(&s0) {
+                sources.push(s0);
+            }
+        }
+        sources
     }
 
     /// The source layer the plain chain must reach for this query.
@@ -256,8 +267,8 @@ impl Screen {
             k = from;
         }
         let held = self.stats.table_bytes;
-        if k == 0
-            && top_writes_into(
+        if k == 0 && !m.is_empty() {
+            if top_writes_into(
                 &self.tables[self.ids[0]],
                 &m,
                 &scratch.labels,
@@ -265,43 +276,85 @@ impl Screen {
                 held,
                 steps,
                 &mut scratch.top,
-            )?
-        {
-            return Ok(true);
+            )? {
+                return Ok(true);
+            }
+            if let Some(extra_top_id) = self.extra_top {
+                #[cfg(test)]
+                let skip = self.mutation == Some(super::Mutation::SkipExtraTopMarked);
+                #[cfg(not(test))]
+                let skip = false;
+                if !skip
+                    && top_writes_into(
+                        &self.tables[extra_top_id],
+                        &m,
+                        &scratch.labels,
+                        self.caps,
+                        held,
+                        steps,
+                        &mut scratch.top,
+                    )?
+                {
+                    return Ok(true);
+                }
+            }
         }
         if top_found {
             return Ok(true);
         }
-        let Some(mark) = self.marks[0] else {
+        let mark0 = self.marks.first().copied().flatten();
+        let extra_mark = self.extra_mark;
+        if mark0.is_none() && extra_mark.is_none() {
             return Ok(false);
-        };
+        }
         let u = trace.fed_to(self.source_of(0))?;
         if u.is_empty() {
             return Ok(false);
         }
-        match mark.sites {
-            None => top_writes_into(
-                &self.tables[mark.marked],
+        if let Some(mark) = mark0 {
+            let hit = match mark.sites {
+                None => top_writes_into(
+                    &self.tables[mark.marked],
+                    u,
+                    &scratch.labels,
+                    self.caps,
+                    held,
+                    steps,
+                    &mut scratch.top,
+                )?,
+                Some(sites) => {
+                    let through = self.step_with_scratch(mark.marked, u, steps, scratch)?;
+                    top_writes_into(
+                        &self.tables[sites],
+                        &through,
+                        &scratch.labels,
+                        self.caps,
+                        held,
+                        steps,
+                        &mut scratch.top,
+                    )?
+                }
+            };
+            if hit {
+                return Ok(true);
+            }
+        }
+        if let Some(extra_mark_id) = extra_mark {
+            #[cfg(test)]
+            if self.mutation == Some(super::Mutation::SkipExtraMark) {
+                return Ok(false);
+            }
+            return top_writes_into(
+                &self.tables[extra_mark_id],
                 u,
                 &scratch.labels,
                 self.caps,
                 held,
                 steps,
                 &mut scratch.top,
-            ),
-            Some(sites) => {
-                let through = self.step_with_scratch(mark.marked, u, steps, scratch)?;
-                top_writes_into(
-                    &self.tables[sites],
-                    &through,
-                    &scratch.labels,
-                    self.caps,
-                    held,
-                    steps,
-                    &mut scratch.top,
-                )
-            }
+            );
         }
+        Ok(false)
     }
 
     /// Whether layer 1 carries nothing, so its pre-image of `m` can be fused with the top-layer test.
@@ -351,7 +404,32 @@ impl Screen {
         let found = found?;
         // like the plain screen's last layer, one search counts as one pre-image
         self.stats.preimages += 1;
-        Ok(found)
+        if found {
+            return Ok(true);
+        }
+        if !m.is_empty() {
+            if let Some(extra_top_id) = self.extra_top {
+                #[cfg(test)]
+                if self.mutation == Some(super::Mutation::SkipExtraTopMarked) {
+                    return Ok(false);
+                }
+                // Never pass `self.coreach` when searching from `extra_top` (#1582).
+                let extra_found = super::fused::search::<false>(
+                    &tables[extra_top_id],
+                    &tables[self.ids[1]],
+                    m,
+                    self.caps,
+                    held,
+                    steps,
+                    fault,
+                    scratch,
+                    None,
+                )?;
+                self.stats.preimages += 1;
+                return Ok(extra_found);
+            }
+        }
+        Ok(false)
     }
 
     /// [`Screen::repeat_at`] over positions: equal plain tables and equal carrier tables.

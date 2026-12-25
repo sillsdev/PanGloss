@@ -307,3 +307,263 @@ fn extra_top_enforces_caps_guards_codec_and_ball_and_checks_alphabet() {
     assert_eq!(base.screen(&[0]), Screened::Yes);
     assert_eq!(base.screen(&[1]), Screened::No);
 }
+
+#[test]
+fn query_base_with_extra_matches_lex_union_s_across_all_four_terms_and_magg() {
+    use crate::layer::{Input, NfaBuilder, Output, ReduceCaps, Tag};
+    use crate::query::{MarkSpec, QueryAnswer, QueryBase, QueryCaps};
+    use crate::query_engine::{BitSet, QueryEngine, QueryEngineConfig, QueryPass, QueryTask};
+    use crate::BuildMeter;
+
+    // Alphabet: 0='a', 1='b', 2='c', 3='d', 4='e'
+    let uni = 5u32;
+    let tag_lex = Tag::root(0);
+    let tag_s1 = Tag::root(1);
+    let tag_s2 = Tag::root(2);
+    let tag_r1 = Tag::rule(1);
+    let tag_r2 = Tag::rule(2);
+
+    let build_top = |entries: &[(&[u32], Tag)]| {
+        let mut meter = BuildMeter::default_limits();
+        let mut b = NfaBuilder::new("top", uni, &mut meter);
+        let start = b.add_state(false).unwrap();
+        b.set_start(start);
+        let end = b.add_state(true).unwrap();
+        for &(toks, tag) in entries {
+            let mut at = start;
+            for &t in toks {
+                let next = b.add_state(false).unwrap();
+                b.add_arc(at, Input::Eps, Output::Tok(t), next, &[], 0, 0)
+                    .unwrap();
+                at = next;
+            }
+            b.add_arc(at, Input::Eps, Output::Eps, end, &[tag], 0, 0)
+                .unwrap();
+        }
+        b.finish()
+    };
+    let build_suffix = |suf: u32, rule_tag: Tag| {
+        let mut meter = BuildMeter::default_limits();
+        let mut b = NfaBuilder::new("suf", uni, &mut meter);
+        let s0 = b.add_state(true).unwrap();
+        let s1 = b.add_state(true).unwrap();
+        b.set_start(s0);
+        for t in 0..uni {
+            b.add_arc(s0, Input::Tok(t), Output::Same, s0, &[], 0, 0)
+                .unwrap();
+        }
+        b.add_arc(s0, Input::Eps, Output::Tok(suf), s1, &[rule_tag], 0, 0)
+            .unwrap();
+        b.finish()
+    };
+
+    // Lex has 1 short stem; S has 2 longer stems (more states than Lex!).
+    let lex = build_top(&[(&[0], tag_lex)]);
+    let s = build_top(&[(&[1, 2, 3], tag_s1), (&[2, 3, 4], tag_s2)]);
+    let lex_union_s = build_top(&[(&[0], tag_lex), (&[1, 2, 3], tag_s1), (&[2, 3, 4], tag_s2)]);
+    let z1 = build_suffix(3, tag_r1); // layer 1
+    let z2 = build_suffix(4, tag_r2); // layer 2
+
+    let layers_base = vec![lex.clone(), z1.clone(), z2.clone()];
+    let layers_full = vec![lex_union_s, z1, z2];
+
+    let words_owned: Vec<Vec<u32>> = vec![
+        vec![0],
+        vec![0, 3],
+        vec![0, 4],
+        vec![0, 3, 4],
+        vec![1, 2, 3],
+        vec![1, 2, 3, 3],
+        vec![1, 2, 3, 4],
+        vec![1, 2, 3, 3, 4],
+        vec![2, 3, 4],
+        vec![2, 3, 4, 3],
+        vec![2, 3, 4, 4],
+        vec![2, 3, 4, 3, 4],
+        vec![4, 4],
+    ];
+    let word_refs: Vec<Option<&[u32]>> = words_owned.iter().map(|w| Some(w.as_slice())).collect();
+
+    // Plain (Lex ∪ S) ∘ Z verdicts for plain_no pruning.
+    let sl_full = crate::ScreenLayers::build_per_layer(&layers_full, ReduceCaps::default());
+    let mut plain_screen = Screen::new(&sl_full.refs(), ScreenCaps::default());
+    let plain_no: Vec<bool> = words_owned
+        .iter()
+        .map(|w| plain_screen.screen(w) == Screened::No)
+        .collect();
+
+    let spec = |tags: &[Tag]| {
+        let mut m = MarkSpec::default();
+        m.tags.extend(tags.iter().copied());
+        m
+    };
+    let tasks: Vec<QueryTask> = vec![
+        spec(&[tag_r1]),                  // layer 1 rule (unfused path)
+        spec(&[tag_r2]),                  // layer 2 rule (fused_marked_last path!)
+        spec(&[tag_lex]),                 // M(Lex) ∘ Z
+        spec(&[tag_s1]),                  // M(S) ∘ Z only (`marked.is_empty()`!)
+        spec(&[tag_s2, tag_r2]),          // mixed M(S) + S/Lex ∘ M(Z)
+        spec(&[tag_lex, tag_s1, tag_r1]), // all four terms
+    ]
+    .into_iter()
+    .map(|mark| QueryTask {
+        passes: vec![QueryPass {
+            mark,
+            needs: BitSet::filled(words_owned.len(), true),
+        }],
+    })
+    .collect();
+
+    let caps = QueryCaps::default();
+    let cfg = QueryEngineConfig::default().with_caps(caps).with_threads(1);
+    let expected = QueryEngine::run(
+        &layers_full,
+        &word_refs,
+        &tasks,
+        &plain_no,
+        cfg,
+        &crate::Interrupt::never(),
+    );
+    assert!(expected.stopped.is_none());
+
+    // Run with `extra_top = Some(&s)` both WITH and WITHOUT `M_agg` (`>= 4` queries).
+    for skip_magg in [false, true] {
+        let mut states: Vec<_> = tasks
+            .iter()
+            .map(|t| crate::QueryState::new(words_owned.len(), t.passes.len()))
+            .collect();
+        let jobs: Vec<_> = tasks
+            .iter()
+            .enumerate()
+            .map(|(qi, t)| crate::FullPassJob {
+                query_index: qi,
+                pass_index: 0,
+                mark: &t.passes[0].mark,
+                needs: &t.passes[0].needs,
+            })
+            .collect();
+        let cfg_extra = cfg.with_skip_magg(skip_magg);
+        QueryEngine::run_full_passes_with_extra(
+            &layers_base,
+            Some(&s),
+            &jobs,
+            &mut states,
+            &word_refs,
+            &plain_no,
+            cfg_extra,
+            &crate::Interrupt::never(),
+        )
+        .unwrap();
+        for (qi, (got, exp)) in states.iter().zip(&expected.queries).enumerate() {
+            assert_eq!(
+                got.answers, exp.answers,
+                "query {qi} (skip_magg={skip_magg}) diverged"
+            );
+        }
+    }
+
+    // Sanity check positive hits for `S`-only and `r2` on `S`.
+    assert_eq!(expected.queries[1].answers[6], Some(QueryAnswer::Maybe)); // [1,2,3,4] uses r2
+    assert_eq!(expected.queries[3].answers[4], Some(QueryAnswer::Maybe)); // [1,2,3] uses s1
+    assert_eq!(expected.queries[3].answers[8], Some(QueryAnswer::No)); // [2,3,4] is s2, not s1
+    assert_eq!(expected.queries[3].answers[0], Some(QueryAnswer::No)); // [0] is lex
+
+    // Planted fault 1: SkipExtraTopMarked must miss S ∘ M(Z) (both fused r2 and unfused r1!).
+    let base = QueryBase::new_with_extra(&layers_base, Some(&s), caps, &crate::Interrupt::never())
+        .unwrap();
+    for (mark, word) in [
+        (spec(&[tag_r2]), &[1, 2, 3, 4][..]),
+        (spec(&[tag_r1]), &[1, 2, 3, 3][..]),
+    ] {
+        let q = base.build_query(&mark, &crate::Interrupt::never()).unwrap();
+        let mut set = base.build_set(vec![q]);
+        assert_eq!(set.answer(word, |_| true)[0], Some(QueryAnswer::Maybe));
+        // Mutate directly via `Screen::mutation` on a fresh built query screen.
+        let sl = crate::ScreenLayers::build_per_layer(&layers_base, ReduceCaps::default());
+        let mut plain_s = Screen::new(&sl.refs(), ScreenCaps::default());
+        let tr = plain_s.trace(word, 0);
+        let r_tag = *mark.tags.iter().next().unwrap();
+        let m_layer = layers_base[1]
+            .marked(
+                &crate::layer::LayerMark {
+                    tag: &|t| t == r_tag,
+                    changes: false,
+                },
+                &mut BuildMeter::default_limits(),
+            )
+            .unwrap();
+        let m_layer2 = layers_base[2]
+            .marked(
+                &crate::layer::LayerMark {
+                    tag: &|t| t == r_tag,
+                    changes: false,
+                },
+                &mut BuildMeter::default_limits(),
+            )
+            .unwrap();
+        let (carrier_idx, m_raw) = if let Some(m) = m_layer {
+            (1, m)
+        } else {
+            (2, m_layer2.unwrap())
+        };
+        let m_red = m_raw.reduced(ReduceCaps::default());
+        let s_red = s.reduced(ReduceCaps::default());
+        let cache = super::shared::TableCache::new(caps.screen.max_bytes);
+        let s_ct = super::shared::CachedTable::read(&s_red, caps.screen.max_bytes).unwrap();
+        let mut qs = Screen::from_cached_with_extra(
+            &[0, 1, 2],
+            &sl.refs(),
+            &[super::chain::CarrierLayers {
+                layer: carrier_idx,
+                marked: &m_red,
+                sites: None,
+            }],
+            Some(Ok(&s_ct)),
+            None,
+            vec![0, 1, 2],
+            &cache,
+            caps.screen,
+        );
+        assert_eq!(qs.query(word, &tr), Screened::Yes);
+        qs.mutation = Some(Mutation::SkipExtraTopMarked);
+        assert_eq!(
+            qs.query(word, &tr),
+            Screened::No,
+            "SkipExtraTopMarked must turn S o M(Z) hit red"
+        );
+    }
+
+    // Planted fault 2: SkipExtraMark must miss M(S) ∘ Z.
+    let sl = crate::ScreenLayers::build_per_layer(&layers_base, ReduceCaps::default());
+    let mut plain_s = Screen::new(&sl.refs(), ScreenCaps::default());
+    let tr = plain_s.trace(&[1, 2, 3], 0);
+    let em = s
+        .marked(
+            &crate::layer::LayerMark {
+                tag: &|t| t == tag_s1,
+                changes: false,
+            },
+            &mut BuildMeter::default_limits(),
+        )
+        .unwrap()
+        .unwrap();
+    let em_red = em.reduced(ReduceCaps::default());
+    let cache = super::shared::TableCache::new(caps.screen.max_bytes);
+    let mut qs = Screen::from_cached_with_extra(
+        &[0, 1, 2],
+        &sl.refs(),
+        &[],
+        None,
+        Some(&em_red),
+        vec![0, 1, 2],
+        &cache,
+        caps.screen,
+    );
+    assert_eq!(qs.query(&[1, 2, 3], &tr), Screened::Yes);
+    qs.mutation = Some(Mutation::SkipExtraMark);
+    assert_eq!(
+        qs.query(&[1, 2, 3], &tr),
+        Screened::No,
+        "SkipExtraMark must turn M(S) o Z hit red"
+    );
+}

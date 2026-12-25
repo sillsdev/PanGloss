@@ -72,6 +72,8 @@ pub(crate) use query_run::QUERY_RUNS;
 pub use run::{ScreenRow, ScreenRun, Tally, Word};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use run_cased::CasedWord;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use supplied::build_query_entries;
 pub(crate) use supplied::{compile_snapshot_top, SuppliedOverlay, SuppliedTop};
 
 /// Why the cascade could not be built: the code every wordform then carries and the text the summary keeps.
