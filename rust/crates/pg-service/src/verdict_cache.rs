@@ -339,6 +339,16 @@ fn analysis_bytes(analysis: &WordAnalysis) -> usize {
         .flatten()
         .map(root_bytes)
         .sum();
+    let compound_plan = analysis.compound_plan.as_ref().map_or(0, |plan| {
+        let non_heads: usize = plan
+            .non_heads
+            .iter()
+            .map(|nh| nh.rules.capacity() * size_of::<pg_parse::NonHeadRule>())
+            .sum();
+        plan.head_rules.capacity() * size_of::<Option<u32>>()
+            + plan.non_heads.capacity() * size_of::<pg_parse::NonHeadPlan>()
+            + non_heads
+    });
     analysis.morpheme_ids.capacity() * size_of::<u32>()
         + analysis.morph_occurrences.capacity() * size_of::<MorphOccurrence>()
         + feature_struct_bytes(&analysis.syn_fs)
@@ -347,6 +357,7 @@ fn analysis_bytes(analysis: &WordAnalysis) -> usize {
         + analysis.supplied_root.as_ref().map_or(0, root_bytes)
         + analysis.morpheme_roots.capacity() * size_of::<Option<SuppliedRoot>>()
         + roots
+        + compound_plan
         + provenance
 }
 

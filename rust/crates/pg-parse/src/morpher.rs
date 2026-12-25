@@ -237,6 +237,7 @@ impl Morpher {
 
 mod config;
 mod generate;
+mod generate_compound;
 mod generate_spans;
 mod generate_trace;
 mod lookup;
@@ -252,6 +253,7 @@ use generate::{contains_feature, insert_candidate};
 pub use generate::{
     AllomorphFilter, GenMorpheme, GenerateWordsOutcome, GenerateWordsStopReason, SynthesisBudget,
 };
+pub use generate_compound::validate_compound_plan;
 pub use generate_spans::ParseSpans;
 pub use generate_trace::*;
 pub use pg_rules::extras::FiredRule;

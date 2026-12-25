@@ -348,6 +348,7 @@ fn synthetic_analysis(
         },
         supplied_root: supplied,
         morpheme_roots,
+        compound_plan: None,
     }
 }
 

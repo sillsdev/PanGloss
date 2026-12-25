@@ -64,6 +64,7 @@ fn wa(morpheme_ids: Vec<u32>, root_morpheme_index: i32, guessed: bool) -> WordAn
         provenance: pg_parse::AnalysisProvenance::Grammar,
         supplied_root: None,
         morpheme_roots: vec![None; morpheme_count],
+        compound_plan: None,
     }
 }
 

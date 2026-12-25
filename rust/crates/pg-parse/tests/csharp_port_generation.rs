@@ -180,6 +180,7 @@ fn generate_words_can_generate_returns_correct_word() {
         provenance: AnalysisProvenance::Grammar,
         supplied_root: None,
         morpheme_roots: vec![None; 3],
+        compound_plan: None,
     };
     let words: BTreeSet<String> = m.generate_words_from_analysis(&wa).into_iter().collect();
     assert_eq!(words, BTreeSet::from(["sisasɯd".to_string()]));
@@ -212,6 +213,7 @@ fn generate_words_cannot_generate_returns_empty_enumerable() {
         provenance: AnalysisProvenance::Grammar,
         supplied_root: None,
         morpheme_roots: vec![None; 1],
+        compound_plan: None,
     };
     assert!(m.generate_words_from_analysis(&wa).is_empty());
 }
@@ -333,6 +335,7 @@ fn generate_words_from_analysis_two_prefixes_confirm_in_the_correct_relative_ord
         provenance: AnalysisProvenance::Grammar,
         supplied_root: None,
         morpheme_roots: vec![None; 3],
+        compound_plan: None,
     };
     let words: BTreeSet<String> = m.generate_words_from_analysis(&wa).into_iter().collect();
     assert_eq!(words, BTreeSet::from(["iosag".to_string()]));
@@ -483,6 +486,7 @@ fn hand_built_analysis(
         provenance: AnalysisProvenance::Grammar,
         supplied_root: None,
         morpheme_roots: vec![None; morphemes.len()],
+        compound_plan: None,
     }
 }
 
@@ -975,6 +979,7 @@ fn analyze_word_can_analyze_returns_correct_analysis() {
         provenance: AnalysisProvenance::Grammar,
         supplied_root: None,
         morpheme_roots: vec![None; 2],
+        compound_plan: None,
     };
     assert_eq!(
         outcome.structured,
