@@ -357,6 +357,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/LexiconEntryAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "lexiconEntry",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/LexiconSearchAnswer"
             }
           ],
@@ -3548,6 +3565,248 @@
       ],
       "type": "object"
     },
+    "LexiconEntryAllomorph": {
+      "description": "One allomorph of a returned entry.",
+      "properties": {
+        "form": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "id": {
+          "type": "string"
+        },
+        "markers": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LexiconEntryMarkers"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "morphType": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "form",
+        "morphType"
+      ],
+      "type": "object"
+    },
+    "LexiconEntryAnswer": {
+      "description": "The answer to `lexiconEntry`.",
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/definitions/LexiconEntryItem"
+          },
+          "type": "array"
+        },
+        "missingIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "entries"
+      ],
+      "type": "object"
+    },
+    "LexiconEntryItem": {
+      "description": "One resolved lexicon entry.",
+      "properties": {
+        "allomorphs": {
+          "items": {
+            "$ref": "#/definitions/LexiconEntryAllomorph"
+          },
+          "type": "array"
+        },
+        "citationForm": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "headword": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "homograph": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "lexemeForm": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "morphType": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "msas": {
+          "items": {
+            "$ref": "#/definitions/LexiconEntryMsa"
+          },
+          "type": "array"
+        },
+        "senses": {
+          "items": {
+            "$ref": "#/definitions/LexiconEntrySense"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "headword",
+        "lexemeForm",
+        "morphType",
+        "allomorphs",
+        "senses",
+        "msas"
+      ],
+      "type": "object"
+    },
+    "LexiconEntryMarkers": {
+      "description": "Optional FieldWorks `MoMorphType` prefix/postfix display markers.",
+      "properties": {
+        "postfix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prefix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "LexiconEntryMsa": {
+      "description": "One MSA of a returned entry.",
+      "properties": {
+        "fromPartOfSpeech": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/LexiconEntryMsaKind"
+        },
+        "partOfSpeech": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "toPartOfSpeech": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "LexiconEntryMsaKind": {
+      "description": "Morphosyntactic analysis subclass kind.",
+      "enum": [
+        "stem",
+        "inflectional",
+        "derivational",
+        "affix"
+      ],
+      "type": "string"
+    },
+    "LexiconEntrySense": {
+      "description": "One sense of a returned entry.",
+      "properties": {
+        "definition": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "gloss": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "id": {
+          "type": "string"
+        },
+        "msaId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "posAbbr": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "posName": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "gloss"
+      ],
+      "type": "object"
+    },
     "LexiconSearchAnswer": {
       "description": "The answer to `lexiconSearch`.",
       "properties": {
@@ -3637,8 +3896,53 @@
             "null"
           ]
         },
+        "glossWs": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "glosses": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "headword": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "homograph": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "kind": {
           "$ref": "#/definitions/MorphemeKind"
+        },
+        "lexemeForm": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "matchKind": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MatchKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "matchedField": {
           "$ref": "#/definitions/MatchedField"
@@ -3776,6 +4080,16 @@
         "words"
       ],
       "type": "object"
+    },
+    "MatchKind": {
+      "description": "Whether a hit matched the whole field/token, a prefix, a substring, or by fuzzy edit.",
+      "enum": [
+        "exact",
+        "prefix",
+        "substring",
+        "fuzzy"
+      ],
+      "type": "string"
     },
     "MatchSpan": {
       "description": "One matched span.",
@@ -6522,6 +6836,118 @@
         },
         {
           "additionalProperties": false,
+          "description": "A `lexiconEntry` batch lookup request.",
+          "properties": {
+            "entryIds": {
+              "default": null,
+              "description": "Entry GUIDs (case-insensitive) to return.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "glossWs": {
+              "default": null,
+              "description": "Optional analysis writing-system filter for `gloss` and `definition`; omitted returns all available WSs.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "msaIds": {
+              "default": null,
+              "description": "MSA GUIDs (case-insensitive); returns each MSA's owning entry.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "lexiconEntry",
+              "type": "string"
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "senseIds": {
+              "default": null,
+              "description": "Sense GUIDs (case-insensitive); returns each sense's owning entry.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "A `lexiconSearch` request.",
           "properties": {
             "category": {
@@ -6543,6 +6969,25 @@
               ],
               "default": null,
               "description": "Optional `pangloss.costTable/1` weighting fuzzy edits; absent prices every edit at 1.0."
+            },
+            "entryGuids": {
+              "default": null,
+              "description": "Optional case-insensitive filter restricting rows to these entry GUIDs.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "glossWs": {
+              "default": null,
+              "description": "Optional analysis writing-system tag to select for `gloss` (falls back to default when absent).",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "grammarId": {
               "default": null,
@@ -6612,6 +7057,17 @@
                 "null"
               ]
             },
+            "msaGuids": {
+              "default": null,
+              "description": "Optional case-insensitive filter restricting rows to these MSA GUIDs.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "op": {
               "const": "lexiconSearch",
               "type": "string"
@@ -6626,6 +7082,17 @@
               "minimum": 0,
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "senseGuids": {
+              "default": null,
+              "description": "Optional case-insensitive filter restricting rows to these sense GUIDs.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
                 "null"
               ]
             },

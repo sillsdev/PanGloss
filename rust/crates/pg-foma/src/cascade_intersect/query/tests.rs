@@ -222,6 +222,8 @@ fn build_with(
         morphology,
         Lexicon {
             msa_equality: None,
+            homograph_numbers: Default::default(),
+            missing_lexeme_forms: Default::default(),
             entries: {
                 let mut entries = vec![stem, suffix, variant];
                 edit(&mut entries);
@@ -1791,6 +1793,8 @@ mod env_split {
             morphology,
             Lexicon {
                 msa_equality: None,
+                homograph_numbers: Default::default(),
+                missing_lexeme_forms: Default::default(),
                 entries: vec![stem, stem2, suffix, suffix_wide],
             },
         );

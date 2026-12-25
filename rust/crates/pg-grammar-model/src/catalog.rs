@@ -6,7 +6,161 @@
 
 use std::collections::BTreeMap;
 
+use pg_snapshot::MorphType;
+
 use crate::model::{AllomorphId, Grammar};
+
+/// Display-only part-of-speech abbreviation and name keyed by analysis writing system.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogPos {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub abbr: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub name: BTreeMap<String, String>,
+}
+
+/// Display-only allomorph metadata stored in [`CatalogEntry`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogAllomorph {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub forms: BTreeMap<String, String>,
+    pub morph_type: MorphType,
+}
+
+/// Display-only sense metadata stored in [`CatalogEntry`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogSense {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub gloss: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub definition: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub msa_id: Option<String>,
+}
+
+/// MSA subclass tag exposed to lexicon consumers (`MoStemMsa` / `MoInflAffMsa` / `MoDerivAffMsa` / `MoUnclassifiedAffixMsa`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CatalogMsaKind {
+    Stem,
+    Inflectional,
+    Derivational,
+    Affix,
+}
+
+/// Display-only MSA metadata stored in [`CatalogEntry`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogMsa {
+    pub id: String,
+    pub kind: CatalogMsaKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_of_speech: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_part_of_speech: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_part_of_speech: Option<String>,
+}
+
+/// Display-only entry metadata stored in [`CatalogLexicon`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogEntry {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub citation_form: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lexeme_form: BTreeMap<String, String>,
+    pub morph_type: MorphType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub homograph: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allomorphs: Vec<CatalogAllomorph>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub senses: Vec<CatalogSense>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub msas: Vec<CatalogMsa>,
+}
+
+/// Multi-writing-system display-only lexicon catalog carried in `META` and never hashed into `grammarId`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogLexicon {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_analysis_ws: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_vernacular_ws: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parts_of_speech: BTreeMap<String, CatalogPos>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub entries: BTreeMap<String, CatalogEntry>,
+}
+
+/// Picks `preferred` (exact, then ASCII case-insensitive), else the first entry in `map`.
+pub fn best_ws_value<'a>(
+    map: &'a BTreeMap<String, String>,
+    preferred: Option<&str>,
+) -> Option<(&'a str, &'a str)> {
+    if let Some(pref) = preferred.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some((k, v)) = map.get_key_value(pref) {
+            return Some((k.as_str(), v.as_str()));
+        }
+        if let Some((k, v)) = map.iter().find(|(k, _)| k.eq_ignore_ascii_case(pref)) {
+            return Some((k.as_str(), v.as_str()));
+        }
+    }
+    map.iter().next().map(|(k, v)| (k.as_str(), v.as_str()))
+}
+
+/// Canonical FieldWorks `MoMorphType` name label (lowercase English).
+pub fn label_for_morph_type(mt: MorphType) -> &'static str {
+    match mt {
+        MorphType::Stem => "stem",
+        MorphType::BoundStem => "bound stem",
+        MorphType::Root => "root",
+        MorphType::BoundRoot => "bound root",
+        MorphType::Prefix => "prefix",
+        MorphType::Suffix => "suffix",
+        MorphType::Infix => "infix",
+        MorphType::Circumfix => "circumfix",
+        MorphType::Proclitic => "proclitic",
+        MorphType::Enclitic => "enclitic",
+        MorphType::Clitic => "clitic",
+        MorphType::Particle => "particle",
+        MorphType::Phrase => "phrase",
+        MorphType::DiscontigPhrase => "discontiguous phrase",
+        MorphType::PrefixingInterfix => "prefixing interfix",
+        MorphType::InfixingInterfix => "infixing interfix",
+        MorphType::SuffixingInterfix => "suffixing interfix",
+        MorphType::Simulfix => "simulfix",
+        MorphType::Suprafix => "suprafix",
+    }
+}
+
+/// Canonical FieldWorks `MoMorphType` `(prefix, postfix)` display markers.
+pub fn markers_for_morph_type(mt: MorphType) -> (Option<&'static str>, Option<&'static str>) {
+    match mt {
+        MorphType::BoundStem | MorphType::BoundRoot => (Some("*"), None),
+        MorphType::Prefix | MorphType::PrefixingInterfix => (None, Some("-")),
+        MorphType::Suffix | MorphType::SuffixingInterfix => (Some("-"), None),
+        MorphType::Infix | MorphType::InfixingInterfix => (Some("-"), Some("-")),
+        MorphType::Proclitic => (None, Some("=")),
+        MorphType::Enclitic => (Some("="), None),
+        MorphType::Simulfix => (Some("="), Some("=")),
+        MorphType::Suprafix => (Some("~"), Some("~")),
+        MorphType::Stem
+        | MorphType::Root
+        | MorphType::Circumfix
+        | MorphType::Clitic
+        | MorphType::Particle
+        | MorphType::Phrase
+        | MorphType::DiscontigPhrase => (None, None),
+    }
+}
 
 /// Owned display-only metadata extracted from or applied to a [`Grammar`].
 ///
@@ -20,6 +174,9 @@ pub struct GrammarCatalog {
     /// Non-empty authored citation form per entry GUID in the default vernacular writing system.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub entry_citation_forms: BTreeMap<String, String>,
+    /// Optional multi-WS display catalog for `lexiconSearch` and `lexiconEntry`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lexicon_catalog: Option<CatalogLexicon>,
 }
 
 impl GrammarCatalog {
@@ -30,7 +187,14 @@ impl GrammarCatalog {
         Self {
             sense_glosses,
             entry_citation_forms,
+            lexicon_catalog: None,
         }
+    }
+
+    /// Attaches a multi-WS [`CatalogLexicon`] to this catalog.
+    pub fn with_lexicon_catalog(mut self, lexicon_catalog: Option<CatalogLexicon>) -> Self {
+        self.lexicon_catalog = lexicon_catalog;
+        self
     }
 
     /// Clones display-only catalog maps out of `grammar` without mutating it.
@@ -38,14 +202,16 @@ impl GrammarCatalog {
         Self {
             sense_glosses: grammar.sense_glosses.clone(),
             entry_citation_forms: grammar.entry_citation_forms.clone(),
+            lexicon_catalog: grammar.lexicon_catalog.clone(),
         }
     }
 
-    /// Moves display-only catalog maps out of `grammar`, leaving both maps empty on `grammar`.
+    /// Moves display-only catalog maps out of `grammar`, leaving all maps empty/`None` on `grammar`.
     pub fn take_from_grammar(grammar: &mut Grammar) -> Self {
         Self {
             sense_glosses: std::mem::take(&mut grammar.sense_glosses),
             entry_citation_forms: std::mem::take(&mut grammar.entry_citation_forms),
+            lexicon_catalog: grammar.lexicon_catalog.take(),
         }
     }
 
@@ -55,16 +221,20 @@ impl GrammarCatalog {
         grammar
             .entry_citation_forms
             .clone_from(&self.entry_citation_forms);
+        grammar.lexicon_catalog.clone_from(&self.lexicon_catalog);
     }
 
     /// Moves these catalog maps onto `grammar` without cloning.
     pub fn into_grammar(self, grammar: &mut Grammar) {
         grammar.sense_glosses = self.sense_glosses;
         grammar.entry_citation_forms = self.entry_citation_forms;
+        grammar.lexicon_catalog = self.lexicon_catalog;
     }
 
     pub fn is_empty(&self) -> bool {
-        self.sense_glosses.is_empty() && self.entry_citation_forms.is_empty()
+        self.sense_glosses.is_empty()
+            && self.entry_citation_forms.is_empty()
+            && self.lexicon_catalog.is_none()
     }
 
     /// Authored gloss for `sense_guid`, if present.
@@ -113,6 +283,11 @@ impl Grammar {
             .get(entry_guid)
             .map(String::as_str)
     }
+
+    /// Multi-WS display catalog entry for `entry_guid`, if present.
+    pub fn catalog_entry(&self, entry_guid: &str) -> Option<&CatalogEntry> {
+        self.lexicon_catalog.as_ref()?.entries.get(entry_guid)
+    }
 }
 
 #[cfg(test)]
@@ -155,6 +330,7 @@ mod tests {
             sense_msas: BTreeMap::new(),
             sense_glosses: BTreeMap::new(),
             entry_citation_forms: BTreeMap::new(),
+            lexicon_catalog: None,
             guess_roots: false,
             rejected_kinds: BTreeSet::new(),
             unplaced_environments: BTreeSet::new(),

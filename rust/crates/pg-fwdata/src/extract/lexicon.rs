@@ -29,9 +29,29 @@ pub fn extract_lexicon(
             super::msa_equality::equal_msas(ctx, &guids)
         })
         .collect();
+    let homograph_numbers = entries
+        .iter()
+        .filter_map(|entry| {
+            let num = ctx.get(&entry.guid)?.node.val_int("HomographNumber")?;
+            let pos = u32::try_from(num).ok().filter(|&n| n > 0)?;
+            Some((entry.guid.clone(), pos))
+        })
+        .collect();
+    let missing_lexeme_forms = entries
+        .iter()
+        .filter_map(|entry| {
+            let lf_guid = ctx.get(&entry.guid)?.node.objsur_one("LexemeForm");
+            let survived = lf_guid
+                .as_deref()
+                .is_some_and(|lf| entry.allomorphs.iter().any(|a| a.guid == lf));
+            (!survived).then(|| entry.guid.clone())
+        })
+        .collect();
     Lexicon {
         entries,
         msa_equality: Some(msa_equality),
+        homograph_numbers,
+        missing_lexeme_forms,
     }
 }
 
@@ -592,5 +612,126 @@ fn extract_entry_ref(ctx: &mut Ctx, guid: &str, owner: &Record) -> Option<EntryR
             component_lexemes,
             variant_entry_types,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::extract::extract;
+    use crate::xml::parse_fwdata_reader;
+
+    fn extract_xml(entries_xml: &str) -> pg_snapshot::Snapshot {
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<languageproject version="7000072">
+  <rt class="LangProject" guid="00000000-0000-0000-0000-000000000001">
+    <Name><AUni ws="en">Test</AUni></Name>
+    <CurAnalysisWss><Uni>en</Uni></CurAnalysisWss>
+    <CurVernWss><Uni>fx</Uni></CurVernWss>
+    <LexDb><objsur guid="00000000-0000-0000-0000-000000000002" t="o" /></LexDb>
+  </rt>
+  <rt class="LexDb" guid="00000000-0000-0000-0000-000000000002" />
+  {entries_xml}
+</languageproject>"#
+        );
+        let graph = parse_fwdata_reader(xml.as_bytes()).expect("parse fwdata");
+        extract(&graph, "Test").expect("extract snapshot").0
+    }
+
+    fn stem_allomorph(guid: &str, form: &str) -> String {
+        format!(
+            r#"<rt class="MoStemAllomorph" guid="{guid}">
+  <MorphType><objsur guid="d7f713e8-e8cf-11d3-9764-00c04f186933" t="r" /></MorphType>
+  <Form><AUni ws="fx">{form}</AUni></Form>
+</rt>"#
+        )
+    }
+
+    #[test]
+    fn homograph_number_extracts_positive_values_only() {
+        let xml = [
+            stem_allomorph("00000000-0000-0000-0000-00000000010a", "pos"),
+            r#"<rt class="LexEntry" guid="00000000-0000-0000-0000-000000000101">
+  <HomographNumber val="3" />
+  <LexemeForm><objsur guid="00000000-0000-0000-0000-00000000010a" t="o" /></LexemeForm>
+</rt>"#
+                .to_string(),
+            stem_allomorph("00000000-0000-0000-0000-00000000020a", "zero"),
+            r#"<rt class="LexEntry" guid="00000000-0000-0000-0000-000000000201">
+  <HomographNumber val="0" />
+  <LexemeForm><objsur guid="00000000-0000-0000-0000-00000000020a" t="o" /></LexemeForm>
+</rt>"#
+                .to_string(),
+            stem_allomorph("00000000-0000-0000-0000-00000000030a", "neg"),
+            r#"<rt class="LexEntry" guid="00000000-0000-0000-0000-000000000301">
+  <HomographNumber val="-2" />
+  <LexemeForm><objsur guid="00000000-0000-0000-0000-00000000030a" t="o" /></LexemeForm>
+</rt>"#
+                .to_string(),
+            stem_allomorph("00000000-0000-0000-0000-00000000040a", "missing"),
+            r#"<rt class="LexEntry" guid="00000000-0000-0000-0000-000000000401">
+  <LexemeForm><objsur guid="00000000-0000-0000-0000-00000000040a" t="o" /></LexemeForm>
+</rt>"#
+                .to_string(),
+            stem_allomorph("00000000-0000-0000-0000-00000000050a", "bad"),
+            r#"<rt class="LexEntry" guid="00000000-0000-0000-0000-000000000501">
+  <HomographNumber val="not-an-int" />
+  <LexemeForm><objsur guid="00000000-0000-0000-0000-00000000050a" t="o" /></LexemeForm>
+</rt>"#
+                .to_string(),
+        ]
+        .join("\n");
+
+        let snap = extract_xml(&xml);
+        assert_eq!(
+            snap.lexicon
+                .homograph_numbers
+                .get("00000000-0000-0000-0000-000000000101"),
+            Some(&3)
+        );
+        assert_eq!(snap.lexicon.homograph_numbers.len(), 1);
+    }
+
+    #[test]
+    fn missing_lexeme_forms_records_absent_and_rejected_lexeme_form_entries() {
+        let xml = [
+            // Surviving LexemeFormOA.
+            stem_allomorph("00000000-0000-0000-0000-00000000060a", "good"),
+            r#"<rt class="LexEntry" guid="00000000-0000-0000-0000-000000000601">
+  <LexemeForm><objsur guid="00000000-0000-0000-0000-00000000060a" t="o" /></LexemeForm>
+</rt>"#
+                .to_string(),
+            // Absent LexemeFormOA, surviving AlternateFormsOS.
+            stem_allomorph("00000000-0000-0000-0000-00000000070a", "alt-only"),
+            r#"<rt class="LexEntry" guid="00000000-0000-0000-0000-000000000701">
+  <AlternateForms><objsur guid="00000000-0000-0000-0000-00000000070a" t="o" /></AlternateForms>
+</rt>"#
+                .to_string(),
+            // Rejected LexemeFormOA (missing MorphType), surviving AlternateFormsOS.
+            stem_allomorph("00000000-0000-0000-0000-00000000080a", "alt-kept"),
+            r#"<rt class="MoStemAllomorph" guid="00000000-0000-0000-0000-00000000080b">
+  <Form><AUni ws="fx">rejected</AUni></Form>
+</rt>
+<rt class="LexEntry" guid="00000000-0000-0000-0000-000000000801">
+  <AlternateForms><objsur guid="00000000-0000-0000-0000-00000000080a" t="o" /></AlternateForms>
+  <LexemeForm><objsur guid="00000000-0000-0000-0000-00000000080b" t="o" /></LexemeForm>
+</rt>"#
+                .to_string(),
+        ]
+        .join("\n");
+
+        let snap = extract_xml(&xml);
+        assert!(!snap
+            .lexicon
+            .missing_lexeme_forms
+            .contains("00000000-0000-0000-0000-000000000601"));
+        assert!(snap
+            .lexicon
+            .missing_lexeme_forms
+            .contains("00000000-0000-0000-0000-000000000701"));
+        assert!(snap
+            .lexicon
+            .missing_lexeme_forms
+            .contains("00000000-0000-0000-0000-000000000801"));
     }
 }

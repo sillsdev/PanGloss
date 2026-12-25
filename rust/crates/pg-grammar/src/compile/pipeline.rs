@@ -359,6 +359,8 @@ pub(crate) fn compile_project_recording_with(
             (!citation.is_empty()).then(|| (entry.guid.clone(), citation.to_string()))
         })
         .collect();
+    let lexicon_catalog =
+        build_lexicon_catalog(snapshot, default_analysis_ws, default_vernacular_ws);
 
     let mut grammar = Grammar {
         name: Some(snapshot.project.name.clone()),
@@ -414,6 +416,7 @@ pub(crate) fn compile_project_recording_with(
             .collect(),
         sense_glosses,
         entry_citation_forms,
+        lexicon_catalog: Some(lexicon_catalog),
         guess_roots: snapshot.morphology.parser_parameters.guess_roots,
     };
 
@@ -454,4 +457,168 @@ pub(crate) fn compile_project_recording_with(
         environment_resolutions,
         allomorph_gates,
     })
+}
+
+fn ws_forms_to_map(forms: &[pg_snapshot::WsForm]) -> BTreeMap<String, String> {
+    use unicode_normalization::UnicodeNormalization;
+    let mut map = BTreeMap::new();
+    for wf in forms {
+        let ws = wf.ws.trim();
+        let form = wf.form.trim();
+        if !ws.is_empty() && !form.is_empty() {
+            map.entry(ws.to_string())
+                .or_insert_with(|| form.nfc().collect());
+        }
+    }
+    map
+}
+
+fn collect_catalog_pos(
+    nodes: &[pg_snapshot::PartOfSpeech],
+    ws: &str,
+    out: &mut BTreeMap<String, crate::catalog::CatalogPos>,
+) {
+    use unicode_normalization::UnicodeNormalization;
+    for pos in nodes {
+        let mut abbr = BTreeMap::new();
+        let mut name = BTreeMap::new();
+        let a = pos.abbreviation.trim();
+        if !a.is_empty() {
+            abbr.insert(ws.to_string(), a.nfc().collect());
+        }
+        let n = pos.name.trim();
+        if !n.is_empty() {
+            name.insert(ws.to_string(), n.nfc().collect());
+        }
+        out.insert(pos.guid.clone(), crate::catalog::CatalogPos { abbr, name });
+        collect_catalog_pos(&pos.children, ws, out);
+    }
+}
+
+fn build_lexicon_catalog(
+    snapshot: &Snapshot,
+    default_analysis_ws: Option<&str>,
+    default_vernacular_ws: Option<&str>,
+) -> crate::catalog::CatalogLexicon {
+    use crate::catalog::{
+        CatalogAllomorph, CatalogEntry, CatalogLexicon, CatalogMsa, CatalogMsaKind, CatalogSense,
+    };
+    use pg_snapshot::Msa;
+
+    let pos_ws = default_analysis_ws.unwrap_or("en");
+    let mut parts_of_speech = BTreeMap::new();
+    collect_catalog_pos(
+        &snapshot.morphology.parts_of_speech,
+        pos_ws,
+        &mut parts_of_speech,
+    );
+
+    let mut entries = BTreeMap::new();
+    for entry in &snapshot.lexicon.entries {
+        let citation_form = ws_forms_to_map(&entry.citation_form);
+        // `AlternateFormsOS` come first and `LexemeFormOA` is last; do not report an alternate as `lexemeForm` when `LexemeFormOA` is absent/rejected.
+        let lexeme_form = if snapshot.lexicon.missing_lexeme_forms.contains(&entry.guid) {
+            BTreeMap::new()
+        } else {
+            entry
+                .allomorphs
+                .last()
+                .map(|a| ws_forms_to_map(&a.forms))
+                .unwrap_or_default()
+        };
+        let homograph = snapshot
+            .lexicon
+            .homograph_numbers
+            .get(&entry.guid)
+            .copied()
+            .filter(|&n| n > 0);
+        let allomorphs = entry
+            .allomorphs
+            .iter()
+            .map(|a| CatalogAllomorph {
+                id: a.guid.clone(),
+                forms: ws_forms_to_map(&a.forms),
+                morph_type: a.morph_type,
+            })
+            .collect();
+        let senses = entry
+            .senses
+            .iter()
+            .map(|s| CatalogSense {
+                id: s.guid.clone(),
+                gloss: ws_forms_to_map(&s.gloss),
+                definition: ws_forms_to_map(&s.definition),
+                msa_id: s.msa.clone(),
+            })
+            .collect();
+        let msas = entry
+            .msas
+            .iter()
+            .map(|m| match m {
+                Msa::Stem {
+                    guid,
+                    part_of_speech,
+                    ..
+                } => CatalogMsa {
+                    id: guid.clone(),
+                    kind: CatalogMsaKind::Stem,
+                    part_of_speech: part_of_speech.clone(),
+                    from_part_of_speech: None,
+                    to_part_of_speech: None,
+                },
+                Msa::Inflectional {
+                    guid,
+                    part_of_speech,
+                    ..
+                } => CatalogMsa {
+                    id: guid.clone(),
+                    kind: CatalogMsaKind::Inflectional,
+                    part_of_speech: part_of_speech.clone(),
+                    from_part_of_speech: None,
+                    to_part_of_speech: None,
+                },
+                Msa::Derivational {
+                    guid,
+                    from_part_of_speech,
+                    to_part_of_speech,
+                    ..
+                } => CatalogMsa {
+                    id: guid.clone(),
+                    kind: CatalogMsaKind::Derivational,
+                    part_of_speech: None,
+                    from_part_of_speech: from_part_of_speech.clone(),
+                    to_part_of_speech: to_part_of_speech.clone(),
+                },
+                Msa::Unclassified {
+                    guid,
+                    part_of_speech,
+                } => CatalogMsa {
+                    id: guid.clone(),
+                    kind: CatalogMsaKind::Affix,
+                    part_of_speech: part_of_speech.clone(),
+                    from_part_of_speech: None,
+                    to_part_of_speech: None,
+                },
+            })
+            .collect();
+        entries.insert(
+            entry.guid.clone(),
+            CatalogEntry {
+                citation_form,
+                lexeme_form,
+                morph_type: entry.lexeme_morph_type,
+                homograph,
+                allomorphs,
+                senses,
+                msas,
+            },
+        );
+    }
+
+    CatalogLexicon {
+        default_analysis_ws: default_analysis_ws.map(str::to_string),
+        default_vernacular_ws: default_vernacular_ws.map(str::to_string),
+        parts_of_speech,
+        entries,
+    }
 }

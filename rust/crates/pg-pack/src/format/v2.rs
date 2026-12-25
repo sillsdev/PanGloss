@@ -46,6 +46,7 @@ pub struct PackV2Sections<'a> {
     pub runtime_flags: u32,
     pub foma_payload: &'a [u8],
     pub meta_payload: Option<&'a [u8]>,
+    pub meta_flags: u32,
     pub screen_payload: Option<&'a [u8]>,
     pub screen_flags: u32,
     pub tier0_payload: Option<&'a [u8]>,
@@ -59,6 +60,7 @@ impl<'a> PackV2Sections<'a> {
             runtime_flags: 0,
             foma_payload,
             meta_payload: None,
+            meta_flags: 0,
             screen_payload: None,
             screen_flags: 0,
             tier0_payload: None,
@@ -92,7 +94,7 @@ const fn tag_slot(tag: [u8; 4]) -> Option<TagSlot> {
 }
 
 fn tag_allows_gzip(slot: TagSlot) -> bool {
-    matches!(slot, TagSlot::Runt | TagSlot::Scrn)
+    matches!(slot, TagSlot::Runt | TagSlot::Meta | TagSlot::Scrn)
 }
 
 fn validate_section_flags(tag: [u8; 4], slot: TagSlot, flags: u32) -> Result<(), PgPackError> {
@@ -199,7 +201,13 @@ fn write_pack_v2_with_limits(
         );
     }
     if let Some(meta) = sections.meta_payload {
-        push(TAG_META, 0, meta, "metadata payload", limits.max_meta_bytes);
+        push(
+            TAG_META,
+            sections.meta_flags,
+            meta,
+            "metadata payload",
+            limits.max_meta_bytes,
+        );
     }
     if let Some(screen) = sections.screen_payload {
         push(
@@ -354,6 +362,7 @@ pub fn replace_training_section_v2(
             runtime_flags: read.runtime_flags,
             foma_payload: &read.foma_payload,
             meta_payload: read.meta_payload.as_deref(),
+            meta_flags: read.meta_flags,
             screen_payload: read.screen_payload.as_deref(),
             screen_flags: read.screen_flags,
             tier0_payload: read.tier0_payload.as_deref(),
@@ -569,6 +578,7 @@ pub(super) fn read_pack_v2(bytes: &[u8], limits: PackLimits) -> Result<ReadPack,
                 runt.flags,
                 foma_bytes,
                 meta_slice.map(|s| s.bytes),
+                meta_slice.map_or(0, |s| s.flags),
                 scrn_slice.map(|s| s.bytes),
                 scrn_slice.map_or(0, |s| s.flags),
                 t0ac_slice.map(|s| s.bytes),
@@ -610,6 +620,24 @@ pub(super) fn read_pack_v2(bytes: &[u8], limits: PackLimits) -> Result<ReadPack,
             limits.foma_ratio_floor_bytes,
         )?;
     }
+    if let Some(meta) = meta_slice {
+        if meta.flags & SECTION_FLAG_GZIP != 0 {
+            let section_max = limits
+                .version
+                .max_meta_bytes
+                .min(version_limits.max_meta_bytes);
+            let max_uncompressed = limits
+                .max_foma_uncompressed_bytes
+                .map_or(section_max, |cap| cap.min(section_max));
+            check_gzip_stream_limits(
+                "metadata payload",
+                meta.bytes,
+                Some(max_uncompressed),
+                limits.max_foma_compression_ratio,
+                limits.foma_ratio_floor_bytes,
+            )?;
+        }
+    }
     if let Some(scrn) = scrn_slice {
         if scrn.flags & SECTION_FLAG_GZIP != 0 {
             let section_max = limits
@@ -636,6 +664,7 @@ pub(super) fn read_pack_v2(bytes: &[u8], limits: PackLimits) -> Result<ReadPack,
         runtime_flags: runt.flags,
         foma_payload: foma_bytes.to_vec(),
         meta_payload: meta_slice.map(|s| s.bytes.to_vec()),
+        meta_flags: meta_slice.map_or(0, |s| s.flags),
         screen_payload: scrn_slice.map(|s| s.bytes.to_vec()),
         screen_flags: scrn_slice.map_or(0, |s| s.flags),
         tier0_payload: t0ac_slice.map(|s| s.bytes.to_vec()),

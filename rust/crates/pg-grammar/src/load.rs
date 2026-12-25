@@ -770,6 +770,7 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
         sense_msas: Default::default(),
         sense_glosses: Default::default(),
         entry_citation_forms: Default::default(),
+        lexicon_catalog: None,
         guess_roots: false,
     };
     grammar.shrink_to_fit();
@@ -787,18 +788,15 @@ fn build_syn_features(lang: &Node) -> Result<SynFeatureSystem, GrammarError> {
         .elems2("PartsOfSpeech", "PartOfSpeech")
         .map(|e| {
             (
-                e.attr("id").unwrap_or("").to_string(),
-                e.text_of("Name").unwrap_or("").to_string(),
+                e.attr("id").unwrap_or("").into(),
+                e.text_of("Name").unwrap_or("").into(),
             )
         })
         .collect();
     // HermitCrabInput.dtd requires `Language (..., PartsOfSpeech, ...)` and `PartsOfSpeech (PartOfSpeech+)`.
     if pos_symbols.is_empty() {
-        return Err(GrammarError::Xml(
-            "<Language> has no <PartsOfSpeech><PartOfSpeech> entries; HermitCrab's DTD requires \
-             at least one part of speech"
-                .into(),
-        ));
+        let msg = "<Language> has no <PartsOfSpeech><PartOfSpeech> entries";
+        return Err(GrammarError::Xml(msg.into()));
     }
     if pos_symbols.len() > crate::limits::MAX_PARTS_OF_SPEECH {
         return Err(crate::limits::parts_of_speech(

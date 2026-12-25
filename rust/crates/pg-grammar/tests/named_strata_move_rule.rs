@@ -114,6 +114,8 @@ fn snapshot(strata: Option<&str>) -> Snapshot {
         },
         Lexicon {
             msa_equality: None,
+            homograph_numbers: Default::default(),
+            missing_lexeme_forms: Default::default(),
             entries: vec![stem, suffix],
         },
     );

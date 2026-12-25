@@ -520,6 +520,14 @@ fn multi_grammar_targets_slot1_across_remaining_grammar_scoped_ops() {
     assert_eq!(templates["type"], "result", "{templates}");
     assert_eq!(templates["grammarId"], id1);
 
+    let lex_entry = ask(
+        &session,
+        "lexiconEntry",
+        json!({"language": "gb", "entryIds": []}),
+    );
+    assert_eq!(lex_entry["type"], "result", "{lex_entry}");
+    assert_eq!(lex_entry["grammarId"], id1);
+
     let lex_search = ask(
         &session,
         "lexiconSearch",

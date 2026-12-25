@@ -717,8 +717,13 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
     };
 
     let pack_meta = build_pack_metadata(grammar_id.clone(), &source, &metadata, catalog);
-    let meta_payload = encode_pack_metadata(&pack_meta)
+    let raw_meta = encode_pack_metadata(&pack_meta)
         .map_err(|e| cli_error::typed("internal", e.to_string()))?;
+    let (meta_payload, meta_flags) = if parsed.compress {
+        (gzip_bytes(&raw_meta)?, SECTION_FLAG_GZIP)
+    } else {
+        (raw_meta, 0)
+    };
 
     let (tier0_payload, tier0_words) = match parsed.tier0.as_deref() {
         Some(path) => {
@@ -797,6 +802,7 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
             runtime_flags,
             foma_payload,
             Some(&meta_payload),
+            meta_flags,
             screen_payload.as_deref(),
             screen_flags,
             tier0_payload.as_deref(),
@@ -812,6 +818,7 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
             runtime_flags,
             foma_payload,
             meta_payload: Some(&meta_payload),
+            meta_flags,
             screen_payload: screen_payload.as_deref(),
             screen_flags,
             tier0_payload: tier0_payload.as_deref(),
@@ -820,13 +827,16 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
     )
     .map_err(|e| cli_error::bad_request(format!("cannot write .pgpack: {e}")))?;
 
-    if parsed.compress {
-        read_pack_with_limits(&pack_bytes, limits).map_err(|e| {
-            cli_error::bad_request(format!(
-                "compressed .pgpack fails untrusted_native limits (retry without --compress): {e}"
-            ))
-        })?;
-    }
+    read_pack_with_limits(&pack_bytes, limits).map_err(|e| {
+        let hint = if parsed.compress {
+            "retry without --compress"
+        } else {
+            "try --compress"
+        };
+        cli_error::bad_request(format!(
+            ".pgpack fails untrusted_native limits ({hint}): {e}"
+        ))
+    })?;
 
     write_atomic(&parsed.out_path, &pack_bytes)?;
 

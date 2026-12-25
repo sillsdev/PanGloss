@@ -78,6 +78,7 @@ fn v2_round_trip_all_sections_and_trng_outside_signature_and_fingerprint() {
         0,
         foma,
         Some(meta),
+        0,
         Some(screen),
         0,
         Some(&tier0),
@@ -91,6 +92,7 @@ fn v2_round_trip_all_sections_and_trng_outside_signature_and_fingerprint() {
             runtime_flags: 0,
             foma_payload: foma,
             meta_payload: Some(meta),
+            meta_flags: 0,
             screen_payload: Some(screen),
             screen_flags: 0,
             tier0_payload: Some(&tier0),
@@ -105,6 +107,7 @@ fn v2_round_trip_all_sections_and_trng_outside_signature_and_fingerprint() {
             runtime_flags: 0,
             foma_payload: foma,
             meta_payload: Some(meta),
+            meta_flags: 0,
             screen_payload: Some(screen),
             screen_flags: 0,
             tier0_payload: Some(&tier0),
@@ -220,14 +223,14 @@ fn v2_directory_hardening_rejects_before_allocation() {
 #[test]
 fn v2_pack_limits_match_buckets_lead_sign_off() {
     let native = PackLimits::untrusted_native().version;
-    assert_eq!(native.max_meta_bytes, 4 * 1024 * 1024);
+    assert_eq!(native.max_meta_bytes, 64 * 1024 * 1024);
     assert_eq!(native.max_tier0_bytes, 2 * 1024 * 1024);
     assert_eq!(native.max_training_bytes, 16 * 1024 * 1024);
     assert_eq!(native.max_screen_bytes, 128 * 1024 * 1024);
     assert_eq!(native.max_total_bytes, 200 * 1024 * 1024);
 
     let wasm = PackLimits::untrusted_wasm().version;
-    assert_eq!(wasm.max_meta_bytes, 2 * 1024 * 1024);
+    assert_eq!(wasm.max_meta_bytes, 24 * 1024 * 1024);
     assert_eq!(wasm.max_tier0_bytes, 2 * 1024 * 1024);
     assert_eq!(wasm.max_training_bytes, 8 * 1024 * 1024);
     assert_eq!(wasm.max_screen_bytes, 48 * 1024 * 1024);
@@ -279,7 +282,6 @@ fn v2_rejects_gzip_flag_on_non_compressible_sections() {
     for (tag, payload) in [
         (TAG_MNFT, manifest_bytes.as_slice()),
         (TAG_FOMA, b"f".as_slice()),
-        (TAG_META, b"{}".as_slice()),
         (TAG_T0AC, b"a\n".as_slice()),
         (TAG_TRNG, b"{}".as_slice()),
     ] {
@@ -390,6 +392,7 @@ fn v2_compressed_runt_and_scrn_clamp_to_section_limit_and_ratio_cap() {
             runtime_flags: SECTION_FLAG_GZIP,
             foma_payload: b"",
             meta_payload: None,
+            meta_flags: 0,
             screen_payload: None,
             screen_flags: 0,
             tier0_payload: None,
@@ -414,6 +417,7 @@ fn v2_compressed_runt_and_scrn_clamp_to_section_limit_and_ratio_cap() {
             runtime_flags: 0,
             foma_payload: b"",
             meta_payload: None,
+            meta_flags: 0,
             screen_payload: Some(&over_48_mib),
             screen_flags: SECTION_FLAG_GZIP,
             tier0_payload: None,
@@ -443,6 +447,7 @@ fn v2_tampering_meta_or_section_flags_is_detected() {
         0,
         b"",
         Some(meta),
+        0,
         Some(screen),
         0,
         None,
@@ -495,6 +500,7 @@ fn replace_training_section_v2_preserves_signature_and_fingerprint() {
         0,
         b"",
         Some(meta),
+        0,
         None,
         0,
         None,
@@ -508,6 +514,7 @@ fn replace_training_section_v2_preserves_signature_and_fingerprint() {
             runtime_flags: 0,
             foma_payload: b"",
             meta_payload: Some(meta),
+            meta_flags: 0,
             screen_payload: None,
             screen_flags: 0,
             tier0_payload: None,

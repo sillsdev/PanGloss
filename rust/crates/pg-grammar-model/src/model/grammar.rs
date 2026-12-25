@@ -106,6 +106,9 @@ pub struct Grammar {
     pub sense_glosses: std::collections::BTreeMap<String, String>,
     /// Non-empty authored citation form per entry GUID in the default vernacular writing system. Empty for HC XML grammars.
     pub entry_citation_forms: std::collections::BTreeMap<String, String>,
+    /// Multi-WS display-only lexicon catalog for `lexiconSearch` and `lexiconEntry`. `None` for HC XML grammars and older packs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lexicon_catalog: Option<crate::catalog::CatalogLexicon>,
     /// The `guessRoot` argument the project's host passes to C# `Morpher.ParseWord`. FieldWorks reads it from `<HC><GuessRoots>` (default `true`); `<HermitCrabInput>` XML cannot carry it, and the C# `hc` tool parses with `guessRoot = false`, so it is `false` there.
     pub guess_roots: bool,
     /// Kinds of source object the compiler rejected, so a reader knows a reference to a class, environment, feature or rule may have been dropped rather than never made. Empty for HC XML, which records its drops in the `skipped_*` fields.

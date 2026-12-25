@@ -127,6 +127,8 @@ fn synthetic_snapshot(tag: &str) -> Snapshot {
         },
         Lexicon {
             msa_equality: None,
+            homograph_numbers: Default::default(),
+            missing_lexeme_forms: Default::default(),
             entries: vec![
                 stem_entry(tag, "ka", "ka", "go"),
                 stem_entry(tag, "kala", "kala", "stay"),
@@ -236,6 +238,10 @@ fn pack_round_trip_matches_serve_grammar_id_analyses_suggest_and_screen() {
         json!({"id": "tp", "op": "textPolicy"}),
     ];
     reqs.push(json!({"id": "sc", "op": "screen", "words": ["ka", "nope"]}));
+    reqs.push(
+        json!({"id": "ls", "op": "lexiconSearch", "query": "ka", "entryGuids": ["entry-ka"]}),
+    );
+    reqs.push(json!({"id": "le", "op": "lexiconEntry", "entryIds": ["entry-ka"]}));
     let (ready_src, resp_src) = serve_session(&snap_path, &reqs);
     let (ready_pack, resp_pack) = serve_session(&pack_path, &reqs);
 
@@ -262,6 +268,15 @@ fn pack_round_trip_matches_serve_grammar_id_analyses_suggest_and_screen() {
         assert_eq!(resp_pack[4]["build"]["status"], json!("built"));
         assert_eq!(resp_pack[4]["rows"], resp_src[4]["rows"]);
     }
+    assert_eq!(resp_pack[5]["rows"], resp_src[5]["rows"]);
+    assert_eq!(resp_pack[5]["rows"][0]["lexemeForm"], json!("ka"));
+    assert_eq!(resp_pack[6]["entries"], resp_src[6]["entries"]);
+    assert_eq!(resp_pack[6]["entries"][0]["id"], json!("entry-ka"));
+    assert_eq!(resp_pack[6]["entries"][0]["msas"][0]["kind"], json!("stem"));
+    assert_eq!(
+        resp_pack[6]["entries"][0]["senses"][0]["posAbbr"],
+        json!({"en": "v"})
+    );
 
     // Verify compressed pack round-trips identically (including SCRN).
     let gz_pack_path = dir.path().join("out-gz.pgpack");
@@ -286,6 +301,8 @@ fn pack_round_trip_matches_serve_grammar_id_analyses_suggest_and_screen() {
         assert_eq!(resp_gz[4]["build"]["status"], json!("built"));
         assert_eq!(resp_gz[4]["rows"], resp_src[4]["rows"]);
     }
+    assert_eq!(resp_gz[5]["rows"], resp_src[5]["rows"]);
+    assert_eq!(resp_gz[6]["entries"], resp_src[6]["entries"]);
 
     // Verify `Session::open_pack` + `.with_build_limits(...)` preserves preloaded SCRN layers.
     {
@@ -794,6 +811,7 @@ fn attach_training_counts_preserves_signature_and_handles_edits_and_mismatch() {
             runtime_flags: 0,
             foma_payload: b"",
             meta_payload: Some(bad_meta),
+            meta_flags: 0,
             screen_payload: None,
             screen_flags: 0,
             tier0_payload: None,

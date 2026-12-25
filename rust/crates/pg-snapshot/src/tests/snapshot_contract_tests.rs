@@ -73,6 +73,23 @@ fn grammar_hash_ignores_morphology_descriptions() {
     );
 }
 
+#[test]
+fn grammar_hash_ignores_lexicon_homograph_numbers() {
+    let mut snapshot = sample_snapshot();
+    let before = snapshot.grammar_hash();
+    snapshot
+        .lexicon
+        .homograph_numbers
+        .insert(snapshot.lexicon.entries[0].guid.clone(), 2);
+    assert_eq!(snapshot.grammar_hash(), before);
+    let mut hashed = serde_json::to_value(&snapshot.lexicon).unwrap();
+    hashed.as_object_mut().unwrap().remove("homographNumbers");
+    assert_eq!(
+        serde_json::to_value(LexiconHashInput::from(&snapshot.lexicon)).unwrap(),
+        hashed
+    );
+}
+
 /// A small but structurally rich snapshot: one closed feature, one phoneme, one POS, one lex entry with a stem MSA and a sense referencing it.
 fn sample_snapshot() -> Snapshot {
     let noun_pos_guid = "11111111-1111-1111-1111-111111111111".to_string();
@@ -153,6 +170,8 @@ fn sample_snapshot() -> Snapshot {
 
     let lexicon = Lexicon {
         msa_equality: None,
+        homograph_numbers: Default::default(),
+        missing_lexeme_forms: Default::default(),
         entries: vec![LexEntry {
             guid: entry_guid,
             citation_form: vec![ws("sen", "kanga")],
@@ -779,6 +798,16 @@ const LEFT_OUT_OF_DIGEST: &[(&str, &str, &str)] = &[
         "descriptions",
         "display text for parts of speech and features; no rule, token or spelling reads it",
     ),
+    (
+        "lexicon",
+        "homographNumbers",
+        "display homograph numbers on entries; no rule, token or spelling reads them",
+    ),
+    (
+        "lexicon",
+        "missingLexemeForms",
+        "tracks entries whose LexemeFormOA was absent or rejected for display metadata only; no rule, token or spelling reads it",
+    ),
     ("conversionProvenance", "", "how the import went, not what it kept"),
 ];
 
@@ -809,7 +838,7 @@ fn own_values() -> serde_json::Value {
             "lexEntryInflTypes": [{"guid": guid, "name": "t", "abbreviation": "t", "glossPrepend": "", "glossAppend": "", "slots": []}],
             "descriptions": {guid: "text"},
         },
-        "lexicon": {"msaEquality": []},
+        "lexicon": {"msaEquality": [], "homographNumbers": {guid: 2}, "missingLexemeForms": [guid]},
         "phonology": {"featureConstraints": [{"guid": guid, "feature": guid}]},
     })
 }

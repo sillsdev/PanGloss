@@ -27,6 +27,8 @@ mod inputs_stamp;
 mod keyboard_table;
 #[path = "../lexicon.rs"]
 mod lexicon;
+#[path = "../lexicon_entry.rs"]
+mod lexicon_entry;
 #[path = "../lexicon_search.rs"]
 mod lexicon_search;
 #[path = "../multi_grammar.rs"]

@@ -1200,8 +1200,8 @@ pub(super) fn fixture() -> (Snapshot, Fixture) {
             ..Morphology::default()
         },
         Lexicon {
-            msa_equality: None,
             entries: vec![stem_entry, suffix_entry],
+            ..Lexicon::default()
         },
     );
 

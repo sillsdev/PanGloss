@@ -1013,6 +1013,8 @@ fn lex_entry_infl_type_null_affix_satisfies_required_slot_with_zero_false_nos() 
         morphology,
         Lexicon {
             msa_equality: None,
+            homograph_numbers: Default::default(),
+            missing_lexeme_forms: Default::default(),
             entries: vec![
                 stem,
                 variant,

@@ -712,7 +712,6 @@ const PRUNED_FIELDS: &[(&str, &str)] = &[
     ("LexEntry", "DateCreated"),
     ("LexEntry", "DateModified"),
     ("LexEntry", "DoNotUseForParsing"),
-    ("LexEntry", "HomographNumber"),
     ("LexEntry", "Comment"),
     ("LexEntry", "Etymology"),
     ("LexEntry", "ImportResidue"),
@@ -736,7 +735,6 @@ pub(crate) fn pruned_field(class: &str, field: &str) -> bool {
             "DateCreated"
                 | "DateModified"
                 | "DoNotUseForParsing"
-                | "HomographNumber"
                 | "Comment"
                 | "Etymology"
                 | "ImportResidue"

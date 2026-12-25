@@ -439,6 +439,8 @@ fn snapshot_fixture() -> Snapshot {
                 entry_deriv,
             ],
             msa_equality: None,
+            homograph_numbers: Default::default(),
+            missing_lexeme_forms: Default::default(),
         },
     )
 }

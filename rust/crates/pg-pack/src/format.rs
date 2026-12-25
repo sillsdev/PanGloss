@@ -152,14 +152,14 @@ impl PackLimits {
         }
     }
 
-    /// Limits for untrusted `.pgpack` inputs on native hosts (`200 MiB` total, `128 MiB` screen, `4 MiB` meta, `2 MiB` tier0, `16 MiB` training, `256 MiB` uncompressed foma, `100:1` ratio above `1 MiB`).
+    /// Limits for untrusted `.pgpack` inputs on native hosts (`200 MiB` total, `128 MiB` screen, `64 MiB` meta, `2 MiB` tier0, `16 MiB` training, `256 MiB` uncompressed foma, `100:1` ratio above `1 MiB`).
     pub const fn untrusted_native() -> Self {
         Self {
             version: VersionLimits {
                 max_manifest_bytes: 4 * 1024 * 1024,
                 max_runtime_payload_bytes: 128 * 1024 * 1024,
                 max_foma_payload_bytes: 128 * 1024 * 1024,
-                max_meta_bytes: 4 * 1024 * 1024,
+                max_meta_bytes: 64 * 1024 * 1024,
                 max_screen_bytes: 128 * 1024 * 1024,
                 max_tier0_bytes: 2 * 1024 * 1024,
                 max_training_bytes: 16 * 1024 * 1024,
@@ -173,7 +173,7 @@ impl PackLimits {
         }
     }
 
-    /// Limits for untrusted `.pgpack` inputs in browser WASM (`64 MiB` total, `48 MiB` screen, `2 MiB` meta, `2 MiB` tier0, `8 MiB` training, `64 MiB` uncompressed foma and `100:1` ratio when `foma-gzip-check` is enabled).
+    /// Limits for untrusted `.pgpack` inputs in browser WASM (`64 MiB` total, `48 MiB` screen, `24 MiB` meta, `2 MiB` tier0, `8 MiB` training, `64 MiB` uncompressed foma and `100:1` ratio when `foma-gzip-check` is enabled).
     pub const fn untrusted_wasm() -> Self {
         #[cfg(feature = "foma-gzip-check")]
         let max_foma_uncompressed_bytes = Some(64 * 1024 * 1024);
@@ -190,7 +190,7 @@ impl PackLimits {
                 max_manifest_bytes: 4 * 1024 * 1024,
                 max_runtime_payload_bytes: 48 * 1024 * 1024,
                 max_foma_payload_bytes: 48 * 1024 * 1024,
-                max_meta_bytes: 2 * 1024 * 1024,
+                max_meta_bytes: 24 * 1024 * 1024,
                 max_screen_bytes: 48 * 1024 * 1024,
                 max_tier0_bytes: 2 * 1024 * 1024,
                 max_training_bytes: 8 * 1024 * 1024,
@@ -232,7 +232,7 @@ pub const V2_LIMITS: VersionLimits = VersionLimits {
     max_manifest_bytes: 16 * 1024 * 1024,
     max_runtime_payload_bytes: 2_000_000_000,
     max_foma_payload_bytes: 2_000_000_000,
-    max_meta_bytes: 16 * 1024 * 1024,
+    max_meta_bytes: 128 * 1024 * 1024,
     max_screen_bytes: 2_000_000_000,
     max_tier0_bytes: 16 * 1024 * 1024,
     max_training_bytes: 64 * 1024 * 1024,
@@ -498,6 +498,7 @@ pub struct ReadPack {
     pub runtime_flags: u32,
     pub foma_payload: Vec<u8>,
     pub meta_payload: Option<Vec<u8>>,
+    pub meta_flags: u32,
     pub screen_payload: Option<Vec<u8>>,
     pub screen_flags: u32,
     pub tier0_payload: Option<Vec<u8>>,
@@ -776,6 +777,7 @@ fn read_pack_v1(bytes: &[u8], limits: PackLimits) -> Result<ReadPack, PgPackErro
         runtime_flags: 0,
         foma_payload,
         meta_payload: None,
+        meta_flags: 0,
         screen_payload: None,
         screen_flags: 0,
         tier0_payload: None,

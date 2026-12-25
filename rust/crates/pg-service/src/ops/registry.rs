@@ -173,6 +173,7 @@ define_service_ops! {
     Templates(crate::ops::templates::TemplatesRequest) -> crate::ops::templates::TemplatesAnswer,
     Stems(crate::ops::stems::StemsRequest) -> crate::ops::stems::StemsBody,
     Lexicon(crate::ops::lexicon::LexiconRequest) -> crate::ops::lexicon::LexiconAnswer,
+    LexiconEntry(crate::ops::lexicon_entry::LexiconEntryRequest) -> Box<crate::ops::lexicon_entry::LexiconEntryAnswer>,
     LexiconSearch(crate::ops::lexicon_search::LexiconSearchRequest) -> Box<crate::ops::lexicon_search::LexiconSearchAnswer>,
     WordLists(crate::ops::word_lists::WordListsRequest) -> crate::ops::word_lists::WordListsAnswer,
     TextPolicy(crate::ops::text_policy::TextPolicyRequest) -> Box<crate::ops::text_policy::TextPolicyAnswer>,

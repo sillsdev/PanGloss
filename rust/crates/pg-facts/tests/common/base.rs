@@ -317,6 +317,8 @@ pub fn snapshot() -> Snapshot {
         morphology,
         Lexicon {
             msa_equality: Some(Vec::new()),
+            homograph_numbers: Default::default(),
+            missing_lexeme_forms: Default::default(),
             entries: vec![
                 root_entry,
                 entry(

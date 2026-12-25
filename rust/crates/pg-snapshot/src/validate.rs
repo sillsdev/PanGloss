@@ -1297,6 +1297,8 @@ mod subject_tests {
             Morphology::default(),
             Lexicon {
                 msa_equality: None,
+                homograph_numbers: Default::default(),
+                missing_lexeme_forms: Default::default(),
                 entries: vec![LexEntry {
                     guid: "entry-guid".to_string(),
                     citation_form: vec![WsForm {

@@ -671,6 +671,54 @@ export type Request =
     }
   | {
       /**
+       * Entry GUIDs (case-insensitive) to return.
+       */
+      entryIds?: string[] | null;
+      /**
+       * Optional analysis writing-system filter for `gloss` and `definition`; omitted returns all available WSs.
+       */
+      glossWs?: string | null;
+      /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`.
+       */
+      grammarId?: string | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.
+       */
+      language?: string | null;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      /**
+       * MSA GUIDs (case-insensitive); returns each MSA's owning entry.
+       */
+      msaIds?: string[] | null;
+      op: "lexiconEntry";
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Sense GUIDs (case-insensitive); returns each sense's owning entry.
+       */
+      senseIds?: string[] | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
        * Optional part-of-speech filter (abbreviation, name or GUID).
        */
       category?: string | null;
@@ -678,6 +726,14 @@ export type Request =
        * Optional `pangloss.costTable/1` weighting fuzzy edits; absent prices every edit at 1.0.
        */
       costTable?: CostTableWire | null;
+      /**
+       * Optional case-insensitive filter restricting rows to these entry GUIDs.
+       */
+      entryGuids?: string[] | null;
+      /**
+       * Optional analysis writing-system tag to select for `gloss` (falls back to default when absent).
+       */
+      glossWs?: string | null;
       /**
        * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
        */
@@ -710,6 +766,10 @@ export type Request =
        * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
        */
       maxWork?: number | null;
+      /**
+       * Optional case-insensitive filter restricting rows to these MSA GUIDs.
+       */
+      msaGuids?: string[] | null;
       op: "lexiconSearch";
       /**
        * Search query matched against form, allomorphs, gloss, citation form and feature abbreviations in NFD. Empty or whitespace-only browses all filtered rows.
@@ -720,6 +780,10 @@ export type Request =
        * `unsupported_version`.
        */
       schemaVersion?: number | null;
+      /**
+       * Optional case-insensitive filter restricting rows to these sense GUIDs.
+       */
+      senseGuids?: string[] | null;
       /**
        * Optional template slot filter (slot name or GUID).
        */
@@ -1218,6 +1282,9 @@ export type Answer1 =
   | (LexiconAnswer & {
       op: "lexicon";
     })
+  | (LexiconEntryAnswer & {
+      op: "lexiconEntry";
+    })
   | (LexiconSearchAnswer & {
       op: "lexiconSearch";
     })
@@ -1400,6 +1467,14 @@ export type StemsReason = "already_parses";
  * What a proposal came to.
  */
 export type StemsStatus = "choices" | "none" | "accepted";
+/**
+ * Morphosyntactic analysis subclass kind.
+ */
+export type LexiconEntryMsaKind = "stem" | "inflectional" | "derivational" | "affix";
+/**
+ * Whether a hit matched the whole field/token, a prefix, a substring, or by fuzzy edit.
+ */
+export type MatchKind = "exact" | "prefix" | "substring" | "fuzzy";
 /**
  * Which field produced the winning match on a row.
  */
@@ -3496,6 +3571,84 @@ export interface InactiveEntry {
   stem: string;
 }
 /**
+ * The answer to `lexiconEntry`.
+ */
+export interface LexiconEntryAnswer {
+  entries: LexiconEntryItem[];
+  missingIds?: string[];
+}
+/**
+ * One resolved lexicon entry.
+ */
+export interface LexiconEntryItem {
+  allomorphs: LexiconEntryAllomorph[];
+  citationForm?: {
+    [k: string]: string;
+  } | null;
+  headword: {
+    [k: string]: string;
+  };
+  homograph?: number | null;
+  id: string;
+  lexemeForm: {
+    [k: string]: string;
+  };
+  morphType: {
+    [k: string]: string;
+  };
+  msas: LexiconEntryMsa[];
+  senses: LexiconEntrySense[];
+}
+/**
+ * One allomorph of a returned entry.
+ */
+export interface LexiconEntryAllomorph {
+  form: {
+    [k: string]: string;
+  };
+  id: string;
+  markers?: LexiconEntryMarkers | null;
+  morphType: {
+    [k: string]: string;
+  };
+}
+/**
+ * Optional FieldWorks `MoMorphType` prefix/postfix display markers.
+ */
+export interface LexiconEntryMarkers {
+  postfix?: string | null;
+  prefix?: string | null;
+}
+/**
+ * One MSA of a returned entry.
+ */
+export interface LexiconEntryMsa {
+  fromPartOfSpeech?: string | null;
+  id: string;
+  kind: LexiconEntryMsaKind;
+  partOfSpeech?: string | null;
+  toPartOfSpeech?: string | null;
+}
+/**
+ * One sense of a returned entry.
+ */
+export interface LexiconEntrySense {
+  definition?: {
+    [k: string]: string;
+  } | null;
+  gloss: {
+    [k: string]: string;
+  };
+  id: string;
+  msaId?: string | null;
+  posAbbr?: {
+    [k: string]: string;
+  } | null;
+  posName?: {
+    [k: string]: string;
+  } | null;
+}
+/**
  * The answer to `lexiconSearch`.
  */
 export interface LexiconSearchAnswer {
@@ -3530,7 +3683,15 @@ export interface LexiconSearchRow {
   features?: string[] | null;
   form: string;
   gloss?: string | null;
+  glossWs?: string | null;
+  glosses?: {
+    [k: string]: string;
+  } | null;
+  headword?: string | null;
+  homograph?: number | null;
   kind: MorphemeKind;
+  lexemeForm?: string | null;
+  matchKind?: MatchKind | null;
   matchedField: MatchedField;
   matchedSpans: MatchedSpan[];
   msaGuid?: string | null;

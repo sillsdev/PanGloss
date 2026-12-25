@@ -4,6 +4,8 @@
 //! Reference: `HCLoader.cs` stems 626-731, variants 733-807, root allomorphs 809-845, affix
 //! rules 847-1046, affix-process allomorphs incl. circumfix cross-product 1048-1332.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde::{Deserialize, Serialize};
 
 use crate::common::{Guid, WsForm};
@@ -24,6 +26,12 @@ pub struct Lexicon {
     /// MSA of its entry equals, and an MSA it does not list equals no other.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub msa_equality: Option<Vec<EqualMsas>>,
+    /// Display-only homograph numbers (`LexEntry.HomographNumber` when `> 0`), keyed by entry GUID. Excluded from `Snapshot::grammar_hash`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub homograph_numbers: BTreeMap<Guid, u32>,
+    /// Entry GUIDs whose `LexemeFormOA` was absent or rejected during extraction (so `allomorphs.last()` is an alternate form, not the lexeme form). Excluded from `Snapshot::grammar_hash`.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub missing_lexeme_forms: BTreeSet<Guid>,
 }
 
 /// The other MSAs of `msa`'s entry for which liblcm's `candidate.EqualsMsa(msa)` holds, in the

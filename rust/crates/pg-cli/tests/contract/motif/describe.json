@@ -2426,6 +2426,39 @@
                 "serveOnly": true,
                 "version": 1
               },
+              "lexiconEntry": {
+                "answer": [
+                  "entries",
+                  "missingIds"
+                ],
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "limits": {
+                  "maxBatchIds": 1000
+                },
+                "msaKinds": [
+                  "stem",
+                  "inflectional",
+                  "derivational",
+                  "affix"
+                ],
+                "readOnly": true,
+                "request": [
+                  "entryIds",
+                  "senseIds",
+                  "msaIds",
+                  "glossWs",
+                  "language",
+                  "grammarId",
+                  "maxWork",
+                  "wordTimeoutMs",
+                  "maxMemMib"
+                ],
+                "serveOnly": true,
+                "version": 1
+              },
               "lexiconSearch": {
                 "answer": [
                   "rows",
@@ -2453,6 +2486,12 @@
                   "maxLimit": 500,
                   "maxQueryBytes": 4096
                 },
+                "matchKinds": [
+                  "exact",
+                  "prefix",
+                  "substring",
+                  "fuzzy"
+                ],
                 "matchedFields": [
                   "form",
                   "allomorph",
@@ -2467,6 +2506,10 @@
                   "kind",
                   "category",
                   "slot",
+                  "glossWs",
+                  "entryGuids",
+                  "senseGuids",
+                  "msaGuids",
                   "matchCase",
                   "wholeWord",
                   "limit",

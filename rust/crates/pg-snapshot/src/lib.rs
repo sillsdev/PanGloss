@@ -273,7 +273,7 @@ struct GrammarHashInput<'a> {
     feature_systems: &'a FeatureSystems,
     phonology: &'a Phonology,
     morphology: MorphologyHashInput<'a>,
-    lexicon: &'a Lexicon,
+    lexicon: LexiconHashInput<'a>,
 }
 
 impl<'a> From<&'a Snapshot> for GrammarHashInput<'a> {
@@ -295,7 +295,7 @@ impl<'a> From<&'a Snapshot> for GrammarHashInput<'a> {
             feature_systems,
             phonology,
             morphology: MorphologyHashInput::from(morphology),
-            lexicon,
+            lexicon: LexiconHashInput::from(lexicon),
         }
     }
 }
@@ -364,6 +364,30 @@ impl<'a> From<&'a Morphology> for MorphologyHashInput<'a> {
             exception_features,
             lex_entry_infl_types,
             parser_parameters,
+        }
+    }
+}
+
+/// `Lexicon` less its display-only `homograph_numbers` and `missing_lexeme_forms` metadata, serialized identically to `Lexicon` before those fields existed so existing `grammarId` hashes hold.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LexiconHashInput<'a> {
+    entries: &'a [lexicon::LexEntry],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    msa_equality: &'a Option<Vec<lexicon::EqualMsas>>,
+}
+
+impl<'a> From<&'a Lexicon> for LexiconHashInput<'a> {
+    fn from(lexicon: &'a Lexicon) -> Self {
+        let Lexicon {
+            entries,
+            msa_equality,
+            homograph_numbers: _,
+            missing_lexeme_forms: _,
+        } = lexicon;
+        LexiconHashInput {
+            entries,
+            msa_equality,
         }
     }
 }
