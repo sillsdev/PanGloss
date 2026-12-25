@@ -1,5 +1,6 @@
 // Fails when a field of a schema type is written with skip_serializing_if but has no serde(default):
-// schemars then lists it as required, yet the wire leaves it out when empty. Option fields are never required.
+// schemars then lists it as required, yet the wire leaves it out when empty. Option fields are never required
+// unless they also override their schema with schemars(schema_with = ...).
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -22,8 +23,10 @@ const scan = (p) => {
     while (!attr.includes(')]') && j + 1 < L.length) attr += L[++j];
     if (!attr.includes('skip_serializing_if') || /flatten/.test(attr) || /(\(|,\s*)default\b/.test(attr)) continue;
     let k = j + 1;
-    while (k < L.length && !/^\s*(pub(\([a-z]+\))?\s+)?\w+\s*:/.test(L[k])) k++;
-    if (/:\s*Option</.test(L[k])) continue;
+    let fieldAttrs = attr;
+    while (k < L.length && !/^\s*(pub(\([a-z]+\))?\s+)?\w+\s*:/.test(L[k])) fieldAttrs += ' ' + L[k++];
+    for (let p = i - 1; p >= 0 && /^\s*(#\[|\/\/\/)/.test(L[p]); p--) fieldAttrs += ' ' + L[p];
+    if (/:\s*Option</.test(L[k]) && !/schema_with/.test(fieldAttrs)) continue;
     let s = i;
     while (s > 0 && !/\b(struct|enum)\s/.test(L[s])) s--;
     let schema = false;
