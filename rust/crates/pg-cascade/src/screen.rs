@@ -93,6 +93,8 @@ mod ball_tests;
 #[cfg(test)]
 mod cap_tests;
 pub mod chain;
+mod codec;
+pub use codec::SCREEN_CODEC_VERSION;
 mod coreach;
 #[cfg(test)]
 mod coreach_tests;
@@ -818,6 +820,21 @@ impl Screen {
             }
         }
         Ok(())
+    }
+
+    /// Serializes this screen's reduced tables and co-reachability bitset (`None` when refused or marked for query).
+    pub fn encode_tables(&self) -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        codec::encode_screen_into(self, &mut out).then_some(out)
+    }
+
+    /// Reconstructs a live screen from encoded reduced tables while enforcing `limits` and `caps`.
+    pub fn decode_tables(
+        bytes: &[u8],
+        limits: crate::codec::DecodeLimits,
+        caps: ScreenCaps,
+    ) -> Result<Self, crate::codec::CodecError> {
+        codec::decode_screen_bytes(bytes, limits, caps)
     }
 
     /// Another screen over the same tables with its own counters, for a second thread; the tables are shared, not copied.

@@ -41,6 +41,7 @@ pub use query_engine::{
     QueryTask,
 };
 pub use readout::{PinGroup, Readout, ReadoutBudget, ReadoutMode, ReadoutStop, ReadoutUsed};
+pub use screen::SCREEN_CODEC_VERSION;
 pub use screen::{pin_readout, PinReadout, PinScreen};
 pub use stack::{CascadeLayers, PhonologyLayer};
 pub use trim::{GraphArc, TrimmedGraph};

@@ -11,6 +11,14 @@ pub(super) struct CoReach {
 }
 
 impl CoReach {
+    pub(super) fn raw_parts(&self) -> (usize, &[u64]) {
+        (self.n1, &self.live)
+    }
+
+    pub(super) fn from_raw_parts(n1: usize, live: Vec<u64>) -> Self {
+        Self { n1, live }
+    }
+
     pub(super) fn is_live(&self, q0: u32, q1: u32) -> bool {
         let i = q0 as usize * self.n1 + q1 as usize;
         self.live[i >> 6] >> (i & 63) & 1 == 1
