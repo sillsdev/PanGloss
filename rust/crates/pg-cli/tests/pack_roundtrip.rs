@@ -242,6 +242,7 @@ fn pack_round_trip_matches_serve_grammar_id_analyses_suggest_and_screen() {
         json!({"id": "ls", "op": "lexiconSearch", "query": "ka", "entryGuids": ["entry-ka"]}),
     );
     reqs.push(json!({"id": "le", "op": "lexiconEntry", "entryIds": ["entry-ka"]}));
+    reqs.push(json!({"id": "sr", "op": "lexiconSuppliedRoots", "class": "v"}));
     let (ready_src, resp_src) = serve_session(&snap_path, &reqs);
     let (ready_pack, resp_pack) = serve_session(&pack_path, &reqs);
 
@@ -277,6 +278,8 @@ fn pack_round_trip_matches_serve_grammar_id_analyses_suggest_and_screen() {
         resp_pack[6]["entries"][0]["senses"][0]["posAbbr"],
         json!({"en": "v"})
     );
+    assert_eq!(resp_pack[7]["complete"], json!(true));
+    assert_eq!(resp_pack[7]["ids"], resp_src[7]["ids"]);
 
     // Verify compressed pack round-trips identically (including SCRN).
     let gz_pack_path = dir.path().join("out-gz.pgpack");

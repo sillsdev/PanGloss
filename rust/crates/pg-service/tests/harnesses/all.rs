@@ -31,6 +31,8 @@ mod lexicon;
 mod lexicon_entry;
 #[path = "../lexicon_search.rs"]
 mod lexicon_search;
+#[path = "../lexicon_supplied_roots.rs"]
+mod lexicon_supplied_roots;
 #[path = "../multi_grammar.rs"]
 mod multi_grammar;
 #[path = "../schema_drift.rs"]
