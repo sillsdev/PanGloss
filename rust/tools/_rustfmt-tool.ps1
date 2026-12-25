@@ -38,14 +38,26 @@ function Get-RustFmtMarkerPath {
     Join-Path $RepoRoot ".tmp/rustfmt/$Kind/$Key.ok"
 }
 
+function Move-RustFmtMarkerFile {
+    param([string]$From, [string]$To)
+    [IO.File]::Move($From, $To, $true)
+}
+
 function Publish-RustFmtMarker {
     param([Parameter(Mandatory)][string]$Path)
     $directory = Split-Path $Path
     New-Item -ItemType Directory -Force -Path $directory | Out-Null
+    # A concurrent worker may have published the same marker already; Windows refuses to replace a file in use.
+    if (Test-Path -LiteralPath $Path -PathType Leaf) { return }
     $temporary = Join-Path $directory "$([guid]::NewGuid().ToString('N')).tmp"
     try {
         [IO.File]::WriteAllText($temporary, 'clean')
-        [IO.File]::Move($temporary, $Path, $true)
+        try {
+            Move-RustFmtMarkerFile -From $temporary -To $Path
+        } catch {
+            if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw }
+            [Console]::Error.WriteLine("[rustfmt] move onto $Path failed ($($_.Exception.Message)); the destination is already current, keeping it.")
+        }
     } finally {
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force }
     }

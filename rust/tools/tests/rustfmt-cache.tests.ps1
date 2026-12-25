@@ -151,4 +151,42 @@ Test-Case 'a null changed-path entry falls back to the full workspace formatter'
     Assert-Equal 0 $script:packages.Count 'an absent git path must not be dereferenced or narrow formatting'
 }
 
+Test-Case 'publishing over an existing marker attempts no move' {
+    . $script:HelperPath
+    $fixture = New-RustFmtFixture
+    $marker = Get-RustFmtMarkerPath -RepoRoot $fixture.Repo -Kind 'baseline' -Key 'existing'
+    Publish-RustFmtMarker -Path $marker
+    $script:moves = 0
+    function Move-RustFmtMarkerFile { param($From, $To) $script:moves++ }
+    Publish-RustFmtMarker -Path $marker
+    Assert-Equal 0 $script:moves 'an existing marker must not be overwritten'
+    Assert-Equal 1 @(Get-ChildItem -LiteralPath (Split-Path $marker) -File).Count 'no leftover temp files should remain'
+}
+
+Test-Case 'a failed marker move is tolerated when a concurrent publish created the destination' {
+    . $script:HelperPath
+    $fixture = New-RustFmtFixture
+    $marker = Get-RustFmtMarkerPath -RepoRoot $fixture.Repo -Kind 'baseline' -Key 'raced'
+    function Move-RustFmtMarkerFile {
+        param($From, $To)
+        New-Item -ItemType Directory -Force (Split-Path $To) | Out-Null
+        [IO.File]::WriteAllText($To, 'clean')
+        throw 'Access to the path is denied.'
+    }
+    Publish-RustFmtMarker -Path $marker 2>$null
+    Assert-True (Test-Path -LiteralPath $marker -PathType Leaf) 'raced marker must remain published'
+    Assert-Equal 1 @(Get-ChildItem -LiteralPath (Split-Path $marker) -File).Count 'temp file must be cleaned up after a tolerated race'
+}
+
+Test-Case 'a failed marker move with no destination still fails and cleans up temp files' {
+    . $script:HelperPath
+    $fixture = New-RustFmtFixture
+    $marker = Get-RustFmtMarkerPath -RepoRoot $fixture.Repo -Kind 'baseline' -Key 'missing'
+    function Move-RustFmtMarkerFile { param($From, $To) throw 'Access to the path is denied.' }
+    $failed = $false
+    try { Publish-RustFmtMarker -Path $marker } catch { $failed = $true }
+    Assert-True $failed 'a move failure without a destination must propagate'
+    Assert-Equal 0 @(Get-ChildItem -LiteralPath (Split-Path $marker) -File).Count 'temp file must be cleaned up after a real failure'
+}
+
 Write-TestSummary
