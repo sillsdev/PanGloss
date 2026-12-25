@@ -479,3 +479,64 @@ fn alternating_feature_subrules_run_past_the_old_round_cap() {
         .collect();
     assert_eq!(fired, vec![1, 0, 1, 0, 1, 0]);
 }
+
+#[test]
+fn two_two_segment_deletions_in_one_rule_converge_without_spinning() {
+    // Two 2->0 deletion subrules with unconstrained / overlapping environments (#1741).
+    let two_del = pair_grammar(
+        "leftToRightIterative",
+        "ab",
+        &format!(
+            "{}{}",
+            subrule("", Some("a"), None),
+            subrule("", None, Some("b"))
+        ),
+        &["abab", "ab"],
+    );
+    let m = bounded_morpher(&two_del, 20_000);
+    let out = m.parse_word("ab");
+    assert!(
+        !out.capped,
+        "two_del spun to work cap ({} steps)",
+        out.work_steps
+    );
+    let two_del_open = pair_grammar(
+        "leftToRightIterative",
+        "aa",
+        &format!("{}{}", subrule("", None, None), subrule("", None, None)),
+        &["aa", "aaaa"],
+    );
+    let out2 = bounded_morpher(&two_del_open, 20_000).parse_word("aa");
+    assert!(
+        !out2.capped,
+        "two_del_open spun to work cap ({} steps)",
+        out2.work_steps
+    );
+    let two_del_cross = pair_grammar(
+        "simultaneous",
+        "aa",
+        &format!(
+            "{}{}",
+            subrule("", Some("a"), None),
+            subrule("", None, Some("a"))
+        ),
+        &["aa", "aaaa", "aaaaaa"],
+    );
+    let out3 = bounded_morpher(&two_del_cross, 20_000).parse_word("aa");
+    assert!(
+        !out3.capped,
+        "two_del_cross spun to work cap ({} steps)",
+        out3.work_steps
+    );
+    assert_eq!(readings(&out3), BTreeSet::from(["r.aa".to_string()]));
+    // Unbudgeted traced unapplication must also converge without stack overflow.
+    let g = pg_grammar::load(&two_del).unwrap();
+    let PhonRuleDef::Rewrite(rule) = &g.prules[0] else {
+        panic!("a rewrite rule")
+    };
+    let shape = segment_with_features(&g, &g.char_tables[0], "ab").unwrap();
+    let sink = TreeTraceSink::new();
+    let root = sink.generate_words();
+    let traced = analyze_traced(&g, PRuleId(0), rule, &shape, None, &sink, root, true);
+    assert!(!traced.is_empty());
+}

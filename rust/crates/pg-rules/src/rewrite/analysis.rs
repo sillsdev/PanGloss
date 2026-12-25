@@ -126,7 +126,6 @@ fn unapply_subrules(
         Vec::new()
     };
     'rounds: loop {
-        let mut again = false;
         let mut added = false;
         let mut last_changed: Option<usize> = None;
         for (i, sr) in rule.subrules.iter().enumerate() {
@@ -134,8 +133,19 @@ fn unapply_subrules(
             if later_rounds > 0 && !added && prev_last_changed.is_some_and(|last| i > last) {
                 break;
             }
-            // A non-Feature subrule that already changed the shape does not run again in later rounds, preventing repeated restorations or extra edits.
-            if later_rounds > 0 && changed[i] && !matches!(classify(rule, sr), Kind::Feature) {
+            // A non-Feature subrule that already changed the shape runs at most once more (in round 1) if it is a self-feeding star deletion; non-star deletions never re-run, preventing exponential growth.
+            let rerun_star = later_rounds == 1
+                && repeat
+                && matches!(classify(rule, sr), Kind::Narrow)
+                && sr.rhs.nodes.is_empty()
+                && matchers
+                    .bound(g, table, rule, i, prune)
+                    .is_some_and(|b| b.feeds_itself);
+            if later_rounds > 0
+                && changed[i]
+                && !matches!(classify(rule, sr), Kind::Feature)
+                && !rerun_star
+            {
                 continue;
             }
             if !pg_fst::work::consume() {
@@ -221,13 +231,9 @@ fn unapply_subrules(
                     changed[i] = true;
                 }
             }
-            again |= did && repeat && matches!(classify(rule, sr), Kind::Narrow);
             if did || later_rounds == 0 {
                 observe(i, did, ms);
             }
-        }
-        if again && later_rounds == 0 {
-            continue;
         }
         if !added || !multi {
             break;
