@@ -615,3 +615,141 @@ fn a_listed_word_in_another_script_is_accepted_or_ignored_not_other_script() {
     assert_eq!(ignored["status"], "ignored", "{ignored}");
     assert_eq!(ignored["source"], "wordlist");
 }
+
+#[test]
+fn patch_mode_is_read_only_preserves_comments_and_works_for_non_session_languages() {
+    let session = session();
+    let base_replace = lists(&session, &["zzqx"], &[]);
+    assert_eq!(base_replace["type"], "result", "{base_replace}");
+    assert!(base_replace.get("patchedDocument").is_none());
+    assert!(base_replace.get("documentChanged").is_none());
+    let stamp_before = base_replace["inputsStamp"].as_str().unwrap().to_string();
+    let verdict_before = check(&session, "newpatch");
+    assert_ne!(verdict_before["status"], "accepted");
+
+    let doc = "# user header\nformat = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\n\n# kept\naccepted = [\n  \"alpha\", # keep\n]\nignored = [\"zzqx\"]\n";
+    let patched = ask(
+        &session,
+        "wordLists",
+        json!({
+            "mode": "patch",
+            "document": doc,
+            "edits": [
+                {"op": "add", "list": "accepted", "words": ["newpatch", "beta"]},
+                {"op": "add", "list": "accepted", "words": ["zzqx"], "onConflict": "skip"},
+                {"op": "remove", "list": "ignored", "words": ["missing"]}
+            ]
+        }),
+    );
+    assert_eq!(patched["type"], "result", "{patched}");
+    assert_eq!(patched["language"], "swh");
+    assert_eq!(patched["accepted"], 3);
+    assert_eq!(patched["ignored"], 1);
+    assert_eq!(patched["changed"], false);
+    assert_eq!(patched["documentChanged"], true);
+    assert_eq!(patched["inputsStamp"], stamp_before);
+    assert!(patched.get("grammarStamp").is_none());
+    let out = patched["patchedDocument"].as_str().unwrap();
+    assert!(out.contains("# user header\n"), "{out}");
+    assert!(out.contains("  \"alpha\", # keep\n"), "{out}");
+    assert!(out.contains("  \"beta\",\n"), "{out}");
+    assert!(out.contains("  \"newpatch\",\n"), "{out}");
+    assert_eq!(
+        pg_service::WordListsDocument::from_text(out)
+            .unwrap()
+            .accepted,
+        ["alpha", "beta", "newpatch"]
+    );
+    assert_eq!(
+        pg_service::WordListsDocument::from_text(out)
+            .unwrap()
+            .sha256(),
+        patched["sourceSha256"].as_str().unwrap()
+    );
+
+    // Session state, check verdict, and inputsStamp are completely unchanged.
+    assert_eq!(check(&session, "zzqx")["status"], "accepted");
+    assert_eq!(
+        check(&session, "newpatch")["status"],
+        verdict_before["status"]
+    );
+    assert_eq!(session.ready().inputs_stamp, stamp_before);
+
+    // Fresh document creation for a non-session language without document/path.
+    let fresh = ask(
+        &session,
+        "wordLists",
+        json!({
+            "mode": "patch",
+            "language": "ceb",
+            "edits": [{"op": "add", "list": "ignored", "words": ["caf\u{e9}"]}]
+        }),
+    );
+    assert_eq!(fresh["type"], "result", "{fresh}");
+    assert_eq!(fresh["language"], "ceb");
+    assert_eq!(fresh["accepted"], 0);
+    assert_eq!(fresh["ignored"], 1);
+    assert_eq!(fresh["changed"], false);
+    assert_eq!(fresh["documentChanged"], true);
+    assert_eq!(fresh["inputsStamp"], stamp_before);
+    let fresh_text = fresh["patchedDocument"].as_str().unwrap();
+    assert_eq!(
+        pg_service::WordListsDocument::from_text(fresh_text)
+            .unwrap()
+            .ignored,
+        ["cafe\u{301}"]
+    );
+
+    // Patching via `path` works too.
+    let dir = tempfile::tempdir().unwrap();
+    let file_path = dir.path().join("swh.word-lists.toml");
+    std::fs::write(&file_path, doc).unwrap();
+    let via_path = ask(
+        &session,
+        "wordLists",
+        json!({
+            "mode": "patch",
+            "path": file_path.to_str().unwrap(),
+            "edits": [{"op": "remove", "list": "ignored", "words": ["zzqx"]}]
+        }),
+    );
+    assert_eq!(via_path["type"], "result", "{via_path}");
+    assert_eq!(via_path["ignored"], 0);
+    assert_eq!(via_path["documentChanged"], true);
+    assert_eq!(via_path["inputsStamp"], stamp_before);
+}
+
+#[test]
+fn patch_mode_validates_request_envelope_and_reports_positioned_errors() {
+    let session = session();
+    for bad in [
+        json!({"document": "x", "edits": []}),
+        json!({"mode": "replace", "document": "x", "language": "xx"}),
+        json!({"mode": "patch", "document": "x"}),
+        json!({"mode": "patch", "document": "x", "edits": []}),
+        json!({"mode": "patch", "edits": [{"op": "add", "list": "accepted", "words": ["a"]}]}),
+        json!({
+            "mode": "patch",
+            "document": "x",
+            "path": "/tmp/a.toml",
+            "edits": [{"op": "add", "list": "accepted", "words": ["a"]}]
+        }),
+    ] {
+        let reply = ask(&session, "wordLists", bad.clone());
+        assert_eq!(reply["type"], "error", "{bad}: {reply}");
+        assert_eq!(reply["code"], "bad_request", "{bad}: {reply}");
+    }
+
+    let bad_toml = ask(
+        &session,
+        "wordLists",
+        json!({
+            "mode": "patch",
+            "document": "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = [1]\nignored = []\n",
+            "edits": [{"op": "add", "list": "accepted", "words": ["a"]}]
+        }),
+    );
+    assert_eq!(bad_toml["code"], "bad_request", "{bad_toml}");
+    assert_eq!(bad_toml["line"], 3, "{bad_toml}");
+    assert_eq!(bad_toml["column"], 13, "{bad_toml}");
+}

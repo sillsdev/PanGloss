@@ -26,7 +26,7 @@ fn refuse(message: impl Into<String>) -> ErrorBody {
     ErrorBody::new(ErrorCode::BadRequest, message)
 }
 
-fn nfd(form: &str) -> String {
+pub(crate) fn nfd(form: &str) -> String {
     form.nfd().collect()
 }
 
@@ -157,7 +157,7 @@ impl WordListsDocument {
 }
 
 /// A TOML basic string: quote, backslash and control characters escaped, everything else literal.
-fn toml_string(value: &str) -> String {
+pub(crate) fn toml_string(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
     for c in value.chars() {

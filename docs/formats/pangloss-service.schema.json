@@ -7306,7 +7306,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "A `wordLists` request: exactly one of `document` and `path`.",
+          "description": "A `wordLists` request: in `\"replace\"` mode (default), send one of `document` or `path`;\nin `\"patch\"` mode, send `edits` and at most one of `document`/`path` (or omit/blank both with `language`).",
           "properties": {
             "document": {
               "default": null,
@@ -7316,9 +7316,28 @@
                 "null"
               ]
             },
+            "edits": {
+              "default": null,
+              "description": "Atomic list edits applied in order in `mode: \"patch\"`; rejected on `\"replace\"`.",
+              "items": {
+                "$ref": "#/definitions/WordListEdit"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Language tag used only in `mode: \"patch\"`: required when `document`/`path` is omitted or blank; must match the document's `language` when both are sent.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "maxMemMib": {
               "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
@@ -7337,6 +7356,18 @@
                 "integer",
                 "null"
               ]
+            },
+            "mode": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/WordListsMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "`\"replace\"` (default when omitted) or `\"patch\"`."
             },
             "op": {
               "const": "wordLists",
@@ -10888,6 +10919,90 @@
       ],
       "type": "object"
     },
+    "WordListConflict": {
+      "description": "How `add` handles a word already present (under NFD) in the opposite list.",
+      "oneOf": [
+        {
+          "const": "move",
+          "description": "Remove NFD-equivalent entries from the opposite list and add to the target list (matches Vern's `withWords`).",
+          "type": "string"
+        },
+        {
+          "const": "skip",
+          "description": "Leave entries already in the opposite list untouched (matches Vern's `mergeAccepted`).",
+          "type": "string"
+        }
+      ]
+    },
+    "WordListEdit": {
+      "description": "One atomic edit in a `wordLists` `mode: \"patch\"` request.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "list": {
+              "$ref": "#/definitions/WordListName"
+            },
+            "onConflict": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/WordListConflict"
+                }
+              ],
+              "default": "move"
+            },
+            "op": {
+              "const": "add",
+              "type": "string"
+            },
+            "words": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "list",
+            "words"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "list": {
+              "$ref": "#/definitions/WordListName"
+            },
+            "op": {
+              "const": "remove",
+              "type": "string"
+            },
+            "words": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "list",
+            "words"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WordListName": {
+      "description": "Which list inside a `pangloss-word-lists/v2` document an edit targets.",
+      "enum": [
+        "accepted",
+        "ignored"
+      ],
+      "type": "string"
+    },
     "WordListsAnswer": {
       "description": "The answer to `wordLists`.",
       "properties": {
@@ -10897,8 +11012,15 @@
           "type": "integer"
         },
         "changed": {
-          "description": "False when the language already held exactly these lists (or none, for an empty document).",
+          "description": "False when session state did not change (always `false` in `mode: \"patch\"`).",
           "type": "boolean"
+        },
+        "documentChanged": {
+          "description": "Present only in `mode: \"patch\"`: `true` when the patched text differs from the input (or a fresh document was created).",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "grammarStamp": {
           "description": "Per-grammar `inputsStamp` when the session holds multiple grammars and the lists bind to a grammar slot.",
@@ -10913,15 +11035,22 @@
           "type": "integer"
         },
         "inputsStamp": {
-          "description": "Content stamp of every session input (`ready.inputsStamp`) after this replacement.",
+          "description": "Content stamp of every session input (`ready.inputsStamp`) after this request.",
           "type": "string"
         },
         "language": {
-          "description": "The language the lists bind to, as the session writes it.",
+          "description": "The language the lists bind to, as the session writes it (or the patched document's language in `mode: \"patch\"`).",
           "type": "string"
         },
+        "patchedDocument": {
+          "description": "Present only in `mode: \"patch\"`: the updated `pangloss-word-lists/v2` TOML text.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "sourceSha256": {
-          "description": "The hash of the document read, the canonical form of its lists.",
+          "description": "The hash of the document read (or of the patched document in `mode: \"patch\"`), the canonical form of its lists.",
           "type": "string"
         }
       },
@@ -10934,6 +11063,21 @@
         "inputsStamp"
       ],
       "type": "object"
+    },
+    "WordListsMode": {
+      "description": "Operation mode for `wordLists`.",
+      "oneOf": [
+        {
+          "const": "replace",
+          "description": "Replace the session's held lists for the document's language (default when omitted).",
+          "type": "string"
+        },
+        {
+          "const": "patch",
+          "description": "Read-only lossless comment-preserving patch returning `patchedDocument` without mutating session state.",
+          "type": "string"
+        }
+      ]
     },
     "WordMatches": {
       "description": "One word's answer, in request order.",

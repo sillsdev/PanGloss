@@ -3146,7 +3146,9 @@
                   "ignored",
                   "changed",
                   "inputsStamp",
-                  "grammarStamp"
+                  "grammarStamp",
+                  "patchedDocument",
+                  "documentChanged"
                 ],
                 "documentFormat": "pangloss-word-lists/v2",
                 "errors": [
@@ -3156,10 +3158,17 @@
                 "limits": {
                   "documentBytes": 16777216
                 },
+                "modes": [
+                  "replace",
+                  "patch"
+                ],
                 "readOnly": false,
                 "request": [
+                  "mode",
                   "document",
-                  "path"
+                  "path",
+                  "language",
+                  "edits"
                 ],
                 "serveOnly": false,
                 "version": 1

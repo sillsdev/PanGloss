@@ -93,12 +93,14 @@ mod suggest_cache;
 pub mod suggest_weights;
 pub mod text_policy;
 mod toml_doc;
+mod toml_patch;
 pub mod trace_render;
 pub mod verdict;
 mod verdict_cache;
 mod verdict_invalidation;
 mod wire;
 mod word_lists;
+mod word_lists_patch;
 mod workspace_overlay;
 
 pub use bounds::{
