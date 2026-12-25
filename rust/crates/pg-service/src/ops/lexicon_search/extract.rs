@@ -302,9 +302,7 @@ impl RowAccumulator {
                 let mut draft = base.clone();
                 draft.sense_guid = Some(sense_guid.clone());
                 draft.msa_guid = Some(sense_msa_guid.clone());
-                if let Some(gloss) = sense_glosses.get(sense_guid).and_then(|g| trim_nfc(g)) {
-                    draft.gloss = Some(gloss);
-                }
+                draft.gloss = sense_glosses.get(sense_guid).and_then(|g| trim_nfc(g));
                 self.push(draft);
             }
             if matched {

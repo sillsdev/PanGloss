@@ -2,6 +2,7 @@
 
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
+use unicode_script::{Script, UnicodeScript};
 
 use super::{IndexedRow, MatchedField, MatchedSpan};
 use crate::candidates::EditOp;
@@ -12,26 +13,48 @@ use crate::cost_table::{self, CostTable};
 pub(super) struct TextUnit {
     byte_start: usize,
     byte_end: usize,
+    /// Case/diacritic-folded text preserving Indic dependent vowel signs and viramas.
     folded: String,
+    /// Same unit with all combining marks stripped, used only in the fallback edit-tier pass.
+    folded_base: String,
     is_token_char: bool,
 }
 
-fn fold_unit(slice: &str, match_case: bool) -> (String, bool) {
-    let folded: String = if match_case {
-        slice.nfd().filter(|c| !is_combining_mark(*c)).collect()
-    } else {
-        slice
-            .to_lowercase()
-            .nfd()
-            .filter(|c| !is_combining_mark(*c))
+fn is_indic_mark(ch: char) -> bool {
+    is_combining_mark(ch)
+        && matches!(
+            ch.script(),
+            Script::Devanagari
+                | Script::Bengali
+                | Script::Gurmukhi
+                | Script::Gujarati
+                | Script::Oriya
+                | Script::Tamil
+                | Script::Telugu
+                | Script::Kannada
+                | Script::Malayalam
+                | Script::Sinhala
+        )
+}
+
+fn fold_unit(slice: &str, match_case: bool) -> (String, String, bool) {
+    let fold = |s: &str, keep_indic: bool| -> String {
+        s.nfd()
+            .filter(|c| !is_combining_mark(*c) || (keep_indic && is_indic_mark(*c)))
             .collect()
     };
-    let is_token_char = folded
+    let (folded, folded_base) = if match_case {
+        (fold(slice, true), fold(slice, false))
+    } else {
+        let lower = slice.to_lowercase();
+        (fold(&lower, true), fold(&lower, false))
+    };
+    let is_token_char = folded_base
         .chars()
         .next()
         .or_else(|| slice.chars().next())
         .is_some_and(char::is_alphanumeric);
-    (folded, is_token_char)
+    (folded, folded_base, is_token_char)
 }
 
 /// Splits `text` into base-plus-combining-mark units so `ccc=0` marks (`Mc`, e.g. `\u{0bbe}`) attach alike on query and target.
@@ -50,11 +73,13 @@ pub(super) fn tokenize_units(text: &str, match_case: bool) -> Vec<TextUnit> {
     spans
         .into_iter()
         .map(|(byte_start, byte_end)| {
-            let (folded, is_token_char) = fold_unit(&text[byte_start..byte_end], match_case);
+            let (folded, folded_base, is_token_char) =
+                fold_unit(&text[byte_start..byte_end], match_case);
             TextUnit {
                 byte_start,
                 byte_end,
                 folded,
+                folded_base,
                 is_token_char,
             }
         })
@@ -106,11 +131,20 @@ fn slice_folded_match(
     target_text: &str,
     q_nfd: &str,
     match_case: bool,
+    ignore_indic_marks: bool,
 ) -> Option<FoldMatchLevel> {
     if target.len() != query.len() {
         return None;
     }
-    if !target.iter().zip(query).all(|(t, q)| t.folded == q.folded) {
+    let eq = if ignore_indic_marks {
+        target
+            .iter()
+            .zip(query)
+            .all(|(t, q)| t.folded_base == q.folded_base)
+    } else {
+        target.iter().zip(query).all(|(t, q)| t.folded == q.folded)
+    };
+    if !eq {
         return None;
     }
     let span = span_of(target, 0, target.len());
@@ -298,6 +332,152 @@ pub(super) struct FieldMatch {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn match_units_tier(
+    t_units: &[TextUnit],
+    query_units: &[TextUnit],
+    tokens: &[(usize, usize)],
+    target_text: &str,
+    q_nfd: &str,
+    match_case: bool,
+    whole_word: bool,
+    ignore_indic_marks: bool,
+    score_offset: f64,
+    is_fuzzy: bool,
+) -> Option<FieldMatch> {
+    let q_len = query_units.len();
+    if let Some(level) = slice_folded_match(
+        t_units,
+        query_units,
+        target_text,
+        q_nfd,
+        match_case,
+        ignore_indic_marks,
+    ) {
+        return Some(FieldMatch {
+            score: score_offset + level.penalty(),
+            spans: vec![MatchedSpan {
+                start: 0,
+                end: target_text.len(),
+            }],
+            is_fuzzy,
+            suggestion: target_text.to_string(),
+        });
+    }
+
+    let mut best_token_level: Option<FoldMatchLevel> = None;
+    let mut token_spans = Vec::new();
+    for &(ts, te) in tokens {
+        if let Some(level) = slice_folded_match(
+            &t_units[ts..te],
+            query_units,
+            target_text,
+            q_nfd,
+            match_case,
+            ignore_indic_marks,
+        ) {
+            best_token_level = Some(match best_token_level {
+                Some(prev) => prev.min(level),
+                None => level,
+            });
+            token_spans.push(span_of(t_units, ts, te));
+        }
+    }
+    if let Some(level) = best_token_level {
+        return Some(FieldMatch {
+            score: score_offset + 0.10 + level.penalty(),
+            spans: token_spans,
+            is_fuzzy,
+            suggestion: target_text.to_string(),
+        });
+    }
+
+    if whole_word {
+        return None;
+    }
+
+    if t_units.len() > q_len {
+        if let Some(level) = slice_folded_match(
+            &t_units[..q_len],
+            query_units,
+            target_text,
+            q_nfd,
+            match_case,
+            ignore_indic_marks,
+        ) {
+            return Some(FieldMatch {
+                score: score_offset + 0.20 + level.penalty(),
+                spans: vec![span_of(t_units, 0, q_len)],
+                is_fuzzy,
+                suggestion: target_text.to_string(),
+            });
+        }
+    }
+
+    let mut best_tp_level: Option<FoldMatchLevel> = None;
+    let mut tp_spans = Vec::new();
+    for &(ts, te) in tokens {
+        if te - ts > q_len {
+            if let Some(level) = slice_folded_match(
+                &t_units[ts..ts + q_len],
+                query_units,
+                target_text,
+                q_nfd,
+                match_case,
+                ignore_indic_marks,
+            ) {
+                best_tp_level = Some(match best_tp_level {
+                    Some(prev) => prev.min(level),
+                    None => level,
+                });
+                tp_spans.push(span_of(t_units, ts, ts + q_len));
+            }
+        }
+    }
+    if let Some(level) = best_tp_level {
+        return Some(FieldMatch {
+            score: score_offset + 0.30 + level.penalty(),
+            spans: tp_spans,
+            is_fuzzy,
+            suggestion: target_text.to_string(),
+        });
+    }
+
+    if t_units.len() > q_len {
+        let mut best_sub_level: Option<FoldMatchLevel> = None;
+        let mut sub_spans = Vec::new();
+        let mut idx = 0;
+        while idx + q_len <= t_units.len() {
+            if let Some(level) = slice_folded_match(
+                &t_units[idx..idx + q_len],
+                query_units,
+                target_text,
+                q_nfd,
+                match_case,
+                ignore_indic_marks,
+            ) {
+                best_sub_level = Some(match best_sub_level {
+                    Some(prev) => prev.min(level),
+                    None => level,
+                });
+                sub_spans.push(span_of(t_units, idx, idx + q_len));
+                idx += q_len;
+            } else {
+                idx += 1;
+            }
+        }
+        if let Some(level) = best_sub_level {
+            return Some(FieldMatch {
+                score: score_offset + 0.40 + level.penalty(),
+                spans: sub_spans,
+                is_fuzzy,
+                suggestion: target_text.to_string(),
+            });
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
 fn match_text(
     target_text: &str,
     q_nfd: &str,
@@ -313,132 +493,45 @@ fn match_text(
     }
     let t_units = tokenize_units(target_text, match_case);
     let q_len = query_units.len();
-
-    // 1. Exact whole-field match.
-    if let Some(level) = slice_folded_match(&t_units, query_units, target_text, q_nfd, match_case) {
-        return Some(FieldMatch {
-            score: level.penalty(),
-            spans: vec![MatchedSpan {
-                start: 0,
-                end: target_text.len(),
-            }],
-            is_fuzzy: false,
-            suggestion: target_text.to_string(),
-        });
-    }
-
     let tokens = token_ranges(&t_units);
 
-    // 2. Whole-token match (e.g. "go" matching "go.PST").
-    let mut best_token_level: Option<FoldMatchLevel> = None;
-    let mut token_spans = Vec::new();
-    for &(ts, te) in &tokens {
-        if let Some(level) = slice_folded_match(
-            &t_units[ts..te],
+    // 1. Exact whole-field match.
+    if let Some(hit) = match_units_tier(
+        &t_units,
+        query_units,
+        &tokens,
+        target_text,
+        q_nfd,
+        match_case,
+        whole_word,
+        false,
+        0.0,
+        false,
+    ) {
+        return Some(hit);
+    }
+
+    // 2. Vowel-sign-stripped fallback (Indic scripts only): ranked as an edit behind typed-vowel matches.
+    let has_indic = t_units.iter().any(|u| u.folded != u.folded_base)
+        || query_units.iter().any(|u| u.folded != u.folded_base);
+    if has_indic {
+        if let Some(hit) = match_units_tier(
+            &t_units,
             query_units,
+            &tokens,
             target_text,
             q_nfd,
             match_case,
+            whole_word,
+            true,
+            1.0,
+            true,
         ) {
-            best_token_level = Some(match best_token_level {
-                Some(prev) => prev.min(level),
-                None => level,
-            });
-            token_spans.push(span_of(&t_units, ts, te));
-        }
-    }
-    if let Some(level) = best_token_level {
-        return Some(FieldMatch {
-            score: 0.10 + level.penalty(),
-            spans: token_spans,
-            is_fuzzy: false,
-            suggestion: target_text.to_string(),
-        });
-    }
-
-    if !whole_word {
-        // 3. Field prefix match.
-        if t_units.len() > q_len {
-            if let Some(level) = slice_folded_match(
-                &t_units[..q_len],
-                query_units,
-                target_text,
-                q_nfd,
-                match_case,
-            ) {
-                return Some(FieldMatch {
-                    score: 0.20 + level.penalty(),
-                    spans: vec![span_of(&t_units, 0, q_len)],
-                    is_fuzzy: false,
-                    suggestion: target_text.to_string(),
-                });
-            }
-        }
-
-        // 4. Token prefix match.
-        let mut best_tp_level: Option<FoldMatchLevel> = None;
-        let mut tp_spans = Vec::new();
-        for &(ts, te) in &tokens {
-            if te - ts > q_len {
-                if let Some(level) = slice_folded_match(
-                    &t_units[ts..ts + q_len],
-                    query_units,
-                    target_text,
-                    q_nfd,
-                    match_case,
-                ) {
-                    best_tp_level = Some(match best_tp_level {
-                        Some(prev) => prev.min(level),
-                        None => level,
-                    });
-                    tp_spans.push(span_of(&t_units, ts, ts + q_len));
-                }
-            }
-        }
-        if let Some(level) = best_tp_level {
-            return Some(FieldMatch {
-                score: 0.30 + level.penalty(),
-                spans: tp_spans,
-                is_fuzzy: false,
-                suggestion: target_text.to_string(),
-            });
-        }
-
-        // 5. Substring match anywhere in field.
-        if t_units.len() > q_len {
-            let mut best_sub_level: Option<FoldMatchLevel> = None;
-            let mut sub_spans = Vec::new();
-            let mut idx = 0;
-            while idx + q_len <= t_units.len() {
-                if let Some(level) = slice_folded_match(
-                    &t_units[idx..idx + q_len],
-                    query_units,
-                    target_text,
-                    q_nfd,
-                    match_case,
-                ) {
-                    best_sub_level = Some(match best_sub_level {
-                        Some(prev) => prev.min(level),
-                        None => level,
-                    });
-                    sub_spans.push(span_of(&t_units, idx, idx + q_len));
-                    idx += q_len;
-                } else {
-                    idx += 1;
-                }
-            }
-            if let Some(level) = best_sub_level {
-                return Some(FieldMatch {
-                    score: 0.40 + level.penalty(),
-                    spans: sub_spans,
-                    is_fuzzy: false,
-                    suggestion: target_text.to_string(),
-                });
-            }
+            return Some(hit);
         }
     }
 
-    // 6. Fuzzy match (Damerau-Levenshtein), bounded by query length.
+    // 3. Fuzzy match (Damerau-Levenshtein), bounded by query length.
     let max_edits = match q_len {
         0 | 1 => return None,
         2..=4 => 1,

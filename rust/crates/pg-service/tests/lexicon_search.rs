@@ -326,19 +326,60 @@ fn missing_diacritic_and_combining_mark_forgiveness() {
         json!([{"start": 0, "end": 6}])
     );
 
-    // Missing vowel sign `\u{0b95}` matches `\u{0b95}\u{0bbe}` non-fuzzily via diacritic folding.
+    // Missing Tamil vowel sign `\u{0b95}` still matches `\u{0b95}\u{0bbe}`, ranked as an edit (>= 1.0).
     let tamil_hit = search(&tamil_session, json!({"query": "\u{0b95}"}));
     assert_eq!(tamil_hit["totalMatched"], 1, "{tamil_hit}");
-    assert_eq!(tamil_hit["didYouMean"], Value::Null);
+    assert_eq!(tamil_hit["didYouMean"], "\u{0b95}\u{0bbe}");
     assert_eq!(tamil_hit["rows"][0]["form"], "\u{0b95}\u{0bbe}");
     assert!(
-        tamil_hit["rows"][0]["score"].as_f64().unwrap() < 0.1,
+        tamil_hit["rows"][0]["score"].as_f64().unwrap() >= 1.0,
         "{tamil_hit}"
     );
     assert_eq!(
         tamil_hit["rows"][0]["matchedSpans"],
         json!([{"start": 0, "end": 6}])
     );
+
+    // Tamil prefix match with typed vowel signs outranks vowel-stripped whole-word matches.
+    let tamil_rank_xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput><Language><Name>TamilRank</Name>
+  <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+  <CharacterDefinitionTable id="t1"><Name>T</Name><SegmentDefinitions>
+    <SegmentDefinition id="c_ca"><Representations><Representation>&#x0b9a;</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="c_l"><Representations><Representation>&#x0bb2;</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="c_v"><Representations><Representation>&#x0bb5;</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="c_n"><Representations><Representation>&#x0ba8;</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="c_t"><Representations><Representation>&#x0ba4;</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="c_nn"><Representations><Representation>&#x0ba9;</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="c_aa"><Representations><Representation>&#x0bbe;</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="c_i"><Representations><Representation>&#x0bbf;</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="c_e"><Representations><Representation>&#x0bc6;</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="c_ai"><Representations><Representation>&#x0bc8;</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="c_vir"><Representations><Representation>&#x0bcd;</Representation></Representations></SegmentDefinition>
+  </SegmentDefinitions></CharacterDefinitionTable>
+  <Strata><Stratum characterDefinitionTable="t1"><Name>S</Name>
+    <LexicalEntries>
+      <LexicalEntry id="e1" partOfSpeech="posN"><Allomorphs><Allomorph id="a1"><PhoneticShape>&#x0b9a;&#x0bbe;&#x0bb2;&#x0bc8;</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>
+      <LexicalEntry id="e2" partOfSpeech="posN"><Allomorphs><Allomorph id="a2"><PhoneticShape>&#x0b9a;&#x0bbf;&#x0bb2;&#x0bc8;</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>
+      <LexicalEntry id="e3" partOfSpeech="posN"><Allomorphs><Allomorph id="a3"><PhoneticShape>&#x0b9a;&#x0bc6;&#x0bb2;&#x0bcd;&#x0bb5;&#x0ba8;&#x0bcd;&#x0ba4;&#x0ba9;&#x0bcd;</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>
+    </LexicalEntries>
+  </Stratum></Strata>
+</Language></HermitCrabInput>"#;
+    let tamil_rank_session = session_of(tamil_rank_xml);
+    let ranked = search(
+        &tamil_rank_session,
+        json!({"query": "\u{0b9a}\u{0bc6}\u{0bb2}\u{0bcd}"}),
+    );
+    assert_eq!(ranked["totalMatched"], 3, "{ranked}");
+    assert_eq!(ranked["didYouMean"], Value::Null, "{ranked}");
+    assert_eq!(
+        ranked["rows"][0]["form"],
+        "\u{0b9a}\u{0bc6}\u{0bb2}\u{0bcd}\u{0bb5}\u{0ba8}\u{0bcd}\u{0ba4}\u{0ba9}\u{0bcd}",
+        "{ranked}"
+    );
+    assert!(ranked["rows"][0]["score"].as_f64().unwrap() < 0.5);
+    assert!(ranked["rows"][1]["score"].as_f64().unwrap() >= 1.0);
+    assert!(ranked["rows"][2]["score"].as_f64().unwrap() >= 1.0);
 
     // Kannada `\u{0c95}\u{0ccb}` (vowel sign decomposes into two `Mc` marks in NFD) matches exact & folded.
     let kannada_xml = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -364,7 +405,7 @@ fn missing_diacritic_and_combining_mark_forgiveness() {
     let kannada_folded = search(&kannada_session, json!({"query": "\u{0c95}"}));
     assert_eq!(kannada_folded["totalMatched"], 1, "{kannada_folded}");
     assert!(
-        kannada_folded["rows"][0]["score"].as_f64().unwrap() < 0.1,
+        kannada_folded["rows"][0]["score"].as_f64().unwrap() >= 1.0,
         "{kannada_folded}"
     );
 }
@@ -742,7 +783,7 @@ fn multi_sense_entries_return_and_match_distinct_per_sense_glosses() {
 
     let session = session_of_snapshot(&snapshot);
 
-    // Querying `kat` returns 3 rows, each with its own senseGuid and gloss (fallback for empty sense 3).
+    // Querying `kat` returns 3 rows, each with its own senseGuid and gloss (`None` for empty sense 3).
     let by_form = search(&session, json!({"query": "kat", "wholeWord": true}));
     let kat_rows: Vec<&Value> = by_form["rows"]
         .as_array()
@@ -762,7 +803,7 @@ fn multi_sense_entries_return_and_match_distinct_per_sense_glosses() {
         Some("cat")
     );
     assert_eq!(gloss_of(&kat_sense2), Some("cougar"));
-    assert_eq!(gloss_of(&kat_sense3), Some("cat"));
+    assert_eq!(gloss_of(&kat_sense3), None);
 
     // Searching by the second root sense's gloss finds sense 2 alone.
     let by_root_gloss2 = search(&session, json!({"query": "cougar"}));

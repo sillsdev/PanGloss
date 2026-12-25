@@ -70,10 +70,10 @@ impl Morpher {
                     .collect()
             })
             .collect();
-        let surface = self.generated_surface_of(word);
+        let surface = self.written_surface_of(word);
         let spans = self.word_spans_with(
             word,
-            self.stratum_table(word),
+            self.surface_table(),
             &surface,
             &items,
             Some(&record_sets),
@@ -99,12 +99,6 @@ impl Morpher {
         items: &[SeedItem],
     ) -> SurfaceSpans {
         self.word_spans_with(word, self.surface_table(), surface, items, None)
-    }
-
-    /// The table of the stratum `word` stopped in.
-    fn stratum_table(&self, word: &Word) -> &CharDefTable {
-        let g = self.g.as_ref();
-        &g.char_tables[g.strata[word.stratum.0 as usize].table.0 as usize]
     }
 
     /// `word_spans`, with each item's records given explicitly (a parse knows which record is which half of a circumfix) instead of found by morpheme.
