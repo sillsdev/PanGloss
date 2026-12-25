@@ -1370,7 +1370,7 @@ pub enum Direction {
     Rtl,
 }
 
-/// One writing system; `direction` and `defaultFont` are absent for a tag with no LDML.
+/// One writing system; `direction`, `defaultFont`, `exemplar`, `auxiliary` and `punctuation` are absent for a tag with no LDML (or absent LDML elements).
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -1380,6 +1380,12 @@ pub struct WritingSystemEntry {
     pub direction: Option<Direction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_font: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exemplar: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auxiliary: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub punctuation: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default: Option<bool>,
 }
@@ -1404,6 +1410,9 @@ impl WritingSystems {
                             pg_snapshot::Direction::Rtl => Direction::Rtl,
                         }),
                         default_font: ldml.and_then(|ws| ws.default_font.clone()),
+                        exemplar: ldml.and_then(|ws| ws.exemplar.clone()),
+                        auxiliary: ldml.and_then(|ws| ws.auxiliary.clone()),
+                        punctuation: ldml.and_then(|ws| ws.punctuation.clone()),
                         default: (index == 0).then_some(true),
                     }
                 })
@@ -1413,5 +1422,62 @@ impl WritingSystems {
             vernacular: list(&metadata.vernacular_writing_systems),
             analysis: list(&metadata.analysis_writing_systems),
         })
+    }
+}
+
+#[cfg(test)]
+mod writing_system_tests {
+    use super::*;
+
+    #[test]
+    fn writing_systems_emit_exemplars_when_present_and_omit_when_absent() {
+        let metadata = TraceMetadata {
+            vernacular_writing_systems: vec!["fx".into()],
+            analysis_writing_systems: vec!["en".into()],
+            writing_systems: vec![
+                pg_snapshot::WritingSystem {
+                    tag: "fx".into(),
+                    direction: Some(pg_snapshot::Direction::Ltr),
+                    default_font: Some("Charis".into()),
+                    exemplar: Some(vec!["a".into(), "b".into(), "ch".into()]),
+                    auxiliary: Some(vec!["q".into()]),
+                    punctuation: Some(vec![",".into(), ".".into()]),
+                },
+                pg_snapshot::WritingSystem {
+                    tag: "en".into(),
+                    direction: Some(pg_snapshot::Direction::Ltr),
+                    default_font: None,
+                    exemplar: None,
+                    auxiliary: None,
+                    punctuation: None,
+                },
+            ],
+            ..Default::default()
+        };
+
+        let json = serde_json::to_value(WritingSystems::from_metadata(&metadata).unwrap()).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "vernacular": [
+                    {
+                        "tag": "fx",
+                        "direction": "ltr",
+                        "defaultFont": "Charis",
+                        "exemplar": ["a", "b", "ch"],
+                        "auxiliary": ["q"],
+                        "punctuation": [",", "."],
+                        "default": true
+                    }
+                ],
+                "analysis": [
+                    {
+                        "tag": "en",
+                        "direction": "ltr",
+                        "default": true
+                    }
+                ]
+            })
+        );
     }
 }

@@ -40,6 +40,9 @@ fn grammar_hash_ignores_writing_systems_but_not_exemplars() {
         tag: "sen".into(),
         direction: Some(crate::Direction::Rtl),
         default_font: Some("Charis".into()),
+        exemplar: None,
+        auxiliary: None,
+        punctuation: None,
     }];
     assert_eq!(snapshot.grammar_hash(), before);
     let mut hashed = serde_json::to_value(&snapshot.project).unwrap();

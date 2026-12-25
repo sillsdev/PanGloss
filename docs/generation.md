@@ -31,9 +31,10 @@ their positional `<MorphemeId>` values.
 }
 ```
 
-Each object has only `entryGuid`, `msaGuid`, `msaClass`, and optional `formGuid`. GUIDs must be
-canonical lowercase hyphenated text. `msaClass` accepts `MoStemMsa`, `MoInflAffMsa`,
-`MoDerivAffMsa`, and `MoUnclassifiedAffixMsa`; the root must use `MoStemMsa`. The `morphemes`
+Each object has `entryGuid`, `msaGuid`, optional `msaClass`, and optional `formGuid`. GUIDs must be
+canonical lowercase hyphenated text. When `msaClass` is omitted or `null`, the server resolves it
+from the compiled grammar (matching `effects`); when provided, it accepts `MoStemMsa`, `MoInflAffMsa`,
+`MoDerivAffMsa`, and `MoUnclassifiedAffixMsa`, and the root must be a `MoStemMsa`. The `morphemes`
 array order is the generation order and is preserved; it is not surface order. In one Swahili
 analysis, surface `SM + stem + FV + RELSUF` lists the selected affixes as `SM, RELSUF, FV`. No
 general rule is promised for other grammars: when a request returns no forms, try another order. The request's closed shape is documented in

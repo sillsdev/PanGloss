@@ -32,23 +32,27 @@
     "root": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["entryGuid", "msaGuid", "msaClass"],
+      "required": ["entryGuid", "msaGuid"],
       "properties": {
         "entryGuid": { "$ref": "#/$defs/guid" },
         "msaGuid": { "$ref": "#/$defs/guid" },
-        "msaClass": { "const": "MoStemMsa" },
+        "msaClass": { "oneOf": [{ "const": "MoStemMsa" }, { "type": "null" }], "description": "Optional; when omitted or null, the server resolves the MSA class from the compiled grammar (it must be a stem MSA)." },
         "formGuid": { "oneOf": [{ "$ref": "#/$defs/guid" }, { "type": "null" }], "description": "A non-null GUID on the root or a stem (compounding non-head) morpheme runs only the seeds that use a form with that MoForm GUID; an unknown form is unknown_form. On an affix it is refused as unsupported_form_selection: an affix is a rule with no allomorph choice." }
       }
     },
     "affix": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["entryGuid", "msaGuid", "msaClass"],
+      "required": ["entryGuid", "msaGuid"],
       "properties": {
         "entryGuid": { "$ref": "#/$defs/guid" },
         "msaGuid": { "$ref": "#/$defs/guid" },
         "msaClass": {
-          "enum": ["MoStemMsa", "MoInflAffMsa", "MoDerivAffMsa", "MoUnclassifiedAffixMsa"]
+          "oneOf": [
+            { "enum": ["MoStemMsa", "MoInflAffMsa", "MoDerivAffMsa", "MoUnclassifiedAffixMsa"] },
+            { "type": "null" }
+          ],
+          "description": "Optional; when omitted or null, the server resolves the MSA class from the compiled grammar."
         },
         "formGuid": { "oneOf": [{ "$ref": "#/$defs/guid" }, { "type": "null" }], "description": "A non-null GUID on the root or a stem (compounding non-head) morpheme runs only the seeds that use a form with that MoForm GUID; an unknown form is unknown_form. On an affix it is refused as unsupported_form_selection: an affix is a rule with no allomorph choice." }
       }
