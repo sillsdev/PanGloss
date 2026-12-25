@@ -78,7 +78,7 @@ with an analysis. `undecided`, a step cap, and an unsegmentable word are parsed 
 fails to build writes one `warning: --screen-first: ...` line on stderr and every word is parsed.
 
 - `skip`: a rejected word is not parsed. Its row has status `SCREENED`, signature `-` (the signature of
-  a word with no analysis) and `elapsed_ms` 0. `--analyses` writes the row of a parse that found nothing plus `"screened":true`, which no other row has, and
+  a word with no analysis) and `elapsed_ms` 0 (and `work_steps` 0 when `--work-columns` is passed). `--analyses` writes the row of a parse that found nothing plus `"screened":true`, which no other row has, and
   `--query-fields` reports `failure` `noParse`. Every other word's row is the row a run without the flag
   writes, elapsed time aside. stderr ends with
   `SCREENFIRST<TAB>mode=skip<TAB>words=N<TAB>screened=S<TAB>template_stage=T`.
@@ -101,7 +101,7 @@ With `--max-words N` the screen does not cover the whole list: see [Word limit](
 
 The flag is refused (`usage`, exit 2, nothing written) with: `--partials`, `--guess` or `--guess=true`,
 `--trace-rejections`, `--stats`, `--stats-profile`, `--stats-compact`, `--stats-manifest`, `--cache`,
-`--cache-pack`, `--retire`, `--retire-out`, `--result-cache`, `--cost-column`, `--work-columns`,
+`--cache-pack`, `--retire`, `--retire-out`, `--result-cache`, `--cost-column`,
 `--remove-redundant-deletion-unapplications=false`, `--without` together with
 `--cache-dir`, and when an `HC_RSL` or `HC_*` diagnostic variable is set. A project's default
 `GuessRoots` stays allowed: the screen refuses a grammar with a lexical pattern, so every word is then

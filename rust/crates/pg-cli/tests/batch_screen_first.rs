@@ -284,7 +284,6 @@ fn flags_whose_output_needs_the_parse_are_refused_by_name() {
             "--result-cache",
         ),
         (vec!["--cost-column"], "--cost-column"),
-        (vec!["--work-columns"], "--work-columns"),
         (
             vec!["--remove-redundant-deletion-unapplications=false"],
             "--remove-redundant-deletion-unapplications=false",
@@ -309,6 +308,69 @@ fn flags_whose_output_needs_the_parse_are_refused_by_name() {
     assert!(stderr(&o).contains("--cache-dir requires --screen-first"));
     let o = run_in(dir.path(), GRAMMAR, "kat\n", &["--screen-first", "yes"]);
     assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+}
+
+#[test]
+fn screen_first_emits_numeric_work_columns_for_screened_and_parsed_rows() {
+    for threads in ["1", "4"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (plain, _) = ok(
+            dir.path(),
+            GRAMMAR,
+            WORDS,
+            &["--threads", threads, "--work-columns"],
+        );
+        let (skip, err) = ok(
+            dir.path(),
+            GRAMMAR,
+            WORDS,
+            &[
+                "--threads",
+                threads,
+                "--screen-first",
+                "skip",
+                "--work-columns",
+            ],
+        );
+        assert!(
+            err.contains("SCREENFIRST\tmode=skip\twords=7\tscreened=3"),
+            "{err}"
+        );
+        for (p, s) in plain.iter().zip(&skip) {
+            assert_eq!(s.len(), 6, "expected 6 columns with --work-columns: {s:?}");
+            assert_eq!(s[4], p[4], "signature of {}", s[1]);
+            if s[3] == "SCREENED" {
+                assert_eq!(
+                    s[5], "0",
+                    "SCREENED row must emit numeric 0 work_steps: {s:?}"
+                );
+            } else {
+                assert_eq!(s, p, "parsed row must match plain --work-columns");
+                let steps: usize = s[5].parse().expect("numeric work_steps");
+                if s[3] == "ok" {
+                    assert!(steps > 0, "ok row should have non-zero work_steps: {s:?}");
+                }
+            }
+        }
+        assert_eq!(skip.iter().filter(|r| r[3] == "SCREENED").count(), 3);
+        let (check, err) = ok(
+            dir.path(),
+            GRAMMAR,
+            WORDS,
+            &[
+                "--threads",
+                threads,
+                "--screen-first",
+                "check",
+                "--work-columns",
+            ],
+        );
+        assert_eq!(plain, check, "check mode must match plain --work-columns");
+        assert!(
+            err.contains("SCREENFIRST\tmode=check\twords=7\trejected=3\twrong=0"),
+            "{err}"
+        );
+    }
 }
 
 #[test]

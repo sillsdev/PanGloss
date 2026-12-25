@@ -333,7 +333,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--screen-first",
         takes_value: true,
-        summary: "skip|check: screen each word before parsing it. For a list of 800 words or more the screen has the template stage, when the grammar's templates call for it, and rejects more words; else it is the plain screen (the SCREENFIRST line names which and why). skip parses only words the screen does not reject and writes status SCREENED for the others; check parses every word and fails when a rejected word has an analysis. Refused with --partials, --guess, --trace-*, --stats, --cache, --stats-manifest, --retire, --result-cache, --cost-column, --work-columns and --remove-redundant-deletion-unapplications=false",
+        summary: "skip|check: screen each word before parsing it. For a list of 800 words or more the screen has the template stage, when the grammar's templates call for it, and rejects more words; else it is the plain screen (the SCREENFIRST line names which and why). skip parses only words the screen does not reject and writes status SCREENED for the others; check parses every word and fails when a rejected word has an analysis. Refused with --partials, --guess, --trace-*, --stats, --cache, --stats-manifest, --retire, --result-cache, --cost-column and --remove-redundant-deletion-unapplications=false",
     },
     FlagSpec {
         name: "--cache-dir",

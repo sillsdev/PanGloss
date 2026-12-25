@@ -57,10 +57,6 @@ const REFUSED: &[(&str, &str)] = &[
         "--cost-column",
         "a word that is not parsed has no parse cost",
     ),
-    (
-        "--work-columns",
-        "a word that is not parsed has no parse work",
-    ),
 ];
 
 fn refuse(flag: &str, why: &str) -> String {
