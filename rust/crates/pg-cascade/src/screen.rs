@@ -99,6 +99,11 @@ mod coreach;
 #[cfg(test)]
 mod coreach_tests;
 mod dense;
+mod extra_top;
+#[cfg(test)]
+mod extra_top_tests;
+use extra_top::TopMode;
+pub use extra_top::{ExtraTop, SUPPLIED_TOP_MAX_BYTES};
 mod fused;
 #[cfg(test)]
 mod fused_tests;
@@ -168,6 +173,8 @@ pub enum ScreenReason {
     ByteCap,
     /// One word needed more than `max_steps` arc visits.
     StepCap,
+    /// The operation does not support an attached [`ExtraTop`] overlay.
+    SuppliedRoots,
 }
 
 impl ScreenReason {
@@ -181,6 +188,7 @@ impl ScreenReason {
             ScreenReason::StateCap => "budget.screen-states",
             ScreenReason::ByteCap => "budget.screen-bytes",
             ScreenReason::StepCap => "budget.screen-steps",
+            ScreenReason::SuppliedRoots => "lexicon.supplied-roots",
         }
     }
 }
@@ -262,6 +270,10 @@ pub(crate) enum Mutation {
     IdentityAlways,
     /// Not a fault: the last pre-image is built and reduced, the pipeline the fused search is compared with.
     Unfused,
+    /// Planted fault: skips the `ExtraTop` overlay in `TopMode::Union`.
+    SkipExtraTop,
+    /// Planted fault: passes `Lex`'s `CoReach` table to `ExtraTop`'s fused search.
+    ExtraTopUsesCoreach,
 }
 
 /// Why one word stopped.
@@ -684,6 +696,8 @@ pub struct Screen {
     ok_above: Arc<Vec<bool>>,
     /// Which (top, last-layer) pairs of the fused search can reach acceptance whatever the word; built once with the tables.
     coreach: Arc<Option<coreach::CoReach>>,
+    /// Active top-layer overlay mode (`Base`, `Union(S)`, or `Replace(S)`).
+    top_mode: TopMode,
     /// The current word is known `Yes` by an early test.
     found: bool,
     /// The block being run has the identity above every one of its passes.
@@ -723,6 +737,7 @@ impl Screen {
             stats: ScreenStats::default(),
             ok_above: Arc::new(Vec::new()),
             coreach: Arc::new(None),
+            top_mode: TopMode::Base,
             found: false,
             cur_ok: false,
             witness_steps: 0,
@@ -856,6 +871,7 @@ impl Screen {
             },
             ok_above: Arc::clone(&self.ok_above),
             coreach: Arc::clone(&self.coreach),
+            top_mode: self.top_mode.clone(),
             found: false,
             cur_ok: false,
             witness_steps: 0,
@@ -993,16 +1009,54 @@ impl Screen {
                 return Ok(false);
             }
         }
-        let held = self.stats.table_bytes;
-        top_writes_into(
-            &self.tables[self.ids[0]],
-            &a,
-            &self.scratch.labels,
-            self.caps,
-            held,
-            steps,
-            &mut self.scratch.top,
-        )
+        let held = self.held_bytes();
+        let top_mode = self.top_mode.clone();
+        match top_mode {
+            TopMode::Base => top_writes_into(
+                &self.tables[self.ids[0]],
+                &a,
+                &self.scratch.labels,
+                self.caps,
+                held,
+                steps,
+                &mut self.scratch.top,
+            ),
+            TopMode::Union(extra) => {
+                if top_writes_into(
+                    &self.tables[self.ids[0]],
+                    &a,
+                    &self.scratch.labels,
+                    self.caps,
+                    held,
+                    steps,
+                    &mut self.scratch.top,
+                )? {
+                    return Ok(true);
+                }
+                #[cfg(test)]
+                if self.mutation == Some(Mutation::SkipExtraTop) {
+                    return Ok(false);
+                }
+                top_writes_into(
+                    &extra.table,
+                    &a,
+                    &self.scratch.labels,
+                    self.caps,
+                    held,
+                    steps,
+                    &mut self.scratch.top,
+                )
+            }
+            TopMode::Replace(extra) => top_writes_into(
+                &extra.table,
+                &a,
+                &self.scratch.labels,
+                self.caps,
+                held,
+                steps,
+                &mut self.scratch.top,
+            ),
+        }
     }
 
     /// Whether the layer next to the top is searched with the top instead of having its pre-image built.
@@ -1022,35 +1076,77 @@ impl Screen {
         };
         #[cfg(not(test))]
         let fault = None;
+        #[cfg(test)]
+        let skip_extra = self.mutation == Some(Mutation::SkipExtraTop);
+        #[cfg(not(test))]
+        let skip_extra = false;
+        #[cfg(test)]
+        let extra_uses_coreach = self.mutation == Some(Mutation::ExtraTopUsesCoreach);
+        #[cfg(not(test))]
+        let extra_uses_coreach = false;
         let tables = Arc::clone(&self.tables);
         let top = &tables[self.ids[0]];
-        let held = self.stats.table_bytes;
-        let found = match (*self.coreach).as_ref() {
-            Some(live) => fused::search::<true>(
-                top,
-                &tables[id],
-                a,
-                self.caps,
-                held,
-                steps,
-                fault,
-                &mut self.scratch,
-                Some(live),
-            ),
-            None => fused::search::<false>(
-                top,
-                &tables[id],
-                a,
-                self.caps,
-                held,
-                steps,
-                fault,
-                &mut self.scratch,
-                None,
-            ),
-        }?;
-        self.stats.preimages += 1;
-        Ok(found)
+        let last = &tables[id];
+        let held = self.held_bytes();
+        let top_mode = self.top_mode.clone();
+        let run_one = |top_table: &Table,
+                       live: Option<&coreach::CoReach>,
+                       scratch: &mut Scratch,
+                       steps: &mut u64| {
+            match live {
+                Some(live) => fused::search::<true>(
+                    top_table,
+                    last,
+                    a,
+                    self.caps,
+                    held,
+                    steps,
+                    fault,
+                    scratch,
+                    Some(live),
+                ),
+                None => fused::search::<false>(
+                    top_table, last, a, self.caps, held, steps, fault, scratch, None,
+                ),
+            }
+        };
+        match top_mode {
+            TopMode::Base => {
+                let found = run_one(top, (*self.coreach).as_ref(), &mut self.scratch, steps)?;
+                self.stats.preimages += 1;
+                Ok(found)
+            }
+            TopMode::Union(extra) => {
+                let found = run_one(top, (*self.coreach).as_ref(), &mut self.scratch, steps)?;
+                self.stats.preimages += 1;
+                if found {
+                    return Ok(true);
+                }
+                if skip_extra {
+                    return Ok(false);
+                }
+                // `self.coreach` belongs to `Lex`; NEVER reuse it on `S` unless the planted-fault test asks.
+                let extra_live = if extra_uses_coreach {
+                    (*self.coreach).as_ref()
+                } else {
+                    None
+                };
+                let found = run_one(&extra.table, extra_live, &mut self.scratch, steps)?;
+                self.stats.preimages += 1;
+                Ok(found)
+            }
+            TopMode::Replace(extra) => {
+                // `self.coreach` belongs to `Lex`; NEVER reuse it on `S` unless the planted-fault test asks.
+                let extra_live = if extra_uses_coreach {
+                    (*self.coreach).as_ref()
+                } else {
+                    None
+                };
+                let found = run_one(&extra.table, extra_live, &mut self.scratch, steps)?;
+                self.stats.preimages += 1;
+                Ok(found)
+            }
+        }
     }
 
     /// The blocks, from the top layer down, that `run` applies to every word.
@@ -1094,15 +1190,27 @@ impl Screen {
             ..self.caps
         };
         let mut spent = 0u64;
-        let hit = top_writes_into(
-            &self.tables[self.ids[0]],
-            a,
-            &self.scratch.labels,
-            caps,
-            self.stats.table_bytes,
-            &mut spent,
-            &mut self.scratch.top,
-        );
+        let held = self.held_bytes();
+        let hit = match &self.top_mode {
+            TopMode::Base | TopMode::Union(_) => top_writes_into(
+                &self.tables[self.ids[0]],
+                a,
+                &self.scratch.labels,
+                caps,
+                held,
+                &mut spent,
+                &mut self.scratch.top,
+            ),
+            TopMode::Replace(extra) => top_writes_into(
+                &extra.table,
+                a,
+                &self.scratch.labels,
+                caps,
+                held,
+                &mut spent,
+                &mut self.scratch.top,
+            ),
+        };
         self.witness_steps += spent;
         if matches!(hit, Ok(true)) {
             self.found = true;
@@ -1158,7 +1266,7 @@ impl Screen {
         };
         #[cfg(not(test))]
         let fault = None;
-        let held = self.stats.table_bytes;
+        let held = self.held_bytes();
         let next = preimage(
             &self.tables[id],
             a,
@@ -1190,7 +1298,7 @@ impl Screen {
         };
         #[cfg(not(test))]
         let fault = None;
-        let held = self.stats.table_bytes;
+        let held = self.held_bytes();
         let next = preimage(&self.tables[id], a, self.caps, held, steps, fault, scratch)?;
         if *steps > self.caps.max_steps {
             return Err(ScreenReason::StepCap);
@@ -1211,7 +1319,7 @@ impl Screen {
         if len == 1 {
             return self.unit_step(unit, &a, steps);
         }
-        let mut bytes = self.stats.table_bytes + a.bytes();
+        let mut bytes = self.held_bytes() + a.bytes();
         let mut index: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
         index.entry(key(&a)).or_default().push(0);
         let mut seen: Vec<TokenNfa> = vec![a];

@@ -9,10 +9,14 @@ use crate::envelope::ErrorBody;
 use crate::grammar_runtime::GrammarRuntime;
 use crate::session::ParseView;
 
+/// Cached `SuppliedTop` keyed by `(lexicon_revision, universe)`; inner `None` caches fallback.
+type CachedSuppliedTop = Option<(Revision, u32, Option<Arc<crate::screen::SuppliedTop>>)>;
+
 /// Mutable overlay state scoped to one grammar slot (lexicon overlay and training counts).
 #[derive(Default)]
 pub(crate) struct SlotOverlay {
     lexicon: OnceLock<Result<SuppliedLexiconRuntime, StructuredError>>,
+    supplied_top: Mutex<CachedSuppliedTop>,
     training: RwLock<Option<Arc<crate::morpheme_stats::Training>>>,
     training_report: RwLock<Option<crate::morpheme_stats::TrainingCountsReport>>,
 }
@@ -55,6 +59,52 @@ impl SlotOverlay {
         };
         let snapshot = lexicon.snapshot();
         snapshot.has_roots().then_some(snapshot)
+    }
+
+    fn supplied_overlay(
+        &self,
+        grammar: &pg_grammar::model::Grammar,
+        universe: u32,
+        snapshot: Option<&pg_lexicon::LexiconSnapshot>,
+    ) -> crate::screen::SuppliedOverlay {
+        let Some(snapshot) = snapshot else {
+            return crate::screen::SuppliedOverlay::None;
+        };
+        if snapshot.overlay().has_wildcards() {
+            return crate::screen::SuppliedOverlay::Fallback;
+        }
+        if snapshot.active_roots().is_empty() {
+            // Suppressions only: official roots remain in `Lex`, which only over-accepts.
+            return crate::screen::SuppliedOverlay::None;
+        }
+        let rev = snapshot.revision();
+        let mut cache = self
+            .supplied_top
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((cached_rev, cached_uni, entry)) = cache.as_ref() {
+            if cached_rev == rev && *cached_uni == universe {
+                return match entry {
+                    Some(top) => crate::screen::SuppliedOverlay::Ready(Arc::clone(top)),
+                    None => crate::screen::SuppliedOverlay::Fallback,
+                };
+            }
+        }
+        let compiled = crate::screen::compile_snapshot_top(grammar, universe, snapshot);
+        match compiled {
+            Ok(Some(top)) => {
+                *cache = Some((rev.clone(), universe, Some(Arc::clone(&top))));
+                crate::screen::SuppliedOverlay::Ready(top)
+            }
+            Ok(None) => {
+                *cache = None;
+                crate::screen::SuppliedOverlay::None
+            }
+            Err(()) => {
+                *cache = Some((rev.clone(), universe, None));
+                crate::screen::SuppliedOverlay::Fallback
+            }
+        }
     }
 
     fn parse_view(&self, runtime: &GrammarRuntime) -> ParseView {
@@ -239,6 +289,16 @@ impl WorkspaceOverlay {
         slot_idx: usize,
     ) -> Option<Arc<pg_lexicon::LexiconSnapshot>> {
         self.slots[slot_idx].lexicon_snapshot()
+    }
+
+    pub(crate) fn supplied_overlay_of(
+        &self,
+        slot_idx: usize,
+        grammar: &pg_grammar::model::Grammar,
+        universe: u32,
+        snapshot: Option<&pg_lexicon::LexiconSnapshot>,
+    ) -> crate::screen::SuppliedOverlay {
+        self.slots[slot_idx].supplied_overlay(grammar, universe, snapshot)
     }
 
     pub(crate) fn parse_view_of(&self, slot_idx: usize, runtime: &GrammarRuntime) -> ParseView {

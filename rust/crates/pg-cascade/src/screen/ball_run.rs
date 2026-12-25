@@ -53,6 +53,10 @@ impl Screen {
             self.stats.undecided += 1;
             return BallOutcome::Undecided(r);
         }
+        if !self.top_mode.is_base() {
+            self.stats.undecided += 1;
+            return BallOutcome::Undecided(ScreenReason::SuppliedRoots);
+        }
         if ball
             .max_token()
             .is_some_and(|t| t as usize >= self.universe)

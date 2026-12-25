@@ -21,6 +21,7 @@ use super::query_run::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use super::query_summary::summary_json;
+use super::supplied::{SuppliedOverlay, TopGuard};
 #[cfg(not(target_arch = "wasm32"))]
 use super::StageStatus;
 use super::{Answerer, ScreenSession};
@@ -179,14 +180,22 @@ impl ScreenSession {
         stop: impl FnMut(u64) -> bool,
         emit: impl FnMut(ScreenRow) -> Result<(), String>,
     ) -> Result<ScreenRun, String> {
-        self.plain_over(words, false, threads, mem_bytes, interrupt, stop, emit)
+        self.plain_over(
+            words,
+            &SuppliedOverlay::None,
+            threads,
+            mem_bytes,
+            interrupt,
+            stop,
+            emit,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
     fn plain_over(
         &self,
         words: &[Word],
-        added_stems: bool,
+        supplied: &SuppliedOverlay,
         threads: usize,
         mem_bytes: Option<u64>,
         interrupt: &Interrupt,
@@ -200,9 +209,10 @@ impl ScreenSession {
         if let Some(screen) = screen.as_mut() {
             screen.begin_run(mem_bytes);
         }
+        let (mut guard, added_stems) = TopGuard::attach(screen.as_deref_mut(), supplied);
         let mut tally = Tally::default();
         let mut distinct = HashSet::new();
-        let mut answers = match screen.as_deref_mut() {
+        let mut answers = match guard.screen_mut() {
             Some(primary)
                 if !cfg!(target_arch = "wasm32") && threads > 1 && words.len() > BLOCK =>
             {
@@ -227,6 +237,7 @@ impl ScreenSession {
             emit(plain_row_of(word, verdict, reason, unsegmentable_at))?;
         }
         drop(answers);
+        drop(guard);
         let stats = screen.as_ref().map(|screen| screen.stats());
         drop(screen);
         Ok(ScreenRun {
@@ -276,11 +287,19 @@ impl ScreenSession {
         emit: impl FnMut(ScreenRow) -> Result<(), String>,
     ) -> Result<ScreenRun, String> {
         self.run_over(
-            words, specs, false, threads, mem_bytes, interrupt, stop, emit,
+            words,
+            specs,
+            false,
+            &SuppliedOverlay::None,
+            threads,
+            mem_bytes,
+            interrupt,
+            stop,
+            emit,
         )
     }
 
-    /// [`Self::run_until`] for a session whose lexicon may add stems to the grammar.
+    /// [`Self::run_until`] with supplied roots: plain runs use `supplied`; query runs keep `added_stems` until Slice 2.
     #[cfg(not(target_arch = "wasm32"))]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_over(
@@ -288,6 +307,7 @@ impl ScreenSession {
         words: &[Word],
         specs: &[QuerySpec],
         added_stems: bool,
+        supplied: &SuppliedOverlay,
         threads: usize,
         mem_bytes: Option<u64>,
         interrupt: &Interrupt,
@@ -295,15 +315,7 @@ impl ScreenSession {
         mut emit: impl FnMut(ScreenRow) -> Result<(), String>,
     ) -> Result<ScreenRun, String> {
         if specs.is_empty() {
-            return self.plain_over(
-                words,
-                added_stems,
-                threads,
-                mem_bytes,
-                interrupt,
-                stop,
-                emit,
-            );
+            return self.plain_over(words, supplied, threads, mem_bytes, interrupt, stop, emit);
         }
         let phonology = self
             .analyzer
