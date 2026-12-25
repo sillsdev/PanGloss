@@ -784,8 +784,7 @@ pub(super) fn ana_narrow_general(
         let insert_at = last + 1;
         if !leftovers.is_empty() {
             // What a star's segment came from goes back into the star; keep non-segment leftovers (e.g. boundaries) spliced.
-            if sets.holds(&ms.nodes[last])
-                && leftovers.iter().all(|n| n.kind == NodeKind::Segment)
+            if sets.holds(&ms.nodes[last]) && leftovers.iter().all(|n| n.kind == NodeKind::Segment)
             {
                 applied |= sets.restore(g, ms, insert_at, &leftovers);
             } else if !(prior_sr && leftovers_present(&ms.nodes, insert_at, sr_id, &leftovers)) {

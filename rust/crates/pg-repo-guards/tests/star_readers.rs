@@ -16,10 +16,11 @@ const HANDLED: &[(&str, usize)] = &[
     ("pg-rules/src/morph/split_memo.rs", 1),
     ("pg-rules/src/morph/transfer.rs", 10),
     ("pg-rules/src/required_slots/embed.rs", 1),
-    ("pg-rules/src/rewrite/analysis_narrowing.rs", 8),
+    ("pg-rules/src/rewrite/analysis_narrowing.rs", 9),
     ("pg-rules/src/rewrite/deletion_star.rs", 1),
     ("pg-rules/src/rewrite/deletion_tail.rs", 1),
     ("pg-rules/src/rewrite/mut_shape.rs", 3),
+    ("pg-rules/src/rewrite/site_filter.rs", 1),
     ("pg-rules/src/rewrite/star_set.rs", 6),
     ("pg-shape/src/lib.rs", 2),
 ];
