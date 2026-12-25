@@ -1,0 +1,1 @@
+describe.json: wordLists gains modes ["replace", "patch"], request fields mode/language/edits, and answer fields patchedDocument/documentChanged for read-only lossless comment-preserving TOML patching (#1746).

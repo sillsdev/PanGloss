@@ -1,4 +1,4 @@
-//! `wordLists`: replace one language's accepted and ignored words with one `pangloss-word-lists/v2` document. Wire shape and rules: `docs/formats/serve-protocol.md`, "Op `wordLists`". The lists are read after the verdict cache, so a replacement needs no cache flush.
+//! `wordLists`: replace or losslessly patch one language's `pangloss-word-lists/v2` document. Wire shape and rules: `docs/formats/serve-protocol.md`, "Op `wordLists`". The lists are read after the verdict cache, so a replacement needs no cache flush.
 
 use std::io::Read;
 
@@ -10,13 +10,15 @@ use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
 use crate::ops::ServiceOp;
 use crate::session::{Session, SpellingSource};
 use crate::word_lists::{WordListsDocument, WORD_LISTS_FORMAT};
+pub use crate::word_lists_patch::{WordListConflict, WordListEdit, WordListName};
 
 const VERSION: u32 = 1;
 
 impl ServiceOp for WordListsRequest {
     const NAME: &'static str = "wordLists";
     const PANIC_MESSAGE: &'static str = "word lists replacement panicked; see stderr";
-    const REQUEST_FIELDS: &'static [&'static str] = &["document", "path"];
+    const REQUEST_FIELDS: &'static [&'static str] =
+        &["mode", "document", "path", "language", "edits"];
     const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
 
     fn describe() -> Option<Value> {
@@ -35,29 +37,87 @@ impl ServiceOp for WordListsRequest {
 /// Largest document file read from `path`, in bytes, as for `lexicon`.
 pub const MAX_DOCUMENT_BYTES: u64 = 16 * 1024 * 1024;
 
-/// A `wordLists` request: exactly one of `document` and `path`.
+/// Operation mode for `wordLists`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum WordListsMode {
+    /// Replace the session's held lists for the document's language (default when omitted).
+    #[default]
+    Replace,
+    /// Read-only lossless comment-preserving patch returning `patchedDocument` without mutating session state.
+    Patch,
+}
+
+/// A `wordLists` request: in `"replace"` mode (default), send one of `document` or `path`;
+/// in `"patch"` mode, send `edits` and at most one of `document`/`path` (or omit/blank both with `language`).
 #[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct WordListsRequest {
+    /// `"replace"` (default when omitted) or `"patch"`.
+    #[serde(default)]
+    pub mode: Option<WordListsMode>,
     /// The whole `pangloss-word-lists/v2` document inline, as one string of TOML text: the text a file would hold. A language with empty lists clears them.
     #[serde(default)]
     pub document: Option<String>,
     /// A file holding the same document as UTF-8 TOML: a regular file of at most 16 MiB, read when the request runs.
     #[serde(default)]
     pub path: Option<String>,
+    /// Language tag used only in `mode: "patch"`: required when `document`/`path` is omitted or blank; must match the document's `language` when both are sent.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Atomic list edits applied in order in `mode: "patch"`; rejected on `"replace"`.
+    #[serde(default)]
+    pub edits: Option<Vec<WordListEdit>>,
+}
+
+impl WordListsRequest {
+    fn resolved_mode(&self) -> WordListsMode {
+        self.mode.unwrap_or_default()
+    }
 }
 
 impl OpRequest for WordListsRequest {
     fn validate(&self) -> Result<(), String> {
-        match (&self.document, &self.path) {
-            (Some(_), Some(_)) => Err("send exactly one of \"document\" and \"path\", not both".to_string()),
-            (None, None) => Err(
-                "send exactly one of \"document\" (the word lists inline) and \"path\" (a file holding them)"
-                    .to_string(),
-            ),
-            (None, Some(path)) if path.is_empty() => Err("\"path\" must not be empty".to_string()),
-            _ => Ok(()),
+        if self.document.is_some() && self.path.is_some() {
+            return Err("send at most one of \"document\" and \"path\", not both".to_string());
+        }
+        if let Some(path) = &self.path {
+            if path.is_empty() {
+                return Err("\"path\" must not be empty".to_string());
+            }
+        }
+        match self.resolved_mode() {
+            WordListsMode::Replace => {
+                if self.language.is_some() || self.edits.is_some() {
+                    return Err(
+                        "mode \"replace\" does not accept \"language\" or \"edits\"".to_string()
+                    );
+                }
+                if self.document.is_none() && self.path.is_none() {
+                    return Err(
+                        "send exactly one of \"document\" (the word lists inline) and \"path\" (a file holding them)"
+                            .to_string(),
+                    );
+                }
+                Ok(())
+            }
+            WordListsMode::Patch => {
+                let Some(edits) = &self.edits else {
+                    return Err("mode \"patch\" requires \"edits\"".to_string());
+                };
+                if edits.is_empty() {
+                    return Err("mode \"patch\" requires a non-empty \"edits\" array".to_string());
+                }
+                if self.document.is_none() && self.path.is_none() && self.language.is_none() {
+                    return Err(
+                        "mode \"patch\" without \"document\" or \"path\" requires \"language\" to create a new document"
+                            .to_string(),
+                    );
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -67,19 +127,25 @@ impl OpRequest for WordListsRequest {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WordListsAnswer {
-    /// The language the lists bind to, as the session writes it.
+    /// The language the lists bind to, as the session writes it (or the patched document's language in `mode: "patch"`).
     pub language: String,
-    /// The hash of the document read, the canonical form of its lists.
+    /// The hash of the document read (or of the patched document in `mode: "patch"`), the canonical form of its lists.
     pub source_sha256: String,
     pub accepted: usize,
     pub ignored: usize,
-    /// False when the language already held exactly these lists (or none, for an empty document).
+    /// False when session state did not change (always `false` in `mode: "patch"`).
     pub changed: bool,
-    /// Content stamp of every session input (`ready.inputsStamp`) after this replacement.
+    /// Content stamp of every session input (`ready.inputsStamp`) after this request.
     pub inputs_stamp: String,
     /// Per-grammar `inputsStamp` when the session holds multiple grammars and the lists bind to a grammar slot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grammar_stamp: Option<String>,
+    /// Present only in `mode: "patch"`: the updated `pangloss-word-lists/v2` TOML text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patched_document: Option<String>,
+    /// Present only in `mode: "patch"`: `true` when the patched text differs from the input (or a fresh document was created).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_changed: Option<bool>,
 }
 
 /// The `interfaces.serveOps.wordLists` capability object.
@@ -89,8 +155,19 @@ pub fn describe() -> Value {
         "readOnly": false,
         "serveOnly": false,
         "request": WordListsRequest::REQUEST_FIELDS,
+        "modes": ["replace", "patch"],
         "documentFormat": WORD_LISTS_FORMAT,
-        "answer": ["language", "sourceSha256", "accepted", "ignored", "changed", "inputsStamp", "grammarStamp"],
+        "answer": [
+            "language",
+            "sourceSha256",
+            "accepted",
+            "ignored",
+            "changed",
+            "inputsStamp",
+            "grammarStamp",
+            "patchedDocument",
+            "documentChanged",
+        ],
         "errors": WordListsRequest::ERROR_CODES,
         "limits": {"documentBytes": MAX_DOCUMENT_BYTES},
     })
@@ -159,6 +236,38 @@ pub(crate) fn run(
     request: &WordListsRequest,
     bounds: &Bounds,
 ) -> Result<WordListsAnswer, ErrorBody> {
+    let policy_sha = bounds.text_policy().stamp_sha256.as_deref();
+    if request.resolved_mode() == WordListsMode::Patch {
+        let loaded = match (&request.document, &request.path) {
+            (Some(text), _) => Some(text.clone()),
+            (None, Some(path)) => Some(read_text("word lists", path)?),
+            (None, None) => None,
+        };
+        let edits = request.edits.as_deref().unwrap_or(&[]);
+        let patched = crate::word_lists_patch::patch_word_lists(
+            loaded.as_deref(),
+            request.language.as_deref(),
+            edits,
+        )?;
+        let inputs_stamp = session.inputs_stamp(
+            bounds.marks(),
+            bounds.lists(),
+            &session.lexicon_content_hash(),
+            policy_sha,
+        );
+        return Ok(WordListsAnswer {
+            language: patched.document.language.clone(),
+            source_sha256: patched.document.sha256(),
+            accepted: patched.document.accepted.len(),
+            ignored: patched.document.ignored.len(),
+            changed: false,
+            inputs_stamp,
+            grammar_stamp: None,
+            patched_document: Some(patched.text),
+            document_changed: Some(patched.document_changed),
+        });
+    }
+
     let document = match (&request.document, &request.path) {
         (Some(text), _) => WordListsDocument::from_text(text)?,
         (None, Some(path)) => WordListsDocument::from_text(&read_text("word lists", path)?)?,
@@ -182,7 +291,6 @@ pub(crate) fn run(
     };
     let (before, after, held_lists) =
         session.replace_word_lists(own, grammar_slot.is_some(), &document);
-    let policy_sha = bounds.text_policy().stamp_sha256.as_deref();
     let inputs_stamp = session.inputs_stamp(
         bounds.marks(),
         &held_lists,
@@ -210,5 +318,7 @@ pub(crate) fn run(
         changed: before != after,
         inputs_stamp,
         grammar_stamp,
+        patched_document: None,
+        document_changed: None,
     })
 }

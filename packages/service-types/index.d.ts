@@ -859,9 +859,17 @@ export type Request =
        */
       document?: string | null;
       /**
+       * Atomic list edits applied in order in `mode: "patch"`; rejected on `"replace"`.
+       */
+      edits?: WordListEdit[] | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
+      /**
+       * Language tag used only in `mode: "patch"`: required when `document`/`path` is omitted or blank; must match the document's `language` when both are sent.
+       */
+      language?: string | null;
       /**
        * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
        */
@@ -870,6 +878,10 @@ export type Request =
        * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
        */
       maxWork?: number | null;
+      /**
+       * `"replace"` (default when omitted) or `"patch"`.
+       */
+      mode?: WordListsMode | null;
       op: "wordLists";
       /**
        * A file holding the same document as UTF-8 TOML: a regular file of at most 16 MiB, read when the request runs.
@@ -1260,6 +1272,33 @@ export type CanonicalFeatureValue =
  * Morpheme kind of a lexicon row.
  */
 export type MorphemeKind = "root" | "prefix" | "suffix" | "infix" | "clitic" | "circumfix" | "affix";
+/**
+ * One atomic edit in a `wordLists` `mode: "patch"` request.
+ */
+export type WordListEdit =
+  | {
+      list: WordListName;
+      onConflict?: WordListConflict & string;
+      op: "add";
+      words: string[];
+    }
+  | {
+      list: WordListName;
+      op: "remove";
+      words: string[];
+    };
+/**
+ * Which list inside a `pangloss-word-lists/v2` document an edit targets.
+ */
+export type WordListName = "accepted" | "ignored";
+/**
+ * How `add` handles a word already present (under NFD) in the opposite list.
+ */
+export type WordListConflict = "move" | "skip";
+/**
+ * Operation mode for `wordLists`.
+ */
+export type WordListsMode = "replace" | "patch";
 /**
  * Operation mode for `textPolicy`.
  */
@@ -3848,24 +3887,32 @@ export interface LexiconSuppliedRootsAnswer {
 export interface WordListsAnswer {
   accepted: number;
   /**
-   * False when the language already held exactly these lists (or none, for an empty document).
+   * False when session state did not change (always `false` in `mode: "patch"`).
    */
   changed: boolean;
+  /**
+   * Present only in `mode: "patch"`: `true` when the patched text differs from the input (or a fresh document was created).
+   */
+  documentChanged?: boolean | null;
   /**
    * Per-grammar `inputsStamp` when the session holds multiple grammars and the lists bind to a grammar slot.
    */
   grammarStamp?: string | null;
   ignored: number;
   /**
-   * Content stamp of every session input (`ready.inputsStamp`) after this replacement.
+   * Content stamp of every session input (`ready.inputsStamp`) after this request.
    */
   inputsStamp: string;
   /**
-   * The language the lists bind to, as the session writes it.
+   * The language the lists bind to, as the session writes it (or the patched document's language in `mode: "patch"`).
    */
   language: string;
   /**
-   * The hash of the document read, the canonical form of its lists.
+   * Present only in `mode: "patch"`: the updated `pangloss-word-lists/v2` TOML text.
+   */
+  patchedDocument?: string | null;
+  /**
+   * The hash of the document read (or of the patched document in `mode: "patch"`), the canonical form of its lists.
    */
   sourceSha256: string;
 }
