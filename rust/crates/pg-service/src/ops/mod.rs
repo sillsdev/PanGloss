@@ -24,6 +24,7 @@ pub mod segment;
 pub mod stems;
 pub mod stems_detail;
 mod stems_display;
+pub mod stems_group;
 pub mod suggest;
 mod suggest_dictionary;
 mod suggest_screen;

@@ -23,6 +23,7 @@ use super::stems_detail::{
 };
 use super::stems_display::morpheme_info_of;
 pub(crate) use super::stems_display::{affix_allomorph_display, source_form_text_of};
+use super::stems_group::{self, StemCandidate};
 use super::suggest::{limit_code, DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS, MAX_WORD_CHARS};
 use crate::bounds::Bounds;
 use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
@@ -47,6 +48,8 @@ impl ServiceOp for StemsRequest {
         "detail",
         "detailStems",
         "detailLimit",
+        "groupByStem",
+        "wordCounts",
         "language",
         "grammarId",
     ];
@@ -107,6 +110,12 @@ pub struct StemsRequest {
     /// Proposals with `detail: true`: how many top choices per word receive `detail`, 1 to 50; absent is 5. Exclusive with `detailStems`.
     #[serde(default)]
     pub detail_limit: Option<usize>,
+    /// Proposals: when true, group choices across all completed `results` words by NFC stem into `candidates` with class ranking. Default false (omits `candidates`).
+    #[serde(default)]
+    pub group_by_stem: bool,
+    /// Proposals with `groupByStem: true`: optional map of input word to non-negative corpus/workspace token count (default 1 for any word not listed).
+    #[serde(default)]
+    pub word_counts: Option<BTreeMap<String, u64>>,
     /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
     #[serde(default)]
     pub language: Option<String>,
@@ -211,6 +220,14 @@ impl OpRequest for StemsRequest {
                     "\"detailLimit\" must be an integer from 1 to {MAX_DETAIL_LIMIT}"
                 ));
             }
+        }
+        if self.word.is_some() && (self.group_by_stem || self.word_counts.is_some()) {
+            return Err(
+                "\"groupByStem\" and \"wordCounts\" belong to proposals (\"words\")".to_string(),
+            );
+        }
+        if !self.group_by_stem && self.word_counts.is_some() {
+            return Err("\"wordCounts\" requires \"groupByStem\": true".to_string());
         }
         match self.timeout_ms {
             Some(n) if !(1..=MAX_TIMEOUT_MS).contains(&n) => Err(format!(
@@ -359,6 +376,9 @@ pub struct StemsBatch {
     pub class_info: BTreeMap<SignatureId, ClassInfo>,
     /// Display info for each distinct non-root morpheme key appearing in `results[].choices[].parse.morphemes`; `{}` when there are no choices or no non-root morphemes.
     pub morpheme_info: BTreeMap<String, MorphemeDisplayInfo>,
+    /// Cross-word grouped root candidates ranked by `wordCount` DESC, `tokens` DESC, `stem` ASC. Present only when `groupByStem: true` (including as `[]` when no stems were proposed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidates: Option<Vec<StemCandidate>>,
 }
 
 /// One word's answer: `status` and `choices`, up to `limit` of them for a proposal and at most one for a preview.
@@ -389,6 +409,8 @@ pub struct StemsAnswer {
     pub classes_not_tried: Option<usize>,
 }
 
+const CANDIDATE_FIELDS: [&str; 5] = ["stem", "classes", "words", "wordCount", "tokens"];
+const CANDIDATE_WORD_FIELDS: [&str; 4] = ["word", "count", "parse", "morphemeInfo"];
 const CHOICE_FIELDS: [&str; 4] = ["stem", "classes", "parse", "detail"];
 const CLASS_FIELDS: [&str; 7] = [
     "id",
@@ -429,6 +451,7 @@ pub fn describe() -> Value {
         },
         "classInfo": {"keyedBy": "classes[].id, byte for byte", "fields": CLASS_INFO_FIELDS},
         "morphemeInfo": {"keyedBy": "parse.morphemes[] (non-root), byte for byte", "fields": MORPHEME_INFO_FIELDS},
+        "candidate": {"fields": CANDIDATE_FIELDS, "word": CANDIDATE_WORD_FIELDS},
         "errors": StemsRequest::ERROR_CODES,
         "stopReasons": StopReason::codes(&[
             StopReason::Deadline,
@@ -1015,6 +1038,12 @@ pub(crate) fn run_slot_with_scorer(
     let signals = ranking::stems_signals(lexicon, doc_probs.as_ref());
     let stem_scorer = scorer.prepare_stems(&signals);
     let mut results = Vec::with_capacity(words.len());
+    let mut result_counts = if request.group_by_stem {
+        Vec::with_capacity(words.len())
+    } else {
+        Vec::new()
+    };
+    let count_lookup = stems_group::word_count_lookup(request.word_counts.as_ref());
     let mut used_morphemes: Vec<(String, u32)> = Vec::new();
     let mut stop = None;
     for text in words {
@@ -1058,6 +1087,9 @@ pub(crate) fn run_slot_with_scorer(
         if matches!(run.stop, Some(StopReason::Deadline | StopReason::Cancelled)) {
             match run.request_ended() {
                 Some(StopReason::Deadline) if first => {
+                    if request.group_by_stem {
+                        result_counts.push(count_lookup.get(text, &answer.word));
+                    }
                     results.push(answer);
                     used_morphemes.extend(answer_morphemes);
                     stop = Some(StopReason::Deadline);
@@ -1070,17 +1102,25 @@ pub(crate) fn run_slot_with_scorer(
                 None => {}
             }
         }
+        if request.group_by_stem {
+            result_counts.push(count_lookup.get(text, &answer.word));
+        }
         results.push(answer);
         used_morphemes.extend(answer_morphemes);
     }
     let class_info = class_info_of(lexicon, &results);
     let morpheme_info = morpheme_info_of(grammar, used_morphemes);
+    let candidates = request.group_by_stem.then(|| {
+        let entries: Vec<_> = results.iter().zip(result_counts).collect();
+        stems_group::group_candidates(&entries, &morpheme_info)
+    });
     Ok(StemsBody::Proposals(StemsBatch {
         results,
         complete: stop.is_none(),
         stop_reason: stop,
         class_info,
         morpheme_info,
+        candidates,
     }))
 }
 

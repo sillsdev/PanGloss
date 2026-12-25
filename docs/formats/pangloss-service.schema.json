@@ -6699,6 +6699,11 @@
                 "null"
               ]
             },
+            "groupByStem": {
+              "default": false,
+              "description": "Proposals: when true, group choices across all completed `results` words by NFC stem into `candidates` with class ranking. Default false (omits `candidates`).",
+              "type": "boolean"
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
@@ -6775,6 +6780,19 @@
               "description": "Preview: the word, with `stem` and `class`.",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "wordCounts": {
+              "additionalProperties": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "default": null,
+              "description": "Proposals with `groupByStem: true`: optional map of input word to non-negative corpus/workspace token count (default 1 for any word not listed).",
+              "type": [
+                "object",
                 "null"
               ]
             },
@@ -9121,6 +9139,85 @@
         }
       ]
     },
+    "StemCandidate": {
+      "description": "One grouped root candidate across all completed `results` words in a `stems` batch.",
+      "properties": {
+        "classes": {
+          "description": "All distinct classes proposed for this stem across its explained words, ranked by `firsts` DESC, `words` DESC, `best` ASC, `id` ASC. Never empty.",
+          "items": {
+            "$ref": "#/definitions/StemClass"
+          },
+          "type": "array"
+        },
+        "stem": {
+          "description": "The grouping key: the NFC-normalized stem.",
+          "type": "string"
+        },
+        "tokens": {
+          "description": "Saturating sum of `count` across `words`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "wordCount": {
+          "description": "Number of distinct words explained (`words.len()`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "words": {
+          "description": "Distinct explained words, sorted by `count` DESC, then `word` ASC.",
+          "items": {
+            "$ref": "#/definitions/StemCandidateWord"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "stem",
+        "classes",
+        "words",
+        "wordCount",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "StemCandidateWord": {
+      "description": "One word explained by a grouped root candidate, with its corpus/workspace token count and parse.",
+      "properties": {
+        "count": {
+          "description": "Token count from `wordCounts`, or `1` when the word was not listed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "morphemeInfo": {
+          "additionalProperties": {
+            "$ref": "#/definitions/MorphemeDisplayInfo"
+          },
+          "description": "Display info for each distinct non-root morpheme key in `parse.morphemes`, omitted when empty.",
+          "type": "object"
+        },
+        "parse": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/StemParse"
+            }
+          ],
+          "description": "First parse of this word that yielded the candidate's stem."
+        },
+        "word": {
+          "description": "The explained word in NFC.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "word",
+        "count",
+        "parse"
+      ],
+      "type": "object"
+    },
     "StemChoice": {
       "description": "One way to store the word: a stem, the classes that fit it, best first, and the parse the word gets with the best of them.",
       "properties": {
@@ -9438,6 +9535,16 @@
     "StemsBatch": {
       "description": "The answer to proposals: one result per word asked, in input order.",
       "properties": {
+        "candidates": {
+          "description": "Cross-word grouped root candidates ranked by `wordCount` DESC, `tokens` DESC, `stem` ASC. Present only when `groupByStem: true` (including as `[]` when no stems were proposed).",
+          "items": {
+            "$ref": "#/definitions/StemCandidate"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "classInfo": {
           "additionalProperties": {
             "$ref": "#/definitions/ClassInfo"

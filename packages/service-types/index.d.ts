@@ -584,6 +584,10 @@ export type Request =
        */
       grammarId?: string | null;
       /**
+       * Proposals: when true, group choices across all completed `results` words by NFC stem into `candidates` with class ranking. Default false (omits `candidates`).
+       */
+      groupByStem?: boolean;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
@@ -621,6 +625,12 @@ export type Request =
        * Preview: the word, with `stem` and `class`.
        */
       word?: string | null;
+      /**
+       * Proposals with `groupByStem: true`: optional map of input word to non-negative corpus/workspace token count (default 1 for any word not listed).
+       */
+      wordCounts?: {
+        [k: string]: number;
+      } | null;
       /**
        * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
        */
@@ -3368,6 +3378,10 @@ export interface AffixEntry {
  */
 export interface StemsBatch {
   /**
+   * Cross-word grouped root candidates ranked by `wordCount` DESC, `tokens` DESC, `stem` ASC. Present only when `groupByStem: true` (including as `[]` when no stems were proposed).
+   */
+  candidates?: StemCandidate[] | null;
+  /**
    * The info of every class a choice in `results` names, once each, by `class.id`; `{}` when there are no choices.
    */
   classInfo: {
@@ -3393,6 +3407,69 @@ export interface StemsBatch {
   stopReason?: StopReason | null;
 }
 /**
+ * One grouped root candidate across all completed `results` words in a `stems` batch.
+ */
+export interface StemCandidate {
+  /**
+   * All distinct classes proposed for this stem across its explained words, ranked by `firsts` DESC, `words` DESC, `best` ASC, `id` ASC. Never empty.
+   */
+  classes: StemClass[];
+  /**
+   * The grouping key: the NFC-normalized stem.
+   */
+  stem: string;
+  /**
+   * Saturating sum of `count` across `words`.
+   */
+  tokens: number;
+  /**
+   * Number of distinct words explained (`words.len()`).
+   */
+  wordCount: number;
+  /**
+   * Distinct explained words, sorted by `count` DESC, then `word` ASC.
+   */
+  words: StemCandidateWord[];
+}
+/**
+ * A class as the roots file holds it, plus what the grammar knows about its part of speech.
+ */
+export interface StemClass {
+  canonicalEncoding: string;
+  entryCount: number;
+  features: CanonicalFeature[];
+  id: string;
+  mpr: AuthoredRef[];
+  pos?: AuthoredRef | null;
+  /**
+   * True when the class's part of speech, or one above it, is GOLD ProperNoun in the project. Absent means unknown or not a proper noun.
+   */
+  properNoun?: boolean | null;
+}
+/**
+ * One word explained by a grouped root candidate, with its corpus/workspace token count and parse.
+ */
+export interface StemCandidateWord {
+  /**
+   * Token count from `wordCounts`, or `1` when the word was not listed.
+   */
+  count: number;
+  /**
+   * Display info for each distinct non-root morpheme key in `parse.morphemes`, omitted when empty.
+   */
+  morphemeInfo?: {
+    [k: string]: MorphemeDisplayInfo;
+  };
+  /**
+   * First parse of this word that yielded the candidate's stem.
+   */
+  parse: StemParse;
+  /**
+   * The explained word in NFC.
+   */
+  word: string;
+}
+/**
  * Display metadata for a non-root morpheme key referenced in `parse.morphemes`.
  */
 export interface MorphemeDisplayInfo {
@@ -3408,6 +3485,19 @@ export interface MorphemeDisplayInfo {
    * Affix position kind (`"prefix"`, `"suffix"`, `"infix"`, `"circumfix"`, or `"affix"`), omitted when unknown.
    */
   kind?: string | null;
+}
+/**
+ * The parse a stem yields, in surface order.
+ */
+export interface StemParse {
+  /**
+   * The morphemes of the reading: each affix by its morpheme id, the added stem as written.
+   */
+  morphemes: string[];
+  /**
+   * The position of the added stem in `morphemes`; absent when the parser names none.
+   */
+  rootIndex?: number | null;
 }
 /**
  * One word's answer: `status` and `choices`, up to `limit` of them for a proposal and at most one for a preview.
@@ -3469,21 +3559,6 @@ export interface StemChoice {
   stem: string;
 }
 /**
- * A class as the roots file holds it, plus what the grammar knows about its part of speech.
- */
-export interface StemClass {
-  canonicalEncoding: string;
-  entryCount: number;
-  features: CanonicalFeature[];
-  id: string;
-  mpr: AuthoredRef[];
-  pos?: AuthoredRef | null;
-  /**
-   * True when the class's part of speech, or one above it, is GOLD ProperNoun in the project. Absent means unknown or not a proper noun.
-   */
-  properNoun?: boolean | null;
-}
-/**
  * Opt-in per-class "looks like" derivations for one [`StemChoice`].
  */
 export interface StemChoiceDetail {
@@ -3514,19 +3589,6 @@ export interface StemDetailForm {
    * Generated surface form in NFC.
    */
   surface: string;
-}
-/**
- * The parse a stem yields, in surface order.
- */
-export interface StemParse {
-  /**
-   * The morphemes of the reading: each affix by its morpheme id, the added stem as written.
-   */
-  morphemes: string[];
-  /**
-   * The position of the added stem in `morphemes`; absent when the parser names none.
-   */
-  rootIndex?: number | null;
 }
 /**
  * The answer to a preview: the word's answer and the info of its class.

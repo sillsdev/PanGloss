@@ -2829,6 +2829,21 @@
               },
               "stems": {
                 "batch": "results",
+                "candidate": {
+                  "fields": [
+                    "stem",
+                    "classes",
+                    "words",
+                    "wordCount",
+                    "tokens"
+                  ],
+                  "word": [
+                    "word",
+                    "count",
+                    "parse",
+                    "morphemeInfo"
+                  ]
+                },
                 "choice": {
                   "class": [
                     "id",
@@ -2914,6 +2929,8 @@
                   "detail",
                   "detailStems",
                   "detailLimit",
+                  "groupByStem",
+                  "wordCounts",
                   "language",
                   "grammarId"
                 ],
