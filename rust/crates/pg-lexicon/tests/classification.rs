@@ -289,3 +289,99 @@ fn parser_budget_instrumentation_is_shared_and_ordinary_synthesis_stays_unbounde
     );
     assert!(expired.timed_out());
 }
+
+#[test]
+fn form_limit_never_overwrites_earlier_truncation_reason() {
+    use std::cell::Cell;
+
+    let (grammar, catalog) = setup();
+    for reason in [TruncationReason::TimeLimit, TruncationReason::StepLimit] {
+        let calls = Cell::new(0usize);
+        let matrix = pg_lexicon::classify_with_limits(
+            &grammar,
+            &catalog,
+            ClassificationRequest {
+                stem: "sato".into(),
+                known: KnownFacts::default(),
+                budgets: ClassificationBudgets {
+                    max_forms: 1,
+                    ..ClassificationBudgets::default()
+                },
+            },
+            None,
+            None,
+            &|| {
+                let n = calls.get() + 1;
+                calls.set(n);
+                // Let depth 0 (2 calls) and depth 1 (2 calls, yielding 2 useful forms > max_forms=1) finish before stopping.
+                (n >= 5).then_some(reason)
+            },
+        )
+        .unwrap();
+        assert_eq!(matrix.forms.len(), 1);
+        assert!(!matrix.exhaustive);
+        assert_eq!(matrix.truncation_reason, Some(reason));
+    }
+}
+
+#[test]
+fn classify_with_limits_reports_cancelled_instead_of_step_limit() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let (grammar, catalog) = setup();
+    let cancel = Arc::new(AtomicBool::new(false));
+    cancel.store(true, Ordering::SeqCst);
+    let matrix = pg_lexicon::classify_with_limits(
+        &grammar,
+        &catalog,
+        ClassificationRequest {
+            stem: "sato".into(),
+            known: KnownFacts::default(),
+            budgets: ClassificationBudgets::default(),
+        },
+        Some(cancel),
+        None,
+        &|| None,
+    )
+    .unwrap();
+    assert!(!matrix.exhaustive);
+    assert_eq!(matrix.truncation_reason, Some(TruncationReason::Cancelled));
+}
+
+#[test]
+fn clamped_budgets_reports_each_field_lowered_to_its_ceiling() {
+    let (grammar, catalog) = setup();
+    let normal = classify(
+        &grammar,
+        &catalog,
+        ClassificationRequest {
+            stem: "sato".into(),
+            known: KnownFacts::default(),
+            budgets: ClassificationBudgets::default(),
+        },
+    )
+    .unwrap();
+    assert!(normal.clamped_budgets.is_empty());
+
+    let clamped = classify(
+        &grammar,
+        &catalog,
+        ClassificationRequest {
+            stem: "sato".into(),
+            known: KnownFacts::default(),
+            budgets: ClassificationBudgets {
+                max_forms: 128,
+                max_derivations: pg_lexicon::MAX_DERIVATIONS + 1,
+                max_candidates: pg_lexicon::MAX_CANDIDATES + 1,
+                max_steps: pg_lexicon::MAX_STEPS + 1,
+                max_time_ms: pg_lexicon::MAX_TIME_MS + 1,
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        clamped.clamped_budgets,
+        vec!["maxDerivations", "maxCandidates", "maxSteps", "maxTimeMs"]
+    );
+}

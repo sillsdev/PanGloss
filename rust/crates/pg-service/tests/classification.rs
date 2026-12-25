@@ -177,11 +177,60 @@ fn server_word_timeout_stops_classification_matrix() {
         EngineConfig::native_abi().with_word_timeout(Some(Duration::from_millis(100))),
         LoadReport::default(),
     );
+    let started = Instant::now();
     let answer = send(&session, &huge(&stem));
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
     assert_eq!(
         answer["matrix"]["truncationReason"],
         json!("timeLimit"),
         "{answer}"
     );
     assert_eq!(answer["matrix"]["exhaustive"], json!(false));
+}
+
+#[test]
+fn server_word_timeout_stops_classification_guide() {
+    let (normal_session, stem) = session();
+    let matrix = matrix(&normal_session, &stem);
+    let fixture = pg_conformance_fixtures::discover()
+        .into_iter()
+        .find(|f| f.name == "spelling-coverage-compound-depth-prefix-zone")
+        .expect("the fixture is in the suite");
+    let timeout_session = Session::open(
+        Arc::new(fixture.load_grammar()),
+        GrammarSource {
+            semantic_hash: "ab".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::native_abi().with_word_timeout(Some(Duration::ZERO)),
+        LoadReport::default(),
+    );
+    let answer = guide(&timeout_session, &matrix, &json!([]));
+    assert_eq!(answer["complete"], json!(false), "{answer}");
+    assert_eq!(answer["stopReason"], json!("deadline"), "{answer}");
+}
+
+#[test]
+fn classification_matrix_reports_clamped_budgets() {
+    let (session, stem) = session();
+    let normal = send(
+        &session,
+        &json!({"id":"m","op":"classificationMatrix","stem":stem}),
+    );
+    assert!(
+        normal["matrix"].get("clampedBudgets").is_none(),
+        "clampedBudgets must be omitted when nothing is clamped: {normal}"
+    );
+    let mut request = huge(&stem);
+    request["wordTimeoutMs"] = json!(50);
+    let answer = send(&session, &request);
+    assert_eq!(
+        answer["matrix"]["clampedBudgets"],
+        json!(["maxDerivations", "maxCandidates", "maxSteps", "maxTimeMs"]),
+        "{answer}"
+    );
 }

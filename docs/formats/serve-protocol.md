@@ -598,8 +598,8 @@ Which grammatical class does an unknown stem belong to? `classificationMatrix` d
 
 `{"id":"1","op":"classificationMatrix","stem":"w","known":{"posId":null,"features":[],"mprIds":[]},"budgets":{"maxForms":128,"maxDerivations":16384,"maxCandidates":65536,"maxSteps":65536,"maxTimeMs":2000}}`
 
-- `known` and `budgets` are optional; each given must be whole. The defaults are the ones shown. `maxForms` over 128 is refused; `maxDerivations` and `maxCandidates` over 262144, `maxSteps` over 4194304 and `maxTimeMs` over 60000 are lowered to those, and a matrix they stop says so in `truncationReason`.
-- The answer is `{matrix}`: `{stem, candidates, forms, exhaustive, truncationReason}`. A matrix that a budget, `wordTimeoutMs` (`truncationReason` `timeLimit`) or a `cancel` (`cancelled`) stopped holds the forms found so far and has `exhaustive: false`.
+- `known` and `budgets` are optional; each given must be whole. The defaults are the ones shown. `maxForms` over 128 is refused; `maxDerivations` and `maxCandidates` over 262144, `maxSteps` over 4194304 and `maxTimeMs` over 60000 are lowered to those, their camelCase names are listed in `matrix.clampedBudgets` (omitted when empty), and a matrix they stop says so in `truncationReason`.
+- The answer is `{matrix}`: `{stem, candidates, forms, exhaustive, truncationReason, clampedBudgets?}`. A matrix that a budget, `wordTimeoutMs` (`truncationReason` `timeLimit`) or a `cancel` (`cancelled`) stopped holds the forms found so far and has `exhaustive: false`.
 - The classes are the session's lexicon's (`inventory`, `stemClasses`); a grammar that cannot hold one is `lexicon_unavailable`.
 
 `{"id":"2","op":"classificationGuide","matrix":{...},"answers":[{"formId":"form_...","judgment":"yes"}]}`

@@ -1297,6 +1297,13 @@
           },
           "type": "array"
         },
+        "clampedBudgets": {
+          "description": "CamelCase names of requested budget fields that exceeded their safety ceiling and were lowered.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "exhaustive": {
           "type": "boolean"
         },
