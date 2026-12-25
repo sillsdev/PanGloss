@@ -5,6 +5,24 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.53.0
+
+Released 2026-12-25.
+
+### Parse results may change
+
+- a compounding rule keeps an affixed non-head's root and stacked zero-width affixes when a zero-width or substituting affix takes the root's node (under opt-in `inflectBeforeCompounding` / `deriveBeforeCompounding`), and offsets subsumed non-head child `application` / `observation_occurrence` numbers so stem-name and validity checks still run on the member instead of being bypassed (#1675)
+
+### Changes
+
+- Screen mark queries (affix, grammar-root, category, template, slot, feature, compound-head, mixed, and `pgl_...` supplied-root IDs, with or without `casePolicy`) over active supplied roots through the bounded root-only overlay layer (`ExtraTop`), evaluating all four distributive terms (`Lex ∘ M(Z)`, `S ∘ M(Z)`, `M(Lex) ∘ Z`, `M(S) ∘ Z`) without reusing `Lex`'s `CoReach` or `narrow_null_rules`. Active `pgl_...` IDs mark the supplied entry, superseded IDs delegate to the official entry, inactive IDs resolve as `absent`, official-entry queries also mark active overrides, unknown `pgl_...` IDs keep `mark.unknown-id`, and ineligible overlays still fall back honestly to `undecided(lexicon.supplied-roots)` (#1582).
+- Screen plain `screen` requests (without mark queries) with active supplied roots via a bounded (`1 MiB`) root-only overlay layer (`ExtraTop` / `TopMode::Union`), sharing the prebuilt grammar cascade with zero rule-layer recompilation; add `TopMode::Replace` as the seam for `#1698`. Oversized overlays, compounding non-head matches, wildcards, and mark-query requests continue returning `undecided(lexicon.supplied-roots)` (#1582).
+- Add optional `casePolicy` (`"written-then-lower"` or `"exact"`) to the `parse` serve op using `check`'s `judge_case_policy` helper and session text-policy locale; replies carry `form` (`"written"` or `"lowercase"`) when `casePolicy` is sent and omit it when absent (#1584).
+- Emit structured 1-based `line` and Unicode-scalar `column` fields beside `message` on positioned TOML `bad_request` refusals in `wordLists`, `textPolicy`, and `suggestWeights` (omitted for semantic refusals without a source location) (#1586).
+- Add the read-only, serve-only `lexiconSuppliedRoots` op returning the complete, unranked, sorted list of active supplied root IDs matching an optional POS `class` (by name, abbreviation, label, or GUID/id, NFC case-insensitive, including all transitive subclasses) and/or exact whole `gloss` (NFC case-insensitive against the root's single untagged gloss), with live session state and `complete: false` + `stopReason` when stopped early (#1688).
+- Add opt-in `groupByStem` and `wordCounts` fields to `stems` proposals mode, returning cross-word NFC-grouped and ranked `candidates` (`stem`, ranked `classes`, `words`, `wordCount`, `tokens`) while omitting `candidates` when `groupByStem` is omitted or `false` (#1749).
+- The service schema and `index.d.ts` now mark `ParseAnswer.ruleCosts` and `ParseAnswer.analyses` optional, matching untraced `parse` replies that omit them; `check-skipped-fields-optional.mjs` now also catches `Option` fields with `schemars(schema_with = ...)` and `skip_serializing_if` that lack `serde(default)`.
+
 ## 0.52.0
 
 Released 2026-12-25.
