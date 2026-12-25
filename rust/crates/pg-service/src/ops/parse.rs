@@ -669,16 +669,20 @@ fn parse_readings(
         && session.parse_options_of(slot_idx) == &pg_parse::ParseOptions::default()
         && !session.guess_of(slot_idx)
         && unicode_normalization::is_nfd(word);
-    if cacheable {
-        if let Some(hit) = session.cached_verdict_of(slot_idx, &view.revision, word) {
-            let hit_usable = !hit.stopped()
-                && !hit.had_duplicates
-                && bounds.requested_work().is_none_or(|w| hit.work_steps <= w)
-                && bounds.mem_bytes().is_none();
-            if hit_usable {
-                let parse_ms = started.elapsed().as_millis() as u64;
-                return parse_parts_from_verdict(session, slot_idx, word, &hit, parse_ms, timing);
-            }
+    let cached = if cacheable {
+        session.cached_verdict_of(slot_idx, &view.revision, word)
+    } else {
+        None
+    };
+    if let Some(hit) = &cached {
+        // Bypass on any request-level work/mem bound so `maxWork == hit.work_steps` and suspended work units never serve stale `ok`.
+        let hit_usable = !hit.stopped()
+            && !hit.had_duplicates
+            && bounds.requested_work().is_none()
+            && bounds.mem_bytes().is_none();
+        if hit_usable {
+            let parse_ms = started.elapsed().as_millis() as u64;
+            return parse_parts_from_verdict(session, slot_idx, word, hit, parse_ms, timing);
         }
     }
     let opts = session
@@ -695,17 +699,10 @@ fn parse_readings(
         && !outcome.word_mem_capped
         && !outcome.timed_out
         && !cancelled;
-    if cacheable && finished {
-        let verdict = std::sync::Arc::new(verdict_preserving_outcome(
-            session,
-            &outcome,
-            view.revision.clone(),
-        ));
-        let had_duplicates = verdict.had_duplicates;
-        session.cache_verdict_of(slot_idx, word, std::sync::Arc::clone(&verdict));
-        if !had_duplicates {
-            return parse_parts_from_verdict(session, slot_idx, word, &verdict, parse_ms, timing);
-        }
+    if cacheable && finished && cached.is_none() {
+        let verdict =
+            std::sync::Arc::new(verdict_preserving_outcome(&outcome, view.revision.clone()));
+        session.cache_verdict_of(slot_idx, word, verdict);
     }
     let render_started = Instant::now();
     let (analyses, unavailable) = readings::project_readings(
@@ -735,7 +732,6 @@ fn parse_readings(
 }
 
 fn verdict_preserving_outcome(
-    session: &Session,
     outcome: &pg_parse::ParseOutcome,
     revision: pg_lexicon::Revision,
 ) -> crate::verdict::WordVerdict {
@@ -755,7 +751,7 @@ fn verdict_preserving_outcome(
         cost: None,
         wildcard: outcome.wildcard,
     };
-    session.verdict_from_outcome(cloned, false, revision)
+    Session::verdict_from_outcome(cloned, false, revision)
 }
 
 fn parse_status_of_verdict(verdict: &crate::verdict::WordVerdict) -> ParseStatus {

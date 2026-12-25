@@ -645,3 +645,142 @@ fn custom_scorer_swaps_suggest_stems_and_predict_without_touching_ops_or_session
     assert_eq!(predictions[1].0, "fomid");
     assert_eq!(predictions[1].1, 900);
 }
+
+#[test]
+fn surface_word_weights_are_zero_by_default_and_rank_attested_and_doc_words_monotonically() {
+    let attested = HashMap::from([("fom".to_string(), 1u32), ("foma".to_string(), 10u32)]);
+    let doc_words = HashMap::from([("vem".to_string(), 1u32), ("vema".to_string(), 10u32)]);
+    let populated = SignalStore::empty()
+        .with_attested_word_counts(Some(&attested))
+        .with_doc_word_counts(Some(&doc_words));
+
+    let default_scorer = WeightedLinearScorer::default_scorer();
+    assert!(
+        default_scorer
+            .suggest_policy(&populated)
+            .stages_strictly_ordered
+    );
+    assert!(
+        !default_scorer
+            .suggest_policy(&populated)
+            .has_dynamic_signals
+    );
+    for word in ["fom", "foma", "vem", "vema", "unseen"] {
+        let got = default_scorer.score_suggest(
+            &SuggestFeatures {
+                word,
+                kind: SuggestionKind::Edit,
+                edits: 1,
+                raw_edit_cost_units: UNIT,
+                script_swapped: false,
+                origin: CandidateOrigin::Grammar,
+                readings: &[],
+            },
+            &populated,
+        );
+        assert_eq!(
+            got.cost_units, UNIT,
+            "{word}: default weights stay identical"
+        );
+        assert_eq!(got.base_cost_units, UNIT);
+        assert_eq!(got.penalty_units, 0);
+    }
+
+    let attested_toml =
+        DEFAULT_TOML.replace("attested_word_weight = 0.0", "attested_word_weight = 0.25");
+    let attested_scorer =
+        WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&attested_toml).unwrap()));
+    assert!(!attested_scorer.uses_document());
+    assert!(
+        attested_scorer
+            .suggest_policy(&populated)
+            .has_dynamic_signals
+    );
+    assert!(
+        attested_scorer
+            .suggest_policy(&SignalStore::empty())
+            .stages_strictly_ordered
+    );
+    let score_word = |scorer: &WeightedLinearScorer, word: &str, signals: &SignalStore<'_>| {
+        scorer.score_suggest(
+            &SuggestFeatures {
+                word,
+                kind: SuggestionKind::Edit,
+                edits: 1,
+                raw_edit_cost_units: UNIT,
+                script_swapped: false,
+                origin: CandidateOrigin::Grammar,
+                readings: &[],
+            },
+            signals,
+        )
+    };
+    let s_unseen = score_word(&attested_scorer, "unseen", &populated).cost_units;
+    let s_att1 = score_word(&attested_scorer, "fom", &populated).cost_units;
+    let s_att10 = score_word(&attested_scorer, "foma", &populated).cost_units;
+    assert_eq!(s_unseen, UNIT);
+    assert!(s_att10 < s_att1 && s_att1 < s_unseen);
+    let want_att1 = UNIT - (0.25 * 1.0_f64.ln_1p().ln_1p() * UNIT as f64).round() as u64;
+    let want_att10 = UNIT - (0.25 * 10.0_f64.ln_1p().ln_1p() * UNIT as f64).round() as u64;
+    assert_eq!(s_att1, want_att1);
+    assert_eq!(s_att10, want_att10);
+    assert_eq!(
+        score_word(&attested_scorer, "foma", &SignalStore::empty()).cost_units,
+        UNIT
+    );
+    let reranked = attested_scorer.rerank_cached_suggest(
+        &CachedSuggestFeatures {
+            word: "foma",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            base_cost_units: UNIT,
+            script_swapped: false,
+            from_grammar: true,
+            readings: &[],
+        },
+        &populated,
+    );
+    assert_eq!(reranked.cost_units, want_att10);
+
+    let script_score = attested_scorer.score_suggest(
+        &SuggestFeatures {
+            word: "foma",
+            kind: SuggestionKind::Script,
+            edits: 0,
+            raw_edit_cost_units: 0,
+            script_swapped: true,
+            origin: CandidateOrigin::Grammar,
+            readings: &[],
+        },
+        &populated,
+    );
+    assert_eq!(script_score.cost_units, 0);
+
+    let doc_toml = DEFAULT_TOML.replace("doc_word_weight = 0.0", "doc_word_weight = 0.2");
+    let doc_scorer =
+        WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&doc_toml).unwrap()));
+    assert!(!doc_scorer.uses_document());
+    assert!(doc_scorer.suggest_policy(&populated).has_dynamic_signals);
+    let d_unseen = score_word(&doc_scorer, "unseen", &populated).cost_units;
+    let d_doc1 = score_word(&doc_scorer, "vem", &populated).cost_units;
+    let d_doc10 = score_word(&doc_scorer, "vema", &populated).cost_units;
+    assert_eq!(d_unseen, UNIT);
+    assert!(d_doc10 < d_doc1 && d_doc1 < d_unseen);
+    let want_doc1 = UNIT - (0.2 * 1.0_f64.ln_1p() * UNIT as f64).round() as u64;
+    let want_doc10 = UNIT - (0.2 * 10.0_f64.ln_1p() * UNIT as f64).round() as u64;
+    assert_eq!(d_doc1, want_doc1);
+    assert_eq!(d_doc10, want_doc10);
+    let doc_reranked = doc_scorer.rerank_cached_suggest(
+        &CachedSuggestFeatures {
+            word: "vema",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            base_cost_units: UNIT,
+            script_swapped: false,
+            from_grammar: true,
+            readings: &[],
+        },
+        &populated,
+    );
+    assert_eq!(doc_reranked.cost_units, want_doc10);
+}

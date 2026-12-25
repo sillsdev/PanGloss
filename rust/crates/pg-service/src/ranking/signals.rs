@@ -47,6 +47,8 @@ impl std::fmt::Debug for ContextSignals<'_> {
 pub struct SignalStore<'a> {
     training: Option<&'a Training>,
     live_document: Option<&'a LiveShape>,
+    attested_word_counts: Option<&'a HashMap<String, u32>>,
+    doc_word_counts: Option<&'a HashMap<String, u32>>,
     added_roots: Vec<u32>,
     cost_table: Option<&'a CostTable>,
     max_cost_units: Option<u64>,
@@ -71,6 +73,8 @@ impl<'a> SignalStore<'a> {
         Self {
             training: None,
             live_document: None,
+            attested_word_counts: None,
+            doc_word_counts: None,
             added_roots: Vec::new(),
             cost_table: None,
             max_cost_units: None,
@@ -100,6 +104,18 @@ impl<'a> SignalStore<'a> {
     /// Attaches live open-document word-shape counts.
     pub fn with_live_document(mut self, live: Option<&'a LiveShape>) -> Self {
         self.live_document = live;
+        self
+    }
+
+    /// Attaches optional static attested surface-word counts for Layer-1 surface ranking.
+    pub fn with_attested_word_counts(mut self, counts: Option<&'a HashMap<String, u32>>) -> Self {
+        self.attested_word_counts = counts;
+        self
+    }
+
+    /// Attaches optional raw open-document surface-word counts (requiring no parsing).
+    pub fn with_doc_word_counts(mut self, counts: Option<&'a HashMap<String, u32>>) -> Self {
+        self.doc_word_counts = counts;
         self
     }
 
@@ -188,6 +204,30 @@ impl<'a> SignalStore<'a> {
     /// True when at least one word-shape count model (`Training` or `LiveShape`) is available.
     pub fn has_word_shape_counts(&self) -> bool {
         self.training.is_some() || self.live_document.is_some()
+    }
+
+    /// True when a static attested surface-word count table is attached.
+    pub fn has_attested_word_counts(&self) -> bool {
+        self.attested_word_counts.is_some()
+    }
+
+    /// True when a raw open-document surface-word count table is attached.
+    pub fn has_doc_word_counts(&self) -> bool {
+        self.doc_word_counts.is_some()
+    }
+
+    /// Returns the static attested surface-word count for `word` (`0` when absent or unattached).
+    pub fn attested_word_count(&self, word: &str) -> u32 {
+        self.attested_word_counts
+            .and_then(|counts| counts.get(word).copied())
+            .unwrap_or(0)
+    }
+
+    /// Returns the raw open-document surface-word count for `word` (`0` when absent or unattached).
+    pub fn doc_word_count(&self, word: &str) -> u32 {
+        self.doc_word_counts
+            .and_then(|counts| counts.get(word).copied())
+            .unwrap_or(0)
     }
 
     /// Computes `(p_train, p_doc)` across non-guessed readings, or `None` when no reading maps into the shape inventory.

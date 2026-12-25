@@ -10,7 +10,7 @@
 //! - non-head first: `lead · NH · mid · stem · trail`: prefix block `lead · NH · mid`, plain suffix `trail`.
 //!
 //! `NH` is an entry HermitCrab can take as the rule's non-head (`lex::non_head_sets`): an entry of the
-//! stratum the rule sits in whose syntactic features unify with the rule's `NonHeadRequiredSyntacticFeatureStruct`,
+//! stratum the rule sits in or an earlier one whose syntactic features unify with the rule's `NonHeadRequiredSyntacticFeatureStruct`,
 //! two of the three tests of `AnalysisCompoundingRule.Apply`. Each is the rule's, so a subrule never narrows it.
 //! What stays wide: the head side (the cascade has no category track), the non-head's own shape (any
 //! segmentation of a root), the rule's `NonHeadProdRestrictionsMprFeatures` (narrowing by it would hide the words

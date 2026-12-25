@@ -54,6 +54,7 @@ struct OverlayTrie {
 #[derive(Clone, Debug)]
 pub struct SuppliedRootOverlay {
     tries: Vec<OverlayTrie>,
+    has_roots: Vec<bool>,
     suppressed_official: BTreeSet<String>,
     wildcards: Wildcards,
 }
@@ -104,6 +105,7 @@ impl SuppliedRootOverlay {
                     feat_width: grammar.phon_features.len(),
                 })
                 .collect(),
+            has_roots: vec![false; grammar.strata.len()],
             suppressed_official: BTreeSet::new(),
             wildcards: Wildcards::default(),
         }
@@ -174,6 +176,7 @@ impl SuppliedRootOverlay {
                     .insert(official_entry_id.clone());
             }
             overlay.tries[stratum].insert(grammar, &shape, root.to_data());
+            overlay.has_roots[stratum] = true;
         }
         Ok(overlay)
     }
@@ -182,10 +185,7 @@ impl SuppliedRootOverlay {
     pub fn is_empty(&self) -> bool {
         self.suppressed_official.is_empty()
             && self.wildcards.roots.is_empty()
-            && self
-                .tries
-                .iter()
-                .all(|trie| trie.nodes.iter().all(|node| node.accepts.is_empty()))
+            && self.has_roots.iter().all(|&has| !has)
     }
 
     pub(crate) fn suppresses(&self, authored_id: &str) -> bool {
@@ -193,9 +193,10 @@ impl SuppliedRootOverlay {
     }
 
     pub(crate) fn has_roots_in(&self, stratum: StratumId) -> bool {
-        self.tries
+        self.has_roots
             .get(stratum.0 as usize)
-            .is_some_and(|trie| trie.nodes.iter().any(|node| !node.accepts.is_empty()))
+            .copied()
+            .unwrap_or(false)
     }
 
     pub(crate) fn search(

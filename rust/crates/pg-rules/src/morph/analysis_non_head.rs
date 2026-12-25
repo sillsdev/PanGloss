@@ -58,21 +58,51 @@ pub(super) fn first_member_span(
         .then_some((start, end))
 }
 
-/// Active root strata a compounding rule in `k` searches for non-heads, in `0..=k` order (`[k]` when `k == 0` or no earlier stratum holds grammar or extra roots).
+/// Active root strata for one compounding rule application; keeps a single stratum inline to avoid heap allocation when `k == 0` or no earlier stratum applies.
+#[derive(Clone, Debug)]
+pub(super) enum ActiveStrata {
+    One([StratumId; 1]),
+    Many(Vec<StratumId>),
+}
+
+impl ActiveStrata {
+    pub(super) fn one(s: StratumId) -> Self {
+        Self::One([s])
+    }
+
+    pub(super) fn as_slice(&self) -> &[StratumId] {
+        match self {
+            Self::One(one) => one.as_slice(),
+            Self::Many(many) => many.as_slice(),
+        }
+    }
+}
+
+/// Active root strata a compounding rule in `k` searches for non-heads, in `0..=k` order (`[k]` when `k == 0` or no earlier stratum holds grammar or extra roots on the same character table).
 pub(super) fn active_non_head_strata(
     g: &Grammar,
     k: StratumId,
     filter: NonHeadRootFilter<'_>,
-) -> Vec<StratumId> {
+) -> ActiveStrata {
     if k.0 == 0 {
-        return vec![k];
+        return ActiveStrata::one(k);
     }
-    (0..=k.0)
-        .map(StratumId)
-        .filter(|&s| {
-            s == k || !g.strata[s.0 as usize].entries.is_empty() || filter.has_extra_roots_in(s)
-        })
-        .collect()
+    // Shapes are encoded with stratum `k`'s table, so earlier strata on a different table are skipped.
+    let target_table = g.strata[k.0 as usize].table;
+    let mut extra = Vec::new();
+    for s in (0..k.0).map(StratumId) {
+        if g.strata[s.0 as usize].table == target_table
+            && (!g.strata[s.0 as usize].entries.is_empty() || filter.has_extra_roots_in(s))
+        {
+            extra.push(s);
+        }
+    }
+    if extra.is_empty() {
+        ActiveStrata::one(k)
+    } else {
+        extra.push(k);
+        ActiveStrata::Many(extra)
+    }
 }
 
 /// Elementwise OR of `eligible_prefix_ends` across `active_strata`; `None` if any stratum gives no answer or mismatches length.
@@ -103,7 +133,7 @@ pub(super) struct NonHeadPrefix<'f> {
     pub(super) ends: Vec<bool>,
     /// Without the rule's non-head productivity restriction: the ends a recorded parse names its dropped splits from. `None` when the restriction is empty or the parse is not recorded.
     pub(super) report_ends: Option<Vec<bool>>,
-    pub(super) active_strata: Vec<StratumId>,
+    pub(super) active_strata: ActiveStrata,
     pub(super) filter: NonHeadRootFilter<'f>,
     pub(super) first_members: std::cell::RefCell<FirstMembers<'f>>,
     /// The input's segments as the non-head search sees any prefix of them.
@@ -115,14 +145,26 @@ pub(super) struct NonHeadPrefix<'f> {
 type WalkSlot<'f> = Option<Option<Box<dyn crate::stratum::PrefixRoots + 'f>>>;
 
 /// Lazy per-stratum first-member walks of one rule application.
-pub(super) struct FirstMembers<'f> {
-    slots: Vec<(StratumId, WalkSlot<'f>)>,
+pub(super) enum FirstMembers<'f> {
+    One(StratumId, WalkSlot<'f>),
+    Many(Vec<(StratumId, WalkSlot<'f>)>),
 }
 
 impl<'f> FirstMembers<'f> {
     fn new(active_strata: &[StratumId]) -> Self {
-        Self {
-            slots: active_strata.iter().map(|&s| (s, None)).collect(),
+        match active_strata {
+            &[s] => Self::One(s, None),
+            many => Self::Many(many.iter().map(|&s| (s, None)).collect()),
+        }
+    }
+
+    fn slot_mut(&mut self, stratum: StratumId) -> Option<&mut WalkSlot<'f>> {
+        match self {
+            Self::One(s, slot) => (*s == stratum).then_some(slot),
+            Self::Many(slots) => slots
+                .iter_mut()
+                .find(|(s, _)| *s == stratum)
+                .map(|(_, slot)| slot),
         }
     }
 }
@@ -135,7 +177,9 @@ impl<'f> NonHeadPrefix<'f> {
             report_ends: None,
             active_strata: self.active_strata.clone(),
             filter: self.filter,
-            first_members: std::cell::RefCell::new(FirstMembers::new(&self.active_strata)),
+            first_members: std::cell::RefCell::new(FirstMembers::new(
+                self.active_strata.as_slice(),
+            )),
             probe: self.probe.clone(),
             affixed: self.affixed.clone(),
         })
@@ -152,10 +196,7 @@ impl NonHeadPrefix<'_> {
         nh_shape: &Shape,
     ) -> Option<Vec<crate::word::ResolvedRoot>> {
         let mut first_members = self.first_members.borrow_mut();
-        let (_, slot) = first_members
-            .slots
-            .iter_mut()
-            .find(|(s, _)| *s == stratum)?;
+        let slot = first_members.slot_mut(stratum)?;
         if slot.is_none() {
             *slot = Some(self.filter.prefix_roots(stratum, self.probe.clone()));
         }
@@ -175,14 +216,7 @@ pub(super) fn non_head_prefix_walk<'f>(
 ) -> Option<NonHeadPrefix<'f>> {
     let filter = root_filter?;
     let active_strata = active_non_head_strata(g, word.stratum, filter);
-    // `probe` encodes `word.shape` under stratum `k`'s table, so cross-table walks must fall back to per-split search.
-    let target_table = g.strata[word.stratum.0 as usize].table;
-    if active_strata
-        .iter()
-        .any(|&s| g.strata[s.0 as usize].table != target_table)
-    {
-        return None;
-    }
+    let active_slice = active_strata.as_slice();
     if !rule.subrules.iter().any(|sr| {
         sr.non_head_lhs.len() == 1
             && matches!(
@@ -216,7 +250,7 @@ pub(super) fn non_head_prefix_walk<'f>(
             g,
             affixed_ctx,
             word.stratum,
-            &active_strata,
+            active_slice,
             &probe,
             filter,
         )?;
@@ -226,7 +260,7 @@ pub(super) fn non_head_prefix_walk<'f>(
     } else {
         eligible_prefix_ends_in(
             filter,
-            &active_strata,
+            active_slice,
             rule.non_head_required_syn_fs,
             &rule.non_head_prod_restrictions_mpr,
             &probe,
@@ -238,7 +272,7 @@ pub(super) fn non_head_prefix_walk<'f>(
         let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
         eligible_prefix_ends_in(
             filter,
-            &active_strata,
+            active_slice,
             rule.non_head_required_syn_fs,
             &pg_grammar_model::model::MprSet::EMPTY,
             &probe,
@@ -257,7 +291,7 @@ pub(super) fn non_head_prefix_walk<'f>(
     Some(NonHeadPrefix {
         ends,
         report_ends,
-        first_members: std::cell::RefCell::new(FirstMembers::new(&active_strata)),
+        first_members: std::cell::RefCell::new(FirstMembers::new(active_slice)),
         active_strata,
         filter,
         probe,

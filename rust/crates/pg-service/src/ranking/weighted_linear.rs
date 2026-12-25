@@ -11,6 +11,7 @@ use super::scorer::{
     StemScorer, SuggestFeatures, SuggestScore, SuggestSearchPolicy,
 };
 use super::SignalStore;
+use crate::cost_table::UNIT;
 use crate::ops::suggest::{SuggestWeightsUsed, SuggestionKind};
 use crate::suggest_weights::SuggestWeights;
 
@@ -121,6 +122,30 @@ impl WeightedLinearScorer {
                 .min(f64::from(u32::MAX)) as u64
         })
     }
+
+    fn surface_word_bonus(&self, word: &str, signals: &SignalStore<'_>) -> u64 {
+        let mut bonus = 0.0;
+        let attested_w = self.weights.frequency.attested_word_weight;
+        if attested_w > 0.0 {
+            let count = signals.attested_word_count(word);
+            if count > 0 {
+                // `ln(1 + ln(1 + count))` matches the Layer-1 `train_wf` compression.
+                bonus += attested_w * f64::from(count).ln_1p().ln_1p();
+            }
+        }
+        let doc_w = self.weights.frequency.doc_word_weight;
+        if doc_w > 0.0 {
+            let count = signals.doc_word_count(word);
+            if count > 0 {
+                bonus += doc_w * f64::from(count).ln_1p();
+            }
+        }
+        if bonus <= 0.0 {
+            0
+        } else {
+            (bonus * UNIT as f64).round().min(f64::from(u32::MAX)) as u64
+        }
+    }
 }
 
 impl Default for WeightedLinearScorer {
@@ -155,7 +180,10 @@ impl CandidateScorer for WeightedLinearScorer {
     }
 
     fn suggest_policy(&self, signals: &SignalStore<'_>) -> SuggestSearchPolicy {
-        let has_dynamic_signals = self.weights.counts_weigh() && signals.has_word_shape_counts();
+        let has_dynamic_signals = (self.weights.counts_weigh() && signals.has_word_shape_counts())
+            || (self.weights.frequency.attested_word_weight > 0.0
+                && signals.has_attested_word_counts())
+            || (self.weights.frequency.doc_word_weight > 0.0 && signals.has_doc_word_counts());
         let min_edit = signals.min_edit_units();
         SuggestSearchPolicy {
             stages_strictly_ordered: !has_dynamic_signals
@@ -185,14 +213,22 @@ impl CandidateScorer for WeightedLinearScorer {
             features.script_swapped,
         );
         let penalty = self.frequency_penalty(features.readings, signals);
-        let cost = self.weights.clamp_penalty(
-            base,
-            features.kind,
-            features.edits,
-            signals.max_cost_units(),
-            features.script_swapped,
-            penalty,
-        );
+        let bonus = if features.kind == SuggestionKind::Script {
+            0
+        } else {
+            self.surface_word_bonus(features.word, signals)
+        };
+        let cost = self
+            .weights
+            .clamp_penalty(
+                base,
+                features.kind,
+                features.edits,
+                signals.max_cost_units(),
+                features.script_swapped,
+                penalty,
+            )
+            .saturating_sub(bonus);
         SuggestScore {
             cost_units: cost,
             base_cost_units: base,
@@ -212,14 +248,22 @@ impl CandidateScorer for WeightedLinearScorer {
             features.raw_edit_cost_units,
             features.script_swapped,
         );
-        let cost = self.weights.clamp_penalty(
-            base,
-            features.kind,
-            features.edits,
-            signals.max_cost_units(),
-            features.script_swapped,
-            penalty_units,
-        );
+        let bonus = if features.kind == SuggestionKind::Script {
+            0
+        } else {
+            self.surface_word_bonus(features.word, signals)
+        };
+        let cost = self
+            .weights
+            .clamp_penalty(
+                base,
+                features.kind,
+                features.edits,
+                signals.max_cost_units(),
+                features.script_swapped,
+                penalty_units,
+            )
+            .saturating_sub(bonus);
         SuggestScore {
             cost_units: cost,
             base_cost_units: base,
@@ -232,10 +276,7 @@ impl CandidateScorer for WeightedLinearScorer {
         cached: &CachedSuggestFeatures<'_>,
         signals: &SignalStore<'_>,
     ) -> SuggestScore {
-        if !cached.from_grammar
-            || cached.kind == SuggestionKind::Script
-            || !self.weights.counts_weigh()
-        {
+        if !cached.from_grammar || cached.kind == SuggestionKind::Script {
             return SuggestScore {
                 cost_units: cached.base_cost_units,
                 base_cost_units: cached.base_cost_units,
@@ -243,14 +284,25 @@ impl CandidateScorer for WeightedLinearScorer {
             };
         }
         let penalty = self.frequency_penalty(cached.readings, signals);
-        let cost = self.weights.clamp_penalty(
-            cached.base_cost_units,
-            cached.kind,
-            cached.edits,
-            signals.max_cost_units(),
-            cached.script_swapped,
-            penalty,
-        );
+        let bonus = self.surface_word_bonus(cached.word, signals);
+        if penalty == 0 && bonus == 0 {
+            return SuggestScore {
+                cost_units: cached.base_cost_units,
+                base_cost_units: cached.base_cost_units,
+                penalty_units: 0,
+            };
+        }
+        let cost = self
+            .weights
+            .clamp_penalty(
+                cached.base_cost_units,
+                cached.kind,
+                cached.edits,
+                signals.max_cost_units(),
+                cached.script_swapped,
+                penalty,
+            )
+            .saturating_sub(bonus);
         SuggestScore {
             cost_units: cost,
             base_cost_units: cached.base_cost_units,
@@ -282,10 +334,12 @@ impl CandidateScorer for WeightedLinearScorer {
                     .round()
                     .min(f64::from(u32::MAX)) as u64
             });
+        let bonus = self.surface_word_bonus(features.word, signals);
         features
             .model_cost_units
             .saturating_add(penalty)
             .saturating_add(context_penalty)
+            .saturating_sub(bonus)
     }
 }
 
