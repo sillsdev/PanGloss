@@ -499,7 +499,7 @@ fn supplied_root_is_not_starved_at_one_char_prefix() {
 }
 
 #[test]
-fn preferred_shells_surface_rare_inflection_within_tight_budget() {
+fn preferred_frames_surface_rare_inflection_within_tight_budget() {
     let session = open_xml(suffix_template_xml());
     let reply = ask(
         &session,
@@ -507,15 +507,27 @@ fn preferred_shells_surface_rare_inflection_within_tight_budget() {
         json!({
             "root": {"entryGuid": "eKala"},
             "maxSynthesized": 2,
-            "preferredShells": [{"affixIds": ["mrDu", "mrLoc"]}]
+            "preferredFrames": [{"affixIds": ["mrDu", "mrLoc"]}]
         }),
     );
     assert_eq!(reply["type"], "result", "{reply}");
     let cands = reply["candidates"].as_array().unwrap();
     assert_eq!(
         cands[0]["word"], "kalakata",
-        "preferred shell must lead: {cands:?}"
+        "preferred frame must lead: {cands:?}"
     );
+
+    // Zero legacy alias: the old wire name is rejected as an unknown field.
+    let legacy = ask(
+        &session,
+        "predict",
+        json!({
+            "root": {"entryGuid": "eKala"},
+            "preferredShells": [{"affixIds": ["mrDu", "mrLoc"]}]
+        }),
+    );
+    assert_eq!(legacy["type"], "error", "{legacy}");
+    assert_eq!(legacy["code"], "bad_request", "{legacy}");
 }
 
 #[test]

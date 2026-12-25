@@ -34,7 +34,7 @@ impl ServiceOp for PredictRequest {
         "includeSupplied",
         "includeMetadata",
         "includePrefixBranches",
-        "preferredShells",
+        "preferredFrames",
         "preferredClasses",
         "costTable",
         "language",
@@ -80,12 +80,12 @@ pub struct PredictRootRef {
     pub supplied_entry: Option<String>,
 }
 
-/// Caller-supplied priority inflectional walk tried ahead of static `Shape` `top_class_seqs`.
+/// Caller-supplied priority affix frame tried ahead of static `Shape` `top_class_seqs`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct PreferredShell {
-    /// Optional `sig_...` stem class limiting where this shell applies.
+pub struct PreferredFrame {
+    /// Optional `sig_...` stem class limiting where this frame applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stem_class: Option<String>,
     /// Ordered affix identifiers (morpheme `xml_key` or `ruleId`) in surface left-to-right order.
@@ -149,9 +149,9 @@ pub struct PredictRequest {
     /// Emit `prefixBranches` for active legal prefix chains (default `true`).
     #[serde(default = "default_true")]
     pub include_prefix_branches: bool,
-    /// Caller-supplied priority inflectional walks tried ahead of static `Shape` `top_class_seqs`.
+    /// Caller-supplied priority affix frames tried ahead of static `Shape` `top_class_seqs`.
     #[serde(default)]
-    pub preferred_shells: Option<Vec<PreferredShell>>,
+    pub preferred_frames: Option<Vec<PreferredFrame>>,
     /// Caller-supplied priority `sig_...` stem classes boosted ahead of static ordering.
     #[serde(default)]
     pub preferred_classes: Option<Vec<String>>,
@@ -429,6 +429,6 @@ pub fn describe() -> Value {
             "maxSynthesized": CAP_MAX_SYNTHESIZED
         },
         "readOnly": true,
-        "notes": "Read-only live prefix (maxEdits 0 or 1 with optional costTable) and single-root paradigm prediction backed by root tries, edge-affix prefix chains with precomputed prefix-pair coalescence, Training::Shape, TRNG word_counts, open-doc SurfaceWordCounts, and optional preferredShells/preferredClasses."
+        "notes": "Read-only live prefix (maxEdits 0 or 1 with optional costTable) and single-root paradigm prediction backed by root tries, edge-affix prefix chains with precomputed prefix-pair coalescence, Training::Shape, TRNG word_counts, open-doc SurfaceWordCounts, and optional preferredFrames/preferredClasses."
     })
 }

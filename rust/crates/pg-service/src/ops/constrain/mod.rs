@@ -24,7 +24,10 @@ pub use types::{
     ConstrainOrder, ConstrainRequest, ConstrainRootRef, ConstrainSlotEntry,
 };
 use types::{ERROR_CODES, REQUEST_FIELDS};
-use walker::{collect_next_for_states, current_pos, step_rule, GrammarIndex, WalkState};
+use walker::{
+    collect_next_for_states, current_pos, run_surface_prefix_before_required_suffix, step_rule,
+    GrammarIndex, WalkState,
+};
 
 impl ServiceOp for ConstrainRequest {
     const NAME: &'static str = "constrain";
@@ -567,6 +570,17 @@ pub(crate) fn run_slot(
                         &idx,
                         &initial_states,
                         &alt,
+                        request.include_derivation,
+                        request.include_compounding,
+                        bounds,
+                        &mut work,
+                    )
+                }
+                Ok(None) if !has_suffix && !prefixes_rev.is_empty() => {
+                    run_surface_prefix_before_required_suffix(
+                        &idx,
+                        &initial_states,
+                        &prefixes_rev,
                         request.include_derivation,
                         request.include_compounding,
                         bounds,

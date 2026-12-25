@@ -585,9 +585,9 @@ export type Request =
        */
       preferredClasses?: string[] | null;
       /**
-       * Caller-supplied priority inflectional walks tried ahead of static `Shape` `top_class_seqs`.
+       * Caller-supplied priority affix frames tried ahead of static `Shape` `top_class_seqs`.
        */
-      preferredShells?: PreferredShell[] | null;
+      preferredFrames?: PreferredFrame[] | null;
       /**
        * Typed word prefix (NFC on wire; NFD internally). Optional when `root` is supplied.
        */
@@ -2366,15 +2366,15 @@ export interface DefaultCosts {
   trans?: number | null;
 }
 /**
- * Caller-supplied priority inflectional walk tried ahead of static `Shape` `top_class_seqs`.
+ * Caller-supplied priority affix frame tried ahead of static `Shape` `top_class_seqs`.
  */
-export interface PreferredShell {
+export interface PreferredFrame {
   /**
    * Ordered affix identifiers (morpheme `xml_key` or `ruleId`) in surface left-to-right order.
    */
   affixIds: string[];
   /**
-   * Optional `sig_...` stem class limiting where this shell applies.
+   * Optional `sig_...` stem class limiting where this frame applies.
    */
   stemClass?: string | null;
 }

@@ -1446,3 +1446,151 @@ fn output_prod_restrictions_mpr_and_obligatory_features_are_enforced() {
         "unsatisfied obligatory feature must keep canEnd: false: {after_suf_subj}"
     );
 }
+
+#[test]
+fn surface_order_prefix_before_required_suffix_stays_valid_and_pending() {
+    let mut snapshot = build_snapshot(false, false);
+    let verb_pos = snapshot
+        .morphology
+        .parts_of_speech
+        .iter_mut()
+        .find(|p| p.guid == "pos-verb")
+        .expect("pos-verb");
+    for slot in &mut verb_pos.affix_slots {
+        match slot.guid.as_str() {
+            "slot-suf" => slot.optional = false,
+            "slot-subj" | "slot-tense" => slot.optional = true,
+            _ => {}
+        }
+    }
+
+    let (grammar, _) = compile_grammar(&snapshot).expect("snapshot compiles");
+    let grammar = Arc::new(grammar);
+    let verb_entry = grammar
+        .entries
+        .iter()
+        .find(|e| e.source_guid.as_deref() == Some("entry-verb-1"))
+        .expect("verb entry");
+    let verb_sig = identity_class_id(&grammar, verb_entry)
+        .expect("verb stem class")
+        .as_str()
+        .to_string();
+    let session = session_of_grammar(grammar);
+
+    // Discover rule IDs in firing order where required suffix slot is emitted first.
+    let firing_start = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "order": "firing",
+            "includeDerivation": false,
+            "includeCompounding": false,
+        }),
+    );
+    let suf_id = rule_id_for(&firing_start, "entry-suf-o");
+    let after_suf = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "order": "firing",
+            "morphemes": [{ "ruleId": suf_id }],
+            "includeDerivation": false,
+            "includeCompounding": false,
+        }),
+    );
+    let tense_id = rule_id_for(&after_suf, "entry-tense-ta");
+    let subj_id = rule_id_for(&after_suf, "entry-subj-ni");
+
+    // Prefix-only surface sequence before a required suffix slot stays valid with canEnd: false.
+    let prefix_only = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "order": "surface",
+            "morphemes": [{ "ruleId": subj_id }],
+            "includeDerivation": false,
+            "includeCompounding": false,
+        }),
+    );
+    assert_eq!(prefix_only["valid"], true, "{prefix_only}");
+    assert_eq!(prefix_only["canEnd"], false, "{prefix_only}");
+    assert!(
+        prefix_only["nextSlots"]
+            .as_array()
+            .expect("nextSlots")
+            .iter()
+            .any(|s| s["guid"].as_str() == Some("slot-suf")),
+        "nextSlots must include required suffix slot: {prefix_only}"
+    );
+    assert!(has_entry(&prefix_only, "entry-suf-o"), "{prefix_only}");
+
+    // Two prefixes in outermost-to-innermost surface order stay valid with suffix still pending.
+    let two_prefixes = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "order": "surface",
+            "morphemes": [{ "ruleId": subj_id }, { "ruleId": tense_id }],
+            "includeDerivation": false,
+            "includeCompounding": false,
+        }),
+    );
+    assert_eq!(two_prefixes["valid"], true, "{two_prefixes}");
+    assert_eq!(two_prefixes["canEnd"], false, "{two_prefixes}");
+    assert!(has_entry(&two_prefixes, "entry-suf-o"), "{two_prefixes}");
+
+    // Supplying the required suffix after the prefix completes the word.
+    let complete = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "order": "surface",
+            "morphemes": [{ "ruleId": subj_id }, { "ruleId": suf_id }],
+            "includeDerivation": false,
+            "includeCompounding": false,
+        }),
+    );
+    assert_eq!(complete["valid"], true, "{complete}");
+    assert_eq!(complete["canEnd"], true, "{complete}");
+
+    // Abstract stemClass behaves identically to root.
+    let by_class = ask(
+        &session,
+        json!({
+            "stemClass": verb_sig,
+            "order": "surface",
+            "morphemes": [{ "ruleId": subj_id }],
+            "includeDerivation": false,
+            "includeCompounding": false,
+        }),
+    );
+    assert_eq!(by_class["valid"], true, "{by_class}");
+    assert_eq!(by_class["canEnd"], false, "{by_class}");
+    assert!(has_entry(&by_class, "entry-suf-o"), "{by_class}");
+
+    // Reversed prefix order stays invalid.
+    let bad_prefix_order = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "order": "surface",
+            "morphemes": [{ "ruleId": tense_id }, { "ruleId": subj_id }],
+            "includeDerivation": false,
+            "includeCompounding": false,
+        }),
+    );
+    assert_eq!(bad_prefix_order["valid"], false, "{bad_prefix_order}");
+
+    // Wrong-POS root with verb prefix stays invalid.
+    let wrong_pos = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-noun-1" },
+            "order": "surface",
+            "morphemes": [{ "ruleId": subj_id }],
+            "includeDerivation": false,
+            "includeCompounding": false,
+        }),
+    );
+    assert_eq!(wrong_pos["valid"], false, "{wrong_pos}");
+}

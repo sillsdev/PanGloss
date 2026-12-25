@@ -870,6 +870,114 @@ pub(super) fn step_rule(
     }
 }
 
+/// Validates a prefix-only surface chain against templates whose required suffix slot precedes prefix slots, leaving `active_template` at the first suffix slot.
+pub(super) fn run_surface_prefix_before_required_suffix(
+    idx: &GrammarIndex<'_>,
+    initial: &[WalkState],
+    prefixes_rev: &[MRuleId],
+    include_derivation: bool,
+    include_compounding: bool,
+    bounds: &Bounds,
+    work: &mut usize,
+) -> Result<Option<Vec<WalkState>>, StopReason> {
+    let g = idx.grammar;
+    let mut final_states = Vec::new();
+
+    for init in initial {
+        for st in stratum_entries(g, init) {
+            if st.active_template.is_some()
+                || st.root_partial
+                || st.is_last_applied_rule_final.is_some()
+            {
+                continue;
+            }
+            let Some(sd) = g.strata.get(st.stratum) else {
+                continue;
+            };
+            for &tid in &sd.templates {
+                let t_idx = tid.0 as usize;
+                let Some(tmpl) = g.templates.get(t_idx) else {
+                    continue;
+                };
+                let Some(first_prefix_slot) = tmpl
+                    .slots
+                    .iter()
+                    .position(|s| s.zone == TemplateSlotZone::Prefix)
+                else {
+                    continue;
+                };
+                let has_req_non_prefix_before = tmpl.slots[..first_prefix_slot]
+                    .iter()
+                    .any(|s| s.zone != TemplateSlotZone::Prefix && !s.optional);
+                if !has_req_non_prefix_before {
+                    continue;
+                }
+                if !is_unifiable(&st.syn_fs, g.fs_interner.get(tmpl.required_syn_fs)) {
+                    continue;
+                }
+                let first_pending_slot = tmpl
+                    .slots
+                    .iter()
+                    .position(|s| s.zone != TemplateSlotZone::Prefix)
+                    .unwrap_or(0);
+
+                // Track `(state, next_prefix_slot_index)` while matching `prefixes_rev` innermost-to-outermost.
+                let mut cur: Vec<(WalkState, usize)> = vec![(st.clone(), first_prefix_slot)];
+                for &mrid in prefixes_rev {
+                    let mut next_cur = Vec::new();
+                    for (cur_st, cursor) in &cur {
+                        *work += 1;
+                        if let Some(reason) = bounds.stop_now(*work) {
+                            return Err(reason);
+                        }
+                        for (slot_idx, slot) in tmpl.slots.iter().enumerate().skip(*cursor) {
+                            if slot.zone != TemplateSlotZone::Prefix {
+                                break;
+                            }
+                            if slot.rules.contains(&mrid) {
+                                let sp = SlotPlacement {
+                                    template_idx: t_idx,
+                                    slot_idx,
+                                    zone: slot.zone,
+                                };
+                                for mut t in apply_rule_to_state(
+                                    idx,
+                                    cur_st,
+                                    mrid,
+                                    Some(&sp),
+                                    include_derivation,
+                                    include_compounding,
+                                ) {
+                                    t.next_state.active_template = Some(ActiveTemplate {
+                                        template_idx: t_idx,
+                                        next_slot: first_pending_slot,
+                                    });
+                                    next_cur.push((t.next_state, slot_idx + 1));
+                                }
+                            }
+                            if !slot.optional {
+                                break;
+                            }
+                        }
+                    }
+                    cur = next_cur;
+                    if cur.is_empty() {
+                        break;
+                    }
+                }
+                final_states.extend(cur.into_iter().map(|(s, _)| s));
+            }
+        }
+    }
+
+    let final_states = dedup_states(final_states);
+    if final_states.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(final_states))
+    }
+}
+
 pub(super) struct NextTransitions {
     pub(super) slots: Vec<SlotRef>,
     pub(super) rules: Vec<RulePlacement>,
