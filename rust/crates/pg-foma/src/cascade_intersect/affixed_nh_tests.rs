@@ -143,17 +143,19 @@ fn differential_compound_affixed_nonhead_fixtures_have_zero_false_no() {
 
     // grammar-genitive.xml: right-headed compounds with case=gen, stem name, and +^0 null genitive.
     let gen_words = [
-        "kal",
-        "kal+s",
-        "kal+i",
-        "kal+s+tum",
-        "kal+s+tum+i",
-        "sop+ar+tum",
-        "bor+tum",
+        "baltok",
+        "balstok",
+        "dumtok",
+        "dumartok",
+        "saltok",
+        "balstoki",
+        "vornartok",
+        "vardtok",
         "zzzz",
     ];
     for attrs in [INFLECT, BOTH] {
-        let (_, rejected) = assert_sound_over("grammar-genitive.xml", attrs, &gen_words);
+        let (parsed, rejected) = assert_sound_over("grammar-genitive.xml", attrs, &gen_words);
+        assert!(parsed > 0, "grammar-genitive.xml ({attrs}) should parse");
         assert!(rejected > 0, "grammar-genitive.xml ({attrs}) should reject");
     }
 
@@ -183,15 +185,24 @@ fn differential_compound_affixed_nonhead_fixtures_have_zero_false_no() {
     assert!(parsed >= 6, "grammar-null-affix.xml should parse SIX");
     assert!(rejected > 0);
 
-    // Remaining fixtures in compound-affixed-nonhead/.
-    for file in [
+    // Remaining fixtures in compound-affixed-nonhead/ with words covering each fixture's derivations.
+    let (parsed, rejected) = assert_sound_over(
         "grammar-template-tie.xml",
-        "grammar-homophone.xml",
+        BOTH,
+        &["mkal-smtum", "mkal-mtum", "zzzz"],
+    );
+    assert!(parsed > 0, "grammar-template-tie.xml should parse");
+    assert!(rejected > 0, "grammar-template-tie.xml should reject zzzz");
+    let (parsed, rejected) = assert_sound_over("grammar-homophone.xml", BOTH, &base_words);
+    assert!(parsed > 0, "grammar-homophone.xml should parse");
+    assert!(rejected > 0, "grammar-homophone.xml should reject zzzz");
+    let (parsed, rejected) = assert_sound_over(
         "grammar-derive-mpr.xml",
-    ] {
-        let (_, rejected) = assert_sound_over(file, BOTH, &base_words);
-        assert!(rejected > 0, "{file} should reject zzzz");
-    }
+        BOTH,
+        &["mkal-ptum", "mkal-otum", "mkal-tum", "zzzz"],
+    );
+    assert!(parsed > 0, "grammar-derive-mpr.xml should parse");
+    assert!(rejected > 0, "grammar-derive-mpr.xml should reject zzzz");
 }
 
 #[test]
@@ -523,11 +534,17 @@ fn redup_linear_and_pass_zones_screen_affixed_non_heads_soundly() {
     );
     let g_lin = pg_grammar::load(&linear_xml).expect("load linear");
     let (l_lin, mut s_lin) = build_screen(&g_lin);
+    let mut lin_parsed = 0;
     for w in SIX {
         if parses(&m_lin, w) {
+            lin_parsed += 1;
             assert!(is_yes(&l_lin, &mut s_lin, w), "linear: false NO on {w}");
         }
     }
+    assert!(
+        lin_parsed > 0,
+        "linear grammar should parse at least one word"
+    );
 
     // 3. Unordered Pass zone (build_pass_zone via TemplateStage).
     let m_pass = Morpher::new(
@@ -548,11 +565,26 @@ fn redup_linear_and_pass_zones_screen_affixed_non_heads_soundly() {
     )
     .expect("pass-zone cascade builds");
     let mut s_pass = screen_of(&l_pass);
-    for w in ["kal+s+tum", "kal+s+tum+i", "sop+ar+tum", "bor+tum"] {
+    let mut pass_parsed = 0;
+    for w in [
+        "baltok",
+        "balstok",
+        "dumtok",
+        "dumartok",
+        "saltok",
+        "balstoki",
+        "vornartok",
+        "vardtok",
+    ] {
         if parses(&m_pass, w) {
+            pass_parsed += 1;
             assert!(is_yes(&l_pass, &mut s_pass, w), "pass: false NO on {w}");
         }
     }
+    assert!(
+        pass_parsed > 0,
+        "pass-zone grammar should parse at least one word"
+    );
 }
 
 #[test]

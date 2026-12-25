@@ -613,16 +613,22 @@ fn affixed_extra_states(aff: Option<&AffixedNh>) -> usize {
             .sum::<usize>()
             .saturating_add(redups.len())
     };
-    let pre = if !aff.pre_edges.is_empty() || !aff.pre_redups.is_empty() {
-        3 + 2 * edge_len(&aff.pre_edges).saturating_add(redup_len(&aff.pre_redups))
-    } else {
-        0
-    };
-    let suf = if !aff.suf_edges.is_empty() || !aff.suf_redups.is_empty() {
-        3 + 2 * edge_len(&aff.suf_edges).saturating_add(redup_len(&aff.suf_redups))
-    } else {
-        0
-    };
+    let pre =
+        if !aff.pre_edges.is_empty() || !aff.pre_redups.is_empty() {
+            3usize.saturating_add(2usize.saturating_mul(
+                edge_len(&aff.pre_edges).saturating_add(redup_len(&aff.pre_redups)),
+            ))
+        } else {
+            0
+        };
+    let suf =
+        if !aff.suf_edges.is_empty() || !aff.suf_redups.is_empty() {
+            3usize.saturating_add(2usize.saturating_mul(
+                edge_len(&aff.suf_edges).saturating_add(redup_len(&aff.suf_redups)),
+            ))
+        } else {
+            0
+        };
     pre.saturating_add(suf)
 }
 
