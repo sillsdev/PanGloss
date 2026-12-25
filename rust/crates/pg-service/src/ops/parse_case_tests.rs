@@ -11,10 +11,7 @@ use crate::{CallCtx, CancelToken, GrammarSource, LoadReport, Request, Session};
 
 const TOY_XML: &str = include_str!("../../../../tools/fixtures/supplied-lexicon-host-smoke.xml");
 
-/// A case-sensitive grammar where `K`, `k`, `a`, `t`, `I`, `ı`, `z` are valid segments:
-/// - `kat` is accepted, `Kat` is rejected (`ok`, 0 analyses, NOT `SKIPPED`)
-/// - `Kaz` is rejected, `kaz` is rejected (both `ok`)
-/// - `\u{0131}kaz\u{0131}` is accepted so Turkish `case_locale = "tr"` matches `IKAZI`
+/// Case-sensitive fixture (`kat` accepted, `Kat`/`Kaz`/`kaz` rejected as `ok`, `ıkazı` accepted for Turkish locale).
 const CASED_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <HermitCrabInput>
   <Language>

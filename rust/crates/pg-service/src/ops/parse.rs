@@ -583,10 +583,20 @@ fn run_slot_with_trace(
     let policy_snap = bounds.text_policy();
     let language = held_language_of(session, slot_idx, request.language.as_deref());
     let case_eval = effective_case_eval(session, policy_snap, Some(policy), language.as_deref());
+    let ran_lower = std::cell::Cell::new(false);
     let eval = judge_case_policy(
         request.word.as_str(),
         case_eval,
-        |form_word| run_single_form(session, slot_idx, &request, form_word, bounds, trace_format),
+        |form_word| {
+            let is_lower = form_word != request.word.as_str();
+            if is_lower && bounds.is_cancelled() {
+                return Ok(ParseParts::cancelled());
+            }
+            if is_lower {
+                ran_lower.set(true);
+            }
+            run_single_form(session, slot_idx, &request, form_word, bounds, trace_format)
+        },
         form_outcome_of,
         |res| res.is_err() || parts_cancelled(res),
     );
@@ -611,10 +621,8 @@ fn run_slot_with_trace(
             (form, res?)
         }
     };
-    Ok(ParseParts {
-        form: Some(form),
-        ..parts
-    })
+    let form = (form != CaseForm::Lowercase || ran_lower.get()).then_some(form);
+    Ok(ParseParts { form, ..parts })
 }
 
 fn parts_cancelled(res: &Result<ParseParts, ErrorBody>) -> bool {

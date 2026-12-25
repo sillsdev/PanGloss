@@ -452,4 +452,22 @@ fn positioned_refusals_emit_1_based_line_and_scalar_column_while_semantic_refusa
     let missing_format = "language = \"swh\"\n";
     let err = TextPolicyDelta::from_text(missing_format).unwrap_err();
     assert!(!err.fields.contains_key("line") && !err.fields.contains_key("column"));
+
+    // Unlocated duplicate [[normalization.equivalences]] omits `line` and `column` (no bogus line 1, column 1).
+    let dup_table = "format = \"pangloss-text-policy/v1\"\n\
+        [[normalization.equivalences]]\nid = \"a\"\nfrom = \"x\"\nto = \"y\"\n\
+        [[normalization.equivalences]]\nid = \"a\"\nfrom = \"z\"\nto = \"w\"\n";
+    let err = TextPolicyDelta::from_text(dup_table).unwrap_err();
+    assert!(
+        !err.fields.contains_key("line") && !err.fields.contains_key("column"),
+        "unexpected line/column: {err:?}"
+    );
+
+    // Located inline equivalence duplicate keeps real `line` and `column`.
+    let dup_inline = "format = \"pangloss-text-policy/v1\"\n\
+        [normalization]\n\
+        equivalences = [{ id = \"a\", from = \"x\", to = \"y\" }, { id = \"a\", from = \"z\", to = \"w\" }]\n";
+    let err = TextPolicyDelta::from_text(dup_inline).unwrap_err();
+    assert_eq!(err.fields.get("line").and_then(|v| v.as_u64()), Some(3));
+    assert_eq!(err.fields.get("column").and_then(|v| v.as_u64()), Some(16));
 }

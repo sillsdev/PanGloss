@@ -264,6 +264,12 @@ fn syntax_and_shape_refusals_emit_1_based_line_and_scalar_column_while_semantic_
     assert_eq!(err.fields.get("line").and_then(|v| v.as_u64()), Some(1));
     assert_eq!(err.fields.get("column").and_then(|v| v.as_u64()), Some(1));
 
+    // CRLF line endings count lines on `\n` identically to LF.
+    let crlf = "format = \"pangloss-word-lists/v2\"\r\nlanguage = \"swh\"\r\naccepted = [\"e\u{0301}\", 1]\r\nignored = []\r\n";
+    let err = WordListsDocument::from_text(crlf).unwrap_err();
+    assert_eq!(err.fields.get("line").and_then(|v| v.as_u64()), Some(3));
+    assert_eq!(err.fields.get("column").and_then(|v| v.as_u64()), Some(19));
+
     // Semantic / whole-document refusals omit `line` and `column`.
     for text in [
         "language = \"swh\"\naccepted = []\nignored = []\n",
