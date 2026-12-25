@@ -4,7 +4,7 @@ use pg_parse::EngineConfig;
 use serde_json::{json, Value};
 
 use crate::suggest_weights::tests::NO_EARLY_STOP;
-use crate::{CallCtx, CancelToken, Request, Session};
+use crate::{CallCtx, CancelToken, Op, Request, Session};
 
 const DEFAULT: &str = include_str!("../../weights/default.toml");
 const SEEDS: u64 = 150;
@@ -38,22 +38,38 @@ fn session() -> Session {
     session
 }
 
-fn ask(session: &Session, op: &str, fields: Value) -> Value {
+fn ask_with_deadline(session: &Session, op: &str, fields: Value, without_deadline: bool) -> Value {
     let mut line = fields;
     line["id"] = json!("p");
     line["op"] = json!(op);
     let response = match Request::from_value(line) {
-        Ok(request) => crate::handle(
-            session,
-            request,
-            &CallCtx {
-                cancel: &CancelToken::new(),
-                marks: None,
-            },
-        ),
+        Ok(mut request) => {
+            if without_deadline {
+                // Set after parsing, which holds callers to 10 s: load must not turn a stop-at-max check into a deadline stop.
+                if let Op::Suggest(suggest) = &mut request.op {
+                    suggest.timeout_ms = Some(365 * 24 * 60 * 60 * 1_000);
+                }
+            }
+            crate::handle(
+                session,
+                request,
+                &CallCtx {
+                    cancel: &CancelToken::new(),
+                    marks: None,
+                },
+            )
+        }
         Err(refused) => *refused,
     };
     serde_json::to_value(response).unwrap()
+}
+
+fn ask(session: &Session, op: &str, fields: Value) -> Value {
+    ask_with_deadline(session, op, fields, false)
+}
+
+fn ask_without_deadline(session: &Session, op: &str, fields: Value) -> Value {
+    ask_with_deadline(session, op, fields, true)
 }
 
 /// xorshift64*: the seed is the whole state.
@@ -190,9 +206,9 @@ fn stopping_at_max_gives_the_answer_of_a_search_that_cannot_stop() {
                 if costed {
                     request["costTable"] = table(&mut rng);
                 }
-                let stops = ask(&session, "suggest", request.clone());
+                let stops = ask_without_deadline(&session, "suggest", request.clone());
                 NO_EARLY_STOP.with(|flag| flag.set(true));
-                let never = ask(&session, "suggest", request.clone());
+                let never = ask_without_deadline(&session, "suggest", request.clone());
                 NO_EARLY_STOP.with(|flag| flag.set(false));
                 assert_eq!(
                     suggestions(&stops),

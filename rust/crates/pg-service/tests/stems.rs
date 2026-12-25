@@ -349,17 +349,17 @@ fn a_batch_answers_every_word_in_input_order() {
 fn limit_is_optional_and_counts_stems() {
     // `dadd` is the stem `dadd`, `dad` plus `-d` and `da` plus `-dd`: three stems.
     let session = session(&grown(1, 2));
-    let all = ask(&session, "stems", json!({"words": ["dadd"]}));
+    let all = ask_without_deadline(&session, json!({"words": ["dadd"]}));
     assert_eq!(proposals(&all["results"][0]).len(), 3, "{all}");
     assert!(all["results"][0].get("stopReason").is_none(), "{all}");
     assert_eq!(all["results"][0]["complete"], true, "{all}");
-    let five = ask(&session, "stems", json!({"words": ["dadd"], "limit": 5}));
+    let five = ask_without_deadline(&session, json!({"words": ["dadd"], "limit": 5}));
     assert_eq!(proposals(&five["results"][0]).len(), 3, "{five}");
     assert!(five["results"][0].get("stopReason").is_none(), "{five}");
-    let two = ask(&session, "stems", json!({"words": ["dadd"], "limit": 2}));
+    let two = ask_without_deadline(&session, json!({"words": ["dadd"], "limit": 2}));
     assert_eq!(proposals(&two["results"][0]).len(), 2, "{two}");
     assert_eq!(two["results"][0]["stopReason"], "max_choices", "{two}");
-    let one = ask(&session, "stems", json!({"words": ["dadd"], "limit": 1}));
+    let one = ask_without_deadline(&session, json!({"words": ["dadd"], "limit": 1}));
     assert_eq!(proposals(&one["results"][0]).len(), 1, "{one}");
     assert_eq!(one["results"][0]["stopReason"], "max_choices", "{one}");
     assert_eq!(
@@ -663,7 +663,7 @@ pub(crate) fn grown(classes: usize, suffixes: usize) -> String {
 #[test]
 fn more_qualifying_choices_than_the_limit_say_max_choices() {
     let session = session(&grown(2, 0));
-    let answer = ask(&session, "stems", json!({"words": ["dad"], "limit": 1}));
+    let answer = ask_without_deadline(&session, json!({"words": ["dad"], "limit": 1}));
     let answer = answer["results"][0].clone();
     assert_eq!(proposals(&answer).len(), 1, "{answer}");
     assert_eq!(answer["complete"], false, "{answer}");
@@ -728,17 +728,15 @@ fn resuming_at_the_prefix_length_covers_the_input_in_order() {
     }
     assert_eq!(seen, words);
     // The word the first call cut at the deadline is not stuck with that stop when asked again.
-    let again = one(&session, "dadddddddddd");
-    assert_ne!(again["stopReason"], "deadline", "{again}");
+    let again = ask_without_deadline(&session, json!({"words": ["dadddddddddd"]}));
+    assert_eq!(again["complete"], true, "{again}");
+    assert_eq!(again["results"].as_array().unwrap().len(), 1, "{again}");
+    assert_ne!(again["results"][0]["stopReason"], "deadline", "{again}");
 }
 
 #[test]
 fn a_work_or_memory_bound_stops_a_proposal_with_its_own_reason() {
-    let work = ask(
-        &session(GUESSING),
-        "stems",
-        json!({"words": ["dad"], "maxWork": 1}),
-    );
+    let work = ask_without_deadline(&session(GUESSING), json!({"words": ["dad"], "maxWork": 1}));
     assert_eq!(
         work["complete"], true,
         "a word's bound is not the request's: {work}"
@@ -759,7 +757,10 @@ fn a_work_or_memory_bound_stops_a_proposal_with_its_own_reason() {
             .with_word_mem_cap(Some(1)),
         LoadReport::default(),
     );
-    let memory = one(&tight, "dad");
+    let memory = ask_without_deadline(&tight, json!({"words": ["dad"]}));
+    assert_eq!(memory["complete"], true, "{memory}");
+    assert_eq!(memory["results"].as_array().unwrap().len(), 1, "{memory}");
+    let memory = &memory["results"][0];
     assert_eq!(memory["complete"], false, "{memory}");
     assert_eq!(memory["stopReason"], "memory_limit", "{memory}");
 }
@@ -870,7 +871,10 @@ fn more_classes_than_the_cap_gives_an_incomplete_answer_with_a_count_and_never_h
     let session = session(&many_classes(600));
     let classes = stem_classes(&ask(&session, "inventory", json!({}))).len();
     assert!(classes > 512, "{classes}");
-    let answer = one(&session, "dad");
+    let answer = ask_without_deadline(&session, json!({"words": ["dad"]}));
+    assert_eq!(answer["complete"], true, "{answer}");
+    assert_eq!(answer["results"].as_array().unwrap().len(), 1, "{answer}");
+    let answer = answer["results"][0].clone();
     // The wire result: the cap is the stop, with the count left untried and the code in `limits`.
     assert_eq!(answer["status"], "choices", "{answer}");
     assert_eq!(answer["complete"], false, "{answer}");
@@ -1198,13 +1202,13 @@ pub(crate) fn stems_of(answer: &Value) -> Vec<&str> {
 #[test]
 fn the_early_stop_ranks_by_morphemes_not_by_rule_applications() {
     let session = session(LEVELS);
-    let unbounded = ask(&session, "stems", json!({"words": ["xcccb"], "limit": 5}));
+    let unbounded = ask_without_deadline(&session, json!({"words": ["xcccb"], "limit": 5}));
     assert_eq!(
         stems_of(&unbounded),
         ["xccc", "x", "xc", "xcc"],
         "{unbounded}"
     );
-    let two = ask(&session, "stems", json!({"words": ["xcccb"], "limit": 2}));
+    let two = ask_without_deadline(&session, json!({"words": ["xcccb"], "limit": 2}));
     assert_eq!(stems_of(&two), ["xccc", "x"], "{two}");
     assert_eq!(two["results"][0]["stopReason"], "max_choices", "{two}");
 }
@@ -2068,9 +2072,8 @@ fn stems_detail_is_scoped_to_top_five_and_follow_up_detail_stems() {
     }
 
     // Tight `maxWork` bound stops detail cleanly with `complete: false` rather than hanging or panicking.
-    let bounded = ask(
+    let bounded = ask_without_deadline(
         &session,
-        "stems",
         json!({"words": ["xccccccb"], "detail": true, "detailLimit": 1, "maxWork": 1}),
     );
     if let Some(first) = proposals(&bounded["results"][0]).first() {

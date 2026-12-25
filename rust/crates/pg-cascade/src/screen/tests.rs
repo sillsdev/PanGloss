@@ -1031,6 +1031,31 @@ mod chain {
         plain_no: u64,
     }
 
+    impl Detects for Tally {
+        fn detected(&self) -> bool {
+            self.mismatches > 0
+        }
+    }
+
+    /// Whether `mutation` plants a fault rather than naming a reference pipeline.
+    fn is_planted_fault(mutation: Option<Mutation>) -> bool {
+        match mutation {
+            None | Some(Mutation::NoMarkedSkip | Mutation::NoWitness | Mutation::Unfused) => false,
+            Some(
+                Mutation::CycleWrongPhase
+                | Mutation::CapAnswersNo
+                | Mutation::Reduce(_)
+                | Mutation::ChainDropsMarked
+                | Mutation::BallWrongPhase
+                | Mutation::BallSkipsForward
+                | Mutation::BallDeterminiseLosesFinal
+                | Mutation::BallForwardCapIsNo
+                | Mutation::Fused(_)
+                | Mutation::IdentityAlways,
+            ) => true,
+        }
+    }
+
     /// What the per-carrier screens say: `Maybe` if any carrier's stack accepts, `Undecided` if none does and one is undecided.
     fn per_carrier(
         built: &[NfaLayer],
@@ -1058,7 +1083,11 @@ mod chain {
     fn run(instances: u32, mutation: Option<Mutation>, caps: ScreenCaps) -> Tally {
         let mut rng = Rng(0x1023_1023_5eed_0002);
         let mut t = Tally::default();
+        let stop_on_fault = is_planted_fault(mutation);
         for inst in 0..instances {
+            if stop_on_fault && t.detected() {
+                break;
+            }
             let (uni, layers) = instance(&mut rng);
             let built: Vec<NfaLayer> = layers.iter().map(|l| l.build(uni)).collect();
             let copies = if inst % 2 == 0 {
@@ -1099,6 +1128,9 @@ mod chain {
             let mut plain = Screen::new(&refs, caps);
             let depth = chain.first_carrier().expect("a chain with a carrier");
             for w in words(&mut rng, uni) {
+                if stop_on_fault && t.detected() {
+                    break;
+                }
                 t.compared += 1;
                 let want = per_carrier(&built, &carriers, &w, caps);
                 let trace = plain.trace(&w, depth);
@@ -1258,7 +1290,7 @@ mod chain {
             FusedMutation::DropsTopQuiet,
         ] {
             let t = run(300, Some(Mutation::Fused(fault)), ScreenCaps::default());
-            assert!(t.mismatches > 0, "{fault:?} stayed green: {t:?}");
+            assert!(t.detected(), "{fault:?} stayed green: {t:?}");
         }
     }
 
@@ -1273,13 +1305,13 @@ mod chain {
     #[test]
     fn a_chain_that_forgets_the_marked_term_goes_red() {
         let t = run(100, Some(Mutation::ChainDropsMarked), ScreenCaps::default());
-        assert!(t.mismatches > 0, "{t:?}");
+        assert!(t.detected(), "{t:?}");
     }
 
     #[test]
     fn a_cycle_skip_one_copy_early_goes_red_on_the_pair() {
         let t = run(300, Some(Mutation::CycleWrongPhase), ScreenCaps::default());
-        assert!(t.mismatches > 0, "{t:?}");
+        assert!(t.detected(), "{t:?}");
     }
 
     #[test]
@@ -1353,10 +1385,7 @@ mod chain {
             Some(Mutation::CapAnswersNo),
             tiny_caps(usize::MAX, u64::MAX, 3),
         );
-        assert!(
-            t.mismatches > 0,
-            "the planted cap-as-no must disagree: {t:?}"
-        );
+        assert!(t.detected(), "the planted cap-as-no must disagree: {t:?}");
         let t = run(60, None, tiny_caps(usize::MAX, u64::MAX, 3));
         assert_eq!(t.mismatches, 0, "{t:?}");
         assert!(t.undecided > 0, "{t:?}");
