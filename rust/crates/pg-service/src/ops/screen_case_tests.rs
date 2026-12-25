@@ -278,10 +278,19 @@ fn assert_never_no(session: &Session, policy: bool, query: bool) {
 }
 
 #[test]
-fn with_an_added_stem_the_plain_screen_never_answers_no() {
+fn with_an_added_stem_the_plain_screen_screens_the_overlay_and_rules_out_misses() {
     let session = two_roots();
     assert!(add_stem(&session, "tak"));
-    assert_never_no(&session, false, false);
+    let answer = ask(&session, stem_request(false, false));
+    assert_eq!(
+        answer["counts"],
+        json!({"yes": 2, "no": 1, "undecided": 0}),
+        "{answer}"
+    );
+    assert_eq!(answer["rows"][0]["outcome"], "yes", "{answer}");
+    assert_eq!(answer["rows"][1]["outcome"], "yes", "{answer}");
+    assert_eq!(answer["rows"][2]["outcome"], "no", "{answer}");
+    assert_eq!(answer["rows"][2]["reason"], "shape.invalid", "{answer}");
 }
 
 #[test]
@@ -292,7 +301,7 @@ fn with_an_added_stem_a_plain_query_never_answers_no() {
 }
 
 #[test]
-fn with_an_added_stem_a_case_policy_never_answers_no() {
+fn with_an_added_stem_a_case_policy_screens_the_overlay_and_rules_out_misses() {
     let session = two_roots();
     assert!(add_stem(&session, "tak"));
     let checked = ask(
@@ -300,7 +309,16 @@ fn with_an_added_stem_a_case_policy_never_answers_no() {
         json!({"op": "check", "id": "k", "checks": [{"word": "Tak"}]}),
     );
     assert_eq!(checked["results"][0]["status"], "accepted", "{checked}");
-    assert_never_no(&session, true, false);
+    let answer = ask(&session, stem_request(true, false));
+    assert_eq!(
+        answer["counts"],
+        json!({"yes": 2, "no": 1, "undecided": 0}),
+        "{answer}"
+    );
+    assert_eq!(answer["rows"][0]["outcome"], "yes", "{answer}");
+    assert_eq!(answer["rows"][1]["outcome"], "yes", "{answer}");
+    assert_eq!(answer["rows"][2]["outcome"], "no", "{answer}");
+    assert_eq!(answer["rows"][2]["reason"], "shape.invalid", "{answer}");
     let capital = ask(&session, screen_as(&["Kat"], "written-then-lower"));
     assert_eq!(capital["rows"][0]["outcome"], "yes", "{capital}");
 }
@@ -338,14 +356,12 @@ fn import_as_kat(session: &Session, stem: &str, replaces: bool) {
 }
 
 #[test]
-fn an_override_counts_as_an_added_stem() {
+fn an_override_screens_the_replacement_stem_and_rules_out_misses() {
     let session = two_roots();
     import_as_kat(&session, "tak", true);
-    let answer = ask(&session, screen(&["tt"]));
-    assert_eq!(
-        answer["rows"][0]["reason"], "lexicon.supplied-roots",
-        "{answer}"
-    );
+    let answer = ask(&session, screen(&["tak", "tt"]));
+    assert_eq!(answer["rows"][0]["outcome"], "yes", "{answer}");
+    assert_eq!(answer["rows"][1]["outcome"], "no", "{answer}");
 }
 
 #[test]
@@ -490,12 +506,18 @@ fn sweep(part: usize) {
         sample.push(stem);
         let checked = ask(&session, checks(&sample));
         let screened = ask(&session, screen_as_all(&sample));
-        assert_eq!(
-            screened["counts"]["no"],
-            0,
-            "{}: {screened}",
-            fixture.label()
-        );
+        let screened_rows = screened["rows"].as_array().unwrap();
+        for (i, check) in checked["results"].as_array().unwrap().iter().enumerate() {
+            if check["status"] == "accepted" {
+                let row = &screened_rows[i];
+                assert!(
+                    row["outcome"] == "yes" || row["outcome"] == "undecided",
+                    "{}: accepted check {:?} got wrong screen row {row}",
+                    fixture.label(),
+                    sample[i]
+                );
+            }
+        }
         by_stem += usize::from(
             checked["results"].as_array().unwrap().last().unwrap()["status"] == "accepted",
         );

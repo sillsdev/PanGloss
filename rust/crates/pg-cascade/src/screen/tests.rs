@@ -1051,7 +1051,9 @@ mod chain {
                 | Mutation::BallDeterminiseLosesFinal
                 | Mutation::BallForwardCapIsNo
                 | Mutation::Fused(_)
-                | Mutation::IdentityAlways,
+                | Mutation::IdentityAlways
+                | Mutation::SkipExtraTop
+                | Mutation::ExtraTopUsesCoreach,
             ) => true,
         }
     }

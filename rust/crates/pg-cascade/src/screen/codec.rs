@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use super::coreach::CoReach;
 use super::table::{Table, EPS};
-use super::{Scratch, Screen, ScreenCaps, ScreenStats, WITNESS_MAX_STEPS, WITNESS_MIN_STATES};
+use super::{
+    Scratch, Screen, ScreenCaps, ScreenStats, TopMode, WITNESS_MAX_STEPS, WITNESS_MIN_STATES,
+};
 use crate::codec::{CodecError, DecodeLimits};
 use crate::layer::reduce::SET;
 use crate::layer::{LabelTable, SetArc, SetOut};
@@ -134,7 +136,11 @@ fn check_state(state: u32, state_count: usize) -> Result<(), CodecError> {
 }
 
 pub(super) fn encode_screen_into(screen: &Screen, out: &mut Vec<u8>) -> bool {
-    if screen.refusal.is_some() || !screen.marks.is_empty() || !screen.source.is_empty() {
+    if screen.refusal.is_some()
+        || !screen.marks.is_empty()
+        || !screen.source.is_empty()
+        || !screen.top_mode.is_base()
+    {
         return false;
     }
     let mut w = Writer { out };
@@ -289,6 +295,7 @@ pub(super) fn decode_screen_bytes(
         },
         ok_above: Arc::new(Vec::new()),
         coreach: Arc::new(None),
+        top_mode: TopMode::Base,
         found: false,
         cur_ok: false,
         witness_steps: 0,

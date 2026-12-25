@@ -8,7 +8,8 @@ use rustc_hash::{FxHashMap, FxHasher};
 use super::chain::{CarrierLayers, Mark};
 use super::table::Table;
 use super::{
-    Scratch, Screen, ScreenCaps, ScreenReason, ScreenStats, WITNESS_MAX_STEPS, WITNESS_MIN_STATES,
+    Scratch, Screen, ScreenCaps, ScreenReason, ScreenStats, TopMode, WITNESS_MAX_STEPS,
+    WITNESS_MIN_STATES,
 };
 use crate::layer::Layer;
 
@@ -135,6 +136,7 @@ impl Screen {
             stats: ScreenStats::default(),
             ok_above: Arc::new(Vec::new()),
             coreach: Arc::new(None),
+            top_mode: TopMode::Base,
             found: false,
             cur_ok: false,
             witness_steps: 0,

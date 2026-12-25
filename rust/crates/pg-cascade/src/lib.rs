@@ -42,7 +42,7 @@ pub use query_engine::{
 };
 pub use readout::{PinGroup, Readout, ReadoutBudget, ReadoutMode, ReadoutStop, ReadoutUsed};
 pub use screen::SCREEN_CODEC_VERSION;
-pub use screen::{pin_readout, PinReadout, PinScreen};
+pub use screen::{pin_readout, ExtraTop, PinReadout, PinScreen, SUPPLIED_TOP_MAX_BYTES};
 pub use stack::{CascadeLayers, PhonologyLayer};
 pub use trim::{GraphArc, TrimmedGraph};
 

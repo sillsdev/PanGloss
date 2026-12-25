@@ -85,6 +85,10 @@ impl LexiconSnapshot {
     pub fn overlay(&self) -> &Arc<SuppliedRootOverlay> {
         &self.overlay
     }
+    /// Active supplied root realizations in this snapshot, keyed by realization ID.
+    pub fn active_roots(&self) -> &BTreeMap<String, SuppliedRoot> {
+        &self.roots
+    }
     /// Canonical SHA-256 hex digest of the active supplied roots and overrides in this snapshot (independent of revision counters, entry IDs, glosses, and timestamps).
     pub fn active_content_hash(&self) -> &str {
         &self.active_content_hash

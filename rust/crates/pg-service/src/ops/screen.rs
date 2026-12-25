@@ -291,7 +291,22 @@ pub(crate) fn run_slot(
         stop_reason = bounds.stop_now(usize::try_from(steps).unwrap_or(usize::MAX));
         stop_reason.is_some()
     };
-    let added_stems = session.lexicon_has_roots_of(slot_idx);
+    // Capture the lexicon snapshot ONCE per request to avoid revision races.
+    let snapshot = session.lexicon_snapshot_of(slot_idx);
+    let added_stems = snapshot.is_some();
+    let supplied = if specs.is_empty() && snapshot.is_some() {
+        match screen.universe() {
+            Some(universe) => session.overlay.supplied_overlay_of(
+                slot_idx,
+                screen.grammar(),
+                universe,
+                snapshot.as_deref(),
+            ),
+            None => crate::screen::SuppliedOverlay::Fallback,
+        }
+    } else {
+        crate::screen::SuppliedOverlay::None
+    };
     let run = match request.case_policy {
         None => {
             let words: Vec<Word> = request
@@ -308,6 +323,7 @@ pub(crate) fn run_slot(
                 &words,
                 &specs,
                 added_stems,
+                &supplied,
                 1,
                 bounds.mem_bytes().map(|bytes| bytes as u64),
                 &pg_cascade::Interrupt::never(),
@@ -324,6 +340,7 @@ pub(crate) fn run_slot(
             request,
             policy,
             added_stems,
+            &supplied,
             bounds,
             screen,
             &specs,
@@ -393,6 +410,7 @@ fn run_as_check(
     request: &ScreenRequest,
     policy: CasePolicy,
     added_stems: bool,
+    supplied: &crate::screen::SuppliedOverlay,
     bounds: &Bounds,
     screen: &ScreenSession,
     specs: &[pg_foma::cascade_intersect::query::QuerySpec],
@@ -460,6 +478,7 @@ fn run_as_check(
         eval,
         specs,
         added_stems,
+        supplied,
         bounds.mem_bytes().map(|bytes| bytes as u64),
         stop,
         |mut row| {

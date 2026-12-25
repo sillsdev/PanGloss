@@ -12,6 +12,7 @@ use super::outcome::Verdict;
 use super::query_run::{run_queries, Cell, Cells, Reasons, MAX_CELL_BYTES};
 use super::query_summary::summary_json;
 use super::run::{row_of, Answer};
+use super::supplied::{SuppliedOverlay, TopGuard};
 use super::{Answerer, ScreenRow, ScreenRun, ScreenSession, StageStatus, Tally, Word};
 
 /// A word of a cased run: `word.wordform` is screened as written, and the case policy reads `nfd`.
@@ -82,6 +83,7 @@ impl ScreenSession {
         eval: CaseEval<'_>,
         specs: &[QuerySpec],
         added_stems: bool,
+        supplied: &SuppliedOverlay,
         mem_bytes: Option<u64>,
         mut stop: impl FnMut(u64) -> bool,
         mut emit: impl FnMut(ScreenRow) -> Result<(), String>,
@@ -93,6 +95,15 @@ impl ScreenSession {
         if let Some(screen) = screen.as_mut() {
             screen.begin_run(mem_bytes);
         }
+        // Plain cased runs use the supplied-root overlay; query runs keep `added_stems` until Slice 2.
+        let (mut guard, plain_added_stems) = if specs.is_empty() {
+            TopGuard::attach(screen.as_deref_mut(), supplied)
+        } else {
+            (
+                TopGuard::attach(screen.as_deref_mut(), &SuppliedOverlay::None).0,
+                added_stems,
+            )
+        };
         let mut forms: Vec<Word> = Vec::new();
         let mut answers: Vec<Answer> = Vec::new();
         // Each answered word's forms, as a range of `forms`: the written one, then the lowercase one if there is one.
@@ -106,13 +117,13 @@ impl ScreenSession {
             });
             for form in std::iter::once(word.word.clone()).chain(lower) {
                 // The first word is always finished, so a client that resends the rest makes progress.
-                if row > 0 && stop(screen.as_deref().map_or(0, |s| s.stats().steps)) {
+                if row > 0 && stop(guard.screen_ref().map_or(0, |s| s.stats().steps)) {
                     stopped = true;
                     forms.truncate(start);
                     answers.truncate(start);
                     break 'words;
                 }
-                let answer = self.answer(screen.as_deref_mut(), &form.wordform, added_stems);
+                let answer = self.answer(guard.screen_mut(), &form.wordform, plain_added_stems);
                 // Without queries a written `yes` settles the word, so its lowercase form is not screened.
                 let settled = specs.is_empty() && answer.0 == Verdict::Yes;
                 answers.push(answer);
@@ -123,6 +134,7 @@ impl ScreenSession {
             }
             spans.push(start..forms.len());
         }
+        drop(guard);
         let stats = screen.as_ref().map(|screen| screen.stats());
         drop(screen);
 

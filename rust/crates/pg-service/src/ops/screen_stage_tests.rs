@@ -192,7 +192,7 @@ fn the_stage_answers_queries_and_a_case_policy_as_the_plain_screen_does() {
 }
 
 #[test]
-fn the_stage_says_no_to_nothing_once_a_stem_is_added() {
+fn the_stage_screens_added_stems_and_keeps_ruling_out_misses() {
     let session = warm(STAGE_GRAMMAR);
     let lexicon = session.lexicon().expect("the grammar takes stems");
     let signature = lexicon.catalog().signatures()[0].id.clone();
@@ -204,9 +204,23 @@ fn the_stage_says_no_to_nothing_once_a_stem_is_added() {
     };
     lexicon.add(added).expect("the stem is added");
     let answer = settled(&session, &request(800));
-    let outcomes = vec![json!("yes"), json!("undecided"), json!("yes")];
+    // `tas` + suffix `k` (`mr0`) makes `task` valid now too.
+    let outcomes = vec![json!("yes"), json!("yes"), json!("yes")];
     assert_eq!(told(&answer), (json!("built"), outcomes));
-    assert_eq!(answer["rows"][1]["reason"], "lexicon.supplied-roots");
+    let mut check_words = vec!["tas", "task", "tasmk", "tamk"];
+    check_words.resize(800, "ta");
+    let with_added = settled(
+        &session,
+        &json!({"op": "screen", "id": "2", "words": check_words}),
+    );
+    assert_eq!(
+        with_added["build"]["templateStage"], "built",
+        "{with_added}"
+    );
+    assert_eq!(with_added["rows"][0]["outcome"], "yes", "{with_added}");
+    assert_eq!(with_added["rows"][1]["outcome"], "yes", "{with_added}");
+    assert_eq!(with_added["rows"][2]["outcome"], "no", "{with_added}");
+    assert_eq!(with_added["rows"][3]["outcome"], "no", "{with_added}");
 }
 
 #[test]

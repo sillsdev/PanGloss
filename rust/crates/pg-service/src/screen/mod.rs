@@ -31,6 +31,9 @@ mod run;
 mod run_cased;
 #[cfg(test)]
 mod runtime_tests;
+mod supplied;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod supplied_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -69,6 +72,7 @@ pub(crate) use query_run::QUERY_RUNS;
 pub use run::{ScreenRow, ScreenRun, Tally, Word};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use run_cased::CasedWord;
+pub(crate) use supplied::{compile_snapshot_top, SuppliedOverlay, SuppliedTop};
 
 /// Why the cascade could not be built: the code every wordform then carries and the text the summary keeps.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -792,6 +796,24 @@ impl ScreenSession {
     /// The per-word caps of the screen.
     pub fn caps(&self) -> ScreenCaps {
         self.caps
+    }
+
+    /// The grammar this screen was built over.
+    pub(crate) fn grammar(&self) -> &Grammar {
+        &self.grammar
+    }
+
+    /// Alphabet size of the built screen, or `None` when the screen was refused.
+    pub(crate) fn universe(&self) -> Option<u32> {
+        match &self.answerer {
+            Answerer::Screen(screen) => {
+                let s = screen
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                u32::try_from(s.universe()).ok()
+            }
+            Answerer::Refused(_) => None,
+        }
     }
 
     /// The per-word query caps of the screen.

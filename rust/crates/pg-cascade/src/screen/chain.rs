@@ -176,6 +176,10 @@ impl Screen {
             self.stats.undecided += 1;
             return Screened::Undecided(r);
         }
+        if !self.top_mode.is_base() {
+            self.stats.undecided += 1;
+            return Screened::Undecided(ScreenReason::SuppliedRoots);
+        }
         if word.iter().any(|&t| t as usize >= self.universe) {
             self.stats.undecided += 1;
             return Screened::Undecided(ScreenReason::TokenOutsideAlphabet);
