@@ -1,4 +1,4 @@
-//! Candidate stem collection, `preferredShells` / `Shape`-guided affix-sequence planning, and bounded `Morpher` synthesis.
+//! Candidate stem collection, `preferredFrames` / `Shape`-guided affix-sequence planning, and bounded `Morpher` synthesis.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -8,7 +8,7 @@ use pg_parse::{Morpher, SuppliedRoot, SynthesisBudget};
 use unicode_normalization::UnicodeNormalization;
 
 use super::prefix_index::{MatchedChain, RuleSlotMeta};
-use super::types::{PredictAffixMeta, PredictRootMeta, PreferredShell};
+use super::types::{PredictAffixMeta, PredictRootMeta, PreferredFrame};
 use crate::morpheme_stats::{LiveShape, Shape, ShapeMapper};
 
 /// One matched official or supplied stem ready for affix-sequence expansion and synthesis.
@@ -275,7 +275,7 @@ pub fn build_affix_id_lookup(
     map
 }
 
-/// Collects candidate affix sequences in surface order: `preferredShells`, `Shape::top_root_seqs`, `Shape::top_class_seqs`, then cold fallback.
+/// Collects candidate affix sequences in surface order: `preferredFrames`, `Shape::top_root_seqs`, `Shape::top_class_seqs`, then cold fallback.
 fn push_unique_seq(
     planned: &mut Vec<Vec<MRuleId>>,
     seen: &mut BTreeSet<Vec<u32>>,
@@ -298,7 +298,7 @@ fn push_unique_seq(
 /// Shared read-only planning inputs for [`plan_affix_sequences`].
 pub struct PlanContext<'a> {
     pub grammar: &'a Grammar,
-    pub preferred_shells: &'a [PreferredShell],
+    pub preferred_frames: &'a [PreferredFrame],
     pub affix_lookup: &'a HashMap<String, Vec<MRuleId>>,
     pub rule_meta: &'a HashMap<u32, RuleSlotMeta>,
     pub shape: Option<&'a Shape>,
@@ -315,17 +315,17 @@ pub fn plan_affix_sequences(
     let mut planned: Vec<Vec<MRuleId>> = Vec::new();
     let mut seen: BTreeSet<Vec<u32>> = BTreeSet::new();
 
-    // 1. Caller-supplied preferredShells (filtered by stemClass when given).
-    for shell in ctx.preferred_shells {
+    // 1. Caller-supplied preferredFrames (filtered by stemClass when given).
+    for frame in ctx.preferred_frames {
         if planned.len() >= limit {
             break;
         }
-        if let Some(sc) = shell.stem_class.as_deref() {
+        if let Some(sc) = frame.stem_class.as_deref() {
             if stem.stem_class() != Some(sc) {
                 continue;
             }
         }
-        if let Some(seq) = resolve_shell_rules(&shell.affix_ids, ctx.affix_lookup) {
+        if let Some(seq) = resolve_frame_rules(&frame.affix_ids, ctx.affix_lookup) {
             push_unique_seq(&mut planned, &mut seen, chain, limit, seq);
         }
     }
@@ -386,7 +386,7 @@ pub fn plan_affix_sequences(
     planned
 }
 
-fn resolve_shell_rules(
+fn resolve_frame_rules(
     affix_ids: &[String],
     affix_lookup: &HashMap<String, Vec<MRuleId>>,
 ) -> Option<Vec<MRuleId>> {

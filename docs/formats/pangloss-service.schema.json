@@ -6268,9 +6268,9 @@
       ],
       "type": "object"
     },
-    "PreferredShell": {
+    "PreferredFrame": {
       "additionalProperties": false,
-      "description": "Caller-supplied priority inflectional walk tried ahead of static `Shape` `top_class_seqs`.",
+      "description": "Caller-supplied priority affix frame tried ahead of static `Shape` `top_class_seqs`.",
       "properties": {
         "affixIds": {
           "description": "Ordered affix identifiers (morpheme `xml_key` or `ruleId`) in surface left-to-right order.",
@@ -6280,7 +6280,7 @@
           "type": "array"
         },
         "stemClass": {
-          "description": "Optional `sig_...` stem class limiting where this shell applies.",
+          "description": "Optional `sig_...` stem class limiting where this frame applies.",
           "type": [
             "string",
             "null"
@@ -7677,11 +7677,11 @@
                 "null"
               ]
             },
-            "preferredShells": {
+            "preferredFrames": {
               "default": null,
-              "description": "Caller-supplied priority inflectional walks tried ahead of static `Shape` `top_class_seqs`.",
+              "description": "Caller-supplied priority affix frames tried ahead of static `Shape` `top_class_seqs`.",
               "items": {
-                "$ref": "#/definitions/PreferredShell"
+                "$ref": "#/definitions/PreferredFrame"
               },
               "type": [
                 "array",

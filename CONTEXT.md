@@ -145,8 +145,20 @@ _Avoid_: Host-specific analyzer, separate tokenizer per caller
 
 **Word prediction**:
 Proposals for completing a word or for a following word, using the available language resources
-and context. Prediction is distinct from correcting a misspelled occurrence or analyzing its morphology.
+and context, optionally guided by a **Grammar constraint** and **Affix frame** hints. Prediction is
+distinct from correcting a misspelled occurrence or analyzing its morphology.
 _Avoid_: Hunspell suggestions (as a synonym), parser result
+
+**Grammar constraint**:
+The morphosyntactic and template-level set of next slots, morphemes, and valid endings permitted
+from a root, stem class, or prefix chain, before phonological verification. The engine op is
+`constrain`.
+_Avoid_: legality oracle, rule filter
+
+**Affix frame**:
+An ordered sequence of affix identities, optionally scoped to a stem class, supplied to prioritize
+which inflected forms **Word prediction** synthesizes first.
+_Avoid_: shell, inflectional walk
 
 **Writing system**:
 A language project's conventions for written text, including its configured word-forming characters.

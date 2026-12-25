@@ -4,7 +4,7 @@
 //! 1. Attested-word warm seed (`TRNG` `word_counts` + open-doc `SurfaceWordCounts`, Turkish-aware folding, optional edit-1).
 //! 2. Cached edge-affix prefix-chain index with precomputed 1–2 prefix-pair coalescence table (`twa-`, `kwe-`).
 //! 3. Forward root prefix-trie walk (official `RootAllomorphIndex` + `SuppliedRootOverlay`, exact or edit-1 with reserved quota).
-//! 4. `preferredShells` / `Shape`-guided bounded `Morpher` synthesis + `costTable`-weighted edit verification + `score_predict`.
+//! 4. `preferredFrames` / `Shape`-guided bounded `Morpher` synthesis + `costTable`-weighted edit verification + `score_predict`.
 
 mod coalesce;
 mod fuzzy;
@@ -47,7 +47,7 @@ use synthesize::{
 pub use types::{
     describe, PredictAffixMeta, PredictAltReading, PredictAnswer, PredictBranchMorpheme,
     PredictCandidate, PredictCounts, PredictKind, PredictPrefixBranch, PredictRequest,
-    PredictRootMeta, PredictRootRef, PredictSource, PredictSources, PredictStats, PreferredShell,
+    PredictRootMeta, PredictRootRef, PredictSource, PredictSources, PredictStats, PreferredFrame,
     SuggestWeightsOverride, CAP_MAX_CANDIDATES, CAP_MAX_STEMS, CAP_MAX_SYNTHESIZED,
     DEFAULT_MAX_CANDIDATES, DEFAULT_MAX_STEMS, DEFAULT_MAX_SYNTHESIZED,
 };
@@ -56,8 +56,8 @@ pub use types::{
 const BASE_MODEL_COST_UNITS: u64 = 10 * UNIT;
 /// Base penalty added to edit-1 candidates so exact/prefix (`edits == 0`) candidates always rank first.
 const EDIT_1_PENALTY_UNITS: u64 = 5 * UNIT;
-/// Priority boost applied per `preferredShells` match so caller hints outrank static order on ties.
-const PREFERRED_SHELL_DISCOUNT_UNITS: u64 = 2 * UNIT;
+/// Priority boost applied per `preferredFrames` match so caller hints outrank static order on ties.
+const PREFERRED_FRAME_DISCOUNT_UNITS: u64 = 2 * UNIT;
 /// Slight cost discount for exact prefix matches vs strict extensions.
 const EXACT_MATCH_DISCOUNT_UNITS: u64 = UNIT / 2;
 
@@ -424,7 +424,7 @@ pub(crate) fn run_slot(
         .enumerate()
         .map(|(i, s)| (s.as_str(), i))
         .collect();
-    let preferred_shells = request.preferred_shells.as_deref().unwrap_or(&[]);
+    let preferred_frames = request.preferred_frames.as_deref().unwrap_or(&[]);
 
     // Resolve explicit single-root constraint before doing trie work.
     let explicit_root = match request.root.as_ref() {
@@ -892,7 +892,7 @@ pub(crate) fn run_slot(
         }
     }
 
-    // `preferredShells` / `Shape`-guided bounded synthesis + `score_predict`.
+    // `preferredFrames` / `Shape`-guided bounded synthesis + `score_predict`.
     let budget_work = bounds.work_or(200_000);
     let budget_timeout = bounds
         .remaining_time()
@@ -913,7 +913,7 @@ pub(crate) fn run_slot(
 
     let plan_ctx = PlanContext {
         grammar,
-        preferred_shells,
+        preferred_frames,
         affix_lookup,
         rule_meta,
         shape,
@@ -938,13 +938,14 @@ pub(crate) fn run_slot(
             let surfaces = synthesize_sequence(grammar, morpher, stem, seq, rule_meta, &budget);
             let synth_analysis = build_synth_analysis(grammar, stem, seq, rule_meta);
             let synth_readings = std::slice::from_ref(&synth_analysis);
-            let is_preferred = !preferred_shells.is_empty()
-                && preferred_shells.iter().any(|sh| {
-                    sh.stem_class
+            let is_preferred = !preferred_frames.is_empty()
+                && preferred_frames.iter().any(|frame| {
+                    frame
+                        .stem_class
                         .as_deref()
                         .is_none_or(|sc| stem.stem_class() == Some(sc))
-                        && sh.affix_ids.len() == seq.len()
-                        && sh.affix_ids.iter().zip(seq).all(|(id, r)| {
+                        && frame.affix_ids.len() == seq.len()
+                        && frame.affix_ids.iter().zip(seq).all(|(id, r)| {
                             rule_meta
                                 .get(&r.0)
                                 .is_some_and(|m| m.id == *id || m.rule_id == *id)
@@ -987,7 +988,7 @@ pub(crate) fn run_slot(
                         0
                     });
                 if is_preferred {
-                    model_cost = model_cost.saturating_sub(PREFERRED_SHELL_DISCOUNT_UNITS);
+                    model_cost = model_cost.saturating_sub(PREFERRED_FRAME_DISCOUNT_UNITS);
                 }
                 if kind == PredictKind::Exact {
                     model_cost = model_cost.saturating_sub(EXACT_MATCH_DISCOUNT_UNITS);

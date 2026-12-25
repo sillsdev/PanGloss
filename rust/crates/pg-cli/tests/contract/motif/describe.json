@@ -2839,7 +2839,7 @@
                   "bad_request",
                   "internal"
                 ],
-                "notes": "Read-only live prefix (maxEdits 0 or 1 with optional costTable) and single-root paradigm prediction backed by root tries, edge-affix prefix chains with precomputed prefix-pair coalescence, Training::Shape, TRNG word_counts, open-doc SurfaceWordCounts, and optional preferredShells/preferredClasses.",
+                "notes": "Read-only live prefix (maxEdits 0 or 1 with optional costTable) and single-root paradigm prediction backed by root tries, edge-affix prefix chains with precomputed prefix-pair coalescence, Training::Shape, TRNG word_counts, open-doc SurfaceWordCounts, and optional preferredFrames/preferredClasses.",
                 "readOnly": true,
                 "request": [
                   "prefix",
@@ -2853,7 +2853,7 @@
                   "includeSupplied",
                   "includeMetadata",
                   "includePrefixBranches",
-                  "preferredShells",
+                  "preferredFrames",
                   "preferredClasses",
                   "costTable",
                   "language",
