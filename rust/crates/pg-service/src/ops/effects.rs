@@ -12,9 +12,7 @@ use pg_grammar::model::{
     AffixAllomorphDef, AllomorphId, Grammar, LexEntryId, MRuleId, OutputAction, PRuleId, Pattern,
     PhonRuleDef, TableId,
 };
-use pg_parse::source_identity::{
-    resolve_authored_morpheme, ResolvedMorphemeOwner, SourceIdentityError,
-};
+use pg_parse::source_identity::{ResolvedMorphemeOwner, SourceIdentityError};
 use pg_rules::pattern_match::{
     compile_match_as_engine, compile_straddle, has_edge_marker, has_underspecified_segment,
     segment_byte_spans, segment_count, CompiledMatch, StraddleProbes,
@@ -135,12 +133,6 @@ const REASONS: [&str; 12] = [
     NO_LHS_MATCH,
 ];
 const ALLOMORPH_FIELDS: [&str; 4] = ["allomorphId", "form", "segments", "formPartial"];
-const MSA_CLASSES: [FwClass; 4] = [
-    FwClass::MoStemMsa,
-    FwClass::MoInflAffMsa,
-    FwClass::MoDerivAffMsa,
-    FwClass::MoUnclassifiedAffixMsa,
-];
 
 /// The `interfaces.serveOps.effects` capability object; derived from the same constants the handler uses.
 pub fn describe() -> Value {
@@ -300,44 +292,23 @@ struct Morpheme {
 }
 
 fn resolve(g: &Grammar, entry: &str, msa: &str) -> Result<Morpheme, ErrorBody> {
-    let mut hits = Vec::new();
-    let mut ambiguous = false;
-    let mut unavailable = false;
-    let mut unknown_entry = false;
-    for class in MSA_CLASSES {
-        match resolve_authored_morpheme(g, entry, msa, class) {
-            Ok(found) => hits.push(Morpheme {
-                owner: found.owner,
-                class,
-            }),
-            Err(SourceIdentityError::AmbiguousIdentity) => ambiguous = true,
-            Err(
-                SourceIdentityError::EmptyLexicon
-                | SourceIdentityError::AuthoredIdentityUnavailable,
-            ) => unavailable = true,
-            Err(SourceIdentityError::UnknownEntry) => unknown_entry = true,
-            Err(_) => {}
-        }
-    }
-    if unavailable {
-        return Err(ErrorBody::new(
+    match generate::request::resolve_authored_morpheme_any_class(g, entry, msa) {
+        Ok((owner, class)) => Ok(Morpheme { owner, class }),
+        Err(
+            SourceIdentityError::EmptyLexicon | SourceIdentityError::AuthoredIdentityUnavailable,
+        ) => Err(ErrorBody::new(
             ErrorCode::AuthoredIdentityUnavailable,
             "the project carries no authored FieldWorks identity",
-        ));
-    }
-    if ambiguous || hits.len() > 1 {
-        return Err(ErrorBody::new(
+        )),
+        Err(SourceIdentityError::AmbiguousIdentity) => Err(ErrorBody::new(
             ErrorCode::AmbiguousIdentity,
             format!("entry {entry} and MSA {msa} address more than one compiled morpheme"),
-        ));
-    }
-    match hits.pop() {
-        Some(m) => Ok(m),
-        None if unknown_entry => Err(ErrorBody::new(
+        )),
+        Err(SourceIdentityError::UnknownEntry) => Err(ErrorBody::new(
             ErrorCode::UnknownMorpheme,
             format!("no entry {entry}"),
         )),
-        None => Err(ErrorBody::new(
+        Err(_) => Err(ErrorBody::new(
             ErrorCode::UnknownMorpheme,
             format!("no morpheme with entry {entry} and MSA {msa}"),
         )),

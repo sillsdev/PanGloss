@@ -851,4 +851,121 @@ mod tests {
             assert!(SPAN_REASONS.contains(&code));
         }
     }
+
+    fn load_kat_fixture() -> std::sync::Arc<Grammar> {
+        const FWDATA: &str =
+            include_str!("../../../../../docs/divergences/evidence/071/kat-fixture-with-k.fwdata");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kat.fwdata");
+        std::fs::write(&path, FWDATA).unwrap();
+        pg_load::load(
+            pg_load::Source::Path(&path),
+            &pg_load::LoadOptions::default(),
+        )
+        .expect("kat fixture loads")
+        .grammar
+    }
+
+    #[test]
+    fn generate_omitted_msa_class_matches_explicit_and_errors_cleanly() {
+        let grammar = load_kat_fixture();
+        let root_entry = "00000000-0000-0000-0000-000000000040";
+        let root_msa = "00000000-0000-0000-0000-000000000042";
+        let affix_entry = "00000000-0000-0000-0000-000000000050";
+        let affix_msa = "00000000-0000-0000-0000-000000000052";
+        let missing_guid = "00000000-0000-0000-0000-000000009999";
+
+        let explicit = crate::ops::test_support_ask::ask(
+            &grammar,
+            DEFAULT_GENERATION_WORK_CAP,
+            "generate",
+            &json!({
+                "request": {
+                    "schemaVersion": 1,
+                    "root": {"entryGuid": root_entry, "msaGuid": root_msa, "msaClass": "MoStemMsa"},
+                    "morphemes": [{"entryGuid": affix_entry, "msaGuid": affix_msa, "msaClass": "MoInflAffMsa"}],
+                }
+            }),
+        );
+        let omitted = crate::ops::test_support_ask::ask(
+            &grammar,
+            DEFAULT_GENERATION_WORK_CAP,
+            "generate",
+            &json!({
+                "request": {
+                    "schemaVersion": 1,
+                    "root": {"entryGuid": root_entry, "msaGuid": root_msa},
+                    "morphemes": [{"entryGuid": affix_entry, "msaGuid": affix_msa}],
+                }
+            }),
+        );
+        assert_eq!(explicit["type"], "result", "{explicit}");
+        assert_eq!(omitted, explicit);
+
+        let unknown_msa = crate::ops::test_support_ask::ask(
+            &grammar,
+            DEFAULT_GENERATION_WORK_CAP,
+            "generate",
+            &json!({
+                "request": {
+                    "schemaVersion": 1,
+                    "root": {"entryGuid": root_entry, "msaGuid": missing_guid},
+                    "morphemes": [],
+                }
+            }),
+        );
+        assert_eq!(unknown_msa["type"], "error", "{unknown_msa}");
+        assert_eq!(unknown_msa["code"], "unknown_msa", "{unknown_msa}");
+
+        let unknown_entry = crate::ops::test_support_ask::ask(
+            &grammar,
+            DEFAULT_GENERATION_WORK_CAP,
+            "generate",
+            &json!({
+                "request": {
+                    "schemaVersion": 1,
+                    "root": {"entryGuid": missing_guid, "msaGuid": root_msa},
+                    "morphemes": [],
+                }
+            }),
+        );
+        assert_eq!(unknown_entry["type"], "error", "{unknown_entry}");
+        assert_eq!(unknown_entry["code"], "unknown_entry", "{unknown_entry}");
+
+        let not_owned = crate::ops::test_support_ask::ask(
+            &grammar,
+            DEFAULT_GENERATION_WORK_CAP,
+            "generate",
+            &json!({
+                "request": {
+                    "schemaVersion": 1,
+                    "root": {"entryGuid": root_entry, "msaGuid": affix_msa},
+                    "morphemes": [],
+                }
+            }),
+        );
+        assert_eq!(not_owned["type"], "error", "{not_owned}");
+        assert_eq!(not_owned["code"], "msa_not_owned_by_entry", "{not_owned}");
+
+        let affix_as_root = crate::ops::test_support_ask::ask(
+            &grammar,
+            DEFAULT_GENERATION_WORK_CAP,
+            "generate",
+            &json!({
+                "request": {
+                    "schemaVersion": 1,
+                    "root": {"entryGuid": affix_entry, "msaGuid": affix_msa},
+                    "morphemes": [],
+                }
+            }),
+        );
+        assert_eq!(affix_as_root["type"], "error", "{affix_as_root}");
+        assert_eq!(affix_as_root["code"], "bad_request", "{affix_as_root}");
+        assert!(
+            affix_as_root["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("WrongRootMsaClass") && m.contains("MoInflAffMsa")),
+            "{affix_as_root}"
+        );
+    }
 }

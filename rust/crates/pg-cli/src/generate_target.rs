@@ -411,7 +411,7 @@ fn run(
                 root: ValidatedMorphemeRef {
                     entry_guid: target.entry.clone(),
                     msa_guid: msa.clone(),
-                    msa_class: FwClass::MoStemMsa,
+                    msa_class: Some(FwClass::MoStemMsa),
                     form_guid: None,
                 },
                 morphemes: combo.refs.clone(),

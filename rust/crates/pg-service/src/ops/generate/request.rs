@@ -158,7 +158,8 @@ struct GenerateRequestV1 {
 struct AuthoredMorphemeRef {
     entry_guid: String,
     msa_guid: String,
-    msa_class: AuthoredMsaClass,
+    #[serde(default)]
+    msa_class: Option<AuthoredMsaClass>,
     #[serde(default)]
     form_guid: Option<String>,
 }
@@ -213,11 +214,59 @@ impl<'de> serde::Deserialize<'de> for AuthoredMsaClass {
     }
 }
 
+/// The four FieldWorks MSA classes accepted for authored entry/MSA resolution.
+pub const SUPPORTED_MSA_CLASSES: [FwClass; 4] = [
+    FwClass::MoStemMsa,
+    FwClass::MoInflAffMsa,
+    FwClass::MoDerivAffMsa,
+    FwClass::MoUnclassifiedAffixMsa,
+];
+
+/// Resolves an authored `(entry_guid, msa_guid)` across all four supported MSA classes,
+/// returning the unique compiled owner and its [`FwClass`].
+pub fn resolve_authored_morpheme_any_class(
+    grammar: &Grammar,
+    entry_guid: &str,
+    msa_guid: &str,
+) -> Result<(ResolvedMorphemeOwner, FwClass), SourceIdentityError> {
+    let mut hits = Vec::new();
+    let mut ambiguous = false;
+    let mut unavailable = false;
+    let mut unknown_entry = false;
+    let mut not_owned = false;
+    for class in SUPPORTED_MSA_CLASSES {
+        match resolve_authored_morpheme(grammar, entry_guid, msa_guid, class) {
+            Ok(found) => hits.push((found.owner, class)),
+            Err(SourceIdentityError::AmbiguousIdentity) => ambiguous = true,
+            Err(SourceIdentityError::EmptyLexicon) => {
+                return Err(SourceIdentityError::EmptyLexicon);
+            }
+            Err(SourceIdentityError::AuthoredIdentityUnavailable) => unavailable = true,
+            Err(SourceIdentityError::UnknownEntry) => unknown_entry = true,
+            Err(SourceIdentityError::MsaNotOwnedByEntry) => not_owned = true,
+            Err(SourceIdentityError::UnknownMsa | SourceIdentityError::UnsupportedMsaClass) => {}
+        }
+    }
+    if unavailable {
+        return Err(SourceIdentityError::AuthoredIdentityUnavailable);
+    }
+    if ambiguous || hits.len() > 1 {
+        return Err(SourceIdentityError::AmbiguousIdentity);
+    }
+    match hits.pop() {
+        Some(hit) => Ok(hit),
+        None if unknown_entry => Err(SourceIdentityError::UnknownEntry),
+        None if not_owned => Err(SourceIdentityError::MsaNotOwnedByEntry),
+        None => Err(SourceIdentityError::UnknownMsa),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedMorphemeRef {
     pub entry_guid: String,
     pub msa_guid: String,
-    pub msa_class: FwClass,
+    /// When absent, the server resolves the MSA class from the compiled grammar (matching `effects`).
+    pub msa_class: Option<FwClass>,
     /// The MoForm GUID the request forces, when it gave one.
     pub form_guid: Option<String>,
 }
@@ -254,10 +303,12 @@ pub fn parse_request_json(bytes: &[u8]) -> Result<ValidatedGenerateRequest, Gene
         .enumerate()
         .map(|(index, item)| validate_morpheme_ref(item, &format!("morphemes[{index}]")))
         .collect::<Result<Vec<_>, _>>()?;
-    if root.msa_class != FwClass::MoStemMsa {
-        return Err(GenerateRequestError::WrongRootMsaClass {
-            found: format_msa_class(root.msa_class),
-        });
+    if let Some(root_class) = root.msa_class {
+        if root_class != FwClass::MoStemMsa {
+            return Err(GenerateRequestError::WrongRootMsaClass {
+                found: format_msa_class(root_class),
+            });
+        }
     }
 
     Ok(ValidatedGenerateRequest { root, morphemes })
@@ -277,11 +328,17 @@ fn validate_morpheme_ref(
     item: AuthoredMorphemeRef,
     path: &str,
 ) -> Result<ValidatedMorphemeRef, GenerateRequestError> {
-    let Some(msa_class) = item.msa_class.class() else {
-        return Err(GenerateRequestError::UnsupportedMsaClass {
-            path: path.into(),
-            found: item.msa_class.wire_name().into(),
-        });
+    let msa_class = match item.msa_class {
+        Some(class) => {
+            let Some(resolved) = class.class() else {
+                return Err(GenerateRequestError::UnsupportedMsaClass {
+                    path: path.into(),
+                    found: class.wire_name().into(),
+                });
+            };
+            Some(resolved)
+        }
+        None => None,
     };
     for (field, value) in [("entryGuid", &item.entry_guid), ("msaGuid", &item.msa_guid)] {
         if !is_canonical_guid(value) {
@@ -387,13 +444,34 @@ pub fn resolve_request(
     grammar: &Grammar,
     request: &ValidatedGenerateRequest,
 ) -> Result<ResolvedRequest, GenerateRequestError> {
-    let root = resolve_fw_entry_msa(
-        grammar,
-        &request.root.entry_guid,
-        &request.root.msa_guid,
-        request.root.msa_class,
-    )
-    .map_err(|error| map_identity_error(error, &request.root))?;
+    let root = match request.root.msa_class {
+        Some(msa_class) => resolve_fw_entry_msa(
+            grammar,
+            &request.root.entry_guid,
+            &request.root.msa_guid,
+            msa_class,
+        )
+        .map_err(|error| map_identity_error(error, &request.root))?,
+        None => {
+            if grammar.entries.is_empty() {
+                return Err(GenerateRequestError::AuthoredIdentityUnavailable);
+            }
+            match resolve_authored_morpheme_any_class(
+                grammar,
+                &request.root.entry_guid,
+                &request.root.msa_guid,
+            )
+            .map_err(|error| map_identity_error(error, &request.root))?
+            {
+                (ResolvedMorphemeOwner::LexicalEntry(entry), FwClass::MoStemMsa) => entry,
+                (_, class) => {
+                    return Err(GenerateRequestError::WrongRootMsaClass {
+                        found: format_msa_class(class),
+                    });
+                }
+            }
+        }
+    };
     let mut filter = AllomorphFilter::default();
     if let Some(form_guid) = request.root.form_guid.as_deref() {
         filter.root = Some(allomorphs_of_form(
@@ -405,11 +483,17 @@ pub fn resolve_request(
     }
     let mut others = Vec::with_capacity(request.morphemes.len());
     for (index, item) in request.morphemes.iter().enumerate() {
-        let resolved =
-            resolve_authored_morpheme(grammar, &item.entry_guid, &item.msa_guid, item.msa_class)
-                .map_err(|error| map_identity_error(error, item))?;
+        let owner = match item.msa_class {
+            Some(msa_class) => {
+                resolve_authored_morpheme(grammar, &item.entry_guid, &item.msa_guid, msa_class)
+                    .map(|found| found.owner)
+            }
+            None => resolve_authored_morpheme_any_class(grammar, &item.entry_guid, &item.msa_guid)
+                .map(|(owner, _)| owner),
+        }
+        .map_err(|error| map_identity_error(error, item))?;
         let path = format!("morphemes[{index}].formGuid");
-        let forms = match (&resolved.owner, item.form_guid.as_deref()) {
+        let forms = match (&owner, item.form_guid.as_deref()) {
             (_, None) => None,
             (ResolvedMorphemeOwner::LexicalEntry(entry), Some(guid)) => {
                 Some(allomorphs_of_form(grammar, *entry, guid, &path)?)
@@ -422,7 +506,7 @@ pub fn resolve_request(
             }
         };
         filter.others.push(forms);
-        others.push(match resolved.owner {
+        others.push(match owner {
             ResolvedMorphemeOwner::LexicalEntry(entry) => GenMorpheme::NonHead(entry),
             ResolvedMorphemeOwner::MorphologicalRule(rule) => GenMorpheme::Rule(rule),
         });
@@ -486,7 +570,10 @@ fn map_identity_error(
         },
         SourceIdentityError::UnsupportedMsaClass => GenerateRequestError::UnsupportedMsaClass {
             path: "request".into(),
-            found: format_msa_class(item.msa_class),
+            found: item
+                .msa_class
+                .map(format_msa_class)
+                .unwrap_or_else(|| "unknown".into()),
         },
     }
 }
@@ -587,5 +674,21 @@ mod tests {
                 limit: MAX_GENERATE_REQUEST_MORPHEMES
             })
         );
+    }
+
+    #[test]
+    fn generate_request_accepts_omitted_or_null_msa_class() {
+        let omitted = format!(
+            r#"{{"schemaVersion":1,"root":{{"entryGuid":"{ENTRY}","msaGuid":"{MSA}"}},"morphemes":[{{"entryGuid":"{ENTRY}","msaGuid":"{MSA}"}}]}}"#
+        );
+        let parsed = parse_request_json(omitted.as_bytes()).expect("omitted msaClass parses");
+        assert_eq!(parsed.root.msa_class, None);
+        assert_eq!(parsed.morphemes[0].msa_class, None);
+
+        let null_class = format!(
+            r#"{{"schemaVersion":1,"root":{{"entryGuid":"{ENTRY}","msaGuid":"{MSA}","msaClass":null}},"morphemes":[]}}"#
+        );
+        let parsed = parse_request_json(null_class.as_bytes()).expect("null msaClass parses");
+        assert_eq!(parsed.root.msa_class, None);
     }
 }
