@@ -302,9 +302,19 @@ impl SuggestWeights {
         self.frequency.units_per_nat > 0.0
     }
 
-    /// Whether an open document's live counts participate in ranking.
-    pub(crate) fn uses_document(&self) -> bool {
+    /// Whether an open document's live word-shape counts participate in ranking.
+    pub(crate) fn uses_word_shape_document(&self) -> bool {
         self.frequency.units_per_nat > 0.0 && self.frequency.document_weight > 0.0
+    }
+
+    /// Whether an open document's raw surface-word counts participate in ranking.
+    pub(crate) fn uses_doc_word_counts(&self) -> bool {
+        self.frequency.doc_word_weight.is_finite() && self.frequency.doc_word_weight > 0.0
+    }
+
+    /// Whether an open document's live counts (word-shape or surface-word) participate in ranking.
+    pub(crate) fn uses_document(&self) -> bool {
+        self.uses_word_shape_document() || self.uses_doc_word_counts()
     }
 }
 
@@ -354,15 +364,32 @@ impl Weights {
         }
     }
 
-    /// Whether any file this `Weights` can pick uses open-document counts.
-    pub(crate) fn any_uses_document(&self) -> bool {
+    /// Whether any file this `Weights` can pick uses open-document word-shape counts.
+    pub(crate) fn any_uses_word_shape_document(&self) -> bool {
         match self {
-            Self::Host(own) => own.uses_document(),
+            Self::Host(own) => own.uses_word_shape_document(),
             Self::Shipped => {
-                SuggestWeights::default_weights().uses_document()
-                    || shipped().iter().any(|w| w.uses_document())
+                SuggestWeights::default_weights().uses_word_shape_document()
+                    || shipped().iter().any(|w| w.uses_word_shape_document())
             }
         }
+    }
+
+    /// Whether any file this `Weights` can pick uses open-document raw surface-word counts.
+    pub(crate) fn any_uses_doc_word_counts(&self) -> bool {
+        match self {
+            Self::Host(own) => own.uses_doc_word_counts(),
+            Self::Shipped => {
+                SuggestWeights::default_weights().uses_doc_word_counts()
+                    || shipped().iter().any(|w| w.uses_doc_word_counts())
+            }
+        }
+    }
+
+    /// Whether any file this `Weights` can pick uses open-document counts.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn any_uses_document(&self) -> bool {
+        self.any_uses_word_shape_document() || self.any_uses_doc_word_counts()
     }
 
     /// What the cache key holds: a host's file by its identity, the shipped set by the identity of every file in it, so a build that ships other numbers does not answer from an older one's cache.

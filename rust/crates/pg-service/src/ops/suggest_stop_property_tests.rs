@@ -215,10 +215,40 @@ fn stopping_at_max_gives_the_answer_of_a_search_that_cannot_stop() {
         } else {
             ask(&session, "morphemeStats", json!({"clear": true}));
         }
+        let doc_counted = rng.next().is_multiple_of(2);
+        let doc_id = if doc_counted {
+            let hi = *["1", "50", "500", "5000"][(rng.next() % 4) as usize]
+                .parse::<u32>()
+                .as_ref()
+                .unwrap();
+            let mut doc_words: Vec<&str> = vec!["dada"; hi as usize];
+            doc_words.push("da");
+            let res = ask(
+                &session,
+                "documentStats",
+                json!({
+                    "documentId": "prop-doc",
+                    "replace": doc_words.join(" "),
+                    "maxChecks": 0,
+                }),
+            );
+            assert_eq!(res["type"], "result", "{res}");
+            Some("prop-doc")
+        } else {
+            ask(
+                &session,
+                "documentStats",
+                json!({"documentId": "prop-doc", "close": true}),
+            );
+            None
+        };
         for word in ["dax", "dadax", "dxda", "xada", "ada"] {
             for max in [1u64, 2] {
                 let mut request =
                     json!({"word": word, "maxSuggestions": max, "suggestWeights": file});
+                if let Some(id) = doc_id {
+                    request["documentId"] = json!(id);
+                }
                 if costed {
                     request["costTable"] = table(&mut rng);
                 }
@@ -229,9 +259,9 @@ fn stopping_at_max_gives_the_answer_of_a_search_that_cannot_stop() {
                 assert_eq!(
                     suggestions(&stops),
                     suggestions(&never),
-                    "seed {seed}, counts {counted}, request {request}\nstops {stops}\nnever {never}\nweights:\n{file}"
+                    "seed {seed}, counts {counted}, doc_counts {doc_counted}, request {request}\nstops {stops}\nnever {never}\nweights:\n{file}"
                 );
-                if counted {
+                if counted || doc_counted {
                     let edits: Vec<u64> = stops["results"][0]["suggestions"]
                         .as_array()
                         .into_iter()

@@ -13,6 +13,7 @@ use super::document::{MorphemeStats, Totals};
 use super::inventory::Inventory;
 use super::shape::{Shape, ShapeCounts};
 use super::training::LiveShape;
+use crate::ranking::SurfaceWordCounts;
 use crate::{Bounds, CancelToken, Session, StopReason};
 
 /// Fixed per-entry overhead in [`DocumentCounts::words`] (`HashMap` bucket + `Box<str>` heap header).
@@ -311,6 +312,8 @@ pub struct DocumentCounts {
     id_len: usize,
     words: HashMap<Box<str>, Entry>,
     words_bytes: usize,
+    word_version: u64,
+    cached_word_counts: Option<(u64, Arc<SurfaceWordCounts>)>,
     shape: ShapeCounts,
     totals: Totals,
     revision: Revision,
@@ -327,6 +330,8 @@ impl DocumentCounts {
             id_len: doc_id.len(),
             words: HashMap::new(),
             words_bytes: 0,
+            word_version: 0,
+            cached_word_counts: None,
             shape: ShapeCounts::new(),
             totals: Totals::default(),
             revision,
@@ -335,6 +340,41 @@ impl DocumentCounts {
             uncounted_types: 0,
             uncounted_tokens: 0,
         }
+    }
+
+    fn bump_word_version(&mut self) {
+        self.word_version = self.word_version.wrapping_add(1);
+        self.cached_word_counts = None;
+    }
+
+    /// Lazily builds and caches the NFC surface-word count snapshot for the current `word_version` (`None` when empty).
+    pub(super) fn word_counts_snapshot(&mut self) -> Option<Arc<SurfaceWordCounts>> {
+        if self.words.is_empty() {
+            self.cached_word_counts = None;
+            return None;
+        }
+        if let Some((version, cached)) = &self.cached_word_counts {
+            if *version == self.word_version {
+                return Some(Arc::clone(cached));
+            }
+        }
+        let built = Arc::new(SurfaceWordCounts::from_entries(
+            self.words.iter().map(|(w, e)| (w.as_ref(), e.occurrences)),
+        ));
+        self.cached_word_counts = Some((self.word_version, Arc::clone(&built)));
+        Some(built)
+    }
+
+    /// Monotonic version incremented only when `words` surface-word occurrences change (never on parsing steps).
+    #[cfg(test)]
+    pub(crate) fn word_version(&self) -> u64 {
+        self.word_version
+    }
+
+    /// True when the lazy [`SurfaceWordCounts`] snapshot is currently materialized.
+    #[cfg(test)]
+    pub(crate) fn has_cached_word_counts(&self) -> bool {
+        self.cached_word_counts.is_some()
     }
 
     /// Tracked upper-bound memory bytes held for this document.
@@ -423,6 +463,11 @@ impl DocumentCounts {
     }
 
     fn reset_to_revision(&mut self, revision: Revision) {
+        if !self.words.is_empty() {
+            self.bump_word_version();
+        } else {
+            self.cached_word_counts = None;
+        }
         self.words.clear();
         self.words.shrink_to_fit();
         self.words_bytes = 0;
@@ -463,6 +508,9 @@ impl DocumentCounts {
             .checked_add(count)
             .ok_or_else(|| LiveError::Overflow(format!("word {word:?} occurrences overflowed")))?;
         self.totals.tokens += u64::from(count);
+        if count > 0 {
+            self.bump_word_version();
+        }
         Ok(true)
     }
 
@@ -475,12 +523,16 @@ impl DocumentCounts {
         if count < entry.occurrences {
             entry.occurrences -= count;
             self.totals.tokens -= u64::from(count);
+            if count > 0 {
+                self.bump_word_version();
+            }
             return Ok(());
         }
         let removed = self.words.remove(word).expect("word existed");
         self.words_bytes -= entry_bytes(word, &removed.record);
         self.totals.tokens -= u64::from(removed.occurrences);
         self.totals.types -= 1;
+        self.bump_word_version();
         match removed.record {
             Record::Pending => {
                 self.pending_types -= 1;
@@ -545,6 +597,7 @@ impl DocumentCounts {
                 record,
             },
         );
+        self.bump_word_version();
     }
 
     fn resolve_pending_within_cap(
@@ -574,6 +627,7 @@ impl DocumentCounts {
             self.pending_types -= 1;
             self.uncounted_types += 1;
             self.uncounted_tokens += u64::from(removed.occurrences);
+            self.bump_word_version();
             if self.pending_types == 0 {
                 self.recount = false;
             }
@@ -601,6 +655,16 @@ impl DocumentCounts {
         let entry = self.words.get_mut(word).expect("pending word existed");
         entry.record = record;
     }
+}
+
+/// Ranking snapshot read from an open document for one `suggest` request.
+pub(crate) struct RankSnapshot {
+    pub(crate) slot_idx: usize,
+    pub(crate) coverage: CoverageState,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) word_version: u64,
+    pub(crate) live_shape: Option<LiveShape>,
+    pub(crate) word_counts: Option<Arc<SurfaceWordCounts>>,
 }
 
 /// Per-session container of live counted documents under a shared memory and document cap.
@@ -764,39 +828,62 @@ impl Documents {
         Ok(doc.to_morpheme_stats(&inventory))
     }
 
-    /// Reads an open document's coverage state (`Partial` if its revision lags behind the session) and optionally builds a compiled v2 `LiveShape` when it has parsed tokens.
+    /// Reads an open document's coverage state (`Partial` if its revision lags behind the session) and optionally builds a compiled v2 `LiveShape` (when parsed tokens exist) and/or a cached `SurfaceWordCounts` snapshot (works even when `maxChecks: 0`).
     pub(crate) fn rank_snapshot(
         &mut self,
         doc_id: &str,
         session: &Session,
-        build_shape: bool,
-    ) -> Result<(usize, CoverageState, Option<LiveShape>), LiveError> {
-        let Some(doc) = self.docs.get(doc_id) else {
-            return Err(LiveError::UnknownDocument {
+        want_word_shape: bool,
+        want_word_counts: bool,
+    ) -> Result<RankSnapshot, LiveError> {
+        let current_rev = session.lexicon_revision_of(
+            self.docs
+                .get(doc_id)
+                .ok_or_else(|| LiveError::UnknownDocument {
+                    doc_id: doc_id.to_string(),
+                })?
+                .slot_idx,
+        );
+        let doc = self
+            .docs
+            .get_mut(doc_id)
+            .ok_or_else(|| LiveError::UnknownDocument {
                 doc_id: doc_id.to_string(),
-            });
-        };
+            })?;
         let slot_idx = doc.slot_idx;
-        let coverage = if doc.revision() != &session.lexicon_revision_of(slot_idx)
-            || doc.coverage().state == CoverageState::Partial
-        {
-            CoverageState::Partial
+        let word_version = doc.word_version;
+        let coverage =
+            if doc.revision() != &current_rev || doc.coverage().state == CoverageState::Partial {
+                CoverageState::Partial
+            } else {
+                CoverageState::Complete
+            };
+        let word_counts = if want_word_counts {
+            doc.word_counts_snapshot()
         } else {
-            CoverageState::Complete
+            None
         };
         let has_parsed = doc.shape.single_readings() > 0 || doc.shape.compound_readings() > 0;
-        if !build_shape || !has_parsed {
-            return Ok((slot_idx, coverage, None));
+        if !want_word_shape || !has_parsed {
+            return Ok(RankSnapshot {
+                slot_idx,
+                coverage,
+                word_version,
+                live_shape: None,
+                word_counts,
+            });
         }
         let inventory = self.inventory(session, slot_idx)?;
         let doc = self.docs.get(doc_id).expect("doc existed");
         let shape = Shape::new(&doc.shape, inventory.shape.lexicon.clone())
             .map_err(|e| LiveError::Inventory(e.to_string()))?;
-        Ok((
+        Ok(RankSnapshot {
             slot_idx,
             coverage,
-            Some(LiveShape::new(&inventory.shape, shape)),
-        ))
+            word_version,
+            live_shape: Some(LiveShape::new(&inventory.shape, shape)),
+            word_counts,
+        })
     }
 
     /// Validates `doc_id` and optionally returns per-class probabilities `P_doc(class)` when the document has parsed tokens.

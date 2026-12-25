@@ -129,10 +129,14 @@ impl WeightedLinearScorer {
         w.is_finite() && w > 0.0
     }
 
+    /// True when open-document word-shape counts participate in scoring.
+    pub(crate) fn uses_word_shape_document(&self) -> bool {
+        self.weights.uses_word_shape_document()
+    }
+
     /// True when raw open-document surface-word counts participate in scoring.
     pub(crate) fn uses_doc_word_counts(&self) -> bool {
-        let w = self.weights.frequency.doc_word_weight;
-        w.is_finite() && w > 0.0
+        self.weights.uses_doc_word_counts()
     }
 
     fn raw_surface_word_bonus(&self, attested_count: u32, doc_count: u32) -> f64 {

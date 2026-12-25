@@ -591,3 +591,76 @@ fn shape_additional_bytes_bounds_actual_growth_for_multi_sequence_burst() {
         "predicted {predicted} < actual {actual_delta}"
     );
 }
+
+#[test]
+fn word_counts_snapshot_works_with_zero_parses_and_tracks_word_version() {
+    let session = session();
+    let cancel = crate::CancelToken::new();
+    let bounds = crate::Bounds::unbounded(&cancel);
+    let mut docs = Documents::default();
+
+    let cov = docs
+        .replace_text_bounded("d1", &session, "bolu bolu keli", 0, &bounds)
+        .unwrap();
+    assert_eq!(cov.state, CoverageState::Partial);
+    assert_eq!(cov.checked_types, 0);
+    assert_eq!(cov.pending_types, 2);
+
+    // Asking only for word_shape does not allocate cached_word_counts or build LiveShape when unparsed.
+    let s0 = docs.rank_snapshot("d1", &session, true, false).unwrap();
+    assert!(s0.live_shape.is_none());
+    assert!(s0.word_counts.is_none());
+    assert!(!docs.get("d1").unwrap().has_cached_word_counts());
+    let v0 = s0.word_version;
+
+    // Asking for word_counts succeeds even with maxChecks: 0 and skips LiveShape when want_word_shape is false.
+    let s1 = docs.rank_snapshot("d1", &session, false, true).unwrap();
+    assert_eq!(s1.coverage, CoverageState::Partial);
+    assert!(s1.live_shape.is_none());
+    let wc1 = s1.word_counts.expect("surface word counts returned");
+    assert_eq!(wc1.get("bolu"), 2);
+    assert_eq!(wc1.get("keli"), 1);
+    assert!(docs.get("d1").unwrap().has_cached_word_counts());
+
+    // Repeated snapshot reuses the exact cached Arc.
+    let s2 = docs.rank_snapshot("d1", &session, false, true).unwrap();
+    assert!(std::sync::Arc::ptr_eq(
+        &wc1,
+        s2.word_counts.as_ref().unwrap()
+    ));
+
+    // Stepping morphological parsing does NOT bump word_version or invalidate cached_word_counts.
+    let cov_step = docs.step("d1", &session, 1, &bounds).unwrap();
+    assert_eq!(cov_step.checked_types, 1);
+    let s3 = docs.rank_snapshot("d1", &session, false, true).unwrap();
+    assert_eq!(s3.word_version, v0);
+    assert!(std::sync::Arc::ptr_eq(
+        &wc1,
+        s3.word_counts.as_ref().unwrap()
+    ));
+
+    // Adding an occurrence bumps word_version and invalidates cached_word_counts.
+    docs.apply_text_edits_bounded(
+        "d1",
+        &session,
+        &[TextEdit {
+            removed: "",
+            added: "bolu",
+        }],
+        0,
+        &bounds,
+    )
+    .unwrap();
+    assert!(!docs.get("d1").unwrap().has_cached_word_counts());
+    assert!(docs.get("d1").unwrap().word_version() > v0);
+    let s4 = docs.rank_snapshot("d1", &session, false, true).unwrap();
+    assert_eq!(s4.word_counts.unwrap().get("bolu"), 3);
+
+    // Replacing with empty text clears cached_word_counts and returns None.
+    docs.replace_text_bounded("d1", &session, "", 0, &bounds)
+        .unwrap();
+    assert!(!docs.get("d1").unwrap().has_cached_word_counts());
+    let s5 = docs.rank_snapshot("d1", &session, true, true).unwrap();
+    assert!(s5.word_counts.is_none());
+    assert!(s5.live_shape.is_none());
+}

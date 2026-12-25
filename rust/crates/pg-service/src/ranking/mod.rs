@@ -46,6 +46,7 @@ pub(crate) fn suggest_signals<'a>(
     training: Option<&'a Training>,
     live_document: Option<&'a LiveShape>,
     attested_word_counts: Option<&'a SurfaceWordCounts>,
+    doc_word_counts: Option<&'a SurfaceWordCounts>,
     cost_table: Option<&'a CostTable>,
     max_cost_units: Option<u64>,
     min_edit_units: u64,
@@ -58,6 +59,7 @@ pub(crate) fn suggest_signals<'a>(
         .with_training(training)
         .with_live_document(live_document)
         .with_attested_word_counts(attested_word_counts)
+        .with_doc_word_counts(doc_word_counts)
         .with_added_roots(added_roots)
         .with_cost_table(cost_table)
         .with_max_cost_units(max_cost_units)

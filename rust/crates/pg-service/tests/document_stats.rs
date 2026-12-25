@@ -1017,3 +1017,174 @@ fn suggest_reports_document_coverage_partial_and_complete_without_blocking() {
     );
     assert_eq!(s_capped["documentCoverage"], "partial");
 }
+
+fn screen_no_guess_session() -> Session {
+    let project =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/screen-no-guess.fwdata");
+    let loaded = pg_load::load(
+        pg_load::Source::Path(&project),
+        &pg_load::LoadOptions::default(),
+    )
+    .unwrap();
+    let snapshot = loaded
+        .snapshot
+        .expect("a FieldWorks load returns its snapshot");
+    let metadata = pg_service::rich_trace::metadata_from_snapshot(snapshot, "fwdata");
+    let source = GrammarSource {
+        semantic_hash: metadata.grammar_hash.clone().expect("a snapshot hashes"),
+        writing_system_digest: metadata.writing_system_digest.clone(),
+    };
+    let session = Session::open(
+        loaded.grammar,
+        source,
+        EngineConfig::cli(),
+        LoadReport {
+            metadata,
+            ..Default::default()
+        },
+    );
+    session.screen(&pg_cascade::Interrupt::never()).unwrap();
+    session
+}
+
+#[test]
+fn suggest_ranks_zero_parse_max_checks_zero_doc_word_counts_and_updates_on_edits() {
+    let session = screen_no_guess_session();
+    let default_toml = include_str!("../weights/default.toml");
+    let weights_toml = default_toml
+        .replace("edit2_offset = 101.0", "edit2_offset = 2.0")
+        .replace("doc_word_weight = 0.0", "doc_word_weight = 5.0");
+
+    // Open with maxChecks: 0 so zero words are morphologically parsed, yet `dada` (edit-2 from `dax`) occurs 10 times.
+    let opened = ask(
+        &session,
+        json!({
+            "documentId": "wc-doc",
+            "replace": "dada dada dada dada dada dada dada dada dada dada",
+            "maxChecks": 0,
+        }),
+    );
+    assert_eq!(opened["type"], "result", "{opened}");
+    assert_eq!(opened["coverage"]["state"], "partial");
+    assert_eq!(opened["coverage"]["checkedTypes"], 0);
+    assert_eq!(opened["coverage"]["pendingTypes"], 1);
+
+    let ranked = call_op(
+        &session,
+        "suggest",
+        json!({
+            "word": "dax",
+            "maxEdits": 2,
+            "documentId": "wc-doc",
+            "suggestWeights": weights_toml,
+        }),
+    );
+    assert_eq!(ranked["type"], "result", "{ranked}");
+    assert_eq!(ranked["documentCoverage"], "partial");
+    let top = &ranked["results"][0]["suggestions"][0];
+    assert_eq!(
+        top["word"], "dada",
+        "frequent edit-2 doc word should beat unseen edit-1: {ranked}"
+    );
+    assert_eq!(top["edits"], 2);
+
+    // Confirm `suggest` still did not step pending words.
+    let still_zero = ask(&session, json!({"documentId": "wc-doc", "maxChecks": 0}));
+    assert_eq!(still_zero["coverage"]["checkedTypes"], 0);
+
+    // Edits remove `dada` and add `da` -> invalidates cached snapshot and flips top suggestion to `da`.
+    let edited = ask(
+        &session,
+        json!({
+            "documentId": "wc-doc",
+            "edits": [{
+                "removed": "dada dada dada dada dada dada dada dada dada dada",
+                "added": "da da da da da",
+            }],
+            "maxChecks": 0,
+        }),
+    );
+    assert_eq!(edited["type"], "result", "{edited}");
+    assert_eq!(edited["coverage"]["checkedTypes"], 0);
+
+    let after_edit = call_op(
+        &session,
+        "suggest",
+        json!({
+            "word": "dax",
+            "maxEdits": 2,
+            "documentId": "wc-doc",
+            "suggestWeights": weights_toml,
+        }),
+    );
+    assert_eq!(
+        after_edit["results"][0]["suggestions"][0]["word"], "da",
+        "{after_edit}"
+    );
+}
+
+#[test]
+fn suggest_cache_is_isolated_across_documents_and_doc_free_requests() {
+    let session = screen_no_guess_session();
+    let default_toml = include_str!("../weights/default.toml");
+    let weights_toml = default_toml
+        .replace("edit2_offset = 101.0", "edit2_offset = 2.0")
+        .replace("doc_word_weight = 0.0", "doc_word_weight = 5.0");
+
+    assert_eq!(
+        ask(
+            &session,
+            json!({
+                "documentId": "docA",
+                "replace": "dada dada dada dada dada dada dada dada dada dada",
+                "maxChecks": 0,
+            }),
+        )["type"],
+        "result"
+    );
+    assert_eq!(
+        ask(
+            &session,
+            json!({
+                "documentId": "docB",
+                "replace": "da da da da da da da da da da",
+                "maxChecks": 0,
+            }),
+        )["type"],
+        "result"
+    );
+
+    let ask_suggest = |doc_id: Option<&str>, max: u64| {
+        let mut payload = json!({
+            "word": "dax",
+            "maxEdits": 2,
+            "maxSuggestions": max,
+            "suggestWeights": weights_toml,
+        });
+        if let Some(id) = doc_id {
+            payload["documentId"] = json!(id);
+        }
+        call_op(&session, "suggest", payload)
+    };
+
+    // Order 1: docA -> docB -> None (with maxSuggestions: 1).
+    let a1 = ask_suggest(Some("docA"), 1);
+    let b1 = ask_suggest(Some("docB"), 1);
+    let n1 = ask_suggest(None, 1);
+    assert_eq!(a1["results"][0]["suggestions"][0]["word"], "dada", "{a1}");
+    assert_eq!(b1["results"][0]["suggestions"][0]["word"], "da", "{b1}");
+    assert!(n1.get("documentCoverage").is_none());
+    assert_ne!(n1["results"][0]["suggestions"][0]["word"], "dada", "{n1}");
+
+    // Order 2: None first (primes SuggestCache), then docA and docB must NOT be overwritten by None's cached entry.
+    let n5 = ask_suggest(None, 5);
+    let a5 = ask_suggest(Some("docA"), 5);
+    let b5 = ask_suggest(Some("docB"), 5);
+    assert_eq!(a5["results"][0]["suggestions"][0]["word"], "dada", "{a5}");
+    assert_eq!(b5["results"][0]["suggestions"][0]["word"], "da", "{b5}");
+    assert_eq!(
+        suggest_costs_of(&n5),
+        suggest_costs_of(&ask_suggest(None, 5)),
+        "doc-free answer must stay uncontaminated after docA and docB queries"
+    );
+}

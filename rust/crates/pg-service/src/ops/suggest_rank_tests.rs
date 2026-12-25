@@ -577,7 +577,7 @@ fn blended_document_weight_interpolates_training_and_live_document_probabilities
     let c1 = cost_for(&ans_w1, &b);
     assert!(c1 < c05 && c05 < c0, "c1={c1} c05={c05} c0={c0}");
 
-    // Cache hit re-ranking: editing the document reuses the same SuggestCache entry and flips order.
+    // Active open-document requests bypass SuggestCache so documents never contaminate each other or doc-free entries.
     let cache_len = session.overlay.suggestions.lock().unwrap().len();
     assert_eq!(
         ask(
@@ -599,4 +599,29 @@ fn blended_document_weight_interpolates_training_and_live_document_probabilities
     );
     assert_eq!(words(&ans_after)[0], a, "{ans_after}");
     assert_eq!(session.overlay.suggestions.lock().unwrap().len(), cache_len);
+}
+
+#[test]
+fn default_doc_word_weight_never_materializes_cached_word_counts() {
+    let session = open(XML);
+    assert_eq!(
+        ask(
+            &session,
+            "documentStats",
+            json!({"documentId": "d0", "replace": "vem vem fom", "maxChecks": 0}),
+        )["type"],
+        "result"
+    );
+    let before = ask(&session, "suggest", json!({"word": "vom", "maxEdits": 1}));
+    let with_doc = ask(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "documentId": "d0"}),
+    );
+    assert_eq!(suggestions(&before), suggestions(&with_doc));
+    assert_eq!(with_doc["documentCoverage"], "partial");
+    {
+        let docs = session.documents().lock().unwrap();
+        assert!(!docs.get("d0").unwrap().has_cached_word_counts());
+    }
 }
