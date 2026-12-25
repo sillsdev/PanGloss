@@ -344,7 +344,11 @@ fn classify_with_limits_reports_cancelled_instead_of_step_limit() {
         ClassificationRequest {
             stem: "sato".into(),
             known: KnownFacts::default(),
-            budgets: ClassificationBudgets::default(),
+            budgets: ClassificationBudgets {
+                max_steps: 1,
+                max_derivations: 100,
+                ..ClassificationBudgets::default()
+            },
         },
         Some(cancel),
         None,

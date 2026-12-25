@@ -30,11 +30,11 @@ fn key(s: &Suggestion) -> (u8, u8) {
     (rank(s.kind), s.edits)
 }
 
-/// The base letters (plus Indic vowel signs/viramas) of an NFD word, lowercased, into `out`: what `edits` counts over.
-fn base_into(out: &mut Vec<char>, nfd: &str) {
+/// The base letters (plus Indic vowel signs/viramas) of a word in lowercase NFD, into `out`: what `edits` counts over.
+fn base_into(out: &mut Vec<char>, word: &str) {
     out.clear();
     out.extend(
-        nfd.chars()
+        word.nfd()
             .flat_map(char::to_lowercase)
             .filter(|c| !is_combining_mark(*c) || crate::script::is_indic_mark(*c)),
     );
@@ -427,5 +427,33 @@ mod tests {
 
     fn finish_for_test(found: Vec<Suggestion>) -> Vec<Suggestion> {
         finish(found)
+    }
+
+    #[test]
+    fn scan_keeps_precomposed_indic_vowel_sign_within_edit_1_of_nfd_vouched_word() {
+        let nfd_accepted: String = "\u{0b95}\u{0bca}\u{0bb2}\u{0bcd}".nfd().collect();
+        let nfc_accepted: String = "\u{0b95}\u{0bca}\u{0bb2}\u{0bcd}".nfc().collect();
+        let doc = crate::word_lists::WordListsDocument {
+            format: crate::word_lists::WORD_LISTS_FORMAT.to_string(),
+            language: "ta".to_string(),
+            accepted: vec![nfd_accepted],
+            ignored: Vec::new(),
+        };
+        let lists = crate::HeldWordLists::default().with("ta", false, &doc);
+        let cancel = crate::CancelToken::new();
+        let bounds = Bounds::unbounded(&cancel).with_lists(lists);
+        let scorer = crate::ranking::WeightedLinearScorer::default_static();
+        let signals = SignalStore::empty().with_word_lists(Some(bounds.lists()));
+        // Query in both NFD (the contract) and NFC (defense in depth for multi-piece U+0BCA).
+        let nfd_query: String = "\u{0b95}\u{0bca}\u{0bb2}\u{0bbf}".nfd().collect();
+        let nfc_query: String = "\u{0b95}\u{0bca}\u{0bb2}\u{0bbf}".nfc().collect();
+        for query in [nfd_query.as_str(), nfc_query.as_str()] {
+            let (found, cut) = scan(&bounds, Some("ta"), query, 1, scorer, &signals);
+            assert!(!cut);
+            assert_eq!(found.len(), 1, "query {query:?}: {found:?}");
+            assert_eq!(found[0].word, nfc_accepted);
+            assert_eq!(found[0].kind, SuggestionKind::Edit);
+            assert_eq!(found[0].edits, 1);
+        }
     }
 }

@@ -748,7 +748,7 @@ const FROZEN_TIER0: [&[&str]; 7] = [
 ];
 
 #[test]
-fn tier0_is_what_main_produced_for_vowel_signs_a_two_piece_letter_pulli_latin_and_sami() {
+fn tier0_preserves_indic_marks_and_matches_main_for_latin_and_sami() {
     let a = alphabet(FROZEN_ENTRIES);
     for (word, want) in FROZEN_WORDS.iter().zip(FROZEN_TIER0) {
         let (c, _) = tier0(word, &a);

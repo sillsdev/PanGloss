@@ -214,7 +214,7 @@ pub(super) fn search_dictionary(
         .with_word_lists(Some(bounds.lists()))
         .with_spelling_marks(Some(bounds.marks()));
     let (vouched, scan_cut) =
-        suggest_words::scan(bounds, Some(&language), &word, cap, scorer, &signals);
+        suggest_words::scan(bounds, Some(&language), &nfd_word, cap, scorer, &signals);
     let stop_reason = if suggest_words::prepend(&mut found.suggestions, &vouched, max) {
         stop_reason.or(Some(StopReason::MaxSuggestions))
     } else {
