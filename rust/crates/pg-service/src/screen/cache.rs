@@ -1002,4 +1002,59 @@ mod tests {
         sweep_stale_tmp(dir.path());
         assert!(!old_tmp.exists(), "stale pgsr tmp swept");
     }
+
+    #[test]
+    fn no_single_bit_flip_of_a_screen_entry_is_ever_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = CascadeCacheConfig::new(dir.path().to_path_buf(), "a".repeat(64));
+        let key = screen_cache_key(
+            &config.grammar_sha256,
+            (1 << 30, 1_000_000),
+            None,
+            ReduceCaps::default(),
+            ScreenCaps::default().max_bytes,
+        )
+        .unwrap();
+        let layers = sample_layers();
+        let reduced = layers.screen_layers(ReduceCaps::default());
+        let screen = Screen::new(&reduced.refs(), ScreenCaps::default());
+        assert_eq!(screen.refusal(), None);
+        store_screen_entry(&config, &key, &screen);
+        let path = entry_path_for(dir.path(), &key, SCREEN_ENTRY_EXT);
+        let valid = fs::read(&path).unwrap();
+        let mut used = Vec::new();
+        for bit in 0..valid.len() * 8 {
+            let mut flipped = valid.clone();
+            flipped[bit / 8] ^= 1 << (bit % 8);
+            fs::write(&path, &flipped).unwrap();
+            if !matches!(
+                load_screen_entry(
+                    &config,
+                    &key,
+                    DecodeLimits::default(),
+                    ScreenCaps::default()
+                ),
+                ScreenEntry::Damaged
+            ) {
+                used.push((bit / 8, bit % 8));
+            }
+        }
+        assert!(
+            used.is_empty(),
+            "{} of {} flips used: {used:?}",
+            used.len(),
+            valid.len() * 8
+        );
+
+        fs::write(&path, &valid[..valid.len() - CHECKSUM_LEN]).unwrap();
+        assert!(matches!(
+            load_screen_entry(
+                &config,
+                &key,
+                DecodeLimits::default(),
+                ScreenCaps::default()
+            ),
+            ScreenEntry::Damaged
+        ));
+    }
 }

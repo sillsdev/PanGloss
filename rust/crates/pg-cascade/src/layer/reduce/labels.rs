@@ -135,6 +135,12 @@ impl LabelTable {
         set_count: usize,
         words: Vec<u64>,
     ) -> Result<Self, &'static str> {
+        if set_count >= SET as usize {
+            return Err("label table set count exceeds SET index space");
+        }
+        if stride == 0 && set_count > 0 {
+            return Err("label table cannot contain sets with zero stride");
+        }
         let expected = set_count
             .checked_mul(stride)
             .ok_or("label table size overflow")?;

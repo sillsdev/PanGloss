@@ -89,6 +89,17 @@ fn check_limit(kind: &'static str, value: usize, limit: usize) -> Result<(), Cod
     Ok(())
 }
 
+fn check_table_bytes(value: u64, limit: u64) -> Result<(), CodecError> {
+    if value > limit {
+        return Err(CodecError::LimitExceeded {
+            kind: "bytes",
+            value: usize::try_from(value).unwrap_or(usize::MAX),
+            limit: usize::try_from(limit).unwrap_or(usize::MAX),
+        });
+    }
+    Ok(())
+}
+
 fn valid_label(lbl: u32, universe: u32, set_count: usize) -> bool {
     if lbl & SET == 0 {
         lbl < universe
@@ -227,22 +238,17 @@ pub(super) fn decode_screen_bytes(
     let mut total_arcs = 0usize;
     let mut total_bytes = 0u64;
     for _ in 0..tables_n {
+        let remaining_bytes = caps.max_bytes.saturating_sub(total_bytes);
         let t = decode_table(
             &mut r,
             universe,
             limits,
-            caps.max_bytes,
+            remaining_bytes,
             &mut total_states,
             &mut total_arcs,
         )?;
         total_bytes = total_bytes.saturating_add(t.bytes());
-        if total_bytes > caps.max_bytes {
-            return Err(CodecError::LimitExceeded {
-                kind: "bytes",
-                value: usize::try_from(total_bytes).unwrap_or(usize::MAX),
-                limit: usize::try_from(caps.max_bytes).unwrap_or(usize::MAX),
-            });
-        }
+        check_table_bytes(total_bytes, caps.max_bytes)?;
         tables.push(Arc::new(t));
     }
 
@@ -387,6 +393,21 @@ fn decode_table(
         })?;
     check_limit("states", *total_states, limits.max_states)?;
 
+    let state_base = (state_n as u64)
+        .checked_mul(49)
+        .ok_or(CodecError::LimitExceeded {
+            kind: "bytes",
+            value: usize::MAX,
+            limit: usize::try_from(max_table_bytes).unwrap_or(usize::MAX),
+        })?;
+    check_table_bytes(state_base, max_table_bytes)?;
+    let state_alloc = state_n.checked_mul(73).ok_or(CodecError::LimitExceeded {
+        kind: "bytes",
+        value: usize::MAX,
+        limit: limits.max_bytes,
+    })?;
+    check_limit("bytes", state_alloc, limits.max_bytes)?;
+
     let final_bytes = state_n.div_ceil(8);
     let raw_finals = r.take(final_bytes)?;
     let rem_final_bits = state_n & 7;
@@ -414,9 +435,35 @@ fn decode_table(
     }
     let set_count = r.u32()?;
     let set_n = usize::try_from(set_count).map_err(|_| CodecError::Truncated)?;
+    if set_n >= SET as usize {
+        return Err(CodecError::InvalidLayer(
+            "label table set count exceeds SET index space",
+        ));
+    }
+    if stride == 0 && set_n > 0 {
+        return Err(CodecError::InvalidLayer(
+            "label table cannot contain sets when universe is 0",
+        ));
+    }
     let word_count = set_n.checked_mul(stride).ok_or(CodecError::Truncated)?;
     let word_bytes = word_count.checked_mul(8).ok_or(CodecError::Truncated)?;
-    check_limit("bytes", word_bytes, limits.max_bytes)?;
+    let index_bytes = set_n.checked_mul(20).ok_or(CodecError::LimitExceeded {
+        kind: "bytes",
+        value: usize::MAX,
+        limit: limits.max_bytes,
+    })?;
+    let label_bytes = word_bytes
+        .checked_add(index_bytes)
+        .ok_or(CodecError::LimitExceeded {
+            kind: "bytes",
+            value: usize::MAX,
+            limit: limits.max_bytes,
+        })?;
+    check_limit("bytes", label_bytes, limits.max_bytes)?;
+    check_table_bytes(
+        state_base.saturating_add(label_bytes as u64),
+        max_table_bytes,
+    )?;
     if word_bytes > r.remaining() {
         return Err(CodecError::Truncated);
     }
@@ -438,17 +485,11 @@ fn decode_table(
     let labels =
         LabelTable::from_raw_parts(stride, set_n, words).map_err(CodecError::InvalidLayer)?;
 
+    let mut kept = state_base.saturating_add(labels.bytes());
+    check_table_bytes(kept, max_table_bytes)?;
     let mut quiet = Vec::with_capacity(state_n);
     let mut narrow = Vec::with_capacity(state_n);
     let mut wide = Vec::with_capacity(state_n);
-    let mut kept = state_n as u64 * 49 + labels.bytes();
-    if kept > max_table_bytes {
-        return Err(CodecError::LimitExceeded {
-            kind: "bytes",
-            value: usize::try_from(kept).unwrap_or(usize::MAX),
-            limit: usize::try_from(max_table_bytes).unwrap_or(usize::MAX),
-        });
-    }
 
     for _ in 0..state_n {
         let q_len = r.u32()?;
@@ -505,7 +546,15 @@ fn decode_table(
             check_label(input, true, universe, set_n)?;
             let out = match r.u8()? {
                 0 => SetOut::Eps,
-                1 => SetOut::Same,
+                1 => {
+                    if input == EPS {
+                        return Err(CodecError::InvalidToken {
+                            token: input,
+                            universe,
+                        });
+                    }
+                    SetOut::Same
+                }
                 2 => {
                     let lbl = r.u32()?;
                     check_label(lbl, false, universe, set_n)?;
@@ -524,13 +573,7 @@ fn decode_table(
         }
 
         kept = kept.saturating_add(q_n as u64 * 8 + n_n as u64 * 12 + w_n as u64 * 16);
-        if kept > max_table_bytes {
-            return Err(CodecError::LimitExceeded {
-                kind: "bytes",
-                value: usize::try_from(kept).unwrap_or(usize::MAX),
-                limit: usize::try_from(max_table_bytes).unwrap_or(usize::MAX),
-            });
-        }
+        check_table_bytes(kept, max_table_bytes)?;
         quiet.push(q_arcs);
         narrow.push(n_arcs);
         wide.push(w_arcs);
@@ -705,5 +748,119 @@ mod tests {
             Screen::decode_tables(&unsorted, DecodeLimits::default(), ScreenCaps::default()).err(),
             Some(CodecError::UnsortedKeys)
         );
+    }
+
+    fn minimal_pgsr_header(
+        universe: u32,
+        state_count: u32,
+        stride: u32,
+        set_count: u32,
+    ) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&MAGIC);
+        out.extend_from_slice(&SCREEN_CODEC_VERSION.to_le_bytes());
+        out.extend_from_slice(&universe.to_le_bytes());
+        out.extend_from_slice(&1u32.to_le_bytes()); // table_count
+        out.extend_from_slice(&0u32.to_le_bytes()); // start
+        out.extend_from_slice(&state_count.to_le_bytes());
+        out.resize(out.len() + (state_count as usize).div_ceil(8), 0); // finals
+        out.extend_from_slice(&stride.to_le_bytes());
+        out.extend_from_slice(&set_count.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn decoder_rejects_zero_universe_sets_and_set_count_aliasing_eps() {
+        for bad_sets in [1u32, u32::MAX] {
+            let mut bytes = minimal_pgsr_header(0, 1, 0, bad_sets);
+            bytes.extend_from_slice(&[0u8; 12]); // quiet/narrow/wide len=0
+            bytes.extend_from_slice(&1u32.to_le_bytes()); // ids len=1
+            bytes.extend_from_slice(&0u32.to_le_bytes()); // ids[0]=0
+            bytes.push(0); // coreach=None
+            assert!(
+                matches!(
+                    Screen::decode_tables(&bytes, DecodeLimits::default(), ScreenCaps::default())
+                        .err(),
+                    Some(CodecError::InvalidLayer(_))
+                ),
+                "universe=0 with set_count={bad_sets} must fail cleanly"
+            );
+        }
+
+        for bad_sets in [SET, u32::MAX] {
+            let mut bytes = minimal_pgsr_header(1, 1, 1, bad_sets);
+            bytes.extend_from_slice(&[0u8; 16]); // trailing padding so checked_count isn't the only gate
+            assert!(
+                matches!(
+                    Screen::decode_tables(&bytes, DecodeLimits::default(), ScreenCaps::default())
+                        .err(),
+                    Some(CodecError::InvalidLayer(_))
+                ),
+                "set_count={bad_sets} >= SET must fail cleanly"
+            );
+        }
+
+        assert!(LabelTable::from_raw_parts(0, 1, Vec::new()).is_err());
+        assert!(LabelTable::from_raw_parts(1, SET as usize, Vec::new()).is_err());
+    }
+
+    #[test]
+    fn decoder_rejects_set_out_same_with_eps_input() {
+        let mut bytes = minimal_pgsr_header(2, 1, 1, 0);
+        let finals_idx = bytes.len() - 9;
+        bytes[finals_idx] = 1; // finals[0] = true
+        bytes.extend_from_slice(&0u32.to_le_bytes()); // quiet len
+        bytes.extend_from_slice(&0u32.to_le_bytes()); // narrow len
+        bytes.extend_from_slice(&1u32.to_le_bytes()); // wide len
+        bytes.extend_from_slice(&EPS.to_le_bytes()); // input = EPS
+        bytes.push(1); // SetOut::Same
+        bytes.extend_from_slice(&0u32.to_le_bytes()); // to = 0
+        bytes.extend_from_slice(&1u32.to_le_bytes()); // ids len
+        bytes.extend_from_slice(&0u32.to_le_bytes()); // ids[0]
+        bytes.push(0); // coreach = None
+
+        assert!(matches!(
+            Screen::decode_tables(&bytes, DecodeLimits::default(), ScreenCaps::default()).err(),
+            Some(CodecError::InvalidToken { token: EPS, .. })
+        ));
+    }
+
+    #[test]
+    fn decoder_rejects_oversized_state_count_before_allocation_and_cumulative_table_cap() {
+        let bytes = minimal_pgsr_header(1, 200_000, 1, 0);
+        let small_caps = ScreenCaps {
+            max_bytes: 1024,
+            ..ScreenCaps::default()
+        };
+        assert!(matches!(
+            Screen::decode_tables(&bytes, DecodeLimits::default(), small_caps).err(),
+            Some(CodecError::LimitExceeded { kind: "bytes", .. })
+        ));
+        assert!(matches!(
+            Screen::decode_tables(
+                &bytes,
+                DecodeLimits::bounded(bytes.len() + 64),
+                ScreenCaps::default()
+            )
+            .err(),
+            Some(CodecError::LimitExceeded { kind: "bytes", .. })
+        ));
+
+        let (screen, _) = sample_screen(false);
+        let encoded = screen.encode_tables().unwrap();
+        let single_table_max = screen.tables.iter().map(|t| t.bytes()).max().unwrap();
+        let total_table_bytes = screen.stats().table_bytes;
+        assert!(
+            total_table_bytes > single_table_max,
+            "sample screen needs multiple tables"
+        );
+        let cap_between = ScreenCaps {
+            max_bytes: single_table_max,
+            ..ScreenCaps::default()
+        };
+        assert!(matches!(
+            Screen::decode_tables(&encoded, DecodeLimits::default(), cap_between).err(),
+            Some(CodecError::LimitExceeded { kind: "bytes", .. })
+        ));
     }
 }
