@@ -231,6 +231,9 @@ fn the_ready_writing_system_display_settings_do_not_feed_the_identity() {
         tag: "sen".into(),
         direction: Some(pg_snapshot::Direction::Rtl),
         default_font: Some("Scheherazade New".into()),
+        exemplar: None,
+        auxiliary: None,
+        punctuation: None,
     }];
     let (ra, _) = serve_snapshot(&a, &[]);
     let (rb, _) = serve_snapshot(&b, &[]);

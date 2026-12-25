@@ -10211,8 +10211,17 @@
       "type": "string"
     },
     "WritingSystemEntry": {
-      "description": "One writing system; `direction` and `defaultFont` are absent for a tag with no LDML.",
+      "description": "One writing system; `direction`, `defaultFont`, `exemplar`, `auxiliary` and `punctuation` are absent for a tag with no LDML (or absent LDML elements).",
       "properties": {
+        "auxiliary": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "default": {
           "type": [
             "boolean",
@@ -10233,6 +10242,24 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "exemplar": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "punctuation": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
           ]
         },
         "tag": {

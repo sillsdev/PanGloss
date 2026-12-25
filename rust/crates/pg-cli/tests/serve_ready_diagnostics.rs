@@ -479,16 +479,25 @@ fn ready_lists_writing_systems_with_ldml_direction_and_font() {
             tag: "fx".into(),
             direction: Some(Direction::Rtl),
             default_font: Some("Scheherazade New".into()),
+            exemplar: Some(vec!["a".into(), "b".into(), "ch".into()]),
+            auxiliary: Some(vec!["q".into()]),
+            punctuation: Some(vec![",".into(), ".".into()]),
         },
         WritingSystem {
             tag: "en".into(),
             direction: Some(Direction::Ltr),
             default_font: None,
+            exemplar: None,
+            auxiliary: None,
+            punctuation: None,
         },
         WritingSystem {
             tag: "fr".into(),
             direction: Some(Direction::Ltr),
             default_font: Some("Charis".into()),
+            exemplar: None,
+            auxiliary: None,
+            punctuation: None,
         },
     ]);
     assert_eq!(
@@ -499,7 +508,15 @@ fn ready_lists_writing_systems_with_ldml_direction_and_font() {
         ready["writingSystems"],
         serde_json::json!({
             "vernacular": [
-                {"tag": "fx", "direction": "rtl", "defaultFont": "Scheherazade New", "default": true}
+                {
+                    "tag": "fx",
+                    "direction": "rtl",
+                    "defaultFont": "Scheherazade New",
+                    "exemplar": ["a", "b", "ch"],
+                    "auxiliary": ["q"],
+                    "punctuation": [",", "."],
+                    "default": true
+                }
             ],
             "analysis": [
                 {"tag": "en", "direction": "ltr", "default": true},

@@ -50,6 +50,15 @@ pub struct WritingSystem {
     /// `DefaultFont` (WritingSystemDefinition.cs:1008-1014): the first font with the Default role, else the first font.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_font: Option<String>,
+    /// Main exemplar characters from `<exemplarCharacters>`, expanded from UnicodeSet syntax.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exemplar: Option<Vec<String>>,
+    /// Auxiliary exemplar characters from `<exemplarCharacters type="auxiliary">`, expanded from UnicodeSet syntax.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auxiliary: Option<Vec<String>>,
+    /// Punctuation exemplar characters from `<exemplarCharacters type="punctuation">`, expanded from UnicodeSet syntax.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub punctuation: Option<Vec<String>>,
 }
 
 #[cfg(test)]

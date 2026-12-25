@@ -94,6 +94,15 @@ fn synthetic_snapshot(tag: &str) -> Snapshot {
                 tag: tag.to_string(),
                 direction: Some(Direction::Ltr),
                 default_font: Some("Charis SIL".to_string()),
+                exemplar: Some(vec![
+                    "k".into(),
+                    "a".into(),
+                    "l".into(),
+                    "t".into(),
+                    "o".into(),
+                ]),
+                auxiliary: Some(vec!["q".into()]),
+                punctuation: Some(vec![",".into(), ".".into()]),
             }],
         },
         FeatureSystems::default(),
@@ -233,6 +242,18 @@ fn pack_round_trip_matches_serve_grammar_id_analyses_suggest_and_screen() {
     assert_eq!(ready_pack["grammarId"], ready_src["grammarId"]);
     assert_eq!(ready_pack["grammarId"], summary["grammarId"]);
     assert_eq!(ready_pack["writingSystems"], ready_src["writingSystems"]);
+    assert_eq!(
+        ready_pack["writingSystems"]["vernacular"][0]["exemplar"],
+        json!(["k", "a", "l", "t", "o"])
+    );
+    assert_eq!(
+        ready_pack["writingSystems"]["vernacular"][0]["auxiliary"],
+        json!(["q"])
+    );
+    assert_eq!(
+        ready_pack["writingSystems"]["vernacular"][0]["punctuation"],
+        json!([",", "."])
+    );
     assert_eq!(resp_pack[0]["analyses"], resp_src[0]["analyses"]);
     assert_eq!(resp_pack[1]["analyses"], resp_src[1]["analyses"]);
     assert_eq!(resp_pack[2]["suggestions"], resp_src[2]["suggestions"]);

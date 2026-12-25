@@ -1680,12 +1680,15 @@ export interface WritingSystems {
   vernacular: WritingSystemEntry[];
 }
 /**
- * One writing system; `direction` and `defaultFont` are absent for a tag with no LDML.
+ * One writing system; `direction`, `defaultFont`, `exemplar`, `auxiliary` and `punctuation` are absent for a tag with no LDML (or absent LDML elements).
  */
 export interface WritingSystemEntry {
+  auxiliary?: string[] | null;
   default?: boolean | null;
   defaultFont?: string | null;
   direction?: Direction | null;
+  exemplar?: string[] | null;
+  punctuation?: string[] | null;
   tag: string;
 }
 /**
