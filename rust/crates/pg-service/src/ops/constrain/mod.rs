@@ -1,0 +1,607 @@
+//! `constrain`: read-only morphosyntactic and template legality oracle for constrained decoding (`#1545`).
+//! Wire shape: `docs/formats/serve-protocol.md`.
+
+mod emit;
+mod surface;
+mod types;
+mod walker;
+
+use pg_grammar::model::{Grammar, MRuleId};
+use pg_lexicon::{identity_class_id, ClassCatalog, SignatureId, ValidationState};
+use pg_parse::source_identity::{resolve_fw_entry_msa, stem_msas_of_entry, SourceIdentityError};
+use pg_snapshot::FwClass;
+
+use crate::bounds::Bounds;
+use crate::envelope::{AnswerBody, ErrorBody, ErrorCode};
+use crate::ops::ServiceOp;
+use crate::session::Session;
+use crate::StopReason;
+
+use emit::{build_morpheme_entries, build_slot_entries};
+use surface::{collect_surface_prefix_step, PrefixState};
+pub use types::{
+    describe, ConstrainAnswer, ConstrainMorphemeEntry, ConstrainMorphemeKind, ConstrainMorphemeRef,
+    ConstrainOrder, ConstrainRequest, ConstrainRootRef, ConstrainSlotEntry,
+};
+use types::{ERROR_CODES, REQUEST_FIELDS};
+use walker::{collect_next_for_states, current_pos, step_rule, GrammarIndex, WalkState};
+
+impl ServiceOp for ConstrainRequest {
+    const NAME: &'static str = "constrain";
+    const PANIC_MESSAGE: &'static str = "constrain panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] = REQUEST_FIELDS;
+    const ERROR_CODES: &'static [&'static str] = ERROR_CODES;
+
+    fn describe() -> Option<serde_json::Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        let slot = session.resolve_grammar(self.language.as_deref(), self.grammar_id.as_deref())?;
+        run_slot(session, slot, &self, bounds).map(|body| (slot, AnswerBody::Constrain(body)))
+    }
+}
+
+fn bad_request(reason: &'static str, msg: impl Into<String>) -> ErrorBody {
+    ErrorBody::new(ErrorCode::BadRequest, msg).with_field("reason", reason)
+}
+
+fn resolve_morpheme_ref(
+    idx: &GrammarIndex<'_>,
+    step_index: usize,
+    mref: &ConstrainMorphemeRef,
+) -> Result<MRuleId, ErrorBody> {
+    let g = idx.grammar;
+    let rule_id = mref
+        .rule_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let entry_guid = mref
+        .entry_guid
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let msa_guid = mref
+        .msa_guid
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if let Some(key) = rule_id {
+        let Some(&mrid) = idx.key_to_rule.get(key) else {
+            return Err(bad_request(
+                "unknown_morpheme",
+                format!("morphemes[{step_index}]: unknown ruleId {key:?}"),
+            ));
+        };
+        if entry_guid.is_some() || msa_guid.is_some() {
+            let Some(morpheme) = g.mrules.get(mrid.0 as usize).and_then(|d| d.morpheme()) else {
+                return Err(bad_request(
+                    "invalid_sequence",
+                    format!(
+                        "morphemes[{step_index}]: compounding rule {key:?} has no entryGuid/msaGuid"
+                    ),
+                ));
+            };
+            let info = &g.morphemes[morpheme.0 as usize];
+            if let Some(eg) = entry_guid {
+                let actual = info.owner.as_ref().map(|o| o.entry_guid.as_str());
+                if actual != Some(eg) {
+                    return Err(bad_request(
+                        "invalid_sequence",
+                        format!(
+                            "morphemes[{step_index}]: entryGuid {eg:?} does not match ruleId {key:?}"
+                        ),
+                    ));
+                }
+            }
+            if let Some(mg) = msa_guid {
+                let rep = g.representative_msa(mg);
+                if info.source_msa_guid.as_deref() != Some(rep) {
+                    return Err(bad_request(
+                        "invalid_sequence",
+                        format!(
+                            "morphemes[{step_index}]: msaGuid {mg:?} does not match ruleId {key:?}"
+                        ),
+                    ));
+                }
+            }
+        }
+        return Ok(mrid);
+    }
+
+    let Some(eg) = entry_guid else {
+        return Err(bad_request(
+            "invalid_sequence",
+            format!("morphemes[{step_index}]: provide ruleId or entryGuid"),
+        ));
+    };
+    let matches: Vec<MRuleId> = g
+        .mrules
+        .iter()
+        .enumerate()
+        .filter_map(|(i, def)| {
+            let m = def.morpheme()?;
+            let info = g.morphemes.get(m.0 as usize)?;
+            if info.owner.as_ref().map(|o| o.entry_guid.as_str()) != Some(eg) {
+                return None;
+            }
+            if let Some(mg) = msa_guid {
+                let rep = g.representative_msa(mg);
+                if info.source_msa_guid.as_deref() != Some(rep) {
+                    return None;
+                }
+            }
+            Some(MRuleId(i as u32))
+        })
+        .collect();
+    match matches.as_slice() {
+        [] => Err(bad_request(
+            "unknown_morpheme",
+            format!("morphemes[{step_index}]: no affix rule matches entryGuid {eg:?}"),
+        )),
+        [one] => Ok(*one),
+        _ => Err(bad_request(
+            "invalid_sequence",
+            format!(
+                "morphemes[{step_index}]: entryGuid {eg:?} matches multiple rules; specify ruleId"
+            ),
+        )),
+    }
+}
+
+type SeedStates = (Vec<WalkState>, Option<String>);
+
+fn resolve_seed_states(
+    session: &Session,
+    slot_idx: usize,
+    request: &ConstrainRequest,
+) -> Result<Option<SeedStates>, ErrorBody> {
+    let g = session.grammar_of(slot_idx);
+    if request.root.is_some() && request.stem_class.is_some() {
+        return Err(bad_request(
+            "conflicting_selector",
+            "send at most one of \"root\" and \"stemClass\", not both",
+        ));
+    }
+
+    if let Some(root) = &request.root {
+        let has_entry = root.entry_guid.is_some();
+        let has_msa = root.msa_guid.is_some();
+        let has_supplied = root.supplied_entry.is_some();
+        if has_supplied && (has_entry || has_msa) {
+            return Err(bad_request(
+                "conflicting_selector",
+                "\"suppliedEntry\" cannot be combined with \"entryGuid\" or \"msaGuid\"",
+            ));
+        }
+        if let Some(supplied_id) = root.supplied_entry.as_deref() {
+            let id = supplied_id.trim();
+            if id.is_empty() {
+                return Err(bad_request(
+                    "unknown_supplied_root",
+                    "\"suppliedEntry\" must not be empty",
+                ));
+            }
+            return resolve_supplied_root(session, slot_idx, id).map(Some);
+        }
+        let Some(raw_entry) = root.entry_guid.as_deref() else {
+            return Err(bad_request(
+                "missing_selector",
+                "\"root\" requires either \"entryGuid\" or \"suppliedEntry\"",
+            ));
+        };
+        let entry_guid = raw_entry.trim();
+        if entry_guid.is_empty() {
+            return Err(bad_request(
+                "unknown_entry",
+                "\"entryGuid\" must not be empty",
+            ));
+        }
+        return resolve_official_root(g, entry_guid, root.msa_guid.as_deref()).map(Some);
+    }
+
+    if let Some(raw_class) = request.stem_class.as_deref() {
+        let sig_str = raw_class.trim();
+        if sig_str.is_empty() {
+            return Err(bad_request(
+                "unknown_stem_class",
+                "\"stemClass\" must not be empty",
+            ));
+        }
+        let sig_id = SignatureId::parse(sig_str).map_err(|_| {
+            bad_request(
+                "unknown_stem_class",
+                format!("unknown stemClass {sig_str:?}"),
+            )
+        })?;
+        return resolve_stem_class(session, slot_idx, &sig_id).map(Some);
+    }
+
+    if request.order == ConstrainOrder::Firing {
+        return Err(bad_request(
+            "missing_selector",
+            "\"root\" or \"stemClass\" is required when order is \"firing\"",
+        ));
+    }
+
+    Ok(None)
+}
+
+fn resolve_official_root(
+    g: &Grammar,
+    entry_guid: &str,
+    msa_guid: Option<&str>,
+) -> Result<SeedStates, ErrorBody> {
+    let resolved_msa = match msa_guid {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(bad_request("unknown_msa", "\"msaGuid\" must not be empty"));
+            }
+            trimmed.to_string()
+        }
+        None => {
+            let msas = stem_msas_of_entry(g, entry_guid).map_err(|err| match err {
+                SourceIdentityError::UnknownEntry
+                | SourceIdentityError::EmptyLexicon
+                | SourceIdentityError::AuthoredIdentityUnavailable => {
+                    bad_request("unknown_entry", format!("unknown entryGuid {entry_guid:?}"))
+                }
+                other => bad_request("unknown_entry", format!("{entry_guid:?}: {other:?}")),
+            })?;
+            match msas.as_slice() {
+                [] => {
+                    return Err(bad_request(
+                        "unknown_msa",
+                        format!("entryGuid {entry_guid:?} has no stem MSA"),
+                    ));
+                }
+                [one] => one.clone(),
+                _ => {
+                    return Err(bad_request(
+                        "unknown_msa",
+                        format!(
+                            "entryGuid {entry_guid:?} has multiple stem MSAs; specify \"msaGuid\""
+                        ),
+                    ));
+                }
+            }
+        }
+    };
+
+    let entry_id =
+        resolve_fw_entry_msa(g, entry_guid, &resolved_msa, FwClass::MoStemMsa).map_err(|err| {
+            match err {
+                SourceIdentityError::UnknownEntry
+                | SourceIdentityError::EmptyLexicon
+                | SourceIdentityError::AuthoredIdentityUnavailable => {
+                    bad_request("unknown_entry", format!("unknown entryGuid {entry_guid:?}"))
+                }
+                SourceIdentityError::UnknownMsa
+                | SourceIdentityError::MsaNotOwnedByEntry
+                | SourceIdentityError::UnsupportedMsaClass => bad_request(
+                    "unknown_msa",
+                    format!("unknown msaGuid {resolved_msa:?} for entry {entry_guid:?}"),
+                ),
+                SourceIdentityError::AmbiguousIdentity => bad_request(
+                    "invalid_sequence",
+                    format!("ambiguous entry/msa identity {entry_guid:?}/{resolved_msa:?}"),
+                ),
+            }
+        })?;
+
+    let entry = &g.entries[entry_id.0 as usize];
+    let stratum = g
+        .morphemes
+        .get(entry.morpheme.0 as usize)
+        .map_or(0, |m| m.stratum.0 as usize);
+    let syn_fs = g.fs_interner.get(entry.syn_fs).clone();
+    let root_partial = entry.is_partial();
+    let stem_class = identity_class_id(g, entry).map(|s| s.as_str().to_string());
+
+    let mut states = Vec::new();
+    if entry.allomorphs.is_empty() {
+        states.push(
+            WalkState::from_root(stratum, syn_fs, entry.mpr.clone(), None, root_partial)
+                .with_root_morpheme(entry.morpheme),
+        );
+    } else {
+        for allo in &entry.allomorphs {
+            states.push(
+                WalkState::from_root(
+                    stratum,
+                    syn_fs.clone(),
+                    entry.mpr.clone(),
+                    allo.stem_name,
+                    root_partial,
+                )
+                .with_root_morpheme(entry.morpheme)
+                .with_root_bound(allo.is_bound),
+            );
+        }
+    }
+    Ok((states, stem_class))
+}
+
+fn resolve_supplied_root(
+    session: &Session,
+    slot_idx: usize,
+    supplied_id: &str,
+) -> Result<SeedStates, ErrorBody> {
+    let g = session.grammar_of(slot_idx);
+    let lexicon = session.lexicon_of(slot_idx).map_err(|_| {
+        bad_request(
+            "unknown_supplied_root",
+            format!("no active supplied lexicon for root {supplied_id:?}"),
+        )
+    })?;
+    let snapshot = lexicon.snapshot();
+    let entry = snapshot
+        .entries()
+        .iter()
+        .find(|e| e.id.as_str() == supplied_id && matches!(e.state, ValidationState::Active))
+        .ok_or_else(|| {
+            bad_request(
+                "unknown_supplied_root",
+                format!("unknown or inactive supplied root {supplied_id:?}"),
+            )
+        })?;
+    let catalog = lexicon.catalog();
+    let mut states = Vec::new();
+    let mut first_sig = None;
+    for sig_id in &entry.signatures {
+        if let Some(resolved) = catalog.resolved(sig_id) {
+            if first_sig.is_none() {
+                first_sig = Some(sig_id.as_str().to_string());
+            }
+            states.push(WalkState::from_root(
+                resolved.stratum.0 as usize,
+                g.fs_interner.get(resolved.syn_fs).clone(),
+                resolved.mpr.clone(),
+                None,
+                false,
+            ));
+        }
+    }
+    if states.is_empty() {
+        return Err(bad_request(
+            "unknown_supplied_root",
+            format!("supplied root {supplied_id:?} has no active stem class in this grammar"),
+        ));
+    }
+    Ok((states, first_sig))
+}
+
+fn resolve_stem_class(
+    session: &Session,
+    slot_idx: usize,
+    sig_id: &SignatureId,
+) -> Result<SeedStates, ErrorBody> {
+    let g = session.grammar_of(slot_idx);
+    let resolved_owned = if let Ok(lexicon) = session.lexicon_of(slot_idx) {
+        lexicon.catalog().resolved(sig_id).cloned()
+    } else {
+        let catalog =
+            ClassCatalog::from_grammar(g).map_err(|e| ErrorBody::new(ErrorCode::Internal, e))?;
+        catalog.resolved(sig_id).cloned()
+    };
+    let Some(resolved) = resolved_owned else {
+        return Err(bad_request(
+            "unknown_stem_class",
+            format!("unknown stemClass {:?}", sig_id.as_str()),
+        ));
+    };
+    let state = WalkState::from_root(
+        resolved.stratum.0 as usize,
+        g.fs_interner.get(resolved.syn_fs).clone(),
+        resolved.mpr,
+        None,
+        false,
+    );
+    Ok((vec![state], Some(sig_id.as_str().to_string())))
+}
+
+fn invalid_answer(stem_class: Option<String>) -> ConstrainAnswer {
+    ConstrainAnswer {
+        phonology_checked: false,
+        valid: false,
+        can_end: false,
+        can_take_root: None,
+        current_pos: None,
+        stem_class,
+        next_slots: Vec::new(),
+        next_morphemes: Vec::new(),
+        complete: true,
+        stop_reason: None,
+    }
+}
+
+fn stopped_answer(stem_class: Option<String>, reason: StopReason) -> ConstrainAnswer {
+    ConstrainAnswer {
+        phonology_checked: false,
+        valid: true,
+        can_end: false,
+        can_take_root: None,
+        current_pos: None,
+        stem_class,
+        next_slots: Vec::new(),
+        next_morphemes: Vec::new(),
+        complete: false,
+        stop_reason: Some(reason),
+    }
+}
+
+fn run_sequence(
+    idx: &GrammarIndex<'_>,
+    initial: &[WalkState],
+    seq: &[MRuleId],
+    include_derivation: bool,
+    include_compounding: bool,
+    bounds: &Bounds,
+    work: &mut usize,
+) -> Result<Option<Vec<WalkState>>, StopReason> {
+    let mut states = initial.to_vec();
+    for &mrid in seq {
+        match step_rule(
+            idx,
+            &states,
+            mrid,
+            include_derivation,
+            include_compounding,
+            bounds,
+            work,
+        )? {
+            Some(next) => states = next,
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(states))
+}
+
+/// Answers one `constrain` request.
+pub(crate) fn run_slot(
+    session: &Session,
+    slot_idx: usize,
+    request: &ConstrainRequest,
+    bounds: &Bounds,
+) -> Result<ConstrainAnswer, ErrorBody> {
+    let g = session.grammar_of(slot_idx);
+    let seed = resolve_seed_states(session, slot_idx, request)?;
+    let idx = GrammarIndex::build(g);
+
+    let mut rule_ids = Vec::with_capacity(request.morphemes.len());
+    for (i, mref) in request.morphemes.iter().enumerate() {
+        rule_ids.push(resolve_morpheme_ref(&idx, i, mref)?);
+    }
+
+    let mut work = 0usize;
+
+    // Surface mode without a root/stemClass: walk legal prefix chains outermost-to-innermost.
+    let Some((initial_states, stem_class)) = seed else {
+        let mut p_states = vec![PrefixState::initial()];
+        for mrid in rule_ids {
+            work += 1;
+            if let Some(reason) = bounds.stop_now(work) {
+                return Ok(stopped_answer(None, reason));
+            }
+            if !idx.rule_is_prefix(mrid) {
+                return Ok(invalid_answer(None));
+            }
+            let step = collect_surface_prefix_step(
+                &idx,
+                &p_states,
+                request.include_derivation,
+                Some(mrid),
+            );
+            if step.next_states.is_empty() {
+                return Ok(invalid_answer(None));
+            }
+            p_states = step.next_states;
+        }
+        let step = collect_surface_prefix_step(&idx, &p_states, request.include_derivation, None);
+        return Ok(ConstrainAnswer {
+            phonology_checked: false,
+            valid: true,
+            can_end: false,
+            can_take_root: Some(step.can_take_root),
+            current_pos: None,
+            stem_class: None,
+            next_slots: build_slot_entries(g, &step.slots),
+            next_morphemes: build_morpheme_entries(&idx, &step.rules)?,
+            complete: true,
+            stop_reason: None,
+        });
+    };
+
+    let (states_result, surface_post_root_only) = match request.order {
+        ConstrainOrder::Firing => (
+            run_sequence(
+                &idx,
+                &initial_states,
+                &rule_ids,
+                request.include_derivation,
+                request.include_compounding,
+                bounds,
+                &mut work,
+            ),
+            false,
+        ),
+        ConstrainOrder::Surface => {
+            let lead_prefixes = rule_ids
+                .iter()
+                .take_while(|&&mrid| idx.rule_is_prefix(mrid))
+                .count();
+            let trailing = &rule_ids[lead_prefixes..];
+            // Once a non-prefix appears in surface order, no prefix may follow it.
+            if trailing.iter().any(|&mrid| idx.rule_is_prefix(mrid)) {
+                return Ok(invalid_answer(stem_class));
+            }
+            let prefixes_rev: Vec<MRuleId> =
+                rule_ids[..lead_prefixes].iter().rev().copied().collect();
+            let has_suffix = !trailing.is_empty();
+            // Compiled template slots are `[suffix_slots..., prefix_slots.rev()...]`; try suffixes-then-prefixes first, falling back to prefixes-then-suffixes for inner-stratum derivational prefixes.
+            let mut primary = Vec::with_capacity(rule_ids.len());
+            primary.extend_from_slice(trailing);
+            primary.extend_from_slice(&prefixes_rev);
+            let res = run_sequence(
+                &idx,
+                &initial_states,
+                &primary,
+                request.include_derivation,
+                request.include_compounding,
+                bounds,
+                &mut work,
+            );
+            let final_res = match res {
+                Ok(None) if has_suffix && !prefixes_rev.is_empty() => {
+                    let mut alt = Vec::with_capacity(rule_ids.len());
+                    alt.extend_from_slice(&prefixes_rev);
+                    alt.extend_from_slice(trailing);
+                    run_sequence(
+                        &idx,
+                        &initial_states,
+                        &alt,
+                        request.include_derivation,
+                        request.include_compounding,
+                        bounds,
+                        &mut work,
+                    )
+                }
+                other => other,
+            };
+            (final_res, has_suffix)
+        }
+    };
+
+    let states = match states_result {
+        Ok(Some(next)) => next,
+        Ok(None) => return Ok(invalid_answer(stem_class)),
+        Err(reason) => return Ok(stopped_answer(stem_class, reason)),
+    };
+
+    let next = collect_next_for_states(
+        &idx,
+        &states,
+        request.include_derivation,
+        request.include_compounding,
+        surface_post_root_only,
+    );
+    Ok(ConstrainAnswer {
+        phonology_checked: false,
+        valid: true,
+        can_end: next.can_end,
+        can_take_root: None,
+        current_pos: current_pos(g, &states)?,
+        stem_class,
+        next_slots: build_slot_entries(g, &next.slots),
+        next_morphemes: build_morpheme_entries(&idx, &next.rules)?,
+        complete: true,
+        stop_reason: None,
+    })
+}

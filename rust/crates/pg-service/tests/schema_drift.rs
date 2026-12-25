@@ -217,4 +217,10 @@ fn live_replies_carry_every_member_their_schema_requires() {
     for cand in pred["candidates"].as_array().unwrap() {
         assert_has_required(&schema, "PredictCandidate", cand);
     }
+
+    let constrain_surface = call_line(
+        &session,
+        r#"{"id":"k1","op":"constrain","order":"surface"}"#,
+    );
+    assert_has_required(&schema, "ConstrainAnswer", &constrain_surface);
 }

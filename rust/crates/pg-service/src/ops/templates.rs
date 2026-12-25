@@ -351,12 +351,12 @@ fn find_pos(grammar: &Grammar, query: &str) -> Result<ResolvedPos, ErrorBody> {
     .with_field("reason", "pos_unknown"))
 }
 
-fn clean_text(text: Option<&str>) -> Option<String> {
+pub(crate) fn clean_text(text: Option<&str>) -> Option<String> {
     let trimmed = text?.trim();
     (!trimmed.is_empty()).then(|| trimmed.nfc().collect())
 }
 
-fn collect_forms(grammar: &Grammar, allomorphs: &[AffixAllomorphDef]) -> Vec<String> {
+pub(crate) fn collect_forms(grammar: &Grammar, allomorphs: &[AffixAllomorphDef]) -> Vec<String> {
     let mut forms = Vec::new();
     let mut seen = HashSet::new();
     for allo in allomorphs {
@@ -373,7 +373,7 @@ fn collect_forms(grammar: &Grammar, allomorphs: &[AffixAllomorphDef]) -> Vec<Str
     forms
 }
 
-fn extract_inflection_features(
+pub(crate) fn extract_inflection_features(
     grammar: &Grammar,
     fs: &FeatureStruct,
     out: &mut Vec<CanonicalFeature>,
@@ -491,7 +491,7 @@ fn push_affix_senses(
     });
 }
 
-fn slot_zone(zone: TemplateSlotZone) -> SlotZone {
+pub(crate) fn slot_zone(zone: TemplateSlotZone) -> SlotZone {
     match zone {
         TemplateSlotZone::Prefix => SlotZone::Prefix,
         TemplateSlotZone::Suffix => SlotZone::Suffix,
@@ -569,7 +569,10 @@ pub(crate) fn run_slot(
 }
 
 /// The parts of speech named by `fs`, then its head and foot features.
-fn constraint(grammar: &Grammar, fs: &FeatureStruct) -> Result<ConstraintEntry, ErrorBody> {
+pub(crate) fn constraint(
+    grammar: &Grammar,
+    fs: &FeatureStruct,
+) -> Result<ConstraintEntry, ErrorBody> {
     let mut pos = Vec::new();
     if let Some(FeatureValue::Symbolic(bits)) = fs.get(grammar.syn_features.pos) {
         let info = grammar.syn_features.pos_info();
@@ -603,7 +606,7 @@ fn constraint(grammar: &Grammar, fs: &FeatureStruct) -> Result<ConstraintEntry, 
 }
 
 /// The first specific position kind an allomorph states, falling back to the first kind reported.
-fn affix_kind(grammar: &Grammar, allomorphs: &[AffixAllomorphDef]) -> Option<String> {
+pub(crate) fn affix_kind(grammar: &Grammar, allomorphs: &[AffixAllomorphDef]) -> Option<String> {
     let mut fallback = None;
     for allo in allomorphs {
         if let Some(kind) = affix_allomorph_display(grammar, allo).1 {
@@ -759,7 +762,7 @@ fn derivation_layers(
 }
 
 /// The LCM class name of a known MSA, omitting unknown or non-MSA variants.
-fn class_name(class: FwClass) -> Option<String> {
+pub(crate) fn class_name(class: FwClass) -> Option<String> {
     let name = crate::ops::generate::request::format_msa_class(class);
     (name != "unsupported").then_some(name)
 }
