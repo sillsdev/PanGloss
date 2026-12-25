@@ -479,3 +479,180 @@ fn alternating_feature_subrules_run_past_the_old_round_cap() {
         .collect();
     assert_eq!(fired, vec![1, 0, 1, 0, 1, 0]);
 }
+
+#[test]
+fn two_two_segment_deletions_in_one_rule_converge_without_spinning() {
+    // Two 2->0 deletion subrules with overlapping environments, normal and reversed order (#1741).
+    let two_del = pair_grammar(
+        "leftToRightIterative",
+        "ab",
+        &format!(
+            "{}{}",
+            subrule("", Some("a"), None),
+            subrule("", None, Some("b"))
+        ),
+        &["aab", "abb", "ab"],
+    );
+    let m = bounded_morpher(&two_del, 20_000);
+    let out = m.parse_word("a");
+    assert!(
+        !out.capped,
+        "two_del spun to work cap ({} steps)",
+        out.work_steps
+    );
+    assert_eq!(readings(&out), BTreeSet::from(["r.aab".to_string()]));
+    let out_b = m.parse_word("b");
+    assert!(
+        !out_b.capped,
+        "two_del on b spun to work cap ({} steps)",
+        out_b.work_steps
+    );
+    assert_eq!(readings(&out_b), BTreeSet::from(["r.abb".to_string()]));
+    let out_ab = m.parse_word("ab");
+    assert!(
+        !out_ab.capped,
+        "two_del on ab spun to work cap ({} steps)",
+        out_ab.work_steps
+    );
+    assert_eq!(readings(&out_ab), BTreeSet::from(["r.ab".to_string()]));
+
+    // Non-zero deletion_reapplications must also terminate without spinning (review P2).
+    let mut g_reapp = pg_grammar::load(&two_del).unwrap();
+    g_reapp.deletion_reapplications = 2;
+    let out_reapp = Morpher::new(Arc::new(g_reapp), 20_000).parse_word("a");
+    assert!(
+        !out_reapp.capped,
+        "two_del (reapps=2) spun to work cap ({} steps)",
+        out_reapp.work_steps
+    );
+    assert_eq!(readings(&out_reapp), BTreeSet::from(["r.aab".to_string()]));
+
+    let two_del_rev = pair_grammar(
+        "leftToRightIterative",
+        "ab",
+        &format!(
+            "{}{}",
+            subrule("", None, Some("b")),
+            subrule("", Some("a"), None)
+        ),
+        &["aab", "abb", "ab"],
+    );
+    let m_rev = bounded_morpher(&two_del_rev, 20_000);
+    let out_rev_a = m_rev.parse_word("a");
+    assert!(
+        !out_rev_a.capped,
+        "two_del_rev spun to work cap ({} steps)",
+        out_rev_a.work_steps
+    );
+    assert_eq!(readings(&out_rev_a), BTreeSet::from(["r.aab".to_string()]));
+    let out_rev_b = m_rev.parse_word("b");
+    assert!(
+        !out_rev_b.capped,
+        "two_del_rev on b spun to work cap ({} steps)",
+        out_rev_b.work_steps
+    );
+    assert_eq!(readings(&out_rev_b), BTreeSet::from(["r.abb".to_string()]));
+    let out_rev_ab = m_rev.parse_word("ab");
+    assert!(
+        !out_rev_ab.capped,
+        "two_del_rev on ab spun to work cap ({} steps)",
+        out_rev_ab.work_steps
+    );
+    assert_eq!(readings(&out_rev_ab), BTreeSet::from(["r.ab".to_string()]));
+
+    let two_del_open = pair_grammar(
+        "leftToRightIterative",
+        "aa",
+        &format!("{}{}", subrule("", None, None), subrule("", None, None)),
+        &["aa", "aaa", "aaaa"],
+    );
+    let m_open = bounded_morpher(&two_del_open, 20_000);
+    let out2 = m_open.parse_word("aa");
+    assert!(
+        !out2.capped,
+        "two_del_open spun to work cap ({} steps)",
+        out2.work_steps
+    );
+    assert_eq!(readings(&out2), BTreeSet::new());
+    let out2_a = m_open.parse_word("a");
+    assert!(
+        !out2_a.capped,
+        "two_del_open on a spun to work cap ({} steps)",
+        out2_a.work_steps
+    );
+    assert_eq!(readings(&out2_a), BTreeSet::from(["r.aaa".to_string()]));
+
+    let two_del_cross = pair_grammar(
+        "simultaneous",
+        "aa",
+        &format!(
+            "{}{}",
+            subrule("", Some("a"), None),
+            subrule("", None, Some("a"))
+        ),
+        &["aa", "aaaa", "aaaaaa"],
+    );
+    let out3 = bounded_morpher(&two_del_cross, 20_000).parse_word("aa");
+    assert!(
+        !out3.capped,
+        "two_del_cross spun to work cap ({} steps)",
+        out3.work_steps
+    );
+    assert_eq!(readings(&out3), BTreeSet::from(["r.aa".to_string()]));
+
+    // Unbudgeted traced unapplication must also converge without stack overflow.
+    let g = pg_grammar::load(&two_del).unwrap();
+    let PhonRuleDef::Rewrite(rule) = &g.prules[0] else {
+        panic!("a rewrite rule")
+    };
+    let shape = segment_with_features(&g, &g.char_tables[0], "ab").unwrap();
+    let sink = TreeTraceSink::new();
+    let root = sink.generate_words();
+    let traced = analyze_traced(&g, PRuleId(0), rule, &shape, None, &sink, root, true);
+    assert!(!traced.is_empty());
+}
+
+#[test]
+fn non_empty_narrow_subrule_reruns_after_later_deletion_creates_a_site() {
+    // EL_DL order: sr0 widens d -> [d|a] only after sr1 runs; sr0 must run again in round 1 (#1741 review P1 #1).
+    let xml = pair_grammar(
+        "leftToRightIterative",
+        "a",
+        &format!(
+            "{}{}",
+            subrule("db", None, Some("a")),
+            subrule("", Some("a"), None)
+        ),
+        &["aaa"],
+    );
+    let out = bounded_morpher(&xml, 20_000).parse_word("dbdba");
+    assert!(!out.capped, "dbdba capped at {} steps", out.work_steps);
+    assert!(
+        readings(&out).contains("r.aaa"),
+        "expected r.aaa on dbdba, got {:?}",
+        readings(&out)
+    );
+}
+
+#[test]
+fn self_feeding_star_deletion_reruns_in_round_two_of_three_subrule_chain() {
+    // sr2 (Feature) enables sr1 (Narrow non-empty) in round 1, which enables sr0 (self-feeding star) in round 2 (#1741 review P1 #2).
+    let xml = pair_grammar(
+        "simultaneous",
+        "a",
+        &format!(
+            "{}{}{}",
+            subrule("", Some("a"), Some("a")),
+            subrule("bc", Some("d"), Some("a")),
+            subrule("c", None, Some("b"))
+        ),
+        &["aadaaab"],
+    );
+    let out = bounded_morpher(&xml, 20_000).parse_word("aadbccb");
+    assert!(!out.capped, "aadbccb capped at {} steps", out.work_steps);
+    assert!(
+        readings(&out).contains("r.aadaaab"),
+        "expected r.aadaaab on aadbccb, got {:?}",
+        readings(&out)
+    );
+}

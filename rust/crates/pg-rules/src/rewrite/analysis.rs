@@ -109,13 +109,6 @@ fn unapply_subrules(
     mut observe: impl FnMut(usize, bool, &MutShape),
 ) -> bool {
     let mut applied = false;
-    // A subrule's restored copy can be the context another subrule of the rule needs, so a rule that feeds itself runs its subrules again until a round adds nothing.
-    let repeat = rule.subrules.len() > 1
-        && (0..rule.subrules.len()).any(|i| {
-            matchers
-                .bound(g, table, rule, i, prune)
-                .is_some_and(|b| b.feeds_itself)
-        });
     let multi = rule.subrules.len() >= 2;
     // One subrule's target or environment can need what a later one puts back, so while a round adds something another round runs, with `pg_fst::work::consume()` as the backstop.
     let mut later_rounds = 0;
@@ -126,7 +119,6 @@ fn unapply_subrules(
         Vec::new()
     };
     'rounds: loop {
-        let mut again = false;
         let mut added = false;
         let mut last_changed: Option<usize> = None;
         for (i, sr) in rule.subrules.iter().enumerate() {
@@ -134,9 +126,21 @@ fn unapply_subrules(
             if later_rounds > 0 && !added && prev_last_changed.is_some_and(|last| i > last) {
                 break;
             }
-            // A non-Feature subrule that already changed the shape does not run again in later rounds, preventing repeated restorations or extra edits.
-            if later_rounds > 0 && changed[i] && !matches!(classify(rule, sr), Kind::Feature) {
-                continue;
+            let kind = classify(rule, sr);
+            // In later rounds, Feature, non-empty Narrow (bounded by #1736's nonvacuity/restored_by guards), and self-feeding star deletions may re-run after changing the shape; non-star deletions and epentheses never do (#1741).
+            let mut bound = None;
+            if later_rounds > 0 && changed[i] {
+                match kind {
+                    Kind::Feature => {}
+                    Kind::Narrow if !sr.rhs.nodes.is_empty() => {}
+                    Kind::Narrow => {
+                        bound = matchers.bound(g, table, rule, i, prune);
+                        if !bound.is_some_and(|b| b.feeds_itself) {
+                            continue;
+                        }
+                    }
+                    Kind::Epenthesis => continue,
+                }
             }
             if !pg_fst::work::consume() {
                 break 'rounds;
@@ -144,7 +148,7 @@ fn unapply_subrules(
             let did = matchers.with(g, table, rule, i, |m| {
                 let (left, right) = (m.left, m.right);
                 // `sr.self_opaquing` (Feature/Epenthesis only, always false for Narrow) gates a repeat-until-fixpoint loop, matching C#'s repeat-until-no-change.
-                match classify(rule, sr) {
+                match kind {
                     Kind::Feature => {
                         let target = m
                             .target
@@ -165,7 +169,7 @@ fn unapply_subrules(
                         }
                     }
                     Kind::Narrow => {
-                        let bound = matchers.bound(g, table, rule, i, prune);
+                        let bound = bound.or_else(|| matchers.bound(g, table, rule, i, prune));
                         reapply_deletion(
                             del_reapps(g, bound),
                             bound.is_some_and(|b| b.feeds_itself),
@@ -221,13 +225,9 @@ fn unapply_subrules(
                     changed[i] = true;
                 }
             }
-            again |= did && repeat && matches!(classify(rule, sr), Kind::Narrow);
             if did || later_rounds == 0 {
                 observe(i, did, ms);
             }
-        }
-        if again && later_rounds == 0 {
-            continue;
         }
         if !added || !multi {
             break;

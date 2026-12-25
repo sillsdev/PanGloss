@@ -508,6 +508,9 @@ fn star_run(nodes: &[MutNode], at: usize, star: &MutNode) -> usize {
         };
         return usize::from(own_copy_at(nodes, at, star.restored_by, like));
     }
+    if own_copy_at(nodes, at, star.restored_by, |n| n.iterative) {
+        return 1;
+    }
     let before = nodes[..at]
         .iter()
         .rev()
