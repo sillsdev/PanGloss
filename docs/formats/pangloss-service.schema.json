@@ -4601,6 +4601,23 @@
       ],
       "type": "string"
     },
+    "NonWordRuleKey": {
+      "description": "One of the 11 boolean switch keys under `[non_word_rules]`.",
+      "enum": [
+        "noLetter",
+        "urls",
+        "emails",
+        "mentions",
+        "hashtags",
+        "pathsAndDates",
+        "allCaps",
+        "camelCase",
+        "snakeCase",
+        "digitMixed",
+        "emojiMixed"
+      ],
+      "type": "string"
+    },
     "NonWordRules": {
       "additionalProperties": false,
       "description": "Configuration toggles for [`match_non_word`].\n\n[`Default`] enables no rules; the shipped Layer 1 text policy turns on `no_letter` (#1528), which runs before\ngrammar and dictionary evaluation. [`NonWordRules::built_in_defaults`] provides the starter non-word preset.",
@@ -5273,6 +5290,15 @@
         "preserve",
         "case-insensitive",
         "title-case"
+      ],
+      "type": "string"
+    },
+    "PolicyListField": {
+      "description": "One of the editable string-list fields in a `pangloss-text-policy/v1` document.",
+      "enum": [
+        "joiners",
+        "strippableEdgeChars",
+        "contactLanguages"
       ],
       "type": "string"
     },
@@ -7418,9 +7444,28 @@
                 "null"
               ]
             },
+            "edits": {
+              "default": null,
+              "description": "Atomic edits applied in order in `mode: \"patch\"`; rejected on other modes.",
+              "items": {
+                "$ref": "#/definitions/TextPolicyEdit"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Language tag used only in `mode: \"patch\"`: required when `document`/`path` is omitted or blank; must match document `language` when both are sent.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "maxMemMib": {
               "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
@@ -7450,7 +7495,7 @@
                 }
               ],
               "default": null,
-              "description": "`\"get\"`, `\"set\"`, `\"clear\"`, or `\"validate\"`; defaults to `\"set\"` when `document` or `path` is sent, else `\"get\"`."
+              "description": "`\"get\"`, `\"set\"`, `\"clear\"`, `\"validate\"`, or `\"patch\"`; defaults to `\"set\"` when `document` or `path` is sent, else `\"get\"`."
             },
             "op": {
               "const": "textPolicy",
@@ -10352,6 +10397,13 @@
         "changed": {
           "type": "boolean"
         },
+        "documentChanged": {
+          "description": "Present only for `mode: \"patch\"`: `true` when the patched text differs from the input (or a fresh doc was created / non-bare doc removed).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "effectivePolicy": {
           "anyOf": [
             {
@@ -10389,11 +10441,25 @@
             "null"
           ]
         },
+        "patchedDocument": {
+          "description": "Present only for `mode: \"patch\"` when `removed` is not `true`: the updated `pangloss-text-policy/v1` TOML text.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "policy": {
           "$ref": "#/definitions/EffectiveTextPolicy"
         },
         "provenance": {
           "$ref": "#/definitions/TextPolicyProvenance"
+        },
+        "removed": {
+          "description": "Present only for `mode: \"patch\"`: `true` when the document became bare (only `format`, optional `language`, empty tables, and no comments).",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "sourceSha256": {
           "type": "string"
@@ -10410,15 +10476,230 @@
       ],
       "type": "object"
     },
+    "TextPolicyEdit": {
+      "description": "One atomic edit in a `textPolicy` `mode: \"patch\"` request.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Set one `[non_word_rules]` boolean switch, or unset it with `null`.",
+          "properties": {
+            "key": {
+              "$ref": "#/definitions/NonWordRuleKey"
+            },
+            "op": {
+              "const": "setNonWordRule",
+              "type": "string"
+            },
+            "value": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Set `non_word_rules.all_caps_min_len` (`>= 1`), or unset it with `null`.",
+          "properties": {
+            "op": {
+              "const": "setAllCapsMinLen",
+              "type": "string"
+            },
+            "value": {
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Add one value to a string list field (cancelling an earlier `remove` when sparse).",
+          "properties": {
+            "list": {
+              "$ref": "#/definitions/PolicyListField"
+            },
+            "op": {
+              "const": "listAdd",
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "list",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Remove one value from a string list field (cancelling an earlier `add` when sparse).",
+          "properties": {
+            "list": {
+              "$ref": "#/definitions/PolicyListField"
+            },
+            "op": {
+              "const": "listRemove",
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "list",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Replace a string list field whole (including empty `[]`).",
+          "properties": {
+            "list": {
+              "$ref": "#/definitions/PolicyListField"
+            },
+            "op": {
+              "const": "listReplace",
+              "type": "string"
+            },
+            "values": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "list",
+            "values"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Clear this document's override for a string list field so lower layers show through.",
+          "properties": {
+            "list": {
+              "$ref": "#/definitions/PolicyListField"
+            },
+            "op": {
+              "const": "listReset",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "list"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Append one equivalence rule to `[normalization].equivalences`.",
+          "properties": {
+            "op": {
+              "const": "equivalenceAdd",
+              "type": "string"
+            },
+            "rule": {
+              "$ref": "#/definitions/EquivalenceRule"
+            }
+          },
+          "required": [
+            "op",
+            "rule"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Update an equivalence rule by `id` (or add/replace it in sparse delta mode).",
+          "properties": {
+            "op": {
+              "const": "equivalenceUpdate",
+              "type": "string"
+            },
+            "rule": {
+              "$ref": "#/definitions/EquivalenceRule"
+            }
+          },
+          "required": [
+            "op",
+            "rule"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Remove an equivalence rule by `id` (emitting `equivalences = []` when emptying a full list).",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "equivalenceRemove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Clear this document's `[normalization].equivalences` override so lower layers show through.",
+          "properties": {
+            "op": {
+              "const": "equivalenceReset",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "TextPolicyMode": {
       "description": "Operation mode for `textPolicy`.",
-      "enum": [
-        "get",
-        "set",
-        "clear",
-        "validate"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "get",
+            "set",
+            "clear",
+            "validate"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "patch",
+          "description": "Read-only lossless comment-preserving patch returning `patchedDocument` (or `removed: true`) without mutating session state.",
+          "type": "string"
+        }
+      ]
     },
     "TextPolicyProvenance": {
       "description": "Per-key provenance across all effective keys.",

@@ -1,0 +1,4 @@
+---
+semantics: false
+---
+- Add read-only `mode: "patch"` to the `textPolicy` serve op reusing `toml_patch.rs`: applies atomic edits across `[non_word_rules]` (all 11 boolean flags plus `all_caps_min_len >= 1`), policy string lists (`joiners`, `strippableEdgeChars`, `contactLanguages`: `add`/`remove`/`replace`/`reset`), and `[normalization].equivalences` (`add`/`update`/`remove`/`reset`, emitting `equivalences = []` when emptying a full list), creates fresh `pangloss-text-policy/v1` documents when `document`/`path` is omitted or blank with `language`, works on non-session languages without mutating session state, `inputsStamp`, or `VerdictCache`, preserves comments/layout/CRLF/BOM across standard, dotted, inline, quoted-key, full-array, and `[[...]]` forms, and verifies round-trip equality via `TextPolicyDelta::from_text` (#1746).

@@ -3,6 +3,7 @@
 pub mod merge;
 pub mod parse;
 mod parse_values;
+pub mod patch;
 pub mod rewrite;
 
 #[cfg(test)]
