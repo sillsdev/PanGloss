@@ -791,6 +791,16 @@ impl Session {
             .get_or_init(|| crate::ops::lexicon_search::extract_grammar_rows(&slot.grammar))
     }
 
+    /// Pre-indexed case-insensitive entry lookup tables for `lexiconEntry`, built once per grammar slot.
+    pub(crate) fn lexicon_entry_index_of(
+        &self,
+        slot_idx: usize,
+    ) -> &crate::ops::lexicon_entry::LexiconEntryIndex {
+        let slot = &self.grammars[slot_idx];
+        slot.lexicon_entry_index
+            .get_or_init(|| crate::ops::lexicon_entry::build_index(&slot.grammar))
+    }
+
     /// The shared primary grammar, for a host that builds a second engine over it.
     pub fn grammar_arc(&self) -> &Arc<Grammar> {
         &self.grammars[0].grammar

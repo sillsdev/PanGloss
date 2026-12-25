@@ -294,8 +294,7 @@ fn entry_catalog_fields(
         .lexicon_catalog
         .as_ref()
         .and_then(|c| c.default_vernacular_ws.as_deref());
-    let lexeme_form = best_ws_value(&entry.lexeme_form, pref_vern)
-        .and_then(|(_, v)| trim_nfc(v));
+    let lexeme_form = best_ws_value(&entry.lexeme_form, pref_vern).and_then(|(_, v)| trim_nfc(v));
     let homograph = entry.homograph.filter(|&n| n > 0);
     (lexeme_form, homograph)
 }
@@ -316,11 +315,7 @@ fn sense_catalog_glosses(
         .filter(|g| !g.is_empty())
     {
         if let Some((ws, text)) = best_ws_value(&glosses, pref_analysis) {
-            return (
-                trim_nfc(text),
-                Some(ws.to_string()),
-                glosses,
-            );
+            return (trim_nfc(text), Some(ws.to_string()), glosses);
         }
     }
     let fallback = grammar

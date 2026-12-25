@@ -1163,7 +1163,11 @@ fn gloss_ws_selection_multi_ws_map_and_fallback() {
     assert_eq!(de["rows"][0]["glossWs"], "en");
 
     // Empty `glossWs` is rejected as bad_request.
-    let err = call_op(&session, "lexiconSearch", json!({"query": "", "glossWs": "  "}));
+    let err = call_op(
+        &session,
+        "lexiconSearch",
+        json!({"query": "", "glossWs": "  "}),
+    );
     assert_eq!(err["type"], "error", "{err}");
     assert_eq!(err["code"], "bad_request");
 }
@@ -1192,7 +1196,10 @@ fn guid_filters_match_case_insensitively_and_match_kind_distinguishes_tiers() {
         json!({"query": "", "msaGuids": ["00000000-0000-0000-0000-000000000052".to_uppercase()]}),
     );
     assert_eq!(by_msa["totalMatched"], 1, "{by_msa}");
-    assert_eq!(by_msa["rows"][0]["entryGuid"], "00000000-0000-0000-0000-000000000050");
+    assert_eq!(
+        by_msa["rows"][0]["entryGuid"],
+        "00000000-0000-0000-0000-000000000050"
+    );
 
     let empty_filter = search(&session, json!({"query": "", "entryGuids": []}));
     assert_eq!(empty_filter["totalMatched"], 0, "{empty_filter}");

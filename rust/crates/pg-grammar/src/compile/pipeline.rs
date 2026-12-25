@@ -359,7 +359,8 @@ pub(crate) fn compile_project_recording_with(
             (!citation.is_empty()).then(|| (entry.guid.clone(), citation.to_string()))
         })
         .collect();
-    let lexicon_catalog = build_lexicon_catalog(snapshot, default_analysis_ws, default_vernacular_ws);
+    let lexicon_catalog =
+        build_lexicon_catalog(snapshot, default_analysis_ws, default_vernacular_ws);
 
     let mut grammar = Grammar {
         name: Some(snapshot.project.name.clone()),
