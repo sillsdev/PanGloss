@@ -2,6 +2,8 @@
 
 use web_time::Instant;
 
+use pg_analyzer::intake::{judge_case_policy, FormOutcome};
+use pg_analyzer::{CaseForm, CasePolicy};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -12,6 +14,7 @@ use crate::readings;
 use crate::rich_trace;
 use crate::session::Session;
 use crate::stop::StopReason;
+use crate::verdict::effective_case_eval;
 use crate::UnsegmentableAt;
 
 /// A `parse` request. `traceDetails: true` is `parse <project> <word> --trace --json --trace-details`; `false` is
@@ -42,10 +45,15 @@ pub struct ParseRequest {
     #[serde(default)]
     pub morph_spans: bool,
     /// Answer with `verdict`, the word's verdict and its structured analyses, each of which `generate` takes back
-    /// as `analysis`. The verdict never guesses. Cannot be combined with `analyses`, `traceDetails`, `ruleTrace` or
-    /// `ruleCosts`.
+    /// as `analysis`. The verdict never guesses. Cannot be combined with `analyses`, `traceDetails`, `ruleTrace`,
+    /// `ruleCosts` or `casePolicy`.
     #[serde(default)]
     pub verdict: bool,
+    /// Parse as `check` reads a word under this policy: `written-then-lower` (try the word as written, then its
+    /// lowercase form when that differs, using the session text policy's locale) or `exact`. When sent, the answer
+    /// carries `form` (`written` or `lowercase`). Absent: parse `word` as sent and omit `form`.
+    #[serde(default)]
+    pub case_policy: Option<CasePolicy>,
     /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
     #[serde(default)]
     pub language: Option<String>,
@@ -81,6 +89,9 @@ impl OpRequest for ParseRequest {
                 "\"verdict\" cannot be combined with \"analyses\", \"traceDetails\", \"ruleTrace\" or \"ruleCosts\""
                     .to_string(),
             );
+        }
+        if self.verdict && self.case_policy.is_some() {
+            return Err("\"verdict\" cannot be combined with \"casePolicy\"".to_string());
         }
         Ok(())
     }
@@ -225,6 +236,10 @@ pub struct ParseAnswer {
     pub unsegmentable_at: Option<UnsegmentableAt>,
     /// Whether the guesser found the analyses, whatever the `--guess` flag.
     pub guessed: bool,
+    /// Which form of the word was read (`written` or `lowercase`), using `check`'s naming. Present only when the
+    /// request sent `casePolicy` and at least one form ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<CaseForm>,
     /// The cold command's stdout: the `pangloss.trace-details` document under `traceDetails`, else the text
     /// `<word>\t<signature>\n` (plus the rule-trace tree under `ruleTrace`).
     #[cfg_attr(feature = "schema", schemars(schema_with = "result_schema"))]
@@ -313,7 +328,10 @@ fn verdict_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema
 pub fn describe() -> Value {
     json!({
         // Hand-kept; describe_declares_the_parse_request_fields pins ruleTrace and traceDetails.
-        "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts", "analyses", "morphSpans", "verdict", "language", "grammarId"],
+        "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts", "analyses", "morphSpans", "verdict", "casePolicy", "language", "grammarId"],
+        "casePolicies": ["written-then-lower", "exact"],
+        "forms": ["written", "lowercase"],
+        "casePolicy": "optional written-then-lower or exact, judged by check's judge_case_policy helper using the session text policy's locale; when sent, the answer carries form (written or lowercase) and the other fields describe that form. Cannot be combined with verdict. Absent: parses word as sent and omits form",
         "defaultAnalyses": false,
         "defaultMorphSpans": false,
         "analyses": "true adds top-level analyses and unavailable members: the readings of a pangloss.parse-analysis row (docs/parse-analysis-format.md), the values pangloss batch --analyses writes for the word, except that batch takes no lexicon: a root supplied by lexicon is a morph with suppliedEntry and null form and msa. No trace tree is built. It cannot be combined with traceDetails, ruleTrace or ruleCosts",
@@ -354,6 +372,7 @@ impl ServiceOp for ParseRequest {
         "analyses",
         "morphSpans",
         "verdict",
+        "casePolicy",
         "language",
         "grammarId",
     ];
@@ -408,6 +427,7 @@ pub struct ParseParts {
     pub structured: Vec<pg_parse::WordAnalysis>,
     pub stops: pg_parse::StopReasons,
     pub unsegmentable_at: Option<UnsegmentableAt>,
+    pub form: Option<CaseForm>,
     pub timing: Option<ParseTiming>,
 }
 
@@ -424,6 +444,7 @@ impl ParseParts {
             structured: Vec::new(),
             stops: pg_parse::StopReasons::default(),
             unsegmentable_at: None,
+            form: None,
             timing: None,
         }
     }
@@ -451,6 +472,7 @@ impl ParseParts {
             stop_reason: self.status.stop_reason(),
             unsegmentable_at: self.unsegmentable_at,
             guessed: self.guessed,
+            form: self.form,
             result,
             rule_costs: self.rule_costs,
             analyses,
@@ -508,10 +530,110 @@ pub(crate) fn run_slot(
     run_slot_with_trace(session, slot_idx, request, bounds, TraceFormat::Json)
 }
 
+fn form_outcome_of(parts: &Result<ParseParts, ErrorBody>) -> FormOutcome {
+    let Ok(parts) = parts else {
+        return FormOutcome::Stopped;
+    };
+    if !parts.structured.is_empty() {
+        FormOutcome::Accepted
+    } else if parts.status == ParseStatus::Cancelled
+        || parts.stops.capped
+        || parts.stops.capture_capped
+        || parts.stops.word_mem_capped
+        || parts.stops.timed_out
+    {
+        FormOutcome::Stopped
+    } else if parts.stops.invalid_shape || parts.status == ParseStatus::Skipped {
+        FormOutcome::Unsearchable
+    } else {
+        FormOutcome::Rejected
+    }
+}
+
+fn held_language_of(session: &Session, slot_idx: usize, language: Option<&str>) -> Option<String> {
+    if let Some(tag) = language {
+        return session.spelling_source(tag).map(|(own, _)| own.to_string());
+    }
+    if session.is_multi_grammar() {
+        return session.grammars[slot_idx].bound_languages.first().cloned();
+    }
+    session.check_language().map(str::to_string)
+}
+
 fn run_slot_with_trace(
     session: &Session,
     slot_idx: usize,
     request: ParseRequest,
+    bounds: &Bounds,
+    trace_format: TraceFormat,
+) -> Result<ParseParts, ErrorBody> {
+    if bounds.is_cancelled() {
+        return Ok(ParseParts::cancelled());
+    }
+    let Some(policy) = request.case_policy else {
+        return run_single_form(
+            session,
+            slot_idx,
+            &request,
+            request.word.as_str(),
+            bounds,
+            trace_format,
+        );
+    };
+    let policy_snap = bounds.text_policy();
+    let language = held_language_of(session, slot_idx, request.language.as_deref());
+    let case_eval = effective_case_eval(session, policy_snap, Some(policy), language.as_deref());
+    let ran_lower = std::cell::Cell::new(false);
+    let eval = judge_case_policy(
+        request.word.as_str(),
+        case_eval,
+        |form_word| {
+            let is_lower = form_word != request.word.as_str();
+            if is_lower && bounds.is_cancelled() {
+                return Ok(ParseParts::cancelled());
+            }
+            if is_lower {
+                ran_lower.set(true);
+            }
+            run_single_form(session, slot_idx, &request, form_word, bounds, trace_format)
+        },
+        form_outcome_of,
+        |res| res.is_err() || parts_cancelled(res),
+    );
+    let (form, parts) = match eval.accepted {
+        Some((form, parts)) => (form, parts?),
+        None => {
+            let mut outcomes = eval.outcomes;
+            if let Some(err_idx) = outcomes.iter().position(|(_, _, res)| res.is_err()) {
+                let (_, _, res) = outcomes.swap_remove(err_idx);
+                return Err(res.expect_err("err_idx points to Err"));
+            }
+            let pick = outcomes
+                .iter()
+                .position(|(_, o, _)| *o == FormOutcome::Stopped)
+                .or_else(|| {
+                    outcomes
+                        .iter()
+                        .position(|(_, o, _)| *o == FormOutcome::Rejected)
+                })
+                .unwrap_or(0);
+            let (form, _, res) = outcomes.swap_remove(pick);
+            (form, res?)
+        }
+    };
+    let form = (form != CaseForm::Lowercase || ran_lower.get()).then_some(form);
+    Ok(ParseParts { form, ..parts })
+}
+
+fn parts_cancelled(res: &Result<ParseParts, ErrorBody>) -> bool {
+    matches!(res, Ok(parts) if parts.status == ParseStatus::Cancelled)
+}
+
+fn run_single_form(
+    session: &Session,
+    slot_idx: usize,
+    request: &ParseRequest,
+    word: &str,
     bounds: &Bounds,
     trace_format: TraceFormat,
 ) -> Result<ParseParts, ErrorBody> {
@@ -524,7 +646,6 @@ fn run_slot_with_trace(
     let parse_opts = session.parse_options_of(slot_idx);
     let budget = morpher.bounded_word_budget(&bounds.run_bounds());
     let render_err = |e: String| ErrorBody::new(ErrorCode::RenderFailed, e);
-    let word = request.word.as_str();
     let rule_costs = request.rule_costs.top();
     let timing = |parse_ms: u64, render_ms: u64| {
         session.timing_enabled_of(slot_idx).then_some(ParseTiming {
@@ -568,6 +689,7 @@ fn run_slot_with_trace(
             structured: std::mem::take(&mut outcome.structured),
             stops: outcome.stop_reasons(),
             unsegmentable_at: unsegmentable_at_of(word, &outcome, &budget),
+            form: None,
             timing: timing(parse_ms, render_ms),
         });
     }
@@ -634,6 +756,7 @@ fn run_slot_with_trace(
         structured: std::mem::take(&mut outcome.structured),
         stops: outcome.stop_reasons(),
         unsegmentable_at: unsegmentable_at_of(word, &outcome, &budget),
+        form: None,
         timing: timing(parse_ms, render_started.elapsed().as_millis() as u64),
     })
 }
@@ -727,6 +850,7 @@ fn parse_readings(
         structured: std::mem::take(&mut outcome.structured),
         stops: outcome.stop_reasons(),
         unsegmentable_at: unsegmentable_at_of(word, &outcome, budget),
+        form: None,
         timing: timing(parse_ms, render_started.elapsed().as_millis() as u64),
     })
 }
@@ -822,6 +946,7 @@ fn parse_parts_from_verdict(
         structured: verdict.structured.clone(),
         stops,
         unsegmentable_at,
+        form: None,
         timing: timing(parse_ms, render_started.elapsed().as_millis() as u64),
     })
 }
@@ -911,3 +1036,7 @@ fn analyses_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 #[cfg(test)]
 #[path = "parse_cache_tests.rs"]
 mod cache_tests;
+
+#[cfg(test)]
+#[path = "parse_case_tests.rs"]
+mod case_tests;

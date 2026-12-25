@@ -406,7 +406,7 @@ fn expect_rule_list(
         };
         out.push(rule.finish(text, vat)?);
     }
-    validate_equivalence_uniqueness(text, at, &out)?;
+    validate_equivalence_uniqueness(text, Some(at), &out)?;
     Ok(out)
 }
 
@@ -414,24 +414,25 @@ fn expect_rule_list(
 #[inline(never)]
 pub(crate) fn validate_equivalence_uniqueness(
     text: &str,
-    at: usize,
+    at: Option<usize>,
     rules: &[EquivalenceRule],
 ) -> Result<(), ErrorBody> {
+    let err = |parts: &[&str]| match at {
+        Some(at) => fail_parts(text, at, parts),
+        None => {
+            let mut full = Vec::with_capacity(parts.len() + 1);
+            full.push("text policy: ");
+            full.extend_from_slice(parts);
+            refuse_parts(&full)
+        }
+    };
     for (i, r) in rules.iter().enumerate() {
         for prev in &rules[..i] {
             if prev.id == r.id {
-                return Err(fail_parts(
-                    text,
-                    at,
-                    &["duplicate equivalence id \"", &r.id, "\""],
-                ));
+                return Err(err(&["duplicate equivalence id \"", &r.id, "\""]));
             }
             if prev.from == r.from {
-                return Err(fail_parts(
-                    text,
-                    at,
-                    &["duplicate equivalence \"from\" \"", &r.from, "\""],
-                ));
+                return Err(err(&["duplicate equivalence \"from\" \"", &r.from, "\""]));
             }
         }
     }
@@ -1221,13 +1222,13 @@ pub fn parse_text_policy(text: &str) -> Result<TextPolicyDelta, ErrorBody> {
     }
     if state.equiv_seen != 0 {
         if state.equiv_mode == 1 {
-            validate_equivalence_uniqueness(text, 0, &state.equiv_list)?;
+            validate_equivalence_uniqueness(text, None, &state.equiv_list)?;
             state.delta.equivalences = Some(EquivalencesDelta::Replace(state.equiv_list));
         } else if state.equiv_seen & 4 != 0 {
-            validate_equivalence_uniqueness(text, 0, &state.equiv_replace)?;
+            validate_equivalence_uniqueness(text, None, &state.equiv_replace)?;
             state.delta.equivalences = Some(EquivalencesDelta::Replace(state.equiv_replace));
         } else {
-            validate_equivalence_uniqueness(text, 0, &state.equiv_add)?;
+            validate_equivalence_uniqueness(text, None, &state.equiv_add)?;
             state.delta.equivalences = Some(EquivalencesDelta::Modify {
                 add: state.equiv_add,
                 remove: state.equiv_remove,

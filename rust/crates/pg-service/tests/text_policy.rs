@@ -162,6 +162,16 @@ fn text_policy_op_modes_validation_and_file_path() {
         assert_eq!(err["code"], "bad_request", "{err}");
     }
 
+    // Positioned TOML error exposes 1-based line and column beside message on the wire.
+    let syntax_err = ask(
+        &session,
+        "textPolicy",
+        json!({"document": "format = \"pangloss-text-policy/v1\"\nbogus = 1\n"}),
+    );
+    assert_eq!(syntax_err["code"], "bad_request", "{syntax_err}");
+    assert_eq!(syntax_err["line"], 2, "{syntax_err}");
+    assert_eq!(syntax_err["column"], 1, "{syntax_err}");
+
     // Set via path and verify oversized file is refused.
     let dir = tempfile::tempdir().unwrap();
     let policy_path = dir.path().join("policy.toml");

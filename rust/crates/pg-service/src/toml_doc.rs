@@ -42,13 +42,19 @@ impl Doc {
 
 #[inline(never)]
 pub(crate) fn fail_str(what: &str, text: &str, at: usize, message: &str) -> ErrorBody {
-    let before = &text[..at.min(text.len())];
+    let mut end = at.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let before = &text[..end];
     let line = before.matches('\n').count() + 1;
     let column = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
     ErrorBody::new(
         ErrorCode::BadRequest,
         format!("{what}: {message} at line {line}, column {column}"),
     )
+    .with_field("line", line)
+    .with_field("column", column)
 }
 
 pub(crate) fn fail(

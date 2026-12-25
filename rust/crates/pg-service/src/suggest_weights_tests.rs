@@ -203,11 +203,14 @@ fn the_cache_identity_names_a_host_file_by_its_values() {
 
 #[test]
 fn a_range_error_names_its_line_and_column() {
-    let message = refused(&DEFAULT.replace("sub = 1.0", "sub = 101.0"));
+    let err = SuggestWeights::from_text(&DEFAULT.replace("sub = 1.0", "sub = 101.0")).unwrap_err();
     assert!(
-        message.contains("line ") && message.contains("column "),
-        "{message}"
+        err.message.contains("line ") && err.message.contains("column "),
+        "{}",
+        err.message
     );
+    assert!(err.fields.get("line").and_then(|v| v.as_u64()).is_some());
+    assert!(err.fields.get("column").and_then(|v| v.as_u64()).is_some());
 }
 
 #[test]
