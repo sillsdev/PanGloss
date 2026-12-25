@@ -2528,6 +2528,34 @@
                 ],
                 "version": 1
               },
+              "lexiconSuppliedRoots": {
+                "answer": [
+                  "ids",
+                  "complete",
+                  "stopReason"
+                ],
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "readOnly": true,
+                "request": [
+                  "class",
+                  "gloss",
+                  "language",
+                  "grammarId",
+                  "maxWork",
+                  "wordTimeoutMs",
+                  "maxMemMib"
+                ],
+                "serveOnly": true,
+                "stopReasons": [
+                  "work_limit",
+                  "deadline",
+                  "cancelled"
+                ],
+                "version": 1
+              },
               "match": {
                 "constructs": {
                   "gated": [

@@ -805,6 +805,46 @@ export type Request =
     }
   | {
       /**
+       * Optional part-of-speech class matched by name, abbreviation, label, or POS GUID/id (NFC, Unicode case-insensitive), expanded to all descendant classes.
+       */
+      class?: string | null;
+      /**
+       * Optional whole-gloss filter matched against each active supplied root's single untagged gloss (NFC, Unicode case-insensitive; exact, not substring).
+       */
+      gloss?: string | null;
+      /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+       */
+      grammarId?: string | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+       */
+      language?: string | null;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "lexiconSuppliedRoots";
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
        * The whole `pangloss-word-lists/v2` document inline, as one string of TOML text: the text a file would hold. A language with empty lists clears them.
        */
       document?: string | null;
@@ -1293,6 +1333,9 @@ export type Answer1 =
     })
   | (LexiconSearchAnswer & {
       op: "lexiconSearch";
+    })
+  | (LexiconSuppliedRootsAnswer & {
+      op: "lexiconSuppliedRoots";
     })
   | (WordListsAnswer & {
       op: "wordLists";
@@ -3719,6 +3762,23 @@ export interface LexiconSearchRow {
 export interface MatchedSpan {
   end: number;
   start: number;
+}
+/**
+ * The answer to `lexiconSuppliedRoots`.
+ */
+export interface LexiconSuppliedRootsAnswer {
+  /**
+   * `true` when every active supplied root was inspected; `false` when interrupted by bounds or cancellation.
+   */
+  complete: boolean;
+  /**
+   * Sorted, deduplicated entry IDs of every matching active supplied root (empty when stopped early).
+   */
+  ids: string[];
+  /**
+   * Why inspection stopped early (`"work_limit"`, `"deadline"`, or `"cancelled"`). Omitted when `complete` is `true`.
+   */
+  stopReason?: StopReason | null;
 }
 /**
  * The answer to `wordLists`.

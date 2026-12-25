@@ -536,6 +536,10 @@ fn multi_grammar_targets_slot1_across_remaining_grammar_scoped_ops() {
     assert_eq!(lex_search["type"], "result", "{lex_search}");
     assert_eq!(lex_search["grammarId"], id1);
 
+    let lex_supplied = ask(&session, "lexiconSuppliedRoots", json!({"language": "gb"}));
+    assert_eq!(lex_supplied["type"], "result", "{lex_supplied}");
+    assert_eq!(lex_supplied["grammarId"], id1);
+
     let mstats = ask(
         &session,
         "morphemeStats",

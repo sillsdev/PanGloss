@@ -391,6 +391,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/LexiconSuppliedRootsAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "lexiconSuppliedRoots",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/WordListsAnswer"
             }
           ],
@@ -3986,6 +4003,38 @@
       ],
       "type": "object"
     },
+    "LexiconSuppliedRootsAnswer": {
+      "description": "The answer to `lexiconSuppliedRoots`.",
+      "properties": {
+        "complete": {
+          "description": "`true` when every active supplied root was inspected; `false` when interrupted by bounds or cancellation.",
+          "type": "boolean"
+        },
+        "ids": {
+          "description": "Sorted, deduplicated entry IDs of every matching active supplied root (empty when stopped early).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why inspection stopped early (`\"work_limit\"`, `\"deadline\"`, or `\"cancelled\"`). Omitted when `complete` is `true`."
+        }
+      },
+      "required": [
+        "ids",
+        "complete"
+      ],
+      "type": "object"
+    },
     "Limits": {
       "additionalProperties": false,
       "description": "Per-word bounds. On a [`Session`](crate::Session) they are the ceilings the adapter's flags set; on a request they\nnarrow those ceilings for that request. Every field is optional; absent means that bound is off (a session) or\nunchanged (a request).",
@@ -7148,6 +7197,93 @@
           "required": [
             "op",
             "query",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `lexiconSuppliedRoots` request.",
+          "properties": {
+            "class": {
+              "default": null,
+              "description": "Optional part-of-speech class matched by name, abbreviation, label, or POS GUID/id (NFC, Unicode case-insensitive), expanded to all descendant classes.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "gloss": {
+              "default": null,
+              "description": "Optional whole-gloss filter matched against each active supplied root's single untagged gloss (NFC, Unicode case-insensitive; exact, not substring).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "lexiconSuppliedRoots",
+              "type": "string"
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
             "id"
           ],
           "type": "object"
