@@ -221,6 +221,21 @@ pub(crate) fn build_supplied_top<'a>(
     })
 }
 
+/// Builds an untagged [`ExtraTop`] for `added` roots only, checking `non_head_admits_any` over all `all_new_active` roots (#1698).
+pub(crate) fn build_added_extra_top(
+    g: &Grammar,
+    universe: u32,
+    added: &[&SuppliedRoot],
+    all_new_active: &[&SuppliedRoot],
+) -> Option<ExtraTop> {
+    if g.char_tables.len() != 1 || added.is_empty() || non_head_admits_any(g, all_new_active) {
+        return None;
+    }
+    let tagged: Vec<(&SuppliedRoot, Option<Tag>)> = added.iter().map(|r| (*r, None)).collect();
+    let (_raw, extra_top) = build_extra_top_arcs(g, universe, &tagged)?;
+    Some(extra_top)
+}
+
 fn build_supplied_top_tagged(
     g: &Grammar,
     universe: u32,
@@ -236,6 +251,14 @@ fn build_supplied_top_tagged(
     if non_head_admits_any(g, &plain_roots) {
         return None;
     }
+    build_extra_top_arcs(g, universe, roots)
+}
+
+fn build_extra_top_arcs(
+    g: &Grammar,
+    universe: u32,
+    roots: &[(&SuppliedRoot, Option<Tag>)],
+) -> Option<(NfaLayer, ExtraTop)> {
     let table = &g.char_tables[0];
     let step_limit = BuildMeter::default_limits().limits().1;
     let mut meter = BuildMeter::new(SUPPLIED_TOP_MAX_BYTES, step_limit);

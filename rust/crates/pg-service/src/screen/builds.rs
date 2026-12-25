@@ -372,6 +372,11 @@ impl ScreenBuilds {
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn prebuild_sequential(_builds: Vec<Arc<Self>>) {}
 
+    /// Returns the screen only if it has already finished building; never starts or waits for a build.
+    pub(crate) fn built(&self) -> Option<&ScreenSession> {
+        self.screen.cell.get()
+    }
+
     /// The screen if built, `None` while a warm-up already under way builds it; never waits for that warm-up. A host that
     /// started no warm-up (`ScreenBuilds::prebuild`: the C ABI, a browser session, a test) builds here, as wasm always does,
     /// so the answer is `Used` or `Refused` and never `Building`: with nothing building, a later ask would find nothing new.

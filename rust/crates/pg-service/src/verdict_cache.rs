@@ -198,6 +198,81 @@ impl VerdictCache {
         self.cache
             .insert_if_absent(VerdictKey(grammar_slot, Arc::from(word)), slot, bytes);
     }
+
+    pub(crate) fn revision_of(&self, grammar_slot: usize) -> Option<&Revision> {
+        self.revisions.get(&grammar_slot)
+    }
+
+    pub(crate) fn clear_slot(&mut self, grammar_slot: usize) {
+        self.cache.retain(|key, _| key.0 != grammar_slot);
+        self.revisions.remove(&grammar_slot);
+    }
+
+    /// Drops `grammar_slot` only if its cached revision is strictly older than `new_rev`.
+    pub(crate) fn clear_slot_if_older_than(&mut self, grammar_slot: usize, new_rev: &Revision) {
+        if let Some(cached) = self.revisions.get(&grammar_slot) {
+            if cached.number() < new_rev.number() {
+                self.clear_slot(grammar_slot);
+            }
+        }
+    }
+
+    /// Returns cached NFD keys at `old_rev` that survive stop/removal checks and need add-screening.
+    pub(crate) fn snapshot_keys_for_screen(
+        &self,
+        grammar_slot: usize,
+        old_rev: &Revision,
+        mut drop_full: impl FnMut(&WordVerdict) -> bool,
+    ) -> Option<Vec<Arc<str>>> {
+        if self.revisions.get(&grammar_slot) != Some(old_rev) {
+            return None;
+        }
+        let mut keys = Vec::new();
+        for (key, slot) in self.cache.iter() {
+            if key.0 != grammar_slot {
+                continue;
+            }
+            let needs_screen = match slot {
+                Slot::NotWord { .. } => true,
+                Slot::Full(verdict) => !verdict.stopped() && !drop_full(verdict),
+            };
+            if needs_screen {
+                keys.push(Arc::clone(&key.1));
+            }
+        }
+        Some(keys)
+    }
+
+    /// Advances `grammar_slot` from `old_rev` to `new_rev`, keeping approved entries and re-stamping surviving verdicts.
+    pub(crate) fn advance_revision(
+        &mut self,
+        grammar_slot: usize,
+        old_rev: &Revision,
+        new_rev: &Revision,
+        mut keep_full: impl FnMut(&str, &WordVerdict) -> bool,
+        mut keep_not_word: impl FnMut(&str) -> bool,
+    ) -> bool {
+        if self.revisions.get(&grammar_slot) != Some(old_rev) {
+            return false;
+        }
+        self.cache.retain_mut(|key, slot| {
+            if key.0 != grammar_slot {
+                return true;
+            }
+            match slot {
+                Slot::NotWord { .. } => keep_not_word(&key.1),
+                Slot::Full(verdict) => {
+                    if !keep_full(&key.1, verdict) {
+                        return false;
+                    }
+                    Arc::make_mut(verdict).revision = new_rev.clone();
+                    true
+                }
+            }
+        });
+        self.revisions.insert(grammar_slot, new_rev.clone());
+        true
+    }
 }
 
 /// A search that finished and found nothing, with no flag set: `Misspelled` is only produced then.

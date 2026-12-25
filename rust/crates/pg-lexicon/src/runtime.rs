@@ -89,6 +89,14 @@ impl LexiconSnapshot {
     pub fn active_roots(&self) -> &BTreeMap<String, SuppliedRoot> {
         &self.roots
     }
+    /// Signature mappings stored in this snapshot.
+    pub fn mappings(&self) -> &BTreeMap<crate::SignatureId, ClassSignature> {
+        &self.mappings
+    }
+    /// Gloss language configured for this snapshot, if any.
+    pub fn gloss_language(&self) -> Option<&str> {
+        self.gloss_language.as_deref()
+    }
     /// Canonical SHA-256 hex digest of the active supplied roots and overrides in this snapshot (independent of revision counters, entry IDs, glosses, and timestamps).
     pub fn active_content_hash(&self) -> &str {
         &self.active_content_hash
@@ -709,15 +717,37 @@ impl SuppliedLexiconRuntime {
         document: LexiconDocument,
         expected: Option<Revision>,
     ) -> Result<ReconciliationReport, StructuredError> {
+        self.import_document_expecting_with_hook(document, expected, |_, _, _| {})
+    }
+
+    /// [`Self::import_document_expecting`], calling `on_committed(old, new, report)` after publishing the snapshot while holding the mutation lock.
+    pub fn import_document_expecting_with_hook<F>(
+        &self,
+        document: LexiconDocument,
+        expected: Option<Revision>,
+        on_committed: F,
+    ) -> Result<ReconciliationReport, StructuredError>
+    where
+        F: FnOnce(&Arc<LexiconSnapshot>, &Arc<LexiconSnapshot>, &ReconciliationReport),
+    {
         let _mutation = self.begin_mutation();
         self.check_revision(&expected)?;
-        self.import_document_locked(document)
+        let (old, new, report) = self.import_document_locked(document)?;
+        on_committed(&old, &new, &report);
+        Ok(report)
     }
 
     fn import_document_locked(
         &self,
         document: LexiconDocument,
-    ) -> Result<ReconciliationReport, StructuredError> {
+    ) -> Result<
+        (
+            Arc<LexiconSnapshot>,
+            Arc<LexiconSnapshot>,
+            ReconciliationReport,
+        ),
+        StructuredError,
+    > {
         if document.schema_version != LEXICON_SCHEMA_VERSION {
             return Err(error(
                 "unsupported_schema",
@@ -863,14 +893,16 @@ impl SuppliedLexiconRuntime {
             && old.mappings == mappings
             && old.gloss_language == document.gloss_language
         {
-            return Ok(ReconciliationReport {
+            let report = ReconciliationReport {
                 exact_match,
                 compatible_migration,
                 inactive_entries,
                 superseded_entries,
                 revision: old.revision().clone(),
                 changed: false,
-            });
+            };
+            let same = Arc::clone(&old);
+            return Ok((old, same, report));
         }
         let canonical_roots = roots
             .iter()
@@ -892,15 +924,16 @@ impl SuppliedLexiconRuntime {
         *self
             .state
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = snapshot;
-        Ok(ReconciliationReport {
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::clone(&snapshot);
+        let report = ReconciliationReport {
             exact_match,
             compatible_migration,
             inactive_entries,
             superseded_entries,
             revision,
             changed: true,
-        })
+        };
+        Ok((old, snapshot, report))
     }
 }
 

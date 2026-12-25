@@ -74,7 +74,9 @@ pub use run::{ScreenRow, ScreenRun, Tally, Word};
 pub(crate) use run_cased::CasedWord;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use supplied::build_query_entries;
-pub(crate) use supplied::{compile_snapshot_top, SuppliedOverlay, SuppliedTop};
+pub(crate) use supplied::{
+    build_added_extra_top, compile_snapshot_top, SuppliedOverlay, SuppliedTop,
+};
 
 /// Why the cascade could not be built: the code every wordform then carries and the text the summary keeps.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -816,6 +818,41 @@ impl ScreenSession {
             }
             Answerer::Refused(_) => None,
         }
+    }
+
+    /// Screens each cached NFD wordform through `TopMode::Replace(top)` on a forked screen with no locks held (#1698).
+    /// Returns `Some(keep)` where `true` means `No` or `InvalidShape`; returns `None` if refused or `NoLayers`.
+    pub(crate) fn screen_replace_words(
+        &self,
+        top: pg_cascade::ExtraTop,
+        words: &[Arc<str>],
+    ) -> Option<Vec<bool>> {
+        if self.refusal.is_some() {
+            return None;
+        }
+        let mut fork = match &self.answerer {
+            Answerer::Screen(screen) => screen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .fork(),
+            Answerer::Refused(_) => return None,
+        };
+        // Reset any lowered byte budget inherited from a prior request's `begin_run`.
+        fork.begin_run(None);
+        fork.set_replaced_top(top).ok()?;
+        let mut keep = Vec::with_capacity(words.len());
+        for word in words {
+            match self.tokenize(word)? {
+                outcome::Tokenized::NoLayers => return None,
+                outcome::Tokenized::InvalidShape(_) => keep.push(true),
+                outcome::Tokenized::UnknownCharacter => keep.push(false),
+                outcome::Tokenized::Tokens(tokens) => {
+                    let survived = matches!(fork.screen(&tokens), pg_cascade::screen::Screened::No);
+                    keep.push(survived);
+                }
+            }
+        }
+        Some(keep)
     }
 
     /// The per-word query caps of the screen.
