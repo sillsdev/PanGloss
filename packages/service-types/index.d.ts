@@ -456,7 +456,7 @@ export type Request =
        */
       costTable?: CostTableWire | null;
       /**
-       * Optional open `documentStats` document id whose live word-shape counts blend with static training when `frequency.document_weight > 0`, and whose coverage state is reported in `documentCoverage`.
+       * Optional open `documentStats` document id whose live counts participate when `frequency.units_per_nat > 0 && frequency.document_weight > 0` (word-shape blending) or `frequency.doc_word_weight > 0` (surface-word bonus), and whose coverage state is reported in `documentCoverage`.
        */
       documentId?: string | null;
       /**

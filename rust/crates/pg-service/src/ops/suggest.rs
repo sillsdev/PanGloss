@@ -809,14 +809,14 @@ fn run_with_training(
         bounds,
         true,
         candidates::MAX_COSTED_CANDIDATES,
-        (
+        RankContext {
             training,
             doc_owner,
-            doc_shape.as_ref(),
-            doc_word_counts.as_deref(),
-            doc_coverage,
-            &weights,
-        ),
+            doc_shape: doc_shape.as_ref(),
+            doc_word_counts: doc_word_counts.as_deref(),
+            document_coverage: doc_coverage,
+            weights: &weights,
+        },
     )?;
     if use_cache && stage::cacheable(&answer) {
         stage::keep(session, key, &answer);
@@ -959,8 +959,24 @@ fn run_pooled(
         bounds,
         use_ball,
         pool_cap,
-        (training, None, None, None, None, weights),
+        RankContext {
+            training,
+            doc_owner: None,
+            doc_shape: None,
+            doc_word_counts: None,
+            document_coverage: None,
+            weights,
+        },
     )
+}
+
+struct RankContext<'a> {
+    training: Option<&'a Training>,
+    doc_owner: Option<usize>,
+    doc_shape: Option<&'a LiveShape>,
+    doc_word_counts: Option<&'a SurfaceWordCounts>,
+    document_coverage: Option<CoverageState>,
+    weights: &'a Weights,
 }
 
 fn run_pooled_with_doc(
@@ -969,15 +985,16 @@ fn run_pooled_with_doc(
     bounds: &Bounds,
     use_ball: bool,
     pool_cap: usize,
-    (training, doc_owner, doc_shape, doc_word_counts, document_coverage, weights): (
-        Option<&crate::morpheme_stats::Training>,
-        Option<usize>,
-        Option<&LiveShape>,
-        Option<&SurfaceWordCounts>,
-        Option<CoverageState>,
-        &Weights,
-    ),
+    ctx: RankContext<'_>,
 ) -> Result<SuggestAnswer, ErrorBody> {
+    let RankContext {
+        training,
+        doc_owner,
+        doc_shape,
+        doc_word_counts,
+        document_coverage,
+        weights,
+    } = ctx;
     let started = Instant::now();
     let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
     let order: Vec<Option<&str>> = match &request.languages {

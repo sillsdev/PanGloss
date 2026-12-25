@@ -540,7 +540,9 @@ fn blended_document_weight_interpolates_training_and_live_document_probabilities
     assert_eq!(words(&ans_w0)[0], a, "{ans_w0}");
     assert_eq!(ans_w0["documentCoverage"], "complete");
 
-    // w = 1.0: live document wins (`b` first), overriding static training.
+    let cache_stats_before_doc = session.overlay.suggestions.lock().unwrap().stats();
+    let cache_len_before_doc = session.overlay.suggestions.lock().unwrap().len();
+    // w = 1.0: live document wins (`b` first), overriding static training without touching SuggestCache.
     let ans_w1 = ask(
         &session,
         "suggest",
@@ -552,7 +554,16 @@ fn blended_document_weight_interpolates_training_and_live_document_probabilities
         }),
     );
     assert_eq!(words(&ans_w1)[0], b, "{ans_w1}");
+    assert_eq!(ans_w1["results"][0]["complete"], true, "{ans_w1}");
     assert_eq!(ans_w1["documentCoverage"], "complete");
+    assert_eq!(
+        session.overlay.suggestions.lock().unwrap().len(),
+        cache_len_before_doc
+    );
+    assert_eq!(
+        session.overlay.suggestions.lock().unwrap().stats(),
+        cache_stats_before_doc
+    );
 
     // w = 0.5: blended probability puts `b` ahead when doc strongly favors `b`, and cost sits between w=0 and w=1.
     let ans_w05 = ask(
@@ -577,8 +588,9 @@ fn blended_document_weight_interpolates_training_and_live_document_probabilities
     let c1 = cost_for(&ans_w1, &b);
     assert!(c1 < c05 && c05 < c0, "c1={c1} c05={c05} c0={c0}");
 
-    // Active open-document requests bypass SuggestCache so documents never contaminate each other or doc-free entries.
+    // Active open-document requests bypass SuggestCache read and write completely.
     let cache_len = session.overlay.suggestions.lock().unwrap().len();
+    let cache_stats = session.overlay.suggestions.lock().unwrap().stats();
     assert_eq!(
         ask(
             &session,
@@ -598,7 +610,92 @@ fn blended_document_weight_interpolates_training_and_live_document_probabilities
         }),
     );
     assert_eq!(words(&ans_after)[0], a, "{ans_after}");
+    assert_eq!(ans_after["results"][0]["complete"], true, "{ans_after}");
     assert_eq!(session.overlay.suggestions.lock().unwrap().len(), cache_len);
+    assert_eq!(
+        session.overlay.suggestions.lock().unwrap().stats(),
+        cache_stats
+    );
+}
+
+#[test]
+fn active_doc_word_counts_bypass_suggest_cache_read_and_write() {
+    let session = open(XML);
+    let default_toml = include_str!("../../weights/default.toml");
+    let wc_toml = default_toml.replace("doc_word_weight = 0.0", "doc_word_weight = 0.5");
+
+    // Prime SuggestCache with a complete doc-free answer for the same weights.
+    let doc_free = ask(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "suggestWeights": wc_toml}),
+    );
+    assert_eq!(doc_free["results"][0]["complete"], true, "{doc_free}");
+    let cache_len_after_prime = session.overlay.suggestions.lock().unwrap().len();
+    let stats_after_prime = session.overlay.suggestions.lock().unwrap().stats();
+    assert_eq!(cache_len_after_prime, 1);
+
+    // Open a zero-parse doc with recorded occurrences so `doc_word_counts` is active.
+    assert_eq!(
+        ask(
+            &session,
+            "documentStats",
+            json!({"documentId": "wc1", "replace": "vem vem vem", "maxChecks": 0}),
+        )["type"],
+        "result"
+    );
+
+    // Same weights + same word (would HIT cache if use_cache were true): must bypass lookup and insert.
+    let with_doc_same = ask(
+        &session,
+        "suggest",
+        json!({
+            "word": "vom",
+            "maxEdits": 1,
+            "documentId": "wc1",
+            "suggestWeights": wc_toml,
+        }),
+    );
+    assert_eq!(
+        with_doc_same["results"][0]["complete"], true,
+        "{with_doc_same}"
+    );
+    assert_eq!(with_doc_same["documentCoverage"], "partial");
+    assert_eq!(
+        session.overlay.suggestions.lock().unwrap().len(),
+        cache_len_after_prime
+    );
+    assert_eq!(
+        session.overlay.suggestions.lock().unwrap().stats(),
+        stats_after_prime,
+        "active doc_word_counts must not read or write SuggestCache"
+    );
+
+    // Fresh weights (would INSERT into cache if use_cache were true): must leave len and stats unchanged.
+    let wc_toml_2 = default_toml.replace("doc_word_weight = 0.0", "doc_word_weight = 1.0");
+    let with_doc_fresh = ask(
+        &session,
+        "suggest",
+        json!({
+            "word": "vom",
+            "maxEdits": 1,
+            "documentId": "wc1",
+            "suggestWeights": wc_toml_2,
+        }),
+    );
+    assert_eq!(
+        with_doc_fresh["results"][0]["complete"], true,
+        "{with_doc_fresh}"
+    );
+    assert_eq!(
+        session.overlay.suggestions.lock().unwrap().len(),
+        cache_len_after_prime
+    );
+    assert_eq!(
+        session.overlay.suggestions.lock().unwrap().stats(),
+        stats_after_prime,
+        "active doc_word_counts must not insert a new SuggestCache entry"
+    );
 }
 
 #[test]
