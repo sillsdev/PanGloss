@@ -55,6 +55,16 @@ large or the shared work allowance stops generation, the CLI returns a typed res
 emits no surfaces. Successful output is a list of forms and does not carry an explicit completion
 witness.
 
+## A root the user added
+
+In a `serve` session whose `lexicon` op holds an active root (or in `pangloss generate --requests <file.jsonl> --lexicon <LexiconDocument.json>`), `request.root` may name it by its `pgl_` id:
+
+```json
+{"schemaVersion": 1, "root": {"entryGuid": "pgl_...", "msaClass": "MoStemMsa"}, "morphemes": [{"entryGuid": "...", "msaGuid": "...", "msaClass": "MoInflAffMsa"}]}
+```
+
+`msaGuid` and `formGuid` must be omitted on it — sending either (including explicit JSON `null`) is refused (`bad_request`, `reason: "supplied_root_field"`), because a supplied root has no MSA or source form — and `msaClass`, if sent, must be `MoStemMsa` or `null`: the root's class comes from its class signature. The `morphemes` entries stay grammar-only (only `root` accepts a `pgl_` id in request mode; compounding with supplied non-heads uses `generate { analysis }` and `compoundPlan`). An official `entryGuid` UUID always targets the official unoverridden grammar entry, whereas a `pgl_` id targets the supplied or override stem. A `pgl_` id the active lexicon does not hold is `bad_request` with `reason: "unknown_supplied_root"` naming it; there is no fallback to a grammar entry. `pangloss generate --requests` without `--lexicon` (or a nameless grammar with no lexicon) refuses a `pgl_` root with `bad_request` (`reason: "supplied_root_unavailable"`). `pangloss generate --request` (single-request CLI mode) has no lexicon and prints a `GenerateRequestSuppliedRootUnavailable` error. See `docs/formats/serve-protocol.md`, "The `generate` op".
+
 ## Underspecified segments
 
 A synthesized segment can be underspecified for the feature that its candidate characters differ on: a rule `d -> {r,l} / a _ a`

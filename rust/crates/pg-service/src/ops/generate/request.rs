@@ -70,6 +70,22 @@ pub enum GenerateRequestError {
         detail: String,
     },
     MixedSelectors,
+    /// A supplied `pgl_` root where no session lexicon can hold it: a cold `generate` without `--lexicon`, or a morpheme other than the root.
+    SuppliedRootUnavailable {
+        path: String,
+        entry_guid: String,
+        why: &'static str,
+    },
+    /// A supplied root request that names an MSA, a form, or a class other than `MoStemMsa`.
+    SuppliedRootField {
+        field: &'static str,
+        found: String,
+    },
+    /// A `pgl_` id that is not a valid lexicon entry id.
+    InvalidSuppliedId {
+        entry_guid: String,
+        detail: String,
+    },
 }
 
 impl std::fmt::Display for GenerateRequestError {
@@ -141,6 +157,22 @@ impl std::fmt::Display for GenerateRequestError {
                 f,
                 "GenerateRequestMixedSelectors: use either positional <MorphemeId> selectors or --request <request.json>, not both"
             ),
+            Self::SuppliedRootUnavailable {
+                path,
+                entry_guid,
+                why,
+            } => write!(
+                f,
+                "GenerateRequestSuppliedRootUnavailable: {path} {entry_guid} is a supplied root, and {why}"
+            ),
+            Self::SuppliedRootField { field, found } => write!(
+                f,
+                "GenerateRequestSuppliedRootField: root.{field} {found:?} does not apply to a supplied root; leave it out (its class comes from the entry's class signature) or send MoStemMsa as msaClass"
+            ),
+            Self::InvalidSuppliedId { entry_guid, detail } => write!(
+                f,
+                "GenerateRequestInvalidSuppliedId: root.entryGuid {entry_guid:?} is not a lexicon entry id: {detail}"
+            ),
         }
     }
 }
@@ -157,11 +189,22 @@ struct GenerateRequestV1 {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AuthoredMorphemeRef {
     entry_guid: String,
-    msa_guid: String,
+    /// Required for a grammar entry; absent (not even `null`) for a supplied root.
+    #[serde(default, deserialize_with = "deserialize_present_string")]
+    msa_guid: Option<Option<String>>,
     #[serde(default)]
     msa_class: Option<AuthoredMsaClass>,
-    #[serde(default)]
-    form_guid: Option<String>,
+    /// Absent (not even `null`) for a supplied root; nullable for a grammar entry.
+    #[serde(default, deserialize_with = "deserialize_present_string")]
+    form_guid: Option<Option<String>>,
+}
+
+/// Preserves field presence vs explicit JSON `null`: absent -> `None`, `null` -> `Some(None)`, string -> `Some(Some(s))`.
+fn deserialize_present_string<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Option::deserialize(deserializer)?))
 }
 
 #[derive(Debug)]
@@ -296,12 +339,12 @@ pub fn parse_request_json(bytes: &[u8]) -> Result<ValidatedGenerateRequest, Gene
         });
     }
 
-    let root = validate_morpheme_ref(request.root, "root")?;
+    let root = validate_morpheme_ref(request.root, "root", true)?;
     let morphemes = request
         .morphemes
         .into_iter()
         .enumerate()
-        .map(|(index, item)| validate_morpheme_ref(item, &format!("morphemes[{index}]")))
+        .map(|(index, item)| validate_morpheme_ref(item, &format!("morphemes[{index}]"), false))
         .collect::<Result<Vec<_>, _>>()?;
     if let Some(root_class) = root.msa_class {
         if root_class != FwClass::MoStemMsa {
@@ -321,13 +364,74 @@ pub fn morpheme_ref_from_value(
 ) -> Result<ValidatedMorphemeRef, GenerateRequestError> {
     let item: AuthoredMorphemeRef = serde_json::from_value(value.clone())
         .map_err(|error| GenerateRequestError::InvalidJson(format!("{path}: {error}")))?;
-    validate_morpheme_ref(item, path)
+    validate_morpheme_ref(item, path, false)
+}
+
+/// Whether `entry_guid` names a lexicon entry the user supplied (`pgl_...`) rather than a FieldWorks entry.
+pub fn is_supplied_entry_id(entry_guid: &str) -> bool {
+    entry_guid.starts_with("pgl_")
 }
 
 fn validate_morpheme_ref(
     item: AuthoredMorphemeRef,
     path: &str,
+    may_be_supplied: bool,
 ) -> Result<ValidatedMorphemeRef, GenerateRequestError> {
+    if is_supplied_entry_id(&item.entry_guid) {
+        if !may_be_supplied {
+            return Err(GenerateRequestError::SuppliedRootUnavailable {
+                path: format!("{path}.entryGuid"),
+                entry_guid: item.entry_guid,
+                why: "only the request's root may be one",
+            });
+        }
+        pg_lexicon::EntryId::parse(&item.entry_guid).map_err(|e| {
+            GenerateRequestError::InvalidSuppliedId {
+                entry_guid: item.entry_guid.clone(),
+                detail: e.message,
+            }
+        })?;
+        if let Some(msa_guid) = item.msa_guid {
+            return Err(GenerateRequestError::SuppliedRootField {
+                field: "msaGuid",
+                found: msa_guid.unwrap_or_else(|| "null".into()),
+            });
+        }
+        if let Some(class) = &item.msa_class {
+            if class.class() != Some(FwClass::MoStemMsa) {
+                return Err(GenerateRequestError::SuppliedRootField {
+                    field: "msaClass",
+                    found: class.wire_name().into(),
+                });
+            }
+        }
+        if let Some(form_guid) = item.form_guid {
+            return Err(GenerateRequestError::SuppliedRootField {
+                field: "formGuid",
+                found: form_guid.unwrap_or_else(|| "null".into()),
+            });
+        }
+        return Ok(ValidatedMorphemeRef {
+            entry_guid: item.entry_guid,
+            msa_guid: String::new(),
+            msa_class: Some(FwClass::MoStemMsa),
+            form_guid: None,
+        });
+    }
+    let msa_guid = match item.msa_guid {
+        Some(Some(guid)) => guid,
+        Some(None) => {
+            return Err(GenerateRequestError::InvalidJson(format!(
+                "{path}: msaGuid must be a string, got null"
+            )));
+        }
+        None => {
+            return Err(GenerateRequestError::InvalidJson(format!(
+                "{path}: missing field `msaGuid`"
+            )));
+        }
+    };
+    let form_guid = item.form_guid.flatten();
     let msa_class = match item.msa_class {
         Some(class) => {
             let Some(resolved) = class.class() else {
@@ -340,7 +444,7 @@ fn validate_morpheme_ref(
         }
         None => None,
     };
-    for (field, value) in [("entryGuid", &item.entry_guid), ("msaGuid", &item.msa_guid)] {
+    for (field, value) in [("entryGuid", &item.entry_guid), ("msaGuid", &msa_guid)] {
         if !is_canonical_guid(value) {
             return Err(GenerateRequestError::NonCanonicalGuid {
                 path: format!("{path}.{field}"),
@@ -348,7 +452,7 @@ fn validate_morpheme_ref(
             });
         }
     }
-    if let Some(form_guid) = item.form_guid.as_deref() {
+    if let Some(form_guid) = form_guid.as_deref() {
         if !is_canonical_guid(form_guid) {
             return Err(GenerateRequestError::NonCanonicalGuid {
                 path: format!("{path}.formGuid"),
@@ -358,9 +462,9 @@ fn validate_morpheme_ref(
     }
     Ok(ValidatedMorphemeRef {
         entry_guid: item.entry_guid,
-        msa_guid: item.msa_guid,
+        msa_guid,
         msa_class,
-        form_guid: item.form_guid,
+        form_guid,
     })
 }
 
@@ -444,6 +548,13 @@ pub fn resolve_request(
     grammar: &Grammar,
     request: &ValidatedGenerateRequest,
 ) -> Result<ResolvedRequest, GenerateRequestError> {
+    if is_supplied_entry_id(&request.root.entry_guid) {
+        return Err(GenerateRequestError::SuppliedRootUnavailable {
+            path: "root.entryGuid".into(),
+            entry_guid: request.root.entry_guid.clone(),
+            why: "only a serve session whose `lexicon` holds it (or generate --requests --lexicon) can generate from one",
+        });
+    }
     let root = match request.root.msa_class {
         Some(msa_class) => resolve_fw_entry_msa(
             grammar,
@@ -481,6 +592,30 @@ pub fn resolve_request(
             "root.formGuid",
         )?);
     }
+    let ResolvedOthers {
+        others,
+        filter: others_filter,
+    } = resolve_others(grammar, request)?;
+    filter.others = others_filter.others;
+    Ok(ResolvedRequest {
+        root,
+        others,
+        filter,
+    })
+}
+
+/// The request's morphemes after the root, resolved, and the allomorph filter their `formGuid`s imply (`root` left unset).
+pub struct ResolvedOthers {
+    pub others: Vec<GenMorpheme>,
+    pub filter: AllomorphFilter,
+}
+
+/// The compiled owners of the request's morphemes after the root; the root, grammar entry or supplied, is resolved apart.
+pub fn resolve_others(
+    grammar: &Grammar,
+    request: &ValidatedGenerateRequest,
+) -> Result<ResolvedOthers, GenerateRequestError> {
+    let mut filter = AllomorphFilter::default();
     let mut others = Vec::with_capacity(request.morphemes.len());
     for (index, item) in request.morphemes.iter().enumerate() {
         let owner = match item.msa_class {
@@ -511,11 +646,7 @@ pub fn resolve_request(
             ResolvedMorphemeOwner::MorphologicalRule(rule) => GenMorpheme::Rule(rule),
         });
     }
-    Ok(ResolvedRequest {
-        root,
-        others,
-        filter,
-    })
+    Ok(ResolvedOthers { others, filter })
 }
 
 pub fn generate_request_words(
@@ -690,5 +821,32 @@ mod tests {
         );
         let parsed = parse_request_json(null_class.as_bytes()).expect("null msaClass parses");
         assert_eq!(parsed.root.msa_class, None);
+    }
+
+    #[test]
+    fn generate_request_refuses_explicit_null_msa_or_form_on_supplied_root() {
+        let id = pg_lexicon::EntryId::from_bytes([0x11; 16])
+            .as_str()
+            .to_string();
+        for field in ["msaGuid", "formGuid"] {
+            let json = format!(
+                r#"{{"schemaVersion":1,"root":{{"entryGuid":"{id}","{field}":null}},"morphemes":[]}}"#
+            );
+            assert_eq!(
+                parse_request_json(json.as_bytes()),
+                Err(GenerateRequestError::SuppliedRootField {
+                    field,
+                    found: "null".into(),
+                }),
+                "{field}"
+            );
+        }
+        let null_grammar_msa = format!(
+            r#"{{"schemaVersion":1,"root":{{"entryGuid":"{ENTRY}","msaGuid":null}},"morphemes":[]}}"#
+        );
+        assert!(matches!(
+            parse_request_json(null_grammar_msa.as_bytes()),
+            Err(GenerateRequestError::InvalidJson(msg)) if msg.contains("got null")
+        ));
     }
 }

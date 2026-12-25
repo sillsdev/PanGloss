@@ -37,7 +37,26 @@ impl<'g> AnalysisFacts<'g> {
             .morphs
             .iter()
             .zip(&projected.morphemes)
-            .map(|(morph, &morpheme)| self.morph(morph.guessed_string.is_some(), guessed, morpheme))
+            .map(|(morph, &morpheme)| {
+                if let Some(entry_id) = morph.supplied_entry.as_deref() {
+                    let class = analysis
+                        .morpheme_roots
+                        .iter()
+                        .flatten()
+                        .chain(analysis.supplied_root.iter())
+                        .find(|root| root.entry_id == entry_id)
+                        .and_then(|root| root.realization_id.rsplit_once(':'))
+                        .and_then(|(_, sig)| SignatureId::parse(sig).ok())
+                        .map(|sig| sig.as_str().to_string());
+                    let class_absent = class.is_none().then_some(ClassAbsent::NoPartOfSpeech);
+                    return MorphFacts {
+                        role: Role::Root,
+                        class: Some(class),
+                        class_absent,
+                    };
+                }
+                self.morph(morph.guessed_string.is_some(), guessed, morpheme)
+            })
             .collect();
         Facts {
             pos: analysis

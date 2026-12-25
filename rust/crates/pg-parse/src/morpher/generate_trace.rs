@@ -14,10 +14,44 @@ use pg_rules::word::Word;
 use unicode_normalization::UnicodeNormalization;
 
 use super::generate::{
-    generation_seed_product, visit_permute_rules, AllomorphFilter, GenMorpheme, PermItem,
+    generation_seed_product, generation_seed_product_of, visit_permute_rules, AllomorphFilter,
+    GenMorpheme, PermItem,
 };
 use super::{FinalTemplateSynthesisPolicy, Morpher};
 use crate::surface;
+
+/// The root a traced generation starts from.
+#[derive(Clone, Copy)]
+enum GenerateRoot<'a> {
+    Entry(LexEntryId),
+    Supplied(&'a crate::SuppliedRoot),
+}
+
+impl GenerateRoot<'_> {
+    fn choices(&self, g: &Grammar) -> usize {
+        match self {
+            Self::Entry(entry) => g.entries[entry.0 as usize].allomorphs.len(),
+            Self::Supplied(_) => 1,
+        }
+    }
+
+    fn seed_product(&self, g: &Grammar, others: &[GenMorpheme]) -> Option<usize> {
+        match self {
+            Self::Entry(entry) => generation_seed_product(g, *entry, others),
+            Self::Supplied(_) => generation_seed_product_of(g, 1, others),
+        }
+    }
+
+    /// Whether `filter` admits the root's `allo_idx`th choice; a supplied root has no allomorph to filter.
+    fn admitted(&self, g: &Grammar, allo_idx: usize, filter: &AllomorphFilter) -> bool {
+        match self {
+            Self::Entry(entry) => {
+                filter.admits_root(g.entries[entry.0 as usize].allomorphs[allo_idx].id)
+            }
+            Self::Supplied(_) => true,
+        }
+    }
+}
 
 /// The caller's bounds on one traced generation; every field is explicit so a serve process's parse cap can never become the generation cap by accident.
 #[derive(Debug, Clone, Copy)]
@@ -267,6 +301,45 @@ impl Morpher {
         filter: &AllomorphFilter,
         bounds: &crate::bounded::RunBounds,
     ) -> TracedGenerateOutcome {
+        self.generate_traced_from(
+            GenerateRoot::Entry(root),
+            others,
+            real_fs,
+            limits,
+            filter,
+            bounds,
+        )
+    }
+
+    /// [`Morpher::generate_words_traced_bounded`] from a root the user supplied rather than a grammar entry. The root has one realization, so `filter.root` must be `None` (a supplied root has no MoForm to select); its seeds are keyed `r0/p<n>` and its first item names the root's `pgl_` entry id and spelling.
+    pub fn generate_words_traced_supplied(
+        &self,
+        root: &crate::SuppliedRoot,
+        others: &[GenMorpheme],
+        real_fs: FeatureStruct,
+        limits: &TracedGenerateLimits,
+        filter: &AllomorphFilter,
+        bounds: &crate::bounded::RunBounds,
+    ) -> TracedGenerateOutcome {
+        self.generate_traced_from(
+            GenerateRoot::Supplied(root),
+            others,
+            real_fs,
+            limits,
+            filter,
+            bounds,
+        )
+    }
+
+    fn generate_traced_from(
+        &self,
+        root: GenerateRoot<'_>,
+        others: &[GenMorpheme],
+        real_fs: FeatureStruct,
+        limits: &TracedGenerateLimits,
+        filter: &AllomorphFilter,
+        bounds: &crate::bounded::RunBounds,
+    ) -> TracedGenerateOutcome {
         let g = self.g.as_ref();
         let work_limit = limits.work_limit;
         let mut outcome = TracedGenerateOutcome {
@@ -276,7 +349,7 @@ impl Morpher {
             seed_choices: 0,
             trace_nodes: 0,
         };
-        let seed_product = match generation_seed_product(g, root, others) {
+        let seed_product = match root.seed_product(g, others) {
             Some(product) if product <= work_limit => product,
             Some(_) | None => {
                 outcome.stop_reason =
@@ -296,8 +369,8 @@ impl Morpher {
         let mut trace_left = limits.max_trace_nodes;
         let mut selected = Vec::with_capacity(others.len());
         let mut stop: Option<TracedStopReason> = None;
-        for allo_idx in 0..g.entries[root.0 as usize].allomorphs.len() {
-            if !filter.admits_root(g.entries[root.0 as usize].allomorphs[allo_idx].id) {
+        for allo_idx in 0..root.choices(g) {
+            if !root.admitted(g, allo_idx, filter) {
                 continue;
             }
             let mut permutation_index = 0usize;
@@ -324,16 +397,15 @@ impl Morpher {
                 outcome.seed_choices = outcome.seed_choices.saturating_add(1);
                 let seed_key = format!("r{allo_idx}/p{permutation_index}");
                 permutation_index += 1;
-                let mut seed = self.build_generation_seed(
-                    root,
-                    allo_idx,
-                    perm,
-                    real_fs.clone(),
-                    Queueing::Outermost,
-                );
+                let Some(mut seed) =
+                    self.generation_seed_for(&root, allo_idx, perm, &real_fs, Queueing::Outermost)
+                else {
+                    // A stem the grammar cannot segment contributes no seed, matching `generate_words_from_analysis`.
+                    return true;
+                };
                 seed.set_track_spans(limits.max_trace_nodes.is_some());
                 let seed_shape = seed.shape.clone();
-                let items = self.seed_items(root, allo_idx, perm);
+                let items = self.generation_items_for(&root, allo_idx, perm);
                 let policy = FinalTemplateSynthesisPolicy {
                     always_enforce: self.always_enforce_final_templates,
                 };
@@ -423,6 +495,53 @@ impl Morpher {
         outcome
     }
 
+    /// The seed `Word` of one selection from `root`; `None` for a supplied root whose spelling does not segment.
+    fn generation_seed_for(
+        &self,
+        root: &GenerateRoot<'_>,
+        allo_idx: usize,
+        perm: &[PermItem],
+        real_fs: &FeatureStruct,
+        queueing: Queueing,
+    ) -> Option<Word> {
+        match *root {
+            GenerateRoot::Entry(entry) => {
+                Some(self.build_generation_seed(entry, allo_idx, perm, real_fs.clone(), queueing))
+            }
+            GenerateRoot::Supplied(root) => {
+                let mut seed = self.supplied_root_seed(root.to_data())?;
+                seed.real_fs = real_fs.clone();
+                Some(self.queue_generation_items(seed, perm, queueing))
+            }
+        }
+    }
+
+    /// [`Morpher::seed_items`] for either kind of root.
+    fn generation_items_for(
+        &self,
+        root: &GenerateRoot<'_>,
+        allo_idx: usize,
+        perm: &[PermItem],
+    ) -> Vec<SeedItem> {
+        match *root {
+            GenerateRoot::Entry(entry) => self.seed_items(entry, allo_idx, perm),
+            GenerateRoot::Supplied(root) => {
+                let mut items = vec![SeedItem {
+                    role: SeedItemRole::Root,
+                    entry_guid: Some(root.entry_id.clone()),
+                    msa_guid: None,
+                    allomorph_id: None,
+                    form_guid: None,
+                    shape: Some(root.lexical_spelling.clone()),
+                    rule_name: None,
+                    morpheme: Some(MorphemeId::GUESSED),
+                }];
+                items.extend(self.seed_items_after_root(perm));
+                items
+            }
+        }
+    }
+
     /// The selection's morphemes in selector order: the root first, then each requested morpheme.
     fn seed_items(&self, root: LexEntryId, allo_idx: usize, perm: &[PermItem]) -> Vec<SeedItem> {
         let g = self.g.as_ref();
@@ -433,6 +552,14 @@ impl Morpher {
             g.entries[root.0 as usize].allomorphs[allo_idx].id,
             allo_idx,
         ));
+        items.extend(self.seed_items_after_root(perm));
+        items
+    }
+
+    /// The items of the selected rules and non-heads, after the root.
+    fn seed_items_after_root(&self, perm: &[PermItem]) -> Vec<SeedItem> {
+        let g = self.g.as_ref();
+        let mut items = Vec::with_capacity(perm.len());
         for item in perm {
             match *item {
                 PermItem::Rule(id) => items.push(self.rule_item(id)),
