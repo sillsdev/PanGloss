@@ -192,6 +192,10 @@ pub struct ScreenSession {
     pub(crate) plain_cache_hit: bool,
     #[cfg(test)]
     pub(crate) staged_cache_hit: bool,
+    #[cfg(test)]
+    pub(crate) plain_screen_cache_hit: bool,
+    #[cfg(test)]
+    pub(crate) staged_screen_cache_hit: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -231,6 +235,15 @@ fn answerer_from_screen(screen: Result<Screen, ScreenReason>) -> (Answerer, Opti
             }),
         ),
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct BuiltScreen {
+    screen: Result<Screen, ScreenReason>,
+    stage: StageStatus,
+    staged_layer_hit: bool,
+    plain_screen_hit: bool,
+    staged_screen_hit: bool,
 }
 
 impl ScreenSession {
@@ -293,6 +306,10 @@ impl ScreenSession {
                 plain_cache_hit: false,
                 #[cfg(test)]
                 staged_cache_hit: false,
+                #[cfg(test)]
+                plain_screen_cache_hit: false,
+                #[cfg(test)]
+                staged_screen_cache_hit: false,
             });
         }
         let reduced = layers.screen_layers_until(ReduceCaps::default(), &limits.interrupt)?;
@@ -317,6 +334,10 @@ impl ScreenSession {
             plain_cache_hit: false,
             #[cfg(test)]
             staged_cache_hit: false,
+            #[cfg(test)]
+            plain_screen_cache_hit: false,
+            #[cfg(test)]
+            staged_screen_cache_hit: false,
         })
     }
 
@@ -345,12 +366,38 @@ impl ScreenSession {
         }
     }
 
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn build_within_with_reduce_caps(
+        grammar: Arc<Grammar>,
+        limits: BuildLimits,
+        reduce_caps: ReduceCaps,
+    ) -> Result<Self, InterruptReason> {
+        Self::build_inner_with_reduce_caps(
+            grammar,
+            ScreenCaps::default(),
+            QueryCaps::default(),
+            limits,
+            reduce_caps,
+        )
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn build_inner(
         grammar: Arc<Grammar>,
         caps: ScreenCaps,
         query_caps: QueryCaps,
         limits: BuildLimits,
+    ) -> Result<Self, InterruptReason> {
+        Self::build_inner_with_reduce_caps(grammar, caps, query_caps, limits, ReduceCaps::default())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn build_inner_with_reduce_caps(
+        grammar: Arc<Grammar>,
+        caps: ScreenCaps,
+        query_caps: QueryCaps,
+        limits: BuildLimits,
+        reduce_caps: ReduceCaps,
     ) -> Result<Self, InterruptReason> {
         let interrupt = &limits.interrupt;
         let mut meter = BuildMeter::new(limits.bytes, BuildMeter::default_limits().limits().1)
@@ -393,21 +440,26 @@ impl ScreenSession {
         let mut screen_refusal = None;
         let mut stage = StageStatus::None;
         let mut staged_cache_hit = false;
+        let mut plain_screen_cache_hit = false;
+        let mut staged_screen_cache_hit = false;
         let answerer = match (&analyzer, &refusal) {
             (_, Some(refusal)) => Answerer::Refused(refusal.code.clone()),
             (Some(analyzer), None) => {
-                let (screen, status, staged_hit) = Self::build_screen(
+                let built = Self::build_screen(
                     &grammar,
                     analyzer,
                     shared_nets.as_ref(),
                     caps,
                     &limits,
+                    reduce_caps,
                     &mut meter,
                     &mut damaged,
                 )?;
-                stage = status;
-                staged_cache_hit = staged_hit;
-                let (answerer, refusal) = answerer_from_screen(screen);
+                stage = built.stage;
+                staged_cache_hit = built.staged_layer_hit;
+                plain_screen_cache_hit = built.plain_screen_hit;
+                staged_screen_cache_hit = built.staged_screen_hit;
+                let (answerer, refusal) = answerer_from_screen(built.screen);
                 screen_refusal = refusal;
                 answerer
             }
@@ -415,7 +467,12 @@ impl ScreenSession {
         };
         let refusal = refusal.or(screen_refusal);
         #[cfg(not(test))]
-        let _ = (plain_cache_hit, staged_cache_hit);
+        let _ = (
+            plain_cache_hit,
+            staged_cache_hit,
+            plain_screen_cache_hit,
+            staged_screen_cache_hit,
+        );
         Ok(Self {
             grammar,
             analyzer: analyzer.map(Arc::new),
@@ -431,6 +488,10 @@ impl ScreenSession {
             plain_cache_hit,
             #[cfg(test)]
             staged_cache_hit,
+            #[cfg(test)]
+            plain_screen_cache_hit,
+            #[cfg(test)]
+            staged_screen_cache_hit,
         })
     }
 
@@ -465,53 +526,130 @@ impl ScreenSession {
         Ok((build()?, false))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn load_cached_screen<'a>(
+        limits: &'a BuildLimits,
+        build_limits: (u64, u64),
+        stage: Option<TemplateStage>,
+        reduce_caps: ReduceCaps,
+        caps: ScreenCaps,
+        damaged: &mut bool,
+    ) -> (
+        Option<(&'a cache::CascadeCacheConfig, String)>,
+        Option<Screen>,
+    ) {
+        let Some((cache, key)) = limits.cache.as_ref().and_then(|cache| {
+            let key = cache::screen_cache_key(
+                &cache.grammar_sha256,
+                build_limits,
+                stage,
+                reduce_caps,
+                caps.max_bytes,
+            )?;
+            Some((cache, key))
+        }) else {
+            return (None, None);
+        };
+        let decode_limits = cache::decode_limits_for(limits.bytes);
+        match cache::load_screen_entry(cache, &key, decode_limits, caps) {
+            cache::ScreenEntry::Hit(screen) => (Some((cache, key)), Some(*screen)),
+            cache::ScreenEntry::Damaged => {
+                *damaged = true;
+                (Some((cache, key)), None)
+            }
+            cache::ScreenEntry::Missing => (Some((cache, key)), None),
+        }
+    }
+
     /// The screen over the stage cascade when one is asked for and binds (it alone answers every word), else over the plain cascade, with the stage's status.
     #[cfg(not(target_arch = "wasm32"))]
+    #[allow(clippy::too_many_arguments)]
     fn build_screen(
         grammar: &Grammar,
         analyzer: &CascadeLayers,
         shared_nets: Option<&PhonNets>,
         caps: ScreenCaps,
         limits: &BuildLimits,
+        reduce_caps: ReduceCaps,
         meter: &mut BuildMeter,
         damaged: &mut bool,
-    ) -> Result<(Result<Screen, ScreenReason>, StageStatus, bool), InterruptReason> {
+    ) -> Result<BuiltScreen, InterruptReason> {
         let status = match limits.template_stage {
             StageChoice::Off => StageStatus::Off,
             choice if !choice.pays() => StageStatus::FewWords,
-            _ => match Self::build_stage(grammar, shared_nets, caps, limits, meter, damaged)? {
-                Ok((screen, hit)) => return Ok((Ok(screen), StageStatus::Built, hit)),
+            _ => match Self::build_stage(
+                grammar,
+                shared_nets,
+                caps,
+                limits,
+                reduce_caps,
+                meter,
+                damaged,
+            )? {
+                Ok((screen, layer_hit, screen_hit)) => {
+                    return Ok(BuiltScreen {
+                        screen: Ok(screen),
+                        stage: StageStatus::Built,
+                        staged_layer_hit: layer_hit,
+                        plain_screen_hit: false,
+                        staged_screen_hit: screen_hit,
+                    });
+                }
                 Err(status) => status,
             },
         };
+        let (cache_slot, cached_screen) =
+            Self::load_cached_screen(limits, meter.limits(), None, reduce_caps, caps, damaged);
+        if let Some(screen) = cached_screen {
+            return Ok(BuiltScreen {
+                screen: Ok(screen),
+                stage: status,
+                staged_layer_hit: false,
+                plain_screen_hit: true,
+                staged_screen_hit: false,
+            });
+        }
         // the screen reads each layer determinised, trimmed and minimised once, not the raw NFAs (#669)
-        let reduced = analyzer.screen_layers_until(ReduceCaps::default(), &limits.interrupt)?;
+        let reduced = analyzer.screen_layers_until(reduce_caps, &limits.interrupt)?;
         let screen = Screen::new(&reduced.refs(), caps);
-        Ok((
-            match screen.refusal() {
+        if screen.refusal().is_none() {
+            if let Some((cache, key)) = cache_slot {
+                cache::store_screen_entry(cache, &key, &screen);
+            }
+        }
+        Ok(BuiltScreen {
+            screen: match screen.refusal() {
                 None => Ok(screen),
                 Some(reason) => Err(reason),
             },
-            status,
-            false,
-        ))
+            stage: status,
+            staged_layer_hit: false,
+            plain_screen_hit: false,
+            staged_screen_hit: false,
+        })
     }
 
-    /// The stage's screen and whether its layers came from the cache, or why the grammar gets none.
+    /// The stage's screen and cache-hit flags `(layer_hit, screen_hit)`, or why the grammar gets none.
     #[cfg(not(target_arch = "wasm32"))]
     fn build_stage(
         grammar: &Grammar,
         shared_nets: Option<&PhonNets>,
         caps: ScreenCaps,
         limits: &BuildLimits,
+        reduce_caps: ReduceCaps,
         meter: &mut BuildMeter,
         damaged: &mut bool,
-    ) -> Result<Result<(Screen, bool), StageStatus>, InterruptReason> {
+    ) -> Result<Result<(Screen, bool, bool), StageStatus>, InterruptReason> {
         let need = Self::stage_need(grammar, meter)?;
         if need != StageStatus::Built {
             return Ok(Err(need));
         }
         let stage = Some(TemplateStage::default());
+        let (cache_slot, cached_screen) =
+            Self::load_cached_screen(limits, meter.limits(), stage, reduce_caps, caps, damaged);
+        if let Some(screen) = cached_screen {
+            return Ok(Ok((screen, true, true)));
+        }
         let built = Self::cached_or_build(limits, meter.limits(), stage, damaged, || {
             match shared_nets {
                 Some(nets) => build_cascade_with_nets(
@@ -543,7 +681,7 @@ impl ScreenSession {
             }
         };
         // the screen reads each layer determinised, trimmed and minimised once, not the raw NFAs (#669)
-        let reduced = layers.screen_layers_until(ReduceCaps::default(), &limits.interrupt)?;
+        let reduced = layers.screen_layers_until(reduce_caps, &limits.interrupt)?;
         let mut screen = Screen::new(&reduced.refs(), caps);
         if let Some(reason) = screen.refusal() {
             return Ok(Err(StageStatus::Refused(reason.code().to_string())));
@@ -554,7 +692,10 @@ impl ScreenSession {
                 return Err(reason);
             }
         }
-        Ok(Ok((screen, hit)))
+        if let Some((cache, key)) = cache_slot {
+            cache::store_screen_entry(cache, &key, &screen);
+        }
+        Ok(Ok((screen, hit, false)))
     }
 
     /// What the grammar's templates say about a stage; `Built` when one would bind.
@@ -586,8 +727,16 @@ impl ScreenSession {
             .with_interrupt(limits.interrupt.clone());
         let caps = ScreenCaps::default();
         let mut damaged = false;
-        let built = Self::build_stage(&grammar, None, caps, &limits, &mut meter, &mut damaged)?;
-        Ok(built.map(|(screen, _hit)| Self {
+        let built = Self::build_stage(
+            &grammar,
+            None,
+            caps,
+            &limits,
+            ReduceCaps::default(),
+            &mut meter,
+            &mut damaged,
+        )?;
+        Ok(built.map(|(screen, _hit, _screen_hit)| Self {
             grammar,
             analyzer: Some(analyzer),
             refusal: None,
@@ -602,6 +751,10 @@ impl ScreenSession {
             plain_cache_hit: false,
             #[cfg(test)]
             staged_cache_hit: _hit,
+            #[cfg(test)]
+            plain_screen_cache_hit: false,
+            #[cfg(test)]
+            staged_screen_cache_hit: _screen_hit,
         }))
     }
 

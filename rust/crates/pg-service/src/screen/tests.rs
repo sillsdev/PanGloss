@@ -1296,6 +1296,8 @@ fn cascade_cache_hits_on_warm_build_for_plain_template_stage_and_queries() {
     .unwrap();
     assert!(!cold_plain.plain_cache_hit);
     assert!(!cold_plain.staged_cache_hit);
+    assert!(!cold_plain.plain_screen_cache_hit);
+    assert!(!cold_plain.staged_screen_cache_hit);
 
     let warm_plain = ScreenSession::build_within(
         Arc::clone(&g),
@@ -1307,6 +1309,8 @@ fn cascade_cache_hits_on_warm_build_for_plain_template_stage_and_queries() {
     .unwrap();
     assert!(warm_plain.plain_cache_hit);
     assert!(!warm_plain.staged_cache_hit);
+    assert!(warm_plain.plain_screen_cache_hit);
+    assert!(!warm_plain.staged_screen_cache_hit);
     assert_eq!(run_rows(&warm_plain), run_rows(&cold_plain));
 
     let cold_staged = ScreenSession::build_within(
@@ -1321,12 +1325,14 @@ fn cascade_cache_hits_on_warm_build_for_plain_template_stage_and_queries() {
     assert_eq!(cold_staged.template_stage(), &super::StageStatus::Built);
     assert!(cold_staged.plain_cache_hit);
     assert!(!cold_staged.staged_cache_hit);
+    assert!(!cold_staged.plain_screen_cache_hit);
+    assert!(!cold_staged.staged_screen_cache_hit);
 
     let warm_staged = ScreenSession::build_within(
         Arc::clone(&g),
         BuildLimits {
             template_stage: StageChoice::On,
-            cache: Some(cache),
+            cache: Some(cache.clone()),
             ..BuildLimits::default()
         },
     )
@@ -1334,7 +1340,49 @@ fn cascade_cache_hits_on_warm_build_for_plain_template_stage_and_queries() {
     assert_eq!(warm_staged.template_stage(), &super::StageStatus::Built);
     assert!(warm_staged.plain_cache_hit);
     assert!(warm_staged.staged_cache_hit);
+    assert!(!warm_staged.plain_screen_cache_hit);
+    assert!(warm_staged.staged_screen_cache_hit);
     assert_eq!(run_rows(&warm_staged), run_rows(&cold_staged));
+
+    let diff_reduce = ScreenSession::build_within_with_reduce_caps(
+        Arc::clone(&g),
+        BuildLimits {
+            cache: Some(cache.clone()),
+            ..BuildLimits::default()
+        },
+        pg_cascade::ReduceCaps {
+            max_compose_states: 0,
+            ..pg_cascade::ReduceCaps::default()
+        },
+    )
+    .unwrap();
+    assert!(diff_reduce.plain_cache_hit);
+    assert!(!diff_reduce.plain_screen_cache_hit);
+    assert_eq!(run_rows(&diff_reduce), run_rows(&cold_plain));
+
+    // Corrupt every .pgsr entry and verify clean recovery with identical rows.
+    let mut corrupted = 0;
+    for entry in std::fs::read_dir(dir.path()).unwrap().flatten() {
+        if entry.path().extension().and_then(|e| e.to_str()) == Some("pgsr") {
+            let mut bytes = std::fs::read(entry.path()).unwrap();
+            bytes[0] ^= 0xff;
+            std::fs::write(entry.path(), &bytes).unwrap();
+            corrupted += 1;
+        }
+    }
+    assert!(corrupted >= 2, "expected plain and staged .pgsr entries");
+    let rebuilt_plain = ScreenSession::build_within(
+        Arc::clone(&g),
+        BuildLimits {
+            cache: Some(cache),
+            ..BuildLimits::default()
+        },
+    )
+    .unwrap();
+    assert!(rebuilt_plain.plain_cache_hit);
+    assert!(!rebuilt_plain.plain_screen_cache_hit);
+    assert!(rebuilt_plain.rebuilt_damaged_cache());
+    assert_eq!(run_rows(&rebuilt_plain), run_rows(&cold_plain));
 }
 
 #[test]

@@ -67,6 +67,7 @@ mod pieces;
 mod shared;
 
 pub use labels::LabelTable;
+pub(crate) use labels::SET;
 pub(crate) use nfa::{ReduceScratch, ReduceStop, TokenNfa};
 pub use pieces::{SetArc, SetOut, NO_INPUT};
 pub(crate) use shared::PlainLayerCache;

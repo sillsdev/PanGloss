@@ -124,6 +124,50 @@ impl LabelTable {
         self.chain.len()
     }
 
+    /// Raw bitset stride, set count, and packed words for deterministic serialization.
+    pub(crate) fn raw_parts(&self) -> (usize, usize, &[u64]) {
+        (self.stride, self.chain.len(), &self.words)
+    }
+
+    /// Rebuilds a `LabelTable` and its hash index from serialized bitset words.
+    pub(crate) fn from_raw_parts(
+        stride: usize,
+        set_count: usize,
+        words: Vec<u64>,
+    ) -> Result<Self, &'static str> {
+        if set_count >= SET as usize {
+            return Err("label table set count exceeds SET index space");
+        }
+        if stride == 0 && set_count > 0 {
+            return Err("label table cannot contain sets with zero stride");
+        }
+        let expected = set_count
+            .checked_mul(stride)
+            .ok_or("label table size overflow")?;
+        if words.len() != expected {
+            return Err("label table word count does not match stride * set_count");
+        }
+        let mut heads = FxHashMap::with_capacity_and_hasher(set_count, Default::default());
+        let mut chain = Vec::with_capacity(set_count);
+        for i in 0..set_count {
+            let set = &words[i * stride..(i + 1) * stride];
+            let mut h = rustc_hash::FxHasher::default();
+            for &w in set {
+                h.write_u64(w);
+            }
+            let h = h.finish();
+            chain.push(heads.insert(h, i as u32).unwrap_or(u32::MAX));
+        }
+        Ok(Self {
+            stride,
+            words,
+            heads,
+            chain,
+            acc: vec![0; stride],
+            fault: None,
+        })
+    }
+
     /// The bitset words of set `label`.
     pub(crate) fn set_words(&self, label: u32) -> &[u64] {
         let at = (label & !SET) as usize * self.stride;
