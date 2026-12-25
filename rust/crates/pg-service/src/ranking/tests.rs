@@ -525,8 +525,10 @@ fn custom_scorer_swaps_suggest_stems_and_predict_without_touching_ops_or_session
     };
     let doc_shape = doc_shape.expect("live doc shape");
     let bounds = Bounds::unbounded(&cancel);
-    let req: SuggestRequest =
+    let mut req: SuggestRequest =
         serde_json::from_value(json!({"word": "vom", "maxEdits": 1})).unwrap();
+    // `run_grammar_with_scorer` reads `request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS)` even when `bounds` is unbounded.
+    req.timeout_ms = Some(365 * 24 * 60 * 60 * 1_000);
 
     let default_group = suggest::run_grammar_with_scorer(
         &session,
@@ -565,7 +567,8 @@ fn custom_scorer_swaps_suggest_stems_and_predict_without_touching_ops_or_session
         EngineConfig::cli().with_work_cap(5_000_000),
         crate::LoadReport::default(),
     );
-    let stems_req: StemsRequest = serde_json::from_value(json!({"words": ["da"]})).unwrap();
+    let mut stems_req: StemsRequest = serde_json::from_value(json!({"words": ["da"]})).unwrap();
+    stems_req.timeout_ms = Some(365 * 24 * 60 * 60 * 1_000);
     let base_body = stems::run_slot_with_scorer(
         &stems_session,
         0,
@@ -596,8 +599,9 @@ fn custom_scorer_swaps_suggest_stems_and_predict_without_touching_ops_or_session
     .unwrap();
     crate::handle(&stems_session, ds_req, &ctx);
 
-    let stems_doc_req: StemsRequest =
+    let mut stems_doc_req: StemsRequest =
         serde_json::from_value(json!({"words": ["da"], "documentId": "stems-doc"})).unwrap();
+    stems_doc_req.timeout_ms = Some(365 * 24 * 60 * 60 * 1_000);
     let custom_body =
         stems::run_slot_with_scorer(&stems_session, 0, &stems_doc_req, &bounds, &custom_scorer)
             .unwrap();
