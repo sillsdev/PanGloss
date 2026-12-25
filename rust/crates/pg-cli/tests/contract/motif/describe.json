@@ -3110,7 +3110,10 @@
                   "hasPgpackBaseline",
                   "hasWorkspaceOverride",
                   "changed",
-                  "inputsStamp"
+                  "inputsStamp",
+                  "ok",
+                  "errors",
+                  "effectivePolicy"
                 ],
                 "documentFormat": "pangloss-text-policy/v1",
                 "errors": [
@@ -3123,7 +3126,8 @@
                 "modes": [
                   "get",
                   "set",
-                  "clear"
+                  "clear",
+                  "validate"
                 ],
                 "readOnly": false,
                 "request": [

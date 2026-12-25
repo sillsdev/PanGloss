@@ -471,3 +471,171 @@ fn positioned_refusals_emit_1_based_line_and_scalar_column_while_semantic_refusa
     assert_eq!(err.fields.get("line").and_then(|v| v.as_u64()), Some(3));
     assert_eq!(err.fields.get("column").and_then(|v| v.as_u64()), Some(16));
 }
+
+#[test]
+fn validate_text_policy_collects_multiple_errors_with_keys_and_positions() {
+    let doc = "\
+format = \"pangloss-text-policy/v1\"
+bogus = 1
+language = \"fr\"
+[pack]
+sha256 = \"nope\"
+[normalization]
+unicode = \"utf8\"
+case_policy = \"shout\"
+equivalences = [
+  { id = \"a\", from = \"x\", to = \"y\" },
+  { id = \"a\", from = \"z\", to = \"w\" },
+  { id = \"b\", from = \"x\", to = \"v\" }
+]
+[non_word_rules]
+all_caps_min_len = 0
+[unknown_section]
+ignored = true
+[segmentation]
+joiners = [\"ab\", \"cd\"]
+";
+    let parsed = parse::validate_text_policy(doc);
+    let keys: Vec<_> = parsed
+        .errors
+        .iter()
+        .filter_map(|e| e.key.as_deref())
+        .collect();
+    assert!(
+        parsed.errors.len() >= 8,
+        "expected >= 8 errors, got: {:?}",
+        parsed.errors
+    );
+    for expected in [
+        "bogus",
+        "pack.sha256",
+        "normalization.unicode",
+        "normalization.case_policy",
+        "normalization.equivalences",
+        "non_word_rules.all_caps_min_len",
+        "unknown_section",
+        "segmentation.joiners",
+    ] {
+        assert!(
+            keys.contains(&expected),
+            "missing key {expected}: {:?}",
+            parsed.errors
+        );
+    }
+    assert_eq!(parsed.delta.language.as_deref(), Some("fr"));
+    assert_eq!(parsed.language_pos, Some((3, 12)));
+    // Every positioned error has 1-based line and column.
+    let bogus = parsed
+        .errors
+        .iter()
+        .find(|e| e.key.as_deref() == Some("bogus"))
+        .unwrap();
+    assert_eq!(bogus.line, Some(2));
+    assert_eq!(bogus.column, Some(1));
+    assert!(
+        !keys.contains(&"unknown_section.ignored"),
+        "unknown table body should be skipped: {:?}",
+        parsed.errors
+    );
+}
+
+#[test]
+fn validate_text_policy_reports_syntax_error_and_over_cap() {
+    let bad_syntax = "format = \"pangloss-text-policy/v1\"\n# e\u{0301}\nkey = @\n";
+    let parsed = parse::validate_text_policy(bad_syntax);
+    assert_eq!(parsed.errors.len(), 1, "{:?}", parsed.errors);
+    assert_eq!(parsed.errors[0].line, Some(3));
+    assert_eq!(parsed.errors[0].column, Some(7));
+
+    let too_big = format!(
+        "format = \"pangloss-text-policy/v1\"\n# {}\n",
+        "x".repeat(MAX_TEXT_POLICY_BYTES + 1)
+    );
+    let parsed = parse::validate_text_policy(&too_big);
+    assert_eq!(parsed.errors.len(), 1, "{:?}", parsed.errors);
+    assert_eq!(parsed.errors[0].line, None);
+    assert_eq!(parsed.errors[0].column, None);
+    assert_eq!(parsed.errors[0].key, None);
+    assert!(
+        parsed.errors[0]
+            .message
+            .contains("maximum allowed byte limit"),
+        "{:?}",
+        parsed.errors[0]
+    );
+}
+
+#[test]
+fn validate_text_policy_does_not_touch_verdict_cache_or_active_policy() {
+    let grammar = Arc::new(
+        pg_grammar::load(include_str!(
+            "../../../../tools/fixtures/supplied-lexicon-host-smoke.xml"
+        ))
+        .expect("toy fixture loads"),
+    );
+    let session = crate::session::Session::open(
+        grammar,
+        crate::session::GrammarSource {
+            semantic_hash: "ab".repeat(32),
+            writing_system_digest: Some("cd".repeat(32)),
+        },
+        pg_parse::EngineConfig::cli().with_work_cap(5_000_000),
+        crate::session::LoadReport {
+            metadata: crate::rich_trace::TraceMetadata {
+                vernacular_writing_systems: vec!["xx".to_string()],
+                ..crate::rich_trace::TraceMetadata::default()
+            },
+            ..crate::session::LoadReport::default()
+        },
+    );
+    let req = crate::envelope::Request::from_value(serde_json::json!({
+        "id": "c1",
+        "op": "check",
+        "checks": [{"word": "foo"}]
+    }))
+    .unwrap();
+    let _ = crate::handle(
+        &session,
+        req,
+        &crate::bounds::CallCtx {
+            cancel: &crate::bounds::CancelToken::new(),
+            marks: None,
+        },
+    );
+    let cache_before = session.verdict_cache_stats();
+    let policy_before = session.text_policy();
+    let stamp_before = session.ready().inputs_stamp;
+
+    let vreq = crate::envelope::Request::from_value(serde_json::json!({
+        "id": "v1",
+        "op": "textPolicy",
+        "mode": "validate",
+        "document": "format = \"pangloss-text-policy/v1\"\n[non_word_rules]\nurls = true\n"
+    }))
+    .unwrap();
+    let resp = crate::handle(
+        &session,
+        vreq,
+        &crate::bounds::CallCtx {
+            cancel: &crate::bounds::CancelToken::new(),
+            marks: None,
+        },
+    );
+    let val = serde_json::to_value(resp).unwrap();
+    assert_eq!(val["type"], "result", "{val}");
+    assert_eq!(val["ok"], true, "{val}");
+    assert_eq!(val["errors"], serde_json::json!([]), "{val}");
+    assert_eq!(val["changed"], false, "{val}");
+    assert_eq!(val["inputsStamp"], stamp_before, "{val}");
+    assert_eq!(
+        val["effectivePolicy"]["nonWordRules"]["urls"], true,
+        "{val}"
+    );
+    assert_eq!(val["policy"]["nonWordRules"]["urls"], false, "{val}");
+    assert_eq!(
+        session.text_policy().source_sha256,
+        policy_before.source_sha256
+    );
+    assert_eq!(session.ready().inputs_stamp, stamp_before);
+    assert_eq!(session.verdict_cache_stats(), cache_before);
+}
