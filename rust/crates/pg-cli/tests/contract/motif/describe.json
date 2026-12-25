@@ -3056,9 +3056,46 @@
                   "gloss",
                   "features"
                 ],
+                "affixRuleFields": [
+                  "ruleId",
+                  "entryGuid",
+                  "senseGuid",
+                  "msaGuid",
+                  "msaClass",
+                  "forms",
+                  "gloss",
+                  "kind",
+                  "stratum",
+                  "requires",
+                  "produces"
+                ],
                 "answer": [
                   "pos",
                   "templates"
+                ],
+                "compoundRuleFields": [
+                  "ruleId",
+                  "guid",
+                  "name",
+                  "stratum",
+                  "maxApps",
+                  "head",
+                  "nonHead",
+                  "output",
+                  "inflectBeforeCompounding",
+                  "deriveBeforeCompounding"
+                ],
+                "constraintFields": [
+                  "pos",
+                  "features"
+                ],
+                "derivationAffixFields": [
+                  "msaClass"
+                ],
+                "derivationAnswer": [
+                  "strata",
+                  "affixRules",
+                  "compoundRules"
                 ],
                 "errors": [
                   "bad_request",
@@ -3075,11 +3112,16 @@
                 ],
                 "request": [
                   "pos",
+                  "includeDerivation",
                   "language",
                   "grammarId",
                   "maxWork",
                   "wordTimeoutMs",
                   "maxMemMib"
+                ],
+                "ruleOrders": [
+                  "linear",
+                  "unordered"
                 ],
                 "serveOnly": true,
                 "slotFields": [
@@ -3093,6 +3135,12 @@
                   "prefix",
                   "suffix",
                   "unspecified"
+                ],
+                "stratumFields": [
+                  "index",
+                  "name",
+                  "ruleOrder",
+                  "rules"
                 ],
                 "templateFields": [
                   "guid",
