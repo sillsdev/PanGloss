@@ -1,16 +1,21 @@
 //! `.pgpack` `TRNG` section envelope and `ready.trainingCounts` report types (`#1340`).
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::document::MorphemeStats;
 use super::training::{LoadError, Training};
+use crate::ranking::SurfaceWordCounts;
 use crate::Session;
 
 /// The `schema` string of the `TRNG` section JSON envelope.
 pub const PACK_STATS_SCHEMA: &str = "pangloss.pack-morpheme-stats";
-/// The `schemaVersion` of the `TRNG` section JSON envelope.
+/// The `schemaVersion` of the `TRNG` section JSON envelope (no surface-word counts).
 pub const PACK_STATS_SCHEMA_VERSION: u32 = 1;
+/// The `schemaVersion` of the `TRNG` section JSON envelope carrying optional sorted NFC `wordCounts`.
+pub const PACK_STATS_SCHEMA_VERSION_V2: u32 = 2;
 
 /// Provenance recorded inside a `.pgpack` `TRNG` envelope alongside verbatim `pangloss.morpheme-stats/2`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -41,6 +46,12 @@ pub struct PackMorphemeStats {
     pub semantic_hash: Option<String>,
     pub source: PackMorphemeStatsSource,
     pub stats: MorphemeStats,
+    /// SHA-256 over the canonical compact JSON serialization of `wordCounts` (v2 only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_counts_sha256: Option<String>,
+    /// Optional sorted unique NFC corpus surface-word counts `[["word", count], ...]` (v2 only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_counts: Option<Vec<(String, u32)>>,
 }
 
 /// Status of training counts reported on `ready.trainingCounts` (and `ready.grammars[].trainingCounts`).
@@ -119,13 +130,43 @@ pub fn canonical_stats_sha256(stats: &MorphemeStats) -> Result<String, String> {
         .collect())
 }
 
-/// Wraps a `pangloss.morpheme-stats/2` document and its provenance into canonical `TRNG` JSON bytes.
+/// Computes lowercase-hex SHA-256 over the canonical compact JSON serialization of `word_counts`.
+pub fn canonical_word_counts_sha256(word_counts: &[(String, u32)]) -> Result<String, String> {
+    let bytes = serde_json::to_vec(word_counts).map_err(|e| e.to_string())?;
+    Ok(Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+/// Wraps a `pangloss.morpheme-stats/2` document and its provenance into canonical `TRNG` v1 JSON bytes.
 pub fn encode_pack_morpheme_stats(
     stats: &MorphemeStats,
     corpus_name: Option<String>,
     rights: Option<String>,
     grammar_id: Option<String>,
     semantic_hash: Option<String>,
+) -> Result<Vec<u8>, String> {
+    encode_pack_morpheme_stats_with_words(
+        stats,
+        corpus_name,
+        rights,
+        grammar_id,
+        semantic_hash,
+        None,
+    )
+}
+
+/// Wraps a `pangloss.morpheme-stats/2` document and optional sorted NFC surface-word counts into
+/// canonical `TRNG` JSON bytes. Emits `schemaVersion: 1` when `word_counts` is `None` (byte-identical
+/// to [`encode_pack_morpheme_stats`]), and `schemaVersion: 2` when `word_counts` is `Some`.
+pub fn encode_pack_morpheme_stats_with_words(
+    stats: &MorphemeStats,
+    corpus_name: Option<String>,
+    rights: Option<String>,
+    grammar_id: Option<String>,
+    semantic_hash: Option<String>,
+    word_counts: Option<&[(String, u32)]>,
 ) -> Result<Vec<u8>, String> {
     if stats.schema != super::document::SCHEMA
         || stats.schema_version != super::document::SCHEMA_VERSION
@@ -146,6 +187,18 @@ pub fn encode_pack_morpheme_stats(
         ));
     }
     let stats_sha256 = canonical_stats_sha256(stats)?;
+    let (schema_version, word_counts_sha256, word_counts_owned) = match word_counts {
+        None => (PACK_STATS_SCHEMA_VERSION, None, None),
+        Some(pairs) => {
+            SurfaceWordCounts::from_sorted_pairs(pairs)?;
+            let sha = canonical_word_counts_sha256(pairs)?;
+            (
+                PACK_STATS_SCHEMA_VERSION_V2,
+                Some(sha),
+                Some(pairs.to_vec()),
+            )
+        }
+    };
     let parse_rate = if stats.totals.types == 0 {
         0.0
     } else {
@@ -153,7 +206,7 @@ pub fn encode_pack_morpheme_stats(
     };
     let envelope = PackMorphemeStats {
         schema: PACK_STATS_SCHEMA.to_string(),
-        schema_version: PACK_STATS_SCHEMA_VERSION,
+        schema_version,
         stats_sha256,
         grammar_id,
         semantic_hash,
@@ -164,6 +217,8 @@ pub fn encode_pack_morpheme_stats(
             rights,
         },
         stats: stats.clone(),
+        word_counts_sha256,
+        word_counts: word_counts_owned,
     };
     serde_json::to_vec(&envelope).map_err(|e| e.to_string())
 }
@@ -204,11 +259,14 @@ pub fn decode_pack_morpheme_stats(
             grammar_id: None,
         })
     })?;
-    if peek.schema != PACK_STATS_SCHEMA || peek.schema_version != PACK_STATS_SCHEMA_VERSION {
+    if peek.schema != PACK_STATS_SCHEMA
+        || (peek.schema_version != PACK_STATS_SCHEMA_VERSION
+            && peek.schema_version != PACK_STATS_SCHEMA_VERSION_V2)
+    {
         return Err(Box::new(TrainingMismatch {
             reason: "unsupported_schema".to_string(),
             message: format!(
-                "expected {PACK_STATS_SCHEMA} version {PACK_STATS_SCHEMA_VERSION}, found {} version {}",
+                "expected {PACK_STATS_SCHEMA} version {PACK_STATS_SCHEMA_VERSION} or {PACK_STATS_SCHEMA_VERSION_V2}, found {} version {}",
                 peek.schema, peek.schema_version
             ),
             document_digest: None,
@@ -250,6 +308,69 @@ pub fn decode_pack_morpheme_stats(
             grammar_id: None,
         }));
     }
+    if envelope.schema_version == PACK_STATS_SCHEMA_VERSION
+        && (envelope.word_counts.is_some() || envelope.word_counts_sha256.is_some())
+    {
+        return Err(Box::new(TrainingMismatch {
+            reason: "decode_error".to_string(),
+            message: "TRNG schemaVersion 1 cannot carry wordCounts or wordCountsSha256".to_string(),
+            document_digest: Some(envelope.stats.inventory_digest),
+            grammar_digest: None,
+            document_grammar_id: envelope.grammar_id,
+            grammar_id: None,
+        }));
+    }
+    if envelope.schema_version == PACK_STATS_SCHEMA_VERSION_V2 {
+        match (&envelope.word_counts, &envelope.word_counts_sha256) {
+            (Some(pairs), expected_sha) => {
+                SurfaceWordCounts::from_sorted_pairs(pairs).map_err(|e| {
+                    Box::new(TrainingMismatch {
+                        reason: "decode_error".to_string(),
+                        message: format!("invalid TRNG wordCounts: {e}"),
+                        document_digest: Some(envelope.stats.inventory_digest.clone()),
+                        grammar_digest: None,
+                        document_grammar_id: envelope.grammar_id.clone(),
+                        grammar_id: None,
+                    })
+                })?;
+                if let Some(expected) = expected_sha {
+                    let actual = canonical_word_counts_sha256(pairs).map_err(|e| {
+                        Box::new(TrainingMismatch {
+                            reason: "decode_error".to_string(),
+                            message: format!("failed to canonicalize TRNG wordCounts: {e}"),
+                            document_digest: Some(envelope.stats.inventory_digest.clone()),
+                            grammar_digest: None,
+                            document_grammar_id: envelope.grammar_id.clone(),
+                            grammar_id: None,
+                        })
+                    })?;
+                    if expected != &actual {
+                        return Err(Box::new(TrainingMismatch {
+                            reason: "sha256_mismatch".to_string(),
+                            message: format!(
+                                "TRNG wordCountsSha256 mismatch: envelope says {expected}, computed {actual}"
+                            ),
+                            document_digest: Some(envelope.stats.inventory_digest),
+                            grammar_digest: None,
+                            document_grammar_id: envelope.grammar_id,
+                            grammar_id: None,
+                        }));
+                    }
+                }
+            }
+            (None, Some(_)) => {
+                return Err(Box::new(TrainingMismatch {
+                    reason: "sha256_mismatch".to_string(),
+                    message: "TRNG wordCountsSha256 present without wordCounts".to_string(),
+                    document_digest: Some(envelope.stats.inventory_digest),
+                    grammar_digest: None,
+                    document_grammar_id: envelope.grammar_id,
+                    grammar_id: None,
+                }));
+            }
+            (None, None) => {}
+        }
+    }
     Ok(envelope)
 }
 
@@ -285,8 +406,33 @@ pub(crate) fn load_pack_training_into_session(
         rights: envelope.source.rights,
         sha256: envelope.stats_sha256,
     };
+    let word_counts = match envelope.word_counts.as_deref() {
+        Some(pairs) => match SurfaceWordCounts::from_sorted_pairs(pairs) {
+            Ok(wc) => Some(Arc::new(wc)),
+            Err(err) => {
+                return TrainingCountsReport {
+                    status: TrainingCountsStatus::Ignored,
+                    origin: TrainingCountsOrigin::Pack,
+                    source: Some(source),
+                    mismatch: Some(TrainingMismatch {
+                        reason: "decode_error".to_string(),
+                        message: format!("invalid TRNG wordCounts: {err}"),
+                        document_digest: Some(envelope.stats.inventory_digest),
+                        grammar_digest: None,
+                        document_grammar_id: envelope.grammar_id,
+                        grammar_id: Some(session.grammar_id_of(slot_idx).to_string()),
+                    }),
+                };
+            }
+        },
+        None => None,
+    };
     match Training::load_for(session, slot_idx, &envelope.stats) {
         Ok(training) => {
+            let training = match word_counts {
+                Some(wc) => training.with_word_counts(wc),
+                None => training,
+            };
             session.replace_training_of(slot_idx, Some(training));
             TrainingCountsReport {
                 status: TrainingCountsStatus::Loaded,
@@ -400,14 +546,14 @@ mod tests {
         assert_eq!(err.reason, "decode_error");
 
         // Decode pre-checks schemaVersion so future shapes report unsupported_schema, not decode_error.
-        let future_v2 = serde_json::to_vec(&json!({
+        let future_v3 = serde_json::to_vec(&json!({
             "schema": PACK_STATS_SCHEMA,
-            "schemaVersion": 2,
+            "schemaVersion": 3,
             "futureOnlyField": true,
             "stats": { "completelyDifferentShape": 42 }
         }))
         .unwrap();
-        let err = decode_pack_morpheme_stats(&future_v2, 1024).unwrap_err();
+        let err = decode_pack_morpheme_stats(&future_v3, 1024).unwrap_err();
         assert_eq!(err.reason, "unsupported_schema");
 
         // Decode rejects wrong schema string via pre-check.
@@ -482,5 +628,106 @@ mod tests {
         assert_eq!(report.status, TrainingCountsStatus::Ignored);
         assert_eq!(report.mismatch.as_ref().unwrap().reason, "row");
         assert!(session3.training().is_none());
+    }
+
+    #[test]
+    fn trng_v2_word_counts_roundtrip_and_validation() {
+        let session = Session::open_hc_xml(XML, EngineConfig::cli()).unwrap();
+        let stats = sample_stats(&session);
+        let words = vec![("a".to_string(), 42u32), ("b".to_string(), 3u32)];
+
+        // v1 stays v1 and omits v2 fields completely.
+        let v1 =
+            encode_pack_morpheme_stats_with_words(&stats, None, None, None, None, None).unwrap();
+        let v1_val: serde_json::Value = serde_json::from_slice(&v1).unwrap();
+        assert_eq!(v1_val["schemaVersion"], 1);
+        assert!(v1_val.get("wordCounts").is_none());
+        assert!(v1_val.get("wordCountsSha256").is_none());
+
+        // v2 carries sorted NFC wordCounts + wordCountsSha256 and loads into Session::training().
+        let v2 = encode_pack_morpheme_stats_with_words(
+            &stats,
+            Some("C".into()),
+            None,
+            None,
+            None,
+            Some(&words),
+        )
+        .unwrap();
+        let decoded = decode_pack_morpheme_stats(&v2, 1024 * 1024).unwrap();
+        assert_eq!(decoded.schema_version, PACK_STATS_SCHEMA_VERSION_V2);
+        assert_eq!(decoded.word_counts.as_deref(), Some(words.as_slice()));
+        assert!(decoded.word_counts_sha256.is_some());
+
+        let report = load_pack_training_into_session(&session, 0, &v2, 1024 * 1024);
+        assert_eq!(report.status, TrainingCountsStatus::Loaded);
+        let loaded_wc = session
+            .training()
+            .expect("training loaded")
+            .word_counts()
+            .cloned()
+            .expect("word_counts attached");
+        assert_eq!(loaded_wc.get("a"), 42);
+        assert_eq!(loaded_wc.get("b"), 3);
+        assert_eq!(loaded_wc.max_count(), 42);
+
+        // Encode rejects unsorted, duplicate, zero, and non-NFC wordCounts.
+        assert!(encode_pack_morpheme_stats_with_words(
+            &stats,
+            None,
+            None,
+            None,
+            None,
+            Some(&[("b".into(), 1), ("a".into(), 1)]),
+        )
+        .is_err());
+        assert!(encode_pack_morpheme_stats_with_words(
+            &stats,
+            None,
+            None,
+            None,
+            None,
+            Some(&[("a".into(), 1), ("a".into(), 2)]),
+        )
+        .is_err());
+        assert!(encode_pack_morpheme_stats_with_words(
+            &stats,
+            None,
+            None,
+            None,
+            None,
+            Some(&[("a".into(), 0)]),
+        )
+        .is_err());
+        assert!(encode_pack_morpheme_stats_with_words(
+            &stats,
+            None,
+            None,
+            None,
+            None,
+            Some(&[("e\u{0301}".into(), 1)]),
+        )
+        .is_err());
+
+        // Decode rejects v1 carrying v2 fields.
+        let mut bad_v1: serde_json::Value = serde_json::from_slice(&v1).unwrap();
+        bad_v1["wordCounts"] = json!([["a", 1]]);
+        let err = decode_pack_morpheme_stats(&serde_json::to_vec(&bad_v1).unwrap(), 1024 * 1024)
+            .unwrap_err();
+        assert_eq!(err.reason, "decode_error");
+
+        // Decode rejects corrupted wordCountsSha256.
+        let mut bad_sha: serde_json::Value = serde_json::from_slice(&v2).unwrap();
+        bad_sha["wordCountsSha256"] = json!("0".repeat(64));
+        let err = decode_pack_morpheme_stats(&serde_json::to_vec(&bad_sha).unwrap(), 1024 * 1024)
+            .unwrap_err();
+        assert_eq!(err.reason, "sha256_mismatch");
+
+        // Decode rejects unsorted wordCounts inside v2.
+        let mut bad_order: serde_json::Value = serde_json::from_slice(&v2).unwrap();
+        bad_order["wordCounts"] = json!([["b", 1], ["a", 1]]);
+        let err = decode_pack_morpheme_stats(&serde_json::to_vec(&bad_order).unwrap(), 1024 * 1024)
+            .unwrap_err();
+        assert_eq!(err.reason, "decode_error");
     }
 }

@@ -650,6 +650,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--word-counts",
+                  "takes_value": true
+                },
+                {
                   "name": "--corpus-name",
                   "takes_value": true
                 },

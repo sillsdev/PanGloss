@@ -65,7 +65,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | generate | `--request`, `--requests`, `--attested`, `--out`, `--append`, `--max-rows`, `--start-line`, `--trace-all` | 0.29.0 to 0.35.3 | M | stable; `--out`, `--append`, `--max-rows`, `--start-line`, `--trace-all` experimental |
 | analyze-text | `--profile`, `--pack`, `--dictionary`, `--max-suggestion-chars`, `--max-checked-occurrences`, `--max-alternatives`, `--all-readings` | 0.17.0 | none | experimental |
 | screen (native builds) | `--summary-out`, `--morphemes`, `--query`, `--deadline-ms`, `--template-stage` (unreleased, #1170), `--cache-dir` (unreleased, #664) | 0.37.0 | M | experimental |
-| pack | `--out`, `--text-policy`, `--tier0`, `--training-counts`, `--corpus-name`, `--corpus-rights`, `--no-screen`, `--template-stage`, `--compress`, `--license-class`, `--license-spdx`, `--sign-key`, `--key-id`, `--json`, `--diagnostics-out` | unreleased | V (planned) | experimental |
+| pack | `--out`, `--text-policy`, `--tier0`, `--training-counts`, `--word-counts`, `--corpus-name`, `--corpus-rights`, `--no-screen`, `--template-stage`, `--compress`, `--license-class`, `--license-spdx`, `--sign-key`, `--key-id`, `--json`, `--diagnostics-out` | unreleased | V (planned) | experimental |
 | why-not | `--expect`, `--expect-guid`, `--expect-json`, `--allomorphs`, `--json` | 0.28.0 | M | stable |
 | stats | `--group`, `--kind`, `--object`, `--stratum`, `--direction`, `--word`, `--top`, `--sort`, `--exclude-censored`, `--wide`, `--by-kind`, `--json`, `--cache`, `--out` | 0.14.0 | M (`--group`, `--json`, `--cache`, `--out`) | stable |
 | morpheme-stats | `--out`, `--threads`, `--work-cap`, `--word-mem-cap-mib`, `--word-timeout-ms` | unreleased | none yet (#1337) | experimental |

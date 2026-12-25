@@ -123,27 +123,68 @@ impl WeightedLinearScorer {
         })
     }
 
-    fn surface_word_bonus(&self, word: &str, signals: &SignalStore<'_>) -> u64 {
+    /// True when static attested surface-word counts participate in scoring.
+    pub(crate) fn uses_attested_word_counts(&self) -> bool {
+        let w = self.weights.frequency.attested_word_weight;
+        w.is_finite() && w > 0.0
+    }
+
+    /// True when raw open-document surface-word counts participate in scoring.
+    pub(crate) fn uses_doc_word_counts(&self) -> bool {
+        let w = self.weights.frequency.doc_word_weight;
+        w.is_finite() && w > 0.0
+    }
+
+    fn raw_surface_word_bonus(&self, attested_count: u32, doc_count: u32) -> f64 {
         let mut bonus = 0.0;
         let attested_w = self.weights.frequency.attested_word_weight;
-        if attested_w > 0.0 {
-            let count = signals.attested_word_count(word);
-            if count > 0 {
-                // `ln(1 + ln(1 + count))` matches the Layer-1 `train_wf` compression.
-                bonus += attested_w * f64::from(count).ln_1p().ln_1p();
-            }
+        if attested_w.is_finite() && attested_w > 0.0 && attested_count > 0 {
+            // `ln(1 + ln(1 + count))` matches the Layer-1 `train_wf` compression.
+            bonus += attested_w * f64::from(attested_count).ln_1p().ln_1p();
         }
         let doc_w = self.weights.frequency.doc_word_weight;
-        if doc_w > 0.0 {
-            let count = signals.doc_word_count(word);
-            if count > 0 {
-                bonus += doc_w * f64::from(count).ln_1p();
-            }
+        if doc_w.is_finite() && doc_w > 0.0 && doc_count > 0 {
+            bonus += doc_w * f64::from(doc_count).ln_1p();
         }
-        if bonus <= 0.0 {
+        bonus
+    }
+
+    fn surface_word_bonus(&self, word: &str, signals: &SignalStore<'_>) -> u64 {
+        let attested_count = if self.uses_attested_word_counts() {
+            signals.attested_word_count(word)
+        } else {
+            0
+        };
+        let doc_count = if self.uses_doc_word_counts() {
+            signals.doc_word_count(word)
+        } else {
+            0
+        };
+        let bonus = self.raw_surface_word_bonus(attested_count, doc_count);
+        if !bonus.is_finite() || bonus <= 0.0 {
             0
         } else {
             (bonus * UNIT as f64).round().min(f64::from(u32::MAX)) as u64
+        }
+    }
+
+    /// Monotone `.ceil()` upper bound on [`Self::surface_word_bonus`] across `signals`; shifting grammar scores by `max_bonus - bonus` prevents `saturating_sub` collapse to `0`.
+    pub(crate) fn max_surface_word_bonus(&self, signals: &SignalStore<'_>) -> u64 {
+        let attested_count = if self.uses_attested_word_counts() {
+            signals.max_attested_word_count()
+        } else {
+            0
+        };
+        let doc_count = if self.uses_doc_word_counts() {
+            signals.max_doc_word_count()
+        } else {
+            0
+        };
+        let bonus = self.raw_surface_word_bonus(attested_count, doc_count);
+        if !bonus.is_finite() || bonus <= 0.0 {
+            0
+        } else {
+            (bonus * UNIT as f64).ceil().min(f64::from(u32::MAX)) as u64
         }
     }
 }
@@ -181,9 +222,8 @@ impl CandidateScorer for WeightedLinearScorer {
 
     fn suggest_policy(&self, signals: &SignalStore<'_>) -> SuggestSearchPolicy {
         let has_dynamic_signals = (self.weights.counts_weigh() && signals.has_word_shape_counts())
-            || (self.weights.frequency.attested_word_weight > 0.0
-                && signals.has_attested_word_counts())
-            || (self.weights.frequency.doc_word_weight > 0.0 && signals.has_doc_word_counts());
+            || (self.uses_attested_word_counts() && signals.has_attested_word_counts())
+            || (self.uses_doc_word_counts() && signals.has_doc_word_counts());
         let min_edit = signals.min_edit_units();
         SuggestSearchPolicy {
             stages_strictly_ordered: !has_dynamic_signals
@@ -213,10 +253,12 @@ impl CandidateScorer for WeightedLinearScorer {
             features.script_swapped,
         );
         let penalty = self.frequency_penalty(features.readings, signals);
-        let bonus = if features.kind == SuggestionKind::Script {
+        let shift = if features.kind == SuggestionKind::Script {
             0
         } else {
-            self.surface_word_bonus(features.word, signals)
+            let max_bonus = self.max_surface_word_bonus(signals);
+            let bonus = self.surface_word_bonus(features.word, signals);
+            max_bonus.saturating_sub(bonus)
         };
         let cost = self
             .weights
@@ -228,7 +270,7 @@ impl CandidateScorer for WeightedLinearScorer {
                 features.script_swapped,
                 penalty,
             )
-            .saturating_sub(bonus);
+            .saturating_add(shift);
         SuggestScore {
             cost_units: cost,
             base_cost_units: base,
@@ -248,10 +290,12 @@ impl CandidateScorer for WeightedLinearScorer {
             features.raw_edit_cost_units,
             features.script_swapped,
         );
-        let bonus = if features.kind == SuggestionKind::Script {
+        let shift = if features.kind == SuggestionKind::Script {
             0
         } else {
-            self.surface_word_bonus(features.word, signals)
+            let max_bonus = self.max_surface_word_bonus(signals);
+            let bonus = self.surface_word_bonus(features.word, signals);
+            max_bonus.saturating_sub(bonus)
         };
         let cost = self
             .weights
@@ -263,7 +307,7 @@ impl CandidateScorer for WeightedLinearScorer {
                 features.script_swapped,
                 penalty_units,
             )
-            .saturating_sub(bonus);
+            .saturating_add(shift);
         SuggestScore {
             cost_units: cost,
             base_cost_units: base,
@@ -284,8 +328,9 @@ impl CandidateScorer for WeightedLinearScorer {
             };
         }
         let penalty = self.frequency_penalty(cached.readings, signals);
+        let max_bonus = self.max_surface_word_bonus(signals);
         let bonus = self.surface_word_bonus(cached.word, signals);
-        if penalty == 0 && bonus == 0 {
+        if penalty == 0 && bonus == 0 && max_bonus == 0 {
             return SuggestScore {
                 cost_units: cached.base_cost_units,
                 base_cost_units: cached.base_cost_units,
@@ -302,7 +347,7 @@ impl CandidateScorer for WeightedLinearScorer {
                 cached.script_swapped,
                 penalty,
             )
-            .saturating_sub(bonus);
+            .saturating_add(max_bonus.saturating_sub(bonus));
         SuggestScore {
             cost_units: cost,
             base_cost_units: cached.base_cost_units,

@@ -968,3 +968,113 @@ fn multi_grammar_training_counts_and_runtime_override_clear() {
     assert_eq!(lines[4]["changed"], json!(true));
     assert_eq!(cost_of(&lines[5], "tal"), cost_of(&lines[5], "kal"));
 }
+
+#[test]
+fn pack_word_counts_trng_v2_lifts_attested_candidates_only_when_weighted() {
+    let dir = tempfile::tempdir().unwrap();
+    let snap = dir.path().join("wc.snapshot.json");
+    std::fs::write(&snap, training_snapshot("tpx", "go", true).to_json()).unwrap();
+
+    // Neutral training counts (equal counts for `tal` and `kal`).
+    let text = dir.path().join("neutral.txt");
+    std::fs::write(&text, "tal kal\n").unwrap();
+    let stats = dir.path().join("stats.json");
+    run_morpheme_stats(&snap, &[text.as_path()], &stats);
+
+    // Surface-word counts TSV favoring `tal` strongly over `kal`.
+    let word_counts = dir.path().join("words.tsv");
+    std::fs::write(&word_counts, "tal\t5000\nkal\t1\n").unwrap();
+
+    // `--word-counts` without `--training-counts` is refused.
+    let bad_pack = dir.path().join("bad.pgpack");
+    let bad_status = Command::new(BIN)
+        .args(["pack"])
+        .arg(&snap)
+        .args(["--out"])
+        .arg(&bad_pack)
+        .args(["--word-counts"])
+        .arg(&word_counts)
+        .args(["--no-screen"])
+        .status()
+        .unwrap();
+    assert!(!bad_status.success());
+
+    // Build pack with TRNG v2 word counts.
+    let pack = dir.path().join("wc.pgpack");
+    let status = Command::new(BIN)
+        .args(["pack"])
+        .arg(&snap)
+        .args(["--out"])
+        .arg(&pack)
+        .args(["--training-counts"])
+        .arg(&stats)
+        .args(["--word-counts"])
+        .arg(&word_counts)
+        .args(["--no-screen"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let raw = std::fs::read(&pack).unwrap();
+    let read = pg_pack::read_pack_with_limits(&raw, pg_pack::PackLimits::untrusted_native())
+        .expect("read TRNG v2 pack");
+    let env: Value =
+        serde_json::from_slice(read.training_payload.as_deref().expect("TRNG present")).unwrap();
+    assert_eq!(env["schemaVersion"], 2);
+    assert_eq!(env["wordCounts"], json!([["kal", 1], ["tal", 5000]]));
+
+    // Serve and compare attested_word_weight = 0.0 vs 0.662 (with units_per_nat = 0.0).
+    let default_toml = include_str!("../../pg-service/weights/default.toml");
+    let w_off = default_toml.replace("units_per_nat = 0.1", "units_per_nat = 0.0");
+    let w_on = default_toml
+        .replace("units_per_nat = 0.1", "units_per_nat = 0.0")
+        .replace("attested_word_weight = 0.0", "attested_word_weight = 0.662");
+
+    let mut child = Command::new(BIN)
+        .args(["serve", "--grammar"])
+        .arg(&pack)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn serve");
+    let mut stdin = child.stdin.take().unwrap();
+    let requests = [
+        json!({"id": "off", "op": "suggest", "word": "gal", "maxEdits": 1, "suggestWeights": w_off}),
+        json!({"id": "on", "op": "suggest", "word": "gal", "maxEdits": 1, "suggestWeights": w_on}),
+        json!({"id": "bye", "op": "shutdown"}),
+    ];
+    for req in &requests {
+        writeln!(stdin, "{req}").unwrap();
+    }
+    drop(stdin);
+
+    let reader = BufReader::new(child.stdout.take().unwrap());
+    let lines: Vec<Value> = reader
+        .lines()
+        .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
+        .collect();
+    assert!(child.wait().unwrap().success());
+
+    let cost_of = |reply: &Value, word: &str| -> f64 {
+        reply["results"][0]["suggestions"]
+            .as_array()
+            .expect("suggestions")
+            .iter()
+            .find(|s| s["word"] == word)
+            .expect("word suggested")["cost"]
+            .as_f64()
+            .unwrap()
+    };
+    assert_eq!(lines[0]["trainingCounts"]["status"], json!("loaded"));
+    assert_eq!(
+        cost_of(&lines[1], "tal"),
+        cost_of(&lines[1], "kal"),
+        "attested_word_weight = 0.0 must change nothing"
+    );
+    assert!(
+        cost_of(&lines[2], "tal") < cost_of(&lines[2], "kal"),
+        "attested_word_weight = 0.662 must lift attested `tal` ahead of `kal`: {}",
+        lines[2]
+    );
+}

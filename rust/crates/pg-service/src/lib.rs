@@ -116,10 +116,11 @@ pub use feature_abbr::{
 pub use held_word_lists::HeldWordLists;
 pub use host_inputs::{load_dictionary_pack, refuse_conflicting_text_policies};
 pub use morpheme_stats::{
-    canonical_stats_sha256, decode_pack_morpheme_stats, encode_pack_morpheme_stats,
-    inventory_digest_of, DocumentStatsLimits, PackMorphemeStats, PackMorphemeStatsSource,
-    TrainingCountsOrigin, TrainingCountsReport, TrainingCountsSource, TrainingCountsStatus,
-    TrainingMismatch, PACK_STATS_SCHEMA, PACK_STATS_SCHEMA_VERSION,
+    canonical_stats_sha256, canonical_word_counts_sha256, decode_pack_morpheme_stats,
+    encode_pack_morpheme_stats, encode_pack_morpheme_stats_with_words, inventory_digest_of,
+    DocumentStatsLimits, PackMorphemeStats, PackMorphemeStatsSource, TrainingCountsOrigin,
+    TrainingCountsReport, TrainingCountsSource, TrainingCountsStatus, TrainingMismatch,
+    PACK_STATS_SCHEMA, PACK_STATS_SCHEMA_VERSION, PACK_STATS_SCHEMA_VERSION_V2,
 };
 pub use non_word_rules::{
     match_non_word, NonWordEvidence, NonWordMatch, NonWordRuleId, NonWordRules,
