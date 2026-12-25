@@ -151,6 +151,18 @@ pub fn classify_until(
     request: ClassificationRequest,
     stop: &dyn Fn() -> Option<TruncationReason>,
 ) -> Result<ClassificationMatrix, StructuredError> {
+    classify_with_limits(grammar, catalog, request, None, None, stop)
+}
+
+/// [`classify_until`] that also forwards `cancel` and `deadline` into each derivation's [`SynthesisBudget`] so stops take effect mid-derivation.
+pub fn classify_with_limits(
+    grammar: &Arc<Grammar>,
+    catalog: &ClassCatalog,
+    request: ClassificationRequest,
+    cancel: Option<pg_parse::CancelFlag>,
+    deadline: Option<Duration>,
+    stop: &dyn Fn() -> Option<TruncationReason>,
+) -> Result<ClassificationMatrix, StructuredError> {
     crate::validate_shape(grammar, &request.stem).map_err(|message| StructuredError {
         code: "invalid_shape".into(),
         message,
@@ -192,11 +204,13 @@ pub fn classify_until(
     }
     let candidate_ids: Vec<_> = candidates.iter().map(|s| s.id.clone()).collect();
     let mut surfaces: BTreeMap<String, BTreeMap<SignatureId, BTreeSet<Vec<u32>>>> = BTreeMap::new();
-    let engine_budget = SynthesisBudget::new(
-        budgets.max_steps,
-        budgets.max_candidates,
-        Duration::from_millis(budgets.max_time_ms),
-    );
+    let effective_timeout = match deadline {
+        Some(limit) => limit.min(Duration::from_millis(budgets.max_time_ms)),
+        None => Duration::from_millis(budgets.max_time_ms),
+    };
+    let engine_budget =
+        SynthesisBudget::new(budgets.max_steps, budgets.max_candidates, effective_timeout)
+            .with_cancel(cancel);
     let mut derivations = 0usize;
     let mut truncation = None;
     let mut completed_depth = 0usize;
@@ -280,7 +294,7 @@ pub fn classify_until(
     });
     if useful.len() > budgets.max_forms {
         useful.truncate(budgets.max_forms);
-        if truncation != Some(TruncationReason::Cancelled) {
+        if truncation.is_none() {
             truncation = Some(TruncationReason::FormLimit);
         }
     }
@@ -298,7 +312,9 @@ pub fn classify_until(
 }
 
 fn engine_truncation(budget: &SynthesisBudget) -> Option<TruncationReason> {
-    if budget.timed_out() {
+    if budget.cancelled() {
+        Some(TruncationReason::Cancelled)
+    } else if budget.timed_out() {
         Some(TruncationReason::TimeLimit)
     } else if budget.work_capped() {
         Some(TruncationReason::StepLimit)

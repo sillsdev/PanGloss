@@ -410,6 +410,13 @@ impl Bounds {
         self.cancel.flag()
     }
 
+    /// Remaining wall-clock allowance for this request (request timeout, else server word timeout), counted from when the request began.
+    pub fn remaining_time(&self) -> Option<Duration> {
+        self.time
+            .or(self.server_time)
+            .map(|t| t.saturating_sub(self.started.elapsed()))
+    }
+
     /// The memory bound the request named, in bytes.
     pub fn mem_bytes(&self) -> Option<usize> {
         self.mem_bytes

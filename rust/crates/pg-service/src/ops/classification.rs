@@ -64,10 +64,12 @@ impl ServiceOp for ClassificationMatrixRequest {
                 _ => TruncationReason::TimeLimit,
             })
         };
-        let matrix = pg_lexicon::classify_until(
+        let matrix = pg_lexicon::classify_with_limits(
             session.grammar_arc_of(slot),
             lexicon.catalog(),
             request,
+            Some(bounds.cancel_flag()),
+            bounds.remaining_time(),
             &stop,
         )
         .map_err(refused)?;
