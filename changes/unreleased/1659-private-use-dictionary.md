@@ -1,1 +1,0 @@
-- `import-fieldworks-words --dir` no longer takes a more general dictionary such as `qaa.dic` for a language named only after `x`, such as `qaa-x-abc` (#1659)
