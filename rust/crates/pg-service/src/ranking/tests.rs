@@ -207,6 +207,7 @@ fn default_scorer_matches_blended_penalty_and_rerank_parity() {
         Some(&training),
         Some(&doc_shape),
         None,
+        None,
         Some(UNIT),
         scorer.cheapest_flat_edit(),
     );
@@ -652,8 +653,8 @@ fn custom_scorer_swaps_suggest_stems_and_predict_without_touching_ops_or_session
 
 #[test]
 fn surface_word_weights_are_zero_by_default_and_rank_attested_and_doc_words_monotonically() {
-    let attested = HashMap::from([("fom".to_string(), 1u32), ("foma".to_string(), 10u32)]);
-    let doc_words = HashMap::from([("vem".to_string(), 1u32), ("vema".to_string(), 10u32)]);
+    let attested = SurfaceWordCounts::from_entries([("fom", 1u32), ("foma", 10u32)]);
+    let doc_words = SurfaceWordCounts::from_entries([("vem", 1u32), ("vema", 10u32)]);
     let populated = SignalStore::empty()
         .with_attested_word_counts(Some(&attested))
         .with_doc_word_counts(Some(&doc_words));
@@ -669,6 +670,7 @@ fn surface_word_weights_are_zero_by_default_and_rank_attested_and_doc_words_mono
             .suggest_policy(&populated)
             .has_dynamic_signals
     );
+    assert_eq!(default_scorer.max_surface_word_bonus(&populated), 0);
     for word in ["fom", "foma", "vem", "vema", "unseen"] {
         let got = default_scorer.score_suggest(
             &SuggestFeatures {
@@ -719,19 +721,22 @@ fn surface_word_weights_are_zero_by_default_and_rank_attested_and_doc_words_mono
             signals,
         )
     };
+    let max_att = (0.25 * 10.0_f64.ln_1p().ln_1p() * UNIT as f64).ceil() as u64;
+    let b_att1 = (0.25 * 1.0_f64.ln_1p().ln_1p() * UNIT as f64).round() as u64;
+    let b_att10 = (0.25 * 10.0_f64.ln_1p().ln_1p() * UNIT as f64).round() as u64;
+    assert_eq!(attested_scorer.max_surface_word_bonus(&populated), max_att);
     let s_unseen = score_word(&attested_scorer, "unseen", &populated).cost_units;
     let s_att1 = score_word(&attested_scorer, "fom", &populated).cost_units;
     let s_att10 = score_word(&attested_scorer, "foma", &populated).cost_units;
-    assert_eq!(s_unseen, UNIT);
+    assert_eq!(s_unseen, UNIT + max_att);
+    assert_eq!(s_att1, UNIT + (max_att - b_att1));
+    assert_eq!(s_att10, UNIT + (max_att - b_att10));
     assert!(s_att10 < s_att1 && s_att1 < s_unseen);
-    let want_att1 = UNIT - (0.25 * 1.0_f64.ln_1p().ln_1p() * UNIT as f64).round() as u64;
-    let want_att10 = UNIT - (0.25 * 10.0_f64.ln_1p().ln_1p() * UNIT as f64).round() as u64;
-    assert_eq!(s_att1, want_att1);
-    assert_eq!(s_att10, want_att10);
     assert_eq!(
         score_word(&attested_scorer, "foma", &SignalStore::empty()).cost_units,
         UNIT
     );
+    // Cached rerank shifts both attested AND unseen candidates by max_bonus.
     let reranked = attested_scorer.rerank_cached_suggest(
         &CachedSuggestFeatures {
             word: "foma",
@@ -744,7 +749,20 @@ fn surface_word_weights_are_zero_by_default_and_rank_attested_and_doc_words_mono
         },
         &populated,
     );
-    assert_eq!(reranked.cost_units, want_att10);
+    assert_eq!(reranked.cost_units, UNIT + (max_att - b_att10));
+    let reranked_unseen = attested_scorer.rerank_cached_suggest(
+        &CachedSuggestFeatures {
+            word: "unseen",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            base_cost_units: UNIT,
+            script_swapped: false,
+            from_grammar: true,
+            readings: &[],
+        },
+        &populated,
+    );
+    assert_eq!(reranked_unseen.cost_units, UNIT + max_att);
 
     let script_score = attested_scorer.score_suggest(
         &SuggestFeatures {
@@ -758,22 +776,25 @@ fn surface_word_weights_are_zero_by_default_and_rank_attested_and_doc_words_mono
         },
         &populated,
     );
-    assert_eq!(script_score.cost_units, 0);
+    assert_eq!(script_score.cost_units, max_att);
+    assert_eq!(script_score.base_cost_units, 0);
 
     let doc_toml = DEFAULT_TOML.replace("doc_word_weight = 0.0", "doc_word_weight = 0.2");
     let doc_scorer =
         WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&doc_toml).unwrap()));
     assert!(!doc_scorer.uses_document());
     assert!(doc_scorer.suggest_policy(&populated).has_dynamic_signals);
+    let max_doc = (0.2 * 10.0_f64.ln_1p() * UNIT as f64).ceil() as u64;
+    let b_doc1 = (0.2 * 1.0_f64.ln_1p() * UNIT as f64).round() as u64;
+    let b_doc10 = (0.2 * 10.0_f64.ln_1p() * UNIT as f64).round() as u64;
+    assert_eq!(doc_scorer.max_surface_word_bonus(&populated), max_doc);
     let d_unseen = score_word(&doc_scorer, "unseen", &populated).cost_units;
     let d_doc1 = score_word(&doc_scorer, "vem", &populated).cost_units;
     let d_doc10 = score_word(&doc_scorer, "vema", &populated).cost_units;
-    assert_eq!(d_unseen, UNIT);
+    assert_eq!(d_unseen, UNIT + max_doc);
+    assert_eq!(d_doc1, UNIT + (max_doc - b_doc1));
+    assert_eq!(d_doc10, UNIT + (max_doc - b_doc10));
     assert!(d_doc10 < d_doc1 && d_doc1 < d_unseen);
-    let want_doc1 = UNIT - (0.2 * 1.0_f64.ln_1p() * UNIT as f64).round() as u64;
-    let want_doc10 = UNIT - (0.2 * 10.0_f64.ln_1p() * UNIT as f64).round() as u64;
-    assert_eq!(d_doc1, want_doc1);
-    assert_eq!(d_doc10, want_doc10);
     let doc_reranked = doc_scorer.rerank_cached_suggest(
         &CachedSuggestFeatures {
             word: "vema",
@@ -786,5 +807,340 @@ fn surface_word_weights_are_zero_by_default_and_rank_attested_and_doc_words_mono
         },
         &populated,
     );
-    assert_eq!(doc_reranked.cost_units, want_doc10);
+    assert_eq!(doc_reranked.cost_units, UNIT + (max_doc - b_doc10));
+}
+
+#[test]
+fn surface_word_bonus_shift_prevents_zero_clamp_collapse_at_a4_scale() {
+    let toml = DEFAULT_TOML
+        .replace("units_per_nat = 0.1", "units_per_nat = 0.033")
+        .replace("attested_word_weight = 0.0", "attested_word_weight = 0.662")
+        .replace("doc_word_weight = 0.0", "doc_word_weight = 0.032");
+    let scorer = WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&toml).unwrap()));
+    let attested = SurfaceWordCounts::from_entries([("hi", 5_000u32), ("mid", 1_000u32)]);
+    let doc_words = SurfaceWordCounts::from_entries([("hi", 100u32), ("mid", 50u32)]);
+    let signals = SignalStore::empty()
+        .with_attested_word_counts(Some(&attested))
+        .with_doc_word_counts(Some(&doc_words));
+
+    // Unshifted costs: 1.20 - 1.64 = -0.44 and 1.25 - 1.50 = -0.25 (both would clamp to 0).
+    let hi = scorer.rescore_suggest_with_penalty(
+        &SuggestFeatures {
+            word: "hi",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            raw_edit_cost_units: UNIT,
+            script_swapped: false,
+            origin: CandidateOrigin::Grammar,
+            readings: &[],
+        },
+        (0.20 * UNIT as f64).round() as u64,
+        &signals,
+    );
+    let mid = scorer.rescore_suggest_with_penalty(
+        &SuggestFeatures {
+            word: "mid",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            raw_edit_cost_units: UNIT,
+            script_swapped: false,
+            origin: CandidateOrigin::Grammar,
+            readings: &[],
+        },
+        (0.25 * UNIT as f64).round() as u64,
+        &signals,
+    );
+    assert!(hi.cost_units > 0 && mid.cost_units > 0);
+    assert!(
+        hi.cost_units < mid.cost_units,
+        "A4_4wt shift must preserve exact order: hi={} mid={}",
+        hi.cost_units,
+        mid.cost_units
+    );
+    let b_hi = (0.662 * 5_000.0_f64.ln_1p().ln_1p() + 0.032 * 100.0_f64.ln_1p()) * UNIT as f64;
+    let b_mid = (0.662 * 1_000.0_f64.ln_1p().ln_1p() + 0.032 * 50.0_f64.ln_1p()) * UNIT as f64;
+    let expected_diff = ((0.25 - 0.20) * UNIT as f64 + (b_hi - b_mid)).round() as u64;
+    assert_eq!(mid.cost_units - hi.cost_units, expected_diff);
+
+    // Vouched and Script share +max_bonus so 1-edit vouched never beats 0-edit Case/Diacritic.
+    let max_bonus = scorer.max_surface_word_bonus(&signals);
+    let vouched_edit1 = scorer.score_suggest(
+        &SuggestFeatures {
+            word: "other",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            raw_edit_cost_units: 0,
+            script_swapped: false,
+            origin: CandidateOrigin::Vouched(crate::Source::Wordlist),
+            readings: &[],
+        },
+        &signals,
+    );
+    assert_eq!(vouched_edit1.base_cost_units, 0);
+    assert_eq!(vouched_edit1.cost_units, max_bonus);
+    let grammar_case_unseen = scorer.score_suggest(
+        &SuggestFeatures {
+            word: "unseen-case",
+            kind: SuggestionKind::Case,
+            edits: 0,
+            raw_edit_cost_units: 0,
+            script_swapped: false,
+            origin: CandidateOrigin::Grammar,
+            readings: &[],
+        },
+        &signals,
+    );
+    let grammar_diac_attested = scorer.score_suggest(
+        &SuggestFeatures {
+            word: "mid",
+            kind: SuggestionKind::Diacritic,
+            edits: 0,
+            raw_edit_cost_units: 0,
+            script_swapped: false,
+            origin: CandidateOrigin::Grammar,
+            readings: &[],
+        },
+        &signals,
+    );
+    assert_eq!(grammar_case_unseen.cost_units, max_bonus);
+    assert!(grammar_diac_attested.cost_units < vouched_edit1.cost_units);
+    let vouched_reranked = scorer.rerank_cached_suggest(
+        &CachedSuggestFeatures {
+            word: "other",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            base_cost_units: 0,
+            script_swapped: false,
+            from_grammar: false,
+            readings: &[],
+        },
+        &signals,
+    );
+    assert_eq!(vouched_reranked.cost_units, max_bonus);
+
+    // At w = 100.0, 2-edit vouched stays behind unseen 0-edit Case/Diacritic and 1-edit grammar.
+    let extreme_toml = DEFAULT_TOML
+        .replace("attested_word_weight = 0.0", "attested_word_weight = 100.0")
+        .replace("doc_word_weight = 0.0", "doc_word_weight = 100.0");
+    let extreme_scorer =
+        WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&extreme_toml).unwrap()));
+    let extreme_max = extreme_scorer.max_surface_word_bonus(&signals);
+    let vouched_edit2 = extreme_scorer.score_suggest(
+        &SuggestFeatures {
+            word: "two",
+            kind: SuggestionKind::Edit,
+            edits: 2,
+            raw_edit_cost_units: 0,
+            script_swapped: false,
+            origin: CandidateOrigin::Vouched(crate::Source::Fieldworks),
+            readings: &[],
+        },
+        &signals,
+    );
+    let unseen_case_ext = extreme_scorer.score_suggest(
+        &SuggestFeatures {
+            word: "case",
+            kind: SuggestionKind::Case,
+            edits: 0,
+            raw_edit_cost_units: 0,
+            script_swapped: false,
+            origin: CandidateOrigin::Grammar,
+            readings: &[],
+        },
+        &signals,
+    );
+    let unseen_edit1_ext = extreme_scorer.score_suggest(
+        &SuggestFeatures {
+            word: "one",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            raw_edit_cost_units: UNIT,
+            script_swapped: false,
+            origin: CandidateOrigin::Grammar,
+            readings: &[],
+        },
+        &signals,
+    );
+    let unseen_script_ext = extreme_scorer.score_suggest(
+        &SuggestFeatures {
+            word: "swapped",
+            kind: SuggestionKind::Script,
+            edits: 0,
+            raw_edit_cost_units: 0,
+            script_swapped: true,
+            origin: CandidateOrigin::Grammar,
+            readings: &[],
+        },
+        &signals,
+    );
+    assert_eq!(vouched_edit2.cost_units, 101 * UNIT + extreme_max);
+    assert_eq!(unseen_case_ext.cost_units, extreme_max);
+    assert_eq!(unseen_script_ext.cost_units, extreme_max);
+    assert_eq!(unseen_edit1_ext.cost_units, UNIT + extreme_max);
+    assert!(unseen_case_ext.cost_units < vouched_edit2.cost_units);
+    assert!(unseen_edit1_ext.cost_units < vouched_edit2.cost_units);
+
+    // Predict also applies combined attested + doc bonuses.
+    let pred_hi = scorer.score_predict(
+        &PredictFeatures {
+            word: "hi",
+            prefix: "h",
+            readings: &[],
+            model_cost_units: 2 * UNIT,
+        },
+        &signals,
+    );
+    let pred_unseen = scorer.score_predict(
+        &PredictFeatures {
+            word: "unseen",
+            prefix: "u",
+            readings: &[],
+            model_cost_units: 2 * UNIT,
+        },
+        &signals,
+    );
+    assert_eq!(pred_unseen, 2 * UNIT);
+    assert_eq!(pred_hi, 2 * UNIT - b_hi.round() as u64);
+}
+
+#[test]
+fn surface_word_bonus_guards_against_nan_and_infinite_weights() {
+    let attested = SurfaceWordCounts::from_entries([("fom", 10u32)]);
+    let doc_words = SurfaceWordCounts::from_entries([("fom", 20u32)]);
+    let signals = SignalStore::empty()
+        .with_attested_word_counts(Some(&attested))
+        .with_doc_word_counts(Some(&doc_words));
+
+    for (aw, dw) in [
+        (f64::NAN, 0.0),
+        (0.0, f64::NAN),
+        (f64::INFINITY, 0.0),
+        (0.0, f64::NEG_INFINITY),
+        (-1.0, -2.0),
+    ] {
+        let mut weights = SuggestWeights::default_weights().as_ref().clone();
+        weights.frequency.attested_word_weight = aw;
+        weights.frequency.doc_word_weight = dw;
+        let scorer = WeightedLinearScorer::new(Arc::new(weights));
+        assert_eq!(scorer.max_surface_word_bonus(&signals), 0);
+        assert!(!scorer.suggest_policy(&signals).has_dynamic_signals);
+        let got = scorer.score_suggest(
+            &SuggestFeatures {
+                word: "fom",
+                kind: SuggestionKind::Edit,
+                edits: 1,
+                raw_edit_cost_units: UNIT,
+                script_swapped: false,
+                origin: CandidateOrigin::Grammar,
+                readings: &[],
+            },
+            &signals,
+        );
+        assert_eq!(got.cost_units, UNIT);
+        let pred = scorer.score_predict(
+            &PredictFeatures {
+                word: "fom",
+                prefix: "f",
+                readings: &[],
+                model_cost_units: UNIT,
+            },
+            &signals,
+        );
+        assert_eq!(pred, UNIT);
+    }
+}
+
+#[test]
+fn surface_word_counts_nfc_exact_first_sparse_folded_and_validation() {
+    use unicode_normalization::UnicodeNormalization;
+
+    let nfd_e = "e\u{0301}".to_string();
+    let nfc_e: String = nfd_e.nfc().collect();
+    let wc = SurfaceWordCounts::from_entries([
+        (nfd_e.as_str(), 2u32),
+        (nfc_e.as_str(), 3u32),
+        ("Dog", 5u32),
+        ("dog", 3u32),
+        ("cat", 10u32),
+    ]);
+    assert_eq!(wc.len(), 4);
+    assert_eq!(wc.folded_len(), 1, "only mixed-case 'Dog' populates folded");
+    assert_eq!(wc.max_count(), 10);
+    assert_eq!(wc.get(&nfd_e), 5);
+    assert_eq!(wc.get(&nfc_e), 5);
+    assert_eq!(wc.get("Dog"), 5);
+    assert_eq!(wc.get("dog"), 3);
+    assert_eq!(wc.get("DOG"), 5);
+    assert_eq!(wc.get("Cat"), 10);
+    assert_eq!(wc.get("missing"), 0);
+
+    let sorted = wc.to_sorted_pairs();
+    let roundtrip = SurfaceWordCounts::from_sorted_pairs(&sorted).unwrap();
+    assert_eq!(roundtrip, wc);
+
+    assert!(SurfaceWordCounts::from_sorted_pairs(&[]).is_err());
+    assert!(SurfaceWordCounts::from_sorted_pairs(&[("".into(), 1)]).is_err());
+    assert!(SurfaceWordCounts::from_sorted_pairs(&[("a".into(), 0)]).is_err());
+    assert!(SurfaceWordCounts::from_sorted_pairs(&[(nfd_e, 1)]).is_err());
+    assert!(SurfaceWordCounts::from_sorted_pairs(&[("b".into(), 1), ("a".into(), 1)]).is_err());
+    assert!(SurfaceWordCounts::from_sorted_pairs(&[("a".into(), 1), ("a".into(), 2)]).is_err());
+
+    // Empty SurfaceWordCounts must not disable fast-stop or mark dynamic signals active.
+    let empty_wc = SurfaceWordCounts::empty();
+    let empty_signals = SignalStore::empty()
+        .with_attested_word_counts(Some(&empty_wc))
+        .with_doc_word_counts(Some(&empty_wc));
+    assert!(!empty_signals.has_attested_word_counts());
+    assert!(!empty_signals.has_doc_word_counts());
+    let toml = DEFAULT_TOML
+        .replace("units_per_nat = 0.1", "units_per_nat = 0.0")
+        .replace("attested_word_weight = 0.0", "attested_word_weight = 0.662")
+        .replace("doc_word_weight = 0.0", "doc_word_weight = 0.032");
+    let scorer = WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&toml).unwrap()));
+    let policy = scorer.suggest_policy(&empty_signals);
+    assert!(!policy.has_dynamic_signals);
+    assert!(policy.stages_strictly_ordered);
+}
+
+#[test]
+fn doc_word_weight_keeps_stage_floors_sound_across_extreme_counts() {
+    for dw in ["0.032", "25.0", "100.0"] {
+        let toml = DEFAULT_TOML
+            .replace("units_per_nat = 0.1", "units_per_nat = 0.0")
+            .replace("doc_word_weight = 0.0", &format!("doc_word_weight = {dw}"));
+        let scorer = WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&toml).unwrap()));
+        let doc_words = SurfaceWordCounts::from_entries([("common", 50_000u32), ("rare", 1u32)]);
+        let signals = SignalStore::empty().with_doc_word_counts(Some(&doc_words));
+        let policy = scorer.suggest_policy(&signals);
+        assert!(policy.has_dynamic_signals);
+        let floors = policy.stage_floors;
+
+        for (stage, kind, edits, raw_edit) in [
+            (0, SuggestionKind::Case, 0, 0),
+            (0, SuggestionKind::Diacritic, 0, 0),
+            (1, SuggestionKind::Edit, 1, UNIT),
+            (2, SuggestionKind::Edit, 2, UNIT),
+        ] {
+            for word in ["common", "rare", "unseen"] {
+                let got = scorer.score_suggest(
+                    &SuggestFeatures {
+                        word,
+                        kind,
+                        edits,
+                        raw_edit_cost_units: raw_edit,
+                        script_swapped: false,
+                        origin: CandidateOrigin::Grammar,
+                        readings: &[],
+                    },
+                    &signals,
+                );
+                assert!(
+                    got.cost_units >= floors[stage],
+                    "dw={dw} stage={stage} word={word}: score {} < floor {}",
+                    got.cost_units,
+                    floors[stage]
+                );
+            }
+        }
+    }
 }

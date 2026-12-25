@@ -1,10 +1,12 @@
 //! Training counts a session holds to rank `suggest`: the loaded word-shape tables of one document.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::document::{KeyIds, MorphemeStats, SCHEMA, SCHEMA_VERSION, SPLIT_SCALE};
 use super::inventory::{Inventory, Role, ShapeIds};
 use super::shape::{Shape, ShapeReading, ShapeRoot};
+use crate::ranking::SurfaceWordCounts;
 use crate::suggest_weights::Frequency;
 use crate::Session;
 
@@ -214,6 +216,7 @@ pub struct Training {
     mapper: ShapeMapper,
     shape: Shape,
     loaded: Loaded,
+    word_counts: Option<Arc<SurfaceWordCounts>>,
 }
 
 impl PartialEq for Training {
@@ -301,7 +304,24 @@ impl Training {
                 root_rows: counts.root_rows().count(),
                 parsed_types: stats.totals.parsed_types,
             },
+            word_counts: None,
         })
+    }
+
+    /// Attaches corpus surface-word counts loaded from a `TRNG` v2 envelope.
+    pub(crate) fn with_word_counts(mut self, word_counts: Arc<SurfaceWordCounts>) -> Self {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        self.content.hash(&mut hasher);
+        word_counts.content_hash().hash(&mut hasher);
+        self.content = hasher.finish();
+        self.word_counts = Some(word_counts);
+        self
+    }
+
+    /// Optional corpus surface-word counts carried in a `TRNG` v2 envelope.
+    pub fn word_counts(&self) -> Option<&SurfaceWordCounts> {
+        self.word_counts.as_deref()
     }
 
     /// How many morphemes a role is held for: the grammar's, whatever the document held.

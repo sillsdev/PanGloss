@@ -18,7 +18,7 @@ use crate::bounds::Bounds;
 use crate::candidates::{self, Alphabet, Candidate, Kind, Tier2};
 use crate::cost_table::{self, CostTable};
 use crate::envelope::{ErrorBody, ErrorCode};
-use crate::morpheme_stats::{CoverageState, LiveShape};
+use crate::morpheme_stats::{CoverageState, LiveShape, Training};
 use crate::ranking::{
     self, CandidateOrigin, CandidateScorer, SignalStore, SuggestFeatures, SuggestScore,
     SuggestSearchPolicy, WeightedLinearScorer,
@@ -690,7 +690,8 @@ fn rerank_cached_answer(
             })
             .unwrap_or(0);
         let counts_active = scorer.uses_word_shape_signals();
-        let training = counts_active
+        let attested_active = scorer.uses_attested_word_counts();
+        let slot_training = (counts_active || attested_active)
             .then(|| session.training_of(slot_idx))
             .flatten();
         let active_doc =
@@ -699,8 +700,12 @@ fn rerank_cached_answer(
             session,
             slot_idx,
             bounds,
-            training.as_deref(),
+            slot_training.as_deref().filter(|_| counts_active),
             active_doc,
+            slot_training
+                .as_deref()
+                .filter(|_| attested_active)
+                .and_then(Training::word_counts),
             None,
             max_cost,
             scorer.cheapest_flat_edit(),
@@ -831,6 +836,7 @@ fn search_grammar_slot(
         bounds,
         slot_training.filter(|_| counts_active),
         active_doc.filter(|_| counts_active),
+        slot_training.and_then(Training::word_counts),
         effective_costing.map(|c| c.table.as_ref()),
         max_cost_units,
         min_edit,

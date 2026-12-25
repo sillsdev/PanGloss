@@ -1,5 +1,6 @@
 //! `pangloss pack`: build a `.pgpack` container v2 artifact (`#138`).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -13,13 +14,14 @@ use pg_pack::{
     MANIFEST_SCHEMA_VERSION, MAX_TIER0_WORDS, SECTION_FLAG_GZIP,
 };
 use pg_parse::ParseOptions;
-use pg_service::morpheme_stats::MorphemeStats;
+use pg_service::morpheme_stats::{MorphemeStats, MAX_TYPES_PER_TEXT};
 use pg_service::session::{Engine, GrammarIdParts, GrammarSource};
 use pg_service::{
-    build_pack_metadata, encode_pack_metadata, encode_pack_morpheme_stats, encode_runtime_payload,
-    inventory_digest_of, TextPolicyDelta,
+    build_pack_metadata, encode_pack_metadata, encode_pack_morpheme_stats_with_words,
+    encode_runtime_payload, inventory_digest_of, TextPolicyDelta,
 };
 use serde_json::json;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::cli_error;
 use crate::surface::{out, FlagSpec};
@@ -41,6 +43,11 @@ pub(crate) const PACK_FLAGS: &[FlagSpec] = &[
         name: "--training-counts",
         takes_value: true,
         summary: "optional pangloss.morpheme-stats/2 JSON embedded in TRNG (attaches/replaces when input is a .pgpack)",
+    },
+    FlagSpec {
+        name: "--word-counts",
+        takes_value: true,
+        summary: "optional UTF-8 surface-word counts (word<TAB>count or JSON [[word,count],...]) embedded in TRNG v2; requires --training-counts",
     },
     FlagSpec {
         name: "--corpus-name",
@@ -101,6 +108,7 @@ struct PackArgs {
     text_policy: Option<String>,
     tier0: Option<String>,
     training_counts: Option<String>,
+    word_counts: Option<String>,
     corpus_name: Option<String>,
     corpus_rights: Option<String>,
     no_screen: bool,
@@ -124,6 +132,7 @@ fn parse_args(args: &[String]) -> Result<PackArgs, String> {
     let mut text_policy = None;
     let mut tier0 = None;
     let mut training_counts = None;
+    let mut word_counts = None;
     let mut corpus_name = None;
     let mut corpus_rights = None;
     let mut no_screen = false;
@@ -141,6 +150,7 @@ fn parse_args(args: &[String]) -> Result<PackArgs, String> {
             "--text-policy" => text_policy = Some(value.to_string()),
             "--tier0" => tier0 = Some(value.to_string()),
             "--training-counts" => training_counts = Some(value.to_string()),
+            "--word-counts" => word_counts = Some(value.to_string()),
             "--corpus-name" => corpus_name = Some(value.to_string()),
             "--corpus-rights" => corpus_rights = Some(value.to_string()),
             "--no-screen" => no_screen = true,
@@ -178,6 +188,11 @@ fn parse_args(args: &[String]) -> Result<PackArgs, String> {
             "--template-stage on cannot be combined with --no-screen",
         ));
     }
+    if word_counts.is_some() && training_counts.is_none() {
+        return Err(crate::cli_args::usage(
+            "--word-counts requires --training-counts",
+        ));
+    }
     if (corpus_name.is_some() || corpus_rights.is_some()) && training_counts.is_none() {
         return Err(crate::cli_args::usage(
             "--corpus-name and --corpus-rights require --training-counts",
@@ -189,6 +204,7 @@ fn parse_args(args: &[String]) -> Result<PackArgs, String> {
         text_policy,
         tier0,
         training_counts,
+        word_counts,
         corpus_name,
         corpus_rights,
         no_screen,
@@ -478,17 +494,113 @@ fn read_training_counts(path: &str, max_bytes: u64) -> Result<MorphemeStats, Str
         .map_err(|e| cli_error::bad_request(format!("invalid --training-counts {path}: {e}")))
 }
 
+fn read_word_counts(path: &str, max_bytes: u64) -> Result<Vec<(String, u32)>, String> {
+    let stat = fs::metadata(path)
+        .map_err(|e| cli_error::bad_request(format!("cannot read --word-counts {path}: {e}")))?;
+    if !stat.is_file() {
+        return Err(cli_error::bad_request(format!(
+            "cannot read --word-counts {path}: it is not a regular file"
+        )));
+    }
+    let file = fs::File::open(path)
+        .map_err(|e| cli_error::bad_request(format!("cannot read --word-counts {path}: {e}")))?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| cli_error::bad_request(format!("cannot read --word-counts {path}: {e}")))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(cli_error::bad_request(format!(
+            "--word-counts {path} exceeds {max_bytes} bytes"
+        )));
+    }
+    let text = String::from_utf8(bytes).map_err(|e| {
+        cli_error::bad_request(format!("invalid UTF-8 in --word-counts {path}: {e}"))
+    })?;
+    let trimmed = text.strip_prefix('\u{feff}').unwrap_or(&text).trim();
+    let raw_pairs: Vec<(String, u32)> = if trimmed.starts_with('[') {
+        serde_json::from_str(trimmed).map_err(|e| {
+            cli_error::bad_request(format!("invalid JSON in --word-counts {path}: {e}"))
+        })?
+    } else {
+        let mut parsed = Vec::new();
+        for (idx, line) in trimmed.lines().enumerate() {
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if line.is_empty() {
+                continue;
+            }
+            let Some((word, count_str)) = line.split_once('\t') else {
+                return Err(cli_error::bad_request(format!(
+                    "--word-counts {path} line {}: expected word<TAB>count",
+                    idx + 1
+                )));
+            };
+            if count_str.contains('\t') {
+                return Err(cli_error::bad_request(format!(
+                    "--word-counts {path} line {}: expected exactly two tab-separated fields",
+                    idx + 1
+                )));
+            }
+            let count: u32 = count_str.trim().parse().map_err(|e| {
+                cli_error::bad_request(format!(
+                    "--word-counts {path} line {}: invalid count {count_str:?}: {e}",
+                    idx + 1
+                ))
+            })?;
+            parsed.push((word.to_string(), count));
+        }
+        parsed
+    };
+    let mut merged: BTreeMap<String, u32> = BTreeMap::new();
+    for (word, count) in raw_pairs {
+        if word.is_empty() {
+            return Err(cli_error::bad_request(format!(
+                "--word-counts {path} contains an empty word"
+            )));
+        }
+        if count == 0 {
+            return Err(cli_error::bad_request(format!(
+                "--word-counts {path} entry {word:?} has count 0"
+            )));
+        }
+        let nfc: String = word.nfc().collect();
+        if !merged.contains_key(&nfc) && merged.len() >= MAX_TYPES_PER_TEXT {
+            return Err(cli_error::bad_request(format!(
+                "--word-counts {path} exceeds limit of {MAX_TYPES_PER_TEXT} distinct words"
+            )));
+        }
+        let slot = merged.entry(nfc.clone()).or_insert(0);
+        *slot = slot.checked_add(count).ok_or_else(|| {
+            cli_error::bad_request(format!(
+                "--word-counts {path} count overflow for word {nfc:?}"
+            ))
+        })?;
+    }
+    if merged.is_empty() {
+        return Err(cli_error::bad_request(format!(
+            "--word-counts {path} must not be empty"
+        )));
+    }
+    Ok(merged.into_iter().collect())
+}
+
 fn encode_bounded_training(
     stats: &MorphemeStats,
     corpus_name: Option<String>,
     corpus_rights: Option<String>,
     grammar_id: Option<String>,
     semantic_hash: Option<String>,
+    word_counts: Option<&[(String, u32)]>,
     max_bytes: u64,
 ) -> Result<Vec<u8>, String> {
-    let bytes =
-        encode_pack_morpheme_stats(stats, corpus_name, corpus_rights, grammar_id, semantic_hash)
-            .map_err(|e| cli_error::bad_request(format!("invalid --training-counts: {e}")))?;
+    let bytes = encode_pack_morpheme_stats_with_words(
+        stats,
+        corpus_name,
+        corpus_rights,
+        grammar_id,
+        semantic_hash,
+        word_counts,
+    )
+    .map_err(|e| cli_error::bad_request(format!("invalid --training-counts: {e}")))?;
     if bytes.len() as u64 > max_bytes {
         return Err(cli_error::bad_request(format!(
             "encoded TRNG envelope ({} bytes) exceeds limit of {max_bytes} bytes",
@@ -582,6 +694,11 @@ fn attach_training_to_pgpack(parsed: PackArgs) -> Result<(), String> {
     let read = read_pack_with_limits(&existing, limits)
         .map_err(|e| cli_error::bad_request(format!("invalid input .pgpack: {e}")))?;
     let stats = read_training_counts(training_path, limits.version.max_training_bytes)?;
+    let word_counts = parsed
+        .word_counts
+        .as_deref()
+        .map(|p| read_word_counts(p, limits.version.max_training_bytes))
+        .transpose()?;
     let bundle = pg_service::decode_pack_bundle(&read, &limits)
         .map_err(|e| cli_error::bad_request(format!("invalid input .pgpack payload: {e}")))?;
     let inventory_match = inventory_digest_of(&bundle.grammar).map_err(|e| {
@@ -596,6 +713,7 @@ fn attach_training_to_pgpack(parsed: PackArgs) -> Result<(), String> {
         parsed.corpus_rights,
         Some(read.manifest.grammar_id.clone()),
         semantic_hash,
+        word_counts.as_deref(),
         limits.version.max_training_bytes,
     )?;
     let updated = replace_training_section_v2(&existing, Some(&training_bytes), limits)
@@ -652,6 +770,11 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
         .training_counts
         .as_deref()
         .map(|p| read_training_counts(p, limits.version.max_training_bytes))
+        .transpose()?;
+    let word_counts = parsed
+        .word_counts
+        .as_deref()
+        .map(|p| read_word_counts(p, limits.version.max_training_bytes))
         .transpose()?;
     let text_policy_pair = parsed
         .text_policy
@@ -757,6 +880,7 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
                 parsed.corpus_rights,
                 Some(grammar_id.clone()),
                 Some(source.semantic_hash.clone()),
+                word_counts.as_deref(),
                 limits.version.max_training_bytes,
             )?;
             (Some(bytes), Some(matches))

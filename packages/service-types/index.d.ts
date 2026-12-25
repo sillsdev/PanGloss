@@ -3330,7 +3330,7 @@ export interface Suggestion {
    */
   changes?: ScriptChange[];
   /**
-   * The suggestion's score, always present; lower is better, and sorting by `cost` gives the order sent. It is the weights' offset for its edit count, the total of its edits' costs (a `costTable`'s, or 1.0 per edit without one), the weights' variant cost, and what morpheme counts add (`docs/formats/suggest-weights.md`). With the default weights a case or diacritic variant costs 0, a one-edit suggestion its edits' costs, a two-edit suggestion 101 more, and a person's own word its offset alone. For a dictionary group `cost` is not a sort key: the pack's order stands.
+   * The suggestion's score, always present; lower is better, and sorting by `cost` gives the order sent. It is the weights' offset for its edit count, the total of its edits' costs (a `costTable`'s, or 1.0 per edit without one), the weights' variant cost, what morpheme counts add, and (when Layer-1 surface-word weights are active) a shared `+max_surface_word_bonus - surface_word_bonus` shift keeping all candidates comparable within the reply without 0-clamping (`docs/formats/suggest-weights.md`). With the default weights a case or diacritic variant costs 0, a one-edit suggestion its edits' costs, a two-edit suggestion 101 more, and a person's own word its offset alone. For a dictionary group `cost` is not a sort key: the pack's order stands.
    */
   cost: number;
   /**

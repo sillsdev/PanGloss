@@ -129,6 +129,16 @@ fn weights(rng: &mut Rng) -> String {
         "units_per_nat",
         rng.pick(&["0.0", "0.1", "0.1", "1.0", "10.0"]),
     );
+    text = set(
+        &text,
+        "attested_word_weight",
+        rng.pick(&["0.0", "0.0", "0.662", "25.0", "100.0"]),
+    );
+    text = set(
+        &text,
+        "doc_word_weight",
+        rng.pick(&["0.0", "0.0", "0.032", "25.0", "100.0"]),
+    );
     set(&text, "scale", rng.pick(&["1.0", "1.0", "0.5", "2.0"]))
 }
 
@@ -191,11 +201,17 @@ fn stopping_at_max_gives_the_answer_of_a_search_that_cannot_stop() {
             let mut texts: Vec<&[u8]> = vec![b"dada"; many];
             texts.extend(vec![b"da".as_slice(); few]);
             let doc = crate::morpheme_stats::count_texts(&session, texts, 1).unwrap();
-            ask(
-                &session,
-                "morphemeStats",
-                json!({"document": serde_json::to_value(doc).unwrap()}),
-            );
+            let mut training = crate::morpheme_stats::Training::load(&session, &doc).unwrap();
+            if rng.next().is_multiple_of(2) {
+                let hi = *["1", "500", "5000", "50000"][(rng.next() % 4) as usize]
+                    .parse::<u32>()
+                    .as_ref()
+                    .unwrap();
+                let wc =
+                    crate::ranking::SurfaceWordCounts::from_entries([("dada", hi), ("da", 1u32)]);
+                training = training.with_word_counts(std::sync::Arc::new(wc));
+            }
+            session.replace_training_of(0, Some(training));
         } else {
             ask(&session, "morphemeStats", json!({"clear": true}));
         }

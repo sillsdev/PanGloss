@@ -14,7 +14,10 @@ Every number that orders a `suggest` answer lives in one TOML file. A suggestion
 ```
 score = edit offset (by edit count) + variant cost + keyboard scale * (sum of the edits' costs) + script cost (when made from a swapped word)
       + count penalty (grammar words, when a morphemeStats document is held)
+      + (max_surface_word_bonus - surface_word_bonus) (grammar words, non-script; 0 when both surface-word weights are 0.0)
 ```
+
+Where `surface_word_bonus = attested_word_weight * ln(1 + ln(1 + c_train)) + doc_word_weight * ln(1 + c_doc)` and `max_surface_word_bonus` is its `.ceil()` upper bound over the attached tables' maximum counts (`0` when weights are `0.0` or counts are absent/empty). Every candidate scored into the same group shares this shift (`max_surface_word_bonus - surface_word_bonus` for grammar non-script candidates, `max_surface_word_bonus` for vouched and script candidates), so scores stay non-negative without collapsing common edit-1 words to `0` under `saturating_sub`, vouched 1-edit words never jump ahead of 0-edit case/diacritic fixes, `cost` remains comparable within a single `suggest` response, and `stage_floors` stays tight and sound for early stop.
 
 Case, diacritic and script suggestions have 0 edits. The sum of the edits' costs is the request's `costTable` price, or the `[edit]` prices without one. `maxCost` bounds that sum before the scale, offsets and penalty. Edit offsets and scores are in cost units of one edit.
 
@@ -28,7 +31,7 @@ At the default `edit2_offset` of 101 (more than the dearest single edit, 100) no
 
 ## Keys
 
-Every key is required except `frequency.document_weight` (optional, default `0.0`); an unknown key, another missing key or table, a wrong type or a value out of range is a `bad_request` that names it. `format` must be `pangloss-suggest-weights/v1`. Numbers are from 0 up; a cost is at most 100, an offset at most 10000, a scale at most 100, and `frequency.document_weight` is in `0.0..=1.0`.
+Every key is required except `frequency.document_weight`, `frequency.attested_word_weight`, and `frequency.doc_word_weight` (all optional, default `0.0`); an unknown key, another missing key or table, a wrong type or a value out of range is a `bad_request` that names it. `format` must be `pangloss-suggest-weights/v1`. Numbers are from 0 up; a cost is at most 100, an offset at most 10000, a scale at most 100, and `frequency.document_weight` is in `0.0..=1.0`.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -40,7 +43,21 @@ Every key is required except `frequency.document_weight` (optional, default `0.0
 | `wordlist.vouched_cost_scale` | 0.0 | multiplies a vouched word's edit cost |
 | `frequency.units_per_nat` | 0.1 | cost of a nat of a word's surprise under the loaded counts, 0 to 10; 0 makes counts change nothing |
 | `frequency.document_weight` | 0.0 | optional blend weight (`0.0..=1.0`) for an open `documentStats` document's word-shape counts vs static training; `0.0` ignores open documents |
+| `frequency.attested_word_weight` | 0.0 | optional Layer-1 bonus (`0.0..=100.0`) per `ln(1 + ln(1 + c_train))` from static corpus surface-word counts carried in `TRNG` v2 |
+| `frequency.doc_word_weight` | 0.0 | optional Layer-1 bonus (`0.0..=100.0`) per `ln(1 + c_doc)` from open-document surface-word counts |
 | `keyboard.scale` | 1.0 | multiplies every `costTable` price when scoring |
+
+The Layer-1 `A4_4wt_doc_causal_w` ratio preset (`#1757`, Swahili `cv_nll` `es=1.0`, `document_weight = 0.0`) sets:
+
+```toml
+[frequency]
+units_per_nat = 0.033
+document_weight = 0.0
+attested_word_weight = 0.662
+doc_word_weight = 0.032
+```
+
+`weights/default.toml` keeps `attested_word_weight = 0.0` and `doc_word_weight = 0.0` so callers that do not opt in remain byte-identical.
 
 The keyboard `costTable` stays its own document ([cost-table.md](cost-table.md)): it is per layout and generated. This file holds only `keyboard.scale`; the priors that generate a table live in `pg-keyboard`.
 
