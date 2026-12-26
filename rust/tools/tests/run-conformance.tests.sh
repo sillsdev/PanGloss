@@ -141,5 +141,17 @@ run_case \
   $'edge-cases/a notanumber\n' \
   $'[FAIL] edge-cases/a (4ms) 1/2 word(s) mismatched: x'
 
+run_case \
+  "unicode superscript count fails with exit 2" \
+  2 1 \
+  $'edge-cases/a ²\n' \
+  $'[FAIL] edge-cases/a (4ms) 1/2 word(s) mismatched: x'
+
+run_case \
+  "leading-zero count fails with exit 2" \
+  2 1 \
+  $'edge-cases/a 02\n' \
+  $'[FAIL] edge-cases/a (4ms) 2/4 word(s) mismatched: x'
+
 echo "run-conformance tests: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

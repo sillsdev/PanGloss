@@ -144,7 +144,7 @@ with open(known_path, encoding="utf-8") as f:
             sys.exit(2)
         if count_tok is None:
             known[run_id] = None
-        elif count_tok.isdigit() and int(count_tok) > 0:
+        elif re.fullmatch(r"[1-9][0-9]*", count_tok):
             known[run_id] = int(count_tok)
         else:
             print(
