@@ -194,10 +194,12 @@ fn counts_stop_the_search_at_max_only_when_no_unseen_word_can_beat_what_is_held(
     );
     let lowered = tuned("units_per_nat = 0.033", "units_per_nat = 10.0")
         .replace("edit2_offset = 101.0", "edit2_offset = 0.0");
-    for (label, file, stops) in [
-        ("default", DEFAULT.to_string(), true),
+    for (label, file, max_n, stops) in [
+        ("default", DEFAULT.to_string(), 1, true),
         // With `stage_floors[2] = offset[2] + 2 * min_edit = 2.0`, finding zero-penalty `dada` (cost 2.0) proves no unseen edit-2 candidate can beat it.
-        ("lowered", lowered, true),
+        ("lowered", lowered.clone(), 1, true),
+        // At `maxSuggestions = 2`, the second held word (`da`) has frequency penalty pushing its cost above `stage_floors[2] = 2.0`, so search must not stop early.
+        ("lowered_max2", lowered, 2, false),
     ] {
         let ask_n = |n: u64| {
             ask(
@@ -206,9 +208,9 @@ fn counts_stop_the_search_at_max_only_when_no_unseen_word_can_beat_what_is_held(
                 json!({"word": "dax", "maxSuggestions": n, "suggestWeights": file}),
             )
         };
-        let (one, all) = (ask_n(1), ask_n(5));
-        assert_eq!(words(&one)[0], words(&all)[0], "{label}: {one} {all}");
-        assert_eq!(tried(&one) < tried(&all), stops, "{label}: {one} {all}");
+        let (few, all) = (ask_n(max_n), ask_n(5));
+        assert_eq!(words(&few)[0], words(&all)[0], "{label}: {few} {all}");
+        assert_eq!(tried(&few) < tried(&all), stops, "{label}: {few} {all}");
     }
 }
 

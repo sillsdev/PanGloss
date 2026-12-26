@@ -35,7 +35,7 @@ Cebuano corpus list (live-copy grammar, work cap 20M), readings identical in eve
 ## Regression coverage
 
 - `pg-parse/tests/copy_alignment_optional.rs`: the syncope reduplication (`salumsalm`) is pruned to the aligned split and keeps every reading (red without the change).
-- `pg-parse/tests/copy_agreement_featureless.rs`: `an_empty_second_copy_is_refused`, `with_optional_second_consonant`, `a_copy_of_only_an_optional_node_keeps_the_match`, `an_optional_node_that_cannot_stand_for_its_partner_refuses_the_split`.
+- `pg-parse/tests/copy_agreement_featureless.rs`: `an_empty_second_copy_is_refused`, `with_optional_second_consonant`, `a_copy_of_only_an_optional_node_is_aligned`, `an_optional_node_that_cannot_stand_for_its_partner_refuses_the_split`.
 - `pg-parse/tests/csharp_port_affix_process.rs`: `optional_left_prefix_keeps_the_aligned_split`.
 - `pg-parse/tests/stats_collector_gate.rs`: `keadilan` pinned to the pruned counts.
 - `conformance/edge-cases/nullable-copy-partition-{ltr,rtl}` (including their `reject` cells) and `conformance-staging/edge-cases/nullable-copy-partition-alpha-{ltr,rtl}`: the oracle fixtures that pin which capture partition of a nullable repeated copy reaches root lookup.
