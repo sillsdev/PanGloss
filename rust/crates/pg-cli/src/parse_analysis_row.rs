@@ -4,7 +4,8 @@ use std::io::Write;
 
 use pg_grammar::model::Grammar;
 use pg_parse::{
-    project_parse_analysis, UnsegmentableAt, PARSE_ANALYSIS_PROFILE, PARSE_ANALYSIS_SCHEMA_VERSION,
+    project_parse_analysis, project_parse_analysis_occurrences, UnsegmentableAt,
+    PARSE_ANALYSIS_PROFILE, PARSE_ANALYSIS_SCHEMA_VERSION,
 };
 
 use crate::{batch_facts, batch_query, batch_rules, engine};
@@ -74,6 +75,7 @@ fn projected_analyses(
     reports: Option<&RowReports<'_>>,
     query: bool,
     facts: Option<&batch_facts::AnalysisFacts<'_>>,
+    morph_occurrences: bool,
 ) -> (Vec<ReadingOut>, Vec<String>) {
     if outcome.invalid_shape {
         return (Vec::new(), Vec::new());
@@ -97,6 +99,17 @@ fn projected_analyses(
                 )
             })
         });
+        let occurrences = if morph_occurrences {
+            match project_parse_analysis_occurrences(analysis, grammar) {
+                Ok(occurrences) => Some(occurrences),
+                Err(error) => {
+                    unavailable.push(error.to_string());
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
         if let Some(facts) = facts {
             match pg_parse::parse_morph::project_parse_analysis_with_morphemes(analysis, grammar) {
                 Ok(projected) => {
@@ -104,16 +117,22 @@ fn projected_analyses(
                     analyses.push(if query {
                         ReadingOut::QueryFacts(Box::new(WithFacts {
                             reading: batch_query::reading(
-                                analysis, projected, grammar, spans, rules,
+                                analysis,
+                                projected,
+                                grammar,
+                                spans,
+                                rules,
+                                occurrences,
                             ),
                             facts,
                         }))
                     } else {
                         ReadingOut::PlainFacts(Box::new(WithFacts {
-                            reading: pg_service::readings::reading(
+                            reading: pg_service::readings::reading_with_occurrences(
                                 projected.analysis,
                                 spans,
                                 rules,
+                                occurrences,
                             ),
                             facts,
                         }))
@@ -126,16 +145,26 @@ fn projected_analyses(
         if query {
             match pg_parse::parse_morph::project_parse_analysis_with_morphemes(analysis, grammar) {
                 Ok(projected) => analyses.push(ReadingOut::Query(batch_query::reading(
-                    analysis, projected, grammar, spans, rules,
+                    analysis,
+                    projected,
+                    grammar,
+                    spans,
+                    rules,
+                    occurrences,
                 ))),
                 Err(error) => unavailable.push(error.to_string()),
             }
             continue;
         }
         match project_parse_analysis(analysis, grammar) {
-            Ok(projected) => analyses.push(ReadingOut::Plain(pg_service::readings::reading(
-                projected, spans, rules,
-            ))),
+            Ok(projected) => analyses.push(ReadingOut::Plain(
+                pg_service::readings::reading_with_occurrences(
+                    projected,
+                    spans,
+                    rules,
+                    occurrences,
+                ),
+            )),
             Err(error) => unavailable.push(error.to_string()),
         }
     }
@@ -153,7 +182,7 @@ pub(crate) fn write_parse_analysis_row<W: Write>(
     engine: Option<engine::Engine>,
 ) -> std::io::Result<()> {
     write_parse_analysis_row_spans(
-        w, index, word, elapsed_ms, outcome, grammar, engine, None, None, None, false,
+        w, index, word, elapsed_ms, outcome, grammar, engine, None, None, None, false, false,
     )
 }
 
@@ -170,9 +199,17 @@ pub(crate) fn write_parse_analysis_row_spans<W: Write>(
     query: Option<batch_query::QueryFields>,
     facts: Option<&batch_facts::AnalysisFacts<'_>>,
     screened: bool,
+    morph_occurrences: bool,
 ) -> std::io::Result<()> {
-    let (analyses, unavailable) =
-        projected_analyses(word, outcome, grammar, reports, query.is_some(), facts);
+    let (analyses, unavailable) = projected_analyses(
+        word,
+        outcome,
+        grammar,
+        reports,
+        query.is_some(),
+        facts,
+        morph_occurrences,
+    );
     let query =
         query.map(|fields| batch_query::row_fields(fields, outcome, &analyses, &unavailable));
     let row = ParseAnalysisBatchRow {

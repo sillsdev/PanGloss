@@ -512,6 +512,109 @@ fn morph_spans_are_refused_where_they_cannot_run() {
     }
 }
 
+#[test]
+fn morph_occurrences_are_opt_in_and_validated_on_batch_and_parse() {
+    let fixture = fwdata_fixture_with_k();
+    for (tag, threads) in [("occ-seq", "1"), ("occ-par", "2")] {
+        let plain = run_batch_sidecar_path(tag, &fixture, "kad\n", &["--threads", threads]);
+        assert!(plain[0]["analyses"][0].get("morphOccurrences").is_none());
+        let rows = run_batch_sidecar_path(
+            tag,
+            &fixture,
+            "kad\n",
+            &["--threads", threads, "--morph-occurrences"],
+        );
+        assert_eq!(
+            rows[0]["analyses"][0]["morphs"],
+            plain[0]["analyses"][0]["morphs"]
+        );
+        let occs = rows[0]["analyses"][0]["morphOccurrences"]
+            .as_array()
+            .expect("morphOccurrences array");
+        assert!(!occs.is_empty());
+        assert!(occs[0]["application"].is_u64(), "{occs:?}");
+        assert!(occs[0]["entry"].is_string(), "{occs:?}");
+
+        let query_rows = run_batch_sidecar_path(
+            tag,
+            &fixture,
+            "kad\n",
+            &[
+                "--threads",
+                threads,
+                "--query-fields",
+                "--morph-occurrences",
+            ],
+        );
+        assert!(query_rows[0]["analyses"][0]["signature"].is_string());
+        assert!(query_rows[0]["analyses"][0]["morphOccurrences"].is_array());
+    }
+
+    // Batch refusal without --analyses.
+    let dir = scratch_dir("occ-refused");
+    let words = dir.join("words.txt");
+    fs::write(&words, "kad\n").unwrap();
+    let error = run_batch(&[
+        fixture.to_string_lossy().into_owned(),
+        words.to_string_lossy().into_owned(),
+        "--out".to_string(),
+        dir.join("out.tsv").to_string_lossy().into_owned(),
+        "--morph-occurrences".to_string(),
+    ])
+    .expect_err("batch --morph-occurrences without --analyses is refused");
+    assert!(
+        error.contains("--morph-occurrences requires --analyses"),
+        "{error}"
+    );
+    let partials_err = run_batch(&[
+        fixture.to_string_lossy().into_owned(),
+        words.to_string_lossy().into_owned(),
+        "--out".to_string(),
+        dir.join("out.tsv").to_string_lossy().into_owned(),
+        "--analyses".to_string(),
+        dir.join("a.jsonl").to_string_lossy().into_owned(),
+        "--partials".to_string(),
+        "1".to_string(),
+        "--morph-occurrences".to_string(),
+    ])
+    .expect_err("batch --morph-occurrences with --partials is refused");
+    assert!(
+        partials_err.contains("--morph-occurrences"),
+        "{partials_err}"
+    );
+
+    // Parse refusal without --trace-details.
+    let parse_err = crate::parse_cmd::run_parse(&[
+        fixture.to_string_lossy().into_owned(),
+        "kad".to_string(),
+        "--morph-occurrences".to_string(),
+    ])
+    .expect_err("parse --morph-occurrences without --trace-details is refused");
+    assert!(
+        parse_err.contains("--morph-occurrences requires --trace-details"),
+        "{parse_err}"
+    );
+
+    // Parse --trace --json --trace-details --morph-occurrences writes morphOccurrences.
+    let trace_out = dir.join("trace.json");
+    crate::parse_cmd::run_parse(&[
+        fixture.to_string_lossy().into_owned(),
+        "kad".to_string(),
+        format!("--trace={}", trace_out.display()),
+        "--json".to_string(),
+        "--trace-details".to_string(),
+        "--morph-occurrences".to_string(),
+    ])
+    .expect("parse --trace-details --morph-occurrences succeeds");
+    let doc: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&trace_out).unwrap()).unwrap();
+    let occs = doc["result"]["analyses"][0]["morphOccurrences"]
+        .as_array()
+        .expect("trace-details morphOccurrences");
+    assert!(!occs.is_empty());
+    assert!(occs[0]["application"].is_u64(), "{occs:?}");
+}
+
 /// The raw bytes of a flag-less row, as v0.33 wrote them: the morph keys keep their declared order.
 #[test]
 fn analyses_rows_without_the_flag_keep_their_exact_bytes() {

@@ -44,6 +44,10 @@ pub struct ParseRequest {
     /// With `analyses`, add each reading's `morphSpans` (null where no sound span exists, with a typed reason per morph).
     #[serde(default)]
     pub morph_spans: bool,
+    /// With `analyses` or `traceDetails`, add each reading's surface-ordered `morphOccurrences`, preserving repeated
+    /// affixes and compound members with optional `application` and `subsumed`.
+    #[serde(default)]
+    pub morph_occurrences: bool,
     /// Answer with `verdict`, the word's verdict and its structured analyses, each of which `generate` takes back
     /// as `analysis`. The verdict never guesses. Cannot be combined with `analyses`, `traceDetails`, `ruleTrace`,
     /// `ruleCosts` or `casePolicy`.
@@ -70,6 +74,12 @@ impl OpRequest for ParseRequest {
         }
         if self.morph_spans && !self.analyses {
             return Err("\"morphSpans\" requires \"analyses\": true".to_string());
+        }
+        if self.morph_occurrences && !self.analyses && !self.trace_details {
+            return Err(
+                "\"morphOccurrences\" requires \"analyses\": true or \"traceDetails\": true"
+                    .to_string(),
+            );
         }
         if self.analyses
             && (self.trace_details || self.rule_trace || self.rule_costs.top().is_some())
@@ -328,14 +338,16 @@ fn verdict_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema
 pub fn describe() -> Value {
     json!({
         // Hand-kept; describe_declares_the_parse_request_fields pins ruleTrace and traceDetails.
-        "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts", "analyses", "morphSpans", "verdict", "casePolicy", "language", "grammarId"],
+        "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts", "analyses", "morphSpans", "morphOccurrences", "verdict", "casePolicy", "language", "grammarId"],
         "casePolicies": ["written-then-lower", "exact"],
         "forms": ["written", "lowercase"],
         "casePolicy": "optional written-then-lower or exact, judged by check's judge_case_policy helper using the session text policy's locale; when sent, the answer carries form (written or lowercase) and the other fields describe that form. Cannot be combined with verdict. Absent: parses word as sent and omits form",
         "defaultAnalyses": false,
         "defaultMorphSpans": false,
+        "defaultMorphOccurrences": false,
         "analyses": "true adds top-level analyses and unavailable members: the readings of a pangloss.parse-analysis row (docs/parse-analysis-format.md), the values pangloss batch --analyses writes for the word (and batch --lexicon reads the same LexiconDocument as serve lexicon): a root supplied by lexicon is a morph with suppliedEntry and null form and msa. No trace tree is built. It cannot be combined with traceDetails, ruleTrace or ruleCosts",
         "morphSpans": "true, only with analyses, adds each reading's morphSpans exactly as pangloss batch --analyses --morph-spans writes it (null where no sound span exists, with a typed reason per morph)",
+        "morphOccurrences": "true, with analyses or traceDetails, adds each reading's surface-ordered morphOccurrences preserving repeated affixes and compound members with optional application and subsumed",
         "defaultTraceDetails": false,
         "defaultRuleTrace": false,
         "defaultRuleCosts": false,
@@ -371,6 +383,7 @@ impl ServiceOp for ParseRequest {
         "ruleCosts",
         "analyses",
         "morphSpans",
+        "morphOccurrences",
         "verdict",
         "casePolicy",
         "language",
@@ -664,7 +677,7 @@ fn run_single_form(
         let (mut outcome, _) = morpher.parse_word_run(word, parse_opts, &run);
         let rows = stats.rows();
         let parse_ms = started.elapsed().as_millis() as u64;
-        let rendered = rich_trace::render(
+        let rendered = rich_trace::render_with_occurrences(
             grammar,
             &sink,
             sink.root(),
@@ -674,6 +687,7 @@ fn run_single_form(
             started.elapsed(),
             session.trace_metadata_of(slot_idx),
             rule_costs,
+            request.morph_occurrences,
         )
         .map_err(render_err)?;
         let render_ms = (started.elapsed().as_millis() as u64).saturating_sub(parse_ms);
@@ -700,6 +714,7 @@ fn run_single_form(
             &view,
             word,
             request.morph_spans,
+            request.morph_occurrences,
             bounds,
             &budget,
             timing,
@@ -783,6 +798,7 @@ fn parse_readings(
     view: &crate::session::ParseView,
     word: &str,
     morph_spans: bool,
+    morph_occurrences: bool,
     bounds: &Bounds,
     budget: &pg_rules::stratum::WordBudget,
     timing: impl Fn(u64, u64) -> Option<ParseTiming>,
@@ -805,7 +821,15 @@ fn parse_readings(
             && bounds.mem_bytes().is_none();
         if hit_usable {
             let parse_ms = started.elapsed().as_millis() as u64;
-            return parse_parts_from_verdict(session, slot_idx, word, hit, parse_ms, timing);
+            return parse_parts_from_verdict(
+                session,
+                slot_idx,
+                word,
+                hit,
+                morph_occurrences,
+                parse_ms,
+                timing,
+            );
         }
     }
     let opts = session
@@ -828,12 +852,13 @@ fn parse_readings(
         session.cache_verdict_of(slot_idx, word, verdict);
     }
     let render_started = Instant::now();
-    let (analyses, unavailable) = readings::project_readings(
+    let (analyses, unavailable) = readings::project_readings_with_occurrences(
         word,
         &outcome,
         session.grammar_of(slot_idx),
         &reports,
         morph_spans,
+        morph_occurrences,
     );
     let render_err = |e: serde_json::Error| ErrorBody::new(ErrorCode::RenderFailed, e.to_string());
     Ok(ParseParts {
@@ -899,6 +924,7 @@ fn parse_parts_from_verdict(
     slot_idx: usize,
     word: &str,
     verdict: &crate::verdict::WordVerdict,
+    morph_occurrences: bool,
     parse_ms: u64,
     timing: impl Fn(u64, u64) -> Option<ParseTiming>,
 ) -> Result<ParseParts, ErrorBody> {
@@ -911,6 +937,7 @@ fn parse_parts_from_verdict(
         session.grammar_of(slot_idx),
         &empty_reports,
         false,
+        morph_occurrences,
     );
     let render_err = |e: serde_json::Error| ErrorBody::new(ErrorCode::RenderFailed, e.to_string());
     let head = format!(
@@ -1002,12 +1029,28 @@ fn analyses_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         },
         "required": ["form", "msa", "inflType", "guessedString"]
     });
+    let morph_occurrence = json!({
+        "type": "object",
+        "properties": {
+            "form": id,
+            "entry": id,
+            "msa": id,
+            "inflType": id,
+            "guessedString": id,
+            "suppliedEntry": {"type": "string"},
+            "overridesEntry": {"type": "string"},
+            "application": {"type": "integer", "minimum": 0, "maximum": 254},
+            "subsumed": {"type": "boolean"}
+        },
+        "required": ["form", "msa", "inflType", "guessedString"]
+    });
     schemars::json_schema!({
         "type": "array",
         "items": {
             "type": "object",
             "properties": {
                 "morphs": {"type": "array", "items": morph},
+                "morphOccurrences": {"type": "array", "items": morph_occurrence},
                 "morphSpans": {"anyOf": [{"type": "null"}, {
                     "type": "object",
                     "properties": {

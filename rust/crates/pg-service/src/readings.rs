@@ -3,12 +3,15 @@
 use pg_grammar::model::Grammar;
 use pg_parse::morpher::options::ReadingReports;
 use pg_parse::morpher::{ParseSpans, SegmentSpan, SpanReason, StepRule};
-use pg_parse::{project_parse_analysis, ParseAnalysis, ParseOutcome};
+use pg_parse::{
+    project_parse_analysis, project_parse_analysis_occurrences, ParseAnalysis,
+    ParseMorphOccurrence, ParseOutcome,
+};
 use serde::Serialize;
 use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
 
-/// One reading; `morphSpans` is present only when spans were asked for, and the flattened `morphs` keep their own key order.
+/// One reading; optional reports are present only when asked for, and the flattened `morphs` keep their own key order.
 #[derive(Serialize)]
 pub struct ReadingRow {
     #[serde(flatten)]
@@ -17,6 +20,8 @@ pub struct ReadingRow {
     pub morph_spans: Option<Value>,
     #[serde(rename = "rulesFired", skip_serializing_if = "Option::is_none")]
     pub rules_fired: Option<Value>,
+    #[serde(rename = "morphOccurrences", skip_serializing_if = "Option::is_none")]
+    pub morph_occurrences: Option<Vec<ParseMorphOccurrence>>,
 }
 
 /// The readings of a finished parse and the reasons the rest could not be projected. `morph_spans` adds each reading's
@@ -28,6 +33,18 @@ pub fn project_readings(
     reports: &ReadingReports,
     morph_spans: bool,
 ) -> (Vec<ReadingRow>, Vec<String>) {
+    project_readings_with_occurrences(word, outcome, grammar, reports, morph_spans, false)
+}
+
+/// Same as [`project_readings`], optionally attaching surface-ordered `morphOccurrences` to each reading.
+pub fn project_readings_with_occurrences(
+    word: &str,
+    outcome: &ParseOutcome,
+    grammar: &Grammar,
+    reports: &ReadingReports,
+    morph_spans: bool,
+    morph_occurrences: bool,
+) -> (Vec<ReadingRow>, Vec<String>) {
     project_structured_readings(
         word,
         outcome.invalid_shape,
@@ -35,6 +52,7 @@ pub fn project_readings(
         grammar,
         reports,
         morph_spans,
+        morph_occurrences,
     )
 }
 
@@ -46,6 +64,7 @@ pub(crate) fn project_structured_readings(
     grammar: &Grammar,
     reports: &ReadingReports,
     morph_spans: bool,
+    morph_occurrences: bool,
 ) -> (Vec<ReadingRow>, Vec<String>) {
     if invalid_shape {
         return (Vec::new(), Vec::new());
@@ -55,10 +74,30 @@ pub(crate) fn project_structured_readings(
     for (index, analysis) in structured.iter().enumerate() {
         let spans = morph_spans
             .then(|| render_morph_spans(word, reports.spans.get(index).and_then(Option::as_ref)));
-        match project_parse_analysis(analysis, grammar) {
-            Ok(projected) => analyses.push(reading(projected, spans, None)),
-            Err(error) => unavailable.push(error.to_string()),
-        }
+        let projected = match project_parse_analysis(analysis, grammar) {
+            Ok(projected) => projected,
+            Err(error) => {
+                unavailable.push(error.to_string());
+                continue;
+            }
+        };
+        let occurrences = if morph_occurrences {
+            match project_parse_analysis_occurrences(analysis, grammar) {
+                Ok(occurrences) => Some(occurrences),
+                Err(error) => {
+                    unavailable.push(error.to_string());
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
+        analyses.push(reading_with_occurrences(
+            projected,
+            spans,
+            None,
+            occurrences,
+        ));
     }
     (analyses, unavailable)
 }
@@ -69,10 +108,21 @@ pub fn reading(
     morph_spans: Option<Value>,
     rules_fired: Option<Value>,
 ) -> ReadingRow {
+    reading_with_occurrences(analysis, morph_spans, rules_fired, None)
+}
+
+/// One projected reading with optional reports and optional surface-ordered `morphOccurrences`.
+pub fn reading_with_occurrences(
+    analysis: ParseAnalysis,
+    morph_spans: Option<Value>,
+    rules_fired: Option<Value>,
+    morph_occurrences: Option<Vec<ParseMorphOccurrence>>,
+) -> ReadingRow {
     ReadingRow {
         analysis,
         morph_spans,
         rules_fired,
+        morph_occurrences,
     }
 }
 

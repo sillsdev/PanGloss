@@ -175,6 +175,8 @@ fn live_replies_carry_every_member_their_schema_requires() {
         r#"{"id":"p2","op":"parse","word":"vem","analyses":true}"#,
         r#"{"id":"p3","op":"parse","word":"vem","ruleCosts":true}"#,
         r#"{"id":"p4","op":"parse","word":"vem","traceDetails":true}"#,
+        r#"{"id":"p5","op":"parse","word":"vem","analyses":true,"morphOccurrences":true}"#,
+        r#"{"id":"p6","op":"parse","word":"vem","traceDetails":true,"morphOccurrences":true}"#,
     ] {
         let reply = call_line(&session, line);
         assert_has_required(&schema, "ParseAnswer", &reply);

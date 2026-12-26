@@ -39,6 +39,49 @@ pub struct ParseMorph {
     pub overrides_entry: Option<String>,
 }
 
+/// One surface-ordered morph occurrence with optional application identity (opt-in `morphOccurrences`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParseMorphOccurrence {
+    /// The source MoForm GUID, not a rendered surface string; `None` for a supplied root.
+    pub form: Option<String>,
+    /// The source LexEntry GUID when the grammar carries one (or the `pgl_...` entry id for a supplied root).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+    /// The source MSA GUID; `None` only for a supplied root.
+    pub msa: Option<String>,
+    /// The source LexEntryInflType GUID when this morph is variant-specific.
+    pub infl_type: Option<String>,
+    /// The exact fabricated-root string for a guessed morph.
+    pub guessed_string: Option<String>,
+    /// The `pgl_...` entry id of a supplied root, as `lexiconSearch` returns it; absent on every other morph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supplied_entry: Option<String>,
+    /// The source LexEntry GUID of the official entry a supplied override replaces, when the grammar carries one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overrides_entry: Option<String>,
+    /// Shared id for pieces split from one affix or root application; absent when unshared (`NO_APPLICATION`) or legacy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application: Option<u8>,
+    /// True only for a `SubsumedChild` record taking its host's range.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subsumed: Option<bool>,
+}
+
+impl ParseMorphOccurrence {
+    /// Converts this occurrence's identity fields back to a [`ParseMorph`] for shared renderers.
+    pub fn as_morph(&self) -> ParseMorph {
+        ParseMorph {
+            form: self.form.clone(),
+            msa: self.msa.clone(),
+            infl_type: self.infl_type.clone(),
+            guessed_string: self.guessed_string.clone(),
+            supplied_entry: self.supplied_entry.clone(),
+            overrides_entry: self.overrides_entry.clone(),
+        }
+    }
+}
+
 /// Why a confirmed analysis cannot be represented with authoritative source identities.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParseProjectionError {
@@ -199,6 +242,7 @@ fn supplied_events(
     occurrences: &[MorphOccurrence],
     first: usize,
     roots: &[Option<&SuppliedRoot>],
+    preserve_occurrences: bool,
 ) -> Result<Vec<Event>, ParseProjectionError> {
     let runtime: Vec<usize> = (first..occurrences.len())
         .filter(|&i| is_runtime(&occurrences[i]))
@@ -207,6 +251,41 @@ fn supplied_events(
     // One root owns every runtime record; several can be told apart only when each has exactly one.
     if supplied.len() != roots.len() || (supplied.len() > 1 && supplied.len() != runtime.len()) {
         return Err(ParseProjectionError::AmbiguousSuppliedRoot);
+    }
+    if preserve_occurrences && supplied.len() == 1 {
+        let root = supplied[0];
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for idx in runtime {
+            if let Some(group) = groups
+                .iter_mut()
+                .find(|g| occurrences[g[0]].shares_application(&occurrences[idx]))
+            {
+                group.push(idx);
+            } else {
+                groups.push(vec![idx]);
+            }
+        }
+        return Ok(groups
+            .into_iter()
+            .map(|own| {
+                let morph = ParseMorph {
+                    form: None,
+                    msa: None,
+                    infl_type: None,
+                    guessed_string: None,
+                    supplied_entry: Some(root.entry_id.clone()),
+                    overrides_entry: overridden_entry(grammar, root),
+                };
+                (
+                    occurrences[own[0]].order,
+                    own[0],
+                    SourceMorphPlacement::Append,
+                    morph,
+                    MorphemeId::GUESSED.0,
+                    own,
+                )
+            })
+            .collect());
     }
     let own_sets: Vec<Vec<usize>> = if supplied.len() == 1 {
         vec![runtime]
@@ -270,6 +349,60 @@ pub fn project_parse_analysis_with_morphemes(
     analysis: &WordAnalysis,
     grammar: &Grammar,
 ) -> Result<ProjectedMorphs, ParseProjectionError> {
+    project_parse_analysis_inner(analysis, grammar, false)
+}
+
+/// Projects one parser result into surface-ordered occurrences, preserving repeated affixes and compound members.
+/// Only records sharing one real application (non-subsumed, same allomorph, matching `Some(application)`) or paired
+/// circumfix halves collapse together.
+pub fn project_parse_analysis_occurrences(
+    analysis: &WordAnalysis,
+    grammar: &Grammar,
+) -> Result<Vec<ParseMorphOccurrence>, ParseProjectionError> {
+    let mut sorted = analysis.morph_occurrences.clone();
+    sorted.sort_by_key(|occurrence| occurrence.order);
+    let projected = project_parse_analysis_inner(analysis, grammar, true)?;
+    let guessed = analysis.guessed_pattern.map(|pattern| pattern.morpheme_id);
+    Ok(projected
+        .analysis
+        .morphs
+        .into_iter()
+        .zip(projected.morphemes)
+        .zip(projected.occurrences)
+        .map(|((morph, morpheme), own)| {
+            let entry = morph.supplied_entry.clone().or_else(|| {
+                let morpheme = if morph.guessed_string.is_some() {
+                    guessed.unwrap_or(morpheme)
+                } else {
+                    morpheme
+                };
+                grammar
+                    .morphemes
+                    .get(morpheme as usize)
+                    .and_then(|info| info.owner.as_ref())
+                    .map(|owner| owner.entry_guid.clone())
+            });
+            let first = own.first().and_then(|&idx| sorted.get(idx));
+            ParseMorphOccurrence {
+                form: morph.form,
+                entry,
+                msa: morph.msa,
+                infl_type: morph.infl_type,
+                guessed_string: morph.guessed_string,
+                supplied_entry: morph.supplied_entry,
+                overrides_entry: morph.overrides_entry,
+                application: first.and_then(|occ| occ.application),
+                subsumed: first.and_then(|occ| occ.subsumed),
+            }
+        })
+        .collect())
+}
+
+fn project_parse_analysis_inner(
+    analysis: &WordAnalysis,
+    grammar: &Grammar,
+    preserve_occurrences: bool,
+) -> Result<ProjectedMorphs, ParseProjectionError> {
     if analysis.morph_occurrences.is_empty() && !analysis.morpheme_ids.is_empty() {
         return Err(ParseProjectionError::MissingOccurrences {
             expected: analysis.morpheme_ids.len(),
@@ -296,7 +429,13 @@ pub fn project_parse_analysis_with_morphemes(
         }
         let occurrence = &occurrences[i];
         if is_runtime(occurrence) && runtime_roots.iter().any(Option::is_some) {
-            for event in supplied_events(grammar, &occurrences, i, &runtime_roots)? {
+            for event in supplied_events(
+                grammar,
+                &occurrences,
+                i,
+                &runtime_roots,
+                preserve_occurrences,
+            )? {
                 for &j in &event.5 {
                     used[j] = true;
                 }
@@ -378,16 +517,23 @@ pub fn project_parse_analysis_with_morphemes(
                 ordinal: occurrence.allomorph_id,
             })?;
         if source.omitted {
-            for (j, candidate) in occurrences.iter().enumerate().skip(i) {
-                if candidate.allomorph_id == occurrence.allomorph_id
-                    && candidate.morpheme_id == occurrence.morpheme_id
-                {
-                    used[j] = true;
+            if preserve_occurrences {
+                used[i] = true;
+            } else {
+                for (j, candidate) in occurrences.iter().enumerate().skip(i) {
+                    if candidate.allomorph_id == occurrence.allomorph_id
+                        && candidate.morpheme_id == occurrence.morpheme_id
+                    {
+                        used[j] = true;
+                    }
                 }
             }
             continue;
         }
-        if source.form_guids.len() == 1 && ordinary_morphemes.contains(&occurrence.morpheme_id) {
+        if !preserve_occurrences
+            && source.form_guids.len() == 1
+            && ordinary_morphemes.contains(&occurrence.morpheme_id)
+        {
             let mut repeats = Vec::new();
             for (j, candidate) in occurrences.iter().enumerate().skip(i) {
                 if candidate.allomorph_id == occurrence.allomorph_id
@@ -442,12 +588,18 @@ pub fn project_parse_analysis_with_morphemes(
                 )?;
                 let form = require_guid(form, "MoForm", occurrence.allomorph_id, Some(0))?;
                 used[i] = true;
-                ordinary_morphemes.push(occurrence.morpheme_id);
+                if !preserve_occurrences {
+                    ordinary_morphemes.push(occurrence.morpheme_id);
+                }
                 let mut own = vec![i];
                 for (j, candidate) in occurrences.iter().enumerate().skip(i + 1) {
-                    if candidate.allomorph_id == occurrence.allomorph_id
-                        && candidate.morpheme_id == occurrence.morpheme_id
-                    {
+                    let same = if preserve_occurrences {
+                        !used[j] && occurrence.shares_application(candidate)
+                    } else {
+                        candidate.allomorph_id == occurrence.allomorph_id
+                            && candidate.morpheme_id == occurrence.morpheme_id
+                    };
+                    if same {
                         used[j] = true;
                         own.push(j);
                     }
@@ -474,9 +626,13 @@ pub fn project_parse_analysis_with_morphemes(
                     .enumerate()
                     .skip(i + 1)
                     .find_map(|(j, candidate)| {
+                        let same_app = !preserve_occurrences
+                            || occurrence.application.is_none()
+                            || candidate.application == occurrence.application;
                         (!used[j]
                             && candidate.allomorph_id == occurrence.allomorph_id
-                            && candidate.morpheme_id == occurrence.morpheme_id)
+                            && candidate.morpheme_id == occurrence.morpheme_id
+                            && same_app)
                             .then_some(j)
                     });
                 let j = j.ok_or(ParseProjectionError::MissingCircumfixOccurrence {

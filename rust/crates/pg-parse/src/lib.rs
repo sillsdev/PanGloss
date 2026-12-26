@@ -46,9 +46,9 @@ pub use morpher::{
 };
 pub use overlay::{RootAuthority, SuppliedRoot, SuppliedRootOverlay};
 pub use parse_morph::{
-    project_parse_analyses, project_parse_analysis, project_parse_analysis_with_morphemes,
-    ParseAnalysis, ParseMorph, ParseProjectionError, ProjectedMorphs, PARSE_ANALYSIS_PROFILE,
-    PARSE_ANALYSIS_SCHEMA_VERSION,
+    project_parse_analyses, project_parse_analysis, project_parse_analysis_occurrences,
+    project_parse_analysis_with_morphemes, ParseAnalysis, ParseMorph, ParseMorphOccurrence,
+    ParseProjectionError, ProjectedMorphs, PARSE_ANALYSIS_PROFILE, PARSE_ANALYSIS_SCHEMA_VERSION,
 };
 pub use pg_fst::work::CancelFlag;
 pub use phonology::{
@@ -176,6 +176,23 @@ pub struct MorphOccurrence {
     pub allomorph_id: u32,
     pub morpheme_id: u32,
     pub order: u32,
+    /// Shared id for pieces split from one affix or root application; omitted when `NO_APPLICATION` (255) or absent in legacy JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application: Option<u8>,
+    /// True only for `MorphStatus::SubsumedChild` records, which take their host's range and never share an application.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subsumed: Option<bool>,
+}
+
+impl MorphOccurrence {
+    /// Whether `other` is a piece of the same application as `self` (non-subsumed, same allomorph, matching `Some(application)`).
+    pub fn shares_application(&self, other: &Self) -> bool {
+        self.subsumed != Some(true)
+            && other.subsumed != Some(true)
+            && self.allomorph_id == other.allomorph_id
+            && self.application.is_some()
+            && self.application == other.application
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

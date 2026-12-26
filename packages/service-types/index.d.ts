@@ -55,6 +55,11 @@ export type Request =
        */
       maxWork?: number | null;
       /**
+       * With `analyses` or `traceDetails`, add each reading's surface-ordered `morphOccurrences`, preserving repeated
+       * affixes and compound members with optional `application` and `subsumed`.
+       */
+      morphOccurrences?: boolean;
+      /**
        * With `analyses`, add each reading's `morphSpans` (null where no sound span exists, with a typed reason per morph).
        */
       morphSpans?: boolean;
@@ -2660,6 +2665,17 @@ export interface ParseAnswer {
    * The readings of the word, when `analyses` was asked for.
    */
   analyses?: {
+    morphOccurrences?: {
+      application?: number;
+      entry?: string | null;
+      form: string | null;
+      guessedString: string | null;
+      inflType: string | null;
+      msa: string | null;
+      overridesEntry?: string;
+      subsumed?: boolean;
+      suppliedEntry?: string;
+    }[];
     morphSpans?: null | {
       morphemes: {
         item: number;

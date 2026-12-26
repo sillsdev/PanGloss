@@ -62,6 +62,14 @@ Affixes keep their own `form` and `msa`, and morph order, circumfix halves, infi
 
 **Older strict clients.** A reader that rejects unknown members, or requires GUID `form` and `msa`, rejects a reading of a supplied root. It meets one only if it sends `lexicon` and asks for `analyses`; before, that word answered an empty `analyses` with a diagnostic under `unavailable`.
 
+## Morph occurrences (opt-in)
+
+`pangloss batch ... --analyses analyses.jsonl --morph-occurrences` adds `morphOccurrences` to every reading in `analyses`, beside `morphs`. Without the flag the field is absent and rows keep their exact bytes; the flag is refused without `--analyses` and with `--partials` or a diagnostic run, and combines with `--stats`, `--morph-spans`, `--rules-fired`, `--query-fields` and `--analysis-facts`. `schemaVersion` stays 1 (the member is additive and opt-in); a consumer that rejects unknown members must accept `morphOccurrences` before it passes the flag.
+
+Default `morphs` stays deduplicated for FieldWorks `HCParser.GetMorphs` / HermitCrab `AllomorphsInMorphOrder` parity. `morphOccurrences` preserves every distinct affix application and compound member in surface order (for example a double causative emits two entries with distinct `application` ids; a compound with a repeated affix or repeated stem emits both members in surface order), while still collapsing records that share one application (non-subsumed, same allomorph, matching `application`) and pairing the two halves of a circumfix.
+
+Each item carries `form`, `msa`, `inflType`, `guessedString`, optional `entry` (source LexEntry GUID when present, or the `pgl_...` id for a supplied root), optional `suppliedEntry` / `overridesEntry`, optional `application` (0..254; omitted when `NO_APPLICATION = 255` or absent in legacy inputs) and optional `subsumed` (`true` only for `SubsumedChild` records taking their host's range). When `--morph-spans` is also passed, `morphSpans.morphemes[].item` continues to index the deduplicated `morphs` array, not `morphOccurrences`.
+
 ## Morph spans (opt-in)
 
 `pangloss batch ... --analyses analyses.jsonl --morph-spans` adds `morphSpans` to every reading in `analyses`, beside `morphs`. Without the flag the field is absent and rows are unchanged; the flag is refused without `--analyses` and with `--stats`, `--partials`, `--engine fst`, `--prefilter` or a diagnostic run. A consumer that rejects unknown members must accept `morphSpans` before it passes the flag.
