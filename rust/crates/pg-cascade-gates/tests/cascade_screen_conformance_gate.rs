@@ -115,17 +115,24 @@ enum Engine {
     ),
 }
 
+#[derive(Default)]
+struct BuildStats {
+    refused: BTreeMap<String, u64>,
+    kinds: [u64; 3],
+    stages: u64,
+    binds: u64,
+    coreach_attached: u64,
+    coreach_refused: u64,
+}
+
 fn engine(
     label: &str,
     grammar: &'static std::sync::Arc<Grammar>,
-    refused: &mut BTreeMap<String, u64>,
-    kinds: &mut [u64; 3],
-    stages: &mut u64,
-    binds: &mut u64,
+    stats: &mut BuildStats,
 ) -> Engine {
     let refusals = check_all(grammar, false);
     for r in &refusals {
-        *refused.entry(r.construct.to_string()).or_default() += 1;
+        *stats.refused.entry(r.construct.to_string()).or_default() += 1;
     }
     if let Some(first) = refusals.first() {
         return Engine::Refused(construct_reason(first.construct));
@@ -143,7 +150,7 @@ fn engine(
                 analyzer.layers().screen_layers(ReduceCaps::default()),
             ));
             for layer in reduced.layers() {
-                kinds[layer.reduction() as usize] += 1;
+                stats.kinds[layer.reduction() as usize] += 1;
             }
             let reduced_refs: &'static [&'static dyn Layer] =
                 Box::leak(reduced.refs().into_boxed_slice());
@@ -151,8 +158,8 @@ fn engine(
             let mut req_staged = None;
             let need = template_stage_need(grammar);
             if need >= StageNeed::Short {
-                *stages += 1;
-                *binds += u64::from(need == StageNeed::Binds);
+                stats.stages += 1;
+                stats.binds += u64::from(need == StageNeed::Binds);
                 let (stage_layers, _) = build_cascade_staged(
                     grammar,
                     false,
@@ -187,20 +194,43 @@ fn engine(
                         Box::leak(Box::new(req_layers.screen_layers(ReduceCaps::default())));
                     let req_refs: &'static [&'static dyn Layer] =
                         Box::leak(req_reduced.refs().into_boxed_slice());
-                    let req_screen = Screen::new(req_refs, ScreenCaps::default());
+                    let mut req_screen = Screen::new(req_refs, ScreenCaps::default());
                     if let Some(reason) = req_screen.refusal() {
                         panic!("{label}: the required-slots stage screen is refused: {reason:?}");
+                    }
+                    match req_screen.add_coreach(&mut BuildMeter::default_limits()) {
+                        Ok(()) => stats.coreach_attached += u64::from(req_screen.has_coreach()),
+                        Err(e) => {
+                            stats.coreach_refused += 1;
+                            println!("{label}: req_screen.add_coreach refused: {e:?}");
+                        }
                     }
                     req_staged = Some(Box::new(req_screen));
                 }
             }
-            let staged = Screen::new(staged_refs, ScreenCaps::default());
+            let mut staged = Screen::new(staged_refs, ScreenCaps::default());
             if let Some(reason) = staged.refusal() {
                 panic!("{label}: the template stage's screen is refused: {reason:?}");
             }
+            match staged.add_coreach(&mut BuildMeter::default_limits()) {
+                Ok(()) => stats.coreach_attached += u64::from(staged.has_coreach()),
+                Err(e) => {
+                    stats.coreach_refused += 1;
+                    println!("{label}: staged.add_coreach refused: {e:?}");
+                }
+            }
+            let mut reduced_screen = Screen::new(reduced_refs, ScreenCaps::default());
+            match reduced_screen.add_coreach(&mut BuildMeter::default_limits()) {
+                Ok(()) => stats.coreach_attached += u64::from(reduced_screen.has_coreach()),
+                Err(e) => {
+                    stats.coreach_refused += 1;
+                    println!("{label}: reduced_screen.add_coreach refused: {e:?}");
+                }
+            }
+            // Keep `raw` without `add_coreach` so any wrong prune on `reduced_screen` shows up as a differential mismatch.
             Engine::Screen(
                 analyzer,
-                Box::new(Screen::new(reduced_refs, ScreenCaps::default())),
+                Box::new(reduced_screen),
                 Box::new(Screen::new(refs, ScreenCaps::default())),
                 Box::new(staged),
                 req_staged,
@@ -217,15 +247,12 @@ fn the_screen_loses_no_conformance_reading() {
     let fixtures = pg_conformance_fixtures::discover();
     let mut total = Counts::default();
     let mut per_grammar = BTreeMap::new();
-    let mut refused_by_construct: BTreeMap<String, u64> = BTreeMap::new();
+    let mut stats = BuildStats::default();
     let mut losses: Vec<Value> = Vec::new();
     let (mut runs, mut admitted_runs, mut refused_runs) = (0u64, 0u64, 0u64);
     let (mut grammars, mut admitted_grammars) = (0u64, 0u64);
-    let mut kinds = [0u64; 3];
     let (mut compared, mut differences) = (0u64, 0u64);
     let mut stage_no = 0u64;
-    let mut stage_runs = 0u64;
-    let mut binds_runs = 0u64;
     // Words where only the raw screen is undecided (its product budget), by grammar; any other difference is a failure.
     let mut raw_budget_only: BTreeMap<String, u64> = BTreeMap::new();
 
@@ -246,14 +273,7 @@ fn the_screen_loses_no_conformance_reading() {
             let grammar: &'static std::sync::Arc<Grammar> =
                 Box::leak(Box::new(std::sync::Arc::new(loaded)));
             let explicit_guess = settings.guess_roots.is_some();
-            let mut engine = engine(
-                &fixture.label(),
-                grammar,
-                &mut refused_by_construct,
-                &mut kinds,
-                &mut stage_runs,
-                &mut binds_runs,
-            );
+            let mut engine = engine(&fixture.label(), grammar, &mut stats);
             runs += 1;
             any_run = true;
             match &engine {
@@ -369,15 +389,17 @@ fn the_screen_loses_no_conformance_reading() {
         "runs": runs,
         "admittedRuns": admitted_runs,
         "refusedRuns": refused_runs,
-        "refusalsByConstruct": refused_by_construct,
+        "refusalsByConstruct": stats.refused,
         "reducedLayers": {
-            "minimal": kinds[Reduction::Minimal as usize],
-            "quotient": kinds[Reduction::Quotient as usize],
-            "raw": kinds[Reduction::Raw as usize],
+            "minimal": stats.kinds[Reduction::Minimal as usize],
+            "quotient": stats.kinds[Reduction::Quotient as usize],
+            "raw": stats.kinds[Reduction::Raw as usize],
         },
-        "templateStageRuns": stage_runs,
-        "templateStageBindsRuns": binds_runs,
+        "templateStageRuns": stats.stages,
+        "templateStageBindsRuns": stats.binds,
         "templateStageNo": stage_no,
+        "coreachAttached": stats.coreach_attached,
+        "coreachRefused": stats.coreach_refused,
         "rawDifferential": { "compared": compared, "differences": differences, "rawBudgetOnly": raw_budget_only },
         "totals": total.json(),
         "overReportRate": rate(total.over_report, total.rejected_words),
@@ -398,12 +420,23 @@ fn the_screen_loses_no_conformance_reading() {
         summary["totals"]
     );
     assert!(
-        binds_runs >= 3,
-        "fewer than three conformance runs build a binding template stage ({binds_runs}), so the gate exercises it less than it did"
+        stats.binds >= 3,
+        "fewer than three conformance runs build a binding template stage ({}), so the gate exercises it less than it did",
+        stats.binds
     );
     assert!(
-        stage_runs > 0,
+        stats.stages > 0,
         "no conformance grammar builds a template stage, so the gate does not exercise it"
+    );
+    assert_eq!(
+        stats.coreach_refused, 0,
+        "add_coreach refused {} screen(s) under default limits",
+        stats.coreach_refused
+    );
+    assert!(
+        stats.coreach_attached >= MIN_ADMITTED_GRAMMARS,
+        "too few screens attached a co-reachability table: {} (floor {MIN_ADMITTED_GRAMMARS})",
+        stats.coreach_attached
     );
     assert!(
         admitted_grammars >= MIN_ADMITTED_GRAMMARS && total.yes >= MIN_EXPECTED_YES,
@@ -457,15 +490,10 @@ fn a_deleting_rule_beside_partial_rules_never_loses_a_reading_on_the_screen_with
         let grammar: &'static std::sync::Arc<Grammar> =
             Box::leak(Box::new(std::sync::Arc::new(loaded)));
         let named = fixture.label() == "machine:edge-cases/partial-rule-deleted-material";
-        let mut ignored = (BTreeMap::new(), [0u64; 3], 0u64, 0u64);
-        let Engine::Screen(analyzer, _, _, mut screen, _) = engine(
-            &fixture.label(),
-            grammar,
-            &mut ignored.0,
-            &mut ignored.1,
-            &mut ignored.2,
-            &mut ignored.3,
-        ) else {
+        let mut ignored = BuildStats::default();
+        let Engine::Screen(analyzer, _, _, mut screen, _) =
+            engine(&fixture.label(), grammar, &mut ignored)
+        else {
             assert!(!named, "the deleted-material fixture must be admitted");
             continue;
         };

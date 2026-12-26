@@ -817,6 +817,11 @@ impl Screen {
         Ok(())
     }
 
+    /// Whether a co-reachability table is attached to this screen.
+    pub fn has_coreach(&self) -> bool {
+        self.coreach.is_some()
+    }
+
     /// Per plan block, whether the block and every block above it (nearer the top) hold only tables that contain the identity.
     fn identity_above(&self) -> Vec<bool> {
         let has: Vec<bool> = self
