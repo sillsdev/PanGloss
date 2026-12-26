@@ -263,6 +263,14 @@ impl WorkspaceOverlay {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .set_limits(profile.predict_cache_limits());
+        self.templates
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_limits(profile.templates_cache_limits());
+        self.trace_details
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_limits(profile.trace_details_cache_limits());
     }
 
     pub(crate) fn set_document_stats_limits(

@@ -11,6 +11,7 @@ use crate::ops::templates::{
     AffixEntry, AffixRuleEntry, CompoundRuleEntry, ConstraintEntry, PosEntry, SlotEntry,
     StratumEntry, TemplateEntry, TemplatesAnswer,
 };
+use crate::resource_profile::ResourceProfile;
 #[cfg(test)]
 use crate::second_chance_cache::CacheStats;
 use crate::second_chance_cache::{CacheLimits, SecondChanceCache};
@@ -44,7 +45,7 @@ pub(crate) struct TemplatesCache {
 
 impl Default for TemplatesCache {
     fn default() -> Self {
-        Self::with_limits(CacheLimits::new(TEMPLATES_MAX_ENTRIES, TEMPLATES_MAX_BYTES))
+        Self::with_limits(ResourceProfile::Balanced.templates_cache_limits())
     }
 }
 
@@ -55,6 +56,15 @@ impl TemplatesCache {
         }
     }
 
+    pub(crate) fn set_limits(&mut self, limits: CacheLimits) {
+        self.cache.set_limits(limits);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn limits(&self) -> CacheLimits {
+        self.cache.limits()
+    }
+
     pub(crate) fn get(&mut self, key: &TemplatesKey) -> Option<Arc<TemplatesAnswer>> {
         self.cache.get(key).map(Arc::clone)
     }
@@ -62,9 +72,10 @@ impl TemplatesCache {
     /// Stores `answer`, dropping any cached entries for the same grammar slot from an older revision.
     pub(crate) fn insert(&mut self, key: TemplatesKey, answer: Arc<TemplatesAnswer>) -> bool {
         let slot = key.slot_idx;
-        let rev = &key.slot_revision;
-        self.cache
-            .retain(|existing, _| existing.slot_idx != slot || existing.slot_revision == *rev);
+        let rev = key.slot_revision.number();
+        self.cache.retain(|existing, _| {
+            existing.slot_idx != slot || existing.slot_revision.number() >= rev
+        });
         let bytes = weigh_templates(&key, &answer);
         self.cache.insert(key, answer, bytes)
     }
@@ -252,10 +263,7 @@ pub(crate) struct TraceDetailsCache {
 
 impl Default for TraceDetailsCache {
     fn default() -> Self {
-        Self::with_limits(CacheLimits::new(
-            TRACE_DETAILS_MAX_ENTRIES,
-            TRACE_DETAILS_MAX_BYTES,
-        ))
+        Self::with_limits(ResourceProfile::Balanced.trace_details_cache_limits())
     }
 }
 
@@ -264,6 +272,15 @@ impl TraceDetailsCache {
         Self {
             cache: SecondChanceCache::new(limits),
         }
+    }
+
+    pub(crate) fn set_limits(&mut self, limits: CacheLimits) {
+        self.cache.set_limits(limits);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn limits(&self) -> CacheLimits {
+        self.cache.limits()
     }
 
     pub(crate) fn get(&mut self, key: &TraceDetailsKey) -> Option<Arc<CachedTraceDetails>> {
@@ -276,9 +293,10 @@ impl TraceDetailsCache {
             return false;
         }
         let slot = key.slot_idx;
-        let rev = &key.slot_revision;
-        self.cache
-            .retain(|existing, _| existing.slot_idx != slot || existing.slot_revision == *rev);
+        let rev = key.slot_revision.number();
+        self.cache.retain(|existing, _| {
+            existing.slot_idx != slot || existing.slot_revision.number() >= rev
+        });
         let bytes = weigh_trace_details(&key, &entry);
         self.cache.insert(key, entry, bytes)
     }
@@ -823,5 +841,281 @@ mod tests {
         assert_eq!(byte_cache.len(), 1);
         assert!(byte_cache.get(&key("a")).is_none());
         assert!(byte_cache.get(&key("b")).is_some());
+    }
+
+    #[test]
+    fn caches_isolate_slots_and_do_not_let_older_revision_evict_newer() {
+        let rev0 = Revision::initial();
+        let rev1: Revision = serde_json::from_str("\"rev_1\"").expect("rev_1");
+
+        let make_tmpl = |name: &str| {
+            Arc::new(TemplatesAnswer {
+                pos: None,
+                templates: vec![TemplateEntry {
+                    guid: None,
+                    name: name.to_string(),
+                    is_final: true,
+                    slots: Vec::new(),
+                }],
+                strata: None,
+                affix_rules: None,
+                compound_rules: None,
+            })
+        };
+        let tkey = |slot_idx: usize, rev: &Revision, pos: &str| TemplatesKey {
+            slot_idx,
+            slot_revision: rev.clone(),
+            pos: Some(pos.to_string()),
+            include_derivation: false,
+        };
+
+        let mut tcache = TemplatesCache::default();
+        let t0_r0 = tkey(0, &rev0, "N");
+        let t0_r1 = tkey(0, &rev1, "N");
+        let t1_r0 = tkey(1, &rev0, "N");
+        assert!(tcache.insert(t0_r0.clone(), make_tmpl("old")));
+        assert!(tcache.insert(t1_r0.clone(), make_tmpl("other-slot")));
+        assert!(tcache.insert(t0_r1.clone(), make_tmpl("new")));
+        assert!(tcache.get(&t0_r0).is_none());
+        assert!(tcache.get(&t0_r1).is_some());
+        assert!(tcache.get(&t1_r0).is_some(), "slot 1 stays warm");
+
+        // A late rev_0 insert for slot 0 must not evict rev_1 entries on slot 0.
+        assert!(tcache.insert(t0_r0.clone(), make_tmpl("late")));
+        assert!(tcache.get(&t0_r1).is_some(), "rev_1 survives late rev_0");
+        assert!(tcache.get(&t1_r0).is_some(), "slot 1 stays warm");
+
+        let make_trace = |doc: &str| {
+            Arc::new(CachedTraceDetails {
+                status: ParseStatus::Ok,
+                work_steps: 1,
+                guessed: false,
+                document: doc.to_string(),
+                structured: Vec::new(),
+                stops: StopReasons::default(),
+                unsegmentable_at: None,
+            })
+        };
+        let tdkey = |slot_idx: usize, rev: &Revision, word: &str| TraceDetailsKey {
+            slot_idx,
+            slot_revision: rev.clone(),
+            word: word.to_string(),
+            morph_occurrences: false,
+            rule_costs: None,
+        };
+
+        let mut tdcache = TraceDetailsCache::default();
+        let td0_r0 = tdkey(0, &rev0, "a");
+        let td0_r1 = tdkey(0, &rev1, "a");
+        let td1_r0 = tdkey(1, &rev0, "a");
+        assert!(tdcache.insert(td0_r0.clone(), make_trace("{}")));
+        assert!(tdcache.insert(td1_r0.clone(), make_trace("{}")));
+        assert!(tdcache.insert(td0_r1.clone(), make_trace("{}")));
+        assert!(tdcache.get(&td0_r0).is_none());
+        assert!(tdcache.get(&td0_r1).is_some());
+        assert!(tdcache.get(&td1_r0).is_some(), "slot 1 stays warm");
+
+        // A late rev_0 insert for slot 0 must not evict rev_1 entries on slot 0.
+        assert!(tdcache.insert(td0_r0.clone(), make_trace("{}")));
+        assert!(tdcache.get(&td0_r1).is_some(), "rev_1 survives late rev_0");
+        assert!(tdcache.get(&td1_r0).is_some(), "slot 1 stays warm");
+    }
+
+    #[test]
+    fn caches_refuse_oversized_entries_without_evicting_existing() {
+        let rev0 = Revision::initial();
+        let make_tmpl = |name: &str| {
+            Arc::new(TemplatesAnswer {
+                pos: None,
+                templates: vec![TemplateEntry {
+                    guid: None,
+                    name: name.to_string(),
+                    is_final: true,
+                    slots: Vec::new(),
+                }],
+                strata: None,
+                affix_rules: None,
+                compound_rules: None,
+            })
+        };
+        let tkey = |pos: &str| TemplatesKey {
+            slot_idx: 0,
+            slot_revision: rev0.clone(),
+            pos: Some(pos.to_string()),
+            include_derivation: false,
+        };
+        let mut tcache = TemplatesCache::with_limits(CacheLimits::new(8, 500));
+        assert!(tcache.insert(tkey("small"), make_tmpl("ok")));
+        let before_bytes = tcache.bytes();
+        assert!(!tcache.insert(tkey("huge"), make_tmpl(&"x".repeat(600))));
+        assert_eq!(tcache.len(), 1);
+        assert_eq!(tcache.bytes(), before_bytes);
+        assert!(tcache.get(&tkey("small")).is_some());
+        assert_eq!(tcache.stats().evictions, 0);
+
+        let make_trace = |doc: &str| {
+            Arc::new(CachedTraceDetails {
+                status: ParseStatus::Ok,
+                work_steps: 1,
+                guessed: false,
+                document: doc.to_string(),
+                structured: Vec::new(),
+                stops: StopReasons::default(),
+                unsegmentable_at: None,
+            })
+        };
+        let tdkey = |word: &str| TraceDetailsKey {
+            slot_idx: 0,
+            slot_revision: rev0.clone(),
+            word: word.to_string(),
+            morph_occurrences: false,
+            rule_costs: None,
+        };
+        let mut tdcache = TraceDetailsCache::with_limits(CacheLimits::new(8, 400));
+        assert!(tdcache.insert(tdkey("small"), make_trace("{}")));
+        let before_td_bytes = tdcache.bytes();
+        assert!(!tdcache.insert(tdkey("huge"), make_trace(&"x".repeat(500))));
+        assert_eq!(tdcache.len(), 1);
+        assert_eq!(tdcache.bytes(), before_td_bytes);
+        assert!(tdcache.get(&tdkey("small")).is_some());
+        assert_eq!(tdcache.stats().evictions, 0);
+    }
+
+    #[test]
+    fn set_cache_profile_scales_and_resizes_response_caches() {
+        let session = Session::open_hc_xml(TOY_XML, EngineConfig::cli()).expect("open");
+        assert_eq!(
+            session
+                .overlay
+                .templates
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .limits(),
+            ResourceProfile::Balanced.templates_cache_limits()
+        );
+        assert_eq!(
+            session
+                .overlay
+                .trace_details
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .limits(),
+            ResourceProfile::Balanced.trace_details_cache_limits()
+        );
+
+        let rev0 = Revision::initial();
+        let make_tmpl = |name: &str| {
+            Arc::new(TemplatesAnswer {
+                pos: None,
+                templates: vec![TemplateEntry {
+                    guid: None,
+                    name: name.to_string(),
+                    is_final: true,
+                    slots: Vec::new(),
+                }],
+                strata: None,
+                affix_rules: None,
+                compound_rules: None,
+            })
+        };
+        let make_trace = |doc: &str| {
+            Arc::new(CachedTraceDetails {
+                status: ParseStatus::Ok,
+                work_steps: 1,
+                guessed: false,
+                document: doc.to_string(),
+                structured: Vec::new(),
+                stops: StopReasons::default(),
+                unsegmentable_at: None,
+            })
+        };
+
+        {
+            let mut tc = session
+                .overlay
+                .templates
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for i in 0..16 {
+                tc.insert(
+                    TemplatesKey {
+                        slot_idx: 0,
+                        slot_revision: rev0.clone(),
+                        pos: Some(format!("p{i}")),
+                        include_derivation: false,
+                    },
+                    make_tmpl("t"),
+                );
+            }
+            assert_eq!(tc.len(), 16);
+        }
+        {
+            let mut td = session
+                .overlay
+                .trace_details
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for i in 0..100 {
+                td.insert(
+                    TraceDetailsKey {
+                        slot_idx: 0,
+                        slot_revision: rev0.clone(),
+                        word: format!("w{i}"),
+                        morph_occurrences: false,
+                        rule_costs: None,
+                    },
+                    make_trace("{}"),
+                );
+            }
+            assert_eq!(td.len(), 100);
+        }
+
+        session
+            .overlay
+            .set_cache_profile(ResourceProfile::LowMemory);
+        let low_t = ResourceProfile::LowMemory.templates_cache_limits();
+        let low_td = ResourceProfile::LowMemory.trace_details_cache_limits();
+        {
+            let tc = session
+                .overlay
+                .templates
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert_eq!(tc.limits(), low_t);
+            assert_eq!(tc.len(), low_t.max_entries);
+            assert!(tc.bytes() <= low_t.max_bytes);
+        }
+        {
+            let td = session
+                .overlay
+                .trace_details
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert_eq!(td.limits(), low_td);
+            assert_eq!(td.len(), low_td.max_entries);
+            assert!(td.bytes() <= low_td.max_bytes);
+        }
+
+        session
+            .overlay
+            .set_cache_profile(ResourceProfile::Throughput);
+        assert_eq!(
+            session
+                .overlay
+                .templates
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .limits(),
+            ResourceProfile::Throughput.templates_cache_limits()
+        );
+        assert_eq!(
+            session
+                .overlay
+                .trace_details
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .limits(),
+            ResourceProfile::Throughput.trace_details_cache_limits()
+        );
     }
 }
