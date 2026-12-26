@@ -198,6 +198,23 @@ impl AnalysisLhs {
         run_meets(children, lanes)
     }
 
+    /// Whether `group`'s pattern matches `segs`, skipping optional segments; `repeat_stars` lets iterative optional segments be consumed any number of times.
+    pub(super) fn group_matches_span(
+        &self,
+        group: &str,
+        segs: &[Segment],
+        repeat_stars: bool,
+    ) -> bool {
+        let Some(CompileNode::Group { children, .. }) = self
+            .nodes
+            .iter()
+            .find(|n| matches!(n, CompileNode::Group { name, .. } if name == group))
+        else {
+            return false;
+        };
+        run_matches_span(children, segs, repeat_stars)
+    }
+
     /// The inserted segments' constraints: the only top-level constraints, since copied and modified parts are capture groups.
     pub(crate) fn inserted_material(&self) -> InsertedMaterial {
         let is_part = |n: &CompileNode| !matches!(n, CompileNode::Constraint(_));
@@ -300,6 +317,163 @@ fn run_meets(nodes: &[CompileNode], star: &[u64]) -> bool {
         | CompileNode::Quantifier { children, .. } => run_meets(children, star),
         CompileNode::Alternation(alts) => alts.iter().any(|alt| run_meets(alt, star)),
     })
+}
+
+/// Exact Thompson NFA over `CompileNode` for checking whether a group matches a short segment slice without backtracking.
+struct SpanNfa<'a> {
+    eps: Vec<Vec<usize>>,
+    edges: Vec<(usize, usize, &'a [u64])>,
+}
+
+impl<'a> SpanNfa<'a> {
+    fn new_state(&mut self) -> usize {
+        let id = self.eps.len();
+        self.eps.push(Vec::new());
+        id
+    }
+
+    fn eps(&mut self, from: usize, to: usize) {
+        self.eps[from].push(to);
+    }
+
+    fn emit_seq(&mut self, mut cur: usize, nodes: &'a [CompileNode]) -> usize {
+        for node in nodes {
+            cur = self.emit_node(cur, node);
+        }
+        cur
+    }
+
+    fn emit_node(&mut self, start: usize, node: &'a CompileNode) -> usize {
+        match node {
+            CompileNode::Constraint(lanes) => {
+                let end = self.new_state();
+                self.edges.push((start, end, lanes.as_slice()));
+                end
+            }
+            CompileNode::Group { children, .. } | CompileNode::UnnamedGroup { children } => {
+                self.emit_seq(start, children)
+            }
+            CompileNode::Alternation(alts) => {
+                let end = self.new_state();
+                for alt in alts {
+                    // Fresh entry state keeps a quantifier back-edge inside this branch from leaking into siblings.
+                    let entry = self.new_state();
+                    self.eps(start, entry);
+                    let branch = self.emit_seq(entry, alt);
+                    self.eps(branch, end);
+                }
+                end
+            }
+            CompileNode::Quantifier { min, max, children } => match max {
+                None if *min == 0 => {
+                    let loop_start = self.new_state();
+                    let exit = self.new_state();
+                    self.eps(start, loop_start);
+                    self.eps(start, exit);
+                    let body_end = self.emit_seq(loop_start, children);
+                    self.eps(body_end, loop_start);
+                    self.eps(body_end, exit);
+                    exit
+                }
+                None => {
+                    let mut cur = start;
+                    let mut last_start = start;
+                    for _ in 0..*min {
+                        let entry = self.new_state();
+                        self.eps(cur, entry);
+                        last_start = entry;
+                        cur = self.emit_seq(entry, children);
+                    }
+                    self.eps(cur, last_start);
+                    cur
+                }
+                Some(max) => {
+                    let mut cur = start;
+                    for _ in 0..*min {
+                        cur = self.emit_seq(cur, children);
+                    }
+                    if min < max {
+                        let exit = self.new_state();
+                        for _ in *min..*max {
+                            self.eps(cur, exit);
+                            cur = self.emit_seq(cur, children);
+                        }
+                        self.eps(cur, exit);
+                        exit
+                    } else {
+                        cur
+                    }
+                }
+            },
+        }
+    }
+
+    fn eps_close(&self, states: &mut [bool], stack: &mut Vec<usize>) {
+        stack.clear();
+        for (i, &on) in states.iter().enumerate() {
+            if on {
+                stack.push(i);
+            }
+        }
+        while let Some(s) = stack.pop() {
+            for &next in &self.eps[s] {
+                if !states[next] {
+                    states[next] = true;
+                    stack.push(next);
+                }
+            }
+        }
+    }
+
+    fn step_into(&self, cur: &[bool], lanes: &[u64], next: &mut [bool]) {
+        for &(from, to, pat) in &self.edges {
+            if cur[from] && flat_unifiable(lanes, pat) {
+                next[to] = true;
+            }
+        }
+    }
+}
+
+/// Whether `nodes` matches `segs`, skipping optional segments; `repeat_stars` lets iterative optional segments match any number of times.
+fn run_matches_span(nodes: &[CompileNode], segs: &[Segment], repeat_stars: bool) -> bool {
+    let mut nfa = SpanNfa {
+        eps: Vec::new(),
+        edges: Vec::new(),
+    };
+    let start = nfa.new_state();
+    let accept = nfa.emit_seq(start, nodes);
+    let n = nfa.eps.len();
+    let mut cur = vec![false; n];
+    let mut next = vec![false; n];
+    let mut more = vec![false; n];
+    let mut stack = Vec::new();
+    cur[start] = true;
+    nfa.eps_close(&mut cur, &mut stack);
+    for seg in segs {
+        if seg.optional {
+            next.copy_from_slice(&cur);
+        } else {
+            next.fill(false);
+        }
+        nfa.step_into(&cur, &seg.lanes, &mut next);
+        nfa.eps_close(&mut next, &mut stack);
+        if repeat_stars && seg.iterative && seg.optional {
+            loop {
+                more.copy_from_slice(&next);
+                nfa.step_into(&next, &seg.lanes, &mut more);
+                nfa.eps_close(&mut more, &mut stack);
+                if more == next {
+                    break;
+                }
+                std::mem::swap(&mut next, &mut more);
+            }
+        }
+        std::mem::swap(&mut cur, &mut next);
+        if !cur.iter().any(|&on| on) {
+            return false;
+        }
+    }
+    cur[accept]
 }
 
 /// Whether `nodes` can match nothing.
@@ -1142,5 +1316,106 @@ pub(crate) fn build_allomorph_lhs_cache(
     AllomorphLhsCache {
         synth_lhs: compile_parts(g, table, &allo.lhs, "p", true).ok(),
         ana_lhs: build_ana_affix_lhs(g, table, allo).ok(),
+    }
+}
+
+#[cfg(test)]
+mod span_match_tests {
+    use super::run_matches_span;
+    use pg_fst::{CompileNode, Segment};
+
+    fn lit(bit: u64) -> CompileNode {
+        CompileNode::Constraint(vec![bit])
+    }
+
+    fn plus(node: CompileNode) -> CompileNode {
+        CompileNode::Quantifier {
+            min: 1,
+            max: None,
+            children: vec![node],
+        }
+    }
+
+    fn star(bit: u64) -> Segment {
+        Segment::optional(vec![bit]).with_iterative(true)
+    }
+
+    #[test]
+    fn span_nfa_matches_with_and_without_star_repetition() {
+        let (t, p, a) = (0b001, 0b010, 0b100);
+        let t_star = star(t);
+        let p_star = star(p);
+        let a_star = star(a);
+        let p_plain = Segment::new(vec![p]);
+
+        let t_plus_p_plus = vec![plus(lit(t)), plus(lit(p))];
+        assert!(!run_matches_span(
+            &t_plus_p_plus,
+            std::slice::from_ref(&p_star),
+            false
+        ));
+        assert!(run_matches_span(
+            &t_plus_p_plus,
+            &[t_star.clone(), p_star.clone()],
+            true
+        ));
+        assert!(run_matches_span(
+            &t_plus_p_plus,
+            &[t_star.clone(), p_star.clone(), a_star],
+            true
+        ));
+
+        let t_p_p = vec![lit(t), lit(p), lit(p)];
+        assert!(!run_matches_span(
+            &t_p_p,
+            &[t_star.clone(), p_star.clone()],
+            false
+        ));
+        assert!(run_matches_span(
+            &t_p_p,
+            &[t_star.clone(), p_star.clone()],
+            true
+        ));
+
+        let alt_then_p = vec![
+            CompileNode::Alternation(vec![vec![lit(t)], vec![lit(p)]]),
+            lit(p),
+        ];
+        assert!(!run_matches_span(
+            &alt_then_p,
+            std::slice::from_ref(&p_star),
+            false
+        ));
+        assert!(run_matches_span(
+            &alt_then_p,
+            &[t_star.clone(), p_star.clone()],
+            true
+        ));
+
+        let t_plain = Segment::new(vec![t]);
+        let t_plus_or_p = vec![CompileNode::Alternation(vec![
+            vec![plus(lit(t))],
+            vec![lit(p)],
+        ])];
+        assert!(!run_matches_span(
+            &t_plus_or_p,
+            &[t_plain, p_plain.clone()],
+            true
+        ));
+        assert!(run_matches_span(
+            &t_plus_or_p,
+            &[t_star.clone(), p_star.clone()],
+            true
+        ));
+
+        let t_plus_p = vec![plus(lit(t)), lit(p)];
+        assert!(!run_matches_span(
+            &t_plus_p,
+            std::slice::from_ref(&p_plain),
+            false
+        ));
+        assert!(run_matches_span(&t_plus_p, &[t_star, p_plain], true));
+
+        assert!(run_matches_span(&[plus(lit(p))], &[p_star], false));
     }
 }

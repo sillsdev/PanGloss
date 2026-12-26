@@ -829,7 +829,7 @@ pub(super) fn generate_shape<'a, N: AsRef<str>>(
     let mut group = String::new();
     let claimed = claimed_nodes(lhs, fst, result, node_of.len());
     let mixed = mixed_stars(shape, node_of);
-    // A part that read a star again is that star, unless different segments were restored: then an empty reread stays empty, while a span of only skipped unmatchable stars rereads the matching star before it.
+    // A part that read a star again is that star, unless different segments were restored: then an empty reread stays empty, while a span that only holds skipped unmatchable stars or cannot match `group` without the matching star before it recovers that star.
     let read = |group: &str| {
         if !mixed {
             return lhs.read_span(fst, group, result);
@@ -843,11 +843,17 @@ pub(super) fn generate_shape<'a, N: AsRef<str>>(
                 && lhs.consuming.contains(group)
                 && is_star(shape, node_of[su - 1])
                 && lhs.group_meets(group, &segs[su - 1].lanes)
-                && node_of[su..eu].iter().enumerate().all(|(k, &p)| {
-                    is_star(shape, p) && !lhs.group_meets(group, &segs[su + k].lanes)
-                })
             {
-                return Some((s - 1, s));
+                if node_of[su..eu].iter().enumerate().all(|(k, &p)| {
+                    is_star(shape, p) && !lhs.group_meets(group, &segs[su + k].lanes)
+                }) {
+                    return Some((s - 1, s));
+                }
+                if !lhs.group_matches_span(group, &segs[su..eu], false)
+                    && lhs.group_matches_span(group, &segs[su - 1..eu], true)
+                {
+                    return Some((s - 1, e));
+                }
             }
         }
         span

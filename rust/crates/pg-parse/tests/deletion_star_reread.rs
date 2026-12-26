@@ -93,18 +93,172 @@ fn an_unbounded_run_reading_the_restored_segment_again_is_not_empty() {
     assert_eq!(analyses(MERGED_RUN, "t"), ["AFF0+TTT", "T", "TT", "TTT"]);
 }
 
+const DEL_P: &str = r#"<PhonologicalRule id="d1" multipleApplicationOrder="leftToRightIterative"><Name>d1</Name><PhoneticInput><PhoneticSequence><Segment segment="c_p"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput/><Environment><RightEnvironment><PhoneticTemplate finalBoundaryCondition="true"><PhoneticSequence/></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>"#;
+const DEL_A: &str = r#"<PhonologicalRule id="d2" multipleApplicationOrder="leftToRightIterative"><Name>d2</Name><PhoneticInput><PhoneticSequence><Segment segment="c_a"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput/><Environment><RightEnvironment><PhoneticTemplate finalBoundaryCondition="true"><PhoneticSequence/></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>"#;
+
+fn with_del_p(xml: &str) -> String {
+    let out = xml
+        .replace(
+            "</PhonologicalRuleDefinitions>",
+            &format!("{DEL_P}</PhonologicalRuleDefinitions>"),
+        )
+        .replace(r#"phonologicalRules="d0""#, r#"phonologicalRules="d0 d1""#);
+    assert_ne!(out, xml);
+    out
+}
+
+fn with_del_p_and_a(xml: &str) -> String {
+    let out = with_del_p(xml)
+        .replace(
+            "</PhonologicalRuleDefinitions>",
+            &format!("{DEL_A}</PhonologicalRuleDefinitions>"),
+        )
+        .replace(
+            r#"phonologicalRules="d0 d1""#,
+            r#"phonologicalRules="d0 d1 d2""#,
+        );
+    assert_ne!(out, xml);
+    out
+}
+
+fn with_roots(xml: &str, entries: &[(&str, &str)]) -> String {
+    let defs: String = entries
+        .iter()
+        .map(|(id, shape)| {
+            format!(
+                r#"<LexicalEntry id="e_{shape}" partOfSpeech="posN"><Allomorphs><Allomorph id="x_{shape}"><PhoneticShape>{shape}</PhoneticShape></Allomorph></Allomorphs><MorphemeId>{id}</MorphemeId></LexicalEntry>"#
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let start = xml.find("<LexicalEntries>").expect("LexicalEntries start");
+    let end = xml.find("</LexicalEntries>").expect("LexicalEntries end");
+    format!(
+        "{}<LexicalEntries>\n{defs}</LexicalEntries>{}",
+        &xml[..start],
+        &xml[end + "</LexicalEntries>".len()..]
+    )
+}
+
 /// Adding a second deletion rule that restores a different segment beside `t*` must not hide the reread of `t*`.
 #[test]
 fn an_unbounded_run_reading_the_restored_segment_again_beside_another_deletion_is_not_empty() {
-    let del_p = r#"<PhonologicalRule id="d1" multipleApplicationOrder="leftToRightIterative"><Name>d1</Name><PhoneticInput><PhoneticSequence><Segment segment="c_p"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput/><Environment><RightEnvironment><PhoneticTemplate finalBoundaryCondition="true"><PhoneticSequence/></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>"#;
-    let xml = MERGED_RUN
-        .replace(
-            "</PhonologicalRuleDefinitions>",
-            &format!("{del_p}</PhonologicalRuleDefinitions>"),
-        )
-        .replace(r#"phonologicalRules="d0""#, r#"phonologicalRules="d0 d1""#);
-    assert_ne!(xml, MERGED_RUN);
+    let xml = with_del_p(MERGED_RUN);
     assert_eq!(analyses(&xml, "t"), ["AFF0+TTT", "T", "TT", "TTT"]);
+}
+
+/// Merged unbounded `r0h1=t+ r0h2=p+` re-reads `t*` and consumes `p*`: the raw span is `[p*]` alone, so both `t*` and `p*` must be kept (#1732).
+#[test]
+fn merged_unbounded_part_rereading_t_and_consuming_p_keeps_both_stars() {
+    let xml = with_roots(
+        &with_del_p(MERGED_RUN).replace(
+            r#"<PhoneticSequence id="r0h2"><OptionalSegmentSequence min="1" max="-1"><Segment segment="c_t"/></OptionalSegmentSequence></PhoneticSequence>"#,
+            r#"<PhoneticSequence id="r0h2"><OptionalSegmentSequence min="1" max="-1"><Segment segment="c_p"/></OptionalSegmentSequence></PhoneticSequence>"#,
+        ),
+        &[("T", "t"), ("TP", "tp"), ("TTP", "ttp"), ("TTTP", "tttp")],
+    );
+    assert_eq!(
+        analyses(&xml, "t"),
+        ["AFF0+TTP", "AFF0+TTTP", "T", "TP", "TTP", "TTTP"]
+    );
+}
+
+/// Unmerged single part `r0h1=t p` re-reads `t*` and consumes `p*`: the raw span is `[p*]` alone, so both `t*` and `p*` must be kept (#1732).
+#[test]
+fn unmerged_single_part_rereading_t_and_consuming_p_keeps_both_stars() {
+    let base = with_del_p(MERGED_RUN)
+        .replace(
+            r#"<PhoneticSequence id="r0h1"><OptionalSegmentSequence min="1" max="-1"><Segment segment="c_t"/></OptionalSegmentSequence></PhoneticSequence><PhoneticSequence id="r0h2"><OptionalSegmentSequence min="1" max="-1"><Segment segment="c_t"/></OptionalSegmentSequence></PhoneticSequence>"#,
+            r#"<PhoneticSequence id="r0h1"><Segment segment="c_t"/><Segment segment="c_p"/></PhoneticSequence>"#,
+        )
+        .replace(
+            r#"<CopyFromInput index="r0h1"/><CopyFromInput index="r0h2"/>"#,
+            r#"<CopyFromInput index="r0h1"/>"#,
+        );
+    let xml = with_roots(&base, &[("T", "t"), ("TP", "tp"), ("TTP", "ttp")]);
+    assert_eq!(analyses(&xml, "t"), ["AFF0+TTP", "T", "TP", "TTP"]);
+}
+
+/// Bounded merged parts `r0h1=t r0h2=p` re-read `t*` and consume `p*`: the raw span is `[p*]` alone, so both `t*` and `p*` must be kept (#1732).
+#[test]
+fn bounded_merged_part_rereading_t_and_consuming_p_keeps_both_stars() {
+    let base = with_del_p(MERGED_RUN).replace(
+        r#"<PhoneticSequence id="r0h1"><OptionalSegmentSequence min="1" max="-1"><Segment segment="c_t"/></OptionalSegmentSequence></PhoneticSequence><PhoneticSequence id="r0h2"><OptionalSegmentSequence min="1" max="-1"><Segment segment="c_t"/></OptionalSegmentSequence></PhoneticSequence>"#,
+        r#"<PhoneticSequence id="r0h1"><Segment segment="c_t"/></PhoneticSequence><PhoneticSequence id="r0h2"><Segment segment="c_p"/></PhoneticSequence>"#,
+    );
+    let xml = with_roots(&base, &[("T", "t"), ("TP", "tp"), ("TTP", "ttp")]);
+    assert_eq!(analyses(&xml, "t"), ["AFF0+TTP", "T", "TP", "TTP"]);
+}
+
+/// Compound rule with a copied head claiming `t*` and `n0=t+ p+` re-reading `t*` and consuming `p*` keeps both stars (#1732).
+#[test]
+fn compound_non_head_rereading_t_and_consuming_p_keeps_both_stars() {
+    let compound = r#"<CompoundingRule id="r0" headPartsOfSpeech="posN" nonHeadPartsOfSpeech="posN" outputPartOfSpeech="posN"><Name>r0</Name><CompoundingSubrules><CompoundingSubrule><HeadMorphologicalInput><PhoneticSequence id="r0h0"><SimpleContext naturalClass="ncany"/></PhoneticSequence></HeadMorphologicalInput><NonHeadMorphologicalInput><PhoneticSequence id="r0n0"><OptionalSegmentSequence min="1" max="-1"><Segment segment="c_t"/></OptionalSegmentSequence><OptionalSegmentSequence min="1" max="-1"><Segment segment="c_p"/></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput><MorphologicalOutput><CopyFromInput index="r0h0"/><CopyFromInput index="r0h0"/><InsertSegments><PhoneticShape>+</PhoneticShape></InsertSegments><CopyFromInput index="r0n0"/></MorphologicalOutput></CompoundingSubrule></CompoundingSubrules></CompoundingRule>"#;
+    let base = with_del_p(MERGED_RUN);
+    let start = base
+        .find("<MorphologicalRuleDefinitions>")
+        .expect("mrule start");
+    let end = base
+        .find("</MorphologicalRuleDefinitions>")
+        .expect("mrule end");
+    let replaced = format!(
+        "{}<MorphologicalRuleDefinitions>\n{compound}</MorphologicalRuleDefinitions>{}",
+        &base[..start],
+        &base[end + "</MorphologicalRuleDefinitions>".len()..]
+    );
+    let xml = with_roots(&replaced, &[("T", "t"), ("TP", "tp"), ("TTP", "ttp")]);
+    assert_eq!(analyses(&xml, "t"), ["T", "T+TP", "T+TTP", "TP", "TTP"]);
+}
+
+/// Featureless grammar with `r0h1=t+ r0h2=p+` re-reading `t*` and consuming `p*` keeps both stars (#1732).
+#[test]
+fn featureless_merged_part_rereading_t_and_consuming_p_keeps_both_stars() {
+    let base = with_del_p(MERGED_RUN)
+        .replace(
+            r#"<PhoneticSequence id="r0h2"><OptionalSegmentSequence min="1" max="-1"><Segment segment="c_t"/></OptionalSegmentSequence></PhoneticSequence>"#,
+            r#"<PhoneticSequence id="r0h2"><OptionalSegmentSequence min="1" max="-1"><Segment segment="c_p"/></OptionalSegmentSequence></PhoneticSequence>"#,
+        )
+        .replace(
+            r#"<PhonologicalFeatureSystem><SymbolicFeature id="fCons"><Name>cons</Name><Symbols><Symbol id="consP">+</Symbol><Symbol id="consM">-</Symbol></Symbols></SymbolicFeature><SymbolicFeature id="fAlv"><Name>alv</Name><Symbols><Symbol id="alvP">+</Symbol><Symbol id="alvM">-</Symbol></Symbols></SymbolicFeature></PhonologicalFeatureSystem>"#,
+            "",
+        )
+        .replace(
+            r#"<FeatureValue feature="fCons" symbolValues="consP"/><FeatureValue feature="fAlv" symbolValues="alvM"/>"#,
+            "",
+        )
+        .replace(
+            r#"<FeatureValue feature="fCons" symbolValues="consM"/><FeatureValue feature="fAlv" symbolValues="alvM"/>"#,
+            "",
+        )
+        .replace(
+            r#"<FeatureValue feature="fCons" symbolValues="consP"/><FeatureValue feature="fAlv" symbolValues="alvP"/>"#,
+            "",
+        )
+        .replace(
+            r#"<FeatureNaturalClass id="ncany"><Name>any</Name></FeatureNaturalClass>"#,
+            r#"<SegmentNaturalClass id="ncany"><Name>any</Name><Segment segment="c_p"/><Segment segment="c_a"/><Segment segment="c_t"/></SegmentNaturalClass>"#,
+        );
+    let xml = with_roots(&base, &[("T", "t"), ("TP", "tp"), ("TTP", "ttp")]);
+    assert_eq!(analyses(&xml, "t"), ["AFF0+TTP", "T", "TP", "TTP"]);
+}
+
+/// Three deletions (`t` after `t`, `p` at `#`, `a` at `#`): `r0h1=t+ r0h2=p+` re-reading `t*`, consuming `p*`, and skipping `a*` keeps `t*` and `p*` without accepting `ttpa` (#1732).
+#[test]
+fn three_deletions_merged_part_rereading_t_and_consuming_p_keeps_both_stars() {
+    let base = with_del_p_and_a(MERGED_RUN)
+        .replace(
+            r#"<LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncAT"/></PhoneticSequence></PhoneticTemplate></LeftEnvironment>"#,
+            r#"<LeftEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="c_t"/></PhoneticSequence></PhoneticTemplate></LeftEnvironment>"#,
+        )
+        .replace(
+            r#"<PhoneticSequence id="r0h2"><OptionalSegmentSequence min="1" max="-1"><Segment segment="c_t"/></OptionalSegmentSequence></PhoneticSequence>"#,
+            r#"<PhoneticSequence id="r0h2"><OptionalSegmentSequence min="1" max="-1"><Segment segment="c_p"/></OptionalSegmentSequence></PhoneticSequence>"#,
+        );
+    let xml = with_roots(
+        &base,
+        &[("T", "t"), ("TP", "tp"), ("TTP", "ttp"), ("TTPA", "ttpa")],
+    );
+    assert_eq!(analyses(&xml, "t"), ["AFF0+TTP", "T", "TP", "TTP"]);
 }
 
 struct NoopRecorder;
@@ -115,13 +269,7 @@ impl pg_rules::observations::Recorder for NoopRecorder {
 
 #[test]
 fn observed_parse_spends_the_steps_of_an_ordinary_one_beside_two_deletions() {
-    let del_p = r#"<PhonologicalRule id="d1" multipleApplicationOrder="leftToRightIterative"><Name>d1</Name><PhoneticInput><PhoneticSequence><Segment segment="c_p"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput/><Environment><RightEnvironment><PhoneticTemplate finalBoundaryCondition="true"><PhoneticSequence/></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>"#;
-    let xml = MERGED_RUN
-        .replace(
-            "</PhonologicalRuleDefinitions>",
-            &format!("{del_p}</PhonologicalRuleDefinitions>"),
-        )
-        .replace(r#"phonologicalRules="d0""#, r#"phonologicalRules="d0 d1""#);
+    let xml = with_del_p(MERGED_RUN);
     for (gxml, word) in [(&xml[..], "t"), (TWO_TARGETS, "p")] {
         let grammar = std::sync::Arc::new(pg_grammar::load(gxml).expect("probe grammar loads"));
         let parser = Morpher::new(grammar, usize::MAX);
