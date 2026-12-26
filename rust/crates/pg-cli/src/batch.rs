@@ -80,6 +80,22 @@ pub(crate) fn parse_batch_in_order<T: Send>(
     })
 }
 
+fn parse_batch_streaming<T: Send>(
+    words: &[String],
+    max_threads: usize,
+    ordered: &batch_stream::OrderedRows<'_>,
+    parse: impl Fn(usize, &str) -> T + Sync,
+    done: &(dyn Fn(usize, &T) + Sync),
+) -> Vec<T> {
+    let order: Vec<usize> = (0..words.len()).collect();
+    pg_parse::run_in_ticket_order(&order, max_threads, |index| {
+        let _abort = ordered.abort_on_panic();
+        let result = parse(index, &words[index]);
+        done(index, &result);
+        result
+    })
+}
+
 /// One `--stats` word's outcome and the per-reading reports asked for; `None` for a word the stats cache already holds.
 type StatsBatchResult = Option<(
     pg_parse::BatchWordOutcome,
@@ -1110,9 +1126,10 @@ fn run_batch_impl(
             (stats_results, 0)
         } else {
             let results = if let Some(trace) = &diagnostic_run {
-                let (results, rows): (Vec<_>, Vec<_>) = parse_batch_in_order(
+                let (results, rows): (Vec<_>, Vec<_>) = parse_batch_streaming(
                     remaining,
                     threads,
+                    &ordered,
                     |index, word| {
                         let started = Instant::now();
                         parse_counter.record();
@@ -1133,9 +1150,10 @@ fn run_batch_impl(
                 diagnostic_rows = Some(rows.into_iter());
                 results
             } else if reports_requested || prescreen.skips_any() {
-                let (results, reports): (Vec<_>, Vec<_>) = parse_batch_in_order(
+                let (results, reports): (Vec<_>, Vec<_>) = parse_batch_streaming(
                     remaining,
                     threads,
+                    &ordered,
                     |index, word| {
                         if prescreen.skips(start + index) {
                             return (not_searched(), Default::default());
@@ -1163,12 +1181,19 @@ fn run_batch_impl(
                 results
             } else {
                 streamed = true;
-                pg_parse::hc_parse_batch_notify(
-                    &morpher,
+                parse_batch_streaming(
                     remaining,
-                    &opts,
                     threads,
-                    false,
+                    &ordered,
+                    |_, word| {
+                        pg_parse::batch::test_panic_if_requested(word);
+                        let started = Instant::now();
+                        let outcome = morpher.parse_word_opts(word, &opts);
+                        pg_parse::BatchWordOutcome {
+                            outcome,
+                            elapsed: started.elapsed(),
+                        }
+                    },
                     &|index, r| {
                         parse_counter.record();
                         stream(index, r);

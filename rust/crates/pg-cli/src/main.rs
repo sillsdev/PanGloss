@@ -39,7 +39,7 @@
 //! `--threads N` here maps onto that split by **value**, not by flag presence: `--threads 1`
 //! (the default-shaped case) keeps the exact legacy per-line/`STARTED`/flush loop — preserving
 //! crash-resumability for exactly this kind of long-running resumable batch. `--threads N` for
-//! `N > 1` routes through `pg_parse::hc_parse_batch_notify` with no `STARTED` lines. Unlike
+//! `N > 1` routes through `pg_parse::run_in_ticket_order` with no `STARTED` lines. Unlike
 //! `RunParallel`, each row is written (and flushed) as soon as every earlier row has been, so a
 //! killed run leaves an in-order prefix (`batch_stream.rs`, #1263); `--stats`
 //! still writes after the last word. This is a deliberate Rust-side
