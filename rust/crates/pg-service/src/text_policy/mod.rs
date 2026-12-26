@@ -5,6 +5,7 @@ pub mod parse;
 mod parse_values;
 pub mod patch;
 pub mod rewrite;
+pub(crate) mod segment;
 
 #[cfg(test)]
 mod tests;
@@ -73,12 +74,21 @@ pub struct SegmentationPolicy {
 }
 
 impl SegmentationPolicy {
-    /// Whether `ch` is listed as a single-scalar joiner in this policy.
-    pub(crate) fn has_joiner(&self, ch: char) -> bool {
-        self.joiners.iter().any(|entry| {
+    fn has_scalar(list: &[String], ch: char) -> bool {
+        list.iter().any(|entry| {
             let mut chars = entry.chars();
             chars.next() == Some(ch) && chars.next().is_none()
         })
+    }
+
+    /// Whether `ch` is listed as a single-scalar joiner in this policy.
+    pub(crate) fn has_joiner(&self, ch: char) -> bool {
+        Self::has_scalar(&self.joiners, ch)
+    }
+
+    /// Whether `ch` is listed as a single-scalar strippable edge character in this policy.
+    pub(crate) fn has_strippable_edge_char(&self, ch: char) -> bool {
+        Self::has_scalar(&self.strippable_edge_chars, ch)
     }
 }
 

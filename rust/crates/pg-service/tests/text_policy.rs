@@ -1129,3 +1129,255 @@ urls = true # keep inline\n";
     );
     assert!(verdict_stats_after.hits > verdict_stats_before.hits);
 }
+
+#[test]
+fn segment_check_text_and_document_stats_agree_under_text_policy() {
+    fn ranges(items: &[Value]) -> Vec<(u64, u64)> {
+        items
+            .iter()
+            .map(|item| {
+                (
+                    item["start"].as_u64().expect("start"),
+                    item["end"].as_u64().expect("end"),
+                )
+            })
+            .collect()
+    }
+
+    // 1. Policy joiners (`+`): segment, check text mode (plain + detectLanguages), documentStats, and count_texts agree.
+    let join_session = kat_session();
+    let join_policy = r#"
+format = "pangloss-text-policy/v1"
+
+[segmentation]
+joiners = ["+"]
+"#;
+    ask(
+        &join_session,
+        "textPolicy",
+        json!({"document": join_policy}),
+    );
+
+    let join_text = "a+b kad";
+    let seg_join = ask(
+        &join_session,
+        "segment",
+        json!({"mode": "words", "text": join_text}),
+    );
+    let seg_words = seg_join["words"].as_array().unwrap();
+    let seg_texts: Vec<&str> = seg_words
+        .iter()
+        .map(|w| w["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(seg_texts, vec!["a+b", "kad"]);
+
+    let chk_plain = ask(&join_session, "check", json!({"text": join_text}));
+    let chk_lid = ask(
+        &join_session,
+        "check",
+        json!({"text": join_text, "detectLanguages": true}),
+    );
+    assert_eq!(
+        ranges(chk_plain["results"].as_array().unwrap()),
+        ranges(seg_words)
+    );
+    assert_eq!(
+        ranges(chk_lid["results"].as_array().unwrap()),
+        ranges(seg_words)
+    );
+    assert_eq!(chk_plain["results"].as_array().unwrap().len(), 2);
+
+    let doc_join = ask(
+        &join_session,
+        "documentStats",
+        json!({"documentId": "join", "replace": join_text, "include": "stats"}),
+    );
+    assert_eq!(doc_join["totals"]["tokens"], 2);
+    assert_eq!(doc_join["totals"]["types"], 2);
+    let batch_join =
+        pg_service::morpheme_stats::count_texts(&join_session, [join_text.as_bytes()], 1).unwrap();
+    assert_eq!(batch_join.totals.tokens, 2);
+    assert_eq!(batch_join.totals.types, 2);
+    assert_eq!(
+        doc_join["stats"]["totals"],
+        serde_json::to_value(batch_join.totals).unwrap()
+    );
+
+    // 2. Strippable edge characters (`'` is in kat_session's exemplar_characters): trimmed on edges, kept internally.
+    let edge_session = kat_session();
+    let edge_policy = r#"
+format = "pangloss-text-policy/v1"
+
+[segmentation]
+strippable_edge_chars = ["'"]
+"#;
+    ask(
+        &edge_session,
+        "textPolicy",
+        json!({"document": edge_policy}),
+    );
+    let edge_text = "'kad' 'a'b'";
+    let seg_edge = ask(
+        &edge_session,
+        "segment",
+        json!({"mode": "words", "text": edge_text}),
+    );
+    let edge_words = seg_edge["words"].as_array().unwrap();
+    let edge_texts: Vec<&str> = edge_words
+        .iter()
+        .map(|w| w["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(edge_texts, vec!["kad", "a'b"]);
+    let chk_edge = ask(&edge_session, "check", json!({"text": edge_text}));
+    assert_eq!(
+        ranges(chk_edge["results"].as_array().unwrap()),
+        ranges(edge_words)
+    );
+    let doc_edge = ask(
+        &edge_session,
+        "documentStats",
+        json!({"documentId": "edge", "replace": edge_text}),
+    );
+    assert_eq!(doc_edge["totals"]["tokens"], 2);
+    assert_eq!(doc_edge["totals"]["types"], 2);
+    assert_eq!(chk_edge["results"][0]["status"], "accepted");
+
+    // 3. URL, email, and path/date rules match whitespace-separated chunks (after trimming edge punctuation) before splitting.
+    let rule_session = kat_session();
+    let rule_policy = r#"
+format = "pangloss-text-policy/v1"
+
+[non_word_rules]
+urls = true
+emails = true
+paths_and_dates = true
+"#;
+    ask(
+        &rule_session,
+        "textPolicy",
+        json!({"document": rule_policy}),
+    );
+    let rule_text = "kad (ab@cd.org). \"https://example.org/a+b\", ../dir/file.txt; (2026-12-26).";
+    let seg_rule = ask(
+        &rule_session,
+        "segment",
+        json!({"mode": "words", "text": rule_text}),
+    );
+    let rule_words = seg_rule["words"].as_array().unwrap();
+    let rule_texts: Vec<&str> = rule_words
+        .iter()
+        .map(|w| w["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        rule_texts,
+        vec![
+            "kad",
+            "ab@cd.org",
+            "https://example.org/a+b",
+            "../dir/file.txt",
+            "2026-12-26",
+        ]
+    );
+    let chk_rule = ask(&rule_session, "check", json!({"text": rule_text}));
+    let chk_rule_lid = ask(
+        &rule_session,
+        "check",
+        json!({"text": rule_text, "detectLanguages": true}),
+    );
+    let rule_results = chk_rule["results"].as_array().unwrap();
+    assert_eq!(ranges(rule_results), ranges(rule_words));
+    assert_eq!(
+        ranges(chk_rule_lid["results"].as_array().unwrap()),
+        ranges(rule_words)
+    );
+    assert_eq!(rule_results[0]["status"], "accepted");
+    for (idx, expected_rule) in [
+        (1, "policy.emails"),
+        (2, "policy.urls"),
+        (3, "policy.paths-and-dates"),
+        (4, "policy.paths-and-dates"),
+    ] {
+        assert_eq!(rule_results[idx]["status"], "ignored");
+        assert_eq!(rule_results[idx]["source"], "policy");
+        assert_eq!(rule_results[idx]["ruleId"], expected_rule);
+        assert_eq!(chk_rule_lid["results"][idx]["status"], "ignored");
+        assert_eq!(chk_rule_lid["results"][idx]["source"], "policy");
+        assert_eq!(chk_rule_lid["results"][idx]["ruleId"], expected_rule);
+    }
+
+    let doc_rule = ask(
+        &rule_session,
+        "documentStats",
+        json!({"documentId": "rules", "replace": rule_text, "include": "stats"}),
+    );
+    assert_eq!(doc_rule["totals"]["tokens"], 5);
+    assert_eq!(doc_rule["totals"]["types"], 5);
+    let batch_rule =
+        pg_service::morpheme_stats::count_texts(&rule_session, [rule_text.as_bytes()], 1).unwrap();
+    assert_eq!(batch_rule.totals.tokens, 5);
+    assert_eq!(batch_rule.totals.types, 5);
+    assert_eq!(
+        doc_rule["stats"]["totals"],
+        serde_json::to_value(batch_rule.totals).unwrap()
+    );
+
+    // Incremental documentStats edits use the same chunk rules too.
+    let doc_edited = ask(
+        &rule_session,
+        "documentStats",
+        json!({
+            "documentId": "rules",
+            "edits": [{"removed": "(ab@cd.org).", "added": "kad"}],
+        }),
+    );
+    assert_eq!(doc_edited["totals"]["tokens"], 5);
+    assert_eq!(doc_edited["totals"]["types"], 4);
+
+    // Explicit wordlist entry still outranks policy.emails in text mode.
+    let wl = WordListsDocument::from_lists("fx", ["ab@cd.org"], []).unwrap();
+    ask(
+        &rule_session,
+        "wordLists",
+        json!({"document": wl.to_file_text()}),
+    );
+    let chk_wl = ask(&rule_session, "check", json!({"text": "(ab@cd.org)."}));
+    assert_eq!(chk_wl["results"][0]["status"], "accepted");
+    assert_eq!(chk_wl["results"][0]["source"], "wordlist");
+    assert_eq!(chk_wl["results"][0]["start"], 1);
+    assert_eq!(chk_wl["results"][0]["end"], 10);
+
+    // 4. Default policy parity: splits a+b, ab@cd.org, and https://example.org identically everywhere.
+    let default_session = kat_session();
+    let default_text = "a+b ab@cd.org https://example.org";
+    let seg_default = ask(
+        &default_session,
+        "segment",
+        json!({"mode": "words", "text": default_text}),
+    );
+    let default_words = seg_default["words"].as_array().unwrap();
+    let default_texts: Vec<&str> = default_words
+        .iter()
+        .map(|w| w["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        default_texts,
+        vec!["a", "b", "ab", "cd", "org", "https", "example", "org"]
+    );
+    let chk_default = ask(&default_session, "check", json!({"text": default_text}));
+    assert_eq!(
+        ranges(chk_default["results"].as_array().unwrap()),
+        ranges(default_words)
+    );
+    let doc_default = ask(
+        &default_session,
+        "documentStats",
+        json!({"documentId": "default", "replace": default_text}),
+    );
+    assert_eq!(doc_default["totals"]["tokens"], 8);
+    assert_eq!(doc_default["totals"]["types"], 7);
+    let batch_default =
+        pg_service::morpheme_stats::count_texts(&default_session, [default_text.as_bytes()], 1)
+            .unwrap();
+    assert_eq!(batch_default.totals.tokens, 8);
+    assert_eq!(batch_default.totals.types, 7);
+}

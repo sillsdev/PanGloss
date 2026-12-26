@@ -524,7 +524,7 @@ pub(crate) fn run(
     let mut verdicts = Verdicts::new(session, bounds);
     let mut marked: HashSet<(Option<usize>, String)> = HashSet::new();
     let prepared = if request.text.is_some() {
-        check_lid::prepare_text_words(session, request)?
+        check_lid::prepare_text_words(session, request, &bounds.text_policy().effective)?
     } else {
         let prepared = check_lid::prepare_check_words(&request.checks, request)?;
         if session.is_multi_grammar()

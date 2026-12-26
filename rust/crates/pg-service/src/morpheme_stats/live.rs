@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use pg_analyzer::{segment_words, Joining};
+use pg_analyzer::Joining;
 use pg_lexicon::Revision;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
@@ -14,6 +14,8 @@ use super::inventory::Inventory;
 use super::shape::{Shape, ShapeCounts};
 use super::training::LiveShape;
 use crate::ranking::SurfaceWordCounts;
+use crate::text_policy::segment::segment_words_with_policy;
+use crate::text_policy::EffectiveTextPolicy;
 use crate::{Bounds, CancelToken, Session, StopReason};
 
 /// Fixed per-entry overhead in [`DocumentCounts::words`] (`HashMap` bucket + `Box<str>` heap header).
@@ -1038,11 +1040,12 @@ impl Documents {
         let (_, profile) = session
             .segmentation_profile_of(slot_idx, None)
             .map_err(|e| LiveError::Inventory(e.message))?;
+        let policy = bounds.text_policy();
         let batches: Vec<(Vec<String>, Vec<String>)> = edits
             .iter()
             .map(|e| {
-                let rem = segment_nfc(e.removed, profile);
-                let add = segment_nfc(e.added, profile);
+                let rem = segment_nfc(e.removed, profile, &policy.effective);
+                let add = segment_nfc(e.added, profile, &policy.effective);
                 (rem, add)
             })
             .collect();
@@ -1088,7 +1091,7 @@ impl Documents {
         let (_, profile) = session
             .segmentation_profile_of(slot_idx, None)
             .map_err(|e| LiveError::Inventory(e.message))?;
-        let words = segment_nfc(text, profile);
+        let words = segment_nfc(text, profile, &bounds.text_policy().effective);
         let mut added: BTreeMap<String, u32> = BTreeMap::new();
         for w in words {
             let entry = added.entry(w).or_default();
@@ -1464,8 +1467,12 @@ fn to_nfc(word: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-fn segment_nfc(text: &str, profile: &pg_analyzer::SegmentationProfile) -> Vec<String> {
-    segment_words(text, profile, Joining::Joiners)
+fn segment_nfc(
+    text: &str,
+    profile: &pg_analyzer::SegmentationProfile,
+    policy: &EffectiveTextPolicy,
+) -> Vec<String> {
+    segment_words_with_policy(text, profile, Joining::Joiners, policy)
         .into_iter()
         .map(|occ| occ.text.nfc().collect())
         .collect()
