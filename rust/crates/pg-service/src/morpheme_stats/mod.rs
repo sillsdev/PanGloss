@@ -23,8 +23,10 @@ mod training;
 
 use std::collections::BTreeMap;
 
-use pg_analyzer::{segment_words, Joining};
+use pg_analyzer::Joining;
 use unicode_normalization::UnicodeNormalization;
+
+use crate::text_policy::segment::segment_words_with_policy;
 
 pub use document::{MorphemeStats, Totals, SCHEMA, SCHEMA_VERSION, SPLIT_SCALE};
 pub use live::{
@@ -98,6 +100,7 @@ fn count_texts_limited<R: std::io::BufRead>(
     let (_, profile) = session
         .segmentation_profile(None)
         .map_err(|error| CountError::Inventory(error.message))?;
+    let policy = session.text_policy();
     let mut words: BTreeMap<String, count::Occurrences> = BTreeMap::new();
     let mut count = 0u64;
     for (index, mut text) in texts.into_iter().enumerate() {
@@ -111,7 +114,9 @@ fn count_texts_limited<R: std::io::BufRead>(
                 Ok(_) => {}
                 Err(error) => return Err(CountError::Read { text: index, error }),
             }
-            for occurrence in segment_words(&line, profile, Joining::Joiners) {
+            for occurrence in
+                segment_words_with_policy(&line, profile, Joining::Joiners, &policy.effective)
+            {
                 let word: String = occurrence.text.nfc().collect();
                 if here.len() >= limit && !here.contains_key(&word) {
                     return Err(CountError::TooManyTypes { text: index, limit });

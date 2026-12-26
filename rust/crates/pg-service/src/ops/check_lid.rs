@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use pg_analyzer::intake::PreparedToken;
-use pg_analyzer::{segment_words, Joining, NgramProfile, SegmentationProfile, MIN_NGRAM_CHARS};
+use pg_analyzer::{Joining, NgramProfile, SegmentationProfile, MIN_NGRAM_CHARS};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
@@ -17,7 +17,8 @@ use crate::bounds::Bounds;
 use crate::envelope::{ErrorBody, ErrorCode};
 use crate::non_word_rules::match_non_word;
 use crate::session::{Session, SpellingSource};
-use crate::text_policy::TextPolicySnapshot;
+use crate::text_policy::segment::segment_words_with_policy;
+use crate::text_policy::{EffectiveTextPolicy, TextPolicySnapshot};
 use crate::verdict::{
     effective_case_eval, judge_dictionary_with_case_eval, judge_marked_with_case_eval,
     judge_with_marks, prepare_policy_word, rejected, Judged, Status, Verdicts,
@@ -232,6 +233,7 @@ fn profile_for_languages<'a>(
 pub(super) fn prepare_text_words<'a>(
     session: &Session,
     request: &'a CheckRequest,
+    policy: &EffectiveTextPolicy,
 ) -> Result<Vec<PreparedWord<'a>>, ErrorBody> {
     let text = request.text.as_deref().unwrap_or_default();
     let index = Utf16Index::new(text);
@@ -321,7 +323,7 @@ pub(super) fn prepare_text_words<'a>(
             profile_for_languages(session, profile_langs)?
         };
 
-        for occ in segment_words(&text[byte_from..byte_to], profile, joining) {
+        for occ in segment_words_with_policy(&text[byte_from..byte_to], profile, joining, policy) {
             let w_u16_start = u16_base + occ.utf16[0];
             let w_u16_end = u16_base + occ.utf16[1];
             let w_byte_start = byte_from + occ.utf8[0];

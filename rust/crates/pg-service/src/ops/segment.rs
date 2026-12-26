@@ -1,7 +1,7 @@
 //! `segment`: which characters form words, which join them, and where the words of a text are. Wire shape and the
 //! offset rules: `docs/formats/serve-protocol.md`, "Op `segment`".
 
-use pg_analyzer::{is_word_forming, joins_words, scan_runs, segment_words, Joining, HYPHENS};
+use pg_analyzer::{is_word_forming, joins_words, Joining, HYPHENS};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -319,12 +319,12 @@ fn words(
         };
         floor = end;
         let (lang, profile) = session.segmentation_profile(span.lang.as_deref())?;
-        let policy_seg = &bounds.text_policy().effective.segmentation;
-        let words = if policy_seg.joiners.is_empty() {
-            segment_words(&text[from..to], profile, joining)
-        } else {
-            segment_words_with_policy(&text[from..to], profile, joining, policy_seg)
-        };
+        let words = crate::text_policy::segment::segment_words_with_policy(
+            &text[from..to],
+            profile,
+            joining,
+            &bounds.text_policy().effective,
+        );
         for word in words {
             if out.len() % 1024 == 1023 {
                 stop_reason = bounds.stop_now(out.len());
@@ -347,23 +347,4 @@ fn words(
         words: Some(out),
         stop_reason,
     })
-}
-
-fn segment_words_with_policy(
-    text: &str,
-    profile: &pg_analyzer::SegmentationProfile,
-    joining: Joining,
-    policy: &crate::text_policy::SegmentationPolicy,
-) -> Vec<pg_analyzer::Occurrence> {
-    let chars: Vec<char> = text.chars().collect();
-    let base: Vec<bool> = chars.iter().map(|&c| is_word_forming(profile, c)).collect();
-    let mut forming = base.clone();
-    if joining != Joining::None {
-        for i in 1..chars.len().saturating_sub(1) {
-            if !forming[i] && base[i - 1] && base[i + 1] && policy.has_joiner(chars[i]) {
-                forming[i] = true;
-            }
-        }
-    }
-    scan_runs(text, &forming, joining)
 }
