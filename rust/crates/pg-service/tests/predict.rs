@@ -2328,4 +2328,145 @@ fn preferred_frames_do_not_evict_attested_or_doc_words_and_keep_tail_quota() {
         stems[..20].to_vec(),
         "without preferredFrames, all 20 slots must go to seen words: {np_cands:?}"
     );
+
+    // preferredClasses alone must not evict open-doc words either.
+    let pref_cls = ask(
+        &doc_session,
+        "predict",
+        json!({
+            "prefix": "k",
+            "documentId": "d-only",
+            "maxCandidates": 20,
+            "maxStems": 32,
+            "maxSynthesized": 64,
+            "preferredClasses": [stem_class]
+        }),
+    );
+    assert_eq!(pref_cls["type"], "result", "{pref_cls}");
+    assert_eq!(
+        pref_cls["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["word"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        stems[..20].to_vec(),
+        "preferredClasses must not evict seen words: {pref_cls}"
+    );
+
+    // maxCandidates < 4 disables tail reservation so all 3 slots stay seen.
+    let small_cap = ask(
+        &doc_session,
+        "predict",
+        json!({
+            "prefix": "k",
+            "documentId": "d-only",
+            "maxCandidates": 3,
+            "maxStems": 32,
+            "maxSynthesized": 64,
+            "preferredFrames": [{"stemClass": stem_class, "affixIds": ["mrDu", "mrLoc"]}]
+        }),
+    );
+    assert_eq!(small_cap["type"], "result", "{small_cap}");
+    assert_eq!(
+        small_cap["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["word"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        stems[..3].to_vec(),
+        "maxCandidates < 4 must not reserve tail slots: {small_cap}"
+    );
+
+    // Single-root mode keeps full maxCandidates without tail-cap truncation.
+    let single_root = ask(
+        &doc_session,
+        "predict",
+        json!({
+            "root": {"entryGuid": "e_0"},
+            "maxCandidates": 4,
+            "maxSynthesized": 16,
+            "preferredFrames": [{"stemClass": stem_class, "affixIds": ["mrDu", "mrLoc"]}]
+        }),
+    );
+    assert_eq!(single_root["type"], "result", "{single_root}");
+    let sr_cands = single_root["candidates"].as_array().unwrap();
+    assert_eq!(sr_cands.len(), 4, "{sr_cands:?}");
+    assert_eq!(sr_cands[0]["word"], "kalakata", "{sr_cands:?}");
+    for c in sr_cands {
+        assert_eq!(c["root"]["entryGuid"], "e_0", "{c}");
+    }
+
+    // Sub-case C: cold vs warm VerdictCache parity when a count-1 seen word matches preferredFrames.
+    let parity_session = open_xml(&xml);
+    let p_stats = count_texts(
+        &parity_session,
+        [std::io::Cursor::new("kalalar kalakata")],
+        1,
+    )
+    .unwrap();
+    let p_wc = SurfaceWordCounts::from_entries([("kalalar", 500u32), ("kalakata", 1u32)]);
+    let p_blob = encode_pack_morpheme_stats_with_words(
+        &p_stats,
+        None,
+        None,
+        None,
+        None,
+        Some(&p_wc.to_sorted_pairs()),
+    )
+    .unwrap();
+    let p_decoded = decode_pack_morpheme_stats(&p_blob, 4 * 1024 * 1024).unwrap();
+    let p_training = Training::load(&parity_session, &p_decoded.stats)
+        .unwrap()
+        .with_word_counts(Arc::new(
+            SurfaceWordCounts::from_sorted_pairs(&p_decoded.word_counts.unwrap()).unwrap(),
+        ));
+    parity_session.replace_training_of(0, Some(p_training));
+
+    let cold = ask(
+        &parity_session,
+        "predict",
+        json!({
+            "prefix": "kal",
+            "maxCandidates": 20,
+            "includeMetadata": true,
+            "preferredFrames": [{"stemClass": stem_class, "affixIds": ["mrDu", "mrLoc"]}]
+        }),
+    );
+    assert_eq!(cold["type"], "result", "{cold}");
+    let cold_cands = cold["candidates"].as_array().unwrap();
+    assert_eq!(
+        cold_cands[0]["word"], "kalalar",
+        "count-500 non-preferred seen word must stay ahead of count-1 preferred seen word on cold run: {cold_cands:?}"
+    );
+    assert_eq!(cold_cands[1]["word"], "kalakata", "{cold_cands:?}");
+    assert!(
+        cold_cands[0]["costUnits"].as_u64().unwrap() < cold_cands[1]["costUnits"].as_u64().unwrap(),
+        "cold costUnits must not invert seen words: {cold_cands:?}"
+    );
+
+    // Warm VerdictCache run (PredictCache miss via maxCandidates: 10) must match cold order and costUnits.
+    let warm = ask(
+        &parity_session,
+        "predict",
+        json!({
+            "prefix": "kal",
+            "maxCandidates": 10,
+            "includeMetadata": true,
+            "preferredFrames": [{"stemClass": stem_class, "affixIds": ["mrDu", "mrLoc"]}]
+        }),
+    );
+    assert_eq!(warm["type"], "result", "{warm}");
+    let warm_cands = warm["candidates"].as_array().unwrap();
+    assert_eq!(warm_cands[0]["word"], "kalalar", "{warm_cands:?}");
+    assert_eq!(warm_cands[1]["word"], "kalakata", "{warm_cands:?}");
+    assert_eq!(
+        warm_cands[0]["costUnits"], cold_cands[0]["costUnits"],
+        "cold vs warm costUnits must match for kalalar"
+    );
+    assert_eq!(
+        warm_cands[1]["costUnits"], cold_cands[1]["costUnits"],
+        "cold vs warm costUnits must match for kalakata"
+    );
 }

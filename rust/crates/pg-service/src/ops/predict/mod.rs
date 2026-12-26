@@ -57,8 +57,10 @@ pub use types::{
 const BASE_MODEL_COST_UNITS: u64 = 10 * UNIT;
 /// Base penalty added to edit-1 candidates so exact/prefix (`edits == 0`) candidates always rank first.
 const EDIT_1_PENALTY_UNITS: u64 = 5 * UNIT;
-/// Tie-breaker boost for unseen `preferredFrames` candidates; smaller than a count-1 open-doc bonus (`~0.022 * UNIT`).
+/// Tie-breaker boost for unseen `preferredFrames` candidates; combined with `preferredClasses`, smaller than a count-1 open-doc bonus (`~0.022 * UNIT`).
 const PREFERRED_FRAME_DISCOUNT_UNITS: u64 = UNIT / 100;
+/// Tie-breaker boost for unseen `preferredClasses` candidates (`0.005 * UNIT`).
+const PREFERRED_CLASS_DISCOUNT_UNITS: u64 = UNIT / 200;
 /// Slight cost discount for exact prefix matches vs strict extensions.
 const EXACT_MATCH_DISCOUNT_UNITS: u64 = UNIT / 2;
 
@@ -259,6 +261,16 @@ struct MergedCandidate {
 impl MergedCandidate {
     fn is_seen(&self) -> bool {
         self.source == PredictSource::Attested || self.training_count > 0 || self.doc_count > 0
+    }
+
+    fn rank_bucket(&self) -> u8 {
+        if self.is_seen() {
+            0
+        } else if self.is_preferred {
+            1
+        } else {
+            2
+        }
     }
 
     fn push_reading(
@@ -1158,7 +1170,9 @@ pub(crate) fn run_slot(
                         }
                     }
                 };
-                let (tr_cnt, doc_cnt) = if request.include_metadata || !preferred_frames.is_empty()
+                let (tr_cnt, doc_cnt) = if request.include_metadata
+                    || !preferred_frames.is_empty()
+                    || !preferred_map.is_empty()
                 {
                     (
                         signals.attested_word_count_folded(&word, turkish),
@@ -1174,14 +1188,16 @@ pub(crate) fn run_slot(
                     } else {
                         0
                     });
-                if is_preferred && tr_cnt == 0 && doc_cnt == 0 {
-                    model_cost = model_cost.saturating_sub(PREFERRED_FRAME_DISCOUNT_UNITS);
+                if tr_cnt == 0 && doc_cnt == 0 {
+                    if is_preferred {
+                        model_cost = model_cost.saturating_sub(PREFERRED_FRAME_DISCOUNT_UNITS);
+                    }
+                    if stem.preferred_rank() != usize::MAX {
+                        model_cost = model_cost.saturating_sub(PREFERRED_CLASS_DISCOUNT_UNITS);
+                    }
                 }
                 if kind == PredictKind::Exact {
                     model_cost = model_cost.saturating_sub(EXACT_MATCH_DISCOUNT_UNITS);
-                }
-                if stem.preferred_rank() != usize::MAX {
-                    model_cost = model_cost.saturating_sub(UNIT);
                 }
                 let cost_units = scorer.score_predict(
                     &PredictFeatures {
@@ -1358,8 +1374,7 @@ pub(crate) fn run_slot(
                 if reserve_preferred {
                     a.edits
                         .cmp(&b.edits)
-                        .then_with(|| (!a.is_seen()).cmp(&!b.is_seen()))
-                        .then_with(|| (!a.is_preferred).cmp(&!b.is_preferred))
+                        .then_with(|| a.rank_bucket().cmp(&b.rank_bucket()))
                         .then_with(|| a.cost_units.cmp(&b.cost_units))
                         .then_with(|| a.word.cmp(&b.word))
                 } else {
