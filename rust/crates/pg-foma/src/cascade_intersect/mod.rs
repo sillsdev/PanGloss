@@ -33,3 +33,5 @@ pub use refusal::{check_all, BuildError, Refusal};
 mod affixed_nh_tests;
 #[cfg(test)]
 mod pass_tests;
+#[cfg(test)]
+mod zone_redup_tests;

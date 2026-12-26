@@ -67,6 +67,40 @@ pub enum Piece {
     /// many non-boundary units, boundaries anywhere; any string when `None` or above
     /// [`MAX_FREE_BOUND`]. The bound is the longest the part's pattern can match.
     Free(FreeBound),
+    /// A [`Piece::Free`] copy resolved against its LHS part's natural-class / segment token sets.
+    Constrained(CopySpec),
+}
+
+/// One segment position inside a bounded reduplication copy.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CopyStep {
+    /// Whether a segment must be emitted at this position (`false` when optional or nullable).
+    pub required: bool,
+    /// Allowed non-boundary token ids (sorted, deduped); `None` allows any non-boundary unit.
+    pub tokens: Option<Vec<u32>>,
+}
+
+/// Resolved token-set constraint for a reduplication free copy.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum CopySpec {
+    /// Bounded sequence of per-position token steps (`steps.len() <= MAX_FREE_BOUND`).
+    Bounded(Vec<CopyStep>),
+    /// Unbounded or widened copy: at least `min` segments drawn from `tokens` (`None` = any unit).
+    Unbounded { min: u32, tokens: Option<Vec<u32>> },
+}
+
+/// What one [`PatternNode`] can emit as a non-boundary token inside a reduplication free copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CopyNodeTokens {
+    /// Matches no non-boundary token (anchor or boundary literal).
+    Empty,
+    /// Matches one non-boundary token from `tokens` (sorted, deduped), or empty if `may_be_boundary`.
+    Set {
+        tokens: Vec<u32>,
+        may_be_boundary: bool,
+    },
+    /// Matches any non-boundary unit.
+    Any,
 }
 
 /// How many non-boundary units a free copy writes: at least `min`, at most `max` (any number when
@@ -82,8 +116,9 @@ pub struct FreeBound {
 /// Its right-hand side holds the input parts `0 .. n-1` copied in order and adjacent (the
 /// faithful copy: the whole input, as for an edge allomorph) with inserts and further copies
 /// of parts around that run. Each further copy is HC's copy of a part of the input, so it is a
-/// string of at most the part's length bound over the unit alphabet: a superset, and a regular
-/// one, of every copy HC can write. `pre` is written before the input and `suf` after it.
+/// string within the part's length bound over its allowed token sets (or the unit alphabet when
+/// unresolved): a superset, and a regular one, of every copy HC can write. `pre` is written before
+/// the input and `suf` after it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RedupEdges {
     pub pre: Vec<Piece>,
@@ -91,7 +126,7 @@ pub struct RedupEdges {
 }
 
 /// The most tokens a bounded free copy writes before it widens to any length.
-pub const MAX_FREE_BOUND: u32 = 4;
+pub const MAX_FREE_BOUND: u32 = 6;
 
 /// The most shape nodes a pattern matches (an upper bound on its non-boundary tokens); `None` if unbounded.
 fn pattern_max_len(nodes: &[PatternNode]) -> Option<u32> {
@@ -126,28 +161,28 @@ fn pattern_min_len(nodes: &[PatternNode]) -> u32 {
     total
 }
 
-/// `Some` when parts `0 .. n-1` appear as one adjacent run on the right and some further copy exists.
-fn redup_shape(a: &AffixAllomorphDef) -> Option<RedupEdges> {
+enum RedupItem {
+    Tok(Vec<u32>),
+    Part(usize),
+}
+
+fn redup_items(a: &AffixAllomorphDef) -> Option<(Vec<RedupItem>, Vec<RedupItem>)> {
     let n = a.lhs.len();
-    // `items[i]` is the part a copy refers to (`Some`) or an insert (`None`), parallel to `pieces`.
+    // `items[i]` is the part a copy refers to (`Some`) or an insert (`None`), parallel to `raw`.
     let mut items: Vec<Option<u16>> = Vec::new();
-    let mut pieces: Vec<Piece> = Vec::new();
+    let mut raw: Vec<RedupItem> = Vec::new();
     for action in &a.rhs {
         match action {
             OutputAction::InsertSegments { shape, .. } => {
                 let t = insert_tokens(shape);
                 if !t.is_empty() {
                     items.push(None);
-                    pieces.push(Piece::Tok(t));
+                    raw.push(RedupItem::Tok(t));
                 }
             }
             OutputAction::Copy(PartRef::Input(k)) if usize::from(*k) < n => {
                 items.push(Some(*k));
-                let nodes = &a.lhs[usize::from(*k)].nodes;
-                pieces.push(Piece::Free(FreeBound {
-                    min: pattern_min_len(nodes),
-                    max: pattern_max_len(nodes),
-                }));
+                raw.push(RedupItem::Part(usize::from(*k)));
             }
             _ => return None,
         }
@@ -157,13 +192,209 @@ fn redup_shape(a: &AffixAllomorphDef) -> Option<RedupEdges> {
     }
     let start = (0..=items.len().checked_sub(n)?)
         .find(|&s| (0..n).all(|j| items[s + j] == Some(j as u16)))?;
-    let pre = pieces[..start].to_vec();
-    let suf = pieces[start + n..].to_vec();
-    if pre.iter().chain(&suf).all(|p| matches!(p, Piece::Tok(_))) {
+    let mut pre = raw;
+    let tail = pre.split_off(start);
+    let suf: Vec<RedupItem> = tail.into_iter().skip(n).collect();
+    if pre
+        .iter()
+        .chain(&suf)
+        .all(|p| matches!(p, RedupItem::Tok(_)))
+    {
         // No further copy: an edge shape (or an infix), not reduplication.
         return None;
     }
-    Some(RedupEdges { pre, suf })
+    Some((pre, suf))
+}
+
+/// `Some` when parts `0 .. n-1` appear as one adjacent run on the right and some further copy exists.
+fn redup_shape(a: &AffixAllomorphDef) -> Option<RedupEdges> {
+    let (pre, suf) = redup_items(a)?;
+    let map = |items: Vec<RedupItem>| -> Vec<Piece> {
+        items
+            .into_iter()
+            .map(|item| match item {
+                RedupItem::Tok(t) => Piece::Tok(t),
+                RedupItem::Part(k) => {
+                    let nodes = &a.lhs[k].nodes;
+                    Piece::Free(FreeBound {
+                        min: pattern_min_len(nodes),
+                        max: pattern_max_len(nodes),
+                    })
+                }
+            })
+            .collect()
+    };
+    Some(RedupEdges {
+        pre: map(pre),
+        suf: map(suf),
+    })
+}
+
+fn expand_copy_steps(
+    nodes: &[PatternNode],
+    required: bool,
+    resolve: &impl Fn(&PatternNode) -> CopyNodeTokens,
+    out: &mut Vec<CopyStep>,
+) -> bool {
+    for n in nodes {
+        match n {
+            PatternNode::Anchor(_) => {}
+            PatternNode::Context(_) | PatternNode::CharDef(_) => match resolve(n) {
+                CopyNodeTokens::Empty => {}
+                CopyNodeTokens::Set {
+                    tokens,
+                    may_be_boundary,
+                } => {
+                    if tokens.is_empty() && may_be_boundary {
+                        continue;
+                    }
+                    if out.len() >= MAX_FREE_BOUND as usize {
+                        return false;
+                    }
+                    out.push(CopyStep {
+                        required: required && !may_be_boundary,
+                        tokens: Some(tokens),
+                    });
+                }
+                CopyNodeTokens::Any => {
+                    if out.len() >= MAX_FREE_BOUND as usize {
+                        return false;
+                    }
+                    out.push(CopyStep {
+                        required,
+                        tokens: None,
+                    });
+                }
+            },
+            PatternNode::Segments { shape, .. } => {
+                for (_, _, cd, _) in shape.shape.interior() {
+                    let node = PatternNode::CharDef(pg_grammar::chardef::CharDefId(cd));
+                    if !expand_copy_steps(&[node], required, resolve, out) {
+                        return false;
+                    }
+                }
+            }
+            PatternNode::Quantifier { min, max, children } => {
+                if children.is_empty() {
+                    continue;
+                }
+                let Some(max) = *max else {
+                    return false;
+                };
+                let max = max.max(*min);
+                for rep in 0..max {
+                    let before = out.len();
+                    let rep_req = required && rep < *min;
+                    if !expand_copy_steps(children, rep_req, resolve, out) {
+                        return false;
+                    }
+                    if out.len() == before {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+fn union_copy_tokens(
+    nodes: &[PatternNode],
+    resolve: &impl Fn(&PatternNode) -> CopyNodeTokens,
+    acc: &mut Option<BTreeSet<u32>>,
+) {
+    for n in nodes {
+        if acc.is_none() {
+            return;
+        }
+        match n {
+            PatternNode::Anchor(_) => {}
+            PatternNode::Context(_) | PatternNode::CharDef(_) => match resolve(n) {
+                CopyNodeTokens::Empty => {}
+                CopyNodeTokens::Set { tokens, .. } => {
+                    if let Some(set) = acc.as_mut() {
+                        set.extend(tokens);
+                    }
+                }
+                CopyNodeTokens::Any => {
+                    *acc = None;
+                }
+            },
+            PatternNode::Segments { shape, .. } => {
+                for (_, _, cd, _) in shape.shape.interior() {
+                    let node = PatternNode::CharDef(pg_grammar::chardef::CharDefId(cd));
+                    union_copy_tokens(&[node], resolve, acc);
+                }
+            }
+            PatternNode::Quantifier { children, .. } => {
+                union_copy_tokens(children, resolve, acc);
+            }
+        }
+    }
+}
+
+fn resolved_min_len(
+    nodes: &[PatternNode],
+    resolve: &impl Fn(&PatternNode) -> CopyNodeTokens,
+) -> u32 {
+    let mut total = 0u32;
+    for n in nodes {
+        let one = match n {
+            PatternNode::Context(_) => match resolve(n) {
+                CopyNodeTokens::Empty => 0,
+                CopyNodeTokens::Set {
+                    may_be_boundary: true,
+                    ..
+                } => 0,
+                CopyNodeTokens::Set {
+                    may_be_boundary: false,
+                    ..
+                }
+                | CopyNodeTokens::Any => 1,
+            },
+            PatternNode::CharDef(_) | PatternNode::Segments { .. } | PatternNode::Anchor(_) => 0,
+            PatternNode::Quantifier { min, children, .. } => {
+                min.saturating_mul(resolved_min_len(children, resolve))
+            }
+        };
+        total = total.saturating_add(one);
+    }
+    total
+}
+
+/// Resolves a reduplicating allomorph's free copies against its LHS parts' allowed token sets.
+pub fn resolve_redup(
+    a: &AffixAllomorphDef,
+    resolve: impl Fn(&PatternNode) -> CopyNodeTokens,
+) -> Option<RedupEdges> {
+    let (pre, suf) = redup_items(a)?;
+    let map = |items: Vec<RedupItem>| -> Vec<Piece> {
+        items
+            .into_iter()
+            .map(|item| match item {
+                RedupItem::Tok(t) => Piece::Tok(t),
+                RedupItem::Part(k) => {
+                    let nodes = &a.lhs[k].nodes;
+                    let mut steps = Vec::new();
+                    let spec = if expand_copy_steps(nodes, true, &resolve, &mut steps) {
+                        CopySpec::Bounded(steps)
+                    } else {
+                        let mut acc = Some(BTreeSet::new());
+                        union_copy_tokens(nodes, &resolve, &mut acc);
+                        CopySpec::Unbounded {
+                            min: resolved_min_len(nodes, &resolve).min(MAX_FREE_BOUND),
+                            tokens: acc.map(|s| s.into_iter().collect()),
+                        }
+                    };
+                    Piece::Constrained(spec)
+                }
+            })
+            .collect()
+    };
+    Some(RedupEdges {
+        pre: map(pre),
+        suf: map(suf),
+    })
 }
 
 pub(super) fn insert_tokens(shape: &SegmentedText) -> Vec<u32> {
@@ -359,8 +590,8 @@ struct SArc {
 
 #[derive(Default)]
 struct Skel {
-    /// Free copies already built, by `(exit, bound)`: any source may enter the one chain.
-    copies: std::collections::HashMap<(usize, FreeBound), usize>,
+    /// Copies already built, by `(exit, spec)`: any source may enter the one chain.
+    copies: std::collections::HashMap<(usize, CopySpec), usize>,
     finals: Vec<bool>,
     arcs: Vec<SArc>,
     eps: Vec<(usize, usize)>,
@@ -415,6 +646,9 @@ impl Skel {
             match p {
                 Piece::Tok(t) => self.path_untagged(cur, next, t),
                 Piece::Free(bound) => self.free_copy(cur, next, *bound, units, boundaries),
+                Piece::Constrained(spec) => {
+                    self.constrained_copy(cur, next, spec, units, boundaries)
+                }
             }
             cur = next;
         }
@@ -432,7 +666,30 @@ impl Skel {
         // A bound beyond the cap widens to unbounded; a minimum beyond it is lowered (a superset).
         let max = bound.max.filter(|&b| b <= MAX_FREE_BOUND);
         let min = bound.min.min(max.unwrap_or(MAX_FREE_BOUND));
-        let key = (to, FreeBound { min, max });
+        let spec = match max {
+            Some(m) => CopySpec::Bounded(
+                (0..m)
+                    .map(|step| CopyStep {
+                        required: step < min,
+                        tokens: None,
+                    })
+                    .collect(),
+            ),
+            None => CopySpec::Unbounded { min, tokens: None },
+        };
+        self.constrained_copy(from, to, &spec, units, boundaries);
+    }
+
+    /// A copy from `from` to `to` constrained by `spec` (boundaries may appear anywhere).
+    fn constrained_copy(
+        &mut self,
+        from: usize,
+        to: usize,
+        spec: &CopySpec,
+        units: &[u32],
+        boundaries: &[u32],
+    ) {
+        let key = (to, spec.clone());
         if let Some(&g0) = self.copies.get(&key) {
             self.eps.push((from, g0));
             return;
@@ -440,25 +697,53 @@ impl Skel {
         let g0 = self.state(false);
         self.copies.insert(key, g0);
         self.eps.push((from, g0));
-        let steps = max.unwrap_or(min);
         let mut cur = g0;
-        for step in 0..=steps {
-            for &t in boundaries {
-                self.arc(cur, Input::Eps, Output::Tok(t), cur, &[]);
-            }
-            if step >= min {
+        match spec {
+            CopySpec::Bounded(steps) => {
+                for step in steps {
+                    for &t in boundaries {
+                        self.arc(cur, Input::Eps, Output::Tok(t), cur, &[]);
+                    }
+                    let next = self.state(false);
+                    if !step.required {
+                        self.eps.push((cur, next));
+                    }
+                    let emit = step.tokens.as_deref().unwrap_or(units);
+                    for &t in emit {
+                        if !boundaries.contains(&t) {
+                            self.arc(cur, Input::Eps, Output::Tok(t), next, &[]);
+                        }
+                    }
+                    cur = next;
+                }
+                for &t in boundaries {
+                    self.arc(cur, Input::Eps, Output::Tok(t), cur, &[]);
+                }
                 self.eps.push((cur, to));
             }
-            if step < steps {
-                let next = self.state(false);
-                for &t in units.iter().filter(|t| !boundaries.contains(t)) {
-                    self.arc(cur, Input::Eps, Output::Tok(t), next, &[]);
-                }
-                cur = next;
-            } else if max.is_none() {
-                // The last step of an unbounded copy loops on any unit.
-                for &t in units.iter().filter(|t| !boundaries.contains(t)) {
-                    self.arc(cur, Input::Eps, Output::Tok(t), cur, &[]);
+            CopySpec::Unbounded { min, tokens } => {
+                let min = (*min).min(MAX_FREE_BOUND);
+                let emit = tokens.as_deref().unwrap_or(units);
+                for step in 0..=min {
+                    for &t in boundaries {
+                        self.arc(cur, Input::Eps, Output::Tok(t), cur, &[]);
+                    }
+                    if step == min {
+                        for &t in emit {
+                            if !boundaries.contains(&t) {
+                                self.arc(cur, Input::Eps, Output::Tok(t), cur, &[]);
+                            }
+                        }
+                        self.eps.push((cur, to));
+                    } else {
+                        let next = self.state(false);
+                        for &t in emit {
+                            if !boundaries.contains(&t) {
+                                self.arc(cur, Input::Eps, Output::Tok(t), next, &[]);
+                            }
+                        }
+                        cur = next;
+                    }
                 }
             }
         }
@@ -548,6 +833,9 @@ impl Skel {
             match p {
                 Piece::Tok(t) => self.path_opt_skip(cur, next, t, None, boundaries),
                 Piece::Free(bound) => self.free_copy(cur, next, *bound, units, boundaries),
+                Piece::Constrained(spec) => {
+                    self.constrained_copy(cur, next, spec, units, boundaries)
+                }
             }
             cur = next;
         }
@@ -609,6 +897,12 @@ fn affixed_extra_states(aff: Option<&AffixedNh>) -> usize {
                 )
                 .unwrap_or(MAX_FREE_BOUND as usize)
                 .saturating_add(2),
+                Piece::Constrained(CopySpec::Bounded(steps)) => steps.len().saturating_add(2),
+                Piece::Constrained(CopySpec::Unbounded { min, .. }) => {
+                    usize::try_from((*min).min(MAX_FREE_BOUND))
+                        .unwrap_or(MAX_FREE_BOUND as usize)
+                        .saturating_add(2)
+                }
             })
             .sum::<usize>()
             .saturating_add(redups.len())

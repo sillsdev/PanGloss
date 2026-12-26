@@ -25,8 +25,8 @@ use super::repr::build_repr;
 use super::schedule::{build_h, HRule};
 use super::spell::{spell_table, Spelling};
 use super::zone::{
-    build_pass_zone, build_zone, classify, stage_is_vacuous, AffixedNh, AlloShape, Alt, NhBlock,
-    PassSlot, PassTemplate, Position, ZoneKind,
+    build_pass_zone, build_zone, classify, resolve_redup, stage_is_vacuous, AffixedNh, AlloShape,
+    Alt, NhBlock, PassSlot, PassTemplate, Position, ZoneKind,
 };
 
 type AffixedNhMap = std::collections::HashMap<NonHeadKey, Arc<AffixedNh>>;
@@ -124,6 +124,7 @@ fn build_affixed_nh(
     id: MRuleId,
     c: &pg_grammar::model::CompoundingRuleDef,
     units: &Arc<[u32]>,
+    ctx: Option<&RecipeCtx>,
 ) -> Result<Option<Arc<AffixedNh>>, BuildError> {
     if !c.inflect_before_compounding && !c.derive_before_compounding {
         return Ok(None);
@@ -154,6 +155,9 @@ fn build_affixed_nh(
                     }
                 }
                 AlloShape::Redup(r) => {
+                    let r = ctx
+                        .and_then(|c| resolve_redup(a, |n| c.copy_node_tokens(n, units)))
+                        .unwrap_or(r);
                     if !r.pre.is_empty() {
                         pre_redups.push((aff_id, r.pre));
                     }
@@ -188,12 +192,13 @@ fn rule_alts(
     units: &Arc<[u32]>,
     nh_sets: &NonHeadSets,
     affixed_nhs: &mut AffixedNhMap,
+    ctx: Option<&RecipeCtx>,
 ) -> Result<(Vec<Alt>, u32), BuildError> {
     if let MorphRuleDef::Compounding(c) = &g.mrules[id.0 as usize] {
         let affixed = if let Some(cached) = affixed_nhs.get(&(stratum, id)) {
             Some(Arc::clone(cached))
         } else {
-            let built = build_affixed_nh(g, stratum, id, c, units)?;
+            let built = build_affixed_nh(g, stratum, id, c, units, ctx)?;
             if let Some(ref a) = built {
                 affixed_nhs.insert((stratum, id), Arc::clone(a));
             }
@@ -247,7 +252,12 @@ fn rule_alts(
     for (k, a) in allomorphs.iter().enumerate() {
         let (pre, suf, redup) = match classify(a) {
             AlloShape::Edge { pre, suf } => (pre, suf, None),
-            AlloShape::Redup(r) => (Vec::new(), Vec::new(), Some((r, units.clone()))),
+            AlloShape::Redup(r) => {
+                let r = ctx
+                    .and_then(|c| resolve_redup(a, |n| c.copy_node_tokens(n, units)))
+                    .unwrap_or(r);
+                (Vec::new(), Vec::new(), Some((r, units.clone())))
+            }
             // Interior allomorphs belong to the rule's H layers.
             AlloShape::Interior(_) => continue,
         };
@@ -271,8 +281,9 @@ fn redup_alts(
     units: &Arc<[u32]>,
     nh_sets: &NonHeadSets,
     affixed_nhs: &mut AffixedNhMap,
+    ctx: &RecipeCtx,
 ) -> Result<(Vec<Alt>, u32), BuildError> {
-    let (alts, bound) = rule_alts(g, stratum, id, units, nh_sets, affixed_nhs)?;
+    let (alts, bound) = rule_alts(g, stratum, id, units, nh_sets, affixed_nhs, Some(ctx))?;
     Ok((
         alts.into_iter().filter(|a| a.redup.is_some()).collect(),
         bound,
@@ -444,7 +455,7 @@ pub fn template_stage_need_metered(
                 NonHeadSets::new()
             }
         });
-        let Ok(Some(pt)) = pass_templates_of(g, si, st, &units, nh_sets) else {
+        let Ok(Some(pt)) = pass_templates_of(g, si, st, &units, nh_sets, None) else {
             continue;
         };
         match stage_is_vacuous_in(g, (si, st), &pt, &units, nh_sets, false, meter) {
@@ -642,7 +653,8 @@ fn build_cascade_inner(
                         }
                         acct.linear_interior_rules.insert(id);
                         let bound = rule_bound(g, id)? as usize;
-                        let (alts, _) = redup_alts(g, si, id, units, &nh_sets, &mut affixed_nhs)?;
+                        let (alts, _) =
+                            redup_alts(g, si, id, units, &nh_sets, &mut affixed_nhs, &ctx)?;
                         let per_copy = if alts.is_empty() { 1 } else { 2 };
                         if over_layer_limit(st.layers.len() + bound * per_copy) {
                             return Err(too_many_layers(st.layers.len() + bound * per_copy + 2));
@@ -676,7 +688,7 @@ fn build_cascade_inner(
                         }
                     } else {
                         let (alts, max_apps) =
-                            rule_alts(g, si, id, units, &nh_sets, &mut affixed_nhs)?;
+                            rule_alts(g, si, id, units, &nh_sets, &mut affixed_nhs, Some(&ctx))?;
                         run.push(Position::new(max_apps, alts));
                     }
                 }
@@ -713,7 +725,7 @@ fn build_cascade_inner(
                         let mut redups = Vec::new();
                         for &id in rules {
                             redups.extend(
-                                redup_alts(g, si, id, units, &nh_sets, &mut affixed_nhs)?.0,
+                                redup_alts(g, si, id, units, &nh_sets, &mut affixed_nhs, &ctx)?.0,
                             );
                         }
                         if !redups.is_empty() {
@@ -722,7 +734,18 @@ fn build_cascade_inner(
                     } else {
                         let mut alts = Vec::new();
                         for &id in rules {
-                            alts.extend(rule_alts(g, si, id, units, &nh_sets, &mut affixed_nhs)?.0);
+                            alts.extend(
+                                rule_alts(
+                                    g,
+                                    si,
+                                    id,
+                                    units,
+                                    &nh_sets,
+                                    &mut affixed_nhs,
+                                    Some(&ctx),
+                                )?
+                                .0,
+                            );
                         }
                         run.push(Position::new(1, alts));
                     }
@@ -735,7 +758,7 @@ fn build_cascade_inner(
                 let mut roles: Vec<MRuleId> = stratum.mrules.clone();
                 let pass_templates = match stage {
                     Some(_) if !stratum.templates.is_empty() => {
-                        pass_templates_of(g, si, stratum, units, &nh_sets)?
+                        pass_templates_of(g, si, stratum, units, &nh_sets, Some(&ctx))?
                     }
                     _ => None,
                 };
@@ -760,7 +783,8 @@ fn build_cascade_inner(
                     roles.extend(slot_rules.iter().flatten().copied());
                 }
                 for &id in &roles {
-                    let (alts, max_apps) = rule_alts(g, si, id, units, &nh_sets, &mut affixed_nhs)?;
+                    let (alts, max_apps) =
+                        rule_alts(g, si, id, units, &nh_sets, &mut affixed_nhs, Some(&ctx))?;
                     positions.push(Position::new(max_apps, alts));
                     if rule_interior(g, id)? && !interior.contains(&id) {
                         interior.push(id);
@@ -1019,6 +1043,7 @@ fn pass_templates_of(
     stratum: &pg_grammar::model::StratumDef,
     units: &Arc<[u32]>,
     nh_sets: &NonHeadSets,
+    ctx: Option<&RecipeCtx>,
 ) -> Result<Option<Vec<(PassTemplate, usize)>>, BuildError> {
     let mut affixed_nhs = AffixedNhMap::new();
     for &id in &stratum.mrules {
@@ -1037,7 +1062,7 @@ fn pass_templates_of(
                 {
                     return Ok(None);
                 }
-                let (a, _) = rule_alts(g, si, id, units, nh_sets, &mut affixed_nhs)?;
+                let (a, _) = rule_alts(g, si, id, units, nh_sets, &mut affixed_nhs, ctx)?;
                 if a.iter()
                     .any(|x| x.redup.is_some() || x.nonhead.is_some() || !x.pre.is_empty())
                 {
@@ -1069,7 +1094,7 @@ fn stage_is_vacuous_in(
     let mut positions = Vec::new();
     let mut affixed_nhs = AffixedNhMap::new();
     for &id in &stratum.mrules {
-        let (alts, max_apps) = rule_alts(g, si, id, units, nh_sets, &mut affixed_nhs)?;
+        let (alts, max_apps) = rule_alts(g, si, id, units, nh_sets, &mut affixed_nhs, None)?;
         positions.push(Position::new(max_apps, alts));
     }
     let modelled = pass_model(g, si, &stratum.mrules, templates, required);
