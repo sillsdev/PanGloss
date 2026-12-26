@@ -47,7 +47,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | Group | Flags | Added | Callers | Level |
 |---|---|---|---|---|
 | batch caps | `--work-cap`, `--word-timeout-ms`, `--threads`, `--work-columns`, `--word-mem-cap-mib`, `--capture-cap-mib` | 0.9.0 to 0.2x | M | stable |
-| batch analyses | `--analyses`, `--morph-spans` (0.34.0), `--query-fields` (0.35.0), `--rules-fired` (0.38.0), `--analysis-facts` (next release), `--lexicon` (unreleased, #1545) | 0.10.0 | M for `--analyses` and `--rules-fired` (motif#830); `--analysis-facts`, `--lexicon`: linguistic-assistant morph LM (#1545); `--query-fields`: frozen | stable (`--query-fields` frozen); `--analysis-facts`, `--lexicon` experimental until the morph-LM schema is locked (#1545) |
+| batch analyses | `--analyses`, `--morph-spans` (0.34.0), `--query-fields` (0.35.0), `--rules-fired` (0.38.0), `--analysis-facts` (next release), `--lexicon` (unreleased, #1545), `--morph-occurrences` (unreleased, #1676, #1671) | 0.10.0 | M for `--analyses`, `--rules-fired` (motif#830) and `--morph-occurrences`; `--analysis-facts`, `--lexicon`: linguistic-assistant morph LM (#1545); `--query-fields`: frozen | stable (`--query-fields` frozen); `--analysis-facts`, `--lexicon` experimental until the morph-LM schema is locked (#1545) |
 | grammar digest | `--digest` (on `import`); `batch --analyses` writes one `GRAMMARDIGEST<tab><json>` stderr line ([grammar digest](#grammar-digest)) | next release | M (planned, motif#2091) | experimental |
 | batch stats | `--stats`, `--cache`, `--stats-manifest`, `--stats-profile`, `--stats-compact`, `--cache-pack` | 0.14.0+ | M (first three) | stable |
 | batch retire | `--retire`, `--retire-out` (`pangloss.retire` 2), `--without` | 0.35.0, 0.35.3 | none; supported (stable, future capability) | stable |
@@ -97,7 +97,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 
 | Op | Added | CLI twin | Callers | Level |
 |---|---|---|---|---|
-| `parse` (`traceDetails`, `ruleTrace`, `ruleCosts`, `analyses`, `morphSpans` unreleased, optional `casePolicy` / `form` unreleased (#1584), optional `unsegmentableAt` when `SKIPPED`; answered by `pg-service`) | 0.3.1 | `parse` | M | stable |
+| `parse` (`traceDetails`, `ruleTrace`, `ruleCosts`, `analyses`, `morphSpans` unreleased, `morphOccurrences` unreleased (#1676, #1671), optional `casePolicy` / `form` unreleased (#1584), optional `unsegmentableAt` when `SKIPPED`; answered by `pg-service`) | 0.3.1 | `parse` | M | stable |
 | `generate` (answered by `pg-service`; serve and `generate --requests --lexicon` take a `pgl_` `root.entryGuid` of an active supplied root, `msaGuid`/`formGuid` refused, `morphemes[]` stays grammar-only, unreleased, #1545) | 0.29.0 | `generate --request(s)` (`--requests --lexicon` for `pgl_` roots) | M | stable; `--out`, `target`/`cell`, `--trace-all`, `pgl_` root experimental |
 | `inventory` (answered by `pg-service`; `stemClasses` unreleased, #1080; `featureAbbreviations` unreleased, #1308; `grammarName` unreleased; `includeRootClasses` / `rootClasses` unreleased, #1545, caller linguistic-assistant morph LM) | 0.3.0 | none | M | stable; `includeRootClasses` / `rootClasses` experimental until the morph-LM schema is locked (#1545) |
 | `match` (`boundaryMarkers` 0.35.3; answered by `pg-service`) | 0.29.0 | none | M | stable |

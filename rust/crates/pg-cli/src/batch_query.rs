@@ -1,7 +1,7 @@
 //! `batch --analyses --query-fields`: reading count, stable morph signatures and a typed failure per row.
 
 use pg_grammar::model::Grammar;
-use pg_parse::parse_morph::{ParseMorph, ProjectedMorphs};
+use pg_parse::parse_morph::{ParseMorph, ParseMorphOccurrence, ProjectedMorphs};
 use pg_parse::WordAnalysis;
 use pg_stats::WorkCap;
 use serde::Serialize;
@@ -41,6 +41,8 @@ pub(crate) struct QueryReading {
     morph_spans: Option<Value>,
     #[serde(rename = "rulesFired", skip_serializing_if = "Option::is_none")]
     rules_fired: Option<Value>,
+    #[serde(rename = "morphOccurrences", skip_serializing_if = "Option::is_none")]
+    morph_occurrences: Option<Vec<ParseMorphOccurrence>>,
     signature: String,
 }
 
@@ -110,6 +112,7 @@ pub(crate) fn reading(
     grammar: &Grammar,
     morph_spans: Option<Value>,
     rules_fired: Option<Value>,
+    morph_occurrences: Option<Vec<ParseMorphOccurrence>>,
 ) -> QueryReading {
     let guessed = analysis.guessed_pattern.map(|pattern| pattern.morpheme_id);
     let mut morphs = Vec::with_capacity(projected.analysis.morphs.len());
@@ -148,6 +151,7 @@ pub(crate) fn reading(
         morphs,
         morph_spans,
         rules_fired,
+        morph_occurrences,
         signature,
     }
 }

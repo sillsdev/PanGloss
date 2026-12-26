@@ -264,6 +264,7 @@ fn run_batch_impl(
     let mut partials: u8 = 0;
     let mut morph_spans = false;
     let mut rules_fired = false;
+    let mut morph_occurrences = false;
     let mut retire_arg: Option<Vec<String>> = None;
     let mut retire_out_arg: Option<String> = None;
     let mut without_arg: Option<Vec<String>> = None;
@@ -310,6 +311,7 @@ fn run_batch_impl(
             }
             "--morph-spans" => morph_spans = true,
             "--rules-fired" => rules_fired = true,
+            "--morph-occurrences" => morph_occurrences = true,
             "--retire" => {
                 retire::merge_ids(&mut retire_arg, retire::parse_ids(value(), "--retire")?);
             }
@@ -430,6 +432,9 @@ fn run_batch_impl(
     }
     if rules_fired && (analyses_path_arg.is_none() || partials != 0 || diagnostic.is_some()) {
         return Err(crate::cli_error::usage("--rules-fired requires --analyses and cannot be combined with --partials or a diagnostic run"));
+    }
+    if morph_occurrences && (analyses_path_arg.is_none() || partials != 0 || diagnostic.is_some()) {
+        return Err(crate::cli_error::usage("--morph-occurrences requires --analyses and cannot be combined with --partials or a diagnostic run"));
     }
     if retire_arg.is_some() != retire_out_arg.is_some() {
         return Err(crate::cli_error::usage(
@@ -1054,6 +1059,7 @@ fn run_batch_impl(
                     query_fields,
                     analysis_facts.as_ref(),
                     screened,
+                    morph_occurrences,
                 )
                 .map_err(|e| e.to_string())?;
             }
@@ -1239,6 +1245,7 @@ fn run_batch_impl(
                     query_fields,
                     analysis_facts.as_ref(),
                     prescreen.skips(i),
+                    morph_occurrences,
                 )
                 .map_err(|e| e.to_string())?;
             }

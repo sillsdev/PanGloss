@@ -1193,26 +1193,68 @@ fn render_envelope_v2(
         trace, word, outcome, rows, elapsed, metadata, analyses, None,
     )
 }
-fn grammar_analyses(outcome: &ParseOutcome, grammar: &Grammar, ctx: &RichCtx<'_>) -> Vec<Value> {
+fn rich_morph_occurrence(ctx: &RichCtx<'_>, occ: &pg_parse::ParseMorphOccurrence) -> Value {
+    let mut value = rich_morph(ctx, &occ.as_morph());
+    if let Some(application) = occ.application {
+        value["application"] = json!(application);
+    }
+    if let Some(subsumed) = occ.subsumed {
+        value["subsumed"] = json!(subsumed);
+    }
+    value
+}
+
+fn grammar_analyses(
+    outcome: &ParseOutcome,
+    grammar: &Grammar,
+    ctx: &RichCtx<'_>,
+    morph_occurrences: bool,
+) -> Vec<Value> {
     outcome.analyses.iter().enumerate().map(|(index, (morphemes, surface))| {
         let structured = outcome.structured.get(index);
-        let (projection, morphs) = match structured {
+        let (projection, morphs, occurrences) = match structured {
             Some(analysis) => match project_parse_analysis(analysis, grammar) {
-                Ok(projected) => (
-                    json!({ "profile": pg_parse::PARSE_ANALYSIS_PROFILE, "status": "available", "error": Value::Null }),
-                    projected.morphs.iter().map(|morph| rich_morph(ctx, morph)).collect(),
-                ),
+                Ok(projected) => {
+                    let occurrences = if morph_occurrences {
+                        match pg_parse::project_parse_analysis_occurrences(analysis, grammar) {
+                            Ok(occs) => Some(occs.into_iter().map(|occ| rich_morph_occurrence(ctx, &occ)).collect::<Vec<_>>()),
+                            Err(error) => {
+                                return json!({
+                                    "analysisId": analysis_id(index),
+                                    "index": index,
+                                    "morphemes": morphemes,
+                                    "surface": surface,
+                                    "projection": { "profile": pg_parse::PARSE_ANALYSIS_PROFILE, "status": "unavailable", "error": error.to_string(), "errorCode": projection_error_code(&error) },
+                                    "morphs": Vec::<Value>::new(),
+                                });
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    (
+                        json!({ "profile": pg_parse::PARSE_ANALYSIS_PROFILE, "status": "available", "error": Value::Null }),
+                        projected.morphs.iter().map(|morph| rich_morph(ctx, morph)).collect(),
+                        occurrences,
+                    )
+                }
                 Err(error) => (
                     json!({ "profile": pg_parse::PARSE_ANALYSIS_PROFILE, "status": "unavailable", "error": error.to_string(), "errorCode": projection_error_code(&error) }),
                     Vec::<Value>::new(),
+                    None,
                 ),
             },
             None => (
                 json!({ "profile": pg_parse::PARSE_ANALYSIS_PROFILE, "status": "unavailable", "error": "structured analysis missing", "errorCode": "StructuredAnalysisMissing" }),
                 Vec::new(),
+                None,
             ),
         };
-        json!({ "analysisId": analysis_id(index), "index": index, "morphemes": morphemes, "surface": surface, "projection": projection, "morphs": morphs })
+        let mut entry = json!({ "analysisId": analysis_id(index), "index": index, "morphemes": morphemes, "surface": surface, "projection": projection, "morphs": morphs });
+        if let Some(occurrences) = occurrences {
+            entry["morphOccurrences"] = Value::Array(occurrences);
+        }
+        entry
     }).collect()
 }
 
@@ -1297,6 +1339,24 @@ pub fn render(
     metadata: &TraceMetadata,
     rule_costs: Option<usize>,
 ) -> Result<String, String> {
+    render_with_occurrences(
+        grammar, sink, root, word, outcome, rows, elapsed, metadata, rule_costs, false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_with_occurrences(
+    grammar: &Grammar,
+    sink: &TreeTraceSink,
+    root: Option<TraceHandle>,
+    word: &str,
+    outcome: &ParseOutcome,
+    rows: &[StatsRow],
+    elapsed: Duration,
+    metadata: &TraceMetadata,
+    rule_costs: Option<usize>,
+    morph_occurrences: bool,
+) -> Result<String, String> {
     let ctx = RichCtx::new(metadata.snapshot.as_ref());
     let mut trace = match root {
         Some(root) => serde_json::from_str::<Value>(
@@ -1308,7 +1368,7 @@ pub fn render(
     if let Some(root) = root {
         decorate_trace_node(grammar, &ctx, sink, root, &mut trace)?;
     }
-    let analyses = grammar_analyses(outcome, grammar, &ctx);
+    let analyses = grammar_analyses(outcome, grammar, &ctx, morph_occurrences);
     let rule_costs = match rule_costs {
         Some(top_n) => Some(rule_costs_json(
             grammar,

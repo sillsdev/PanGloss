@@ -98,8 +98,8 @@ impl<'a> Searcher<'a> {
         let mut same_morphemes_other_order = false;
         let mut same_order_other_allomorphs = false;
         for analysis in &outcome.structured {
-            let found = analysis_sequence(analysis);
-            if matches_pins(&found, &seq.pins, root_index, analysis.root_morpheme_index) {
+            let (found, found_root) = analysis_sequence(analysis);
+            if matches_pins(&found, &seq.pins, root_index, found_root) {
                 let used = found
                     .iter()
                     .filter_map(|&(m, a)| self.morph_ref(MorphemeId(m), Some(AllomorphId(a))))
@@ -114,7 +114,7 @@ impl<'a> Searcher<'a> {
                     return WhyNotOutcome::Accepted(Box::new(AcceptedAnalysis {
                         analysis: AuthoredAnalysis {
                             morphs: used.clone(),
-                            root_index: identity.root_index,
+                            root_index: found_root,
                             category: identity.category,
                             guessed: analysis.guessed,
                         },
@@ -127,7 +127,7 @@ impl<'a> Searcher<'a> {
                 );
             }
             let in_order = found.len() == seq.pins.len()
-                && analysis.root_morpheme_index == root_index as i32
+                && found_root == root_index as i32
                 && found
                     .iter()
                     .zip(&seq.pins)
@@ -152,12 +152,7 @@ impl<'a> Searcher<'a> {
             .iter()
             .filter(|n| {
                 n.output.as_ref().is_some_and(|w| {
-                    let seq_in_word: Vec<(u32, u32)> = self
-                        .morpher
-                        .allomorphs_in_morph_order(w)
-                        .iter()
-                        .map(|r| (r.morpheme.0, r.allomorph.0))
-                        .collect();
+                    let seq_in_word = word_application_sequence(w);
                     matches_pins(&seq_in_word, &seq.pins, root_index, root_index as i32)
                 })
             })
@@ -498,6 +493,20 @@ impl<'a> Searcher<'a> {
         let at = seq.iter().position(|r| r.allomorph == allomorph)?;
         (at < pins.len()).then_some(at)
     }
+}
+
+fn word_application_sequence(w: &Word) -> Vec<(u32, u32)> {
+    let mut ms = w.morphs.clone();
+    ms.sort_by_key(|m| m.order);
+    let mut seen: Vec<pg_rules::word::MorphRecord> = Vec::new();
+    let mut out = Vec::new();
+    for m in ms {
+        if !seen.iter().any(|prev| prev.shares_application(&m)) {
+            out.push((m.morpheme.0, m.allomorph.0));
+            seen.push(m);
+        }
+    }
+    out
 }
 
 fn stop(reason: StopReason, note: &str) -> WhyNotOutcome {

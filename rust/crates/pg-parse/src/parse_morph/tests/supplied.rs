@@ -367,6 +367,8 @@ fn several_supplied_roots_with_a_split_record_stay_unavailable() {
         allomorph_id: u32::MAX,
         morpheme_id: u32::MAX,
         order,
+        application: None,
+        subsumed: None,
     };
     let mut two = analysis(vec![record(0), record(1), record(2)], None);
     two.morpheme_ids = vec![u32::MAX, u32::MAX];

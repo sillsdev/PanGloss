@@ -226,6 +226,9 @@ impl Morpher {
                 allomorph_id: m.allomorph.0,
                 morpheme_id: m.morpheme.0,
                 order: m.order,
+                application: (m.application != pg_rules::word::NO_APPLICATION)
+                    .then_some(m.application),
+                subsumed: (m.status == pg_rules::word::MorphStatus::SubsumedChild).then_some(true),
             })
             .collect();
         morph_occurrences.sort_by_key(|m| m.order);

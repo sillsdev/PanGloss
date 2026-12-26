@@ -404,7 +404,7 @@ pub struct FirstFailure {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub struct AuthoredAnalysis {
-    /// Every morph of the derivation in surface order, each allomorph once.
+    /// Every morph application of the derivation in surface order (pieces of one application collapsed; repeated applications kept).
     pub morphs: Vec<MorphRef>,
     /// The root's index within `morphs`.
     pub root_index: i32,

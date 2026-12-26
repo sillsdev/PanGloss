@@ -21,19 +21,33 @@ pub(in crate::why_not) struct ResolvedSequence {
     pub choices: Vec<ExpectedMorph>,
 }
 
-/// The `(morpheme, allomorph)` pairs of an analysis in surface order, each allomorph once.
-pub(super) fn analysis_sequence(a: &WordAnalysis) -> Vec<(u32, u32)> {
+/// The `(morpheme, allomorph)` pairs of an analysis in surface order, collapsing only pieces of one application,
+/// plus the root's index in that sequence (or `-1` when absent).
+pub(super) fn analysis_sequence(a: &WordAnalysis) -> (Vec<(u32, u32)>, i32) {
     let mut occurrences: Vec<_> = a.morph_occurrences.iter().collect();
     occurrences.sort_by_key(|o| o.order);
-    let mut seen: Vec<u32> = Vec::new();
+    let mut seen: Vec<&crate::MorphOccurrence> = Vec::new();
     let mut out = Vec::new();
     for o in occurrences {
-        if !seen.contains(&o.allomorph_id) {
-            seen.push(o.allomorph_id);
+        let same_application = seen.iter().any(|prev| {
+            if prev.application.is_some() || o.application.is_some() {
+                prev.shares_application(o)
+            } else {
+                prev.allomorph_id == o.allomorph_id
+            }
+        });
+        if !same_application {
+            seen.push(o);
             out.push((o.morpheme_id, o.allomorph_id));
         }
     }
-    out
+    let root_morpheme = usize::try_from(a.root_morpheme_index)
+        .ok()
+        .and_then(|i| a.morpheme_ids.get(i).copied());
+    let root_index = root_morpheme
+        .and_then(|root| out.iter().position(|&(m, _)| m == root))
+        .map_or(-1, |i| i as i32);
+    (out, root_index)
 }
 
 /// A derivation honours the pins when morphemes, order and pinned allomorphs all agree.

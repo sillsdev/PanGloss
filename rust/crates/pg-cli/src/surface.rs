@@ -296,6 +296,11 @@ const BATCH_FLAGS: &[FlagSpec] = &[
         summary: "add the rules each --analyses reading's derivation applied (rulesFired), in firing order with the template slot each affix filled; requires --analyses; combines with --stats",
     },
     FlagSpec {
+        name: "--morph-occurrences",
+        takes_value: false,
+        summary: "add surface-ordered morphOccurrences (preserving repeated affixes and compound members with optional application and subsumed) to each --analyses reading; requires --analyses; combines with --stats, --morph-spans, --rules-fired, --query-fields and --analysis-facts",
+    },
+    FlagSpec {
         name: "--retire",
         takes_value: true,
         summary: "comma-separated entry or allomorph guids: what-if-retire; parse with them deleted in memory and write one pangloss.retire row per word to --retire-out; needs a .fwdata, .fwbackup or snapshot .json grammar",
@@ -609,6 +614,11 @@ const PARSE_FLAGS: &[FlagSpec] = &[
         name: "--trace-details",
         takes_value: false,
         summary: "emit the opt-in Try-a-Word-style JSON envelope (requires --trace and --json)",
+    },
+    FlagSpec {
+        name: "--morph-occurrences",
+        takes_value: false,
+        summary: "add surface-ordered morphOccurrences to each analysis in --trace-details output (requires --trace-details)",
     },
     FlagSpec {
         name: "--gloss",

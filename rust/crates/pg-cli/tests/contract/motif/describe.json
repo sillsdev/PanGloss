@@ -145,6 +145,10 @@
                   "takes_value": false
                 },
                 {
+                  "name": "--morph-occurrences",
+                  "takes_value": false
+                },
+                {
                   "name": "--retire",
                   "takes_value": true
                 },
@@ -479,6 +483,10 @@
                 },
                 {
                   "name": "--trace-details",
+                  "takes_value": false
+                },
+                {
+                  "name": "--morph-occurrences",
                   "takes_value": false
                 },
                 {
@@ -2791,6 +2799,7 @@
                 ],
                 "casePolicy": "optional written-then-lower or exact, judged by check's judge_case_policy helper using the session text policy's locale; when sent, the answer carries form (written or lowercase) and the other fields describe that form. Cannot be combined with verdict. Absent: parses word as sent and omits form",
                 "defaultAnalyses": false,
+                "defaultMorphOccurrences": false,
                 "defaultMorphSpans": false,
                 "defaultRuleCosts": false,
                 "defaultRuleTrace": false,
@@ -2800,6 +2809,7 @@
                   "written",
                   "lowercase"
                 ],
+                "morphOccurrences": "true, with analyses or traceDetails, adds each reading's surface-ordered morphOccurrences preserving repeated affixes and compound members with optional application and subsumed",
                 "morphSpans": "true, only with analyses, adds each reading's morphSpans exactly as pangloss batch --analyses --morph-spans writes it (null where no sound span exists, with a typed reason per morph)",
                 "request": [
                   "id",
@@ -2810,6 +2820,7 @@
                   "ruleCosts",
                   "analyses",
                   "morphSpans",
+                  "morphOccurrences",
                   "verdict",
                   "casePolicy",
                   "language",

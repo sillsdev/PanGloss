@@ -169,6 +169,106 @@ fn trace_details_answers_the_document_and_analyses_the_readings() {
 }
 
 #[test]
+fn morph_occurrences_are_opt_in_on_analyses_and_trace_details() {
+    use pg_grammar::model::{AllomorphOwner, MorphRuleDef, MorphemeOwner};
+    let mut g = pg_grammar::load(GRAMMAR).expect("fixture grammar loads");
+    for (idx, info) in g.morphemes.iter_mut().enumerate() {
+        info.owner = Some(MorphemeOwner {
+            entry_guid: format!("b0000000-0000-4000-8000-{:012}", idx + 1),
+            keys_by_infl_type: false,
+        });
+        info.source_msa_guid = Some(format!("e0000000-0000-4000-8000-{:012}", idx + 1));
+    }
+    for (idx, owner) in g.allomorph_owners.iter().copied().enumerate() {
+        if matches!(owner, AllomorphOwner::Root(_, _)) {
+            g.allomorph_sources[idx].form_guids =
+                vec![Some(format!("c0000000-0000-4000-8000-{:012}", idx + 1))];
+        } else if let AllomorphOwner::Affix(rule_id, _) = owner {
+            if !matches!(g.mrules[rule_id.0 as usize], MorphRuleDef::Compounding(_)) {
+                g.allomorph_sources[idx].form_guids =
+                    vec![Some(format!("d0000000-0000-4000-8000-{:012}", idx + 1))];
+            }
+        }
+    }
+    let session = Session::open(
+        std::sync::Arc::new(g),
+        GrammarSource {
+            semantic_hash: "ab".repeat(32),
+            writing_system_digest: Some("cd".repeat(32)),
+        },
+        EngineConfig::cli().with_work_cap(5_000_000),
+        LoadReport::default(),
+    );
+    let plain = ask(
+        &session,
+        r#"{"id":"a0","op":"parse","word":"vem","analyses":true}"#,
+    );
+    assert!(!plain["analyses"].as_array().unwrap().is_empty(), "{plain}");
+    assert!(plain["analyses"][0].get("morphOccurrences").is_none());
+
+    let plain_false = ask(
+        &session,
+        r#"{"id":"a0","op":"parse","word":"vem","analyses":true,"morphOccurrences":false}"#,
+    );
+    assert_eq!(
+        plain, plain_false,
+        "morphOccurrences: false must be byte-identical to omitted"
+    );
+
+    let with_occ = ask(
+        &session,
+        r#"{"id":"a1","op":"parse","word":"vem","analyses":true,"morphOccurrences":true}"#,
+    );
+    assert_eq!(
+        with_occ["analyses"][0]["morphs"],
+        plain["analyses"][0]["morphs"]
+    );
+    let occs = with_occ["analyses"][0]["morphOccurrences"]
+        .as_array()
+        .expect("morphOccurrences array");
+    assert!(!occs.is_empty());
+    assert!(occs[0]["application"].is_u64(), "{occs:?}");
+    assert!(occs[0]["entry"].is_string(), "{occs:?}");
+
+    let td_plain = ask(
+        &session,
+        r#"{"id":"d0","op":"parse","word":"vem","traceDetails":true}"#,
+    );
+    assert!(td_plain["result"]["result"]["analyses"][0]
+        .get("morphOccurrences")
+        .is_none());
+
+    let td_occ = ask(
+        &session,
+        r#"{"id":"d1","op":"parse","word":"vem","traceDetails":true,"morphOccurrences":true}"#,
+    );
+    let td_occs = td_occ["result"]["result"]["analyses"][0]["morphOccurrences"]
+        .as_array()
+        .expect("traceDetails morphOccurrences array");
+    assert_eq!(td_occs.len(), occs.len());
+    assert!(td_occs[0]["application"].is_u64(), "{td_occs:?}");
+}
+
+#[test]
+fn verdict_push_unique_keeps_distinct_morph_occurrences() {
+    let xml = include_str!("../../pg-parse/tests/data/compound-affixed-nonhead/grammar.xml")
+        .replace(
+            r#"<CompoundingRule id="cr1""#,
+            r#"<CompoundingRule id="cr1" inflectBeforeCompounding="true""#,
+        );
+    let session = Session::open_hc_xml(&xml, EngineConfig::cli()).expect("loads");
+    let v = ask(
+        &session,
+        r#"{"id":"v","op":"parse","word":"mtum-mtum","verdict":true}"#,
+    );
+    let structured = v["verdict"]["structured"].as_array().unwrap();
+    assert!(!structured.is_empty(), "{v}");
+    let occs = structured[0]["morphOccurrences"].as_array().unwrap();
+    assert_eq!(occs.len(), 4, "expected 4 records for mtum-mtum: {occs:?}");
+    assert_ne!(occs[1]["application"], occs[3]["application"]);
+}
+
+#[test]
 fn a_cancel_seen_before_the_word_starts_parses_nothing() {
     with_session(false, |session| {
         let cancel = CancelToken::new();
@@ -238,6 +338,11 @@ fn refusals_name_the_field_and_echo_the_id() {
                 r#"{"id":"m","op":"parse","word":"v","morphSpans":true}"#,
                 ErrorCode::BadRequest,
                 Some("m"),
+            ),
+            (
+                r#"{"id":"mo","op":"parse","word":"v","morphOccurrences":true}"#,
+                ErrorCode::BadRequest,
+                Some("mo"),
             ),
             (
                 r#"{"id":"n","op":"parse","word":"v","analyses":true,"traceDetails":true}"#,

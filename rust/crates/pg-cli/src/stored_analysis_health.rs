@@ -808,6 +808,8 @@ fn resolve_analysis(
                         allomorph_id: morph.allomorph,
                         morpheme_id: morph.morpheme,
                         order: order as u32,
+                        application: None,
+                        subsumed: None,
                     })
                     .collect(),
                 root_morpheme_index: root_index as i32,

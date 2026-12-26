@@ -262,6 +262,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         "--all-readings"
         | "--morph-spans"
         | "--rules-fired"
+        | "--morph-occurrences"
         | "--query-fields"
         | "--analysis-facts"
         | "--work-columns"

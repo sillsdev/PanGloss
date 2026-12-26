@@ -29,6 +29,7 @@ fn run_parse_impl(
     let mut trace_dest: Option<Option<String>> = None; // None = --trace not given; Some(None) = stdout; Some(Some(path)) = file
     let mut json_trace = false;
     let mut trace_details = false;
+    let mut morph_occurrences = false;
     let mut gloss = false;
     let mut guess_arg: Option<bool> = None;
     let mut redundant_deletions_arg: Option<bool> = None;
@@ -57,6 +58,7 @@ fn run_parse_impl(
             "--trace" => trace_dest = Some(flag.value.clone()),
             "--json" => json_trace = true,
             "--trace-details" => trace_details = true,
+            "--morph-occurrences" => morph_occurrences = true,
             "--gloss" => gloss = true,
             "--guess" => guess_arg = parsed.boolean("--guess"),
             "--remove-redundant-deletion-unapplications" => {
@@ -100,6 +102,11 @@ fn run_parse_impl(
         ));
     }
     validate_details(trace_dest.is_some(), json_trace, trace_details, gloss)?;
+    if morph_occurrences && !trace_details {
+        return Err(crate::cli_error::usage(
+            "--morph-occurrences requires --trace-details",
+        ));
+    }
     let [grammar_path, word] = parsed.positionals() else {
         unreachable!("the parser enforces parse's two positionals");
     };
@@ -176,6 +183,7 @@ fn run_parse_impl(
         rule_costs: rule_costs.map_or(RuleCosts::Off, RuleCosts::Top),
         analyses: false,
         morph_spans: false,
+        morph_occurrences,
         verdict: false,
         case_policy: None,
         language: None,
@@ -370,6 +378,7 @@ mod tests {
             },
             analyses: matches!(mode, RequestMode::Readings),
             morph_spans: false,
+            morph_occurrences: false,
             verdict: false,
             case_policy: None,
             language: None,

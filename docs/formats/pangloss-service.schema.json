@@ -5314,6 +5314,64 @@
           "description": "The readings of the word, when `analyses` was asked for.",
           "items": {
             "properties": {
+              "morphOccurrences": {
+                "items": {
+                  "properties": {
+                    "application": {
+                      "maximum": 254,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "entry": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "form": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "guessedString": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "inflType": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "msa": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "overridesEntry": {
+                      "type": "string"
+                    },
+                    "subsumed": {
+                      "type": "boolean"
+                    },
+                    "suppliedEntry": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "form",
+                    "msa",
+                    "inflType",
+                    "guessedString"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "morphSpans": {
                 "anyOf": [
                   {
@@ -6503,6 +6561,11 @@
                 "integer",
                 "null"
               ]
+            },
+            "morphOccurrences": {
+              "default": false,
+              "description": "With `analyses` or `traceDetails`, add each reading's surface-ordered `morphOccurrences`, preserving repeated\naffixes and compound members with optional `application` and `subsumed`.",
+              "type": "boolean"
             },
             "morphSpans": {
               "default": false,
