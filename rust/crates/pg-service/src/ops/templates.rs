@@ -12,6 +12,7 @@ use pg_grammar::trace_identity::TraceRuleIdentities;
 use pg_lexicon::{resolve_features, CanonicalFeature};
 use pg_snapshot::FwClass;
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
 
@@ -48,7 +49,8 @@ impl ServiceOp for TemplatesRequest {
         bounds: &Bounds,
     ) -> Result<(usize, AnswerBody), ErrorBody> {
         let slot = session.resolve_grammar(self.language.as_deref(), self.grammar_id.as_deref())?;
-        run_slot(session, slot, &self, bounds).map(|body| (slot, AnswerBody::Templates(body)))
+        run_slot_raw(session, slot, &self, bounds)
+            .map(|body| (slot, AnswerBody::Templates(TemplatesReply(body))))
     }
 }
 
@@ -233,6 +235,34 @@ pub struct TemplateEntry {
     #[serde(rename = "final")]
     pub is_final: bool,
     pub slots: Vec<SlotEntry>,
+}
+
+/// Pre-serialized `templates` answer sharing cached JSON bytes without cloning or re-serializing.
+#[derive(Debug, Clone)]
+pub struct TemplatesReply(pub Arc<RawValue>);
+
+impl TemplatesReply {
+    /// Raw serialized JSON object matching [`TemplatesAnswer`].
+    pub fn as_raw(&self) -> &RawValue {
+        &self.0
+    }
+}
+
+impl Serialize for TemplatesReply {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for TemplatesReply {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        TemplatesAnswer::schema_name()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        TemplatesAnswer::json_schema(generator)
+    }
 }
 
 /// The answer to `templates`.
@@ -501,13 +531,13 @@ pub(crate) fn slot_zone(zone: TemplateSlotZone) -> SlotZone {
     }
 }
 
-/// Answers one `templates` request.
-pub(crate) fn run_slot(
+/// Answers one `templates` request as a cached pre-serialized JSON object.
+pub(crate) fn run_slot_raw(
     session: &Session,
     slot_idx: usize,
     request: &TemplatesRequest,
-    _bounds: &Bounds,
-) -> Result<TemplatesAnswer, ErrorBody> {
+    bounds: &Bounds,
+) -> Result<Arc<RawValue>, ErrorBody> {
     let key = TemplatesKey {
         slot_idx,
         slot_revision: session.overlay.lexicon_revision_of(slot_idx),
@@ -521,8 +551,30 @@ pub(crate) fn run_slot(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(&key)
     {
-        return Ok((*hit).clone());
+        return Ok(hit);
     }
+    let answer = compute_slot(session, slot_idx, request, bounds)?;
+    let json = serde_json::to_string(&answer)
+        .map_err(|e| ErrorBody::new(ErrorCode::RenderFailed, e.to_string()))?;
+    let raw: Arc<RawValue> = Arc::from(
+        RawValue::from_string(json)
+            .map_err(|e| ErrorBody::new(ErrorCode::RenderFailed, e.to_string()))?,
+    );
+    session
+        .overlay
+        .templates
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(key, Arc::clone(&raw));
+    Ok(raw)
+}
+
+fn compute_slot(
+    session: &Session,
+    slot_idx: usize,
+    request: &TemplatesRequest,
+    _bounds: &Bounds,
+) -> Result<TemplatesAnswer, ErrorBody> {
     let grammar = session.grammar_of(slot_idx);
     let resolved = request
         .pos
@@ -576,20 +628,13 @@ pub(crate) fn run_slot(
     } else {
         (None, None, None)
     };
-    let answer = Arc::new(TemplatesAnswer {
+    Ok(TemplatesAnswer {
         pos: resolved.map(|r| r.entry),
         templates,
         strata,
         affix_rules,
         compound_rules,
-    });
-    session
-        .overlay
-        .templates
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(key, Arc::clone(&answer));
-    Ok((*answer).clone())
+    })
 }
 
 /// The parts of speech named by `fs`, then its head and foot features.

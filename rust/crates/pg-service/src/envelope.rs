@@ -229,9 +229,9 @@ fn refusal(id: Option<String>, code: ErrorCode, message: impl Into<String>) -> B
 }
 
 /// One line the server writes after `ready`, tagged by `type`.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(tag = "type", rename_all = "lowercase")]
+#[cfg_attr(feature = "schema", serde(tag = "type", rename_all = "lowercase"))]
 pub enum Response {
     /// The op ran, to a finished answer or an honest non-answer.
     Result(Answer),
@@ -241,6 +241,122 @@ pub enum Response {
     Error(ErrorBody),
     /// The answer to the transport's `shutdown`; the process exits after it.
     Bye(Bye),
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum ResponseFallback<'a> {
+    Error(&'a ErrorBody),
+    Bye(&'a Bye),
+    Result(&'a Answer),
+    Partial(&'a Answer),
+}
+
+fn write_answer_envelope_prefix(
+    mut out: impl std::io::Write,
+    kind: &str,
+    answer: &Answer,
+    op: &str,
+) -> std::io::Result<()> {
+    write!(out, "{{\"type\":\"{kind}\",\"id\":")?;
+    serde_json::to_writer(&mut out, &answer.id).map_err(std::io::Error::other)?;
+    if let Some(grammar_id) = &answer.grammar_id {
+        out.write_all(b",\"grammarId\":")?;
+        serde_json::to_writer(&mut out, grammar_id).map_err(std::io::Error::other)?;
+    }
+    if let Some(config_hash) = &answer.config_hash {
+        out.write_all(b",\"configHash\":")?;
+        serde_json::to_writer(&mut out, config_hash).map_err(std::io::Error::other)?;
+    }
+    write!(out, ",\"op\":\"{op}\"")
+}
+
+fn templates_inner_json(raw: &serde_json::value::RawValue) -> Option<&str> {
+    let trimmed = raw.get().trim();
+    trimmed
+        .strip_prefix('{')
+        .and_then(|s| s.strip_suffix('}'))
+        .map(str::trim)
+}
+
+fn serialize_tagged_answer<S: serde::Serializer>(
+    kind: &str,
+    answer: &Answer,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeMap;
+    match &answer.body {
+        AnswerBody::Templates(reply) => {
+            let inner = templates_inner_json(reply.as_raw()).ok_or_else(|| {
+                serde::ser::Error::custom("cached templates JSON must be an object")
+            })?;
+            let mut buf = Vec::with_capacity(inner.len() + 192);
+            write_answer_envelope_prefix(&mut buf, kind, answer, "templates")
+                .map_err(serde::ser::Error::custom)?;
+            if !inner.is_empty() {
+                buf.push(b',');
+                buf.extend_from_slice(inner.as_bytes());
+            }
+            buf.push(b'}');
+            let text = String::from_utf8(buf).map_err(serde::ser::Error::custom)?;
+            let raw = serde_json::value::RawValue::from_string(text)
+                .map_err(serde::ser::Error::custom)?;
+            serde::Serialize::serialize(&raw, serializer)
+        }
+        AnswerBody::Parse(crate::ops::parse::ParseReply::Parse(parse)) => {
+            let mut map = serializer.serialize_map(None)?;
+            map.serialize_entry("type", kind)?;
+            map.serialize_entry("id", &answer.id)?;
+            if let Some(grammar_id) = &answer.grammar_id {
+                map.serialize_entry("grammarId", grammar_id)?;
+            }
+            if let Some(config_hash) = &answer.config_hash {
+                map.serialize_entry("configHash", config_hash)?;
+            }
+            map.serialize_entry("op", "parse")?;
+            parse.serialize_entries(&mut map)?;
+            map.end()
+        }
+        _ => match kind {
+            "partial" => ResponseFallback::Partial(answer).serialize(serializer),
+            _ => ResponseFallback::Result(answer).serialize(serializer),
+        },
+    }
+}
+
+impl Serialize for Response {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Result(answer) => serialize_tagged_answer("result", answer, serializer),
+            Self::Partial(answer) => serialize_tagged_answer("partial", answer, serializer),
+            Self::Error(error) => ResponseFallback::Error(error).serialize(serializer),
+            Self::Bye(bye) => ResponseFallback::Bye(bye).serialize(serializer),
+        }
+    }
+}
+
+impl Response {
+    /// Writes this response as compact JSON directly to `writer`, streaming cached `templates` and `traceDetails` raw JSON without intermediate buffering.
+    pub fn write_json<W: std::io::Write>(&self, mut writer: W) -> std::io::Result<()> {
+        if let Self::Result(answer) | Self::Partial(answer) = self {
+            if let AnswerBody::Templates(reply) = &answer.body {
+                if let Some(inner) = templates_inner_json(reply.as_raw()) {
+                    let kind = if matches!(self, Self::Partial(_)) {
+                        "partial"
+                    } else {
+                        "result"
+                    };
+                    write_answer_envelope_prefix(&mut writer, kind, answer, "templates")?;
+                    if !inner.is_empty() {
+                        writer.write_all(b",")?;
+                        writer.write_all(inner.as_bytes())?;
+                    }
+                    return writer.write_all(b"}");
+                }
+            }
+        }
+        serde_json::to_writer(writer, self).map_err(std::io::Error::other)
+    }
 }
 
 /// A finished answer: the request's `id`, the identity it was computed under, then the op's own fields tagged by `op`.

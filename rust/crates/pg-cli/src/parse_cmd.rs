@@ -194,9 +194,16 @@ fn run_parse_impl(
     } else {
         ask(&session, request)?
     };
-    if let Document::Details(text) = parts.document {
-        let dest = trace_dest.expect("--trace-details requires --trace");
-        return write_document(&dest, text);
+    match parts.document {
+        Document::Details(text) => {
+            let dest = trace_dest.expect("--trace-details requires --trace");
+            return write_document(&dest, text);
+        }
+        Document::DetailsRaw(raw) => {
+            let dest = trace_dest.expect("--trace-details requires --trace");
+            return write_document(&dest, raw.get().to_string());
+        }
+        _ => {}
     }
     print!("{}", parts.head);
     if !guess && parts.guessed {
@@ -444,10 +451,11 @@ mod tests {
             let parts = ask(&session, request("kat", mode)).expect("parses");
             let mut printed = match &parts.document {
                 Document::Details(text) => serde_json::from_str(text).unwrap(),
+                Document::DetailsRaw(raw) => serde_json::from_str(raw.get()).unwrap(),
                 Document::Tree(tree) => serde_json::Value::String(format!("{}{tree}", parts.head)),
                 Document::None => serde_json::Value::String(parts.head.clone()),
             };
-            let mut result = served.result;
+            let mut result = served.result.to_value();
             without_timings(&mut printed);
             without_timings(&mut result);
             assert_eq!(printed, result);
@@ -475,7 +483,9 @@ mod tests {
         let actual_tree = match parts.document {
             Document::Tree(tree) => tree,
             Document::None => String::new(),
-            Document::Details(_) => panic!("text trace must not return Details"),
+            Document::Details(_) | Document::DetailsRaw(_) => {
+                panic!("text trace must not return Details")
+            }
         };
         assert_eq!(parts.head, format!("kat\t{}\n", outcome.signature()));
         assert_eq!(parts.work_steps, outcome.work_steps);

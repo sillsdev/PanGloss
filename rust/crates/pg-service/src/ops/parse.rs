@@ -1,10 +1,13 @@
 //! `parse`: one word through the loaded grammar, as `pangloss parse` does after loading.
 
+use std::sync::Arc;
+
 use web_time::Instant;
 
 use pg_analyzer::intake::{judge_case_policy, FormOutcome};
 use pg_analyzer::{CaseForm, CasePolicy};
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{json, Value};
 
 use crate::bounds::Bounds;
@@ -228,6 +231,42 @@ impl ParseStatus {
     }
 }
 
+/// The `result` field of a `parse` answer: a JSON value or pre-validated raw JSON bytes (for `traceDetails`).
+#[derive(Debug, Clone)]
+pub enum ParseResult {
+    Value(Value),
+    Raw(Arc<RawValue>),
+}
+
+impl ParseResult {
+    /// Materializes `result` as a [`serde_json::Value`] (zero-cost clone for `Value`, parses once for `Raw`).
+    pub fn to_value(&self) -> Value {
+        match self {
+            Self::Value(v) => v.clone(),
+            Self::Raw(raw) => {
+                serde_json::from_str(raw.get()).expect("raw parse result is valid JSON")
+            }
+        }
+    }
+
+    /// Returns the pre-serialized JSON slice when backed by `RawValue`.
+    pub fn as_raw(&self) -> Option<&RawValue> {
+        match self {
+            Self::Value(_) => None,
+            Self::Raw(raw) => Some(raw),
+        }
+    }
+}
+
+impl Serialize for ParseResult {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Value(v) => v.serialize(serializer),
+            Self::Raw(raw) => raw.serialize(serializer),
+        }
+    }
+}
+
 /// A `parse` answer.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -254,7 +293,7 @@ pub struct ParseAnswer {
     /// The cold command's stdout: the `pangloss.trace-details` document under `traceDetails`, else the text
     /// `<word>\t<signature>\n` (plus the rule-trace tree under `ruleTrace`).
     #[cfg_attr(feature = "schema", schemars(schema_with = "result_schema"))]
-    pub result: Value,
+    pub result: ParseResult,
     /// The `ruleCosts` object, when asked for and not already inside the trace-details document.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(schema_with = "rule_costs_answer_schema"))]
@@ -413,8 +452,44 @@ impl ServiceOp for ParseRequest {
     }
 }
 
+impl ParseAnswer {
+    /// Streams `ParseAnswer`'s JSON fields into a map serializer without `#[serde(tag)]` buffering so `RawValue` passes through verbatim.
+    pub(crate) fn serialize_entries<M: serde::ser::SerializeMap>(
+        &self,
+        map: &mut M,
+    ) -> Result<(), M::Error> {
+        map.serialize_entry("exitCode", &self.exit_code)?;
+        map.serialize_entry("status", &self.status)?;
+        map.serialize_entry("workSteps", &self.work_steps)?;
+        if let Some(reason) = &self.stop_reason {
+            map.serialize_entry("stopReason", reason)?;
+        }
+        if let Some(at) = &self.unsegmentable_at {
+            map.serialize_entry("unsegmentableAt", at)?;
+        }
+        map.serialize_entry("guessed", &self.guessed)?;
+        if let Some(form) = &self.form {
+            map.serialize_entry("form", form)?;
+        }
+        map.serialize_entry("result", &self.result)?;
+        if let Some(costs) = &self.rule_costs {
+            map.serialize_entry("ruleCosts", costs)?;
+        }
+        if let Some(analyses) = &self.analyses {
+            map.serialize_entry("analyses", analyses)?;
+        }
+        if let Some(unavailable) = &self.unavailable {
+            map.serialize_entry("unavailable", unavailable)?;
+        }
+        if let Some(timing) = &self.timing {
+            map.serialize_entry("timing", timing)?;
+        }
+        Ok(())
+    }
+}
+
 /// The document a parse writes after its head.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum Document {
     /// Nothing follows the head.
     None,
@@ -422,7 +497,26 @@ pub enum Document {
     Tree(String),
     /// The `pangloss.trace-details` document, which is the whole output.
     Details(String),
+    /// Pre-validated `pangloss.trace-details` JSON shared directly from cache without cloning or reparsing.
+    DetailsRaw(Arc<RawValue>),
 }
+
+impl PartialEq for Document {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::None, Self::None) => true,
+            (Self::Tree(a), Self::Tree(b)) => a == b,
+            (Self::Details(a), Self::Details(b)) => a == b,
+            (Self::DetailsRaw(a), Self::DetailsRaw(b)) => a.get() == b.get(),
+            (Self::Details(a), Self::DetailsRaw(b)) | (Self::DetailsRaw(b), Self::Details(a)) => {
+                a == b.get()
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Document {}
 
 /// One parse before it is laid out: the exact cold-command bytes (`head` then `document`) and the parts the command
 /// reads for its `--gloss` lines and its stop note. [`ParseParts::into_answer`] is the wire form.
@@ -463,17 +557,19 @@ impl ParseParts {
         }
     }
 
-    /// The wire answer: `result` is the details document as JSON, else `head` followed by `document`.
+    /// The wire answer: `result` is the details document as raw JSON, else `head` followed by `document`.
     pub fn into_answer(self) -> Result<ParseAnswer, ErrorBody> {
         let result = match self.document {
-            Document::Details(text) => serde_json::from_str(&text)
+            Document::DetailsRaw(raw) => ParseResult::Raw(raw),
+            Document::Details(text) => RawValue::from_string(text)
+                .map(|raw| ParseResult::Raw(Arc::from(raw)))
                 .map_err(|e| ErrorBody::new(ErrorCode::RenderFailed, e.to_string()))?,
             Document::Tree(tree) => {
                 let mut text = self.head;
                 text.push_str(&tree);
-                Value::String(text)
+                ParseResult::Value(Value::String(text))
             }
-            Document::None => Value::String(self.head),
+            Document::None => ParseResult::Value(Value::String(self.head)),
         };
         let (analyses, unavailable) = match self.readings {
             Some((analyses, unavailable)) => (Some(analyses), Some(unavailable)),
@@ -715,12 +811,16 @@ fn run_single_form(
         let stops = outcome.stop_reasons();
         let unsegmentable_at = unsegmentable_at_of(word, &outcome, &budget);
         let structured = std::mem::take(&mut outcome.structured);
+        let raw_doc: Arc<RawValue> = Arc::from(
+            RawValue::from_string(rendered)
+                .map_err(|e| ErrorBody::new(ErrorCode::RenderFailed, e.to_string()))?,
+        );
         if let Some(key) = cache_key {
-            let entry = std::sync::Arc::new(CachedTraceDetails {
+            let entry = Arc::new(CachedTraceDetails {
                 status,
                 work_steps: outcome.work_steps,
                 guessed: outcome.guessed,
-                document: rendered.clone(),
+                document: Arc::clone(&raw_doc),
                 structured: structured.clone(),
                 stops,
                 unsegmentable_at,
@@ -740,7 +840,7 @@ fn run_single_form(
             work_steps: outcome.work_steps,
             guessed: outcome.guessed,
             head: String::new(),
-            document: Document::Details(rendered),
+            document: Document::DetailsRaw(raw_doc),
             rule_costs: None,
             readings: None,
             structured,

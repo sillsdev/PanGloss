@@ -875,10 +875,12 @@ fn identities_may_agree(left: EffectiveCdSet<'_>, right: EffectiveCdSet<'_>) -> 
 }
 
 /// True when two copies of an unmodified part differ in length or fail to unify; unsure cases keep the match. `compare_characters` is true only for a grammar with no phonological features: C# then keeps the segment spelling (`StrRep`) on every segment node, so `FeatureStruct.IsUnifiable` in `CanAlign` compares characters, while with features only feature lanes are compared. C# decides per segment (HCLoader.cs:2723-2742 gives `StrRep` to featureless phonemes even when features are declared) and PanGloss per grammar, so a mixed grammar is not pruned on spelling: wasted work only, never a lost parse.
+#[allow(clippy::too_many_arguments)]
 fn copy_agreement_refuses_match(
     compare_characters: bool,
     shape: &Shape,
     node_of: &[usize],
+    lhs: &AnalysisLhs,
     fst: &Fst,
     result: &FstResult,
     rhs: &[OutputAction],
@@ -897,7 +899,7 @@ fn copy_agreement_refuses_match(
         let mut undecidable = false;
         let mut ranges: Vec<Option<(usize, usize)>> = Vec::with_capacity(occurrences.len());
         for capture_idx in 0..occurrences.len() {
-            match copy_node_range(fst, &name, capture_idx, result, shape, node_of) {
+            match copy_node_range(lhs, fst, &name, capture_idx, result, shape, node_of) {
                 Ok(range) => ranges.push(range),
                 Err(()) => {
                     undecidable = true;
@@ -939,14 +941,6 @@ fn copy_agreement_refuses_match(
             continue;
         }
 
-        // C# skips optional nodes at a group's edge, so a copy made only of optional nodes can be an empty capture there, and an empty capture keeps the match (`GroupCapture.Success` is false). Such a part is never refused here.
-        if copies
-            .iter()
-            .any(|nodes| !nodes.is_empty() && nodes.iter().all(|&n| shape.flags(n).is_optional()))
-        {
-            continue;
-        }
-
         let agree = |a: usize, b: usize| {
             flat_unifiable(shape.node_lanes(a), shape.node_lanes(b))
                 && (!compare_characters
@@ -965,6 +959,7 @@ fn copy_agreement_refuses_match(
 
 /// The shape nodes a capture covers, as the half-open node interval `[lo, hi)`; an empty capture is the empty interval at its position. `Ok(None)` is an empty capture the matcher left no position for; `Err` is a capture that cannot be read.
 fn copy_node_range(
+    lhs: &AnalysisLhs,
     fst: &Fst,
     name: &str,
     capture_idx: usize,
@@ -973,20 +968,25 @@ fn copy_node_range(
     node_of: &[usize],
 ) -> Result<Option<(usize, usize)>, ()> {
     let group = group_name(name, capture_idx);
-    if let Some((start, end)) = fst.get_offsets(&group, &result.registers) {
-        if start < 0 || end < 0 || end as usize > node_of.len() || start >= end {
-            return Err(());
+    let at = match lhs.read_span(fst, &group, result) {
+        Some((start, end)) if start < end => {
+            if start < 0 || end as usize > node_of.len() {
+                return Err(());
+            }
+            let first = node_of[start as usize];
+            let last = node_of[end as usize - 1];
+            if last >= shape.len() {
+                return Err(());
+            }
+            return Ok(Some((first, last + 1)));
         }
-        let first = node_of[start as usize];
-        let last = node_of[end as usize - 1];
-        if last >= shape.len() {
-            return Err(());
-        }
-        return Ok(Some((first, last + 1)));
-    }
-    // An empty capture: both register halves hold the same offset when the group was entered.
-    let Some(at) = fst.empty_capture_offset(&group, &result.registers) else {
-        return Ok(None);
+        Some((start, end)) if start == end && !lhs.consuming.contains(&group) => start,
+        Some(_) => return Err(()),
+        // An empty capture: both register halves hold the same offset when the group was entered.
+        None => match fst.empty_capture_offset(&group, &result.registers) {
+            Some(at) => at,
+            None => return Ok(None),
+        },
     };
     if at < 0 || at as usize > node_of.len() {
         return Err(());
@@ -1135,6 +1135,7 @@ pub(super) fn ana_allomorph_matches(
                 compare_characters,
                 &word.shape,
                 node_of,
+                lhs,
                 fst,
                 &result,
                 &allo.rhs,

@@ -197,6 +197,16 @@ impl<'g> RecipeCtx<'g> {
 
     /// The closure rows (attested segments, private and Modify image rows) or, without phonology, the attested segments a `Context` or `CharDef` node matches; `None` for a boundary node.
     fn members(&self, node: &PatternNode) -> Option<Vec<u32>> {
+        let v = self.members_raw(node)?;
+        let table_len = self.g.char_tables[0].len();
+        if self.closure.is_some() && v.iter().any(|id| *id as usize >= table_len) {
+            self.private_member_sets
+                .set(self.private_member_sets.get() + 1);
+        }
+        Some(v)
+    }
+
+    fn members_raw(&self, node: &PatternNode) -> Option<Vec<u32>> {
         let table = &self.g.char_tables[0];
         let segments = || {
             table
@@ -214,10 +224,6 @@ impl<'g> RecipeCtx<'g> {
                     .collect();
                 v.sort_unstable();
                 v.dedup();
-                if v.iter().any(|id| *id as usize >= table.len()) {
-                    self.private_member_sets
-                        .set(self.private_member_sets.get() + 1);
-                }
                 return Some(v);
             }
         }
@@ -247,6 +253,72 @@ impl<'g> RecipeCtx<'g> {
         v.sort_unstable();
         v.dedup();
         Some(v)
+    }
+
+    /// Resolves one pattern node to the non-boundary tokens in `units` a zone free copy may emit.
+    pub(crate) fn copy_node_tokens(
+        &self,
+        node: &PatternNode,
+        units: &[u32],
+    ) -> super::zone::CopyNodeTokens {
+        use super::zone::CopyNodeTokens;
+        let table = &self.g.char_tables[0];
+        match node {
+            PatternNode::Anchor(_) => CopyNodeTokens::Empty,
+            PatternNode::CharDef(id) if self.is_boundary(*id) => CopyNodeTokens::Empty,
+            PatternNode::CharDef(_) | PatternNode::Context(_) => {
+                let Some(mut members) = self.members_raw(node) else {
+                    return CopyNodeTokens::Empty;
+                };
+                if self.closure.is_none() && self.g.phon_features.is_empty() {
+                    let spellings: BTreeSet<&str> = members
+                        .iter()
+                        .filter(|&&id| (id as usize) < table.len())
+                        .flat_map(|&id| table.get(CharDefId(id)).representations_nfd())
+                        .map(String::as_str)
+                        .collect();
+                    for (id, cd) in table.iter() {
+                        if cd.kind() == CharDefKind::Segment
+                            && cd
+                                .representations_nfd()
+                                .iter()
+                                .any(|s| spellings.contains(s.as_str()))
+                        {
+                            members.push(id.0);
+                        }
+                    }
+                }
+                let class_has_boundary = match node {
+                    PatternNode::Context(c) => {
+                        match &self.g.natural_classes[c.nat_class.0 as usize].kind {
+                            NaturalClassKind::Segments(segs) => {
+                                segs.iter().any(|id| self.is_boundary(*id))
+                            }
+                            NaturalClassKind::Feature(_) => false,
+                        }
+                    }
+                    _ => false,
+                };
+                let may_be_boundary =
+                    class_has_boundary || members.iter().any(|t| self.boundaries.contains(t));
+                members.retain(|&t| {
+                    !self.boundaries.contains(&t)
+                        && ((t as usize) < units.len() && units[t as usize] == t
+                            || units.contains(&t))
+                });
+                members.sort_unstable();
+                members.dedup();
+                if self.closure.is_some() && members.iter().any(|id| *id as usize >= table.len()) {
+                    self.private_member_sets
+                        .set(self.private_member_sets.get() + 1);
+                }
+                CopyNodeTokens::Set {
+                    tokens: members,
+                    may_be_boundary,
+                }
+            }
+            _ => CopyNodeTokens::Any,
+        }
     }
 }
 

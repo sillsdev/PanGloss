@@ -1055,15 +1055,41 @@ pub(super) fn claimed_nodes(
     claimed
 }
 
-/// Whether the star at shape node `p` is already in the output: parts that meet at a run of stars each absorb the whole run, and the run goes out once.
+/// Whether the star at shape node `p` is already in the output (parts that meet at a run of stars each absorb the whole run, and the run goes out once), or `out` already ends with the same Kleene star (collapsing `n* n*` to `n*` so fallback captures cannot inflate length and evict a valid shape in `push_remove_duplicates`).
 fn star_already_out(out: &[OutNode<'_>], shape: &Shape, p: usize) -> bool {
     // A modified part's copy (its spelling cleared) does not stand for the star's unmodified copies.
-    shape.flags(p).is_iterative()
-        && out.iter().any(|n| {
-            n.iterative
-                && n.char_def == shape.char_def(p)
-                && matches!(n.origin, Origin::Head(q) if q + 1 == p)
-        })
+    if !is_star(shape, p) {
+        return false;
+    }
+    if out.iter().any(|n| {
+        n.iterative
+            && n.char_def == shape.char_def(p)
+            && matches!(n.origin, Origin::Head(q) if q + 1 == p)
+    }) {
+        return true;
+    }
+    let Some(last) = out.last() else {
+        return false;
+    };
+    let char_def = shape.char_def(p);
+    shape.kind(p) == NodeKind::Segment
+        && last.kind == NodeKind::Segment
+        && last.iterative
+        && last.optional
+        && last.pinned == shape.flags(p).is_pinned()
+        && last.char_def == char_def
+        && last.lanes.as_ref() == shape.node_lanes(p)
+        && (char_def != NO_CHAR_DEF || last.cd_set == cd_set_of(shape, p))
+        && last
+            .unresolved_variables
+            .iter()
+            .copied()
+            .eq(shape.unresolved_variable_features(p))
+        && last
+            .generated_full
+            .iter()
+            .copied()
+            .eq(shape.generated_full_features(p))
 }
 
 /// Materializes a part's constraints as output nodes (C# `Untruncate`); an **unbounded** quantifier emits NOTHING (infinity is encoded as -1), never a fabricated `max(min, 1)` phantom wildcard.

@@ -1,16 +1,13 @@
-//! Session-scoped caches for `templates` and finished `parse { traceDetails: true }` replies, bounded by entry count and estimated bytes with second-chance eviction.
+//! Session-scoped caches for `templates` and finished `parse { traceDetails: true }` replies storing pre-serialized `Arc<RawValue>` JSON bytes with exact byte accounting.
 
 use std::mem::size_of;
 use std::sync::Arc;
 
-use pg_lexicon::{AuthoredRef, CanonicalFeature, CanonicalFeatureValue, Revision};
+use pg_lexicon::Revision;
 use pg_parse::{StopReasons, WordAnalysis};
+use serde_json::value::RawValue;
 
 use crate::ops::parse::{Document, ParseParts, ParseStatus, ParseTiming};
-use crate::ops::templates::{
-    AffixEntry, AffixRuleEntry, CompoundRuleEntry, ConstraintEntry, PosEntry, SlotEntry,
-    StratumEntry, TemplateEntry, TemplatesAnswer,
-};
 use crate::resource_profile::ResourceProfile;
 #[cfg(test)]
 use crate::second_chance_cache::CacheStats;
@@ -38,9 +35,9 @@ pub(crate) struct TemplatesKey {
     pub(crate) include_derivation: bool,
 }
 
-/// Bounded workspace cache of `templates` answers keyed by `(slot_idx, slot_revision, pos, include_derivation)`.
+/// Bounded workspace cache of pre-serialized `templates` JSON keyed by `(slot_idx, slot_revision, pos, include_derivation)`.
 pub(crate) struct TemplatesCache {
-    cache: SecondChanceCache<TemplatesKey, Arc<TemplatesAnswer>>,
+    cache: SecondChanceCache<TemplatesKey, Arc<RawValue>>,
 }
 
 impl Default for TemplatesCache {
@@ -65,19 +62,19 @@ impl TemplatesCache {
         self.cache.limits()
     }
 
-    pub(crate) fn get(&mut self, key: &TemplatesKey) -> Option<Arc<TemplatesAnswer>> {
+    pub(crate) fn get(&mut self, key: &TemplatesKey) -> Option<Arc<RawValue>> {
         self.cache.get(key).map(Arc::clone)
     }
 
-    /// Stores `answer`, dropping any cached entries for the same grammar slot from an older revision.
-    pub(crate) fn insert(&mut self, key: TemplatesKey, answer: Arc<TemplatesAnswer>) -> bool {
+    /// Stores `raw`, dropping any cached entries for the same grammar slot from an older revision.
+    pub(crate) fn insert(&mut self, key: TemplatesKey, raw: Arc<RawValue>) -> bool {
         let slot = key.slot_idx;
         let rev = key.slot_revision.number();
         self.cache.retain(|existing, _| {
             existing.slot_idx != slot || existing.slot_revision.number() >= rev
         });
-        let bytes = weigh_templates(&key, &answer);
-        self.cache.insert(key, answer, bytes)
+        let bytes = weigh_templates(&key, &raw);
+        self.cache.insert(key, raw, bytes)
     }
 
     #[cfg(test)]
@@ -100,111 +97,8 @@ fn opt_str_bytes(s: &Option<String>) -> usize {
     s.as_ref().map_or(0, String::len)
 }
 
-fn authored_ref_bytes(r: &AuthoredRef) -> usize {
-    size_of::<AuthoredRef>() + r.id.len() + r.label.len()
-}
-
-fn feature_bytes(f: &CanonicalFeature) -> usize {
-    let val: usize = match &f.value {
-        CanonicalFeatureValue::Symbolic(refs) => refs.iter().map(authored_ref_bytes).sum(),
-        CanonicalFeatureValue::Complex(nested) => nested.iter().map(feature_bytes).sum(),
-    };
-    size_of::<CanonicalFeature>() + authored_ref_bytes(&f.feature) + val
-}
-
-fn pos_bytes(p: &PosEntry) -> usize {
-    size_of::<PosEntry>() + opt_str_bytes(&p.guid) + p.abbreviation.len() + opt_str_bytes(&p.name)
-}
-
-fn constraint_bytes(c: &ConstraintEntry) -> usize {
-    c.pos.iter().map(pos_bytes).sum::<usize>() + c.features.iter().map(feature_bytes).sum::<usize>()
-}
-
-fn affix_bytes(a: &AffixEntry) -> usize {
-    size_of::<AffixEntry>()
-        + a.rule_id.len()
-        + opt_str_bytes(&a.entry_guid)
-        + opt_str_bytes(&a.sense_guid)
-        + opt_str_bytes(&a.msa_guid)
-        + opt_str_bytes(&a.msa_class)
-        + a.forms
-            .iter()
-            .map(|s| size_of::<String>() + s.len())
-            .sum::<usize>()
-        + opt_str_bytes(&a.gloss)
-        + a.features.iter().map(feature_bytes).sum::<usize>()
-}
-
-fn slot_bytes(s: &SlotEntry) -> usize {
-    size_of::<SlotEntry>()
-        + opt_str_bytes(&s.guid)
-        + s.name.len()
-        + s.affixes.iter().map(affix_bytes).sum::<usize>()
-}
-
-fn template_bytes(t: &TemplateEntry) -> usize {
-    size_of::<TemplateEntry>()
-        + opt_str_bytes(&t.guid)
-        + t.name.len()
-        + t.slots.iter().map(slot_bytes).sum::<usize>()
-}
-
-fn stratum_bytes(s: &StratumEntry) -> usize {
-    size_of::<StratumEntry>()
-        + opt_str_bytes(&s.name)
-        + s.rules
-            .iter()
-            .map(|r| size_of::<String>() + r.len())
-            .sum::<usize>()
-}
-
-fn affix_rule_bytes(r: &AffixRuleEntry) -> usize {
-    size_of::<AffixRuleEntry>()
-        + r.rule_id.len()
-        + opt_str_bytes(&r.entry_guid)
-        + opt_str_bytes(&r.sense_guid)
-        + opt_str_bytes(&r.msa_guid)
-        + opt_str_bytes(&r.msa_class)
-        + r.forms
-            .iter()
-            .map(|s| size_of::<String>() + s.len())
-            .sum::<usize>()
-        + opt_str_bytes(&r.gloss)
-        + opt_str_bytes(&r.kind)
-        + constraint_bytes(&r.requires)
-        + constraint_bytes(&r.produces)
-}
-
-fn compound_rule_bytes(r: &CompoundRuleEntry) -> usize {
-    size_of::<CompoundRuleEntry>()
-        + r.rule_id.len()
-        + opt_str_bytes(&r.guid)
-        + opt_str_bytes(&r.name)
-        + constraint_bytes(&r.head)
-        + constraint_bytes(&r.non_head)
-        + constraint_bytes(&r.output)
-}
-
-fn weigh_templates(key: &TemplatesKey, answer: &TemplatesAnswer) -> usize {
-    let strata = answer
-        .strata
-        .as_ref()
-        .map_or(0, |xs| xs.iter().map(stratum_bytes).sum());
-    let affix_rules = answer
-        .affix_rules
-        .as_ref()
-        .map_or(0, |xs| xs.iter().map(affix_rule_bytes).sum());
-    let compound_rules = answer
-        .compound_rules
-        .as_ref()
-        .map_or(0, |xs| xs.iter().map(compound_rule_bytes).sum());
-    ENTRY_OVERHEAD
-        + opt_str_bytes(&key.pos)
-        + answer.pos.as_ref().map_or(0, pos_bytes)
-        + answer.templates.iter().map(template_bytes).sum::<usize>()
-        + strata
-        + affix_rules
-        + compound_rules
+fn weigh_templates(key: &TemplatesKey, raw: &RawValue) -> usize {
+    ENTRY_OVERHEAD + opt_str_bytes(&key.pos) + raw.get().len()
 }
 
 /// Every input that can change a single-form `parse { traceDetails: true }` reply within a session.
@@ -223,7 +117,7 @@ pub(crate) struct CachedTraceDetails {
     pub(crate) status: ParseStatus,
     pub(crate) work_steps: usize,
     pub(crate) guessed: bool,
-    pub(crate) document: String,
+    pub(crate) document: Arc<RawValue>,
     pub(crate) structured: Vec<WordAnalysis>,
     pub(crate) stops: StopReasons,
     pub(crate) unsegmentable_at: Option<UnsegmentableAt>,
@@ -244,7 +138,7 @@ impl CachedTraceDetails {
             work_steps: self.work_steps,
             guessed: self.guessed,
             head: String::new(),
-            document: Document::Details(self.document.clone()),
+            document: Document::DetailsRaw(Arc::clone(&self.document)),
             rule_costs: None,
             readings: None,
             structured: self.structured.clone(),
@@ -325,7 +219,7 @@ fn weigh_trace_details(key: &TraceDetailsKey, value: &CachedTraceDetails) -> usi
         .sum();
     ENTRY_OVERHEAD
         + key.word.len()
-        + value.document.len()
+        + value.document.get().len()
         + value.structured.capacity() * size_of::<WordAnalysis>()
         + structured
 }
@@ -406,7 +300,16 @@ mod tests {
             },
         );
         let text = serde_json::to_string(&resp).expect("serialize response");
+        let mut streamed = Vec::new();
+        resp.write_json(&mut streamed).expect("write_json response");
+        assert_eq!(
+            String::from_utf8(streamed).expect("utf8"),
+            text,
+            "write_json must match serde_json::to_string byte-for-byte"
+        );
         let value = serde_json::from_str(&text).expect("parse response JSON");
+        let via_to_value = serde_json::to_value(&resp).expect("to_value response");
+        assert_eq!(via_to_value, value, "to_value must match parsed JSON");
         (text, value)
     }
 
@@ -510,23 +413,29 @@ mod tests {
         assert_eq!(templates_stats(&session).insertions, 0);
     }
 
+    fn raw_json(s: &str) -> Arc<RawValue> {
+        Arc::from(RawValue::from_string(s.to_string()).expect("valid raw json"))
+    }
+
+    fn tmpl_raw(name: &str) -> Arc<RawValue> {
+        raw_json(&json!({"templates": [{"name": name, "final": true, "slots": []}]}).to_string())
+    }
+
+    fn trace_raw(doc: &str) -> Arc<CachedTraceDetails> {
+        Arc::new(CachedTraceDetails {
+            status: ParseStatus::Ok,
+            work_steps: 1,
+            guessed: false,
+            document: raw_json(doc),
+            structured: Vec::new(),
+            stops: StopReasons::default(),
+            unsegmentable_at: None,
+        })
+    }
+
     #[test]
     fn templates_cache_enforces_entry_and_byte_limits() {
         let rev0 = Revision::initial();
-        let make_answer = |name: &str| {
-            Arc::new(TemplatesAnswer {
-                pos: None,
-                templates: vec![TemplateEntry {
-                    guid: None,
-                    name: name.to_string(),
-                    is_final: true,
-                    slots: Vec::new(),
-                }],
-                strata: None,
-                affix_rules: None,
-                compound_rules: None,
-            })
-        };
         let key = |pos: &str| TemplatesKey {
             slot_idx: 0,
             slot_revision: rev0.clone(),
@@ -536,15 +445,15 @@ mod tests {
 
         let mut cache = TemplatesCache::with_limits(CacheLimits::new(3, 1024 * 1024));
         for i in 0..5 {
-            assert!(cache.insert(key(&format!("p{i}")), make_answer("t")));
+            assert!(cache.insert(key(&format!("p{i}")), tmpl_raw("t")));
         }
         assert_eq!(cache.len(), 3);
         assert!(cache.stats().evictions >= 2);
 
         let mut byte_cache = TemplatesCache::with_limits(CacheLimits::new(32, 600));
         let payload = "x".repeat(220);
-        assert!(byte_cache.insert(key("a"), make_answer(&payload)));
-        assert!(byte_cache.insert(key("b"), make_answer(&payload)));
+        assert!(byte_cache.insert(key("a"), tmpl_raw(&payload)));
+        assert!(byte_cache.insert(key("b"), tmpl_raw(&payload)));
         assert!(byte_cache.bytes() <= 600);
         assert_eq!(byte_cache.len(), 1);
     }
@@ -791,7 +700,7 @@ mod tests {
                 status,
                 work_steps: 10,
                 guessed: false,
-                document: "{}".into(),
+                document: raw_json("{}"),
                 structured: Vec::new(),
                 stops,
                 unsegmentable_at: None,
@@ -811,32 +720,20 @@ mod tests {
             morph_occurrences: false,
             rule_costs: None,
         };
-        let entry = |doc: &str| {
-            Arc::new(CachedTraceDetails {
-                status: ParseStatus::Ok,
-                work_steps: 1,
-                guessed: false,
-                document: doc.to_string(),
-                structured: Vec::new(),
-                stops: StopReasons::default(),
-                unsegmentable_at: None,
-            })
-        };
-
         let mut cache = TraceDetailsCache::with_limits(CacheLimits::new(3, 1024 * 1024));
-        assert!(cache.insert(key("a"), entry("{}")));
-        assert!(cache.insert(key("b"), entry("{}")));
-        assert!(cache.insert(key("c"), entry("{}")));
+        assert!(cache.insert(key("a"), trace_raw("{}")));
+        assert!(cache.insert(key("b"), trace_raw("{}")));
+        assert!(cache.insert(key("c"), trace_raw("{}")));
         assert!(cache.get(&key("a")).is_some());
-        assert!(cache.insert(key("d"), entry("{}")));
+        assert!(cache.insert(key("d"), trace_raw("{}")));
         assert_eq!(cache.len(), 3);
         assert!(cache.get(&key("b")).is_none(), "oldest untouched evicted");
         assert!(cache.get(&key("a")).is_some(), "referenced kept");
 
         let mut byte_cache = TraceDetailsCache::with_limits(CacheLimits::new(32, 600));
-        let doc = "x".repeat(200);
-        assert!(byte_cache.insert(key("a"), entry(&doc)));
-        assert!(byte_cache.insert(key("b"), entry(&doc)));
+        let doc = json!({"d": "x".repeat(200)}).to_string();
+        assert!(byte_cache.insert(key("a"), trace_raw(&doc)));
+        assert!(byte_cache.insert(key("b"), trace_raw(&doc)));
         assert!(byte_cache.bytes() <= 600);
         assert_eq!(byte_cache.len(), 1);
         assert!(byte_cache.get(&key("a")).is_none());
@@ -847,21 +744,6 @@ mod tests {
     fn caches_isolate_slots_and_do_not_let_older_revision_evict_newer() {
         let rev0 = Revision::initial();
         let rev1: Revision = serde_json::from_str("\"rev_1\"").expect("rev_1");
-
-        let make_tmpl = |name: &str| {
-            Arc::new(TemplatesAnswer {
-                pos: None,
-                templates: vec![TemplateEntry {
-                    guid: None,
-                    name: name.to_string(),
-                    is_final: true,
-                    slots: Vec::new(),
-                }],
-                strata: None,
-                affix_rules: None,
-                compound_rules: None,
-            })
-        };
         let tkey = |slot_idx: usize, rev: &Revision, pos: &str| TemplatesKey {
             slot_idx,
             slot_revision: rev.clone(),
@@ -873,29 +755,18 @@ mod tests {
         let t0_r0 = tkey(0, &rev0, "N");
         let t0_r1 = tkey(0, &rev1, "N");
         let t1_r0 = tkey(1, &rev0, "N");
-        assert!(tcache.insert(t0_r0.clone(), make_tmpl("old")));
-        assert!(tcache.insert(t1_r0.clone(), make_tmpl("other-slot")));
-        assert!(tcache.insert(t0_r1.clone(), make_tmpl("new")));
+        assert!(tcache.insert(t0_r0.clone(), tmpl_raw("old")));
+        assert!(tcache.insert(t1_r0.clone(), tmpl_raw("other-slot")));
+        assert!(tcache.insert(t0_r1.clone(), tmpl_raw("new")));
         assert!(tcache.get(&t0_r0).is_none());
         assert!(tcache.get(&t0_r1).is_some());
         assert!(tcache.get(&t1_r0).is_some(), "slot 1 stays warm");
 
         // A late rev_0 insert for slot 0 must not evict rev_1 entries on slot 0.
-        assert!(tcache.insert(t0_r0.clone(), make_tmpl("late")));
+        assert!(tcache.insert(t0_r0.clone(), tmpl_raw("late")));
         assert!(tcache.get(&t0_r1).is_some(), "rev_1 survives late rev_0");
         assert!(tcache.get(&t1_r0).is_some(), "slot 1 stays warm");
 
-        let make_trace = |doc: &str| {
-            Arc::new(CachedTraceDetails {
-                status: ParseStatus::Ok,
-                work_steps: 1,
-                guessed: false,
-                document: doc.to_string(),
-                structured: Vec::new(),
-                stops: StopReasons::default(),
-                unsegmentable_at: None,
-            })
-        };
         let tdkey = |slot_idx: usize, rev: &Revision, word: &str| TraceDetailsKey {
             slot_idx,
             slot_revision: rev.clone(),
@@ -908,15 +779,15 @@ mod tests {
         let td0_r0 = tdkey(0, &rev0, "a");
         let td0_r1 = tdkey(0, &rev1, "a");
         let td1_r0 = tdkey(1, &rev0, "a");
-        assert!(tdcache.insert(td0_r0.clone(), make_trace("{}")));
-        assert!(tdcache.insert(td1_r0.clone(), make_trace("{}")));
-        assert!(tdcache.insert(td0_r1.clone(), make_trace("{}")));
+        assert!(tdcache.insert(td0_r0.clone(), trace_raw("{}")));
+        assert!(tdcache.insert(td1_r0.clone(), trace_raw("{}")));
+        assert!(tdcache.insert(td0_r1.clone(), trace_raw("{}")));
         assert!(tdcache.get(&td0_r0).is_none());
         assert!(tdcache.get(&td0_r1).is_some());
         assert!(tdcache.get(&td1_r0).is_some(), "slot 1 stays warm");
 
         // A late rev_0 insert for slot 0 must not evict rev_1 entries on slot 0.
-        assert!(tdcache.insert(td0_r0.clone(), make_trace("{}")));
+        assert!(tdcache.insert(td0_r0.clone(), trace_raw("{}")));
         assert!(tdcache.get(&td0_r1).is_some(), "rev_1 survives late rev_0");
         assert!(tdcache.get(&td1_r0).is_some(), "slot 1 stays warm");
     }
@@ -924,20 +795,6 @@ mod tests {
     #[test]
     fn caches_refuse_oversized_entries_without_evicting_existing() {
         let rev0 = Revision::initial();
-        let make_tmpl = |name: &str| {
-            Arc::new(TemplatesAnswer {
-                pos: None,
-                templates: vec![TemplateEntry {
-                    guid: None,
-                    name: name.to_string(),
-                    is_final: true,
-                    slots: Vec::new(),
-                }],
-                strata: None,
-                affix_rules: None,
-                compound_rules: None,
-            })
-        };
         let tkey = |pos: &str| TemplatesKey {
             slot_idx: 0,
             slot_revision: rev0.clone(),
@@ -945,25 +802,14 @@ mod tests {
             include_derivation: false,
         };
         let mut tcache = TemplatesCache::with_limits(CacheLimits::new(8, 500));
-        assert!(tcache.insert(tkey("small"), make_tmpl("ok")));
+        assert!(tcache.insert(tkey("small"), tmpl_raw("ok")));
         let before_bytes = tcache.bytes();
-        assert!(!tcache.insert(tkey("huge"), make_tmpl(&"x".repeat(600))));
+        assert!(!tcache.insert(tkey("huge"), tmpl_raw(&"x".repeat(600))));
         assert_eq!(tcache.len(), 1);
         assert_eq!(tcache.bytes(), before_bytes);
         assert!(tcache.get(&tkey("small")).is_some());
         assert_eq!(tcache.stats().evictions, 0);
 
-        let make_trace = |doc: &str| {
-            Arc::new(CachedTraceDetails {
-                status: ParseStatus::Ok,
-                work_steps: 1,
-                guessed: false,
-                document: doc.to_string(),
-                structured: Vec::new(),
-                stops: StopReasons::default(),
-                unsegmentable_at: None,
-            })
-        };
         let tdkey = |word: &str| TraceDetailsKey {
             slot_idx: 0,
             slot_revision: rev0.clone(),
@@ -972,9 +818,10 @@ mod tests {
             rule_costs: None,
         };
         let mut tdcache = TraceDetailsCache::with_limits(CacheLimits::new(8, 400));
-        assert!(tdcache.insert(tdkey("small"), make_trace("{}")));
+        assert!(tdcache.insert(tdkey("small"), trace_raw("{}")));
         let before_td_bytes = tdcache.bytes();
-        assert!(!tdcache.insert(tdkey("huge"), make_trace(&"x".repeat(500))));
+        let huge_doc = json!({"d": "x".repeat(500)}).to_string();
+        assert!(!tdcache.insert(tdkey("huge"), trace_raw(&huge_doc)));
         assert_eq!(tdcache.len(), 1);
         assert_eq!(tdcache.bytes(), before_td_bytes);
         assert!(tdcache.get(&tdkey("small")).is_some());
@@ -1004,32 +851,6 @@ mod tests {
         );
 
         let rev0 = Revision::initial();
-        let make_tmpl = |name: &str| {
-            Arc::new(TemplatesAnswer {
-                pos: None,
-                templates: vec![TemplateEntry {
-                    guid: None,
-                    name: name.to_string(),
-                    is_final: true,
-                    slots: Vec::new(),
-                }],
-                strata: None,
-                affix_rules: None,
-                compound_rules: None,
-            })
-        };
-        let make_trace = |doc: &str| {
-            Arc::new(CachedTraceDetails {
-                status: ParseStatus::Ok,
-                work_steps: 1,
-                guessed: false,
-                document: doc.to_string(),
-                structured: Vec::new(),
-                stops: StopReasons::default(),
-                unsegmentable_at: None,
-            })
-        };
-
         {
             let mut tc = session
                 .overlay
@@ -1044,7 +865,7 @@ mod tests {
                         pos: Some(format!("p{i}")),
                         include_derivation: false,
                     },
-                    make_tmpl("t"),
+                    tmpl_raw("t"),
                 );
             }
             assert_eq!(tc.len(), 16);
@@ -1064,7 +885,7 @@ mod tests {
                         morph_occurrences: false,
                         rule_costs: None,
                     },
-                    make_trace("{}"),
+                    trace_raw("{}"),
                 );
             }
             assert_eq!(td.len(), 100);

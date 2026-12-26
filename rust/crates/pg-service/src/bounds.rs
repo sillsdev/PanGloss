@@ -362,8 +362,9 @@ impl Bounds {
     }
 
     /// [`Self::interrupt`] for an op that keeps its own clock: a cancel, or `limit` from now.
+    /// An overflowing `limit` (such as `Duration::MAX`) leaves the interrupt unbounded by time.
     pub fn interrupt_within(&self, limit: Duration) -> pg_cascade::Interrupt {
-        self.interrupt_at(Some(web_time::Instant::now() + limit))
+        self.interrupt_at(web_time::Instant::now().checked_add(limit))
     }
 
     fn interrupt_at(&self, deadline: Option<web_time::Instant>) -> pg_cascade::Interrupt {
@@ -552,5 +553,18 @@ mod tests {
         ] {
             assert_eq!(ask(bad).unwrap_err().code, ErrorCode::BadRequest);
         }
+    }
+
+    #[test]
+    fn interrupt_within_duration_max_does_not_panic_or_stop() {
+        let cancel = CancelToken::new();
+        let bounds = Bounds::unbounded(&cancel);
+        let interrupt = bounds.interrupt_within(Duration::MAX);
+        assert_eq!(interrupt.why(), None);
+        cancel.cancel();
+        assert_eq!(
+            interrupt.why(),
+            Some(pg_cascade::InterruptReason::Cancelled)
+        );
     }
 }

@@ -414,3 +414,70 @@ fn edit_ball_limit_is_bounded_when_deadline_is_active_and_max_when_unbounded() {
     );
     assert_eq!(infinite.edit_ball_limit(), web_time::Duration::MAX);
 }
+
+#[test]
+fn may_stop_in_stage2_respects_dynamic_oversample_cap() {
+    let session = guessing(EngineConfig::cli());
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let scorer = crate::ranking::WeightedLinearScorer::new(std::sync::Arc::clone(
+        crate::suggest_weights::SuggestWeights::default_weights(),
+    ));
+    let signals = crate::ranking::SignalStore::empty();
+    let screening = super::Screening {
+        stage: None,
+        state: ScreenState::Used,
+        ball: true,
+        scorer: &scorer,
+        signals: &signals,
+    };
+    let make_suggestion = |i: usize| super::Suggestion {
+        word: format!("w{i}"),
+        kind: super::SuggestionKind::Edit,
+        edits: 2,
+        changes: Vec::new(),
+        source: None,
+        cost_units: 500,
+        base_cost_units: 200,
+        penalty_units: 300,
+        search_index: i as u32,
+        from_grammar: true,
+    };
+
+    for (max, expected_cap) in [(1usize, 4usize), (20usize, 64usize)] {
+        let mut search = super::Search::new(
+            &session,
+            0,
+            &bounds,
+            screening,
+            web_time::Instant::now(),
+            web_time::Duration::from_millis(1000),
+            max,
+        );
+        search.policy.has_dynamic_signals = true;
+        search.policy.stage_floors = [0, 0, 0];
+        search.found = (0..max).map(make_suggestion).collect();
+
+        search.stage2_accepted = expected_cap - 1;
+        assert!(
+            !search.may_stop(2),
+            "max={max} must not stop at {} < {expected_cap}",
+            expected_cap - 1
+        );
+
+        search.stage2_accepted = expected_cap;
+        assert!(
+            !search.may_stop(1),
+            "max={max} must not apply Stage-2 oversample cap while still in Stage 1"
+        );
+        assert!(
+            search.may_stop(2),
+            "max={max} must stop at {expected_cap} == min(max * 4, 64)"
+        );
+        assert!(search.done_before(2, true));
+        assert!(
+            search.more_after_full,
+            "max={max} hitting the Stage-2 cap with remaining candidates must mark incomplete"
+        );
+    }
+}

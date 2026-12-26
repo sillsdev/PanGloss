@@ -148,7 +148,7 @@ fn unifiable_distinct_segments_survive_copy_agreement_pruning() {
     assert_eq!(analyze_copy_shape(&g, shape, true).len(), 1);
 }
 
-/// A copy with an optional node, including a leading one at the word start, is aligned (an optional node may be passed over or stand for a node of the other copy): the true split `p?a|pa` stays, and so does the split whose first copy is only the optional node (C# may read it as an empty capture); the other empty-copy split goes (divergence 049).
+/// A copy with an optional node, including a leading one at the word start, is aligned (an optional node may be passed over or stand for a node of the other copy): only the aligned split `p?a|pa` stays, while `p?|apa` and the other empty-copy split are refused (divergence 049, #1588).
 #[test]
 fn optional_left_prefix_keeps_the_aligned_split() {
     let g = copy_rule_grammar();
@@ -173,8 +173,8 @@ fn optional_left_prefix_keeps_the_aligned_split() {
     assert_eq!(outputs_off.len(), 3);
     assert_eq!(
         outputs_on.len(),
-        2,
-        "the aligned split, and the split whose first copy is only the optional node, which C# keeps"
+        1,
+        "only the aligned split p?a|pa survives"
     );
 }
 
