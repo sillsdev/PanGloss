@@ -115,27 +115,110 @@ if [ "$driver_exit" != "0" ] && [ "$driver_exit" != "1" ]; then
   exit "$driver_exit"
 fi
 
-if [ "$driver_exit" = "1" ]; then
-  known_file="$(dirname "${BASH_SOURCE[0]}")/known-conformance-divergences.txt"
-  known_ids="$(grep -v '^\s*#' "$known_file" | grep -v '^\s*$' || true)"
+known_file="$(dirname "${BASH_SOURCE[0]}")/known-conformance-divergences.txt"
+python3 - "$out" "$known_file" "$driver_exit" <<'PY'
+import re
+import sys
 
-  failed_ids="$(sed -n 's/^\[FAIL\] \([^[:space:]]*\).*/\1/p' "$out" || true)"
-  unexpected=""
-  for id in $failed_ids; do
-    if ! grep -qxF "$id" <<<"$known_ids"; then
-      unexpected="$unexpected $id"
-    fi
-  done
+out_path, known_path, driver_exit_str = sys.argv[1:4]
+driver_exit = int(driver_exit_str)
 
-  if [ -z "$unexpected" ]; then
-    echo
-    echo "[run-conformance] every failure is a documented known divergence -- treating as pass." >&2
-  else
-    echo
-    echo "[run-conformance] UNEXPECTED failure(s), not in $known_file:$unexpected" >&2
-    exit 1
-  fi
-fi
+ENTRY_RE = re.compile(r"^(\S+(?: \[variant [^\]]+\])?)(?:\s+(\S+))?$")
+LINE_RE = re.compile(r"^\[(PASS|FAIL)\] (.+?) \(\d+ms\)(?: (.*))?$")
+MISMATCH_RE = re.compile(r"^(\d+)/(\d+) word\(s\) mismatched\b")
+EXPECT_CRASH_REASON = "expected crash, engine produced output"
+
+known = {}
+with open(known_path, encoding="utf-8") as f:
+    for lineno, raw in enumerate(f, 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = ENTRY_RE.match(line)
+        if not m:
+            print(f"[run-conformance] error: malformed entry in {known_path}:{lineno}: {line!r}", file=sys.stderr)
+            sys.exit(2)
+        run_id, count_tok = m.group(1), m.group(2)
+        if run_id in known:
+            print(f"[run-conformance] error: duplicate entry in {known_path}:{lineno}: {run_id!r}", file=sys.stderr)
+            sys.exit(2)
+        if count_tok is None:
+            known[run_id] = None
+        elif count_tok.isdigit() and int(count_tok) > 0:
+            known[run_id] = int(count_tok)
+        else:
+            print(
+                f"[run-conformance] error: expected positive integer mismatch count in {known_path}:{lineno}: {line!r}",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+
+fails = []
+passes = []
+with open(out_path, encoding="utf-8", errors="replace") as f:
+    for raw in f:
+        line = raw.rstrip("\r\n")
+        m = LINE_RE.match(line)
+        if not m:
+            continue
+        status, run_id, reason = m.group(1), m.group(2), (m.group(3) or "").strip()
+        if status == "FAIL":
+            fails.append((run_id, reason))
+        else:
+            passes.append(run_id)
+
+if driver_exit == 1 and not fails:
+    print(f"[run-conformance] error: driver exited 1 but no [FAIL] lines were parsed from driver output", file=sys.stderr)
+    sys.exit(2)
+
+problems = []
+for run_id, reason in fails:
+    if run_id not in known:
+        problems.append(f"  UNEXPECTED failure (not in {known_path}): {run_id} ({reason})")
+        continue
+    expected = known[run_id]
+    if expected is None:
+        if reason != EXPECT_CRASH_REASON:
+            problems.append(
+                f"  UNEXPECTED failure reason for uncounted/expect_crash entry {run_id}: {reason!r} "
+                f"(expected {EXPECT_CRASH_REASON!r}; record mismatch count if intended)"
+            )
+        continue
+    mm = MISMATCH_RE.match(reason)
+    if not mm:
+        problems.append(
+            f"  UNEXPECTED failure reason for {run_id}: {reason!r} (expected {expected} word mismatch(es))"
+        )
+        continue
+    actual = int(mm.group(1))
+    if actual > expected:
+        problems.append(
+            f"  REGRESSION {run_id}: got {actual} word(s) mismatched, expected {expected}"
+        )
+    elif actual < expected:
+        problems.append(
+            f"  STALE COUNT {run_id}: got {actual} word(s) mismatched, expected {expected}; "
+            f"tighten {known_path}"
+        )
+
+for run_id in passes:
+    if run_id in known and known[run_id] is not None:
+        problems.append(
+            f"  STALE COUNT {run_id}: passed with 0 word(s) mismatched, expected {known[run_id]}; "
+            f"remove or update {known_path}"
+        )
+
+if problems:
+    print(file=sys.stderr)
+    print(f"[run-conformance] conformance divergence check failed:", file=sys.stderr)
+    for p in problems:
+        print(p, file=sys.stderr)
+    sys.exit(1)
+
+if driver_exit == 1:
+    print(file=sys.stderr)
+    print("[run-conformance] every failure matches its documented known divergence -- treating as pass.", file=sys.stderr)
+PY
 
 if [ -z "$tree" ]; then
   echo "[run-conformance] checking declined rules (compare_declined.py)..." >&2

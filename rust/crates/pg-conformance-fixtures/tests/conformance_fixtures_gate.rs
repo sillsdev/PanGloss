@@ -554,6 +554,7 @@ fn every_answered_reference_defect_case_is_a_known_conformance_divergence() {
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|l| l.split_whitespace().next())
         .collect();
     let missing: std::collections::BTreeSet<String> = suite_reference_defect_rows()
         .unwrap_or_else(|e| panic!("suite status.yaml: {e}"))
