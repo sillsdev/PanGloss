@@ -37,11 +37,11 @@ impl EngineTarget {
 
 /// Named resource preset balancing memory footprint against CPU throughput across parser, cascade screen, and live document stats.
 ///
-/// | Profile | `word_mem_cap` | `capture_cap` | Cascade `BuildLimits::bytes` | `DocumentStatsLimits` (native / `wasm32`, `max_docs`) | Verdict cache (entries / bytes) | Suggest cache (entries / bytes) | Predict cache (entries / bytes) |
-/// |---|---|---|---|---|---|---|---|
-/// | `low-memory` | 32 MiB | 64 MiB | 512 MiB | 2 MiB / 1 MiB, 4 | 32,768 / 8 MiB | 4,096 / 4 MiB | 1,024 / 2 MiB |
-/// | `balanced` (default) | 100 MiB | 256 MiB | 4096 MiB (4 GiB) | 8 MiB / 4 MiB, 8 | 131,072 / 32 MiB | 16,384 / 16 MiB | 4,096 / 8 MiB |
-/// | `throughput` | 256 MiB | 512 MiB | 8192 MiB (8 GiB) | 32 MiB / 8 MiB, 16 | 262,144 / 64 MiB | 65,536 / 64 MiB | 16,384 / 32 MiB |
+/// | Profile | `word_mem_cap` | `capture_cap` | Cascade `BuildLimits::bytes` | `DocumentStatsLimits` (native / `wasm32`, `max_docs`) | Verdict cache (entries / bytes) | Suggest cache (entries / bytes) | Predict cache (entries / bytes) | Templates cache (entries / bytes) | Trace details cache (entries / bytes) |
+/// |---|---|---|---|---|---|---|---|---|---|
+/// | `low-memory` | 32 MiB | 64 MiB | 512 MiB | 2 MiB / 1 MiB, 4 | 32,768 / 8 MiB | 4,096 / 4 MiB | 1,024 / 2 MiB | 8 / 4 MiB | 64 / 2 MiB |
+/// | `balanced` (default) | 100 MiB | 256 MiB | 4096 MiB (4 GiB) | 8 MiB / 4 MiB, 8 | 131,072 / 32 MiB | 16,384 / 16 MiB | 4,096 / 8 MiB | 32 / 16 MiB | 256 / 8 MiB |
+/// | `throughput` | 256 MiB | 512 MiB | 8192 MiB (8 GiB) | 32 MiB / 8 MiB, 16 | 262,144 / 64 MiB | 65,536 / 64 MiB | 16,384 / 32 MiB | 64 / 32 MiB | 512 / 32 MiB |
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -185,6 +185,34 @@ impl ResourceProfile {
         }
     }
 
+    /// Templates answer cache entry and byte caps for `self`.
+    ///
+    /// [`ResourceProfile::Balanced`] matches `response_cache` defaults.
+    pub const fn templates_cache_limits(&self) -> CacheLimits {
+        match self {
+            Self::LowMemory => CacheLimits::new(8, 4 * MIB),
+            Self::Balanced => CacheLimits::new(
+                crate::response_cache::TEMPLATES_MAX_ENTRIES,
+                crate::response_cache::TEMPLATES_MAX_BYTES,
+            ),
+            Self::Throughput => CacheLimits::new(64, 32 * MIB),
+        }
+    }
+
+    /// Trace-details answer cache entry and byte caps for `self`.
+    ///
+    /// [`ResourceProfile::Balanced`] matches `response_cache` defaults.
+    pub const fn trace_details_cache_limits(&self) -> CacheLimits {
+        match self {
+            Self::LowMemory => CacheLimits::new(64, 2 * MIB),
+            Self::Balanced => CacheLimits::new(
+                crate::response_cache::TRACE_DETAILS_MAX_ENTRIES,
+                crate::response_cache::TRACE_DETAILS_MAX_BYTES,
+            ),
+            Self::Throughput => CacheLimits::new(512, 32 * MIB),
+        }
+    }
+
     /// Untrusted `.pgpack` container and decompression limits for `self`.
     pub const fn untrusted_pack_limits(self) -> pg_pack::PackLimits {
         match self {
@@ -266,6 +294,20 @@ mod tests {
                 crate::predict_cache::MAX_BYTES
             )
         );
+        assert_eq!(
+            profile.templates_cache_limits(),
+            CacheLimits::new(
+                crate::response_cache::TEMPLATES_MAX_ENTRIES,
+                crate::response_cache::TEMPLATES_MAX_BYTES
+            )
+        );
+        assert_eq!(
+            profile.trace_details_cache_limits(),
+            CacheLimits::new(
+                crate::response_cache::TRACE_DETAILS_MAX_ENTRIES,
+                crate::response_cache::TRACE_DETAILS_MAX_BYTES
+            )
+        );
         assert_eq!(profile.screen_build_bytes(), 4096 * CASCADE_MIB);
         assert_eq!(profile.screen_query_table_bytes(), 256 * MIB);
         assert_eq!(
@@ -337,6 +379,20 @@ mod tests {
         let p_hi = hi.predict_cache_limits();
         assert!(p_low.max_entries <= p_bal.max_entries && p_bal.max_entries <= p_hi.max_entries);
         assert!(p_low.max_bytes <= p_bal.max_bytes && p_bal.max_bytes <= p_hi.max_bytes);
+
+        let t_low = low.templates_cache_limits();
+        let t_bal = bal.templates_cache_limits();
+        let t_hi = hi.templates_cache_limits();
+        assert!(t_low.max_entries <= t_bal.max_entries && t_bal.max_entries <= t_hi.max_entries);
+        assert!(t_low.max_bytes <= t_bal.max_bytes && t_bal.max_bytes <= t_hi.max_bytes);
+
+        let td_low = low.trace_details_cache_limits();
+        let td_bal = bal.trace_details_cache_limits();
+        let td_hi = hi.trace_details_cache_limits();
+        assert!(
+            td_low.max_entries <= td_bal.max_entries && td_bal.max_entries <= td_hi.max_entries
+        );
+        assert!(td_low.max_bytes <= td_bal.max_bytes && td_bal.max_bytes <= td_hi.max_bytes);
 
         let pack_low = low.untrusted_pack_limits();
         let pack_bal = bal.untrusted_pack_limits();

@@ -79,6 +79,7 @@ mod predict_cache;
 pub mod ranking;
 pub mod readings;
 pub mod resource_profile;
+mod response_cache;
 pub mod rich_trace;
 #[cfg(feature = "schema")]
 pub mod schema;
