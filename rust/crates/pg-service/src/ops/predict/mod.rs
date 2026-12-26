@@ -57,8 +57,10 @@ pub use types::{
 const BASE_MODEL_COST_UNITS: u64 = 10 * UNIT;
 /// Base penalty added to edit-1 candidates so exact/prefix (`edits == 0`) candidates always rank first.
 const EDIT_1_PENALTY_UNITS: u64 = 5 * UNIT;
-/// Priority boost applied per `preferredFrames` match so caller hints outrank static order on ties.
-const PREFERRED_FRAME_DISCOUNT_UNITS: u64 = 2 * UNIT;
+/// Tie-breaker boost for unseen `preferredFrames` candidates; combined with `preferredClasses`, smaller than a count-1 open-doc bonus (`~0.022 * UNIT`).
+const PREFERRED_FRAME_DISCOUNT_UNITS: u64 = UNIT / 100;
+/// Tie-breaker boost for unseen `preferredClasses` candidates (`0.005 * UNIT`).
+const PREFERRED_CLASS_DISCOUNT_UNITS: u64 = UNIT / 200;
 /// Slight cost discount for exact prefix matches vs strict extensions.
 const EXACT_MATCH_DISCOUNT_UNITS: u64 = UNIT / 2;
 
@@ -247,6 +249,7 @@ struct MergedCandidate {
     cost_units: u64,
     verified: bool,
     enriched_from_verdict: bool,
+    is_preferred: bool,
     primary_root: Option<PredictRootMeta>,
     primary_affixes: Vec<PredictAffixMeta>,
     alt_readings: Vec<PredictAltReading>,
@@ -256,6 +259,20 @@ struct MergedCandidate {
 }
 
 impl MergedCandidate {
+    fn is_seen(&self) -> bool {
+        self.source == PredictSource::Attested || self.training_count > 0 || self.doc_count > 0
+    }
+
+    fn rank_bucket(&self) -> u8 {
+        if self.is_seen() {
+            0
+        } else if self.is_preferred {
+            1
+        } else {
+            2
+        }
+    }
+
     fn push_reading(
         &mut self,
         root: Option<PredictRootMeta>,
@@ -293,6 +310,109 @@ impl MergedCandidate {
             self.alt_readings.push(reading);
         }
     }
+}
+
+/// Selects up to `max_candidates` entries, reserving up to `min(max_candidates / 4, 4)` tail slots for unseen `preferredFrames` candidates when `reserve_preferred` is true (`max_candidates >= 4`).
+fn select_candidates(
+    mut ranked: Vec<MergedCandidate>,
+    max_candidates: usize,
+    reserve_preferred: bool,
+) -> Vec<MergedCandidate> {
+    let cmp_cand = |a: &MergedCandidate, b: &MergedCandidate| {
+        a.edits
+            .cmp(&b.edits)
+            .then_with(|| a.cost_units.cmp(&b.cost_units))
+            .then_with(|| a.word.cmp(&b.word))
+    };
+    if !reserve_preferred {
+        ranked.sort_by(cmp_cand);
+        ranked.truncate(max_candidates);
+        return ranked;
+    }
+
+    let mut exact_seen = Vec::new();
+    let mut exact_pref = Vec::new();
+    let mut exact_other = Vec::new();
+    let mut edit_seen = Vec::new();
+    let mut edit_pref = Vec::new();
+    let mut edit_other = Vec::new();
+    for c in ranked {
+        if c.edits == 0 {
+            if c.is_seen() {
+                exact_seen.push(c);
+            } else if c.is_preferred {
+                exact_pref.push(c);
+            } else {
+                exact_other.push(c);
+            }
+        } else if c.is_seen() {
+            edit_seen.push(c);
+        } else if c.is_preferred {
+            edit_pref.push(c);
+        } else {
+            edit_other.push(c);
+        }
+    }
+    for pool in [
+        &mut exact_seen,
+        &mut exact_pref,
+        &mut exact_other,
+        &mut edit_seen,
+        &mut edit_pref,
+        &mut edit_other,
+    ] {
+        pool.sort_by(cmp_cand);
+    }
+
+    let total = exact_seen.len()
+        + exact_pref.len()
+        + exact_other.len()
+        + edit_seen.len()
+        + edit_pref.len()
+        + edit_other.len();
+    let mut out = Vec::with_capacity(max_candidates.min(total));
+    let tail_cap = if max_candidates >= 4 {
+        (max_candidates / 4).min(4)
+    } else {
+        0
+    };
+    let fill_tier = |out: &mut Vec<MergedCandidate>,
+                     mut seen: Vec<MergedCandidate>,
+                     mut pref: Vec<MergedCandidate>,
+                     mut other: Vec<MergedCandidate>,
+                     cap: usize| {
+        let budget = cap.saturating_sub(out.len());
+        if budget == 0 {
+            return;
+        }
+        let tier_tail = if out.is_empty() {
+            tail_cap.min(budget)
+        } else {
+            0
+        };
+        let reserved_pref = pref.len().min(tier_tail);
+        let take_seen = seen.len().min(budget.saturating_sub(reserved_pref));
+        let take_pref = pref.len().min(budget.saturating_sub(take_seen));
+        out.extend(seen.drain(..take_seen));
+        out.extend(pref.drain(..take_pref));
+        for pool in [&mut seen, &mut pref, &mut other] {
+            let rem = cap.saturating_sub(out.len());
+            if rem == 0 {
+                break;
+            }
+            let take = pool.len().min(rem);
+            out.extend(pool.drain(..take));
+        }
+    };
+    fill_tier(
+        &mut out,
+        exact_seen,
+        exact_pref,
+        exact_other,
+        max_candidates,
+    );
+    fill_tier(&mut out, edit_seen, edit_pref, edit_other, max_candidates);
+    out
 }
 
 /// Runs `predict` on `slot_idx`.
@@ -508,6 +628,7 @@ pub(crate) fn run_slot(
         )?),
         None => None,
     };
+    let is_single_root = explicit_root.is_some();
 
     let mut merged: BTreeMap<String, MergedCandidate> = BTreeMap::new();
     let mut complete = true;
@@ -659,6 +780,7 @@ pub(crate) fn run_slot(
                     cost_units,
                     verified,
                     enriched_from_verdict,
+                    is_preferred: false,
                     primary_root: None,
                     primary_affixes: Vec::new(),
                     alt_readings: Vec::new(),
@@ -1048,6 +1170,17 @@ pub(crate) fn run_slot(
                         }
                     }
                 };
+                let (tr_cnt, doc_cnt) = if request.include_metadata
+                    || !preferred_frames.is_empty()
+                    || !preferred_map.is_empty()
+                {
+                    (
+                        signals.attested_word_count_folded(&word, turkish),
+                        signals.doc_word_count_folded(&word, turkish),
+                    )
+                } else {
+                    (0, 0)
+                };
                 let mut model_cost = BASE_MODEL_COST_UNITS
                     .saturating_add((seq_idx as u64) * (UNIT / 10))
                     .saturating_add(if edits > 0 {
@@ -1055,14 +1188,16 @@ pub(crate) fn run_slot(
                     } else {
                         0
                     });
-                if is_preferred {
-                    model_cost = model_cost.saturating_sub(PREFERRED_FRAME_DISCOUNT_UNITS);
+                if tr_cnt == 0 && doc_cnt == 0 {
+                    if is_preferred {
+                        model_cost = model_cost.saturating_sub(PREFERRED_FRAME_DISCOUNT_UNITS);
+                    }
+                    if stem.preferred_rank() != usize::MAX {
+                        model_cost = model_cost.saturating_sub(PREFERRED_CLASS_DISCOUNT_UNITS);
+                    }
                 }
                 if kind == PredictKind::Exact {
                     model_cost = model_cost.saturating_sub(EXACT_MATCH_DISCOUNT_UNITS);
-                }
-                if stem.preferred_rank() != usize::MAX {
-                    model_cost = model_cost.saturating_sub(UNIT);
                 }
                 let cost_units = scorer.score_predict(
                     &PredictFeatures {
@@ -1073,14 +1208,6 @@ pub(crate) fn run_slot(
                     },
                     &signals,
                 );
-                let (tr_cnt, doc_cnt) = if request.include_metadata {
-                    (
-                        signals.attested_word_count_folded(&word, turkish),
-                        signals.doc_word_count_folded(&word, turkish),
-                    )
-                } else {
-                    (0, 0)
-                };
                 match merged.get_mut(&word) {
                     Some(existing) => {
                         let keep_attested = existing.source == PredictSource::Attested;
@@ -1096,6 +1223,7 @@ pub(crate) fn run_slot(
                             }
                         }
                         existing.verified = true;
+                        existing.is_preferred |= is_preferred;
                         existing.training_count = existing.training_count.max(tr_cnt);
                         existing.doc_count = existing.doc_count.max(doc_cnt);
                         if existing.doc_root_count.is_none() {
@@ -1115,6 +1243,7 @@ pub(crate) fn run_slot(
                             cost_units,
                             verified: true,
                             enriched_from_verdict: false,
+                            is_preferred,
                             primary_root: None,
                             primary_affixes: Vec::new(),
                             alt_readings: Vec::new(),
@@ -1147,14 +1276,12 @@ pub(crate) fn run_slot(
         }
     }
 
-    let mut ranked: Vec<MergedCandidate> = merged.into_values().collect();
-    ranked.sort_by(|a, b| {
-        a.edits
-            .cmp(&b.edits)
-            .then_with(|| a.cost_units.cmp(&b.cost_units))
-            .then_with(|| a.word.cmp(&b.word))
-    });
-    ranked.truncate(max_candidates);
+    let reserve_preferred = !is_single_root && !preferred_frames.is_empty();
+    let mut ranked = select_candidates(
+        merged.into_values().collect(),
+        max_candidates,
+        reserve_preferred,
+    );
 
     // Enrich winning attested candidates without full verdict readings, then rescore so cold/warm runs agree.
     if request.include_metadata {
@@ -1244,10 +1371,18 @@ pub(crate) fn run_slot(
         }
         if rescored {
             ranked.sort_by(|a, b| {
-                a.edits
-                    .cmp(&b.edits)
-                    .then_with(|| a.cost_units.cmp(&b.cost_units))
-                    .then_with(|| a.word.cmp(&b.word))
+                if reserve_preferred {
+                    a.edits
+                        .cmp(&b.edits)
+                        .then_with(|| a.rank_bucket().cmp(&b.rank_bucket()))
+                        .then_with(|| a.cost_units.cmp(&b.cost_units))
+                        .then_with(|| a.word.cmp(&b.word))
+                } else {
+                    a.edits
+                        .cmp(&b.edits)
+                        .then_with(|| a.cost_units.cmp(&b.cost_units))
+                        .then_with(|| a.word.cmp(&b.word))
+                }
             });
         }
     }
