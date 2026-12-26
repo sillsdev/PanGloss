@@ -71,6 +71,7 @@ pub mod fieldworks_dic;
 mod grammar_runtime;
 mod held_word_lists;
 pub mod host_inputs;
+mod morpheme_index;
 pub mod morpheme_stats;
 pub mod non_word_rules;
 pub mod ops;
