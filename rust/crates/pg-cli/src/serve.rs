@@ -199,8 +199,17 @@ pub(crate) fn load_grammar_for_serve(path: &str) -> Result<ServeLoad, String> {
 /// Writes one protocol line and flushes; an `Err` means the host closed stdout.
 fn emit<T: serde::Serialize>(value: &T) -> std::io::Result<()> {
     let stdout = std::io::stdout();
-    let mut out = stdout.lock();
+    let mut out = std::io::BufWriter::with_capacity(64 * 1024, stdout.lock());
     serde_json::to_writer(&mut out, value)?;
+    out.write_all(b"\n")?;
+    out.flush()
+}
+
+/// Writes one `Response` directly to stdout with raw JSON streaming and a 64 KiB buffer.
+fn emit_response(response: &Response) -> std::io::Result<()> {
+    let stdout = std::io::stdout();
+    let mut out = std::io::BufWriter::with_capacity(64 * 1024, stdout.lock());
+    response.write_json(&mut out)?;
     out.write_all(b"\n")?;
     out.flush()
 }
@@ -441,19 +450,22 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
                 Ok(line) if line.trim().is_empty() => continue,
                 Ok(line) => handle_line(&session, &marks, line.trim()),
                 Err(_) => (
-                    refusal(ErrorCode::MalformedJson, "request line is not valid UTF-8"),
+                    Response::Error(ErrorBody::new(
+                        ErrorCode::MalformedJson,
+                        "request line is not valid UTF-8",
+                    )),
                     false,
                 ),
             },
             Framed::TooLarge => (
-                refusal(
+                Response::Error(ErrorBody::new(
                     ErrorCode::RequestTooLarge,
-                    &format!("request line exceeds {MAX_REQUEST_BYTES} bytes"),
-                ),
+                    format!("request line exceeds {MAX_REQUEST_BYTES} bytes"),
+                )),
                 false,
             ),
         };
-        if emit(&response).is_err() {
+        if emit_response(&response).is_err() {
             return ExitCode::FAILURE;
         }
         if stop {
@@ -623,7 +635,7 @@ fn spawn_reader(session: Arc<Session>) -> std::sync::mpsc::Receiver<Framed> {
                     }
                     Framed::TooLarge
                 } else if let Some(answered) = answer_cancel(&session, &buf) {
-                    if emit(&answered).is_err() {
+                    if emit_response(&answered).is_err() {
                         std::process::exit(1);
                     }
                     continue;
@@ -640,7 +652,7 @@ fn spawn_reader(session: Arc<Session>) -> std::sync::mpsc::Receiver<Framed> {
 }
 
 /// The answer to `line` when it is a well-formed `cancel` request; any other line is the main thread's.
-fn answer_cancel(session: &Session, line: &[u8]) -> Option<Value> {
+fn answer_cancel(session: &Session, line: &[u8]) -> Option<Response> {
     let text = std::str::from_utf8(line).ok()?.trim();
     if peek_op(text).as_deref() != Some("cancel") {
         return None;
@@ -655,13 +667,7 @@ fn answer_cancel(session: &Session, line: &[u8]) -> Option<Value> {
             marks: None,
         },
     );
-    Some(to_json(&response))
-}
-
-/// An `error` line for a failure of the framing, which has no request to answer.
-fn refusal(code: ErrorCode, message: &str) -> Value {
-    serde_json::to_value(Response::Error(ErrorBody::new(code, message)))
-        .expect("an error body serializes")
+    Some(response)
 }
 
 /// The `op` of a request line, when the line is JSON with a string `op`; anything else is the core's to refuse.
@@ -677,12 +683,16 @@ fn peek_op(line: &str) -> Option<String> {
 /// The transport command that ends the session; the process, not the core, owns its lifetime.
 const SHUTDOWN: &str = "shutdown";
 
-/// Returns the response line and whether the process should exit after writing it.
-fn handle_line(session: &Session, marks: &pg_service::SpellingMarks, line: &str) -> (Value, bool) {
+/// Returns the response and whether the process should exit after writing it.
+fn handle_line(
+    session: &Session,
+    marks: &pg_service::SpellingMarks,
+    line: &str,
+) -> (Response, bool) {
     if peek_op(line).as_deref() == Some(SHUTDOWN) {
         return match Request::id_of_line(line) {
-            Ok(id) => (to_json(&Response::Bye(Bye { id })), true),
-            Err(refused) => (to_json(&refused), false),
+            Ok(id) => (Response::Bye(Bye { id }), true),
+            Err(refused) => (*refused, false),
         };
     }
     let cancel = CancelToken::new();
@@ -695,16 +705,12 @@ fn handle_line(session: &Session, marks: &pg_service::SpellingMarks, line: &str)
                 marks: Some(marks),
             },
             Some(Box::new(|frame| {
-                let _ = emit(&frame);
+                let _ = emit_response(&frame);
             })),
         ),
         Err(refused) => *refused,
     };
-    (to_json(&response), false)
-}
-
-fn to_json(response: &Response) -> Value {
-    serde_json::to_value(response).expect("a response serializes")
+    (response, false)
 }
 
 #[cfg(test)]
