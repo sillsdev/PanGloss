@@ -566,6 +566,22 @@ fn morph_occurrences_are_opt_in_and_validated_on_batch_and_parse() {
         error.contains("--morph-occurrences requires --analyses"),
         "{error}"
     );
+    let partials_err = run_batch(&[
+        fixture.to_string_lossy().into_owned(),
+        words.to_string_lossy().into_owned(),
+        "--out".to_string(),
+        dir.join("out.tsv").to_string_lossy().into_owned(),
+        "--analyses".to_string(),
+        dir.join("a.jsonl").to_string_lossy().into_owned(),
+        "--partials".to_string(),
+        "1".to_string(),
+        "--morph-occurrences".to_string(),
+    ])
+    .expect_err("batch --morph-occurrences with --partials is refused");
+    assert!(
+        partials_err.contains("--morph-occurrences"),
+        "{partials_err}"
+    );
 
     // Parse refusal without --trace-details.
     let parse_err = crate::parse_cmd::run_parse(&[

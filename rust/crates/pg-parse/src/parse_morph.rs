@@ -588,7 +588,9 @@ fn project_parse_analysis_inner(
                 )?;
                 let form = require_guid(form, "MoForm", occurrence.allomorph_id, Some(0))?;
                 used[i] = true;
-                ordinary_morphemes.push(occurrence.morpheme_id);
+                if !preserve_occurrences {
+                    ordinary_morphemes.push(occurrence.morpheme_id);
+                }
                 let mut own = vec![i];
                 for (j, candidate) in occurrences.iter().enumerate().skip(i + 1) {
                     let same = if preserve_occurrences {

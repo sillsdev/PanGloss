@@ -495,7 +495,7 @@ machine:edge-cases/spelling-coverage-compound-singleton-boundary	\u{e9}\u{e9}+\u
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	\u{e9}\u{ea}	repeated-morpheme
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	\u{e9}\u{ea}+\u{e8}	written-boundary
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	\u{e9}\u{ea}+\u{e9}	written-boundary
-machine:edge-cases/spelling-coverage-compound-singleton-boundary	\u{e9}\u{ea}+\u{ea}	written-boundary
+machine:edge-cases/spelling-coverage-compound-singleton-boundary	\u{e9}\u{ea}+\u{ea}	repeated-morpheme
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	\u{e9}\u{ea}+\u{fc}	written-boundary
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	\u{e9}\u{ea}\u{e9}	repeated-morpheme
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	\u{e9}\u{ea}\u{ea}	repeated-morpheme
@@ -510,7 +510,7 @@ machine:edge-cases/spelling-coverage-compound-singleton-boundary	\u{ea}+\u{e9}\u
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	\u{ea}+\u{e9}\u{e9}	written-boundary
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	\u{ea}+\u{e9}\u{ea}	repeated-morpheme
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	\u{ea}+\u{e9}\u{fc}	written-boundary
-machine:edge-cases/spelling-coverage-compound-singleton-boundary	\u{ea}+\u{ea}	written-boundary
+machine:edge-cases/spelling-coverage-compound-singleton-boundary	\u{ea}+\u{ea}	repeated-morpheme
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	\u{ea}+\u{fc}	written-boundary
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	\u{ea}\u{e9}	repeated-morpheme
 machine:edge-cases/spelling-coverage-compound-singleton-boundary	\u{ea}\u{e9}\u{e9}	repeated-morpheme

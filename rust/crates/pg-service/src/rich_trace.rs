@@ -1195,6 +1195,11 @@ fn render_envelope_v2(
 }
 fn rich_morph_occurrence(ctx: &RichCtx<'_>, occ: &pg_parse::ParseMorphOccurrence) -> Value {
     let mut value = rich_morph(ctx, &occ.as_morph());
+    if value["identity"]["entryId"].is_null() {
+        if let Some(entry) = &occ.entry {
+            value["identity"]["entryId"] = json!(entry);
+        }
+    }
     if let Some(application) = occ.application {
         value["application"] = json!(application);
     }

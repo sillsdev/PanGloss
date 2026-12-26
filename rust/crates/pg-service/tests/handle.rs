@@ -247,6 +247,20 @@ fn morph_occurrences_are_opt_in_on_analyses_and_trace_details() {
         .expect("traceDetails morphOccurrences array");
     assert_eq!(td_occs.len(), occs.len());
     assert!(td_occs[0]["application"].is_u64(), "{td_occs:?}");
+    assert_eq!(
+        td_occs[0]["identity"]["entryId"], occs[0]["entry"],
+        "traceDetails morphOccurrences must preserve occ.entry into identity.entryId without a snapshot"
+    );
+
+    let with_both = ask(
+        &session,
+        r#"{"id":"ab","op":"parse","word":"vem","analyses":true,"morphSpans":true,"morphOccurrences":true}"#,
+    );
+    assert!(with_both["analyses"][0]["morphSpans"].is_object());
+    assert_eq!(
+        with_both["analyses"][0]["morphOccurrences"],
+        with_occ["analyses"][0]["morphOccurrences"]
+    );
 }
 
 #[test]
