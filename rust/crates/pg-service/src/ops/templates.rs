@@ -1,6 +1,7 @@
 //! `templates`: lists inflectional templates, their ordered slots, and the affix senses in each slot for a part of speech (or all templates when `pos` is omitted). Wire shape: `docs/formats/serve-protocol.md`.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use pg_featstruct::{FeatureStruct, FeatureStructBuilder, FeatureValue, SymbolBits};
 use pg_grammar::model::{
@@ -18,6 +19,7 @@ use crate::bounds::Bounds;
 use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
 use crate::ops::stems::affix_allomorph_display;
 use crate::ops::ServiceOp;
+use crate::response_cache::TemplatesKey;
 use crate::session::Session;
 
 const VERSION: u32 = 1;
@@ -506,6 +508,21 @@ pub(crate) fn run_slot(
     request: &TemplatesRequest,
     _bounds: &Bounds,
 ) -> Result<TemplatesAnswer, ErrorBody> {
+    let key = TemplatesKey {
+        slot_idx,
+        slot_revision: session.overlay.lexicon_revision_of(slot_idx),
+        pos: request.pos.clone(),
+        include_derivation: request.include_derivation,
+    };
+    if let Some(hit) = session
+        .overlay
+        .templates
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&key)
+    {
+        return Ok((*hit).clone());
+    }
     let grammar = session.grammar_of(slot_idx);
     let resolved = request
         .pos
@@ -559,13 +576,20 @@ pub(crate) fn run_slot(
     } else {
         (None, None, None)
     };
-    Ok(TemplatesAnswer {
+    let answer = Arc::new(TemplatesAnswer {
         pos: resolved.map(|r| r.entry),
         templates,
         strata,
         affix_rules,
         compound_rules,
-    })
+    });
+    session
+        .overlay
+        .templates
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(key, Arc::clone(&answer));
+    Ok((*answer).clone())
 }
 
 /// The parts of speech named by `fs`, then its head and foot features.

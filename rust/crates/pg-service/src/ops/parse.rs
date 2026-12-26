@@ -11,6 +11,7 @@ use crate::bounds::Bounds;
 use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
 use crate::ops::ServiceOp;
 use crate::readings;
+use crate::response_cache::{CachedTraceDetails, TraceDetailsKey};
 use crate::rich_trace;
 use crate::session::Session;
 use crate::stop::StopReason;
@@ -667,8 +668,27 @@ fn run_single_form(
         })
     };
     if request.trace_details {
-        let sink = pg_rules::trace::TreeTraceSink::with_failure_context();
         let started = Instant::now();
+        let cache_key = (!bounds.names_a_bound()).then(|| TraceDetailsKey {
+            slot_idx,
+            slot_revision: view.revision.clone(),
+            word: word.to_string(),
+            morph_occurrences: request.morph_occurrences,
+            rule_costs,
+        });
+        if let Some(key) = &cache_key {
+            if let Some(hit) = session
+                .overlay
+                .trace_details
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(key)
+            {
+                let parse_ms = started.elapsed().as_millis() as u64;
+                return Ok(hit.to_parts(timing(parse_ms, 0)));
+            }
+        }
+        let sink = pg_rules::trace::TreeTraceSink::with_failure_context();
         let stats = pg_rules::stats::StatsCollector::new(grammar);
         let run = pg_parse::ParseRun::default()
             .trace(&sink)
@@ -691,18 +711,41 @@ fn run_single_form(
         )
         .map_err(render_err)?;
         let render_ms = (started.elapsed().as_millis() as u64).saturating_sub(parse_ms);
+        let status = status_of(&outcome, &budget);
+        let stops = outcome.stop_reasons();
+        let unsegmentable_at = unsegmentable_at_of(word, &outcome, &budget);
+        let structured = std::mem::take(&mut outcome.structured);
+        if let Some(key) = cache_key {
+            let entry = std::sync::Arc::new(CachedTraceDetails {
+                status,
+                work_steps: outcome.work_steps,
+                guessed: outcome.guessed,
+                document: rendered.clone(),
+                structured: structured.clone(),
+                stops,
+                unsegmentable_at,
+            });
+            if entry.is_cacheable() {
+                session
+                    .overlay
+                    .trace_details
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(key, entry);
+            }
+        }
         // The document carries ruleCosts itself (v6), so the answer does not repeat it.
         return Ok(ParseParts {
-            status: status_of(&outcome, &budget),
+            status,
             work_steps: outcome.work_steps,
             guessed: outcome.guessed,
             head: String::new(),
             document: Document::Details(rendered),
             rule_costs: None,
             readings: None,
-            structured: std::mem::take(&mut outcome.structured),
-            stops: outcome.stop_reasons(),
-            unsegmentable_at: unsegmentable_at_of(word, &outcome, &budget),
+            structured,
+            stops,
+            unsegmentable_at,
             form: None,
             timing: timing(parse_ms, render_ms),
         });

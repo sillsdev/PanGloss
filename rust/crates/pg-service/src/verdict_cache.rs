@@ -323,7 +323,7 @@ pub(crate) fn verdict_bytes(verdict: &WordVerdict) -> usize {
         + structured
 }
 
-fn analysis_bytes(analysis: &WordAnalysis) -> usize {
+pub(crate) fn analysis_bytes(analysis: &WordAnalysis) -> usize {
     use std::mem::size_of;
     let provenance = match &analysis.provenance {
         AnalysisProvenance::Supplied { entry_id } => entry_id.capacity(),

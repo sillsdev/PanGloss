@@ -188,6 +188,10 @@ pub(crate) struct WorkspaceOverlay {
     pub(crate) suggestions: Mutex<crate::suggest_cache::SuggestCache>,
     /// Session-wide finished (`complete: true`) `predict` answers cache.
     pub(crate) predictions: Mutex<crate::predict_cache::PredictCache>,
+    /// Session-wide `templates` answers cache.
+    pub(crate) templates: Mutex<crate::response_cache::TemplatesCache>,
+    /// Session-wide finished `parse { traceDetails: true }` replies cache.
+    pub(crate) trace_details: Mutex<crate::response_cache::TraceDetailsCache>,
     /// A person's accepted and ignored words, replaced by `wordLists`. Never part of a verdict cache key: read after it.
     word_lists: RwLock<crate::held_word_lists::HeldWordLists>,
     /// Three-layer effective text policy (`default` -> `pgpack` -> `workspace`), replaced by `textPolicy`.
@@ -209,6 +213,8 @@ impl WorkspaceOverlay {
             verdicts: Mutex::new(crate::verdict::VerdictCache::default()),
             suggestions: Mutex::new(crate::suggest_cache::SuggestCache::default()),
             predictions: Mutex::new(crate::predict_cache::PredictCache::default()),
+            templates: Mutex::new(crate::response_cache::TemplatesCache::default()),
+            trace_details: Mutex::new(crate::response_cache::TraceDetailsCache::default()),
             word_lists: RwLock::default(),
             text_policy: RwLock::default(),
             documents: Mutex::new(crate::morpheme_stats::Documents::default()),
