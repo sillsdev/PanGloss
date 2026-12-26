@@ -1,7 +1,7 @@
 //! The session's word-verdict cache, bounded by entries and bytes, evicting by second chance.
 
 use std::borrow::Borrow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -9,6 +9,9 @@ use pg_featstruct::{FeatureStruct, FeatureValue};
 use pg_lexicon::Revision;
 use pg_parse::{AnalysisProvenance, MorphOccurrence, SuppliedRoot, WordAnalysis};
 
+use crate::morpheme_index::{
+    extract_keys, verdict_uses_any_key, worst_case_bytes, MorphemeIndex, MorphemeKey,
+};
 use crate::resource_profile::ResourceProfile;
 #[cfg(test)]
 use crate::second_chance_cache::CacheStats;
@@ -88,10 +91,24 @@ impl<'a> Borrow<dyn VerdictKeyRef + 'a> for VerdictKey {
     }
 }
 
+/// Result of checking one cached wordform against target morpheme keys without changing recency.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) enum CachedMorphMatch<'a> {
+    /// Cached finished verdict and at least one queried `MorphemeKey` matches.
+    Hit(&'a Arc<WordVerdict>),
+    /// Cached finished verdict (or `NotWord` / `invalid_shape`) with no matching key.
+    FinishedMiss,
+    /// Cached stopped verdict; caller inspects partial hits or reports undecided.
+    Stopped(&'a Arc<WordVerdict>),
+    /// Absent from cache (miss, evicted, or stale revision).
+    Absent,
+}
+
 /// Verdicts keyed by `(grammar_slot, nfd_word)` under one session-wide budget; a new revision drops only that slot.
 pub struct VerdictCache {
     revisions: HashMap<usize, Revision>,
     cache: SecondChanceCache<VerdictKey, Slot>,
+    morpheme_index: MorphemeIndex,
 }
 
 impl Default for VerdictCache {
@@ -105,11 +122,30 @@ impl VerdictCache {
         Self {
             revisions: HashMap::new(),
             cache: SecondChanceCache::new(limits),
+            morpheme_index: MorphemeIndex::default(),
         }
     }
 
     pub(crate) fn set_limits(&mut self, limits: CacheLimits) {
-        self.cache.set_limits(limits);
+        let index = &mut self.morpheme_index;
+        self.cache.set_limits_on_evict(limits, |key, slot| {
+            if let Slot::Full(verdict) = slot {
+                index.remove_verdict(key.0, &key.1, &verdict);
+            }
+        });
+        while self
+            .cache
+            .bytes()
+            .saturating_add(self.morpheme_index.bytes())
+            > limits.max_bytes
+        {
+            let Some((key, slot)) = self.cache.evict_one_entry() else {
+                break;
+            };
+            if let Slot::Full(verdict) = slot {
+                self.morpheme_index.remove_verdict(key.0, &key.1, &verdict);
+            }
+        }
     }
 
     #[cfg(test)]
@@ -129,7 +165,25 @@ impl VerdictCache {
 
     #[cfg(test)]
     pub(crate) fn bytes(&self) -> usize {
+        self.cache.bytes() + self.morpheme_index.bytes()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cache_bytes(&self) -> usize {
         self.cache.bytes()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn morpheme_index(&self) -> &MorphemeIndex {
+        &self.morpheme_index
+    }
+
+    #[cfg(test)]
+    pub(crate) fn iter_full(&self) -> impl Iterator<Item = (usize, &str, &Arc<WordVerdict>)> {
+        self.cache.iter().filter_map(|(key, slot)| match slot {
+            Slot::Full(verdict) => Some((key.0, key.1.as_ref(), verdict)),
+            Slot::NotWord { .. } => None,
+        })
     }
 
     #[cfg(test)]
@@ -140,6 +194,87 @@ impl VerdictCache {
     #[cfg(test)]
     pub(crate) fn insert(&mut self, word: &str, verdict: Arc<WordVerdict>) {
         self.insert_for(0, word, verdict);
+    }
+
+    /// Looks up one verdict without marking it referenced or changing hit/miss counters.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn peek_for(
+        &self,
+        grammar_slot: usize,
+        revision: &Revision,
+        word: &str,
+    ) -> Option<Arc<WordVerdict>> {
+        if self.revisions.get(&grammar_slot) != Some(revision) {
+            return None;
+        }
+        let lookup = (grammar_slot, word);
+        let slot = self.cache.peek(&lookup as &dyn VerdictKeyRef)?;
+        Some(match slot {
+            Slot::Full(verdict) => Arc::clone(verdict),
+            Slot::NotWord {
+                candidates_generated,
+                work_steps,
+            } => Arc::new(not_word(
+                *candidates_generated,
+                *work_steps,
+                revision.clone(),
+            )),
+        })
+    }
+
+    /// Returns the posting set for `(grammar_slot, revision, key)` if present and current.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn words_using_for(
+        &self,
+        grammar_slot: usize,
+        revision: &Revision,
+        key: &MorphemeKey,
+    ) -> Option<&HashSet<Arc<str>>> {
+        self.morpheme_index
+            .words_using_for(grammar_slot, revision, key)
+    }
+
+    /// Checks one NFD word against `keys` without touching second-chance recency.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn match_word_for(
+        &self,
+        grammar_slot: usize,
+        revision: &Revision,
+        word: &str,
+        keys: &[MorphemeKey],
+    ) -> CachedMorphMatch<'_> {
+        if self.revisions.get(&grammar_slot) != Some(revision) {
+            return CachedMorphMatch::Absent;
+        }
+        let lookup = (grammar_slot, word);
+        let Some(slot) = self.cache.peek(&lookup as &dyn VerdictKeyRef) else {
+            return CachedMorphMatch::Absent;
+        };
+        match slot {
+            Slot::NotWord { .. } => CachedMorphMatch::FinishedMiss,
+            Slot::Full(verdict) => {
+                if verdict.stopped() {
+                    return CachedMorphMatch::Stopped(verdict);
+                }
+                if verdict.guessed {
+                    return CachedMorphMatch::Absent;
+                }
+                if verdict.invalid_shape || keys.is_empty() {
+                    return CachedMorphMatch::FinishedMiss;
+                }
+                let hit = if keys.len() <= 16 {
+                    self.morpheme_index
+                        .contains_any(grammar_slot, revision, word, keys)
+                } else {
+                    verdict_uses_any_key(verdict, keys)
+                };
+                if hit {
+                    CachedMorphMatch::Hit(verdict)
+                } else {
+                    CachedMorphMatch::FinishedMiss
+                }
+            }
+        }
     }
 
     pub(crate) fn get_for(
@@ -175,6 +310,7 @@ impl VerdictCache {
     ) {
         if self.revisions.get(&grammar_slot) != Some(&verdict.revision) {
             self.cache.retain(|key, _| key.0 != grammar_slot);
+            self.morpheme_index.clear_slot(grammar_slot);
             self.revisions
                 .insert(grammar_slot, verdict.revision.clone());
         }
@@ -182,21 +318,59 @@ impl VerdictCache {
         if self.cache.contains_key(&lookup as &dyn VerdictKeyRef) {
             return;
         }
-        let (slot, payload) = if is_plain_not_word(&verdict) {
+        let revision = verdict.revision.clone();
+        let (slot, payload, keys) = if is_plain_not_word(&verdict) {
             (
                 Slot::NotWord {
                     candidates_generated: verdict.candidates_generated,
                     work_steps: verdict.work_steps,
                 },
                 0,
+                Vec::new(),
             )
         } else {
             let payload = verdict_bytes(&verdict);
-            (Slot::Full(verdict), payload)
+            let keys = extract_keys(&verdict);
+            (Slot::Full(verdict), payload, keys)
         };
-        let bytes = ENTRY_OVERHEAD + word.len() + payload;
-        self.cache
-            .insert_if_absent(VerdictKey(grammar_slot, Arc::from(word)), slot, bytes);
+        let entry_bytes = ENTRY_OVERHEAD + word.len() + payload;
+        let limits = self.cache.limits();
+        if limits.max_entries == 0
+            || entry_bytes.saturating_add(worst_case_bytes(&keys)) > limits.max_bytes
+        {
+            return;
+        }
+        while self.cache.len() >= limits.max_entries
+            || self
+                .cache
+                .bytes()
+                .saturating_add(self.morpheme_index.bytes())
+                .saturating_add(entry_bytes)
+                .saturating_add(self.morpheme_index.additional_bytes(
+                    grammar_slot,
+                    &revision,
+                    &keys,
+                ))
+                > limits.max_bytes
+        {
+            let Some((evicted_key, evicted_slot)) = self.cache.evict_one_entry() else {
+                break;
+            };
+            if let Slot::Full(evicted_verdict) = evicted_slot {
+                self.morpheme_index
+                    .remove_verdict(evicted_key.0, &evicted_key.1, &evicted_verdict);
+            }
+        }
+        let word_arc: Arc<str> = Arc::from(word);
+        if self.cache.insert_if_absent(
+            VerdictKey(grammar_slot, Arc::clone(&word_arc)),
+            slot,
+            entry_bytes,
+        ) && !keys.is_empty()
+        {
+            self.morpheme_index
+                .insert_keys(grammar_slot, revision, word_arc, keys);
+        }
     }
 
     pub(crate) fn revision_of(&self, grammar_slot: usize) -> Option<&Revision> {
@@ -205,6 +379,7 @@ impl VerdictCache {
 
     pub(crate) fn clear_slot(&mut self, grammar_slot: usize) {
         self.cache.retain(|key, _| key.0 != grammar_slot);
+        self.morpheme_index.clear_slot(grammar_slot);
         self.revisions.remove(&grammar_slot);
     }
 
@@ -255,21 +430,31 @@ impl VerdictCache {
         if self.revisions.get(&grammar_slot) != Some(old_rev) {
             return false;
         }
-        self.cache.retain_mut(|key, slot| {
-            if key.0 != grammar_slot {
-                return true;
-            }
-            match slot {
-                Slot::NotWord { .. } => keep_not_word(&key.1),
-                Slot::Full(verdict) => {
-                    if !keep_full(&key.1, verdict) {
-                        return false;
-                    }
-                    Arc::make_mut(verdict).revision = new_rev.clone();
-                    true
+        let index = &mut self.morpheme_index;
+        self.cache.retain_mut_on_drop(
+            |key, slot| {
+                if key.0 != grammar_slot {
+                    return true;
                 }
-            }
-        });
+                match slot {
+                    Slot::NotWord { .. } => keep_not_word(&key.1),
+                    Slot::Full(verdict) => {
+                        if !keep_full(&key.1, verdict) {
+                            return false;
+                        }
+                        Arc::make_mut(verdict).revision = new_rev.clone();
+                        true
+                    }
+                }
+            },
+            |key, slot| {
+                if let Slot::Full(verdict) = slot {
+                    index.remove_verdict(key.0, &key.1, verdict);
+                }
+            },
+        );
+        self.morpheme_index
+            .set_revision(grammar_slot, new_rev.clone());
         self.revisions.insert(grammar_slot, new_rev.clone());
         true
     }
@@ -389,3 +574,7 @@ fn feature_struct_bytes(fs: &FeatureStruct) -> usize {
 #[cfg(test)]
 #[path = "verdict_cache_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "morpheme_index_tests.rs"]
+mod morpheme_index_tests;

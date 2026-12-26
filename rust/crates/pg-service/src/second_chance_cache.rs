@@ -62,7 +62,6 @@ where
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn limits(&self) -> CacheLimits {
         self.limits
     }
@@ -72,7 +71,6 @@ where
         self.stats
     }
 
-    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
@@ -82,7 +80,6 @@ where
         self.entries.is_empty()
     }
 
-    #[cfg(test)]
     pub(crate) fn bytes(&self) -> usize {
         self.bytes
     }
@@ -106,6 +103,15 @@ where
     /// Iterates over every cached `(key, value)` pair without changing recency or stats.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.entries.iter().map(|(key, entry)| (key, &entry.value))
+    }
+
+    /// Looks up `key` without marking it referenced or changing hit/miss counters.
+    pub(crate) fn peek<Q>(&self, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        self.entries.get(key).map(|entry| &entry.value)
     }
 
     /// Looks up `key`, marking it referenced on a hit and updating hit/miss counters.
@@ -167,13 +173,23 @@ where
     }
 
     /// Drops every entry for which `keep(key, value)` returns `false`, allowing in-place mutation of kept values.
-    pub(crate) fn retain_mut(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) -> usize {
+    pub(crate) fn retain_mut(&mut self, keep: impl FnMut(&K, &mut V) -> bool) -> usize {
+        self.retain_mut_on_drop(keep, |_, _| {})
+    }
+
+    /// Drops every entry for which `keep(key, value)` returns `false`, passing each removed pair to `on_drop`.
+    pub(crate) fn retain_mut_on_drop(
+        &mut self,
+        mut keep: impl FnMut(&K, &mut V) -> bool,
+        mut on_drop: impl FnMut(&K, &V),
+    ) -> usize {
         let mut removed = 0usize;
         let mut freed = 0usize;
         self.entries.retain(|key, entry| {
             if keep(key, &mut entry.value) {
                 true
             } else {
+                on_drop(key, &entry.value);
                 removed += 1;
                 freed += entry.bytes;
                 false
@@ -193,11 +209,21 @@ where
 
     /// Updates capacity caps, evicting existing entries if the cache exceeds the new bounds.
     pub(crate) fn set_limits(&mut self, limits: CacheLimits) {
+        self.set_limits_on_evict(limits, |_, _| {});
+    }
+
+    /// Updates capacity caps, passing each evicted `(key, value)` pair to `on_evict`.
+    pub(crate) fn set_limits_on_evict(
+        &mut self,
+        limits: CacheLimits,
+        mut on_evict: impl FnMut(K, V),
+    ) {
         self.limits = limits;
         while self.entries.len() > self.limits.max_entries || self.bytes > self.limits.max_bytes {
-            if !self.evict_one() {
+            let Some((key, value)) = self.evict_one_entry() else {
                 break;
-            }
+            };
+            on_evict(key, value);
         }
     }
 
@@ -225,12 +251,14 @@ where
         }
     }
 
-    /// Second chance: an entry hit since the hand last passed goes to the back once; an unhit one is evicted.
     fn evict_one(&mut self) -> bool {
+        self.evict_one_entry().is_some()
+    }
+
+    /// Second chance: an entry hit since the hand last passed goes to the back once; an unhit one is evicted and returned.
+    pub(crate) fn evict_one_entry(&mut self) -> Option<(K, V)> {
         for _ in 0..=self.order.len() * 2 {
-            let Some(key) = self.order.pop_front() else {
-                return false;
-            };
+            let key = self.order.pop_front()?;
             let Some(entry) = self.entries.get_mut(&key) else {
                 continue;
             };
@@ -242,10 +270,10 @@ where
             if let Some(gone) = self.entries.remove(&key) {
                 self.bytes = self.bytes.saturating_sub(gone.bytes);
                 self.stats.evictions += 1;
-                return true;
+                return Some((key, gone.value));
             }
         }
-        false
+        None
     }
 }
 
