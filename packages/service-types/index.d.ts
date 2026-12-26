@@ -1340,6 +1340,60 @@ export type Request =
     }
   | {
       /**
+       * Case and text-policy mode; absent defaults to `"exact"` with no text policy.
+       */
+      casePolicy?: CasePolicy | null;
+      /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+       */
+      grammarId?: string | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * When `true`, attaches projected untraced `ParseAnalysis[]` for `used` words.
+       */
+      includeAnalyses?: boolean;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+       */
+      language?: string | null;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "queryWords";
+      /**
+       * `motif.query.v2` object (`version: "motif.query.v2"`, `from: "wordforms"`, `where: <morph | or>`).
+       */
+      query: {
+        [k: string]: unknown;
+      };
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * When `true`, letterless tokens and words wholly outside the slot's script inventory return `ignored` (`reason: "script.outside"`); mixed-script and look-alike words are kept. Defaults to `true` when `casePolicy` is set, else `false`.
+       */
+      scriptFilter?: boolean | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+      /**
+       * Wordforms in caller order (at most 10,000, none blank).
+       */
+      words: string[];
+    }
+  | {
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
@@ -1647,6 +1701,9 @@ export type Answer1 =
   | (ScreenAnswer & {
       op: "screen";
     })
+  | (QueryWordsAnswer & {
+      op: "queryWords";
+    })
   | (KeyboardCostTableAnswer & {
       op: "keyboardCostTable";
     });
@@ -1855,6 +1912,22 @@ export type CancelState = "running" | "pending" | "finished";
  */
 export type Verdict = ("yes" | "no" | "undecided") | "ignored";
 /**
+ * Classification of one resolved query member.
+ */
+export type QueryMemberKind = "entry" | "entry-msa" | "msa" | "form" | "guid" | "category" | "class";
+/**
+ * Resolution outcome for one query member.
+ */
+export type QueryMemberState = "followed" | "absent";
+/**
+ * Per-word verdict returned by `queryWords`.
+ */
+export type QueryWordAnswer = "used" | "not-used" | "undecided" | "ignored";
+/**
+ * Which stage settled a `queryWords` row.
+ */
+export type QueryRowSource = "index" | "screen" | "parse" | "query";
+/**
  * What picked the layout.
  */
 export type ChosenBy = "layout" | "language" | "kmx" | "default";
@@ -1895,6 +1968,8 @@ export type ErrorCode =
   | "lexicon_invalid"
   | "revision_conflict"
   | "lexicon_grammar_mismatch"
+  | "unsupported_query"
+  | "query_refused"
   | "internal";
 
 /**
@@ -4949,6 +5024,75 @@ export interface ScreenCounters {
   preimages: number;
   steps: number;
   tableBytes: number;
+}
+/**
+ * The answer to `queryWords`.
+ */
+export interface QueryWordsAnswer {
+  cacheStats: QueryCacheStats;
+  counts: QueryWordCounts;
+  inputsStamp: string;
+  queryStatus: QueryStatus;
+  rows: QueryWordRow[];
+  stopReason?: StopReason | null;
+}
+/**
+ * Stage counters showing how many words were resolved by each layer.
+ */
+export interface QueryCacheStats {
+  indexHits: number;
+  parsed: number;
+  prescreened: number;
+  screened: number;
+}
+/**
+ * Row totals across settled rows.
+ */
+export interface QueryWordCounts {
+  ignored: number;
+  notUsed: number;
+  undecided: number;
+  used: number;
+}
+/**
+ * Summary status of the resolved query.
+ */
+export interface QueryStatus {
+  members: QueryMemberStatus[];
+  state: QueryMemberState;
+}
+/**
+ * Per-member resolution counts returned inside `queryStatus.members`.
+ */
+export interface QueryMemberStatus {
+  entries: number;
+  kind: QueryMemberKind;
+  msas: number;
+  status: QueryMemberState;
+  suppliedEntries: number;
+  token: string;
+}
+/**
+ * One settled wordform row in request order.
+ */
+export interface QueryWordRow {
+  analyses?: {
+    morphs: {
+      form: string | null;
+      guessedString: string | null;
+      inflType: string | null;
+      msa: string | null;
+      overridesEntry?: string;
+      suppliedEntry?: string;
+    }[];
+  }[];
+  answer: QueryWordAnswer;
+  form?: CaseForm | null;
+  index: number;
+  reason?: string | null;
+  ruleId?: NonWordRuleId | null;
+  source?: QueryRowSource | null;
+  wordform: string;
 }
 /**
  * The answer to `keyboardCostTable`.

@@ -174,7 +174,6 @@ impl MorphemeIndex {
     }
 
     /// Returns the posting set for `(grammar_slot, revision, key)` if present and current.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn words_using_for(
         &self,
         grammar_slot: usize,
@@ -189,7 +188,6 @@ impl MorphemeIndex {
     }
 
     /// Returns whether `word` is indexed under at least one key in `keys` at `(grammar_slot, revision)`.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn contains_any(
         &self,
         grammar_slot: usize,
@@ -262,11 +260,95 @@ enum RawKey<'a> {
     Supplied(&'a str),
 }
 
+/// Reusable pre-hashed target key set built once per query so broad `root.class:` lookups never rebuild `HashSet`s per word.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MorphemeKeySet {
+    keys: Vec<MorphemeKey>,
+    grammar_ids: HashSet<u32>,
+    supplied_ids: HashSet<Arc<str>>,
+}
+
+impl MorphemeKeySet {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_keys(keys: impl IntoIterator<Item = MorphemeKey>) -> Self {
+        let mut set = Self::new();
+        for key in keys {
+            set.insert(key);
+        }
+        set
+    }
+
+    pub(crate) fn insert(&mut self, key: MorphemeKey) -> bool {
+        let added = match &key {
+            MorphemeKey::Grammar(id) => self.grammar_ids.insert(*id),
+            MorphemeKey::Supplied(id) => self.supplied_ids.insert(Arc::clone(id)),
+        };
+        if added {
+            self.keys.push(key);
+        }
+        added
+    }
+
+    pub(crate) fn insert_grammar(&mut self, id: u32) -> bool {
+        if self.grammar_ids.insert(id) {
+            self.keys.push(MorphemeKey::Grammar(id));
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn insert_supplied(&mut self, id: &str) -> bool {
+        if !self.supplied_ids.contains(id) {
+            let arc: Arc<str> = Arc::from(id);
+            self.supplied_ids.insert(Arc::clone(&arc));
+            self.keys.push(MorphemeKey::Supplied(arc));
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn extend_from(&mut self, other: &Self) {
+        for key in &other.keys {
+            self.insert(key.clone());
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    pub(crate) fn keys(&self) -> &[MorphemeKey] {
+        &self.keys
+    }
+
+    pub(crate) fn contains_grammar(&self, id: u32) -> bool {
+        self.grammar_ids.contains(&id)
+    }
+
+    pub(crate) fn contains_supplied(&self, id: &str) -> bool {
+        self.supplied_ids.contains(id)
+    }
+}
+
 fn visit_verdict_keys<'a>(
     verdict: &'a WordVerdict,
     mut visit: impl FnMut(RawKey<'a>) -> bool,
 ) -> bool {
-    if verdict.stopped() || verdict.guessed || verdict.structured.is_empty() {
+    if verdict.stopped()
+        || verdict.guessed
+        || verdict.invalid_shape
+        || verdict.structured.is_empty()
+    {
         return false;
     }
     for analysis in &verdict.structured {
@@ -308,7 +390,11 @@ fn visit_verdict_keys<'a>(
 
 /// Extracts the deduplicated indexable morpheme keys from a finished, non-guessed verdict.
 pub(crate) fn extract_keys(verdict: &WordVerdict) -> Vec<MorphemeKey> {
-    if verdict.stopped() || verdict.guessed || verdict.structured.is_empty() {
+    if verdict.stopped()
+        || verdict.guessed
+        || verdict.invalid_shape
+        || verdict.structured.is_empty()
+    {
         return Vec::new();
     }
     let mut keys = Vec::new();
@@ -332,26 +418,20 @@ pub(crate) fn extract_keys(verdict: &WordVerdict) -> Vec<MorphemeKey> {
     keys
 }
 
-/// Checks whether a finished, non-guessed verdict uses any key in `targets`.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn verdict_uses_any_key(verdict: &WordVerdict, targets: &[MorphemeKey]) -> bool {
-    if verdict.stopped() || verdict.guessed || verdict.structured.is_empty() || targets.is_empty() {
+/// Checks whether a finished, non-guessed verdict uses any key in `targets` without allocating.
+pub(crate) fn verdict_uses_any_in_set(verdict: &WordVerdict, targets: &MorphemeKeySet) -> bool {
+    if targets.is_empty() {
         return false;
     }
-    let mut grammar_ids = HashSet::new();
-    let mut supplied_ids = HashSet::new();
-    for key in targets {
-        match key {
-            MorphemeKey::Grammar(id) => {
-                grammar_ids.insert(*id);
-            }
-            MorphemeKey::Supplied(id) => {
-                supplied_ids.insert(id.as_ref());
-            }
-        }
-    }
     visit_verdict_keys(verdict, |raw| match raw {
-        RawKey::Grammar(id) => grammar_ids.contains(&id),
-        RawKey::Supplied(id) => supplied_ids.contains(id),
+        RawKey::Grammar(id) => targets.contains_grammar(id),
+        RawKey::Supplied(id) => targets.contains_supplied(id),
     })
+}
+
+/// Checks whether a finished, non-guessed verdict uses any key in `targets`.
+#[cfg(test)]
+pub(crate) fn verdict_uses_any_key(verdict: &WordVerdict, targets: &[MorphemeKey]) -> bool {
+    let set = MorphemeKeySet::from_keys(targets.iter().cloned());
+    verdict_uses_any_in_set(verdict, &set)
 }

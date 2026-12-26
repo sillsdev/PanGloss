@@ -2885,6 +2885,67 @@
                 "serveOnly": true,
                 "version": 1
               },
+              "queryWords": {
+                "answer": [
+                  "inputsStamp",
+                  "queryStatus",
+                  "counts",
+                  "cacheStats",
+                  "rows",
+                  "stopReason"
+                ],
+                "answers": [
+                  "used",
+                  "not-used",
+                  "undecided",
+                  "ignored"
+                ],
+                "casePolicies": [
+                  "written-then-lower",
+                  "exact"
+                ],
+                "errors": [
+                  "bad_request",
+                  "too_many_words",
+                  "unsupported_query",
+                  "query_refused",
+                  "render_failed",
+                  "internal"
+                ],
+                "forms": [
+                  "written",
+                  "lowercase"
+                ],
+                "limits": {
+                  "words": 10000
+                },
+                "readOnly": true,
+                "request": [
+                  "query",
+                  "words",
+                  "casePolicy",
+                  "scriptFilter",
+                  "includeAnalyses",
+                  "language",
+                  "grammarId",
+                  "maxWork",
+                  "wordTimeoutMs",
+                  "maxMemMib"
+                ],
+                "serveOnly": true,
+                "sources": [
+                  "index",
+                  "screen",
+                  "parse",
+                  "query"
+                ],
+                "stopReasons": [
+                  "work_limit",
+                  "deadline",
+                  "cancelled"
+                ],
+                "version": 1
+              },
               "screen": {
                 "casePolicies": [
                   "written-then-lower",

@@ -504,6 +504,10 @@ pub enum ErrorCode {
     RevisionConflict,
     /// `lexicon`: the document's `grammarName` is not the grammar's (`reason` `grammar_name`).
     LexiconGrammarMismatch,
+    /// `queryWords`: the query uses an operator or item syntax not supported in v1.
+    UnsupportedQuery,
+    /// `queryWords`: an explicit ID (`entry:`, `entry:ID:MSA`, `msa:`, `form:`, or bare GUID) is unknown or invalid (`reason` names which).
+    QueryRefused,
     /// The op failed; the server keeps running.
     Internal,
 }

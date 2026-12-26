@@ -19,6 +19,7 @@ pub mod match_;
 pub mod morpheme_stats;
 pub mod parse;
 pub mod predict;
+pub mod query_words;
 pub mod registry;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod screen;
