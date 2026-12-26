@@ -140,6 +140,113 @@ fn spelled(g: &Grammar, shape: &pg_shape::Shape) -> String {
     pg_rules::surface_probe::render_shape(table, shape).unwrap_or_else(|| format!("{shape:?}"))
 }
 
+/// Collects phonological rules that changed a derivation whose final stratum output matches `word` (falls back to all nodes if none matches).
+fn collect_changed_for_word(
+    g: &Grammar,
+    sink: &TreeTraceSink,
+    word: &str,
+    changed: &mut BTreeSet<u32>,
+) {
+    let target = pg_grammar::nfd::nfd(word);
+    let last_stratum = g.strata.len().checked_sub(1).map(|i| i as u8);
+    let mut matched_any = false;
+    if let Some(root) = sink.root() {
+        walk_changed_for_word(
+            g,
+            sink,
+            root,
+            &target,
+            last_stratum,
+            &[],
+            &mut matched_any,
+            changed,
+        );
+    }
+    if !matched_any {
+        for i in 0..sink.len() {
+            sink.with_node(TraceHandle::from_index(i as u32), |n| {
+                if n.type_ == TraceType::PhonologicalRuleSynthesis && n.failure_reason.is_none() {
+                    if let (TraceSource::PhonRule(p), Some(a), Some(b)) =
+                        (n.source, &n.input, &n.output)
+                    {
+                        if spelled(g, &a.shape) != spelled(g, &b.shape) {
+                            changed.insert(p.0);
+                        }
+                    }
+                }
+            });
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk_changed_for_word(
+    g: &Grammar,
+    sink: &TreeTraceSink,
+    node: TraceHandle,
+    target: &str,
+    last_stratum: Option<u8>,
+    ancestor_changed: &[u32],
+    matched_any: &mut bool,
+    changed: &mut BTreeSet<u32>,
+) {
+    let children = sink.with_node(node, |n| n.children.clone());
+    let mut local: Vec<u32> = ancestor_changed.to_vec();
+    let mut stratum_marks: std::collections::BTreeMap<u8, usize> =
+        std::collections::BTreeMap::new();
+    for child in children {
+        let (ck, csrc, cfail, cin, cout, has_children) = sink.with_node(child, |n| {
+            (
+                n.type_,
+                n.source,
+                n.failure_reason,
+                n.input.as_ref().map(|w| spelled(g, &w.shape)),
+                n.output.as_ref().map(|w| spelled(g, &w.shape)),
+                !n.children.is_empty(),
+            )
+        });
+        match (ck, csrc, cfail) {
+            (TraceType::StratumSynthesisInput, TraceSource::Stratum(s), _) => {
+                if let Some(&prev) = stratum_marks.get(&s.0) {
+                    local.truncate(prev);
+                } else {
+                    stratum_marks.insert(s.0, local.len());
+                }
+            }
+            (TraceType::PhonologicalRuleSynthesis, TraceSource::PhonRule(p), None) => {
+                if let (Some(a), Some(b)) = (cin, cout) {
+                    if a != b {
+                        local.push(p.0);
+                    }
+                }
+            }
+            (TraceType::StratumSynthesisOutput, TraceSource::Stratum(s), None) => {
+                if Some(s.0) == last_stratum {
+                    if let Some(out) = cout {
+                        if pg_grammar::nfd::nfd(&out) == target {
+                            *matched_any = true;
+                            changed.extend(local.iter().copied());
+                        }
+                    }
+                }
+            }
+            _ if has_children => {
+                walk_changed_for_word(
+                    g,
+                    sink,
+                    child,
+                    target,
+                    last_stratum,
+                    &local,
+                    matched_any,
+                    changed,
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
 fn hc_truth(g: &Grammar, morpher: &pg_parse::Morpher, word: &str, trace: bool) -> Option<Truth> {
     let out = morpher.parse_word_opts(word, &ParseOptions::default());
     if out.invalid_shape || out.timed_out || out.capped || out.word_mem_capped || out.capture_capped
@@ -168,21 +275,7 @@ fn hc_truth(g: &Grammar, morpher: &pg_parse::Morpher, word: &str, trace: bool) -
                 .generate_words_from_analysis_traced(wa, &sink)
                 .is_ok()
             {
-                for i in 0..sink.len() {
-                    sink.with_node(TraceHandle::from_index(i as u32), |n| {
-                        if n.type_ == TraceType::PhonologicalRuleSynthesis
-                            && n.failure_reason.is_none()
-                        {
-                            if let (TraceSource::PhonRule(p), Some(a), Some(b)) =
-                                (n.source, &n.input, &n.output)
-                            {
-                                if spelled(g, &a.shape) != spelled(g, &b.shape) {
-                                    t.changed.insert(p.0);
-                                }
-                            }
-                        }
-                    });
-                }
+                collect_changed_for_word(g, &sink, word, &mut t.changed);
             }
         }
     }
@@ -1219,6 +1312,44 @@ fn a_phonological_query_with_empty_or_narrowed_sites_misses_hc_changed_words() {
         );
         assert!(!t.misses.is_empty(), "{fault:?} {t:?}: none missed");
     }
+}
+
+/// `hc_truth` excludes rules that fired only on dead unordered-rule synthesis branches yielding a different surface word.
+#[test]
+fn hc_truth_excludes_dead_unordered_synthesis_branches() {
+    let Some(fixture) = pg_conformance_fixtures::discover().into_iter().find(|f| {
+        f.label()
+            .contains("convergent-deletion-optional-reduplication")
+    }) else {
+        return;
+    };
+    let listed = fixture.load_words_yaml();
+    let mut loaded = pg_grammar::load(&fixture.load_grammar_xml()).expect("load fixture");
+    listed.morpher.apply_to(&mut loaded);
+    let grammar = std::sync::Arc::new(loaded);
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(2_000_000)
+        .with_word_timeout(Some(std::time::Duration::from_secs(2)))
+        .build(grammar.clone());
+    let pr_id = |name: &str| {
+        grammar
+            .prules
+            .iter()
+            .position(|p| matches!(p, PhonRuleDef::Rewrite(r) if r.xml_id == name))
+            .map(|i| i as u32)
+            .unwrap_or_else(|| panic!("missing rule {name}"))
+    };
+    let truth = hc_truth(&grammar, &morpher, "jdlgfogj", true).expect("complete trace");
+    assert!(
+        truth.changed.contains(&pr_id("prTrig_sites")),
+        "expected prTrig_sites in live derivation, got {:?}",
+        truth.changed
+    );
+    assert!(
+        !truth.changed.contains(&pr_id("prDelB_sites")),
+        "prDelB_sites fired only on dead branch yielding jdlogjg, got {:?}",
+        truth.changed
+    );
 }
 
 /// A fixture whose epenthesis and deletion rules have sites layers, where the empty plant must show.

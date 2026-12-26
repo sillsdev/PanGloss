@@ -138,20 +138,7 @@ fn word_truth(g: &Grammar, morpher: &pg_parse::Morpher, word: &str) -> Option<(T
             .generate_words_from_analysis_traced(wa, &sink)
             .is_ok()
         {
-            for i in 0..sink.len() {
-                sink.with_node(TraceHandle::from_index(i as u32), |n| {
-                    if n.type_ == TraceType::PhonologicalRuleSynthesis && n.failure_reason.is_none()
-                    {
-                        if let (TraceSource::PhonRule(p), Some(a), Some(b)) =
-                            (n.source, &n.input, &n.output)
-                        {
-                            if spelled(g, &a.shape) != spelled(g, &b.shape) {
-                                t.changed.insert(p.0);
-                            }
-                        }
-                    }
-                });
-            }
+            collect_changed_for_word(g, &sink, word, &mut t.changed);
         }
     }
     Some((t, pos_masks))
