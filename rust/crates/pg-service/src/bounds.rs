@@ -180,6 +180,8 @@ pub struct Bounds {
     lists: crate::HeldWordLists,
     /// The effective text policy snapshot as it was when the request began.
     text_policy: Arc<crate::text_policy::TextPolicySnapshot>,
+    /// True once a caller explicitly attached a text policy snapshot via [`Self::with_text_policy`].
+    text_policy_attached: bool,
     /// Where an op sends a `partial` frame, when the call has a sink; `None` means the op sends none.
     partial: Option<PartialSink>,
 }
@@ -251,6 +253,7 @@ impl Bounds {
             marks: crate::SpellingMarks::default(),
             lists: crate::HeldWordLists::default(),
             text_policy: Arc::new(crate::text_policy::TextPolicySnapshot::default()),
+            text_policy_attached: false,
             partial: None,
         })
     }
@@ -286,6 +289,7 @@ impl Bounds {
         text_policy: Arc<crate::text_policy::TextPolicySnapshot>,
     ) -> Self {
         self.text_policy = text_policy;
+        self.text_policy_attached = true;
         self
     }
 
@@ -297,6 +301,18 @@ impl Bounds {
     /// The effective text policy snapshot as it was when the request began.
     pub(crate) fn text_policy(&self) -> &crate::text_policy::TextPolicySnapshot {
         &self.text_policy
+    }
+
+    /// The attached text policy snapshot, or `session`'s current policy when none was attached.
+    pub(crate) fn text_policy_or_session(
+        &self,
+        session: &Session,
+    ) -> Arc<crate::text_policy::TextPolicySnapshot> {
+        if self.text_policy_attached {
+            Arc::clone(&self.text_policy)
+        } else {
+            session.text_policy()
+        }
     }
 
     /// The spelling marks the request's service holds.

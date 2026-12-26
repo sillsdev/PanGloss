@@ -1010,7 +1010,7 @@ impl Documents {
         edits: &[TextEdit<'_>],
     ) -> Result<Coverage, LiveError> {
         let cancel = CancelToken::new();
-        let bounds = Bounds::unbounded(&cancel);
+        let bounds = Bounds::unbounded(&cancel).with_text_policy(session.text_policy());
         self.apply_text_edits_bounded(doc_id, session, edits, usize::MAX, &bounds)
     }
 
@@ -1040,7 +1040,7 @@ impl Documents {
         let (_, profile) = session
             .segmentation_profile_of(slot_idx, None)
             .map_err(|e| LiveError::Inventory(e.message))?;
-        let policy = bounds.text_policy();
+        let policy = bounds.text_policy_or_session(session);
         let batches: Vec<(Vec<String>, Vec<String>)> = edits
             .iter()
             .map(|e| {
@@ -1060,7 +1060,7 @@ impl Documents {
         text: &str,
     ) -> Result<Coverage, LiveError> {
         let cancel = CancelToken::new();
-        let bounds = Bounds::unbounded(&cancel);
+        let bounds = Bounds::unbounded(&cancel).with_text_policy(session.text_policy());
         self.replace_text_bounded(doc_id, session, text, usize::MAX, &bounds)
     }
 
@@ -1091,7 +1091,11 @@ impl Documents {
         let (_, profile) = session
             .segmentation_profile_of(slot_idx, None)
             .map_err(|e| LiveError::Inventory(e.message))?;
-        let words = segment_nfc(text, profile, &bounds.text_policy().effective);
+        let words = segment_nfc(
+            text,
+            profile,
+            &bounds.text_policy_or_session(session).effective,
+        );
         let mut added: BTreeMap<String, u32> = BTreeMap::new();
         for w in words {
             let entry = added.entry(w).or_default();

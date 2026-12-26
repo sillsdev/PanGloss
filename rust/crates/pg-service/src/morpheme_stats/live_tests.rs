@@ -664,3 +664,72 @@ fn word_counts_snapshot_works_with_zero_parses_and_tracks_word_version() {
     assert!(s5.word_counts.is_none());
     assert!(s5.live_shape.is_none());
 }
+
+#[test]
+fn direct_document_methods_apply_session_text_policy() {
+    let policy_toml = r#"
+format = "pangloss-text-policy/v1"
+
+[segmentation]
+joiners = ["+"]
+strippable_edge_chars = ["k"]
+"#;
+    let session = session().with_workspace_text_policy(policy_toml).unwrap();
+
+    let mut docs = Documents::default();
+    let cov = docs
+        .replace_text("direct", &session, "keli+bolu keli")
+        .unwrap();
+    assert_eq!(cov.tokens, 2);
+    assert_eq!(cov.types, 2);
+    let wc = docs
+        .rank_snapshot("direct", &session, false, true)
+        .unwrap()
+        .word_counts
+        .unwrap();
+    assert_eq!(wc.get("eli+bolu"), 1);
+    assert_eq!(wc.get("eli"), 1);
+
+    let cov = docs
+        .apply_text_edits(
+            "direct",
+            &session,
+            &[TextEdit {
+                removed: "keli",
+                added: "keli+bolu",
+            }],
+        )
+        .unwrap();
+    assert_eq!(cov.tokens, 2);
+    assert_eq!(cov.types, 1);
+
+    let cancel = crate::CancelToken::new();
+    let bounds = crate::Bounds::unbounded(&cancel);
+    let cov = docs
+        .replace_text_bounded("bounded", &session, "keli+bolu keli", 0, &bounds)
+        .unwrap();
+    assert_eq!(cov.tokens, 2);
+    assert_eq!(cov.types, 2);
+    let wc = docs
+        .rank_snapshot("bounded", &session, false, true)
+        .unwrap()
+        .word_counts
+        .unwrap();
+    assert_eq!(wc.get("eli+bolu"), 1);
+    assert_eq!(wc.get("eli"), 1);
+
+    let cov = docs
+        .apply_text_edits_bounded(
+            "bounded",
+            &session,
+            &[TextEdit {
+                removed: "keli",
+                added: "keli+bolu",
+            }],
+            0,
+            &bounds,
+        )
+        .unwrap();
+    assert_eq!(cov.tokens, 2);
+    assert_eq!(cov.types, 1);
+}
