@@ -2028,3 +2028,304 @@ fn predict_cap_reports_complete_true_and_protects_exact_supplied_stem_under_edit
         "exact supplied root baqu must survive official edit-1 competition: {cands:?}"
     );
 }
+
+#[test]
+fn preferred_frames_do_not_evict_attested_or_doc_words_and_keep_tail_quota() {
+    let stems = [
+        "kala", "kama", "kana", "kapa", "kara", "kasa", "kata", "kela", "kema", "kena", "kepa",
+        "kera", "kesa", "keta", "kila", "kima", "kina", "kipa", "kira", "kisa", "kita", "kola",
+        "koma", "kona", "kopa",
+    ];
+    let mut entries_xml = String::new();
+    for (i, stem) in stems.iter().enumerate() {
+        entries_xml.push_str(&format!(
+            r#"<LexicalEntry id="e_{i}" partOfSpeech="posN"><Allomorphs><Allomorph id="a_{i}"><PhoneticShape>{stem}</PhoneticShape></Allomorph></Allomorphs><Gloss>g{i}</Gloss></LexicalEntry>"#
+        ));
+    }
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>PrefQuota</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cE"><Representations><Representation>e</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cI"><Representations><Representation>i</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cL"><Representations><Representation>l</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cM"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cN"><Representations><Representation>n</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cO"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cP"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cR"><Representations><Representation>r</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cS"><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <SegmentNaturalClass id="ncAll">
+        <Name>All</Name>
+        <Segment segment="cA" /><Segment segment="cE" /><Segment segment="cI" /><Segment segment="cK" />
+        <Segment segment="cL" /><Segment segment="cM" /><Segment segment="cN" /><Segment segment="cO" />
+        <Segment segment="cP" /><Segment segment="cR" /><Segment segment="cS" /><Segment segment="cT" />
+      </SegmentNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered">
+        <Name>S</Name>
+        <AffixTemplates>
+          <AffixTemplate id="tmplN" requiredPartsOfSpeech="posN" final="true">
+            <Name>NounTmpl</Name>
+            <Slot id="slotNum" optional="true" morphologicalRules="mrPl mrDu"><Name>Number</Name></Slot>
+            <Slot id="slotCase" optional="true" morphologicalRules="mrGen mrLoc"><Name>Case</Name></Slot>
+          </AffixTemplate>
+        </AffixTemplates>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrPl" requiredPartsOfSpeech="posN" outputPartOfSpeech="posN">
+            <Name>plural</Name><MorphemeId>PL</MorphemeId><Gloss>pl</Gloss>
+            <MorphologicalSubrules><MorphologicalSubrule id="subPl">
+              <MorphologicalInput><PhoneticSequence id="s1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAll" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="s1" /><InsertSegments><PhoneticShape>lar</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrDu" requiredPartsOfSpeech="posN" outputPartOfSpeech="posN">
+            <Name>dual</Name><MorphemeId>DU</MorphemeId><Gloss>du</Gloss>
+            <MorphologicalSubrules><MorphologicalSubrule id="subDu">
+              <MorphologicalInput><PhoneticSequence id="s1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAll" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="s1" /><InsertSegments><PhoneticShape>ka</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrGen" requiredPartsOfSpeech="posN" outputPartOfSpeech="posN">
+            <Name>genitive</Name><MorphemeId>GEN</MorphemeId><Gloss>gen</Gloss>
+            <MorphologicalSubrules><MorphologicalSubrule id="subGen">
+              <MorphologicalInput><PhoneticSequence id="s1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAll" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="s1" /><InsertSegments><PhoneticShape>in</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrLoc" requiredPartsOfSpeech="posN" outputPartOfSpeech="posN">
+            <Name>locative</Name><MorphemeId>LOC</MorphemeId><Gloss>loc</Gloss>
+            <MorphologicalSubrules><MorphologicalSubrule id="subLoc">
+              <MorphologicalInput><PhoneticSequence id="s1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAll" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="s1" /><InsertSegments><PhoneticShape>ta</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>{entries_xml}</LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#
+    );
+
+    // Sub-case A: 15 TRNG attested words + 7 open-doc words vs 25 zero-count preferredFrames grammar words.
+    let session = open_xml(&xml);
+    let stem_class = session.lexicon().unwrap().catalog().signatures()[0]
+        .id
+        .as_str()
+        .to_string();
+
+    let stats = count_texts(&session, [std::io::Cursor::new("kala kalalar")], 1).unwrap();
+    let trng_entries: Vec<(String, u32)> = stems[..15]
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.to_string(), 500u32 - (i as u32) * 10))
+        .collect();
+    let wc = SurfaceWordCounts::from_entries(trng_entries.iter().map(|(w, c)| (w.as_str(), *c)));
+    let blob = encode_pack_morpheme_stats_with_words(
+        &stats,
+        None,
+        None,
+        None,
+        None,
+        Some(&wc.to_sorted_pairs()),
+    )
+    .unwrap();
+    let decoded = decode_pack_morpheme_stats(&blob, 4 * 1024 * 1024).unwrap();
+    let training = Training::load(&session, &decoded.stats)
+        .unwrap()
+        .with_word_counts(Arc::new(
+            SurfaceWordCounts::from_sorted_pairs(&decoded.word_counts.unwrap()).unwrap(),
+        ));
+    session.replace_training_of(0, Some(training));
+
+    let mut doc_tokens = Vec::new();
+    for (i, s) in stems[15..22].iter().enumerate() {
+        let count = 500usize - i * 50;
+        for _ in 0..count {
+            doc_tokens.push(*s);
+        }
+    }
+    let doc_text = doc_tokens.join(" ");
+    let doc_open = ask(
+        &session,
+        "documentStats",
+        json!({"documentId": "d-pref", "replace": doc_text, "maxChecks": 0}),
+    );
+    assert_eq!(doc_open["type"], "result", "{doc_open}");
+
+    let reply = ask(
+        &session,
+        "predict",
+        json!({
+            "prefix": "k",
+            "documentId": "d-pref",
+            "maxCandidates": 20,
+            "maxStems": 32,
+            "maxSynthesized": 64,
+            "preferredFrames": [{"stemClass": stem_class, "affixIds": ["mrDu", "mrLoc"]}]
+        }),
+    );
+    assert_eq!(reply["type"], "result", "{reply}");
+    let cands = reply["candidates"].as_array().unwrap();
+    assert_eq!(cands.len(), 20, "{cands:?}");
+
+    // Leading 16 slots are strictly attested/open-doc words in frequency order.
+    let leading_words: Vec<&str> = cands[..16]
+        .iter()
+        .map(|c| c["word"].as_str().unwrap())
+        .collect();
+    let mut expected_leading: Vec<&str> = stems[..15].to_vec();
+    expected_leading.push(stems[15]);
+    assert_eq!(
+        leading_words, expected_leading,
+        "top 16 slots must stay attested/open-doc in frequency order: {cands:?}"
+    );
+    for c in &cands[..16] {
+        let tr = c["counts"]["training"].as_u64().unwrap();
+        let doc = c["counts"]["document"].as_u64().unwrap();
+        assert!(tr > 0 || doc > 0, "leading slot must be seen: {c}");
+    }
+    // Tail 4 slots hold unseen preferredFrames grammar words.
+    for c in &cands[16..] {
+        assert_eq!(c["source"], "grammar", "tail slot must be grammar: {c}");
+        assert_eq!(c["counts"]["training"], 0, "{c}");
+        assert_eq!(c["counts"]["document"], 0, "{c}");
+        assert!(
+            c["word"].as_str().unwrap().ends_with("kata"),
+            "tail slot must match preferredFrame mrDu+mrLoc: {c}"
+        );
+    }
+    let max_leading_cost = cands[..16]
+        .iter()
+        .map(|c| c["costUnits"].as_u64().unwrap())
+        .max()
+        .unwrap();
+    let min_tail_cost = cands[16..]
+        .iter()
+        .map(|c| c["costUnits"].as_u64().unwrap())
+        .min()
+        .unwrap();
+    assert!(
+        max_leading_cost < min_tail_cost,
+        "leading seen words must strictly out-score 0-count preferredFrames words: max_leading={max_leading_cost}, min_tail={min_tail_cost}"
+    );
+
+    // Same split holds with includeMetadata: false.
+    let no_meta = ask(
+        &session,
+        "predict",
+        json!({
+            "prefix": "k",
+            "documentId": "d-pref",
+            "maxCandidates": 20,
+            "maxStems": 32,
+            "maxSynthesized": 64,
+            "includeMetadata": false,
+            "preferredFrames": [{"stemClass": stem_class, "affixIds": ["mrDu", "mrLoc"]}]
+        }),
+    );
+    assert_eq!(no_meta["type"], "result", "{no_meta}");
+    let nm_cands = no_meta["candidates"].as_array().unwrap();
+    assert_eq!(
+        nm_cands[..16]
+            .iter()
+            .map(|c| c["word"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        expected_leading,
+        "includeMetadata: false must preserve leading seen words: {nm_cands:?}"
+    );
+    for c in &nm_cands[16..] {
+        assert_eq!(c["source"], "grammar", "{c}");
+        assert!(c["word"].as_str().unwrap().ends_with("kata"), "{c}");
+    }
+
+    // Sub-case B: doc-only (no TRNG word_counts), 22 open-doc words vs 25 preferredFrames grammar forms.
+    let doc_session = open_xml(&xml);
+    let mut doc_only_tokens = Vec::new();
+    for (i, s) in stems[..22].iter().enumerate() {
+        let count = 500usize - i * 10;
+        for _ in 0..count {
+            doc_only_tokens.push(*s);
+        }
+    }
+    let doc_only_open = ask(
+        &doc_session,
+        "documentStats",
+        json!({
+            "documentId": "d-only",
+            "replace": doc_only_tokens.join(" "),
+            "maxChecks": 0
+        }),
+    );
+    assert_eq!(doc_only_open["type"], "result", "{doc_only_open}");
+    let doc_reply = ask(
+        &doc_session,
+        "predict",
+        json!({
+            "prefix": "k",
+            "documentId": "d-only",
+            "maxCandidates": 20,
+            "maxStems": 32,
+            "maxSynthesized": 64,
+            "preferredFrames": [{"stemClass": stem_class, "affixIds": ["mrDu", "mrLoc"]}]
+        }),
+    );
+    assert_eq!(doc_reply["type"], "result", "{doc_reply}");
+    let doc_cands = doc_reply["candidates"].as_array().unwrap();
+    assert_eq!(doc_cands.len(), 20, "{doc_cands:?}");
+    assert_eq!(
+        doc_cands[..16]
+            .iter()
+            .map(|c| c["word"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        stems[..16].to_vec(),
+        "top 16 doc-only slots must stay in descending doc frequency order: {doc_cands:?}"
+    );
+    for c in &doc_cands[16..] {
+        assert_eq!(c["source"], "grammar", "{c}");
+        assert_eq!(c["counts"]["document"], 0, "{c}");
+        assert!(c["word"].as_str().unwrap().ends_with("kata"), "{c}");
+    }
+    assert!(
+        doc_cands
+            .windows(2)
+            .all(|w| w[0]["costUnits"].as_u64().unwrap() <= w[1]["costUnits"].as_u64().unwrap()),
+        "costUnits must remain non-decreasing: {doc_cands:?}"
+    );
+
+    // Without preferredFrames, all 20 slots go to open-doc words.
+    let no_pref = ask(
+        &doc_session,
+        "predict",
+        json!({
+            "prefix": "k",
+            "documentId": "d-only",
+            "maxCandidates": 20,
+            "maxStems": 32,
+            "maxSynthesized": 64
+        }),
+    );
+    assert_eq!(no_pref["type"], "result", "{no_pref}");
+    let np_cands = no_pref["candidates"].as_array().unwrap();
+    assert_eq!(
+        np_cands
+            .iter()
+            .map(|c| c["word"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        stems[..20].to_vec(),
+        "without preferredFrames, all 20 slots must go to seen words: {np_cands:?}"
+    );
+}
