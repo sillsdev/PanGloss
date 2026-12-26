@@ -548,6 +548,9 @@ impl PinScreen {
             .map_err(|stop| match stop {
                 crate::layer::ReduceStop::Steps => StepErr::Cap(ScreenReason::StepCap),
                 crate::layer::ReduceStop::Bytes => StepErr::Cap(ScreenReason::ByteCap),
+                crate::layer::ReduceStop::Stopped => {
+                    unreachable!("pin readout reduce passes no stop callback")
+                }
             })?;
         if next.states() > DETERMINISE_MIN_STATES {
             let det = determinise_nfa(

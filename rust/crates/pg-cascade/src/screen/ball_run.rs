@@ -95,7 +95,7 @@ impl Screen {
             return Ok(empty());
         }
         self.scratch.labels.begin_word(self.universe as u32, None);
-        let ball = self.load_ball(ball, steps)?;
+        let ball = self.load_ball(ball, steps, stop)?;
         if ball.is_empty() {
             return Ok(empty());
         }
@@ -152,11 +152,19 @@ impl Screen {
     }
 
     /// The ball as a reduced automaton over this word's labels: one arc per target, labelled with the union of its tokens.
-    fn load_ball(&mut self, ball: &Ball, steps: &mut u64) -> Result<TokenNfa, Halt> {
+    fn load_ball(
+        &mut self,
+        ball: &Ball,
+        steps: &mut u64,
+        stop: &mut dyn FnMut(u64) -> bool,
+    ) -> Result<TokenNfa, Halt> {
         let caps = self.caps;
         let Scratch { reduce, labels, .. } = &mut self.scratch;
         reduce.begin();
         for (s, row) in ball.arcs.iter().enumerate() {
+            if s.is_multiple_of(POLL_NODES) && stop(*steps) {
+                return Err(Halt::Stopped);
+            }
             let (eps_from, arcs_from) = (reduce.eps.len(), reduce.arcs.len());
             let mut row = row.clone();
             row.sort_unstable_by_key(|&(tok, to)| (to, tok));
@@ -176,9 +184,17 @@ impl Screen {
             }
             reduce.close_node(ball.finals[s], eps_from, arcs_from);
         }
+        let cur_steps = *steps;
+        let mut stop_now = || stop(cur_steps);
         reduce
-            .reduce(steps, (caps.max_steps, caps.max_bytes), None, labels)
-            .map_err(|stop| Halt::Reason(reason_of(stop)))
+            .reduce_with_stop(
+                steps,
+                (caps.max_steps, caps.max_bytes),
+                None,
+                labels,
+                Some(&mut stop_now),
+            )
+            .map_err(halt_of)
     }
 
     /// `f` as plain token arcs, so it outlives this word's labels.
@@ -226,7 +242,7 @@ impl Screen {
                 if stop(*steps) {
                     return Err(Halt::Stopped);
                 }
-                let mut next = Rc::new(self.step(id, &cur, steps)?);
+                let mut next = Rc::new(self.step_stoppable(id, &cur, steps, stop)?);
                 if next.states() > DETERMINISE_MIN_STATES {
                     next = self.determinise(next, *kept_bytes, steps, stop)?;
                 }
@@ -414,16 +430,25 @@ impl Screen {
             let fin = t.finals[q as usize] && f.finals[fs as usize] && b.finals[bq as usize];
             entry_bytes += reduce.close_node(fin, eps_from, arcs_from);
         }
+        let cur_steps = *steps;
+        let mut stop_now = || stop(cur_steps);
         reduce
-            .reduce(steps, (caps.max_steps, caps.max_bytes), None, labels)
-            .map_err(|stop| Halt::Reason(reason_of(stop)))
+            .reduce_with_stop(
+                steps,
+                (caps.max_steps, caps.max_bytes),
+                None,
+                labels,
+                Some(&mut stop_now),
+            )
+            .map_err(halt_of)
     }
 }
 
-fn reason_of(stop: ReduceStop) -> ScreenReason {
+fn halt_of(stop: ReduceStop) -> Halt {
     match stop {
-        ReduceStop::Steps => ScreenReason::StepCap,
-        ReduceStop::Bytes => ScreenReason::ByteCap,
+        ReduceStop::Steps => Halt::Reason(ScreenReason::StepCap),
+        ReduceStop::Bytes => Halt::Reason(ScreenReason::ByteCap),
+        ReduceStop::Stopped => Halt::Stopped,
     }
 }
 
@@ -512,9 +537,17 @@ pub(super) fn determinise_nfa(
         };
         reduce.close_node(fin, eps_from, arcs_from);
     }
+    let cur_steps = *steps;
+    let mut stop_now = || stop(cur_steps);
     let out = reduce
-        .reduce(steps, (caps.max_steps, caps.max_bytes), None, labels)
-        .map_err(|stop| Halt::Reason(reason_of(stop)))?;
+        .reduce_with_stop(
+            steps,
+            (caps.max_steps, caps.max_bytes),
+            None,
+            labels,
+            Some(&mut stop_now),
+        )
+        .map_err(halt_of)?;
     Ok(Rc::new(out))
 }
 
@@ -550,7 +583,12 @@ mod determinise_tests {
             .labels
             .begin_word(screen.universe as u32, None);
         let mut steps = 0;
-        let nfa = Rc::new(screen.load_ball(&b, &mut steps).ok().unwrap());
+        let nfa = Rc::new(
+            screen
+                .load_ball(&b, &mut steps, &mut |_| false)
+                .ok()
+                .unwrap(),
+        );
         let fits = screen.determinise(Rc::clone(&nfa), 0, &mut steps, &mut |_| false);
         assert!(fits.is_ok());
         let over = screen.determinise(nfa, u64::MAX / 2, &mut steps, &mut |_| false);

@@ -87,6 +87,7 @@ fn union(
         .map_err(|stop| match stop {
             ReduceStop::Steps => ScreenReason::StepCap,
             ReduceStop::Bytes => ScreenReason::ByteCap,
+            ReduceStop::Stopped => unreachable!("chain reduce passes no stop callback"),
         })
 }
 

@@ -243,9 +243,9 @@ fn a_dear_script_cost_or_a_keyboard_scale_moves_the_bound() {
 #[test]
 fn the_stage_floors_are_what_an_unseen_word_can_score_with_no_counts_added() {
     let w = SuggestWeights::default_weights();
-    assert_eq!(w.stage_floors(UNIT), [0, UNIT, 102 * UNIT]);
+    assert_eq!(w.stage_floors(UNIT), [0, UNIT, 103 * UNIT]);
     let tuned = held_with("edit2_offset = 101.0", "edit2_offset = 0.5");
-    assert_eq!(tuned.stage_floors(UNIT)[2], UNIT / 2 + UNIT);
+    assert_eq!(tuned.stage_floors(UNIT)[2], UNIT / 2 + 2 * UNIT);
 }
 
 #[test]

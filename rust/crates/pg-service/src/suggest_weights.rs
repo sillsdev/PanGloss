@@ -340,7 +340,7 @@ impl SuggestWeights {
         [
             self.case.min(self.diacritic),
             self.offset[1] + self.scaled(min_edit),
-            self.offset[2] + self.scaled(min_edit),
+            self.offset[2] + self.scaled(2u64.saturating_mul(min_edit)),
         ]
     }
 

@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use unicode_normalization::UnicodeNormalization;
-use web_time::{Duration, Instant};
+use web_time::Instant;
 
 use super::{pool_cut_reason, Costing, Search, SuggestionKind};
 use crate::candidates::{self, Alphabet, Candidate};
@@ -129,7 +129,7 @@ impl Search<'_> {
             self.note_tier2(&tier2);
             return;
         }
-        self.ball_screen(word, alphabet, 2, Duration::MAX);
+        self.ball_screen(word, alphabet, 2, self.edit_ball_limit());
         self.run_tier(tier2.by_ref(), false);
         self.made = base_made + tier2.generated;
         self.note_tier2(&tier2);

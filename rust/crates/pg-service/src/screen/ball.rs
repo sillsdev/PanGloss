@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use pg_cascade::screen::{ball_build, BallOutcome, ScreenReason};
+use pg_cascade::screen::{ball_build, BallOutcome, ScreenReason, StringsStop};
 
 use super::outcome::Tokenized;
 use super::{Answerer, ScreenSession};
@@ -88,16 +88,26 @@ impl ScreenSession {
             (class, attested.contains(text.as_str()))
         };
         let interrupt = bounds.interrupt_within(timeout);
+        let mut stop_now = || interrupt.why().is_some();
         let mut stop = |_: u64| interrupt.why().is_some();
         let outcome = {
             let mut guard = screen
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.begin_run(bounds.mem_bytes().map(|b| b as u64));
-            let Some(ball) =
-                ball_build::edit_ball(&word_tokens, &letters, edits, guard.byte_budget(), &letter)
-            else {
-                return Survivors::Undecided(ScreenReason::ByteCap.code().to_string());
+            let ball = match ball_build::edit_ball_stoppable(
+                &word_tokens,
+                &letters,
+                edits,
+                guard.byte_budget(),
+                &letter,
+                &mut stop_now,
+            ) {
+                Ok(ball) => ball,
+                Err(ball_build::BuildStop::ByteCap) => {
+                    return Survivors::Undecided(ScreenReason::ByteCap.code().to_string());
+                }
+                Err(ball_build::BuildStop::Stopped) => return Survivors::Stopped,
             };
             guard.screen_ball(&ball, &mut stop)
         };
@@ -108,8 +118,12 @@ impl ScreenSession {
             }
             BallOutcome::Survivors(s) => s,
         };
-        let Some(strings) = survivors.strings(MAX_SURVIVORS, MAX_TOKENS) else {
-            return Survivors::Undecided(ScreenReason::StateCap.code().to_string());
+        let strings = match survivors.strings_stoppable(MAX_SURVIVORS, MAX_TOKENS, &mut stop_now) {
+            Ok(strings) => strings,
+            Err(StringsStop::Capped) => {
+                return Survivors::Undecided(ScreenReason::StateCap.code().to_string());
+            }
+            Err(StringsStop::Stopped) => return Survivors::Stopped,
         };
         let words = strings
             .into_iter()

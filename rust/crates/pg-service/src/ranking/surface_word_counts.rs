@@ -29,6 +29,18 @@ pub(crate) fn lower_nfc(nfc_text: &str) -> String {
     }
 }
 
+/// True when the active request or grammar language tag selects Turkish `İ -> i` / `I -> ı` folding.
+pub(crate) fn is_turkish_locale(request_lang: Option<&str>, session_lang: Option<&str>) -> bool {
+    for tag in [request_lang, session_lang].into_iter().flatten() {
+        let lower = tag.trim().to_ascii_lowercase();
+        let primary = lower.split(['-', '_']).next().unwrap_or("");
+        if primary == "tr" || primary == "tur" {
+            return true;
+        }
+    }
+    false
+}
+
 /// Locale-aware NFC lowercase folding (`turkish`: `İ` -> `i`, `I` -> `ı`, standard Unicode otherwise).
 pub(crate) fn fold_nfc(text: &str, turkish: bool) -> String {
     let nfc = normalize_nfc(text);

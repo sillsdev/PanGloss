@@ -196,7 +196,8 @@ fn counts_stop_the_search_at_max_only_when_no_unseen_word_can_beat_what_is_held(
         .replace("edit2_offset = 101.0", "edit2_offset = 0.0");
     for (label, file, stops) in [
         ("default", DEFAULT.to_string(), true),
-        ("lowered", lowered, false),
+        // With `stage_floors[2] = offset[2] + 2 * min_edit = 2.0`, finding zero-penalty `dada` (cost 2.0) proves no unseen edit-2 candidate can beat it.
+        ("lowered", lowered, true),
     ] {
         let ask_n = |n: u64| {
             ask(

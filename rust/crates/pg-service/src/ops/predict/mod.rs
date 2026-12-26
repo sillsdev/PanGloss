@@ -28,8 +28,8 @@ use crate::envelope::{ErrorBody, ErrorCode};
 use crate::morpheme_stats::LiveShape;
 use crate::predict_cache::PredictKey;
 use crate::ranking::{
-    fold_nfc, CandidateScorer, ContextSignals, PredictFeatures, SignalStore, SurfaceWordCounts,
-    WeightedLinearScorer,
+    fold_nfc, is_turkish_locale, CandidateScorer, ContextSignals, PredictFeatures, SignalStore,
+    SurfaceWordCounts, WeightedLinearScorer,
 };
 use crate::session::Session;
 use crate::suggest_weights::SuggestWeights;
@@ -63,18 +63,6 @@ const PREFERRED_FRAME_DISCOUNT_UNITS: u64 = UNIT / 100;
 const PREFERRED_CLASS_DISCOUNT_UNITS: u64 = UNIT / 200;
 /// Slight cost discount for exact prefix matches vs strict extensions.
 const EXACT_MATCH_DISCOUNT_UNITS: u64 = UNIT / 2;
-
-/// True when the active grammar/request language tag selects Turkish `İ -> i` / `I -> ı` folding.
-fn is_turkish_locale(request_lang: Option<&str>, session_lang: Option<&str>) -> bool {
-    for tag in [request_lang, session_lang].into_iter().flatten() {
-        let lower = tag.trim().to_ascii_lowercase();
-        let primary = lower.split(['-', '_']).next().unwrap_or("");
-        if primary == "tr" || primary == "tur" {
-            return true;
-        }
-    }
-    false
-}
 
 /// Resolves an explicit `PredictRequest::root` selector against the grammar (all non-pattern allomorphs) or active supplied lexicon.
 fn resolve_explicit_root(
