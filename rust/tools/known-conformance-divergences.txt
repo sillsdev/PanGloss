@@ -3,6 +3,11 @@
 # so run-conformance.sh can still exit 0 on a clean run while any NEW, unexplained failure still
 # fails the build. Every entry needs a reason and a doc pointer; nothing gets added here silently.
 # Lines starting with # and blank lines are ignored.
+# Format: `<fixture-id> <count>` (or `<fixture-id> [variant <name>] <count>`) pins the exact
+# number of mismatched words printed by the C# driver so both extra regressions (count > expected)
+# and stale entries (count < expected, or passing) fail run-conformance.sh. A bare `<fixture-id>`
+# excuses only `expect_crash` ("expected crash, engine produced output"); skipped/inert entries
+# stay bare so they fail loudly if they ever start failing with word mismatches.
 
 # edge-cases/simultaneous-epenthesis-cascade -- fixture's own words.yaml documents a genuine C#
 # HermitCrab engine bug (IterativePhonologicalPatternRule.Apply's freshly-inserted epenthetic
@@ -20,14 +25,14 @@ edge-cases/simultaneous-epenthesis-cascade
 # expect_fail: the founding oracle cannot parse them (sillsdev/machine#649), and PanGloss pairs only
 # the nodes the switches consumed, so it parses each as `PRE+R0` or `PRE+R2`. Planned difference:
 # docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md; the cargo gate grades them on the suite's `reference-defect` rows (`intended`), which the C# driver cannot, so this ID stays here.
-edge-cases/metathesis-deletion-restores-segment-between-switches
+edge-cases/metathesis-deletion-restores-segment-between-switches 10
 
 # edge-cases/metathesis-boundary-null-prefix -- the words `ts`, `+ts`, `t+s`, `gf` and `+gf`: a right-to-left
 # swap across a prefix or suffix boundary. hc.dll hands the skipped boundary to the first switch matched and moves
 # it ahead of the swap (`+?ts`); PanGloss keeps the boundary between the switches (`t+?s`), the answer a fixed Machine
 # gives (sillsdev/machine#649, #725). Planned difference: docs/divergences/137-rtl-metathesis-synthesis-boundary-between-switches.md;
 # the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
-edge-cases/metathesis-boundary-null-prefix
+edge-cases/metathesis-boundary-null-prefix 11
 
 # edge-cases/metathesis-boundary-null-prefix -- the words `ats`, `at+s` and `a+ts`: a right-to-left swap
 # after a context node. hc.dll gives the skipped boundary between the context and the earlier switch to that switch's
@@ -54,7 +59,7 @@ staging:edge-cases/family-blocked-generation
 # so the swap is never undone and there is no parse (sillsdev/machine#649); PanGloss also keeps the clean pairing of the switches and
 # parses them. Planned difference: docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md;
 # the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
-edge-cases/metathesis-swap-then-gap
+edge-cases/metathesis-swap-then-gap 17
 
 # edge-cases/metathesis-swap-then-gap -- the words `asa` and `+asa` (PanGloss #763): hc.dll's analysis of `s t a -> a t s` joins the optional `p` that `pd` restores next to the right switch to that switch and pairs it with the left one, so it cannot undo the swap and has no parse
 # (sillsdev/machine#649; the suite rows are empty and status.yaml records `R0|asa`, `PRE+R0|+?asa` as the intended answers). PanGloss lets the middle node match the restored optional `t` and gives them. Planned difference:
@@ -65,7 +70,7 @@ edge-cases/metathesis-swap-then-gap
 # (sillsdev/machine#649 keeps one pairing of a skipped optional node) and status.yaml records the extra analyses as the intended answer; PanGloss
 # reports both pairings on purpose (#392). Planned difference: docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md;
 # the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
-edge-cases/metathesis-skipped-optional-both-pairings
+edge-cases/metathesis-skipped-optional-both-pairings 6
 
 # edge-cases/metathesis-deletion-restores-segment-between-switches -- the words `ats`, `atsa`, `at+s`, `at+sa`, `a+ts` and `a+tsa`: hc.dll hands the skipped boundary between the
 # switches to the first switch matched and moves it ahead of the swap; PanGloss keeps it between the switches, the answer a fixed Machine gives
@@ -76,7 +81,7 @@ edge-cases/metathesis-skipped-optional-both-pairings
 # PanGloss tests it over the whole root, the answer a fixed Machine gives (sillsdev/machine#630, PanGloss #782). Planned difference:
 # docs/divergences/138-infix-split-root-allomorph-environment-whole-root.md;
 # the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
-edge-cases/infix-split-root-allomorph-environment
+edge-cases/infix-split-root-allomorph-environment 8
 
 # edge-cases/infix-split-root-allomorph-environment -- the words `ginabas` and `ginabs` (sillsdev/machine#630, PanGloss #804; in the suite since fieldworks-parser-conformance#121): hc.dll tests the root allomorph's `# _ #` environment at each infix piece, so it parses `ginabas` and gives `ginabs` no parse;
 # PanGloss tests it over the whole root, the answer a fixed Machine gives. Planned difference: docs/divergences/138-infix-split-root-allomorph-environment-whole-root.md;
@@ -87,7 +92,7 @@ edge-cases/infix-split-root-allomorph-environment
 
 # edge-cases/discontinuous-morph-environment -- the words `zuexbu` and `zuixdu` (sillsdev/machine#630, PanGloss #804): hc.dll tests the root's required environment at each piece of the root split by the infix and gives no parse; PanGloss tests it over the whole root. Planned difference:
 # docs/divergences/138-infix-split-root-allomorph-environment-whole-root.md; the cargo gate grades them on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
-edge-cases/discontinuous-morph-environment
+edge-cases/discontinuous-morph-environment 2
 
 # edge-cases/deletion-cells-affix -- the word `tuki`: the suite row records hc.dll's answer, which puts back one `i`
 # per place and pass, so it finds one, three or four of TUKI, TUIIKI, TUIIIKI and TUIIIIKI depending on DelReapps.
@@ -99,57 +104,57 @@ edge-cases/deletion-cells-affix
 # edge-cases/lexical-lookup-sibling-allomorphs -- the word `bu`: the allomorph `buii` of BU generates `bu`, but hc.dll
 # puts back one `i` and finds no parse (the row is expect_fail). PanGloss finds BU (divergence 141, same mechanism as
 # edge-cases/deletion-cells-affix above; the C# driver cannot read `pangloss_expectations`).
-edge-cases/lexical-lookup-sibling-allomorphs
+edge-cases/lexical-lookup-sibling-allomorphs 1
 
 # edge-cases/compound-nonhead-stem-name and the five edge-cases/compound-member-stated-* cases -- reference-defect rows: hc.dll checks a compound non-head root's stem name against the whole
 # word's features; PanGloss answers a non-head's stem name from the member's own features, as a fixed Machine will (sillsdev/machine#663, #677, PanGloss #884, #939). The suite grades PanGloss on the
 # rows' `intended`; the C# driver would fail them. docs/divergences/142-compound-nonhead-stem-name.md
-edge-cases/compound-nonhead-stem-name
+edge-cases/compound-nonhead-stem-name 4
 edge-cases/compound-member-stated-plural
-edge-cases/compound-member-stated-plural-head-first
+edge-cases/compound-member-stated-plural-head-first 4
 
 # The deletion-star cases (docs/divergences/141-deletion-star.md): graded on the suite's `reference-defect` rows (`intended`); the C# driver cannot, so these fixture IDs stay here.
-edge-cases/convergent-deletion-optional-reduplication
+edge-cases/convergent-deletion-optional-reduplication 7
 edge-cases/deletion-cells-cascade
 edge-cases/deletion-cells-compound-three-roots
 edge-cases/deletion-cells-infix-compound
-edge-cases/metathesis-context-and-middle-restored-optional
+edge-cases/metathesis-context-and-middle-restored-optional 2
 
 # edge-cases/simultaneous-partial-segment-focus -- the 8 words `kak`, `kaktk`, `kan`, `kantk`, `kkk`, `kkknk`, `kkt`, `knt`: a feature a phoneme leaves unset matches a rule's class in PanGloss, where hc.dll uses subsumption.
 # Permanent divergence 129 (docs/divergences/129-unspecified-feature-satisfies-minus-pin.md); the cargo gate records the words as `pangloss_expectations`, which the C# driver cannot read, so this fixture ID stays here.
-edge-cases/simultaneous-partial-segment-focus
+edge-cases/simultaneous-partial-segment-focus 10
 
 # edge-cases/nullable-copy-partition-ltr and -rtl -- the word `kkb`: the single deletion star reads ROOT_reject+SUFFIX_reject, which `pangloss generate` produces in both directions
 # (mk + mkmkb, then delete m). The suite now grades it as a `reference-defect` row (sillsdev/machine#679) with that `intended` answer; the C# driver
 # grades words.yaml and cannot read `intended`. PanGloss#1036, docs/divergences/141-deletion-star.md.
-edge-cases/nullable-copy-partition-ltr
-edge-cases/nullable-copy-partition-rtl
+edge-cases/nullable-copy-partition-ltr 1
+edge-cases/nullable-copy-partition-rtl 1
 
 # edge-cases/compound-metathesis-root-drop (word `aspa`) and edge-cases/simultaneous-rule-deleted-node-shift (word `bmn`) -- `reference-defect` rows
 # whose `intended` answer comes from an unmerged Machine fix (sillsdev/machine#500, PanGloss#1242; sillsdev/machine#691 and #692, PanGloss#1245). PanGloss answers
 # as intended; the C# driver grades words.yaml and cannot read `intended`. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
-edge-cases/compound-metathesis-root-drop
-edge-cases/simultaneous-rule-deleted-node-shift
+edge-cases/compound-metathesis-root-drop 1
+edge-cases/simultaneous-rule-deleted-node-shift 1
 
 # edge-cases/partial-inherited-output-target -- the words `Hdvd`, `ndvd`, `ww` and `w` of its minus-env and minus-target cells (fpc#181): a segment with no nasal value satisfies a [nasal:-] pin in PanGloss, where hc.dll uses subsumption.
 # Permanent divergence 129 (docs/divergences/129-unspecified-feature-satisfies-minus-pin.md); the cargo gate records the words as `pangloss_expectations`, which the C# driver cannot read.
-edge-cases/partial-inherited-output-target
+edge-cases/partial-inherited-output-target 4
 
 # edge-cases/underspecified-phoneme-cells-featureless -- the words `non`, `noq`, `kity` and `gkity`: PanGloss does not yet give the suite's `intended` answer for featureless letters (PanGloss#1260,
 # sillsdev/machine#687); the cargo gate lists them in `PENDING_REFERENCE_DEFECT_ROWS`. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
-edge-cases/underspecified-phoneme-cells-featureless
+edge-cases/underspecified-phoneme-cells-featureless 3
 
 # edge-cases/simultaneous-subrule-genuine-overlap -- `Won't fix:` rows (`sillsdev/machine#727`, ADR 0014) plus `зи` (`sillsdev/machine#701`, PanGloss#1700): PanGloss passes `зи` and the words with
 # an `intended` row such as `kyyy`; hc.dll does not. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
-edge-cases/simultaneous-subrule-genuine-overlap
+edge-cases/simultaneous-subrule-genuine-overlap 17
 
 # edge-cases/null-prefix-root-initial-deletion-later-suffix, edge-cases/prefix-required-environment-after-epenthesis-later-compound,
 # and edge-cases/spelling-coverage-compound-singleton-boundary -- each has a compounding rule in stratum 1 and non-head roots in stratum 0.
 # PanGloss now searches strata 0..=k for non-head roots (PanGloss#1701, sillsdev/machine#738), finding 98 extra valid readings that hc.dll misses.
 # The cargo gate records these rows in `pangloss_expectations` (divergence 149); the C# driver cannot read them, so these IDs stay here.
 # docs/divergences/149-compound-non-head-earlier-stratum.md.
-edge-cases/null-prefix-root-initial-deletion-later-suffix
-edge-cases/prefix-required-environment-after-epenthesis-later-compound
+edge-cases/null-prefix-root-initial-deletion-later-suffix 2
+edge-cases/prefix-required-environment-after-epenthesis-later-compound 12
 edge-cases/spelling-coverage-compound-singleton-boundary
 
 # edge-cases/archiphoneme-environment-surface-input (word `i`) and edge-cases/deletion-cells-required-slots -- `reference-defect` rows (sillsdev/machine#679): hc.dll loses readings at DelReapps 0
@@ -160,7 +165,7 @@ edge-cases/deletion-cells-required-slots
 
 # edge-cases/epenthesis-then-swap-with-root-keeps-its-edge -- the words `mimimi` and `mimiim` (sillsdev/machine#650): PanGloss gives the `intended` answers; the C# driver cannot read them.
 # docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
-edge-cases/epenthesis-then-swap-with-root-keeps-its-edge
+edge-cases/epenthesis-then-swap-with-root-keeps-its-edge 2
 
 # edge-cases/fieldworks-compound-rules -- `foberuda` (default and `three-roots`, sillsdev/machine#738, PanGloss#1701): PanGloss gives the `intended` answers; the C# driver cannot read them.
 # docs/divergences/149-compound-non-head-earlier-stratum.md.
