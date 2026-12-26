@@ -1181,7 +1181,7 @@ fn doc_word_weight_keeps_stage_floors_sound_across_extreme_counts() {
             (0, SuggestionKind::Case, 0, 0),
             (0, SuggestionKind::Diacritic, 0, 0),
             (1, SuggestionKind::Edit, 1, UNIT),
-            (2, SuggestionKind::Edit, 2, UNIT),
+            (2, SuggestionKind::Edit, 2, 2 * UNIT),
         ] {
             for word in ["common", "rare", "unseen"] {
                 let got = scorer.score_suggest(
@@ -1250,4 +1250,87 @@ fn surface_word_counts_prefix_matches_and_turkish_case_folding() {
         .map(|(w, _)| w)
         .collect();
     assert_eq!(decomposed, vec!["ipin".to_string()]);
+}
+
+#[test]
+fn suggest_signals_enables_turkish_surface_folding_for_turkish_sessions() {
+    let open_with_lang = |tag: &str| {
+        let mut input =
+            crate::GrammarInput::from_hc_xml(DIACRITIC_XML, EngineConfig::cli(), None).unwrap();
+        input.report.metadata.vernacular_writing_systems = vec![tag.to_string()];
+        Session::open(input.grammar, input.source, input.config, input.report)
+    };
+    let tr_session = open_with_lang("tr");
+    let en_session = open_with_lang("en");
+    let attested = SurfaceWordCounts::from_entries([("İzmir", 120u32), ("Irmak", 90u32)]);
+    let doc = SurfaceWordCounts::from_entries([("İzmir", 12u32), ("Irmak", 9u32)]);
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+
+    let tr_signals = suggest_signals(
+        &tr_session,
+        0,
+        &bounds,
+        None,
+        None,
+        Some(&attested),
+        Some(&doc),
+        None,
+        None,
+        UNIT,
+    );
+    let en_signals = suggest_signals(
+        &en_session,
+        0,
+        &bounds,
+        None,
+        None,
+        Some(&attested),
+        Some(&doc),
+        None,
+        None,
+        UNIT,
+    );
+
+    assert_eq!(tr_signals.attested_word_count("izmir"), 120);
+    assert_eq!(tr_signals.attested_word_count("ırmak"), 90);
+    assert_eq!(tr_signals.doc_word_count("izmir"), 12);
+    assert_eq!(tr_signals.doc_word_count("ırmak"), 9);
+
+    assert_eq!(en_signals.attested_word_count("izmir"), 0);
+    assert_eq!(en_signals.attested_word_count("ırmak"), 0);
+    assert_eq!(en_signals.doc_word_count("izmir"), 0);
+    assert_eq!(en_signals.doc_word_count("ırmak"), 0);
+
+    let scorer = WeightedLinearScorer::new(Arc::clone(SuggestWeights::default_weights()));
+    let tr_score = scorer.score_suggest(
+        &SuggestFeatures {
+            word: "izmir",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            raw_edit_cost_units: UNIT,
+            script_swapped: false,
+            origin: CandidateOrigin::Grammar,
+            readings: &[],
+        },
+        &tr_signals,
+    );
+    let en_score = scorer.score_suggest(
+        &SuggestFeatures {
+            word: "izmir",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            raw_edit_cost_units: UNIT,
+            script_swapped: false,
+            origin: CandidateOrigin::Grammar,
+            readings: &[],
+        },
+        &en_signals,
+    );
+    assert!(
+        tr_score.cost_units < en_score.cost_units,
+        "Turkish suggest ranking should fold İ/i to reward attested Turkish word: tr={} en={}",
+        tr_score.cost_units,
+        en_score.cost_units
+    );
 }

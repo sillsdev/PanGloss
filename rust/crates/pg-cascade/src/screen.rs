@@ -85,8 +85,9 @@ use super::layer::{
 
 mod ball;
 mod ball_run;
-pub use ball::{build as ball_build, Ball};
+pub use ball::{build as ball_build, Ball, StringsStop};
 pub use ball_run::BallOutcome;
+use ball_run::Halt;
 
 #[cfg(test)]
 mod ball_tests;
@@ -404,6 +405,24 @@ fn preimage(
     fault: Option<ReduceMutation>,
     scratch: &mut Scratch,
 ) -> Result<TokenNfa, Stop> {
+    match preimage_with_stop(t, a, caps, held, steps, fault, scratch, None) {
+        Ok(out) => Ok(out),
+        Err(Halt::Reason(r)) => Err(r),
+        Err(Halt::Stopped) => unreachable!("preimage passes no stop callback"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn preimage_with_stop(
+    t: &Table,
+    a: &TokenNfa,
+    caps: ScreenCaps,
+    held: u64,
+    steps: &mut u64,
+    fault: Option<ReduceMutation>,
+    scratch: &mut Scratch,
+    stop: Option<&mut dyn FnMut(u64) -> bool>,
+) -> Result<TokenNfa, Halt> {
     if a.is_empty() {
         return Ok(TokenNfa::empty());
     }
@@ -412,7 +431,7 @@ fn preimage(
     if dense_cells > 0 {
         scratch.dense.begin(dense_cells);
     }
-    product(t, a, caps, held, steps, fault, scratch, dense_cells)
+    product(t, a, caps, held, steps, fault, scratch, dense_cells, stop)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -425,7 +444,8 @@ fn product(
     fault: Option<ReduceMutation>,
     scratch: &mut Scratch,
     dense_cells: usize,
-) -> Result<TokenNfa, Stop> {
+    mut stop: Option<&mut dyn FnMut(u64) -> bool>,
+) -> Result<TokenNfa, Halt> {
     let na = a.states();
     let held = held + a.bytes();
     scratch.tcache.clear();
@@ -459,13 +479,16 @@ fn product(
     let mut i = 0;
     while i < nodes.len() {
         if *steps > caps.max_steps {
-            return Err(ScreenReason::StepCap);
+            return Err(ScreenReason::StepCap.into());
         }
         if nodes.len() > caps.max_states {
-            return Err(ScreenReason::StateCap);
+            return Err(ScreenReason::StateCap.into());
         }
         if fixed + labels.bytes() + nodes.len() as u64 * node_bytes + entry_bytes > caps.max_bytes {
-            return Err(ScreenReason::ByteCap);
+            return Err(ScreenReason::ByteCap.into());
+        }
+        if (i & 255) == 0 && stop.as_deref_mut().is_some_and(|f| f(*steps)) {
+            return Err(Halt::Stopped);
         }
         let (q, s) = nodes[i];
         i += 1;
@@ -586,14 +609,26 @@ fn product(
         entry_bytes += reduce.close_node(fin, eps_from, arcs_from);
     }
     if fixed + labels.bytes() + nodes.len() as u64 * node_bytes + entry_bytes > caps.max_bytes {
-        return Err(ScreenReason::ByteCap);
+        return Err(ScreenReason::ByteCap.into());
     }
-    reduce
-        .reduce(steps, (caps.max_steps, caps.max_bytes), fault, labels)
-        .map_err(|stop| match stop {
-            ReduceStop::Steps => ScreenReason::StepCap,
-            ReduceStop::Bytes => ScreenReason::ByteCap,
-        })
+    let cur_steps = *steps;
+    let out = if let Some(stop) = stop {
+        let mut reduce_stop = || stop(cur_steps);
+        reduce.reduce_with_stop(
+            steps,
+            (caps.max_steps, caps.max_bytes),
+            fault,
+            labels,
+            Some(&mut reduce_stop),
+        )
+    } else {
+        reduce.reduce_with_stop(steps, (caps.max_steps, caps.max_bytes), fault, labels, None)
+    };
+    out.map_err(|stop| match stop {
+        ReduceStop::Steps => Halt::Reason(ScreenReason::StepCap),
+        ReduceStop::Bytes => Halt::Reason(ScreenReason::ByteCap),
+        ReduceStop::Stopped => Halt::Stopped,
+    })
 }
 
 /// The label of this word's table for set `l` of the table `tab`, imported once per pre-image.
@@ -1290,6 +1325,39 @@ impl Screen {
         )?;
         if *steps > self.caps.max_steps {
             return Err(ScreenReason::StepCap);
+        }
+        self.stats.preimages += 1;
+        self.stats.peak_states = self.stats.peak_states.max(next.states());
+        Ok(next)
+    }
+
+    fn step_stoppable(
+        &mut self,
+        id: usize,
+        a: &TokenNfa,
+        steps: &mut u64,
+        stop: &mut dyn FnMut(u64) -> bool,
+    ) -> Result<TokenNfa, Halt> {
+        #[cfg(test)]
+        let fault = match self.mutation {
+            Some(Mutation::Reduce(m)) => Some(m),
+            _ => None,
+        };
+        #[cfg(not(test))]
+        let fault = None;
+        let held = self.held_bytes();
+        let next = preimage_with_stop(
+            &self.tables[id],
+            a,
+            self.caps,
+            held,
+            steps,
+            fault,
+            &mut self.scratch,
+            Some(stop),
+        )?;
+        if *steps > self.caps.max_steps {
+            return Err(ScreenReason::StepCap.into());
         }
         self.stats.preimages += 1;
         self.stats.peak_states = self.stats.peak_states.max(next.states());

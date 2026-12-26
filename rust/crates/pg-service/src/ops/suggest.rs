@@ -39,6 +39,9 @@ pub use super::suggest_types::{
 const CHUNK: usize = 64;
 /// Most edits a search makes without the screen.
 const MAX_EDITS_WITHOUT_SCREEN: u64 = 1;
+/// Accepted edit-2 candidates required before a dynamic-signal edit-2 search may stop early once `max` suggestions are held.
+const STAGE2_DYNAMIC_OVERSAMPLE_MULT: usize = 4;
+const STAGE2_DYNAMIC_OVERSAMPLE_CAP: usize = 64;
 
 #[cfg(test)]
 pub(crate) fn alphabet_of(session: &Session) -> Alphabet {
@@ -99,6 +102,8 @@ struct Search<'a> {
     policy: SuggestSearchPolicy,
     /// The first stage whose candidates the search has not finished.
     stage_now: usize,
+    /// Grammar candidates accepted during the edit-2 tier.
+    stage2_accepted: usize,
     /// The edits this group's search makes, for a snapshot's `maxEditsApplied`.
     max_edits: u64,
     use_ball: bool,
@@ -143,6 +148,7 @@ impl<'a> Search<'a> {
             signals: screening.signals,
             policy,
             stage_now: 0,
+            stage2_accepted: 0,
             max_edits: 0,
             use_ball: screening.ball,
             ball: None,
@@ -164,9 +170,23 @@ impl<'a> Search<'a> {
         let mut scores: Vec<u64> = self.found.iter().map(|s| s.cost_units).collect();
         scores.sort_unstable();
         let worst = scores[self.max - 1];
-        self.policy.stage_floors[from_stage..]
+        if self.policy.stage_floors[from_stage..]
             .iter()
             .all(|&floor| floor >= worst)
+        {
+            return true;
+        }
+        // Dynamic penalties lift edit-2 scores above the floor; stop after a bounded oversampling window once `max` results are held.
+        if from_stage == 2 {
+            let cap = self
+                .max
+                .saturating_mul(STAGE2_DYNAMIC_OVERSAMPLE_MULT)
+                .min(STAGE2_DYNAMIC_OVERSAMPLE_CAP);
+            if self.stage2_accepted >= cap {
+                return true;
+            }
+        }
+        false
     }
 
     /// Between tiers: with dynamic signals held, whether `max` suggestions are in hand that no candidate of `stage` or later can beat. `more` is whether such candidates exist.
@@ -181,6 +201,15 @@ impl<'a> Search<'a> {
 
     fn remaining(&self) -> Duration {
         self.timeout.saturating_sub(self.started.elapsed())
+    }
+
+    /// Budget for an edit-tier ball screen: half the remaining time when a deadline is active, or unbounded when no deadline is set.
+    pub(super) fn edit_ball_limit(&self) -> Duration {
+        if self.timeout == Duration::MAX {
+            Duration::MAX
+        } else {
+            self.remaining() / 2
+        }
     }
 
     /// Latches why the search must stop now, if it must.
@@ -424,6 +453,9 @@ impl<'a> Search<'a> {
                     search_index: 0,
                     from_grammar: true,
                 });
+                if self.stage_now == 2 {
+                    self.stage2_accepted += 1;
+                }
                 self.publish();
                 if self.may_stop(self.stage_now) {
                     let last = at + 1 == chunk.len() && tier.peek().is_none();
@@ -609,7 +641,7 @@ fn search_language(
         return group(search, status);
     }
     // Edit 1 is the guaranteed tier: its ball gets half the time left, so one that overruns leaves edit 1 to the per-candidate screen with the rest.
-    search.ball_screen(&word, alphabet, 1, search.remaining() / 2);
+    search.ball_screen(&word, alphabet, 1, search.edit_ball_limit());
     if let Some(costing) = costing {
         search.run_costed((&word, alphabet, &seen), (costing, max_edits), &mut |_| {
             false
@@ -631,7 +663,7 @@ fn search_language(
     {
         return group(search, status);
     }
-    search.ball_screen(&word, alphabet, 2, Duration::MAX);
+    search.ball_screen(&word, alphabet, 2, search.edit_ball_limit());
     search.run_tier(Tier2::new(&edit1, alphabet, seen).map(as_edit(2)), false);
     group(search, status)
 }

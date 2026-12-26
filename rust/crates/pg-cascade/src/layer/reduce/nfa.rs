@@ -1,13 +1,20 @@
 //! The screen's token automaton (epsilon-free, flat rows, one set-labelled arc per target state) and the scratch that reduces a raw pre-image with epsilon arcs into one: `live_states` and `refine` passes over reused buffers.
 
-use super::{mutated, refine, trim_vec, LabelTable, Mutation, ReduceMutation, RefineBufs};
+use super::{
+    mutated, refine, trim_vec, LabelTable, Mutation, ReduceMutation, RefineBufs, RefineStop,
+};
 
-/// Which cap stopped a reduction.
+/// Which cap or signal stopped a reduction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReduceStop {
     Steps,
     Bytes,
+    Stopped,
 }
+
+/// Bitmasks controlling how often reduction loops poll the caller's stop callback.
+const POLL_MASK_COARSE: usize = 1023;
+const POLL_MASK_FINE: usize = 255;
 
 /// Bytes one epsilon-closed row entry costs.
 const ENTRY_BYTES: u64 = 12;
@@ -190,10 +197,25 @@ impl ReduceScratch {
         mutation: Mutation,
         labels: &mut LabelTable,
     ) -> Result<TokenNfa, ReduceStop> {
+        self.reduce_with_stop(work, caps, mutation, labels, None)
+    }
+
+    /// Like [`Self::reduce`], polling `stop` periodically and returning `Err(ReduceStop::Stopped)` when it fires.
+    pub(crate) fn reduce_with_stop(
+        &mut self,
+        work: &mut u64,
+        caps: (u64, u64),
+        mutation: Mutation,
+        labels: &mut LabelTable,
+        mut stop: Option<&mut (dyn FnMut() -> bool + '_)>,
+    ) -> Result<TokenNfa, ReduceStop> {
         let (max_steps, max_bytes) = caps;
         let n = self.finals.len();
         if n == 0 {
             return Ok(TokenNfa::empty());
+        }
+        if stop.as_deref_mut().is_some_and(|f| f()) {
+            return Err(ReduceStop::Stopped);
         }
         let ReduceScratch {
             finals,
@@ -230,6 +252,9 @@ impl ReduceScratch {
         start_of.clear();
         start_of.resize(n + 1, 0);
         for c in 0..n {
+            if (c & POLL_MASK_COARSE) == 0 && stop.as_deref_mut().is_some_and(|f| f()) {
+                return Err(ReduceStop::Stopped);
+            }
             for &t in eps_row(c) {
                 start_of[t as usize + 1] += 1;
             }
@@ -245,6 +270,9 @@ impl ReduceScratch {
         rev.clear();
         rev.resize(start_of[n] as usize, 0);
         for c in 0..n {
+            if (c & POLL_MASK_COARSE) == 0 && stop.as_deref_mut().is_some_and(|f| f()) {
+                return Err(ReduceStop::Stopped);
+            }
             for &t in eps_row(c).iter().chain(arc_row(c).iter().map(|(_, t)| t)) {
                 rev[fill[t as usize] as usize] = c as u32;
                 fill[t as usize] += 1;
@@ -254,7 +282,12 @@ impl ReduceScratch {
         live.extend_from_slice(finals);
         stack.clear();
         stack.extend((0..n as u32).filter(|&q| live[q as usize]));
+        let mut popped = 0usize;
         while let Some(t) = stack.pop() {
+            if (popped & POLL_MASK_COARSE) == 0 && stop.as_deref_mut().is_some_and(|f| f()) {
+                return Err(ReduceStop::Stopped);
+            }
+            popped += 1;
             for &f in &rev[start_of[t as usize] as usize..start_of[t as usize + 1] as usize] {
                 if !live[f as usize] {
                     live[f as usize] = true;
@@ -279,7 +312,11 @@ impl ReduceScratch {
         mark.clear();
         mark.resize(n, u32::MAX);
         let mut i = 0;
+        let mut inner_ticks = 0usize;
         while i < order.len() {
+            if (i & POLL_MASK_FINE) == 0 && stop.as_deref_mut().is_some_and(|f| f()) {
+                return Err(ReduceStop::Stopped);
+            }
             let k = order[i];
             i += 1;
             let mut fin = false;
@@ -288,6 +325,10 @@ impl ReduceScratch {
             stack.push(k);
             mark[k as usize] = k;
             while let Some(c) = stack.pop() {
+                if (inner_ticks & POLL_MASK_FINE) == 0 && stop.as_deref_mut().is_some_and(|f| f()) {
+                    return Err(ReduceStop::Stopped);
+                }
+                inner_ticks += 1;
                 if !(lose_final && c != k) {
                     fin |= finals[c as usize];
                 }
@@ -347,13 +388,15 @@ impl ReduceScratch {
             all_live,
             usize::MAX,
             (work, max_steps),
+            match stop.as_mut() {
+                Some(f) => Some(*f),
+                None => None,
+            },
         )
-        .ok_or_else(|| {
-            if labels.bytes() > max_bytes {
-                ReduceStop::Bytes
-            } else {
-                ReduceStop::Steps
-            }
+        .map_err(|why| match why {
+            RefineStop::Stopped => ReduceStop::Stopped,
+            RefineStop::Cap if labels.bytes() > max_bytes => ReduceStop::Bytes,
+            RefineStop::Cap => ReduceStop::Steps,
         })?;
         let block = &refine_bufs.block;
         // group the states by block, then merge each block's rows
@@ -380,6 +423,9 @@ impl ReduceScratch {
         merged_off.push(0);
         merged.clear();
         for b in 0..blocks {
+            if (b & POLL_MASK_FINE) == 0 && stop.as_deref_mut().is_some_and(|f| f()) {
+                return Err(ReduceStop::Stopped);
+            }
             let from = merged.len();
             for &k in &members[member_start[b] as usize..member_start[b + 1] as usize] {
                 let k = k as usize;
@@ -402,6 +448,9 @@ impl ReduceScratch {
         number[block[0] as usize] = 0;
         let mut i = 0;
         while i < order.len() {
+            if (i & POLL_MASK_COARSE) == 0 && stop.as_deref_mut().is_some_and(|f| f()) {
+                return Err(ReduceStop::Stopped);
+            }
             let b = order[i] as usize;
             for &(_, t) in &merged[merged_off[b] as usize..merged_off[b + 1] as usize] {
                 if number[t as usize] == u32::MAX {

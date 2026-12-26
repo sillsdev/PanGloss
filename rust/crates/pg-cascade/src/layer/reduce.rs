@@ -932,10 +932,24 @@ impl RefineBufs {
 }
 
 /// Moore refinement of the live states: block ids (`u32::MAX` for a dead state, left in `bufs.block`) and their count,
+/// Why [`refine`] stopped before convergence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RefineStop {
+    Cap,
+    Stopped,
+}
+
+/// How often [`refine`] polls the caller's stop callback, in states.
+const REFINE_POLL_MASK: usize = 255;
+
+/// Moore refinement: partitions the live states (`live[q]`) by final flag and `(symbol, target block)`
 /// in at most `max_rounds` rounds. `push_arcs(q, out)` appends the `(symbol, target)` arcs of state
 /// `q`; block ids are ranks of the sorted signatures, so isomorphic automata get identical ids.
-/// `None` when `work` passes `max_work` at the end of a round, or when the label table passes its byte cap. With `labels` the symbols are set labels: a state's arcs to one
-/// block merge into one arc labelled with the union, so equal behaviour gives equal signatures.
+/// Returns `Err(RefineStop::Cap)` when `work` passes `max_work` at the end of a round or when the
+/// label table passes its byte cap, and `Err(RefineStop::Stopped)` when `stop` returns `true`. With
+/// `labels` the symbols are set labels: a state's arcs to one block merge into one arc labelled
+/// with the union, so equal behaviour gives equal signatures.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
     bufs: &mut RefineBufs,
     push_arcs: F,
@@ -944,7 +958,8 @@ pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
     live: &[bool],
     max_rounds: usize,
     (work, max_work): (&mut u64, u64),
-) -> Option<usize> {
+    mut stop: Option<&mut (dyn FnMut() -> bool + '_)>,
+) -> Result<usize, RefineStop> {
     let RefineBufs {
         block,
         next,
@@ -974,8 +989,14 @@ pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
     span.clear();
     span.resize(m, (0, 0));
     loop {
+        if stop.as_deref_mut().is_some_and(|f| f()) {
+            return Err(RefineStop::Stopped);
+        }
         buf.clear();
         for (i, &q) in states.iter().enumerate() {
+            if (i & REFINE_POLL_MASK) == 0 && stop.as_deref_mut().is_some_and(|f| f()) {
+                return Err(RefineStop::Stopped);
+            }
             arcs.clear();
             push_arcs(q as usize, arcs);
             *work += arcs.len() as u64 + 1;
@@ -986,7 +1007,7 @@ pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
                 merge.extend(live_arcs.map(|&(x, t)| (x as u32, block[t as usize])));
                 labels.merge_arcs(merge, 0, work);
                 if labels.bytes() > *max_bytes {
-                    return None;
+                    return Err(RefineStop::Cap);
                 }
                 buf.extend(merge.iter().map(|&(x, b)| (u64::from(x), b)));
                 buf.len()
@@ -1026,10 +1047,10 @@ pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
         std::mem::swap(block, next);
         rounds += 1;
         if *work > max_work {
-            return None;
+            return Err(RefineStop::Cap);
         }
         if c == count || rounds >= max_rounds {
-            return Some(c);
+            return Ok(c);
         }
         count = c;
     }
@@ -1142,7 +1163,9 @@ fn partition_moore(
         live,
         max_rounds,
         (&mut 0, u64::MAX),
-    )?;
+        None,
+    )
+    .ok()?;
     Some((bufs.block, nblocks))
 }
 

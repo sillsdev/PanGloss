@@ -165,6 +165,7 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
         signals,
         policy: crate::ranking::CandidateScorer::suggest_policy(scorer, signals),
         stage_now: 0,
+        stage2_accepted: 0,
         use_ball: false,
         ball: None,
     };
@@ -273,6 +274,7 @@ fn search<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a
         signals,
         policy: crate::ranking::CandidateScorer::suggest_policy(scorer, signals),
         stage_now: 0,
+        stage2_accepted: 0,
         use_ball: false,
         ball: None,
     }

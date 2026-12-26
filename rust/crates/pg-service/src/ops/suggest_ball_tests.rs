@@ -357,3 +357,60 @@ fn a_wrong_exclusion_makes_the_comparison_go_red() {
     );
     assert!(planted.results[0].suggestions.is_empty());
 }
+
+#[test]
+fn cancelled_ball_screen_returns_stopped_immediately() {
+    let session = guessing(EngineConfig::cli());
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let screen = session.screen(&pg_cascade::Interrupt::never()).unwrap();
+    let alphabet = super::alphabet_of(&session);
+    let outcome = screen.ball_filter(
+        "kat",
+        2,
+        &alphabet,
+        &bounds,
+        web_time::Duration::from_secs(5),
+    );
+    assert!(matches!(outcome, crate::screen::Ball::Stopped));
+}
+
+#[test]
+fn edit_ball_limit_is_bounded_when_deadline_is_active_and_max_when_unbounded() {
+    let session = guessing(EngineConfig::cli());
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let scorer = crate::ranking::WeightedLinearScorer::new(std::sync::Arc::clone(
+        crate::suggest_weights::SuggestWeights::default_weights(),
+    ));
+    let signals = crate::ranking::SignalStore::empty();
+    let screening = super::Screening {
+        stage: None,
+        state: ScreenState::Used,
+        ball: true,
+        scorer: &scorer,
+        signals: &signals,
+    };
+    let finite = super::Search::new(
+        &session,
+        0,
+        &bounds,
+        screening,
+        web_time::Instant::now(),
+        web_time::Duration::from_millis(1000),
+        10,
+    );
+    assert!(finite.edit_ball_limit() <= web_time::Duration::from_millis(500));
+
+    let infinite = super::Search::new(
+        &session,
+        0,
+        &bounds,
+        screening,
+        web_time::Instant::now(),
+        web_time::Duration::MAX,
+        10,
+    );
+    assert_eq!(infinite.edit_ball_limit(), web_time::Duration::MAX);
+}

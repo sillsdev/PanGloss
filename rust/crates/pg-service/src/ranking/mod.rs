@@ -33,8 +33,8 @@ pub use scorer::{
     StemScorer, SuggestFeatures, SuggestScore, SuggestSearchPolicy,
 };
 pub use signals::{ContextSignalSource, ContextSignals, SignalStore};
-pub(crate) use surface_word_counts::fold_nfc;
 pub use surface_word_counts::SurfaceWordCounts;
+pub(crate) use surface_word_counts::{fold_nfc, is_turkish_locale};
 pub use weighted_linear::WeightedLinearScorer;
 
 /// Builds a read-only [`SignalStore`] for one `suggest` grammar slot from `session`, `bounds`,
@@ -56,11 +56,13 @@ pub(crate) fn suggest_signals<'a>(
         .map(Training::mapper)
         .or_else(|| live_document.map(LiveShape::mapper))
         .map_or_else(Vec::new, |mapper| mapper.added_roots_of(session, slot_idx));
+    let turkish = is_turkish_locale(None, session.check_language_of(slot_idx));
     SignalStore::empty()
         .with_training(training)
         .with_live_document(live_document)
         .with_attested_word_counts(attested_word_counts)
         .with_doc_word_counts(doc_word_counts)
+        .with_turkish_surface_folding(turkish)
         .with_added_roots(added_roots)
         .with_cost_table(cost_table)
         .with_max_cost_units(max_cost_units)

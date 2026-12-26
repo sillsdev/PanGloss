@@ -395,3 +395,50 @@ fn mutation_determinising_that_loses_a_final_goes_red() {
     );
     assert!(bad > 0);
 }
+
+#[test]
+fn edit_ball_and_strings_and_reduce_stop_cooperatively() {
+    let mut rng = Rng(0xc009_5709);
+    let (uni, built) = built_stack(&mut rng, 3);
+    let w = random_word(&mut rng, uni);
+    let word = units(&w);
+    let alpha = alphabet(uni);
+
+    let mut never = || false;
+    let built_ball =
+        ball_build::edit_ball_stoppable(&word, &alpha, 2, 1 << 30, &first_token, &mut never)
+            .expect("unstopped edit_ball succeeds");
+
+    let mut always = || true;
+    assert_eq!(
+        ball_build::edit_ball_stoppable(&word, &alpha, 2, 1 << 30, &first_token, &mut always).err(),
+        Some(ball_build::BuildStop::Stopped)
+    );
+    assert_eq!(
+        built_ball.strings_stoppable(1 << 20, 64, &mut always).err(),
+        Some(super::StringsStop::Stopped)
+    );
+
+    let mut hits = 0usize;
+    let mut after_two = || {
+        hits += 1;
+        hits >= 2
+    };
+    assert_eq!(
+        ball_build::edit_ball_stoppable(&word, &alpha, 2, 1 << 30, &first_token, &mut after_two)
+            .err(),
+        Some(ball_build::BuildStop::Stopped)
+    );
+
+    let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
+    let mut screen = Screen::new(&refs, ScreenCaps::default());
+    let outcome = screen.screen_ball(&built_ball, &mut |_| true);
+    assert!(matches!(outcome, BallOutcome::Stopped));
+
+    let mut polls = 0usize;
+    let outcome = screen.screen_ball(&built_ball, &mut |_| {
+        polls += 1;
+        polls >= 2
+    });
+    assert!(matches!(outcome, BallOutcome::Stopped));
+}

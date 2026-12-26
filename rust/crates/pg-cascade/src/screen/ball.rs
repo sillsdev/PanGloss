@@ -4,6 +4,18 @@ use rustc_hash::FxHashMap;
 
 use crate::layer::Token;
 
+/// Why [`Ball::strings_stoppable`] did not return every string.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StringsStop {
+    /// More than `limit` strings or a string longer than `max_len` tokens.
+    Capped,
+    /// The caller's stop callback returned `true`.
+    Stopped,
+}
+
+/// Bitmask controlling how often recursive survivor walks poll the caller's stop callback.
+const WALK_POLL_MASK: u32 = 255;
+
 /// A finite language on the surface tape in plain token arcs: a candidate ball, or the survivors of one.
 pub struct Ball {
     pub(super) finals: Vec<bool>,
@@ -23,15 +35,27 @@ impl Ball {
 
     /// Every string in token order, or `None` past `limit` strings or `max_len` tokens.
     pub fn strings(&self, limit: usize, max_len: usize) -> Option<Vec<Vec<Token>>> {
-        let mut out = Vec::new();
-        if self.finals.is_empty() {
-            return Some(out);
-        }
-        let mut cur = Vec::new();
-        let ok = self.walk(&[0], &mut cur, &mut out, limit, max_len);
-        ok.then_some(out)
+        self.strings_stoppable(limit, max_len, &mut || false).ok()
     }
 
+    /// Like [`Self::strings`], polling `stop` periodically and returning `Err(StringsStop::Stopped)` when it fires.
+    pub fn strings_stoppable(
+        &self,
+        limit: usize,
+        max_len: usize,
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Result<Vec<Vec<Token>>, StringsStop> {
+        let mut out = Vec::new();
+        if self.finals.is_empty() {
+            return Ok(out);
+        }
+        let mut cur = Vec::new();
+        let mut visits = 0u32;
+        self.walk(&[0], &mut cur, &mut out, limit, max_len, &mut visits, stop)?;
+        Ok(out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn walk(
         &self,
         set: &[u32],
@@ -39,15 +63,25 @@ impl Ball {
         out: &mut Vec<Vec<Token>>,
         limit: usize,
         max_len: usize,
-    ) -> bool {
+        visits: &mut u32,
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Result<(), StringsStop> {
+        if (*visits & WALK_POLL_MASK) == 0 && stop() {
+            return Err(StringsStop::Stopped);
+        }
+        *visits = visits.wrapping_add(1);
         if set.iter().any(|&s| self.finals[s as usize]) {
             if out.len() >= limit {
-                return false;
+                return Err(StringsStop::Capped);
             }
             out.push(cur.clone());
         }
         if cur.len() >= max_len {
-            return set.iter().all(|&s| self.arcs[s as usize].is_empty());
+            return if set.iter().all(|&s| self.arcs[s as usize].is_empty()) {
+                Ok(())
+            } else {
+                Err(StringsStop::Capped)
+            };
         }
         let mut syms: Vec<u32> = set
             .iter()
@@ -68,13 +102,11 @@ impl Ball {
             next.sort_unstable();
             next.dedup();
             cur.push(x);
-            let ok = self.walk(&next, cur, out, limit, max_len);
+            let res = self.walk(&next, cur, out, limit, max_len, visits, stop);
             cur.pop();
-            if !ok {
-                return false;
-            }
+            res?;
         }
-        true
+        Ok(())
     }
 }
 
@@ -123,6 +155,19 @@ pub mod build {
         raw.saturating_mul(8)
     }
 
+    /// Why [`edit_ball_stoppable`] did not return a ball.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum BuildStop {
+        /// A round exceeded `max_bytes`.
+        ByteCap,
+        /// The caller's stop callback returned `true`.
+        Stopped,
+    }
+
+    /// Bitmasks controlling how often ball construction loops poll the caller's stop callback.
+    const BUILD_POLL_FINE: usize = 63;
+    const BUILD_POLL_COARSE: usize = 255;
+
     /// The words within `k` edits of `word`, or `None` when a round would build more than `max_bytes`. `letter` says, for one unit, its same-letter class and whether it may replace a unit of its own class: a substitution of `u` by `v` is an edit when `v` differs from `u` and either may do so or their classes differ.
     pub fn edit_ball(
         word: &[Vec<Token>],
@@ -131,6 +176,18 @@ pub mod build {
         max_bytes: u64,
         letter: &dyn Fn(&[Token]) -> (u32, bool),
     ) -> Option<Ball> {
+        edit_ball_stoppable(word, alphabet, k, max_bytes, letter, &mut || false).ok()
+    }
+
+    /// Like [`edit_ball`], polling `stop` periodically and returning `Err(BuildStop::Stopped)` when it fires.
+    pub fn edit_ball_stoppable(
+        word: &[Vec<Token>],
+        alphabet: &[Vec<Token>],
+        k: u8,
+        max_bytes: u64,
+        letter: &dyn Fn(&[Token]) -> (u32, bool),
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Result<Ball, BuildStop> {
         let mut table: Vec<Vec<Token>> = Vec::new();
         let mut index: FxHashMap<Vec<Token>, u32> = FxHashMap::default();
         let mut id_of = |u: &Vec<Token>, table: &mut Vec<Vec<Token>>| -> u32 {
@@ -161,17 +218,30 @@ pub mod build {
         };
         let letters: Vec<(u32, bool)> = table.iter().map(|u| letter(u)).collect();
         for _ in 0..k {
-            if round_bytes(&nfa, alpha.len()) > max_bytes {
-                return None;
+            if stop() {
+                return Err(BuildStop::Stopped);
             }
-            nfa = edit1(&nfa, &alpha, &table, &letters);
+            if round_bytes(&nfa, alpha.len()) > max_bytes {
+                return Err(BuildStop::ByteCap);
+            }
+            nfa = edit1(&nfa, &alpha, &table, &letters, stop)?;
         }
-        let ball = expand(&nfa, &table);
+        let ball = expand(&nfa, &table, stop)?;
         let arcs: u64 = ball.arcs.iter().map(|r| r.len() as u64).sum();
-        (arcs * 8 + ball.finals.len() as u64 * 32 <= max_bytes).then_some(ball)
+        if arcs * 8 + ball.finals.len() as u64 * 32 <= max_bytes {
+            Ok(ball)
+        } else {
+            Err(BuildStop::ByteCap)
+        }
     }
 
-    fn edit1(n: &UnitNfa, alpha: &[u32], table: &[Vec<Token>], letters: &[(u32, bool)]) -> UnitNfa {
+    fn edit1(
+        n: &UnitNfa,
+        alpha: &[u32],
+        table: &[Vec<Token>],
+        letters: &[(u32, bool)],
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Result<UnitNfa, BuildStop> {
         let ns = n.arcs.len();
         let id = |s: usize, c: usize| (s * 2 + c) as u32;
         let mut arcs: Vec<Vec<(u32, u32)>> = vec![Vec::new(); ns * 2];
@@ -179,6 +249,9 @@ pub mod build {
         let mut eps1: Vec<Vec<u32>> = vec![Vec::new(); ns * 2];
         let mut mid: FxHashMap<(u32, u32), u32> = FxHashMap::default();
         for s in 0..ns {
+            if (s & BUILD_POLL_FINE) == 0 && stop() {
+                return Err(BuildStop::Stopped);
+            }
             for c in 0..2 {
                 for &(u, t) in &n.arcs[s] {
                     arcs[id(s, c) as usize].push((u, id(t as usize, c)));
@@ -229,6 +302,9 @@ pub mod build {
             }
         }
         for s in 0..ns * 2 {
+            if (s & BUILD_POLL_FINE) == 0 && stop() {
+                return Err(BuildStop::Stopped);
+            }
             let es = eps1[s].clone();
             for e in es {
                 let add = arcs[e as usize].clone();
@@ -238,17 +314,27 @@ pub mod build {
                 }
             }
         }
-        for row in &mut arcs {
+        for (i, row) in arcs.iter_mut().enumerate() {
+            if (i & BUILD_POLL_COARSE) == 0 && stop() {
+                return Err(BuildStop::Stopped);
+            }
             row.sort_unstable();
             row.dedup();
         }
-        UnitNfa { arcs, finals }
+        Ok(UnitNfa { arcs, finals })
     }
 
-    fn expand(n: &UnitNfa, table: &[Vec<Token>]) -> Ball {
+    fn expand(
+        n: &UnitNfa,
+        table: &[Vec<Token>],
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Result<Ball, BuildStop> {
         let mut arcs: Vec<Vec<(u32, u32)>> = vec![Vec::new(); n.arcs.len()];
         let mut finals = n.finals.clone();
         for s in 0..n.arcs.len() {
+            if (s & BUILD_POLL_COARSE) == 0 && stop() {
+                return Err(BuildStop::Stopped);
+            }
             for &(u, t) in &n.arcs[s] {
                 let toks = &table[u as usize];
                 let mut from = s as u32;
@@ -265,6 +351,6 @@ pub mod build {
                 }
             }
         }
-        Ball { finals, arcs }
+        Ok(Ball { finals, arcs })
     }
 }
