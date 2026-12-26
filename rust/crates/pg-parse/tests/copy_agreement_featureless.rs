@@ -318,13 +318,13 @@ fn with_optional_second_consonant(g: &Grammar, like: usize) -> Shape {
     builder.freeze()
 }
 
-/// A copy made only of an optional node can be an empty capture in C# (the matcher skips optional nodes at a group's edge), and C# keeps a match with an empty capture, so the split stays whatever the node's spelling (divergence 049).
+/// A copy made only of an optional node is aligned like any other copy: `p` vs `s?` cannot align and is refused, while `p` vs `p?` aligns and stays (divergence 049, #1588).
 #[test]
-fn a_copy_of_only_an_optional_node_keeps_the_match() {
+fn a_copy_of_only_an_optional_node_is_aligned() {
     let g = featureless_grammar();
     let shape = with_optional_second_consonant(&g, 3);
     assert_ne!(shape.char_def(3), shape.char_def(1));
-    assert_eq!(kept(&g, shape), (1, 1));
+    assert_eq!(kept(&g, shape), (1, 0));
     assert_eq!(kept(&g, with_optional_second_consonant(&g, 1)), (1, 1));
 }
 
