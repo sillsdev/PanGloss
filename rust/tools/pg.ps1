@@ -481,6 +481,17 @@ if (-not $memCheck.Ok -and $Mode -notin @('gc', 'doctor')) {
     exit $script:ExitCodeLowMemory
 }
 
+$needsDotnet = ($Mode -eq 'conformance-test') -or (($Mode -in @('test', 'corpus-test')) -and (-not $Package -or $Package -eq 'pg-conformance-fixtures'))
+if ($needsDotnet) {
+    $dotnetInit = Initialize-DotnetRoot
+    if (-not $dotnetInit.Ok) {
+        Write-Host "[pg] $($dotnetInit.Message)" -ForegroundColor Red
+        exit 2
+    }
+} elseif ([string]::IsNullOrWhiteSpace($env:DOTNET_ROOT)) {
+    $null = Initialize-DotnetRoot
+}
+
 if ($Mode -in @('check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
     Invoke-RustFmt -RustRoot $rustRoot
 }

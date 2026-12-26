@@ -2402,3 +2402,79 @@ function Get-ParseCompareSummary {
     $more = [int]([regex]::Match($Text, 'MORE-WORK\s+(\d+)').Groups[1].Value)
     [PSCustomObject]@{ Words = $n; ParseExact = $exact; Capped = $capped; NotExact = $bad; OnlyOneSide = $only; MoreWork = $more }
 }
+
+function Resolve-DotnetRoot {
+    <#
+      .DESCRIPTION
+      Returns the DOTNET_ROOT to use: the caller's value when set, else the directory holding `dotnet` on PATH
+      (following symlinks), else `~/.dotnet` when `dotnet` (or `dotnet.exe` on Windows) exists there, else $null.
+      -DotnetCommand, -HasDotnetCommand, and -HomeDir are test seams.
+    #>
+    param(
+        [string]$Current = $env:DOTNET_ROOT,
+        [AllowNull()][string]$DotnetCommand = $null,
+        [switch]$HasDotnetCommand,
+        [string]$HomeDir = $(if ($HOME) { $HOME } else { $env:USERPROFILE })
+    )
+    if (-not [string]::IsNullOrWhiteSpace($Current)) {
+        return $Current
+    }
+    $cmdPath = if ($HasDotnetCommand) {
+        $DotnetCommand
+    } else {
+        $cmd = Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cmd) { $cmd.Source } else { $null }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($cmdPath)) {
+        $resolved = $cmdPath
+        try {
+            $item = Get-Item -LiteralPath $resolved -ErrorAction Stop
+            if ($item.PSObject.Methods['ResolveLinkTarget']) {
+                $finalTarget = $item.ResolveLinkTarget($true)
+                if ($finalTarget) { $resolved = $finalTarget.FullName }
+            }
+        } catch {
+            # Keep the discovered command path when symlink metadata cannot be inspected.
+        }
+        return [IO.Path]::GetDirectoryName($resolved)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($HomeDir)) {
+        $fallbackRoot = Join-Path $HomeDir '.dotnet'
+        $exeName = if ($IsWindows) { 'dotnet.exe' } else { 'dotnet' }
+        if (Test-Path -LiteralPath (Join-Path $fallbackRoot $exeName) -PathType Leaf) {
+            return $fallbackRoot
+        }
+    }
+    return $null
+}
+
+function Initialize-DotnetRoot {
+    <#
+      .DESCRIPTION
+      Sets $env:DOTNET_ROOT from Resolve-DotnetRoot when unset and returns @{ Ok; Root; Message }.
+      Leaves $env:DOTNET_ROOT unchanged when the caller already set it.
+    #>
+    param(
+        [string]$Current = $env:DOTNET_ROOT,
+        [AllowNull()][string]$DotnetCommand = $null,
+        [switch]$HasDotnetCommand,
+        [string]$HomeDir = $(if ($HOME) { $HOME } else { $env:USERPROFILE })
+    )
+    $resolveArgs = @{ Current = $Current; HomeDir = $HomeDir }
+    if ($HasDotnetCommand) {
+        $resolveArgs.HasDotnetCommand = $true
+        $resolveArgs.DotnetCommand = $DotnetCommand
+    }
+    $root = Resolve-DotnetRoot @resolveArgs
+    if (-not $root) {
+        return [PSCustomObject]@{
+            Ok = $false
+            Root = $null
+            Message = 'DOTNET_ROOT is not set, and no dotnet installation was found on PATH or under ~/.dotnet.'
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($Current)) {
+        $env:DOTNET_ROOT = $root
+    }
+    return [PSCustomObject]@{ Ok = $true; Root = $root; Message = $null }
+}

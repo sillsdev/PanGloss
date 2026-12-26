@@ -520,21 +520,26 @@ mod tests {
         let mut sink: BufWriter<Box<dyn Write + Send>> = BufWriter::new(Box::new(FailingWrite));
         let rows = OrderedRows::with_byte_cap(&mut sink, 0, true, row_len);
         let (filled_tx, filled_rx) = mpsc::channel();
-        let (done2_tx, done2_rx) = mpsc::channel();
+        let (done3_tx, done3_rx) = mpsc::channel();
+        let oversized_row3 = vec![b'x'; row_len + 1];
 
+        let rows_ref = &rows;
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                rows.insert(1, fixed_row(1));
+                rows_ref.insert(1, fixed_row(1));
                 filled_tx.send(()).unwrap();
             });
             filled_rx.recv().unwrap();
-            scope.spawn(|| {
-                rows.insert(2, fixed_row(2));
-                done2_tx.send(()).unwrap();
+            // Hold index 3 (> next=2 after drain) above cap so only state.error wakes it.
+            scope.spawn(move || {
+                rows_ref.insert(3, oversized_row3);
+                done3_tx.send(()).unwrap();
             });
-            wait_for_waiters(&rows, 1);
-            rows.insert(0, fixed_row(0));
-            done2_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            wait_for_waiters(rows_ref, 1);
+            rows_ref.insert(0, fixed_row(0));
+            done3_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(rows_ref.state().error.as_deref(), Some("disk full"));
+            assert_eq!(rows_ref.state().pending_bytes, 0);
         });
 
         let Err(err) = OrderedRows::finish(rows) else {

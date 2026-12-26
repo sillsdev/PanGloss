@@ -1202,6 +1202,16 @@ joiners = ["+"]
         doc_join["stats"]["totals"],
         serde_json::to_value(batch_join.totals).unwrap()
     );
+    let doc_join_edited = ask(
+        &join_session,
+        "documentStats",
+        json!({
+            "documentId": "join",
+            "edits": [{"removed": "a+b", "added": "kad"}],
+        }),
+    );
+    assert_eq!(doc_join_edited["totals"]["tokens"], 2);
+    assert_eq!(doc_join_edited["totals"]["types"], 1);
 
     // 2. Strippable edge characters (`'` is in kat_session's exemplar_characters): trimmed on edges, kept internally.
     let edge_session = kat_session();
@@ -1229,18 +1239,46 @@ strippable_edge_chars = ["'"]
         .collect();
     assert_eq!(edge_texts, vec!["kad", "a'b"]);
     let chk_edge = ask(&edge_session, "check", json!({"text": edge_text}));
+    let chk_edge_lid = ask(
+        &edge_session,
+        "check",
+        json!({"text": edge_text, "detectLanguages": true}),
+    );
     assert_eq!(
         ranges(chk_edge["results"].as_array().unwrap()),
+        ranges(edge_words)
+    );
+    assert_eq!(
+        ranges(chk_edge_lid["results"].as_array().unwrap()),
         ranges(edge_words)
     );
     let doc_edge = ask(
         &edge_session,
         "documentStats",
-        json!({"documentId": "edge", "replace": edge_text}),
+        json!({"documentId": "edge", "replace": edge_text, "include": "stats"}),
     );
     assert_eq!(doc_edge["totals"]["tokens"], 2);
     assert_eq!(doc_edge["totals"]["types"], 2);
+    let batch_edge =
+        pg_service::morpheme_stats::count_texts(&edge_session, [edge_text.as_bytes()], 1).unwrap();
+    assert_eq!(batch_edge.totals.tokens, 2);
+    assert_eq!(batch_edge.totals.types, 2);
+    assert_eq!(
+        doc_edge["stats"]["totals"],
+        serde_json::to_value(batch_edge.totals).unwrap()
+    );
+    let doc_edge_edited = ask(
+        &edge_session,
+        "documentStats",
+        json!({
+            "documentId": "edge",
+            "edits": [{"removed": "'a'b'", "added": "'kad'"}],
+        }),
+    );
+    assert_eq!(doc_edge_edited["totals"]["tokens"], 2);
+    assert_eq!(doc_edge_edited["totals"]["types"], 1);
     assert_eq!(chk_edge["results"][0]["status"], "accepted");
+    assert_eq!(chk_edge_lid["results"][0]["status"], "accepted");
 
     // 3. URL, email, and path/date rules match whitespace-separated chunks (after trimming edge punctuation) before splitting.
     let rule_session = kat_session();
@@ -1380,4 +1418,73 @@ paths_and_dates = true
             .unwrap();
     assert_eq!(batch_default.totals.tokens, 8);
     assert_eq!(batch_default.totals.types, 7);
+
+    // 5. Multi-byte UTF-8 (including a supplementary-plane char) and `'+a+b+'` through all serve ops.
+    let utf8_session = kat_session();
+    let utf8_policy = r#"
+format = "pangloss-text-policy/v1"
+
+[segmentation]
+joiners = ["+"]
+strippable_edge_chars = ["'"]
+"#;
+    ask(
+        &utf8_session,
+        "textPolicy",
+        json!({"document": utf8_policy}),
+    );
+    let utf8_text = "😀é '+a+b+' 'kad'";
+    let seg_utf8 = ask(
+        &utf8_session,
+        "segment",
+        json!({"mode": "words", "text": utf8_text}),
+    );
+    let utf8_words = seg_utf8["words"].as_array().unwrap();
+    let utf8_texts: Vec<&str> = utf8_words
+        .iter()
+        .map(|w| w["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(utf8_texts, vec!["é", "a+b", "kad"]);
+    // `😀` is 2 UTF-16 code units, `é` is 1, ` ` is 1, `'+` is 2 -> `a+b` spans 6..9, `+' '` is 4 -> `kad` spans 13..16.
+    assert_eq!(ranges(utf8_words), vec![(2, 3), (6, 9), (13, 16)]);
+
+    let chk_utf8 = ask(&utf8_session, "check", json!({"text": utf8_text}));
+    let chk_utf8_lid = ask(
+        &utf8_session,
+        "check",
+        json!({"text": utf8_text, "detectLanguages": true}),
+    );
+    assert_eq!(
+        ranges(chk_utf8["results"].as_array().unwrap()),
+        ranges(utf8_words)
+    );
+    assert_eq!(
+        ranges(chk_utf8_lid["results"].as_array().unwrap()),
+        ranges(utf8_words)
+    );
+    let doc_utf8 = ask(
+        &utf8_session,
+        "documentStats",
+        json!({"documentId": "utf8", "replace": utf8_text, "include": "stats"}),
+    );
+    assert_eq!(doc_utf8["totals"]["tokens"], 3);
+    assert_eq!(doc_utf8["totals"]["types"], 3);
+    let batch_utf8 =
+        pg_service::morpheme_stats::count_texts(&utf8_session, [utf8_text.as_bytes()], 1).unwrap();
+    assert_eq!(batch_utf8.totals.tokens, 3);
+    assert_eq!(batch_utf8.totals.types, 3);
+    assert_eq!(
+        doc_utf8["stats"]["totals"],
+        serde_json::to_value(batch_utf8.totals).unwrap()
+    );
+    let doc_utf8_edited = ask(
+        &utf8_session,
+        "documentStats",
+        json!({
+            "documentId": "utf8",
+            "edits": [{"removed": "'+a+b+'", "added": "'kad'"}],
+        }),
+    );
+    assert_eq!(doc_utf8_edited["totals"]["tokens"], 3);
+    assert_eq!(doc_utf8_edited["totals"]["types"], 2);
 }
