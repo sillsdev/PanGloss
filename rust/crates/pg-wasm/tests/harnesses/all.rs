@@ -1,6 +1,8 @@
 // One test binary for the crate: each file below is a module.
 #[path = "../mpr_allocation.rs"]
 mod mpr_allocation;
+#[path = "../query_words.rs"]
+mod query_words;
 #[path = "../service_transcripts.rs"]
 mod service_transcripts;
 #[path = "../session_cancel.rs"]

@@ -10,7 +10,8 @@ use pg_lexicon::Revision;
 use pg_parse::{AnalysisProvenance, MorphOccurrence, SuppliedRoot, WordAnalysis};
 
 use crate::morpheme_index::{
-    extract_keys, verdict_uses_any_key, worst_case_bytes, MorphemeIndex, MorphemeKey,
+    extract_keys, verdict_uses_any_in_set, worst_case_bytes, MorphemeIndex, MorphemeKey,
+    MorphemeKeySet,
 };
 use crate::resource_profile::ResourceProfile;
 #[cfg(test)]
@@ -92,7 +93,6 @@ impl<'a> Borrow<dyn VerdictKeyRef + 'a> for VerdictKey {
 }
 
 /// Result of checking one cached wordform against target morpheme keys without changing recency.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum CachedMorphMatch<'a> {
     /// Cached finished verdict and at least one queried `MorphemeKey` matches.
     Hit(&'a Arc<WordVerdict>),
@@ -234,14 +234,13 @@ impl VerdictCache {
             .words_using_for(grammar_slot, revision, key)
     }
 
-    /// Checks one NFD word against `keys` without touching second-chance recency.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn match_word_for(
+    /// Checks one NFD word against a pre-hashed [`MorphemeKeySet`] without touching second-chance recency or allocating.
+    pub(crate) fn match_word_with_set(
         &self,
         grammar_slot: usize,
         revision: &Revision,
         word: &str,
-        keys: &[MorphemeKey],
+        targets: &MorphemeKeySet,
     ) -> CachedMorphMatch<'_> {
         if self.revisions.get(&grammar_slot) != Some(revision) {
             return CachedMorphMatch::Absent;
@@ -259,14 +258,14 @@ impl VerdictCache {
                 if verdict.guessed {
                     return CachedMorphMatch::Absent;
                 }
-                if verdict.invalid_shape || keys.is_empty() {
+                if verdict.invalid_shape || targets.is_empty() {
                     return CachedMorphMatch::FinishedMiss;
                 }
-                let hit = if keys.len() <= 16 {
+                let hit = if targets.len() <= 16 {
                     self.morpheme_index
-                        .contains_any(grammar_slot, revision, word, keys)
+                        .contains_any(grammar_slot, revision, word, targets.keys())
                 } else {
-                    verdict_uses_any_key(verdict, keys)
+                    verdict_uses_any_in_set(verdict, targets)
                 };
                 if hit {
                     CachedMorphMatch::Hit(verdict)
@@ -275,6 +274,19 @@ impl VerdictCache {
                 }
             }
         }
+    }
+
+    /// Checks one NFD word against `keys` without touching second-chance recency.
+    #[cfg(test)]
+    pub(crate) fn match_word_for(
+        &self,
+        grammar_slot: usize,
+        revision: &Revision,
+        word: &str,
+        keys: &[MorphemeKey],
+    ) -> CachedMorphMatch<'_> {
+        let targets = MorphemeKeySet::from_keys(keys.iter().cloned());
+        self.match_word_with_set(grammar_slot, revision, word, &targets)
     }
 
     pub(crate) fn get_for(

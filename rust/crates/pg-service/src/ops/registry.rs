@@ -187,6 +187,7 @@ define_service_ops! {
     Cancel(crate::envelope::CancelRequest) -> crate::envelope::CancelAnswer,
     #[cfg(not(target_arch = "wasm32"))]
     Screen(crate::ops::screen::ScreenRequest) -> crate::ops::screen::ScreenAnswer,
+    QueryWords(crate::ops::query_words::QueryWordsRequest) -> Box<crate::ops::query_words::QueryWordsAnswer>,
     #[cfg(feature = "keyboard")]
     KeyboardCostTable(crate::ops::keyboard::KeyboardCostTableRequest) -> Box<crate::ops::keyboard::KeyboardCostTableAnswer>,
 }

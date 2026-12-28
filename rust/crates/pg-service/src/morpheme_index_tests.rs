@@ -737,3 +737,27 @@ fn real_compound_non_head_is_indexed_and_dropped_on_lexicon_remove() {
         assert!(cache.words_using_for(0, &rev2, &k_ba).is_none());
     }
 }
+
+#[test]
+fn invalid_shape_verdict_extracts_no_keys_even_with_synthetic_structured() {
+    use crate::morpheme_index::{verdict_uses_any_in_set, MorphemeKeySet};
+
+    let r = rev(0);
+    let mut verdict = (*accepted_verdict(vec![grammar_analysis(vec![1, 2])], r.clone())).clone();
+    verdict.invalid_shape = true;
+    assert!(extract_keys(&verdict).is_empty());
+    let targets = MorphemeKeySet::from_keys([MorphemeKey::Grammar(1)]);
+    assert!(!verdict_uses_any_in_set(&verdict, &targets));
+    assert!(!verdict_uses_any_key(&verdict, &[MorphemeKey::Grammar(1)]));
+
+    let mut cache = VerdictCache::with_limits(CacheLimits::new(32, 64 * 1024));
+    cache.insert_for(0, "bad", Arc::new(verdict));
+    assert_consistent_with_cache(&cache);
+    assert!(cache
+        .words_using_for(0, &r, &MorphemeKey::Grammar(1))
+        .is_none());
+    assert!(matches!(
+        cache.match_word_with_set(0, &r, "bad", &targets),
+        CachedMorphMatch::FinishedMiss
+    ));
+}

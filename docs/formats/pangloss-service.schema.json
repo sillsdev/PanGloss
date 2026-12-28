@@ -657,6 +657,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/QueryWordsAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "queryWords",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/KeyboardCostTableAnswer"
             }
           ],
@@ -3250,6 +3267,16 @@
         {
           "const": "lexicon_grammar_mismatch",
           "description": "`lexicon`: the document's `grammarName` is not the grammar's (`reason` `grammar_name`).",
+          "type": "string"
+        },
+        {
+          "const": "unsupported_query",
+          "description": "`queryWords`: the query uses an operator or item syntax not supported in v1.",
+          "type": "string"
+        },
+        {
+          "const": "query_refused",
+          "description": "`queryWords`: an explicit ID (`entry:`, `entry:ID:MSA`, `msa:`, `form:`, or bare GUID) is unknown or invalid (`reason` names which).",
           "type": "string"
         },
         {
@@ -6350,6 +6377,322 @@
       ],
       "type": "object"
     },
+    "QueryCacheStats": {
+      "description": "Stage counters showing how many words were resolved by each layer.",
+      "properties": {
+        "indexHits": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "parsed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "prescreened": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "screened": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "indexHits",
+        "screened",
+        "parsed",
+        "prescreened"
+      ],
+      "type": "object"
+    },
+    "QueryMemberKind": {
+      "description": "Classification of one resolved query member.",
+      "enum": [
+        "entry",
+        "entry-msa",
+        "msa",
+        "form",
+        "guid",
+        "category",
+        "class"
+      ],
+      "type": "string"
+    },
+    "QueryMemberState": {
+      "description": "Resolution outcome for one query member.",
+      "enum": [
+        "followed",
+        "absent"
+      ],
+      "type": "string"
+    },
+    "QueryMemberStatus": {
+      "description": "Per-member resolution counts returned inside `queryStatus.members`.",
+      "properties": {
+        "entries": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/definitions/QueryMemberKind"
+        },
+        "msas": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/definitions/QueryMemberState"
+        },
+        "suppliedEntries": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "kind",
+        "status",
+        "entries",
+        "msas",
+        "suppliedEntries"
+      ],
+      "type": "object"
+    },
+    "QueryRowSource": {
+      "description": "Which stage settled a `queryWords` row.",
+      "enum": [
+        "index",
+        "screen",
+        "parse",
+        "query"
+      ],
+      "type": "string"
+    },
+    "QueryStatus": {
+      "description": "Summary status of the resolved query.",
+      "properties": {
+        "members": {
+          "items": {
+            "$ref": "#/definitions/QueryMemberStatus"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/definitions/QueryMemberState"
+        }
+      },
+      "required": [
+        "state",
+        "members"
+      ],
+      "type": "object"
+    },
+    "QueryWordAnswer": {
+      "description": "Per-word verdict returned by `queryWords`.",
+      "enum": [
+        "used",
+        "not-used",
+        "undecided",
+        "ignored"
+      ],
+      "type": "string"
+    },
+    "QueryWordCounts": {
+      "description": "Row totals across settled rows.",
+      "properties": {
+        "ignored": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "notUsed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "undecided": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "used": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "used",
+        "notUsed",
+        "undecided",
+        "ignored"
+      ],
+      "type": "object"
+    },
+    "QueryWordRow": {
+      "description": "One settled wordform row in request order.",
+      "properties": {
+        "analyses": {
+          "items": {
+            "properties": {
+              "morphs": {
+                "items": {
+                  "properties": {
+                    "form": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "guessedString": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "inflType": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "msa": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "overridesEntry": {
+                      "type": "string"
+                    },
+                    "suppliedEntry": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "form",
+                    "msa",
+                    "inflType",
+                    "guessedString"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "morphs"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "answer": {
+          "$ref": "#/definitions/QueryWordAnswer"
+        },
+        "form": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CaseForm"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "index": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ruleId": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/NonWordRuleId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/QueryRowSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wordform": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "wordform",
+        "answer"
+      ],
+      "type": "object"
+    },
+    "QueryWordsAnswer": {
+      "description": "The answer to `queryWords`.",
+      "properties": {
+        "cacheStats": {
+          "$ref": "#/definitions/QueryCacheStats"
+        },
+        "counts": {
+          "$ref": "#/definitions/QueryWordCounts"
+        },
+        "inputsStamp": {
+          "type": "string"
+        },
+        "queryStatus": {
+          "$ref": "#/definitions/QueryStatus"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/definitions/QueryWordRow"
+          },
+          "type": "array"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "inputsStamp",
+        "queryStatus",
+        "counts",
+        "cacheStats",
+        "rows"
+      ],
+      "type": "object"
+    },
     "Ready": {
       "description": "The first line of a session. Hosts gate on `capabilities`, and check `schema` and `schemaVersion` before anything else.",
       "properties": {
@@ -9430,6 +9773,114 @@
           },
           "required": [
             "op",
+            "words",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `queryWords` request: one `motif.query.v2` morph query and a caller-chunked list of wordforms.",
+          "properties": {
+            "casePolicy": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/CasePolicy"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Case and text-policy mode; absent defaults to `\"exact\"` with no text policy."
+            },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "includeAnalyses": {
+              "default": false,
+              "description": "When `true`, attaches projected untraced `ParseAnalysis[]` for `used` words.",
+              "type": "boolean"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "queryWords",
+              "type": "string"
+            },
+            "query": {
+              "description": "`motif.query.v2` object (`version: \"motif.query.v2\"`, `from: \"wordforms\"`, `where: <morph | or>`)."
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "scriptFilter": {
+              "default": null,
+              "description": "When `true`, letterless tokens and words wholly outside the slot's script inventory return `ignored` (`reason: \"script.outside\"`); mixed-script and look-alike words are kept. Defaults to `true` when `casePolicy` is set, else `false`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "words": {
+              "description": "Wordforms in caller order (at most 10,000, none blank).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "query",
             "words",
             "id"
           ],

@@ -209,6 +209,7 @@ fn walk_changed_for_word(
             (TraceType::StratumSynthesisInput, TraceSource::Stratum(s), _) => {
                 if let Some(&prev) = stratum_marks.get(&s.0) {
                     local.truncate(prev);
+                    stratum_marks.retain(|&k, _| k <= s.0);
                 } else {
                     stratum_marks.insert(s.0, local.len());
                 }

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Builds the browser wasm package a host ships: release build, wasm-bindgen with the name section removed, wasm-opt -O1 (#1267).
-# The release workflow, the CI size budget and the smoke all use this one script, so they measure and run the same bytes.
+# The release workflow, the CI size budget and the smoke all use this one script. The release adds PG_WASM_FEATURES=pack-gzip,
+# so its bytes differ from the default-feature build that CI measures.
 # Run from rust/. Needs wasm-bindgen-cli (version of Cargo.lock), wasm-opt (binaryen 132) and node on PATH.
 #   bash tools/wasm-package.sh <out-dir>     writes <out-dir>/web (ES module package) and <out-dir>/node (CommonJS glue, same wasm)
+#   PG_WASM_FEATURES=pack-gzip ...           optionally passes --features "$PG_WASM_FEATURES" to cargo build
 set -euo pipefail
 out=${1:?usage: wasm-package.sh <out-dir>}
 want_binaryen=132
@@ -25,7 +27,11 @@ if [[ -n "${PANGLOSS_WASM_RAW:-}" ]]; then
   raw=$PANGLOSS_WASM_RAW
   [[ -f "$raw" ]] || { echo "PANGLOSS_WASM_RAW does not exist: $raw" >&2; exit 1; }
 else
-  cargo build --release --locked -p pg-wasm --target wasm32-unknown-unknown
+  extra_features=()
+  if [[ -n "${PG_WASM_FEATURES:-}" ]]; then
+    extra_features=(--features "$PG_WASM_FEATURES")
+  fi
+  cargo build --release --locked -p pg-wasm --target wasm32-unknown-unknown ${extra_features[@]+"${extra_features[@]}"}
   raw=${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/pg_wasm.wasm
 fi
 # --remove-name-section drops about 840 KB of function names; the host never reads them.

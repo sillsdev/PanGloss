@@ -53,6 +53,8 @@ async function run(pkg, check) {
     const answer = call(open(pkg, "screen-compressed.pgpack"), suggest);
     check("session: a --compress pack answers like its uncompressed twin", answer.screen === "used" &&
       JSON.stringify(words(answer)) === JSON.stringify(words(withScreen)), JSON.stringify(answer));
+  } else if ((process.env.PG_WASM_FEATURES || "").includes("pack-gzip")) {
+    check("session: a pack-gzip build opens a --compress pack", false, `${compressed.code}: ${compressed.message}`);
   } else {
     check("session: a --compress pack is refused with a code naming the missing gzip check", compressed.code === "pack_container_invalid" &&
       /foma-gzip-check/.test(compressed.message), `${compressed.code}: ${compressed.message}`);
