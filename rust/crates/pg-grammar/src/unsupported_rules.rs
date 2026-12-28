@@ -63,6 +63,15 @@ const SHAPES: &[UnsupportedShape] = &[
         instead: "Split into one rule per sound in order, each with context (for example, replace \"bb > pp\" with \"b > p / _ b\" followed by \"b > p / p _\").",
         matches: change_many_overlap,
     },
+    UnsupportedShape {
+        id: "merge-overlap",
+        code: ImportWarningCode::UnsupportedSelfOverlappingMerge,
+        title: "Rule merges overlapping sounds",
+        explanation: "A simultaneous phonological rule part merges two or more sounds into one, and its input can overlap itself. PanGloss does not support this shape, and some words may get no reading.",
+        why: "it merges two or more sounds into one and its input can overlap itself",
+        instead: "Write one rule per environment, in the same order, and one per value of the feature if the input uses an alpha variable. Make each rule iterative: left to right, or right to left if its right environment can match an input sound (try both if both its left and right environments can). The words change: aaa becomes da (left to right) or ad.",
+        matches: merge_overlap,
+    },
 ];
 
 /// Max variable-binding cartesian product size before conservatively assuming overlap.
@@ -91,6 +100,21 @@ fn change_many_overlap(
         return true;
     }
     rule.mode == RewriteMode::Simultaneous && can_overlap(&before, table, &grammar.phon_features)
+}
+
+fn merge_overlap(
+    grammar: &Grammar,
+    table: &CharDefTable,
+    rule: &RewriteRuleDef,
+    part: &RewriteSubruleDef,
+) -> bool {
+    if rule.mode != RewriteMode::Simultaneous
+        || to_slots(grammar, table, &part.rhs.nodes).len() != 1
+    {
+        return false;
+    }
+    let before = to_slots(grammar, table, &rule.lhs.nodes);
+    can_overlap(&before, table, &grammar.phon_features)
 }
 
 fn set_bit(words: &mut [u64], id: u32) {
@@ -378,6 +402,11 @@ fn most_sounds(table: &CharDefTable, nodes: &[PatternNode]) -> u64 {
 
 pub(crate) fn shape_for(code: &ImportWarningCode) -> Option<&'static UnsupportedShape> {
     SHAPES.iter().find(|shape| shape.code == *code)
+}
+
+/// The shape ids, as `declined-shapes.tsv` names them.
+pub fn unsupported_shape_ids() -> impl Iterator<Item = &'static str> {
+    SHAPES.iter().map(|shape| shape.id)
 }
 
 /// One finding per matching subrule over active stratum rules; callers that report once per rule (such as `rule-diagnostics` / `compare_declined.py`) must deduplicate by `rule_id`.
