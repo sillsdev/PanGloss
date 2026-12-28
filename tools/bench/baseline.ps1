@@ -8,7 +8,7 @@
 
 $script:BaselineRowFields = 'grammar', 'engine', 'version', 'row', 'comparator', 'cpus', 'words_total', 'words_attempted', 'words_finished', 'words_errored',
     'wall_ms', 'load_ms', 'parse_ms', 'exit_code', 'final', 'stopped_at_limit', 'avg_mb', 'peak_mb', 'hit_memory_cap', 'gc_ms', 'parses',
-    'load_before', 'load_after', 'contested', 'cpu_ms', 'work_share_ms', 'comparator_cpu_ms', 'note'
+    'load_before', 'load_after', 'contested', 'cpu_ms', 'words_gave_up', 'runs', 'parse_spread', 'note'
 
 function Get-WordsHash {
     # sha256 of the word list as compare-hermitcrab.ps1 writes it: one trimmed word per line, LF, a final LF.

@@ -58,21 +58,23 @@ $figure = '(?m)^!\[(?<class>[^\]]*)\]\((?<path>figures/[^)]+\.dc\.html)\)[ \t]*\
 # The speed page reads bench-data.json, which tools/bench/update-numbers.ps1 writes from the committed run data.
 function Get-Bench {
     $b = Get-Content -Raw -Encoding utf8 (Join-Path $PSScriptRoot 'bench-data.json') | ConvertFrom-Json
+    if ($b.PSObject.Properties['method'].Value -ne 'elapsed-parse') { throw 'bench-data.json predates the parsing-only figures: run tools/bench/update-numbers.ps1 on a newer results folder' }
     $early, $today = foreach ($key in 'early', 'today') { $b.columns | Where-Object key -eq $key }
     $all = @($early.rows + $today.rows) | Where-Object { $_.claim }
+    if (-not $all) { throw 'bench-data.json has no speed figure' }
     $lo = ($all | Measure-Object factor -Minimum).Minimum; $hi = ($all | Measure-Object factor -Maximum).Maximum
-    $headline = 'PanGloss parsed with {0:N0} to {1:N0} times less processor time, grammar loading left out.' -f $lo, $hi
-    $lines = @("| grammar | Machine $($early.version), early 2026: faster by at least | Machine $($today.version), today: faster by at least |", '|---|---:|---:|')
+    $headline = 'PanGloss parsed {0:N0} to {1:N0} times faster than Machine on the same words and cores, grammar loading left out.' -f $lo, $hi
+    $lines = @("| grammar | Machine $($early.version), early 2026: faster by | Machine $($today.version), today: faster by |", '|---|---:|---:|')
     for ($i = 0; $i -lt $early.rows.Count; $i++) {
         $e = $early.rows[$i]; $t = $today.rows[$i]
         if ($e.grammar -ne $t.grammar) { throw 'bench-data.json: the two columns list different grammars' }
-        $cell = { param($r) if (-not $r.claim) { 'no claim' } else { '**{0}**' -f $r.factorText } }
+        $cell = { param($r) if (-not $r.claim) { 'no claim' } elseif ($r.atLeast) { 'at least **{0}**' -f $r.factorText } else { '**{0}**' -f $r.factorText } }
         $lines += "| $($e.grammar) | $(& $cell $e) | $(& $cell $t) |"
     }
     $marks = @()
     if ($all | Where-Object { $_.contested }) { $marks += '† other load rose during that run' }
     if ($all | Where-Object { $_.errored }) { $marks += '‡ Machine errored on some words' }
-    $caveat = ('PanGloss ran the same words Machine tried, repeated to at least 3 s. {0}, {1} CPUs, {2} GB cap, {3}-minute limit. {4}. [Run data and notes]({5})' -f
+    $caveat = ('PanGloss ran the same words Machine tried, once; median of five runs. {0}, {1} CPUs, {2} GB cap, {3}-minute limit. {4}. [Run data and notes]({5})' -f
         $b.machine, $b.cpus, $b.memoryCapGB, $b.limitMinutes, ($marks -join '; '), $b.resultsUrl)
     @{ '{{BENCH_HEADLINE}}' = $headline; '{{BENCH_TABLE}}' = ($lines -join "`n"); '{{BENCH_CAVEAT}}' = $caveat }
 }

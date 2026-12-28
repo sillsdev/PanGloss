@@ -15,7 +15,7 @@ $root = if ($Root) { (Resolve-Path -LiteralPath $Root).Path } else { (Resolve-Pa
 $Results = (Resolve-Path -LiteralPath $Results).Path
 if (-not $PitchData) { $PitchData = Join-Path $root 'docs/pitch/bench-data.json' }
 
-$h = Get-Headline $Results
+$h = Get-Headline $Results -Publish
 $md = ConvertTo-HeadlineMarkdown $h
 $json = ConvertTo-HeadlineData $h
 # Every file's new text is computed, and every marker block checked, before any file is written.

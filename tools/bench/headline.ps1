@@ -4,7 +4,9 @@
 
 function Get-Headline {
     # $Results: a results folder holding headline.json (the manifest) and the run folders it names, each with a results.csv.
-    param([Parameter(Mandatory)][string]$Results)
+    # -Publish throws on anything that must not reach a published table: a run of another version or core count, or
+    # of a shortened word list, and a table with no figure at all.
+    param([Parameter(Mandatory)][string]$Results, [switch]$Publish)
     $m = Get-Content -Raw -LiteralPath (Join-Path $Results 'headline.json') | ConvertFrom-Json
     $csvs = @{}
     $columns = foreach ($c in $m.columns) {
@@ -17,16 +19,31 @@ function Get-Headline {
             $cmp = @($mine | Where-Object { $_.row -eq 'comparator' }) | Select-Object -First 1
             $po = @($mine | Where-Object { $_.row -eq 'parse-only' }) | Select-Object -First 1
             $figure = Get-SpeedFigure $cmp $po
+            if ($Publish) {
+                $where = "$($c.key)/$g ($dir/results.csv)"
+                if (-not $cmp) { throw "$where has no comparator row" }
+                if ($cmp.version -ne $c.version) { throw "$where compared version $($cmp.version), the column says $($c.version)" }
+                if ($po -and $po.version -ne $m.pangloss) { throw "$where ran PanGloss $($po.version), headline.json says $($m.pangloss)" }
+                foreach ($row in @($cmp, $po | Where-Object { $_ })) { if ([int]$row.cpus -ne [int]$m.cpus) { throw "$where ran on $($row.cpus) cores, headline.json says $($m.cpus)" } }
+                $lists = if ($c.PSObject.Properties['words']) { $c.words } else { $m.words }
+                if ([int]$cmp.words_total -ne [int]$lists.$g) { throw "$where ran a list of $($cmp.words_total) words, headline.json says $($lists.$g)" }
+            }
             $has = { param($row, $name) if ($row) { Get-RowValue $row $name } }
             $name = if ($m.PSObject.Properties['names'] -and $m.names.PSObject.Properties[$g]) { $m.names.$g } else { $g }
+            $skipped = if ($po -and $figure.Claim) { [int]$po.words_attempted - [int]$po.words_finished } else { 0 }
             [pscustomobject]@{
-                grammar = $g; name = $name; loadMs = & $has $po 'load_ms'; wordsTotal = & $has $cmp 'words_total'; run = $dir; claim = $figure.Claim; reason = $figure.Reason
-                wordsTried = & $has $cmp 'words_attempted'; csharpFinished = & $has $cmp 'words_finished'
-                csharpCpu = Format-CpuTime (& $has $po 'comparator_cpu_ms'); panglossCpu = Format-CpuTime (& $has $po 'cpu_ms')
+                grammar = $g; name = $name; run = $dir; claim = $figure.Claim; reason = $figure.Reason; atLeast = $figure.AtLeast
+                wordsTotal = & $has $cmp 'words_total'; wordsTried = & $has $cmp 'words_attempted'; csharpFinished = & $has $cmp 'words_finished'
+                csharpTime = Format-Time (& $has $cmp 'parse_ms'); panglossTime = if ($po) { Format-Time $po.parse_ms } else { '-' }
                 factor = $figure.Factor; factorText = if ($figure.Claim) { Format-Factor $figure.Factor } else { $null }
+                loadMs = & $has $po 'load_ms'; skipped = $skipped
+                csharpCpuMs = & $has $cmp 'cpu_ms'; panglossCpuMs = & $has $po 'cpu_ms'
                 errored = [double](ConvertTo-Number (& $has $cmp 'words_errored')) -gt 0
                 contested = [bool](@($cmp, $po | Where-Object { $_ -and (Test-RowFlag $_ 'contested') }).Count)
             }
+        }
+        if ($Publish -and -not @($rows | Where-Object { $_.claim }).Count) {
+            throw "column $($c.key) has no figure: $(($rows | ForEach-Object { "$($_.grammar): $($_.reason)" }) -join '; ')"
         }
         [pscustomobject]@{ key = $c.key; label = $c.label; version = $c.version; rows = @($rows) }
     }
@@ -37,36 +54,40 @@ function ConvertTo-HeadlineMarkdown {
     param($Headline)
     $m = $Headline.manifest
     $o = [System.Collections.Generic.List[string]]::new()
-    $o.Add("PanGloss $($m.pangloss) against the C# HermitCrab, the parser it is a port of. Both read the same words with the same grammars.")
+    $o.Add("PanGloss $($m.pangloss) against the C# HermitCrab, the parser it is a port of. Both read the same words with the same grammars. **Each had $($m.cpus) processor cores.**")
     $con = $false
     $count = { param($v) if ("$v" -eq '') { '-' } else { ([int]$v).ToString('N0', [Globalization.CultureInfo]::InvariantCulture) } }
     foreach ($col in $Headline.columns) {
         $o.Add(''); $o.Add("**Against HermitCrab $($col.version)** ($($col.label))"); $o.Add('')
-        $o.Add('| Grammar | Words tried | C# finished | C# processor time | PanGloss processor time | PanGloss is faster by |'); $o.Add('|---|---:|---:|---:|---:|---:|')
+        $o.Add("| Grammar | Words tried | C# finished | C#, $($m.cpus) cores | PanGloss, $($m.cpus) cores | PanGloss is faster by |"); $o.Add('|---|---:|---:|---:|---:|---:|')
         foreach ($r in @($col.rows | Sort-Object -Stable -Descending { if ($_.claim) { $_.factor } else { -1 } })) {
-            $all = "$($r.wordsTried)" -eq "$($r.wordsTotal)"
-            $tried = if ("$($r.wordsTried)" -eq '') { '-' } elseif ($all) { "$(& $count $r.wordsTried) (all)" } else { "$(& $count $r.wordsTried) of $(& $count $r.wordsTotal)" }
-            $last = if (-not $r.claim) { "no claim: $($r.reason)" } elseif ($all) { $r.factorText } else { "at least $($r.factorText)" }
+            $tried = if ("$($r.wordsTried)" -eq '') { '-' } elseif ("$($r.wordsTried)" -eq "$($r.wordsTotal)") { "$(& $count $r.wordsTried) (all)" } else { "$(& $count $r.wordsTried) of $(& $count $r.wordsTotal)" }
+            $last = if (-not $r.claim) { "no claim: $($r.reason)" } elseif ($r.atLeast) { "at least $($r.factorText)" } else { $r.factorText }
             if ($r.contested) { $last += ' †'; $con = $true }
-            $o.Add("| $($r.name) | $tried | $(& $count $r.csharpFinished) | $($r.csharpCpu) | $($r.panglossCpu) | $last |")
+            $o.Add("| $($r.name) | $tried | $(& $count $r.csharpFinished) | $($r.csharpTime) | $($r.panglossTime) | $last |")
         }
     }
     $o.Add('')
     $o.Add('**How to read the numbers**')
     $o.Add('')
-    $loads = @($Headline.columns | ForEach-Object { $_.rows } | Where-Object { "$($_.loadMs)" -ne '' } | ForEach-Object { [double]$_.loadMs })
+    $all = @($Headline.columns | ForEach-Object { $_.rows })
+    $loads = @($all | Where-Object { "$($_.loadMs)" -ne '' } | ForEach-Object { [double]$_.loadMs })
     $load = ''
     if ($loads.Count) {
         $max = ($loads | Measure-Object -Maximum).Maximum
         $within = if ($max -lt 500) { 'under half a second' } else { "at most $([math]::Ceiling($max / 1000)) s" }
         $load = " PanGloss loads each of these grammars in $within."
     }
-    $core = ([int]$m.cpus * [int]$m.limitMinutes * 60).ToString('N0', [Globalization.CultureInfo]::InvariantCulture)
-    $o.Add("- **Processor time** is the work of all processor cores added up: $($m.cpus) cores busy for $($m.limitMinutes) minutes are $core seconds. It covers parsing only; loading the grammar is left out on both sides.$load")
-    $o.Add("- **C# had $($m.limitMinutes) minutes, $($m.cpus) cores and $($m.memoryCapGB) GB of memory for each grammar.** `"N of M`" means that it had started N words when its time or memory ran out. PanGloss is timed on those same words. C# had not finished all of them, so the true difference is larger: **at least**.")
-    $o.Add('- **"(all)"** means that C# reached the end of the list. Its time is then the sum of its times for the single words.')
-    $o.Add("- **PanGloss ran with as many threads as C# had** ($($m.cpus)). Its words are repeated, the whole list at a time, until they take at least 3 seconds of processor time, and the time is divided by the repeats; short runs are the best of three. As a check, the words' share of the counted work of the whole list must agree within 30%, or there is no figure.")
-    $o.Add("- **Words that C# did not finish** $($m.erroredNote) PanGloss finishes at least as many words in every row with a figure.")
+    $o.Add("- **The times cover parsing only.** Loading the grammar is left out on both sides.$load")
+    $o.Add("- **Both had $($m.cpus) processor cores.** Each time is the time that passed while the parser worked through the words.")
+    $o.Add("- **C# had $($m.limitMinutes) minutes and $($m.memoryCapGB) GB of memory for each grammar.** `"N of M`" means that it had started N words when its time or memory ran out. PanGloss is timed on those same N words. Where C# stopped with words left, the true difference is larger: **at least**. `"(all)`" means that C# started every word of the list.")
+    $o.Add('- **PanGloss times** are one pass over those words, the median of five runs (one run when it takes over a minute). There is no figure where the five differ by more than 30%.')
+    if ("$($m.erroredNote)") { $o.Add("- **Words that C# did not finish** $($m.erroredNote)") }
+    $skips = [ordered]@{}
+    foreach ($r in $all) { if ($r.skipped -gt 0 -and $r.skipped -gt [int]$skips[$r.name]) { $skips[$r.name] = $r.skipped } }
+    $which = ''
+    if ($skips.Count) { $which = ' (' + (($skips.Keys | ForEach-Object { "$($skips[$_].ToString('N0', [Globalization.CultureInfo]::InvariantCulture)) in $_" }) -join ', ') + ')' }
+    $o.Add("- **PanGloss reached no limit** in any row with a figure. The only words it did not parse have letters that the grammar does not define$which. C# does not parse those either.")
     $o.Add('- **Same answers:** the known differences between the two parsers are listed in [docs/divergences](https://github.com/sillsdev/PanGloss/blob/main/docs/divergences/README.md).')
     $o.Add('- Factors are rounded down to two figures.')
     if ($con) { $o.Add('- † Other programs made the machine busier during this run.') }
@@ -82,7 +103,7 @@ function ConvertTo-HeadlineData {
     param($Headline)
     $m = $Headline.manifest
     [ordered]@{
-        date = $m.date; harness = $m.harness; pangloss = $m.pangloss; machine = $m.machine
+        method = 'elapsed-parse'; date = $m.date; harness = $m.harness; pangloss = $m.pangloss; machine = $m.machine
         limitMinutes = $m.limitMinutes; memoryCapGB = $m.memoryCapGB; cpus = $m.cpus; resultsPath = $m.resultsPath; resultsUrl = $m.resultsUrl; erroredNote = $m.erroredNote; notes = @($m.notes)
         columns = @($Headline.columns)
     } | ConvertTo-Json -Depth 8

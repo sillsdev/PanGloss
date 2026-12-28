@@ -229,9 +229,9 @@ Test-Case 'Invoke-Measured reports the processor time of the process, not its wa
     }
 }
 
-# A -PanGlossOnly run where Machine stopped after 2 of 4 words, against a stub that burns processor time per word:
-# 0.8 s with --work-columns (the 2 words are half the work: 1.6 s), $PerWord s on the repeated words. Machine had 2 threads.
-function Invoke-ParseOnlyStubRun([string]$name, [double]$PerWord) {
+# A -PanGlossOnly run where Machine stopped after 2 of 4 words, against a stub whose parse-only run reports $Ms of parse
+# time and gives the second word the status $Status. Machine had 2 cores and 600 s of parsing.
+function Invoke-ParseOnlyStubRun([string]$name, [string]$Status) {
     $dir = New-TestTempDir $name
     New-Item -ItemType Directory "$dir/bl", "$dir/out/tools/pangloss-v0.0.0" | Out-Null
     Set-Content "$dir/g.xml" '<g/>'
@@ -253,16 +253,22 @@ function Invoke-ParseOnlyStubRun([string]$name, [double]$PerWord) {
     ConvertTo-Json @(@{ name = 'g'; project = 'g.xml'; words = 'w.txt'; comparator = 'hermitcrab' }) | Set-Content "$dir/list.json"
     $stub = @"
 #!/usr/bin/env python3
-import sys, time
+import sys, os
 a = sys.argv
 words = open(a[3]).read().split()
-assert a[a.index('--threads') + 1] == '2'
-work = '\t50' if '--work-columns' in a else ''
+only = a[3].endswith('words-parse-only.txt')
+if only: assert a[a.index('--threads') + 1] == '2' and len(os.sched_getaffinity(0)) == 2
+status = lambda i: '$Status' if only and i == 1 else 'ok'
 with open(a[a.index('--out') + 1], 'w') as f:
-    f.write(''.join(f'{i}\t{w}\t1\tok\tx{work}\n' for i, w in enumerate(words)))
-per = 0.8 if a[3].endswith('words-work.txt') else $PerWord if a[3].endswith('words-parse-only.txt') else 0
-while time.process_time() < per * len(words): pass
+    f.write(''.join(f'{i}\t{w}\t1\t{status(i)}\tx\n' for i, w in enumerate(words)))
+ms = 1
+if only:
+    count = os.path.join(os.path.dirname(a[3]), 'n')
+    n = int(open(count).read()) if os.path.exists(count) else 0
+    open(count, 'w').write(str(n + 1))
+    ms = [84, 80, 82, 76, 78][n]
 sys.stderr.write('LOADTIME\ttotal_ms=1\n')
+sys.stderr.write(f'PARSEELAPSED\tengine=default\telapsed_ms={ms}.000\n')
 "@
     $stubPath = "$dir/out/tools/pangloss-v0.0.0/pangloss-linux-x64"
     [IO.File]::WriteAllText($stubPath, ($stub -replace "`r`n", "`n"), [Text.UTF8Encoding]::new($false))
@@ -275,26 +281,21 @@ sys.stderr.write('LOADTIME\ttotal_ms=1\n')
     [pscustomobject]@{ Row = $rows[2]; Cmp = $rows[0]; Words = @(Get-Content "$dir/out/g/words-parse-only.txt"); Md = Get-Content -Raw "$dir/out/results.md" }
 }
 
-Test-Case 'the parse-only row repeats the tried words and divides their processor time by the passes' -LinuxOnly 'tests Linux stub binary end-to-end' {
-    . (Join-Path $PSScriptRoot 'claim.ps1')
-    $r = Invoke-ParseOnlyStubRun 'po-ok' 0.8
-    $passes = $r.Words.Count / 2
+Test-Case 'the parse-only row is one pass over the tried words with the median of five parse times' -LinuxOnly 'tests Linux stub binary end-to-end' {
+    $r = Invoke-ParseOnlyStubRun 'po-ok' 'SKIPPED'
+    Assert-Equal 'aa bb' ($r.Words -join ' ')
     Assert-Equal '2' $r.Row.cpus
-    Assert-True ($r.Row.note -match 'on 2 threads, best of 1') $r.Row.note
-    Assert-True ($passes -ge 2 -and $r.Words[0] -eq 'aa' -and $r.Words[1] -eq 'bb' -and $r.Words[2] -eq 'aa') "words: $($r.Words -join ' ')"
     Assert-Equal '2' $r.Row.words_total
-    Assert-Equal "$($r.Words.Count)" $r.Row.words_finished
-    Assert-True ([double]$r.Row.cpu_ms -gt 1400 -and [double]$r.Row.cpu_ms -lt 1900) "one pass burns 1.6 s, got $($r.Row.cpu_ms)"
-    Assert-Equal '4800000' $r.Row.comparator_cpu_ms
-    Assert-True ($r.Row.note -match "N=$passes times" -and $r.Row.note -match '50% of the work') $r.Row.note
-    Assert-True (Get-SpeedFigure $r.Cmp $r.Row).Claim "$($r.Row.note)"
-    Assert-True ($r.Md -match 'g: on the same 2 words PanGloss is \*\*at least') $r.Md
+    Assert-Equal '80' $r.Row.parse_ms
+    Assert-Equal '5' $r.Row.runs
+    Assert-Equal '0.1' $r.Row.parse_spread
+    Assert-True ($r.Md -match 'g: on the same 2 words PanGloss is \*\*at least 7,500') $r.Md
 }
 
-Test-Case 'a work share more than 30% from the measured time says so and claims nothing' -LinuxOnly 'tests Linux stub binary end-to-end' {
-    $r = Invoke-ParseOnlyStubRun 'po-mismatch' 1.6
-    Assert-True ($r.Row.note -match 'differ by more than 30%: no claim') $r.Row.note
-    Assert-True ($r.Md -match 'g: no claim \(the work-share cross-check differs') $r.Md
+Test-Case 'a word PanGloss gave up on claims nothing' -LinuxOnly 'tests Linux stub binary end-to-end' {
+    $r = Invoke-ParseOnlyStubRun 'po-cap' 'CAP'
+    Assert-Equal '1' $r.Row.words_gave_up
+    Assert-True ($r.Md -match 'g: no claim \(PanGloss gave up') $r.Md
 }
 
 Test-Case 'Get-ReleaseAssetSha256 reads the digest GitHub records and refuses an asset without one' {
