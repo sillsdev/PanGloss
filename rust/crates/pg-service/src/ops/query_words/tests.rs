@@ -1145,8 +1145,10 @@ fn a_passed_deadline_settles_both_case_forms_of_the_first_word() {
     let answer = crate::bounds::with_deadline_passed(|| call_ok(&session, req));
     assert_eq!(answer["stopReason"], "deadline", "{answer}");
     assert_eq!(answer["rows"].as_array().unwrap().len(), 1, "{answer}");
-    assert_eq!(answer["rows"][0]["answer"], "used", "{answer}");
-    assert_eq!(answer["rows"][0]["form"], "lowercase", "{answer}");
+    // Both forms are searched under the forced parse limit, and a search it stops is never `not-used`.
+    assert_eq!(session.parse_runs(), 2, "{answer}");
+    assert_eq!(answer["rows"][0]["answer"], "undecided", "{answer}");
+    assert_eq!(answer["rows"][0]["reason"], "parse.deadline", "{answer}");
 }
 
 #[test]
