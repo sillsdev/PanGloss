@@ -32,12 +32,12 @@ hc.dll also rejects a root allomorph when an earlier, non-free-fluctuating one o
 
 | Earlier | Used | The earlier one blocks when |
 |---|---|---|
-| stem-named | no stem name | a region of the earlier one contains the member's features |
+| stem-named | no stem name | a region of the earlier one contains the member's features; in practice never, because the used one's own excluded check has then already ruled it out |
 | no stem name | stem-named | never, also where its environment holds |
 | stem-named | stem-named | every region of the used one that is compatible with the member's features, taken together with them, lies inside a region of the earlier one (so the same stem name always blocks) |
 | no stem name | no stem name | as hc.dll does |
 
-The environment, co-occurrence, bound-root and excluded checks of the earlier allomorph still apply. Heads and plain words are as hc.dll. Each row is pinned by `pg-parse/tests/compound_nonhead_stem_name.rs` and by the suite case `edge-cases/compound-nonhead-stem-name`, whose README states the same rule. Pairs in free fluctuation are never compared, as in hc.dll.
+The environment, co-occurrence, bound-root and excluded checks of the earlier allomorph still apply. Heads and plain words are as hc.dll. The rows are pinned by `pg-parse/tests/compound_nonhead_stem_name.rs` and by the suite case `edge-cases/compound-nonhead-stem-name`, whose README states the same rule. Pairs in free fluctuation are never compared, as in hc.dll.
 
 The five cases, root TUM with default `tum` and `tim` (region number=pl):
 

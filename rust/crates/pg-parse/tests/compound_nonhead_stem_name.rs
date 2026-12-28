@@ -100,7 +100,7 @@ fn guessed_head_root_keeps_the_whole_word_required_match() {
     assert_eq!(n("pddama"), 0, "pddama");
 }
 
-/// Invented entries, each with allomorphs whose free fluctuation a conditioned one breaks, so the disjunctive re-check compares them (PanGloss#1819). Stem name snX is second=yes, snY is yes or no; heads PEM (unstated), PUL (yes), POL (no). SAF: `sof` (snX), `sof` / _n, `saf`. BUR: `bur`, `bor` / _n, `bir` (snX). GOD: `bad` (snX, / _p), `bid` (snX), `bud`. NOD: `nad` / _p, `nid` (snX), `nud`. ROD: `rad` (snX), `rod` / _n, `rid` (snY), `rud`.
+/// Invented entries, each with allomorphs whose free fluctuation a conditioned one breaks, so the disjunctive re-check compares them (PanGloss#1819). Stem name snX is second=yes, snY is yes or no; heads PEM (unstated), PUL (yes), POL (no). SAF: `sof` (snX), `sof` / _n, `saf`. BUR: `bur`, `bor` / _n, `bir` (snX). GOD: `bad` (snX, / _p), `bid` (snX), `bud`. NOD: `nad` / _p, `nid` (snX), `nud`. ROD: `rad` (snX), `rod` / _n, `rid` (snY), `rud`. KEL: `kel` (snY), `kil` (snY, / _n), `kol` (snX).
 const RECHECK: &str = r#"<HermitCrabInput>
   <Language>
     <Name>CompoundNonheadStemNameRecheck</Name>
@@ -115,6 +115,7 @@ const RECHECK: &str = r#"<HermitCrabInput>
 <SegmentDefinition id="ce"><Representations><Representation>e</Representation></Representations></SegmentDefinition>
 <SegmentDefinition id="cf"><Representations><Representation>f</Representation></Representations></SegmentDefinition>
 <SegmentDefinition id="ci"><Representations><Representation>i</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="ck"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
 <SegmentDefinition id="cl"><Representations><Representation>l</Representation></Representations></SegmentDefinition>
 <SegmentDefinition id="cm"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
 <SegmentDefinition id="cn"><Representations><Representation>n</Representation></Representations></SegmentDefinition>
@@ -146,6 +147,7 @@ const RECHECK: &str = r#"<HermitCrabInput>
 <LexicalEntry id="god" partOfSpeech="posN"><Allomorphs><Allomorph id="god0" stemName="snX"><PhoneticShape>bad</PhoneticShape><RequiredEnvironments><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segments><PhoneticShape>p</PhoneticShape></Segments></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></RequiredEnvironments></Allomorph><Allomorph id="god1" stemName="snX"><PhoneticShape>bid</PhoneticShape></Allomorph><Allomorph id="god2"><PhoneticShape>bud</PhoneticShape></Allomorph></Allomorphs><MorphemeId>GOD</MorphemeId><Gloss>god</Gloss></LexicalEntry>
 <LexicalEntry id="nod" partOfSpeech="posN"><Allomorphs><Allomorph id="nod0"><PhoneticShape>nad</PhoneticShape><RequiredEnvironments><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segments><PhoneticShape>p</PhoneticShape></Segments></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></RequiredEnvironments></Allomorph><Allomorph id="nod1" stemName="snX"><PhoneticShape>nid</PhoneticShape></Allomorph><Allomorph id="nod2"><PhoneticShape>nud</PhoneticShape></Allomorph></Allomorphs><MorphemeId>NOD</MorphemeId><Gloss>nod</Gloss></LexicalEntry>
 <LexicalEntry id="rod" partOfSpeech="posN"><Allomorphs><Allomorph id="rod0" stemName="snX"><PhoneticShape>rad</PhoneticShape></Allomorph><Allomorph id="rod1"><PhoneticShape>rod</PhoneticShape><RequiredEnvironments><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segments><PhoneticShape>n</PhoneticShape></Segments></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></RequiredEnvironments></Allomorph><Allomorph id="rod2" stemName="snY"><PhoneticShape>rid</PhoneticShape></Allomorph><Allomorph id="rod3"><PhoneticShape>rud</PhoneticShape></Allomorph></Allomorphs><MorphemeId>ROD</MorphemeId><Gloss>rod</Gloss></LexicalEntry>
+<LexicalEntry id="kel" partOfSpeech="posN"><Allomorphs><Allomorph id="kel0" stemName="snY"><PhoneticShape>kel</PhoneticShape></Allomorph><Allomorph id="kel1" stemName="snY"><PhoneticShape>kil</PhoneticShape><RequiredEnvironments><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segments><PhoneticShape>n</PhoneticShape></Segments></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></RequiredEnvironments></Allomorph><Allomorph id="kel2" stemName="snX"><PhoneticShape>kol</PhoneticShape></Allomorph></Allomorphs><MorphemeId>KEL</MorphemeId><Gloss>kel</Gloss></LexicalEntry>
 <LexicalEntry id="pol" partOfSpeech="posN"><Allomorphs><Allomorph id="pol0"><PhoneticShape>pol</PhoneticShape></Allomorph></Allomorphs><AssignedHeadFeatures><FeatureValue feature="featSecond" symbolValues="symNo" /></AssignedHeadFeatures><MorphemeId>POL</MorphemeId><Gloss>pol</Gloss></LexicalEntry>
         </LexicalEntries>
       </Stratum>
@@ -193,6 +195,11 @@ fn the_same_stem_name_blocks_where_the_earlier_environment_holds() {
 #[test]
 fn a_stem_name_that_covers_more_is_not_blocked_by_a_narrower_one() {
     assert_first_member("ROD", &[("rad", true), ("rid", true), ("rud", true)]);
+}
+
+#[test]
+fn a_different_stem_name_blocks_where_its_regions_cover_the_later_ones() {
+    assert_first_member("KEL", &[("kel", true), ("kil", false), ("kol", false)]);
 }
 
 #[test]
