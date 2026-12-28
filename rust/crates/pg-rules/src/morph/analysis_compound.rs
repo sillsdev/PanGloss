@@ -574,6 +574,13 @@ fn ana_compound_subrule_pass(
             node_of,
             &word.shape,
         );
+        // No root the rule accepts as head can start what is left, so the split leads to no word.
+        if root_filter.zip(affixed_ctx).and_then(|(filter, ctx)| {
+            filter.head_root_at_edge(word.stratum, ctx.mrid, &|| freeze_out(g, &head_out))
+        }) == Some(false)
+        {
+            continue;
+        }
         let nh_out = generate_shape(
             g,
             table,

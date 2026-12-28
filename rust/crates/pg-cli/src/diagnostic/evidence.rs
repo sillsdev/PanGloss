@@ -301,6 +301,10 @@ fn word_parent(word: &Word) -> Parent {
 }
 
 impl pg_rules::observations::Recorder for Recorder<'_> {
+    fn wants_every_split(&self) -> bool {
+        true
+    }
+
     fn wants_compound_stops(&self) -> bool {
         self.capture.borrow().compound_stops < COMPOUND_STOP_QUOTA
     }

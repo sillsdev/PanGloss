@@ -78,6 +78,8 @@ pub struct Morpher {
     max_stem_count: u32,
     /// C# `Morpher.PruneDisagreeingCopies`; on by default, as in C#.
     prune_disagreeing_copies: bool,
+    /// `EngineSwitches::compound_head_gate`; empty when off.
+    head_gate: head_gate::HeadGate,
     /// `EngineSwitches::compound_rows`.
     compound_rows: bool,
     /// Machine `Morpher.RemoveRedundantDeletionUnapplications`; on by default, as in Machine's constructors.
@@ -130,6 +132,7 @@ impl Morpher {
         let root_index = RootAllomorphIndex::build(g);
         let non_head_eligible = build_non_head_eligible(g, &root_index);
         let affixed_non_head_kinds = build_affixed_non_head_kinds(g, &cache, &root_index);
+        let head_gate = head_gate::HeadGate::build(g, &root_index);
         Morpher {
             g: Arc::clone(&grammar),
             final_template_facts,
@@ -140,6 +143,7 @@ impl Morpher {
             root_index,
             non_head_eligible,
             affixed_non_head_kinds,
+            head_gate,
             overlay: None,
             lexical_patterns: collect_lexical_patterns(g),
             work_cap,
@@ -252,6 +256,7 @@ mod generate_spans;
 mod generate_trace;
 mod lookup;
 pub(crate) use lookup::{root_applies, supplied_word};
+mod head_gate;
 mod non_head_lookup;
 pub mod options;
 pub mod outcome;

@@ -33,6 +33,8 @@ pub struct EngineSwitches {
     pub affixed_non_head_filter: bool,
     /// Reuse of a compounding rule's splits of an equal shape within one word; it never changes an analysis, only work.
     pub compound_rows: bool,
+    /// Dropping of a compounding split whose head no root can start; it never changes an analysis, only work. A trace, a recorder that asks for every split, supplied or guessed roots and the census see every split regardless.
+    pub compound_head_gate: bool,
     /// The lookup-time stem-name and MPR replay; it never changes an analysis.
     pub lookup_replay: bool,
     /// The grammar-derived final-template pruning of analysis, including the partial-aware refusal in a stratum with a partial rule that no word can reach; `always_enforce_final_templates` still forces the plain form.
@@ -57,6 +59,7 @@ impl EngineSwitches {
             allo_req_syn_prune: true,
             affixed_non_head_filter: true,
             compound_rows: true,
+            compound_head_gate: true,
             lookup_replay: true,
             final_template_pruning: true,
             early_root_check_from: Some(EARLY_ROOT_CHECK_WORDS),

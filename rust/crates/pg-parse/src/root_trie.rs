@@ -772,6 +772,11 @@ impl EligibleNodes {
     pub fn any(&self) -> bool {
         self.bits.first().is_some_and(|b| b & ELIGIBLE_BELOW != 0)
     }
+
+    /// Heap bytes of the node bits.
+    pub(crate) fn bytes(&self) -> usize {
+        self.bits.len()
+    }
 }
 
 impl RootAllomorphTrie {

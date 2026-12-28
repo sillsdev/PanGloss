@@ -90,6 +90,8 @@ pub(super) struct MorpherLookup<'m> {
     pub(super) search_cache: &'m Mutex<crate::root_search_cache::RootSearchCache>,
     pub(super) affixed: pg_rules::stratum::AffixedMemo,
     pub(super) splits: pg_rules::stratum::SplitMemo,
+    /// Whether this parse may drop compounding splits by their head.
+    pub(super) gate_heads: bool,
 }
 
 impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
@@ -148,6 +150,20 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
             ends,
             all_roots: self.morpher.overlay.is_none(),
         })
+    }
+
+    fn head_root_at_edge(
+        &self,
+        st: StratumId,
+        rule: MRuleId,
+        shape: &dyn Fn() -> pg_shape::Shape,
+    ) -> Option<bool> {
+        if !self.gate_heads {
+            return None;
+        }
+        let m = self.morpher;
+        m.head_gate
+            .root_at_edge(&m.g, &m.root_index, st, rule, shape)
     }
 
     fn affixed_memo(&self) -> Option<&pg_rules::stratum::AffixedMemo> {

@@ -26,7 +26,7 @@ fn uses(parts: usize, rhs: &[OutputAction]) -> Vec<usize> {
 }
 
 /// Whether a part that captures nothing puts nothing back, so an empty capture is an empty copy.
-fn empty_capture_restores_nothing(g: &Grammar, table: TableId, part: &Pattern) -> bool {
+pub(super) fn empty_capture_restores_nothing(g: &Grammar, table: TableId, part: &Pattern) -> bool {
     min_segments(g, table, part) > 0 || restored_segments(g, table, &part.nodes) == 0
 }
 
