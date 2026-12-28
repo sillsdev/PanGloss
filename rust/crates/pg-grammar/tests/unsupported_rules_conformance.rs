@@ -1,7 +1,7 @@
 //! Which pinned conformance grammars use an unsupported rule shape: every listed rule, no other.
 
 use pg_conformance_fixtures::{discover_scoped, ConformanceScope};
-use pg_grammar::unsupported_rules::unsupported_rule_findings;
+use pg_grammar::unsupported_rules::{unsupported_rule_findings, unsupported_shape_ids};
 use std::collections::BTreeSet;
 
 /// `(fixture label, grammar.xml rule id, shape id)`; matches `declined-rules.tsv` at pinned commit.
@@ -266,4 +266,18 @@ fn exactly_the_listed_conformance_rules_are_flagged() {
         missing.is_empty() && extra.is_empty(),
         "unsupported rules differ from the list\nmissing (listed, not flagged): {missing:#?}\nextra (flagged, not listed): {extra:#?}"
     );
+}
+
+/// `exactly_the_listed_conformance_rules_are_flagged` sees only shapes some fixture uses, and no fixture need use a declined shape.
+#[test]
+fn every_declined_shape_in_the_pinned_table_has_a_check() {
+    let path = pg_conformance_fixtures::suite_root().join("declined-shapes.tsv");
+    let table = std::fs::read_to_string(&path).expect("read declined-shapes.tsv");
+    let listed: BTreeSet<&str> = table
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.split('\t').next())
+        .filter(|id| !id.is_empty())
+        .collect();
+    assert_eq!(listed, unsupported_shape_ids().collect::<BTreeSet<_>>());
 }

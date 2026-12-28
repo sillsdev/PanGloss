@@ -3,6 +3,7 @@ use pg_snapshot::Warning;
 
 const CODE: &str = "grammar.rule.unsupported-multi-segment-insertion";
 const OVERLAP_CODE: &str = "grammar.rule.unsupported-change-many-overlap";
+const MERGE_CODE: &str = "grammar.rule.unsupported-merge-overlap";
 const EXPECTED_URL: &str =
     "https://github.com/sillsdev/fieldworks-parser-conformance/issues/new?template=declined-rule.yml";
 
@@ -537,4 +538,68 @@ fn change_many_overlap_natural_classes_and_alpha_variables() {
         overlap_fixture(features, segments, classes, &cross_alpha, "r7").len(),
         1
     );
+}
+
+#[test]
+fn a_simultaneous_merge_over_an_overlapping_input_is_flagged_and_says_what_to_do() {
+    let segs = basic_segments();
+    let aa_d = overlap_rule(
+        "r1",
+        "Merge aa",
+        "simultaneous",
+        "",
+        &[seg_node("a"), seg_node("a")].concat(),
+        &[&seg_node("d")],
+    );
+    let findings = overlap_fixture("", &segs, "", &aa_d, "r1");
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].shape, "merge-overlap");
+    let found = &findings[0].warning;
+    assert_eq!(found.code, MERGE_CODE);
+    assert_eq!(
+        found.message,
+        format!(
+            "Rule \"Merge aa\" is not supported: it merges two or more sounds into one and its input can overlap itself, and some words may get no reading. Do this instead: Write one rule per environment, in the same order, and one per value of the feature if the input uses an alpha variable. Make each rule iterative: left to right, or right to left if its right environment can match an input sound (try both if both its left and right environments can). The words change: aaa becomes da (left to right) or ad. If your language needs this rule, open an issue at {EXPECTED_URL} and say which rule is needed for which language."
+        )
+    );
+    assert_eq!(found.subjects[0].name.as_deref(), Some("Merge aa"));
+}
+
+#[test]
+fn merge_overlap_leaves_other_rules_alone() {
+    let segs = basic_segments();
+    let aa = [seg_node("a"), seg_node("a")].concat();
+    let ai = [seg_node("a"), seg_node("i")].concat();
+    let db = [seg_node("d"), seg_node("b")].concat();
+    let shapes = |mode: &str, input: &str, output: &str| {
+        let rule = overlap_rule("r", "R", mode, "", input, &[output]);
+        overlap_fixture("", &segs, "", &rule, "r")
+            .iter()
+            .map(|finding| finding.shape)
+            .collect::<Vec<_>>()
+    };
+    let d = seg_node("d");
+    assert!(shapes("iterative", &aa, &d).is_empty(), "iterative");
+    assert!(shapes("simultaneous", &ai, &d).is_empty(), "no overlap");
+    assert!(shapes("simultaneous", &aa, "").is_empty(), "deletion");
+    assert!(shapes("simultaneous", &d, &d).is_empty(), "one sound");
+    assert_eq!(shapes("simultaneous", &aa, &db), ["change-many-overlap"]);
+    let aaa = [seg_node("a"), seg_node("a"), seg_node("a")].concat();
+    assert_eq!(shapes("simultaneous", &aaa, &d), ["merge-overlap"]);
+}
+
+#[test]
+fn merge_overlap_reads_natural_classes() {
+    let segs = basic_segments();
+    let classes = r#"
+<SegmentNaturalClass id="ncVowel"><Name>V</Name><Segment segment="a"/><Segment segment="i"/></SegmentNaturalClass>
+<SegmentNaturalClass id="ncStop"><Name>S</Name><Segment segment="b"/><Segment segment="p"/></SegmentNaturalClass>"#;
+    let ctx = |nc: &str| format!("<SimpleContext naturalClass=\"{nc}\"/>");
+    let shapes = |input: String| {
+        let rule = overlap_rule("r", "R", "simultaneous", "", &input, &[&seg_node("d")]);
+        overlap_fixture("", &segs, classes, &rule, "r").len()
+    };
+    assert_eq!(shapes([ctx("ncVowel"), ctx("ncVowel")].concat()), 1);
+    assert_eq!(shapes([ctx("ncVowel"), seg_node("i")].concat()), 1);
+    assert_eq!(shapes([ctx("ncVowel"), ctx("ncStop")].concat()), 0);
 }

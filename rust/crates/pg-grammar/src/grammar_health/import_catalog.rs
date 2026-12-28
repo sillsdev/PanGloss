@@ -774,7 +774,9 @@ fn catalog_entry(code: &ImportWarningCode) -> Option<ImportCodeEntry> {
             &[("phonemeEdit", "In Orthography as"), ("phonemeEdit", "Phonological Features"), ("lexiconEdit", "Allomorphs > Form")],
             Some(MODELLING_HELP),
         ),
-        UnsupportedMultiSegmentInsertion | UnsupportedSelfOverlappingMultiSegmentChange => {
+        UnsupportedMultiSegmentInsertion
+        | UnsupportedSelfOverlappingMultiSegmentChange
+        | UnsupportedSelfOverlappingMerge => {
             let shape = crate::unsupported_rules::shape_for(code)?;
             entry(
                 DiagnosticLevel::Warning,
