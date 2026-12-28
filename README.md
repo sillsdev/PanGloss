@@ -10,6 +10,11 @@ listed in [docs/divergences/](docs/divergences/README.md). Motif uses it as its 
 
 **New here?** Read [PanGloss in Brief](docs/pitch/dist/PanGloss-in-Brief.pdf) (PDF, 13 pages) and its [script](docs/pitch/pitch-short.md).
 
+## Try it
+
+- **In your browser, nothing to install:** [PanGloss Public Grammars](https://johnml1135.github.io/pangloss-public-grammars/). Pick a language, type words or a text, and see how PanGloss reads them. It is a tech demo and changes quickly.
+- **With your own grammar:** [Vern](https://github.com/johnml1135/vern), an extension for VS Code (preview). Point it at your FieldWorks project, and it checks spelling, shows how each word is built and searches your files by morpheme. It reads the project and never changes it. See [Getting started](https://github.com/johnml1135/vern/blob/main/docs/getting-started.md).
+
 ## Quick start
 
 Download a release binary from the GitHub releases page (`pangloss-linux-x64`, `pangloss-linux-arm64`,
