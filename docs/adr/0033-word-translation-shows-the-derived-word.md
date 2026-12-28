@@ -27,7 +27,7 @@ The translator reads top to bottom and stops at the first rule that fits.
 
 **Best reading first, the rest one step away** (owner, 2026-12-28). A word can have several analyses, and an analysis can have several senses. Each combination gets its own text. The translator returns all of them in order: the best one prints, and a "…" after it opens the others, each with its analysis, so a reader sees why the text differs.
 - Readings with the same English text are one line, listing the analyses that give it. "…" appears only when another reading says something different in English.
-- The transformer (Morph LM) orders them for the verse at hand. Without it, the order is the word's usual reading, then the fewest pieces, then entry order. The transformer only orders; it never writes text or adds a reading.
+- The most common reading comes first (owner, 2026-12-28). A list made from aligned text gives each word's usual reading. Where the list has no clear answer, the reading with the fewest pieces comes first, then entry and sense order in the lexicon. The order does not depend on the sentence, and no language model is used.
 - "…" means there are other readings. "Uncertain" means the text itself is in doubt. They are separate marks, and a word can carry both.
 - Two things are measured: how often the first reading is right, and how often the right one is in the list. Ordering can fix only the gap between them.
 
