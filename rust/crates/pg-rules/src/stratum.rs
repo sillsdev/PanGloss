@@ -86,6 +86,25 @@ pub trait NonHeadLookup {
         None
     }
 
+    /// Whether some root that `rule`, met in `stratum`, could accept as its head can start `shape`, the head a split leaves. `Some(false)` is a promise that no analysis of that head reaches a word; `None` means no answer, and the split is kept (`compound_head_gate`).
+    fn head_root_at_edge(
+        &self,
+        _stratum: StratumId,
+        _rule: pg_grammar_model::model::MRuleId,
+        _shape: &dyn Fn() -> Shape,
+    ) -> Option<bool> {
+        None
+    }
+
+    /// Told of a split of `word` dropped on `head_root_at_edge`'s answer, when the parse collects partial summaries.
+    fn head_split_dropped(
+        &self,
+        _word: &crate::word::Word,
+        _rule: pg_grammar_model::model::MRuleId,
+        _head: &Shape,
+    ) {
+    }
+
     /// Where this parse keeps what it worked out about affixed non-heads; `None` works each split out afresh.
     fn affixed_memo(&self) -> Option<&AffixedMemo> {
         None
@@ -153,6 +172,24 @@ impl NonHeadLookup for SelectedLookup<'_> {
         wanted: u64,
     ) -> Option<RootEnds> {
         self.inner.root_ends(stratum, rule, shape, start, wanted)
+    }
+
+    fn head_root_at_edge(
+        &self,
+        stratum: StratumId,
+        rule: pg_grammar_model::model::MRuleId,
+        shape: &dyn Fn() -> Shape,
+    ) -> Option<bool> {
+        self.inner.head_root_at_edge(stratum, rule, shape)
+    }
+
+    fn head_split_dropped(
+        &self,
+        word: &crate::word::Word,
+        rule: pg_grammar_model::model::MRuleId,
+        head: &Shape,
+    ) {
+        self.inner.head_split_dropped(word, rule, head)
     }
 
     fn affixed_memo(&self) -> Option<&AffixedMemo> {

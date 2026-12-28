@@ -19,6 +19,11 @@ pub trait Recorder {
         true
     }
 
+    /// Whether the recorder explains why a word has no reading, so the parse must take every split and let the recorder see it refused (`compound_head_gate` is then off, and the parse costs more than an unrecorded one).
+    fn wants_every_split(&self) -> bool {
+        false
+    }
+
     fn record_at(&self, _word: &Word, decision: Decision<'_>) {
         self.record(decision);
     }

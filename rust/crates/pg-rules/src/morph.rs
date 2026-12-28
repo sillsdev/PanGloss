@@ -51,6 +51,7 @@ pub(crate) mod analysis_compound;
 mod analysis_non_head;
 mod analysis_realizational;
 pub(crate) mod analysis_syntactic;
+pub mod compound_head_gate;
 pub(crate) mod edge_index;
 mod edge_prefilter;
 #[cfg(test)]

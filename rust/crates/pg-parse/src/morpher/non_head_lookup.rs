@@ -90,6 +90,8 @@ pub(super) struct MorpherLookup<'m> {
     pub(super) search_cache: &'m Mutex<crate::root_search_cache::RootSearchCache>,
     pub(super) affixed: pg_rules::stratum::AffixedMemo,
     pub(super) splits: pg_rules::stratum::SplitMemo,
+    /// Whether this parse may drop compounding splits by their head.
+    pub(super) gate_heads: bool,
 }
 
 impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
@@ -148,6 +150,34 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
             ends,
             all_roots: self.morpher.overlay.is_none(),
         })
+    }
+
+    fn head_root_at_edge(
+        &self,
+        st: StratumId,
+        rule: MRuleId,
+        shape: &dyn Fn() -> pg_shape::Shape,
+    ) -> Option<bool> {
+        if !self.gate_heads {
+            return None;
+        }
+        let m = self.morpher;
+        m.head_gate
+            .root_at_edge(&m.g, &m.root_index, st, rule, shape)
+    }
+
+    fn head_split_dropped(
+        &self,
+        word: &pg_rules::word::Word,
+        rule: MRuleId,
+        head: &pg_shape::Shape,
+    ) {
+        let g = &self.morpher.g;
+        let table = &g.char_tables[g.strata[word.stratum.0 as usize].table.0 as usize];
+        let residue = crate::surface::to_plain_string(table, head, false);
+        pg_rules::partials::record_dropped(rule, residue, || {
+            self.morpher.morpheme_ids_of(&word.trail.rules())
+        });
     }
 
     fn affixed_memo(&self) -> Option<&pg_rules::stratum::AffixedMemo> {

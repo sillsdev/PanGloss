@@ -182,12 +182,20 @@ Otherwise each element has:
 | key | meaning |
 |---|---|
 | `morpheme_ids` | Authored morpheme XML keys for the affixes stripped along this candidate's analysis trail, in reverse unapplication order. Repeated applications retain repeated ids. Compounding rules have no morpheme id and are omitted |
-| `residue` | The candidate's root residue at lexical lookup, rendered with the first matching spelling per segment and without boundaries. Underspecified segments use that spelling rather than regex notation |
-| `failure_kind` | `no-root`, `root-gate`, `affix-gate`, or `surface-mismatch` |
+| `residue` | The candidate's root residue at lexical lookup (for `compound-head`, the head when the split was turned down; affixes may still be on it), rendered with the first matching spelling per segment and without boundaries. Underspecified segments use that spelling rather than regex notation |
+| `failure_kind` | `no-root`, `root-gate`, `affix-gate`, `surface-mismatch`, or `compound-head` |
 | `rejecting_object_id` | Typed, zero-based dense id in this loaded grammar: `entry:N`, `allomorph:N`, `rule:N`, or `stratum:N`. Lookup misses and final surface comparisons identify the stratum, since no lexical object rejected them. A word-level obligatory-feature gate or an anonymous pending compounding rule also identifies its stratum |
 | `work_steps` | Cumulative search work at the observed rejection, used for ranking; collection does not consume search work |
 
-Summaries rank by the number of Unicode scalar values in `residue`, then by ascending
+`compound-head` says that compound analysis turned a split down under the rule in
+`rejecting_object_id`: no root with the rule's head exception feature can start what is left as the
+head. The split is not analysed further, so the summary holds only what is known there. `residue` is
+the head at that moment, `morpheme_ids` are the affixes already stripped, and the other member has not
+been looked up. It does not say which gate synthesis would have reported; `pangloss why-not` does not
+drop these splits and shows the full reason. Equal `compound-head` summaries occupy one slot.
+
+`compound-head` summaries rank after every other kind, so they fill only the slots the others leave.
+Within each of these two groups, summaries rank by the number of Unicode scalar values in `residue`, then by ascending
 `work_steps`. Equal ties retain encounter order. A repeated rejection of the same object for
 the same lookup candidate occupies one slot. Different analysis candidates may yield identical
 summaries. These are observed rejected candidates, not accepted analyses or an exhaustive trace.
@@ -202,10 +210,11 @@ gates; `surface-mismatch` comes from the final surface comparison. Search decisi
 steps are unchanged. No second parse pass or trace sink runs.
 
 The collector prepares one compact seed per lookup candidate, shares it at rejection sites,
-and retains at most K summaries, up to K deferred evictions, plus the current seed. Preparation scales with the residue and
+and retains at most K summaries, up to K deferred evictions, plus the current seed. A dropped split renders
+its head to be ranked, and keeps it only within those K. Preparation scales with the residue and
 trail length; each rejection compares at most three fixed-size keys and shares a reference.
-Evicted payloads are reclaimed at the next candidate boundary or parse completion, outside rejection
-hooks. It retains neither rejected `Word` objects nor their source/alternative graphs.
+Evicted payloads are reclaimed at the next candidate boundary or parse completion; once dropped splits
+have filled the deferred slots, or when a dropped split evicts one, it is reclaimed at once. It retains neither rejected `Word` objects nor their source/alternative graphs.
 Optional parser-work and cost columns remain at the end of each result row.
 
 ## Other lines a reader must accept
