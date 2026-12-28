@@ -558,9 +558,11 @@ fn build_lexicon_catalog(
                 Msa::Stem {
                     guid,
                     part_of_speech,
+                    features,
                     ..
                 } => CatalogMsa {
                     id: guid.clone(),
+                    features: features.clone(),
                     kind: CatalogMsaKind::Stem,
                     part_of_speech: part_of_speech.clone(),
                     from_part_of_speech: None,
@@ -569,9 +571,11 @@ fn build_lexicon_catalog(
                 Msa::Inflectional {
                     guid,
                     part_of_speech,
+                    features,
                     ..
                 } => CatalogMsa {
                     id: guid.clone(),
+                    features: features.clone(),
                     kind: CatalogMsaKind::Inflectional,
                     part_of_speech: part_of_speech.clone(),
                     from_part_of_speech: None,
@@ -581,9 +585,11 @@ fn build_lexicon_catalog(
                     guid,
                     from_part_of_speech,
                     to_part_of_speech,
+                    to_features,
                     ..
                 } => CatalogMsa {
                     id: guid.clone(),
+                    features: to_features.clone(),
                     kind: CatalogMsaKind::Derivational,
                     part_of_speech: None,
                     from_part_of_speech: from_part_of_speech.clone(),
@@ -594,6 +600,7 @@ fn build_lexicon_catalog(
                     part_of_speech,
                 } => CatalogMsa {
                     id: guid.clone(),
+                    features: None,
                     kind: CatalogMsaKind::Affix,
                     part_of_speech: part_of_speech.clone(),
                     from_part_of_speech: None,
@@ -601,6 +608,16 @@ fn build_lexicon_catalog(
                 },
             })
             .collect();
+        let complex_form_links = entry
+            .entry_refs
+            .iter()
+            .filter(|r| r.ref_type() == pg_snapshot::RefType::ComplexForm)
+            .map(|r| crate::catalog::CatalogComplexFormLink {
+                components: r.component_lexemes().to_vec(),
+            })
+            .collect();
+        let is_abstract = !snapshot.lexicon.missing_lexeme_forms.contains(&entry.guid)
+            && entry.allomorphs.last().is_some_and(|a| a.is_abstract);
         entries.insert(
             entry.guid.clone(),
             CatalogEntry {
@@ -611,6 +628,8 @@ fn build_lexicon_catalog(
                 allomorphs,
                 senses,
                 msas,
+                complex_form_links,
+                is_abstract,
             },
         );
     }
@@ -620,5 +639,6 @@ fn build_lexicon_catalog(
         default_vernacular_ws: default_vernacular_ws.map(str::to_string),
         parts_of_speech,
         entries,
+        links_kept: true,
     }
 }

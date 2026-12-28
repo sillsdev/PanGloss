@@ -1,0 +1,1521 @@
+<?xml version="1.0" encoding="utf-8"?>
+<languageproject version="7000072">
+<rt class="LangProject" guid="9c70cf5d-af1f-5c44-971d-f96cbbe5971c">
+<CurAnalysisWss>
+<Uni>en</Uni>
+</CurAnalysisWss>
+<CurVernWss>
+<Uni>qaa-x-demo</Uni>
+</CurVernWss>
+<LexDb>
+<objsur guid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1" t="o" />
+</LexDb>
+<MorphologicalData>
+<objsur guid="646c7a9f-5f51-5ccf-a5e0-686d646e6c29" t="o" />
+</MorphologicalData>
+<MsFeatureSystem>
+<objsur guid="f5feb222-46e2-58ac-958b-f2e7a77151b0" t="o" />
+</MsFeatureSystem>
+<PartsOfSpeech>
+<objsur guid="50067c52-2d3a-557c-b23c-6b60edad2627" t="o" />
+</PartsOfSpeech>
+<PhFeatureSystem>
+<objsur guid="8f5ff5a5-360f-57c9-b626-cc7696b1c60a" t="o" />
+</PhFeatureSystem>
+<PhonologicalData>
+<objsur guid="2ae4611e-63bd-5768-841e-7eb742aac107" t="o" />
+</PhonologicalData>
+</rt>
+<rt class="FsFeatureSystem" guid="f5feb222-46e2-58ac-958b-f2e7a77151b0" ownerguid="9c70cf5d-af1f-5c44-971d-f96cbbe5971c">
+<Features>
+<objsur guid="d6eaafe5-52bf-5928-9f19-0356bd1e73f5" t="o" />
+<objsur guid="0b15edd7-c4ef-52c5-a84f-7f1434faf5b9" t="o" />
+<objsur guid="a016684e-63c9-5d88-8d90-d6400f063712" t="o" />
+<objsur guid="2d21cf98-5b6b-5fb5-8a68-bc472b5c8a30" t="o" />
+</Features>
+</rt>
+<rt class="FsFeatureSystem" guid="8f5ff5a5-360f-57c9-b626-cc7696b1c60a" ownerguid="9c70cf5d-af1f-5c44-971d-f96cbbe5971c">
+</rt>
+<rt class="FsClosedFeature" guid="d6eaafe5-52bf-5928-9f19-0356bd1e73f5" ownerguid="f5feb222-46e2-58ac-958b-f2e7a77151b0">
+<Abbreviation>
+<AUni ws="en">tense</AUni>
+</Abbreviation>
+<Name>
+<AUni ws="en">tense</AUni>
+</Name>
+<Values>
+<objsur guid="f788be10-28e2-5b7c-abd5-32ece9b5cc3b" t="o" />
+</Values>
+</rt>
+<rt class="FsSymFeatVal" guid="f788be10-28e2-5b7c-abd5-32ece9b5cc3b" ownerguid="d6eaafe5-52bf-5928-9f19-0356bd1e73f5">
+<Abbreviation>
+<AUni ws="en">past</AUni>
+</Abbreviation>
+<Name>
+<AUni ws="en">past</AUni>
+</Name>
+</rt>
+<rt class="FsClosedFeature" guid="0b15edd7-c4ef-52c5-a84f-7f1434faf5b9" ownerguid="f5feb222-46e2-58ac-958b-f2e7a77151b0">
+<Abbreviation>
+<AUni ws="en">person</AUni>
+</Abbreviation>
+<Name>
+<AUni ws="en">person</AUni>
+</Name>
+<Values>
+<objsur guid="661d812b-bae6-510a-902f-97b3a5df297e" t="o" />
+<objsur guid="99c2a22e-e6a4-5abc-82bb-7e36181a4ee1" t="o" />
+</Values>
+</rt>
+<rt class="FsSymFeatVal" guid="661d812b-bae6-510a-902f-97b3a5df297e" ownerguid="0b15edd7-c4ef-52c5-a84f-7f1434faf5b9">
+<Abbreviation>
+<AUni ws="en">1</AUni>
+</Abbreviation>
+<Name>
+<AUni ws="en">1</AUni>
+</Name>
+</rt>
+<rt class="FsSymFeatVal" guid="99c2a22e-e6a4-5abc-82bb-7e36181a4ee1" ownerguid="0b15edd7-c4ef-52c5-a84f-7f1434faf5b9">
+<Abbreviation>
+<AUni ws="en">3</AUni>
+</Abbreviation>
+<Name>
+<AUni ws="en">3</AUni>
+</Name>
+</rt>
+<rt class="FsClosedFeature" guid="a016684e-63c9-5d88-8d90-d6400f063712" ownerguid="f5feb222-46e2-58ac-958b-f2e7a77151b0">
+<Abbreviation>
+<AUni ws="en">number</AUni>
+</Abbreviation>
+<Name>
+<AUni ws="en">number</AUni>
+</Name>
+<Values>
+<objsur guid="282370cf-19fe-5455-98be-09cc2a551331" t="o" />
+<objsur guid="89c34047-7195-56ef-b9fd-2c0d8b2f0c01" t="o" />
+</Values>
+</rt>
+<rt class="FsSymFeatVal" guid="282370cf-19fe-5455-98be-09cc2a551331" ownerguid="a016684e-63c9-5d88-8d90-d6400f063712">
+<Abbreviation>
+<AUni ws="en">sg</AUni>
+</Abbreviation>
+<Name>
+<AUni ws="en">singular</AUni>
+</Name>
+</rt>
+<rt class="FsSymFeatVal" guid="89c34047-7195-56ef-b9fd-2c0d8b2f0c01" ownerguid="a016684e-63c9-5d88-8d90-d6400f063712">
+<Abbreviation>
+<AUni ws="en">pl</AUni>
+</Abbreviation>
+<Name>
+<AUni ws="en">plural</AUni>
+</Name>
+</rt>
+<rt class="FsClosedFeature" guid="2d21cf98-5b6b-5fb5-8a68-bc472b5c8a30" ownerguid="f5feb222-46e2-58ac-958b-f2e7a77151b0">
+<Abbreviation>
+<AUni ws="en">gender</AUni>
+</Abbreviation>
+<Name>
+<AUni ws="en">gender</AUni>
+</Name>
+<Values>
+<objsur guid="4e9c3d64-236f-5704-a0ef-6c86d8ee652a" t="o" />
+<objsur guid="9968b435-bf80-5194-9b0c-5ef020ba74ec" t="o" />
+</Values>
+</rt>
+<rt class="FsSymFeatVal" guid="4e9c3d64-236f-5704-a0ef-6c86d8ee652a" ownerguid="2d21cf98-5b6b-5fb5-8a68-bc472b5c8a30">
+<Abbreviation>
+<AUni ws="en">a</AUni>
+</Abbreviation>
+<Name>
+<AUni ws="en">a</AUni>
+</Name>
+</rt>
+<rt class="FsSymFeatVal" guid="9968b435-bf80-5194-9b0c-5ef020ba74ec" ownerguid="2d21cf98-5b6b-5fb5-8a68-bc472b5c8a30">
+<Abbreviation>
+<AUni ws="en">b</AUni>
+</Abbreviation>
+<Name>
+<AUni ws="en">b</AUni>
+</Name>
+</rt>
+<rt class="CmPossibilityList" guid="50067c52-2d3a-557c-b23c-6b60edad2627" ownerguid="9c70cf5d-af1f-5c44-971d-f96cbbe5971c">
+<Possibilities>
+<objsur guid="e1951727-7278-5ef6-9bf6-852902b19bb3" t="o" />
+<objsur guid="6f36f5e3-b8f1-5972-a77f-35f6e38ade40" t="o" />
+</Possibilities>
+</rt>
+<rt class="PartOfSpeech" guid="e1951727-7278-5ef6-9bf6-852902b19bb3" ownerguid="50067c52-2d3a-557c-b23c-6b60edad2627">
+<Abbreviation>
+<AUni ws="en">v</AUni>
+</Abbreviation>
+<AffixSlots>
+<objsur guid="841f273a-e550-5cb0-8b77-96ec95e4e994" t="o" />
+<objsur guid="d4c12d1c-bccd-580b-a24c-76abfec6f7fb" t="o" />
+<objsur guid="8f6550c5-ec94-56d7-a489-86eb17efe6e0" t="o" />
+</AffixSlots>
+<AffixTemplates>
+<objsur guid="aac7dcc8-7fa7-59d2-b3c0-b7fdd472d89f" t="o" />
+</AffixTemplates>
+<Name>
+<AUni ws="en">Verb</AUni>
+</Name>
+</rt>
+<rt class="PartOfSpeech" guid="6f36f5e3-b8f1-5972-a77f-35f6e38ade40" ownerguid="50067c52-2d3a-557c-b23c-6b60edad2627">
+<Abbreviation>
+<AUni ws="en">n</AUni>
+</Abbreviation>
+<AffixSlots>
+<objsur guid="73a70d2e-91ec-58bd-945d-0396ad06bfb7" t="o" />
+</AffixSlots>
+<AffixTemplates>
+<objsur guid="30b8e875-a927-5e24-bca6-479dd2f0eef0" t="o" />
+</AffixTemplates>
+<Name>
+<AUni ws="en">Noun</AUni>
+</Name>
+</rt>
+<rt class="MoInflAffixSlot" guid="841f273a-e550-5cb0-8b77-96ec95e4e994" ownerguid="e1951727-7278-5ef6-9bf6-852902b19bb3">
+<Name>
+<AUni ws="en">Tense</AUni>
+</Name>
+<Optional val="True" />
+</rt>
+<rt class="MoInflAffixSlot" guid="d4c12d1c-bccd-580b-a24c-76abfec6f7fb" ownerguid="e1951727-7278-5ef6-9bf6-852902b19bb3">
+<Name>
+<AUni ws="en">Subject</AUni>
+</Name>
+<Optional val="False" />
+</rt>
+<rt class="MoInflAffixSlot" guid="8f6550c5-ec94-56d7-a489-86eb17efe6e0" ownerguid="e1951727-7278-5ef6-9bf6-852902b19bb3">
+<Name>
+<AUni ws="en">Extra</AUni>
+</Name>
+<Optional val="True" />
+</rt>
+<rt class="MoInflAffixSlot" guid="73a70d2e-91ec-58bd-945d-0396ad06bfb7" ownerguid="6f36f5e3-b8f1-5972-a77f-35f6e38ade40">
+<Name>
+<AUni ws="en">Class</AUni>
+</Name>
+<Optional val="True" />
+</rt>
+<rt class="MoInflAffixTemplate" guid="aac7dcc8-7fa7-59d2-b3c0-b7fdd472d89f" ownerguid="e1951727-7278-5ef6-9bf6-852902b19bb3">
+<Disabled val="False" />
+<Final val="True" />
+<Name>
+<AUni ws="en">Verb</AUni>
+</Name>
+<PrefixSlots>
+<objsur guid="841f273a-e550-5cb0-8b77-96ec95e4e994" t="r" />
+</PrefixSlots>
+<SuffixSlots>
+<objsur guid="d4c12d1c-bccd-580b-a24c-76abfec6f7fb" t="r" />
+<objsur guid="8f6550c5-ec94-56d7-a489-86eb17efe6e0" t="r" />
+</SuffixSlots>
+</rt>
+<rt class="MoInflAffixTemplate" guid="30b8e875-a927-5e24-bca6-479dd2f0eef0" ownerguid="6f36f5e3-b8f1-5972-a77f-35f6e38ade40">
+<Disabled val="False" />
+<Final val="True" />
+<Name>
+<AUni ws="en">Noun</AUni>
+</Name>
+<SuffixSlots>
+<objsur guid="73a70d2e-91ec-58bd-945d-0396ad06bfb7" t="r" />
+</SuffixSlots>
+</rt>
+<rt class="MoMorphData" guid="646c7a9f-5f51-5ccf-a5e0-686d646e6c29" ownerguid="9c70cf5d-af1f-5c44-971d-f96cbbe5971c">
+<ParserParameters>
+<Uni>&lt;ParserParameters&gt;&lt;ActiveParser&gt;HC&lt;/ActiveParser&gt;&lt;HC&gt;&lt;NoDefaultCompounding&gt;true&lt;/NoDefaultCompounding&gt;&lt;MergeMSAs&gt;false&lt;/MergeMSAs&gt;&lt;AcceptUnspecifiedGraphemes&gt;false&lt;/AcceptUnspecifiedGraphemes&gt;&lt;AffixRules&gt;&lt;AffixRule guid="f5a54399-4766-5fa2-a1ba-d9bfbc9c3989" maxApps="2" /&gt;&lt;/AffixRules&gt;&lt;/HC&gt;&lt;/ParserParameters&gt;</Uni>
+</ParserParameters>
+</rt>
+<rt class="PhPhonData" guid="2ae4611e-63bd-5768-841e-7eb742aac107" ownerguid="9c70cf5d-af1f-5c44-971d-f96cbbe5971c">
+<PhonemeSets>
+<objsur guid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d" t="o" />
+</PhonemeSets>
+</rt>
+<rt class="PhPhonemeSet" guid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d" ownerguid="2ae4611e-63bd-5768-841e-7eb742aac107">
+<Name>
+<AUni ws="en">Main</AUni>
+</Name>
+<BoundaryMarkers>
+<objsur guid="f796d3c8-672f-5d15-b625-13c46027f8de" t="o" />
+</BoundaryMarkers>
+<Phonemes>
+<objsur guid="97579386-3c87-59f0-9db5-83dc15dd6330" t="o" />
+<objsur guid="928137a9-31af-5f7d-acd1-5b8b2b15cfb3" t="o" />
+<objsur guid="17e1e301-a1e7-5a65-91c2-d4049af1e5b6" t="o" />
+<objsur guid="9739204b-6a84-5eaa-9e8b-3c1576ced115" t="o" />
+<objsur guid="c957b055-4062-50a6-bed8-5269ee74cc2b" t="o" />
+<objsur guid="4e24485f-c8df-5d75-94b7-c43a0b4d6d5b" t="o" />
+<objsur guid="651bb56b-6bb5-5a1c-9f83-cdd7c81b8272" t="o" />
+<objsur guid="23287e22-a248-5824-8ce2-c677664c0033" t="o" />
+<objsur guid="be171c83-764b-55cf-b218-0bfb2eaa22fa" t="o" />
+<objsur guid="5e1d8a0d-0880-5e03-b63d-e2738184f341" t="o" />
+<objsur guid="589fcc10-6652-54ec-ab65-067c54f3d097" t="o" />
+<objsur guid="25996aad-af40-5a4e-8619-1bffa1095704" t="o" />
+<objsur guid="eaa20cb3-0905-5fbf-ad30-7bc1f5004866" t="o" />
+<objsur guid="0ce5850e-f1f7-50e7-a72c-33c109fb1f41" t="o" />
+<objsur guid="33ccf864-4d30-52fe-9590-0e3ef0bb7016" t="o" />
+<objsur guid="f1096d9f-a72d-5adf-bfc7-4a44ad040c7e" t="o" />
+<objsur guid="223f9cdf-dbf3-5d83-97dd-613ece3af013" t="o" />
+<objsur guid="b372b24b-061b-50a4-a97b-1b4795a02994" t="o" />
+<objsur guid="f0182a56-b47d-5c72-a991-cadd2413ee5f" t="o" />
+<objsur guid="ac7d2187-b832-5b6a-99da-8f3d5ff4f283" t="o" />
+</Phonemes>
+</rt>
+<rt class="PhBdryMarker" guid="f796d3c8-672f-5d15-b625-13c46027f8de" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Name>
+<AUni ws="en">plus</AUni>
+</Name>
+<Codes>
+<objsur guid="037f0bee-bc44-5ce1-8703-661593a13328" t="o" />
+</Codes>
+</rt>
+<rt class="PhCode" guid="037f0bee-bc44-5ce1-8703-661593a13328" ownerguid="f796d3c8-672f-5d15-b625-13c46027f8de">
+<Representation>
+<AUni ws="qaa-x-demo">+</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="97579386-3c87-59f0-9db5-83dc15dd6330" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="0a6f7fb5-7b44-5e7a-a49d-f7602fbb4f72" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">a</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="0a6f7fb5-7b44-5e7a-a49d-f7602fbb4f72" ownerguid="97579386-3c87-59f0-9db5-83dc15dd6330">
+<Representation>
+<AUni ws="qaa-x-demo">a</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="928137a9-31af-5f7d-acd1-5b8b2b15cfb3" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="5e9897be-d1ca-5e13-bd23-e63e59af56df" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">b</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="5e9897be-d1ca-5e13-bd23-e63e59af56df" ownerguid="928137a9-31af-5f7d-acd1-5b8b2b15cfb3">
+<Representation>
+<AUni ws="qaa-x-demo">b</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="17e1e301-a1e7-5a65-91c2-d4049af1e5b6" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="8f7f9c03-b472-5c92-a437-0793886541b2" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">d</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="8f7f9c03-b472-5c92-a437-0793886541b2" ownerguid="17e1e301-a1e7-5a65-91c2-d4049af1e5b6">
+<Representation>
+<AUni ws="qaa-x-demo">d</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="9739204b-6a84-5eaa-9e8b-3c1576ced115" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="c1c8b9d6-e751-51f0-88b1-d0eca1859fba" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">e</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="c1c8b9d6-e751-51f0-88b1-d0eca1859fba" ownerguid="9739204b-6a84-5eaa-9e8b-3c1576ced115">
+<Representation>
+<AUni ws="qaa-x-demo">e</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="c957b055-4062-50a6-bed8-5269ee74cc2b" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="bee82eec-1794-58d6-bdc2-8952dd1bc7f7" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">g</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="bee82eec-1794-58d6-bdc2-8952dd1bc7f7" ownerguid="c957b055-4062-50a6-bed8-5269ee74cc2b">
+<Representation>
+<AUni ws="qaa-x-demo">g</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="4e24485f-c8df-5d75-94b7-c43a0b4d6d5b" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="3d6a68ec-8dde-5087-94b7-10008e2a108b" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">i</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="3d6a68ec-8dde-5087-94b7-10008e2a108b" ownerguid="4e24485f-c8df-5d75-94b7-c43a0b4d6d5b">
+<Representation>
+<AUni ws="qaa-x-demo">i</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="651bb56b-6bb5-5a1c-9f83-cdd7c81b8272" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="ba7453ca-9f5c-5f54-bc5c-cbde2f851255" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">k</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="ba7453ca-9f5c-5f54-bc5c-cbde2f851255" ownerguid="651bb56b-6bb5-5a1c-9f83-cdd7c81b8272">
+<Representation>
+<AUni ws="qaa-x-demo">k</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="23287e22-a248-5824-8ce2-c677664c0033" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="4dfbb710-c134-5edd-be46-21664b1c6c70" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">l</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="4dfbb710-c134-5edd-be46-21664b1c6c70" ownerguid="23287e22-a248-5824-8ce2-c677664c0033">
+<Representation>
+<AUni ws="qaa-x-demo">l</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="be171c83-764b-55cf-b218-0bfb2eaa22fa" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="8a0dae8b-2e13-5ccd-a306-6f4beea027b4" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">m</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="8a0dae8b-2e13-5ccd-a306-6f4beea027b4" ownerguid="be171c83-764b-55cf-b218-0bfb2eaa22fa">
+<Representation>
+<AUni ws="qaa-x-demo">m</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="5e1d8a0d-0880-5e03-b63d-e2738184f341" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="03313fd0-5e3e-5372-98da-1696e77ca324" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">o</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="03313fd0-5e3e-5372-98da-1696e77ca324" ownerguid="5e1d8a0d-0880-5e03-b63d-e2738184f341">
+<Representation>
+<AUni ws="qaa-x-demo">o</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="589fcc10-6652-54ec-ab65-067c54f3d097" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="7956337b-2a1e-5aef-af5a-aa0b92a7894d" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">p</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="7956337b-2a1e-5aef-af5a-aa0b92a7894d" ownerguid="589fcc10-6652-54ec-ab65-067c54f3d097">
+<Representation>
+<AUni ws="qaa-x-demo">p</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="25996aad-af40-5a4e-8619-1bffa1095704" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="26e5e8cf-8322-5322-a945-2391a1ed15ca" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">q</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="26e5e8cf-8322-5322-a945-2391a1ed15ca" ownerguid="25996aad-af40-5a4e-8619-1bffa1095704">
+<Representation>
+<AUni ws="qaa-x-demo">q</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="eaa20cb3-0905-5fbf-ad30-7bc1f5004866" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="a2b80fb5-f7f9-5361-86a7-a7f7aa01e3e4" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">r</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="a2b80fb5-f7f9-5361-86a7-a7f7aa01e3e4" ownerguid="eaa20cb3-0905-5fbf-ad30-7bc1f5004866">
+<Representation>
+<AUni ws="qaa-x-demo">r</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="0ce5850e-f1f7-50e7-a72c-33c109fb1f41" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="d4f2e84f-8373-5f16-9588-af502d2b0289" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">s</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="d4f2e84f-8373-5f16-9588-af502d2b0289" ownerguid="0ce5850e-f1f7-50e7-a72c-33c109fb1f41">
+<Representation>
+<AUni ws="qaa-x-demo">s</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="33ccf864-4d30-52fe-9590-0e3ef0bb7016" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="11f532b4-359c-5f48-af47-e1f18aa71b2f" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">t</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="11f532b4-359c-5f48-af47-e1f18aa71b2f" ownerguid="33ccf864-4d30-52fe-9590-0e3ef0bb7016">
+<Representation>
+<AUni ws="qaa-x-demo">t</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="f1096d9f-a72d-5adf-bfc7-4a44ad040c7e" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="76b38c6a-ec63-5396-ac0b-edefcf08e2b2" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">v</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="76b38c6a-ec63-5396-ac0b-edefcf08e2b2" ownerguid="f1096d9f-a72d-5adf-bfc7-4a44ad040c7e">
+<Representation>
+<AUni ws="qaa-x-demo">v</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="223f9cdf-dbf3-5d83-97dd-613ece3af013" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="9efc65f0-b000-596b-b0b8-c3a9cf7089dd" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">w</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="9efc65f0-b000-596b-b0b8-c3a9cf7089dd" ownerguid="223f9cdf-dbf3-5d83-97dd-613ece3af013">
+<Representation>
+<AUni ws="qaa-x-demo">w</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="b372b24b-061b-50a4-a97b-1b4795a02994" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="c821b338-5b96-531b-ae1e-446e9d9beb14" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">x</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="c821b338-5b96-531b-ae1e-446e9d9beb14" ownerguid="b372b24b-061b-50a4-a97b-1b4795a02994">
+<Representation>
+<AUni ws="qaa-x-demo">x</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="f0182a56-b47d-5c72-a991-cadd2413ee5f" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="75ead7bc-afdc-5339-a6ea-cea6b2e2f76c" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">y</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="75ead7bc-afdc-5339-a6ea-cea6b2e2f76c" ownerguid="f0182a56-b47d-5c72-a991-cadd2413ee5f">
+<Representation>
+<AUni ws="qaa-x-demo">y</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="ac7d2187-b832-5b6a-99da-8f3d5ff4f283" ownerguid="7ec976d2-5fa0-5d05-b9d6-6831a4c94f8d">
+<Codes>
+<objsur guid="58f1fde2-ab9a-5224-a98b-56d2dca8f0c7" t="o" />
+</Codes>
+<Name>
+<AUni ws="qaa-x-demo">z</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="58f1fde2-ab9a-5224-a98b-56d2dca8f0c7" ownerguid="ac7d2187-b832-5b6a-99da-8f3d5ff4f283">
+<Representation>
+<AUni ws="qaa-x-demo">z</AUni>
+</Representation>
+</rt>
+<rt class="LexDb" guid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1" ownerguid="9c70cf5d-af1f-5c44-971d-f96cbbe5971c">
+<ComplexEntryTypes>
+<objsur guid="0c538586-98c5-577c-965c-a05ec6722de8" t="o" />
+</ComplexEntryTypes>
+<VariantEntryTypes>
+<objsur guid="df8609a1-7eb4-536d-b5b3-4bcf4f22ca2c" t="o" />
+</VariantEntryTypes>
+</rt>
+<rt class="CmPossibilityList" guid="0c538586-98c5-577c-965c-a05ec6722de8" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<Possibilities>
+<objsur guid="f00771b1-322a-5d27-bb95-1a37b771e5d6" t="o" />
+</Possibilities>
+</rt>
+<rt class="LexEntryType" guid="f00771b1-322a-5d27-bb95-1a37b771e5d6" ownerguid="0c538586-98c5-577c-965c-a05ec6722de8">
+<Abbreviation>
+<AUni ws="en">der. of</AUni>
+</Abbreviation>
+<Name>
+<AUni ws="en">Derivative</AUni>
+</Name>
+</rt>
+<rt class="CmPossibilityList" guid="df8609a1-7eb4-536d-b5b3-4bcf4f22ca2c" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<Possibilities>
+<objsur guid="f5ea9d52-058b-5a67-b997-4af1e83b57aa" t="o" />
+</Possibilities>
+</rt>
+<rt class="LexEntryInflType" guid="f5ea9d52-058b-5a67-b997-4af1e83b57aa" ownerguid="df8609a1-7eb4-536d-b5b3-4bcf4f22ca2c">
+<Abbreviation>
+<AUni ws="en">irr. inf. var. of</AUni>
+</Abbreviation>
+<Name>
+<AUni ws="en">Irregular Inflectional Variant</AUni>
+</Name>
+<SubPossibilities>
+<objsur guid="394c0f29-0eeb-5eb2-b028-a3a15b850d8c" t="o" />
+</SubPossibilities>
+</rt>
+<rt class="LexEntryInflType" guid="394c0f29-0eeb-5eb2-b028-a3a15b850d8c" ownerguid="f5ea9d52-058b-5a67-b997-4af1e83b57aa">
+<Abbreviation>
+<AUni ws="en">pst. of</AUni>
+</Abbreviation>
+<GlossAppend>
+<AUni ws="en">.PST</AUni>
+</GlossAppend>
+<InflFeats>
+<objsur guid="02b17673-863d-5517-bf17-750edbcd3609" t="o" />
+</InflFeats>
+<Name>
+<AUni ws="en">Past</AUni>
+</Name>
+</rt>
+<rt class="FsFeatStruc" guid="02b17673-863d-5517-bf17-750edbcd3609" ownerguid="394c0f29-0eeb-5eb2-b028-a3a15b850d8c">
+<FeatureSpecs>
+<objsur guid="167e774e-0ee0-5123-a6eb-cc0ca752f100" t="o" />
+</FeatureSpecs>
+</rt>
+<rt class="FsClosedValue" guid="167e774e-0ee0-5123-a6eb-cc0ca752f100" ownerguid="02b17673-863d-5517-bf17-750edbcd3609">
+<Feature>
+<objsur guid="d6eaafe5-52bf-5928-9f19-0356bd1e73f5" t="r" />
+</Feature>
+<Value>
+<objsur guid="f788be10-28e2-5b7c-abd5-32ece9b5cc3b" t="r" />
+</Value>
+</rt>
+<rt class="LexEntry" guid="771767cf-73e2-59ee-835b-e50ba5b26ed5" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<CitationForm>
+<AUni ws="qaa-x-demo">dwez</AUni>
+</CitationForm>
+<LexemeForm>
+<objsur guid="e6b46cda-b303-5c3b-bac2-ce16a014ef7b" t="o" />
+</LexemeForm>
+<MorphoSyntaxAnalyses>
+<objsur guid="a0a56bea-ae88-5694-9380-fa514e3c0d98" t="o" />
+</MorphoSyntaxAnalyses>
+<Senses>
+<objsur guid="0a8e6770-acf7-5c7c-a60e-d1d48c4cd99f" t="o" />
+</Senses>
+</rt>
+<rt class="MoStemAllomorph" guid="e6b46cda-b303-5c3b-bac2-ce16a014ef7b" ownerguid="771767cf-73e2-59ee-835b-e50ba5b26ed5">
+<Form>
+<AUni ws="qaa-x-demo">dwez</AUni>
+</Form>
+<IsAbstract val="False" />
+<MorphType>
+<objsur guid="d7f713e8-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="MoStemMsa" guid="a0a56bea-ae88-5694-9380-fa514e3c0d98" ownerguid="771767cf-73e2-59ee-835b-e50ba5b26ed5">
+<PartOfSpeech>
+<objsur guid="e1951727-7278-5ef6-9bf6-852902b19bb3" t="r" />
+</PartOfSpeech>
+</rt>
+<rt class="LexSense" guid="0a8e6770-acf7-5c7c-a60e-d1d48c4cd99f" ownerguid="771767cf-73e2-59ee-835b-e50ba5b26ed5">
+<Gloss>
+<AUni ws="en">sing</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="a0a56bea-ae88-5694-9380-fa514e3c0d98" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
+<rt class="LexEntry" guid="3b5dee7c-c0be-55f9-a09d-954601fbcb89" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<CitationForm>
+<AUni ws="qaa-x-demo">vrop</AUni>
+</CitationForm>
+<LexemeForm>
+<objsur guid="bef076c9-92e0-562b-b505-9c7ab9f9b4ab" t="o" />
+</LexemeForm>
+<MorphoSyntaxAnalyses>
+<objsur guid="50ba55c4-3d3e-51c0-9b33-63b1eb849a08" t="o" />
+</MorphoSyntaxAnalyses>
+<Senses>
+<objsur guid="79bbe760-4876-5743-a756-de9aca317b95" t="o" />
+</Senses>
+</rt>
+<rt class="MoStemAllomorph" guid="bef076c9-92e0-562b-b505-9c7ab9f9b4ab" ownerguid="3b5dee7c-c0be-55f9-a09d-954601fbcb89">
+<Form>
+<AUni ws="qaa-x-demo">vrop</AUni>
+</Form>
+<IsAbstract val="False" />
+<MorphType>
+<objsur guid="d7f713e8-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="MoStemMsa" guid="50ba55c4-3d3e-51c0-9b33-63b1eb849a08" ownerguid="3b5dee7c-c0be-55f9-a09d-954601fbcb89">
+<PartOfSpeech>
+<objsur guid="e1951727-7278-5ef6-9bf6-852902b19bb3" t="r" />
+</PartOfSpeech>
+</rt>
+<rt class="LexSense" guid="79bbe760-4876-5743-a756-de9aca317b95" ownerguid="3b5dee7c-c0be-55f9-a09d-954601fbcb89">
+<Gloss>
+<AUni ws="en">hit</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="50ba55c4-3d3e-51c0-9b33-63b1eb849a08" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
+<rt class="LexEntry" guid="7ea1eb0d-eb25-5f10-b9fd-827a5981af71" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<CitationForm>
+<AUni ws="qaa-x-demo">gosk</AUni>
+</CitationForm>
+<LexemeForm>
+<objsur guid="ca379b99-5042-543d-bf54-28f21d776205" t="o" />
+</LexemeForm>
+<MorphoSyntaxAnalyses>
+<objsur guid="27ee9461-9dc7-55fb-8f26-af6018a16569" t="o" />
+</MorphoSyntaxAnalyses>
+<Senses>
+<objsur guid="22004724-f0b2-525d-993c-80e5da74499f" t="o" />
+</Senses>
+</rt>
+<rt class="MoStemAllomorph" guid="ca379b99-5042-543d-bf54-28f21d776205" ownerguid="7ea1eb0d-eb25-5f10-b9fd-827a5981af71">
+<Form>
+<AUni ws="qaa-x-demo">gosk</AUni>
+</Form>
+<IsAbstract val="False" />
+<MorphType>
+<objsur guid="d7f713e8-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="MoStemMsa" guid="27ee9461-9dc7-55fb-8f26-af6018a16569" ownerguid="7ea1eb0d-eb25-5f10-b9fd-827a5981af71">
+<PartOfSpeech>
+<objsur guid="e1951727-7278-5ef6-9bf6-852902b19bb3" t="r" />
+</PartOfSpeech>
+</rt>
+<rt class="LexSense" guid="22004724-f0b2-525d-993c-80e5da74499f" ownerguid="7ea1eb0d-eb25-5f10-b9fd-827a5981af71">
+<Gloss>
+<AUni ws="en">go</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="27ee9461-9dc7-55fb-8f26-af6018a16569" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
+<rt class="LexEntry" guid="791bc05c-915d-51b6-89ee-3db58b451152" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<CitationForm>
+<AUni ws="qaa-x-demo">wem</AUni>
+</CitationForm>
+<LexemeForm>
+<objsur guid="a2698750-74c6-52f6-a211-eef9f568eeae" t="o" />
+</LexemeForm>
+<EntryRefs>
+<objsur guid="8e1c5eba-455e-5d21-94e3-3fc71422f440" t="o" />
+</EntryRefs>
+</rt>
+<rt class="MoStemAllomorph" guid="a2698750-74c6-52f6-a211-eef9f568eeae" ownerguid="791bc05c-915d-51b6-89ee-3db58b451152">
+<Form>
+<AUni ws="qaa-x-demo">wem</AUni>
+</Form>
+<IsAbstract val="False" />
+<MorphType>
+<objsur guid="d7f713e8-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="LexEntryRef" guid="8e1c5eba-455e-5d21-94e3-3fc71422f440" ownerguid="791bc05c-915d-51b6-89ee-3db58b451152">
+<ComponentLexemes>
+<objsur guid="7ea1eb0d-eb25-5f10-b9fd-827a5981af71" t="r" />
+</ComponentLexemes>
+<HideMinorEntry val="0" />
+<VariantEntryTypes>
+<objsur guid="394c0f29-0eeb-5eb2-b028-a3a15b850d8c" t="r" />
+</VariantEntryTypes>
+<RefType val="0" />
+</rt>
+<rt class="LexEntry" guid="da09c14d-5c11-5fd1-9b67-0f931bd07cae" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<CitationForm>
+<AUni ws="qaa-x-demo">klyb</AUni>
+</CitationForm>
+<LexemeForm>
+<objsur guid="c28be5c4-114a-546c-96c7-12f25d01730e" t="o" />
+</LexemeForm>
+<MorphoSyntaxAnalyses>
+<objsur guid="6008c4f1-ea7b-5d15-8ad5-db3355c24c29" t="o" />
+</MorphoSyntaxAnalyses>
+<Senses>
+<objsur guid="71ca61e2-43f2-5749-8a9e-9ed6d8c66f94" t="o" />
+</Senses>
+</rt>
+<rt class="MoStemAllomorph" guid="c28be5c4-114a-546c-96c7-12f25d01730e" ownerguid="da09c14d-5c11-5fd1-9b67-0f931bd07cae">
+<Form>
+<AUni ws="qaa-x-demo">klyb</AUni>
+</Form>
+<IsAbstract val="False" />
+<MorphType>
+<objsur guid="d7f713e8-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="MoStemMsa" guid="6008c4f1-ea7b-5d15-8ad5-db3355c24c29" ownerguid="da09c14d-5c11-5fd1-9b67-0f931bd07cae">
+<PartOfSpeech>
+<objsur guid="6f36f5e3-b8f1-5972-a77f-35f6e38ade40" t="r" />
+</PartOfSpeech>
+</rt>
+<rt class="LexSense" guid="71ca61e2-43f2-5749-8a9e-9ed6d8c66f94" ownerguid="da09c14d-5c11-5fd1-9b67-0f931bd07cae">
+<Gloss>
+<AUni ws="en">wood</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="6008c4f1-ea7b-5d15-8ad5-db3355c24c29" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
+<rt class="FsFeatStruc" guid="2a5f114d-32e9-5353-878e-e7d29064ba80" ownerguid="0b752d97-a536-5e97-b190-bd031998c4c4">
+<FeatureSpecs>
+<objsur guid="b42568cf-8c3a-5810-aaf8-2def91d03959" t="o" />
+</FeatureSpecs>
+</rt>
+<rt class="FsClosedValue" guid="b42568cf-8c3a-5810-aaf8-2def91d03959" ownerguid="2a5f114d-32e9-5353-878e-e7d29064ba80">
+<Feature>
+<objsur guid="d6eaafe5-52bf-5928-9f19-0356bd1e73f5" t="r" />
+</Feature>
+<Value>
+<objsur guid="f788be10-28e2-5b7c-abd5-32ece9b5cc3b" t="r" />
+</Value>
+</rt>
+<rt class="LexEntry" guid="29eb4f9f-2b48-5ba1-a255-034e4b4f6a87" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<CitationForm>
+<AUni ws="qaa-x-demo">ze-</AUni>
+</CitationForm>
+<LexemeForm>
+<objsur guid="c7712c2b-619a-5340-8dd7-f2405621e0cd" t="o" />
+</LexemeForm>
+<MorphoSyntaxAnalyses>
+<objsur guid="0b752d97-a536-5e97-b190-bd031998c4c4" t="o" />
+</MorphoSyntaxAnalyses>
+<Senses>
+<objsur guid="05fdf108-8b48-5985-9a53-43ad9724db41" t="o" />
+</Senses>
+</rt>
+<rt class="MoAffixAllomorph" guid="c7712c2b-619a-5340-8dd7-f2405621e0cd" ownerguid="29eb4f9f-2b48-5ba1-a255-034e4b4f6a87">
+<Form>
+<AUni ws="qaa-x-demo">ze</AUni>
+</Form>
+<IsAbstract val="False" />
+<MorphType>
+<objsur guid="d7f713db-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="MoInflAffMsa" guid="0b752d97-a536-5e97-b190-bd031998c4c4" ownerguid="29eb4f9f-2b48-5ba1-a255-034e4b4f6a87">
+<PartOfSpeech>
+<objsur guid="e1951727-7278-5ef6-9bf6-852902b19bb3" t="r" />
+</PartOfSpeech>
+<Slots>
+<objsur guid="841f273a-e550-5cb0-8b77-96ec95e4e994" t="r" />
+</Slots>
+<InflFeats>
+<objsur guid="2a5f114d-32e9-5353-878e-e7d29064ba80" t="o" />
+</InflFeats>
+</rt>
+<rt class="LexSense" guid="05fdf108-8b48-5985-9a53-43ad9724db41" ownerguid="29eb4f9f-2b48-5ba1-a255-034e4b4f6a87">
+<Gloss>
+<AUni ws="en">PST</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="0b752d97-a536-5e97-b190-bd031998c4c4" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
+<rt class="FsFeatStruc" guid="04f3bd4c-3bee-5ed9-9782-af43a279ea55" ownerguid="5325dd42-423b-5da7-92af-eac83e855276">
+<FeatureSpecs>
+<objsur guid="e84a4bda-fae5-5447-9776-64ddebde98f3" t="o" />
+<objsur guid="4bece308-aea7-501c-afbf-8b1983766e9a" t="o" />
+</FeatureSpecs>
+</rt>
+<rt class="FsClosedValue" guid="e84a4bda-fae5-5447-9776-64ddebde98f3" ownerguid="04f3bd4c-3bee-5ed9-9782-af43a279ea55">
+<Feature>
+<objsur guid="0b15edd7-c4ef-52c5-a84f-7f1434faf5b9" t="r" />
+</Feature>
+<Value>
+<objsur guid="661d812b-bae6-510a-902f-97b3a5df297e" t="r" />
+</Value>
+</rt>
+<rt class="FsClosedValue" guid="4bece308-aea7-501c-afbf-8b1983766e9a" ownerguid="04f3bd4c-3bee-5ed9-9782-af43a279ea55">
+<Feature>
+<objsur guid="a016684e-63c9-5d88-8d90-d6400f063712" t="r" />
+</Feature>
+<Value>
+<objsur guid="282370cf-19fe-5455-98be-09cc2a551331" t="r" />
+</Value>
+</rt>
+<rt class="LexEntry" guid="ef89e4d7-c1ce-5371-aab0-17a44b537253" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<CitationForm>
+<AUni ws="qaa-x-demo">-im</AUni>
+</CitationForm>
+<LexemeForm>
+<objsur guid="65c58a6b-f78c-5384-8bb2-5a193ef2ba53" t="o" />
+</LexemeForm>
+<MorphoSyntaxAnalyses>
+<objsur guid="5325dd42-423b-5da7-92af-eac83e855276" t="o" />
+</MorphoSyntaxAnalyses>
+<Senses>
+<objsur guid="7795b8d5-f534-5cc0-82fe-25115dd71d87" t="o" />
+</Senses>
+</rt>
+<rt class="MoAffixAllomorph" guid="65c58a6b-f78c-5384-8bb2-5a193ef2ba53" ownerguid="ef89e4d7-c1ce-5371-aab0-17a44b537253">
+<Form>
+<AUni ws="qaa-x-demo">im</AUni>
+</Form>
+<IsAbstract val="False" />
+<MorphType>
+<objsur guid="d7f713dd-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="MoInflAffMsa" guid="5325dd42-423b-5da7-92af-eac83e855276" ownerguid="ef89e4d7-c1ce-5371-aab0-17a44b537253">
+<PartOfSpeech>
+<objsur guid="e1951727-7278-5ef6-9bf6-852902b19bb3" t="r" />
+</PartOfSpeech>
+<Slots>
+<objsur guid="d4c12d1c-bccd-580b-a24c-76abfec6f7fb" t="r" />
+</Slots>
+<InflFeats>
+<objsur guid="04f3bd4c-3bee-5ed9-9782-af43a279ea55" t="o" />
+</InflFeats>
+</rt>
+<rt class="LexSense" guid="7795b8d5-f534-5cc0-82fe-25115dd71d87" ownerguid="ef89e4d7-c1ce-5371-aab0-17a44b537253">
+<Gloss>
+<AUni ws="en">1SG</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="5325dd42-423b-5da7-92af-eac83e855276" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
+<rt class="FsFeatStruc" guid="ba26bca7-2062-51b5-a10a-cbd57944059f" ownerguid="1a30044f-73c9-56da-abf5-334a418d4982">
+<FeatureSpecs>
+<objsur guid="f62d86dc-fccd-5431-ae2e-4d489b751d17" t="o" />
+<objsur guid="8ea91e64-3ff3-5986-a159-2fdf50a36859" t="o" />
+</FeatureSpecs>
+</rt>
+<rt class="FsClosedValue" guid="f62d86dc-fccd-5431-ae2e-4d489b751d17" ownerguid="ba26bca7-2062-51b5-a10a-cbd57944059f">
+<Feature>
+<objsur guid="0b15edd7-c4ef-52c5-a84f-7f1434faf5b9" t="r" />
+</Feature>
+<Value>
+<objsur guid="661d812b-bae6-510a-902f-97b3a5df297e" t="r" />
+</Value>
+</rt>
+<rt class="FsClosedValue" guid="8ea91e64-3ff3-5986-a159-2fdf50a36859" ownerguid="ba26bca7-2062-51b5-a10a-cbd57944059f">
+<Feature>
+<objsur guid="a016684e-63c9-5d88-8d90-d6400f063712" t="r" />
+</Feature>
+<Value>
+<objsur guid="89c34047-7195-56ef-b9fd-2c0d8b2f0c01" t="r" />
+</Value>
+</rt>
+<rt class="LexEntry" guid="858ee062-adfd-5118-a564-41f529289b26" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<CitationForm>
+<AUni ws="qaa-x-demo">-em</AUni>
+</CitationForm>
+<LexemeForm>
+<objsur guid="9a68521a-317d-5576-ac22-5e86aca2a14f" t="o" />
+</LexemeForm>
+<MorphoSyntaxAnalyses>
+<objsur guid="1a30044f-73c9-56da-abf5-334a418d4982" t="o" />
+</MorphoSyntaxAnalyses>
+<Senses>
+<objsur guid="06c6c411-316e-5bd1-8ab5-bc487db725e5" t="o" />
+</Senses>
+</rt>
+<rt class="MoAffixAllomorph" guid="9a68521a-317d-5576-ac22-5e86aca2a14f" ownerguid="858ee062-adfd-5118-a564-41f529289b26">
+<Form>
+<AUni ws="qaa-x-demo">em</AUni>
+</Form>
+<IsAbstract val="False" />
+<MorphType>
+<objsur guid="d7f713dd-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="MoInflAffMsa" guid="1a30044f-73c9-56da-abf5-334a418d4982" ownerguid="858ee062-adfd-5118-a564-41f529289b26">
+<PartOfSpeech>
+<objsur guid="e1951727-7278-5ef6-9bf6-852902b19bb3" t="r" />
+</PartOfSpeech>
+<Slots>
+<objsur guid="d4c12d1c-bccd-580b-a24c-76abfec6f7fb" t="r" />
+</Slots>
+<InflFeats>
+<objsur guid="ba26bca7-2062-51b5-a10a-cbd57944059f" t="o" />
+</InflFeats>
+</rt>
+<rt class="LexSense" guid="06c6c411-316e-5bd1-8ab5-bc487db725e5" ownerguid="858ee062-adfd-5118-a564-41f529289b26">
+<Gloss>
+<AUni ws="en">1PL</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="1a30044f-73c9-56da-abf5-334a418d4982" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
+<rt class="FsFeatStruc" guid="8d72f503-b63b-5ab2-9be1-1a699116ebb0" ownerguid="4999288a-7027-5b3a-bd19-ef1b0847e71f">
+<FeatureSpecs>
+<objsur guid="292b5f1d-f785-554c-aa77-987f6d4cb5e8" t="o" />
+<objsur guid="847038a9-98a5-52c4-b5d3-4f71065985d8" t="o" />
+<objsur guid="d3ad45b9-4fb1-5c0d-8c79-cf50ed433514" t="o" />
+</FeatureSpecs>
+</rt>
+<rt class="FsClosedValue" guid="292b5f1d-f785-554c-aa77-987f6d4cb5e8" ownerguid="8d72f503-b63b-5ab2-9be1-1a699116ebb0">
+<Feature>
+<objsur guid="0b15edd7-c4ef-52c5-a84f-7f1434faf5b9" t="r" />
+</Feature>
+<Value>
+<objsur guid="99c2a22e-e6a4-5abc-82bb-7e36181a4ee1" t="r" />
+</Value>
+</rt>
+<rt class="FsClosedValue" guid="847038a9-98a5-52c4-b5d3-4f71065985d8" ownerguid="8d72f503-b63b-5ab2-9be1-1a699116ebb0">
+<Feature>
+<objsur guid="a016684e-63c9-5d88-8d90-d6400f063712" t="r" />
+</Feature>
+<Value>
+<objsur guid="89c34047-7195-56ef-b9fd-2c0d8b2f0c01" t="r" />
+</Value>
+</rt>
+<rt class="FsClosedValue" guid="d3ad45b9-4fb1-5c0d-8c79-cf50ed433514" ownerguid="8d72f503-b63b-5ab2-9be1-1a699116ebb0">
+<Feature>
+<objsur guid="2d21cf98-5b6b-5fb5-8a68-bc472b5c8a30" t="r" />
+</Feature>
+<Value>
+<objsur guid="4e9c3d64-236f-5704-a0ef-6c86d8ee652a" t="r" />
+</Value>
+</rt>
+<rt class="LexEntry" guid="f701e727-7e1f-5071-b1ee-5976ca7ef644" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<CitationForm>
+<AUni ws="qaa-x-demo">-ol</AUni>
+</CitationForm>
+<HomographNumber val="1" />
+<LexemeForm>
+<objsur guid="9bcfc5b4-2941-5112-9a46-e52b9f51c19e" t="o" />
+</LexemeForm>
+<MorphoSyntaxAnalyses>
+<objsur guid="4999288a-7027-5b3a-bd19-ef1b0847e71f" t="o" />
+</MorphoSyntaxAnalyses>
+<Senses>
+<objsur guid="37764fe8-e9db-5990-b4a6-8cc1d8788532" t="o" />
+</Senses>
+</rt>
+<rt class="MoAffixAllomorph" guid="9bcfc5b4-2941-5112-9a46-e52b9f51c19e" ownerguid="f701e727-7e1f-5071-b1ee-5976ca7ef644">
+<Form>
+<AUni ws="qaa-x-demo">ol</AUni>
+</Form>
+<IsAbstract val="False" />
+<MorphType>
+<objsur guid="d7f713dd-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="MoInflAffMsa" guid="4999288a-7027-5b3a-bd19-ef1b0847e71f" ownerguid="f701e727-7e1f-5071-b1ee-5976ca7ef644">
+<PartOfSpeech>
+<objsur guid="e1951727-7278-5ef6-9bf6-852902b19bb3" t="r" />
+</PartOfSpeech>
+<Slots>
+<objsur guid="d4c12d1c-bccd-580b-a24c-76abfec6f7fb" t="r" />
+</Slots>
+<InflFeats>
+<objsur guid="8d72f503-b63b-5ab2-9be1-1a699116ebb0" t="o" />
+</InflFeats>
+</rt>
+<rt class="LexSense" guid="37764fe8-e9db-5990-b4a6-8cc1d8788532" ownerguid="f701e727-7e1f-5071-b1ee-5976ca7ef644">
+<Gloss>
+<AUni ws="en">3PL.A</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="4999288a-7027-5b3a-bd19-ef1b0847e71f" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
+<rt class="FsFeatStruc" guid="1053288c-8a5e-5fd8-bfb0-30e735bdb67f" ownerguid="d44639e7-a5e5-5492-9e13-470a4ef58989">
+<FeatureSpecs>
+<objsur guid="adf5888e-b29e-57af-bbff-7009a902e3e1" t="o" />
+<objsur guid="c7a8ae27-ecbd-5f1d-9c6d-c62b5b0a4ec6" t="o" />
+<objsur guid="52483641-3043-5e5e-b594-281aa6307121" t="o" />
+</FeatureSpecs>
+</rt>
+<rt class="FsClosedValue" guid="adf5888e-b29e-57af-bbff-7009a902e3e1" ownerguid="1053288c-8a5e-5fd8-bfb0-30e735bdb67f">
+<Feature>
+<objsur guid="0b15edd7-c4ef-52c5-a84f-7f1434faf5b9" t="r" />
+</Feature>
+<Value>
+<objsur guid="99c2a22e-e6a4-5abc-82bb-7e36181a4ee1" t="r" />
+</Value>
+</rt>
+<rt class="FsClosedValue" guid="c7a8ae27-ecbd-5f1d-9c6d-c62b5b0a4ec6" ownerguid="1053288c-8a5e-5fd8-bfb0-30e735bdb67f">
+<Feature>
+<objsur guid="a016684e-63c9-5d88-8d90-d6400f063712" t="r" />
+</Feature>
+<Value>
+<objsur guid="89c34047-7195-56ef-b9fd-2c0d8b2f0c01" t="r" />
+</Value>
+</rt>
+<rt class="FsClosedValue" guid="52483641-3043-5e5e-b594-281aa6307121" ownerguid="1053288c-8a5e-5fd8-bfb0-30e735bdb67f">
+<Feature>
+<objsur guid="2d21cf98-5b6b-5fb5-8a68-bc472b5c8a30" t="r" />
+</Feature>
+<Value>
+<objsur guid="9968b435-bf80-5194-9b0c-5ef020ba74ec" t="r" />
+</Value>
+</rt>
+<rt class="LexEntry" guid="35005e97-829f-5cce-8092-0caab08c0088" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<CitationForm>
+<AUni ws="qaa-x-demo">-ol</AUni>
+</CitationForm>
+<HomographNumber val="2" />
+<LexemeForm>
+<objsur guid="93224ed8-131c-5bff-9d71-0f2ed05041a0" t="o" />
+</LexemeForm>
+<MorphoSyntaxAnalyses>
+<objsur guid="d44639e7-a5e5-5492-9e13-470a4ef58989" t="o" />
+</MorphoSyntaxAnalyses>
+<Senses>
+<objsur guid="72e46609-f51e-5d81-95b0-e2e44b3533cb" t="o" />
+</Senses>
+</rt>
+<rt class="MoAffixAllomorph" guid="93224ed8-131c-5bff-9d71-0f2ed05041a0" ownerguid="35005e97-829f-5cce-8092-0caab08c0088">
+<Form>
+<AUni ws="qaa-x-demo">ol</AUni>
+</Form>
+<IsAbstract val="False" />
+<MorphType>
+<objsur guid="d7f713dd-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="MoInflAffMsa" guid="d44639e7-a5e5-5492-9e13-470a4ef58989" ownerguid="35005e97-829f-5cce-8092-0caab08c0088">
+<PartOfSpeech>
+<objsur guid="e1951727-7278-5ef6-9bf6-852902b19bb3" t="r" />
+</PartOfSpeech>
+<Slots>
+<objsur guid="d4c12d1c-bccd-580b-a24c-76abfec6f7fb" t="r" />
+</Slots>
+<InflFeats>
+<objsur guid="1053288c-8a5e-5fd8-bfb0-30e735bdb67f" t="o" />
+</InflFeats>
+</rt>
+<rt class="LexSense" guid="72e46609-f51e-5d81-95b0-e2e44b3533cb" ownerguid="35005e97-829f-5cce-8092-0caab08c0088">
+<Gloss>
+<AUni ws="en">3PL.B</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="d44639e7-a5e5-5492-9e13-470a4ef58989" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
+<rt class="LexEntry" guid="0336ae90-5ee9-519a-827a-4986048f15df" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<CitationForm>
+<AUni ws="qaa-x-demo">-ix</AUni>
+</CitationForm>
+<LexemeForm>
+<objsur guid="9359cadd-c6e5-58a8-8247-25287d61a8e2" t="o" />
+</LexemeForm>
+<MorphoSyntaxAnalyses>
+<objsur guid="41bb717c-a1a3-55aa-9731-8e72ed3a8aec" t="o" />
+</MorphoSyntaxAnalyses>
+<Senses>
+<objsur guid="2c679bd9-17dd-50f4-9af5-acc231fc5a5c" t="o" />
+</Senses>
+</rt>
+<rt class="MoAffixAllomorph" guid="9359cadd-c6e5-58a8-8247-25287d61a8e2" ownerguid="0336ae90-5ee9-519a-827a-4986048f15df">
+<Form>
+<AUni ws="qaa-x-demo">ix</AUni>
+</Form>
+<IsAbstract val="False" />
+<MorphType>
+<objsur guid="d7f713dd-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="MoInflAffMsa" guid="41bb717c-a1a3-55aa-9731-8e72ed3a8aec" ownerguid="0336ae90-5ee9-519a-827a-4986048f15df">
+<PartOfSpeech>
+<objsur guid="e1951727-7278-5ef6-9bf6-852902b19bb3" t="r" />
+</PartOfSpeech>
+<Slots>
+<objsur guid="8f6550c5-ec94-56d7-a489-86eb17efe6e0" t="r" />
+</Slots>
+</rt>
+<rt class="LexSense" guid="2c679bd9-17dd-50f4-9af5-acc231fc5a5c" ownerguid="0336ae90-5ee9-519a-827a-4986048f15df">
+<Gloss>
+<AUni ws="en">MIR</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="41bb717c-a1a3-55aa-9731-8e72ed3a8aec" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
+<rt class="LexEntry" guid="9ab810a4-d12b-5698-ba9c-a0bcbcc9754d" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<CitationForm>
+<AUni ws="qaa-x-demo">-ab</AUni>
+</CitationForm>
+<LexemeForm>
+<objsur guid="c5c3c0be-66c2-55f8-b4fe-0f6b18cb55c7" t="o" />
+</LexemeForm>
+<MorphoSyntaxAnalyses>
+<objsur guid="ef40bbb4-2cbb-59b1-b3db-7752f1613e0d" t="o" />
+</MorphoSyntaxAnalyses>
+<Senses>
+<objsur guid="ea23e33f-5352-5816-8893-b171d4496959" t="o" />
+</Senses>
+</rt>
+<rt class="MoAffixAllomorph" guid="c5c3c0be-66c2-55f8-b4fe-0f6b18cb55c7" ownerguid="9ab810a4-d12b-5698-ba9c-a0bcbcc9754d">
+<Form>
+<AUni ws="qaa-x-demo">ab</AUni>
+</Form>
+<IsAbstract val="False" />
+<MorphType>
+<objsur guid="d7f713dd-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="MoDerivAffMsa" guid="ef40bbb4-2cbb-59b1-b3db-7752f1613e0d" ownerguid="9ab810a4-d12b-5698-ba9c-a0bcbcc9754d">
+<FromPartOfSpeech>
+<objsur guid="e1951727-7278-5ef6-9bf6-852902b19bb3" t="r" />
+</FromPartOfSpeech>
+<ToPartOfSpeech>
+<objsur guid="e1951727-7278-5ef6-9bf6-852902b19bb3" t="r" />
+</ToPartOfSpeech>
+</rt>
+<rt class="LexSense" guid="ea23e33f-5352-5816-8893-b171d4496959" ownerguid="9ab810a4-d12b-5698-ba9c-a0bcbcc9754d">
+<Gloss>
+<AUni ws="en">RECP</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="ef40bbb4-2cbb-59b1-b3db-7752f1613e0d" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
+<rt class="LexEntry" guid="ea9ce6b5-b90e-5cec-a315-e6f9e535e224" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<CitationForm>
+<AUni ws="qaa-x-demo">-ok</AUni>
+</CitationForm>
+<LexemeForm>
+<objsur guid="844df130-f32a-5cd5-9878-39fdf3b78b8f" t="o" />
+</LexemeForm>
+<MorphoSyntaxAnalyses>
+<objsur guid="f5a54399-4766-5fa2-a1ba-d9bfbc9c3989" t="o" />
+</MorphoSyntaxAnalyses>
+<Senses>
+<objsur guid="aae5cfe7-eb25-59ed-ace9-b90734076f8f" t="o" />
+</Senses>
+</rt>
+<rt class="MoAffixAllomorph" guid="844df130-f32a-5cd5-9878-39fdf3b78b8f" ownerguid="ea9ce6b5-b90e-5cec-a315-e6f9e535e224">
+<Form>
+<AUni ws="qaa-x-demo">ok</AUni>
+</Form>
+<IsAbstract val="False" />
+<MorphType>
+<objsur guid="d7f713dd-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="MoDerivAffMsa" guid="f5a54399-4766-5fa2-a1ba-d9bfbc9c3989" ownerguid="ea9ce6b5-b90e-5cec-a315-e6f9e535e224">
+<FromPartOfSpeech>
+<objsur guid="e1951727-7278-5ef6-9bf6-852902b19bb3" t="r" />
+</FromPartOfSpeech>
+<ToPartOfSpeech>
+<objsur guid="e1951727-7278-5ef6-9bf6-852902b19bb3" t="r" />
+</ToPartOfSpeech>
+</rt>
+<rt class="LexSense" guid="aae5cfe7-eb25-59ed-ace9-b90734076f8f" ownerguid="ea9ce6b5-b90e-5cec-a315-e6f9e535e224">
+<Gloss>
+<AUni ws="en">CAUS</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="f5a54399-4766-5fa2-a1ba-d9bfbc9c3989" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
+<rt class="FsFeatStruc" guid="cf086ec0-e038-5d49-897c-e2ab0c0331b4" ownerguid="19c4eb01-78c4-55a5-8ea3-31dc49c02ac7">
+<FeatureSpecs>
+<objsur guid="b05cd4e1-6bf1-5fd2-acd6-7bf863b825fe" t="o" />
+<objsur guid="d6098055-5153-566d-86bd-149dea5aeeba" t="o" />
+</FeatureSpecs>
+</rt>
+<rt class="FsClosedValue" guid="b05cd4e1-6bf1-5fd2-acd6-7bf863b825fe" ownerguid="cf086ec0-e038-5d49-897c-e2ab0c0331b4">
+<Feature>
+<objsur guid="a016684e-63c9-5d88-8d90-d6400f063712" t="r" />
+</Feature>
+<Value>
+<objsur guid="282370cf-19fe-5455-98be-09cc2a551331" t="r" />
+</Value>
+</rt>
+<rt class="FsClosedValue" guid="d6098055-5153-566d-86bd-149dea5aeeba" ownerguid="cf086ec0-e038-5d49-897c-e2ab0c0331b4">
+<Feature>
+<objsur guid="2d21cf98-5b6b-5fb5-8a68-bc472b5c8a30" t="r" />
+</Feature>
+<Value>
+<objsur guid="4e9c3d64-236f-5704-a0ef-6c86d8ee652a" t="r" />
+</Value>
+</rt>
+<rt class="LexEntry" guid="3a87cca8-d7d6-5011-8f0a-a8cd13735ca7" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<CitationForm>
+<AUni ws="qaa-x-demo">-eq</AUni>
+</CitationForm>
+<LexemeForm>
+<objsur guid="56f24e1f-ae04-5caf-9b0d-b332b72eef17" t="o" />
+</LexemeForm>
+<MorphoSyntaxAnalyses>
+<objsur guid="19c4eb01-78c4-55a5-8ea3-31dc49c02ac7" t="o" />
+</MorphoSyntaxAnalyses>
+<Senses>
+<objsur guid="803b2f4a-564b-588e-9ca2-46c13b78500e" t="o" />
+</Senses>
+</rt>
+<rt class="MoAffixAllomorph" guid="56f24e1f-ae04-5caf-9b0d-b332b72eef17" ownerguid="3a87cca8-d7d6-5011-8f0a-a8cd13735ca7">
+<Form>
+<AUni ws="qaa-x-demo">eq</AUni>
+</Form>
+<IsAbstract val="False" />
+<MorphType>
+<objsur guid="d7f713dd-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="MoInflAffMsa" guid="19c4eb01-78c4-55a5-8ea3-31dc49c02ac7" ownerguid="3a87cca8-d7d6-5011-8f0a-a8cd13735ca7">
+<PartOfSpeech>
+<objsur guid="6f36f5e3-b8f1-5972-a77f-35f6e38ade40" t="r" />
+</PartOfSpeech>
+<Slots>
+<objsur guid="73a70d2e-91ec-58bd-945d-0396ad06bfb7" t="r" />
+</Slots>
+<InflFeats>
+<objsur guid="cf086ec0-e038-5d49-897c-e2ab0c0331b4" t="o" />
+</InflFeats>
+</rt>
+<rt class="LexSense" guid="803b2f4a-564b-588e-9ca2-46c13b78500e" ownerguid="3a87cca8-d7d6-5011-8f0a-a8cd13735ca7">
+<Gloss>
+<AUni ws="en">A.SG</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="19c4eb01-78c4-55a5-8ea3-31dc49c02ac7" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
+<rt class="FsFeatStruc" guid="49aadfda-debd-54c4-a3be-5fd5dddbedca" ownerguid="45277a63-2f6a-59dc-8a14-c9b237ec0bd7">
+<FeatureSpecs>
+<objsur guid="7eca7349-f4c4-58c2-bb6b-9dc281662f29" t="o" />
+<objsur guid="ae136437-a7c7-5b29-b75d-7c39a8821f94" t="o" />
+</FeatureSpecs>
+</rt>
+<rt class="FsClosedValue" guid="7eca7349-f4c4-58c2-bb6b-9dc281662f29" ownerguid="49aadfda-debd-54c4-a3be-5fd5dddbedca">
+<Feature>
+<objsur guid="a016684e-63c9-5d88-8d90-d6400f063712" t="r" />
+</Feature>
+<Value>
+<objsur guid="89c34047-7195-56ef-b9fd-2c0d8b2f0c01" t="r" />
+</Value>
+</rt>
+<rt class="FsClosedValue" guid="ae136437-a7c7-5b29-b75d-7c39a8821f94" ownerguid="49aadfda-debd-54c4-a3be-5fd5dddbedca">
+<Feature>
+<objsur guid="2d21cf98-5b6b-5fb5-8a68-bc472b5c8a30" t="r" />
+</Feature>
+<Value>
+<objsur guid="4e9c3d64-236f-5704-a0ef-6c86d8ee652a" t="r" />
+</Value>
+</rt>
+<rt class="LexEntry" guid="2470c263-8ef4-5a01-8d7d-24236b08a1fb" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<CitationForm>
+<AUni ws="qaa-x-demo">-oy</AUni>
+</CitationForm>
+<LexemeForm>
+<objsur guid="3961ecb2-6d2d-5842-99b8-da194e12a7dd" t="o" />
+</LexemeForm>
+<MorphoSyntaxAnalyses>
+<objsur guid="45277a63-2f6a-59dc-8a14-c9b237ec0bd7" t="o" />
+</MorphoSyntaxAnalyses>
+<Senses>
+<objsur guid="53f893ed-a553-560a-a750-c5551458c309" t="o" />
+</Senses>
+</rt>
+<rt class="MoAffixAllomorph" guid="3961ecb2-6d2d-5842-99b8-da194e12a7dd" ownerguid="2470c263-8ef4-5a01-8d7d-24236b08a1fb">
+<Form>
+<AUni ws="qaa-x-demo">oy</AUni>
+</Form>
+<IsAbstract val="False" />
+<MorphType>
+<objsur guid="d7f713dd-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="MoInflAffMsa" guid="45277a63-2f6a-59dc-8a14-c9b237ec0bd7" ownerguid="2470c263-8ef4-5a01-8d7d-24236b08a1fb">
+<PartOfSpeech>
+<objsur guid="6f36f5e3-b8f1-5972-a77f-35f6e38ade40" t="r" />
+</PartOfSpeech>
+<Slots>
+<objsur guid="73a70d2e-91ec-58bd-945d-0396ad06bfb7" t="r" />
+</Slots>
+<InflFeats>
+<objsur guid="49aadfda-debd-54c4-a3be-5fd5dddbedca" t="o" />
+</InflFeats>
+</rt>
+<rt class="LexSense" guid="53f893ed-a553-560a-a750-c5551458c309" ownerguid="2470c263-8ef4-5a01-8d7d-24236b08a1fb">
+<Gloss>
+<AUni ws="en">A.PL</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="45277a63-2f6a-59dc-8a14-c9b237ec0bd7" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
+<rt class="LexEntry" guid="75d1fd9e-039a-5396-b6c2-5f6490b1c8d3" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<CitationForm>
+<AUni ws="qaa-x-demo">vropab</AUni>
+</CitationForm>
+<LexemeForm>
+<objsur guid="773abb6e-83b1-5269-a53d-d71862a3c164" t="o" />
+</LexemeForm>
+<MorphoSyntaxAnalyses>
+<objsur guid="528d2254-9fe6-5964-8c9c-30a4ae2a99a7" t="o" />
+</MorphoSyntaxAnalyses>
+<Senses>
+<objsur guid="e863463e-93d6-515b-b34c-f593186954e7" t="o" />
+</Senses>
+<EntryRefs>
+<objsur guid="0acc6465-bd39-5e37-be9d-f64976d0481e" t="o" />
+</EntryRefs>
+</rt>
+<rt class="MoStemAllomorph" guid="773abb6e-83b1-5269-a53d-d71862a3c164" ownerguid="75d1fd9e-039a-5396-b6c2-5f6490b1c8d3">
+<Form>
+<AUni ws="qaa-x-demo">vropab</AUni>
+</Form>
+<IsAbstract val="True" />
+<MorphType>
+<objsur guid="d7f713e8-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="MoStemMsa" guid="528d2254-9fe6-5964-8c9c-30a4ae2a99a7" ownerguid="75d1fd9e-039a-5396-b6c2-5f6490b1c8d3">
+<PartOfSpeech>
+<objsur guid="e1951727-7278-5ef6-9bf6-852902b19bb3" t="r" />
+</PartOfSpeech>
+</rt>
+<rt class="LexSense" guid="e863463e-93d6-515b-b34c-f593186954e7" ownerguid="75d1fd9e-039a-5396-b6c2-5f6490b1c8d3">
+<Gloss>
+<AUni ws="en">fight</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="528d2254-9fe6-5964-8c9c-30a4ae2a99a7" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
+<rt class="LexEntryRef" guid="0acc6465-bd39-5e37-be9d-f64976d0481e" ownerguid="75d1fd9e-039a-5396-b6c2-5f6490b1c8d3">
+<ComplexEntryTypes>
+<objsur guid="f00771b1-322a-5d27-bb95-1a37b771e5d6" t="r" />
+</ComplexEntryTypes>
+<ComponentLexemes>
+<objsur guid="3b5dee7c-c0be-55f9-a09d-954601fbcb89" t="r" />
+<objsur guid="9ab810a4-d12b-5698-ba9c-a0bcbcc9754d" t="r" />
+</ComponentLexemes>
+<HideMinorEntry val="0" />
+<PrimaryLexemes>
+<objsur guid="3b5dee7c-c0be-55f9-a09d-954601fbcb89" t="r" />
+</PrimaryLexemes>
+<RefType val="1" />
+</rt>
+<rt class="LexEntry" guid="dcf9a687-af2e-5e94-b3ac-2493c9e73cfb" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<CitationForm>
+<AUni ws="qaa-x-demo">klybeq</AUni>
+</CitationForm>
+<LexemeForm>
+<objsur guid="44e7d2fb-4d49-5dab-964e-9b70b2410aa6" t="o" />
+</LexemeForm>
+<MorphoSyntaxAnalyses>
+<objsur guid="eff5c65e-81e3-5de9-a92b-889349f06264" t="o" />
+</MorphoSyntaxAnalyses>
+<Senses>
+<objsur guid="f2388bb6-a041-5bc5-aeb4-4a5341979780" t="o" />
+<objsur guid="5171d001-6984-5a90-acde-3b0c81321d7a" t="o" />
+</Senses>
+<EntryRefs>
+<objsur guid="12640a6e-8952-5578-b187-a2bde1b6adb3" t="o" />
+</EntryRefs>
+</rt>
+<rt class="MoStemAllomorph" guid="44e7d2fb-4d49-5dab-964e-9b70b2410aa6" ownerguid="dcf9a687-af2e-5e94-b3ac-2493c9e73cfb">
+<Form>
+<AUni ws="qaa-x-demo">klybeq</AUni>
+</Form>
+<IsAbstract val="True" />
+<MorphType>
+<objsur guid="d7f713e8-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="MoStemMsa" guid="eff5c65e-81e3-5de9-a92b-889349f06264" ownerguid="dcf9a687-af2e-5e94-b3ac-2493c9e73cfb">
+<PartOfSpeech>
+<objsur guid="6f36f5e3-b8f1-5972-a77f-35f6e38ade40" t="r" />
+</PartOfSpeech>
+</rt>
+<rt class="LexSense" guid="f2388bb6-a041-5bc5-aeb4-4a5341979780" ownerguid="dcf9a687-af2e-5e94-b3ac-2493c9e73cfb">
+<Gloss>
+<AUni ws="en">plank</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="eff5c65e-81e3-5de9-a92b-889349f06264" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
+<rt class="LexSense" guid="5171d001-6984-5a90-acde-3b0c81321d7a" ownerguid="dcf9a687-af2e-5e94-b3ac-2493c9e73cfb">
+<Gloss>
+<AUni ws="en">bench</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="eff5c65e-81e3-5de9-a92b-889349f06264" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
+<rt class="LexEntryRef" guid="12640a6e-8952-5578-b187-a2bde1b6adb3" ownerguid="dcf9a687-af2e-5e94-b3ac-2493c9e73cfb">
+<ComplexEntryTypes>
+<objsur guid="f00771b1-322a-5d27-bb95-1a37b771e5d6" t="r" />
+</ComplexEntryTypes>
+<ComponentLexemes>
+<objsur guid="da09c14d-5c11-5fd1-9b67-0f931bd07cae" t="r" />
+<objsur guid="3a87cca8-d7d6-5011-8f0a-a8cd13735ca7" t="r" />
+</ComponentLexemes>
+<HideMinorEntry val="0" />
+<PrimaryLexemes>
+<objsur guid="da09c14d-5c11-5fd1-9b67-0f931bd07cae" t="r" />
+</PrimaryLexemes>
+<RefType val="1" />
+</rt>
+<rt class="LexEntry" guid="d45f8221-8a4b-5d7b-bb63-bf3325408ef3" ownerguid="83f7293b-80ff-52e6-aa2f-6c06cd6c97a1">
+<CitationForm>
+<AUni ws="qaa-x-demo">klyboy</AUni>
+</CitationForm>
+<LexemeForm>
+<objsur guid="7a815321-f411-5bf4-90d6-3ae5baf0206e" t="o" />
+</LexemeForm>
+<MorphoSyntaxAnalyses>
+<objsur guid="565d30c1-3314-5aa9-997a-8b514dfbdca4" t="o" />
+</MorphoSyntaxAnalyses>
+<Senses>
+<objsur guid="337c0437-6485-547c-8c87-806251e19f90" t="o" />
+</Senses>
+<EntryRefs>
+<objsur guid="41f52d51-5715-5fa5-b5c5-dc319e69ec1a" t="o" />
+</EntryRefs>
+</rt>
+<rt class="MoStemAllomorph" guid="7a815321-f411-5bf4-90d6-3ae5baf0206e" ownerguid="d45f8221-8a4b-5d7b-bb63-bf3325408ef3">
+<Form>
+<AUni ws="qaa-x-demo">klyboy</AUni>
+</Form>
+<IsAbstract val="True" />
+<MorphType>
+<objsur guid="d7f713e8-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="MoStemMsa" guid="565d30c1-3314-5aa9-997a-8b514dfbdca4" ownerguid="d45f8221-8a4b-5d7b-bb63-bf3325408ef3">
+<PartOfSpeech>
+<objsur guid="6f36f5e3-b8f1-5972-a77f-35f6e38ade40" t="r" />
+</PartOfSpeech>
+</rt>
+<rt class="LexSense" guid="337c0437-6485-547c-8c87-806251e19f90" ownerguid="d45f8221-8a4b-5d7b-bb63-bf3325408ef3">
+<Gloss>
+<AUni ws="en">planks</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="565d30c1-3314-5aa9-997a-8b514dfbdca4" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
+<rt class="LexEntryRef" guid="41f52d51-5715-5fa5-b5c5-dc319e69ec1a" ownerguid="d45f8221-8a4b-5d7b-bb63-bf3325408ef3">
+<ComplexEntryTypes>
+<objsur guid="f00771b1-322a-5d27-bb95-1a37b771e5d6" t="r" />
+</ComplexEntryTypes>
+<ComponentLexemes>
+<objsur guid="da09c14d-5c11-5fd1-9b67-0f931bd07cae" t="r" />
+<objsur guid="2470c263-8ef4-5a01-8d7d-24236b08a1fb" t="r" />
+</ComponentLexemes>
+<HideMinorEntry val="0" />
+<PrimaryLexemes>
+<objsur guid="da09c14d-5c11-5fd1-9b67-0f931bd07cae" t="r" />
+</PrimaryLexemes>
+<RefType val="1" />
+</rt>
+</languageproject>

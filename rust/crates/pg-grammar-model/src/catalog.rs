@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use pg_snapshot::MorphType;
+use pg_snapshot::{FeatureStructure, MorphType};
 
 use crate::model::{AllomorphId, Grammar};
 
@@ -65,6 +65,17 @@ pub struct CatalogMsa {
     pub from_part_of_speech: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_part_of_speech: Option<String>,
+    /// The MSA's morphosyntactic features; for a derivational affix, those of its result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub features: Option<FeatureStructure>,
+}
+
+/// One complex-form link of an entry, by FieldWorks' `RefType`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogComplexFormLink {
+    /// Entry or sense ids, in authored order.
+    pub components: Vec<String>,
 }
 
 /// Display-only entry metadata stored in [`CatalogLexicon`].
@@ -84,6 +95,11 @@ pub struct CatalogEntry {
     pub senses: Vec<CatalogSense>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub msas: Vec<CatalogMsa>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub complex_form_links: Vec<CatalogComplexFormLink>,
+    /// The entry's lexeme form is marked abstract, so the parser does not load it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_abstract: bool,
 }
 
 /// Multi-writing-system display-only lexicon catalog carried in `META` and never hashed into `grammarId`.
@@ -98,6 +114,9 @@ pub struct CatalogLexicon {
     pub parts_of_speech: BTreeMap<String, CatalogPos>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub entries: BTreeMap<String, CatalogEntry>,
+    /// Complex-form links were kept, so an entry without any has none; false in packs made before they were.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub links_kept: bool,
 }
 
 /// Picks `preferred` (exact, then ASCII case-insensitive), else the first entry in `map`.

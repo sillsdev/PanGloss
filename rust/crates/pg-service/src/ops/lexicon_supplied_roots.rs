@@ -502,6 +502,7 @@ mod tests {
             default_vernacular_ws: None,
             parts_of_speech,
             entries: BTreeMap::new(),
+            links_kept: false,
         });
         assert_eq!(
             expand_pos_class_ids(&grammar, "cat\u{00e9}gorie"),
