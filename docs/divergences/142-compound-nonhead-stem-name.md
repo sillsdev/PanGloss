@@ -5,9 +5,7 @@ Status: temporary: remove when machine#663 lands (a member's stem name answers t
 
 History: the first version of 142 (#888, the non-head's own features for both directions) shipped in v0.39.17 and was reverted in v0.39.18 (#904) because it lost North Sami genitive-stem first members; this entry replaces it and keeps the number.
 
-Reference-defect rows: `edge-cases/compound-nonhead-stem-name`, `dangilii`, `dagilma`, `tavllupemrama`, `tavlupemraii`, `edge-cases/compound-member-stated-plural`, `edge-cases/compound-member-stated-plural-head-first` (sillsdev/machine#663, #677; LT-22942). Each row is a temporary divergence from hc.dll; delete a case from this line when its row closes.
-
-The suite has no `reference-defect` rows for this fixture. Until the conformance lead adds them (fpc#138 lists the cases), the cargo gate excuses `dangilii` and `dagilma` through `pangloss_expectations` in `rust/tools/oracle-conformance-known-divergences.json`, and `rust/tools/known-conformance-divergences.txt` keeps the fixture ID.
+Reference-defect rows: `edge-cases/compound-nonhead-stem-name`, `dangilii`, `dagilma`, `tavllupemrama`, `tavlupemraii`, `safpul`, `sofpemra`, `burpul`, `birpemra`, `badpemra`, `budpul`, `nadpul`, `nidpemra`, `radpemra`, `radpol`, `ridpemra`, `ridpul`, `rudpul`, `rudpol`, `edge-cases/compound-member-stated-plural`, `edge-cases/compound-member-stated-plural-head-first` (sillsdev/machine#663, #677; LT-22942). Each row is a temporary divergence from hc.dll; delete a case from this line when its row closes. The cargo gate grades these words on the rows' `intended`; the case's README states the rule for each word.
 
 ## What hc.dll does
 
@@ -27,6 +25,19 @@ A root answers to the features of the member it sits in.
 - **Required** (a stem-named allomorph) passes if at least one of its regions is compatible (unifiable) with the member's features. An unstated feature is unknown, and unknown is compatible.
 - **Excluded** (the default allomorph) is ruled out when the member's features lie inside (are subsumed by) another allomorph's region, as hc.dll does for the head.
 - With nothing known about a bare non-head every allomorph passes: this is option E (#928), kept as the nothing-known case. Its blanket waiver is gone; it is not kept beside the rule.
+
+### The re-check against earlier allomorphs (PanGloss#1819)
+
+hc.dll also rejects a root allomorph when an earlier, non-free-fluctuating one of the same entry would be valid in its place (`Allomorph.cs` 133-157). There a stem-named allomorph and the default are never both valid on features, so the two never block each other. For a member that states too little to choose, both pass their own check, so an earlier allomorph blocks a later one only when it passes wherever the later one passes, however the unstated features are filled (decided by the conformance lead, 2026-12-28, as an application of the machine#663 ruling):
+
+| Earlier | Used | The earlier one blocks when |
+|---|---|---|
+| stem-named | no stem name | a region of the earlier one contains the member's features |
+| no stem name | stem-named | never, also where its environment holds |
+| stem-named | stem-named | every region of the used one that is compatible with the member's features, taken together with them, lies inside a region of the earlier one (so the same stem name always blocks) |
+| no stem name | no stem name | as hc.dll does |
+
+The environment, co-occurrence, bound-root and excluded checks of the earlier allomorph still apply. Heads and plain words are as hc.dll. Each row is pinned by `pg-parse/tests/compound_nonhead_stem_name.rs` and by the suite case `edge-cases/compound-nonhead-stem-name`, whose README states the same rule. Pairs in free fluctuation are never compared, as in hc.dll.
 
 The five cases, root TUM with default `tum` and `tim` (region number=pl):
 
@@ -61,7 +72,7 @@ Cost: the grammar must state the form to get one stem. A rule that states nothin
 | `tavlupemraii` (default first member, illative head) | no parse | parses |
 | `tavllupemraii`, `tavlupemrama`, and head-root controls `kormonii` (no parse), `kormoii`, `kormoma` (no parse), `kormonma` | as PanGloss | unchanged |
 
-The fixture states nothing about its members, so these rows are the nothing-known case. Where a rule states the form the answers differ again; `pg-parse/tests/compound_member_features.rs` pins them (invented forms kal, tum, sop).
+The fixture states nothing about its members, so these rows are the nothing-known case. The case's further words, for the re-check below, are tabled in its README. Where a rule states the form the answers differ again; `pg-parse/tests/compound_member_features.rs` pins them (invented forms kal, tum, sop).
 
 ## C# site
 
@@ -69,13 +80,13 @@ The fixture states nothing about its members, so these rows are the nothing-know
 
 ## Rust site
 
-`pg-rules/src/validity.rs`, `stem_name_scope` (picks the features and whether the member reading applies, by morph record: application 0 is the head root, every folded non-head record sits above it), `stem_name_required_for` and `stem_name_gate_reason`; `pg-rules/src/morph.rs`, `synth_compound_subrule` leaves the member's unified features on the consumed non-head. Compile: `pg-grammar/src/compile/compounding.rs` (`side_required_fs`); import: `pg-fwdata/src/extract/morphology.rs` (`compound_side`); export refusal: `hc_xml_export.rs`. A non-head not found in `non_heads()` falls back to the head rule. A guessed root uses the same scope as a real root (#889); it is always a head, so nothing changes for it.
+`pg-rules/src/validity.rs`, `earlier_stem_name_may_block` (the re-check, PanGloss#1819), `stem_name_scope` (picks the features and whether the member reading applies, by morph record: application 0 is the head root, every folded non-head record sits above it), `stem_name_required_for` and `stem_name_gate_reason`; `pg-rules/src/morph.rs`, `synth_compound_subrule` leaves the member's unified features on the consumed non-head. Compile: `pg-grammar/src/compile/compounding.rs` (`side_required_fs`); import: `pg-fwdata/src/extract/morphology.rs` (`compound_side`); export refusal: `hc_xml_export.rs`. A non-head not found in `non_heads()` falls back to the head rule. A guessed root uses the same scope as a real root (#889); it is always a head, so nothing changes for it.
 
 Two edge cases (#889):
 
 - **Guessed root.** hc.dll cannot reach a guessed non-head. `Morpher.ParseWord` guesses only when no word synthesised (`Morpher.cs` 248-262), and `LexicalGuess` clones the analysed word and sets `newWord.RootAllomorph = root` (`Morpher.cs` 593-663): the guess is the head root; any non-head already carries a real lexicon root from analysis. PanGloss's guessed-root branch calls the same `stem_name_scope` as real roots, so it would answer to the member if it were ever reached. `pg-parse/tests/compound_nonhead_stem_name.rs` (`guessed_head_root_keeps_the_whole_word_required_match`) pins the head case. No fixture: the case cannot arise.
 - **One root in two members (X+X).** A non-head is found by the application number its root record carries, never by allomorph id alone; the old id-keyed fallback is gone. Each member answers to its own features. Pinned by `compound_member_features.rs` (`the_same_root_twice_gives_each_member_its_own_stated_form`, analysis and generation).
 
-Pinning tests: `pg-parse/tests/compound_nonhead_stem_name.rs` (the fixture, an sme-shaped oblique first member, and a head entry whose stem names stay enforced) and `pg-parse/tests/compound_member_features.rs` (the five rows, several regions, underspecified and partly overlapping features, two stem names, three members, left- and right-headed, an sme-like per-cell stem set, generation, controls; rows 4 and 5 are ignored until #929).
+Pinning tests: `pg-parse/tests/compound_nonhead_stem_name.rs` (the fixture, an sme-shaped oblique first member, a head entry whose stem names stay enforced, and the re-check entries of #1819) and `pg-parse/tests/compound_member_features.rs` (the five rows, several regions, underspecified and partly overlapping features, two stem names, three members, left- and right-headed, an sme-like per-cell stem set, generation, controls; rows 4 and 5 are ignored until #929).
 
 The fpc pin carries these rows (ce3e1c9), so no test injects fixture entries any more.

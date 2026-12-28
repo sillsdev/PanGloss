@@ -99,3 +99,107 @@ fn guessed_head_root_keeps_the_whole_word_required_match() {
     assert!(n("pddaii") > 0, "pddaii");
     assert_eq!(n("pddama"), 0, "pddama");
 }
+
+/// Invented entries, each with allomorphs whose free fluctuation a conditioned one breaks, so the disjunctive re-check compares them (PanGloss#1819). Stem name snX is second=yes, snY is yes or no; heads PEM (unstated), PUL (yes), POL (no). SAF: `sof` (snX), `sof` / _n, `saf`. BUR: `bur`, `bor` / _n, `bir` (snX). GOD: `bad` (snX, / _p), `bid` (snX), `bud`. NOD: `nad` / _p, `nid` (snX), `nud`. ROD: `rad` (snX), `rod` / _n, `rid` (snY), `rud`.
+const RECHECK: &str = r#"<HermitCrabInput>
+  <Language>
+    <Name>CompoundNonheadStemNameRecheck</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <HeadFeatures><SymbolicFeature id="featSecond"><Name>second</Name><Symbols><Symbol id="symYes">yes</Symbol><Symbol id="symNo">no</Symbol></Symbols></SymbolicFeature></HeadFeatures>
+    <StemNames>
+<StemName id="snX" partsOfSpeech="posN"><Name>second</Name><Regions><Region><AssignedHeadFeatures><FeatureValue feature="featSecond" symbolValues="symYes" /></AssignedHeadFeatures></Region></Regions></StemName>
+<StemName id="snY" partsOfSpeech="posN"><Name>both</Name><Regions><Region><AssignedHeadFeatures><FeatureValue feature="featSecond" symbolValues="symYes" /></AssignedHeadFeatures></Region><Region><AssignedHeadFeatures><FeatureValue feature="featSecond" symbolValues="symNo" /></AssignedHeadFeatures></Region></Regions></StemName></StemNames>
+    <CharacterDefinitionTable id="t1"><Name>Main</Name><SegmentDefinitions>
+<SegmentDefinition id="ca"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cb"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="ce"><Representations><Representation>e</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cf"><Representations><Representation>f</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="ci"><Representations><Representation>i</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cl"><Representations><Representation>l</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cm"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cn"><Representations><Representation>n</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="co"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cp"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cr"><Representations><Representation>r</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cd"><Representations><Representation>d</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cs"><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cu"><Representations><Representation>u</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable>
+    <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="crN">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <CompoundingRule id="crN" headPartsOfSpeech="posN" nonHeadPartsOfSpeech="posN">
+            <Name>NN</Name>
+            <CompoundingSubrules><CompoundingSubrule>
+              <HeadMorphologicalInput><PhoneticSequence id="h"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+              <NonHeadMorphologicalInput><PhoneticSequence id="nh"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="nh" /><CopyFromInput index="h" /></MorphologicalOutput>
+            </CompoundingSubrule></CompoundingSubrules>
+          </CompoundingRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+<LexicalEntry id="eA" partOfSpeech="posN"><Allomorphs><Allomorph id="aS" stemName="snX"><PhoneticShape>sof</PhoneticShape></Allomorph><Allomorph id="aC"><PhoneticShape>sof</PhoneticShape><RequiredEnvironments><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segments><PhoneticShape>n</PhoneticShape></Segments></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></RequiredEnvironments></Allomorph><Allomorph id="aD"><PhoneticShape>saf</PhoneticShape></Allomorph></Allomorphs><MorphemeId>SAF</MorphemeId><Gloss>saf</Gloss></LexicalEntry>
+<LexicalEntry id="eB" partOfSpeech="posN"><Allomorphs><Allomorph id="bD"><PhoneticShape>bur</PhoneticShape></Allomorph><Allomorph id="bC"><PhoneticShape>bor</PhoneticShape><RequiredEnvironments><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segments><PhoneticShape>n</PhoneticShape></Segments></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></RequiredEnvironments></Allomorph><Allomorph id="bS" stemName="snX"><PhoneticShape>bir</PhoneticShape></Allomorph></Allomorphs><MorphemeId>BUR</MorphemeId><Gloss>bur</Gloss></LexicalEntry>
+<LexicalEntry id="eH" partOfSpeech="posN"><Allomorphs><Allomorph id="aH"><PhoneticShape>pem</PhoneticShape></Allomorph></Allomorphs><MorphemeId>PEM</MorphemeId><Gloss>pem</Gloss></LexicalEntry>
+<LexicalEntry id="eK" partOfSpeech="posN"><Allomorphs><Allomorph id="aK"><PhoneticShape>pul</PhoneticShape></Allomorph></Allomorphs><AssignedHeadFeatures><FeatureValue feature="featSecond" symbolValues="symYes" /></AssignedHeadFeatures><MorphemeId>PUL</MorphemeId><Gloss>pul</Gloss></LexicalEntry>
+<LexicalEntry id="god" partOfSpeech="posN"><Allomorphs><Allomorph id="god0" stemName="snX"><PhoneticShape>bad</PhoneticShape><RequiredEnvironments><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segments><PhoneticShape>p</PhoneticShape></Segments></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></RequiredEnvironments></Allomorph><Allomorph id="god1" stemName="snX"><PhoneticShape>bid</PhoneticShape></Allomorph><Allomorph id="god2"><PhoneticShape>bud</PhoneticShape></Allomorph></Allomorphs><MorphemeId>GOD</MorphemeId><Gloss>god</Gloss></LexicalEntry>
+<LexicalEntry id="nod" partOfSpeech="posN"><Allomorphs><Allomorph id="nod0"><PhoneticShape>nad</PhoneticShape><RequiredEnvironments><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segments><PhoneticShape>p</PhoneticShape></Segments></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></RequiredEnvironments></Allomorph><Allomorph id="nod1" stemName="snX"><PhoneticShape>nid</PhoneticShape></Allomorph><Allomorph id="nod2"><PhoneticShape>nud</PhoneticShape></Allomorph></Allomorphs><MorphemeId>NOD</MorphemeId><Gloss>nod</Gloss></LexicalEntry>
+<LexicalEntry id="rod" partOfSpeech="posN"><Allomorphs><Allomorph id="rod0" stemName="snX"><PhoneticShape>rad</PhoneticShape></Allomorph><Allomorph id="rod1"><PhoneticShape>rod</PhoneticShape><RequiredEnvironments><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segments><PhoneticShape>n</PhoneticShape></Segments></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></RequiredEnvironments></Allomorph><Allomorph id="rod2" stemName="snY"><PhoneticShape>rid</PhoneticShape></Allomorph><Allomorph id="rod3"><PhoneticShape>rud</PhoneticShape></Allomorph></Allomorphs><MorphemeId>ROD</MorphemeId><Gloss>rod</Gloss></LexicalEntry>
+<LexicalEntry id="pol" partOfSpeech="posN"><Allomorphs><Allomorph id="pol0"><PhoneticShape>pol</PhoneticShape></Allomorph></Allomorphs><AssignedHeadFeatures><FeatureValue feature="featSecond" symbolValues="symNo" /></AssignedHeadFeatures><MorphemeId>POL</MorphemeId><Gloss>pol</Gloss></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+
+/// The first member is bare, so nothing is known about it: each row is the stem, and whether it parses before each head.
+fn assert_first_member(entry: &str, stems: &[(&str, bool)]) {
+    let grammar = std::sync::Arc::new(load(RECHECK).expect("load grammar"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
+    for &(stem, parses) in stems {
+        for head in ["pem", "pul", "pol"] {
+            let word = format!("{stem}{head}");
+            let expected = if parses {
+                format!("{entry}+{}|{word}", head.to_uppercase())
+            } else {
+                "-".to_string()
+            };
+            assert_eq!(signatures(&morpher, &word), expected, "{word}");
+        }
+    }
+}
+
+#[test]
+fn a_default_listed_after_a_stem_named_allomorph_is_not_blocked_on_unstated_features() {
+    assert_first_member("SAF", &[("saf", true), ("sof", true)]);
+}
+
+#[test]
+fn a_default_listed_before_a_stem_named_allomorph_never_blocks_it() {
+    assert_first_member("BUR", &[("bur", true), ("bir", true)]);
+}
+
+#[test]
+fn an_allomorph_without_a_stem_name_never_blocks_a_stem_named_one_even_where_it_fits() {
+    assert_first_member("NOD", &[("nad", true), ("nid", true), ("nud", false)]);
+}
+
+#[test]
+fn the_same_stem_name_blocks_where_the_earlier_environment_holds() {
+    assert_first_member("GOD", &[("bad", true), ("bid", false), ("bud", true)]);
+}
+
+#[test]
+fn a_stem_name_that_covers_more_is_not_blocked_by_a_narrower_one() {
+    assert_first_member("ROD", &[("rad", true), ("rid", true), ("rud", true)]);
+}
+
+#[test]
+fn a_plain_word_still_needs_the_region_for_a_stem_named_allomorph() {
+    let grammar = std::sync::Arc::new(load(RECHECK).expect("load grammar"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
+    for (word, count) in [("saf", 1), ("sof", 0), ("bur", 1), ("bir", 0)] {
+        assert_eq!(readings(&morpher, word), count, "{word}");
+    }
+}
