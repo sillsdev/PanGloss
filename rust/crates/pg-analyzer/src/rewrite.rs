@@ -306,7 +306,8 @@ fn map_axis(pos: usize, spans: impl Iterator<Item = (usize, usize, usize, usize)
     orig_base + pos.saturating_sub(new_base)
 }
 
-fn is_turkic_locale(locale: Option<&str>) -> bool {
+/// Whether the locale's primary subtag is `tr` or `az`, which case the dotted and dotless I their own way.
+pub fn is_turkic_locale(locale: Option<&str>) -> bool {
     let Some(loc) = locale else {
         return false;
     };

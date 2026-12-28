@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use pg_analyzer::intake::{judge_case_policy, CaseEval, FormOutcome, PreparedToken};
-use pg_analyzer::rewrite::lowercase_for_locale;
+use pg_analyzer::rewrite::{is_turkic_locale, lowercase_for_locale};
 use pg_analyzer::{CaseForm, CasePolicy, CheckStatus, LimitReason, WordCheck, WordChecker};
 use pg_lexicon::Revision;
 use pg_parse::{AnalysisProvenance, ParseOptions, StopReasons, UnsegmentableAt, WordAnalysis};
@@ -495,6 +495,13 @@ pub(crate) struct Judged {
     pub(crate) by: Option<Source>,
 }
 
+/// The casing language without a text policy: the source's, else the session's, and only when it cases I its own way, so that every other language keeps the Unicode rule and a dictionary its own case folding.
+fn default_locale<'a>(session: &'a Session, held_language: Option<&'a str>) -> Option<&'a str> {
+    held_language
+        .or_else(|| session.check_language())
+        .filter(|tag| is_turkic_locale(Some(tag)))
+}
+
 /// Resolves the effective [`CaseEval`] for a language from the active policy snapshot and request policy.
 pub(crate) fn effective_case_eval<'a>(
     session: &'a Session,
@@ -506,7 +513,7 @@ pub(crate) fn effective_case_eval<'a>(
         return CaseEval {
             policy: request_policy.unwrap_or(CasePolicy::WrittenThenLower),
             title_case_only: false,
-            locale: None,
+            locale: default_locale(session, held_language),
         };
     }
     let eff = &policy_snap.effective;
@@ -531,7 +538,7 @@ pub(crate) fn effective_case_eval_for_override<'a>(
         return CaseEval {
             policy: override_policy.unwrap_or(CasePolicy::WrittenThenLower),
             title_case_only: false,
-            locale: None,
+            locale: default_locale(session, held_language),
         };
     }
     let eff = &policy_snap.effective;

@@ -27,7 +27,7 @@ pub use non_word_rules::{
     match_non_word, NonWordEvidence, NonWordMatch, NonWordRuleId, NonWordRules,
 };
 pub use rewrite::{
-    apply_equivalences, is_title_case, lowercase_for_locale, map_sent_to_raw,
+    apply_equivalences, is_title_case, is_turkic_locale, lowercase_for_locale, map_sent_to_raw,
     nfc_decomposed_defect_at, normalize_nfc_with_map, normalize_nfd, EquivalenceReplacement,
     EquivalenceRewrite, EquivalenceRule, PolicyCasePolicy, UnicodeNormalizationPolicy,
 };

@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Invented roots for casing: a dotted and a dotless i, and a near pair. The session's vernacular tag decides the casing. -->
+<HermitCrabInput>
+  <Language>
+    <Name>CasingFixture</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="posV"><Name>v</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <CharacterDefinitionTable id="table1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="c61"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c62"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c64"><Representations><Representation>d</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c69"><Representations><Representation>i</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c6b"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c6d"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c6e"><Representations><Representation>n</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c6f"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c72"><Representations><Representation>r</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c73"><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c74"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c75"><Representations><Representation>u</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c7a"><Representations><Representation>z</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c131"><Representations><Representation>ı</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="table1">
+        <Name>Main</Name>
+        <LexicalEntries>
+          <LexicalEntry id="eImKo" partOfSpeech="posV">
+            <Allomorphs><Allomorph id="aImKo"><PhoneticShape>imko</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>IMKO</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="eIrmo" partOfSpeech="posV">
+            <Allomorphs><Allomorph id="aIrmo"><PhoneticShape>ırmo</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>IRMO</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="eImbakor" partOfSpeech="posV">
+            <Allomorphs><Allomorph id="aImbakor"><PhoneticShape>imbakor</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>IMBAKOR</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="eZonat" partOfSpeech="posV">
+            <Allomorphs><Allomorph id="aZonat"><PhoneticShape>zonat</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>ZONAT</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="eZonad" partOfSpeech="posV">
+            <Allomorphs><Allomorph id="aZonad"><PhoneticShape>zonad</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>ZONAD</MorphemeId>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>

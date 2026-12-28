@@ -5,6 +5,8 @@ mod analysis_generate_stop;
 mod analysis_round_trip;
 #[path = "../build_script_worktree.rs"]
 mod build_script_worktree;
+#[path = "../casing.rs"]
+mod casing;
 #[path = "../check.rs"]
 mod check;
 #[path = "../check_sentence_lid.rs"]
