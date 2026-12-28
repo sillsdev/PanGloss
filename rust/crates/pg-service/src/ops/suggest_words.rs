@@ -6,7 +6,9 @@ use unicode_normalization::UnicodeNormalization;
 use super::suggest::{Suggestion, SuggestionKind};
 use super::suggest_dictionary::classify;
 use crate::bounds::Bounds;
+use crate::candidates;
 use crate::ranking::{CandidateOrigin, CandidateScorer, SignalStore, SuggestFeatures};
+use crate::verdict::casing_locale;
 use crate::Source;
 
 /// The most words one scan looks at (about 0.5 microseconds each, so about 10 ms); only a word within `max_edits` of the request's length counts. The words are taken in a fixed order, the accepted list then the FieldWorks marks, each sorted, so the same request gives the same answer on any machine. A longer list is cut and the answer says `word_list_scan_cut`.
@@ -31,13 +33,13 @@ fn key(s: &Suggestion) -> (u8, u8) {
 }
 
 /// The base letters (plus Indic vowel signs/viramas) of a word in lowercase NFD, into `out`: what `edits` counts over.
-fn base_into(out: &mut Vec<char>, word: &str) {
+fn base_into(out: &mut Vec<char>, word: &str, casing: Option<&str>) {
+    let base = |c: &char| !is_combining_mark(*c) || crate::script::is_indic_mark(*c);
     out.clear();
-    out.extend(
-        word.nfd()
-            .flat_map(char::to_lowercase)
-            .filter(|c| !is_combining_mark(*c) || crate::script::is_indic_mark(*c)),
-    );
+    match casing {
+        Some(_) => out.extend(candidates::lower_nfd(word, casing).chars().filter(base)),
+        None => out.extend(word.nfd().flat_map(char::to_lowercase).filter(base)),
+    }
 }
 
 /// Whether the optimal-string-alignment distance of `a` and `b` is at most `cap`; leaves as soon as every cell of a row is over it. `rows` is scratch space the caller reuses.
@@ -96,8 +98,16 @@ pub(super) fn scan_until(
     let approved = marks.approved(language).map(|w| (w, Source::Fieldworks));
     let accepted = lists.accepted(language).map(|w| (w, Source::Wordlist));
     let nfc_word: String = word.nfc().collect();
-    let (mut wanted, mut theirs) = (Vec::new(), Vec::new());
-    base_into(&mut wanted, word);
+    let casing = casing_locale(bounds.text_policy(), language);
+    let mut theirs = Vec::new();
+    let wanted: Vec<Vec<char>> = candidates::readings(word, casing)
+        .iter()
+        .map(|reading| {
+            let mut letters = Vec::new();
+            base_into(&mut letters, reading, casing);
+            letters
+        })
+        .collect();
     let mut rows: [Vec<usize>; 3] = Default::default();
     let mut found: Vec<Suggestion> = Vec::new();
     let mut looked_at = 0;
@@ -108,19 +118,20 @@ pub(super) fn scan_until(
             return (finish(found), true);
         }
         // Most of a long list is out of reach: decide that on reused buffers, before any allocation. A word outside the length window uses none of the budget.
-        base_into(&mut theirs, form);
-        if theirs.len().abs_diff(wanted.len()) as u64 > max_edits {
+        base_into(&mut theirs, form, casing);
+        if theirs.len().abs_diff(wanted[0].len()) as u64 > max_edits {
             continue;
         }
         if looked_at >= SCAN_WORDS {
             return (finish(found), true);
         }
         looked_at += 1;
-        if form == word || !within(&wanted, &theirs, max_edits as usize, &mut rows) {
+        let near = |letters: &Vec<char>| within(letters, &theirs, max_edits as usize, &mut rows);
+        if form == word || !wanted.iter().any(near) {
             continue;
         }
         let candidate: String = form.nfc().collect();
-        let (kind, edits) = classify(&nfc_word, &candidate);
+        let (kind, edits) = classify(&nfc_word, &candidate, casing);
         if edits as u64 > max_edits || super::check::never_offered(bounds, language, form) {
             continue;
         }
@@ -240,13 +251,13 @@ mod tests {
         for a in words {
             for b in words {
                 let (mut x, mut y) = (Vec::new(), Vec::new());
-                base_into(&mut x, &a.nfd().collect::<String>());
-                base_into(&mut y, &b.nfd().collect::<String>());
+                base_into(&mut x, &a.nfd().collect::<String>(), None);
+                base_into(&mut y, &b.nfd().collect::<String>(), None);
                 for cap in 0..=2 {
                     let edits = if a.is_empty() || b.is_empty() {
                         None
                     } else {
-                        Some(classify(a, b).1)
+                        Some(classify(a, b, None).1)
                     };
                     if let Some(edits) = edits {
                         assert_eq!(
@@ -276,9 +287,9 @@ mod tests {
         let (mut x, mut y) = (Vec::new(), Vec::new());
         for a in &all {
             for b in &all {
-                base_into(&mut x, a);
-                base_into(&mut y, b);
-                let edits = classify(a, b).1;
+                base_into(&mut x, a, None);
+                base_into(&mut y, b, None);
+                let edits = classify(a, b, None).1;
                 for cap in 0..=3 {
                     assert_eq!(
                         within(&x, &y, cap, &mut rows),
@@ -386,9 +397,13 @@ mod tests {
             ("cafe", "caf\u{e9}", SuggestionKind::Diacritic, 0),
         ];
         for (a, b, want_kind, want_edits) in pairs {
-            assert_eq!(classify(a, b), (want_kind, want_edits), "{a:?} -> {b:?}");
-            base_into(&mut x, &a.nfd().collect::<String>());
-            base_into(&mut y, &b.nfd().collect::<String>());
+            assert_eq!(
+                classify(a, b, None),
+                (want_kind, want_edits),
+                "{a:?} -> {b:?}"
+            );
+            base_into(&mut x, &a.nfd().collect::<String>(), None);
+            base_into(&mut y, &b.nfd().collect::<String>(), None);
             for cap in 0..=2 {
                 assert_eq!(
                     within(&x, &y, cap, &mut rows),
@@ -402,10 +417,12 @@ mod tests {
         let one = classify(
             "\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}",
             "\u{0b95}\u{0bb2}\u{0bcd}\u{0bb2}\u{0bbf}",
+            None,
         );
         let two = classify(
             "\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}",
             "\u{0b95}\u{0bc7}\u{0bb2}\u{0bcd}",
+            None,
         );
         let vouched = finish_for_test(vec![
             s("\u{0b95}\u{0bc7}\u{0bb2}\u{0bcd}", two.0, two.1 as u8, list),

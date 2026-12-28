@@ -297,6 +297,7 @@ pub(super) fn key_of(
             .map(|entry| format!("{}:{}", entry.language, entry.source_sha256))
             .chain(bounds.lists().identities())
             .collect(),
+        casing: crate::verdict::casing_locale(bounds.text_policy(), None).map(str::to_string),
     }
 }
 

@@ -1,8 +1,10 @@
 //! Spelling candidates for `suggest`: case, diacritic and edit-1 and edit-2 variants over NFD units; pure string work.
 
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
+use pg_analyzer::rewrite::{is_turkic_locale, lowercase_for_locale, uppercase_for_locale};
 pub(crate) use pg_grammar::letter_edit::{is_mark, units};
 use unicode_normalization::UnicodeNormalization;
 
@@ -39,8 +41,28 @@ impl Candidate {
     }
 }
 
-pub(crate) fn lower_nfd(s: &str) -> String {
-    s.to_lowercase().nfd().collect()
+/// `s` in lowercase NFD by the casing of `locale`; `None` is the Unicode rule.
+pub(crate) fn lower_nfd(s: &str, locale: Option<&str>) -> String {
+    lowercase_for_locale(s, locale).nfd().collect()
+}
+
+/// What the typed `word` may stand for in lowercase NFD: the language's own reading first, then for `tr` and `az`, when they differ, the one where each `I` is an `İ` typed on a keyboard that has no dot for it.
+pub(crate) fn readings(word: &str, locale: Option<&str>) -> Vec<String> {
+    let mut out = vec![lower_nfd(word, locale)];
+    if is_turkic_locale(locale) {
+        let nfd: String = word.nfd().collect();
+        let mut chars = nfd.chars().peekable();
+        let mut dotted = String::with_capacity(nfd.len());
+        while let Some(c) = chars.next() {
+            let plain_capital = c == 'I' && chars.peek() != Some(&'\u{0307}');
+            dotted.push(if plain_capital { 'i' } else { c });
+        }
+        let other = lower_nfd(&dotted, locale);
+        if other != out[0] {
+            out.push(other);
+        }
+    }
+    out
 }
 
 fn base_of(unit: &str) -> char {
@@ -61,6 +83,11 @@ fn bare_chars(unit: &str) -> impl Iterator<Item = char> + '_ {
 /// The most attested-only units an alphabet keeps. Tamil's lexicon attests 21; a script with a virama (Devanagari) needs about 40 consonant-plus-mark units, so 64 keeps every unit of those scripts. Each unit adds about two candidates per letter position to every edit-1 pass, so 64 units cost a ten-letter word about 1,300 candidates, the size of the listed alphabet's own pass; a lexicon of thousands of distinct letters (CJK) is cut to the 64 most frequent.
 pub(crate) const ATTESTED_CAP: usize = 64;
 
+/// `tr` or `az` when `locale` cases I that way.
+fn casing_of(locale: Option<&str>) -> Option<&'static str> {
+    is_turkic_locale(locale).then_some("tr")
+}
+
 /// The letters edits may use: lowercase NFD units, in a fixed order.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Alphabet {
@@ -69,9 +96,28 @@ pub(crate) struct Alphabet {
     /// Where the attested-only units start in `units`.
     attested_from: usize,
     by_base: HashMap<String, Vec<String>>,
+    /// The `tr` or `az` casing the words of this search take; `None` is the Unicode rule.
+    casing: Option<&'static str>,
 }
 
 impl Alphabet {
+    /// The casing a typed word is read with.
+    pub(crate) fn casing(&self) -> Option<&'static str> {
+        self.casing
+    }
+
+    /// These letters, reading typed words with the casing of `locale` when that is `tr` or `az` and the letters' own is not.
+    pub(crate) fn read_with(&self, locale: Option<&str>) -> Cow<'_, Self> {
+        match casing_of(locale) {
+            Some(casing) if self.casing.is_none() => {
+                let mut cased = self.clone();
+                cased.casing = Some(casing);
+                Cow::Owned(cased)
+            }
+            _ => Cow::Borrowed(self),
+        }
+    }
+
     /// The units in their fixed order.
     pub(crate) fn unit_list(&self) -> &[String] {
         &self.units
@@ -93,11 +139,22 @@ impl Alphabet {
         Self::with_attested(entries, std::iter::empty())
     }
 
-    /// The alphabet of `entries` plus the units the grammar's own forms use. A mark the grammar lists on its own (a pulli, a virama) is no letter, so a letter-plus-mark unit enters only when a lexicon or affix form shows it.
+    /// [`Self::cased`] for a language that cases by the Unicode rule.
+    #[cfg(test)]
     pub(crate) fn with_attested<'a>(
         entries: impl IntoIterator<Item = &'a str>,
         forms: impl IntoIterator<Item = &'a str>,
     ) -> Self {
+        Self::cased(None, entries, forms)
+    }
+
+    /// The alphabet of `entries` plus the units the grammar's own forms use, lowercased by the casing of the grammar's language `locale`. A mark the grammar lists on its own (a pulli, a virama) is no letter, so a letter-plus-mark unit enters only when a lexicon or affix form shows it.
+    pub(crate) fn cased<'a>(
+        locale: Option<&str>,
+        entries: impl IntoIterator<Item = &'a str>,
+        forms: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
+        let casing = casing_of(locale);
         let mut seen = HashSet::new();
         let (mut listed, mut attested_only): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
         let mut counts: HashMap<String, usize> = HashMap::new();
@@ -106,7 +163,7 @@ impl Alphabet {
             .map(|e| (e, false))
             .chain(forms.into_iter().map(|f| (f, true)))
         {
-            let lowered = lower_nfd(entry);
+            let lowered = lower_nfd(entry, casing);
             for unit in units(&lowered) {
                 let base = base_of(unit);
                 if is_mark(base)
@@ -145,6 +202,7 @@ impl Alphabet {
             units: all,
             attested_from,
             by_base,
+            casing,
         }
     }
 }
@@ -152,7 +210,8 @@ impl Alphabet {
 /// The case and diacritic candidates of `word`, cheapest first, and whether the cap cut the list.
 pub(crate) fn tier0(word: &str, alphabet: &Alphabet) -> (Vec<Candidate>, bool) {
     let nfd: String = word.nfd().collect();
-    let lower = lower_nfd(&nfd);
+    let readings = readings(&nfd, alphabet.casing);
+    let lower = readings[0].clone();
     let mut seen: HashSet<String> = HashSet::new();
     seen.insert(nfd.clone());
     let mut out: Vec<Candidate> = Vec::new();
@@ -166,52 +225,60 @@ pub(crate) fn tier0(word: &str, alphabet: &Alphabet) -> (Vec<Candidate>, bool) {
             });
         }
     };
-    add(&mut out, lower.clone(), Kind::Case);
+    for reading in &readings {
+        add(&mut out, reading.clone(), Kind::Case);
+    }
     if lower == nfd {
         let mut chars = nfd.chars();
         if let Some(first) = chars.next() {
-            let capital: String = first.to_uppercase().chain(chars).collect();
-            add(&mut out, capital.nfd().collect(), Kind::Case);
+            let capital = uppercase_for_locale(first.encode_utf8(&mut [0; 4]), alphabet.casing);
+            add(
+                &mut out,
+                capital.chars().chain(chars).nfd().collect(),
+                Kind::Case,
+            );
         }
     }
-    let row = units(&lower);
-    let bares: Vec<String> = row.iter().map(|u| strip(u)).collect();
-    add(&mut out, bares.concat(), Kind::Diacritic);
-    let variants: Vec<Vec<&str>> = row
-        .iter()
-        .zip(&bares)
-        .map(|(unit, bare)| {
-            let mut v: Vec<&str> = Vec::new();
-            if bare != unit {
-                v.push(bare);
-            }
-            for other in alphabet.by_base.get(bare).into_iter().flatten() {
-                if other != unit && !v.contains(&other.as_str()) {
-                    v.push(other);
-                }
-            }
-            v
-        })
-        .collect();
     let mut capped = false;
-    'sizes: for changed in 1..=row.len() {
-        let mut chosen: Vec<(usize, &str)> = Vec::new();
-        if !combine(&row, &variants, 0, changed, &mut chosen, &mut |picked| {
-            let mut w = String::new();
-            for (i, unit) in row.iter().enumerate() {
-                match picked.iter().find(|(at, _)| *at == i) {
-                    Some((_, v)) => w.push_str(v),
-                    None => w.push_str(unit),
+    for reading in &readings {
+        let row = units(reading);
+        let bares: Vec<String> = row.iter().map(|u| strip(u)).collect();
+        add(&mut out, bares.concat(), Kind::Diacritic);
+        let variants: Vec<Vec<&str>> = row
+            .iter()
+            .zip(&bares)
+            .map(|(unit, bare)| {
+                let mut v: Vec<&str> = Vec::new();
+                if bare != unit {
+                    v.push(bare);
                 }
+                for other in alphabet.by_base.get(bare).into_iter().flatten() {
+                    if other != unit && !v.contains(&other.as_str()) {
+                        v.push(other);
+                    }
+                }
+                v
+            })
+            .collect();
+        'sizes: for changed in 1..=row.len() {
+            let mut chosen: Vec<(usize, &str)> = Vec::new();
+            if !combine(&row, &variants, 0, changed, &mut chosen, &mut |picked| {
+                let mut w = String::new();
+                for (i, unit) in row.iter().enumerate() {
+                    match picked.iter().find(|(at, _)| *at == i) {
+                        Some((_, v)) => w.push_str(v),
+                        None => w.push_str(unit),
+                    }
+                }
+                if out.len() >= DIACRITIC_CAP {
+                    return false;
+                }
+                add(&mut out, w, Kind::Diacritic);
+                true
+            }) {
+                capped = true;
+                break 'sizes;
             }
-            if out.len() >= DIACRITIC_CAP {
-                return false;
-            }
-            add(&mut out, w, Kind::Diacritic);
-            true
-        }) {
-            capped = true;
-            break 'sizes;
         }
     }
     (out, capped)
@@ -389,18 +456,18 @@ pub(crate) fn costed_edit1(
     max_cost: Option<u64>,
 ) -> CostedEdit1 {
     let over = |cost: u64| max_cost.is_some_and(|m| cost > m);
-    let lower = lower_nfd(word);
-    let row = units(&lower);
     let mut one: HashMap<String, u64> = HashMap::new();
     let mut generated = 0u64;
-    edit1_with(&row, alphabet, &mut |w, op| {
-        generated += 1;
-        if !seen.contains(&w) {
-            let cost = table.cost(op);
-            let best = one.entry(w).or_insert(cost);
-            *best = (*best).min(cost);
-        }
-    });
+    for reading in readings(word, alphabet.casing) {
+        edit1_with(&units(&reading), alphabet, &mut |w, op| {
+            generated += 1;
+            if !seen.contains(&w) {
+                let cost = table.cost(op);
+                let best = one.entry(w).or_insert(cost);
+                *best = (*best).min(cost);
+            }
+        });
+    }
     let max_one_cost = one.values().copied().max().unwrap_or(0);
     let mut parents: Vec<(String, u64)> = one
         .iter()
@@ -798,12 +865,12 @@ pub(crate) const MAX_COSTED_CANDIDATES: usize = 250_000;
 
 /// The edit-1 candidates of `word`, deduplicated against `seen` (which gains them), in generation order.
 pub(crate) fn tier1(word: &str, alphabet: &Alphabet, seen: &mut HashSet<String>) -> Vec<String> {
-    let lower = lower_nfd(word);
-    let row = units(&lower);
-    edit1(&row, alphabet)
-        .into_iter()
-        .filter(|w| seen.insert(w.clone()))
-        .collect()
+    let mut out = Vec::new();
+    for reading in readings(word, alphabet.casing) {
+        let words = edit1(&units(&reading), alphabet);
+        out.extend(words.into_iter().filter(|w| seen.insert(w.clone())));
+    }
+    out
 }
 
 /// Edit 1 of each edit-1 candidate, deduplicated, produced one parent at a time.

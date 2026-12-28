@@ -267,7 +267,13 @@ pub(super) fn find_near_misses(
     };
     ctx.check_stop()?;
 
-    let alphabet = session.alphabet_of(0);
+    let alphabet = session
+        .alphabet_of(0)
+        .read_with(crate::verdict::casing_locale(
+            ctx.verdicts.bounds.text_policy(),
+            primary_lang,
+        ));
+    let alphabet = alphabet.as_ref();
     if search_word_nfd.nfc().count() > MAX_WORD_CHARS {
         return Ok(Vec::new());
     }

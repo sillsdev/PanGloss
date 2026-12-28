@@ -8,10 +8,11 @@ use std::collections::HashSet;
 use std::iter::Peekable;
 use std::sync::Arc;
 
+use pg_analyzer::intake::CaseEval;
 use unicode_normalization::UnicodeNormalization;
 use web_time::{Duration, Instant};
 
-use super::check::{judge, Verdicts};
+use super::check::Verdicts;
 use super::suggest_screen::screen_state_of;
 use super::{suggest_dictionary, suggest_words};
 use crate::bounds::Bounds;
@@ -25,7 +26,9 @@ use crate::ranking::{
 };
 use crate::session::{Session, SpellingSource};
 use crate::suggest_weights::{SuggestWeights, Weights};
-use crate::verdict::Status;
+use crate::verdict::{
+    casing_locale, judge_marked_with_case_eval, judge_with_case_eval_bounded, Status,
+};
 use crate::{ScriptChange, Source, StopReason};
 
 pub use super::suggest_screen::ScreenState;
@@ -580,23 +583,24 @@ fn search_language(
     let mut verdicts = Verdicts::new(session, &first);
     // A person's FieldWorks mark decides as `check` does: approved needs no fix, rejected gets fixes even if it parses.
     let nfd_word: String = request.word.nfd().collect();
-    let decided = super::check::judge_marked(
+    let case_eval = CaseEval {
+        policy: super::check::CasePolicy::WrittenThenLower,
+        title_case_only: false,
+        locale: casing_locale(bounds.text_policy(), language.as_deref()),
+    };
+    let decided = judge_marked_with_case_eval(
         bounds.marks(),
         &verdicts.lists,
         language.as_deref(),
         &mut HashSet::new(),
         &nfd_word,
-        super::check::CasePolicy::WrittenThenLower,
+        case_eval,
     );
     let status = decided.as_ref().map_or_else(
         || {
-            judge(
-                &mut verdicts,
-                slot_idx,
-                &request.word,
-                super::check::CasePolicy::WrittenThenLower,
-            )
-            .status
+            let bounds = verdicts.bounds;
+            judge_with_case_eval_bounded(&mut verdicts, slot_idx, &request.word, case_eval, bounds)
+                .status
         },
         |judged| judged.status,
     );
@@ -627,7 +631,8 @@ fn search_language(
             return group(search, status);
         }
     }
-    let alphabet = session.alphabet_of(slot_idx);
+    let alphabet = session.alphabet_of(slot_idx).read_with(case_eval.locale);
+    let alphabet = alphabet.as_ref();
     let (tier0, capped) = candidates::tier0(&word, alphabet);
     if capped {
         search.note("diacritic_variants_capped".to_string());

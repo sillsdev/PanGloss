@@ -35,6 +35,8 @@ pub struct SuggestKey {
     /// The identity of the weights that ranked the answer (`suggest_weights::Weights::identity`).
     pub weights: String,
     pub marks: Vec<String>,
+    /// The `tr` or `az` casing the text policy chose, which a `textPolicy` edit can change.
+    pub casing: Option<String>,
 }
 
 /// The answers of one session, for one lexicon revision at a time.
@@ -124,6 +126,7 @@ mod tests {
 
     fn key(word: &str) -> SuggestKey {
         SuggestKey {
+            casing: None,
             grammar_id: "g".into(),
             config_hash: "c".into(),
             revision: Revision::initial(),

@@ -1,5 +1,6 @@
 //! `suggest` for a pack-backed language: the pack's own candidates, never the grammar generator (serve-protocol.md, "Dictionary languages").
 
+use pg_analyzer::intake::CaseEval;
 use pg_analyzer::DictionaryPack;
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
@@ -8,16 +9,18 @@ use std::collections::HashSet;
 
 use web_time::{Duration, Instant};
 
-use super::check::{judge_dictionary, CasePolicy};
+use super::check::CasePolicy;
 use super::suggest::{
     finished_status, SuggestGroup, SuggestRequest, SuggestStatus, Suggestion, SuggestionKind,
     DEFAULT_SUGGESTIONS, MAX_EDITS,
 };
 use super::suggest_words;
 use crate::bounds::Bounds;
+use crate::candidates;
 use crate::cost_table::UNIT;
 use crate::envelope::{ErrorBody, ErrorCode};
 use crate::ranking::{CandidateScorer, SignalStore};
+use crate::verdict::{casing_locale, judge_dictionary_with_case_eval, judge_marked_with_case_eval};
 use crate::{Source, StopReason};
 
 /// What the pack's search came to, before the group is made.
@@ -29,10 +32,10 @@ pub(super) struct Found {
     pub(super) more_after_full: bool,
 }
 
-/// The word in lowercase NFD with its non-Indic combining marks removed: what `edits` counts over.
-fn base_letters(word: &str) -> Vec<char> {
-    word.to_lowercase()
-        .nfd()
+/// A lowercase NFD word with its non-Indic combining marks removed: what `edits` counts over.
+fn base_letters(lower: &str) -> Vec<char> {
+    lower
+        .chars()
         .filter(|c| !is_combining_mark(*c) || crate::script::is_indic_mark(*c))
         .collect()
 }
@@ -61,18 +64,28 @@ fn distance(a: &[char], b: &[char]) -> usize {
     rows[a.len()][b.len()]
 }
 
-/// A candidate's kind and edits: `case` or `diacritic` cost 0, anything else is an `edit` over base letters.
-pub(super) fn classify(word: &str, candidate: &str) -> (SuggestionKind, usize) {
-    let (from, to) = (base_letters(word), base_letters(candidate));
-    if from == to {
-        let kind = if word.to_lowercase().nfd().eq(candidate.to_lowercase().nfd()) {
-            SuggestionKind::Case
-        } else {
-            SuggestionKind::Diacritic
-        };
-        return (kind, 0);
-    }
-    (SuggestionKind::Edit, distance(&from, &to))
+/// A candidate's kind and edits: `case` or `diacritic` cost 0, anything else is an `edit` over base letters. Both are read with `casing`, and `word` as the nearest of its readings.
+pub(super) fn classify(
+    word: &str,
+    candidate: &str,
+    casing: Option<&str>,
+) -> (SuggestionKind, usize) {
+    let lower = candidates::lower_nfd(candidate, casing);
+    let to = base_letters(&lower);
+    candidates::readings(word, casing)
+        .iter()
+        .map(|reading| {
+            let from = base_letters(reading);
+            if from != to {
+                (SuggestionKind::Edit, distance(&from, &to))
+            } else if *reading == lower {
+                (SuggestionKind::Case, 0)
+            } else {
+                (SuggestionKind::Diacritic, 0)
+            }
+        })
+        .min_by_key(|(kind, edits)| (*edits, *kind != SuggestionKind::Case))
+        .expect("a word has a reading")
 }
 
 /// Word-break candidates (whitespace) after every single word, otherwise the pack's order (helix-editor/spellbook#21).
@@ -82,7 +95,13 @@ fn demote_word_breaks<T>(mut items: Vec<T>, text: impl Fn(&T) -> &str) -> Vec<T>
 }
 
 /// The pack's corrections for `word` (NFC), within `cap` edits, word breaks last, at most `max` of them, or `None` when the pack cannot take a word of that length.
-pub(super) fn search(pack: &DictionaryPack, word: &str, cap: u64, max: usize) -> Option<Found> {
+pub(super) fn search(
+    pack: &DictionaryPack,
+    word: &str,
+    cap: u64,
+    max: usize,
+    casing: Option<&str>,
+) -> Option<Found> {
     let raw = pack.suggest_words(word, super::suggest::MAX_WORD_CHARS)?;
     let mut seen = std::collections::HashSet::new();
     let mut kept: Vec<Suggestion> = Vec::new();
@@ -91,7 +110,7 @@ pub(super) fn search(pack: &DictionaryPack, word: &str, cap: u64, max: usize) ->
         if candidate == word || !seen.insert(candidate.clone()) {
             continue;
         }
-        let (kind, edits) = classify(word, &candidate);
+        let (kind, edits) = classify(word, &candidate, casing);
         if edits as u64 > cap {
             continue;
         }
@@ -160,16 +179,22 @@ pub(super) fn search_dictionary(
         };
     // A person's mark decides as `check` does: approved needs no fix, rejected gets fixes even if the pack accepts it.
     let nfd_word: String = request.word.nfd().collect();
-    let decided = super::check::judge_marked(
+    let casing = casing_locale(bounds.text_policy(), Some(&language));
+    let case_eval = CaseEval {
+        policy: CasePolicy::WrittenThenLower,
+        title_case_only: false,
+        locale: casing,
+    };
+    let decided = judge_marked_with_case_eval(
         bounds.marks(),
         bounds.lists(),
         Some(&language),
         &mut HashSet::new(),
         &nfd_word,
-        CasePolicy::WrittenThenLower,
+        case_eval,
     );
     let status = decided.as_ref().map_or_else(
-        || judge_dictionary(pack, &word, CasePolicy::WrittenThenLower).status,
+        || judge_dictionary_with_case_eval(pack, &word, case_eval).status,
         |judged| judged.status,
     );
     if let Some(finished) = finished_status(status) {
@@ -190,7 +215,7 @@ pub(super) fn search_dictionary(
     if stop.is_some() {
         return Ok(group(SuggestStatus::None, Vec::new(), stop, Vec::new(), 0));
     }
-    let Some(found) = search(pack, &word, cap, max) else {
+    let Some(found) = search(pack, &word, cap, max, casing) else {
         return Err(ErrorBody::new(
             ErrorCode::Internal,
             format!(
@@ -252,20 +277,23 @@ mod tests {
 
     #[test]
     fn classify_names_case_diacritic_and_edit() {
-        assert_eq!(classify("paris", "Paris"), (SuggestionKind::Case, 0));
+        assert_eq!(classify("paris", "Paris", None), (SuggestionKind::Case, 0));
         assert_eq!(
-            classify("cafe", "caf\u{e9}"),
+            classify("cafe", "caf\u{e9}", None),
             (SuggestionKind::Diacritic, 0)
         );
         assert_eq!(
-            classify("cafe", "Caf\u{e9}"),
+            classify("cafe", "Caf\u{e9}", None),
             (SuggestionKind::Diacritic, 0)
         );
-        assert_eq!(classify("teh", "the"), (SuggestionKind::Edit, 1));
-        assert_eq!(classify("cat", "cart"), (SuggestionKind::Edit, 1));
-        assert_eq!(classify("abc", "xyz"), (SuggestionKind::Edit, 3));
+        assert_eq!(classify("teh", "the", None), (SuggestionKind::Edit, 1));
+        assert_eq!(classify("cat", "cart", None), (SuggestionKind::Edit, 1));
+        assert_eq!(classify("abc", "xyz", None), (SuggestionKind::Edit, 3));
         // A word break is an inserted space.
-        assert_eq!(classify("aabora", "a abora"), (SuggestionKind::Edit, 1));
+        assert_eq!(
+            classify("aabora", "a abora", None),
+            (SuggestionKind::Edit, 1)
+        );
     }
 
     #[test]
@@ -274,10 +302,12 @@ mod tests {
         let two = classify(
             "\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}",
             "\u{0b95}\u{0bc7}\u{0bb2}\u{0bcd}",
+            None,
         );
         let one = classify(
             "\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}",
             "\u{0b95}\u{0bb2}\u{0bcd}\u{0bb2}\u{0bbf}",
+            None,
         );
         assert_eq!(two, (SuggestionKind::Edit, 2));
         assert_eq!(one, (SuggestionKind::Edit, 1));
@@ -286,26 +316,27 @@ mod tests {
         assert_eq!(
             classify(
                 "\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}",
-                "\u{0b95}\u{0bb2}\u{0bbf}"
+                "\u{0b95}\u{0bb2}\u{0bbf}",
+                None
             ),
             (SuggestionKind::Edit, 1)
         );
         assert_eq!(
-            classify("\u{0b95}\u{0bb2}\u{0bbf}", "\u{0b95}\u{0bb2}\u{0bc0}"),
+            classify("\u{0b95}\u{0bb2}\u{0bbf}", "\u{0b95}\u{0bb2}\u{0bc0}", None),
             (SuggestionKind::Edit, 1)
         );
         // Other Indic scripts: Devanagari (1-char vowel sign) and Kannada (`\u{0cc7}` decomposes in NFD to `\u{0cc6}\u{0cd5}`).
         assert_eq!(
-            classify("\u{0915}\u{093f}", "\u{0915}\u{0940}"),
+            classify("\u{0915}\u{093f}", "\u{0915}\u{0940}", None),
             (SuggestionKind::Edit, 1)
         );
         assert_eq!(
-            classify("\u{0c95}\u{0cbf}", "\u{0c95}\u{0cc7}"),
+            classify("\u{0c95}\u{0cbf}", "\u{0c95}\u{0cc7}", None),
             (SuggestionKind::Edit, 2)
         );
         // Latin combining diacritic stays zero-cost diacritic.
         assert_eq!(
-            classify("cafe", "caf\u{e9}"),
+            classify("cafe", "caf\u{e9}", None),
             (SuggestionKind::Diacritic, 0)
         );
     }

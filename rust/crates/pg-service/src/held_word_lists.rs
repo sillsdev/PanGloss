@@ -94,16 +94,6 @@ impl HeldWordLists {
     }
 
     /// What the lists of `language` say about NFD `word`, and whether the lowercase form (asked when `lower_too`) was the one found. Ignored outranks accepted when the two forms are listed differently.
-    pub(crate) fn lookup(
-        &self,
-        language: Option<&str>,
-        word: &str,
-        lower_too: bool,
-    ) -> Option<(Listed, bool)> {
-        self.lookup_with_locale(language, word, lower_too, None)
-    }
-
-    /// Locale-aware variant of `lookup`.
     pub(crate) fn lookup_with_locale(
         &self,
         language: Option<&str>,

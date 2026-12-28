@@ -137,7 +137,7 @@ fn ball_survivors_equal_candidate_at_a_time_on_a_real_grammar() {
             continue;
         };
         let got: BTreeSet<String> = found.words.iter().cloned().collect();
-        let mut all: BTreeSet<String> = BTreeSet::from([lower_nfd(&miss)]);
+        let mut all: BTreeSet<String> = BTreeSet::from([lower_nfd(&miss, None)]);
         for _ in 0..k {
             let more: Vec<String> = all
                 .iter()

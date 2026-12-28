@@ -343,6 +343,14 @@ pub fn lowercase_for_locale(text: &str, locale: Option<&str>) -> String {
     out
 }
 
+/// Uppercases `text`; for `tr` and `az`, `i` becomes `İ`.
+pub fn uppercase_for_locale(text: &str, locale: Option<&str>) -> String {
+    if !is_turkic_locale(locale) {
+        return text.to_uppercase();
+    }
+    text.replace('i', "\u{0130}").to_uppercase()
+}
+
 /// Whether `text` is title-cased: first letter is uppercase and no subsequent scalar is uppercase.
 pub fn is_title_case(text: &str) -> bool {
     let mut chars = text.chars();

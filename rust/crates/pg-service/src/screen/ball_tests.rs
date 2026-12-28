@@ -48,7 +48,7 @@ fn alphabet_with<'a>(g: &'a Grammar, attested: impl IntoIterator<Item = &'a str>
 
 /// Every candidate of the ball by the string generator, `edit1` applied `k` times, without the empty word.
 fn generated(word: &str, k: u8, alphabet: &Alphabet) -> BTreeSet<String> {
-    let mut all: BTreeSet<String> = BTreeSet::from([lower_nfd(word)]);
+    let mut all: BTreeSet<String> = BTreeSet::from([lower_nfd(word, None)]);
     for _ in 0..k {
         let more: Vec<String> = all
             .iter()
