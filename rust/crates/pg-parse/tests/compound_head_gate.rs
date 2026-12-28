@@ -582,3 +582,149 @@ fn collecting_summaries_of_turned_down_splits_changes_nothing_else() {
         );
     }
 }
+
+/// An added stem spelled `spelling`, with the head feature when `head` says so.
+fn added(g: &Grammar, spelling: &str, head: bool) -> SuppliedRoot {
+    let like = g
+        .entries
+        .iter()
+        .find(|e| !e.mpr.is_empty())
+        .expect("a head");
+    SuppliedRoot {
+        entry_id: format!("added-{spelling}"),
+        realization_id: format!("added-{spelling}:0"),
+        lexical_spelling: spelling.into(),
+        gloss: String::new(),
+        syn_fs: g.fs_interner.get(like.syn_fs).clone(),
+        mpr: if head {
+            like.mpr.clone()
+        } else {
+            MprSet::EMPTY
+        },
+        stratum: StratumId(0),
+        authority: RootAuthority::Supplied,
+    }
+}
+
+/// `plain(true)`: the rules `s`, `t` and a head-last compound over `ba`, `ki`, `k` and the head `du`.
+fn session() -> Morpher {
+    config(true).build(Arc::new(load(&plain(true))))
+}
+
+fn with_stems(base: &Morpher, gate: bool, stems: &[(&str, bool)]) -> Morpher {
+    let g = base.grammar();
+    let roots = stems.iter().map(|&(s, head)| added(g, s, head)).collect();
+    let overlay = Arc::new(SuppliedRootOverlay::build(g, roots).expect("overlay"));
+    config(gate).build_with_overlay_sharing(base, overlay)
+}
+
+#[test]
+fn added_stems_keep_every_reading_with_the_gate_on() {
+    let base = session();
+    let stems = [("zu", true), ("mo", false)];
+    let (on, off) = (
+        with_stems(&base, true, &stems),
+        with_stems(&base, false, &stems),
+    );
+    let words = [
+        ("bazu", true),
+        ("zu", true),
+        ("zus", true),
+        ("bazus", true),
+        ("zudu", true),
+        ("modu", true),
+        ("momo", false),
+        ("bamo", false),
+        ("bamos", false),
+        ("zumo", false),
+    ];
+    for (word, read) in words {
+        let want = readings(&off.parse_word(word));
+        assert_eq!(!want.is_empty(), read, "{word}");
+        assert_eq!(readings(&on.parse_word(word)), want, "{word}");
+    }
+}
+
+#[test]
+fn the_gate_stays_on_with_added_stems() {
+    let base = session();
+    let (on, off) = (
+        with_stems(&base, true, &[("zu", true)]),
+        with_stems(&base, false, &[("zu", true)]),
+    );
+    let partial = ParseOptions {
+        partials: 3,
+        ..ParseOptions::default()
+    };
+    let turned_down = on.parse_word_opts("baki", &partial).partials;
+    assert!(turned_down
+        .iter()
+        .any(|p| p.failure_kind == "compound-head"));
+    // A parser with added stems does without some other shortcuts, so compare what the stem adds with the gate on and off.
+    let plain_off = config(false).build(Arc::new(load(&plain(true))));
+    for word in ["bakist", "bakibakist", "kikikis"] {
+        let (none, one) = (steps(&base, word), steps(&on, word));
+        let gate_off = (steps(&plain_off, word), steps(&off, word));
+        assert!(one < gate_off.1, "{word}: {one}");
+        assert!(
+            one - none <= gate_off.1 - gate_off.0,
+            "{word}: {one} {none} {gate_off:?}"
+        );
+    }
+}
+
+/// `n` distinct stems of two to four letters, none holding `u`, so none of them is a head of the fixture.
+fn many(n: usize) -> Vec<String> {
+    let letters: Vec<char> = "abdhikmnopstz".chars().collect();
+    let spell = |mut i: usize, len: usize| {
+        let mut s = String::new();
+        for _ in 0..len {
+            s.push(letters[i % letters.len()]);
+            i /= letters.len();
+        }
+        s
+    };
+    let short = (2..=4).flat_map(|len| (0..letters.len().pow(len as u32)).map(move |i| (i, len)));
+    short.map(|(i, len)| spell(i, len)).take(n).collect()
+}
+
+#[test]
+fn a_long_list_of_added_stems_costs_each_split_no_more_than_a_short_one() {
+    let base = session();
+    for head in [false, true] {
+        let long = many(3000);
+        let stems: Vec<(&str, bool)> = long.iter().map(|s| (s.as_str(), head)).collect();
+        let (on, off) = (
+            with_stems(&base, true, &stems),
+            with_stems(&base, false, &stems),
+        );
+        // Both lists hold every stem that can start these words; the longer one only adds others.
+        let short = with_stems(&base, true, &stems[..400]);
+        for word in ["bazu", "bakist", "kikikis"] {
+            assert_eq!(
+                readings(&on.parse_word(word)),
+                readings(&off.parse_word(word)),
+                "{word} head={head}"
+            );
+            let (some, all) = (steps(&short, word), steps(&on, word));
+            assert!(all < some * 2, "{word} head={head}: {all} against {some}");
+        }
+    }
+}
+
+#[test]
+fn a_session_that_adds_changes_and_removes_a_stem_is_answered_each_time() {
+    let base = session();
+    let sessions: [(&[(&str, bool)], bool); 4] = [
+        (&[], false),
+        (&[("zu", true)], true),
+        (&[("zu", false)], false),
+        (&[("mo", true)], false),
+    ];
+    for (stems, read) in sessions {
+        let [on, off] = [true, false].map(|gate| with_stems(&base, gate, stems));
+        let want = readings(&off.parse_word("bazus"));
+        assert_eq!(!want.is_empty(), read, "{stems:?}");
+        assert_eq!(readings(&on.parse_word("bazus")), want, "{stems:?}");
+    }
+}

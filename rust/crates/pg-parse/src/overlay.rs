@@ -56,6 +56,8 @@ struct OverlayTrie {
 pub struct SuppliedRootOverlay {
     tries: Vec<OverlayTrie>,
     has_roots: Vec<bool>,
+    /// Per stratum, every exception feature any of its supplied roots has.
+    mprs: Vec<MprSet>,
     suppressed_official: BTreeSet<String>,
     wildcards: Wildcards,
 }
@@ -107,6 +109,7 @@ impl SuppliedRootOverlay {
                 })
                 .collect(),
             has_roots: vec![false; grammar.strata.len()],
+            mprs: vec![MprSet::EMPTY; grammar.strata.len()],
             suppressed_official: BTreeSet::new(),
             wildcards: Wildcards::default(),
         }
@@ -176,6 +179,7 @@ impl SuppliedRootOverlay {
                     .suppressed_official
                     .insert(official_entry_id.clone());
             }
+            overlay.mprs[stratum] = overlay.mprs[stratum].union(&root.mpr);
             overlay.tries[stratum].insert(grammar, &shape, root.to_data());
             overlay.has_roots[stratum] = true;
         }
@@ -241,6 +245,22 @@ impl SuppliedRootOverlay {
         self.tries[stratum.0 as usize].search(grammar, query)
     }
 
+    /// Whether a supplied root with a `head` feature is found by the lookup of some left edge of `query` in `stratum`, or `None`
+    /// when the work budget ran out. The walk follows `query` down one trie, however many roots there are.
+    pub(crate) fn has_root_at_edge(
+        &self,
+        grammar: &Grammar,
+        stratum: StratumId,
+        query: &Shape,
+        head: &MprSet,
+    ) -> Option<bool> {
+        let at = stratum.0 as usize;
+        if !self.mprs.get(at).is_some_and(|mpr| mpr.overlaps(head)) {
+            return Some(false);
+        }
+        self.tries[at].has_root_at_edge(grammar, query, |root| root.mpr.overlaps(head))
+    }
+
     pub fn node_count(&self, stratum: StratumId) -> usize {
         self.tries[stratum.0 as usize].nodes.len()
     }
@@ -274,6 +294,46 @@ impl OverlayTrie {
     }
 
     fn search(&self, grammar: &Grammar, query: &Shape) -> Vec<SuppliedRootData> {
+        let Some(active) = self.walk(grammar, query, |_| false) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for node in active {
+            for root in &self.nodes[node].accepts {
+                if !pg_fst::work::consume() {
+                    return Vec::new();
+                }
+                out.push(root.clone());
+            }
+        }
+        out
+    }
+
+    fn has_root_at_edge(
+        &self,
+        grammar: &Grammar,
+        query: &Shape,
+        mut fits: impl FnMut(&SuppliedRootData) -> bool,
+    ) -> Option<bool> {
+        let mut found = false;
+        self.walk(grammar, query, |nodes| {
+            // A budget that runs out here answers yes, which keeps the split.
+            found = nodes.iter().any(|&node| {
+                let mut roots = self.nodes[node].accepts.iter();
+                roots.any(|root| !pg_fst::work::consume() || fits(root))
+            });
+            found
+        })?;
+        Some(found)
+    }
+
+    /// The nodes all of `query` reaches; `None` out of budget. `ends_at` sees each prefix's nodes and true stops there.
+    fn walk(
+        &self,
+        grammar: &Grammar,
+        query: &Shape,
+        mut ends_at: impl FnMut(&[usize]) -> bool,
+    ) -> Option<Vec<usize>> {
         let table = &grammar.char_tables[self.table.0 as usize];
         let closure = table.unif_closure_rows();
         let segments: Vec<_> = (0..query.len())
@@ -288,9 +348,12 @@ impl OverlayTrie {
             })
             .collect();
         let mut active = vec![0usize];
+        if ends_at(&active) {
+            return Some(active);
+        }
         for (cd, query_lanes, optional, iterative) in segments {
             if !pg_fst::work::consume() {
-                return Vec::new();
+                return None;
             }
             let mut next = Vec::new();
             // An iterative node is consumed again from each node it reached (C# `Advance`).
@@ -300,7 +363,7 @@ impl OverlayTrie {
                 for node in &frontier {
                     for edge in &self.nodes[*node].edges {
                         if !pg_fst::work::consume() {
-                            return Vec::new();
+                            return None;
                         }
                         let identity = cd == NO_CHAR_DEF
                             || edge.char_def == cd
@@ -324,7 +387,7 @@ impl OverlayTrie {
             if optional {
                 for node in &active {
                     if !pg_fst::work::consume() {
-                        return Vec::new();
+                        return None;
                     }
                     if !next.contains(node) {
                         next.push(*node);
@@ -332,20 +395,11 @@ impl OverlayTrie {
                 }
             }
             active = next;
-            if active.is_empty() {
+            if active.is_empty() || ends_at(&active) {
                 break;
             }
         }
-        let mut out = Vec::new();
-        for node in active {
-            for root in &self.nodes[node].accepts {
-                if !pg_fst::work::consume() {
-                    return Vec::new();
-                }
-                out.push(root.clone());
-            }
-        }
-        out
+        Some(active)
     }
 
     fn subtree_at_prefix(
@@ -798,5 +852,40 @@ mod fuzzy_tests {
         assert!(hits
             .iter()
             .any(|(r, e, _)| r.entry_id == "pgl_edit" && *e == 1));
+    }
+}
+
+#[cfg(test)]
+mod head_edge_tests {
+    use super::*;
+    use pg_grammar_model::model::MprId;
+
+    #[test]
+    fn stems_without_a_head_feature_are_not_walked() {
+        let grammar = crate::integration::compound_head_gate::gated_grammar();
+        let mut head = MprSet::EMPTY;
+        head.insert(MprId(1));
+        let root = |mpr: MprSet| SuppliedRoot {
+            entry_id: "e".into(),
+            realization_id: "e:r".into(),
+            lexical_spelling: "ba".into(),
+            gloss: "g".into(),
+            syn_fs: FeatureStruct::EMPTY,
+            mpr,
+            stratum: StratumId(0),
+            authority: RootAuthority::Supplied,
+        };
+        let asked = |mpr: MprSet| {
+            let overlay = SuppliedRootOverlay::build(&grammar, vec![root(mpr)]).unwrap();
+            let table = &grammar.char_tables[grammar.strata[0].table.0 as usize];
+            let shape = segment_with_features(&grammar, table, "ba").unwrap();
+            let budget = pg_fst::work::WorkBudget::new(1000);
+            let _scope = budget.enter();
+            let found = overlay.has_root_at_edge(&grammar, StratumId(0), &shape, &head);
+            (found, budget.used())
+        };
+        assert_eq!(asked(MprSet::EMPTY), (Some(false), 0));
+        let (found, used) = asked(head.clone());
+        assert!(found == Some(true) && used > 0, "{found:?} {used}");
     }
 }

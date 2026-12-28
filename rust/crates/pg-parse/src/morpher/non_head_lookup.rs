@@ -162,8 +162,9 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
             return None;
         }
         let m = self.morpher;
+        let overlay = m.overlay.as_deref();
         m.head_gate
-            .root_at_edge(&m.g, &m.root_index, st, rule, shape)
+            .root_at_edge(&m.g, &m.root_index, overlay, st, rule, shape)
     }
 
     fn head_split_dropped(

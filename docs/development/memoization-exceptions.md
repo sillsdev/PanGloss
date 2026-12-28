@@ -4,7 +4,7 @@ No memo, cache, or retained state keyed by a word, shape, or request is permitte
 
 Also listed under the standing approval: `LetterScripts` (`rust/crates/pg-analyzer/src/script.rs`, #1527), a 4 KiB table keyed by character, built for each pass over a dictionary's words at load and dropped with it.
 
-Also listed under the standing approval: `HeadGate` (`rust/crates/pg-parse/src/morpher/head_gate.rs`, #1812), the root-trie nodes under which a root with a compounding rule's head feature lies, keyed by stratum and head features, built once per parser at load and dropped with it. Its node bits are capped at 512 KiB; a grammar past the cap is not gated. The small map and vectors that index them are not counted. A parser with a root overlay builds none.
+Also listed under the standing approval: `HeadGate` (`rust/crates/pg-parse/src/morpher/head_gate.rs`, #1812), the root-trie nodes under which a root with a compounding rule's head feature lies, keyed by stratum and head features, built once per parser at load and dropped with it. Its node bits are capped at 512 KiB; a grammar past the cap is not gated. The small map and vectors that index them are not counted. It holds the grammar's roots only: a parser with added stems uses the same table and walks the stems' own trie, keeping nothing for them.
 
 ## 1. Root-trie cache
 
