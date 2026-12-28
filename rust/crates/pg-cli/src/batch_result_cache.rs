@@ -436,13 +436,18 @@ pub(crate) fn run(
     let mut sidecar = std::io::BufWriter::new(
         fs::File::create(&plan.analyses).map_err(|e| format!("create {}: {e}", plan.analyses))?,
     );
+    let analyses_error = |e: std::io::Error| format!("write {}: {e}", plan.analyses);
+    // Every line reaches the file before any row, so a killed replay leaves no row without its line.
+    for (i, word) in words.iter().enumerate() {
+        let entry = have.get(word).ok_or("missing cached row")?;
+        writeln!(sidecar, "{ROW_PREFIX_HEAD}{i},{}", entry.a).map_err(analyses_error)?;
+    }
+    sidecar.flush().map_err(analyses_error)?;
     for (i, word) in words.iter().enumerate() {
         let entry = have.get(word).ok_or("missing cached row")?;
         writeln!(out, "{i}\t{}", entry.t).map_err(|e| e.to_string())?;
-        writeln!(sidecar, "{ROW_PREFIX_HEAD}{i},{}", entry.a).map_err(|e| e.to_string())?;
     }
     out.flush().map_err(|e| e.to_string())?;
-    sidecar.flush().map_err(|e| e.to_string())?;
     let parsed_rows = words.iter().filter(|w| miss_set.contains(w)).count();
     eprintln!(
         "RESULTCACHE\thit_rows={}\tparsed_rows={parsed_rows}\tnew_entries={}\tkey={key}",

@@ -1,4 +1,4 @@
-//! The multi-thread `batch` row writer: each word's row is formatted by the worker that parsed it and written to the TSV as soon as every earlier row has been written, so the file is always an in-order prefix of the final file and a killed run loses only the rows still in flight (#1263).
+//! The multi-thread `batch` row writer: the worker that parsed a word formats its TSV row and `--analyses` line, and both are written as soon as every earlier word's are, so each file is an in-order prefix of its final form (the last line may be cut short). A word's analysis line is flushed before its row is handed to the TSV, so a killed run has the line of every row it left.
 
 use std::collections::BTreeMap;
 use std::io::BufWriter;
@@ -10,7 +10,7 @@ use pg_service::ops::parse::ParseStatus;
 
 use crate::batch_row::{BatchRow, BatchRowFlags, BatchRowTail, SCREENED};
 
-/// Maximum bytes of out-of-order formatted rows held behind a slow word.
+/// Maximum bytes of out-of-order formatted rows and analysis lines held behind a slow word.
 pub(super) const DEFAULT_PENDING_BYTE_CAP: usize = 64 * 1024 * 1024;
 
 /// The words by outcome that the closing `batch complete` line reports.
@@ -31,6 +31,91 @@ impl BatchCounts {
     }
 }
 
+/// One word's formatted output; `analysis` is empty without `--analyses`.
+pub(super) struct Row {
+    pub(super) row: Vec<u8>,
+    pub(super) analysis: Vec<u8>,
+}
+
+impl Row {
+    fn len(&self) -> usize {
+        self.row.len() + self.analysis.len()
+    }
+}
+
+impl From<Vec<u8>> for Row {
+    fn from(row: Vec<u8>) -> Self {
+        Self {
+            row,
+            analysis: Vec::new(),
+        }
+    }
+}
+
+type Sink = BufWriter<Box<dyn Write + Send>>;
+
+/// An output file and the name a write error reports.
+struct Output<'a> {
+    w: &'a mut Sink,
+    name: Option<&'a str>,
+}
+
+impl Output<'_> {
+    fn failure(&self, error: std::io::Error) -> String {
+        match self.name {
+            Some(name) => format!("write {name}: {error}"),
+            None => error.to_string(),
+        }
+    }
+}
+
+/// The TSV and the `--analyses` sidecar, written in the order a killed run needs.
+pub(super) struct Outputs<'a> {
+    rows: Output<'a>,
+    analyses: Option<Output<'a>>,
+}
+
+impl<'a> Outputs<'a> {
+    pub(super) fn new(
+        rows: &'a mut Sink,
+        rows_name: &'a str,
+        analyses: Option<(&'a mut Sink, &'a str)>,
+    ) -> Self {
+        Self {
+            rows: Output {
+                w: rows,
+                name: Some(rows_name),
+            },
+            analyses: analyses.map(|(w, name)| Output {
+                w,
+                name: Some(name),
+            }),
+        }
+    }
+
+    /// Writes and flushes every analysis line of `ready` before any of its rows, which the row buffer may spill to the file on its own.
+    pub(super) fn write(&mut self, ready: &[Row], flush_rows: bool) -> Result<(), String> {
+        if let Some(analyses) = &mut self.analyses {
+            ready
+                .iter()
+                .try_for_each(|r| analyses.w.write_all(&r.analysis))
+                .and_then(|()| analyses.w.flush())
+                .map_err(|e| analyses.failure(e))?;
+        }
+        ready
+            .iter()
+            .try_for_each(|r| self.rows.w.write_all(&r.row))
+            .and_then(|()| {
+                if flush_rows {
+                    self.rows.w.flush()
+                } else {
+                    Ok(())
+                }
+            })
+            .map_err(|e| self.rows.failure(e))
+    }
+}
+
 /// Rows finished out of order wait here until the next row in input order arrives, up to `max_pending_bytes`. The next row in order never waits when no writer is active, so a slow word cannot deadlock the batch.
 pub(super) struct OrderedRows<'a> {
     state: Mutex<State>,
@@ -38,13 +123,13 @@ pub(super) struct OrderedRows<'a> {
     #[cfg(test)]
     waiter_changed: Condvar,
     max_pending_bytes: usize,
-    w: Mutex<&'a mut BufWriter<Box<dyn Write + Send>>>,
+    outputs: Mutex<Outputs<'a>>,
     flush_each_batch: bool,
 }
 
 struct State {
     next: usize,
-    pending: BTreeMap<usize, Vec<u8>>,
+    pending: BTreeMap<usize, Row>,
     pending_bytes: usize,
     /// A thread is writing ready rows; others wait for space or add theirs to `pending`.
     writing: bool,
@@ -121,9 +206,30 @@ impl<'a> OrderedRows<'a> {
             #[cfg(test)]
             waiter_changed: Condvar::new(),
             max_pending_bytes,
-            w: Mutex::new(w),
+            outputs: Mutex::new(Outputs {
+                rows: Output { w, name: None },
+                analyses: None,
+            }),
             flush_each_batch,
         }
+    }
+
+    /// Names the TSV in write errors and, with `analyses`, writes each row's line to it.
+    pub(super) fn with_outputs(
+        mut self,
+        rows_name: &'a str,
+        analyses: Option<(&'a mut Sink, &'a str)>,
+    ) -> Self {
+        let outputs = self
+            .outputs
+            .get_mut()
+            .unwrap_or_else(|poison| poison.into_inner());
+        outputs.rows.name = Some(rows_name);
+        outputs.analyses = analyses.map(|(w, name)| Output {
+            w,
+            name: Some(name),
+        });
+        self
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -146,8 +252,18 @@ impl<'a> OrderedRows<'a> {
         self.space.notify_all();
     }
 
+    /// Fails the run with `error` and unblocks all waiting workers.
+    pub(super) fn fail(&self, error: String) {
+        let mut state = self.state();
+        state.error.get_or_insert(error);
+        state.pending.clear();
+        state.pending_bytes = 0;
+        self.space.notify_all();
+    }
+
     /// Adds row `index`. Out-of-order rows wait while adding them would exceed `max_pending_bytes`; the next row in order proceeds as soon as no writer is active. The thread that finds no writer takes over: it writes every ready row, one flush per batch, with the state lock released, and stops when nothing is ready.
-    fn insert(&self, index: usize, row: Vec<u8>) {
+    fn insert(&self, index: usize, row: impl Into<Row>) {
+        let row = row.into();
         let row_len = row.len();
         let mut state = self.state();
         while state.error.is_none()
@@ -212,23 +328,17 @@ impl<'a> OrderedRows<'a> {
                     rows: self,
                     armed: true,
                 };
-                let mut w = self.w.lock().unwrap_or_else(|poison| poison.into_inner());
-                let result = ready
-                    .iter()
-                    .try_for_each(|row| w.write_all(row))
-                    .and_then(|()| {
-                        if self.flush_each_batch {
-                            w.flush()
-                        } else {
-                            Ok(())
-                        }
-                    });
+                let result = self
+                    .outputs
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .write(&ready, self.flush_each_batch);
                 guard.armed = false;
                 result
             };
             state = self.state();
             if let Err(e) = wrote {
-                state.error = Some(e.to_string());
+                state.error.get_or_insert(e);
                 state.pending.clear();
                 state.pending_bytes = 0;
                 state.writing = false;
@@ -275,7 +385,7 @@ impl<'a> OrderedRows<'a> {
     }
 }
 
-/// Formats word `index`'s row and hands it to the writer; returns the stderr line a timeout or cap earns, for the caller to print.
+/// Formats word `index`'s row and hands it, with its `analysis` line, to the writer; returns the stderr line a timeout or cap earns, for the caller to print.
 pub(super) fn record(
     rows: &OrderedRows<'_>,
     index: usize,
@@ -283,6 +393,7 @@ pub(super) fn record(
     r: &BatchWordOutcome,
     flags: BatchRowFlags,
     screened: bool,
+    analysis: Vec<u8>,
 ) -> Option<String> {
     let mut tally = BatchCounts::default();
     let (status, signature, note) = classify(&r.outcome, screened, index, word, &mut tally);
@@ -298,7 +409,7 @@ pub(super) fn record(
     .write(&mut row)
     .expect("a row formats into memory");
     rows.state().counts.add(&tally);
-    rows.insert(index, row);
+    rows.insert(index, Row { row, analysis });
     note
 }
 
@@ -602,5 +713,106 @@ mod tests {
         });
 
         assert!(OrderedRows::finish(rows).is_err());
+    }
+
+    #[derive(Default)]
+    struct Log {
+        buffered: Vec<u8>,
+        flushed: Vec<u8>,
+        rows: Vec<u8>,
+    }
+
+    struct Analyses(Arc<Mutex<Log>>);
+
+    impl Write for Analyses {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().buffered.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            let mut log = self.0.lock().unwrap();
+            let buffered = std::mem::take(&mut log.buffered);
+            log.flushed.extend(buffered);
+            Ok(())
+        }
+    }
+
+    /// Panics on any write that would put a row in the TSV ahead of its flushed analysis line.
+    struct CheckedRows(Arc<Mutex<Log>>);
+
+    impl Write for CheckedRows {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let mut log = self.0.lock().unwrap();
+            log.rows.extend_from_slice(buf);
+            let started = log.rows.split_inclusive(|b| *b == b'\n').count();
+            let flushed = log.flushed.iter().filter(|b| **b == b'\n').count();
+            assert!(flushed >= started, "{started} rows, {flushed} lines");
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn analysis_lines_are_flushed_before_their_rows_reach_the_sink() {
+        for flush_rows in [true, false] {
+            let log = Arc::new(Mutex::new(Log::default()));
+            // Small buffers, so the row buffer spills on its own.
+            let mut row_sink: BufWriter<Box<dyn Write + Send>> =
+                BufWriter::with_capacity(24, Box::new(CheckedRows(Arc::clone(&log))));
+            let mut line_sink: BufWriter<Box<dyn Write + Send>> =
+                BufWriter::with_capacity(1 << 16, Box::new(Analyses(Arc::clone(&log))));
+            let rows = OrderedRows::new(&mut row_sink, 0, flush_rows)
+                .with_outputs("rows", Some((&mut line_sink, "lines")));
+            for index in [2, 1, 0, 3, 5, 4] {
+                rows.insert(
+                    index,
+                    Row {
+                        row: fixed_row(index),
+                        analysis: fixed_row(index),
+                    },
+                );
+            }
+            OrderedRows::finish(rows).unwrap();
+            row_sink.flush().unwrap();
+            let expected: Vec<u8> = (0..6).flat_map(fixed_row).collect();
+            assert_eq!(log.lock().unwrap().rows, expected);
+            assert_eq!(log.lock().unwrap().flushed, expected);
+        }
+    }
+
+    #[test]
+    fn a_write_error_names_its_file() {
+        for failing_lines in [true, false] {
+            let sink = |fail: bool| -> BufWriter<Box<dyn Write + Send>> {
+                if fail {
+                    BufWriter::new(Box::new(FailingWrite))
+                } else {
+                    BufWriter::new(Box::new(std::io::sink()))
+                }
+            };
+            let (mut row_sink, mut line_sink) = (sink(!failing_lines), sink(failing_lines));
+            let rows = OrderedRows::new(&mut row_sink, 0, true)
+                .with_outputs("out.tsv", Some((&mut line_sink, "lines.jsonl")));
+            rows.insert(
+                0,
+                Row {
+                    row: fixed_row(0),
+                    analysis: fixed_row(0),
+                },
+            );
+            let Err(error) = OrderedRows::finish(rows) else {
+                panic!("expected a write error");
+            };
+            let name = if failing_lines {
+                "lines.jsonl"
+            } else {
+                "out.tsv"
+            };
+            assert_eq!(error, format!("write {name}: disk full"));
+        }
     }
 }

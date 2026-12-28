@@ -1,7 +1,8 @@
 //! `batch --screen-first`: words the plain screen rejects are not parsed, every word keeps the analyses of a run without the flag, and the flag is refused where skipping a parse would lose output (docs/formats/batch-tsv.md).
 
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
@@ -844,5 +845,115 @@ fn partials_and_guessing_apply_to_the_words_within_the_limit() {
             }
             assert!(err.contains("parsed=2\tscreened=0\tnotParsed=2"), "{err}");
         }
+    }
+}
+
+/// Motif's Trial command, stopped part-way: every word with a row already has its analysis line, screened words included.
+#[test]
+fn a_killed_run_leaves_an_analysis_line_for_every_row() {
+    for flags in [
+        ["--work-columns", "--threads", "4"].as_slice(),
+        &["--work-columns", "--threads", "1"],
+        // Every word but the first is past the limit, so this stops inside the tail.
+        &["--max-words", "1", "--threads", "4"],
+    ] {
+        killed_run_keeps_its_lines(flags);
+    }
+}
+
+fn killed_run_keeps_its_lines(flags: &[&str]) {
+    const READ_BEFORE_KILL: usize = 200;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("grammar.xml"), GRAMMAR).unwrap();
+    // The rows overfill the unread stdout pipe, so the run cannot finish before it is killed.
+    let words = "kat\ntak\nk\u{e9}\nakt\n".repeat(10_000);
+    std::fs::write(dir.path().join("words.txt"), &words).unwrap();
+    let analyses = dir.path().join("analyses.jsonl");
+    let mut command = Command::new(BIN);
+    command
+        .arg("batch")
+        .arg(dir.path().join("grammar.xml"))
+        .arg(dir.path().join("words.txt"))
+        .args(["--screen-first", "skip"])
+        .args(flags)
+        .arg("--analyses")
+        .arg(&analyses)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if cfg!(unix) {
+        command.args(["--out", "/dev/stdout"]);
+    }
+    let mut child = command.spawn().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut rows = String::new();
+    for _ in 0..READ_BEFORE_KILL {
+        assert!(
+            stdout.read_line(&mut rows).unwrap() > 0,
+            "the run ended early"
+        );
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    stdout.read_to_string(&mut rows).unwrap();
+
+    let written = std::fs::read_to_string(&analyses).unwrap();
+    let lines: std::collections::HashMap<u64, Value> = written
+        .split_inclusive('\n')
+        .filter(|line| line.ends_with('\n'))
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .map(|row| (row["index"].as_u64().unwrap(), row))
+        .collect();
+    let (mut checked, mut screened) = (0, 0);
+    for row in rows.split_inclusive('\n').filter(|row| row.ends_with('\n')) {
+        let mut fields = row.split('\t');
+        let index: u64 = fields.next().unwrap().parse().unwrap();
+        let word = fields.next().unwrap();
+        // `--threads 1` announces a word before parsing it.
+        if fields.next() == Some("STARTED\n") {
+            continue;
+        }
+        let line = lines
+            .get(&index)
+            .unwrap_or_else(|| panic!("row {index} has no analysis line"));
+        assert_eq!(line["word"], word);
+        checked += 1;
+        screened += usize::from(line["screened"] == true || line["notParsed"] == true);
+    }
+    assert!(
+        (READ_BEFORE_KILL / 2..40_000).contains(&checked),
+        "{flags:?}: {checked}"
+    );
+    assert!(
+        screened > 0 && screened < checked,
+        "{flags:?}: {screened} of {checked}"
+    );
+}
+
+/// A sidecar that cannot be written must stop each row before it reaches the TSV.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_row_is_not_written_when_its_analysis_line_cannot_be() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let cache = cache.to_str().unwrap();
+    for flags in [
+        ["--threads", "1"].as_slice(),
+        &["--threads", "1", "--no-flush"],
+        &["--threads", "4"],
+        &["--result-cache", cache],
+    ] {
+        // `run_in` names the TSV `out.tsv`.
+        let output = run_in(
+            dir.path(),
+            GRAMMAR,
+            "kat\n",
+            &[flags, &["--analyses", "/dev/full"]].concat(),
+        );
+        let stderr = stderr(&output);
+        assert!(!output.status.success(), "{flags:?}");
+        assert!(stderr.contains("/dev/full"), "{flags:?}: {stderr}");
+        let rows = std::fs::read_to_string(dir.path().join("out.tsv")).unwrap_or_default();
+        let finished: Vec<&str> = rows.lines().filter(|r| !r.ends_with("STARTED")).collect();
+        assert!(finished.is_empty(), "{flags:?}: {finished:?}");
     }
 }

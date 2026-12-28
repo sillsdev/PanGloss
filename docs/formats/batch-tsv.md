@@ -216,9 +216,13 @@ Optional parser-work and cost columns remain at the end of each result row.
 - With `--threads` above 1 no `STARTED` line is written. Each result row is written as soon as every
   earlier row has been, so a killed run leaves an in-order prefix of the final file (the last line may be
   cut short). Words start in input order, one at a time, so the prefix grows at close to the full rate.
-  A word that never finishes holds back the rows after it; `--word-timeout-ms` bounds that. The
-  `--analyses` file, the diagnostic trace and `--stats` are still written after the last word. `TIMEOUT`
-  and `CAP` lines on stderr appear in completion order.
+  A word that never finishes holds back the rows after it; `--word-timeout-ms` bounds that. Each
+  word's `--analyses` line is written and flushed before its row, so every complete row in the TSV has
+  its complete line; the sidecar may hold lines, the last one cut short, whose rows are not there yet.
+  With `--stats` the rows and lines are written after the last word, as are the diagnostic trace and the
+  statistics. `TIMEOUT` and `CAP` lines on stderr appear in completion order.
+- `--threads 1` and a `--result-cache` replay also write each line before its row. `--analyses` is
+  refused with `--start` above 0, so a resumed run writes no lines.
 - A watchdog that kills a stalled run may append its own `idx  word  ms  TIMEOUT  -` row (5
   fields, no counts). PanGloss never writes such a row itself.
 - `--start N` appends to an existing `out.tsv`. If that file was written without
