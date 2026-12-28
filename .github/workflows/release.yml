@@ -380,12 +380,60 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  build-wasm:
+    name: pangloss-wasm-web.tar.gz (wasm32-unknown-unknown, pack-gzip)
+    needs: [resolve, gates, windows-check, windows]
+    if: ${{ !failure() && !cancelled() && (inputs.assets_only || (needs.windows-check.result == 'success' && (needs.windows.result == 'success' || needs.windows.result == 'skipped'))) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          submodules: true
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          save-if: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.126
+          fallback: none
+      - name: Install wasm-opt
+        run: npm install --prefix "$RUNNER_TEMP/binaryen" binaryen@132.0.0 && echo "$RUNNER_TEMP/binaryen/node_modules/binaryen/bin" >> "$GITHUB_PATH"
+      - name: Build and smoke-test pg-wasm web bundle
+        working-directory: rust
+        shell: bash
+        env:
+          PG_WASM_FEATURES: pack-gzip
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/wasm-release"
+          bash tools/wasm-package.sh "$out"
+          PANGLOSS_WASM_PACKAGE_DIR="$out/node" node tools/f4-wasm-smoke.js
+          dist="$RUNNER_TEMP/release-assets"
+          mkdir -p "$dist"
+          tar -C "$out" -czf "$dist/pangloss-wasm-web.tar.gz" web
+          shasum -a 256 "$dist/pangloss-wasm-web.tar.gz" | awk '{print $1}' > "$dist/pangloss-wasm-web.tar.gz.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pangloss-wasm-web
+          path: ${{ runner.temp }}/release-assets/*
+          if-no-files-found: error
+          overwrite: true
+
   publish:
     name: verify and publish release
-    needs: [resolve, gates, build]
-    # build is downstream of the possibly skipped windows job; without a status function GitHub
+    needs: [resolve, gates, build, build-wasm]
+    # build and build-wasm are downstream of the possibly skipped windows job; without a status function GitHub
     # propagates that skip to publish and the run reports success with nothing published.
-    if: ${{ !failure() && !cancelled() && needs.resolve.result == 'success' && (inputs.assets_only || needs.gates.result == 'success') && needs.build.result == 'success' }}
+    if: ${{ !failure() && !cancelled() && needs.resolve.result == 'success' && (inputs.assets_only || needs.gates.result == 'success') && needs.build.result == 'success' && needs.build-wasm.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -413,7 +461,7 @@ jobs:
 
           # Each build job sends a .sha256 beside its binary. They check the copy between jobs and are not published
           # (GitHub shows a digest for every asset).
-          programs=(pangloss-win-x64.exe pangloss-win-arm64.exe pangloss-linux-x64 pangloss-linux-arm64 pangloss-osx-x64 pangloss-osx-arm64)
+          programs=(pangloss-win-x64.exe pangloss-win-arm64.exe pangloss-linux-x64 pangloss-linux-arm64 pangloss-osx-x64 pangloss-osx-arm64 pangloss-wasm-web.tar.gz)
           for asset in "${programs[@]}"; do
             actual_hash="$(sha256sum "release-assets/$asset" | cut -d ' ' -f 1)"
             recorded_hash="$(cat "release-assets/$asset.sha256")"
@@ -451,7 +499,7 @@ jobs:
 
           cat >> release-notes.md <<'EOF'
 
-          Coverage: Rust CI (fmt, clippy, comment hygiene, rustdoc, cargo test), release gates (WordMaker parity, conformance: all-synthetic fixtures diffed against committed ground truth), and smoke-checked Windows x64, Windows arm64, Linux x64, Linux arm64, macOS arm64 and macOS x64 builds.
+          Coverage: Rust CI (fmt, clippy, comment hygiene, rustdoc, cargo test), release gates (WordMaker parity, conformance: all-synthetic fixtures diffed against committed ground truth), and smoke-checked Windows x64, Windows arm64, Linux x64, Linux arm64, macOS arm64, macOS x64, and wasm32-unknown-unknown (pack-gzip) builds.
 
           Real-language corpora (Sena, Amharic, Aweti, Indonesian) are gitignored local files and are deliberately absent from release gates.
           EOF
@@ -494,6 +542,7 @@ jobs:
               "pangloss-win-x64.exe", "pangloss-win-arm64.exe",
               "pangloss-linux-x64", "pangloss-linux-arm64",
               "pangloss-osx-x64", "pangloss-osx-arm64",
+              "pangloss-wasm-web.tar.gz",
               "THIRD_PARTY_NOTICES.md",
               "pangloss-service.schema.json",
               "pangloss-service-types.d.ts",
