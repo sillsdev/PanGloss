@@ -1,5 +1,6 @@
 //! NFD unit tokenization, diacritic/case folding, and bounded weighted Damerau-Levenshtein matching.
 
+use pg_analyzer::rewrite::lowercase_for_locale;
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
@@ -20,16 +21,30 @@ pub(super) struct TextUnit {
     is_token_char: bool,
 }
 
-fn fold_unit(slice: &str, match_case: bool) -> (String, String, bool) {
+/// How a text is compared: with its case, or lowercased by the casing of its language.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Fold<'a> {
+    pub(super) match_case: bool,
+    /// The language of the text, `None` for the analysis language's glosses and features.
+    pub(super) language: Option<&'a str>,
+}
+
+impl Fold<'_> {
+    fn lowercase(self, text: &str) -> String {
+        lowercase_for_locale(text, self.language)
+    }
+}
+
+fn fold_unit(slice: &str, case: Fold<'_>) -> (String, String, bool) {
     let fold = |s: &str, keep_indic: bool| -> String {
         s.nfd()
             .filter(|c| !is_combining_mark(*c) || (keep_indic && is_indic_mark(*c)))
             .collect()
     };
-    let (folded, folded_base) = if match_case {
+    let (folded, folded_base) = if case.match_case {
         (fold(slice, true), fold(slice, false))
     } else {
-        let lower = slice.to_lowercase();
+        let lower = case.lowercase(slice);
         (fold(&lower, true), fold(&lower, false))
     };
     let is_token_char = folded_base
@@ -41,7 +56,7 @@ fn fold_unit(slice: &str, match_case: bool) -> (String, String, bool) {
 }
 
 /// Splits `text` into base-plus-combining-mark units so `ccc=0` marks (`Mc`, e.g. `\u{0bbe}`) attach alike on query and target.
-pub(super) fn tokenize_units(text: &str, match_case: bool) -> Vec<TextUnit> {
+pub(super) fn tokenize_units(text: &str, case: Fold<'_>) -> Vec<TextUnit> {
     let mut spans: Vec<(usize, usize)> = Vec::new();
     for (byte_pos, ch) in text.char_indices() {
         let end = byte_pos + ch.len_utf8();
@@ -56,8 +71,7 @@ pub(super) fn tokenize_units(text: &str, match_case: bool) -> Vec<TextUnit> {
     spans
         .into_iter()
         .map(|(byte_start, byte_end)| {
-            let (folded, folded_base, is_token_char) =
-                fold_unit(&text[byte_start..byte_end], match_case);
+            let (folded, folded_base, is_token_char) = fold_unit(&text[byte_start..byte_end], case);
             TextUnit {
                 byte_start,
                 byte_end,
@@ -86,15 +100,15 @@ impl FoldMatchLevel {
     }
 }
 
-fn text_match_level(target_slice: &str, q_nfd: &str, match_case: bool) -> FoldMatchLevel {
+fn text_match_level(target_slice: &str, q_nfd: &str, case: Fold<'_>) -> FoldMatchLevel {
     if target_slice.nfd().eq(q_nfd.chars()) {
         return FoldMatchLevel::ExactNfd;
     }
-    if !match_case
-        && target_slice
-            .to_lowercase()
+    if !case.match_case
+        && case
+            .lowercase(target_slice)
             .nfd()
-            .eq(q_nfd.to_lowercase().nfd())
+            .eq(case.lowercase(q_nfd).nfd())
     {
         return FoldMatchLevel::CaseFolded;
     }
@@ -113,7 +127,7 @@ fn slice_folded_match(
     query: &[TextUnit],
     target_text: &str,
     q_nfd: &str,
-    match_case: bool,
+    case: Fold<'_>,
     ignore_indic_marks: bool,
 ) -> Option<FoldMatchLevel> {
     if target.len() != query.len() {
@@ -134,7 +148,7 @@ fn slice_folded_match(
     Some(text_match_level(
         &target_text[span.start..span.end],
         q_nfd,
-        match_case,
+        case,
     ))
 }
 
@@ -330,7 +344,7 @@ fn match_units_tier(
     tokens: &[(usize, usize)],
     target_text: &str,
     q_nfd: &str,
-    match_case: bool,
+    case: Fold<'_>,
     whole_word: bool,
     ignore_indic_marks: bool,
     score_offset: f64,
@@ -342,7 +356,7 @@ fn match_units_tier(
         query_units,
         target_text,
         q_nfd,
-        match_case,
+        case,
         ignore_indic_marks,
     ) {
         return Some(FieldMatch {
@@ -365,7 +379,7 @@ fn match_units_tier(
             query_units,
             target_text,
             q_nfd,
-            match_case,
+            case,
             ignore_indic_marks,
         ) {
             best_token_level = Some(match best_token_level {
@@ -395,7 +409,7 @@ fn match_units_tier(
             query_units,
             target_text,
             q_nfd,
-            match_case,
+            case,
             ignore_indic_marks,
         ) {
             return Some(FieldMatch {
@@ -417,7 +431,7 @@ fn match_units_tier(
                 query_units,
                 target_text,
                 q_nfd,
-                match_case,
+                case,
                 ignore_indic_marks,
             ) {
                 best_tp_level = Some(match best_tp_level {
@@ -448,7 +462,7 @@ fn match_units_tier(
                 query_units,
                 target_text,
                 q_nfd,
-                match_case,
+                case,
                 ignore_indic_marks,
             ) {
                 best_sub_level = Some(match best_sub_level {
@@ -479,7 +493,7 @@ fn match_text(
     target_text: &str,
     q_nfd: &str,
     query_units: &[TextUnit],
-    match_case: bool,
+    case: Fold<'_>,
     whole_word: bool,
     cost_table: &CostTable,
     has_cost_table: bool,
@@ -488,7 +502,7 @@ fn match_text(
     if target_text.is_empty() || query_units.is_empty() {
         return None;
     }
-    let t_units = tokenize_units(target_text, match_case);
+    let t_units = tokenize_units(target_text, case);
     let q_len = query_units.len();
     let tokens = token_ranges(&t_units);
 
@@ -499,7 +513,7 @@ fn match_text(
         &tokens,
         target_text,
         q_nfd,
-        match_case,
+        case,
         whole_word,
         false,
         0.0,
@@ -518,7 +532,7 @@ fn match_text(
             &tokens,
             target_text,
             q_nfd,
-            match_case,
+            case,
             whole_word,
             true,
             1.0,
@@ -581,8 +595,8 @@ pub(super) fn match_row(
     row: &IndexedRow,
     selected_gloss: Option<&str>,
     q_nfd: &str,
-    query_units: &[TextUnit],
-    match_case: bool,
+    vernacular: (&[TextUnit], Fold<'_>),
+    analysis: (&[TextUnit], Fold<'_>),
     whole_word: bool,
     cost_table: &CostTable,
     has_cost_table: bool,
@@ -601,8 +615,8 @@ pub(super) fn match_row(
         match_text(
             &row.form,
             q_nfd,
-            query_units,
-            match_case,
+            vernacular.0,
+            vernacular.1,
             whole_word,
             cost_table,
             has_cost_table,
@@ -616,8 +630,8 @@ pub(super) fn match_row(
                 match_text(
                     citation,
                     q_nfd,
-                    query_units,
-                    match_case,
+                    vernacular.0,
+                    vernacular.1,
                     whole_word,
                     cost_table,
                     has_cost_table,
@@ -635,8 +649,8 @@ pub(super) fn match_row(
             match_text(
                 allo,
                 q_nfd,
-                query_units,
-                match_case,
+                vernacular.0,
+                vernacular.1,
                 whole_word,
                 cost_table,
                 has_cost_table,
@@ -650,8 +664,8 @@ pub(super) fn match_row(
             match_text(
                 gloss,
                 q_nfd,
-                query_units,
-                match_case,
+                analysis.0,
+                analysis.1,
                 whole_word,
                 cost_table,
                 has_cost_table,
@@ -665,8 +679,8 @@ pub(super) fn match_row(
             match_text(
                 feat,
                 q_nfd,
-                query_units,
-                match_case,
+                analysis.0,
+                analysis.1,
                 whole_word,
                 cost_table,
                 has_cost_table,

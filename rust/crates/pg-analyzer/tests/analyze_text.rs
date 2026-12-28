@@ -754,3 +754,54 @@ fn normalize_nfd_and_case_policy_on_grammar_word_checker_preserve_surface_spans(
     assert!(seen_norm.contains(&"Te\u{0301}p".to_owned()));
     assert!(!seen_norm.contains(&"t\u{00e9}p".to_owned()));
 }
+
+#[test]
+fn a_turkic_pack_lowercases_a_capital_by_its_own_casing() {
+    struct Holds;
+    impl WordChecker for Holds {
+        fn check(&self, word: &str) -> WordCheck {
+            let (status, analyses) = if ["imko", "\u{131}rmo"].contains(&word) {
+                (CheckStatus::Valid, 1)
+            } else {
+                (CheckStatus::NoAnalysis, 0)
+            };
+            WordCheck {
+                status,
+                analyses,
+                limits: Vec::new(),
+            }
+        }
+    }
+    let packs = [LanguagePack {
+        language: "tr".into(),
+        source_id: "mock".into(),
+        source_sha256: "ab".repeat(32),
+        checker: &Holds,
+    }];
+    let texts = [TextInput {
+        id: "t".into(),
+        text: "\u{130}mko Irmo",
+        styles: &[],
+    }];
+    let analysis = analyze_text(&TextRequest {
+        profile: ProfileInput::Ldml {
+            identity: "tr.ldml",
+            xml: "<ldml/>",
+        },
+        packs: &packs,
+        dictionaries: &[],
+        texts: &texts,
+        options: AnalyzeOptions {
+            case_policy: CasePolicy::WrittenThenLower,
+            ..AnalyzeOptions::default()
+        },
+    })
+    .unwrap();
+    for occurrence in &analysis.texts[0].occurrences {
+        assert_eq!(
+            occurrence.outcome,
+            OccurrenceOutcome::Valid,
+            "{occurrence:?}"
+        );
+    }
+}

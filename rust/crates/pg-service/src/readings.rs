@@ -1,5 +1,6 @@
 //! A parse's readings as the wire writes them: `batch --analyses` rows and the service's `analyses` share this code.
 
+use pg_analyzer::rewrite::lowercase_for_locale;
 use pg_grammar::model::Grammar;
 use pg_parse::morpher::options::ReadingReports;
 use pg_parse::morpher::{ParseSpans, SegmentSpan, SpanReason, StepRule};
@@ -157,18 +158,27 @@ pub fn render_morph_spans(word: &str, spans: Option<&ParseSpans>) -> Value {
 struct WordMap(Vec<(usize, usize)>, (usize, usize));
 
 impl WordMap {
-    /// `None` unless the surface is the word's NFD lowercase, char by char.
+    /// `None` unless the surface is the word's NFD lowercase, char by char, by the general casing or the Turkic.
     fn new(word: &str, surface: &str) -> Option<Self> {
+        Self::cased(word, surface, None).or_else(|| Self::cased(word, surface, Some("tr")))
+    }
+
+    fn cased(word: &str, surface: &str, locale: Option<&str>) -> Option<Self> {
         let mut starts = Vec::with_capacity(word.len());
         let mut built = String::with_capacity(surface.len());
         let mut units = 0;
-        for c in word.chars() {
+        let mut chars = word.chars().peekable();
+        while let Some(c) = chars.next() {
             starts.push((built.len(), units));
-            built.extend(
-                c.to_lowercase()
-                    .flat_map(|l| l.to_string().nfd().collect::<Vec<_>>()),
-            );
             units += c.len_utf16();
+            // A Turkic `I` with a combining dot is one `i`: the two chars are lowercased together.
+            let mut whole = String::from(c);
+            if locale.is_some() && c == 'I' && chars.peek() == Some(&'\u{307}') {
+                whole.extend(chars.next());
+                starts.push((built.len(), units));
+                units += 1;
+            }
+            built.extend(lowercase_for_locale(&whole, locale).nfd());
         }
         (built == surface).then_some(Self(starts, (built.len(), units)))
     }
@@ -232,5 +242,7 @@ mod tests {
         assert_eq!(range("\u{e9}t", "e\u{301}t", 0, 3), Some([0, 1]));
         assert_eq!(range("\u{1d11e}x", "\u{1d11e}x", 4, 5), Some([2, 3]));
         assert_eq!(range("ab", "ba", 0, 1), None);
+        assert_eq!(range("\u{130}t", "it", 0, 2), Some([0, 2]));
+        assert_eq!(range("It", "\u{131}t", 2, 3), Some([1, 2]));
     }
 }

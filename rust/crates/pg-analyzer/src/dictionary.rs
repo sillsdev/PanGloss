@@ -1,6 +1,7 @@
 //! Dictionary packs: Hunspell evidence behind a PanGloss interface; no Spellbook type escapes.
 
 use crate::detect::NgramProfile;
+use crate::rewrite::lowercase_for_locale;
 use crate::script::{scripts_from_bcp47, LetterScripts, ScriptTally};
 use crate::text::{CaseForm, CasePolicy, SuggestionMethod};
 use spellbook::Dictionary;
@@ -148,10 +149,14 @@ impl DictionaryPack {
             .map(|(form, _)| form)
     }
 
+    fn lowercase(&self, word: &str) -> String {
+        lowercase_for_locale(word, Some(&self.identity.language))
+    }
+
     fn match_exact(&self, form: &str) -> Option<MatchKind> {
         if self.hunspell.check(form) {
             Some(MatchKind::Hunspell)
-        } else if self.word_list.contains(form) || self.word_list.contains(&form.to_lowercase()) {
+        } else if self.word_list.contains(form) || self.word_list.contains(&self.lowercase(form)) {
             Some(MatchKind::WordList)
         } else {
             None
@@ -185,7 +190,7 @@ impl DictionaryPack {
             return Some((CaseForm::Written, kind));
         }
         if case_policy == CasePolicy::WrittenThenLower {
-            let lower = word.to_lowercase();
+            let lower = self.lowercase(word);
             if lower != word {
                 if let Some(kind) = self.match_normalized(&lower) {
                     return Some((CaseForm::Lowercase, kind));

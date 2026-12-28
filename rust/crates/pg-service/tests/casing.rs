@@ -190,3 +190,30 @@ fn a_capitalised_form_a_person_rejected_is_not_offered() {
     assert!(offered.contains(&"Zonat"), "{offered:?}");
     assert!(!offered.contains(&"Zonad"), "{offered:?}");
 }
+
+#[test]
+fn a_lexicon_search_folds_the_forms_by_the_language_s_casing() {
+    let session = session("tr");
+    for (query, form) in [("IRMO", "\u{131}rmo"), ("\u{130}MKO", "imko")] {
+        let answer = ask(&session, "lexiconSearch", json!({"query": query}));
+        let first = &answer["rows"][0];
+        assert_eq!(first["form"], form, "{answer}");
+        assert_ne!(first["matchKind"], "fuzzy", "{answer}");
+    }
+}
+
+#[test]
+fn corpus_counts_and_stems_lowercase_a_word_by_the_language_s_casing() {
+    let session = session("tr");
+    let texts = ["\u{130}mko Irmo".as_bytes()];
+    let counted =
+        serde_json::to_value(pg_service::morpheme_stats::count_texts(&session, texts, 1).unwrap())
+            .unwrap();
+    assert_eq!(counted["totals"]["parsedTypes"], 2, "{counted}");
+    let stems = |word: &str| {
+        let mut answer = ask(&session, "stems", json!({"words": [word]}));
+        assert_eq!(answer["type"], "result", "{answer}");
+        answer["results"][0]["stems"].take()
+    };
+    assert_eq!(stems("\u{130}mbakoran"), stems("imbakoran"));
+}
