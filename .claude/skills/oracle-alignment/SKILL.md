@@ -24,6 +24,8 @@ difference. State which engine is affected. An unstable C# oracle can affect Pan
 without being a Rust implementation bug. Do not infer absence from a search miss: inspect the
 relevant branch tree before claiming a fixture or fix does not exist.
 
+Then look for an existing decision in fpc, as AGENTS.md "Ask fpc first" says, before classifying a lost, extra or duplicate reading as PanGloss's to fix or to keep. Fuzz and pair-grid findings need this most: report the rule shape, and let the fpc project count say whether a real project has it.
+
 ## 2. Separate correctness from efficiency
 
 HC-Rust may be faster or leaner without changing observable parses. A speedup also takes the full checklist in
