@@ -85,13 +85,13 @@ fn parse_batch_streaming<T: Send>(
     max_threads: usize,
     ordered: &batch_stream::OrderedRows<'_>,
     parse: impl Fn(usize, &str) -> T + Sync,
-    done: &(dyn Fn(usize, &T) + Sync),
+    done: &(dyn Fn(usize, &mut T) + Sync),
 ) -> Vec<T> {
     let order: Vec<usize> = (0..words.len()).collect();
     pg_parse::run_in_ticket_order(&order, max_threads, |index| {
         let _abort = ordered.abort_on_panic();
-        let result = parse(index, &words[index]);
-        done(index, &result);
+        let mut result = parse(index, &words[index]);
+        done(index, &mut result);
         result
     })
 }
@@ -779,10 +779,14 @@ fn run_batch_impl(
         .as_deref()
         .map(|path| {
             fs::File::create(path)
-                .map(BufWriter::new)
+                .map(|file| BufWriter::new(Box::new(file) as Box<dyn Write + Send>))
                 .map_err(|e| format!("create {path}: {e}"))
         })
         .transpose()?;
+    let out_name = out_path.unwrap_or("<stdout>");
+    let out_error = |e: std::io::Error| format!("write {out_name}: {e}");
+    let analyses_name = analyses_path_arg.as_deref().unwrap_or_default();
+    let analyses_error = |e: std::io::Error| format!("write {analyses_name}: {e}");
 
     let mut counts = batch_stream::BatchCounts::default();
     let timing_engine = if engine.is_some() { "hc" } else { "default" };
@@ -848,10 +852,10 @@ fn run_batch_impl(
                 }
                 continue;
             }
-            writeln!(w, "{i}\t{word}\tSTARTED").map_err(|e| e.to_string())?;
+            writeln!(w, "{i}\t{word}\tSTARTED").map_err(out_error)?;
             // Flush the STARTED sentinel immediately, before starting this word's parse, or it would only reach disk alongside the result line, defeating its purpose as a live in-flight signal for an external watchdog.
             if flush_each_word {
-                w.flush().map_err(|e| e.to_string())?;
+                w.flush().map_err(out_error)?;
             }
             if per_word_diagnostics {
                 reset_per_word_diagnostics();
@@ -1039,7 +1043,7 @@ fn run_batch_impl(
                 tail: BatchRowTail::new(row_flags, &outcome),
             }
             .write(&mut w)
-            .map_err(|e| e.to_string())?;
+            .map_err(out_error)?;
             if let Some(analyses_w) = analyses_w.as_mut() {
                 write_parse_analysis_row_spans(
                     analyses_w,
@@ -1061,12 +1065,12 @@ fn run_batch_impl(
                     screened,
                     morph_occurrences,
                 )
-                .map_err(|e| e.to_string())?;
+                .map_err(analyses_error)?;
             }
             if flush_each_word {
-                w.flush().map_err(|e| e.to_string())?; // per-line flush (AutoFlush), crash/monitor resumable
+                w.flush().map_err(out_error)?; // per-line flush (AutoFlush), crash/monitor resumable
                 if let Some(analyses_w) = analyses_w.as_mut() {
-                    analyses_w.flush().map_err(|e| e.to_string())?;
+                    analyses_w.flush().map_err(analyses_error)?;
                 }
             }
         }
@@ -1087,17 +1091,50 @@ fn run_batch_impl(
         // Parallel path: the dispatch returns results already reindexed to original word order; buffered and written once, no STARTED lines, so --start only skips work with no per-word crash-resume in this mode.
         let start = start_idx.min(words.len());
         let remaining = &words[start..];
-        let ordered = batch_stream::OrderedRows::new(&mut w, start, flush_each_word);
-        // The parse paths below that take this hook write each row as its word finishes; `--stats` finish all words first and write in the loop after.
-        let stream = |index: usize, r: &pg_parse::BatchWordOutcome| {
-            let at = start + index;
-            prescreen.observe(at, &words[at], &r.outcome);
-            if let Some(note) =
-                batch_stream::record(&ordered, at, &words[at], r, row_flags, prescreen.skips(at))
-            {
-                grammar_health::echo_note(&note);
-            }
-        };
+        let ordered = batch_stream::OrderedRows::new(&mut w, start, flush_each_word)
+            .with_outputs(out_name, analyses_w.as_mut().map(|w| (w, analyses_name)));
+        let analyses_requested = analyses_path_arg.is_some();
+        // The parse paths below that take this hook write each word as it finishes; `--stats` finishes all words first and writes in the loop after.
+        let stream =
+            |index: usize,
+             r: &pg_parse::BatchWordOutcome,
+             reports: Option<pg_parse::morpher::options::ReadingReports>| {
+                let at = start + index;
+                prescreen.observe(at, &words[at], &r.outcome);
+                let screened = prescreen.skips(at);
+                let mut analysis = Vec::new();
+                if analyses_requested {
+                    if let Err(e) = write_parse_analysis_row_spans(
+                        &mut analysis,
+                        at,
+                        &words[at],
+                        r.elapsed.as_millis(),
+                        &r.outcome,
+                        &grammar,
+                        engine,
+                        reports
+                            .as_ref()
+                            .map(|reports| RowReports {
+                                reports,
+                                morph_spans,
+                                rules: rule_report.as_ref(),
+                            })
+                            .as_ref(),
+                        query_fields,
+                        analysis_facts.as_ref(),
+                        screened,
+                        morph_occurrences,
+                    ) {
+                        ordered.fail(analyses_error(e));
+                        return;
+                    }
+                }
+                if let Some(note) =
+                    batch_stream::record(&ordered, at, &words[at], r, row_flags, screened, analysis)
+                {
+                    grammar_health::echo_note(&note);
+                }
+            };
         let mut streamed = false;
         let mut diagnostic_rows = None;
         let mut batch_reports_rows = None;
@@ -1148,7 +1185,7 @@ fn run_batch_impl(
                             row,
                         )
                     },
-                    &|index, (r, _)| stream(index, r),
+                    &|index, (r, _)| stream(index, r, None),
                 )
                 .into_iter()
                 .unzip();
@@ -1156,7 +1193,8 @@ fn run_batch_impl(
                 diagnostic_rows = Some(rows.into_iter());
                 results
             } else if reports_requested || prescreen.skips_any() {
-                let (results, reports): (Vec<_>, Vec<_>) = parse_batch_streaming(
+                streamed = true;
+                parse_batch_streaming(
                     remaining,
                     threads,
                     &ordered,
@@ -1176,15 +1214,14 @@ fn run_batch_impl(
                             reports,
                         )
                     },
-                    &|index, (r, _)| stream(index, r),
+                    &|index, (r, reports)| {
+                        let reports = std::mem::take(reports);
+                        stream(index, r, reports_requested.then_some(reports));
+                    },
                 )
                 .into_iter()
-                .unzip();
-                streamed = true;
-                if reports_requested {
-                    batch_reports_rows = Some(reports.into_iter());
-                }
-                results
+                .map(|(result, _)| result)
+                .collect()
             } else {
                 streamed = true;
                 parse_batch_streaming(
@@ -1202,7 +1239,7 @@ fn run_batch_impl(
                     },
                     &|index, r| {
                         parse_counter.record();
-                        stream(index, r);
+                        stream(index, r, None);
                     },
                 )
             };
@@ -1219,44 +1256,27 @@ fn run_batch_impl(
             if let (Some(trace), Some(rows)) = (&mut diagnostic_run, &mut diagnostic_rows) {
                 trace.write_row(rows.next().expect("diagnostic row for each parse"))?;
             }
-            let word = &words[i];
-            let elapsed_ms = r.elapsed.as_millis();
             if !streamed {
-                stream(i - start, &r);
-            }
-            if let Some(analyses_w) = analyses_w.as_mut() {
-                let word_reports = batch_reports_rows.as_mut().and_then(|rows| rows.next());
-                write_parse_analysis_row_spans(
-                    analyses_w,
-                    i,
-                    word,
-                    elapsed_ms,
-                    &r.outcome,
-                    &grammar,
-                    engine,
-                    word_reports
-                        .as_ref()
-                        .map(|reports| RowReports {
-                            reports,
-                            morph_spans,
-                            rules: rule_report.as_ref(),
-                        })
-                        .as_ref(),
-                    query_fields,
-                    analysis_facts.as_ref(),
-                    prescreen.skips(i),
-                    morph_occurrences,
-                )
-                .map_err(|e| e.to_string())?;
+                let reports = batch_reports_rows.as_mut().and_then(|rows| rows.next());
+                stream(i - start, &r, reports);
             }
         }
         counts.add(&batch_stream::OrderedRows::finish(ordered)?);
     }
     let first_past_limit = start_idx.max(words.len());
-    for (index, word) in (words.len()..).zip(&past_limit) {
-        if index < start_idx {
-            continue;
+    let tail = || {
+        (words.len()..)
+            .zip(&past_limit)
+            .filter(|(index, _)| *index >= start_idx)
+    };
+    // Lines before rows, as in `batch_stream`, so no row is in the TSV without its line.
+    if let Some(analyses_w) = analyses_w.as_mut() {
+        for (index, word) in tail() {
+            write_not_parsed_row(analyses_w, index, word, engine).map_err(analyses_error)?;
         }
+        analyses_w.flush().map_err(analyses_error)?;
+    }
+    for (index, word) in tail() {
         BatchRow {
             idx: index,
             word,
@@ -1266,16 +1286,10 @@ fn run_batch_impl(
             tail: BatchRowTail::new(row_flags, &not_searched().outcome),
         }
         .write(&mut w)
-        .map_err(|e| e.to_string())?;
-        if let Some(analyses_w) = analyses_w.as_mut() {
-            write_not_parsed_row(analyses_w, index, word, engine).map_err(|e| e.to_string())?;
-        }
+        .map_err(out_error)?;
     }
     let parse_elapsed_ms = t_parse.elapsed().as_secs_f64() * 1e3;
-    w.flush().map_err(|e| e.to_string())?;
-    if let Some(analyses_w) = analyses_w.as_mut() {
-        analyses_w.flush().map_err(|e| e.to_string())?;
-    }
+    w.flush().map_err(out_error)?;
 
     if let Some(trace) = diagnostic_run {
         trace.finish()?;

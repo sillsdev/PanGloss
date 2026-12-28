@@ -1,7 +1,8 @@
 //! `batch --screen-first`: words the plain screen rejects are not parsed, every word keeps the analyses of a run without the flag, and the flag is refused where skipping a parse would lose output (docs/formats/batch-tsv.md).
 
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
@@ -845,4 +846,66 @@ fn partials_and_guessing_apply_to_the_words_within_the_limit() {
             assert!(err.contains("parsed=2\tscreened=0\tnotParsed=2"), "{err}");
         }
     }
+}
+
+/// Motif's Trial command, stopped part-way: every word with a row already has its analysis line, screened words included.
+#[test]
+fn a_killed_run_leaves_an_analysis_line_for_every_row() {
+    const READ_BEFORE_KILL: usize = 200;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("grammar.xml"), GRAMMAR).unwrap();
+    // The rows overfill the unread stdout pipe, so the run cannot finish before it is killed.
+    let words = "kat\ntak\nk\u{e9}\nakt\n".repeat(10_000);
+    std::fs::write(dir.path().join("words.txt"), &words).unwrap();
+    let analyses = dir.path().join("analyses.jsonl");
+    let mut command = Command::new(BIN);
+    command
+        .arg("batch")
+        .arg(dir.path().join("grammar.xml"))
+        .arg(dir.path().join("words.txt"))
+        .args(["--work-columns", "--screen-first", "skip", "--threads", "4"])
+        .arg("--analyses")
+        .arg(&analyses)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if cfg!(unix) {
+        command.args(["--out", "/dev/stdout"]);
+    }
+    let mut child = command.spawn().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut rows = String::new();
+    for _ in 0..READ_BEFORE_KILL {
+        assert!(
+            stdout.read_line(&mut rows).unwrap() > 0,
+            "the run ended early"
+        );
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    stdout.read_to_string(&mut rows).unwrap();
+
+    let written = std::fs::read_to_string(&analyses).unwrap();
+    let lines: std::collections::HashMap<u64, Value> = written
+        .split_inclusive('\n')
+        .filter(|line| line.ends_with('\n'))
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .map(|row| (row["index"].as_u64().unwrap(), row))
+        .collect();
+    let (mut checked, mut screened) = (0, 0);
+    for row in rows.split_inclusive('\n').filter(|row| row.ends_with('\n')) {
+        let mut fields = row.split('\t');
+        let index: u64 = fields.next().unwrap().parse().unwrap();
+        let word = fields.next().unwrap();
+        let line = lines
+            .get(&index)
+            .unwrap_or_else(|| panic!("row {index} has no analysis line"));
+        assert_eq!(line["word"], word);
+        checked += 1;
+        screened += usize::from(line["screened"] == true);
+    }
+    assert!((READ_BEFORE_KILL..40_000).contains(&checked), "{checked}");
+    assert!(
+        screened > 0 && screened < checked,
+        "{screened} of {checked}"
+    );
 }
