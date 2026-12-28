@@ -396,24 +396,79 @@ fn stem_name_gate_reason(
             return Some(FailureReason::RequiredStemName);
         }
     }
-    let excluded_ok = allos
+    if stem_names_exclude(g, allos, idx, fs, stats) {
+        Some(FailureReason::ExcludedStemName)
+    } else {
+        None
+    }
+}
+
+/// Another allomorph's stem name rules `allos[idx]` out.
+fn stem_names_exclude(
+    g: &Grammar,
+    allos: &[RootAllomorphDef],
+    idx: usize,
+    fs: &pg_featstruct::FeatureStruct,
+    stats: Option<&StatsCollector>,
+) -> bool {
+    let allo = &allos[idx];
+    !allos
         .iter()
         .enumerate()
-        .filter(|&(i, other)| i != idx && other.stem_name.is_some())
-        .all(|(_, other)| {
+        .filter(|&(i, _)| i != idx)
+        .filter_map(|(_, other)| other.stem_name)
+        .all(|sn| {
             observe_allomorph(
                 g,
                 stats,
                 allo.id,
-                crate::stats::GateFeature::StemName(other.stem_name.unwrap().0, true),
-                stem_name_excluded_match(g, other.stem_name.unwrap(), fs, allo.stem_name),
+                crate::stats::GateFeature::StemName(sn.0, true),
+                stem_name_excluded_match(g, sn, fs, allo.stem_name),
             )
-        });
-    if excluded_ok {
-        None
-    } else {
-        Some(FailureReason::ExcludedStemName)
+        })
+}
+
+/// Every region of `used` that the member could still turn out to fill lies, with what is known about the member, inside a region of `earlier`.
+fn stem_name_covers(
+    g: &Grammar,
+    earlier: StemNameId,
+    used: StemNameId,
+    fs: &pg_featstruct::FeatureStruct,
+) -> bool {
+    g.stem_names[used.0 as usize].regions.iter().all(|&r| {
+        pg_featstruct::unify(fs, g.fs_interner.get(r))
+            .is_none_or(|filled| stem_name_required_match(g, earlier, &filled))
+    })
+}
+
+/// Whether the stem names let the earlier allomorph `allos[earlier]` block `allos[used]`. A head asks only whether the earlier one is itself valid, as hc.dll does. A compound non-head may state too little to choose, so there the earlier one blocks only if it passes wherever the used one passes, however the unstated features are filled (PanGloss#1819, divergence 142): without a stem name it never blocks a stem-named one.
+fn earlier_stem_name_may_block(
+    g: &Grammar,
+    allos: &[RootAllomorphDef],
+    earlier: usize,
+    used: usize,
+    scope: StemNameScope<'_>,
+    stats: Option<&StatsCollector>,
+) -> bool {
+    if !scope.member {
+        return stem_name_gate_reason(g, allos, earlier, scope, stats).is_none();
     }
+    let fs = scope.fs;
+    let required_ok = match (allos[earlier].stem_name, allos[used].stem_name) {
+        (None, None) => true,
+        (None, Some(_)) => false,
+        (Some(a), used_name) => observe_allomorph(
+            g,
+            stats,
+            allos[earlier].id,
+            crate::stats::GateFeature::StemName(a.0, false),
+            match used_name {
+                Some(b) => stem_name_covers(g, a, b, fs),
+                None => stem_name_required_match(g, a, fs),
+            },
+        ),
+    };
+    required_ok && !stem_names_exclude(g, allos, earlier, fs, stats)
 }
 
 /// Walks every adjacent pair between `i` and `j`, unlike `morph.rs::free_fluctuates_with`'s adjacent-only callers; `i == j` is vacuously true.
@@ -1161,8 +1216,14 @@ fn allomorphs_valid_impl(
                     }
                     if check.envs_ok(g, cand.id, &cand.environments, &w.shape, span.0, span.1)
                         && !(cand.is_bound && lone_bound_root(&sorted, m.allomorph, distinct_count))
-                        && stem_name_gate_reason(g, allos, ci, stem_name_scope(w, m), check.stats())
-                            .is_none()
+                        && earlier_stem_name_may_block(
+                            g,
+                            allos,
+                            ci,
+                            idx as usize,
+                            stem_name_scope(w, m),
+                            check.stats(),
+                        )
                         && allomorph_co_occurrence_ok(
                             &cand.co_occurrence,
                             m.allomorph,

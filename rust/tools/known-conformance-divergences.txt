@@ -109,7 +109,7 @@ edge-cases/lexical-lookup-sibling-allomorphs 1
 # edge-cases/compound-nonhead-stem-name and the five edge-cases/compound-member-stated-* cases -- reference-defect rows: hc.dll checks a compound non-head root's stem name against the whole
 # word's features; PanGloss answers a non-head's stem name from the member's own features, as a fixed Machine will (sillsdev/machine#663, #677, PanGloss #884, #939). The suite grades PanGloss on the
 # rows' `intended`; the C# driver would fail them. docs/divergences/142-compound-nonhead-stem-name.md
-edge-cases/compound-nonhead-stem-name 4
+edge-cases/compound-nonhead-stem-name 18
 edge-cases/compound-member-stated-plural
 edge-cases/compound-member-stated-plural-head-first 4
 
