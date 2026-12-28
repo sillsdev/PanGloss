@@ -220,6 +220,84 @@ exit 0
     Assert-True ($pg.note -match 'no word-by-word join') "expected no-join note, got: $($pg.note)"
 }
 
+Test-Case 'Invoke-Measured reports the processor time of the process, not its wall time' -LinuxOnly 'uses python3 and /proc/self/stat' {
+    $dir = New-TestTempDir 'cpu'
+    foreach ($case in @{ code = 'import time; time.sleep(0.6)'; min = 0; max = 300 }, @{ code = "import time`nwhile time.process_time() < 0.8: pass"; min = 780; max = 1200 }) {
+        $m = Invoke-Measured -Exe 'python3' -Arguments @('-c', $case.code) -StdoutFile (Join-Path $dir 'o') -StderrFile (Join-Path $dir 'e') `
+            -KillAfterMs 30000 -Cpus 1 -CapMethod 'outer cgroup (MemoryMax + MemorySwapMax=0)' -IdleSampleSeconds 0
+        Assert-True ($m.CpuMs -ge $case.min -and $m.CpuMs -le $case.max) "CpuMs $($m.CpuMs), wanted $($case.min) to $($case.max)"
+    }
+}
+
+# A -PanGlossOnly run where Machine stopped after 2 of 4 words, against a stub whose parse-only run reports $Ms of parse
+# time and gives the second word the status $Status. Machine had 2 cores and 600 s of parsing.
+function Invoke-ParseOnlyStubRun([string]$name, [string]$Status) {
+    $dir = New-TestTempDir $name
+    New-Item -ItemType Directory "$dir/bl", "$dir/out/tools/pangloss-v0.0.0" | Out-Null
+    Set-Content "$dir/g.xml" '<g/>'
+    Set-Content "$dir/w.txt" "aa`nbb`ncc`ndd"
+    $gHash = (Get-FileHash "$dir/g.xml" -Algorithm SHA256).Hash.ToLowerInvariant()
+    $wBytes = [Text.UTF8Encoding]::new($false).GetBytes("aa`nbb`ncc`ndd`n")
+    $wHash = ([BitConverter]::ToString([Security.Cryptography.SHA256]::HashData($wBytes)) -replace '-', '').ToLowerInvariant()
+    $entry = @{
+        machineVersion = '3.8.1'; grammar = 'g'; grammarSha256 = $gHash; wordsSha256 = $wHash; wordsTotal = 4; wordsAttempted = 2
+        harness = 'h'; date = '2026-12-14'; file = ''
+        row = @{
+            grammar = 'g'; engine = 'HermitCrab'; version = '3.8.1'; row = 'comparator'; comparator = 'hermitcrab'; cpus = '2'
+            words_total = '4'; words_attempted = '2'; words_finished = '0'; words_errored = '0'; wall_ms = '600100'; load_ms = '100'; parse_ms = '600000'
+            exit_code = '0'; final = 'True'; stopped_at_limit = 'True'; avg_mb = '10'; peak_mb = '10'; hit_memory_cap = 'False'
+            gc_ms = '0'; parses = '0'; load_before = '0'; load_after = '0'; contested = 'False'; note = ''
+        }
+    }
+    ConvertTo-Json -Depth 6 @{ entries = @($entry) } | Set-Content "$dir/bl/baseline.json"
+    ConvertTo-Json @(@{ name = 'g'; project = 'g.xml'; words = 'w.txt'; comparator = 'hermitcrab' }) | Set-Content "$dir/list.json"
+    $stub = @"
+#!/usr/bin/env python3
+import sys, os
+a = sys.argv
+words = open(a[3]).read().split()
+only = a[3].endswith('words-parse-only.txt')
+if only: assert a[a.index('--threads') + 1] == '2' and len(os.sched_getaffinity(0)) == 2
+status = lambda i: '$Status' if only and i == 1 else 'ok'
+with open(a[a.index('--out') + 1], 'w') as f:
+    f.write(''.join(f'{i}\t{w}\t1\t{status(i)}\tx\n' for i, w in enumerate(words)))
+ms = 1
+if only:
+    count = os.path.join(os.path.dirname(a[3]), 'n')
+    n = int(open(count).read()) if os.path.exists(count) else 0
+    open(count, 'w').write(str(n + 1))
+    ms = [84, 80, 82, 76, 78][n]
+sys.stderr.write('LOADTIME\ttotal_ms=1\n')
+sys.stderr.write(f'PARSEELAPSED\tengine=default\telapsed_ms={ms}.000\n')
+"@
+    $stubPath = "$dir/out/tools/pangloss-v0.0.0/pangloss-linux-x64"
+    [IO.File]::WriteAllText($stubPath, ($stub -replace "`r`n", "`n"), [Text.UTF8Encoding]::new($false))
+    & chmod +x $stubPath
+    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'compare-hermitcrab.ps1') -Grammars "$dir/list.json" -PanGlossOnly -Baseline "$dir/bl" `
+        -MachineVersion 3.8.1 -PanGlossVersion v0.0.0 -TimeLimit 2m -Cpus 2 -OutDir "$dir/out" -MaxForeignCores 99 -MaxLoad 99 | Out-Null
+    Assert-Equal 0 $LASTEXITCODE
+    $rows = @(Import-Csv "$dir/out/results.csv")
+    Assert-Equal 'comparator,matched,parse-only' (($rows | ForEach-Object row) -join ',')
+    [pscustomobject]@{ Row = $rows[2]; Cmp = $rows[0]; Words = @(Get-Content "$dir/out/g/words-parse-only.txt"); Md = Get-Content -Raw "$dir/out/results.md" }
+}
+
+Test-Case 'the parse-only row is one pass over the tried words with the median of five parse times' -LinuxOnly 'tests Linux stub binary end-to-end' {
+    $r = Invoke-ParseOnlyStubRun 'po-ok' 'SKIPPED'
+    Assert-Equal 'aa bb' ($r.Words -join ' ')
+    Assert-Equal '2' $r.Row.cpus
+    Assert-Equal '2' $r.Row.words_total
+    Assert-Equal '80' $r.Row.parse_ms
+    Assert-Equal '5' $r.Row.runs
+    Assert-Equal '0.1' $r.Row.parse_spread
+    Assert-True ($r.Md -match 'g: on the same 2 words PanGloss is \*\*at least 7,500') $r.Md
+}
+
+Test-Case 'a word PanGloss gave up on claims nothing' -LinuxOnly 'tests Linux stub binary end-to-end' {
+    $r = Invoke-ParseOnlyStubRun 'po-cap' 'CAP'
+    Assert-Equal '1' $r.Row.words_gave_up
+    Assert-True ($r.Md -match 'g: no claim \(PanGloss gave up') $r.Md
+}
+
 Test-Case 'Get-ReleaseAssetSha256 reads the digest GitHub records and refuses an asset without one' {
     $hex = 'ab' * 32
     $release = [pscustomobject]@{ tag_name = 'v1.0.0'; assets = @(

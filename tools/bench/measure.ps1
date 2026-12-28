@@ -138,6 +138,14 @@ function Resolve-LinuxCapMethod {
     }
 }
 
+function Get-ReapedChildCpuMs {
+    # Linux: user + system time of every child this process has waited for (with their waited-for descendants), from
+    # /proc/self/stat cutime and cstime in USER_HZ (100) ticks. Process.TotalProcessorTime cannot be read after exit.
+    $stat = [IO.File]::ReadAllText('/proc/self/stat')
+    $f = $stat.Substring($stat.LastIndexOf(')') + 2).Split(' ')
+    10.0 * ([double]$f[13] + [double]$f[14])
+}
+
 function Invoke-Measured {
     param(
         [Parameter(Mandatory)][string]$Exe,
@@ -178,6 +186,7 @@ function Invoke-Measured {
     $cgEvents = if (-not $IsWindows -and $OuterCgroupEvents) { $OuterCgroupEvents } else { $null }
     $oomKillBase = if ($cgEvents) { Get-CgroupOomKills $cgEvents } else { 0 }
     $outStream = [IO.File]::Create($StdoutFile); $errStream = [IO.File]::Create($StderrFile)
+    $reapedBefore = if ($IsWindows) { 0.0 } else { Get-ReapedChildCpuMs }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $p = [System.Diagnostics.Process]::Start($psi)
     $copyOut = $p.StandardOutput.BaseStream.CopyToAsync($outStream)
@@ -242,6 +251,7 @@ function Invoke-Measured {
     $p.WaitForExit()
     $wallMs = $clock.ElapsedMilliseconds
     $exit = $p.ExitCode
+    $cpuMs = if ($IsWindows) { $p.TotalProcessorTime.TotalMilliseconds } else { (Get-ReapedChildCpuMs) - $reapedBefore }
     if (-not $IsWindows -and $cgEvents) {
         $delta = (Get-CgroupOomKills $cgEvents) - $oomKillBase
         if ($delta -gt $oomKills) { $oomKills = $delta }
@@ -265,7 +275,7 @@ function Invoke-Measured {
         if ($m -gt $worst) { $worst = $m }
     }
     [pscustomobject]@{
-        WallMs = $wallMs; ExitCode = $exit; StoppedAtLimit = $stoppedByUs; OomKills = $oomKills; AvgMb = $avgMb; PeakMb = $peakMb; HitCap = $hitCap
+        WallMs = $wallMs; CpuMs = $cpuMs; ExitCode = $exit; StoppedAtLimit = $stoppedByUs; OomKills = $oomKills; AvgMb = $avgMb; PeakMb = $peakMb; HitCap = $hitCap
         LoadBefore = $loadBefore; LoadAfter = $loadAfter; Contested = ($worst -gt $loadBefore + $ContestedCores); SetupErrors = @($setupErrors)
     }
 }

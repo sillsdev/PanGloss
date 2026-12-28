@@ -52,6 +52,21 @@ Test-Case 'the join compares parse counts by index and counts words only one eng
         Assert-Equal 'SKIPPED' $j.Rows[2].PanGlossStatus
     } finally { Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue }
 }
+Test-Case 'a fresh Machine row stands for the stored one only with the whole list and the same parse counts' {
+    $dir = New-TestTempDir 'fresh'
+    New-Item -ItemType Directory "$dir/3.9.8" | Out-Null
+    Set-Content "$dir/3.9.8/g.tsv" "index`tparses`tms`n0`t1`t5`n1`t0`t0`n2`t2`t7"
+    $e = [pscustomobject]@{ wordsTotal = 3; wordsAttempted = 3; file = '3.9.8/g.tsv'; row = [pscustomobject]@{ words_finished = '2' } }
+    $row = @{ stopped_at_limit = $false; hit_memory_cap = $false; final = $true; words_attempted = 3; words_finished = 2 }
+    Set-Content "$dir/hc.tsv" "aa`t1`t9`nbb`t0`t0`ncc`t2`t3"
+    Assert-Equal '' (Get-FreshRefusal $e $dir $row "$dir/hc.tsv")
+    foreach ($case in @{ over = @{ stopped_at_limit = $true }; why = 'did not finish' }, @{ over = @{ words_attempted = 2 }; why = 'tried 2 of 3' }, @{ over = @{ words_finished = 3 }; why = 'finished 3 words' }) {
+        $bad = $row.Clone(); foreach ($k in $case.over.Keys) { $bad[$k] = $case.over[$k] }
+        Assert-True ((Get-FreshRefusal $e $dir $bad "$dir/hc.tsv") -match $case.why) $case.why
+    }
+    Set-Content "$dir/hc.tsv" "aa`t1`t9`nbb`t0`t0`ncc`t1`t3"
+    Assert-True ((Get-FreshRefusal $e $dir $row "$dir/hc.tsv") -match 'other parse counts than the stored one on 1')
+}
 Test-Case 'the stored result row comes back as a labelled baseline row' {
     $r = ConvertTo-BaselineRow $entry
     Assert-Equal 'comparator' $r.row; Assert-True ($r.final -is [bool] -and $r.final); Assert-True ($r.contested -is [bool] -and -not $r.contested); Assert-True ($r.note -match 'stored Machine baseline' -and $r.note.StartsWith('n; '))
@@ -112,8 +127,8 @@ Test-Case 'the committed baseline: every per-word file matches its entry and rep
     foreach ($c in $h.columns) {
         foreach ($r in $c.rows) {
             $e = Find-BaselineEntry $b $c.version $r.grammar
-            Assert-Equal "$($r.result.Cmp.wall_ms)" "$($e.row.wall_ms)"
-            Assert-Equal "$($r.result.Cmp.words_finished)" "$($e.row.words_finished)"
+            Assert-Equal "$($r.wordsTried)" "$($e.row.words_attempted)"
+            Assert-Equal "$($r.csharpFinished)" "$($e.row.words_finished)"
         }
     }
 }
