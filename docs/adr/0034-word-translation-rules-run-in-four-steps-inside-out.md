@@ -25,7 +25,7 @@ The people who control this are linguists adding dictionary entries. They need t
 | 3. Inflection | Who, when, how many, negation | The project's label mapping | None: each fills its own slot |
 | 4. English | Lays the meaning out as a phrase: word order, helping verbs, prepositions | PanGloss | Fixed by English, never by the source word |
 
-**Step 2 works like peeling an onion in reverse.** Start at the stem. Take the longest entry that covers the stem and the next affixes with none skipped. The result is the new stem. Apply the next affix to it, by an entry or else by the general rule, until none is left. The order is the one in which the parser applied the affixes, not left to right, so prefixes and suffixes are ordered together. This order says only what applies to what.
+**Step 2 works like peeling an onion in reverse.** Start at the stem. Take the longest entry that covers the stem and the next affixes with none skipped. The result is the new stem. Apply the next affix to it, by an entry or else by the general rule, until none is left. The order is the order of application, not left to right: on one side of the stem, the nearer affix first. Prefixes and suffixes are ordered together as described below. This order says only what applies to what.
 
 **From affix order to meaning to English is one fixed function.** The same pieces in the same order always give the same phrase. It has two halves:
 
@@ -38,7 +38,7 @@ A pair is two neighbouring kinds of derivational affix, not two words, so the li
 
 The word is marked uncertain in two cases: when a pair is stated as "either", with both readings offered, or when derivational affixes stand on both sides of the stem. The parser numbers its rule applications, but it merges two derivations that differ only in order, so its number is one possible order and not the only one. A dictionary entry that covers both sides, or a stated pair, settles it.
 
-**An entry that skips a derivational affix does not match.** An entry for stem + causative says nothing about stem + applicative + causative. The same holds for a row of the shared condensing table and for every general rule: a piece that is passed over is never silent. An entry lists its affixes in the order the parser applied them.
+**An entry that skips a derivational affix does not match.** An entry for stem + causative says nothing about stem + applicative + causative. The same holds for a row of the shared condensing table and for every general rule: a piece that is passed over is never silent. An entry lists its affixes in the order they apply, from the stem outward. What an entry lists is covered and is not said again, inflectional affixes included: an entry for stem + plural already means the plural.
 
 **An inflectional affix that an entry names** (reflexive and middle are treated this way in every grammar; a stative is derivational) must be present, but has no place in the order.
 
