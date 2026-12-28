@@ -455,3 +455,69 @@ fn only_a_trace_or_an_explaining_recorder_turns_the_gate_off() {
         steps(&on, "bakist")
     );
 }
+
+/// (kind, rejecting object, residue, morphemes) of each summary.
+fn summaries(word: &str) -> Vec<(&'static str, String, String, usize)> {
+    let rules = head_last("C", "") + &suffix("S", "s");
+    let entries = entry("BA", "ba") + &entry("KI", "ki") + &head("DU", "du");
+    let g = load(&lang(
+        CHARS,
+        vec![Stratum::new("S")
+            .order("unordered")
+            .rules("mC mS", &rules)
+            .entries(&entries)],
+    ));
+    let options = ParseOptions {
+        partials: 3,
+        ..ParseOptions::default()
+    };
+    let out = config(true)
+        .build(Arc::new(g))
+        .parse_word_opts(word, &options);
+    out.partials
+        .into_iter()
+        .map(|p| {
+            (
+                p.failure_kind,
+                p.rejecting_object_id,
+                p.residue,
+                p.morpheme_ids.len(),
+            )
+        })
+        .collect()
+}
+
+fn summary(
+    kind: &'static str,
+    object: &str,
+    residue: &str,
+    morphemes: usize,
+) -> (&'static str, String, String, usize) {
+    (kind, object.into(), residue.into(), morphemes)
+}
+
+#[test]
+fn a_split_turned_down_for_its_head_is_summarised() {
+    let got = summaries("baki");
+    assert_eq!(
+        got,
+        [
+            summary("compound-head", "rule:0", "ki", 0),
+            summary("no-root", "stratum:0", "baki", 0),
+        ]
+    );
+}
+
+#[test]
+fn the_summary_of_a_turned_down_split_keeps_the_affixes_still_on_the_head() {
+    let got = summaries("bakis");
+    assert!(
+        got.contains(&summary("compound-head", "rule:0", "kis", 0)),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn a_word_with_a_reading_has_no_summaries() {
+    assert_eq!(summaries("badu"), []);
+}

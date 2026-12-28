@@ -74,3 +74,32 @@ fn disabled_validity_rejection_never_borrows_the_collector() {
         assert!(!crate::validity::allomorphs_valid(&grammar, &word));
     });
 }
+
+#[test]
+fn dropped_splits_share_the_bound_and_one_slot_per_equal_split() {
+    let scope = enter(3);
+    for residue in ["verylong", "longer", "longest"] {
+        set_seed(Seed::new(vec![], residue.into()));
+        record(FailureKind::NoRoot, RejectingObject::Stratum(StratumId(0)));
+    }
+    for _ in 0..100 {
+        record_dropped(MRuleId(0), "ki".into(), Vec::new);
+    }
+    // Evicting both older records and a dropped split must not overrun the deferred slots.
+    record_dropped(MRuleId(1), "kis".into(), Vec::new);
+    record_dropped(MRuleId(2), "kits".into(), Vec::new);
+    set_seed(Seed::new(vec![], "a".into()));
+    for i in 0..5 {
+        record(FailureKind::AffixGate, RejectingObject::Rule(MRuleId(i)));
+    }
+    record_dropped(MRuleId(3), "a long residue".into(), || {
+        panic!("a split that cannot be kept asks for no morphemes")
+    });
+    assert_eq!(scope.finish().len(), 3);
+
+    let scope = enter(3);
+    for _ in 0..100 {
+        record_dropped(MRuleId(0), "ki".into(), Vec::new);
+    }
+    assert_eq!(scope.finish().len(), 1);
+}

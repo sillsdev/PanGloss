@@ -301,15 +301,20 @@ impl Morpher {
         ok
     }
 
-    pub(super) fn prepare_partial_seed(&self, aw: &Word, trail: &pg_rules::trail::Trail) {
-        let rules = trail.rules();
-        let ids = rules
+    /// The morpheme keys of an analysis trail, in reverse unapplication order.
+    pub(super) fn morpheme_ids_of(&self, rules: &[Option<MRuleId>]) -> Vec<String> {
+        rules
             .iter()
             .rev()
             .flatten()
             .filter_map(|id| self.g.mrules[id.0 as usize].morpheme())
             .map(|id| self.g.morphemes[id.0 as usize].xml_key.clone())
-            .collect();
+            .collect()
+    }
+
+    pub(super) fn prepare_partial_seed(&self, aw: &Word, trail: &pg_rules::trail::Trail) {
+        let rules = trail.rules();
+        let ids = self.morpheme_ids_of(&rules);
         pg_rules::partials::set_seed(
             pg_rules::partials::Seed::new(
                 ids,

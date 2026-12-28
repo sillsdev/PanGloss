@@ -14,6 +14,8 @@ pub enum FailureKind {
     RootGate,
     AffixGate,
     SurfaceMismatch,
+    /// A compound split dropped because no root that may be head can start what it leaves.
+    CompoundHead,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +121,55 @@ pub fn record_pending_rule(index: usize, stratum: StratumId) {
     record(FailureKind::AffixGate, object);
 }
 
+/// Ranks a dropped split with the other summaries, leaving the current candidate's seed alone. `morpheme_ids` is asked
+/// only for a split that can still be kept, and equal splits take one slot.
+pub fn record_dropped(rule: MRuleId, residue: String, morpheme_ids: impl FnOnce() -> Vec<String>) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let budget = pg_fst::work::active_budget();
+        let stopped = budget.as_ref().is_some_and(|budget| {
+            budget.capped()
+                || budget.timed_out()
+                || budget.word_capped()
+                || budget.retained_capped()
+        });
+        if state.limit == 0 || stopped {
+            return;
+        }
+        let work_steps = budget.map_or(0, |budget| budget.used());
+        let key = (residue.chars().count(), work_steps);
+        let at = state
+            .best
+            .partition_point(|r| (r.seed.length, r.work_steps) <= key);
+        if at >= state.limit {
+            return;
+        }
+        let (kind, object) = (FailureKind::CompoundHead, RejectingObject::Rule(rule));
+        let seed = Seed::new(morpheme_ids(), residue);
+        let known = state.best.iter().any(|r| {
+            r.kind == kind
+                && r.object == object
+                && r.seed.residue == seed.residue
+                && r.seed.morpheme_ids == seed.morpheme_ids
+        });
+        if known {
+            return;
+        }
+        if state.best.len() == state.limit {
+            state.best.pop();
+        }
+        state.best.insert(
+            at,
+            Rejection {
+                seed: Rc::new(seed),
+                kind,
+                object,
+                work_steps,
+            },
+        );
+    });
+}
+
 /// K is at most three: comparison, insertion and payload sharing take constant work.
 pub fn record(kind: FailureKind, object: RejectingObject) {
     STATE.with(|state| {
@@ -162,10 +213,12 @@ pub fn record(kind: FailureKind, object: RejectingObject) {
         if state.best.len() == state.limit {
             let evicted = state.best.pop().expect("full bounded list");
             if !Rc::ptr_eq(&evicted.seed, state.seed.as_ref().expect("current seed")) {
-                // Only records retained before this candidate can enter here: at most K.
+                // Records retained before this candidate and dropped splits can enter here; past K they go now.
                 let slot = state.deferred_len;
-                state.deferred[slot] = Some(evicted);
-                state.deferred_len += 1;
+                if let Some(free) = state.deferred.get_mut(slot) {
+                    *free = Some(evicted);
+                    state.deferred_len += 1;
+                }
             }
             // An evicted current-candidate record still shares State.seed; its drop is constant.
         }

@@ -575,11 +575,15 @@ fn ana_compound_subrule_pass(
             &word.shape,
         );
         // No root the rule accepts as head can start what is left, so the split leads to no word.
-        if root_filter.zip(affixed_ctx).and_then(|(filter, ctx)| {
-            filter.head_root_at_edge(word.stratum, ctx.mrid, &|| freeze_out(g, &head_out))
-        }) == Some(false)
-        {
-            continue;
+        if let Some((filter, ctx)) = root_filter.zip(affixed_ctx) {
+            let head = || freeze_out(g, &head_out);
+            if filter.head_root_at_edge(word.stratum, ctx.mrid, &head) == Some(false) {
+                if word.collect_partials() {
+                    let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
+                    filter.head_split_dropped(word, ctx.mrid, &head());
+                }
+                continue;
+            }
         }
         let nh_out = generate_shape(
             g,

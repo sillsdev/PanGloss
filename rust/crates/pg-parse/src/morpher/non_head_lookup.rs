@@ -166,6 +166,20 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
             .root_at_edge(&m.g, &m.root_index, st, rule, shape)
     }
 
+    fn head_split_dropped(
+        &self,
+        word: &pg_rules::word::Word,
+        rule: MRuleId,
+        head: &pg_shape::Shape,
+    ) {
+        let g = &self.morpher.g;
+        let table = &g.char_tables[g.strata[word.stratum.0 as usize].table.0 as usize];
+        let residue = crate::surface::to_plain_string(table, head, false);
+        pg_rules::partials::record_dropped(rule, residue, || {
+            self.morpher.morpheme_ids_of(&word.trail.rules())
+        });
+    }
+
     fn affixed_memo(&self) -> Option<&pg_rules::stratum::AffixedMemo> {
         // The census counts every lookup, repeats included.
         (!pg_rules::branch_census::enabled()).then_some(&self.affixed)

@@ -19,6 +19,7 @@ impl PartialAnalysis {
             FailureKind::RootGate => "root-gate",
             FailureKind::AffixGate => "affix-gate",
             FailureKind::SurfaceMismatch => "surface-mismatch",
+            FailureKind::CompoundHead => "compound-head",
         };
         let rejecting_object_id = match r.object {
             RejectingObject::Root(id) => format!("entry:{}", id.0),

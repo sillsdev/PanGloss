@@ -96,6 +96,15 @@ pub trait NonHeadLookup {
         None
     }
 
+    /// Told of a split of `word` dropped on `head_root_at_edge`'s answer, when the parse collects partial summaries.
+    fn head_split_dropped(
+        &self,
+        _word: &crate::word::Word,
+        _rule: pg_grammar_model::model::MRuleId,
+        _head: &Shape,
+    ) {
+    }
+
     /// Where this parse keeps what it worked out about affixed non-heads; `None` works each split out afresh.
     fn affixed_memo(&self) -> Option<&AffixedMemo> {
         None
@@ -172,6 +181,15 @@ impl NonHeadLookup for SelectedLookup<'_> {
         shape: &dyn Fn() -> Shape,
     ) -> Option<bool> {
         self.inner.head_root_at_edge(stratum, rule, shape)
+    }
+
+    fn head_split_dropped(
+        &self,
+        word: &crate::word::Word,
+        rule: pg_grammar_model::model::MRuleId,
+        head: &Shape,
+    ) {
+        self.inner.head_split_dropped(word, rule, head)
     }
 
     fn affixed_memo(&self) -> Option<&AffixedMemo> {
