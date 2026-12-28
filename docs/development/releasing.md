@@ -79,7 +79,7 @@ starts `.github/workflows/release.yml`, which requires that run to be green (a `
 that bypassed the queue) and polls only while it is still going. Release does not re-run lint, build + test or FST on that commit. Before building, release preflight confirms the tag commit is reachable
 from `origin/main`, the tag is annotated and matches the workspace version, `Cargo.lock` passes
 locked metadata validation, and the changelog has the version section. The workflow then runs
-`rust-gates.yml` with release gates only (version, WordMaker parity and conformance), builds and smoke-checks six platform binaries (each runs `--version` and a tiny parse of a committed grammar), checks the release files and their values, and publishes a GitHub release on the existing tag. The release has these files alongside `THIRD_PARTY_NOTICES.md`, `pangloss-service.schema.json` (from `docs/formats/pangloss-service.schema.json`), and `pangloss-service-types.d.ts` (from `packages/service-types/index.d.ts`):
+`rust-gates.yml` with release gates only (version, WordMaker parity and conformance), builds and smoke-checks six platform binaries (each runs `--version` and a tiny parse of a committed grammar) and the browser bundle, checks the release files and their values, and publishes a GitHub release on the existing tag. The release has these files alongside `THIRD_PARTY_NOTICES.md`, `pangloss-service.schema.json` (from `docs/formats/pangloss-service.schema.json`), and `pangloss-service-types.d.ts` (from `packages/service-types/index.d.ts`):
 
 | File | Target | GitHub-hosted runner |
 |---|---|---|
@@ -89,11 +89,15 @@ locked metadata validation, and the changelog has the version section. The workf
 | `pangloss-osx-arm64` | `aarch64-apple-darwin` | `macos-15` |
 | `pangloss-osx-x64` | `x86_64-apple-darwin` | `macos-15-intel` |
 | `pangloss-win-arm64.exe` | `aarch64-pc-windows-msvc` | `windows-11-arm` (native) |
+| `pangloss-wasm-web.tar.gz` | `wasm32-unknown-unknown` | `ubuntu-24.04` |
 
 These are the 64-bit Windows, Linux (glibc) and macOS platforms; Alpine and 32-bit Arm are not published. No `.sha256` files are published: GitHub shows a SHA-256
 digest for every release asset (`gh release view <tag> --json assets`). Inside the run, each build job sends a `.sha256` beside its
-binary and `publish` checks it, then drops it. The browser package (`pg-wasm`) is not published; Rust CI builds, smoke-tests and
-size-budgets it, see [wasm size budget](wasm-size-budget.md).
+binary and `publish` checks it, then drops it.
+
+`pangloss-wasm-web.tar.gz` holds the `web` ES module package of `pg-wasm` (a `web/` folder), built with the `pack-gzip`
+feature so it reads compressed packs. Rust CI builds, smoke-tests and size-budgets the default-feature package, not this one,
+see [wasm size budget](wasm-size-budget.md).
 
 Downloads are not executable and the macOS files are unsigned: run `chmod +x`, and on macOS
 `xattr -d com.apple.quarantine <file>` after a browser download. `macos-smoke.yml` builds both macOS targets once per night (when `main`
@@ -120,6 +124,10 @@ it must pass the same preflight, gates and platform builds. A rehearsal verifies
 To try a workflow or build change on an unmerged branch, tick `assets_only` (and give the branch as `ref` and the
 current version): the run skips the gates, the Windows gate and the origin/main ancestry check, and builds, smoke-tests and
 inventories every asset. It still never publishes, and a tag push ignores the input.
+
+A ref older than the browser bundle has no wasm release support. Without `rust/tools/wasm-package.sh` the run fails at
+`build-wasm`; with a copy of that script that ignores `PG_WASM_FEATURES`, `build-wasm` passes but the bundle lacks
+`pack-gzip`, so do not take the bundle from such a run.
 
 ## Third-party notices
 
