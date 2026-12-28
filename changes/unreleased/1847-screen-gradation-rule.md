@@ -1,0 +1,1 @@
+- The screen builds again for a grammar whose phonological rule has many subrules writing the same change: those subrules share one replace rule, so the rule's construction is charged for its changes, not its subrules (#1847)

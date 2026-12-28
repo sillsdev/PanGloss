@@ -387,7 +387,7 @@ const INSERTION_SKIP_SYMBOL: &str = "@PG_OPTIONAL_INSERTION@";
 
 /// Renders one complete branch; optional material choices use obligatory replacement.
 #[allow(clippy::too_many_arguments)]
-fn render_branch_regex(
+fn render_branch_parts(
     alphabet: &SegAlphabet,
     lhs_slots: &[Slot],
     rhs_slots: &[Slot],
@@ -396,7 +396,7 @@ fn render_branch_regex(
     asg: &AlphaAssignment,
     optional_sites: bool,
     context_mark: &str,
-) -> String {
+) -> (String, Option<String>) {
     let lhs_text = render_slots(alphabet, lhs_slots, asg);
     let lhs_text = if lhs_text.is_empty() {
         "[..]".to_string()
@@ -440,19 +440,78 @@ fn render_branch_regex(
         }
     };
     if !has_left && !has_right {
-        format!("{lhs_text} -> {rhs_text}")
+        (format!("{lhs_text} -> {rhs_text}"), None)
     } else {
         let left_text = context(left_slots);
         let right_text = context(right_slots);
-        match (has_left, has_right) {
-            (true, true) => {
-                format!("{lhs_text} -> {rhs_text} {context_mark} {left_text} _ {right_text}")
-            }
-            (true, false) => format!("{lhs_text} -> {rhs_text} {context_mark} {left_text} _"),
-            (false, true) => format!("{lhs_text} -> {rhs_text} {context_mark} _ {right_text}"),
+        let environment = match (has_left, has_right) {
+            (true, true) => format!("{left_text} _ {right_text}"),
+            (true, false) => format!("{left_text} _"),
+            (false, true) => format!("_ {right_text}"),
             (false, false) => unreachable!("has_left || has_right guarded this branch"),
+        };
+        (
+            format!("{lhs_text} -> {rhs_text} {context_mark}"),
+            Some(environment),
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_branch_regex(
+    alphabet: &SegAlphabet,
+    lhs_slots: &[Slot],
+    rhs_slots: &[Slot],
+    left_slots: &[Slot],
+    right_slots: &[Slot],
+    asg: &AlphaAssignment,
+    optional_sites: bool,
+    context_mark: &str,
+) -> String {
+    let (change, environment) = render_branch_parts(
+        alphabet,
+        lhs_slots,
+        rhs_slots,
+        left_slots,
+        right_slots,
+        asg,
+        optional_sites,
+        context_mark,
+    );
+    join_branch(change, environment.as_slice())
+}
+
+/// One replace rule: `change` under any of `environments`.
+fn join_branch(change: String, environments: &[String]) -> String {
+    if environments.is_empty() {
+        change
+    } else {
+        format!("{change} {}", environments.join(" , "))
+    }
+}
+
+/// Parallel replace rules, one per distinct change. `A -> B || C1 ,, A -> B || C2` and `A -> B || C1 , C2` both replace `A` by `B` wherever `C1` or `C2` holds, so this is the same relation; foma's parse costs by the replace operator, and one rule with many subrules that write the same thing would be charged once for each.
+fn parallel_rules(branches: Vec<(String, Option<String>)>) -> String {
+    let mut rules: Vec<(String, Vec<String>)> = Vec::new();
+    let mut with_environment: std::collections::HashMap<String, usize> = Default::default();
+    for (change, environment) in branches {
+        match environment {
+            // A rule without an environment is kept apart: it has no context list to extend.
+            None => rules.push((change, Vec::new())),
+            Some(environment) => match with_environment.get(&change) {
+                Some(&at) => rules[at].1.push(environment),
+                None => {
+                    with_environment.insert(change.clone(), rules.len());
+                    rules.push((change, vec![environment]));
+                }
+            },
         }
     }
+    let rules: Vec<String> = rules
+        .into_iter()
+        .map(|(change, environments)| join_branch(change, &environments))
+        .collect();
+    rules.join(" ,, ")
 }
 
 /// Rule text foma cannot parse yields no relation.
@@ -768,7 +827,7 @@ pub(crate) fn compile_rewrite_rule_subset_inner(
                 continue;
             }
             if permissive {
-                permissive_branches.push(render_branch_regex(
+                permissive_branches.push(render_branch_parts(
                     &render_alphabet,
                     &lhs_slots,
                     &rhs_slots,
@@ -832,7 +891,7 @@ pub(crate) fn compile_rewrite_rule_subset_inner(
         if permissive_branches.is_empty() {
             return Err(unsupported());
         }
-        let net = parse_rule_regex_within(meter, opts, &permissive_branches.join(" ,, "))?
+        let net = parse_rule_regex_within(meter, opts, &parallel_rules(permissive_branches))?
             .ok_or_else(unsupported)?;
         let net = if mirrored { meter.reverse(net)? } else { net };
         // Ignore loops consume and copy boundaries; explicit boundary targets remain available.
@@ -1195,6 +1254,9 @@ pub fn compile_metathesis_rule(
 /// A positive witness for `owning_table`: two tables with different segment counts (2 vs 3), so an alpha-bound rule's `surviving` tuple count directly reveals which table it resolved against.
 #[cfg(test)]
 mod owning_table_tests;
+
+#[cfg(test)]
+mod parallel_rules_tests;
 
 #[cfg(test)]
 mod rtl_repeat_children_reversal_tests;
