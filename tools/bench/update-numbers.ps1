@@ -8,14 +8,14 @@
   To refresh only PanGloss: run compare-hermitcrab.ps1 -PanGlossOnly (it reuses the stored Machine baseline, tools/bench/baseline)
   per Machine version, and use those results.csv files as the run folders. See tools/bench/README.md, "The stored Machine baseline".
 #>
-param([Parameter(Mandatory)][string]$Results, [string]$PitchData, [string]$Root, [switch]$Check)
+param([Parameter(Mandatory)][string]$Results, [string]$PitchData, [string]$Root, [switch]$Check, [switch]$AllowMissing)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'headline.ps1')
 $root = if ($Root) { (Resolve-Path -LiteralPath $Root).Path } else { (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path }
 $Results = (Resolve-Path -LiteralPath $Results).Path
 if (-not $PitchData) { $PitchData = Join-Path $root 'docs/pitch/bench-data.json' }
 
-$h = Get-Headline $Results -Publish
+$h = Get-Headline $Results -Publish -AllowMissing:$AllowMissing
 $md = ConvertTo-HeadlineMarkdown $h
 $json = ConvertTo-HeadlineData $h
 # Every file's new text is computed, and every marker block checked, before any file is written.

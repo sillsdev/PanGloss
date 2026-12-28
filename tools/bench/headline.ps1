@@ -4,24 +4,30 @@
 
 function Get-Headline {
     # $Results: a results folder holding headline.json (the manifest) and the run folders it names, each with a results.csv.
-    # -Publish throws on anything that must not reach a published table: a run of another version or core count, or
-    # of a shortened word list, and a table with no figure at all.
-    param([Parameter(Mandatory)][string]$Results, [switch]$Publish)
+    # -Publish throws on anything that must not reach a published table: a run of another version or core count, or of a
+    # shortened word list, and a cell without a figure. -AllowMissing lets such cells through as "no claim". A column
+    # marked optional instead leaves them out and names them.
+    param([Parameter(Mandatory)][string]$Results, [switch]$Publish, [switch]$AllowMissing)
     $m = Get-Content -Raw -LiteralPath (Join-Path $Results 'headline.json') | ConvertFrom-Json
     $csvs = @{}
+    $refused = [System.Collections.Generic.List[string]]::new()
     $columns = foreach ($c in $m.columns) {
+        $optional = [bool]($c.PSObject.Properties['optional'] -and $c.optional)
         $grammars = if ($c.PSObject.Properties['grammars']) { $c.grammars } else { $m.grammars }
         $rows = foreach ($g in $grammars) {
             $dir = $c.sources.$g
             if (-not $dir) { throw "headline.json: no source run for $g under $($c.key)" }
-            if (-not $csvs.ContainsKey($dir)) { $csvs[$dir] = @(Import-Csv -LiteralPath (Join-Path $Results $dir 'results.csv')) }
+            if (-not $csvs.ContainsKey($dir)) {
+                $csv = Join-Path $Results $dir 'results.csv'
+                # A run that was killed or never started has no folder.
+                $csvs[$dir] = @(if (-not $Publish -or (Test-Path -LiteralPath $csv)) { Import-Csv -LiteralPath $csv })
+            }
             $mine = @($csvs[$dir] | Where-Object { $_.grammar -eq $g })
             $cmp = @($mine | Where-Object { $_.row -eq 'comparator' }) | Select-Object -First 1
             $po = @($mine | Where-Object { $_.row -eq 'parse-only' }) | Select-Object -First 1
             $figure = Get-SpeedFigure $cmp $po
-            if ($Publish) {
+            if ($Publish -and $cmp) {
                 $where = "$($c.key)/$g ($dir/results.csv)"
-                if (-not $cmp) { throw "$where has no comparator row" }
                 if ($cmp.version -ne $c.version) { throw "$where compared version $($cmp.version), the column says $($c.version)" }
                 if ($po -and $po.version -ne $m.pangloss) { throw "$where ran PanGloss $($po.version), headline.json says $($m.pangloss)" }
                 foreach ($row in @($cmp, $po | Where-Object { $_ })) { if ([int]$row.cpus -ne [int]$m.cpus) { throw "$where ran on $($row.cpus) cores, headline.json says $($m.cpus)" } }
@@ -42,11 +48,21 @@ function Get-Headline {
                 contested = [bool](@($cmp, $po | Where-Object { $_ -and (Test-RowFlag $_ 'contested') }).Count)
             }
         }
-        if ($Publish -and -not @($rows | Where-Object { $_.claim }).Count) {
-            throw "column $($c.key) has no figure: $(($rows | ForEach-Object { "$($_.grammar): $($_.reason)" }) -join '; ')"
+        if ($Publish) {
+            $without = @($rows | Where-Object { -not $_.claim } | ForEach-Object { "$($c.key) (HermitCrab $($c.version)) $($_.grammar): $($_.reason)" })
+            if ($optional) {
+                foreach ($w in $without) { Write-Host "LEFT OUT $w" }
+                $rows = @($rows | Where-Object { $_.claim })
+                if (-not $rows.Count) { continue }
+            } else {
+                foreach ($w in $without) { $refused.Add($w) }
+                if (-not @($rows | Where-Object { $_.claim }).Count) { throw "column $($c.key) has no figure: $($without -join '; ')" }
+            }
         }
         [pscustomobject]@{ key = $c.key; label = $c.label; version = $c.version; rows = @($rows) }
     }
+    foreach ($w in $refused) { Write-Host "$(if ($AllowMissing) { 'ALLOWED without a figure' } else { 'REFUSED' }) $w" }
+    if ($refused.Count -and -not $AllowMissing) { throw "$($refused.Count) cell(s) have no figure; nothing was written (publish anyway with --allow-missing): $($refused -join '; ')" }
     [pscustomobject]@{ manifest = $m; columns = @($columns) }
 }
 

@@ -57,6 +57,23 @@ Test-Case 'publishing refuses other versions, cores or list lengths, and a colum
         Assert-True ($message.Contains($case.why)) "$($case.why): $message"
     }
 }
+Test-Case 'publishing refuses a cell without a figure unless allowed, and an optional column leaves it out' {
+    $dir = New-TestTempDir 'cells'
+    New-Item -ItemType Directory "$dir/run" | Out-Null
+    ConvertTo-Json -Depth 5 @{ cpus = 8; limitMinutes = 10; pangloss = 'v1'; words = @{ g = 500; lost = 500 }; grammars = @('g', 'lost'); notes = @()
+        columns = @(@{ key = 'k'; label = 'L'; version = '1'; sources = @{ g = 'run'; lost = 'killed' } },
+            @{ key = 'public'; optional = $true; label = 'P'; version = '1'; sources = @{ g = 'run'; lost = 'killed' } },
+            @{ key = 'none'; optional = $true; label = 'N'; version = '1'; grammars = @('lost'); sources = @{ lost = 'killed' } }) } |
+        Set-Content "$dir/headline.json"
+    @((Row @{}), (Po @{})) | Export-Csv "$dir/run/results.csv"
+    $message = ''
+    try { [void](Get-Headline $dir -Publish) } catch { $message = $_.Exception.Message }
+    Assert-True ($message.Contains('1 cell(s) have no figure') -and $message.Contains('k (HermitCrab 1) lost: there is no comparator row') -and $message.Contains('--allow-missing')) $message
+    $h = Get-Headline $dir -Publish -AllowMissing
+    Assert-Equal 'k,public' (($h.columns.key) -join ',')
+    Assert-Equal 'g,lost' (($h.columns[0].rows.grammar) -join ',')
+    Assert-Equal 'g' (($h.columns[1].rows.grammar) -join ',')
+}
 Test-Case 'a folder without parse-only rows still generates, with no figure' {
     $h = Get-Headline (New-Folder 'old' @((Row @{})))
     $md = ConvertTo-HeadlineMarkdown $h

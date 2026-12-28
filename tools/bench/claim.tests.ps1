@@ -49,6 +49,8 @@ Test-Case 'no claim when a run failed, did less, ran on other cores, or has no t
         Assert-False (Get-SpeedFigure (Stopped @{}) (Po $o)).Claim "claimed with $($o.Keys -join ',')"
     }
     Assert-False (Get-SpeedFigure (Stopped @{ parse_ms = '' }) (Po @{})).Claim
+    $c = Get-SpeedFigure (Stopped @{ refused = 'other words' }) (Po @{})
+    Assert-False $c.Claim; Assert-Equal 'other words' $c.Reason
     Assert-False (Get-SpeedFigure (Finished @{ exit_code = 134; final = $false }) (Po @{ words_total = 100; words_attempted = 100; words_finished = 100 })).Claim
 }
 Test-Case 'times show two figures, factors thousands separators' {

@@ -163,7 +163,8 @@ namespace HcRunner
                     Volatile.Write(ref stopped, true);
                     break;
                 }
-                Thread.Sleep(50);
+                // Returns as soon as that worker ends, so the parse clock stops when the last one does.
+                workers.FirstOrDefault(t => t.IsAlive)?.Join(50);
                 int s2 = Volatile.Read(ref started), f2 = Volatile.Read(ref finished) + Volatile.Read(ref errored);
                 if ((s2 != lastStarted || f2 != lastDone) && parseClock.ElapsedMilliseconds - lastWrite >= 100)
                 {

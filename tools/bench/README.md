@@ -39,7 +39,7 @@ A `.fwdata` listed as HermitCrab needs `-HcProjectDll` or `-XampleProjector`; th
 6. If the comparator stopped at the limit or hit the memory cap: a **matched** row, PanGloss on exactly the words the comparator attempted.
 7. After HermitCrab, a **parse-only** row: one pass over exactly the words it tried (all of them when it finished), with as many threads and cores as the comparator row had. `parse_ms` is the median of the parse-phase times PanGloss reports (`PARSEELAPSED`, loading left out) over five runs, or one run when the first takes over 60 s; `parse_spread` is their range over the median. Nothing is repeated within a run, because a slow word that holds up the end is part of HermitCrab's time too. `cpu_ms` (both engines, process total, loading included) is kept as extra data and is in no figure.
 8. Each row has `wall_ms`, `load_ms` and `parse_ms` (wall minus grammar/project load; for XAmple the load includes opening the FieldWorks project) and `cpu_ms` (the process's user plus system time); the time limit applies to total wall.
-`parse_ms` is wall minus load, so for every engine it includes process start, output writing and teardown. An XAmple row gets no speed figure: no parse-only row is run for it. The parse-only row's `parse_ms` is PanGloss's own parse-phase time (step 7).
+`parse_ms` is HermitCrab's own parse clock on its rows and wall minus load elsewhere (which includes process start, output writing and teardown). The stored Machine rows were written before this and are wall minus load, about half a second more. An XAmple row gets no speed figure: no parse-only row is run for it. The parse-only row's `parse_ms` is PanGloss's own parse-phase time (step 7).
 
 Each row is written to `results.csv` and `results.md` as it completes, so a run killed overnight keeps the finished grammars. A grammar that throws gets an `error` row and the run goes on; the script exits 1 at the end if any grammar errored or a Windows Job Object or affinity call failed (these are also row notes). Tests: `pwsh -NoProfile -File tools/bench/compare-hermitcrab.tests.ps1`.
 
@@ -50,7 +50,9 @@ Each row is written to `results.csv` and `results.md` as it completes, so a run 
 - The parse-only row ran the words HermitCrab tried on as many cores, exited 0 within the limit and cap, and finished every word except those with letters the grammar does not define.
 - It was measured five times (once over 60 s) and the times differ by at most 30% of the median.
 
-`update-numbers.ps1` also refuses, before writing, a run of another PanGloss or HermitCrab version or core count, a list shorter than `headline.json`'s `words` says, and a column with no figure.
+`update-numbers.ps1` also refuses, before writing, a run of another PanGloss or HermitCrab version or core count, a list shorter than `headline.json`'s `words` says, a column with no figure, and any cell without one (`-AllowMissing` publishes those as "no claim"). A column marked `optional` in `headline.json` leaves such grammars out and names them.
+
+`-MatchBaseline` measures Machine again for a list it finished, and refuses the figure unless it gets the stored row's per-word parse counts.
 
 Self-test: `pwsh -NoProfile -File tools/bench/claim.tests.ps1`. `pg.ps1 -Mode check` is cargo clippy and does not run tool tests, so run it by hand after changing `claim.ps1`.
 

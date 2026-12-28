@@ -32,6 +32,8 @@ function Get-SpeedFigure {
     if ($null -eq $Row) { return No 'there is no parse-only row' }
     $stopped = (Test-RowFlag $Cmp 'stopped_at_limit') -or (Test-RowFlag $Cmp 'hit_memory_cap')
     if (-not $stopped -and ((Num $Cmp 'exit_code') -ne 0 -or -not (Test-RowFlag $Cmp 'final'))) { return No 'the comparator did not end cleanly' }
+    $refused = Get-RowValue $Cmp 'refused'
+    if ($refused) { return No $refused }
     $words = Num $Row 'words_total'
     if ($words -lt 1 -or $words -ne (Num $Cmp 'words_attempted')) { return No 'the parse-only row did not run the words the comparator tried' }
     if ((Num $Row 'cpus') -ne (Num $Cmp 'cpus')) { return No "PanGloss ran on $(Get-RowValue $Row 'cpus') cores, the comparator on $(Get-RowValue $Cmp 'cpus')" }

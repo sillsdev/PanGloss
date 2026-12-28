@@ -8,7 +8,7 @@
 
 $script:BaselineRowFields = 'grammar', 'engine', 'version', 'row', 'comparator', 'cpus', 'words_total', 'words_attempted', 'words_finished', 'words_errored',
     'wall_ms', 'load_ms', 'parse_ms', 'exit_code', 'final', 'stopped_at_limit', 'avg_mb', 'peak_mb', 'hit_memory_cap', 'gc_ms', 'parses',
-    'load_before', 'load_after', 'contested', 'cpu_ms', 'words_gave_up', 'runs', 'parse_spread', 'note'
+    'load_before', 'load_after', 'contested', 'cpu_ms', 'words_gave_up', 'runs', 'parse_spread', 'refused', 'note'
 
 function Get-WordsHash {
     # sha256 of the word list as compare-hermitcrab.ps1 writes it: one trimmed word per line, LF, a final LF.
@@ -92,6 +92,23 @@ function Join-BaselineWords {
         MachineMore = @($both | Where-Object { $_.MachineParses -gt $_.PanGlossParses }).Count
         PanGlossMore = @($both | Where-Object { $_.MachineParses -lt $_.PanGlossParses }).Count
     }
+}
+
+function Get-FreshRefusal {
+    # Why a freshly measured Machine row cannot stand for the stored one, or '' when it can: it must have tried the whole
+    # list and got the same number of parses for every word. $HcWords: the runner's per-word file (word, parses, ms).
+    param([Parameter(Mandatory)]$Entry, [Parameter(Mandatory)][string]$Dir, [Parameter(Mandatory)]$Row, [Parameter(Mandatory)][string]$HcWords)
+    $total = [int]$Entry.wordsTotal
+    if ("$($Row.stopped_at_limit)" -eq 'True' -or "$($Row.hit_memory_cap)" -eq 'True' -or "$($Row.final)" -ne 'True') { return 'the fresh HermitCrab run did not finish' }
+    if ([int]$Row.words_attempted -ne $total) { return "the fresh HermitCrab run tried $($Row.words_attempted) of $total words" }
+    $stored = @(Read-BaselineWords $Dir $Entry)
+    if ($stored.Count -ne $total) { return 'the stored run has no per-word result for the whole list' }
+    if ([int]$Row.words_finished -ne [int]$Entry.row.words_finished) { return "the fresh HermitCrab run finished $($Row.words_finished) words, the stored one $($Entry.row.words_finished)" }
+    $lines = @(if (Test-Path -LiteralPath $HcWords) { [IO.File]::ReadAllLines($HcWords) | Where-Object { $_ } })
+    if ($lines.Count -ne $total) { return 'the fresh HermitCrab run wrote no per-word result for the whole list' }
+    $other = @($stored | Where-Object { [int]$lines[$_.Index].Split("`t")[1] -ne $_.Parses }).Count
+    if ($other) { return "the fresh HermitCrab run has other parse counts than the stored one on $other words" }
+    ''
 }
 
 function ConvertTo-BaselineRow {
