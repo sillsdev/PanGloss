@@ -346,7 +346,10 @@ impl Bounds {
     pub fn stop_now(&self, steps: usize) -> Option<crate::StopReason> {
         if self.cancel.is_cancelled() {
             Some(crate::StopReason::Cancelled)
-        } else if self.time.is_some_and(|t| self.started.elapsed() >= t) {
+        } else if self
+            .time
+            .is_some_and(|t| deadline_forced() || self.started.elapsed() >= t)
+        {
             Some(crate::StopReason::Deadline)
         } else if self.work_steps.is_some_and(|w| steps > w) {
             Some(crate::StopReason::WorkLimit)
@@ -369,10 +372,11 @@ impl Bounds {
 
     fn interrupt_at(&self, deadline: Option<web_time::Instant>) -> pg_cascade::Interrupt {
         let cancel = self.cancel.clone();
+        let forced = deadline.is_some() && deadline_forced();
         pg_cascade::Interrupt::from_poll(move || {
             if cancel.is_cancelled() {
                 Some(pg_cascade::InterruptReason::Cancelled)
-            } else if deadline.is_some_and(|d| web_time::Instant::now() >= d) {
+            } else if forced || deadline.is_some_and(|d| web_time::Instant::now() >= d) {
                 Some(pg_cascade::InterruptReason::Deadline)
             } else {
                 None
@@ -394,7 +398,9 @@ impl Bounds {
     pub fn run_bounds(&self) -> pg_parse::bounded::RunBounds {
         pg_parse::bounded::RunBounds {
             work_steps: self.work_steps,
-            timeout: self.time,
+            timeout: self
+                .time
+                .map(|t| if deadline_forced() { Duration::ZERO } else { t }),
             word_mem_cap: self.mem_bytes,
             cancel: Some(self.cancel.flag()),
         }
@@ -459,6 +465,30 @@ impl Bounds {
             None => budget,
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static DEADLINE_FORCED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn deadline_forced() -> bool {
+    DEADLINE_FORCED.get()
+}
+
+#[cfg(not(test))]
+const fn deadline_forced() -> bool {
+    false
+}
+
+/// Runs `f` on this thread as if every time bound a request names had already passed.
+#[cfg(test)]
+pub(crate) fn with_deadline_passed<R>(f: impl FnOnce() -> R) -> R {
+    DEADLINE_FORCED.set(true);
+    let out = f();
+    DEADLINE_FORCED.set(false);
+    out
 }
 
 #[cfg(test)]

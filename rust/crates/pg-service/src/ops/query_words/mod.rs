@@ -726,30 +726,11 @@ fn run_slot(
     #[cfg(target_arch = "wasm32")]
     let (screen_stop, screen_steps): (Option<StopReason>, usize) = (None, 0);
 
-    if let Some(reason) = screen_stop {
-        let rows = collect_settled_prefix(
-            &items,
-            session,
-            slot_idx,
-            &targets,
-            request.include_analyses,
-        )?;
-        let counts = tally_rows(&rows);
-        return Ok(QueryWordsAnswer {
-            inputs_stamp,
-            query_status: targets.status.clone(),
-            counts,
-            cache_stats: stats,
-            rows,
-            stop_reason: Some(reason),
-        });
-    }
-
     // Step 5: Confirm remaining pending variants with untraced parse in request order.
     let parse_opts = session.parse_options_of(slot_idx);
     let cacheable_session =
         *parse_opts == pg_parse::ParseOptions::default() && !session.guess_of(slot_idx);
-    let mut stop_reason: Option<StopReason> = None;
+    let mut stop_reason = screen_stop;
     let mut work_used = screen_steps;
 
     'items: for item in &mut items {
@@ -766,7 +747,12 @@ fn run_slot(
             if !matches!(variant.state, VariantState::Pending) {
                 continue;
             }
-            if let Some(reason) = bounds.stop_now(work_used) {
+            // A deadline never stops the request's first word, so resending the rest always makes progress.
+            let stop = screen_stop
+                .filter(|_| !bounds.is_cancelled())
+                .or_else(|| bounds.stop_now(work_used))
+                .filter(|&reason| !(item.index == 0 && reason == StopReason::Deadline));
+            if let Some(reason) = stop {
                 if word_parsed {
                     stats.parsed += 1;
                 }

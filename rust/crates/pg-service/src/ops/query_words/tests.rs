@@ -1106,3 +1106,32 @@ fn matched_is_absent_without_analyses_and_on_rows_that_are_not_used() {
     assert_eq!(answer["rows"][0]["answer"], "not-used", "{answer}");
     assert!(answer["rows"][0].get("matched").is_none(), "{answer}");
 }
+
+fn resend_under_a_passed_deadline(session: &Session) -> usize {
+    let words = [
+        "kat", "tak", "ka", "ak", "akat", "kata", "taka", "tat", "kak", "atak",
+    ];
+    let mut done = 0;
+    for call in 1..=words.len() {
+        let mut req = qw_req(morph_query("AV"), &words[done..]);
+        req["wordTimeoutMs"] = json!(1);
+        let answer = crate::bounds::with_deadline_passed(|| call_ok(session, req));
+        let rows = answer["rows"].as_array().unwrap().len();
+        assert!(rows >= 1, "call {call} made no progress: {answer}");
+        done += rows;
+        if done == words.len() {
+            return call;
+        }
+    }
+    panic!("{done} of {} words after ten sends", words.len());
+}
+
+#[test]
+fn a_passed_deadline_still_settles_the_first_word() {
+    resend_under_a_passed_deadline(&session_of(homophone_grammar()).without_screen());
+    // With a screen, first while its build is interrupted, then once it is built.
+    resend_under_a_passed_deadline(&session_of(homophone_grammar()));
+    let built = session_of(homophone_grammar());
+    call_ok(&built, qw_req(morph_query("AV"), &["ttt"]));
+    resend_under_a_passed_deadline(&built);
+}
