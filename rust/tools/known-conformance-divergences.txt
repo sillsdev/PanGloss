@@ -114,7 +114,7 @@ edge-cases/compound-member-stated-plural
 edge-cases/compound-member-stated-plural-head-first 4
 
 # The deletion-star cases (docs/divergences/141-deletion-star.md): graded on the suite's `reference-defect` rows (`intended`); the C# driver cannot, so these fixture IDs stay here.
-edge-cases/convergent-deletion-optional-reduplication 7
+edge-cases/convergent-deletion-optional-reduplication 8
 edge-cases/deletion-cells-cascade
 edge-cases/deletion-cells-compound-three-roots
 edge-cases/deletion-cells-infix-compound
