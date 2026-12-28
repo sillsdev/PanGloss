@@ -5,6 +5,12 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.56.1
+
+Released 2026-12-28.
+
+- The browser build opens the published Cebuano pack: the untrusted WASM limits are now 80 MiB of runtime, 36 MiB of metadata and 80 MiB for any unpacked section, and an unpacked-size, compression-ratio or corrupt-gzip refusal names the section that failed instead of "foma payload" (#1822)
+
 ## 0.56.0
 
 Released 2026-12-28.
