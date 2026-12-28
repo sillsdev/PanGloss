@@ -68,45 +68,48 @@ See [grammar inputs](docs/grammar-inputs.md) for the import pipeline.
 ## Performance
 
 <!-- bench:begin -->
-PanGloss v0.56.1 against the C# HermitCrab, the parser it is a port of. Both read the same words with the same grammars.
+PanGloss v0.56.1 against the C# HermitCrab, the parser it is a port of. Both read the same words with the same grammars. **C# used 8 processor cores and PanGloss used one.**
 
 **Against HermitCrab 3.9.8** (the newest release)
 
-| Grammar | Words tried | C# finished | C# processor time | PanGloss processor time | PanGloss is faster by |
+| Grammar | Words tried | C# finished | C#, 8 cores | PanGloss, 1 core | PanGloss is faster by at least |
 |---|---:|---:|---:|---:|---:|
-| North Sámi | 173 of 2,000 | 164 | 4,778 s | 1.8 s | at least 2,600× |
-| Mbugwe | 578 of 1,645 | 560 | 4,790 s | 15 s | at least 310× |
-| Indonesian | 70 (all) | 70 | 14 s | 0.08 s | 180× |
-| Amharic | 673 (all) | 669 | 178 s | 1.1 s | 160× |
-| Sena | 6,146 (all) | 5,134 | 525 s | 5.9 s | 89× |
-| Swahili | 6,346 (all) | 4,421 | 449 s | 5.8 s | 77× |
-| Awetí | 206 (all) | 194 | 86 s | 1.5 s | 57× |
-| Tamil | 6,959 (all) | 6,959 | 43 s | 1.2 s | 35× |
+| North Sámi | 173 of 2,000 | 164 | 597 s | 1.8 s | 330× |
+| Mbugwe | 578 of 1,645 | 560 | 599 s | 15 s | 38× |
+| Indonesian | 70 (all) | 70 | 2.0 s | 0.08 s | 26× |
+| Amharic | 673 (all) | 669 | 23 s | 1.1 s | 20× |
+| Sena | 6,146 (all) | 5,134 | 66 s | 5.9 s | 11× |
+| Swahili | 6,346 (all) | 4,421 | 56 s | 5.8 s | 9.8× |
+| Awetí | 206 (all) | 194 | 13 s | 1.5 s | 8.4× |
+| Tamil | 6,959 (all) | 6,959 | 6.1 s | 1.2 s | 5.1× |
 
 **Against HermitCrab 3.8.1** (early 2026)
 
-| Grammar | Words tried | C# finished | C# processor time | PanGloss processor time | PanGloss is faster by |
+| Grammar | Words tried | C# finished | C#, 8 cores | PanGloss, 1 core | PanGloss is faster by at least |
 |---|---:|---:|---:|---:|---:|
-| North Sámi | 8 of 2,000 | 0 | 4,792 s | 0.08 s | at least 60,000× |
-| Awetí | 27 of 206 | 13 | 4,786 s | 0.27 s | at least 18,000× |
-| Amharic | 179 of 673 | 136 | 4,800 s | 0.31 s | at least 15,000× |
-| Swahili | 178 of 6,346 | 143 | 1,608 s | 0.13 s | at least 12,000× |
-| Mbugwe | 140 of 1,645 | 126 | 4,791 s | 1.5 s | at least 3,200× |
-| Sena | 3,695 of 6,146 | 3,142 | 2,372 s | 3.7 s | at least 640× |
-| Indonesian | 70 (all) | 70 | 23 s | 0.08 s | 300× |
-| Tamil | 6,959 (all) | 6,959 | 73 s | 1.1 s | 66× |
+| North Sámi | 8 of 2,000 | 0 | 599 s | 0.08 s | 7,500× |
+| Awetí | 27 of 206 | 13 | 598 s | 0.27 s | 2,200× |
+| Amharic | 179 of 673 | 136 | 600 s | 0.31 s | 1,900× |
+| Swahili | 178 of 6,346 | 143 | 201 s | 0.13 s | 1,500× |
+| Mbugwe | 140 of 1,645 | 126 | 599 s | 1.5 s | 400× |
+| Sena | 3,695 of 6,146 | 3,142 | 296 s | 3.7 s | 81× |
+| Indonesian | 70 (all) | 70 | 3.4 s | 0.08 s | 43× |
+| Tamil | 6,959 (all) | 6,959 | 9.7 s | 1.1 s | 8.8× |
 
 **How to read the numbers**
 
-- **Processor time** is the work of all processor cores added up: 8 cores busy for 10 minutes are 4,800 seconds. It covers parsing only; loading the grammar is left out on both sides. PanGloss loads each of these grammars in under half a second.
-- **C# had 10 minutes, 8 cores and 4 GB of memory for each grammar.** "173 of 2,000" means that it had started 173 words when its time or memory ran out. PanGloss is timed on those same 173 words. C# had not finished all of them, so the true difference is larger: **at least**.
-- **"(all)"** means that C# reached the end of the list. Its time is then the sum of its times for the single words.
-- **Small PanGloss times are measured by repeating the words** until they take about 3 seconds, and dividing. As a check, we also took the words' share of the counted work of the whole list: on the seven lists where we tried it, the two agreed within 18%.
-- **Words that C# did not finish** had run out of time or memory, have letters that the grammar does not define (Swahili, Sena), or stopped with an error whose cause we have not confirmed (a few in Awetí, Amharic and Mbugwe). PanGloss finishes at least as many words in every row.
+- **The times cover parsing only.** Loading the grammar is left out on both sides; PanGloss loads each of these grammars in under half a second.
+- **C#** is the time that passed while it parsed on 8 cores. **PanGloss** is the processor time that it needed on one core. With 8 cores PanGloss is faster still, so every factor is **at least**.
+- **C# had 10 minutes and 4 GB of memory for each grammar.** "173 of 2,000" means that it had started 173 words when its time or memory ran out. PanGloss is timed on those same 173 words. C# had not finished all of them, so there the true difference is larger again. **"(all)"** means that C# reached the end of the list.
+- **Much of C#'s time is memory clean-up**, during which its cores wait: 410 of the 597 seconds for North Sámi with 3.9.8.
+- **Small PanGloss times are measured by repeating the words** until they take about 3 seconds, and dividing.
+- **PanGloss reached no limit.** The only words it did not parse have letters that the grammar does not define (1,925 in Swahili and 1,012 in Sena). C# does not parse those either.
 - **Same answers:** the known differences between the two parsers are listed in [docs/divergences](docs/divergences/README.md).
-- Factors are rounded down to two figures.
+- Factors are rounded down.
 
-**What to keep in mind:** the PanGloss times are from 28 December 2026 on a busy machine, which makes PanGloss look slower than it is. The C# times are from 14 December 2026, on the same kind of processor (Intel i7-12700) under Windows, and other programs were also running during some of them. A run on a quiet machine will replace these figures. Data: [`tools/bench/results/2026-12-28`](tools/bench/results/2026-12-28/README.md).
+**What to keep in mind:** the PanGloss times are from 28 December 2026 on a busy machine, which makes PanGloss look slower than it is. The C# times are from 14 December 2026, on the same kind of processor (Intel i7-12700) under Windows, and other programs were also running during some of them. A run on a quiet machine, with 8 cores for both, will replace these figures. Data: [`tools/bench/results/2026-12-28`](tools/bench/results/2026-12-28/README.md).
+
+**Correction:** for about an hour on 28 December this section gave larger factors (up to 60,000×). They counted C#'s 8 cores as busy the whole time, which they were not.
 <!-- bench:end -->
 
 Older measurements: [`docs/benchmarks/`](docs/benchmarks) and [`docs/benchmark-matrix.md`](docs/benchmark-matrix.md).
