@@ -5,6 +5,36 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.56.0
+
+Released 2026-12-28.
+
+### Parse results may change
+
+- Reduplication copy-agreement checking now reads zero-width deletion-star re-reads (`read_span`) and empty captures, aligns copies made only of optional nodes, and collapses identical adjacent trailing deletion stars during shape generation so valid `nullable-copy-partition` shapes are not evicted (#1588)
+- An affix or compound rule whose consuming part re-reads a restored deletion and also matches a following restored deletion no longer drops the earlier star when the raw capture span cannot match the part without it (#1732)
+
+### Changes
+
+- `predict` no longer lets zero-count synthesized `preferredFrames` or `preferredClasses` candidates evict attested (`TRNG`) or open-document (`documentStats`) words from `maxCandidates`; their discounts are now bounded tie-breakers (`0.01 * UNIT` and `0.005 * UNIT`) applied only to unseen synthesized candidates, and general prefix mode reserves a bounded tail quota (`min(maxCandidates / 4, 4)` when `maxCandidates >= 4`) for unseen `preferredFrames` matches while keeping leading slots for attested/open-document words (#1545)
+- Bound edit-2 `ball_screen` to half the remaining request deadline (matching edit-1, staying unbounded when no deadline is set) and thread cooperative stop callbacks through edit-ball build, NFA reduction/determinisation, pre-image product, and survivor enumeration so `suggest` respects `timeoutMs` without multi-second overshoots (#1545).
+- Enable Turkish `İ`/`I` surface-word folding in `suggest_signals` for Turkish grammar sessions so `suggest` ranking matches `TRNG` v2 and open-document surface word counts (#1545).
+- Fix `stage_floors[2]` to use two minimum edits (`offset[2] + scaled(2 * min_edit)`) and cap dynamic-signal Stage-2 search after `min(maxSuggestions * 4, 64)` accepted edit-2 candidates once `maxSuggestions` results are held, keeping Stage 1 exhaustive (#1545).
+- Unify word splitting under a text policy across `segment`, `check` text mode, `documentStats`, and `count_texts` (#1551)
+  - Policy `segmentation.joiners` and `segmentation.strippable_edge_chars` now apply in all four callers, and enabled `urls`, `emails`, and `paths_and_dates` non-word rules match whitespace-separated chunks (after trimming edge punctuation) before splitting.
+  - With the default text policy (no extra joiners, no strippable edge characters, and those rules off), output is unchanged.
+- `batch` caps its parallel reorder buffer at 64 MiB of pending rows; workers ahead of a slow word wait until earlier rows are written, while the next row in order never waits (#1571).
+- Preserve `application` and `subsumed` on `WordAnalysis.morphOccurrences` and add opt-in surface-ordered `morphOccurrences` projection across `batch --analyses --morph-occurrences`, `parse --trace --json --trace-details --morph-occurrences`, and `serve parse` (`analyses: true` or `traceDetails: true` with `morphOccurrences: true`) so repeated affixes and compound members are preserved while default `morphs` stays HermitCrab/FieldWorks-compatible (#1676, #1671)
+  - `why-not` now preserves repeated affix applications (collapsing only pieces sharing one application) when matching expected sequences.
+  - Output is unchanged when `morphOccurrences` is omitted or `false`.
+- `pg-service` (and therefore `pg-wasm`) now caches `templates` replies (bounded to 32 entries / 16 MiB) and finished `parse { traceDetails: true }` replies (bounded to 256 entries / 8 MiB) on `WorkspaceOverlay` using second-chance eviction, keyed strictly on grammar slot, lexicon overlay revision, and all output-affecting request fields, while bypassing explicit bounds and never caching stopped/cancelled parses (#1697)
+- Zone reduplication free copies now emit each bounded segment position over the input part's resolved natural-class token set instead of the full unit alphabet, and `MAX_FREE_BOUND` is raised from 4 to 6 so length-5 and length-6 bounded copies stay bounded instead of widening to arbitrary length (#1699)
+- Add the `queryWords` serve op on all targets (including `pg-wasm`) for caller-chunked `motif.query.v2` morph queries over up to 10,000 wordforms, backed by `MorphemeIndex` + `VerdictCache`, native `screen` (skipped on `wasm32` or when screen is disabled), and untraced `parse` confirmation (#1747)
+  - Supports `entry:`, `entry:ID:MSA` (single-morph precision), `msa:`, `form:`, bare GUID, transitive `root.class:`, bare class/gloss union (gloss, morph kind, inflection class/type), and `or`, returning `queryStatus.members` counts and `absent` status for zero-match class/gloss queries (`unsupported_query` for deferred operators, `query_refused` / `mark.unknown-id` for unknown explicit IDs).
+  - Supports `casePolicy`, `scriptFilter` (`ignored` with `reason: "script.outside"` while keeping mixed-script/look-alike words), `[non_word_rules]`, optional `includeAnalyses`, `inputsStamp` echo, and prefix `stopReason` without reporting stopped parses as `not-used`.
+  - Adds reusable `MorphemeKeySet` and the `verdict.invalid_shape` symmetry guard in `morpheme_index.rs` / `verdict_cache.rs` (review follow-ups from #1814).
+- Publish `pangloss-wasm-web.tar.gz` with each release: the `web` ES module package of `pg-wasm`, built with `pack-gzip` so a browser host can read compressed packs (#1818)
+
 ## 0.55.0
 
 Released 2026-12-25.
