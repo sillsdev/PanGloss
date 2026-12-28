@@ -332,3 +332,32 @@ fn a_counted_script_is_one_the_foreign_word_check_finds_in_the_letter() {
         }
     }
 }
+
+#[test]
+fn a_letter_several_scripts_share_adds_no_script() {
+    // U+02BC, the modifier apostrophe, lists Cyrillic among its scripts.
+    let inventory = Inventory::new(["k", "o", "t", "a", "\u{2bc}"]);
+    let a = inventory.analyse("k\u{43e}t\u{2bc}a");
+    assert_eq!(swaps(&a), [(1, "\u{43e}", "o")]);
+    assert_eq!(a.changes[0].from_script, "Cyrl");
+    assert!(a.out_of_inventory.is_empty());
+    assert!(inventory.analyse("k\u{2bc}ot").changes.is_empty());
+}
+
+#[test]
+fn an_inventory_of_one_script_beside_a_shared_letter_still_holds_its_script() {
+    let cyrillic = Inventory::new(["\u{43a}", "\u{43e}", "\u{442}", "\u{2bc}"]);
+    // A Cyrillic letter the inventory does not list is out of inventory, not foreign.
+    let a = cyrillic.analyse("\u{43c}\u{43e}\u{2bc}");
+    assert!(a.changes.is_empty() && a.unmapped.is_empty());
+    assert_eq!(a.out_of_inventory.len(), 1);
+    let both = Inventory::new(["k", "\u{43e}", "\u{2bc}"]);
+    let a = both.analyse("m\u{43c}");
+    assert!(a.changes.is_empty() && a.unmapped.is_empty());
+    assert_eq!(a.out_of_inventory.len(), 2);
+}
+
+#[test]
+fn an_inventory_of_shared_letters_only_is_not_empty() {
+    assert!(!Inventory::new(["\u{2bc}"]).is_empty());
+}

@@ -322,10 +322,16 @@ impl Inventory {
                 inventory.chars.extend(c.to_lowercase());
             }
         }
-        for &c in &inventory.chars {
-            if c.is_alphabetic() {
-                inventory.scripts.extend(scripts_of(c));
-            }
+        // A letter several scripts share says nothing of which the language is written in, unless no letter does.
+        inventory.scripts = inventory
+            .chars
+            .iter()
+            .copied()
+            .filter_map(sole_script)
+            .collect();
+        if inventory.scripts.is_empty() {
+            let letters = inventory.chars.iter().filter(|c| c.is_alphabetic());
+            inventory.scripts = letters.flat_map(|&c| scripts_of(c)).collect();
         }
         let mut by_skeleton: HashMap<String, Vec<char>> = HashMap::new();
         for &c in &inventory.chars {

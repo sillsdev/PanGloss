@@ -1,0 +1,1 @@
+- A look-alike letter from another script (a Cyrillic `о` in a Latin word) is reported and repaired again in a project whose letters include a modifier apostrophe (U+02BC) or another letter that several scripts share (#1850).
