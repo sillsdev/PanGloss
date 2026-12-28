@@ -2,7 +2,9 @@
 
 use pg_parse::EngineConfig;
 use pg_service::rich_trace::TraceMetadata;
-use pg_service::{CallCtx, CancelToken, GrammarSource, LoadReport, Request, Session};
+use pg_service::{
+    CallCtx, CancelToken, GrammarSource, LoadReport, MarksDocument, Request, Session, SpellingMarks,
+};
 use serde_json::{json, Value};
 
 const GRAMMAR: &str = include_str!("data/casing.xml");
@@ -28,6 +30,10 @@ fn session(tag: &str) -> Session {
 }
 
 fn ask(session: &Session, op: &str, fields: Value) -> Value {
+    ask_marked(session, None, op, fields)
+}
+
+fn ask_marked(session: &Session, marks: Option<&SpellingMarks>, op: &str, fields: Value) -> Value {
     let mut line = fields;
     line["id"] = json!("c");
     line["op"] = json!(op);
@@ -37,7 +43,7 @@ fn ask(session: &Session, op: &str, fields: Value) -> Value {
             request,
             &CallCtx {
                 cancel: &CancelToken::new(),
-                marks: None,
+                marks,
             },
         ),
         Err(refused) => *refused,
@@ -82,7 +88,7 @@ fn suggestions(session: &Session, word: &str) -> Vec<String> {
         .as_array()
         .unwrap_or_else(|| panic!("no suggestions: {answer}"))
         .iter()
-        .map(|s| s["word"].as_str().unwrap().to_lowercase())
+        .map(|s| s["word"].as_str().unwrap().to_string())
         .collect()
 }
 
@@ -97,16 +103,16 @@ fn offers(tag: &str, typo: &str, intended: &str) {
 
 #[test]
 fn a_turkish_word_with_a_dotted_capital_gets_the_suggestions_of_its_lowercase() {
-    offers("tr", "\u{130}mbkor", "imbakor");
+    offers("tr", "\u{130}mbkor", "\u{130}mbakor");
     offers("tr", "imbkor", "imbakor");
 }
 
 #[test]
 fn an_undotted_capital_is_also_read_as_a_dotted_one_typed_on_another_keyboard() {
-    offers("tr", "Imbkor", "imbakor");
-    offers("tr", "Imbakor", "imbakor");
-    offers("tr", "Imko", "imko");
-    offers("tr", "Irmoo", "\u{131}rmo");
+    offers("tr", "Imbkor", "\u{130}mbakor");
+    offers("tr", "Imbakor", "\u{130}mbakor");
+    offers("tr", "Imko", "\u{130}mko");
+    offers("tr", "Irmoo", "Irmo");
 }
 
 #[test]
@@ -119,11 +125,68 @@ fn a_text_policy_s_turkish_casing_reaches_suggest_and_is_not_answered_from_the_c
         json!({"document": "format = \"pangloss-text-policy/v1\"\n[normalization]\ncase_locale = \"tr\"\n"}),
     );
     assert_eq!(answer["type"], "result", "{answer}");
-    offers_in(&session, "Imbakor", "imbakor");
+    offers_in(&session, "Imbakor", "\u{130}mbakor");
 }
 
 #[track_caller]
 fn offers_in(session: &Session, typo: &str, intended: &str) {
     let got = suggestions(session, typo);
     assert!(got.iter().any(|w| w == intended), "{typo:?}: {got:?}");
+}
+
+#[test]
+fn a_capitalised_word_gets_capitalised_suggestions_and_an_all_capitals_one_all_capitals() {
+    let turkish = session("tr");
+    let session = session("qaa");
+    assert_eq!(suggestions(&session, "zonac")[..2], ["zonad", "zonat"]);
+    assert_eq!(suggestions(&session, "Zonac")[..2], ["Zonad", "Zonat"]);
+    assert_eq!(suggestions(&session, "ZONAC")[..2], ["ZONAD", "ZONAT"]);
+    assert_eq!(
+        suggestions(&session, "zOnac"),
+        suggestions(&session, "zonac")
+    );
+    assert_eq!(suggestions(&turkish, "\u{130}MBKOR")[0], "\u{130}MBAKOR");
+    assert_eq!(suggestions(&turkish, "IRMOO")[0], "IRMO");
+}
+
+#[test]
+fn a_suggestion_with_its_own_capitals_keeps_them_and_two_that_become_one_are_merged() {
+    let session = session("qaa");
+    let update = ask(
+        &session,
+        "wordLists",
+        json!({"document": "format = \"pangloss-word-lists/v2\"\nlanguage = \"qaa\"\naccepted = [\"zoNax\", \"Zonad\"]\nignored = []\n"}),
+    );
+    assert_eq!(update["type"], "result", "{update}");
+    let title = suggestions(&session, "Zonac");
+    assert!(title.contains(&"zoNax".to_string()), "{title:?}");
+    assert_eq!(
+        title.iter().filter(|w| *w == "Zonad").count(),
+        1,
+        "{title:?}"
+    );
+}
+
+#[test]
+fn a_capitalised_form_a_person_rejected_is_not_offered() {
+    let marks = MarksDocument::from_json(
+        r#"{"format":"pangloss-spelling-marks/v1","language":"qaa","correct":[],"incorrect":["Zonad"]}"#,
+    )
+    .expect("marks document");
+    let session = session("qaa");
+    let marks = SpellingMarks::bind(&session, vec![marks]).expect("marks bind");
+    let answer = ask_marked(
+        &session,
+        Some(&marks),
+        "suggest",
+        json!({"word": "Zonac", "maxEdits": 1, "timeoutMs": 10000}),
+    );
+    let offered: Vec<&str> = answer["results"][0]["suggestions"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no suggestions: {answer}"))
+        .iter()
+        .filter_map(|s| s["word"].as_str())
+        .collect();
+    assert!(offered.contains(&"Zonat"), "{offered:?}");
+    assert!(!offered.contains(&"Zonad"), "{offered:?}");
 }

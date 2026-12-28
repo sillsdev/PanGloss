@@ -96,6 +96,8 @@ struct Search<'a> {
     more_after_full: bool,
     /// While set, reaching `max` stops a tier only at a candidate costing less than this, which no later raise of a cost can overtake; anything else is resolved after the tier.
     settle: Option<u64>,
+    /// The word as sent, whose capitals a partial frame's suggestions take.
+    typed: &'a str,
     /// The word's wrong-script swaps, which every suggestion lists.
     swaps: Vec<ScriptChange>,
     /// The first-answer state, when the request asked for one.
@@ -145,6 +147,7 @@ impl<'a> Search<'a> {
             pool_cut: None,
             more_after_full: false,
             settle: None,
+            typed: "",
             swaps: Vec::new(),
             stage: screening.stage,
             scorer: screening.scorer,
@@ -477,6 +480,9 @@ impl<'a> Search<'a> {
     }
 }
 
+#[path = "suggest_capitals.rs"]
+mod capitals;
+
 #[path = "suggest_costed.rs"]
 mod costed;
 
@@ -523,6 +529,7 @@ fn search_language(
     let max = request.max_suggestions.unwrap_or(DEFAULT_SUGGESTIONS) as usize;
     let mut search = Search::new(session, slot_idx, bounds, screening, started, timeout, max);
     search.language.clone_from(&language);
+    search.typed = sent;
     search.max_edits = max_edits;
     search.work = request.max_candidates;
     search.publish();
@@ -688,7 +695,12 @@ pub(crate) fn run(
     request: &SuggestRequest,
     bounds: &Bounds,
 ) -> Result<SuggestAnswer, ErrorBody> {
-    run_with_training(session, request, bounds, session.training().as_deref())
+    let training = session.training();
+    let mut answer = run_with_training(session, request, bounds, training.as_deref())?;
+    for group in &mut answer.results {
+        capitals::apply(group, &request.word, bounds);
+    }
+    Ok(answer)
 }
 
 /// The weights `request` names: its inline file, its file, or the shipped ones.
@@ -1155,7 +1167,9 @@ fn run_pooled_with_doc(
             )?,
         };
         if let Some(stage) = &stage {
-            stage.finished(&group);
+            let mut shown = group.clone();
+            capitals::apply(&mut shown, &request.word, bounds);
+            stage.finished(&shown);
         }
         results.push(group);
     }
