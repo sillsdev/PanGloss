@@ -175,11 +175,10 @@ impl Morpher {
             search_cache: &search_cache,
             affixed: Default::default(),
             splits: Default::default(),
-            // A trace and a recorder that explains failures see every split, and supplied or guessed roots are not in the grammar's table. Other recorders and partials keep the gate, so they cost what an ordinary parse does.
+            // A trace and a recorder that explains failures see every split, and guessed roots are in no table. Other recorders and partials keep the gate, so they cost what an ordinary parse does.
             gate_heads: !tree_tracing
                 && !recorder.is_some_and(|recorder| recorder.wants_every_split())
                 && !pg_rules::branch_census::enabled()
-                && self.overlay.is_none()
                 && !(opts.guess_root && self.guess_sources_present()),
         };
         let filter: NonHeadRootFilter = &lookup;

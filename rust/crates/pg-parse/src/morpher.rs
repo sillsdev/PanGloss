@@ -79,7 +79,7 @@ pub struct Morpher {
     /// C# `Morpher.PruneDisagreeingCopies`; on by default, as in C#.
     prune_disagreeing_copies: bool,
     /// `EngineSwitches::compound_head_gate`; empty when off.
-    head_gate: head_gate::HeadGate,
+    head_gate: Arc<head_gate::HeadGate>,
     /// `EngineSwitches::compound_rows`.
     compound_rows: bool,
     /// Machine `Morpher.RemoveRedundantDeletionUnapplications`; on by default, as in Machine's constructors.
@@ -120,7 +120,8 @@ impl Morpher {
     pub fn new(grammar: Arc<Grammar>, work_cap: usize) -> Self {
         let cache = Arc::new(RuleCache::build(&grammar));
         let mut morpher = Self::with_rule_cache(grammar, work_cap, cache);
-        morpher.head_gate = head_gate::HeadGate::build(&morpher.g, &morpher.root_index);
+        let table = head_gate::HeadGate::build(&morpher.g, &morpher.root_index);
+        morpher.head_gate = Arc::new(table);
         morpher
     }
 
@@ -203,6 +204,8 @@ impl Morpher {
     ) -> Self {
         let mut morpher =
             Self::with_rule_cache(Arc::clone(&base.g), work_cap, Arc::clone(&base.cache));
+        // The table holds only the grammar's roots, and the same grammar gives the same trie nodes.
+        morpher.head_gate = Arc::clone(&base.head_gate);
         morpher.overlay = Some(overlay);
         morpher
     }
@@ -217,8 +220,7 @@ impl Morpher {
         work_cap: usize,
         overlay: Arc<SuppliedRootOverlay>,
     ) -> Self {
-        let cache = Arc::new(RuleCache::build(&g));
-        let mut morpher = Self::with_rule_cache(g, work_cap, cache);
+        let mut morpher = Self::new(g, work_cap);
         morpher.overlay = Some(overlay);
         morpher
     }
