@@ -485,10 +485,15 @@ const fn deadline_forced() -> bool {
 /// Runs `f` on this thread as if every time bound a request names had already passed.
 #[cfg(test)]
 pub(crate) fn with_deadline_passed<R>(f: impl FnOnce() -> R) -> R {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            DEADLINE_FORCED.set(false);
+        }
+    }
     DEADLINE_FORCED.set(true);
-    let out = f();
-    DEADLINE_FORCED.set(false);
-    out
+    let _reset = Reset;
+    f()
 }
 
 #[cfg(test)]

@@ -1135,3 +1135,38 @@ fn a_passed_deadline_still_settles_the_first_word() {
     call_ok(&built, qw_req(morph_query("AV"), &["ttt"]));
     resend_under_a_passed_deadline(&built);
 }
+
+#[test]
+fn a_passed_deadline_settles_both_case_forms_of_the_first_word() {
+    let session = session_of(homophone_grammar()).without_screen();
+    let mut req = qw_req(morph_query("AV"), &["Kat", "kat"]);
+    req["casePolicy"] = json!("written-then-lower");
+    req["wordTimeoutMs"] = json!(1);
+    let answer = crate::bounds::with_deadline_passed(|| call_ok(&session, req));
+    assert_eq!(answer["stopReason"], "deadline", "{answer}");
+    assert_eq!(answer["rows"].as_array().unwrap().len(), 1, "{answer}");
+    assert_eq!(answer["rows"][0]["answer"], "used", "{answer}");
+    assert_eq!(answer["rows"][0]["form"], "lowercase", "{answer}");
+}
+
+#[test]
+fn a_spent_max_work_still_settles_the_first_word() {
+    let session = session_of(homophone_grammar());
+    let words = ["kat", "tak", "ka", "kat", "akat", "kat"];
+    let mut done = 0;
+    for call in 1..=words.len() {
+        let mut req = qw_req(morph_query("AV"), &words[done..]);
+        req["maxWork"] = json!(1);
+        let answer = call_ok(&session, req);
+        let rows = answer["rows"].as_array().unwrap().len();
+        assert!(rows >= 1, "call {call} made no progress: {answer}");
+        if call == 1 {
+            assert_eq!(answer["stopReason"], "work_limit", "{answer}");
+        }
+        done += rows;
+        if done == words.len() {
+            return;
+        }
+    }
+    panic!("{done} of {} words settled", words.len());
+}

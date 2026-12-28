@@ -747,11 +747,14 @@ fn run_slot(
             if !matches!(variant.state, VariantState::Pending) {
                 continue;
             }
-            // A deadline never stops the request's first word, so resending the rest always makes progress.
+            // Neither a deadline nor spent work stops the request's first word, so resending the rest makes progress.
             let stop = screen_stop
                 .filter(|_| !bounds.is_cancelled())
                 .or_else(|| bounds.stop_now(work_used))
-                .filter(|&reason| !(item.index == 0 && reason == StopReason::Deadline));
+                .filter(|&reason| {
+                    !(item.index == 0
+                        && matches!(reason, StopReason::Deadline | StopReason::WorkLimit))
+                });
             if let Some(reason) = stop {
                 if word_parsed {
                     stats.parsed += 1;
