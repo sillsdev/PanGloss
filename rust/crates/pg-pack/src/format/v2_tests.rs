@@ -230,7 +230,8 @@ fn v2_pack_limits_match_buckets_lead_sign_off() {
     assert_eq!(native.max_total_bytes, 200 * 1024 * 1024);
 
     let wasm = PackLimits::untrusted_wasm().version;
-    assert_eq!(wasm.max_meta_bytes, 24 * 1024 * 1024);
+    assert_eq!(wasm.max_runtime_payload_bytes, 80 * 1024 * 1024);
+    assert_eq!(wasm.max_meta_bytes, 36 * 1024 * 1024);
     assert_eq!(wasm.max_tier0_bytes, 2 * 1024 * 1024);
     assert_eq!(wasm.max_training_bytes, 8 * 1024 * 1024);
     assert_eq!(wasm.max_screen_bytes, 48 * 1024 * 1024);
@@ -402,10 +403,10 @@ fn v2_compressed_runt_and_scrn_clamp_to_section_limit_and_ratio_cap() {
     .unwrap();
     assert!(matches!(
         read_pack_with_limits(&pack_runt, PackLimits::untrusted_native()),
-        Err(PgPackError::FomaCompressionRatioExceedsLimit { .. })
+        Err(PgPackError::CompressionRatioExceedsLimit { .. })
     ));
 
-    // Uncompressed cap clamps to section_max (49 MiB > 48 MiB WASM cap, < 64 MiB foma cap).
+    // Uncompressed cap clamps to section_max (49 MiB > 48 MiB WASM screen cap, < 80 MiB unpacked cap).
     let over_48_mib = gzip(&vec![0u8; 49 * 1024 * 1024]);
     let mut wasm_no_ratio = PackLimits::untrusted_wasm();
     wasm_no_ratio.max_foma_compression_ratio = None;
@@ -427,7 +428,8 @@ fn v2_compressed_runt_and_scrn_clamp_to_section_limit_and_ratio_cap() {
     .unwrap();
     assert_eq!(
         read_pack_with_limits(&pack_scrn, wasm_no_ratio),
-        Err(PgPackError::FomaUncompressedExceedsLimit {
+        Err(PgPackError::UncompressedExceedsLimit {
+            section: "screen payload",
             limit: 48 * 1024 * 1024,
         })
     );
@@ -650,5 +652,72 @@ fn v2_training_section_enforces_limits_and_disallows_gzip() {
             tag: TAG_TRNG,
             flags: SECTION_FLAG_GZIP,
         })
+    );
+}
+
+#[cfg(feature = "foma-gzip-check")]
+#[test]
+fn v2_gzip_refusals_name_the_section_that_failed() {
+    use std::io::Write;
+    let gzip = |data: &[u8]| {
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        enc.write_all(data).unwrap();
+        enc.finish().unwrap()
+    };
+    let mut limits = PackLimits::untrusted_wasm();
+    limits.version.max_runtime_payload_bytes = 64 * 1024;
+    limits.version.max_meta_bytes = 64 * 1024;
+    limits.version.max_screen_bytes = 64 * 1024;
+    limits.max_foma_compression_ratio = None;
+
+    let over = gzip(&vec![0u8; 65 * 1024]);
+    let broken = b"\x1f\x8b\x08\x00not a gzip stream".to_vec();
+    let refusal = |slot: &str, payload: &[u8], limits: PackLimits| {
+        let meta = (slot == "meta").then_some(payload);
+        let screen = (slot == "screen").then_some(payload);
+        let runtime: &[u8] = if slot == "runtime" { payload } else { b"r" };
+        let flags = |on: bool| if on { SECTION_FLAG_GZIP } else { 0 };
+        let pack = write_pack_v2(
+            &v2_manifest(runtime, b"", meta, screen, None),
+            &PackV2Sections {
+                runtime_payload: runtime,
+                runtime_flags: flags(slot == "runtime"),
+                foma_payload: b"",
+                meta_payload: meta,
+                meta_flags: flags(meta.is_some()),
+                screen_payload: screen,
+                screen_flags: flags(screen.is_some()),
+                tier0_payload: None,
+                training_payload: None,
+            },
+        )
+        .unwrap();
+        read_pack_with_limits(&pack, limits)
+            .expect_err("refused")
+            .to_string()
+    };
+
+    for (slot, name) in [
+        ("runtime", "runtime payload"),
+        ("meta", "metadata payload"),
+        ("screen", "screen payload"),
+    ] {
+        assert_eq!(
+            refusal(slot, &over, limits),
+            format!("uncompressed {name} exceeds limit of 65536 byte(s)")
+        );
+        let message = refusal(slot, &broken, limits);
+        assert!(
+            message.starts_with(&format!("{name} gzip stream is corrupt or truncated: ")),
+            "{message}"
+        );
+    }
+
+    let mut ratio = PackLimits::untrusted_wasm();
+    ratio.foma_ratio_floor_bytes = 1024;
+    let message = refusal("runtime", &gzip(&vec![0u8; 512 * 1024]), ratio);
+    assert!(
+        message.starts_with("runtime payload gzip compression ratio ("),
+        "{message}"
     );
 }
