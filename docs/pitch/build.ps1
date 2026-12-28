@@ -58,7 +58,7 @@ $figure = '(?m)^!\[(?<class>[^\]]*)\]\((?<path>figures/[^)]+\.dc\.html)\)[ \t]*\
 # The speed page reads bench-data.json, which tools/bench/update-numbers.ps1 writes from the committed run data.
 function Get-Bench {
     $b = Get-Content -Raw -Encoding utf8 (Join-Path $PSScriptRoot 'bench-data.json') | ConvertFrom-Json
-    $early, $today = $b.columns | Sort-Object { [version]$_.version }
+    $early, $today = foreach ($key in 'early', 'today') { $b.columns | Where-Object key -eq $key }
     $all = @($early.rows + $today.rows) | Where-Object { $_.claim }
     $lo = ($all | Measure-Object factor -Minimum).Minimum; $hi = ($all | Measure-Object factor -Maximum).Maximum
     $headline = 'PanGloss parsed with {0:N0} to {1:N0} times less processor time, grammar loading left out.' -f $lo, $hi

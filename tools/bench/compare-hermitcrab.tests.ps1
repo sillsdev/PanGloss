@@ -230,7 +230,7 @@ Test-Case 'Invoke-Measured reports the processor time of the process, not its wa
 }
 
 # A -PanGlossOnly run where Machine stopped after 2 of 4 words, against a stub that burns processor time per word:
-# 0.8 s with --work-columns (the 2 words are half the work: 1.6 s), $PerWord s on the repeated words.
+# 0.8 s with --work-columns (the 2 words are half the work: 1.6 s), $PerWord s on the repeated words. Machine had 2 threads.
 function Invoke-ParseOnlyStubRun([string]$name, [double]$PerWord) {
     $dir = New-TestTempDir $name
     New-Item -ItemType Directory "$dir/bl", "$dir/out/tools/pangloss-v0.0.0" | Out-Null
@@ -243,7 +243,7 @@ function Invoke-ParseOnlyStubRun([string]$name, [double]$PerWord) {
         machineVersion = '3.8.1'; grammar = 'g'; grammarSha256 = $gHash; wordsSha256 = $wHash; wordsTotal = 4; wordsAttempted = 2
         harness = 'h'; date = '2026-12-14'; file = ''
         row = @{
-            grammar = 'g'; engine = 'HermitCrab'; version = '3.8.1'; row = 'comparator'; comparator = 'hermitcrab'; cpus = '8'
+            grammar = 'g'; engine = 'HermitCrab'; version = '3.8.1'; row = 'comparator'; comparator = 'hermitcrab'; cpus = '2'
             words_total = '4'; words_attempted = '2'; words_finished = '0'; words_errored = '0'; wall_ms = '600100'; load_ms = '100'; parse_ms = '600000'
             exit_code = '0'; final = 'True'; stopped_at_limit = 'True'; avg_mb = '10'; peak_mb = '10'; hit_memory_cap = 'False'
             gc_ms = '0'; parses = '0'; load_before = '0'; load_after = '0'; contested = 'False'; note = ''
@@ -256,6 +256,7 @@ function Invoke-ParseOnlyStubRun([string]$name, [double]$PerWord) {
 import sys, time
 a = sys.argv
 words = open(a[3]).read().split()
+assert a[a.index('--threads') + 1] == '2'
 work = '\t50' if '--work-columns' in a else ''
 with open(a[a.index('--out') + 1], 'w') as f:
     f.write(''.join(f'{i}\t{w}\t1\tok\tx{work}\n' for i, w in enumerate(words)))
@@ -267,7 +268,7 @@ sys.stderr.write('LOADTIME\ttotal_ms=1\n')
     [IO.File]::WriteAllText($stubPath, ($stub -replace "`r`n", "`n"), [Text.UTF8Encoding]::new($false))
     & chmod +x $stubPath
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'compare-hermitcrab.ps1') -Grammars "$dir/list.json" -PanGlossOnly -Baseline "$dir/bl" `
-        -MachineVersion 3.8.1 -PanGlossVersion v0.0.0 -TimeLimit 1m -Cpus 1 -OutDir "$dir/out" -MaxForeignCores 99 -MaxLoad 99 | Out-Null
+        -MachineVersion 3.8.1 -PanGlossVersion v0.0.0 -TimeLimit 2m -Cpus 2 -OutDir "$dir/out" -MaxForeignCores 99 -MaxLoad 99 | Out-Null
     Assert-Equal 0 $LASTEXITCODE
     $rows = @(Import-Csv "$dir/out/results.csv")
     Assert-Equal 'comparator,matched,parse-only' (($rows | ForEach-Object row) -join ',')
@@ -278,6 +279,8 @@ Test-Case 'the parse-only row repeats the tried words and divides their processo
     . (Join-Path $PSScriptRoot 'claim.ps1')
     $r = Invoke-ParseOnlyStubRun 'po-ok' 0.8
     $passes = $r.Words.Count / 2
+    Assert-Equal '2' $r.Row.cpus
+    Assert-True ($r.Row.note -match 'on 2 threads, best of 1') $r.Row.note
     Assert-True ($passes -ge 2 -and $r.Words[0] -eq 'aa' -and $r.Words[1] -eq 'bb' -and $r.Words[2] -eq 'aa') "words: $($r.Words -join ' ')"
     Assert-Equal '2' $r.Row.words_total
     Assert-Equal "$($r.Words.Count)" $r.Row.words_finished

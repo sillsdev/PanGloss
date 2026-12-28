@@ -342,16 +342,18 @@ function Set-Measured($row, $m) {
 }
 
 function Invoke-PanGloss($g, [string]$grammarFile, [string]$wordsFile, [string]$tag, [string]$kind, [string]$comparatorKind, [int]$wordCount, [string]$notePrefix = '', [string[]]$extraArgs = @(), [switch]$NoRow, [int]$threads = $script:CpusEffective) {
+    # $threads is both PanGloss's thread count and the size of its CPU set; the row records it.
     $dir = Join-Path $OutDir $g.Name
     $tsv = Join-Path $dir "pangloss-$tag.tsv"
     $row = New-Row $g 'PanGloss' $PanGlossVersion $kind $comparatorKind
+    $row.cpus = $threads
     if ($notePrefix) { $row.note = $notePrefix }
     Wait-Unloaded "$($g.Name) PanGloss $tag" | Out-Null
     $script:first = $false
     $perWord = $limitMs + 60000
     $m = Invoke-Measured -Exe $pgExe -Arguments (@('batch', $grammarFile, $wordsFile, '--out', $tsv, '--threads', "$threads", '--word-timeout-ms', "$perWord") + $extraArgs) `
         -StdoutFile (Join-Path $dir "pangloss-$tag.stdout") -StderrFile (Join-Path $dir "pangloss-$tag.stderr") -KillAfterMs $limitMs `
-        -Cpus $script:CpusEffective -MemoryCapGB $MemoryCapGB -CapMethod $script:CapMethod -OuterCgroupEvents $script:OuterCgroupEvents -ContestedCores $ContestedCores
+        -Cpus $threads -MemoryCapGB $MemoryCapGB -CapMethod $script:CapMethod -OuterCgroupEvents $script:OuterCgroupEvents -ContestedCores $ContestedCores
     Set-Measured $row $m
     Set-ParseTime $row (Read-LoadTime (Join-Path $dir "pangloss-$tag.stderr"))
     $attempted = 0; $finished = 0; $errored = 0; $parses = 0L; $notCompared = 0
@@ -382,44 +384,56 @@ function Write-WordsFile([string]$path, $list) {
     [IO.File]::WriteAllText($path, (($list -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
 }
 
-function Invoke-Repeated($g, [string]$grammarFile, $list, [string]$tag, [int]$passes, [double]$loadCpuMs, [string[]]$extraArgs = @()) {
-    # $list repeated until parsing takes the target processor time. Returns the row (no row is added), the passes and
-    # the processor time of one pass less the load's ($null when the run did not end cleanly).
+function Invoke-Repeated($g, [string]$grammarFile, $list, [string]$tag, [int]$passes, [double]$loadCpuMs, [int]$threads, [string[]]$extraArgs = @()) {
+    # The whole of $list repeated until parsing takes the target processor time; a short run is then measured twice more
+    # and the best kept. Returns that row (no row is added), the passes, how often it was measured and the processor
+    # time of one pass less the load's ($null when a run did not end cleanly).
     $file = Join-Path $OutDir "$($g.Name)/words-$tag.txt"
+    $measure = { Invoke-PanGloss $g $grammarFile $file $tag $tag 'hermitcrab' ($passes * @($list).Count) -extraArgs $extraArgs -NoRow -threads $threads }
     for ($try = 1; ; $try++) {
         Write-WordsFile $file (@($list) * $passes)
-        $row = Invoke-PanGloss $g $grammarFile $file $tag $tag 'hermitcrab' ($passes * @($list).Count) -extraArgs $extraArgs -NoRow -threads 1
-        if ($row.final -ne $true) { return @{ row = $row; passes = $passes; cpu = $null } }
+        $row = & $measure
+        if ($row.final -ne $true) { return @{ row = $row; passes = $passes; runs = 1; cpu = $null } }
         $cpu = [math]::Max(0.0, $row.cpu_ms - $loadCpuMs)
-        if ($cpu -ge $script:TargetCpuMs -or $try -ge 6) { break }
-        $passes = Get-NextRepeatCount $passes $cpu
+        if ($cpu -ge $script:TargetCpuMs * $threads -or $try -ge 6) { break }
+        $passes = Get-NextRepeatCount $passes $cpu $threads
     }
-    @{ row = $row; passes = $passes; cpu = $cpu / $passes }
+    $runs = 1
+    if ($row.wall_ms -le $script:RepeatMeasureMaxMs) {
+        foreach ($again in 2, 3) {
+            $next = & $measure
+            if ($next.final -ne $true) { return @{ row = $next; passes = $passes; runs = $again; cpu = $null } }
+            $runs = $again
+            if ($next.cpu_ms -lt $row.cpu_ms) { $row = $next }
+        }
+    }
+    @{ row = $row; passes = $passes; runs = $runs; cpu = [math]::Max(0.0, $row.cpu_ms - $loadCpuMs) / $passes }
 }
 
 function Invoke-ParseOnly($g, [string]$grammarFile, $words, [int]$k, $cmpRow, [double[]]$wordMs) {
-    # The parse-only row: the $k words HermitCrab tried, with PanGloss's processor time for one pass of parsing them.
+    # The parse-only row: the $k words HermitCrab tried, with PanGloss's processor time for one pass of parsing them, on
+    # as many threads as HermitCrab had.
     $dir = Join-Path $OutDir $g.Name
+    $threads = [int]$cmpRow.cpus
     # Loading's processor time: the least of three runs on one word no grammar parses.
     $one = Join-Path $dir 'words-load.txt'
     Write-WordsFile $one @('1')
-    $load = (1..3 | ForEach-Object { (Invoke-PanGloss $g $grammarFile $one 'load' 'load' 'hermitcrab' 1 -NoRow -threads 1).cpu_ms } | Measure-Object -Minimum).Minimum
+    $load = (1..3 | ForEach-Object { (Invoke-PanGloss $g $grammarFile $one 'load' 'load' 'hermitcrab' 1 -NoRow -threads $threads).cpu_ms } | Measure-Object -Minimum).Minimum
 
     # The cross-check: all words with work columns, the tried words' share of the work times that run's time.
-    $work = Invoke-Repeated $g $grammarFile $words 'work' 1 $load @('--work-columns')
+    $work = Invoke-Repeated $g $grammarFile $words 'work' 1 $load $threads @('--work-columns')
     $share = $null
     if ($null -ne $work.cpu) { $share = Get-WorkShare (Join-Path $dir 'pangloss-work.tsv') $k $words.Count $work.passes }
     $shareMs = if ($null -ne $share) { $share * $work.cpu } else { $null }
 
-    $start = if ($null -ne $shareMs) { Get-RepeatCount $shareMs } else { 1 }
-    $run = Invoke-Repeated $g $grammarFile @($words | Select-Object -First $k) 'parse-only' $start $load
+    $start = if ($null -ne $shareMs) { Get-RepeatCount $shareMs $threads } else { 1 }
+    $run = Invoke-Repeated $g $grammarFile @($words | Select-Object -First $k) 'parse-only' $start $load $threads
     $row = $run.row
     $row.words_total = $k
-    $row.cpus = 1
     $row.cpu_ms = if ($null -ne $run.cpu) { [math]::Round($run.cpu, 4) } else { '' }
     $theirs = Get-ComparatorCpuMs $cmpRow $wordMs
     if ($null -ne $theirs) { $row.comparator_cpu_ms = [math]::Round($theirs) }
-    Add-Note $row "the $k words HermitCrab tried, repeated N=$($run.passes) times, one thread; cpu_ms = (processor time - $load ms of loading) / N; wall, parse ms, word counts and parses cover all passes"
+    Add-Note $row "the $k words HermitCrab tried, repeated N=$($run.passes) times on $threads threads, best of $($run.runs); cpu_ms = (processor time - $load ms of loading) / N; wall, parse ms, word counts and parses cover all passes"
     if ($null -eq $shareMs) {
         Add-Note $row "no work-share cross-check (the --work-columns run gave no work for every word: see $($g.Name)/pangloss-work.stderr): no claim"
     } else {
@@ -428,6 +442,9 @@ function Invoke-ParseOnly($g, [string]$grammarFile, $words, [int]$k, $cmpRow, [d
         if ($null -ne $run.cpu -and [math]::Abs($shareMs - $run.cpu) -gt $script:CrossCheckTolerance * $run.cpu) {
             Add-Note $row "the two differ by more than $([int](100 * $script:CrossCheckTolerance))%: no claim"
         }
+    }
+    if ($null -ne $run.cpu -and $row.parse_ms -gt 0) {
+        Add-Note $row ("threads busy {0:0}% of the parse's wall time" -f (100 * $run.cpu * $run.passes / ($row.parse_ms * $threads)))
     }
     [void](Add-Row $row)
 }

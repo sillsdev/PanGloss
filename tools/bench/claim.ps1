@@ -2,8 +2,11 @@
 # One unit throughout: processor time spent parsing, grammar loading left out. C#'s time is always measured, never
 # estimated from PanGloss's work counts.
 
-# PanGloss repeats the words until parsing them takes at least this much processor time.
+# A PanGloss run parses for at least this much processor time; it aims at this much per thread, so that every thread has
+# work for seconds.
 $script:TargetCpuMs = 3000
+# Runs this short (wall time) are measured three times and the best taken.
+$script:RepeatMeasureMaxMs = 6000
 # The work-share cross-check may differ from the direct measurement by at most this fraction of it.
 $script:CrossCheckTolerance = 0.30
 
@@ -20,14 +23,14 @@ function Get-FlooredTwoFigures([double]$x) {
     [math]::Round([math]::Floor([math]::Round($x / $scale, 6)) * $scale, 6)
 }
 
-function Get-RepeatCount([double]$estimateMs) {
-    # Passes for the target, with 20% to spare. The floor bounds a near-zero estimate.
-    [int][math]::Max(1, [math]::Ceiling(1.2 * $script:TargetCpuMs / [math]::Max(0.05, $estimateMs)))
+function Get-RepeatCount([double]$estimateMs, [int]$threads) {
+    # Passes over the whole list for the target, with 20% to spare. The floor bounds a near-zero estimate.
+    [int][math]::Max(1, [math]::Ceiling(1.2 * $script:TargetCpuMs * $threads / [math]::Max(0.05, $estimateMs)))
 }
 
-function Get-NextRepeatCount([int]$passes, [double]$cpuMs) {
+function Get-NextRepeatCount([int]$passes, [double]$cpuMs, [int]$threads) {
     # After a run under the target: scale up, at most tenfold (a near-zero time says little).
-    [int][math]::Ceiling($passes * [math]::Min(10.0, 1.2 * $script:TargetCpuMs / [math]::Max(1.0, $cpuMs)))
+    [int][math]::Ceiling($passes * [math]::Min(10.0, 1.2 * $script:TargetCpuMs * $threads / [math]::Max(1.0, $cpuMs)))
 }
 
 function Get-WorkShare {
@@ -79,6 +82,7 @@ function Get-SpeedFigure {
     }
     $words = Num $Row 'words_total'
     if ($words -lt 1 -or $words -ne (Num $Cmp 'words_attempted')) { return No 'the parse-only row did not run the words the comparator tried' }
+    if ((Num $Row 'cpus') -ne (Num $Cmp 'cpus')) { return No "PanGloss ran $(Get-RowValue $Row 'cpus') threads, the comparator $(Get-RowValue $Cmp 'cpus')" }
     if (Test-RowFlag $Row 'hit_memory_cap') { return No 'PanGloss hit the memory cap' }
     if ((Num $Row 'exit_code') -ne 0 -or (Test-RowFlag $Row 'stopped_at_limit') -or -not (Test-RowFlag $Row 'final')) { return No 'PanGloss did not end cleanly' }
     $ours = Num $Row 'cpu_ms'

@@ -4,7 +4,7 @@
 . (Join-Path $PSScriptRoot 'headline.ps1')
 
 function Row([hashtable]$over) {
-    $r = [ordered]@{ grammar = 'g'; engine = 'HermitCrab'; row = 'comparator'; words_total = 500; words_attempted = 8; words_finished = 0; words_errored = 0
+    $r = [ordered]@{ grammar = 'g'; engine = 'HermitCrab'; row = 'comparator'; cpus = 8; load_ms = 100; words_total = 500; words_attempted = 8; words_finished = 0; words_errored = 0
         exit_code = 0; final = 'False'; stopped_at_limit = 'True'; hit_memory_cap = 'False'; contested = 'False'; cpu_ms = ''; work_share_ms = ''; comparator_cpu_ms = '' }
     foreach ($k in $over.Keys) { $r[$k] = $over[$k] }; [pscustomobject]$r
 }
@@ -25,6 +25,7 @@ Test-Case 'a table row from the comparator and parse-only rows' {
     Assert-True ($md.Contains('| Grammar | Words tried | C# finished | C# processor time | PanGloss processor time | PanGloss is faster by |')) $md
     Assert-True ($md.Contains('| g | 8 of 500 | 0 | 4,800 s | 0.040 s | at least 120,000× † |')) $md
     Assert-True ($md.Contains('8 cores busy for 10 minutes are 4,800 seconds')) $md
+    Assert-True ($md.Contains('as many threads as C# had** (8)') -and $md.Contains('under half a second')) $md
     Assert-True ((ConvertTo-HeadlineData $h) -match '"factorText": "120,000×"')
 }
 Test-Case 'a finished list is "(all)", has no "at least", and rows go from the largest factor down under their display names' {

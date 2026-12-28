@@ -11,7 +11,7 @@ function Finished([hashtable]$over) {
     foreach ($k in $over.Keys) { $r[$k] = $over[$k] }; Stopped $r
 }
 function Po([hashtable]$over) {
-    $r = @{ row = 'parse-only'; words_total = 8; words_attempted = 800; words_finished = 800; exit_code = 0; final = $true
+    $r = @{ row = 'parse-only'; cpus = 8; words_total = 8; words_attempted = 800; words_finished = 800; exit_code = 0; final = $true
             stopped_at_limit = $false; hit_memory_cap = $false; cpu_ms = 40; work_share_ms = 42; comparator_cpu_ms = 4800000 }
     foreach ($k in $over.Keys) { $r[$k] = $over[$k] }; [pscustomobject]$r
 }
@@ -41,11 +41,12 @@ Test-Case 'a finished list gets a figure too, also when PanGloss takes under 100
     Assert-True $c.Claim; Assert-Equal 200 $c.Factor
 }
 Test-Case 'the repetition count aims past 3 s and grows after a short run' {
-    Assert-Equal 90 (Get-RepeatCount 40)
-    Assert-Equal 1 (Get-RepeatCount 90000)
-    Assert-Equal 72000 (Get-RepeatCount 0)
-    Assert-Equal 180 (Get-NextRepeatCount 90 1800)
-    Assert-Equal 900 (Get-NextRepeatCount 90 0)
+    Assert-Equal 90 (Get-RepeatCount 40 1)
+    Assert-Equal 720 (Get-RepeatCount 40 8)
+    Assert-Equal 1 (Get-RepeatCount 90000 8)
+    Assert-Equal 72000 (Get-RepeatCount 0 1)
+    Assert-Equal 180 (Get-NextRepeatCount 90 1800 1)
+    Assert-Equal 900 (Get-NextRepeatCount 90 0 8)
 }
 Test-Case 'a cross-check over 30% away, or none, makes no claim' {
     Assert-True (Get-SpeedFigure (Stopped @{}) (Po @{ work_share_ms = 52 })).Claim
@@ -61,7 +62,7 @@ Test-Case 'no claim when a run failed, was short, did less, or has no time' {
     Assert-False (Get-SpeedFigure $null (Po @{})).Claim
     Assert-False (Get-SpeedFigure (Stopped @{}) $null).Claim
     foreach ($o in @{ words_attempted = 40; words_finished = 40 }, @{ words_total = 9 }, @{ words_attempted = 801 }, @{ stopped_at_limit = $true },
-        @{ exit_code = 1 }, @{ final = $false }, @{ hit_memory_cap = $true }, @{ cpu_ms = '' }, @{ comparator_cpu_ms = '' }, @{ comparator_cpu_ms = 20 }) {
+        @{ exit_code = 1 }, @{ final = $false }, @{ hit_memory_cap = $true }, @{ cpu_ms = '' }, @{ comparator_cpu_ms = '' }, @{ comparator_cpu_ms = 20 }, @{ cpus = 1 }) {
         Assert-False (Get-SpeedFigure (Stopped @{}) (Po $o)).Claim "claimed with $($o.Keys -join ',')"
     }
     Assert-False (Get-SpeedFigure (Stopped @{ words_finished = 8 }) (Po @{ words_finished = 700 })).Claim

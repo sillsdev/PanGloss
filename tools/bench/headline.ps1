@@ -8,7 +8,8 @@ function Get-Headline {
     $m = Get-Content -Raw -LiteralPath (Join-Path $Results 'headline.json') | ConvertFrom-Json
     $csvs = @{}
     $columns = foreach ($c in $m.columns) {
-        $rows = foreach ($g in $m.grammars) {
+        $grammars = if ($c.PSObject.Properties['grammars']) { $c.grammars } else { $m.grammars }
+        $rows = foreach ($g in $grammars) {
             $dir = $c.sources.$g
             if (-not $dir) { throw "headline.json: no source run for $g under $($c.key)" }
             if (-not $csvs.ContainsKey($dir)) { $csvs[$dir] = @(Import-Csv -LiteralPath (Join-Path $Results $dir 'results.csv')) }
@@ -19,7 +20,7 @@ function Get-Headline {
             $has = { param($row, $name) if ($row) { Get-RowValue $row $name } }
             $name = if ($m.PSObject.Properties['names'] -and $m.names.PSObject.Properties[$g]) { $m.names.$g } else { $g }
             [pscustomobject]@{
-                grammar = $g; name = $name; wordsTotal = & $has $cmp 'words_total'; run = $dir; claim = $figure.Claim; reason = $figure.Reason
+                grammar = $g; name = $name; loadMs = & $has $po 'load_ms'; wordsTotal = & $has $cmp 'words_total'; run = $dir; claim = $figure.Claim; reason = $figure.Reason
                 wordsTried = & $has $cmp 'words_attempted'; csharpFinished = & $has $cmp 'words_finished'
                 csharpCpu = Format-CpuTime (& $has $po 'comparator_cpu_ms'); panglossCpu = Format-CpuTime (& $has $po 'cpu_ms')
                 factor = $figure.Factor; factorText = if ($figure.Claim) { Format-Factor $figure.Factor } else { $null }
@@ -53,17 +54,26 @@ function ConvertTo-HeadlineMarkdown {
     $o.Add('')
     $o.Add('**How to read the numbers**')
     $o.Add('')
-    $o.Add("- **Processor time** is the work of all processor cores added up: $($m.cpus) cores busy for $($m.limitMinutes) minutes are $(([int]$m.cpus * [int]$m.limitMinutes * 60).ToString('N0', [Globalization.CultureInfo]::InvariantCulture)) seconds. It covers parsing only; loading the grammar is left out on both sides.")
+    $loads = @($Headline.columns | ForEach-Object { $_.rows } | Where-Object { "$($_.loadMs)" -ne '' } | ForEach-Object { [double]$_.loadMs })
+    $load = ''
+    if ($loads.Count) {
+        $max = ($loads | Measure-Object -Maximum).Maximum
+        $within = if ($max -lt 500) { 'under half a second' } else { "at most $([math]::Ceiling($max / 1000)) s" }
+        $load = " PanGloss loads each of these grammars in $within."
+    }
+    $core = ([int]$m.cpus * [int]$m.limitMinutes * 60).ToString('N0', [Globalization.CultureInfo]::InvariantCulture)
+    $o.Add("- **Processor time** is the work of all processor cores added up: $($m.cpus) cores busy for $($m.limitMinutes) minutes are $core seconds. It covers parsing only; loading the grammar is left out on both sides.$load")
     $o.Add("- **C# had $($m.limitMinutes) minutes, $($m.cpus) cores and $($m.memoryCapGB) GB of memory for each grammar.** `"N of M`" means that it had started N words when its time or memory ran out. PanGloss is timed on those same words. C# had not finished all of them, so the true difference is larger: **at least**.")
     $o.Add('- **"(all)"** means that C# reached the end of the list. Its time is then the sum of its times for the single words.')
-    $o.Add('- **Small PanGloss times are measured by repeating the words** until they take at least 3 seconds, and dividing. As a check, the words'' share of the counted work of the whole list must agree within 30%, or there is no figure.')
-    $o.Add("- **Words that C# did not finish:** $($m.erroredNote) PanGloss finishes at least as many words in every row with a figure.")
+    $o.Add("- **PanGloss ran with as many threads as C# had** ($($m.cpus)). Its words are repeated, the whole list at a time, until they take at least 3 seconds of processor time, and the time is divided by the repeats; short runs are the best of three. As a check, the words' share of the counted work of the whole list must agree within 30%, or there is no figure.")
+    $o.Add("- **Words that C# did not finish** $($m.erroredNote) PanGloss finishes at least as many words in every row with a figure.")
     $o.Add('- **Same answers:** the known differences between the two parsers are listed in [docs/divergences](https://github.com/sillsdev/PanGloss/blob/main/docs/divergences/README.md).')
     $o.Add('- Factors are rounded down to two figures.')
-    foreach ($n in $m.notes) { $o.Add("- $n") }
     if ($con) { $o.Add('- † Other programs made the machine busier during this run.') }
     $o.Add('')
-    $o.Add("$($m.date), harness ``$($m.harness)``, $($m.machine). Data and the manifest that picks each row: [$($m.resultsPath)]($($m.resultsUrl)).")
+    $keep = @($m.notes) -join ' '
+    $lead = if ($keep) { "**What to keep in mind:** $keep " } else { '' }
+    $o.Add("$($lead)$($m.date), harness ``$($m.harness)``, $($m.machine). Data: [``$($m.resultsPath)``]($($m.resultsUrl)).")
     ($o -join "`n")
 }
 
