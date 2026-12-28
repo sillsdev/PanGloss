@@ -119,7 +119,9 @@ impl Morpher {
     /// Build the parser: one root-allomorph trie per stratum (C# `Morpher` ctor, Morpher.cs:35-48).
     pub fn new(grammar: Arc<Grammar>, work_cap: usize) -> Self {
         let cache = Arc::new(RuleCache::build(&grammar));
-        Self::with_rule_cache(grammar, work_cap, cache)
+        let mut morpher = Self::with_rule_cache(grammar, work_cap, cache);
+        morpher.head_gate = head_gate::HeadGate::build(&morpher.g, &morpher.root_index);
+        morpher
     }
 
     /// [`new`](Self::new) over a rule cache already built from this same grammar, so a second parser over it pays no compile.
@@ -132,7 +134,6 @@ impl Morpher {
         let root_index = RootAllomorphIndex::build(g);
         let non_head_eligible = build_non_head_eligible(g, &root_index);
         let affixed_non_head_kinds = build_affixed_non_head_kinds(g, &cache, &root_index);
-        let head_gate = head_gate::HeadGate::build(g, &root_index);
         Morpher {
             g: Arc::clone(&grammar),
             final_template_facts,
@@ -143,7 +144,7 @@ impl Morpher {
             root_index,
             non_head_eligible,
             affixed_non_head_kinds,
-            head_gate,
+            head_gate: Default::default(),
             overlay: None,
             lexical_patterns: collect_lexical_patterns(g),
             work_cap,
@@ -216,7 +217,8 @@ impl Morpher {
         work_cap: usize,
         overlay: Arc<SuppliedRootOverlay>,
     ) -> Self {
-        let mut morpher = Self::new(g, work_cap);
+        let cache = Arc::new(RuleCache::build(&g));
+        let mut morpher = Self::with_rule_cache(g, work_cap, cache);
         morpher.overlay = Some(overlay);
         morpher
     }

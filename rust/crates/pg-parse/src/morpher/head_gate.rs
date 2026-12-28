@@ -104,4 +104,15 @@ mod tests {
         let refused = HeadGate::build_within(&g, &index, built.bytes() - 1);
         assert!(refused.rules.is_empty() && refused.bytes() == 0);
     }
+
+    #[test]
+    fn a_parser_with_an_overlay_builds_no_table() {
+        let g = std::sync::Arc::new(crate::integration::compound_head_gate::gated_grammar());
+        let overlay = std::sync::Arc::new(crate::SuppliedRootOverlay::empty(&g));
+        let base = crate::Morpher::new(g.clone(), 1_000);
+        assert!(base.head_gate.bytes() > 0);
+        let own = crate::Morpher::new_with_overlay(g, 1_000, overlay.clone());
+        let sharing = crate::Morpher::new_with_overlay_sharing(&base, 1_000, overlay);
+        assert_eq!((own.head_gate.bytes(), sharing.head_gate.bytes()), (0, 0));
+    }
 }

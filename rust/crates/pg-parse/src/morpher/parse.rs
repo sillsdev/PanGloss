@@ -180,7 +180,6 @@ impl Morpher {
                 && !recorder.is_some_and(|recorder| recorder.wants_every_split())
                 && !pg_rules::branch_census::enabled()
                 && self.overlay.is_none()
-                && !opts.guess_only
                 && !(opts.guess_root && self.guess_sources_present()),
         };
         let filter: NonHeadRootFilter = &lookup;
