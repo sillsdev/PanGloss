@@ -27,9 +27,9 @@ The meaning has to be stored somewhere. It could sit in wording rules, in a cust
 | Any affix, or a second stem | A complex form linked to those parts |
 | An irregular form ("was", "me") | An irregular-form type with its tense, person or case |
 | A fixed phrase | A complex form linked to its words |
-| The surrounding text | Senses of one entry, the most common first; the others stay one step away |
+| The surrounding text | Senses of one entry, in the order the lexicon gives them; the others stay one step away |
 
-**PanGloss reads these entries and never invents a meaning.** It imports complex forms with their links and senses, matches them to a parse, and returns every sense as a possible reading. The most common reading comes first.
+**PanGloss reads these entries and never invents a meaning.** It imports complex forms with their links and senses, matches them to a parse, and returns every sense as a possible reading. ADR 0033 says which comes first.
 
 **Division of work** ([0027](0027-deployable-tech-lives-in-pangloss.md)): PanGloss reads and shows the entries. Motif finds, drafts, checks and writes them.
 
