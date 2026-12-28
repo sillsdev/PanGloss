@@ -15,7 +15,7 @@ Given a word and its parses, PanGloss returns short English readings, best first
 | CLI, serve, C ABI, wasm | the `parse` operation | the `pg-service` function only |
 | Links, features, word glosses | `pg-fwdata`, `pg-snapshot`, compile, catalog | FieldWorks |
 
-`pg-translate` takes pieces, not a parse, so every rule has a test without a grammar. A piece is: entry, MSA, irregular-form type, kind (stem, derivational, inflectional), place in the word, and the features of its MSA.
+`pg-translate` takes pieces, not a parse, so every rule has a test without a grammar. A piece is: entry, MSA, irregular-form type, kind (stem, derivational, inflectional), place in the word, and the features of its MSA. Pieces are built from the morph **occurrences**: `morphs` and the morpheme list of an analysis name each form only once, as C# HermitCrab does, and would lose a doubled affix.
 
 `pg-translate` is the only place that decides what a word means in English. Motif, Vern and the website show its result and do not rebuild it from `analyses`.
 
@@ -68,19 +68,29 @@ A piece that no source knows is **named in the result and never printed**, and t
 - `status`: `ok`; `partial` when a limit stopped the parse; `unavailable` with a reason (no lexicon catalog, or a pack made before links were kept). A pack that simply has no complex forms is `ok`.
 - `source`: `word-gloss`, `entry`, `composed`, `literal` or `name`.
 - Readings with the same text are one row. So a host shows "…" exactly when there is more than one row, and there is no separate field for it.
-- `uncertain` and `notSaid` are absent when empty. At most 32 rows; `truncated` says that there were more.
+- **Every piece is accounted for.** `notSaid` means something is missing: it marks the reading uncertain. `dropped` means a piece was left out on purpose, with the reason, such as an affix `repeated` directly after itself; that is not uncertain.
+- When some reading says every piece, the literal ones are not shown. Their analyses stand under `leftOut` with the reason.
+- `uncertain`, `notSaid`, `dropped` and `leftOut` are absent when empty. At most 32 rows; `truncated` says that there were more.
 - `analyses` and `senses` say where the text comes from; a host that wants to point at one reading uses them.
 
-**Order.** A person's gloss, then the most common reading, then fewest pieces, entry order and sense order.
+**Order.** A person's gloss, then fewest pieces, then entry order. Only among readings of **one entry** does use decide: the more common inflection pattern first, then sense order.
 
-"Most common" comes from the **usual-reading list**: one number per sense, how often that sense was meant in text the project has. A reading takes the number of the sense at its core: the matched entry's sense, or else the stem's.
+The counts are one small table per project, keyed by what a pattern **means** (part of speech and the filled slots, such as infinitive or third person plural), not by affix ids or labels. So it survives changes of the grammar, serves word forms never seen in text, and holds no words. It is a versioned file (`pangloss.usual-patterns`) given at compile time and stored in the lexicon catalog. Without it, sense order decides.
 
-- **Keyed by sense id, not by word.** One number serves every inflected form, also those never seen in text. The key survives every change of affixes, rules and glosses; only deleting the sense loses it.
-- **Where it lives.** It is a small versioned file (`pangloss.usual-readings`: sense id, count) given at compile time and stored with the sense in the lexicon catalog, so an app needs no second file. Numbers for senses that no longer exist are dropped, and the compile report says how many.
-- **No list, or a sense without a number:** the later rules decide. Readings with a number come before readings without one.
-- It holds counts only, no text and no words.
+This is what a measurement left standing (#1870; 600 places in Swahili and Icelandic, two model raters, 1,200 judgements). The order was chosen on other words, but the idea came after these places had been seen, so they are **not an independent proof**; slice 7 tests on places nobody has looked at.
 
-Counting by sense cannot tell apart two readings of one stem ("to write", "they write"). **Open until measured:** a second small table with one number per inflection pattern, keyed by what the pattern means (infinitive, third person plural) and not by its affixes, so that it survives grammar changes too. It is compared on the test words with counts per sense only, counts per word, and no counts.
+| Order | First reading right | For unseen word forms |
+|---|---:|---:|
+| the prototype's earlier order | 964 | not measured |
+| no counts | 957 | 957 |
+| counts per sense, across entries | 948 | 909 |
+| **this order**, 1 to 11 KB compressed | 980 | 980 |
+| counts per word | 981 | 957 |
+| counts per word where sure, then this order, 63 to 72 KB more | 998 | 980 |
+
+All of its gain is in Icelandic; Swahili does not change. Counts between entries put a more common word that merely looks the same first, and are not used. Counts per sense within one entry decided almost nothing and are left out. The list per word is not built: it holds word forms, which matters for published packs, and its gain did not show on the words used for choosing.
+
+A variant that also counts across entries when they have equally many pieces was slightly better (992) for 70 to 87 KB. It was close on the words used for choosing, and the rule fixed beforehand took the one with less data.
 
 There is no input for an order from outside: nothing would fill it.
 
@@ -94,7 +104,7 @@ These glosses can come from unpublished texts, and packs are published. So the i
 
 ## 7. Format
 
-All new data goes inside `CatalogLexicon` and `CatalogEntry`: per entry its complex-form links and an abstract flag, per MSA its features, and one marker that links were kept. Older readers ignore them, `grammarId` does not move, and serve stays at version 4. A host that stores translations must not use `grammarId` alone as the key, because a changed gloss does not change it.
+All new data goes inside `CatalogLexicon` and `CatalogEntry`: per entry its complex-form links and an abstract flag, one marker that links were kept, and the table of section 5. Features come only together with the table that says what each feature and value id means, and only if the compiled grammar does not hold them already. Older readers ignore them, `grammarId` does not move, and serve stays at version 4. A host that stores translations must not use `grammarId` alone as the key, because a changed gloss does not change it.
 
 #1828 changes how a pack is written (numbered ids, a binary format). New fields refer to entries, senses and MSAs by the ids that exist today and hold no copies of text, so that work carries them over unchanged.
 
