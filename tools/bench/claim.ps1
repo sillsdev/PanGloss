@@ -1,111 +1,107 @@
-# The only place a speed-up figure is decided. Dot-sourced by compare-hermitcrab.ps1 and by claim.tests.ps1.
-# A figure comes only from a pair of rows that ran the same word set, both exited 0 with the runner's final flag set,
-# where PanGloss finished every word it attempted and did not hit a cap. Anything else is "no claim" plus the reason.
+# The only place a speed-up figure is decided. Dot-sourced by compare-hermitcrab.ps1, headline.ps1 and claim.tests.ps1.
+# One unit throughout: processor time spent parsing, grammar loading left out. C#'s time is always measured, never
+# estimated from PanGloss's work counts.
 
-function Get-SpeedClaim {
-    # $Cmp: the comparator row. $All: PanGloss on all words. $Matched: PanGloss on the words the comparator attempted.
-    # The figure is the ratio of parse_ms (wall time minus grammar/project load).
-    # Rows are hashtables or objects with: parse_ms exit_code final words_total words_attempted words_finished
-    # words_errored stopped_at_limit hit_memory_cap. Returns Claim (bool), Kind ('exact' or 'at-least'), Factor, Reason.
-    param($Cmp, $All, $Matched)
-    function No([string]$why) { [pscustomobject]@{ Claim = $false; Kind = ''; Factor = $null; Reason = $why } }
-    function Get($row, [string]$name) { if ($row -is [System.Collections.IDictionary]) { $row[$name] } else { $row.$name } }
-    function Num($v) { if ($null -eq $v -or "$v" -eq '') { $null } else { [double]$v } }
-    function IsTrue($v) { $v -is [bool] -and $v }
+# PanGloss repeats the words until parsing them takes at least this much processor time.
+$script:TargetCpuMs = 3000
+# The work-share cross-check may differ from the direct measurement by at most this fraction of it.
+$script:CrossCheckTolerance = 0.30
 
-    if ($null -eq $Cmp -or ("$(Get $Cmp 'parse_ms')" -eq '' -and "$(Get $Cmp 'exit_code')" -eq '')) { return No 'the comparator has no time' }
-    if (IsTrue (Get $Cmp 'hit_memory_cap')) { return No 'the comparator hit the memory cap' }
-    if ((Num (Get $Cmp 'exit_code')) -ne 0) { return No "the comparator exited $(Get $Cmp 'exit_code'), not 0" }
-    if (-not (IsTrue (Get $Cmp 'final'))) { return No 'the comparator did not write a final result' }
-    if ((Num (Get $Cmp 'words_errored')) -gt 0) { return No "the comparator errored on $(Get $Cmp 'words_errored') words" }
+function Get-RowValue($row, [string]$name) {
+    if ($row -is [System.Collections.IDictionary]) { $row[$name] } elseif ($row.PSObject.Properties[$name]) { $row.$name }
+}
+function ConvertTo-Number($v) { if ($null -eq $v -or "$v" -eq '') { $null } else { [double]$v } }
+# Rows hold booleans in the run and the text 'True' once read back from results.csv.
+function Test-RowFlag($row, [string]$name) { "$(Get-RowValue $row $name)" -eq 'True' }
 
-    if ("$(Get $Cmp 'parse_ms')" -eq '') {
-        # Only XampleProjector can be an older build that prints no load time.
-        if ((Get $Cmp 'engine') -eq 'XAmple') { return No 'rebuild XampleProjector: no load time' }
-        return No 'the comparator has no parse time'
-    }
-
-    $stopped = IsTrue (Get $Cmp 'stopped_at_limit')
-    if ($stopped) {
-        $kind = 'at-least'; $pg = $Matched
-        if ((Num (Get $Cmp 'words_attempted')) -lt 1) { return No 'the comparator attempted no words' }
-        if ($null -eq $pg) { return No 'the comparator stopped at the limit and there is no matched PanGloss row' }
-        $expected = Num (Get $Cmp 'words_attempted')
-        $what = 'the words the comparator attempted'
-    } else {
-        $kind = 'exact'; $pg = $All
-        if ($null -eq $pg) { return No 'there is no PanGloss row' }
-        if ((Num (Get $Cmp 'words_finished')) -ne (Num (Get $Cmp 'words_total'))) { return No "the comparator finished $(Get $Cmp 'words_finished') of $(Get $Cmp 'words_total') words" }
-        $expected = Num (Get $Cmp 'words_total')
-        $what = 'all words'
-    }
-    if ("$(Get $pg 'parse_ms')" -eq '') { return No 'the PanGloss row has no parse time' }
-    if (IsTrue (Get $pg 'hit_memory_cap')) { return No 'PanGloss hit the memory cap' }
-    if ((Num (Get $pg 'exit_code')) -ne 0) { return No "PanGloss exited $(Get $pg 'exit_code'), not 0 (killed or crashed)" }
-    if (-not (IsTrue (Get $pg 'final'))) { return No 'PanGloss did not end cleanly' }
-    if (IsTrue (Get $pg 'stopped_at_limit')) { return No 'PanGloss stopped at the limit' }
-    if ((Num (Get $pg 'words_total')) -ne $expected) { return No "the PanGloss row did not run the same word set ($(Get $pg 'words_total') words, not $expected = $what)" }
-    if ((Num (Get $pg 'words_finished')) -ne (Num (Get $pg 'words_attempted')) -or (Num (Get $pg 'words_finished')) -ne $expected) {
-        return No "PanGloss finished $(Get $pg 'words_finished') of $(Get $pg 'words_attempted') attempted words (of $expected)"
-    }
-    # Below this, process start and teardown dominate parse_ms and the ratio says nothing about parsing.
-    if ((Num (Get $pg 'parse_ms')) -lt 100) { return No 'PanGloss parse under 100 ms: use more words' }
-    if ((Num (Get $Cmp 'parse_ms')) -lt 100) { return No 'comparator parse under 100 ms: use more words' }
-    $x = [double](Get $Cmp 'parse_ms') / [double](Get $pg 'parse_ms')
-    if ($kind -eq 'at-least') { $x = [math]::Floor(10 * $x) / 10 }
-    [pscustomobject]@{ Claim = $true; Kind = $kind; Factor = $x; Reason = '' }
+function Get-FlooredTwoFigures([double]$x) {
+    $scale = [math]::Pow(10, [math]::Floor([math]::Log10($x)) - 1)
+    # The inner rounding undoes binary noise such as 73 / 1 -> 72.99999999999999.
+    [math]::Round([math]::Floor([math]::Round($x / $scale, 6)) * $scale, 6)
 }
 
-function Get-HeadlineRow {
-    # The one place the published table's "faster by at least" figure is decided. Total wall time, grammar loading included.
-    # $Rows: every row of one grammar from one results.csv (comparator, all-words, matched). Rows need the compare-hermitcrab fields.
-    # PanGloss counts only the words the comparator attempted and must finish at least as many as it did.
-    # Returns Claim, Factor (floored to 2 significant figures), Reason, the two rows, Matched, and the flags
-    # Errored, Contested, ZeroWords (the comparator finished 0 words: a time ratio only), Stop ('time limit', 'out of memory' or '').
-    param($Rows)
-    function No([string]$why) { [pscustomobject]@{ Claim = $false; Factor = $null; Reason = $why; Cmp = $null; Pg = $null; Errored = $false; Contested = $false; ZeroWords = $false; Stop = '' } }
-    function Get($row, [string]$name) { if ($row -is [System.Collections.IDictionary]) { $row[$name] } else { $row.$name } }
-    function Num($v) { if ($null -eq $v -or "$v" -eq '') { $null } else { [double]$v } }
-    function IsTrue($v) { $v -is [bool] -and $v -or "$v" -eq 'True' }
-
-    $cmp = @($Rows | Where-Object { (Get $_ 'row') -eq 'comparator' }) | Select-Object -First 1
-    if ($null -eq $cmp) { return No 'there is no comparator row' }
-    if ("$(Get $cmp 'wall_ms')" -eq '' -or "$(Get $cmp 'words_attempted')" -eq '') { return No 'the comparator row has no result (the grammar failed to load or the run errored)' }
-    $capped = IsTrue (Get $cmp 'hit_memory_cap'); $stopped = IsTrue (Get $cmp 'stopped_at_limit')
-    $stop = if ($stopped) { 'time limit' } elseif ($capped) { 'out of memory' } else { '' }
-    if ($stop -eq '') {
-        if ((Num (Get $cmp 'exit_code')) -ne 0) { return No "the comparator exited $(Get $cmp 'exit_code'), not 0" }
-        if (-not (IsTrue (Get $cmp 'final'))) { return No 'the comparator did not write a final result' }
-    }
-    $attempted = Num (Get $cmp 'words_attempted')
-    if ($attempted -lt 1) { return No 'the comparator attempted no words' }
-    $pg = @($Rows | Where-Object { (Get $_ 'engine') -eq 'PanGloss' -and (Get $_ 'row') -in 'all-words', 'matched' -and (Num (Get $_ 'words_attempted')) -eq $attempted }) |
-        Sort-Object { if ((Get $_ 'row') -eq 'matched') { 0 } else { 1 } } | Select-Object -First 1
-    if ($null -eq $pg) { return No "there is no PanGloss row on exactly the $attempted words the comparator attempted" }
-    if ("$(Get $pg 'wall_ms')" -eq '') { return No 'the PanGloss row has no time' }
-    if (IsTrue (Get $pg 'hit_memory_cap')) { return No 'PanGloss hit the memory cap' }
-    if ((Num (Get $pg 'exit_code')) -ne 0 -or -not (IsTrue (Get $pg 'final'))) { return No "PanGloss exited $(Get $pg 'exit_code') or did not end cleanly" }
-    if (IsTrue (Get $pg 'stopped_at_limit')) { return No 'PanGloss stopped at the limit' }
-    if ((Num (Get $pg 'words_finished')) -lt (Num (Get $cmp 'words_finished'))) { return No "PanGloss finished $(Get $pg 'words_finished') words, fewer than the comparator's $(Get $cmp 'words_finished')" }
-    if ((Num (Get $pg 'wall_ms')) -lt 100) { return No 'PanGloss wall time under 100 ms: use more words' }
-    $r = (Num (Get $cmp 'wall_ms')) / (Num (Get $pg 'wall_ms'))
-    if ($r -lt 1) { return No 'PanGloss was not faster' }
-    # Floor to two significant figures above 100x, to whole numbers below.
-    $f = [math]::Floor($r)
-    if ($r -ge 100) { $scale = [math]::Pow(10, [math]::Floor([math]::Log10($r)) - 1); $f = [math]::Floor($r / $scale) * $scale }
-    [pscustomobject]@{
-        Claim = $true; Factor = $f; Reason = ''; Cmp = $cmp; Pg = $pg; Stop = $stop
-        Errored = ((Num (Get $cmp 'words_errored')) -gt 0)
-        Contested = ((IsTrue (Get $cmp 'contested')) -or (IsTrue (Get $pg 'contested')))
-        ZeroWords = ((Num (Get $cmp 'words_finished')) -eq 0)
-    }
+function Get-RepeatCount([double]$estimateMs) {
+    # Passes for the target, with 20% to spare. The floor bounds a near-zero estimate.
+    [int][math]::Max(1, [math]::Ceiling(1.2 * $script:TargetCpuMs / [math]::Max(0.05, $estimateMs)))
 }
 
-function Format-Seconds([double]$ms) {
-    # Two significant figures under 100 s (10.1 s keeps three), whole seconds from 100 s.
-    $s = $ms / 1000.0
-    if ($s -ge 100) { return ('{0:N0} s' -f $s) }
-    if ($s -ge 10) { if ($s -lt 10.5) { return ('{0:N1} s' -f $s) }; return ('{0:N0} s' -f $s) }
-    if ($s -ge 1) { return ('{0:N1} s' -f $s) }
-    return ('{0:N2} s' -f $s)
+function Get-NextRepeatCount([int]$passes, [double]$cpuMs) {
+    # After a run under the target: scale up, at most tenfold (a near-zero time says little).
+    [int][math]::Ceiling($passes * [math]::Min(10.0, 1.2 * $script:TargetCpuMs / [math]::Max(1.0, $cpuMs)))
 }
+
+function Get-WorkShare {
+    # The first $Matched words' share of the work in a `batch --work-columns` TSV of $Total words repeated $Passes times
+    # (work_steps is the last field), or $null when the file does not give the work of every word.
+    param([Parameter(Mandatory)][string]$Tsv, [Parameter(Mandatory)][int]$Matched, [Parameter(Mandatory)][int]$Total, [int]$Passes = 1)
+    if (-not (Test-Path -LiteralPath $Tsv)) { return $null }
+    $all = 0.0; $head = 0.0; $seen = 0
+    foreach ($line in [IO.File]::ReadLines($Tsv)) {
+        $f = $line.Split("`t")
+        if ($f.Count -lt 5 -or $f[3] -eq 'STARTED') { continue }
+        $work = 0L
+        if ($f.Count -lt 6 -or -not [long]::TryParse($f[-1], [ref]$work)) { return $null }
+        $seen++; $all += $work
+        if (([int]$f[0] % $Total) -lt $Matched) { $head += $work }
+    }
+    if ($seen -ne $Total * $Passes -or $all -le 0 -or $head -le 0) { return $null }
+    $head / $all
+}
+
+function Get-ComparatorCpuMs {
+    # HermitCrab's processor time for parsing. Stopped at a limit with words left, every core was busy for the whole
+    # parse: cores x parse wall time. Otherwise the sum of its per-word times. $null when neither is known.
+    param([Parameter(Mandatory)]$Cmp, [AllowEmptyCollection()][AllowNull()][double[]]$WordMs)
+    $attempted = ConvertTo-Number (Get-RowValue $Cmp 'words_attempted')
+    $total = ConvertTo-Number (Get-RowValue $Cmp 'words_total')
+    if ($null -eq $attempted -or $attempted -lt 1) { return $null }
+    if (((Test-RowFlag $Cmp 'stopped_at_limit') -or (Test-RowFlag $Cmp 'hit_memory_cap')) -and $attempted -lt $total) {
+        $wall = ConvertTo-Number (Get-RowValue $Cmp 'parse_ms')
+        if ($null -eq $wall) { return $null }
+        return (ConvertTo-Number (Get-RowValue $Cmp 'cpus')) * $wall
+    }
+    if ($null -eq $WordMs -or $WordMs.Count -ne $attempted) { return $null }
+    ($WordMs | Measure-Object -Sum).Sum
+}
+
+function Get-SpeedFigure {
+    # "Faster at parsing by at least". $Cmp: the comparator row. $Row: the parse-only row (words_total = the words
+    # HermitCrab tried; words_attempted and words_finished count every pass; cpu_ms is PanGloss's processor time for one
+    # pass, work_share_ms its cross-check, comparator_cpu_ms HermitCrab's time). Returns Claim, Factor, Reason.
+    param($Cmp, $Row)
+    function No([string]$why) { [pscustomobject]@{ Claim = $false; Factor = $null; Reason = $why } }
+    function Num($row, [string]$name) { ConvertTo-Number (Get-RowValue $row $name) }
+
+    if ($null -eq $Cmp) { return No 'there is no comparator row' }
+    if ($null -eq $Row) { return No 'there is no parse-only row' }
+    if (-not ((Test-RowFlag $Cmp 'stopped_at_limit') -or (Test-RowFlag $Cmp 'hit_memory_cap'))) {
+        if ((Num $Cmp 'exit_code') -ne 0 -or -not (Test-RowFlag $Cmp 'final')) { return No 'the comparator did not end cleanly' }
+    }
+    $words = Num $Row 'words_total'
+    if ($words -lt 1 -or $words -ne (Num $Cmp 'words_attempted')) { return No 'the parse-only row did not run the words the comparator tried' }
+    if (Test-RowFlag $Row 'hit_memory_cap') { return No 'PanGloss hit the memory cap' }
+    if ((Num $Row 'exit_code') -ne 0 -or (Test-RowFlag $Row 'stopped_at_limit') -or -not (Test-RowFlag $Row 'final')) { return No 'PanGloss did not end cleanly' }
+    $ours = Num $Row 'cpu_ms'
+    if ($null -eq $ours -or $ours -le 0) { return No 'PanGloss has no processor time' }
+    $passes = (Num $Row 'words_attempted') / $words
+    if ($passes -lt 1 -or $passes -ne [math]::Floor($passes)) { return No 'PanGloss did not try every word of every pass' }
+    if ((Num $Row 'words_finished') / $passes -lt (Num $Cmp 'words_finished')) { return No 'PanGloss finished fewer words than the comparator' }
+    if ([math]::Round($ours * $passes) -lt $script:TargetCpuMs) { return No "PanGloss parsed for under $($script:TargetCpuMs) ms of processor time" }
+    $share = Num $Row 'work_share_ms'
+    if ($null -eq $share) { return No 'there is no work-share cross-check' }
+    if ([math]::Abs($share - $ours) -gt $script:CrossCheckTolerance * $ours) { return No "the work-share cross-check differs by more than $([int](100 * $script:CrossCheckTolerance))%" }
+    $theirs = Num $Row 'comparator_cpu_ms'
+    if ($null -eq $theirs -or $theirs -le 0) { return No 'the comparator has no processor time' }
+    if ($theirs -lt $ours) { return No 'PanGloss was not faster' }
+    [pscustomobject]@{ Claim = $true; Factor = (Get-FlooredTwoFigures ($theirs / $ours)); Reason = '' }
+}
+
+function Format-CpuTime($ms) {
+    # Seconds to two figures; whole seconds from 100 s.
+    if ($null -eq $ms -or "$ms" -eq '') { return '-' }
+    $s = [double]$ms / 1000.0
+    $digits = if ($s -le 0 -or $s -ge 10) { 0 } else { 1 - [int][math]::Floor([math]::Log10($s)) }
+    $s.ToString("N$digits", [Globalization.CultureInfo]::InvariantCulture) + ' s'
+}
+
+function Format-Factor([double]$x) { $x.ToString('#,0.#', [Globalization.CultureInfo]::InvariantCulture) + [char]0x00D7 }

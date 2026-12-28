@@ -2,7 +2,7 @@
   Regenerates the published speed-up numbers from a committed results folder:
     pwsh tools/bench/update-numbers.ps1 -Results tools/bench/results/2026-12-14
   Writes headline.md and headline-data.json into the folder, replaces the text between
-  <!-- bench:begin --> and <!-- bench:end --> in README.md and tools/bench/README.md, and writes the
+  <!-- bench:begin --> and <!-- bench:end --> in README.md, with a pointer to it in tools/bench/README.md, and writes the
   pitch deck's data file when docs/pitch exists. Use -Check to fail instead of writing when anything is stale.
   To add a run: drop its results.csv in a folder under -Results and point headline.json at it.
   To refresh only PanGloss: run compare-hermitcrab.ps1 -PanGlossOnly (it reuses the stored Machine baseline, tools/bench/baseline)
@@ -28,11 +28,18 @@ function Put([string]$path, [string]$text) {
 Put (Join-Path $Results 'headline.md') $md
 Put (Join-Path $Results 'headline-data.json') $json
 $rx = [regex]'(?s)<!-- bench:begin -->.*?<!-- bench:end -->'
-foreach ($f in 'README.md', 'tools/bench/README.md') {
+# The table is in the main README; the bench README points at it.
+$leaf = Split-Path -Leaf $Results
+$blocks = [ordered]@{
+    'README.md' = $md
+    'tools/bench/README.md' = "The current figures are in the main [README](../../README.md#performance), and their data in [``results/$leaf``](results/$leaf)."
+}
+foreach ($f in $blocks.Keys) {
+    $block = $blocks[$f]
     $p = Join-Path $root $f
     $t = [IO.File]::ReadAllText($p)
     if (-not $rx.IsMatch($t)) { throw "$f has no <!-- bench:begin --> ... <!-- bench:end --> block; nothing was written" }
-    Put $p ($rx.Replace($t, [Text.RegularExpressions.MatchEvaluator]{ param($x) "<!-- bench:begin -->`n$md`n<!-- bench:end -->" }))
+    Put $p ($rx.Replace($t, [Text.RegularExpressions.MatchEvaluator]{ param($x) "<!-- bench:begin -->`n$block`n<!-- bench:end -->" }))
 }
 if (Test-Path -LiteralPath (Split-Path $PitchData)) { Put $PitchData $json }
 if ($Check) {

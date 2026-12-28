@@ -112,8 +112,8 @@ Test-Case 'the committed baseline: every per-word file matches its entry and rep
     foreach ($c in $h.columns) {
         foreach ($r in $c.rows) {
             $e = Find-BaselineEntry $b $c.version $r.grammar
-            Assert-Equal "$($r.result.Cmp.wall_ms)" "$($e.row.wall_ms)"
-            Assert-Equal "$($r.result.Cmp.words_finished)" "$($e.row.words_finished)"
+            Assert-Equal "$($r.wordsTried)" "$($e.row.words_attempted)"
+            Assert-Equal "$($r.csharpFinished)" "$($e.row.words_finished)"
         }
     }
 }
