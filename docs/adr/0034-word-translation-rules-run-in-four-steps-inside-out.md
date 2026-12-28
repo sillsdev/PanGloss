@@ -20,12 +20,12 @@ The people who control this are linguists adding dictionary entries. They need t
 
 | Step | What it does | Who changes it | Order inside the step |
 |---|---|---|---|
-| 1. Whole word | Uses a person's gloss for this exact word, and stops | The project | None: one word, one gloss |
+| 1. Whole word | Uses a person's gloss for this analysis of the word, and stops for that analysis | The project | None: one analysis, one gloss |
 | 2. Building the meaning | Dictionary entries for derived words, then general rules for the remaining derivational affixes | The project, by adding entries, or one line for a pair of affixes | From the stem outward, unless the pair says otherwise |
 | 3. Inflection | Who, when, how many, negation | The project's label mapping | None: each fills its own slot |
 | 4. English | Lays the meaning out as a phrase: word order, helping verbs, prepositions | PanGloss | Fixed by English, never by the source word |
 
-**Step 2 works like peeling an onion in reverse.** Start at the stem. Take the longest entry that covers the stem and the next affixes with none skipped. The result is the new stem. Apply the next affix to it, by an entry or else by the general rule, until none is left. The order is the one in which the parser applied the affixes, not left to right, so prefixes and suffixes are ordered together. This order says only what applies to what.
+**Step 2 works like peeling an onion in reverse.** Start at the stem. Take the longest entry that covers the stem and the next affixes with none skipped. The result is the new stem. Apply the next affix to it, by an entry or else by the general rule, until none is left. The order is the order of application, not left to right: on one side of the stem, the nearer affix first. Prefixes and suffixes are ordered together as described below. This order says only what applies to what.
 
 **From affix order to meaning to English is one fixed function.** The same pieces in the same order always give the same phrase. It has two halves:
 
@@ -36,9 +36,9 @@ A pair is two neighbouring kinds of derivational affix, not two words, so the li
 
 **The same affix twice in a row counts once.** A doubled applicative or causative usually strengthens the meaning; it does not mean "make make". The translator says the plain meaning and reports the repeat as dropped on purpose. If the doubled form has its own meaning, it gets an entry.
 
-The word is marked uncertain, with both readings offered, only when a pair is stated as "either", or when derivational affixes stand on both sides of the stem and the parser gives no order. A dictionary entry for the word settles it.
+The word is marked uncertain in two cases: when a pair is stated as "either", with both readings offered, or when derivational affixes stand on both sides of the stem. The parser numbers its rule applications, but it merges two derivations that differ only in order, so its number is one possible order and not the only one. A dictionary entry that covers both sides, or a stated pair, settles it.
 
-**An entry that skips a derivational affix does not match.** An entry for stem + causative says nothing about stem + applicative + causative. The same holds for a row of the shared condensing table and for every general rule: a piece that is passed over is never silent. An entry lists its affixes in the order the parser applied them.
+**An entry that skips a derivational affix does not match.** An entry for stem + causative says nothing about stem + applicative + causative. The same holds for a row of the shared condensing table and for every general rule: a piece that is passed over is never silent. An entry lists its affixes in the order they apply, from the stem outward. What an entry lists is covered and is not said again, inflectional affixes included: an entry for stem + plural already means the plural.
 
 **An inflectional affix that an entry names** (reflexive and middle are treated this way in every grammar; a stative is derivational) must be present, but has no place in the order.
 
@@ -54,4 +54,4 @@ The word is marked uncertain, with both readings offered, only when a pair is st
 ## Consequences
 - A wrong long word is fixed by adding one longer entry. Shorter words keep their results.
 - Adding an entry can change only words that contain its stem and affixes in that order, so its effect can be listed before it is approved.
-- The parser's application number is documented today only as a way to group the pieces of one affix. Using it as the order needs that promise written down and tested, including for compounds. Until then the spike uses the written order, which is right when all derivational affixes are on one side of the stem.
+- On one side of the stem the written order is the order of application, so it is safe. The parser needs no change.

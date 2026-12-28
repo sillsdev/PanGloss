@@ -14,10 +14,12 @@ The translator reads top to bottom and stops at the first rule that fits.
 
 | | When | It shows |
 |---|---|---|
-| 1 | A person glossed this word | That gloss |
+| 1 | A person glossed this analysis of the word, and approved the analysis | That gloss |
 | 2 | An approved entry covers the stem and some or all of its derivational affixes | The derived word, always. The entry covering most pieces wins |
 | 3 | No entry, and general grammar can express every piece | The composed phrase |
 | 4 | No entry, and some piece cannot be expressed | A grouped, hyphenated literal reading, marked uncertain |
+
+**A person's gloss belongs to one analysis.** FieldWorks keeps it there, not under the word. It goes first, and the word's other analyses keep their own readings.
 
 **The derived word replaces the pieces it covers.** With "hit" + reciprocal = "fight", a past plural prints "they fought", never "they hit each other". The interlinear line already shows the pieces, so the translation does not repeat them.
 
