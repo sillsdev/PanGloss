@@ -26,9 +26,7 @@ use crate::verdict_cache::CachedMorphMatch;
 use crate::{Source, StopReason};
 
 use self::prescreen::is_outside_script;
-#[cfg(not(target_arch = "wasm32"))]
-use self::resolve::ResolvedTargets;
-use self::resolve::{resolve_query, QueryStatus};
+use self::resolve::{resolve_query, QueryStatus, ResolvedTargets};
 
 const VERSION: u32 = 1;
 /// Maximum wordforms one `queryWords` request may carry.
@@ -150,6 +148,9 @@ pub struct QueryWordRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(schema_with = "analyses_opt_schema"))]
     pub analyses: Option<Vec<Value>>,
+    /// Ascending indices into `analyses` of the readings that satisfy the query; only on a `used` row that carries `analyses`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched: Option<Vec<usize>>,
 }
 
 /// Row totals across settled rows.
@@ -199,6 +200,7 @@ pub fn describe() -> Value {
         "errors": QueryWordsRequest::ERROR_CODES,
         "answers": ["used", "not-used", "undecided", "ignored"],
         "sources": ["index", "screen", "parse", "query"],
+        "matchedReadings": true,
         "casePolicies": ["written-then-lower", "exact"],
         "forms": ["written", "lowercase"],
         "stopReasons": StopReason::codes(&[StopReason::WorkLimit, StopReason::Deadline, StopReason::Cancelled]),
@@ -271,6 +273,7 @@ fn build_row_from_variants(
     item: &WorkItem,
     session: &Session,
     slot_idx: usize,
+    targets: &ResolvedTargets,
     include_analyses: bool,
 ) -> Result<Option<QueryWordRow>, ErrorBody> {
     if let Some(row) = &item.settled {
@@ -298,6 +301,7 @@ fn build_row_from_variants(
                         reason: Some("confirm.incomplete".to_string()),
                         rule_id: None,
                         analyses: None,
+                        matched: None,
                     }));
                 }
                 let mut vals = Vec::with_capacity(projected.len());
@@ -311,6 +315,15 @@ fn build_row_from_variants(
             } else {
                 None
             };
+            let matched = analyses.is_some().then(|| {
+                verdict
+                    .structured
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, analysis)| targets.analysis_matches(analysis))
+                    .map(|(index, _)| index)
+                    .collect()
+            });
             return Ok(Some(QueryWordRow {
                 index: item.index,
                 wordform: item.wordform.clone(),
@@ -320,6 +333,7 @@ fn build_row_from_variants(
                 reason: None,
                 rule_id: None,
                 analyses,
+                matched,
             }));
         }
     }
@@ -343,6 +357,7 @@ fn build_row_from_variants(
             reason: Some(reason.to_string()),
             rule_id: None,
             analyses: None,
+            matched: None,
         }));
     }
     let source = if item.variants.iter().any(|v| {
@@ -375,6 +390,7 @@ fn build_row_from_variants(
         reason: None,
         rule_id: None,
         analyses: None,
+        matched: None,
     }))
 }
 
@@ -494,6 +510,7 @@ fn run_slot(
                             reason: None,
                             rule_id: answer.rule_id,
                             analyses: None,
+                            matched: None,
                         }),
                     });
                     continue;
@@ -516,6 +533,7 @@ fn run_slot(
                     reason: Some(SCRIPT_OUTSIDE_REASON.to_string()),
                     rule_id: None,
                     analyses: None,
+                    matched: None,
                 }),
             });
             continue;
@@ -535,6 +553,7 @@ fn run_slot(
                     reason: None,
                     rule_id: None,
                     analyses: None,
+                    matched: None,
                 }),
             });
             continue;
@@ -594,7 +613,7 @@ fn run_slot(
         if bounds.is_cancelled() {
             return Ok(QueryWordsAnswer {
                 inputs_stamp,
-                query_status: targets.status,
+                query_status: targets.status.clone(),
                 counts: QueryWordCounts::default(),
                 cache_stats: stats,
                 rows: Vec::new(),
@@ -603,16 +622,20 @@ fn run_slot(
         }
         let mut rows = Vec::with_capacity(items.len());
         for item in &items {
-            if let Some(row) =
-                build_row_from_variants(item, session, slot_idx, request.include_analyses)?
-            {
+            if let Some(row) = build_row_from_variants(
+                item,
+                session,
+                slot_idx,
+                &targets,
+                request.include_analyses,
+            )? {
                 rows.push(row);
             }
         }
         let counts = tally_rows(&rows);
         return Ok(QueryWordsAnswer {
             inputs_stamp,
-            query_status: targets.status,
+            query_status: targets.status.clone(),
             counts,
             cache_stats: stats,
             rows,
@@ -703,24 +726,11 @@ fn run_slot(
     #[cfg(target_arch = "wasm32")]
     let (screen_stop, screen_steps): (Option<StopReason>, usize) = (None, 0);
 
-    if let Some(reason) = screen_stop {
-        let rows = collect_settled_prefix(&items, session, slot_idx, request.include_analyses)?;
-        let counts = tally_rows(&rows);
-        return Ok(QueryWordsAnswer {
-            inputs_stamp,
-            query_status: targets.status,
-            counts,
-            cache_stats: stats,
-            rows,
-            stop_reason: Some(reason),
-        });
-    }
-
     // Step 5: Confirm remaining pending variants with untraced parse in request order.
     let parse_opts = session.parse_options_of(slot_idx);
     let cacheable_session =
         *parse_opts == pg_parse::ParseOptions::default() && !session.guess_of(slot_idx);
-    let mut stop_reason: Option<StopReason> = None;
+    let mut stop_reason = screen_stop;
     let mut work_used = screen_steps;
 
     'items: for item in &mut items {
@@ -737,7 +747,15 @@ fn run_slot(
             if !matches!(variant.state, VariantState::Pending) {
                 continue;
             }
-            if let Some(reason) = bounds.stop_now(work_used) {
+            // Neither a deadline nor spent work stops the request's first word, so resending the rest makes progress.
+            let stop = screen_stop
+                .filter(|_| !bounds.is_cancelled())
+                .or_else(|| bounds.stop_now(work_used))
+                .filter(|&reason| {
+                    !(item.index == 0
+                        && matches!(reason, StopReason::Deadline | StopReason::WorkLimit))
+                });
+            if let Some(reason) = stop {
                 if word_parsed {
                     stats.parsed += 1;
                 }
@@ -796,13 +814,23 @@ fn run_slot(
     }
 
     let rows = if stop_reason.is_some() {
-        collect_settled_prefix(&items, session, slot_idx, request.include_analyses)?
+        collect_settled_prefix(
+            &items,
+            session,
+            slot_idx,
+            &targets,
+            request.include_analyses,
+        )?
     } else {
         let mut out = Vec::with_capacity(items.len());
         for item in &items {
-            if let Some(row) =
-                build_row_from_variants(item, session, slot_idx, request.include_analyses)?
-            {
+            if let Some(row) = build_row_from_variants(
+                item,
+                session,
+                slot_idx,
+                &targets,
+                request.include_analyses,
+            )? {
                 out.push(row);
             }
         }
@@ -811,7 +839,7 @@ fn run_slot(
     let counts = tally_rows(&rows);
     Ok(QueryWordsAnswer {
         inputs_stamp,
-        query_status: targets.status,
+        query_status: targets.status.clone(),
         counts,
         cache_stats: stats,
         rows,
@@ -823,11 +851,14 @@ fn collect_settled_prefix(
     items: &[WorkItem],
     session: &Session,
     slot_idx: usize,
+    targets: &ResolvedTargets,
     include_analyses: bool,
 ) -> Result<Vec<QueryWordRow>, ErrorBody> {
     let mut rows = Vec::with_capacity(items.len());
     for item in items {
-        let Some(row) = build_row_from_variants(item, session, slot_idx, include_analyses)? else {
+        let Some(row) =
+            build_row_from_variants(item, session, slot_idx, targets, include_analyses)?
+        else {
             break;
         };
         rows.push(row);

@@ -6615,6 +6615,18 @@
           "minimum": 0,
           "type": "integer"
         },
+        "matched": {
+          "description": "Ascending indices into `analyses` of the readings that satisfy the query; only on a `used` row that carries `analyses`.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "reason": {
           "type": [
             "string",

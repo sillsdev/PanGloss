@@ -9,17 +9,16 @@ use pg_featstruct::FeatureValue;
 #[cfg(not(target_arch = "wasm32"))]
 use pg_foma::cascade_intersect::query::{QueryObject, QuerySpec, KIND_AFFIX, KIND_ROOT};
 use pg_grammar::catalog::{CatalogEntry, CatalogMsaKind};
-use pg_grammar::model::{
-    AllomorphId, AllomorphOwner, Grammar, LexEntryDef, MorphRuleDef, MorphemeId,
-};
+use pg_grammar::model::{AllomorphId, AllomorphOwner, Grammar, LexEntryDef, MorphRuleDef};
 use pg_lexicon::{ClassCatalog, EntryAuthority, SuppliedEntry, ValidationState};
+use pg_parse::WordAnalysis;
 use pg_snapshot::FwClass;
 use serde::Serialize;
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::envelope::{ErrorBody, ErrorCode};
-use crate::morpheme_index::{verdict_uses_any_in_set, MorphemeKeySet};
+use crate::morpheme_index::{analysis_uses_any_in_set, MorphemeKeySet};
 use crate::ops::lexicon_supplied_roots::expand_pos_class_ids;
 use crate::verdict::WordVerdict;
 
@@ -98,91 +97,22 @@ impl ResolvedTargets {
 
     /// Evaluates whether a `WordVerdict` (finished or stopped with partial analyses) matches.
     pub(crate) fn verdict_matches(&self, verdict: &WordVerdict) -> bool {
-        if verdict.guessed || verdict.invalid_shape || verdict.structured.is_empty() {
-            return false;
-        }
-        if !verdict.stopped() {
-            if verdict_uses_any_in_set(verdict, &self.unconditional_keys) {
-                return true;
-            }
-            return self.verdict_uses_form_allomorph(verdict);
-        }
-        self.partial_verdict_matches(verdict)
-    }
-
-    fn verdict_uses_form_allomorph(&self, verdict: &WordVerdict) -> bool {
-        if self.form_allomorphs.is_empty() {
-            return false;
-        }
-        for analysis in &verdict.structured {
-            if analysis.guessed {
-                continue;
-            }
-            if analysis
-                .morph_occurrences
+        !verdict.guessed
+            && !verdict.invalid_shape
+            && verdict
+                .structured
                 .iter()
-                .any(|occ| self.form_allomorphs.contains(&occ.allomorph_id))
-            {
-                return true;
-            }
-        }
-        false
+                .any(|analysis| self.analysis_matches(analysis))
     }
 
-    fn partial_verdict_matches(&self, verdict: &WordVerdict) -> bool {
-        for analysis in &verdict.structured {
-            if analysis.guessed {
-                continue;
-            }
-            if !self.unconditional_keys.is_empty() {
-                for &id in &analysis.morpheme_ids {
-                    if id != MorphemeId::GUESSED.0 && self.unconditional_keys.contains_grammar(id) {
-                        return true;
-                    }
-                }
-                for occ in &analysis.morph_occurrences {
-                    if occ.morpheme_id != MorphemeId::GUESSED.0
-                        && self.unconditional_keys.contains_grammar(occ.morpheme_id)
-                    {
-                        return true;
-                    }
-                }
-                match &analysis.provenance {
-                    pg_parse::AnalysisProvenance::Supplied { entry_id }
-                    | pg_parse::AnalysisProvenance::SuppliedOverride { entry_id, .. }
-                        if self.unconditional_keys.contains_supplied(entry_id.as_str()) =>
-                    {
-                        return true;
-                    }
-                    _ => {}
-                }
-                if let Some(root) = &analysis.supplied_root {
-                    if self
-                        .unconditional_keys
-                        .contains_supplied(root.entry_id.as_str())
-                    {
-                        return true;
-                    }
-                }
-                for root in analysis.morpheme_roots.iter().flatten() {
-                    if self
-                        .unconditional_keys
-                        .contains_supplied(root.entry_id.as_str())
-                    {
-                        return true;
-                    }
-                }
-            }
-            if !self.form_allomorphs.is_empty()
-                && analysis
+    /// Whether one reading satisfies the query (any side of an `or`).
+    pub(crate) fn analysis_matches(&self, analysis: &WordAnalysis) -> bool {
+        !analysis.guessed
+            && (analysis_uses_any_in_set(analysis, &self.unconditional_keys)
+                || analysis
                     .morph_occurrences
                     .iter()
-                    .any(|occ| self.form_allomorphs.contains(&occ.allomorph_id))
-            {
-                return true;
-            }
-        }
-        false
+                    .any(|occ| self.form_allomorphs.contains(&occ.allomorph_id)))
     }
 }
 

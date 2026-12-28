@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use pg_grammar::model::MorphemeId;
 use pg_lexicon::Revision;
-use pg_parse::AnalysisProvenance;
+use pg_parse::{AnalysisProvenance, WordAnalysis};
 
 use crate::verdict::WordVerdict;
 
@@ -338,6 +338,13 @@ impl MorphemeKeySet {
     pub(crate) fn contains_supplied(&self, id: &str) -> bool {
         self.supplied_ids.contains(id)
     }
+
+    fn contains(&self, key: RawKey<'_>) -> bool {
+        match key {
+            RawKey::Grammar(id) => self.contains_grammar(id),
+            RawKey::Supplied(id) => self.contains_supplied(id),
+        }
+    }
 }
 
 fn visit_verdict_keys<'a>(
@@ -351,41 +358,48 @@ fn visit_verdict_keys<'a>(
     {
         return false;
     }
-    for analysis in &verdict.structured {
-        if analysis.guessed {
-            continue;
-        }
-        for &id in &analysis.morpheme_ids {
-            if id != MorphemeId::GUESSED.0 && visit(RawKey::Grammar(id)) {
-                return true;
-            }
-        }
-        for occ in &analysis.morph_occurrences {
-            if occ.morpheme_id != MorphemeId::GUESSED.0 && visit(RawKey::Grammar(occ.morpheme_id)) {
-                return true;
-            }
-        }
-        match &analysis.provenance {
-            AnalysisProvenance::Supplied { entry_id }
-            | AnalysisProvenance::SuppliedOverride { entry_id, .. } => {
-                if visit(RawKey::Supplied(entry_id.as_str())) {
-                    return true;
-                }
-            }
-            AnalysisProvenance::Grammar | AnalysisProvenance::Guessed => {}
-        }
-        if let Some(root) = &analysis.supplied_root {
-            if visit(RawKey::Supplied(root.entry_id.as_str())) {
-                return true;
-            }
-        }
-        for root in analysis.morpheme_roots.iter().flatten() {
-            if visit(RawKey::Supplied(root.entry_id.as_str())) {
-                return true;
-            }
+    verdict
+        .structured
+        .iter()
+        .any(|analysis| visit_analysis_keys(analysis, &mut visit))
+}
+
+fn visit_analysis_keys<'a>(
+    analysis: &'a WordAnalysis,
+    visit: &mut impl FnMut(RawKey<'a>) -> bool,
+) -> bool {
+    if analysis.guessed {
+        return false;
+    }
+    for &id in &analysis.morpheme_ids {
+        if id != MorphemeId::GUESSED.0 && visit(RawKey::Grammar(id)) {
+            return true;
         }
     }
-    false
+    for occ in &analysis.morph_occurrences {
+        if occ.morpheme_id != MorphemeId::GUESSED.0 && visit(RawKey::Grammar(occ.morpheme_id)) {
+            return true;
+        }
+    }
+    match &analysis.provenance {
+        AnalysisProvenance::Supplied { entry_id }
+        | AnalysisProvenance::SuppliedOverride { entry_id, .. } => {
+            if visit(RawKey::Supplied(entry_id.as_str())) {
+                return true;
+            }
+        }
+        AnalysisProvenance::Grammar | AnalysisProvenance::Guessed => {}
+    }
+    if let Some(root) = &analysis.supplied_root {
+        if visit(RawKey::Supplied(root.entry_id.as_str())) {
+            return true;
+        }
+    }
+    analysis
+        .morpheme_roots
+        .iter()
+        .flatten()
+        .any(|root| visit(RawKey::Supplied(root.entry_id.as_str())))
 }
 
 /// Extracts the deduplicated indexable morpheme keys from a finished, non-guessed verdict.
@@ -423,10 +437,12 @@ pub(crate) fn verdict_uses_any_in_set(verdict: &WordVerdict, targets: &MorphemeK
     if targets.is_empty() {
         return false;
     }
-    visit_verdict_keys(verdict, |raw| match raw {
-        RawKey::Grammar(id) => targets.contains_grammar(id),
-        RawKey::Supplied(id) => targets.contains_supplied(id),
-    })
+    visit_verdict_keys(verdict, |raw| targets.contains(raw))
+}
+
+/// Whether one reading, finished or partial, uses any key in `targets`: a guessed reading never does.
+pub(crate) fn analysis_uses_any_in_set(analysis: &WordAnalysis, targets: &MorphemeKeySet) -> bool {
+    visit_analysis_keys(analysis, &mut |raw| targets.contains(raw))
 }
 
 /// Checks whether a finished, non-guessed verdict uses any key in `targets`.

@@ -2919,6 +2919,7 @@
                 "limits": {
                   "words": 10000
                 },
+                "matchedReadings": true,
                 "readOnly": true,
                 "request": [
                   "query",
