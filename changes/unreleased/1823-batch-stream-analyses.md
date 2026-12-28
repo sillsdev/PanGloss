@@ -1,1 +1,0 @@
-- A `batch` run with several threads writes each word's `--analyses` line before its TSV row, so a stopped run keeps every finished word; with `--stats` the lines are still written at the end (#1823)

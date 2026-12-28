@@ -5,6 +5,33 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.57.0
+
+Released 2026-12-28.
+
+### Parse results may change
+
+- A compounding rule with a head exception feature now drops a split when no root that has the feature can start the head it leaves, so words that reached the per-word memory cap on such a rule can finish; readings are unchanged (#1812)
+  - the engine switch `compound_head_gate` turns it off for comparisons
+  - `batch --partials` reports splits turned down this way as `compound-head`, up to the limit and only in the slots other summaries leave
+  - a tree trace of such a word turns the gate off, so it can reach a cap that the plain parse does not
+- A compound's first member is no longer rejected because an earlier stem of its entry might apply to it (#1819).
+  - An earlier allomorph now blocks only when the member's features settle the choice, so entries with a conditioned stem between a stem-named one and the default parse again, and some compounds gain the stem-named or default reading.
+- The compound head check stays on when a session adds stems (`lexicon` op, `batch --lexicon`), and an added stem of a class with the head feature can start a head; before, one added stem turned the check off, so words that finished without added stems reached the per-word memory cap with them (#1835)
+
+### Changes
+
+- A grammar with a simultaneous rule that merges two or more sounds into one, over an input that can
+  overlap itself (such as `aa > d`), now gets the warning `grammar.rule.unsupported-merge-overlap`.
+  Write one iterative rule per environment instead, and one per value of the feature if the input uses an
+  alpha variable; some words change (`aaa` becomes `da` left to right, or `ad` right to left). Readings
+  and exit codes are unchanged.
+- A `batch` run with several threads writes each word's `--analyses` line before its TSV row, so a stopped run keeps every finished word; with `--stats` the lines are still written at the end (#1823)
+- `queryWords` with `includeAnalyses` says which readings of a `used` word matched the query, as `matched`
+  (indices into `analyses`) (#1826)
+  - Neither `wordTimeoutMs` nor `maxWork` any longer stops a request before its first word is settled, so resending the rest makes
+    progress (#1827)
+
 ## 0.56.1
 
 Released 2026-12-28.
