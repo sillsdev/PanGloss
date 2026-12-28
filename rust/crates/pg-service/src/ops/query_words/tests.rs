@@ -936,3 +936,173 @@ fn native_screen_path_answers_and_subsequent_search_hits_index() {
     assert_eq!(second["cacheStats"]["parsed"], 0);
     assert_eq!(second["rows"][0]["source"], "index");
 }
+
+/// Three homophonous roots spelled `kat` (entries A, B, C) and one root `tak` (entry D).
+fn homophone_grammar() -> Grammar {
+    let entry = |id: &str, shape: &str| {
+        format!(
+            "<LexicalEntry id=\"{id}\" partOfSpeech=\"n\"><Allomorphs><Allomorph id=\"{id}-1\">\
+             <PhoneticShape>{shape}</PhoneticShape></Allomorph></Allomorphs>\
+             <Gloss>{id}</Gloss></LexicalEntry>"
+        )
+    };
+    let entries = [
+        ("le1", "kat"),
+        ("le2", "kat"),
+        ("le3", "kat"),
+        ("le4", "tak"),
+    ];
+    let body: String = entries.iter().map(|(id, shape)| entry(id, shape)).collect();
+    let start = ROOTS_XML.find("<LexicalEntry ").expect("has entries");
+    let end = ROOTS_XML.find("</LexicalEntries>").expect("closes entries");
+    let xml = format!("{}{body}{}", &ROOTS_XML[..start], &ROOTS_XML[end..]);
+    let mut g = pg_grammar::load(&xml).expect("homophone grammar loads");
+
+    let mut cat_entries = BTreeMap::new();
+    g.morphemes.clear();
+    let mut sources = Vec::new();
+    for (i, gloss) in ["AV", "CAUS", "AV", "OTHER"].into_iter().enumerate() {
+        let (entry_id, msa_id, form_id) = (
+            homophone_id('e', i),
+            homophone_id('a', i),
+            homophone_id('f', i),
+        );
+        g.morphemes.push(MorphemeInfo {
+            xml_key: format!("m{i}"),
+            source_msa_guid: Some(msa_id.clone()),
+            source_msa_class: Some(FwClass::MoStemMsa),
+            source_infl_type_guid: None,
+            owner: Some(MorphemeOwner {
+                entry_guid: entry_id.clone(),
+                keys_by_infl_type: false,
+            }),
+            morph_id: Some(form_id.clone()),
+            gloss: Some(gloss.into()),
+            stratum: pg_grammar::model::StratumId(0),
+            properties: Vec::new(),
+            co_occurrence: Vec::new(),
+        });
+        g.entries[i].source_guid = Some(entry_id.clone());
+        g.entries[i].morpheme = pg_grammar::model::MorphemeId(i as u32);
+        sources.push(AllomorphSource {
+            form_guids: vec![Some(form_id.clone())],
+            form_texts: vec![None],
+            omitted: false,
+            placement: SourceMorphPlacement::Append,
+        });
+        let pos = if i == 1 { "v" } else { "n" };
+        cat_entries.insert(
+            entry_id,
+            CatalogEntry {
+                citation_form: BTreeMap::new(),
+                lexeme_form: BTreeMap::new(),
+                morph_type: MorphType::Stem,
+                homograph: None,
+                allomorphs: Vec::new(),
+                senses: vec![CatalogSense {
+                    id: format!("s{i}"),
+                    gloss: BTreeMap::from([("en".into(), gloss.into())]),
+                    definition: BTreeMap::new(),
+                    msa_id: Some(msa_id.clone()),
+                }],
+                msas: vec![CatalogMsa {
+                    id: msa_id,
+                    kind: CatalogMsaKind::Stem,
+                    part_of_speech: Some(pos.into()),
+                    from_part_of_speech: None,
+                    to_part_of_speech: None,
+                }],
+            },
+        );
+    }
+    g.allomorph_sources = sources;
+    g.syn_features.set_pos_info(
+        [("n", "Noun"), ("v", "Verb")]
+            .into_iter()
+            .enumerate()
+            .map(|(bit, (abbr, name))| PosInfo {
+                bit: bit as u32 as _,
+                guid: Some(abbr.into()),
+                id: abbr.into(),
+                name: Some(name.into()),
+                abbreviation: abbr.into(),
+                parent_bit: None,
+                parent_guid: None,
+            })
+            .collect(),
+    );
+    g.lexicon_catalog = Some(CatalogLexicon {
+        default_analysis_ws: Some("en".into()),
+        default_vernacular_ws: None,
+        parts_of_speech: BTreeMap::new(),
+        entries: cat_entries,
+    });
+    g
+}
+
+fn homophone_id(kind: char, index: usize) -> String {
+    format!("{kind}{kind}{kind}{kind}0000-0000-0000-0000-00000000000{index}")
+}
+
+/// The indices of `row`'s readings whose one morph carries the MSA of one of `entries`.
+fn readings_of(row: &Value, entries: &[usize]) -> Vec<usize> {
+    let msas: Vec<String> = entries.iter().map(|&i| homophone_id('a', i)).collect();
+    row["analyses"]
+        .as_array()
+        .expect("analyses")
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| msas.iter().any(|m| a["morphs"][0]["msa"] == **m))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+#[test]
+fn used_rows_name_the_matching_readings_from_parse_and_from_index() {
+    let (entry, msa) = (homophone_id('e', 1), homophone_id('a', 1));
+    let cases: Vec<(Value, &[usize])> = vec![
+        (morph_query("AV"), &[0, 2]),
+        (morph_query("root.class:v"), &[1]),
+        (morph_query(&format!("entry:{entry}")), &[1]),
+        (morph_query(&format!("msa:{msa}")), &[1]),
+        (morph_query(&format!("form:{}", homophone_id('f', 2))), &[2]),
+        (morph_query(&format!("entry:{entry}:{msa}")), &[1]),
+        (
+            or_query(&[
+                &format!("entry:{entry}"),
+                &format!("form:{}", homophone_id('f', 0)),
+            ]),
+            &[0, 1],
+        ),
+    ];
+    for (query, entries) in cases {
+        let session = session_of(homophone_grammar()).without_screen();
+        let mut req = qw_req(query.clone(), &["kat"]);
+        req["includeAnalyses"] = json!(true);
+        for source in ["parse", "index"] {
+            let answer = call_ok(&session, req.clone());
+            let row = &answer["rows"][0];
+            assert_eq!(row["source"], source, "{query}: {answer}");
+            assert_eq!(row["analyses"].as_array().unwrap().len(), 3, "{answer}");
+            let expected = readings_of(row, entries);
+            assert_eq!(expected.len(), entries.len(), "{query}: {answer}");
+            assert_eq!(
+                row["matched"],
+                json!(expected),
+                "{query} {source}: {answer}"
+            );
+        }
+    }
+}
+
+#[test]
+fn matched_is_absent_without_analyses_and_on_rows_that_are_not_used() {
+    let session = session_of(homophone_grammar()).without_screen();
+    let answer = call_ok(&session, qw_req(morph_query("AV"), &["kat"]));
+    assert!(answer["rows"][0].get("matched").is_none(), "{answer}");
+    let mut req = qw_req(morph_query("AV"), &["tak"]);
+    req["includeAnalyses"] = json!(true);
+    let answer = call_ok(&session, req);
+    assert_eq!(answer["rows"][0]["answer"], "not-used", "{answer}");
+    assert!(answer["rows"][0].get("matched").is_none(), "{answer}");
+}

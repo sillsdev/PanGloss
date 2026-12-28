@@ -5089,6 +5089,10 @@ export interface QueryWordRow {
   answer: QueryWordAnswer;
   form?: CaseForm | null;
   index: number;
+  /**
+   * Ascending indices into `analyses` of the readings that satisfy the query; only on a `used` row that carries `analyses`.
+   */
+  matched?: number[] | null;
   reason?: string | null;
   ruleId?: NonWordRuleId | null;
   source?: QueryRowSource | null;
