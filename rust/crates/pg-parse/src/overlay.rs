@@ -1,4 +1,5 @@
 use crate::root_trie::TrieEdit;
+use pg_rules::morph::compound_head_gate::EdgeRoots;
 use pg_featstruct::{flat_unifiable, FeatureStruct};
 use pg_grammar_model::chardef::CharDefId;
 use pg_grammar_model::model::{Grammar, MprSet, StratumId, TableId};
@@ -252,13 +253,15 @@ impl SuppliedRootOverlay {
         grammar: &Grammar,
         stratum: StratumId,
         query: &Shape,
-        head: &MprSet,
+        edge: &EdgeRoots,
     ) -> Option<bool> {
         let at = stratum.0 as usize;
-        if !self.mprs.get(at).is_some_and(|mpr| mpr.overlaps(head)) {
+        if !self.mprs.get(at).is_some_and(|mpr| edge.may_admit_of(mpr)) {
             return Some(false);
         }
-        self.tries[at].has_root_at_edge(grammar, query, |root| root.mpr.overlaps(head))
+        self.tries[at].has_root_at_edge(grammar, query, |root| {
+            edge.admits(grammar, &root.syn_fs, &root.mpr)
+        })
     }
 
     pub fn node_count(&self, stratum: StratumId) -> usize {
@@ -875,13 +878,14 @@ mod head_edge_tests {
             stratum: StratumId(0),
             authority: RootAuthority::Supplied,
         };
+        let edge = EdgeRoots::of_head(head.clone());
         let asked = |mpr: MprSet| {
             let overlay = SuppliedRootOverlay::build(&grammar, vec![root(mpr)]).unwrap();
             let table = &grammar.char_tables[grammar.strata[0].table.0 as usize];
             let shape = segment_with_features(&grammar, table, "ba").unwrap();
             let budget = pg_fst::work::WorkBudget::new(1000);
             let _scope = budget.enter();
-            let found = overlay.has_root_at_edge(&grammar, StratumId(0), &shape, &head);
+            let found = overlay.has_root_at_edge(&grammar, StratumId(0), &shape, &edge);
             (found, budget.used())
         };
         assert_eq!(asked(MprSet::EMPTY), (Some(false), 0));

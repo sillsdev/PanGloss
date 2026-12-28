@@ -44,7 +44,11 @@ fn lang(chars: &str, strata: Vec<Stratum>) -> Lang {
 fn load(lang: &Lang) -> Grammar {
     let xml = lang.xml().replace(
         "<CharacterDefinitionTable",
-        r#"<MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="mH">H</MorphologicalPhonologicalRuleFeature></MorphologicalPhonologicalRuleFeatures><CharacterDefinitionTable"#,
+        r#"<MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="mH">H</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeature id="mL">L</MorphologicalPhonologicalRuleFeature></MorphologicalPhonologicalRuleFeatures><CharacterDefinitionTable"#,
+    );
+    let xml = xml.replace(
+        "<Name>N</Name></PartOfSpeech>",
+        r#"<Name>N</Name></PartOfSpeech><PartOfSpeech id="posQ"><Name>Q</Name></PartOfSpeech>"#,
     );
     let mut g = pg_grammar::load(&xml).unwrap_or_else(|e| panic!("fixture: {e}\n{xml}"));
     g.max_stem_count = 3;
@@ -727,4 +731,130 @@ fn a_session_that_adds_changes_and_removes_a_stem_is_answered_each_time() {
         assert_eq!(!want.is_empty(), read, "{stems:?}");
         assert_eq!(readings(&on.parse_word("bazus")), want, "{stems:?}");
     }
+}
+
+/// Asks the left member of a rule for the feature `mL`.
+const LEFT_L: &str = r#"nonHeadProdRestrictionsMprFeatures="mL""#;
+
+/// An entry that may be the left member of a rule asking for `mL`.
+fn left(id: &str, shape: &str) -> String {
+    entry_with(id, shape, r#"ruleFeatures="mL""#)
+}
+
+/// `rules` in one unordered stratum over `ba`, the head `du` and `entries`.
+fn of_rules(ids: &str, rules: &str, entries: &str) -> Grammar {
+    load(&lang(
+        CHARS,
+        vec![Stratum::new("S")
+            .order("unordered")
+            .rules(ids, rules)
+            .entries(&(entry("BA", "ba") + &head("DU", "du") + entries))],
+    ))
+}
+
+/// The head of the outer compound starts with the inner one's left member, which has no head feature.
+#[test]
+fn a_left_member_of_an_inner_head_last_rule_can_start_the_head() {
+    let rules = head_last("C", "") + &head_last("D", LEFT_L);
+    keeps(of_rules("mD mC", &rules, &left("MO", "mo")), &["bamodu"]);
+    let rules = head_last("C", "") + &head_last("D", r#"nonHeadPartsOfSpeech="posQ""#);
+    let of_q = entry("MO", "mo").replace(r#"partOfSpeech="posN""#, r#"partOfSpeech="posQ""#);
+    keeps(of_rules("mD mC", &rules, &of_q), &["bamodu"]);
+}
+
+#[test]
+fn the_gated_rule_applied_twice_can_start_its_head_with_its_own_left_member() {
+    let rule = head_last("C", &format!(r#"multipleApplication="2" {LEFT_L}"#));
+    keeps(of_rules("mC", &rule, &left("MO", "mo")), &["momodu"]);
+}
+
+/// Every rule writes its head last and restricts its left member, and the gate still turns splits down.
+#[test]
+fn head_last_rules_that_restrict_the_left_member_leave_the_gate_on() {
+    let rules = head_last("C", LEFT_L) + &head_last("D", LEFT_L);
+    let g = Arc::new(of_rules("mD mC", &rules, &(left("MO", "mo") + &entry("KI", "ki"))));
+    let (on, off) = (config(true).build(g.clone()), config(false).build(g.clone()));
+    let (on, off) = (steps(&on, "mokiki"), steps(&off, "mokiki"));
+    assert!(on < off, "{on} on, {off} off");
+    keeps(
+        of_rules("mD mC", &rules, &left("MO", "mo")),
+        &["modu", "momodu"],
+    );
+}
+
+/// A rule `D` that asks `mL` of its left member and writes `output`.
+fn left_rule(parts: &[&str], output: &str) -> String {
+    let rule = head_last("D", LEFT_L);
+    let from = rule.find("<NonHeadMorphologicalInput>").expect("input");
+    let to = rule.find("</MorphologicalOutput>").expect("output");
+    let inputs: String = parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| format!(r#"<PhoneticSequence id="n{i}D">{p}</PhoneticSequence>"#))
+        .collect();
+    format!(
+        "{}<NonHeadMorphologicalInput>{inputs}</NonHeadMorphologicalInput><MorphologicalOutput>{output}{}",
+        &rule[..from],
+        &rule[to..]
+    )
+}
+
+#[test]
+fn material_put_before_the_left_member_keeps_the_split() {
+    let output = insert("n")
+        + r#"<CopyFromInput index="n0D" /><CopyFromInput index="hD" />"#;
+    let rules = head_last("C", "") + &left_rule(&[ANY], &output);
+    keeps(of_rules("mD mC", &rules, &left("MO", "mo")), &["banmodu"]);
+}
+
+#[test]
+fn a_truncated_left_member_keeps_the_split() {
+    let output = r#"<CopyFromInput index="n0D" /><CopyFromInput index="hD" />"#;
+    let rules = head_last("C", "") + &left_rule(&[ANY, &lit("p")], output);
+    keeps(of_rules("mD mC", &rules, &left("MOP", "mop")), &["bamodu"]);
+}
+
+/// The left member gets `mL` from a suffix, so its root does not say what may stand there.
+#[test]
+fn an_affixed_left_member_keeps_the_split() {
+    let gives_l = suffix("S", "s").replace(
+        "<MorphologicalOutput>",
+        r#"<MorphologicalOutput MPRFeatures="mL">"#,
+    );
+    let flags = format!(r#"deriveBeforeCompounding="true" {LEFT_L}"#);
+    let rules = gives_l + &head_last("C", "") + &head_last("D", &flags);
+    keeps(of_rules("mS mD mC", &rules, &entry("MO", "mo")), &["bamosdu"]);
+}
+
+/// The left member is an entry of an earlier stratum, and so is the rule that puts it there.
+#[test]
+fn a_left_member_from_an_earlier_stratum_can_start_the_head() {
+    let g = lang(
+        CHARS,
+        vec![
+            Stratum::new("Early")
+                .rules("mD", &head_last("D", LEFT_L))
+                .entries(&(left("MO", "mo") + &head("DU", "du"))),
+            Stratum::new("Late")
+                .rules("mC", &head_last("C", ""))
+                .entries(&entry("BA", "ba")),
+        ],
+    );
+    keeps(load(&g), &["bamodu"]);
+}
+
+#[test]
+fn a_supplied_root_can_be_the_left_member_that_starts_the_head() {
+    let rules = head_last("C", "") + &head_last("D", LEFT_L);
+    let g = Arc::new(of_rules("mD mC", &rules, &left("MO", "mo")));
+    let root = SuppliedRoot {
+        mpr: g.entries[2].mpr.clone(),
+        ..added(&g, "zu", false)
+    };
+    let overlay = Arc::new(SuppliedRootOverlay::build(&g, vec![root]).expect("overlay"));
+    let [on, off] =
+        [true, false].map(|gate| config(gate).build_with_overlay(g.clone(), overlay.clone()));
+    let want = readings(&off.parse_word("bazudu"));
+    assert!(!want.is_empty());
+    assert_eq!(readings(&on.parse_word("bazudu")), want);
 }

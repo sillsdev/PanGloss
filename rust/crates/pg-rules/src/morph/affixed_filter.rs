@@ -3,6 +3,7 @@
 use pg_featstruct::{flat_unifiable, FeatureStruct};
 use pg_fst::Segment;
 use pg_grammar_model::model::{
+    MprSet,
     CompoundingRuleDef, Grammar, LexEntryDef, MRuleId, MorphRuleDef, StratumId, TableId,
 };
 
@@ -487,6 +488,18 @@ pub(super) fn stem_takes_root(
     (syn, derived): (&FeatureStruct, bool),
     entry: &LexEntryDef,
 ) -> bool {
-    pg_featstruct::is_unifiable(syn, g.fs_interner.get(entry.syn_fs))
-        && (derived || compound_gate(None, &compound.non_head_prod_restrictions_mpr, &entry.mpr))
+    let restrictions = &compound.non_head_prod_restrictions_mpr;
+    let entry_syn = g.fs_interner.get(entry.syn_fs);
+    root_fits(restrictions, (syn, derived), entry_syn, &entry.mpr)
+}
+
+/// `stem_takes_root` for a root's features, whatever holds them.
+pub(crate) fn root_fits(
+    restrictions: &MprSet,
+    (syn, derived): (&FeatureStruct, bool),
+    root_syn: &FeatureStruct,
+    root_mpr: &MprSet,
+) -> bool {
+    pg_featstruct::is_unifiable(syn, root_syn)
+        && (derived || compound_gate(None, restrictions, root_mpr))
 }

@@ -1,9 +1,9 @@
-//! The bounded per-parser table behind `compound_head_gate` (#1812): the trie nodes under which a root with a gated rule's head feature lies.
+//! The bounded per-parser table behind `compound_head_gate` (#1812, #1874): the trie nodes under which lies a root that may start a gated rule's head shape.
 
 use std::collections::HashMap;
 
-use pg_grammar_model::model::{Grammar, LexEntryId, MRuleId, MprSet, StratumId};
-use pg_rules::morph::compound_head_gate::head_gate;
+use pg_grammar_model::model::{Grammar, LexEntryId, MRuleId, StratumId};
+use pg_rules::morph::compound_head_gate::{head_gate, EdgeRoots};
 
 use crate::overlay::SuppliedRootOverlay;
 use crate::root_trie::{EligibleNodes, RootAllomorphIndex};
@@ -13,10 +13,10 @@ const MAX_BYTES: usize = 512 * 1024;
 
 #[derive(Default)]
 pub(super) struct HeadGate {
-    /// The roots with one of the head features, in one stratum's trie.
-    nodes: Vec<(StratumId, MprSet, EligibleNodes)>,
-    /// For a gated rule met in a stratum, its head features and the `nodes` of that stratum and those before it.
-    rules: HashMap<(StratumId, MRuleId), (MprSet, Vec<usize>)>,
+    /// The roots that may start a gated head shape, in one stratum's trie.
+    nodes: Vec<(StratumId, EdgeRoots, EligibleNodes)>,
+    /// For a gated rule met in a stratum, its `EdgeRoots` and the `nodes` of that stratum and those before it.
+    rules: HashMap<(StratumId, MRuleId), (EdgeRoots, Vec<usize>)>,
 }
 
 impl HeadGate {
@@ -30,7 +30,7 @@ impl HeadGate {
         for (si, sd) in g.strata.iter().enumerate() {
             let stratum = StratumId(si as u8);
             for &rule in &sd.mrules {
-                let Some(head) = head_gate(g, stratum, rule) else {
+                let Some(edge) = head_gate(g, stratum, rule) else {
                     continue;
                 };
                 let mut of_rule = Vec::new();
@@ -41,13 +41,14 @@ impl HeadGate {
                     let known = out
                         .nodes
                         .iter()
-                        .position(|(t, h, _)| *t == target && *h == head);
+                        .position(|(t, e, _)| *t == target && *e == edge);
                     let at = known.unwrap_or_else(|| {
                         let nodes = index.trie(target).eligible_nodes(&mut |le: LexEntryId| {
-                            g.entries[le.0 as usize].mpr.overlaps(&head)
+                            let entry = &g.entries[le.0 as usize];
+                            edge.admits(g, g.fs_interner.get(entry.syn_fs), &entry.mpr)
                         });
                         bytes += nodes.bytes();
-                        out.nodes.push((target, head.clone(), nodes));
+                        out.nodes.push((target, edge.clone(), nodes));
                         out.nodes.len() - 1
                     });
                     if bytes > max_bytes {
@@ -55,7 +56,7 @@ impl HeadGate {
                     }
                     of_rule.push(at);
                 }
-                out.rules.insert((stratum, rule), (head, of_rule));
+                out.rules.insert((stratum, rule), (edge, of_rule));
             }
         }
         out
@@ -76,7 +77,7 @@ impl HeadGate {
         rule: MRuleId,
         shape: &dyn Fn() -> pg_shape::Shape,
     ) -> Option<bool> {
-        let (head, targets) = self.rules.get(&(stratum, rule))?;
+        let (edge, targets) = self.rules.get(&(stratum, rule))?;
         let mut shape = shape();
         // A head handed to an earlier stratum is looked up with its pinned identities dropped, which can only match more.
         if stratum.0 > 0 {
@@ -92,7 +93,7 @@ impl HeadGate {
         // Added roots are not in the table. An added root carries the features its class gave it and no others.
         if let Some(overlay) = overlay {
             for target in (0..=stratum.0).map(StratumId) {
-                if overlay.has_root_at_edge(g, target, &shape, head)? {
+                if overlay.has_root_at_edge(g, target, &shape, edge)? {
                     return Some(true);
                 }
             }
