@@ -53,7 +53,10 @@ fn partials_preserve_complete_analyses_statuses_and_work_across_conformance() {
             let keys: Vec<_> = on
                 .partials
                 .iter()
-                .map(|p| (p.residue.chars().count(), p.work_steps))
+                .map(|p| {
+                    let turned_down = p.failure_kind == "compound-head";
+                    (turned_down, p.residue.chars().count(), p.work_steps)
+                })
                 .collect();
             assert!(keys.windows(2).all(|pair| pair[0] <= pair[1]));
             summaries += on.partials.len();

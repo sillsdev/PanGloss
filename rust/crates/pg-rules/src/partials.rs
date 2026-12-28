@@ -58,6 +58,11 @@ pub struct Rejection {
     pub work_steps: usize,
 }
 
+/// Dropped splits after every rejection, then the shorter residue, then the earlier one.
+fn rank(kind: FailureKind, length: usize, work_steps: usize) -> (bool, usize, usize) {
+    (kind == FailureKind::CompoundHead, length, work_steps)
+}
+
 #[derive(Default)]
 struct State {
     limit: usize,
@@ -137,10 +142,14 @@ pub fn record_dropped(rule: MRuleId, residue: String, morpheme_ids: impl FnOnce(
             return;
         }
         let work_steps = budget.map_or(0, |budget| budget.used());
-        let key = (residue.chars().count(), work_steps);
+        let key = rank(
+            FailureKind::CompoundHead,
+            residue.chars().count(),
+            work_steps,
+        );
         let at = state
             .best
-            .partition_point(|r| (r.seed.length, r.work_steps) <= key);
+            .partition_point(|r| rank(r.kind, r.seed.length, r.work_steps) <= key);
         if at >= state.limit {
             return;
         }
@@ -197,10 +206,10 @@ pub fn record(kind: FailureKind, object: RejectingObject) {
             return;
         }
         let work_steps = budget.map_or(0, |budget| budget.used());
-        let key = (seed.length, work_steps);
+        let key = rank(kind, seed.length, work_steps);
         let at = state
             .best
-            .partition_point(|r| (r.seed.length, r.work_steps) <= key);
+            .partition_point(|r| rank(r.kind, r.seed.length, r.work_steps) <= key);
         if at >= state.limit {
             return;
         }

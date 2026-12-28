@@ -194,7 +194,8 @@ the head at that moment, `morpheme_ids` are the affixes already stripped, and th
 been looked up. It does not say which gate synthesis would have reported; `pangloss why-not` does not
 drop these splits and shows the full reason. Equal `compound-head` summaries occupy one slot.
 
-Summaries rank by the number of Unicode scalar values in `residue`, then by ascending
+`compound-head` summaries rank after every other kind, so they fill only the slots the others leave.
+Within each of these two groups, summaries rank by the number of Unicode scalar values in `residue`, then by ascending
 `work_steps`. Equal ties retain encounter order. A repeated rejection of the same object for
 the same lookup candidate occupies one slot. Different analysis candidates may yield identical
 summaries. These are observed rejected candidates, not accepted analyses or an exhaustive trace.
@@ -212,8 +213,8 @@ The collector prepares one compact seed per lookup candidate, shares it at rejec
 and retains at most K summaries, up to K deferred evictions, plus the current seed. A dropped split renders
 its head to be ranked, and keeps it only within those K. Preparation scales with the residue and
 trail length; each rejection compares at most three fixed-size keys and shares a reference.
-Evicted payloads are reclaimed at the next candidate boundary or parse completion, outside rejection
-hooks. It retains neither rejected `Word` objects nor their source/alternative graphs.
+Evicted payloads are reclaimed at the next candidate boundary or parse completion; once dropped splits
+have filled the deferred slots, or when a dropped split evicts one, it is reclaimed at once. It retains neither rejected `Word` objects nor their source/alternative graphs.
 Optional parser-work and cost columns remain at the end of each result row.
 
 ## Other lines a reader must accept

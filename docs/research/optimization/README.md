@@ -630,8 +630,8 @@ Screen changes that landed after the 2026-12-08 pass without a row of their own.
 - **Parity risk:** none intended; the dropped split fails the synthesis head gate. Same readings on the conformance fixtures and 500 words of each of three grammars.
 - **Memo/cache?** no (a table built once per parser, at most 512 KiB; 14 KiB on the grammar above).
 - **Prior art:** compound-first-member-search.
-- **Issues:** sillsdev/PanGloss#1812.
-- **Next step:** instruction counts, then the Machine issue and conformance fixture of `land-an-optimization`.
+- **Issues:** sillsdev/PanGloss#1812; sillsdev/machine#743; the limit with added stems is sillsdev/PanGloss#1835.
+- **Next step:** the conformance fixture and instruction counts of `land-an-optimization`.
 
 ### compound-first-member-search
 - **Status:** landed (#572 and #631, the latter merged 2026-12-01; PanGloss #437, sillsdev/machine#657). Follow-up for restored optional segments (shared prefix walk per first-member start, D1): [restored-segment-compound-splits](restored-segment-compound-splits.md). Fix 1 landed in #572; Fix 2 (per-split skip) landed in #631; Fix 4 (`group_end_mask`: drop the instance on the arc that closes the first member) landed in #673, merged 2026-12-02. 2026-11-27 idea; 2026-11-27 measured.

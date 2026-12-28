@@ -456,24 +456,34 @@ fn only_a_trace_or_an_explaining_recorder_turns_the_gate_off() {
     );
 }
 
-/// (kind, rejecting object, residue, morphemes) of each summary.
-fn summaries(word: &str) -> Vec<(&'static str, String, String, usize)> {
-    let rules = head_last("C", "") + &suffix("S", "s");
+/// `ba`, `ki` and the head `du` under one compounding rule and the suffix `s`.
+fn summarised(order: &'static str, ids: &str, rule: String) -> Arc<Grammar> {
+    let rules = rule + &suffix("S", "s");
     let entries = entry("BA", "ba") + &entry("KI", "ki") + &head("DU", "du");
-    let g = load(&lang(
+    Arc::new(load(&lang(
         CHARS,
         vec![Stratum::new("S")
-            .order("unordered")
-            .rules("mC mS", &rules)
+            .order(order)
+            .rules(ids, &rules)
             .entries(&entries)],
-    ));
+    )))
+}
+
+fn head_first() -> String {
+    compound("C", "", r#"headProdRestrictionsMprFeatures="mH""#)
+}
+
+/// (kind, rejecting object, residue, morphemes) of each summary.
+fn summaries_of(rule: String, word: &str) -> Vec<(&'static str, String, String, usize)> {
+    summaries_in(summarised("unordered", "mC mS", rule), word)
+}
+
+fn summaries_in(g: Arc<Grammar>, word: &str) -> Vec<(&'static str, String, String, usize)> {
     let options = ParseOptions {
         partials: 3,
         ..ParseOptions::default()
     };
-    let out = config(true)
-        .build(Arc::new(g))
-        .parse_word_opts(word, &options);
+    let out = config(true).build(g).parse_word_opts(word, &options);
     out.partials
         .into_iter()
         .map(|p| {
@@ -485,6 +495,10 @@ fn summaries(word: &str) -> Vec<(&'static str, String, String, usize)> {
             )
         })
         .collect()
+}
+
+fn summaries(word: &str) -> Vec<(&'static str, String, String, usize)> {
+    summaries_of(head_last("C", ""), word)
 }
 
 fn summary(
@@ -502,22 +516,69 @@ fn a_split_turned_down_for_its_head_is_summarised() {
     assert_eq!(
         got,
         [
-            summary("compound-head", "rule:0", "ki", 0),
             summary("no-root", "stratum:0", "baki", 0),
+            summary("compound-head", "rule:0", "ki", 0),
         ]
     );
 }
 
 #[test]
 fn the_summary_of_a_turned_down_split_keeps_the_affixes_still_on_the_head() {
-    let got = summaries("bakis");
-    assert!(
-        got.contains(&summary("compound-head", "rule:0", "kis", 0)),
-        "{got:?}"
+    // A linear stratum listing the suffix first can take it off only after the split.
+    let g = summarised("linear", "mS mC", head_last("C", ""));
+    assert_eq!(
+        summaries_in(g, "bakis"),
+        [
+            summary("no-root", "stratum:0", "baki", 1),
+            summary("no-root", "stratum:0", "bakis", 0),
+            summary("compound-head", "rule:0", "kis", 0),
+        ]
     );
 }
 
 #[test]
 fn a_word_with_a_reading_has_no_summaries() {
     assert_eq!(summaries("badu"), []);
+}
+
+#[test]
+fn turned_down_splits_take_only_the_slots_other_summaries_leave() {
+    assert_eq!(
+        summaries_of(head_first(), "kimopstuna"),
+        [
+            summary("no-root", "stratum:0", "kimopstuna", 0),
+            summary("compound-head", "rule:0", "k", 0),
+            summary("compound-head", "rule:0", "ki", 0),
+        ]
+    );
+    assert_eq!(
+        summaries_of(head_first(), "baki"),
+        [
+            summary("no-root", "stratum:0", "baki", 0),
+            summary("compound-head", "rule:0", "b", 0),
+            summary("compound-head", "rule:0", "ba", 0),
+        ]
+    );
+}
+
+#[test]
+fn collecting_summaries_of_turned_down_splits_changes_nothing_else() {
+    let m = config(true).build(summarised("unordered", "mC mS", head_last("C", "")));
+    let partial = ParseOptions {
+        partials: 3,
+        ..ParseOptions::default()
+    };
+    let turned_down = m.parse_word_opts("baki", &partial).partials;
+    assert!(turned_down
+        .iter()
+        .any(|p| p.failure_kind == "compound-head"));
+    for word in ["baki", "bakis", "badu"] {
+        let (off, on) = (m.parse_word(word), m.parse_word_opts(word, &partial));
+        assert_eq!(readings(&on), readings(&off), "{word}");
+        assert_eq!(
+            (on.capped, on.timed_out, on.invalid_shape, on.work_steps),
+            (off.capped, off.timed_out, off.invalid_shape, off.work_steps),
+            "{word}"
+        );
+    }
 }
