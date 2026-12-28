@@ -33,8 +33,8 @@ impl BatchCounts {
 
 /// One word's formatted output; `analysis` is empty without `--analyses`.
 pub(super) struct Row {
-    row: Vec<u8>,
-    analysis: Vec<u8>,
+    pub(super) row: Vec<u8>,
+    pub(super) analysis: Vec<u8>,
 }
 
 impl Row {
@@ -57,26 +57,44 @@ type Sink = BufWriter<Box<dyn Write + Send>>;
 /// An output file and the name a write error reports.
 struct Output<'a> {
     w: &'a mut Sink,
-    name: Option<String>,
+    name: Option<&'a str>,
 }
 
 impl Output<'_> {
     fn failure(&self, error: std::io::Error) -> String {
-        match &self.name {
+        match self.name {
             Some(name) => format!("write {name}: {error}"),
             None => error.to_string(),
         }
     }
 }
 
-struct Outputs<'a> {
+/// The TSV and the `--analyses` sidecar, written in the order a killed run needs.
+pub(super) struct Outputs<'a> {
     rows: Output<'a>,
     analyses: Option<Output<'a>>,
 }
 
-impl Outputs<'_> {
+impl<'a> Outputs<'a> {
+    pub(super) fn new(
+        rows: &'a mut Sink,
+        rows_name: &'a str,
+        analyses: Option<(&'a mut Sink, &'a str)>,
+    ) -> Self {
+        Self {
+            rows: Output {
+                w: rows,
+                name: Some(rows_name),
+            },
+            analyses: analyses.map(|(w, name)| Output {
+                w,
+                name: Some(name),
+            }),
+        }
+    }
+
     /// Writes and flushes every analysis line of `ready` before any of its rows, which the row buffer may spill to the file on its own.
-    fn write(&mut self, ready: &[Row], flush_rows: bool) -> Result<(), String> {
+    pub(super) fn write(&mut self, ready: &[Row], flush_rows: bool) -> Result<(), String> {
         if let Some(analyses) = &mut self.analyses {
             ready
                 .iter()
@@ -199,17 +217,17 @@ impl<'a> OrderedRows<'a> {
     /// Names the TSV in write errors and, with `analyses`, writes each row's line to it.
     pub(super) fn with_outputs(
         mut self,
-        rows_name: &str,
-        analyses: Option<(&'a mut Sink, &str)>,
+        rows_name: &'a str,
+        analyses: Option<(&'a mut Sink, &'a str)>,
     ) -> Self {
         let outputs = self
             .outputs
             .get_mut()
             .unwrap_or_else(|poison| poison.into_inner());
-        outputs.rows.name = Some(rows_name.to_string());
+        outputs.rows.name = Some(rows_name);
         outputs.analyses = analyses.map(|(w, name)| Output {
             w,
-            name: Some(name.to_string()),
+            name: Some(name),
         });
         self
     }

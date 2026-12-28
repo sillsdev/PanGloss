@@ -283,7 +283,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--analyses",
         takes_value: true,
-        summary: "write FieldWorks ParseAnalysis JSONL rows to this sidecar path, each before its TSV row (with --stats the lines are written at the end); a grammar loaded from a project or snapshot also gets one GRAMMARDIGEST<tab><json> line on stderr (the members of import --digest); none with --without, a diagnostic run, an HC XML grammar or a --result-cache run that parses nothing",
+        summary: "write FieldWorks ParseAnalysis JSONL rows to this sidecar path, each before its TSV row (with --stats the rows and lines are written after the last word); refused with --start above 0; a grammar loaded from a project or snapshot also gets one GRAMMARDIGEST<tab><json> line on stderr (the members of import --digest); none with --without, a diagnostic run, an HC XML grammar or a --result-cache run that parses nothing",
     },
     FlagSpec {
         name: "--morph-spans",

@@ -1034,6 +1034,7 @@ fn run_batch_impl(
                     alloc_trace::live_bytes(),));
                 alloc_trace::reset_peak();
             }
+            let mut row = Vec::new();
             BatchRow {
                 idx: i as u128,
                 word,
@@ -1042,11 +1043,12 @@ fn run_batch_impl(
                 signature: &signature,
                 tail: BatchRowTail::new(row_flags, &outcome),
             }
-            .write(&mut w)
+            .write(&mut row)
             .map_err(out_error)?;
-            if let Some(analyses_w) = analyses_w.as_mut() {
+            let mut analysis = Vec::new();
+            if analyses_w.is_some() {
                 write_parse_analysis_row_spans(
-                    analyses_w,
+                    &mut analysis,
                     i,
                     word,
                     elapsed_ms,
@@ -1067,12 +1069,13 @@ fn run_batch_impl(
                 )
                 .map_err(analyses_error)?;
             }
-            if flush_each_word {
-                w.flush().map_err(out_error)?; // per-line flush (AutoFlush), crash/monitor resumable
-                if let Some(analyses_w) = analyses_w.as_mut() {
-                    analyses_w.flush().map_err(analyses_error)?;
-                }
-            }
+            // Flushing per line keeps the run resumable and lets a monitor follow it.
+            batch_stream::Outputs::new(
+                &mut w,
+                out_name,
+                analyses_w.as_mut().map(|w| (w, analyses_name)),
+            )
+            .write(&[batch_stream::Row { row, analysis }], flush_each_word)?;
         }
         #[cfg(test)]
         {
@@ -1088,7 +1091,7 @@ fn run_batch_impl(
             Err(panic) => std::panic::resume_unwind(panic),
         }
     } else {
-        // Parallel path: the dispatch returns results already reindexed to original word order; buffered and written once, no STARTED lines, so --start only skips work with no per-word crash-resume in this mode.
+        // Parallel path: the dispatch returns results already reindexed to original word order; written in word order as words finish, no STARTED lines, so --start only skips work with no per-word crash-resume in this mode.
         let start = start_idx.min(words.len());
         let remaining = &words[start..];
         let ordered = batch_stream::OrderedRows::new(&mut w, start, flush_each_word)

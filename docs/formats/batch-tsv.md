@@ -221,6 +221,8 @@ Optional parser-work and cost columns remain at the end of each result row.
   its complete line; the sidecar may hold lines, the last one cut short, whose rows are not there yet.
   With `--stats` the rows and lines are written after the last word, as are the diagnostic trace and the
   statistics. `TIMEOUT` and `CAP` lines on stderr appear in completion order.
+- `--threads 1` and a `--result-cache` replay also write each line before its row. `--analyses` is
+  refused with `--start` above 0, so a resumed run writes no lines.
 - A watchdog that kills a stalled run may append its own `idx  word  ms  TIMEOUT  -` row (5
   fields, no counts). PanGloss never writes such a row itself.
 - `--start N` appends to an existing `out.tsv`. If that file was written without

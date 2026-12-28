@@ -851,6 +851,17 @@ fn partials_and_guessing_apply_to_the_words_within_the_limit() {
 /// Motif's Trial command, stopped part-way: every word with a row already has its analysis line, screened words included.
 #[test]
 fn a_killed_run_leaves_an_analysis_line_for_every_row() {
+    for flags in [
+        ["--work-columns", "--threads", "4"].as_slice(),
+        &["--work-columns", "--threads", "1"],
+        // Every word but the first is past the limit, so this stops inside the tail.
+        &["--max-words", "1", "--threads", "4"],
+    ] {
+        killed_run_keeps_its_lines(flags);
+    }
+}
+
+fn killed_run_keeps_its_lines(flags: &[&str]) {
     const READ_BEFORE_KILL: usize = 200;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("grammar.xml"), GRAMMAR).unwrap();
@@ -863,7 +874,8 @@ fn a_killed_run_leaves_an_analysis_line_for_every_row() {
         .arg("batch")
         .arg(dir.path().join("grammar.xml"))
         .arg(dir.path().join("words.txt"))
-        .args(["--work-columns", "--screen-first", "skip", "--threads", "4"])
+        .args(["--screen-first", "skip"])
+        .args(flags)
         .arg("--analyses")
         .arg(&analyses)
         .stdout(Stdio::piped())
@@ -896,16 +908,52 @@ fn a_killed_run_leaves_an_analysis_line_for_every_row() {
         let mut fields = row.split('\t');
         let index: u64 = fields.next().unwrap().parse().unwrap();
         let word = fields.next().unwrap();
+        // `--threads 1` announces a word before parsing it.
+        if fields.next() == Some("STARTED\n") {
+            continue;
+        }
         let line = lines
             .get(&index)
             .unwrap_or_else(|| panic!("row {index} has no analysis line"));
         assert_eq!(line["word"], word);
         checked += 1;
-        screened += usize::from(line["screened"] == true);
+        screened += usize::from(line["screened"] == true || line["notParsed"] == true);
     }
-    assert!((READ_BEFORE_KILL..40_000).contains(&checked), "{checked}");
+    assert!(
+        (READ_BEFORE_KILL / 2..40_000).contains(&checked),
+        "{flags:?}: {checked}"
+    );
     assert!(
         screened > 0 && screened < checked,
-        "{screened} of {checked}"
+        "{flags:?}: {screened} of {checked}"
     );
+}
+
+/// A sidecar that cannot be written must stop each row before it reaches the TSV.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_row_is_not_written_when_its_analysis_line_cannot_be() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let cache = cache.to_str().unwrap();
+    for flags in [
+        ["--threads", "1"].as_slice(),
+        &["--threads", "1", "--no-flush"],
+        &["--threads", "4"],
+        &["--result-cache", cache],
+    ] {
+        // `run_in` names the TSV `out.tsv`.
+        let output = run_in(
+            dir.path(),
+            GRAMMAR,
+            "kat\n",
+            &[flags, &["--analyses", "/dev/full"]].concat(),
+        );
+        let stderr = stderr(&output);
+        assert!(!output.status.success(), "{flags:?}");
+        assert!(stderr.contains("/dev/full"), "{flags:?}: {stderr}");
+        let rows = std::fs::read_to_string(dir.path().join("out.tsv")).unwrap_or_default();
+        let finished: Vec<&str> = rows.lines().filter(|r| !r.ends_with("STARTED")).collect();
+        assert!(finished.is_empty(), "{flags:?}: {finished:?}");
+    }
 }
