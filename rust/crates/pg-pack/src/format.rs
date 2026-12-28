@@ -97,9 +97,9 @@ pub struct VersionLimits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PackLimits {
     pub version: VersionLimits,
-    /// Upper bound on uncompressed `foma_bytes` when gzip-compressed; `None` disables the cap.
+    /// Upper bound on any section's uncompressed size when gzip-compressed; `None` disables the cap.
     pub max_foma_uncompressed_bytes: Option<u64>,
-    /// Upper bound on `uncompressed / compressed` for gzipped `foma_bytes` at or above `foma_ratio_floor_bytes`.
+    /// Upper bound on `uncompressed / compressed` for any gzipped section at or above `foma_ratio_floor_bytes`.
     pub max_foma_compression_ratio: Option<u32>,
     /// Minimum decompressed byte count before `max_foma_compression_ratio` applies.
     pub foma_ratio_floor_bytes: u64,
@@ -173,10 +173,12 @@ impl PackLimits {
         }
     }
 
-    /// Limits for untrusted `.pgpack` inputs in browser WASM (`64 MiB` total, `48 MiB` screen, `24 MiB` meta, `2 MiB` tier0, `8 MiB` training, `64 MiB` uncompressed foma and `100:1` ratio when `foma-gzip-check` is enabled).
+    /// Limits for untrusted `.pgpack` inputs in browser WASM (`64 MiB` total, `80 MiB` runtime, `48 MiB` foma, `36 MiB` meta, `48 MiB` screen, `2 MiB` tier0, `8 MiB` training; with `foma-gzip-check`, `80 MiB` for any unpacked section and a `100:1` ratio above `1 MiB`).
+    ///
+    /// Runtime and meta are about 1.5 times the published Cebuano pack, which unpacks to 53.6 MiB of runtime and 23.0 MiB of meta (#1822).
     pub const fn untrusted_wasm() -> Self {
         #[cfg(feature = "foma-gzip-check")]
-        let max_foma_uncompressed_bytes = Some(64 * 1024 * 1024);
+        let max_foma_uncompressed_bytes = Some(80 * 1024 * 1024);
         #[cfg(not(feature = "foma-gzip-check"))]
         let max_foma_uncompressed_bytes = None;
 
@@ -188,9 +190,9 @@ impl PackLimits {
         Self {
             version: VersionLimits {
                 max_manifest_bytes: 4 * 1024 * 1024,
-                max_runtime_payload_bytes: 48 * 1024 * 1024,
+                max_runtime_payload_bytes: 80 * 1024 * 1024,
                 max_foma_payload_bytes: 48 * 1024 * 1024,
-                max_meta_bytes: 24 * 1024 * 1024,
+                max_meta_bytes: 36 * 1024 * 1024,
                 max_screen_bytes: 48 * 1024 * 1024,
                 max_tier0_bytes: 2 * 1024 * 1024,
                 max_training_bytes: 8 * 1024 * 1024,
@@ -291,16 +293,20 @@ pub enum PgPackError {
     SignatureRequired,
     #[error("a valid publisher signature is required, but signature verification failed")]
     InvalidSignature,
-    #[error("uncompressed foma payload exceeds limit of {limit} byte(s)")]
-    FomaUncompressedExceedsLimit { limit: u64 },
-    #[error("foma payload gzip compression ratio ({uncompressed} / {compressed} byte(s)) exceeds maximum allowed ratio of {max_ratio}:1")]
-    FomaCompressionRatioExceedsLimit {
+    #[error("uncompressed {section} exceeds limit of {limit} byte(s)")]
+    UncompressedExceedsLimit { section: &'static str, limit: u64 },
+    #[error("{section} gzip compression ratio ({uncompressed} / {compressed} byte(s)) exceeds maximum allowed ratio of {max_ratio}:1")]
+    CompressionRatioExceedsLimit {
+        section: &'static str,
         compressed: u64,
         uncompressed: u64,
         max_ratio: u32,
     },
-    #[error("foma payload gzip stream is corrupt or truncated: {0}")]
-    FomaGzipCorrupt(String),
+    #[error("{section} gzip stream is corrupt or truncated: {detail}")]
+    GzipCorrupt {
+        section: &'static str,
+        detail: String,
+    },
     #[error("gzip decompression check was requested, but pg-pack was built without the `foma-gzip-check` feature")]
     GzipCheckUnavailable,
     #[error("embedded text policy length {declared} exceeds limit of {limit} byte(s)")]
@@ -533,14 +539,18 @@ pub(crate) fn check_gzip_stream_limits(
                 uncompressed = uncompressed.saturating_add(n as u64);
                 if let Some(limit) = max_uncompressed {
                     if uncompressed > limit {
-                        return Err(PgPackError::FomaUncompressedExceedsLimit { limit });
+                        return Err(PgPackError::UncompressedExceedsLimit {
+                            section: what,
+                            limit,
+                        });
                     }
                 }
                 if let Some(max_ratio) = max_ratio {
                     if uncompressed >= ratio_floor
                         && uncompressed > compressed.saturating_mul(u64::from(max_ratio))
                     {
-                        return Err(PgPackError::FomaCompressionRatioExceedsLimit {
+                        return Err(PgPackError::CompressionRatioExceedsLimit {
+                            section: what,
                             compressed,
                             uncompressed,
                             max_ratio,
@@ -549,7 +559,12 @@ pub(crate) fn check_gzip_stream_limits(
                 }
             }
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(err) => return Err(PgPackError::FomaGzipCorrupt(format!("{what}: {err}"))),
+            Err(err) => {
+                return Err(PgPackError::GzipCorrupt {
+                    section: what,
+                    detail: err.to_string(),
+                })
+            }
         }
     }
 

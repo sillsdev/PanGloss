@@ -1,0 +1,1 @@
+- The browser build opens the published Cebuano pack: the untrusted WASM limits are now 80 MiB of runtime, 36 MiB of metadata and 80 MiB for any unpacked section, and an unpacked-size, compression-ratio or corrupt-gzip refusal names the section that failed instead of "foma payload" (#1822)

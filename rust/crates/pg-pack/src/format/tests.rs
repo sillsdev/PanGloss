@@ -604,8 +604,8 @@ fn read_pack_rejects_unknown_fields_in_manifest_and_nested_structs() {
 #[cfg(feature = "foma-gzip-check")]
 #[test]
 fn gzip_bomb_exceeding_uncompressed_limit_is_rejected_without_oom() {
-    // 65 MiB of zeros compresses to ~65 KiB and exceeds untrusted_wasm's 64 MiB uncompressed limit.
-    let bomb = gzip_compress(&vec![0u8; 65 * 1024 * 1024]);
+    // 81 MiB of zeros compresses to ~81 KiB and exceeds untrusted_wasm's 80 MiB uncompressed limit.
+    let bomb = gzip_compress(&vec![0u8; 81 * 1024 * 1024]);
     let manifest = synthetic_manifest_for(SYNTHETIC_RUNTIME_PAYLOAD, &bomb);
     let pack = write_pack_v1(&manifest, SYNTHETIC_RUNTIME_PAYLOAD, &bomb).unwrap();
 
@@ -614,8 +614,9 @@ fn gzip_bomb_exceeding_uncompressed_limit_is_rejected_without_oom() {
     limits.max_foma_compression_ratio = None;
     assert_eq!(
         read_pack_with_limits(&pack, limits),
-        Err(PgPackError::FomaUncompressedExceedsLimit {
-            limit: 64 * 1024 * 1024,
+        Err(PgPackError::UncompressedExceedsLimit {
+            section: "foma payload",
+            limit: 80 * 1024 * 1024,
         })
     );
 }
@@ -631,7 +632,8 @@ fn gzip_bomb_exceeding_compression_ratio_above_floor_is_rejected() {
     let err = read_pack_with_limits(&pack, PackLimits::untrusted_native())
         .expect_err("high-ratio gzip bomb above 1 MiB floor must fail");
     match err {
-        PgPackError::FomaCompressionRatioExceedsLimit {
+        PgPackError::CompressionRatioExceedsLimit {
+            section: "foma payload",
             compressed,
             uncompressed,
             max_ratio,
@@ -641,7 +643,7 @@ fn gzip_bomb_exceeding_compression_ratio_above_floor_is_rejected() {
             assert!(uncompressed >= PackLimits::untrusted_native().foma_ratio_floor_bytes);
             assert!(uncompressed > compressed * u64::from(max_ratio));
         }
-        other => panic!("expected FomaCompressionRatioExceedsLimit, got {other:?}"),
+        other => panic!("expected CompressionRatioExceedsLimit, got {other:?}"),
     }
 }
 
@@ -659,7 +661,7 @@ fn multi_member_concatenated_gzip_bomb_is_caught() {
 
     assert!(matches!(
         read_pack_with_limits(&pack, PackLimits::untrusted_native()),
-        Err(PgPackError::FomaCompressionRatioExceedsLimit { .. })
+        Err(PgPackError::CompressionRatioExceedsLimit { .. })
     ));
 
     // Also verify multi-member bomb triggers the uncompressed limit when capped below 1 MiB.
@@ -668,7 +670,10 @@ fn multi_member_concatenated_gzip_bomb_is_caught() {
     size_capped.max_foma_compression_ratio = None;
     assert_eq!(
         read_pack_with_limits(&pack, size_capped),
-        Err(PgPackError::FomaUncompressedExceedsLimit { limit: 1024 * 1024 })
+        Err(PgPackError::UncompressedExceedsLimit {
+            section: "foma payload",
+            limit: 1024 * 1024
+        })
     );
 }
 
@@ -719,7 +724,7 @@ fn corrupt_or_truncated_gzip_foma_returns_foma_gzip_corrupt() {
     let pack_trunc = write_pack_v1(&manifest_trunc, SYNTHETIC_RUNTIME_PAYLOAD, truncated).unwrap();
     assert!(matches!(
         read_pack_with_limits(&pack_trunc, PackLimits::untrusted_native()),
-        Err(PgPackError::FomaGzipCorrupt(_))
+        Err(PgPackError::GzipCorrupt { .. })
     ));
 
     // Valid first gzip member followed by trailing corrupt bytes.
@@ -734,7 +739,7 @@ fn corrupt_or_truncated_gzip_foma_returns_foma_gzip_corrupt() {
     .unwrap();
     assert!(matches!(
         read_pack_with_limits(&pack_trail, PackLimits::untrusted_native()),
-        Err(PgPackError::FomaGzipCorrupt(_))
+        Err(PgPackError::GzipCorrupt { .. })
     ));
 }
 

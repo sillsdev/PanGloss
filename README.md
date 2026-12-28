@@ -38,16 +38,17 @@ pangloss serve --project project.fwdata               # resident parser, JSONL o
 ## How it works
 
 ```
-grammar ──emit lexc──► foma compile ──► proposing FST          (once, at grammar load)
+word  ──► HermitCrab analysis ──► analyses                 (parse, batch, serve)
 
-word ──FST propose──► candidate morpheme sequences ──HC confirm──► analyses
+words ──► pangloss screen     ──► yes / no / undecided     (a separate fast check)
 ```
 
-HermitCrab is the default engine. It is a port of the C# parser, line for line, and it is the
-reference the rest is checked against. `parse`, `batch`, `serve` and `generate` use it, and
-`--trace` works only here.
+HermitCrab analyses the word. PanGloss's engine is a port of the C# parser, which is the
+reference it is checked against. `--trace` shows its steps.
 
-The compiled FST path (`batch --engine=fst`) was removed (ADR 0026). The lazy cascade behind `pangloss screen` is the FST work that ships.
+`pangloss screen` is for sorting long word lists. It runs a finite-state approximation of the grammar
+and returns no analyses: a `no` is never a word HermitCrab parses, and a case it cannot settle is
+`undecided`. See [the screen format](docs/formats/screen.md).
 
 ## Grammar inputs
 
