@@ -4,6 +4,10 @@
 Last updated 2026-07-30, after a three-pass review campaign (`REVIEW-LOG.md`) and one round of direct
 measurement (report `27`).
 
+**Later experiments** (small morpheme models, suggestion ranking, prediction, external-speller and
+out-of-domain tests, including what failed and what has since shipped) are listed in the
+[experiment ledger](experiments/README.md). Where it differs from the status above, the ledger is newer.
+
 This is the entry point. `PLAN.md` is the decision register and is long; reports `00`-`24` are the
 underlying research, `25`/`26` are the cross-checks on the review itself, and `27` is the first thing
 in the series that *measured* a proposed mechanism rather than arguing about it. Read this file for
