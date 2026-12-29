@@ -19,7 +19,7 @@ use pg_grammar_model::chardef::{CharDefId, CharDefTable};
 use pg_grammar_model::model::{
     Grammar, PatternNode, RewriteMode, RewriteRuleDef, RewriteSubruleDef,
 };
-use pg_shape::{CdSet, NodeKind};
+use pg_shape::{CdSet, NodeKind, NO_CHAR_DEF};
 use rustc_hash::FxHashSet as HashSet;
 
 /// The `ana_feature` target FST's per-node lanes (FST-facing `LHS ⊕ RHS` priority-union), factored out so cache construction compiles this target once rather than per call.
@@ -627,8 +627,14 @@ pub(super) fn same_star(a: &MutNode, b: &MutNode) -> bool {
         && a.unresolved_variables == b.unresolved_variables
 }
 
-/// Whether `nodes` already holds `leftovers` (restored by `by`) in the single surface gap's restored run at `at`.
-fn leftovers_present(nodes: &[MutNode], at: usize, by: usize, leftovers: &[MutNode]) -> bool {
+/// Whether `nodes` already holds `leftovers` (or wider copies restored by `by`) in the single surface gap's restored run at `at`.
+fn leftovers_present(
+    g: &Grammar,
+    nodes: &[MutNode],
+    at: usize,
+    by: usize,
+    leftovers: &[MutNode],
+) -> bool {
     let mine: Vec<&MutNode> = nodes[at..]
         .iter()
         .take_while(|n| {
@@ -637,22 +643,51 @@ fn leftovers_present(nodes: &[MutNode], at: usize, by: usize, leftovers: &[MutNo
         .filter(|n| !n.deleted && n.restored_by == by)
         .collect();
     !leftovers.is_empty()
-        && mine
-            .windows(leftovers.len())
-            .any(|w| w.iter().zip(leftovers).all(|(a, b)| same_narrow_node(a, b)))
+        && mine.windows(leftovers.len()).any(|w| {
+            w.iter()
+                .zip(leftovers)
+                .all(|(a, b)| narrow_node_covers(g, a, b))
+        })
 }
 
-fn same_narrow_node(a: &MutNode, b: &MutNode) -> bool {
-    a.kind == b.kind
-        && a.optional == b.optional
-        && a.iterative == b.iterative
-        && a.pinned == b.pinned
-        && a.char_def == b.char_def
-        && a.cd_set == b.cd_set
-        && a.lanes == b.lanes
-        && a.explicit_full == b.explicit_full
-        && a.generated_full == b.generated_full
-        && a.unresolved_variables == b.unresolved_variables
+/// Whether `existing`'s spelling set holds every spelling `leftover` can match.
+fn spelling_covers(existing: &MutNode, leftover: &MutNode) -> bool {
+    match (existing.char_def, &existing.cd_set) {
+        (NO_CHAR_DEF, CdSet::Unrestricted) => true,
+        (NO_CHAR_DEF, CdSet::Members(eb)) => match (leftover.char_def, &leftover.cd_set) {
+            (NO_CHAR_DEF, CdSet::Unrestricted) => false,
+            (NO_CHAR_DEF, CdSet::Members(lb)) => lb.is_subset(eb),
+            (cd, _) => eb.contains(cd),
+        },
+        (ec, _) => match (leftover.char_def, &leftover.cd_set) {
+            (NO_CHAR_DEF, CdSet::Unrestricted) => false,
+            (NO_CHAR_DEF, CdSet::Members(lb)) => lb.count() == 1 && lb.contains(ec),
+            (lc, _) => ec == lc,
+        },
+    }
+}
+
+/// Whether `existing` already covers every value `leftover` accepts, so widening by another subrule does not trigger a repeat splice.
+fn narrow_node_covers(g: &Grammar, existing: &MutNode, leftover: &MutNode) -> bool {
+    existing.kind == leftover.kind
+        && existing.optional == leftover.optional
+        && existing.iterative == leftover.iterative
+        && existing.pinned == leftover.pinned
+        && existing.lanes.len() == leftover.lanes.len()
+        && existing
+            .lanes
+            .iter()
+            .zip(&leftover.lanes)
+            .all(|(&e, &l)| e & l == l)
+        && spelling_covers(existing, leftover)
+        && (0..g.phon_features.len()).all(|f| {
+            leftover.lanes[f] != full_mask(g, f)
+                || existing.is_explicit_full(f) == leftover.is_explicit_full(f)
+        })
+        && existing
+            .unresolved_variables
+            .iter()
+            .all(|f| leftover.unresolved_variables.contains(f))
 }
 
 /// The non-empty-RHS branch zips LHS segments into captured RHS nodes, inserts LHS leftovers as Optional, and marks surplus RHS nodes Optional. Matches apply descending because index-based nodes do not survive insertion. Returns `true` only when `ms` actually changes.
@@ -791,7 +826,9 @@ pub(super) fn ana_narrow_general(
             if sets.holds(&ms.nodes[last]) && leftovers.iter().all(|n| n.kind == NodeKind::Segment)
             {
                 applied |= sets.restore(g, ms, insert_at, &leftovers);
-            } else if !(prior_sr && leftovers_present(&ms.nodes, insert_at, sr_id, &leftovers)) {
+            } else if !(prior_sr
+                && leftovers_present(g, &ms.nodes, insert_at, sr_id, &leftovers))
+            {
                 for node in &mut leftovers {
                     node.restored_by = sr_id;
                 }

@@ -100,6 +100,14 @@ impl CdBits {
         self.0.get(word).is_some_and(|w| w & (1u64 << bit) != 0)
     }
 
+    /// Whether every member id in `self` is also in `other`.
+    pub fn is_subset(&self, other: &CdBits) -> bool {
+        self.0
+            .iter()
+            .enumerate()
+            .all(|(i, &w)| w & !other.0.get(i).copied().unwrap_or(0) == 0)
+    }
+
     /// Number of member ids in the set.
     pub fn count(&self) -> usize {
         self.0.iter().map(|w| w.count_ones() as usize).sum()

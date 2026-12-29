@@ -1673,3 +1673,18 @@ fn a_rule_past_a_limit_is_named() {
         vec![("p0".to_string(), TailOff::ShapeNotChecked)]
     );
 }
+
+/// Regression for #1896 + #1725: widening an earlier leftover stops a repeat splice instead of looping forever.
+#[test]
+fn widened_leftover_does_not_repeat_under_two_into_one_or_two() {
+    let rule = short(LTR, "kt", &[("i", "", "x"), ("ti", "", "y")]);
+    let rules = [rule.as_str(), "x > ", "y > "];
+    let strata = one(&rules, SUFFIXES);
+    let toy = Toy {
+        roots: KAK,
+        strata: &strata,
+        compounds: "",
+    };
+    let (on, off) = both(&toy.grammar(false));
+    compare("two into one or two", &on, &off, &["ii".to_string()]);
+}
