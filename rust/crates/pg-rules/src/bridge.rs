@@ -725,13 +725,29 @@ mod split_class_tests {
         };
         let (split, near) = (repeated(0), repeated(1));
 
-        assert_eq!(split.compile().arc_count(), near.compile().arc_count());
+        let strrep = StrRepMatcher::identity(&grammar, &grammar.char_tables[0]);
+        let seg = |cd: u32| {
+            let mut lanes = Vec::new();
+            strrep.input(&mut lanes, cd, &pg_shape::CdSet::Unrestricted);
+            lanes
+        };
+        let fst = split.compile();
+        assert_eq!(fst.arc_count(), near.compile().arc_count());
+        let accepts = |cds: &[u32]| {
+            pg_fst::Transduce::from_lanes(&fst, cds.iter().map(|&cd| seg(cd)).collect())
+                .anchored(true, true)
+                .accepts()
+        };
+        assert!(accepts(&[0, 63]), "matches first row then second row");
+        assert!(accepts(&[63, 0]), "matches second row then first row");
+        assert!(accepts(&[63, 63]), "matches second row repeatedly");
+        assert!(!accepts(&[0, 1]), "rejects a segment outside the class");
         let AgreementNode::Repeat { children, .. } = &split.agreement_nodes[0] else {
             panic!("the quantifier stays a repeat");
         };
         assert!(
-            !matches!(&children[..], [AgreementNode::Alternation(rows)] if rows.len() > 1),
-            "the binding walk would try one identity row completely before the other"
+            matches!(&children[..], [AgreementNode::AnyOf { rows, .. }] if rows.len() == 2),
+            "a class split across two identity chunks is one AnyOf node holding both rows"
         );
     }
 }

@@ -120,3 +120,23 @@ fn nested_quantifier_matches_csharp_shape() {
         ]
     );
 }
+
+#[test]
+fn any_of_nondeterministic_arc_matches_either_row() {
+    let any = CompileInput::new(vec![CompileNode::AnyOf(vec![vec![0b01], vec![0b10]])])
+        .deterministic(false)
+        .compile();
+    let single = CompileInput::new(vec![CompileNode::Constraint(vec![0b01])])
+        .deterministic(false)
+        .compile();
+    assert_eq!(any.arc_count(), single.arc_count());
+    assert!(crate::Transduce::from_lanes(&any, vec![vec![0b01]])
+        .anchored(true, true)
+        .accepts());
+    assert!(crate::Transduce::from_lanes(&any, vec![vec![0b10]])
+        .anchored(true, true)
+        .accepts());
+    assert!(!crate::Transduce::from_lanes(&any, vec![vec![0b100]])
+        .anchored(true, true)
+        .accepts());
+}
