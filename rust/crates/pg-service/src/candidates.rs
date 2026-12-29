@@ -74,6 +74,11 @@ pub(crate) fn strip(unit: &str) -> String {
     bare_chars(unit).collect()
 }
 
+/// True when two units share the same base letters and Indic marks, without allocating.
+pub(crate) fn same_bare(a: &str, b: &str) -> bool {
+    bare_chars(a).eq(bare_chars(b))
+}
+
 fn bare_chars(unit: &str) -> impl Iterator<Item = char> + '_ {
     let mut chars = unit.chars();
     let first = chars.next().expect("a unit is not empty");

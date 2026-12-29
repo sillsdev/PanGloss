@@ -212,6 +212,10 @@ impl<'a> Search<'a> {
 
     /// True when accepted script, tier0, or edit-1 hits are guaranteed to outrank every edit-2 candidate, so edit-2 is skipped cleanly.
     fn tier_confidence_stops_before_edit2(&self) -> bool {
+        #[cfg(test)]
+        if crate::suggest_weights::tests::NO_EARLY_STOP.with(std::cell::Cell::get) {
+            return false;
+        }
         if self.found.is_empty() {
             return false;
         }
@@ -404,7 +408,7 @@ impl<'a> Search<'a> {
         self.run_tier_inner(tier, later_tiers, false)
     }
 
-    /// Like [`Self::run_tier`], skipping screening when `prescreened` candidates already survived [`crate::screen::BallFilter`].
+    /// Like `Self::run_tier`, skipping screening when `prescreened` candidates already survived `crate::screen::BallFilter`.
     fn run_tier_inner<I: Iterator<Item = Candidate>>(
         &mut self,
         tier: I,

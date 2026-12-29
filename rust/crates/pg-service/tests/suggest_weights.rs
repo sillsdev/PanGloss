@@ -195,7 +195,7 @@ fn counts_stop_the_search_at_max_only_when_no_unseen_word_can_beat_what_is_held(
     let lowered = tuned("units_per_nat = 0.033", "units_per_nat = 10.0")
         .replace("edit2_offset = 101.0", "edit2_offset = 0.0");
     for (label, file, max_n, stops) in [
-        // Default weights skip edit-2 cleanly after edit-1 finds `da` (#1945), so `maxSuggestions = 1` and `5` try the same edit-1 candidate.
+        // Default weights skip edit-2 cleanly after edit-1 finds `da`, so `maxSuggestions = 1` and `5` try the same edit-1 candidate.
         ("default", DEFAULT.to_string(), 1, false),
         // With `stage_floors[2] = offset[2] + 2 * min_edit = 2.0`, finding zero-penalty `dada` (cost 2.0) proves no unseen edit-2 candidate can beat it.
         ("lowered", lowered.clone(), 1, true),
@@ -222,7 +222,7 @@ fn lowered_offsets_put_a_two_edit_word_ahead_of_a_one_edit_word() {
     let session = dada_session();
     let table = json!({"schema":"pangloss.costTable","schemaVersion":1,"id":"x-is-far","version":"1","source":"user","ins":{"x":2.0},"sub":{"d":{"x":0.1}},"del":{"a":0.1}});
     let default = ask(&session, "suggest", json!({"word": "dax"}));
-    // Under default weights (`edit2_offset = 101.0`), the edit-1 hit `da` skips edit-2 cleanly (#1945).
+    // Under default weights (`edit2_offset = 101.0`), the edit-1 hit `da` skips edit-2 cleanly.
     assert_eq!(words(&default), ["da"], "{default}");
     assert_eq!(default["results"][0]["complete"], true, "{default}");
     let plain = ask(

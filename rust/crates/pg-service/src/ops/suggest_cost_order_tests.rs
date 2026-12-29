@@ -357,7 +357,7 @@ fn edit_1_first_answers_a_finished_request_as_one_pool_did() {
     ];
     let token = CancelToken::new();
     let bounds = Bounds::unbounded(&token);
-    // Lower `edit2_offset` so tier-confidence early stopping (#1945) does not skip edit-2 while comparing against `one_pool`.
+    // Lower `edit2_offset` so tier-confidence early stopping does not skip edit-2 while comparing against `one_pool`.
     let open_weights = std::sync::Arc::new(
         crate::suggest_weights::SuggestWeights::from_text(
             &include_str!("../../weights/default.toml")

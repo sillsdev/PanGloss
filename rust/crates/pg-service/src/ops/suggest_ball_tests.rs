@@ -98,7 +98,7 @@ fn ball_equals_candidate_at_a_time(table: Option<&Value>) {
             )
             .unwrap();
             assert_eq!(ball.screen, Some(ScreenState::Used));
-            // Suggestions, order, complete, stop reason and verified counts match; direct ball iteration skips screened-out misses (#1943).
+            // Suggestions, order, complete, stop reason and verified counts match; direct ball iteration skips screened-out misses.
             let (bg, eg) = (&ball.results[0], &each.results[0]);
             assert_eq!(bg.suggestions, eg.suggestions, "{word} E={edits}");
             assert_eq!(bg.complete, eg.complete, "{word} E={edits}");
@@ -494,7 +494,7 @@ fn may_stop_in_stage2_respects_dynamic_oversample_cap() {
     }
 }
 
-/// A minimal screen-usable grammar with roots `kat`, `kém`, and `tako` (no families, so `screen` is `Used` and `maxEditsApplied = 2`).
+/// A minimal screen-usable grammar with roots `kém`, `kat`, `kam`, `kom`, and `tom` (no families, so `screen` is `Used` and `maxEditsApplied = 2`).
 const MULTI_ROOT_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <HermitCrabInput>
   <Language>
@@ -770,6 +770,33 @@ fn ball_edit2_handles_empty_filter_and_seen_deduplication() {
     let bounds = crate::bounds::Bounds::unbounded(&cancel);
     let screen = session.screen(&pg_cascade::Interrupt::never()).unwrap();
     let alphabet = super::alphabet_of(&session);
+    let scorer = crate::ranking::WeightedLinearScorer::default_static();
+    let signals = crate::ranking::SignalStore::empty_static();
+    let make_search = || {
+        super::Search::new(
+            &session,
+            0,
+            &bounds,
+            super::Screening {
+                stage: None,
+                state: ScreenState::Used,
+                ball: true,
+                scorer,
+                signals,
+            },
+            web_time::Instant::now(),
+            web_time::Duration::from_secs(10),
+            10,
+        )
+    };
+
+    let empty = crate::screen::BallFilter::empty();
+    assert!(empty.is_empty());
+    let mut search = make_search();
+    assert!(search.run_ball_edit2(&empty, &std::collections::HashSet::new()));
+    assert_eq!(search.verified, 0, "empty filter verifies nothing");
+    assert_eq!(search.tried, 0);
+
     // Use an edit-2 ball around `kt` and put every survivor in `seen` to verify seen deduplication.
     let crate::screen::Ball::Filter(filter) = screen.ball_filter(
         "kt",
@@ -780,29 +807,89 @@ fn ball_edit2_handles_empty_filter_and_seen_deduplication() {
     ) else {
         panic!("expected a ball filter");
     };
-    assert!(filter.len() > 0);
+    assert!(!filter.is_empty());
     let mut seen: std::collections::HashSet<String> = filter.words().map(str::to_string).collect();
     seen.insert("kt".to_string());
-    let scorer = crate::ranking::WeightedLinearScorer::default_static();
-    let signals = crate::ranking::SignalStore::empty_static();
-    let mut search = super::Search::new(
-        &session,
-        0,
-        &bounds,
-        super::Screening {
-            stage: None,
-            state: ScreenState::Used,
-            ball: true,
-            scorer,
-            signals,
-        },
-        web_time::Instant::now(),
-        web_time::Duration::from_secs(10),
-        10,
-    );
+    let mut search = make_search();
     assert!(search.run_ball_edit2(&filter, &seen));
     assert_eq!(search.verified, 0, "all words in seen must be skipped");
     assert_eq!(search.tried, 0);
+}
+
+#[test]
+fn ball_costed_edit2_lowers_and_promotes_one_letter_chain() {
+    const XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>OneLetter</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="sa"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sb"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sc"><Representations><Representation>c</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <Strata>
+      <Stratum characterDefinitionTable="t">
+        <Name>Main</Name>
+        <LexicalEntries>
+          <LexicalEntry id="eC" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="aC"><PhoneticShape>c</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>C</MorphemeId>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let session = Session::open_hc_xml(XML, EngineConfig::cli()).unwrap();
+    session.screen(&pg_cascade::Interrupt::never()).unwrap();
+    // Query `a` reaches root `c` via direct sub(a->c)=5.0 or two-edit chain a->b (0.1) -> c (0.1) = 0.2.
+    let table = json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "chain", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 5.0, "ins": 5.0, "del": 5.0, "trans": 5.0},
+        "sub": {"b": {"a": 0.1}, "c": {"b": 0.1}}
+    });
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let req: super::SuggestRequest = serde_json::from_value(json!({
+        "word": "a",
+        "maxEdits": 2,
+        "maxSuggestions": 10,
+        "maxCost": 0.5,
+        "timeoutMs": 10000,
+        "costTable": table
+    }))
+    .unwrap();
+    let ball = super::run_with(
+        &session,
+        &req,
+        &bounds,
+        true,
+        None,
+        &crate::suggest_weights::Weights::Shipped,
+    )
+    .unwrap();
+    let each = super::run_with(
+        &session,
+        &req,
+        &bounds,
+        false,
+        None,
+        &crate::suggest_weights::Weights::Shipped,
+    )
+    .unwrap();
+    assert_eq!(ball.screen, Some(ScreenState::Used));
+    assert_eq!(ball.results[0].suggestions, each.results[0].suggestions);
+    let c = ball.results[0]
+        .suggestions
+        .iter()
+        .find(|s| s.word == "c")
+        .expect("promoted 1-letter root c must be found");
+    assert_eq!(c.edits, 1);
+    assert_eq!(c.cost_units, 200_000, "0.1 + 0.1 = 0.2");
 }
 
 #[test]

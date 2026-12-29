@@ -174,8 +174,15 @@ impl BallFilter {
     }
 
     #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.words.len()
+    pub(crate) fn is_empty(&self) -> bool {
+        self.words.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn empty() -> Self {
+        Self {
+            words: HashSet::new(),
+        }
     }
 }
 

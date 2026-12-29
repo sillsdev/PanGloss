@@ -72,7 +72,7 @@ fn ball_costed_edit2(
         .collect();
     let mut parent_units: Vec<Vec<&str>> = Vec::with_capacity(edit1.parents.len());
     let mut parent_costs: Vec<u64> = Vec::with_capacity(edit1.parents.len());
-    let mut parent_map: HashMap<&str, u64> = HashMap::with_capacity(edit1.parents.len());
+    let mut parent_map: HashMap<&str, Vec<usize>> = HashMap::with_capacity(edit1.parents.len());
     let mut del1_map: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
     let mut buf = String::new();
     for (p_idx, (parent, base)) in edit1.parents.iter().enumerate() {
@@ -81,13 +81,11 @@ fn ball_costed_edit2(
             return out;
         }
         let units = candidates::units(parent);
-        if units.len() > 1 {
-            for j in 0..units.len() {
-                push_without(&mut buf, &units, j);
-                del1_map.entry(buf.clone()).or_default().push((p_idx, j));
-            }
+        for j in 0..units.len() {
+            push_without(&mut buf, &units, j);
+            del1_map.entry(buf.clone()).or_default().push((p_idx, j));
         }
-        parent_map.insert(parent.as_str(), *base);
+        parent_map.entry(parent.as_str()).or_default().push(p_idx);
         parent_costs.push(*base);
         parent_units.push(units);
     }
@@ -116,12 +114,22 @@ fn ball_costed_edit2(
                 continue;
             }
             push_swap(&mut buf, &v, i);
-            if let Some(&base) = parent_map.get(buf.as_str()) {
+            if let Some(list) = parent_map.get(buf.as_str()) {
                 let op = EditOp::Transpose {
                     first: v[i + 1],
                     second: v[i],
                 };
-                consider(base.saturating_add(table.cost(op)));
+                for &p_idx in list {
+                    let p = &parent_units[p_idx];
+                    if p.len() == n
+                        && p[..i] == v[..i]
+                        && p[i] == v[i + 1]
+                        && p[i + 1] == v[i]
+                        && p[i + 2..] == v[i + 2..]
+                    {
+                        consider(parent_costs[p_idx].saturating_add(table.cost(op)));
+                    }
+                }
             }
         }
         for i in 0..n {
@@ -129,21 +137,28 @@ fn ball_costed_edit2(
                 continue;
             }
             push_without(&mut buf, &v, i);
-            if let Some(&base) = parent_map.get(buf.as_str()) {
-                consider(base.saturating_add(table.cost(EditOp::Insert { unit: v[i] })));
+            if let Some(list) = parent_map.get(buf.as_str()) {
+                let op = EditOp::Insert { unit: v[i] };
+                for &p_idx in list {
+                    let p = &parent_units[p_idx];
+                    if p.len() + 1 == n && p[..i] == v[..i] && p[i..] == v[i + 1..] {
+                        consider(parent_costs[p_idx].saturating_add(table.cost(op)));
+                    }
+                }
             }
             if let Some(list) = del1_map.get(buf.as_str()) {
                 let to = v[i];
                 let to_attested = attested_set.contains(to);
                 for &(p_idx, j) in list {
-                    if j != i {
+                    let p = &parent_units[p_idx];
+                    if j != i || p.len() != n || p[..i] != v[..i] || p[i + 1..] != v[i + 1..] {
                         continue;
                     }
-                    let from = parent_units[p_idx][i];
+                    let from = p[i];
                     if !pg_grammar::letter_edit::may_replace(
                         to == from,
                         to_attested,
-                        candidates::strip(to) == candidates::strip(from),
+                        candidates::same_bare(to, from),
                     ) {
                         continue;
                     }
@@ -154,9 +169,11 @@ fn ball_costed_edit2(
         }
         if let Some(list) = del1_map.get(word) {
             for &(p_idx, j) in list {
-                let op = EditOp::Delete {
-                    unit: parent_units[p_idx][j],
-                };
+                let p = &parent_units[p_idx];
+                if p.len() <= 1 || p.len() != n + 1 || p[..j] != v[..j] || p[j + 1..] != v[j..] {
+                    continue;
+                }
+                let op = EditOp::Delete { unit: p[j] };
                 consider(parent_costs[p_idx].saturating_add(table.cost(op)));
             }
         }
