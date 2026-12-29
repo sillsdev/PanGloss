@@ -1725,6 +1725,7 @@ fn analyze_last(
         None,
         budget,
         &pg_rules::shared_values::SharedValues::default(),
+        None,
         FinalTemplateAnalysisPolicy::default(),
         None,
         &NoopSink,

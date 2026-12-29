@@ -58,6 +58,7 @@ pub fn analysis_with(
         opts.cache,
         budget,
         opts.values.unwrap_or(&default_values),
+        None,
         opts.policy,
         opts.stats,
         opts.trace.unwrap_or(&NoopSink),

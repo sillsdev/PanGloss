@@ -209,6 +209,7 @@ fn analyzer_with<'a>(
         None,
         budget,
         Box::leak(Box::default()),
+        None,
         FinalTemplateAnalysisPolicy::default(),
         stats,
         &crate::trace::NoopSink,

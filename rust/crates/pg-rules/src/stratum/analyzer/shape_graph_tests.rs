@@ -157,6 +157,7 @@ fn run_metered(
         Some(cache),
         &budget,
         &SharedValues::default(),
+        None,
         FinalTemplateAnalysisPolicy::default(),
         None,
         &crate::trace::NoopSink,

@@ -13,8 +13,8 @@ use crate::shared_values::SharedValues;
 use crate::stats::{PRuleStatsCtx, StatsCollector};
 use crate::stratum::{admitted_mrule_flags, frontier_profile, slot_optional};
 use crate::stratum::{
-    AnalyzerConfig, FinalTemplateAnalysisPolicy, NonHeadRootFilter, RootGate, RuleFilter,
-    RuleInvocationRole, RuleRef, StoredStratumAnalysis, WordBudget,
+    AnalyzerConfig, CompoundMemos, FinalTemplateAnalysisPolicy, NonHeadRootFilter, RootGate,
+    RuleFilter, RuleInvocationRole, RuleRef, StoredStratumAnalysis, WordBudget,
 };
 use crate::trace::{TraceHandle, TraceSink};
 use crate::word::bytes::estimate_word_bytes;
@@ -89,6 +89,8 @@ pub(super) struct StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
     budget: &'b WordBudget,
     /// The parse's shared shapes and syntactic feature structures; every word this stratum produces points into it.
     values: &'b SharedValues,
+    /// Per-parse compounding memos (`AffixedMemo` and `SplitMemo`), or `None` to disable both.
+    compound_memos: Option<&'b CompoundMemos>,
     /// The non-head lexicon filter, or `None` for unfiltered. See `NonHeadRootFilter`.
     non_head_root_filter: Option<NonHeadRootFilter<'f>>,
     /// The mrule/template selector, or `None` to admit every rule. See `RuleFilter`.
@@ -128,6 +130,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         cache: Option<&'c RuleCache>,
         budget: &'b WordBudget,
         values: &'b SharedValues,
+        compound_memos: Option<&'b CompoundMemos>,
         policy: FinalTemplateAnalysisPolicy,
         stats: Option<&'b StatsCollector>,
         trace: &'t dyn TraceSink,
@@ -152,6 +155,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             cfg,
             budget,
             values,
+            compound_memos,
             non_head_root_filter,
             rule_filter,
             admitted_mrules,
@@ -396,6 +400,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                         node_parent,
                         self.cfg.prune_disagreeing_copies,
                         Some(self.budget.shape_graph()),
+                        self.compound_memos,
                     ),
                     None => morph::analyze_with_root_filter_stats(
                         self.g,

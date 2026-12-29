@@ -287,6 +287,7 @@ fn analysed(
         Some(cache),
         &TwinBudget::new(usize::MAX),
         &SharedValues::default(),
+        None,
         FinalTemplateAnalysisPolicy::default(),
         None,
         &pg_rules::trace::NoopSink,

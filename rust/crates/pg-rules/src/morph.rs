@@ -43,7 +43,9 @@ use self::synthesis_realizational::{synth_realizational, synth_realizational_cac
 use crate::observations::{Decision, MprGateOwner, Recorder};
 use crate::shape_graph::ShapeGraph;
 use crate::stats::{MRuleStatsCtx, ObjectKind};
-use crate::stratum::{FinalTemplateSynthesisPolicy, NonHeadRootFilter, RuleInvocationRole};
+use crate::stratum::{
+    CompoundMemos, FinalTemplateSynthesisPolicy, NonHeadRootFilter, RuleInvocationRole,
+};
 use crate::trace::{FailureReason, TraceHandle, TraceMode, TraceSink};
 use crate::word::{MorphRecord, Word};
 
@@ -578,7 +580,7 @@ fn analyze_cached_mode(
         MorphRuleDef::Compounding(def) => {
             with_mrule_stats!(
                 mstats,
-                ana_compound_cached(g, word, def, mrid, cache, None, mstats, None)
+                ana_compound_cached(g, word, def, mrid, cache, None, mstats, None, None)
             )
         }
         MorphRuleDef::Realizational(def) => {
@@ -614,6 +616,7 @@ pub(crate) fn analyze_cached_with_root_filter(
     mstats: Option<MRuleStatsCtx>,
     prune_disagreeing_copies: bool,
     graph: Option<&ShapeGraph>,
+    compound_memos: Option<&CompoundMemos>,
 ) -> Vec<Word> {
     match rule {
         MorphRuleDef::AffixProcess(def) => {
@@ -636,7 +639,17 @@ pub(crate) fn analyze_cached_with_root_filter(
         MorphRuleDef::Compounding(def) => {
             with_mrule_stats!(
                 mstats,
-                ana_compound_cached(g, word, def, mrid, cache, Some(root_filter), mstats, None)
+                ana_compound_cached(
+                    g,
+                    word,
+                    def,
+                    mrid,
+                    cache,
+                    Some(root_filter),
+                    mstats,
+                    None,
+                    compound_memos
+                )
             )
         }
         MorphRuleDef::Realizational(def) => {
@@ -752,7 +765,9 @@ pub(crate) fn analyze_cached_traced(
         MorphRuleDef::Compounding(def) => {
             with_mrule_stats!(
                 mstats,
-                ana_compound_cached_traced(g, word, def, mrid, cache, None, mstats, trace, parent)
+                ana_compound_cached_traced(
+                    g, word, def, mrid, cache, None, mstats, trace, parent, None
+                )
             )
         }
         MorphRuleDef::Realizational(def) => with_mrule_stats!(
@@ -787,6 +802,7 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
     parent: TraceHandle,
     prune_disagreeing_copies: bool,
     graph: Option<&ShapeGraph>,
+    compound_memos: Option<&CompoundMemos>,
 ) -> Vec<Word> {
     if let (Some(recorder), MorphRuleDef::Compounding(def)) = (trace.mode().recorder(), rule) {
         return with_mrule_stats!(
@@ -799,7 +815,8 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
                 cache,
                 Some(root_filter),
                 mstats,
-                Some(recorder)
+                Some(recorder),
+                compound_memos
             )
         );
     }
@@ -814,6 +831,7 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
             mstats,
             prune_disagreeing_copies,
             graph,
+            compound_memos,
         );
     }
     match rule {
@@ -844,6 +862,7 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
                 mstats,
                 trace,
                 parent,
+                compound_memos,
             )
         ),
         MorphRuleDef::Realizational(def) => with_mrule_stats!(

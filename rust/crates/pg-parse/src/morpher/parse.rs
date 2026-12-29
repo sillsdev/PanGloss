@@ -174,11 +174,10 @@ impl Morpher {
             && !pg_rules::branch_census::enabled()
             && !(opts.guess_root && self.guess_sources_present());
         // Closure lives here because `pg-parse` owns `RootAllomorphIndex` and `pg-rules` cannot depend on `pg-parse`.
+        let compound_memos = pg_rules::stratum::CompoundMemos::new(self.compound_rows);
         let lookup = MorpherLookup {
             morpher: self,
             search_cache: &search_cache,
-            affixed: Default::default(),
-            splits: Default::default(),
             // A trace and a recorder that explains failures see every split, and guessed roots are in no table. Other recorders and partials keep the gate, so they cost what an ordinary parse does.
             gate_heads,
             // A partial reading can need no root for what a missing affix requires, so partials unapply every affix.
@@ -259,6 +258,7 @@ impl Morpher {
                     Some(&self.cache),
                     budget,
                     &values,
+                    Some(&compound_memos),
                     policy,
                     stats,
                     trace,

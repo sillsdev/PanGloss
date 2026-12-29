@@ -45,6 +45,7 @@ fn analyze_stratum(
         None,
         budget,
         &pg_rules::shared_values::SharedValues::default(),
+        None,
         pg_rules::stratum::FinalTemplateAnalysisPolicy::default(),
         None,
         &pg_rules::trace::NoopSink,

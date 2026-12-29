@@ -111,6 +111,7 @@ fn run_observed(
         Some(cache),
         &budget,
         &SharedValues::default(),
+        None,
         FinalTemplateAnalysisPolicy::default(),
         stats,
         &crate::trace::NoopSink,
