@@ -46,7 +46,7 @@ fn lexicon(more: Vec<(String, LexEntry)>) -> Lexicon {
         .map(|(id, gloss)| entry(id, &[gloss], &[]))
         .collect();
     entries.extend(more);
-    Lexicon::new(entries)
+    Lexicon::new(entries.into_iter().collect())
 }
 
 /// Pieces as written: `=x` stem, `-x` inflection, `>x` prefix, `<x` suffix, `+x` position unsaid.
