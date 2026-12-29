@@ -631,8 +631,8 @@ fn lanes(g: &Grammar, node: &PatternNode) -> Option<Vec<u32>> {
     match node {
         PatternNode::Context(sc) => {
             let class = g.natural_classes.get(sc.nat_class.0 as usize)?;
-            let (NaturalClassKind::Feature(pairs)
-            | NaturalClassKind::SharedFeatures { pairs, .. }) = &class.kind
+            let (NaturalClassKind::Feature(pairs) | NaturalClassKind::SharedFeatures { pairs, .. }) =
+                &class.kind
             else {
                 return None;
             };

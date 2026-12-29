@@ -124,11 +124,13 @@ fn members_of(table: &CharDefTable, class: &NaturalClass) -> Vec<CharDefId> {
 fn admits(class: &NaturalClass, id: CharDefId, def: &CharDef) -> bool {
     match &class.kind {
         NaturalClassKind::Segments(ids) => ids.contains(&id),
-        NaturalClassKind::Feature(pairs) | NaturalClassKind::SharedFeatures { pairs, .. } => pairs.iter().all(|&(feature, bits)| {
-            def.feature_lanes()
-                .get(feature.0 as usize)
-                .is_some_and(|&lane| lane & bits.0 != 0)
-        }),
+        NaturalClassKind::Feature(pairs) | NaturalClassKind::SharedFeatures { pairs, .. } => {
+            pairs.iter().all(|&(feature, bits)| {
+                def.feature_lanes()
+                    .get(feature.0 as usize)
+                    .is_some_and(|&lane| lane & bits.0 != 0)
+            })
+        }
     }
 }
 

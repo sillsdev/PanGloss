@@ -18,7 +18,7 @@ const EXPECTED: [(&str, usize); 14] = [
     ("ango", 1),
     ("anba", 0),
     ("anbo", 1),
-    // `t` has a place no listed sound has, so the class refuses it.
+    // `t` is coronal; `p`, `b` and `k` are labial or velar.
     ("akton", 1),
     ("anton", 0),
     ("anta", 1),

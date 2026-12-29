@@ -53,7 +53,8 @@ impl Grammar {
         for (i, nc) in self.natural_classes.iter().enumerate() {
             let kind = match &nc.kind {
                 NaturalClassKind::Feature(v) => format!("Feature lanes={}", v.len()),
-                NaturalClassKind::Segments(v) | NaturalClassKind::SharedFeatures { listed: v, .. } => {
+                NaturalClassKind::Segments(v)
+                | NaturalClassKind::SharedFeatures { listed: v, .. } => {
                     format!("Segments segs={}", v.len())
                 }
             };

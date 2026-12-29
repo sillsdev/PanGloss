@@ -38,10 +38,16 @@ fn members(grammar: &Grammar, name: &str) -> String {
 
 #[test]
 fn one_featured_member_makes_the_list_its_shared_features() {
-    let grammar = compiled(&[("back", &["ph-valued-q"]), ("mixed", &["ph-valued-q", "ph-k"])]);
+    let grammar = compiled(&[
+        ("back", &["ph-valued-q"]),
+        ("mixed", &["ph-valued-q", "ph-k"]),
+    ]);
     // Sounds with no features fit any value; `q` is the only one authored back.
     let back = members(&grammar, "back");
-    assert!(back.contains('q') && back.contains('k') && back.contains('w'), "{back}");
+    assert!(
+        back.contains('q') && back.contains('k') && back.contains('w'),
+        "{back}"
+    );
     // `k` has no feature, so nothing is shared and every sound fits.
     let mixed = members(&grammar, "mixed");
     assert_eq!(mixed, members(&grammar, "back"));
@@ -60,7 +66,9 @@ fn a_list_of_featureless_phonemes_also_takes_every_featured_sound() {
     assert!(!plain.contains('w') && !plain.contains('t'), "{plain}");
     let warnings = widened_class_warnings(&compiled(&[("plain", &["ph-k"])]));
     assert!(
-        warnings[0].message.contains(r#""plain" lists k; the parser also matches"#),
+        warnings[0]
+            .message
+            .contains(r#""plain" lists k; the parser also matches"#),
         "{warnings:?}"
     );
 }

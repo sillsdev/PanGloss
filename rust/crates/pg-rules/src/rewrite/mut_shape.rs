@@ -415,7 +415,8 @@ fn generated_full_of(g: &Grammar, table: &CharDefTable, node: &PatternNode) -> V
                 return false;
             }
             match &g.natural_classes[sc.nat_class.0 as usize].kind {
-                NaturalClassKind::Feature(pairs) | NaturalClassKind::SharedFeatures { pairs, .. } => pairs
+                NaturalClassKind::Feature(pairs)
+                | NaturalClassKind::SharedFeatures { pairs, .. } => pairs
                     .iter()
                     .any(|(feature, bits)| feature.0 as usize == f && bits.0 == full_mask(g, f)),
                 NaturalClassKind::Segments(members) => {
@@ -447,7 +448,8 @@ pub fn node_pins(g: &Grammar, table: &CharDefTable, node: &PatternNode) -> Vec<(
         PatternNode::Context(sc) => {
             let alpha: HashSet<usize> = sc.vars.iter().map(|v| v.feature.0 as usize).collect();
             match &g.natural_classes[sc.nat_class.0 as usize].kind {
-                NaturalClassKind::Feature(pairs) | NaturalClassKind::SharedFeatures { pairs, .. } => pairs
+                NaturalClassKind::Feature(pairs)
+                | NaturalClassKind::SharedFeatures { pairs, .. } => pairs
                     .iter()
                     .filter(|(f, _)| !alpha.contains(&(f.0 as usize)))
                     .map(|(f, b)| (f.0 as usize, b.0))

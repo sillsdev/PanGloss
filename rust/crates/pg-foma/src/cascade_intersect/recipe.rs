@@ -296,9 +296,8 @@ impl<'g> RecipeCtx<'g> {
                             NaturalClassKind::Segments(segs) => {
                                 segs.iter().any(|id| self.is_boundary(*id))
                             }
-                            NaturalClassKind::Feature(_) | NaturalClassKind::SharedFeatures { .. } => {
-                                false
-                            }
+                            NaturalClassKind::Feature(_)
+                            | NaturalClassKind::SharedFeatures { .. } => false,
                         }
                     }
                     _ => false,
