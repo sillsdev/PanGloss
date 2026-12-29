@@ -1,0 +1,1 @@
+- Treat Indic virama/pulli marks (`ccc=9`) as standalone edit units in `letter_edit::units` and `suggest`'s alphabet so pulli edits are single keystrokes matching CLDR keyboard cost tables and Tamil's edit alphabet avoids compound consonant+pulli bloat (#1944).

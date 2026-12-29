@@ -46,6 +46,8 @@ struct RawLayout {
 struct Config {
     default: String,
     languages: BTreeMap<String, LanguageEntry>,
+    #[serde(default)]
+    scripts: BTreeMap<String, LanguageEntry>,
 }
 
 #[derive(Deserialize)]
@@ -155,7 +157,21 @@ fn canonical_tag(tag: &str) -> Option<String> {
     Some(parts.join("-"))
 }
 
-/// The layout `layouts.json` names for a BCP 47 tag in any case, longest prefix first; `None` for a malformed or unmapped tag.
+/// The layout `layouts.json` names for an ISO 15924 script code in any case (for example `Latn`).
+pub fn layout_for_script(script: &str) -> Option<LayoutChoice> {
+    if script.len() != 4 || !script.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let lower = script.to_ascii_lowercase();
+    let title = format!("{}{}", lower[..1].to_ascii_uppercase(), &lower[1..]);
+    let entry = data().config.scripts.get(&title)?;
+    Some(LayoutChoice {
+        id: entry.layout.clone(),
+        uncertain: entry.uncertain,
+    })
+}
+
+/// The layout `layouts.json` names for a BCP 47 tag in any case, longest prefix first then script subtag fallback; `None` for a malformed or unmapped tag.
 pub fn layout_for_language(tag: &str) -> Option<LayoutChoice> {
     let canonical = canonical_tag(tag)?;
     let parts: Vec<&str> = canonical.split('-').collect();
@@ -165,6 +181,11 @@ pub fn layout_for_language(tag: &str) -> Option<LayoutChoice> {
                 id: e.layout.clone(),
                 uncertain: e.uncertain,
             });
+        }
+    }
+    for part in &parts[1..] {
+        if let Some(choice) = layout_for_script(part) {
+            return Some(choice);
         }
     }
     None

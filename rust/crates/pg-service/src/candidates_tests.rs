@@ -648,24 +648,31 @@ fn a_letter_and_the_pieces_of_its_decomposition_are_one_unit() {
     // Tamil au (U+0B94 = U+0B92 + U+0BD7) and the two-piece vowel sign U+0BCA: one unit each.
     assert_eq!(units(&nfd("\u{b94}")).len(), 1);
     assert_eq!(units(&nfd("\u{b95}\u{bca}")), ["\u{b95}", "\u{bc6}\u{bbe}"]);
-    // A consonant with its virama is one unit; a vowel sign alone stays its own.
+    // A consonant and its virama/pulli are separate units; a vowel sign alone stays its own.
     assert_eq!(
         units("\u{b95}\u{bcd}\u{b95}\u{bbf}"),
-        ["\u{b95}\u{bcd}", "\u{b95}", "\u{bbf}"]
+        ["\u{b95}", "\u{bcd}", "\u{b95}", "\u{bbf}"]
     );
     // Hangul jamo stay letters.
     assert_eq!(units(&nfd("\u{d55c}")).len(), 3);
 }
 
 #[test]
-fn a_unit_the_forms_attest_enters_the_alphabet_and_a_lone_mark_does_not() {
-    let plain = Alphabet::new(["\u{b95}", "\u{baa}", "\u{bcd}"]);
-    assert_eq!(plain.unit_count(), 2);
+fn standalone_virama_enters_alphabet_without_compound_pulli_units() {
+    let plain = Alphabet::new(["\u{b95}", "\u{baa}", "\u{bcd}", "\u{301}"]);
+    assert_eq!(plain.unit_count(), 3);
+    assert!(plain.unit_list().contains(&"\u{bcd}".to_string()));
+    assert!(!plain.unit_list().contains(&"\u{301}".to_string()));
     let attested = Alphabet::with_attested(
         ["\u{b95}", "\u{baa}", "\u{bcd}"],
         ["\u{b95}\u{baa}\u{bcd}\u{baa}"],
     );
     assert_eq!(attested.unit_count(), 3);
+    assert!(attested.attested_list().is_empty());
+    let from_form =
+        Alphabet::with_attested(["\u{b95}", "\u{baa}"], ["\u{b95}\u{baa}\u{bcd}\u{baa}"]);
+    assert_eq!(from_form.unit_count(), 3);
+    assert_eq!(from_form.attested_list(), ["\u{bcd}"]);
 }
 
 #[test]
@@ -712,14 +719,26 @@ fn attested_units_do_not_change_the_case_and_diacritic_tier() {
 }
 
 #[test]
-fn an_attested_pulli_can_be_added_by_one_substitution() {
-    let a = Alphabet::with_attested(["\u{b95}", "\u{bcd}"], ["\u{b95}\u{bcd}"]);
+fn a_pulli_is_inserted_as_its_own_edit_unit() {
+    let a = Alphabet::with_attested(["\u{b95}"], ["\u{b95}\u{bcd}"]);
     let row = units("\u{b95}\u{b95}");
     let got = edit1(&row, &a);
     assert!(
         got.contains(&"\u{b95}\u{bcd}\u{b95}".to_string()),
         "{got:?}"
     );
+}
+
+#[test]
+fn edit1_keeps_nfd_when_virama_meets_non_zero_ccc_mark() {
+    let a = Alphabet::with_attested(["\u{b95}", "\u{bcd}", "e"], ["e\u{323}\u{302}"]);
+    let row = units("\u{b95}\u{bcd}e\u{323}\u{302}");
+    for w in edit1(&row, &a) {
+        assert!(
+            unicode_normalization::is_nfd(&w),
+            "edit1 emitted non-NFD candidate: {w:?}"
+        );
+    }
 }
 
 const FROZEN_ENTRIES: &[&str] = &[
@@ -782,11 +801,16 @@ fn indic_marks_are_never_zero_cost_diacritics_in_tier0() {
             "expected no tier0 variants for {word:?}, got {c:?}"
         );
     }
-    // Substituting bare ல with ல் is now a real edit-1 substitution even when listed.
-    let e = edit1(&units("\u{0b95}\u{0bb2}\u{0bbf}"), &a);
+    // Inserting or deleting standalone pulli is a single edit; Latin diacritic stays in tier0.
+    let e = edit1(&units("\u{b95}\u{bb2}\u{bbf}"), &a);
     assert!(
-        e.contains(&"\u{0b95}\u{0bb2}\u{0bcd}\u{0bbf}".to_string()),
+        e.contains(&"\u{b95}\u{bb2}\u{bcd}\u{bbf}".to_string()),
         "{e:?}"
+    );
+    let del = edit1(&units("\u{b95}\u{bb2}\u{bcd}\u{bbf}"), &a);
+    assert!(
+        del.contains(&"\u{b95}\u{bb2}\u{bbf}".to_string()),
+        "{del:?}"
     );
     // Latin combining diacritic stays in tier0.
     let (latin, _) = tier0("cafe\u{301}", &a);

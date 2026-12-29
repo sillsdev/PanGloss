@@ -142,13 +142,14 @@ fn a_refusal_names_every_offending_key() {
 
 #[test]
 fn a_precomposed_letter_whose_decomposition_has_a_mark_of_class_zero_is_one_key() {
-    // U+0B94 is U+0B92 + U+0BD7 and U+0BCA is U+0BC6 + U+0BBE; neither piece has a combining class.
-    for key in ["\u{b94}", "\u{bca}", "\u{b95}\u{bcd}"] {
+    // U+0B94 is U+0B92 + U+0BD7 and U+0BCA is U+0BC6 + U+0BBE; standalone pulli U+0BCD is its own key.
+    for key in ["\u{b94}", "\u{bca}", "\u{bcd}"] {
         wire(doc(json!({"ins": {key: 0.5}})))
             .unwrap()
             .validate()
             .unwrap_or_else(|e| panic!("{key:?}: {e}"));
     }
+    assert!(refusal(json!({"ins": {"\u{b95}\u{bcd}": 0.5}})).contains("costTable.ins"));
 }
 
 /// The unit-id lookup prices every edit as the wire maps do: on a real keyboard table (the en-US layout, with transposition costs added), over every pair of the table's own units plus units it never names and ones with marks.
@@ -321,7 +322,8 @@ fn pg_keyboard_and_candidates_agree_on_one_unit() {
         ("\u{bca}", true),           // Tamil ொ
         ("\u{9cb}", true),           // Bengali ো
         ("\u{d4a}", true),           // Malayalam ൊ
-        ("\u{b95}\u{bcd}", true),    // Tamil consonant + pulli
+        ("\u{b95}\u{bcd}", false),   // Tamil consonant + pulli (separate units)
+        ("\u{bcd}", true),           // Tamil standalone pulli
         ("e\u{323}\u{302}", true),   // stacked marks
         ("\u{1100}\u{1161}", false), // Hangul jamo
         ("\u{c95}\u{ccb}", false),   // Kannada consonant + vowel sign

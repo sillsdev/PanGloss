@@ -265,17 +265,17 @@ fn base64_round_trips_and_refuses_bad_text() {
 fn composed_vowel_signs_are_one_letter() {
     // Bengali U+09CB/U+09CC and Tamil U+0BCA/U+0BCB/U+0BCC are one code point in NFC and a base plus a spacing sign in NFD.
     for typed in [
-        "\u{9cb}",
-        "\u{9cc}",
-        "\u{bca}",
-        "\u{bcb}",
-        "\u{bcc}",
-        "\u{b94}",
-        "\u{b95}\u{bcd}",
+        "\u{9cb}", "\u{9cc}", "\u{bca}", "\u{bcb}", "\u{bcc}", "\u{b94}", "\u{bcd}",
     ] {
         assert_eq!(key_grapheme(typed).as_deref(), Some(typed), "{typed:?}");
     }
-    for several in ["ab", "\u{b95}\u{b95}", "\u{1100}\u{1161}", " "] {
+    for several in [
+        "ab",
+        "\u{b95}\u{b95}",
+        "\u{b95}\u{bcd}",
+        "\u{1100}\u{1161}",
+        " ",
+    ] {
         assert_eq!(key_grapheme(several), None, "{several:?}");
     }
     let k = read_kmx(

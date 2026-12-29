@@ -1,6 +1,13 @@
 {
-  "_comment": "BCP 47 -> layout id. Lookup tries the full tag, then language-region, then language; no match means US QWERTY (en-windows). `uncertain` marks picks a person should confirm. `layouts` lists every layout bundled (the generator reads only these). Languages without a CLDR release-42 layout (for example sw, id, ms, fil, am) fall to US QWERTY.",
+  "_comment": "BCP 47 -> layout id. Lookup tries the full tag, then language-region, then language, then script subtag (`scripts`). `uncertain` marks picks a person should confirm. `layouts` lists every layout bundled (the generator reads only these). Latin-script languages without a CLDR release-42 layout fall back to US QWERTY (`en-windows`, uncertain); non-Latin languages without a layout return None.",
   "default": "en-windows",
+  "scripts": {
+    "Latn": {
+      "layout": "en-windows",
+      "uncertain": true,
+      "note": "Script-level Latin QWERTY fallback when no language-specific CLDR layout is bundled."
+    }
+  },
   "languages": {
     "en": {
       "layout": "en-windows"
@@ -170,6 +177,42 @@
     },
     "wo": {
       "layout": "wo-windows"
+    },
+    "is": {
+      "layout": "is-windows"
+    },
+    "isl": {
+      "layout": "is-windows"
+    },
+    "sw": {
+      "layout": "en-windows",
+      "uncertain": true,
+      "note": "No CLDR release-42 layout; Latin QWERTY fallback."
+    },
+    "swh": {
+      "layout": "en-windows",
+      "uncertain": true,
+      "note": "No CLDR release-42 layout; Latin QWERTY fallback."
+    },
+    "ceb": {
+      "layout": "en-windows",
+      "uncertain": true,
+      "note": "No CLDR release-42 layout; Latin QWERTY fallback."
+    },
+    "id": {
+      "layout": "en-windows",
+      "uncertain": true,
+      "note": "No CLDR release-42 layout; Latin QWERTY fallback."
+    },
+    "ms": {
+      "layout": "en-windows",
+      "uncertain": true,
+      "note": "No CLDR release-42 layout; Latin QWERTY fallback."
+    },
+    "fil": {
+      "layout": "en-windows",
+      "uncertain": true,
+      "note": "No CLDR release-42 layout; Latin QWERTY fallback."
     }
   },
   "layouts": [
@@ -203,6 +246,7 @@
     "hi-windows",
     "hu-windows",
     "ig-windows",
+    "is-windows",
     "it-osx",
     "it-windows",
     "ja-windows",

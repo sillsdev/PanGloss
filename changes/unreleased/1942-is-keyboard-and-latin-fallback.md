@@ -1,0 +1,1 @@
+- Add CLDR release-42 Icelandic (`is-windows`) keyboard layout (`is`, `isl`) and script-level Latin QWERTY (`Latn` -> `en-windows`, uncertain) fallback for `sw`, `swh`, `ceb`, `id`, `ms`, `fil`, and other Latin-script tags lacking a language-specific CLDR layout (#1942).

@@ -145,7 +145,33 @@ fn language_tags_pick_a_layout() {
         "de-windows"
     );
     assert_eq!(pg_keyboard::default_layout_id(), "en-windows");
-    assert!(pg_keyboard::layout_for_language("sw").is_none());
+    let sw = pg_keyboard::layout_for_language("sw").unwrap();
+    assert_eq!(sw.id, "en-windows");
+    assert!(sw.uncertain);
+    let swh = pg_keyboard::layout_for_language("swh").unwrap();
+    assert_eq!(swh.id, "en-windows");
+    assert!(swh.uncertain);
+    let ceb = pg_keyboard::layout_for_language("ceb").unwrap();
+    assert_eq!(ceb.id, "en-windows");
+    assert!(ceb.uncertain);
+    assert!(pg_keyboard::layout_for_language("xx").is_none());
+    assert!(pg_keyboard::layout_for_language("am").is_none());
+    assert!(pg_keyboard::layout_for_language("sr-Cyrl").is_none());
+}
+
+#[test]
+fn latin_script_fallback_applies_only_without_a_specific_layout() {
+    let latn = pg_keyboard::layout_for_script("Latn").unwrap();
+    assert_eq!(latn.id, "en-windows");
+    assert!(latn.uncertain);
+    assert_eq!(pg_keyboard::layout_for_script("latn"), Some(latn.clone()));
+    assert!(pg_keyboard::layout_for_script("Cyrl").is_none());
+    assert!(pg_keyboard::layout_for_script("Taml").is_none());
+    assert!(pg_keyboard::layout_for_script("Lat").is_none());
+    assert_eq!(pg_keyboard::layout_for_language("sr-Latn"), Some(latn));
+    let fr = pg_keyboard::layout_for_language("fr-Latn-FR").unwrap();
+    assert_eq!(fr.id, "fr-windows");
+    assert!(!fr.uncertain);
 }
 
 #[test]
@@ -247,6 +273,35 @@ fn north_sami_letters_have_keys_in_the_se_layout() {
         assert!(
             t["sub"][letter].as_object().is_some_and(|r| !r.is_empty()),
             "se-windows: {letter:?} has no neighbour"
+        );
+    }
+}
+
+#[test]
+fn icelandic_letters_have_keys_in_the_is_layout() {
+    for tag in ["is", "isl", "is-IS"] {
+        let choice = pg_keyboard::layout_for_language(tag).unwrap();
+        assert_eq!(choice.id, "is-windows");
+        assert!(!choice.uncertain);
+    }
+    let l = layout("is-windows").unwrap();
+    assert_eq!(l.source, "cldr:is-t-k0-windows");
+    assert_eq!(l.version, "42");
+    let t = table("is-windows");
+    for letter in ["ð", "þ", "æ", "ö"] {
+        assert!(
+            l.layers
+                .values()
+                .any(|keys| keys.values().any(|v| v == letter)),
+            "{letter} has no key in is-windows"
+        );
+        assert!(
+            t["ins"][letter].is_number(),
+            "is-windows: {letter:?} is not a table key"
+        );
+        assert!(
+            t["sub"][letter].as_object().is_some_and(|r| !r.is_empty()),
+            "is-windows: {letter:?} has no neighbour"
         );
     }
 }
