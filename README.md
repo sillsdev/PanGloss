@@ -8,7 +8,7 @@ PanGloss parses words with a FieldWorks (FLEx) grammar. Give it a project file a
 it returns each word's morphemes and glosses. PanGloss is a Rust port of FieldWorks' HermitCrab parser. It is checked against the C# parser with a shared conformance suite, and the known differences are
 listed in [docs/divergences/](docs/divergences/README.md). Motif uses it as its parser.
 
-**New here?** Read [PanGloss in Brief](docs/pitch/dist/PanGloss-in-Brief.pdf) (PDF, 13 pages) and its [script](docs/pitch/pitch-short.md).
+**New here?** Read [PanGloss in Brief](https://github.com/sillsdev/PanGloss-Publications/blob/main/pitch/dist/PanGloss-in-Brief.pdf) (PDF, 13 pages) and its [script](https://github.com/sillsdev/PanGloss-Publications/blob/main/pitch/pitch-short.md). The monograph, papers, talks, and pitch deck live in [PanGloss Publications](https://github.com/sillsdev/PanGloss-Publications).
 
 ## Try it
 
