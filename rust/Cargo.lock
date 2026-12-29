@@ -1234,7 +1234,6 @@ name = "pg-shape"
 version = "0.58.0"
 dependencies = [
  "hashbrown 0.15.5",
- "pg-featstruct",
  "pg-test-features",
  "rustc-hash",
  "serde",

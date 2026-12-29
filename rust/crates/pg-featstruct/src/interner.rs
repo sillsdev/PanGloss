@@ -6,7 +6,7 @@
 //! never again. Grammar-tier FS (syntactic/head/foot, arc constraints) are interned at load and
 //! frozen for the process.
 //!
-//! Interning happens at grammar-load / shape-freeze time, never inside the traversal loop
+//! Interning happens at grammar-load time, never inside the traversal loop
 //! (plan §9: "hash only at memo boundaries"), so the map stores an owned clone of each value
 //! rather than using the raw-entry API — simplicity over a cold-path micro-optimization.
 
