@@ -220,7 +220,8 @@ fn named_segments(g: &Grammar, node: &PatternNode) -> Option<Vec<CharDefId>> {
     match node {
         PatternNode::CharDef(cd) => Some(vec![*cd]),
         PatternNode::Context(sc) => match &g.natural_classes[sc.nat_class.0 as usize].kind {
-            NaturalClassKind::Segments(segs) => Some(segs.clone()),
+            NaturalClassKind::Segments(segs)
+            | NaturalClassKind::SharedFeatures { listed: segs, .. } => Some(segs.clone()),
             NaturalClassKind::Feature(_) => None,
         },
         _ => None,
@@ -630,7 +631,9 @@ fn lanes(g: &Grammar, node: &PatternNode) -> Option<Vec<u32>> {
     match node {
         PatternNode::Context(sc) => {
             let class = g.natural_classes.get(sc.nat_class.0 as usize)?;
-            let NaturalClassKind::Feature(pairs) = &class.kind else {
+            let (NaturalClassKind::Feature(pairs) | NaturalClassKind::SharedFeatures { pairs, .. }) =
+                &class.kind
+            else {
                 return None;
             };
             Some(

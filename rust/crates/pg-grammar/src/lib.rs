@@ -29,7 +29,7 @@ pub use pg_grammar_model::{catalog, chardef, featsys, model, nfd, segment};
 pub use compile::{
     compile_project, export_hc_xml, HcXmlExportError, HcXmlRefusal, HC_XML_REFUSAL_CODES,
 };
-pub use load::{char_def_skip_warnings, load};
+pub use load::{char_def_skip_warnings, load, widened_class_warnings};
 
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::reader::Reader;

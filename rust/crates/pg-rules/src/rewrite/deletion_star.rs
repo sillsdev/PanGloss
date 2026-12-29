@@ -246,7 +246,7 @@ impl StarFacts {
             NaturalClassKind::Feature(pairs) => pairs
                 .iter()
                 .all(|(f, _)| sc.vars.iter().all(|v| v.feature != *f)),
-            NaturalClassKind::Segments(_) => false,
+            NaturalClassKind::Segments(_) | NaturalClassKind::SharedFeatures { .. } => false,
         };
         if !exact(bl) || !exact(be) {
             return false;
@@ -643,7 +643,7 @@ fn pattern_ids(g: &Grammar, table: &CharDefTable, n: &PatternNode) -> Option<Vec
         ),
         PatternNode::Context(sc) => match &g.natural_classes[sc.nat_class.0 as usize].kind {
             NaturalClassKind::Segments(segs) => Some(segs.iter().map(|c| c.0).collect()),
-            NaturalClassKind::Feature(_) => None,
+            NaturalClassKind::Feature(_) | NaturalClassKind::SharedFeatures { .. } => None,
         },
         _ => None,
     }

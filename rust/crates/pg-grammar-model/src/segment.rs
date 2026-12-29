@@ -370,7 +370,9 @@ pub fn segment_with_patterns(
 /// The char-def-set a `[ClassName]` pattern reference carries: a `Segments`-kind class is exactly its member list; a `Feature`-kind class is every segment whose lanes satisfy every pinned constraint.
 pub fn nat_class_cd_set(table: &CharDefTable, nc: &NaturalClass) -> CdSet {
     let pairs = match &nc.kind {
-        NaturalClassKind::Feature(pairs) => pairs.as_slice(),
+        NaturalClassKind::Feature(pairs) | NaturalClassKind::SharedFeatures { pairs, .. } => {
+            pairs.as_slice()
+        }
         NaturalClassKind::Segments(_) => &[],
     };
     nat_class_cd_set_with_constraints(table, nc, pairs)
@@ -390,7 +392,7 @@ pub fn nat_class_cd_set_with_constraints(
                 .filter(|id| table.get(**id).membership_bits() & eligible != 0)
                 .map(|cd| cd.0),
         )),
-        NaturalClassKind::Feature(_) => {
+        NaturalClassKind::Feature(_) | NaturalClassKind::SharedFeatures { .. } => {
             let mut members = Vec::new();
             let mut all = true;
             for (id, cd) in table.iter() {

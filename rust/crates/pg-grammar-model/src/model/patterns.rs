@@ -116,6 +116,11 @@ pub struct NaturalClass {
 pub enum NaturalClassKind {
     /// `<FeatureNaturalClass>`: a phonological feature struct as sparse `(lane, symbols)` constraints, sorted by lane.
     Feature(Vec<(FlatIndex, SymbolBits)>),
+    /// A segment list whose members have features: C# `SegmentNaturalClass` keeps what the members share and loses which sounds were listed, so it matches by `pairs`; `listed` is for reports.
+    SharedFeatures {
+        listed: Vec<CharDefId>,
+        pairs: Vec<(FlatIndex, SymbolBits)>,
+    },
     /// `<SegmentNaturalClass>`: an explicit segment list.
     Segments(Vec<CharDefId>),
 }

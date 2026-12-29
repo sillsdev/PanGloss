@@ -48,7 +48,7 @@ pub fn ctx_pins(g: &Grammar, table: TableId, ctx: &SimpleContext) -> Vec<(usize,
     let nc = &g.natural_classes[ctx.nat_class.0 as usize];
     let alpha: HashSet<usize> = ctx.vars.iter().map(|v| v.feature.0 as usize).collect();
     let mut pins: Vec<(usize, u64)> = match &nc.kind {
-        NaturalClassKind::Feature(pairs) => pairs
+        NaturalClassKind::Feature(pairs) | NaturalClassKind::SharedFeatures { pairs, .. } => pairs
             .iter()
             .filter(|(f, _)| !alpha.contains(&(f.0 as usize)))
             .map(|(f, b)| (f.0 as usize, b.0))

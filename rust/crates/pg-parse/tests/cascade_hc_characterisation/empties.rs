@@ -36,12 +36,15 @@ fn e02_any_value_lane_with_no_char_def_binding_drops_the_node() {
     assert!(analyses(&g, "ape").is_empty() && analyses(&g, "apa").is_empty());
 }
 
-/// E3: a segment-list class `Modify` image no member unifies with: the node is dropped (the R3-1 case).
+/// E3: a segment-list class `Modify` over featured sounds writes only the features its members share, so the node stays (the R3-1 case, as hc.dll parses it).
 #[test]
-fn e03_segment_list_modify_image_no_member_unifies_with_drops_the_node() {
+fn e03_segment_list_modify_writes_only_the_shared_features() {
     let g = r31_grammar();
-    assert!(analyses(&g, "aa").is_empty(), "the Modify node whose image no member unifies with is dropped, and `aa` does not analyse as `ab`");
-    assert_eq!(generate(&g, "AB", &["SUF"]), ["a"]);
+    assert!(
+        analyses(&g, "aa").is_empty(),
+        "`aa` does not analyse as `ab`"
+    );
+    assert_eq!(generate(&g, "AB", &["SUF"]), ["ab"]);
 }
 
 /// E5: a segment-list class with no member as a pattern node matches nothing.

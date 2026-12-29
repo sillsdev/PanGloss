@@ -233,7 +233,9 @@ impl<'g> RecipeCtx<'g> {
             PatternNode::Context(context) if self.g.phon_features.is_empty() => {
                 match &self.g.natural_classes[context.nat_class.0 as usize].kind {
                     NaturalClassKind::Segments(members) => members.iter().map(|c| c.0).collect(),
-                    NaturalClassKind::Feature(_) => segments().map(|(id, _)| id.0).collect(),
+                    NaturalClassKind::Feature(_) | NaturalClassKind::SharedFeatures { .. } => {
+                        segments().map(|(id, _)| id.0).collect()
+                    }
                 }
             }
             PatternNode::CharDef(_) | PatternNode::Context(_) => {
@@ -294,7 +296,8 @@ impl<'g> RecipeCtx<'g> {
                             NaturalClassKind::Segments(segs) => {
                                 segs.iter().any(|id| self.is_boundary(*id))
                             }
-                            NaturalClassKind::Feature(_) => false,
+                            NaturalClassKind::Feature(_)
+                            | NaturalClassKind::SharedFeatures { .. } => false,
                         }
                     }
                     _ => false,

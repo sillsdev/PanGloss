@@ -177,7 +177,10 @@ fn to_slots(grammar: &Grammar, table: &CharDefTable, nodes: &[PatternNode]) -> V
                                 }
                             }
                         }
-                        NaturalClassKind::Feature(constraints) => {
+                        NaturalClassKind::Feature(constraints)
+                        | NaturalClassKind::SharedFeatures {
+                            pairs: constraints, ..
+                        } => {
                             for (cd, def) in table.iter() {
                                 if def.kind() != CharDefKind::Segment {
                                     continue;

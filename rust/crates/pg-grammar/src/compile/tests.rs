@@ -38,8 +38,8 @@ use super::{CompiledAllomorphOrder, CompiledMapping};
 
 mod before_compounding_tests;
 mod dropped_class_tests;
+mod listed_class_tests;
 mod unsegmentable_allomorph_tests;
-
 /// Parses `word` against a compiled grammar with a fresh parser at `work_cap`.
 fn parse_word_of(
     grammar: crate::model::Grammar,

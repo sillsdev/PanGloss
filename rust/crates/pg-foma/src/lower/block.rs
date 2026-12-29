@@ -166,7 +166,8 @@ fn nodes_may_share(
     // A segment class may list a boundary member, so a class beside a boundary may share.
     let class_has_boundary = |n: &PatternNode| match n {
         PatternNode::Context(c) => match &g.natural_classes[c.nat_class.0 as usize].kind {
-            pg_grammar::model::NaturalClassKind::Segments(m) => m
+            pg_grammar::model::NaturalClassKind::Segments(m)
+            | pg_grammar::model::NaturalClassKind::SharedFeatures { listed: m, .. } => m
                 .iter()
                 .any(|id| table.get(*id).kind() == CharDefKind::Boundary),
             pg_grammar::model::NaturalClassKind::Feature(_) => false,
@@ -185,6 +186,7 @@ fn nodes_may_share(
                 PatternNode::CharDef(id) => vec![*id],
                 PatternNode::Context(c) => match &g.natural_classes[c.nat_class.0 as usize].kind {
                     pg_grammar::model::NaturalClassKind::Segments(m) => m.clone(),
+                    pg_grammar::model::NaturalClassKind::SharedFeatures { .. } => return None,
                     pg_grammar::model::NaturalClassKind::Feature(_) => return None,
                 },
                 _ => return None,

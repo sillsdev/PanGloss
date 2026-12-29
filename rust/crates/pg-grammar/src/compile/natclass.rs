@@ -13,7 +13,7 @@ use pg_snapshot::{
     InventoryKey, InventoryKind, IssueClass, SelectionRecorder, Snapshot, SourceRef,
 };
 
-use crate::chardef::CharDefId;
+use crate::chardef::{CharDefId, CharDefKind, CharDefTable};
 use crate::featsys::{FlatIndex, PhonFeatureSystem, TYPE_SEGMENT_SYMBOL};
 use crate::model::{
     AffixAllomorphDef, EnvironmentDef, Grammar, MorphRuleDef, NatClassId, NaturalClass,
@@ -34,9 +34,32 @@ pub(crate) struct NatClassBuild {
     pub dropped: hashbrown::HashSet<String>,
 }
 
+/// C# HCLoader gives a phoneme a `StrRep` only when it has no features. One featured member makes a listed class its shared features; a class of only featureless phonemes keeps its list, which every featured sound (having no `StrRep` to clash) also unifies with.
+fn segment_list_kind(
+    phon: &PhonFeatureSystem,
+    table: &CharDefTable,
+    mut listed: Vec<CharDefId>,
+) -> NaturalClassKind {
+    let members: Vec<_> = listed.iter().map(|&id| table.get(id)).collect();
+    let segments_only = members.iter().all(|m| m.kind() == CharDefKind::Segment);
+    if phon.is_empty() || listed.is_empty() || !segments_only {
+        return NaturalClassKind::Segments(listed);
+    }
+    if members.iter().any(|m| m.has_authored_features()) {
+        return pg_grammar_model::membership::shared_features(listed, &members, phon);
+    }
+    for (id, definition) in table.iter() {
+        if definition.kind() == CharDefKind::Segment && definition.has_authored_features() {
+            listed.push(id);
+        }
+    }
+    NaturalClassKind::Segments(listed)
+}
+
 pub(crate) fn build(
     snapshot: &Snapshot,
     phon: &PhonFeatureSystem,
+    table: &CharDefTable,
     phoneme_of: &HashMap<String, CharDefId>,
     duplicate_skipped: &hashbrown::HashSet<String>,
     recorder: &mut SelectionRecorder,
@@ -102,7 +125,7 @@ pub(crate) fn build(
                     xml_id: guid.clone(),
                     name: Some(name.clone()),
                     full_name: display_name.clone(),
-                    kind: NaturalClassKind::Segments(resolved),
+                    kind: segment_list_kind(phon, table, resolved),
                 });
                 inventory::represent_via(recorder, lineage, LineageTarget::NaturalClass(id.0), key);
             }
@@ -298,49 +321,152 @@ fn walk_affix_allos_mut(allos: &mut [AffixAllomorphDef], f: &mut dyn FnMut(&mut 
     }
 }
 
+fn walk_prule_mut(p: &mut PhonRuleDef, f: &mut dyn FnMut(&mut NatClassId)) {
+    match p {
+        PhonRuleDef::Rewrite(r) => {
+            walk_pattern_mut(&mut r.lhs, f);
+            for s in &mut r.subrules {
+                walk_pattern_mut(&mut s.rhs, f);
+                if let Some(p) = &mut s.left_env {
+                    walk_pattern_mut(p, f);
+                }
+                if let Some(p) = &mut s.right_env {
+                    walk_pattern_mut(p, f);
+                }
+            }
+        }
+        PhonRuleDef::Metathesis(m) => walk_pattern_mut(&mut m.pattern, f),
+    }
+}
+
+fn walk_mrule_mut(r: &mut MorphRuleDef, f: &mut dyn FnMut(&mut NatClassId)) {
+    match r {
+        MorphRuleDef::AffixProcess(d) => walk_affix_allos_mut(&mut d.allomorphs, f),
+        MorphRuleDef::Realizational(d) => walk_affix_allos_mut(&mut d.allomorphs, f),
+        MorphRuleDef::Compounding(d) => {
+            for s in &mut d.subrules {
+                for p in &mut s.head_lhs {
+                    walk_pattern_mut(p, f);
+                }
+                for p in &mut s.non_head_lhs {
+                    walk_pattern_mut(p, f);
+                }
+                for o in &mut s.rhs {
+                    walk_output_mut(o, f);
+                }
+            }
+        }
+    }
+}
+
 /// Visits every `NatClassId` occurrence anywhere in `grammar`'s structural data; used both to collect the referenced set and to rewrite it in place, one traversal, so the two passes can never drift apart on which fields count.
 fn walk_all_natclass_ids_mut(grammar: &mut Grammar, f: &mut dyn FnMut(&mut NatClassId)) {
     for p in &mut grammar.prules {
-        match p {
-            PhonRuleDef::Rewrite(r) => {
-                walk_pattern_mut(&mut r.lhs, f);
-                for s in &mut r.subrules {
-                    walk_pattern_mut(&mut s.rhs, f);
-                    if let Some(p) = &mut s.left_env {
-                        walk_pattern_mut(p, f);
-                    }
-                    if let Some(p) = &mut s.right_env {
-                        walk_pattern_mut(p, f);
-                    }
-                }
-            }
-            PhonRuleDef::Metathesis(m) => walk_pattern_mut(&mut m.pattern, f),
-        }
+        walk_prule_mut(p, f);
     }
     for r in &mut grammar.mrules {
-        match r {
-            MorphRuleDef::AffixProcess(d) => walk_affix_allos_mut(&mut d.allomorphs, f),
-            MorphRuleDef::Realizational(d) => walk_affix_allos_mut(&mut d.allomorphs, f),
-            MorphRuleDef::Compounding(d) => {
-                for s in &mut d.subrules {
-                    for p in &mut s.head_lhs {
-                        walk_pattern_mut(p, f);
-                    }
-                    for p in &mut s.non_head_lhs {
-                        walk_pattern_mut(p, f);
-                    }
-                    for o in &mut s.rhs {
-                        walk_output_mut(o, f);
-                    }
-                }
-            }
-        }
+        walk_mrule_mut(r, f);
     }
     for e in &mut grammar.entries {
         for a in &mut e.allomorphs {
             walk_envs_mut(&mut a.environments, f);
         }
     }
+}
+
+fn pattern_uses(p: &Pattern, class: NatClassId) -> bool {
+    p.nodes.iter().any(|n| node_uses(n, class))
+}
+
+fn node_uses(n: &PatternNode, class: NatClassId) -> bool {
+    match n {
+        PatternNode::Context(sc) => sc.nat_class == class,
+        PatternNode::Quantifier { children, .. } => children.iter().any(|c| node_uses(c, class)),
+        PatternNode::CharDef(_) | PatternNode::Segments { .. } | PatternNode::Anchor(_) => false,
+    }
+}
+
+fn envs_use(envs: &[EnvironmentDef], class: NatClassId) -> bool {
+    envs.iter().any(|e| {
+        e.left.as_ref().is_some_and(|p| pattern_uses(p, class))
+            || e.right.as_ref().is_some_and(|p| pattern_uses(p, class))
+    })
+}
+
+fn output_uses(a: &OutputAction, class: NatClassId) -> bool {
+    match a {
+        OutputAction::Modify(_, sc) | OutputAction::InsertContext(sc) => sc.nat_class == class,
+        OutputAction::Copy(_) | OutputAction::InsertSegments { .. } => false,
+    }
+}
+
+fn affix_allos_use(allos: &[AffixAllomorphDef], class: NatClassId) -> bool {
+    allos.iter().any(|a| {
+        envs_use(&a.environments, class)
+            || a.lhs.iter().any(|p| pattern_uses(p, class))
+            || a.rhs.iter().any(|o| output_uses(o, class))
+    })
+}
+
+fn prule_uses(p: &PhonRuleDef, class: NatClassId) -> bool {
+    match p {
+        PhonRuleDef::Rewrite(r) => {
+            pattern_uses(&r.lhs, class)
+                || r.subrules.iter().any(|s| {
+                    pattern_uses(&s.rhs, class)
+                        || s.left_env.as_ref().is_some_and(|p| pattern_uses(p, class))
+                        || s.right_env.as_ref().is_some_and(|p| pattern_uses(p, class))
+                })
+        }
+        PhonRuleDef::Metathesis(m) => pattern_uses(&m.pattern, class),
+    }
+}
+
+fn mrule_uses(r: &MorphRuleDef, class: NatClassId) -> bool {
+    match r {
+        MorphRuleDef::AffixProcess(d) => affix_allos_use(&d.allomorphs, class),
+        MorphRuleDef::Realizational(d) => affix_allos_use(&d.allomorphs, class),
+        MorphRuleDef::Compounding(d) => d.subrules.iter().any(|s| {
+            s.head_lhs.iter().any(|p| pattern_uses(p, class))
+                || s.non_head_lhs.iter().any(|p| pattern_uses(p, class))
+                || s.rhs.iter().any(|o| output_uses(o, class))
+        }),
+    }
+}
+
+/// The names of the rules whose patterns name the class, then "stem environments" if a stem allomorph's environment does.
+pub(crate) fn natclass_users(grammar: &Grammar, class: NatClassId) -> Vec<String> {
+    let mut users: Vec<String> = Vec::new();
+    let mut record = |name: Option<&str>, uses: &dyn Fn() -> bool| {
+        let Some(name) = name else { return };
+        if !users.iter().any(|u| u.as_str() == name) && uses() {
+            users.push(name.to_string());
+        }
+    };
+    for rule in &grammar.prules {
+        let name = match rule {
+            PhonRuleDef::Rewrite(r) => r.name.as_deref(),
+            PhonRuleDef::Metathesis(r) => r.name.as_deref(),
+        };
+        record(name, &|| prule_uses(rule, class));
+    }
+    for rule in &grammar.mrules {
+        let name = match rule {
+            MorphRuleDef::AffixProcess(r) => r.name.as_deref(),
+            MorphRuleDef::Realizational(r) => r.name.as_deref(),
+            MorphRuleDef::Compounding(r) => r.name.as_deref(),
+        };
+        record(name, &|| mrule_uses(rule, class));
+    }
+    if grammar
+        .entries
+        .iter()
+        .flat_map(|e| &e.allomorphs)
+        .any(|a| envs_use(&a.environments, class))
+    {
+        users.push("stem environments".to_string());
+    }
+    users
 }
 
 /// Drops every natural class in `grammar.natural_classes` that HCLoader would never load (module doc), remapping every surviving `NatClassId` to a dense index. Kept unconditionally: `any_nc`, `last_unnamed`, and every named class; everything else is kept only if `walk_all_natclass_ids_mut` finds a structural reference to it. Returns the OLD ids this pass removed.

@@ -202,7 +202,9 @@ fn first_right_texts(g: &Grammar, a: &RootAllomorphDef) -> Option<Vec<String>> {
                         out.extend(table.get(*id).representations().to_vec());
                     }
                 }
-                NaturalClassKind::Feature(_) => return None,
+                NaturalClassKind::Feature(_) | NaturalClassKind::SharedFeatures { .. } => {
+                    return None
+                }
             },
             _ => return None,
         }

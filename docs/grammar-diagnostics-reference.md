@@ -38,7 +38,7 @@ Pin a page to a release tag: `https://github.com/sillsdev/PanGloss/blob/<tag>/do
 | [grammar.rule.rule-feature-unresolved](diagnostics/grammar.rule.rule-feature-unresolved.md) | Unresolved phonological rule feature |  | In Grammar > Phonological Rules, inspect Required Properties and Excluded Properties on the named rule. Reselect an intended existing property if the reference is stale; if FieldWorks shows a valid selection, report the loading failure. |
 | [migration.inferred-segment-with-feature-rule](diagnostics/migration.inferred-segment-with-feature-rule.md) | Unlisted character matches a feature class |  | If the character is a language phoneme, define its In Orthography as and Phonological Features in Grammar > Phonemes. Otherwise correct the unintended allomorph spelling in Lexicon > Lexicon Edit. |
 
-## Warnings (67)
+## Warnings (68)
 
 | Code | Title | Label | What to do |
 |---|---|---|---|
@@ -76,6 +76,7 @@ Pin a page to a release tag: `https://github.com/sillsdev/PanGloss/blob/<tag>/do
 | [grammar.boundary.no-representation](diagnostics/grammar.boundary.no-representation.md) | Boundary marker has no representation |  | Use the description to identify the marker. No editable FieldWorks boundary field has been verified; report the missing representation to PanGloss or FieldWorks support. |
 | [grammar.boundary.morph-marker-unresolved](diagnostics/grammar.boundary.morph-marker-unresolved.md) | Unresolved morpheme boundary |  | Report the project and boundary details to PanGloss. No configurable FieldWorks parser setting or verified editable field selects this compiler boundary. |
 | [grammar.natclass.segments-member-unresolved](diagnostics/grammar.natclass.segments-member-unresolved.md) | Unresolved natural class member |  | In Grammar > Natural Classes, select the named class and open the Phonemes chooser. Select the intended existing phonemes. Add a missing language phoneme in Grammar > Phonemes first; if all members are present, report the loading failure. |
+| [grammar.natclass.matches-unlisted](diagnostics/grammar.natclass.matches-unlisted.md) | Natural class matches unlisted sounds |  | In Grammar > Natural Classes, compare the listed phonemes with the ones named in the message. To keep a sound out, give it a phonological feature value that differs from every listed phoneme. |
 | [grammar.feature.phon-complex-unsupported](diagnostics/grammar.feature.phon-complex-unsupported.md) | Unsupported complex feature |  | In Grammar > Phonological Features, preserve the intended feature system and report the unsupported value unless an equivalent closed feature is appropriate. |
 | [grammar.stem-name.build-failed](diagnostics/grammar.stem-name.build-failed.md) | Stem allomorph label could not be loaded |  | In Grammar > Category Edit, inspect Stem Allomorph Labels and the label's Feature Sets. Correct an invalid feature reference; if FieldWorks shows a valid definition, report the loading failure. |
 | [grammar.stem-name.empty-regions](diagnostics/grammar.stem-name.empty-regions.md) | Stem allomorph label has no feature sets |  | In Grammar > Category Edit, inspect Stem Allomorph Labels > Feature Sets and supply an intended Feature Set if the label should constrain an allomorph. Otherwise remove an unintended label assignment in Lexicon > Lexicon Edit. |

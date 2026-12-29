@@ -613,7 +613,9 @@ impl IntermediateBundles {
             PatternNode::Context(context) => {
                 match &g.natural_classes[context.nat_class.0 as usize].kind {
                     NaturalClassKind::Segments(members) => members,
-                    NaturalClassKind::Feature(_) => return None,
+                    NaturalClassKind::Feature(_) | NaturalClassKind::SharedFeatures { .. } => {
+                        return None
+                    }
                 }
             }
             _ => return None,

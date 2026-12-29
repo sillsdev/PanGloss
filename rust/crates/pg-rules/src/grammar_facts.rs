@@ -627,21 +627,22 @@ pub(crate) fn nodes_seg_bounds(
         let (lo, hi) = match node {
             PatternNode::Context(ctx) => {
                 // `SegmentNaturalClass` can list `CharDefKind::Boundary` (`membership.rs:31`); drop its lower bound to 0 when it does or is empty.
-                let seg_only = g
-                    .natural_classes
-                    .get(ctx.nat_class.0 as usize)
-                    .is_some_and(|nc| match &nc.kind {
-                        NaturalClassKind::Feature(_) => true,
-                        NaturalClassKind::Segments(ids) => {
-                            !ids.is_empty()
-                                && g.char_tables.get(table.0 as usize).is_some_and(|t| {
-                                    ids.iter().all(|id| {
-                                        (id.0 as usize) < t.len()
-                                            && t.get(*id).kind() == CharDefKind::Segment
+                let seg_only =
+                    g.natural_classes
+                        .get(ctx.nat_class.0 as usize)
+                        .is_some_and(|nc| match &nc.kind {
+                            NaturalClassKind::Feature(_)
+                            | NaturalClassKind::SharedFeatures { .. } => true,
+                            NaturalClassKind::Segments(ids) => {
+                                !ids.is_empty()
+                                    && g.char_tables.get(table.0 as usize).is_some_and(|t| {
+                                        ids.iter().all(|id| {
+                                            (id.0 as usize) < t.len()
+                                                && t.get(*id).kind() == CharDefKind::Segment
+                                        })
                                     })
-                                })
-                        }
-                    });
+                            }
+                        });
                 if seg_only {
                     (1u64, Some(1u64))
                 } else {

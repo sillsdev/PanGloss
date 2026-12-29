@@ -368,9 +368,9 @@ fn parse_is_clitic_rule(rule: &Node) -> Result<Option<bool>, GrammarError> {
 }
 
 // Entry point.
-
+mod listed_classes;
 mod skip_warnings;
-pub use skip_warnings::char_def_skip_warnings;
+pub use skip_warnings::{char_def_skip_warnings, widened_class_warnings};
 
 /// Load a full HermitCrab XML grammar into the frozen `Grammar` runtime tables.
 ///
@@ -520,7 +520,7 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
                     });
                     continue;
                 }
-                NaturalClassKind::Segments(segs)
+                listed_classes::kind(nc, segs, &chardef_index, &phon)
             }
             _ => continue,
         };

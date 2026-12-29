@@ -1767,3 +1767,26 @@ fn a_cased_run_with_tight_query_caps_answers_every_row() {
     assert_eq!(rows[0]["affected"], "undecided");
     assert_eq!(rows[2]["affected"], "undecided");
 }
+
+/// The screen must not refuse a word because a sound is missing from a listed class whose features it has (#1895).
+#[test]
+fn the_screen_keeps_words_spelled_with_an_unlisted_sound_of_a_featured_class() {
+    let xml = include_str!("../../../pg-parse/tests/data/class-union.xml");
+    let session = ScreenSession::build(Arc::new(grammar(xml)));
+    assert!(session.refusal().is_none(), "{:?}", session.refusal());
+    let mut rows = Vec::new();
+    session
+        .run(
+            &words(&["angon", "ango", "ongon"]),
+            &[],
+            1,
+            None,
+            |_| false,
+            |row| {
+                rows.push(row.outcome);
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(rows, [Verdict::Yes, Verdict::Yes, Verdict::Yes]);
+}

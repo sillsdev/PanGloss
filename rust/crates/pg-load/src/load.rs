@@ -131,6 +131,7 @@ fn load_hc_xml_since(xml: &str, started: web_time::Instant) -> Result<Loaded, Lo
     })?;
     let mut diagnostics = pg_grammar::char_def_skip_warnings(&grammar);
     diagnostics.extend(unsupported_rule_warnings(&grammar));
+    diagnostics.extend(pg_grammar::widened_class_warnings(&grammar));
     Ok(Loaded {
         grammar: Arc::new(grammar),
         diagnostics,
@@ -332,6 +333,7 @@ fn compile(
     )?;
     let mut diagnostics = output.warnings;
     diagnostics.extend(unsupported_rule_warnings(&output.grammar));
+    diagnostics.extend(pg_grammar::widened_class_warnings(&output.grammar));
     Ok(Loaded {
         grammar: Arc::new(output.grammar),
         diagnostics,
