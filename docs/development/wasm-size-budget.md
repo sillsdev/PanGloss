@@ -6,6 +6,10 @@ Why `-O1`: measured on brotli size, `-Oz` shrinks raw bytes 7% but grows the com
 
 Locally (from `rust/`, with `wasm-bindgen`, `wasm-opt` and `node` on PATH): `bash tools/wasm-size-budget.sh check`.
 
+## No snapshot compiler
+
+No browser call takes a FieldWorks project or snapshot, so `wasm-size-budget.sh` also fails when cargo's wasm, read before `wasm-bindgen` removes the function names, links `pg_grammar::compile::pipeline` (#1905). `pg-service` reaches HermitCrab XML through `pg_load::load_hc_xml`; `pg_load::load` takes every source kind, so calling it links the compiler.
+
 ## Raising the budget on purpose
 
 1. Run `bash tools/wasm-size-budget.sh write` from `rust/`. It stores the current brotli size plus 2% in `rust/tools/wasm-size-budget.json`, along with `measuredBrotliBytes`.

@@ -1,0 +1,1 @@
+- The browser build is about 230 KB smaller compressed (about 1.2 MB raw): it no longer carries the FieldWorks snapshot compiler, which no browser call can reach. No export changes (#1905)
