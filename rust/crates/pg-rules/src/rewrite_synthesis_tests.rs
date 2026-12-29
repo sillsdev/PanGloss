@@ -429,6 +429,7 @@ fn bound_alpha_subsumes_in_synthesis_and_overlaps_in_analysis_in_both_walks() {
                     vec![BindingTask::Node(&constraint)],
                     0,
                     binding.clone(),
+                    &mut Some,
                 );
                 assert_eq!(
                     result.is_some(),

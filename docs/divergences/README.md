@@ -21,7 +21,7 @@ defect. A row is confirmed when a `sillsdev/machine` issue names the defect and 
 suite's `status.yaml` carries a `reference-defect` row for the word. Every such difference is a
 **temporary** entry here (status "remove when machine#N lands and the oracle pin moves"), its fixture
 pins the intended answer, and the harness grades those words against the intended answer instead of
-`hc.dll`'s row. Entries 132, 137, 138, 139, 141, 142, 144 and 146 are of this kind.
+`hc.dll`'s row. Entries 132, 137, 138, 139, 141, 142, 144, 146 and 150 are of this kind.
 
 ## What counts as an entry
 

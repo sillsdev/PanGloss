@@ -629,8 +629,16 @@ pub(crate) fn independent_env_ok(
         } else {
             &segs[boundary..]
         };
-        match_binding_environment(g, compiled, nodes, input, reverse, &Bindings::default())
-            .is_some()
+        match_binding_environment(
+            g,
+            compiled,
+            nodes,
+            input,
+            reverse,
+            &Bindings::default(),
+            &mut Some,
+        )
+        .is_some()
     } else if reverse {
         left_env_ok(env, segs, boundary)
     } else {

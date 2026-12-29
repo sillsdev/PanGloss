@@ -104,22 +104,52 @@ pub(super) fn resolve_bindings(
     let target = |k: usize| &ms.nodes[target_nodes[k]];
     let mut bindings = bind_target_nodes(g, target, lhs_vars, synthesis, reverse_target)?;
 
+    let right_side = |bindings: Bindings| match right {
+        Some(env) => match (&env.binding_nodes, right_match) {
+            (Some(nodes), _) => {
+                match_binding_environment(g, env, nodes, &segs[e..], false, &bindings, &mut Some)
+            }
+            (None, Some(matches)) => {
+                bind_environment(g, ms, node_of, env, matches, (e, false), &bindings)
+            }
+            (None, None) => Some(bindings),
+        },
+        None => Some(bindings),
+    };
     if let Some(env) = left {
         if let Some(nodes) = &env.binding_nodes {
-            bindings = match_binding_environment(g, env, nodes, &segs[..s], true, &bindings)?;
+            return left_then(g, env, nodes, &segs[..s], &bindings, right_side);
         } else if let Some(matches) = left_match {
             bindings = bind_environment(g, ms, node_of, env, matches, (0, true), &bindings)?;
         }
     }
-    if let Some(env) = right {
-        if let Some(nodes) = &env.binding_nodes {
-            bindings = match_binding_environment(g, env, nodes, &segs[e..], false, &bindings)?;
-        } else if let Some(matches) = right_match {
-            bindings = bind_environment(g, ms, node_of, env, matches, (e, false), &bindings)?;
-        }
-    }
+    right_side(bindings)
+}
 
-    Some(bindings)
+/// The left environment's binding walk, then the remainder of the subrule match. Synthesis takes the first binding; analysis tries the next distinct one when the remainder rejects it (sillsdev/machine#745).
+fn left_then(
+    g: &Grammar,
+    env: &EnvFst,
+    nodes: &[AgreementNode],
+    segs: &[Segment],
+    bindings: &Bindings,
+    rest: impl Fn(Bindings) -> Option<Bindings>,
+) -> Option<Bindings> {
+    if env.synthesis {
+        return match_binding_environment(g, env, nodes, segs, true, bindings, &mut Some)
+            .and_then(rest);
+    }
+    let mut rejected: Vec<Bindings> = Vec::new();
+    match_binding_environment(g, env, nodes, segs, true, bindings, &mut |found| {
+        if rejected.contains(&found) {
+            return None;
+        }
+        let accepted = rest(found.clone());
+        if accepted.is_none() {
+            rejected.push(found);
+        }
+        accepted
+    })
 }
 
 pub(super) fn environment_bindings(
@@ -129,23 +159,25 @@ pub(super) fn environment_bindings(
     e: usize,
     left: &Option<EnvFst>,
     right: &Option<EnvFst>,
-    mut bindings: Bindings,
+    bindings: Bindings,
 ) -> Option<Bindings> {
+    let right_side = |bindings: Bindings| match right {
+        Some(env) => match &env.binding_nodes {
+            Some(nodes) => {
+                match_binding_environment(g, env, nodes, &segs[e..], false, &bindings, &mut Some)
+            }
+            None => right_env_ok(right, segs, e).then_some(bindings),
+        },
+        None => Some(bindings),
+    };
     if let Some(env) = left {
         if let Some(nodes) = &env.binding_nodes {
-            bindings = match_binding_environment(g, env, nodes, &segs[..s], true, &bindings)?;
+            return left_then(g, env, nodes, &segs[..s], &bindings, right_side);
         } else if !left_env_ok(left, segs, s) {
             return None;
         }
     }
-    if let Some(env) = right {
-        if let Some(nodes) = &env.binding_nodes {
-            bindings = match_binding_environment(g, env, nodes, &segs[e..], false, &bindings)?;
-        } else if !right_env_ok(right, segs, e) {
-            return None;
-        }
-    }
-    Some(bindings)
+    right_side(bindings)
 }
 
 /// The alpha-variable bindings with which `env` matches all of `span` and nothing else, found by the walk a rule's environment runs; `None` when no assignment of the variables lets it. A pattern with no variables binds nothing and matches when its constraints hold. The span's own anchors are the caller's concern.
@@ -165,6 +197,7 @@ pub(crate) fn bind_exact_span(g: &Grammar, env: &EnvFst, span: &[Segment]) -> Op
         tasks,
         0,
         Bindings::default(),
+        &mut Some,
     )
     .map(|(_, bindings)| bindings)
 }
@@ -280,6 +313,7 @@ pub(super) fn match_binding_environment(
     segs: &[Segment],
     reverse: bool,
     bindings: &Bindings,
+    accept: Accept<'_, '_>,
 ) -> Option<Bindings> {
     let defaulted = env_input(env, segs);
     let input: Vec<&Segment> = if reverse {
@@ -315,9 +349,13 @@ pub(super) fn match_binding_environment(
         tasks,
         0,
         bindings.clone(),
+        accept,
     )
     .map(|(_, bindings)| bindings)
 }
+
+/// The rest of a match after an environment walk reaches its end: the bindings it keeps, or `None` to make the walk go on to its next way through.
+pub(super) type Accept<'a, 'f> = &'a mut (dyn FnMut(Bindings) -> Option<Bindings> + 'f);
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn walk_binding_environment<'a>(
@@ -330,13 +368,16 @@ pub(super) fn walk_binding_environment<'a>(
     mut tasks: Vec<BindingTask<'a>>,
     pos: usize,
     bindings: Bindings,
+    accept: Accept<'_, '_>,
 ) -> Option<(usize, Bindings)> {
     if !pg_fst::work::consume() {
         return None;
     }
     let Some(task) = tasks.pop() else {
-        return (!anchored || input[pos..].iter().all(|segment| segment.optional))
-            .then_some((pos, bindings));
+        if anchored && !input[pos..].iter().all(|segment| segment.optional) {
+            return None;
+        }
+        return accept(bindings).map(|kept| (pos, kept));
     };
     match task {
         BindingTask::Node(
@@ -377,6 +418,7 @@ pub(super) fn walk_binding_environment<'a>(
                         tasks.clone(),
                         candidate + 1,
                         next,
+                        accept,
                     ) {
                         if found.0 == furthest {
                             return Some(found);
@@ -412,6 +454,7 @@ pub(super) fn walk_binding_environment<'a>(
                     next,
                     pos,
                     bindings.clone(),
+                    accept,
                 ) {
                     if found.0 == furthest {
                         return Some(found);
@@ -430,7 +473,7 @@ pub(super) fn walk_binding_environment<'a>(
         BindingTask::Node(AgreementNode::Group(children)) => {
             push_binding_nodes(&mut tasks, children, reverse);
             walk_binding_environment(
-                g, input, reverse, anchored, furthest, synthesis, tasks, pos, bindings,
+                g, input, reverse, anchored, furthest, synthesis, tasks, pos, bindings, accept,
             )
         }
         BindingTask::Node(AgreementNode::Repeat { min, max, children }) => {
@@ -442,7 +485,7 @@ pub(super) fn walk_binding_environment<'a>(
                 stalled: false,
             });
             walk_binding_environment(
-                g, input, reverse, anchored, furthest, synthesis, tasks, pos, bindings,
+                g, input, reverse, anchored, furthest, synthesis, tasks, pos, bindings, accept,
             )
         }
         BindingTask::Repeat {
@@ -473,6 +516,7 @@ pub(super) fn walk_binding_environment<'a>(
                     next,
                     pos,
                     bindings.clone(),
+                    accept,
                 ) {
                     if found.0 == furthest {
                         return Some(found);
@@ -482,7 +526,7 @@ pub(super) fn walk_binding_environment<'a>(
             }
             if count >= min {
                 if let Some(found) = walk_binding_environment(
-                    g, input, reverse, anchored, furthest, synthesis, tasks, pos, bindings,
+                    g, input, reverse, anchored, furthest, synthesis, tasks, pos, bindings, accept,
                 ) {
                     if found.0 == furthest {
                         return Some(found);
@@ -513,7 +557,7 @@ pub(super) fn walk_binding_environment<'a>(
                 stalled: previous == pos,
             });
             walk_binding_environment(
-                g, input, reverse, anchored, furthest, synthesis, tasks, pos, bindings,
+                g, input, reverse, anchored, furthest, synthesis, tasks, pos, bindings, accept,
             )
         }
     }
