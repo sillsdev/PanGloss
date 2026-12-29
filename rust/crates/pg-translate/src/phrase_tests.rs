@@ -233,6 +233,37 @@ fn a_noun_plural_asks_the_exceptions_before_the_look_of_the_word() {
     assert_eq!(say(HeadKind::Noun, "plank", &["PL", "POSS"]), "planks'");
 }
 
+#[test]
+fn an_object_follows_the_head_word_of_its_verb() {
+    let cases = [
+        ("see", "I see them"),
+        ("put to bed", "I put them to bed"),
+        ("bring up", "I bring them up"),
+        ("cause trouble", "I cause them trouble"),
+        ("look at", "I look at them"),
+        ("take care of", "I take care of them"),
+        ("move in", "I move in them"),
+        ("call on", "I call on them"),
+        ("watch over", "I watch over them"),
+        ("tuck in (at night)", "I tuck in them (at night)"),
+        ("put to bed (at night)", "I put them to bed (at night)"),
+        ("be angry with", "I am angry with them"),
+    ];
+    for (gloss, text) in cases {
+        assert_eq!(verb(gloss, &["1SG", "3PL.O"]), text, "{gloss}");
+    }
+    assert_eq!(verb("be big", &["1SG", "3PL.O"]), "?");
+    assert_eq!(
+        verb("put to bed", &["3PL", "REFL"]),
+        "they put themselves to bed"
+    );
+    assert_eq!(
+        verb("look at", &["2SG", "1SG.OBJ", "Q"]),
+        "do you look at me?"
+    );
+    assert_eq!(verb("bring up", &["IMP", "1SG.OBJ"]), "bring me up");
+}
+
 /// Every slot with every value it can hold.
 fn all_values() -> Vec<(usize, u8)> {
     let mut all = Vec::new();

@@ -121,10 +121,39 @@ fn be(form: Option<Form>, who: Who) -> &'static str {
     }
 }
 
+/// A gloss ending in one of these takes its object after it: "look at me".
+const PREPOSITIONS: &[&str] = &[
+    "about", "after", "against", "around", "at", "by", "for", "from", "in", "into", "like", "of",
+    "on", "onto", "over", "to", "toward", "towards", "upon", "with", "without",
+];
+
+/// A gloss without the parentheses it ends in, and those.
+fn without_note(gloss: &str) -> (&str, &str) {
+    match gloss.rfind(" (") {
+        Some(at) if gloss.ends_with(')') => (&gloss[..at], &gloss[at + 1..]),
+        _ => (gloss, ""),
+    }
+}
+
+/// How many words of a verb gloss come up to its head, the word that takes the ending.
+fn head_end(gloss: &str) -> usize {
+    let head = lookup_keys(gloss, HeadKind::Verb).pop();
+    let at = gloss
+        .split(' ')
+        .position(|word| Some(word) == head.as_deref());
+    at.map_or(1, |at| at + 1)
+}
+
 /// The verbs of a phrase from the first to the gloss, each in the form the one before it asks for.
 fn verb(meaning: &mut Meaning, gloss: &str, exceptions: &Exceptions) -> String {
+    let (gloss, note) = without_note(gloss);
     let (head, rest) = gloss.split_once(' ').unwrap_or((gloss, ""));
     let is_be = head == "be";
+    let prepositional = gloss
+        .rsplit_once(' ')
+        .is_some_and(|(_, last)| PREPOSITIONS.contains(&last));
+    // "be angry me" is no English; "be angry with me" is.
+    let takes_object = !is_be || prepositional;
     let mood = meaning.take(slot::MOOD);
     let imperative = mood == m::IMPERATIVE;
     let infinitive = mood == m::INFINITIVE;
@@ -192,12 +221,12 @@ fn verb(meaning: &mut Meaning, gloss: &str, exceptions: &Exceptions) -> String {
 
     let whom_person = meaning.get(slot::WHOM + slot::PERSON) != 0;
     let passive_says = !is_be && !whom_person && !habitual && !imperative && !infinitive;
-    let reflexive_says = !is_be && !whom_person && (named || infinitive);
+    let reflexive_says = takes_object && !whom_person && (named || infinitive);
     let voice = meaning.take_if(slot::VOICE, |voice| match voice {
         m::PASSIVE => passive_says,
         _ => reflexive_says,
     });
-    let whom = if is_be || voice != 0 {
+    let whom = if !takes_object || voice != 0 {
         Who::default()
     } else {
         who(meaning, slot::WHOM)
@@ -275,6 +304,9 @@ fn verb(meaning: &mut Meaning, gloss: &str, exceptions: &Exceptions) -> String {
     } else if imperative && negative {
         words.push("do".to_string());
     }
+    // An object stands after the head word, so what follows the head waits for it.
+    let has_object = voice == m::REFLEXIVE || whom.person != 0;
+    let mut tail = String::new();
     if is_be {
         words.push(match form {
             // Without a subject a verb is bare, `be` too.
@@ -283,10 +315,16 @@ fn verb(meaning: &mut Meaning, gloss: &str, exceptions: &Exceptions) -> String {
         });
         words.push(rest.to_string());
     } else {
-        words.push(match form {
+        let mut verb = match form {
             Some(form) => inflect(gloss, form, HeadKind::Verb, exceptions),
             None => gloss.to_string(),
-        });
+        };
+        if has_object && !prepositional {
+            if let Some((at, _)) = verb.match_indices(' ').nth(head_end(gloss) - 1) {
+                tail = verb.split_off(at).split_off(1);
+            }
+        }
+        words.push(verb);
     }
 
     let mut out = String::new();
@@ -333,6 +371,8 @@ fn verb(meaning: &mut Meaning, gloss: &str, exceptions: &Exceptions) -> String {
     if whom.person != 0 {
         push_who(&mut out, whom, Case::Object);
     }
+    push(&mut out, &tail);
+    push(&mut out, note);
     if question {
         out.push('?');
     }
