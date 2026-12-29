@@ -28,7 +28,7 @@ pub struct FeatureSystems {
     pub morphosyntactic: FeatureSystem,
 }
 
-/// One the two independent feature systems a project declares (`featureSystems.phonological`
+/// One of the two independent feature systems a project declares (`featureSystems.phonological`
 /// / `featureSystems.morphosyntactic`). ← `FsFeatureSystem` (`LangProject.PhFeatureSystemOA` /
 /// `MsFeatureSystemOA`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

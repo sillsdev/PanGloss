@@ -350,7 +350,7 @@ impl SemOp {
 pub enum SemOpSource {
     /// FieldWorks `CatalogSourceId` and/or `FsFeatStruc` features.
     FwCatalogId,
-    /// FieldWorks `MoInflAffixSlot` hint.
+    /// Reserved (append-only) for FieldWorks `MoInflAffixSlot` role inference.
     FwSlot,
     /// Shipped POS-aware GOLD / UniMorph / Leipzig fallback table.
     StdTag,

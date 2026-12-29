@@ -115,120 +115,12 @@ pub struct Dropped {
     pub why: DropReason,
 }
 
-/// Per-piece provenance disposition reported in `explain` mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(rename = "TranslationPieceOutcome"))]
-#[serde(rename_all = "kebab-case")]
-pub enum PieceOutcome {
-    Said,
-    CoveredByEntry,
-    TransparentConcord,
-    Dropped,
-    NotSaid,
-}
-
-/// Detailed provenance for one piece of a reading, present only in `explain` mode.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(rename = "TranslationExplainPiece"))]
-#[serde(rename_all = "camelCase")]
-pub struct ExplainPiece {
-    pub piece: usize,
-    pub entry: String,
-    pub msa: String,
-    pub outcome: PieceOutcome,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sem_op_source: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub drop_reason: Option<DropReason>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub not_said_why: Option<Why>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error_reason: Option<ErrorReason>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub covered_by_entry: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-}
-
-/// Category of tie recorded in `explain` mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(rename = "TranslationTieKind"))]
-#[serde(rename_all = "kebab-case")]
-pub enum TieKind {
-    ComplexForm,
-    SlotConflict,
-    AmbiguousTag,
-    AffixOrder,
-}
-
-/// A named tie between competing entries, pieces, or `SemOp` alternatives.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(rename = "TranslationExplainTie"))]
-#[serde(rename_all = "camelCase")]
-pub struct ExplainTie {
-    pub kind: TieKind,
-    pub items: Vec<String>,
-    pub reason: String,
-}
-
-/// Full per-reading provenance emitted when `translation: "explain"` is requested.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(rename = "TranslationReadingExplain"))]
-#[serde(rename_all = "camelCase")]
-pub struct ReadingExplain {
-    pub pieces: Vec<ExplainPiece>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ties: Vec<ExplainTie>,
-}
-
-/// Native/CLI-only IR record for one piece of a reading (0 bytes in `pg-wasm`).
 #[cfg(not(target_family = "wasm"))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(rename = "TranslationIrPiece"))]
-#[serde(rename_all = "camelCase")]
-pub struct IrPiece {
-    pub piece: usize,
-    pub entry: String,
-    pub msa: String,
-    pub kind: &'static str,
-    #[cfg_attr(feature = "schema", schemars(schema_with = "sem_ops_schema"))]
-    pub sem_ops: Vec<SemOp>,
-    pub source: &'static str,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub ambiguous: bool,
-}
-
-#[cfg(all(feature = "schema", not(target_family = "wasm")))]
-fn sem_ops_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    schemars::json_schema!({
-        "type": "array",
-        "items": {"type": "object"}
-    })
-}
-
-/// Native/CLI-only gloss-independent IR entry for one reading (0 bytes in `pg-wasm`).
+use crate::provenance::{build_ir_readings, ir_piece_from_lexicon, kind_str, IrWay};
+use crate::provenance::{sem_source_str, warning_to_error};
+pub use crate::provenance::{ExplainPiece, ExplainTie, PieceOutcome, ReadingExplain, TieKind};
 #[cfg(not(target_family = "wasm"))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(rename = "TranslationIrReading"))]
-#[serde(rename_all = "camelCase")]
-pub struct IrReading {
-    pub reading_id: String,
-    pub source: Source,
-    pub analyses: Vec<usize>,
-    pub is_uncertain: bool,
-    pub n_unmapped_tags: usize,
-    pub n_slot_conflicts: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub complex_form_id: Option<String>,
-    pub pieces: Vec<IrPiece>,
-}
+pub use crate::provenance::{IrPiece, IrReading};
 
 /// What one analysis of a row leaves in doubt or out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -300,27 +192,17 @@ pub struct Translation {
     pub ir_readings: Vec<IrReading>,
 }
 
-/// Fewest units, entry order (which is entry id order: the catalog keeps no other), sense, analysis.
-type Rank = (usize, String, usize, usize);
-
 /// One way to one text.
-struct Way {
-    text: String,
-    source: Source,
-    senses: Vec<String>,
-    marks: Marks,
-    explain: Option<ReadingExplain>,
-    #[cfg(not(target_family = "wasm"))]
-    ir: Option<IrWay>,
-}
+pub(crate) type Rank = (usize, String, usize, usize);
 
-#[cfg(not(target_family = "wasm"))]
-#[derive(Clone)]
-struct IrWay {
-    n_unmapped_tags: usize,
-    n_slot_conflicts: usize,
-    complex_form_id: Option<String>,
-    pieces: Vec<IrPiece>,
+pub(crate) struct Way {
+    pub text: String,
+    pub source: Source,
+    pub senses: Vec<String>,
+    pub marks: Marks,
+    pub explain: Option<ReadingExplain>,
+    #[cfg(not(target_family = "wasm"))]
+    pub ir: Option<IrWay>,
 }
 
 /// The readings of one word, given the pieces of each of its analyses.
@@ -344,6 +226,13 @@ pub fn translate_with_mode(
     ways.sort_by(|a, b| a.0.cmp(&b.0));
     let stems: Vec<_> = analyses.iter().map(|a| stems_of(lexicon, a)).collect();
     let left_out = leave_out(&mut ways, &stems);
+    // In `Ir` mode, group by structural IR identity so distinct empty-gloss analyses never collide on English text.
+    #[cfg(not(target_family = "wasm"))]
+    let ir_readings = if mode == TranslateMode::Ir {
+        build_ir_readings(&ways)
+    } else {
+        Vec::new()
+    };
     let mut rows: Vec<Vec<Way>> = Vec::new();
     for (_, way) in ways {
         match rows.iter_mut().find(|row| row[0].text == way.text) {
@@ -353,41 +242,12 @@ pub fn translate_with_mode(
     }
     let truncated = rows.len() > MAX_READINGS;
     let kept: Vec<Vec<Way>> = rows.into_iter().take(MAX_READINGS).collect();
-    #[cfg(not(target_family = "wasm"))]
-    let ir_readings = if mode == TranslateMode::Ir {
-        kept.iter()
-            .enumerate()
-            .map(|(idx, group)| ir_reading(idx, group))
-            .collect()
-    } else {
-        Vec::new()
-    };
     Translation {
         readings: kept.into_iter().map(row).collect(),
         left_out,
         truncated,
         #[cfg(not(target_family = "wasm"))]
         ir_readings,
-    }
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn ir_reading(idx: usize, ways: &[Way]) -> IrReading {
-    let first = &ways[0];
-    let mut analyses = Vec::new();
-    for way in ways {
-        insert_new(&mut analyses, way.marks.analysis);
-    }
-    let ir = first.ir.as_ref();
-    IrReading {
-        reading_id: format!("r{idx}"),
-        source: first.source,
-        analyses,
-        is_uncertain: ways.iter().any(|w| !w.marks.uncertain.is_empty()),
-        n_unmapped_tags: ir.map_or(0, |x| x.n_unmapped_tags),
-        n_slot_conflicts: ir.map_or(0, |x| x.n_slot_conflicts),
-        complex_form_id: ir.and_then(|x| x.complex_form_id.clone()),
-        pieces: ir.map_or_else(Vec::new, |x| x.pieces.clone()),
     }
 }
 
@@ -518,35 +378,6 @@ fn added_labels<'a>(piece: &'a Piece, sense: Option<&Sense>) -> Option<&'a str> 
             .filter(|rest| rest.ends_with('.'))
     })?;
     Some(rest.trim_matches('.')).filter(|rest| !rest.is_empty())
-}
-
-fn sem_source_str(source: SemOpSource) -> &'static str {
-    match source {
-        SemOpSource::FwCatalogId => "fw-catalog-id",
-        SemOpSource::FwSlot => "fw-slot",
-        SemOpSource::StdTag => "std-tag",
-        SemOpSource::OverrideMap => "override-map",
-        SemOpSource::Unmapped => "unmapped",
-    }
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn kind_str(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Stem => "stem",
-        Kind::Derivational => "derivational",
-        Kind::Inflectional => "inflectional",
-        Kind::Unclassified => "unclassified",
-    }
-}
-
-fn warning_to_error(code: Option<SemWarningCode>) -> ErrorReason {
-    match code {
-        Some(SemWarningCode::MissingFwGloss) => ErrorReason::MissingFwGloss,
-        Some(SemWarningCode::AmbiguousTag) => ErrorReason::AmbiguousTag,
-        Some(SemWarningCode::UnsupportedDerivation) => ErrorReason::UnsupportedDerivation,
-        _ => ErrorReason::UnmappedTag,
-    }
 }
 
 #[derive(Clone)]
@@ -737,15 +568,21 @@ fn eval_from_sem_ops(
     }
     let ambiguous = sem.ambiguous || sem.alternatives.len() > 1;
     let mut choices = Vec::new();
+    let mut first_err: Option<ErrorReason> = None;
     for alt in &sem.alternatives {
         let conv = crate::sem_op_map::from_sem_ops(alt, pos, piece_kind);
         if !conv.unsupported_ops.is_empty() {
-            return PieceEval::Missing(
-                Why::NotComposed,
-                ErrorReason::UnsupportedDerivation,
-                Some(sem.source),
-                None,
-            );
+            let is_deriv = matches!(piece_kind, Kind::Derivational | Kind::Unclassified)
+                || conv
+                    .unsupported_ops
+                    .iter()
+                    .any(|op| matches!(op, pg_grammar_model::sem_op::SemOp::Deriv { .. }));
+            first_err.get_or_insert(if is_deriv {
+                ErrorReason::UnsupportedDerivation
+            } else {
+                ErrorReason::UnmappedTag
+            });
+            continue;
         }
         choices.push(ResolvedPiece {
             fills: conv.meaning.filled(),
@@ -757,6 +594,14 @@ fn eval_from_sem_ops(
             ops: alt.clone(),
             ambiguous,
         });
+    }
+    if choices.is_empty() {
+        return PieceEval::Missing(
+            Why::NotComposed,
+            first_err.unwrap_or(ErrorReason::UnmappedTag),
+            Some(sem.source),
+            None,
+        );
     }
     PieceEval::Choices(choices)
 }
@@ -1027,22 +872,6 @@ fn around_variants(
     states
 }
 
-#[cfg(not(target_family = "wasm"))]
-fn ir_piece_from_lexicon(lexicon: &Lexicon, piece: &Piece) -> IrPiece {
-    let sem = lexicon.msa_sem_ops(&piece.msa);
-    IrPiece {
-        piece: piece.place,
-        entry: piece.entry.clone(),
-        msa: piece.msa.clone(),
-        kind: kind_str(piece.kind),
-        sem_ops: sem
-            .and_then(|s| s.alternatives.first().cloned())
-            .unwrap_or_default(),
-        source: sem.map_or("unmapped", |s| sem_source_str(s.source)),
-        ambiguous: sem.is_some_and(|s| s.ambiguous),
-    }
-}
-
 fn missing(piece: &Piece, why: Why) -> NotSaid {
     NotSaid {
         piece: piece.place,
@@ -1239,6 +1068,8 @@ fn literal(
         #[cfg(not(target_family = "wasm"))]
         let mut ir_pieces = Vec::new();
         let mut n_unmapped_tags = 0usize;
+        let mut n_slot_conflicts = 0usize;
+        let mut lit_meaning = Meaning::default();
         let mut doubts = doubts.clone();
 
         for (i, piece) in order.iter().enumerate() {
@@ -1321,25 +1152,77 @@ fn literal(
                         }
                     }
                     Some(sem) => {
-                        if sem.ambiguous {
-                            insert_new(&mut doubts, Uncertain::Ambiguous);
-                            if mode == TranslateMode::Explain {
-                                ties.push(ExplainTie {
-                                    kind: TieKind::AmbiguousTag,
-                                    items: vec![
-                                        format!("piece:{}", piece.place),
-                                        piece.msa.clone(),
-                                    ],
-                                    reason: format!(
-                                        "label has {} candidate SemOp readings",
-                                        sem.alternatives.len()
-                                    ),
-                                });
+                        let mut supported_conv = None;
+                        let mut has_deriv_op = false;
+                        for alt in &sem.alternatives {
+                            let conv = crate::sem_op_map::from_sem_ops(alt, head_pos, piece.kind);
+                            if conv.unsupported_ops.is_empty() {
+                                supported_conv = Some(conv);
+                                break;
+                            }
+                            has_deriv_op |= conv.unsupported_ops.iter().any(|op| {
+                                matches!(op, pg_grammar_model::sem_op::SemOp::Deriv { .. })
+                            });
+                        }
+                        match supported_conv {
+                            Some(conv) => {
+                                let prev_tie = lit_meaning.tie();
+                                lit_meaning.add(&conv.meaning);
+                                if conv.slot_conflict || (lit_meaning.tie() && !prev_tie) {
+                                    n_slot_conflicts += 1;
+                                }
+                                if sem.ambiguous {
+                                    insert_new(&mut doubts, Uncertain::Ambiguous);
+                                    if mode == TranslateMode::Explain {
+                                        ties.push(ExplainTie {
+                                            kind: TieKind::AmbiguousTag,
+                                            items: vec![
+                                                format!("piece:{}", piece.place),
+                                                piece.msa.clone(),
+                                            ],
+                                            reason: format!(
+                                                "label has {} candidate SemOp readings",
+                                                sem.alternatives.len()
+                                            ),
+                                        });
+                                    }
+                                }
+                            }
+                            None => {
+                                let err_reason = if has_deriv_op {
+                                    ErrorReason::UnsupportedDerivation
+                                } else {
+                                    ErrorReason::UnmappedTag
+                                };
+                                not_said.push(missing(piece, Why::NotComposed));
+                                n_unmapped_tags += 1;
+                                piece_unmapped = true;
+                                if mode == TranslateMode::Explain {
+                                    explain_pieces.push(ExplainPiece {
+                                        piece: piece.place,
+                                        entry: piece.entry.clone(),
+                                        msa: piece.msa.clone(),
+                                        outcome: PieceOutcome::NotSaid,
+                                        sem_op_source: Some(sem_source_str(sem.source).to_string()),
+                                        drop_reason: None,
+                                        not_said_why: Some(Why::NotComposed),
+                                        error_reason: Some(err_reason),
+                                        covered_by_entry: None,
+                                        note: None,
+                                    });
+                                }
                             }
                         }
                     }
-                    None => {
-                        if gloss.is_some_and(|g| Meaning::of_pos(g, head_pos).is_none()) {
+                    None => match gloss.and_then(|g| Meaning::of_pos(g, head_pos)) {
+                        Some(m) => {
+                            let prev_tie = lit_meaning.tie();
+                            lit_meaning.add(&m);
+                            if m.tie() || (lit_meaning.tie() && !prev_tie) {
+                                n_slot_conflicts += 1;
+                            }
+                        }
+                        None if gloss.is_some() => {
                             not_said.push(missing(piece, Why::UnknownLabel));
                             n_unmapped_tags += 1;
                             piece_unmapped = true;
@@ -1358,7 +1241,8 @@ fn literal(
                                 });
                             }
                         }
-                    }
+                        None => {}
+                    },
                 }
             }
             if piece_unmapped {
@@ -1433,7 +1317,7 @@ fn literal(
         #[cfg(not(target_family = "wasm"))]
         let ir = (mode == TranslateMode::Ir).then_some(IrWay {
             n_unmapped_tags,
-            n_slot_conflicts: 0,
+            n_slot_conflicts,
             complex_form_id: cover.entry.map(str::to_string),
             pieces: ir_pieces,
         });

@@ -1,8 +1,13 @@
 use super::*;
 use pg_grammar_model::catalog::{CatalogEntry, CatalogMsa};
+use pg_grammar_model::sem_op::{
+    SemAspect, SemCase, SemDerivOp, SemMood, SemNumber, SemOp, SemOpSource, SemPerson, SemRole,
+    SemTense, SemVoiceFocus, SemWarningCode, IR_SCHEMA_VERSION,
+};
 use pg_snapshot::{
-    AffixSlot, FeatureStructure, FeatureSystems, FeatureValue, LexEntry, MorphType, Morphology,
-    PartOfSpeech, Project, Sense, WsForm,
+    AffixSlot, ClosedFeature, ComplexFeature, FeatureStructure, FeatureStructureType,
+    FeatureSystems, FeatureValue, FeatureValueKind, FeatureValueSymbol, LexEntry, MorphType,
+    Morphology, PartOfSpeech, Project, Sense, WsForm,
 };
 
 fn ws(form: &str) -> Vec<WsForm> {
@@ -641,6 +646,221 @@ fn untagged_morphotactic_features_do_not_warn() {
         cat.msa_sem_ops("m1").unwrap().alternatives[0],
         vec![SemOp::Tense {
             value: SemTense::Past
+        }]
+    );
+}
+
+#[test]
+fn fw_object_and_possessor_containers_do_not_duplicate_unroled_gloss_tags() {
+    let mut snap = minimal_snapshot_with_pos(Some("Verb"), "Verb");
+    let ms = &mut snap.feature_systems.morphosyntactic;
+    ms.complex_features = vec![
+        ComplexFeature {
+            guid: "c-obj".into(),
+            name: "obj".into(),
+            abbreviation: "o".into(),
+            catalog_source_id: Some("cObjAgr".into()),
+            gloss_abbreviation: String::new(),
+            feature_type: None,
+        },
+        ComplexFeature {
+            guid: "c-poss".into(),
+            name: "poss".into(),
+            abbreviation: "p".into(),
+            catalog_source_id: Some("cPossessorAgr".into()),
+            gloss_abbreviation: String::new(),
+            feature_type: None,
+        },
+    ];
+    ms.closed_features = vec![
+        ClosedFeature {
+            guid: "f-pers".into(),
+            name: "person".into(),
+            abbreviation: "pers".into(),
+            catalog_source_id: Some("fPers".into()),
+            gloss_abbreviation: String::new(),
+            values: vec![
+                FeatureValueSymbol {
+                    guid: "v-1".into(),
+                    name: "1".into(),
+                    abbreviation: "1".into(),
+                    catalog_source_id: Some("v1".into()),
+                    gloss_abbreviation: String::new(),
+                },
+                FeatureValueSymbol {
+                    guid: "v-3".into(),
+                    name: "3".into(),
+                    abbreviation: "3".into(),
+                    catalog_source_id: Some("v3".into()),
+                    gloss_abbreviation: String::new(),
+                },
+            ],
+        },
+        ClosedFeature {
+            guid: "f-num".into(),
+            name: "number".into(),
+            abbreviation: "num".into(),
+            catalog_source_id: Some("fNum".into()),
+            gloss_abbreviation: String::new(),
+            values: vec![
+                FeatureValueSymbol {
+                    guid: "v-sg".into(),
+                    name: "sg".into(),
+                    abbreviation: "sg".into(),
+                    catalog_source_id: Some("vSg".into()),
+                    gloss_abbreviation: String::new(),
+                },
+                FeatureValueSymbol {
+                    guid: "v-pl".into(),
+                    name: "pl".into(),
+                    abbreviation: "pl".into(),
+                    catalog_source_id: Some("vPl".into()),
+                    gloss_abbreviation: String::new(),
+                },
+            ],
+        },
+    ];
+    let obj_fs = FeatureStructure {
+        values: vec![FeatureValue {
+            feature: "c-obj".into(),
+            value: FeatureValueKind::Complex {
+                value: FeatureStructure {
+                    values: vec![
+                        FeatureValue {
+                            feature: "f-pers".into(),
+                            value: FeatureValueKind::Closed {
+                                value: "v-3".into(),
+                            },
+                        },
+                        FeatureValue {
+                            feature: "f-num".into(),
+                            value: FeatureValueKind::Closed {
+                                value: "v-pl".into(),
+                            },
+                        },
+                    ],
+                },
+            },
+        }],
+    };
+    let poss_fs = FeatureStructure {
+        values: vec![FeatureValue {
+            feature: "c-poss".into(),
+            value: FeatureValueKind::Complex {
+                value: FeatureStructure {
+                    values: vec![
+                        FeatureValue {
+                            feature: "f-pers".into(),
+                            value: FeatureValueKind::Closed {
+                                value: "v-1".into(),
+                            },
+                        },
+                        FeatureValue {
+                            feature: "f-num".into(),
+                            value: FeatureValueKind::Closed {
+                                value: "v-sg".into(),
+                            },
+                        },
+                    ],
+                },
+            },
+        }],
+    };
+    snap.lexicon
+        .entries
+        .push(infl_entry("e-obj", "m-obj", "3PL.PST", Some(obj_fs)));
+    snap.lexicon
+        .entries
+        .push(infl_entry("e-poss", "m-poss", "1SG", Some(poss_fs)));
+    let mut cat = make_catalog(&snap);
+    compile_catalog_semantics(&snap, &mut cat, Some("en"));
+
+    assert_eq!(
+        cat.msa_sem_ops("m-obj").unwrap().alternatives[0],
+        vec![
+            SemOp::Person {
+                role: SemRole::Whom,
+                value: SemPerson::Third
+            },
+            SemOp::Number {
+                role: SemRole::Whom,
+                value: SemNumber::Plural
+            },
+            SemOp::Tense {
+                value: SemTense::Past
+            },
+        ]
+    );
+    assert_eq!(
+        cat.msa_sem_ops("m-poss").unwrap().alternatives[0],
+        vec![
+            SemOp::Person {
+                role: SemRole::Owner,
+                value: SemPerson::First
+            },
+            SemOp::Number {
+                role: SemRole::Owner,
+                value: SemNumber::Singular
+            },
+        ]
+    );
+}
+
+#[test]
+fn role_plus_modifier_tags_without_person_resolve_cleanly() {
+    let mut snap = minimal_snapshot_with_pos(Some("Noun"), "Noun");
+    for (i, label) in ["SBJ.SG", "OBJ.PL", "POSS.SG"].iter().enumerate() {
+        snap.lexicon
+            .entries
+            .push(infl_entry(&format!("e{i}"), &format!("m{i}"), label, None));
+    }
+    let mut cat = make_catalog(&snap);
+    compile_catalog_semantics(&snap, &mut cat, Some("en"));
+    assert!(cat.sem_compile_warnings.is_empty());
+    assert_eq!(
+        cat.msa_sem_ops("m0").unwrap().alternatives[0],
+        vec![SemOp::Number {
+            role: SemRole::Who,
+            value: SemNumber::Singular
+        }]
+    );
+    assert_eq!(
+        cat.msa_sem_ops("m1").unwrap().alternatives[0],
+        vec![SemOp::Number {
+            role: SemRole::Whom,
+            value: SemNumber::Plural
+        }]
+    );
+    assert_eq!(
+        cat.msa_sem_ops("m2").unwrap().alternatives[0],
+        vec![SemOp::Number {
+            role: SemRole::Owner,
+            value: SemNumber::Singular
+        }]
+    );
+}
+
+#[test]
+fn override_map_supersedes_shipped_std_tag_table() {
+    let mut snap = minimal_snapshot_with_pos(Some("Verb"), "Verb");
+    snap.lexicon
+        .entries
+        .push(infl_entry("e1", "m1", "PST", None));
+    let mut overrides = LabelOverrideMap::new();
+    overrides.insert(
+        "PST".into(),
+        vec![vec![SemOp::Aspect {
+            value: SemAspect::Perfect,
+        }]],
+    );
+    let mut cat = make_catalog(&snap);
+    compile_catalog_semantics_with_overrides(&snap, &mut cat, Some("en"), &overrides);
+    let sem = cat.msa_sem_ops("m1").unwrap();
+    assert_eq!(sem.source, SemOpSource::OverrideMap);
+    assert_eq!(
+        sem.alternatives[0],
+        vec![SemOp::Aspect {
+            value: SemAspect::Perfect
         }]
     );
 }

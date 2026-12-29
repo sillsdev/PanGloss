@@ -178,9 +178,6 @@ pub(crate) fn from_sem_ops(ops: &[SemOp], pos: Option<Pos>, kind: Kind) -> SemOp
                 | SemCase::Ergative
                 | SemCase::Absolutive
                 | SemCase::Vocative => {
-                    if pos == Some(Pos::Noun) {
-                        meaning.set_slot(slot::NOUN_MARK, 1);
-                    }
                     transparent_concord = true;
                 }
                 _ => unsupported_ops.push(op),

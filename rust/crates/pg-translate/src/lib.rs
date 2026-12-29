@@ -7,6 +7,7 @@ pub mod gloss;
 mod lexicon;
 mod matching;
 mod meaning;
+mod provenance;
 mod readings;
 mod sem_op_map;
 mod sorted;
