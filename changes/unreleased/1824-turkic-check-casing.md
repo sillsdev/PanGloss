@@ -1,1 +1,0 @@
-- With a Turkish or Azerbaijani grammar or dictionary, `check`, `parse` and `screen` follow the language's casing without a text policy: `İ` is the capital of `i` and `I` of `ı`, so a wrong `I` is no longer accepted as `i` (#1824).

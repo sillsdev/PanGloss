@@ -1,1 +1,0 @@
-- `suggest` answers misspelled Turkish and Azerbaijani words that start with `İ`, offers `İ` words for a wrong `I`, and a cost table for such a grammar writes `İ` as `i` (#1824).
