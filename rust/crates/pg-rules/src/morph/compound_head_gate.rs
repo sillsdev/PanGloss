@@ -135,7 +135,9 @@ fn compound_keeps(
     }
     // Applied once, the gated rule never meets its own output as a head.
     let once = gated && rule.max_apps <= 1;
-    if once || rule.subrules.iter().all(head_first) {
+    if once
+        || rule.subrules.iter().all(head_first)
+        {
         return Some(None);
     }
     // An affixed left member is tested after its affixes, which can change both kinds of feature.

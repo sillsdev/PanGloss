@@ -772,8 +772,15 @@ fn the_gated_rule_applied_twice_can_start_its_head_with_its_own_left_member() {
 #[test]
 fn head_last_rules_that_restrict_the_left_member_leave_the_gate_on() {
     let rules = head_last("C", LEFT_L) + &head_last("D", LEFT_L);
-    let g = Arc::new(of_rules("mD mC", &rules, &(left("MO", "mo") + &entry("KI", "ki"))));
-    let (on, off) = (config(true).build(g.clone()), config(false).build(g.clone()));
+    let g = Arc::new(of_rules(
+        "mD mC",
+        &rules,
+        &(left("MO", "mo") + &entry("KI", "ki")),
+    ));
+    let (on, off) = (
+        config(true).build(g.clone()),
+        config(false).build(g.clone()),
+    );
     let (on, off) = (steps(&on, "mokiki"), steps(&off, "mokiki"));
     assert!(on < off, "{on} on, {off} off");
     keeps(
@@ -801,8 +808,7 @@ fn left_rule(parts: &[&str], output: &str) -> String {
 
 #[test]
 fn material_put_before_the_left_member_keeps_the_split() {
-    let output = insert("n")
-        + r#"<CopyFromInput index="n0D" /><CopyFromInput index="hD" />"#;
+    let output = insert("n") + r#"<CopyFromInput index="n0D" /><CopyFromInput index="hD" />"#;
     let rules = head_last("C", "") + &left_rule(&[ANY], &output);
     keeps(of_rules("mD mC", &rules, &left("MO", "mo")), &["banmodu"]);
 }
@@ -823,7 +829,10 @@ fn an_affixed_left_member_keeps_the_split() {
     );
     let flags = format!(r#"deriveBeforeCompounding="true" {LEFT_L}"#);
     let rules = gives_l + &head_last("C", "") + &head_last("D", &flags);
-    keeps(of_rules("mS mD mC", &rules, &entry("MO", "mo")), &["bamosdu"]);
+    keeps(
+        of_rules("mS mD mC", &rules, &entry("MO", "mo")),
+        &["bamosdu"],
+    );
 }
 
 /// The left member is an entry of an earlier stratum, and so is the rule that puts it there.
@@ -849,6 +858,49 @@ fn a_supplied_root_can_be_the_left_member_that_starts_the_head() {
     let g = Arc::new(of_rules("mD mC", &rules, &left("MO", "mo")));
     let root = SuppliedRoot {
         mpr: g.entries[2].mpr.clone(),
+        ..added(&g, "zu", false)
+    };
+    let overlay = Arc::new(SuppliedRootOverlay::build(&g, vec![root]).expect("overlay"));
+    let [on, off] =
+        [true, false].map(|gate| config(gate).build_with_overlay(g.clone(), overlay.clone()));
+    let want = readings(&off.parse_word("bazudu"));
+    assert!(!want.is_empty());
+    assert_eq!(readings(&on.parse_word("bazudu")), want);
+}
+
+/// A rule `D` with one subrule that writes its head first and one that writes it last.
+#[test]
+fn a_rule_with_a_head_first_and_a_head_last_subrule_asks_for_its_left_member() {
+    let first = compound(
+        "D",
+        "",
+        &format!(r#"headProdRestrictionsMprFeatures="mH" {LEFT_L}"#),
+    );
+    let last = head_last("D", LEFT_L);
+    let from = last.find("<CompoundingSubrule>").expect("a subrule");
+    let to = last.find("</CompoundingSubrules>").expect("its end");
+    let both = first.replace(
+        "</CompoundingSubrules>",
+        &format!("{}</CompoundingSubrules>", &last[from..to]),
+    );
+    // The head-first subrule takes only `ki` as its non-head, so it leaves `mo` to the other.
+    let both = both.replacen(
+        &format!(r#"<PhoneticSequence id="nD">{ANY}</PhoneticSequence>"#),
+        &format!(r#"<PhoneticSequence id="nD">{}</PhoneticSequence>"#, lit("ki")),
+        1,
+    );
+    let rules = head_last("C", "") + &both;
+    let entries = left("MO", "mo") + &left("KI", "ki");
+    keeps(of_rules("mD mC", &rules, &entries), &["bamodu", "baduki"]);
+}
+
+#[test]
+fn a_supplied_root_admitted_only_by_its_part_of_speech_can_be_the_left_member() {
+    let rules = head_last("C", "") + &head_last("D", r#"nonHeadPartsOfSpeech="posQ""#);
+    let of_q = entry("MO", "mo").replace(r#"partOfSpeech="posN""#, r#"partOfSpeech="posQ""#);
+    let g = Arc::new(of_rules("mD mC", &rules, &of_q));
+    let root = SuppliedRoot {
+        syn_fs: g.fs_interner.get(g.entries[2].syn_fs).clone(),
         ..added(&g, "zu", false)
     };
     let overlay = Arc::new(SuppliedRootOverlay::build(&g, vec![root]).expect("overlay"));

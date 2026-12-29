@@ -3,8 +3,7 @@
 use pg_featstruct::{flat_unifiable, FeatureStruct};
 use pg_fst::Segment;
 use pg_grammar_model::model::{
-    MprSet,
-    CompoundingRuleDef, Grammar, LexEntryDef, MRuleId, MorphRuleDef, StratumId, TableId,
+    CompoundingRuleDef, Grammar, LexEntryDef, MRuleId, MorphRuleDef, MprSet, StratumId, TableId,
 };
 
 use super::analysis_affix::build_analysis_lhs_for;

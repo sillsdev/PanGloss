@@ -1,8 +1,8 @@
 use crate::root_trie::TrieEdit;
-use pg_rules::morph::compound_head_gate::EdgeRoots;
 use pg_featstruct::{flat_unifiable, FeatureStruct};
 use pg_grammar_model::chardef::CharDefId;
 use pg_grammar_model::model::{Grammar, MprSet, StratumId, TableId};
+use pg_rules::morph::compound_head_gate::EdgeRoots;
 use pg_rules::shape_feat::segment_with_features;
 use pg_rules::word::{SuppliedAuthorityData, SuppliedRootData};
 use pg_shape::{NodeKind, Shape, NO_CHAR_DEF};
