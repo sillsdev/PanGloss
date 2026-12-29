@@ -6,11 +6,12 @@ use super::mut_shape::{node_full_lanes, segment_class_members, MutNode};
 use super::prule_cache::SubruleCache;
 use super::suffix_order::{Bits, SuffixOrder};
 use crate::cache::{owning_table_for_prule, PruleCacheEntry};
+use crate::grammar_facts::GrammarFacts;
 use pg_grammar_model::chardef::{CharDefId, CharDefKind, CharDefTable};
 use pg_grammar_model::model::{
-    AffixAllomorphDef, CompoundingSubruleDef, Grammar, MorphRuleDef, OutputAction, PRuleId,
-    PartRef, Pattern, PatternNode, PhonRuleDef, RewriteRuleDef, RewriteSubruleDef, SegmentedText,
-    TableId,
+    AffixAllomorphDef, CompoundingSubruleDef, Grammar, MRuleId, MorphRuleDef, OutputAction,
+    PRuleId, PartRef, Pattern, PatternNode, PhonRuleDef, RewriteRuleDef, RewriteSubruleDef,
+    SegmentedText, TableId,
 };
 use pg_shape::{CdBits, NodeKind};
 use rustc_hash::FxHashMap as HashMap;
@@ -208,7 +209,11 @@ impl DeletionTailReport {
 }
 
 /// Gives every one-segment deletion that can be tested its tail test, or none of them where the condition for the whole grammar fails, and says which.
-pub(crate) fn install(g: &Grammar, prules: &mut [PruleCacheEntry]) -> DeletionTailReport {
+pub(crate) fn install(
+    g: &Grammar,
+    prules: &mut [PruleCacheEntry],
+    grammar_facts: &GrammarFacts,
+) -> DeletionTailReport {
     let mut report = DeletionTailReport::default();
     let run: Vec<usize> = (0..g.prules.len())
         .filter(|&i| {
@@ -237,7 +242,7 @@ pub(crate) fn install(g: &Grammar, prules: &mut [PruleCacheEntry]) -> DeletionTa
         report.switch_off(refused);
         return report;
     }
-    let facts = TailFacts::of(g);
+    let facts = TailFacts::of(g, grammar_facts);
     for i in run {
         let PhonRuleDef::Rewrite(rule) = &g.prules[i] else {
             continue;
@@ -297,8 +302,8 @@ pub(crate) struct TailFacts {
 }
 
 impl TailFacts {
-    pub(crate) fn of(g: &Grammar) -> Result<TailFacts, TailOff> {
-        if g.strata.windows(2).any(|w| w[0].table != w[1].table) {
+    pub(crate) fn of(g: &Grammar, grammar_facts: &GrammarFacts) -> Result<TailFacts, TailOff> {
+        if !grammar_facts.same_stratum_table() {
             return Err(TailOff::NotFollowed);
         }
         let mut free = CdBits::empty();
@@ -327,7 +332,11 @@ impl TailFacts {
                     continue;
                 }
             };
-            for a in allomorphs {
+            let afs = grammar_facts.rule_affixes(MRuleId(i as u32));
+            for (a, af) in allomorphs.iter().zip(afs) {
+                if !af.is_ordered {
+                    return Err(TailOff::NotFollowed);
+                }
                 let (before, after) = edges(a).ok_or(TailOff::NotFollowed)?;
                 before.into_iter().for_each(|cd| free.insert(cd));
                 if after.is_empty() {

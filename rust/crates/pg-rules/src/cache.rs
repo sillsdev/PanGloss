@@ -260,13 +260,13 @@ impl RuleCache {
                 }
             })
             .collect();
-        let deletion_tails = rewrite::deletion_tail::install(g, &mut prules);
         let allomorphs = g
             .allomorph_owners
             .iter()
             .map(|owner| build_allomorph_cache(g, owner))
             .collect::<Vec<_>>();
         let facts = crate::grammar_facts::GrammarFacts::build(g, &allomorphs);
+        let deletion_tails = rewrite::deletion_tail::install(g, &mut prules, &facts);
         let compounds = g
             .mrules
             .iter()
