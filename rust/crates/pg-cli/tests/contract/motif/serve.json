@@ -656,7 +656,46 @@
               "string"
             ],
             "configHash": "string",
-            "diagnostics": [],
+            "diagnostics": [
+              {
+                "blocks_fst": "boolean",
+                "code": "string",
+                "description": "string",
+                "explanation": "string",
+                "fieldworks_places": [
+                  {
+                    "field": "string",
+                    "tool": "string"
+                  }
+                ],
+                "fst_reason": "null",
+                "group_name": "string",
+                "guidance": "string",
+                "help_body": "string",
+                "help_path": "string",
+                "level": "string",
+                "origin": "string",
+                "scope": "string",
+                "subjects": [
+                  {
+                    "field": "null",
+                    "fieldworks": {
+                      "guid": "null",
+                      "reason": "string",
+                      "status": "string"
+                    },
+                    "guid": "null",
+                    "internal_id": "null",
+                    "kind": "string",
+                    "source_class": "null",
+                    "status": "string",
+                    "subtitle": "null",
+                    "title": "string"
+                  }
+                ],
+                "title": "string"
+              }
+            ],
             "engine": {
               "build": "string",
               "version": "string"
