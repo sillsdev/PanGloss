@@ -9,8 +9,7 @@ use super::{shape_iterative_flags, shape_search_segments, RootAllomorphTrie};
 pub(super) const ELIGIBLE_HERE: u8 = 1;
 pub(super) const ELIGIBLE_BELOW: u8 = 2;
 
-/// Per trie node of one stratum, for one compounding rule's non-head requirement: whether an eligible
-/// allomorph accepts there, and whether one accepts there or anywhere below.
+/// Per-node eligibility bits for a compounding rule's non-head requirement (at this node, and at or below).
 #[derive(Debug)]
 pub struct EligibleNodes {
     /// Bit 0: an eligible accept at this node. Bit 1: an eligible accept at this node or below.
@@ -70,9 +69,7 @@ impl RootAllomorphTrie {
         EligibleNodes { bits }
     }
 
-    /// Walks `shape`'s segments left to right through the trie exactly as `search` does without
-    /// requiring the whole shape to be consumed. Element `k` (`0..=segments`) says whether an
-    /// eligible allomorph accepts after `k` segments; `None` means the work budget ran out.
+    /// Prefix-length eligibility of `shape` without end-anchoring; element `k` covers `k` segments (`None` if budget ran out).
     pub fn eligible_prefix_ends(
         &self,
         grammar: &Grammar,
@@ -167,8 +164,7 @@ impl RootAllomorphTrie {
         Some(found)
     }
 
-    /// The `wanted` kinds of roots that start at segment `start` of `shape`, indexed by where they
-    /// end (counting from the shape's first segment; 0 before `start`).
+    /// `wanted` root kinds starting at segment `start` of `shape`, indexed by end offset from segment 0.
     pub fn root_ends(
         &self,
         grammar: &Grammar,

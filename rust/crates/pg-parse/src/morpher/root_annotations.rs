@@ -1,7 +1,4 @@
-//! The unified, byte-capped store for a parser's root-trie annotation tables: `HeadGate`,
-//! `RequiredRootGate`, `non_head_eligible`, and `affixed_non_head_kinds`. All four tables share
-//! one load-time byte ceiling (`MAX_BYTES`), and any entry that does not fit is omitted so callers
-//! fall back to the unannotated search.
+//! Unified store capping `HeadGate`, `RequiredRootGate`, `non_head_eligible`, and `affixed_non_head_kinds` under `MAX_BYTES` with unannotated fallback.
 
 use std::collections::HashMap;
 

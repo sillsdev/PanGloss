@@ -42,8 +42,7 @@ thread_local! {
     static IDENTITY_REFUSALS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// Trie edges a query node's char-def set refused that its features alone would have taken (on a featured grammar: edges outside a pinned deletion copy's pin, counted when skipped), on this thread since the last call; resets the count.
-/// Counts actual trie searches: cache hits do not traverse edges or increment this diagnostic.
+/// Trie edges refused by a query node's char-def set (or pin on a featured grammar) since the last call, resetting the count.
 pub fn take_identity_refusals() -> u64 {
     IDENTITY_REFUSALS.with(|c| c.replace(0))
 }
@@ -154,10 +153,7 @@ impl RootAllomorphTrie {
         true
     }
 
-    /// Walks `prefix` forward from the trie root (exact segment match, honoring phonological
-    /// closure and `flat_unifiable`) and collects up to `limit` distinct `(allomorph, entry)` pairs
-    /// from the reached subtrees for which `accept` returns `true`.
-    /// Returns `(matches, complete)` where `complete` is `false` when `limit` or work budget stopped collection.
+    /// Walks `prefix` forward collecting up to `limit` matching subtree pairs; second element is `false` if truncated or exhausted.
     pub fn subtree_at_prefix(
         &self,
         grammar: &Grammar,
@@ -232,9 +228,7 @@ impl RootAllomorphTrie {
         (out, complete)
     }
 
-    /// Walks `prefix` forward allowing up to 1 Damerau-Levenshtein edit (substitution, insertion,
-    /// deletion, adjacent transposition). Exact (`edits == 0`) matches are always emitted ahead of
-    /// `edits == 1` matches, and full-prefix subtrees ahead of shorter intermediate accepts.
+    /// Walks `prefix` allowing up to 1 Damerau-Levenshtein edit, emitting exact matches and full-prefix subtrees first.
     pub fn subtree_at_prefix_fuzzy(
         &self,
         grammar: &Grammar,
@@ -417,8 +411,7 @@ impl RootAllomorphTrie {
         (out, true)
     }
 
-    /// Search an input shape for matching root allomorphs, anchored at both start and end
-    /// (`RootAllomorphTrie.cs:74`), returning distinct `(allomorph, owning entry)` pairs.
+    /// Anchored start-to-end root-allomorph search (`RootAllomorphTrie.cs:74`), returning distinct `(allomorph, entry)` pairs.
     pub fn search(&self, grammar: &Grammar, shape: &Shape) -> Vec<(AllomorphId, LexEntryId)> {
         let table_ref = &grammar.char_tables[self.table.0 as usize];
         let segs = shape_search_segments(shape, table_ref, self.feat_width);
@@ -554,9 +547,7 @@ impl RootAllomorphTrie {
     }
 }
 
-/// A lazy left-anchored walk of one shape from segment `start` through the trie, stepped only as far as a caller asks.
-/// After segments `start..k` its active list, accepts, and charged work match `search` on a verbatim copy of that slice,
-/// except it does not increment the diagnostic `IDENTITY_REFUSALS` counter.
+/// Lazy left-anchored walk of `shape` from `start`, matching `search` on `start..k` without bumping `IDENTITY_REFUSALS`.
 pub struct PrefixRootWalk<'t> {
     trie: &'t RootAllomorphTrie,
     closure: Option<&'t [CdBits]>,
@@ -604,8 +595,7 @@ impl PrefixRootWalks<'_> {
 }
 
 impl PrefixRootWalk<'_> {
-    /// Returns the distinct roots in `search` order after segments `start..end`, plus the work
-    /// `search` charges. Returns an empty slice before `start`, past the shape, or past a dead end.
+    /// Distinct roots and charged work after segments `start..end`; empty out of bounds or past a dead end.
     pub fn roots_and_work_at(
         &mut self,
         end: usize,
