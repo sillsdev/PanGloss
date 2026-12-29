@@ -87,13 +87,9 @@ pub(super) fn runs(
 }
 
 #[cfg(test)]
-#[path = "../../tests/common/mod.rs"]
-mod test_common;
-
-#[cfg(test)]
 mod tests {
-    use super::test_common as common;
     use super::*;
+    use crate::integration::common;
     use pg_grammar_model::model::{NatClassId, PatternNode, SimpleContext};
 
     fn ctx() -> PatternNode {
