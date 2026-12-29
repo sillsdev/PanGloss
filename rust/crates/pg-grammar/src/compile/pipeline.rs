@@ -629,7 +629,10 @@ fn build_lexicon_catalog(
         );
     }
 
+    #[cfg(not(target_family = "wasm"))]
     let word_forms = super::word_forms::catalog_word_forms(&entries);
+    #[cfg(target_family = "wasm")]
+    let word_forms = None;
     CatalogLexicon {
         default_analysis_ws: default_analysis_ws.map(str::to_string),
         default_vernacular_ws: default_vernacular_ws.map(str::to_string),

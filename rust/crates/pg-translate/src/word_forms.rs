@@ -5,6 +5,8 @@
 
 use pg_grammar_model::catalog::CatalogWordForms;
 
+use crate::sorted::insert_by;
+
 /// A form of an English word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Form {
@@ -50,9 +52,12 @@ pub struct Exceptions {
 
 impl Exceptions {
     /// Rows of word, form and value; a word is in lower case.
-    pub fn new(mut rows: Vec<(String, Form, String)>) -> Self {
-        rows.sort_unstable();
-        Self { rows }
+    pub fn new(rows: Vec<(String, Form, String)>) -> Self {
+        let mut sorted = Vec::new();
+        for row in rows {
+            insert_by(&mut sorted, row, |a, b| a.cmp(b));
+        }
+        Self { rows: sorted }
     }
 
     /// The English rows that a lexicon catalog stores. A word added to the lexicon at run time has

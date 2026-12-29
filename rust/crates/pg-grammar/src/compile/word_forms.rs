@@ -7,11 +7,8 @@ use pg_translate::word_forms::{lookup_keys, HeadKind};
 
 use crate::catalog::{CatalogEntry, CatalogMsaKind, CatalogWordForms};
 
-/// Left out of wasm to keep it small; `tools/wasm-package.sh` fails a wasm that holds it.
-#[cfg(not(target_family = "wasm"))]
+/// Made by `data/word-forms/make_word_forms_en.py`.
 const TABLE: &str = include_str!("../../data/word-forms/word-forms-en-merged.tsv");
-#[cfg(target_family = "wasm")]
-const TABLE: &str = "";
 
 /// What follows `marker` on the first header line that has it.
 fn header<'a>(table: &'a str, marker: &str) -> &'a str {
