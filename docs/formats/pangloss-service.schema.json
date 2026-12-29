@@ -713,6 +713,105 @@
       ],
       "type": "object"
     },
+    "ArgSlot": {
+      "description": "Argument slot holding a pronoun bundle or an embedded `MeaningNode`.",
+      "oneOf": [
+        {
+          "properties": {
+            "slot": {
+              "const": "pron",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/PersonSpec"
+            }
+          },
+          "required": [
+            "slot",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "slot": {
+              "const": "node",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/MeaningNode"
+            }
+          },
+          "required": [
+            "slot",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Arguments": {
+      "description": "Clause participant frame (Bybee's outer agreement layer).",
+      "properties": {
+        "abs": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ArgSlot"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actor": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ArgSlot"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "erg": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ArgSlot"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Ergative/absolutive slots retained unmapped until alignment realization is added."
+        },
+        "inverse": {
+          "description": "Direct/inverse flip: when true, realization swaps `actor` and `patient` roles.",
+          "type": "boolean"
+        },
+        "patient": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ArgSlot"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recipient": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ArgSlot"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Recipient / benefactive (used by `APPL` and ditransitive verbs)."
+        }
+      },
+      "type": "object"
+    },
     "AuthoredRef": {
       "additionalProperties": false,
       "properties": {
@@ -726,6 +825,51 @@
       "required": [
         "id",
         "label"
+      ],
+      "type": "object"
+    },
+    "BuildConflict": {
+      "description": "Named conflict fulfilling ADR 0034 (\"both are named\").",
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/ConflictKind"
+        },
+        "layerPath": {
+          "description": "Layer path, e.g. `\"root\"`, `\"inner\"`, `\"wrap[0].inner\"`.",
+          "type": "string"
+        },
+        "msaA": {
+          "type": "string"
+        },
+        "msaB": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pieceA": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pieceB": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "layerPath",
+        "pieceA",
+        "msaA",
+        "detail"
       ],
       "type": "object"
     },
@@ -1867,6 +2011,43 @@
       ],
       "type": "object"
     },
+    "ClauseNode": {
+      "description": "Finite or non-finite verbal/copular clause node.",
+      "properties": {
+        "args": {
+          "$ref": "#/definitions/Arguments"
+        },
+        "looseClusivity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "looseNumber": {
+          "description": "Number attached without a role letter (merged into `actor` when present, else imperative/loose).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pivot": {
+          "$ref": "#/definitions/Pivot"
+        },
+        "pred": {
+          "$ref": "#/definitions/Predicate"
+        },
+        "tam": {
+          "$ref": "#/definitions/TamPol"
+        }
+      },
+      "required": [
+        "pred",
+        "pivot",
+        "args",
+        "tam"
+      ],
+      "type": "object"
+    },
     "CompoundRuleEntry": {
       "description": "One compounding rule.",
       "properties": {
@@ -1928,6 +2109,34 @@
         "deriveBeforeCompounding"
       ],
       "type": "object"
+    },
+    "ConcordNote": {
+      "properties": {
+        "piece": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "ConflictKind": {
+      "enum": [
+        "slot-value-mismatch",
+        "ambiguous-role",
+        "category-mismatch",
+        "unsupported-op"
+      ],
+      "type": "string"
     },
     "ConstrainAnswer": {
       "description": "The answer to `constrain`.",
@@ -2266,6 +2475,20 @@
       ],
       "type": "object"
     },
+    "CoreMood": {
+      "description": "Core mood (distinct from outer `ModalOp` / `EvidOp` wrappers).",
+      "enum": [
+        "indicative",
+        "imperative",
+        "subjunctive",
+        "conditional",
+        "optative",
+        "jussive",
+        "irrealis",
+        "infinitive"
+      ],
+      "type": "string"
+    },
     "CostTableWire": {
       "additionalProperties": false,
       "description": "A `pangloss.costTable/1` document, as it arrives in a request's `costTable`.\n\nKeys are one grapheme (a base character and its combining marks; letters, apostrophes and tone letters included), NFC,\nlowercase, because the search runs on lowercased text. Turkish İ is written as its lowercase: `i` for a `tr` or `az` grammar (whose `I` is written `ı`), else `i` + U+0307. The typist's slip is described from the intended\ntext: `sub[intended][typed]`, `ins[typed]` (an extra grapheme), `del[intended]` (a missing one) and\n`trans[first intended][second intended]` (typed in the other order).",
@@ -2468,6 +2691,65 @@
       },
       "type": "object"
     },
+    "DerivationOp": {
+      "description": "Derivational category/meaning transforms on `NomHead`, `ModHead`, or `Predicate`.",
+      "oneOf": [
+        {
+          "enum": [
+            "caus",
+            "appl",
+            "pass",
+            "refl",
+            "recp",
+            "nmlz",
+            "agent-nmlz",
+            "instrument-nmlz",
+            "action-nmlz",
+            "place-nmlz",
+            "vblz",
+            "adjz",
+            "advz",
+            "relativizer",
+            "inf",
+            "ptcp",
+            "prs-ptcp",
+            "pst-ptcp",
+            "ger",
+            "dim",
+            "aug",
+            "ord",
+            "priv",
+            "assoc"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Category change known only from `MoDerivAffMsa.{from,to}_part_of_speech`.",
+          "properties": {
+            "pos-shift": {
+              "properties": {
+                "from": {
+                  "$ref": "#/definitions/PosCat"
+                },
+                "to": {
+                  "$ref": "#/definitions/PosCat"
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "pos-shift"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "DiagnosticForm": {
       "properties": {
         "id": {
@@ -2523,11 +2805,29 @@
       ],
       "type": "object"
     },
+    "DirOp": {
+      "enum": [
+        "ventive",
+        "itive",
+        "upward",
+        "downward"
+      ],
+      "type": "string"
+    },
     "Direction": {
       "description": "Script direction of a writing system.",
       "enum": [
         "ltr",
         "rtl"
+      ],
+      "type": "string"
+    },
+    "DiscourseOp": {
+      "enum": [
+        "emphatic",
+        "even",
+        "only",
+        "contrast"
       ],
       "type": "string"
     },
@@ -3286,6 +3586,22 @@
         }
       ]
     },
+    "EvidOp": {
+      "enum": [
+        "evidential",
+        "quotative",
+        "reportative",
+        "inferential",
+        "deductive",
+        "assumptive",
+        "visual",
+        "non-visual",
+        "auditory",
+        "sensory",
+        "mirative"
+      ],
+      "type": "string"
+    },
     "FacetCounts": {
       "description": "Cross-filter facet counts computed over matching rows before `limit` truncation.",
       "properties": {
@@ -3978,6 +4294,47 @@
       "required": [
         "language",
         "acceptedWords"
+      ],
+      "type": "object"
+    },
+    "LexHead": {
+      "description": "Gloss-independent lexical identity of a head morpheme or matched complex form.",
+      "properties": {
+        "complexFormId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entry": {
+          "type": "string"
+        },
+        "isProperName": {
+          "type": "boolean"
+        },
+        "msa": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rootKey": {
+          "description": "Present only for unparsed `#1879` `name: true` fallback or runtime-supplied stems.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "senseId": {
+          "description": "Opaque sense id (not gloss text), when resolved.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "entry"
       ],
       "type": "object"
     },
@@ -4750,6 +5107,173 @@
       ],
       "type": "string"
     },
+    "MeaningNode": {
+      "description": "Scoped, recursive, language-independent meaning tree grounded in Bybee's Relevance Hierarchy.",
+      "oneOf": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ClauseNode"
+            }
+          ],
+          "properties": {
+            "node": {
+              "const": "clause",
+              "type": "string"
+            }
+          },
+          "required": [
+            "node"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/NominalNode"
+            }
+          ],
+          "properties": {
+            "node": {
+              "const": "nominal",
+              "type": "string"
+            }
+          },
+          "required": [
+            "node"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ModifierNode"
+            }
+          ],
+          "properties": {
+            "node": {
+              "const": "modifier",
+              "type": "string"
+            }
+          },
+          "required": [
+            "node"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "inner": {
+              "$ref": "#/definitions/MeaningNode"
+            },
+            "node": {
+              "const": "wrap",
+              "type": "string"
+            },
+            "op": {
+              "$ref": "#/definitions/WrapOp"
+            },
+            "piece": {
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "node",
+            "op",
+            "inner"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ModHead": {
+      "description": "Head of a `ModifierNode` (adjectives, adverbs, participles, ordinals).",
+      "oneOf": [
+        {
+          "properties": {
+            "head": {
+              "$ref": "#/definitions/LexHead"
+            },
+            "kind": {
+              "const": "lex",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "head"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "inner": {
+              "$ref": "#/definitions/MeaningNode"
+            },
+            "kind": {
+              "const": "derived",
+              "type": "string"
+            },
+            "op": {
+              "$ref": "#/definitions/DerivationOp"
+            },
+            "piece": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "op",
+            "inner",
+            "piece"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ModalOp": {
+      "enum": [
+        "ability",
+        "potential",
+        "possibility",
+        "obligation",
+        "necessity",
+        "permission",
+        "prohibitive",
+        "volitive",
+        "dubitative",
+        "speculative"
+      ],
+      "type": "string"
+    },
+    "ModifierNode": {
+      "properties": {
+        "adverbial": {
+          "description": "True when the modifier functions adverbially (`V->Adv`, `Adj->Adv`, converbs).",
+          "type": "boolean"
+        },
+        "degree": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head": {
+          "$ref": "#/definitions/ModHead"
+        }
+      },
+      "required": [
+        "head"
+      ],
+      "type": "object"
+    },
     "MorphemeDisplayInfo": {
       "description": "Display metadata for a non-root morpheme key referenced in `parse.morphemes`.",
       "properties": {
@@ -5069,6 +5593,105 @@
         "rootRows",
         "parsedTypes",
         "changed"
+      ],
+      "type": "object"
+    },
+    "NomHead": {
+      "description": "Head of a `NominalNode`.",
+      "oneOf": [
+        {
+          "properties": {
+            "head": {
+              "$ref": "#/definitions/LexHead"
+            },
+            "kind": {
+              "const": "lex",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "head"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "inner": {
+              "$ref": "#/definitions/MeaningNode"
+            },
+            "kind": {
+              "const": "derived",
+              "type": "string"
+            },
+            "op": {
+              "$ref": "#/definitions/DerivationOp"
+            },
+            "piece": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "op",
+            "inner",
+            "piece"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "NominalNode": {
+      "description": "Nominal node (nouns, proper names, nominalizations, and relativized nominals).",
+      "properties": {
+        "cases": {
+          "description": "Stacked cases in inner-to-outer order (e.g. `[Locative, Ablative]`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "definiteness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head": {
+          "$ref": "#/definitions/NomHead"
+        },
+        "looseClusivity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "number": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ArgSlot"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Possessor (`ArgSlot` allows future whole-sentence NP possessors like \"the king's house\")."
+        },
+        "possessiveMark": {
+          "description": "Bare possessive marker without an overt possessor person.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "head"
       ],
       "type": "object"
     },
@@ -5868,6 +6491,59 @@
       ],
       "type": "string"
     },
+    "PersonSpec": {
+      "description": "Grammatical person/number/gender/clusivity bundle on an `ArgSlot`.",
+      "properties": {
+        "clusivity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gender": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "number": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "person": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "person"
+      ],
+      "type": "object"
+    },
+    "Pivot": {
+      "description": "Syntactic pivot / symmetrical voice selection.",
+      "enum": [
+        "actor",
+        "patient",
+        "passive",
+        "impersonal-passive",
+        "reflexive",
+        "reciprocal",
+        "antipassive",
+        "middle",
+        "locative",
+        "instrumental",
+        "benefactive",
+        "goal",
+        "circumstantial",
+        "stative"
+      ],
+      "type": "string"
+    },
     "PolicyCasePolicy": {
       "description": "Case handling policy declared in `[normalization]`.",
       "enum": [
@@ -5896,6 +6572,19 @@
       ],
       "type": "string"
     },
+    "PosCat": {
+      "description": "Normalized category read from `CatalogPos` (prefers `catalog_source_id`, then name/abbr).",
+      "enum": [
+        "verb",
+        "noun",
+        "proper-noun",
+        "adjective",
+        "adverb",
+        "numeral",
+        "other"
+      ],
+      "type": "string"
+    },
     "PosEntry": {
       "description": "Resolved part of speech for a `templates` query.",
       "properties": {
@@ -5920,6 +6609,98 @@
         "abbreviation"
       ],
       "type": "object"
+    },
+    "Predicate": {
+      "description": "Predicate core of a `ClauseNode`.",
+      "oneOf": [
+        {
+          "properties": {
+            "head": {
+              "$ref": "#/definitions/LexHead"
+            },
+            "kind": {
+              "const": "lex",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "head"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Copular predicate keeping `Nominal.owner` distinct from `ClauseNode.args.actor`.",
+          "properties": {
+            "inner": {
+              "$ref": "#/definitions/MeaningNode"
+            },
+            "kind": {
+              "const": "copula",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "inner"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Valence-wrapped predicate (supports Mirror-Principle inside-out nesting).",
+          "properties": {
+            "inner": {
+              "$ref": "#/definitions/Predicate"
+            },
+            "kind": {
+              "const": "valency",
+              "type": "string"
+            },
+            "op": {
+              "$ref": "#/definitions/ValencyOp"
+            },
+            "piece": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "op",
+            "inner",
+            "piece"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Derived verb predicate (`N->V`, `Adj->V`, or `PosShift`).",
+          "properties": {
+            "inner": {
+              "$ref": "#/definitions/MeaningNode"
+            },
+            "kind": {
+              "const": "derived",
+              "type": "string"
+            },
+            "op": {
+              "$ref": "#/definitions/DerivationOp"
+            },
+            "piece": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "op",
+            "inner",
+            "piece"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "PredictAffixMeta": {
       "description": "One affix morpheme metadata record aligned with `batch --analyses` `{ id, slot, side }`.",
@@ -6866,6 +7647,31 @@
       ],
       "type": "string"
     },
+    "RealizationTier": {
+      "description": "Three-tier realization classification.",
+      "oneOf": [
+        {
+          "const": "tier1-direct",
+          "description": "Core grammar rendered directly in natural English.",
+          "type": "string"
+        },
+        {
+          "const": "tier2-transparent",
+          "description": "Unmarked-in-English agreement/concord absorbed transparently (logged in `explain`).",
+          "type": "string"
+        },
+        {
+          "const": "tier2-annotated",
+          "description": "Outer semantic operator rendered with a short wrapper or bounded parenthetical.",
+          "type": "string"
+        },
+        {
+          "const": "tier3-fallback",
+          "description": "Unexpressed, unknown, conflicting, or unsupported construction -> honest `Literal` + `Uncertain`.",
+          "type": "string"
+        }
+      ]
+    },
     "Request": {
       "description": "One request: an `id` the answer echoes, then exactly one op with its own fields. An unknown field is a `bad_request`.",
       "oneOf": [
@@ -6936,6 +7742,11 @@
             "morphSpans": {
               "default": false,
               "description": "With `analyses`, add each reading's `morphSpans` (null where no sound span exists, with a typed reason per morph).",
+              "type": "boolean"
+            },
+            "name": {
+              "default": false,
+              "description": "With `analyses` and `translation`, return an unparsed word unchanged as a proper-name reading (`#1879`).",
               "type": "boolean"
             },
             "op": {
@@ -12222,6 +13033,40 @@
       ],
       "type": "object"
     },
+    "TamPol": {
+      "description": "Clause-level aspect/tense/core-mood/polarity/question (Bybee middle layers).",
+      "properties": {
+        "aspects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mood": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CoreMood"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "negated": {
+          "type": "boolean"
+        },
+        "question": {
+          "type": "boolean"
+        },
+        "tense": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "TemplateEntry": {
       "description": "One inflectional affix template.",
       "properties": {
@@ -13149,14 +13994,37 @@
           },
           "type": "array"
         },
+        "buildConflicts": {
+          "items": {
+            "$ref": "#/definitions/BuildConflict"
+          },
+          "type": "array"
+        },
         "complexFormId": {
           "type": [
             "string",
             "null"
           ]
         },
+        "concordAbsorbed": {
+          "items": {
+            "$ref": "#/definitions/ConcordNote"
+          },
+          "type": "array"
+        },
         "isUncertain": {
           "type": "boolean"
+        },
+        "meaningNode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MeaningNode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Gloss-independent scoped layer tree built from `pieces[].semOps`."
         },
         "nSlotConflicts": {
           "format": "uint",
@@ -13176,6 +14044,16 @@
         },
         "readingId": {
           "type": "string"
+        },
+        "realizationTier": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RealizationTier"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "source": {
           "$ref": "#/definitions/TranslationSource"
@@ -13427,6 +14305,11 @@
           "const": "literal",
           "description": "The pieces' glosses joined by hyphens.",
           "type": "string"
+        },
+        {
+          "const": "name",
+          "description": "An unparsed proper name supplied with `name: true`.",
+          "type": "string"
         }
       ]
     },
@@ -13521,6 +14404,17 @@
         "offset"
       ],
       "type": "object"
+    },
+    "ValencyOp": {
+      "description": "Valence-changing operations inside `Predicate::Valency` (innermost verbal layer).",
+      "enum": [
+        "causative",
+        "applicative",
+        "reciprocal",
+        "reflexive",
+        "passive"
+      ],
+      "type": "string"
     },
     "ValidationState": {
       "oneOf": [
@@ -13941,6 +14835,167 @@
         "incomplete"
       ],
       "type": "string"
+    },
+    "WrapOp": {
+      "description": "Outer semantic wrappers placed outside `Clause`, `Nominal`, or `Modifier`.",
+      "oneOf": [
+        {
+          "properties": {
+            "negated": {
+              "type": "boolean"
+            },
+            "op": {
+              "$ref": "#/definitions/ModalOp"
+            },
+            "wrap": {
+              "const": "modal",
+              "type": "string"
+            }
+          },
+          "required": [
+            "wrap",
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "$ref": "#/definitions/EvidOp"
+            },
+            "wrap": {
+              "const": "evidential",
+              "type": "string"
+            }
+          },
+          "required": [
+            "wrap",
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "link": {
+              "type": "string"
+            },
+            "wrap": {
+              "const": "clause-link",
+              "type": "string"
+            }
+          },
+          "required": [
+            "wrap",
+            "link"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "wrap": {
+              "const": "connegative",
+              "type": "string"
+            }
+          },
+          "required": [
+            "wrap"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "wrap": {
+              "const": "honorific",
+              "type": "string"
+            }
+          },
+          "required": [
+            "wrap"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "wrap": {
+              "const": "deictic",
+              "type": "string"
+            }
+          },
+          "required": [
+            "wrap"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "wrap": {
+              "const": "redup",
+              "type": "string"
+            }
+          },
+          "required": [
+            "wrap"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "wrap": {
+              "const": "pluractional",
+              "type": "string"
+            }
+          },
+          "required": [
+            "wrap"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "$ref": "#/definitions/DiscourseOp"
+            },
+            "wrap": {
+              "const": "discourse",
+              "type": "string"
+            }
+          },
+          "required": [
+            "wrap",
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "$ref": "#/definitions/DirOp"
+            },
+            "wrap": {
+              "const": "directional",
+              "type": "string"
+            }
+          },
+          "required": [
+            "wrap",
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Outer negation wrapping a modal (`not + modal`).",
+          "properties": {
+            "wrap": {
+              "const": "neg-outer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "wrap"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "WritingSystemEntry": {
       "description": "One writing system; `direction`, `defaultFont`, `exemplar`, `auxiliary` and `punctuation` are absent for a tag with no LDML (or absent LDML elements).",

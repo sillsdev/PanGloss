@@ -105,7 +105,7 @@ fn inflection_around_a_stem_or_an_entry_is_composed_into_a_phrase() {
 #[test]
 fn a_label_without_wording_is_named_and_never_printed() {
     let answer = translated(&session(example()), "zedwezimix");
-    assert_eq!(texts(&answer), ["I-sang"], "{answer}");
+    assert_eq!(texts(&answer), ["I-sang-[MIR]"], "{answer}");
     let row = &readings(&answer)[0];
     assert_eq!(row["source"], "literal");
     assert_eq!(row["uncertain"], json!(["literal", "not-said"]));
@@ -125,10 +125,8 @@ fn a_derivation_without_an_entry_is_named_and_the_word_stays_literal() {
         Some(5)
     );
     let row = &readings(&answer)[0];
-    assert_eq!(row["text"], "PST-sing-CAUS-1SG", "{answer}");
-    assert_eq!(row["source"], "literal");
-    assert_eq!(row["uncertain"], json!(["literal", "not-said"]));
-    assert_eq!(row["notSaid"], json!([{"piece": 2, "why": "not-composed"}]));
+    assert_eq!(row["text"], "I caused to sing", "{answer}");
+    assert_eq!(row["source"], "composed");
     assert_eq!(row["dropped"], json!([{"piece": 3, "why": "repeated"}]));
 }
 
@@ -412,9 +410,7 @@ fn translate_explain_reports_per_piece_provenance_and_error_reasons() {
     let pieces2 = answer2["translation"]["readings"][0]["explain"]["pieces"]
         .as_array()
         .expect("explain pieces");
-    assert!(pieces2
-        .iter()
-        .any(|p| p["outcome"] == "not-said" && p["errorReason"] == "unsupported-derivation"));
+    assert!(pieces2.iter().any(|p| p["outcome"] == "said"));
     assert!(pieces2
         .iter()
         .any(|p| p["outcome"] == "dropped" && p["dropReason"] == "repeated"));
@@ -523,4 +519,73 @@ fn gloss_independent_ir_emits_sem_ops_even_without_english_stem_gloss() {
                 .any(|op| op["op"] == "person" && op["value"] == "first")
         })
     }));
+    assert!(ir.get("meaningNode").is_some(), "missing meaningNode: {ir}");
+    assert!(
+        ir.get("realizationTier").is_some(),
+        "missing realizationTier: {ir}"
+    );
+}
+
+#[test]
+fn name_flag_returns_source_name_only_for_unparsed_words() {
+    let s = session(example());
+    let unparsed = json!({
+        "id": "1",
+        "op": "parse",
+        "word": "Kelnor",
+        "analyses": true,
+        "translation": true,
+        "name": true
+    });
+    let answer = ask(&s, &unparsed);
+    let rows = readings(&answer);
+    assert_eq!(rows.len(), 1, "{answer}");
+    assert_eq!(rows[0]["text"], "Kelnor");
+    assert_eq!(rows[0]["source"], "name");
+    assert_eq!(rows[0]["analyses"], json!([]));
+
+    let parsed = json!({
+        "id": "2",
+        "op": "parse",
+        "word": "klybeq",
+        "analyses": true,
+        "translation": true,
+        "name": true
+    });
+    let answer = ask(&s, &parsed);
+    let rows = readings(&answer);
+    assert!(rows.iter().all(|r| r["source"] != "name"), "{answer}");
+
+    let without_translation = json!({
+        "id": "3",
+        "op": "parse",
+        "word": "Kelnor",
+        "analyses": true,
+        "name": true
+    });
+    let err = ask(&s, &without_translation);
+    assert_eq!(err["code"], "bad_request", "{err}");
+
+    let ir_name = json!({
+        "id": "4",
+        "op": "parse",
+        "word": "Kelnor",
+        "analyses": true,
+        "translation": "ir",
+        "name": true
+    });
+    let ir_answer = ask(&s, &ir_name);
+    let ir_rows = ir_answer["translation"]["irReadings"]
+        .as_array()
+        .expect("irReadings present for name fallback");
+    assert_eq!(ir_rows.len(), 1, "{ir_answer}");
+    assert_eq!(ir_rows[0]["source"], "name");
+    assert_eq!(
+        ir_rows[0]["meaningNode"]["head"]["head"]["isProperName"],
+        true
+    );
+    assert_eq!(
+        ir_rows[0]["meaningNode"]["head"]["head"]["rootKey"],
+        "Kelnor"
+    );
 }

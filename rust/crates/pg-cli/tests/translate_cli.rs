@@ -100,4 +100,18 @@ fn translate_explain_and_ir_cli_modes() {
     assert!(ir.contains("\"translationRevision\":"), "{ir}");
     assert!(ir.contains("\"irReadings\":"), "{ir}");
     assert!(ir.contains("\"readingId\":\"r0\""), "{ir}");
+    assert!(ir.contains("\"meaningNode\":"), "{ir}");
+    assert!(ir.contains("\"realizationTier\":"), "{ir}");
+}
+
+#[test]
+fn translate_name_flag_marks_unparsed_word_as_name() {
+    let out = stdout(&parse("Kelnor", &["--translate", "--name"]));
+    assert!(
+        out.ends_with("translation:\tKelnor\tname\n"),
+        "unexpected output: {out}"
+    );
+    let bad = parse("Kelnor", &["--name"]);
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("--name"));
 }

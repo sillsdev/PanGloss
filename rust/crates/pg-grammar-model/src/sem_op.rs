@@ -173,6 +173,7 @@ pub enum SemVoiceFocus {
     Benefactive = 11,
     Goal = 12,
     Stative = 13,
+    Circumstantial = 14,
 }
 
 /// Definiteness / specificity.
@@ -271,6 +272,10 @@ pub enum SemDerivOp {
     Assoc = 21,
     Deic = 22,
     Hon = 23,
+    InstrumentNmlz = 24,
+    PlaceNmlz = 25,
+    Adjz = 26,
+    Advz = 27,
 }
 
 /// Agreement / class markers absorbed transparently when English does not mark them.

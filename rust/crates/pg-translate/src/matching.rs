@@ -33,6 +33,14 @@ pub(crate) struct Cover<'a> {
     pub spans_both_sides: bool,
 }
 
+/// Whether two derivational pieces share the same entry and MSA (one circumfix pair).
+pub(crate) fn is_circumfix_pair(a: &Piece, b: &Piece) -> bool {
+    a.kind == Kind::Derivational
+        && b.kind == Kind::Derivational
+        && a.entry == b.entry
+        && a.msa == b.msa
+}
+
 /// The word's pieces, with each derivational affix given to the stem it attaches to.
 pub(crate) struct Word<'a> {
     pub pieces: &'a [Piece],
@@ -120,10 +128,81 @@ impl<'a> Word<'a> {
             .flat_map(|run| run.pieces.iter().skip(1).copied())
     }
 
+    /// Pairs of `(before_run_idx, after_run_idx)` that form circumfixes across a stem.
+    fn circumfix_run_pairs(&self) -> Vec<(usize, usize)> {
+        let stem_places = || {
+            self.pieces
+                .iter()
+                .filter(|p| p.kind == Kind::Stem)
+                .map(|p| p.place)
+        };
+        let min_stem = stem_places().min();
+        let max_stem = stem_places().max();
+        let mut pairs = Vec::new();
+        let mut used_after = Vec::new();
+        for (ia, ra) in self.runs.iter().enumerate() {
+            if ra.side != Side::Before {
+                continue;
+            }
+            let Some(&pa) = ra.pieces.first() else {
+                continue;
+            };
+            let found = self.runs.iter().enumerate().find(|(ib, rb)| {
+                if rb.side != Side::After || used_after.contains(ib) {
+                    return false;
+                }
+                let same_or_outer = ra.stem == rb.stem
+                    || (Some(self.pieces[ra.stem].place) == min_stem
+                        && Some(self.pieces[rb.stem].place) == max_stem);
+                same_or_outer
+                    && rb
+                        .pieces
+                        .first()
+                        .is_some_and(|&pb| is_circumfix_pair(&self.pieces[pa], &self.pieces[pb]))
+            });
+            if let Some((ib, _)) = found {
+                used_after.push(ib);
+                pairs.push((ia, ib));
+            }
+        }
+        pairs
+    }
+
+    /// Piece indexes that are the secondary (after-stem) half of a paired circumfix.
+    pub(crate) fn circumfix_secondaries(&self) -> Vec<usize> {
+        let mut out = Vec::new();
+        for (_, ib) in self.circumfix_run_pairs() {
+            for &piece_idx in &self.runs[ib].pieces {
+                insert_new(&mut out, piece_idx);
+            }
+        }
+        out
+    }
+
     /// Whether the order of the derivations is in doubt under `cover`.
     pub(crate) fn order_in_doubt(&self, cover: &Cover) -> bool {
-        let all = |_: &Run| true;
-        self.unplaced || (self.on_both_sides(all) && !cover.spans_both_sides)
+        if self.unplaced {
+            return true;
+        }
+        if cover.spans_both_sides {
+            return false;
+        }
+        let pairs = self.circumfix_run_pairs();
+        let paired_pieces: Vec<usize> = pairs
+            .iter()
+            .flat_map(|&(ia, ib)| {
+                self.runs[ia]
+                    .pieces
+                    .iter()
+                    .chain(&self.runs[ib].pieces)
+                    .copied()
+            })
+            .collect();
+        self.on_both_sides(|run| {
+            run.pieces
+                .first()
+                .is_none_or(|p| !paired_pieces.contains(p))
+        })
     }
 
     /// Affixes on both sides of one stem, or outside the first and the last stem of a compound.

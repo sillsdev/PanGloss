@@ -346,6 +346,32 @@ impl TranslationAnswer {
     }
 }
 
+/// When `name` is true and the word has no parse (`analyses_empty`), returns the surface form
+/// unchanged as a proper-name fallback reading (`#1879`).
+///
+/// Does not mask `Partial` (stopped) or `Unavailable` answers.
+#[cfg(feature = "translate")]
+pub(crate) fn apply_name_fallback(
+    mut answer: TranslationAnswer,
+    word: &str,
+    name: bool,
+    analyses_empty: bool,
+    mode: TranslationMode,
+) -> TranslationAnswer {
+    if name && analyses_empty && answer.status == TranslationStatus::Ok {
+        answer.readings = vec![pg_translate::name_fallback_reading(word)];
+        #[cfg(not(target_family = "wasm"))]
+        if mode == TranslationMode::Ir {
+            answer.ir_readings = vec![pg_translate::name_fallback_ir_reading(word)];
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = mode;
+        answer.left_out.clear();
+        answer.truncated = false;
+    }
+    answer
+}
+
 #[cfg(all(test, feature = "translate"))]
 mod tests {
     use std::path::Path;
@@ -504,5 +530,69 @@ mod tests {
                 "analysis index must match wire analyses array, not shift past dropped analysis 0"
             );
         }
+    }
+
+    #[test]
+    fn apply_name_fallback_only_fills_unparsed_ok_answers() {
+        let ok_empty = TranslationAnswer {
+            status: TranslationStatus::Ok,
+            reason: None,
+            ir_schema_version: None,
+            translation_revision: None,
+            readings: Vec::new(),
+            #[cfg(all(feature = "translate", not(target_family = "wasm")))]
+            ir_readings: Vec::new(),
+            left_out: Vec::new(),
+            truncated: false,
+        };
+        let filled = apply_name_fallback(
+            ok_empty.clone(),
+            "Kelnor",
+            true,
+            true,
+            TranslationMode::Basic,
+        );
+        assert_eq!(filled.readings.len(), 1);
+        assert_eq!(filled.readings[0].text, "Kelnor");
+        assert_eq!(filled.readings[0].source, pg_translate::Source::Name);
+        assert!(filled.readings[0].analyses.is_empty());
+
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let filled_ir =
+                apply_name_fallback(ok_empty.clone(), "Kelnor", true, true, TranslationMode::Ir);
+            assert_eq!(filled_ir.ir_readings.len(), 1);
+            assert_eq!(filled_ir.ir_readings[0].source, pg_translate::Source::Name);
+            assert!(filled_ir.ir_readings[0].meaning_node.is_some());
+        }
+
+        let flag_off = apply_name_fallback(
+            ok_empty.clone(),
+            "Kelnor",
+            false,
+            true,
+            TranslationMode::Basic,
+        );
+        assert!(flag_off.readings.is_empty());
+
+        let parsed = apply_name_fallback(ok_empty, "Kelnor", true, false, TranslationMode::Basic);
+        assert!(parsed.readings.is_empty());
+
+        let partial = TranslationAnswer {
+            status: TranslationStatus::Partial,
+            reason: None,
+            ir_schema_version: None,
+            translation_revision: None,
+            readings: Vec::new(),
+            #[cfg(all(feature = "translate", not(target_family = "wasm")))]
+            ir_readings: Vec::new(),
+            left_out: Vec::new(),
+            truncated: false,
+        };
+        assert!(
+            apply_name_fallback(partial, "Kelnor", true, true, TranslationMode::Basic)
+                .readings
+                .is_empty()
+        );
     }
 }

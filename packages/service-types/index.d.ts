@@ -63,6 +63,10 @@ export type Request =
        * With `analyses`, add each reading's `morphSpans` (null where no sound span exists, with a typed reason per morph).
        */
       morphSpans?: boolean;
+      /**
+       * With `analyses` and `translation`, return an unparsed word unchanged as a proper-name reading (`#1879`).
+       */
+      name?: boolean;
       op: "parse";
       /**
        * `true` or a positive integer N (`true` is 8): add a top-level `ruleCosts` object listing the N objects that
@@ -1744,10 +1748,233 @@ export type StopReason =
   | "max_choices"
   | "classes_capped"
   | "stage";
+export type ConflictKind = "slot-value-mismatch" | "ambiguous-role" | "category-mismatch" | "unsupported-op";
+/**
+ * Scoped, recursive, language-independent meaning tree grounded in Bybee's Relevance Hierarchy.
+ */
+export type MeaningNode =
+  | (ClauseNode & {
+      node: "clause";
+    })
+  | (NominalNode & {
+      node: "nominal";
+    })
+  | (ModifierNode & {
+      node: "modifier";
+    })
+  | {
+      inner: MeaningNode;
+      node: "wrap";
+      op: WrapOp;
+      piece?: number | null;
+    };
+/**
+ * Argument slot holding a pronoun bundle or an embedded `MeaningNode`.
+ */
+export type ArgSlot =
+  | {
+      slot: "pron";
+      value: PersonSpec;
+    }
+  | {
+      slot: "node";
+      value: MeaningNode;
+    };
+/**
+ * Syntactic pivot / symmetrical voice selection.
+ */
+export type Pivot =
+  | "actor"
+  | "patient"
+  | "passive"
+  | "impersonal-passive"
+  | "reflexive"
+  | "reciprocal"
+  | "antipassive"
+  | "middle"
+  | "locative"
+  | "instrumental"
+  | "benefactive"
+  | "goal"
+  | "circumstantial"
+  | "stative";
+/**
+ * Predicate core of a `ClauseNode`.
+ */
+export type Predicate =
+  | {
+      head: LexHead;
+      kind: "lex";
+    }
+  | {
+      inner: MeaningNode;
+      kind: "copula";
+    }
+  | {
+      inner: Predicate;
+      kind: "valency";
+      op: ValencyOp;
+      piece: number;
+    }
+  | {
+      inner: MeaningNode;
+      kind: "derived";
+      op: DerivationOp;
+      piece: number;
+    };
+/**
+ * Valence-changing operations inside `Predicate::Valency` (innermost verbal layer).
+ */
+export type ValencyOp = "causative" | "applicative" | "reciprocal" | "reflexive" | "passive";
+/**
+ * Derivational category/meaning transforms on `NomHead`, `ModHead`, or `Predicate`.
+ */
+export type DerivationOp =
+  | (
+      | "caus"
+      | "appl"
+      | "pass"
+      | "refl"
+      | "recp"
+      | "nmlz"
+      | "agent-nmlz"
+      | "instrument-nmlz"
+      | "action-nmlz"
+      | "place-nmlz"
+      | "vblz"
+      | "adjz"
+      | "advz"
+      | "relativizer"
+      | "inf"
+      | "ptcp"
+      | "prs-ptcp"
+      | "pst-ptcp"
+      | "ger"
+      | "dim"
+      | "aug"
+      | "ord"
+      | "priv"
+      | "assoc"
+    )
+  | {
+      "pos-shift": {
+        from: PosCat;
+        to: PosCat;
+      };
+    };
+/**
+ * Normalized category read from `CatalogPos` (prefers `catalog_source_id`, then name/abbr).
+ */
+export type PosCat = "verb" | "noun" | "proper-noun" | "adjective" | "adverb" | "numeral" | "other";
+/**
+ * Core mood (distinct from outer `ModalOp` / `EvidOp` wrappers).
+ */
+export type CoreMood =
+  "indicative" | "imperative" | "subjunctive" | "conditional" | "optative" | "jussive" | "irrealis" | "infinitive";
+/**
+ * Head of a `NominalNode`.
+ */
+export type NomHead =
+  | {
+      head: LexHead;
+      kind: "lex";
+    }
+  | {
+      inner: MeaningNode;
+      kind: "derived";
+      op: DerivationOp;
+      piece: number;
+    };
+/**
+ * Head of a `ModifierNode` (adjectives, adverbs, participles, ordinals).
+ */
+export type ModHead =
+  | {
+      head: LexHead;
+      kind: "lex";
+    }
+  | {
+      inner: MeaningNode;
+      kind: "derived";
+      op: DerivationOp;
+      piece: number;
+    };
+/**
+ * Outer semantic wrappers placed outside `Clause`, `Nominal`, or `Modifier`.
+ */
+export type WrapOp =
+  | {
+      negated?: boolean;
+      op: ModalOp;
+      wrap: "modal";
+    }
+  | {
+      op: EvidOp;
+      wrap: "evidential";
+    }
+  | {
+      link: string;
+      wrap: "clause-link";
+    }
+  | {
+      wrap: "connegative";
+    }
+  | {
+      wrap: "honorific";
+    }
+  | {
+      wrap: "deictic";
+    }
+  | {
+      wrap: "redup";
+    }
+  | {
+      wrap: "pluractional";
+    }
+  | {
+      op: DiscourseOp;
+      wrap: "discourse";
+    }
+  | {
+      op: DirOp;
+      wrap: "directional";
+    }
+  | {
+      wrap: "neg-outer";
+    };
+export type ModalOp =
+  | "ability"
+  | "potential"
+  | "possibility"
+  | "obligation"
+  | "necessity"
+  | "permission"
+  | "prohibitive"
+  | "volitive"
+  | "dubitative"
+  | "speculative";
+export type EvidOp =
+  | "evidential"
+  | "quotative"
+  | "reportative"
+  | "inferential"
+  | "deductive"
+  | "assumptive"
+  | "visual"
+  | "non-visual"
+  | "auditory"
+  | "sensory"
+  | "mirative";
+export type DiscourseOp = "emphatic" | "even" | "only" | "contrast";
+export type DirOp = "ventive" | "itive" | "upward" | "downward";
+/**
+ * Three-tier realization classification.
+ */
+export type RealizationTier = "tier1-direct" | "tier2-transparent" | "tier2-annotated" | "tier3-fallback";
 /**
  * Where a reading's text comes from.
  */
-export type TranslationSource = "entry" | "composed" | "literal";
+export type TranslationSource = "entry" | "composed" | "literal" | "name";
 /**
  * Why an analysis has no row.
  */
@@ -2940,13 +3167,138 @@ export interface TranslationAnswer {
  */
 export interface TranslationIrReading {
   analyses: number[];
+  buildConflicts?: BuildConflict[];
   complexFormId?: string | null;
+  concordAbsorbed?: ConcordNote[];
   isUncertain: boolean;
+  /**
+   * Gloss-independent scoped layer tree built from `pieces[].semOps`.
+   */
+  meaningNode?: MeaningNode | null;
   nSlotConflicts: number;
   nUnmappedTags: number;
   pieces: TranslationIrPiece[];
   readingId: string;
+  realizationTier?: RealizationTier | null;
   source: TranslationSource;
+}
+/**
+ * Named conflict fulfilling ADR 0034 ("both are named").
+ */
+export interface BuildConflict {
+  detail: string;
+  kind: ConflictKind;
+  /**
+   * Layer path, e.g. `"root"`, `"inner"`, `"wrap[0].inner"`.
+   */
+  layerPath: string;
+  msaA: string;
+  msaB?: string | null;
+  pieceA: number;
+  pieceB?: number | null;
+}
+export interface ConcordNote {
+  piece?: number | null;
+  reason: string;
+}
+/**
+ * Finite or non-finite verbal/copular clause node.
+ */
+export interface ClauseNode {
+  args: Arguments;
+  looseClusivity?: string | null;
+  /**
+   * Number attached without a role letter (merged into `actor` when present, else imperative/loose).
+   */
+  looseNumber?: string | null;
+  pivot: Pivot;
+  pred: Predicate;
+  tam: TamPol;
+}
+/**
+ * Clause participant frame (Bybee's outer agreement layer).
+ */
+export interface Arguments {
+  abs?: ArgSlot | null;
+  actor?: ArgSlot | null;
+  /**
+   * Ergative/absolutive slots retained unmapped until alignment realization is added.
+   */
+  erg?: ArgSlot | null;
+  /**
+   * Direct/inverse flip: when true, realization swaps `actor` and `patient` roles.
+   */
+  inverse?: boolean;
+  patient?: ArgSlot | null;
+  /**
+   * Recipient / benefactive (used by `APPL` and ditransitive verbs).
+   */
+  recipient?: ArgSlot | null;
+}
+/**
+ * Grammatical person/number/gender/clusivity bundle on an `ArgSlot`.
+ */
+export interface PersonSpec {
+  clusivity?: string | null;
+  gender?: string | null;
+  number?: string | null;
+  person: string | null;
+}
+/**
+ * Gloss-independent lexical identity of a head morpheme or matched complex form.
+ */
+export interface LexHead {
+  complexFormId?: string | null;
+  entry: string;
+  isProperName?: boolean;
+  msa?: string | null;
+  /**
+   * Present only for unparsed `#1879` `name: true` fallback or runtime-supplied stems.
+   */
+  rootKey?: string | null;
+  /**
+   * Opaque sense id (not gloss text), when resolved.
+   */
+  senseId?: string | null;
+}
+/**
+ * Clause-level aspect/tense/core-mood/polarity/question (Bybee middle layers).
+ */
+export interface TamPol {
+  aspects?: string[];
+  mood?: CoreMood | null;
+  negated?: boolean;
+  question?: boolean;
+  tense?: string | null;
+}
+/**
+ * Nominal node (nouns, proper names, nominalizations, and relativized nominals).
+ */
+export interface NominalNode {
+  /**
+   * Stacked cases in inner-to-outer order (e.g. `[Locative, Ablative]`).
+   */
+  cases?: string[];
+  definiteness?: string | null;
+  head: NomHead;
+  looseClusivity?: string | null;
+  number?: string | null;
+  /**
+   * Possessor (`ArgSlot` allows future whole-sentence NP possessors like "the king's house").
+   */
+  owner?: ArgSlot | null;
+  /**
+   * Bare possessive marker without an overt possessor person.
+   */
+  possessiveMark?: boolean;
+}
+export interface ModifierNode {
+  /**
+   * True when the modifier functions adverbially (`V->Adv`, `Adj->Adv`, converbs).
+   */
+  adverbial?: boolean;
+  degree?: string | null;
+  head: ModHead;
 }
 /**
  * Native/CLI-only IR record for one piece of a reading (0 bytes in `pg-wasm`).
