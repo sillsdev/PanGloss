@@ -89,3 +89,31 @@ fn a_wide_table_matches_the_shared_features() {
     );
     assert_counts(&xml);
 }
+
+fn assert_word_counts(xml: &str, expected: &[(&str, usize)]) {
+    let grammar = Arc::new(pg_grammar::load(xml).expect("the fixture grammar loads"));
+    let morpher = Morpher::new(grammar, usize::MAX);
+    let got: Vec<(&str, usize)> = expected
+        .iter()
+        .map(|&(word, _)| (word, morpher.parse_word(word).analyses.len()))
+        .collect();
+    assert_eq!(got, expected);
+}
+
+/// Class `bt` lists `b t`; its members share consonant and take either voicing and either place, so `d` fits it.
+#[test]
+fn an_obligatory_rule_applies_after_an_unlisted_sound_of_the_class() {
+    assert_word_counts(
+        include_str!("data/example-segment-class-union.xml"),
+        &[("du", 1), ("do", 0), ("bu", 0)],
+    );
+}
+
+/// The suffix's environment is the class, so it follows `od` as well as `ot`.
+#[test]
+fn an_affix_environment_takes_an_unlisted_sound_of_the_class() {
+    assert_word_counts(
+        include_str!("data/example-segment-class-affix-env.xml"),
+        &[("odu", 1), ("otu", 1), ("od", 1)],
+    );
+}

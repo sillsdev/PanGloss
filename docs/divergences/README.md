@@ -132,7 +132,7 @@ went to an issue are open work, not permanent differences. Evidence under `evide
 | 087 | Narrowing unapplication unions the LHS into the matched RHS nodes | #33 |
 | 088 | Grammar health compared stored analyses serially and import repeated provenance work | Optimized in Rust; git history |
 | 090 | Morphological and allomorph-environment matching lost segment identity on wide featureless tables | Fixed in Rust (or not a bug); git history |
-| 091 | Featured grammars lost segment identity in allomorph and rewrite environments | Fixed in Rust (or not a bug); git history |
+| 091 | Featured grammars lost segment identity in allomorph and rewrite environments | Fixed in Rust; C# keeps no identity for a listed class of segments with features, which PanGloss now matches (#1895); git history |
 | 092 | Compounding analysis trace nodes: `CompoundingRuleAnalysis` with the subrule index where C# master emits `MorphologicalRuleAnalysis` | #34 |
 | 093 | `Morpher.DeletionReapplications` was never read: deletion unapplication always ran one pass | Fixed in Rust (or not a bug); git history |
 | 094 | FieldWorks `<HC><MaxRoots>` was never read: every project compounded at most two stems | Fixed in Rust (or not a bug); git history |
