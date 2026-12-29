@@ -251,7 +251,10 @@ fn segments_without_features_differ_by_their_spelling() {
 #[test]
 fn a_segment_class_carries_every_members_spelling() {
     assert!(featureless(lit(T), ctx(1)), "t against {{k}}");
-    assert!(!featureless(lit(T), ctx(0)), "a one-member class is its member");
+    assert!(
+        !featureless(lit(T), ctx(0)),
+        "a one-member class is its member"
+    );
     assert!(!featureless(lit(T), ctx(2)), "t is one of {{t, k}}");
     assert!(featureless(ctx(0), lit(K)), "{{t}} against k");
     assert!(!featureless(ctx(2), lit(K)), "{{t, k}} shares k");

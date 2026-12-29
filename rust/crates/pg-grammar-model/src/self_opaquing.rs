@@ -5,7 +5,8 @@ use pg_shape::{NodeKind, NO_CHAR_DEF};
 use crate::chardef::{CharDef, CharDefId, CharDefKind, CharDefTable};
 use crate::featsys::{FlatIndex, PhonFeatureSystem};
 use crate::model::{
-    NaturalClass, NaturalClassKind, Pattern, PatternNode, RewriteMode, SimpleContext, TableId, VarId,
+    NaturalClass, NaturalClassKind, Pattern, PatternNode, RewriteMode, SimpleContext, TableId,
+    VarId,
 };
 
 /// Which segments carry their spelling as the feature C# calls `StrRep` (`CharacterDefinitionTable.Add` adds it to a segment built without a feature struct), which differs by loader.

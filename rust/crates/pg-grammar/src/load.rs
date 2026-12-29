@@ -29,7 +29,6 @@ use pg_featstruct::{
 };
 use pg_shape::NodeKind;
 
-use pg_grammar_model::self_opaquing::{compute_self_opaquing, Inventory, SpellingFeature};
 use crate::chardef::CharDefId;
 use crate::featsys::FlatIndex;
 use crate::model::*;
@@ -1436,14 +1435,8 @@ fn load_rewrite_subrule(
         }
     };
 
-    let self_opaquing = compute_self_opaquing(
-        Inventory {
-            phon: ro.phon.feature_system(),
-            tables: ro.phon.tables(),
-            table: default_table,
-            natural_classes: ro.natural_class_defs,
-            spelling: SpellingFeature::NoFeaturesDeclared,
-        },
+    let self_opaquing = pg_grammar_model::self_opaquing::compute_self_opaquing(
+        ro.phon.xml_inventory(default_table, ro.natural_class_defs),
         mode,
         lhs,
         &rhs,

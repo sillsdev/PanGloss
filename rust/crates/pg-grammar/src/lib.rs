@@ -37,6 +37,7 @@ use thiserror::Error;
 
 use chardef::{CharDefKind, CharDefTable, RawCharDef, RawFeatureValue};
 use featsys::{PhonFeatureSystem, RawFeature};
+use pg_grammar_model::self_opaquing::{Inventory, SpellingFeature};
 use pg_snapshot::ConversionIssue;
 
 use compile::issues::ConversionError;
@@ -113,6 +114,21 @@ impl GrammarPhonology {
     #[inline]
     pub fn tables(&self) -> &[CharDefTable] {
         &self.tables
+    }
+
+    /// What the self-opaquing precheck reads for a rule of this HC XML grammar whose segments are in `table`.
+    pub(crate) fn xml_inventory<'a>(
+        &'a self,
+        table: model::TableId,
+        natural_classes: &'a [model::NaturalClass],
+    ) -> Inventory<'a> {
+        Inventory {
+            phon: &self.feature_system,
+            tables: &self.tables,
+            table,
+            natural_classes,
+            spelling: SpellingFeature::NoFeaturesDeclared,
+        }
     }
 
     /// Consume this phonology into its parts (for embedding in `model::Grammar`, which owns
