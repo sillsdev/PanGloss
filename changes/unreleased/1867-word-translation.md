@@ -1,6 +1,0 @@
-- `parse --translate` and `translation: true` compose a plain English phrase for an inflected word, such as "I sang" or "planks", from the sense and the Leipzig or FieldWorks labels of its affixes; a label without wording is named in `notSaid` and never printed (#1867)
-  - A literal reading is no row when another reading of the same stem says every piece; its analysis is listed under `leftOut`
-  - A derivational affix without an entry is now named in `notSaid`
-  - Motif sees a new `--describe` text for the serve `parse` field `translation`; in the answer, `leftOut`, the `source` value `composed` and the `notSaid` reason `unknown-label` are added; no version changes
-- A grammar compiled from a FieldWorks project keeps the irregular English forms of its glosses in its lexicon catalog, from a table of Wikidata lexeme forms (CC0) with corrections of our own, for word translation to use (#1867)
-  - `grammarId` does not change with that table; a pack made before has no forms, and a word added at run time takes the spelling rules' forms

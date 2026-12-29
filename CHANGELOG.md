@@ -5,6 +5,61 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.59.0
+
+Released 2026-12-29.
+
+### Parse results may change
+
+- Where a deletion rule removes a segment found only in suffixes, the parser now restores it only where the rest of the word can follow it, and holds the restored segments of one gap together as one set of sounds, so words with many possible restorations take much less work. It does so only for a grammar without phonological features and metathesis, where every rule changes one segment, joins several into one, or inserts one segment at every place at once, and every affix and compound leaves its base in one unchanged piece. For such a grammar every reading found before is still found, and some readings the grammar generates that HermitCrab misses are found too, such as a suffix `-yay` deleted by two rules in turn. A word near the work cap can be cut that was not before, and the other way round; a cut word is reported as incomplete, as always. A new info diagnostic, `grammar.rule.deletion-tail-filter`, says whether this acts on a grammar, or which single rule stops it (#1556).
+- A null affix that requires an exception feature, such as the one an irregular form type puts in an obligatory slot, is no longer unapplied on a word in which no root has that feature; readings are unchanged and such grammars take fewer work steps (#1820)
+- A word is no longer lost when a rule's left environment can give an alpha variable two values and the right environment accepts only one of them: analysis tries each value. Words that HermitCrab parses are found again, and a few that HermitCrab generates but cannot parse are found too (sillsdev/machine#745) (#1873)
+- A segment natural class in a character table of more than 63 definitions is matched as one constraint in analysis and in alpha-variable environments, which takes fewer work steps (#1873)
+- Words built by a phonological rule that applies all at once are now read where HermitCrab reads them: when its sounds have no phonological features, and when it compares alpha-variable polarity or a string of segments in its environment (#1893).
+- Words are now read where one part of a phonological rule must reuse a sound that another part of the same rule already undid, as HermitCrab reads them (#1894).
+- **Readings can change for grammars whose sounds have phonological features: compare your whole word list once.** A natural class listed by its sounds now matches what FieldWorks's parser matches: every sound that fits the feature values of the listed ones, not only the listed ones (#1895)
+  - Some words gain a reading and some lose one; grammars whose sounds have no features read as before
+  - If one listed sound has no features, the class matches every sound
+  - A load warning, `grammar.natclass.matches-unlisted`, names each such class, the sounds that come in and the rules that use it
+  - Motif sees these warnings in the `diagnostics` of `serve`'s ready reply; `match` with `segmentTest: identity` still matches only the listed sounds, and the default test matches them as rules do, environments included
+- A circumfixed or reduplicated word no longer loses a reading when phonological rules may have inserted or deleted segments in different places of two candidate stems: PanGloss drops a candidate only when one it keeps accepts everything the dropped one accepts. hc.dll still loses such readings (sillsdev/machine#749). (#1904)
+
+### Changes
+
+- `parse` takes `translation: true` with `analyses: true`, and the CLI `parse --translate`: a parsed word shows the meaning of the lexicon entry its pieces are linked to, else a hyphenated literal reading (#1865)
+  - A grammar compiled from a FieldWorks project keeps each entry's complex-form links and abstract lexeme form in its lexicon catalog; a pack made before answers `unavailable` and needs to be made again
+  - Motif sees only additions in `--describe`: the `parse` flag `--translate`, and on the serve `parse` op the request field `translation` with `defaultTranslation: false` and its description; no version changes
+- `parse --translate` and `translation: true` compose a plain English phrase for an inflected word, such as "I sang" or "planks", from the sense and the Leipzig or FieldWorks labels of its affixes; a label without wording is named in `notSaid` and never printed (#1867)
+  - A literal reading is no row when another reading of the same stem says every piece; its analysis is listed under `leftOut`
+  - A derivational affix without an entry is now named in `notSaid`
+  - Motif sees a new `--describe` text for the serve `parse` field `translation`; in the answer, `leftOut`, the `source` value `composed` and the `notSaid` reason `unknown-label` are added; no version changes
+- A grammar compiled from a FieldWorks project keeps the irregular English forms of its glosses in its lexicon catalog, from a table of Wikidata lexeme forms (CC0) with corrections of our own, for word translation to use (#1867)
+  - `grammarId` does not change with that table; a pack made before has no forms, and a word added at run time takes the spelling rules' forms
+- Word translation Slice 3 compiles FieldWorks `CatalogSourceId` and `FsFeatStruc` features (including `FsFeatStrucType`, `GlossAbbreviation`, agreement containers `cSubjAgr`/`cObjAgr`/`cPossessorAgr`/`cErgAgr`/`cAbsAgr`, and portmanteau `FsSymFeatVal` values), an optional flat whole-label override map, and a POS-aware GOLD/UniMorph/Leipzig fallback table (covering verified `EticGlossList.xml` gaps) into versioned numeric `SemOp` bundles (`irSchemaVersion: 1`) on `CatalogLexicon` without changing `grammarId` (#1868)
+  - `parse` accepts `translation: true | "explain" | "ir"` and the CLI accepts `--translate`, `--translate=explain`, and native/CLI-only `--translate=ir`.
+  - `"explain"` emits full per-piece provenance (`said`, `covered-by-entry`, `transparent-concord`, `dropped`, `not-said`), named ties, and typed `errorReason` codes (`unmapped-tag`, `missing-fw-gloss`, `unsupported-derivation`, `slot-conflict`, `ambiguous-tag`).
+  - `"ir"` emits `irSchemaVersion: 1`, `translationRevision`, and gloss-independent `irReadings` carrying compiled `Vec<SemOp>` per piece plus `readingId`, `source`, `isUncertain`, `nUnmappedTags`, `nSlotConflicts`, and optional `complexFormId`.
+  - `pg-wasm` remains free of the compile-time `SemOp` tables and IR output.
+- Word translation Slice 4 replaces the flat slot-based phrase builder with a recursive, gloss-independent `MeaningNode` IR and a single three-tier English realizer, and adds opt-in proper-name support (#1869, #1879)
+  - `pg-translate` builds scoped `MeaningNode` trees inside-out from compiled `SemOp`s and `MoDerivAffMsa` `From/ToPOS` transitions (`node_builder`), supporting stacked nominals/cases, copula-on-noun/adjective, paired circumfixes without `AffixOrder` doubt, modals, evidentials, symmetrical voice, single-affix derivations, and valence plus one category-changing derivation (`MAX_DERIV_DEPTH = 1`).
+  - `realize::realize_node` is now the single English realizer for both the `MeaningNode` path and legacy/runtime-gloss `Meaning` paths (`english::phrase` delegates via `meaning_to_node`). Unmapped inflectional pieces in `Source::Literal` emit bracketed markers instead of silently dropping.
+  - `IrReading` adds optional gloss-independent `meaningNode`, `realizationTier`, `concordAbsorbed`, and `buildConflicts` fields on native/CLI `--translate=ir` builds (`pg-wasm` stays free of `MeaningNode` tables and IR output).
+  - `parse` adds optional `name: true` (CLI `--name`), returning an unparsed word's surface form unchanged with `source: "name"` (`#1879`). Parsed proper nouns preserve capitalization, absorb definiteness, and avoid plural spelling rules.
+- Word translation Slice 5 adds opt-in import and precedence for human-approved FieldWorks `WfiGloss` entries without changing `grammarId` or default behavior (#1871)
+  - `pg-fwdata` retains `CmAgent` and `WfiGloss` (without retaining empty `CmAgentEvaluation` records) and extracts human-approved wordform glosses via `CmAgent` (`Human == true`) -> `Approves` -> `WfiAnalysis.Evaluations` -> `Meanings` -> `WfiGloss.Form` in analysis writing systems, skipping unapproved parser-only analyses and empty forms.
+  - `Snapshot` and `CatalogLexicon` gain optional `wfiGlosses` (`BTreeMap<String, Vec<String>>`, omitted when empty). `Snapshot::grammar_hash` (`grammarId`) is strictly invariant. `CatalogLexicon.wfi_glosses` is populated and folded into `translationRevision` only when opted in (`include_wfi_glosses: true`) and non-empty.
+  - `parse` adds optional `includeWfiGlosses` (default `false`, requires `translation`), and the CLI adds `--include-wfi-glosses` on `parse` (requires `--translate`) and `pack`. When opted in, human-approved `word-gloss` readings precede `entry`, `composed`, and `literal` readings in deterministic deduped order.
+- The browser build is about 230 KB smaller compressed (about 1.2 MB raw): it no longer carries the FieldWorks snapshot compiler, which no browser call can reach. No export changes (#1905)
+- Hunspell dictionaries using `FLAG num` with numeric flag `0` (such as standard `tr_TR`) now load by remapping flag `0` to an unused flag before passing the dictionary to Spellbook (#1921)
+- Fix word-translation ranking, English realization, label parsing, analysis-index alignment, and add `translationRevision` on `CatalogLexicon` (#1923)
+  - Cross-stem literal readings keep natural fewest-pieces-first order instead of unconditionally sorting behind composed or entry readings of a different stem; same-stem literals still move to `leftOut`
+  - Requesting `translation: true` now produces `morphOccurrences`, and failed occurrence projections are skipped identically on the wire array and translation input so `translation.readings[].analyses` indices never drift
+  - Nouns attach a loose number to an owner that has a person without a number (`["1", "PL"]` gives `"our plank"` instead of `"my planks"`), closed-class English modal verb stems no longer take regular `-s`/`-ed`/`-ing`, and `"not <verb>"` glosses negate with `do`-support or auxiliary placement instead of inflecting `"not"`
+  - Label parsing supports `+` as a separator and mixed-case multi-part Leipzig/UniMorph tags (`Sg+Nom`, `Pl+Com`) while keeping English-word protection, and is POS-aware so verbal `POSS` and `LOC`/`LOC.PASS` do not collide with nominal possessive or locative case
+  - Unclassified affixes (`CatalogMsaKind::Affix`) stay distinct from derivational affixes (`Kind::Unclassified`) and are reported in `notSaid` without falsely raising `affix-order` doubt
+  - `CatalogLexicon` now carries a deterministic `translationRevision` digest computed at compile time from translation-relevant inputs without changing `grammarId`
+  - Word translation (`pg-translate`) is now gated behind the `translate` Cargo feature on `pg-service` (on by default for `pg-cli` and `pg-ffi`, off by default in `pg-wasm` to stay within the brotli budget; builds without it return `status: "unavailable"`)
+
 ## 0.58.0
 
 Released 2026-12-29.
