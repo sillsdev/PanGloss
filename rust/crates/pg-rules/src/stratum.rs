@@ -234,14 +234,14 @@ impl CompoundMemos {
         }
     }
 
-    /// The affixed-non-head memo, disabled while the branch census counts every lookup.
+    /// The affixed-non-head memo, kept active during branch census runs so totals match production.
     pub(crate) fn affixed(&self) -> Option<&crate::morph::affixed_memo::AffixedMemo> {
-        (!crate::branch_census::enabled()).then_some(&self.affixed)
+        Some(&self.affixed)
     }
 
-    /// The compound-row memo, disabled when `compound_rows` is off or the branch census runs.
+    /// The compound-row memo, disabled only when `compound_rows` is off.
     pub(crate) fn splits(&self) -> Option<&crate::morph::split_memo::SplitMemo> {
-        (self.compound_rows && !crate::branch_census::enabled()).then_some(&self.splits)
+        self.compound_rows.then_some(&self.splits)
     }
 }
 

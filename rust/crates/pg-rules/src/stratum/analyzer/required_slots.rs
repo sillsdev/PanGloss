@@ -30,6 +30,9 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
         if mode == RequiredSlotLookahead::Off {
             return false;
         }
+        let census_start = crate::branch_census::enabled()
+            .then(|| (self.budget.work_steps(), web_time::Instant::now()));
+        let mut refused = false;
         let material = self.slot_material(tid);
         let tmpl = &self.g.templates[tid.0 as usize];
         let mut walk = SlotWalk::start();
@@ -51,7 +54,8 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
                                 },
                             );
                         }
-                        return true;
+                        refused = true;
+                        break;
                     }
                     fired.push(j);
                     required_slots::shadow_fired();
@@ -62,7 +66,14 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
                 break;
             }
         }
-        false
+        if let Some((work0, t0)) = census_start {
+            crate::branch_census::record_required_slot(
+                (self.budget.work_steps() - work0) as u64,
+                t0.elapsed().as_nanos() as u64,
+                refused,
+            );
+        }
+        refused
     }
 
     /// Shadow: a rule of slot `slot` unapplied under a partial for which that slot had fired.

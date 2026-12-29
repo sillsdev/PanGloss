@@ -51,7 +51,7 @@ In the pass that finds a compound's first member with its affixes on (`AffixedMe
 - **Key and value:** By rule, stratum and exact shape: where the first members of a shape can end, and the members the pass found at a split. The pass starts from a new word with no trail, so those three determine the answer.
 - **Work accounting:** A repeat is charged 1 unit for the ends and `1 + words` for the members, never more than the first search cost. The capped flag is stored with the members and raised again on a repeat. Nothing is stored while the work meter is suspended or has stopped the word.
 - **Memory & lifetime:** At most 1 MiB of accounted heap bytes for one parse. A full memo stores nothing more and the search runs as without it. It is dropped with the parse.
-- **Tracing & stats:** The members carry their own trail, so a trace names the same rules on a repeat. A branch census turns the memo off, because it counts each search.
+- **Tracing & stats:** The members carry their own trail, so a trace names the same rules on a repeat. A branch census keeps the memo active so its totals match production runs.
 
 ## 7. Compound rows (standing approval 2026-12-21, #1685)
 
@@ -60,4 +60,4 @@ In the analysis of a compounding rule (`SplitMemo`, `rust/crates/pg-rules/src/mo
 - **Key and value:** By rule, stratum and exact shape: each head shape with its resolved first member. The word's syntactic features are not in the key and not in the value; they gate the rule and label the output for every arriving word, and everything else on a head output is cloned from that word.
 - **Work accounting:** A repeat is charged `1 + splits` work units, never more than the search costs. Nothing is stored from a search the work meter stopped or did not pay for.
 - **Memory & lifetime:** At most 1 MiB for one parse, counting every shape as `Shape::heap_bytes` (as if held here alone), each first member by `estimate_word_bytes`, and three table entries a row. A full memo stores nothing more and the search runs as without it. It is dropped with the parse.
-- **Tracing & stats:** A tree trace never reads a row. Under a recorder, statistics or partials a repeat pays the same charge and then searches again with its reservations suspended, so the steps are those of an ordinary parse. A branch census turns the memo off.
+- **Tracing & stats:** A tree trace never reads a row. Under a recorder, statistics or partials a repeat pays the same charge and then searches again with its reservations suspended, so the steps are those of an ordinary parse. A branch census keeps the memo active so its totals match production runs.
