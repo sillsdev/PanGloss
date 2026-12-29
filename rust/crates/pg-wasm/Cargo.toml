@@ -22,8 +22,8 @@ pack-gzip = ["pg-service/pack-gzip"]
 pg-grammar.workspace = true
 pg-parse.workspace = true
 pg-lexicon.workspace = true
-# The pure-Rust cascade screen that runs the `SCRN` layers of a `.pgpack`, needs no `pg-foma` (`pg-cascade` is `wasm32`-clean; ADR 0026).
-pg-service.workspace = true
+# The pure-Rust cascade screen that runs the `SCRN` layers of a `.pgpack`, needs no `pg-foma` (`pg-cascade` is `wasm32`-clean; ADR 0026). `translate` enables `parse` with `translation: true` in the browser build.
+pg-service = { workspace = true, features = ["translate"] }
 # `.pgpack` load-time compatibility (ADR 0004 required ⊆ provided containment) -- see `src/pack.rs`.
 # Reuses `pg-pack`'s manifest/compat types verbatim; `default-features = false` on the workspace dep omits `flate2` for the WASM size budget.
 pg-pack.workspace = true
