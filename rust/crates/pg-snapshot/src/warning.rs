@@ -167,6 +167,7 @@ import_warning_codes! {
     BoundaryNoRepresentation => "grammar.boundary.no-representation",
     BoundaryMorphMarkerUnresolved => "grammar.boundary.morph-marker-unresolved",
     NatclassSegmentsMemberUnresolved => "grammar.natclass.segments-member-unresolved",
+    NatclassMatchesUnlisted => "grammar.natclass.matches-unlisted",
     NatclassFeatureConstraintUnresolved => "grammar.natclass.feature-constraint-unresolved",
     NatclassComplexFeatureUnsupported => "grammar.natclass.complex-feature-unsupported",
     PhonComplexFeatureUnsupported => "grammar.feature.phon-complex-unsupported",

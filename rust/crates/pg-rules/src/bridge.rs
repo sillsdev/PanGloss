@@ -474,6 +474,18 @@ impl<'g> PatternBridge<'g> {
         let nc = self.class(id).ok_or(BridgeError::BadNatClass(id))?;
         let w = self.feature_width();
         match &nc.kind {
+            NaturalClassKind::SharedFeatures { pairs, .. } => {
+                let mut lanes = vec![UNCONSTRAINED; w];
+                lanes[w - 1] = pg_grammar_model::membership::class_bits(
+                    nc,
+                    self.grammar.phon_features.type_flat(),
+                );
+                for (flat, bits) in pairs {
+                    lanes[flat.0 as usize] = bits.0;
+                }
+                self.unpin_absent_lanes(&mut lanes);
+                Ok(lanes)
+            }
             NaturalClassKind::Feature(pairs) => {
                 let mut lanes = vec![UNCONSTRAINED; w];
                 lanes[w - 1] = pg_grammar_model::membership::class_bits(

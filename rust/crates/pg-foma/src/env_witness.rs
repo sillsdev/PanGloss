@@ -179,7 +179,8 @@ impl WitnessIndex {
                     PatternNode::Context(context) if self.mutation == Mutation::MemberListOnly => {
                         match &g.natural_classes[context.nat_class.0 as usize].kind {
                             NaturalClassKind::Segments(listed) => listed.clone(),
-                            NaturalClassKind::Feature(_) => Vec::new(),
+                            NaturalClassKind::Feature(_)
+                            | NaturalClassKind::SharedFeatures { .. } => Vec::new(),
                         }
                     }
                     _ => self.closure.node_members(g, node).unwrap_or_default(),

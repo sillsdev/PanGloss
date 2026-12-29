@@ -124,6 +124,7 @@ pub(crate) fn compile_project_recording_with(
     } = natclass::build(
         snapshot,
         &phon_features,
+        &char_table,
         &phoneme_of,
         &duplicate_skipped,
         &mut recorder,

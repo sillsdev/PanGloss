@@ -2,9 +2,12 @@
 
 ## What the lane is
 
-C#'s `CharacterDefinitionTable.Add` puts `StrRep = {reps}` on every char-def feature struct;
-`SegmentNaturalClass` unions member FSs, so its `StrRep` is the member-rep union
-(`SegmentNaturalClass.cs:16-26`). Each rep string belongs to exactly one char-def — duplicate reps
+C#'s `CharacterDefinitionTable.Add` puts `StrRep = {reps}` on a char-def only when it has no feature
+struct: in an HC XML grammar with a phonological feature system no sound has one, and in FieldWorks
+only a phoneme with no features does. `SegmentNaturalClass` unions member FSs, so its `StrRep` is
+the member-rep union only when every member has one; otherwise the class is just the features all
+members share and matches unlisted sounds too (#1895, `NaturalClassKind::SharedFeatures`). The rest
+of this note is about classes that keep their list (`SegmentNaturalClass.cs:16-26`). Each rep string belongs to exactly one char-def — duplicate reps
 are a load error — so rep-set intersection is equivalent to char-def-set intersection.
 `Feature`-kind classes carry no id bits: C# `FeatureNaturalClass` FSs have no `StrRep` value at
 all (`NaturalClass.cs:7-15` adds only `Type=Segment`).

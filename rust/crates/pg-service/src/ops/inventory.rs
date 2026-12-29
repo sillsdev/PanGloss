@@ -228,7 +228,9 @@ pub(crate) fn run_slot(
             break;
         }
         let kind = match class.kind {
-            NaturalClassKind::Segments(_) => ClassKind::Segment,
+            NaturalClassKind::Segments(_) | NaturalClassKind::SharedFeatures { .. } => {
+                ClassKind::Segment
+            }
             NaturalClassKind::Feature(_) => ClassKind::Feature,
         };
         classes.push(ClassEntry {

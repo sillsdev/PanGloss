@@ -1564,3 +1564,86 @@ fn explicit_false_before_compounding_loads_the_same_grammar_as_no_attribute() {
     .expect("loads");
     crate::compile::test_support::assert_grammars_equal(&plain, &explicit);
 }
+
+/// Sounds `p b k g n` by voice and place, a digit with no feature values, and classes listing some of them.
+fn listed_class_grammar(features: bool) -> String {
+    let segment = |id: &str, voice: &str, place: &str| {
+        let values = if features && !voice.is_empty() {
+            format!(
+                r#"<FeatureValue feature="vd" symbolValues="vd_{voice}" /><FeatureValue feature="pl" symbolValues="pl_{place}" />"#
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            r#"<SegmentDefinition id="c{id}"><Representations><Representation>{id}</Representation></Representations>{values}</SegmentDefinition>"#
+        )
+    };
+    let system = if features {
+        r#"<PhonologicalFeatureSystem><SymbolicFeature id="vd"><Name>vd</Name><Symbols><Symbol id="vd_p">p</Symbol><Symbol id="vd_m">m</Symbol></Symbols></SymbolicFeature><SymbolicFeature id="pl"><Name>pl</Name><Symbols><Symbol id="pl_lab">lab</Symbol><Symbol id="pl_vel">vel</Symbol><Symbol id="pl_cor">cor</Symbol></Symbols></SymbolicFeature></PhonologicalFeatureSystem>"#
+    } else {
+        ""
+    };
+    let segments = [
+        segment("p", "m", "lab"),
+        segment("b", "p", "lab"),
+        segment("k", "m", "vel"),
+        segment("g", "p", "vel"),
+        segment("n", "p", "cor"),
+        segment("1", "", ""),
+    ]
+    .concat();
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>listed</Name>{system}
+<CharacterDefinitionTable id="t"><Name>main</Name><SegmentDefinitions>{segments}</SegmentDefinitions></CharacterDefinitionTable>
+<NaturalClasses>
+<SegmentNaturalClass id="ncL"><Name>L</Name><Segment segment="cp" /><Segment segment="cb" /><Segment segment="ck" /></SegmentNaturalClass>
+<SegmentNaturalClass id="ncD"><Name>D</Name><Segment segment="cp" /><Segment segment="c1" /></SegmentNaturalClass>
+</NaturalClasses>
+<Strata><Stratum characterDefinitionTable="t"><Name>Main</Name></Stratum></Strata>
+</Language></HermitCrabInput>"#
+    )
+}
+
+fn class_sounds(grammar: &Grammar, class: usize) -> String {
+    let table = &grammar.char_tables[0];
+    crate::segment::nat_class_member_ids(table, &grammar.natural_classes[class])
+        .into_iter()
+        .map(|id| table.get(id).representations()[0].clone())
+        .collect()
+}
+
+#[test]
+fn a_segment_list_over_featured_sounds_is_the_union_of_their_features() {
+    let grammar = load(&listed_class_grammar(true)).unwrap();
+    // The digit has no feature values, so it fits; `n` is coronal and does not.
+    assert_eq!(class_sounds(&grammar, 0), "pbkg1");
+    // A member with no features leaves nothing shared.
+    assert_eq!(class_sounds(&grammar, 1), "pbkgn1");
+    let warnings = widened_class_warnings(&grammar);
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert_eq!(
+        warnings[0].code,
+        pg_snapshot::ImportWarningCode::NatclassMatchesUnlisted
+    );
+    assert!(
+        warnings[0]
+            .message
+            .contains(r#""L" lists p b k; the parser also matches g 1,"#),
+        "{}",
+        warnings[0].message
+    );
+}
+
+#[test]
+fn a_segment_list_in_a_grammar_without_features_stays_a_list() {
+    let grammar = load(&listed_class_grammar(false)).unwrap();
+    assert!(grammar
+        .natural_classes
+        .iter()
+        .all(|class| matches!(class.kind, crate::model::NaturalClassKind::Segments(_))));
+    assert_eq!(class_sounds(&grammar, 0), "pbk");
+    assert!(widened_class_warnings(&grammar).is_empty());
+}

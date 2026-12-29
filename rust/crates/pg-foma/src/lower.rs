@@ -36,7 +36,7 @@ fn class_members(
 ) -> Vec<CharDefId> {
     let class = &g.natural_classes[nat_class.0 as usize];
     let pairs = match &class.kind {
-        NaturalClassKind::Feature(pairs) => pairs
+        NaturalClassKind::Feature(pairs) | NaturalClassKind::SharedFeatures { pairs, .. } => pairs
             .iter()
             .copied()
             .filter(|(feature, _)| !exclude_lanes.contains(&(feature.0 as usize)))
@@ -305,7 +305,7 @@ fn alpha_members(
         && (scope == PatternLowerScope::Baseline
             || !matches!(
                 g.natural_classes[context.nat_class.0 as usize].kind,
-                NaturalClassKind::Segments(_)
+                NaturalClassKind::Segments(_) | NaturalClassKind::SharedFeatures { .. }
             )
             || members.is_empty()
             || !context.vars.iter().all(|var| {
@@ -343,7 +343,7 @@ fn slots_from_nodes(
                     let vars = sc.vars.iter().map(|v| (v.var, v.feature, v.plus)).collect();
                     let explicit_segment_class = matches!(
                         g.natural_classes[sc.nat_class.0 as usize].kind,
-                        NaturalClassKind::Segments(_)
+                        NaturalClassKind::Segments(_) | NaturalClassKind::SharedFeatures { .. }
                     );
                     out.push(Slot::Alpha {
                         vars,

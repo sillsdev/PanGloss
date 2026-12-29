@@ -105,3 +105,47 @@ pub fn char_def_skip_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
     );
     warnings
 }
+
+/// One warning per segment list that matches more sounds than it names, because the grammar's sounds have features and the list is read as the features its members share.
+pub fn widened_class_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
+    let [table] = grammar.char_tables.as_slice() else {
+        return Vec::new();
+    };
+    let spelled = |id: &crate::chardef::CharDefId| {
+        table
+            .get(*id)
+            .representations()
+            .first()
+            .map_or("", String::as_str)
+    };
+    grammar
+        .natural_classes
+        .iter()
+        .filter_map(|class| {
+            let NaturalClassKind::SharedFeatures { listed, .. } = &class.kind else {
+                return None;
+            };
+            let also: Vec<&str> = crate::segment::nat_class_member_ids(table, class)
+                .iter()
+                .filter(|id| !listed.contains(id))
+                .map(spelled)
+                .collect();
+            if also.is_empty() {
+                return None;
+            }
+            let name = class.name.as_deref().unwrap_or(&class.xml_id);
+            let listed: Vec<&str> = listed.iter().map(spelled).collect();
+            Some(
+                pg_snapshot::Warning::new(
+                    pg_snapshot::ImportWarningCode::NatclassMatchesUnlisted,
+                    format!(
+                        "natural class {name:?} lists {}; the parser also matches {}, which have the features the listed sounds share",
+                        listed.join(" "),
+                        also.join(" ")
+                    ),
+                )
+                .with_subject(xml_subject(pg_snapshot::FwClass::PhNaturalClass, &class.xml_id)),
+            )
+        })
+        .collect()
+}

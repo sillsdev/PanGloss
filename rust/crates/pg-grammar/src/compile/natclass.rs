@@ -13,7 +13,7 @@ use pg_snapshot::{
     InventoryKey, InventoryKind, IssueClass, SelectionRecorder, Snapshot, SourceRef,
 };
 
-use crate::chardef::CharDefId;
+use crate::chardef::{CharDefId, CharDefKind, CharDefTable};
 use crate::featsys::{FlatIndex, PhonFeatureSystem, TYPE_SEGMENT_SYMBOL};
 use crate::model::{
     AffixAllomorphDef, EnvironmentDef, Grammar, MorphRuleDef, NatClassId, NaturalClass,
@@ -34,9 +34,32 @@ pub(crate) struct NatClassBuild {
     pub dropped: hashbrown::HashSet<String>,
 }
 
+/// C# HCLoader gives a phoneme a `StrRep` only when it has no features. One featured member makes a listed class its shared features; a class of only featureless phonemes keeps its list, which every featured sound (having no `StrRep` to clash) also unifies with.
+fn segment_list_kind(
+    phon: &PhonFeatureSystem,
+    table: &CharDefTable,
+    mut listed: Vec<CharDefId>,
+) -> NaturalClassKind {
+    let members: Vec<_> = listed.iter().map(|&id| table.get(id)).collect();
+    let segments_only = members.iter().all(|m| m.kind() == CharDefKind::Segment);
+    if phon.is_empty() || listed.is_empty() || !segments_only {
+        return NaturalClassKind::Segments(listed);
+    }
+    if members.iter().any(|m| m.has_authored_features()) {
+        return crate::membership::shared_features(listed, &members, phon);
+    }
+    for (id, definition) in table.iter() {
+        if definition.kind() == CharDefKind::Segment && definition.has_authored_features() {
+            listed.push(id);
+        }
+    }
+    NaturalClassKind::Segments(listed)
+}
+
 pub(crate) fn build(
     snapshot: &Snapshot,
     phon: &PhonFeatureSystem,
+    table: &CharDefTable,
     phoneme_of: &HashMap<String, CharDefId>,
     duplicate_skipped: &hashbrown::HashSet<String>,
     recorder: &mut SelectionRecorder,
@@ -102,7 +125,7 @@ pub(crate) fn build(
                     xml_id: guid.clone(),
                     name: Some(name.clone()),
                     full_name: display_name.clone(),
-                    kind: NaturalClassKind::Segments(resolved),
+                    kind: segment_list_kind(phon, table, resolved),
                 });
                 inventory::represent_via(recorder, lineage, LineageTarget::NaturalClass(id.0), key);
             }

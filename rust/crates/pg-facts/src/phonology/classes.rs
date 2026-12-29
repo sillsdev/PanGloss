@@ -171,7 +171,7 @@ pub(super) fn insert_effective_members(
                         identity.phoneme_guid,
                         identity_quality,
                         match_kind(class),
-                        match_basis(class, definition),
+                        match_basis(class, table, definition),
                     ],
                 )?;
             }
@@ -181,10 +181,22 @@ pub(super) fn insert_effective_members(
 }
 
 /// Why a member is in its class: listed by a segment list, specified by its features, or underspecified.
-fn match_basis(class: &pg_grammar::model::NaturalClass, definition: &CharDef) -> &'static str {
+fn match_basis(
+    class: &pg_grammar::model::NaturalClass,
+    table: &CharDefTable,
+    definition: &CharDef,
+) -> &'static str {
     match &class.kind {
         CompiledNaturalClassKind::Segments(_) => "listed",
-        CompiledNaturalClassKind::Feature(pairs) => {
+        CompiledNaturalClassKind::SharedFeatures { listed, .. }
+            if listed
+                .iter()
+                .any(|&id| table.get(id).xml_id() == definition.xml_id()) =>
+        {
+            "listed"
+        }
+        CompiledNaturalClassKind::Feature(pairs)
+        | CompiledNaturalClassKind::SharedFeatures { pairs, .. } => {
             let defaulted = pairs
                 .iter()
                 .any(|&(feature, _)| definition.feature_is_defaulted(feature));
@@ -213,7 +225,9 @@ pub(super) fn class_member_keys(
 
 fn match_kind(class: &pg_grammar::model::NaturalClass) -> &'static str {
     match &class.kind {
-        CompiledNaturalClassKind::Segments(_) => "segments",
+        CompiledNaturalClassKind::Segments(_) | CompiledNaturalClassKind::SharedFeatures { .. } => {
+            "segments"
+        }
         CompiledNaturalClassKind::Feature(_) => "features",
     }
 }

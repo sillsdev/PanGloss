@@ -326,6 +326,14 @@ fn catalog_entry(code: &ImportWarningCode) -> Option<ImportCodeEntry> {
             &[("naturalClassedit", "Phonemes")],
             Some(MODELLING_HELP),
         ),
+        NatclassMatchesUnlisted => entry(
+            DiagnosticLevel::Warning,
+            "Natural class matches unlisted sounds",
+            "A natural class listed by its sounds matches every sound that has the features the listed ones share, as FieldWorks's parser does, so it also matches sounds the list leaves out.",
+            "In Grammar > Natural Classes, compare the listed phonemes with the ones named in the message. To keep a sound out, give it a phonological feature value that differs from every listed phoneme.",
+            &[("naturalClassedit", "Phonemes")],
+            Some(MODELLING_HELP),
+        ),
         NatclassFeatureConstraintUnresolved => entry(
             DiagnosticLevel::Error,
             "Unresolved natural class feature",

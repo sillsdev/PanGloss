@@ -155,7 +155,7 @@ impl<'a> Inventory<'a> {
     /// A class's struct with the context's alpha variables replacing its values (C# `SimpleContext`). A segment class is the union of its members, which keeps a feature only where every member has it (`SegmentNaturalClass`); an empty one has no type and constrains nothing.
     fn class(&self, context: &SimpleContext) -> Option<Constraint<'a>> {
         let (values, spellings) = match &self.natural_classes[context.nat_class.0 as usize].kind {
-            NaturalClassKind::Feature(pairs) => (
+            NaturalClassKind::Feature(pairs) | NaturalClassKind::SharedFeatures { pairs, .. } => (
                 pairs
                     .iter()
                     .map(|(f, bits)| (f.0 as usize, bits.0))

@@ -335,7 +335,9 @@ fn name_node(grammar: &Grammar, table: TableId, node: &PatternNode) -> Named {
                         Named::Phonemes(members.clone())
                     }
                 }
-                NaturalClassKind::Feature(_) => Named::Unlistable,
+                NaturalClassKind::Feature(_) | NaturalClassKind::SharedFeatures { .. } => {
+                    Named::Unlistable
+                }
             }
         }
         _ => Named::Unlistable,
