@@ -764,7 +764,8 @@ fn agreement_node(
                         )
                     })
                 {
-                    matched.push((pos + 1, found));
+                    // A set can be read again by the next constraint.
+                    matched.push((pos + usize::from(!pass.rereads(segment)), found));
                 }
                 if !segment.optional {
                     break;
