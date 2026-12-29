@@ -16,3 +16,8 @@ dotnet-harness/**/bin/
 !/crates/pg-parse/tests/data/compound-split-skip/expected.tsv
 # The hand-written key adjacency of the speller_measure keyboard stream is a test input (#1052).
 !/crates/pg-cli/tests/data/keyboard_adjacency.tsv
+# The English word-form tables are compiler input, and rules.tsv holds the Rust rules to the generator's (#1867).
+!/crates/pg-grammar/data/word-forms/word-forms-en-cc0.tsv
+!/crates/pg-grammar/data/word-forms/word-forms-en-corrections.tsv
+!/crates/pg-grammar/data/word-forms/word-forms-en-merged.tsv
+!/crates/pg-translate/src/word_forms/rules.tsv

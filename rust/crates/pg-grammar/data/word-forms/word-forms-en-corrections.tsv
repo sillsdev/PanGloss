@@ -1,0 +1,94 @@
+# PanGloss English word-form corrections, version en-corrections-2026.12.28-3. These rows win over the Wikidata table.
+# source: written for this project from ordinary knowledge of English; no third-party data copied
+# form 'drop-doubled-l': 'word' is a comma list; table rows giving word+'l...' for these words are dropped, so the regular rule applies
+lang	word	form	value	reason
+en	apparel,barrel,channel,corbel,cudgel,devil,fuel,funnel,gambol,general,gimbal,gravel,jewel,label,level,marshal,marvel,metal,pommel,refuel,relabel,royal,shrivel,signal,tassel,total,trammel	drop-doubled-l	-	American spelling: not stressed on the last syllable, so the l is not doubled
+en	bad	cmp	worse	suppletive
+en	bad	sup	worst	suppletive
+en	barracks	pl	barracks	unchanged plural
+en	bet	past	bet	betted is rare
+en	bet	pp	bet	betted is rare
+en	broadcast	past	broadcast	unchanged past and participle
+en	broadcast	pp	broadcast	unchanged past and participle
+en	bully	sup	bulliest	listed superlative is not English
+en	catechesis	pl	catecheses	-is to -es
+en	clothe	past	clothed	clad is literary
+en	clothe	pp	clothed	clad is literary
+en	cost	past	cost	costed means estimated a cost
+en	creep	past	crept	irregular verb
+en	creep	pp	crept	irregular verb
+en	cut	past	cut	unchanged past; cutted is dialect
+en	deaf	pl	deaf	the deaf
+en	debris	pl	debris	already plural or has no plural
+en	diabetes	pl	diabetes	already plural or has no plural
+en	draughts	pl	draughts	already plural or has no plural
+en	echo	pl	echoes	usual spelling
+en	economics	pl	economics	already plural or has no plural
+en	elect	pl	elect	nominal use keeps the word
+en	embargo	3sg	embargoes	spelling
+en	embargo	pl	embargoes	usual spelling
+en	ethics	pl	ethics	already plural or has no plural
+en	fireworks	pl	fireworks	already plural or has no plural
+en	fluid	cmp	more fluid	fluider is not usual
+en	fluid	sup	most fluid	fluidest is not usual
+en	fly	past	flew	flied is only the baseball sense
+en	forbid	past	forbade	unchanged past is not usual
+en	forecast	past	forecast	unchanged past
+en	genetics	pl	genetics	already plural or has no plural
+en	hang	past	hung	hanged is only the execution sense
+en	hang	pp	hung	hanged is only the execution sense
+en	ill	cmp	worse	suppletive
+en	ill	sup	worst	suppletive
+en	larva	pl	larvae	Latin plural is the usual one
+en	latter	pl	latter	nominal use keeps the word
+en	left	cmp	more left	leftmore is not a word
+en	less	pl	less	nominal use keeps the word
+en	less	sup	least	suppletive
+en	lie down	3sg	lies down	phrase looked up whole; the rule would give 'lie downs'
+en	lie down	ing	lying down	the rule would add -ing to 'down'
+en	lie down	past	lay down	phrase looked up whole; 'lie' alone stays lied
+en	lie down	pp	lain down	as past
+en	linguistics	pl	linguistics	already plural or has no plural
+en	logistics	pl	logistics	already plural or has no plural
+en	many	cmp	more	suppletive
+en	many	sup	most	suppletive
+en	mathematics	pl	mathematics	already plural or has no plural
+en	mouse	pl	mice	irregular plural; mouses only for the device, rarely
+en	much	cmp	more	suppletive
+en	much	sup	most	suppletive
+en	offset	ing	offsetting	final t doubles
+en	offspring	pl	offspring	unchanged plural
+en	outbreak	past	outbroke	follows break
+en	outbreak	pp	outbroken	follows break
+en	peak	cmp	more peak	peaker is not usual
+en	peak	sup	most peak	peakest is not usual
+en	people	pl	people	'people' in a gloss means persons; peoples means nations
+en	person	pl	people	the everyday plural
+en	photo	3sg	photos	spelling
+en	politics	pl	politics	already plural or has no plural
+en	poor	pl	poor	nominal use keeps the word
+en	relations	pl	relations	already plural or has no plural
+en	rent	pp	rented	listed participle is the -ing form
+en	scissors	pl	scissors	already plural or has no plural
+en	sheaf	pl	sheaves	f to ves
+en	shine	past	shone	gloss 'shine' is usually give light; shined is polishing
+en	shine	pp	shone	as past
+en	shoe	pp	shod	shodden is not standard
+en	solve	pp	solved	listed participle is the present form
+en	speed	past	sped	usual for moving fast
+en	speed	pp	sped	as past
+en	statistics	pl	statistics	already plural or has no plural
+en	strike	pp	struck	stricken is mostly an adjective
+en	swing	past	swung	swang is archaic
+en	syphilis	pl	syphilis	no usual plural; keep the word
+en	tear	past	tore	teared is the eyes-filling sense
+en	tear	pp	torn	teared is the eyes-filling sense
+en	thrust	past	thrust	unchanged past
+en	thrust	pp	thrust	unchanged past
+en	top	cmp	more top	topmore is not a word
+en	upward	sup	most upward	upwardmost is not usual
+en	veto	pl	vetoes	spelling
+en	washerman	pl	washermen	-man compound
+en	wind	past	wound	gloss 'wind' as a verb is to turn; winded is 'out of breath'
+en	wind	pp	wound	gloss 'wind' as a verb is to turn
+en	young	pl	young	nominal use keeps the word
