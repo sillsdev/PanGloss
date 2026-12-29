@@ -3,8 +3,7 @@
 //! Two representations share this crate:
 //! - **Bit-vector symbolic FS** — the primary form for closed-class segment-domain features
 //!   (phonetic features on shape nodes, natural-class constraints on FST arcs). One `u64` lane
-//!   per symbolic feature; unify = lane-wise AND. This is what C# #446 proved is the hot-path
-//!   common case (its `ulong[]` flat-unify fast path), made primary here.
+//!   per symbolic feature; unify = lane-wise AND.
 //! - **DAG unifier** — the full port for syntactic/head/foot/realizational feature structures
 //!   that can nest, carry string features, and bind variables.
 //!
