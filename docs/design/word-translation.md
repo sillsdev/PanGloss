@@ -32,19 +32,23 @@ Given a word and its parses, PanGloss returns short English readings, best first
 
 ## 3. From labels to meaning (step 3)
 
-Each inflectional piece fills typed slots: who, whom, number, tense, aspect, mood, negation, possessor, case, degree. The first source that knows a piece wins:
+Each inflectional piece fills typed slots: who, whom, number, tense, aspect, mood, voice, negation, possessor, case, degree. Voice (passive, reflexive) is here only where the affix is inflectional, as in Tamil; where it is derivational, as in Turkish, a rule of ADR 0034 handles it. The first source that knows a piece wins:
 
 1. the project's label file;
 2. the standard id that FieldWorks keeps on a feature value (`CatalogSourceId`), set when the feature comes from its built-in catalog;
 3. a shipped list of standard gloss labels (`PST`, `3PL`, `NEG`).
 
-**The label file** is a small versioned document (`pangloss.translation-labels`): label to slot value, and the affix pairs of ADR 0034. It is given at compile time, checked then, and stored in the lexicon catalog. It is for labels that no standard covers. A project that uses FieldWorks' catalog features needs none.
+**The label file** is a small versioned document (`pangloss.translation-labels`): label to slot value, the affix pairs of ADR 0034, and an English form where the usual one is wrong for this project. It is given at compile time, checked then, and stored in the lexicon catalog. It is for labels that no standard covers. A project that uses FieldWorks' catalog features needs none.
 
 A piece that no source knows is **named in the result and never printed**, and the reading is uncertain. Two pieces that fill one slot with different values are a tie.
 
 ## 4. English (step 4)
 
-- **Rules are Rust code; irregular forms are data:** one small table written for this project and embedded in the crate. No jsRealB, no WordNet, no table of derived meanings.
+- **Three modules:** the meaning slots, the phrase patterns of a language (verb phrase, noun phrase, "who" phrase, comparison), and its word forms. Another output language replaces the last two. English is the only one built, and there is no trait or plug-in for more.
+- **Spelling rules are Rust code; irregular forms are data.** The data is a ready-made set, Wikidata's lexemes (CC0), with a small corrections file of our own. The table has a row (language, word, form, value) only where the rules give a wrong form, so table and rules are versioned together. On 1,757 test forms the rules alone get 352 wrong, and with Wikidata 14, before the corrections.
+- **The table stays in the compiler.** Compile looks up the project's glosses and stores in the lexicon catalog only the forms this project needs, about 300 to 350 for a large lexicon. Nothing is written into the FieldWorks project, and wasm does not carry the table. Compile and run time find the head word of a phrase gloss ("to run away") with the same function.
+- Helping verbs, pronouns and possessive endings stay in the crate. No jsRealB, no WordNet, no table of derived meanings.
+- **Two known limits.** A word added at run time has the rules only. A gloss does not say which meaning it has, so "lie" and "hang" get one form each (lay, hung); the project's label file can state another.
 - **Input is the meaning, never the source word's order.**
 - A gloss is cleaned by general rules only ("to hit", "hit, strike", "(be) big"). The part of speech comes from the entry, not from guessing at the gloss.
 - When some piece cannot be expressed, the reading is the grouped literal form with hyphens, marked uncertain.
@@ -104,7 +108,7 @@ These glosses can come from unpublished texts, and packs are published. So the i
 
 ## 7. Format
 
-All new data goes inside `CatalogLexicon` and `CatalogEntry`: per entry its complex-form links and an abstract flag, one marker that links were kept, and the table of section 5. Features come only together with the table that says what each feature and value id means, and only if the compiled grammar does not hold them already. Older readers ignore them, `grammarId` does not move, and serve stays at version 4. A host that stores translations must not use `grammarId` alone as the key, because a changed gloss does not change it.
+All new data goes inside `CatalogLexicon` and `CatalogEntry`: per entry its complex-form links and an abstract flag, one marker that links were kept, the irregular English forms of section 4 with the version, source and licence of their table, and the table of section 5. Features come only together with the table that says what each feature and value id means, and only if the compiled grammar does not hold them already. Older readers ignore them, `grammarId` does not move, and serve stays at version 4. A host that stores translations must not use `grammarId` alone as the key, because a changed gloss does not change it.
 
 #1828 changes how a pack is written (numbered ids, a binary format). New fields refer to entries, senses and MSAs by the ids that exist today and hold no copies of text, so that work carries them over unchanged.
 
@@ -129,6 +133,8 @@ All new data goes inside `CatalogLexicon` and `CatalogEntry`: per entry its comp
 ## 10. Not chosen
 
 - **A new `translate` operation.** It would repeat the request, limits and errors of `parse`. If a host needs a whole verse at once, `analyze-text` is the place.
+- **All irregular forms in the crate.** They would use up to half of the wasm limit, and each further language would add its own.
+- **A table voted from several word lists.** It had 5 errors against 14 on test forms that were partly used to tune it, and two of its sources bring notice terms.
 - **Growing `pg-realize`.** It renders the interlinear line for everyone; English tables would ride along with it.
 - **A match index stored in the pack.** It can be derived in one pass.
 - **An order given by the caller, or a ranking trait.** The language model is postponed, and nothing else would use them.
