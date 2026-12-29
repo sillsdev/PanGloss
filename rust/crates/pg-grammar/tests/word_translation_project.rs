@@ -5,8 +5,10 @@ use std::path::Path;
 
 use pg_grammar::compile::test_support::compile_grammar;
 use pg_grammar_model::catalog::{label_for_morph_type, CatalogLexicon, CatalogMsaKind};
-
-use super::*;
+use pg_translate::{
+    translate, word_forms, Kind, LeftOut, LeftOutReason, Lexicon, Piece, Position, Reading, Source,
+    Unavailable,
+};
 
 struct Example {
     catalog: CatalogLexicon,

@@ -57,6 +57,4 @@ use readings::MAX_READINGS;
 #[cfg(test)]
 mod phrase_tests;
 #[cfg(test)]
-mod project_tests;
-#[cfg(test)]
 mod tests;

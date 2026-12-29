@@ -30,3 +30,5 @@ mod process_allomorph_inflection_classes;
 mod lean_compile_parity;
 #[path = "../unsupported_rules_conformance.rs"]
 mod unsupported_rules_conformance;
+#[path = "../word_translation_project.rs"]
+mod word_translation_project;

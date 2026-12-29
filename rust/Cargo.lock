@@ -1291,8 +1291,6 @@ dependencies = [
 name = "pg-translate"
 version = "0.58.0"
 dependencies = [
- "pg-fwdata",
- "pg-grammar",
  "pg-grammar-model",
  "pg-test-features",
  "pg-translate",
