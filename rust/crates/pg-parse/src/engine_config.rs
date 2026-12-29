@@ -23,7 +23,7 @@ use crate::morpher::{Morpher, DEFAULT_WORD_MEM_CAP_BYTES, EARLY_ROOT_CHECK_WORDS
 pub struct EngineSwitches {
     /// The analysis edge-segment prefilter; it never changes an analysis, only matcher work.
     pub edge_prefilter: bool,
-    /// The rule-level edge index, independent of the allomorph prefilter.
+    /// The rule-level edge index and the refusal of an affix at dispatch, independent of the allomorph prefilter.
     pub edge_index: bool,
     /// The adjacent-rule MPR pair gate; it never changes an analysis, only search work.
     pub mpr_pair_gate: bool,

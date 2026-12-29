@@ -60,6 +60,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 | Idea | Status | Target blowup | Issues | Entry |
 |---|---|---|---|---|
 | compound-rows | landed (#1693) | a compounding rule searching an equal shape again within one word | #1685; sillsdev/machine#653 | [entry](#compound-rows) |
+| affix-edge-refusal | in-progress (measured: instructions -18% on a Turkish grammar of today, -17% on an older one, -8% on ceb, -3% on isl, -1.4% on swh, -0.7% on tam, +0.2% on 20 heavy sme words; readings identical) | every affix rule pays for a whole attempt on a word whose edge it cannot match | #1842 | [entry](#affix-edge-refusal) |
 | affixed-non-head-filter | in-progress | every allowed affix tried on every compound split, twice over, in a grammar that sets a before-compounding option | #934 | [entry](#affixed-non-head-filter) |
 | screen-first-batch | in-progress (#1553, `batch --screen-first`, opt-in; measured: user CPU on 5,000 words down 43% on sme, 18% on tam, 8% on swh; Linux, provisional) | a full parse of words the grammar cannot parse | PanGloss #1553 | [entry](#screen-first-batch) |
 | query-one-pass-marks | idea (the read-out exists, #1437; its cost on real grammars is not measured) | one marked chain per query and word in `screen --query` | PanGloss #739 | [entry](#query-one-pass-marks) |
@@ -435,6 +436,15 @@ Screen changes that landed after the 2026-12-08 pass without a row of their own.
 
 ### expand-alternatives-memo
 - **Status:** rejected: word clones unchanged at 4,747,013 (machine#584).
+
+### affix-edge-refusal
+- **Status:** in-progress.
+- **Blowup:** each affix rule that cannot match a shape's edge was still attempted: charged, looked up in the shape graph, and given its own copy of the matcher segments. The per-grammar edge index decides few of these once a phonological rule widens edge features or leaves optional segments.
+- **Mechanism:** at rule dispatch, in this order: the edge index, the syntactic gates, then the existing edge predicate on each allomorph, over segments built once for the dispatch set and handed to the attempt. The gates and each edge test run once. Off for tree traces and with `edge_index` off.
+- **Parity:** the predicate, segments and shape are those the attempt itself would use, so a refused rule could produce nothing.
+- **Rejected:** testing the edges before the syntactic gates cost isl +5.5% instructions, since most affix attempts there fail the gates.
+- **Memo/cache?** no; the segments are dropped with the dispatch set.
+- **Next:** the dead-affix step by letters. C# needs no port: `AnalysisAffixProcessRule.Apply` already tests each allomorph's edges before it builds or matches anything.
 
 ### edge-segment-prefilter
 - **Status:** rejected: 0 work steps saved, time only (machine#564). (survey)

@@ -4036,8 +4036,8 @@ fn gate_inverse_output_conflicts_have_their_own_persisted_identity() {
                     key,
                     serde_json::json!({"required":{"__pos__":["posV"]},"output":{"__pos__":[output]}})
                 );
-                assert_eq!(inverse[0]["passed"], if compatible { 3 } else { 1 });
-                assert_eq!(inverse[0]["blocked"], if compatible { 0 } else { 2 });
+                assert_eq!(inverse[0]["passed"], if compatible { 2 } else { 1 });
+                assert_eq!(inverse[0]["blocked"], if compatible { 0 } else { 1 });
             }
         }
     }

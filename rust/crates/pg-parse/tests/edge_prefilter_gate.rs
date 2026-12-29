@@ -3,8 +3,9 @@
 #[path = "csharp_port_common/mod.rs"]
 mod csharp_port_common;
 
-use csharp_port_common::build_grammar;
-use pg_parse::{Morpher, ParseOptions};
+use csharp_port_common::{build_grammar, build_grammar_linear};
+use pg_parse::{Morpher, ParseOptions, ParseRun};
+use pg_rules::observations::{Decision, Recorder};
 use pg_rules::trace::{TraceHandle, TreeTraceSink};
 
 fn suffix(id: &str, shape: &str) -> String {
@@ -198,6 +199,333 @@ fn an_optional_word_edge_keeps_every_analysis_and_saves_matcher_work() {
         steps_off += b.work_steps;
     }
     assert!(steps_on < steps_off, "on={steps_on} off={steps_off}");
+}
+
+/// One affix rule whose output is `output`, over an input split into the parts of `input`.
+fn affix(id: &str, input: &str, output: &str) -> String {
+    format!(
+        r#"<MorphologicalRule id="{id}" requiredPartsOfSpeech="posV"><Name>{id}</Name><MorphemeId>{id}M</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="{id}Sub">
+          <MorphologicalInput>{input}</MorphologicalInput><MorphologicalOutput>{output}</MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>"#
+    )
+}
+
+/// Counts the allomorphs reported as matching nothing.
+#[derive(Default)]
+struct NoMatches(std::cell::Cell<usize>);
+
+impl Recorder for NoMatches {
+    fn record(&self, decision: Decision<'_>) {
+        if matches!(decision, Decision::MorphPatternNoMatch { .. }) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+}
+
+/// The work steps of a parse watched by a failure recorder, and the allomorphs it was told matched nothing.
+fn recorded(m: &Morpher, word: &str) -> (usize, usize) {
+    let recorder = NoMatches::default();
+    let run = ParseRun::default().observer(&recorder);
+    let out = m.parse_word_run(word, &ParseOptions::default(), &run).0;
+    (out.work_steps, recorder.0.get())
+}
+
+/// Segment vectors a statistics parse says it built.
+fn segment_builds(m: &Morpher, word: &str) -> u64 {
+    let stats = m.stats_collector();
+    let run = ParseRun::default().stats(&stats);
+    let _ = m.parse_word_run(word, &ParseOptions::default(), &run);
+    stats
+        .prune_rows()
+        .iter()
+        .map(|row| row.counters.segs_of_builds)
+        .sum()
+}
+
+/// The work steps of a parse that collects statistics.
+fn counted(m: &Morpher, word: &str) -> usize {
+    let stats = m.stats_collector();
+    let run = ParseRun::default().stats(&stats);
+    let out = m.parse_word_run(word, &ParseOptions::default(), &run).0;
+    out.work_steps
+}
+
+/// A rule with a suffix allomorph and a prefix allomorph has no edge every allomorph inserts at, so the edge index cannot decide it and only the refusal at dispatch saves its attempt.
+#[test]
+fn an_affix_the_index_cannot_decide_is_refused_at_dispatch() {
+    let rules = r#"<MorphologicalRule id="either" requiredPartsOfSpeech="posV"><Name>either</Name><MorphemeId>E</MorphemeId>
+        <MorphologicalSubrules>
+          <MorphologicalSubrule id="eitherSuf"><MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+            <MorphologicalOutput><CopyFromInput index="1" /><InsertSegments><PhoneticShape>+d</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule>
+          <MorphologicalSubrule id="eitherPre"><MorphologicalInput><PhoneticSequence id="2"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+            <MorphologicalOutput><InsertSegments><PhoneticShape>u+</PhoneticShape></InsertSegments><CopyFromInput index="2" /></MorphologicalOutput></MorphologicalSubrule>
+        </MorphologicalSubrules></MorphologicalRule>"#;
+    let g = std::sync::Arc::new(build_grammar("", "", rules, "either", ""));
+    let on = Morpher::new(g.clone(), usize::MAX);
+    let off = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            edge_index: false,
+            ..Default::default()
+        })
+        .build(g.clone());
+    for (word, reads) in [
+        ("sag", true),
+        ("sagd", true),
+        ("usag", true),
+        ("xyz", false),
+    ] {
+        let (a, b) = (on.parse_word(word), off.parse_word(word));
+        assert_eq!(!a.analyses.is_empty(), reads, "{word}");
+        assert_eq!(sorted(a.analyses), sorted(b.analyses), "{word}");
+    }
+    let (refused, attempted) = (on.parse_word("sag"), off.parse_word("sag"));
+    assert!(
+        refused.work_steps < attempted.work_steps,
+        "on={} off={}",
+        refused.work_steps,
+        attempted.work_steps
+    );
+    // An observed parse takes the same decision, charges the same and reports what the full attempt reports.
+    let (watched, reports) = recorded(&on, "sag");
+    assert_eq!(watched, refused.work_steps);
+    assert_eq!(counted(&on, "sag"), refused.work_steps);
+    assert_eq!(reports, recorded(&off, "sag").1);
+    assert!(
+        reports >= 2,
+        "both allomorphs of the refused rule: {reports}"
+    );
+    assert!(
+        segment_builds(&on, "sag") > 0,
+        "the dispatcher's build is counted"
+    );
+}
+
+/// Readings and traces with the refusal at dispatch are those of the full attempt for every affix shape.
+#[test]
+fn a_refusal_at_dispatch_keeps_every_analysis_and_trace_of_every_affix_shape() {
+    let any = |id: &str| {
+        format!(
+            r#"<PhoneticSequence id="{id}"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence>"#
+        )
+    };
+    let one = any("1");
+    let split = format!(
+        r#"<PhoneticSequence id="0"><SimpleContext naturalClass="ncAny" /></PhoneticSequence>{one}"#
+    );
+    let truncating = format!(
+        r#"{one}<PhoneticSequence id="2"><SimpleContext naturalClass="ncV" /></PhoneticSequence>"#
+    );
+    let copy = r#"<CopyFromInput index="1" />"#;
+    let insert = |shape: &str| {
+        format!("<InsertSegments><PhoneticShape>{shape}</PhoneticShape></InsertSegments>")
+    };
+    let rules = [
+        suffix("sufD", "+d"),
+        suffix("sufS", "+s"),
+        suffix("sufU", "u"),
+        prefix("preU", "u+"),
+        prefix("preS", "s+"),
+        affix("del", &truncating, copy),
+        affix("zero", &one, copy),
+        affix("bound", &one, &format!("{copy}{}", insert("+"))),
+        affix(
+            "infix",
+            &split,
+            &format!(r#"<CopyFromInput index="0" />{}{copy}"#, insert("u")),
+        ),
+        affix(
+            "circum",
+            &one,
+            &format!("{}{copy}{}", insert("d+"), insert("+d")),
+        ),
+        affix("redup", &one, &format!("{copy}{}{copy}", insert("+"))),
+        suffix("sufDU", "+du"),
+        format!(
+            r#"<CompoundingRule id="comp"><Name>comp</Name><CompoundingSubrules><CompoundingSubrule>
+              <HeadMorphologicalInput>{}</HeadMorphologicalInput><NonHeadMorphologicalInput>{}</NonHeadMorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="h" /><CopyFromInput index="n" /></MorphologicalOutput>
+            </CompoundingSubrule></CompoundingSubrules></CompoundingRule>"#,
+            any("h"),
+            any("n")
+        ),
+    ]
+    .concat();
+    let ids = "sufD sufS sufU preU preS del zero bound infix circum redup sufDU comp";
+    // Final `u` is deleted, so analysis restores it as an optional segment at the word edge.
+    let delete_u = r#"<PhonologicalRule id="delU" multipleApplicationOrder="leftToRightIterative"><Name>delU</Name><PhoneticInput><PhoneticSequence><Segment segment="cU"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput/><Environment><RightEnvironment><PhoneticTemplate finalBoundaryCondition="true"><PhoneticSequence/></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>"#;
+    let g = std::sync::Arc::new(build_grammar(delete_u, "delU", &rules, ids, ""));
+    let build = |edge_index| {
+        pg_parse::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
+            .with_switches(pg_parse::engine_config::EngineSwitches {
+                edge_index,
+                ..Default::default()
+            })
+            .build(g.clone())
+    };
+    let (on, off) = (build(true), build(false));
+    let words = [
+        "sag", "sagd", "tag", "tagd", "tags", "usag", "susag", "usagds", "sugag", "dsagd",
+        "sagsag", "sagtag", "sagtagd", "usagtag", "xyz",
+    ];
+    let mut read = 0;
+    for word in words {
+        let (a, b) = (on.parse_word(word), off.parse_word(word));
+        assert_eq!(sorted(a.analyses.clone()), sorted(b.analyses), "{word}");
+        let ((watched, reports_on), (_, reports_off)) = (recorded(&on, word), recorded(&off, word));
+        assert_eq!(watched, a.work_steps, "recorded {word}");
+        // A refusal by the edge index reports nothing.
+        assert!(reports_on <= reports_off, "reports for {word}");
+        assert_eq!(counted(&on, word), a.work_steps, "statistics {word}");
+        read += usize::from(!a.analyses.is_empty());
+
+        let (sink_on, sink_off) = (TreeTraceSink::new(), TreeTraceSink::new());
+        for (morpher, sink) in [(&on, &sink_on), (&off, &sink_off)] {
+            let _ = morpher.parse_word_run(
+                word,
+                &ParseOptions::default(),
+                &pg_parse::ParseRun::default().trace(sink),
+            );
+        }
+        assert_eq!(
+            events(&sink_on),
+            events(&sink_off),
+            "trace events for {word}"
+        );
+    }
+    assert!(read > 5, "only {read} words read");
+    for word in ["sagtag", "sagd"] {
+        assert!(!on.parse_word(word).analyses.is_empty(), "{word} reads");
+    }
+}
+
+/// Parses with the edge index and the refusal on and off, expecting equal readings, equal reports and `reads` to be read; returns the steps of each.
+fn refusal_agrees(
+    g: pg_grammar_model::model::Grammar,
+    words: &[&str],
+    reads: &[&str],
+) -> (usize, usize) {
+    let g = std::sync::Arc::new(g);
+    let build = |edge_index| {
+        pg_parse::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
+            .with_switches(pg_parse::engine_config::EngineSwitches {
+                edge_index,
+                ..Default::default()
+            })
+            .build(g.clone())
+    };
+    let (on, off) = (build(true), build(false));
+    let (mut steps_on, mut steps_off) = (0, 0);
+    for word in words {
+        let (a, b) = (on.parse_word(word), off.parse_word(word));
+        assert_eq!(!b.analyses.is_empty(), reads.contains(word), "{word} reads");
+        assert_eq!(sorted(a.analyses), sorted(b.analyses), "{word}");
+        assert_eq!(
+            recorded(&on, word).1,
+            recorded(&off, word).1,
+            "reports for {word}"
+        );
+        assert_eq!(recorded(&on, word).0, a.work_steps, "recorded {word}");
+        assert_eq!(counted(&on, word), a.work_steps, "statistics {word}");
+        steps_on += a.work_steps;
+        steps_off += b.work_steps;
+    }
+    (steps_on, steps_off)
+}
+
+/// One affix rule with the given allomorphs, each an (input, output) pair.
+fn allomorphs(id: &str, pairs: &[(&str, &str)]) -> String {
+    let subrules: String = pairs
+        .iter()
+        .enumerate()
+        .map(|(i, (input, output))| {
+            format!(
+                r#"<MorphologicalSubrule id="{id}Sub{i}"><MorphologicalInput>{input}</MorphologicalInput><MorphologicalOutput>{output}</MorphologicalOutput></MorphologicalSubrule>"#
+            )
+        })
+        .collect();
+    format!(
+        r#"<MorphologicalRule id="{id}" requiredPartsOfSpeech="posV"><Name>{id}</Name><MorphemeId>{id}M</MorphemeId><MorphologicalSubrules>{subrules}</MorphologicalSubrules></MorphologicalRule>"#
+    )
+}
+
+const ANY_STEM: &str = r#"<PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence>"#;
+const COPY: &str = r#"<CopyFromInput index="1" />"#;
+
+fn inserted(shape: &str) -> String {
+    format!("<InsertSegments><PhoneticShape>{shape}</PhoneticShape></InsertSegments>")
+}
+
+/// A prefix allomorph and a suffix allomorph under one rule, which the edge index cannot decide.
+fn either(id: &str, before: &str, after: &str) -> String {
+    let prefixed = format!("{}{COPY}", inserted(before));
+    let suffixed = format!("{COPY}{}", inserted(after));
+    allomorphs(id, &[(ANY_STEM, &prefixed), (ANY_STEM, &suffixed)])
+}
+
+/// No rule here lets the edge index decide anything, so every step saved is the refusal at dispatch.
+#[test]
+fn a_refusal_without_the_edge_index_keeps_every_analysis_and_report() {
+    let split = format!(
+        r#"<PhoneticSequence id="0"><SimpleContext naturalClass="ncAny" /></PhoneticSequence>{ANY_STEM}"#
+    );
+    let infix = format!(r#"<CopyFromInput index="0" />{}{COPY}"#, inserted("u"));
+    let stem_and_consonant = format!(
+        r#"{ANY_STEM}<PhoneticSequence id="2"><SimpleContext naturalClass="ncC" /></PhoneticSequence>"#
+    );
+    let devoice = format!(
+        r#"{COPY}<ModifyFromInput index="2"><SimpleContext naturalClass="ncVlCons" /></ModifyFromInput>"#
+    );
+    let rules = [
+        either("either", "u+", "+d"),
+        allomorphs("process", &[(&stem_and_consonant, &devoice)]),
+        allomorphs("infix", &[(&split, &infix)]),
+    ]
+    .concat();
+    let words = ["sag", "sagd", "usag", "sak", "suag", "xyz"];
+    let (on, off) = refusal_agrees(
+        build_grammar("", "", &rules, "either process infix", ""),
+        &words,
+        &["sag", "sagd", "usag", "sak", "suag"],
+    );
+    assert!(on < off, "on={on} off={off}");
+}
+
+/// The first allomorph passes the edge test and reads nothing, so the one after it must still be tried.
+#[test]
+fn an_allomorph_after_the_first_that_fits_is_still_tried() {
+    let rules = either("later", "s+", "+d");
+    refusal_agrees(
+        build_grammar("", "", &rules, "later", ""),
+        &["sag", "sagd"],
+        &["sag", "sagd"],
+    );
+}
+
+#[test]
+fn a_refusal_in_a_template_slot_keeps_every_analysis_and_report() {
+    let rules = [either("tplD", "u+", "+d"), either("tplS", "s+", "+s")].concat();
+    let template = r#"<AffixTemplate requiredPartsOfSpeech="posV"><Name>verb</Name><Slot morphologicalRules="tplD tplS" optional="true"><Name>Sl1</Name></Slot></AffixTemplate>"#;
+    let (on, off) = refusal_agrees(
+        build_grammar("", "", &rules, "", template),
+        &["sag", "sagd", "sags", "usag", "ssag", "xyz"],
+        &["sag", "sagd", "sags", "usag", "ssag"],
+    );
+    assert!(on < off, "on={on} off={off}");
+}
+
+#[test]
+fn a_refusal_in_a_linear_stratum_keeps_every_analysis_and_report() {
+    let rules = either("either", "u+", "+d");
+    let (on, off) = refusal_agrees(
+        build_grammar_linear("", "", &rules, "either"),
+        &["sag", "sagd", "usag", "xyz"],
+        &["sag", "sagd", "usag"],
+    );
+    assert!(on < off, "on={on} off={off}");
 }
 
 /// Parses the first `PANGLOSS_EDGE_SAMPLE` (default 120) words of each reference corpus with the prefilter off and on, and prints `work_steps` per corpus. Words that hit the work cap in either arm are left out of both.

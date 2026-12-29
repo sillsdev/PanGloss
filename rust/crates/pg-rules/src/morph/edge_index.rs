@@ -186,24 +186,18 @@ impl EdgeIndex {
             tables: &self.tables,
             table: table as u32,
             rows,
-            charged: std::cell::Cell::new(false),
         })
     }
 }
 
-/// Borrowed rows for one current shape, sharing a single lookup charge across rule dispatches.
+/// Borrowed rows for one current shape.
 pub(crate) struct EdgeCandidates<'a> {
     tables: &'a [u32],
     table: u32,
     rows: [Option<&'a [u64]>; 2],
-    charged: std::cell::Cell<bool>,
 }
 
 impl EdgeCandidates<'_> {
-    pub(crate) fn charge_needed(&self) -> bool {
-        !self.charged.replace(true)
-    }
-
     pub(crate) fn rejects(&self, rule: MRuleId) -> bool {
         let i = rule.0 as usize;
         if self.tables.get(i).copied() != Some(self.table) {

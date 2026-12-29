@@ -116,16 +116,18 @@ fn edge_index_falls_back_for_optional_and_unknown_intermediate_edges() {
         TraceHandle::DUMMY,
     );
     let input = word(&g, "mi");
-    let candidates = analyzer.edge_candidates(&input, [id].into_iter()).unwrap();
+    let candidates = analyzer.dispatch_shape(&input).unwrap();
+    assert!(candidates.index_rejects(id));
     assert!(analyzer
         .apply_one_mrule(id, &input, RuleInvocationRole::Ordinary, Some(&candidates))
         .is_empty());
     assert!(analyzer
         .apply_one_mrule(id, &input, RuleInvocationRole::Ordinary, Some(&candidates))
         .is_empty());
-    assert!(analyzer
-        .edge_candidates(&word(&g, "mid"), [id].into_iter())
-        .is_none());
+    assert!(!analyzer
+        .dispatch_shape(&word(&g, "mid"))
+        .unwrap()
+        .index_rejects(id));
     assert_eq!(budget.work_steps(), 1);
     let (segments, _) =
         morph::transfer::segs_of(&g, pg_grammar_model::model::TableId(0), &plain, false);
@@ -198,8 +200,8 @@ fn syntactic_rejection_does_not_charge_the_edge_index() {
         &crate::trace::NoopSink,
         TraceHandle::DUMMY,
     );
-    let candidates = analyzer.edge_candidates(&input, [id].into_iter()).unwrap();
-    assert!(candidates.rejects(id));
+    let candidates = analyzer.dispatch_shape(&input).unwrap();
+    assert!(candidates.index_rejects(id));
     assert!(analyzer
         .apply_one_mrule(id, &input, RuleInvocationRole::Ordinary, Some(&candidates))
         .is_empty());

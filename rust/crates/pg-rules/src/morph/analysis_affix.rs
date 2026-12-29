@@ -1,4 +1,5 @@
 use super::analysis_syntactic::ana_syn_fs;
+use super::dispatch_shape::Dispatched;
 use super::lanes::{
     cd_lanes, ctx_lanes, ctx_pins, group_name, input_part_name, part_name, to_fst, to_fst_lane,
 };
@@ -9,7 +10,7 @@ use super::transfer::{
 use super::{
     merge_captures, optional_runs, record_analysis_reach, record_analysis_segs_of,
     record_interrupted_mrule_attempt, record_mrule_invocation_end, record_mrule_none_residual,
-    record_mrule_reach,
+    record_mrule_reach, report_pattern_no_match,
 };
 use crate::bridge::{BridgeError, PatternBridge, StrRepMatcher};
 use crate::observations::{Decision, Recorder};
@@ -26,6 +27,7 @@ use pg_grammar_model::model::{
 use pg_shape::{EffectiveCdSet, NodeKind, Shape, NO_CHAR_DEF};
 use rustc_hash::FxHashMap as HashMap;
 use rustc_hash::FxHashSet as HashSet;
+use std::borrow::Cow;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ana_affix_cached_traced<const COLLECT_STATS: bool>(
@@ -761,6 +763,42 @@ pub(super) fn ana_affix<const COLLECT_STATS: bool>(
     output
 }
 
+/// The gates an analysis attempt passes before it looks at the shape's segments: the feature structure the outputs take, or `None` when the rule cannot unapply from `word`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn admit_affix_cached<const COLLECT_STATS: bool>(
+    g: &Grammar,
+    mrid: MRuleId,
+    word: &Word,
+    rule: &AffixProcessRuleDef,
+    cache: &crate::cache::RuleCache,
+    mstats: Option<MRuleStatsCtx>,
+    is_non_head: bool,
+) -> Option<FeatureStruct> {
+    let mstats = if COLLECT_STATS { mstats } else { None };
+    let new_syn =
+        ana_syn_fs(g, rule.required_syn_fs, rule.out_syn_fs, word, mstats).and_then(|syn| {
+            // Compounding discards a non-head's `syn_fs` and checks allomorph features on the head's `syn_fs` (`synthesis_compound.rs:567`, `validity.rs:1194`).
+            if is_non_head {
+                Some(syn)
+            } else {
+                crate::immutable_syn::narrow_syn_fs(syn, cache.rule_immutable_allo_syn(mrid))
+            }
+        });
+    let Some(new_syn) = new_syn else {
+        record_mrule_none_residual(mstats, word.shape.len() as u64);
+        return None;
+    };
+    if !is_non_head
+        && word.trail.is_empty()
+        && word.non_heads().is_empty()
+        && cache.rule_requires_right_seg(mrid)
+    {
+        record_mrule_none_residual(mstats, word.shape.len() as u64);
+        return None;
+    }
+    Some(new_syn)
+}
+
 /// `crate::cache::RuleCache`-aware sibling of `ana_affix`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ana_affix_cached<const COLLECT_STATS: bool>(
@@ -775,28 +813,42 @@ pub(super) fn ana_affix_cached<const COLLECT_STATS: bool>(
     graph: Option<&ShapeGraph>,
     is_non_head: bool,
 ) -> Vec<Word> {
-    let mstats = if COLLECT_STATS { mstats } else { None };
-    let new_syn =
-        ana_syn_fs(g, rule.required_syn_fs, rule.out_syn_fs, word, mstats).and_then(|syn| {
-            // Compounding discards a non-head's `syn_fs` and checks allomorph features on the head's `syn_fs` (`synthesis_compound.rs:567`, `validity.rs:1194`).
-            if is_non_head {
-                Some(syn)
-            } else {
-                crate::immutable_syn::narrow_syn_fs(syn, cache.rule_immutable_allo_syn(mrid))
-            }
-        });
-    let Some(new_syn) = new_syn else {
-        record_mrule_none_residual(mstats, word.shape.len() as u64);
+    let Some(new_syn) =
+        admit_affix_cached::<COLLECT_STATS>(g, mrid, word, rule, cache, mstats, is_non_head)
+    else {
         return Vec::new();
     };
-    if !is_non_head
-        && word.trail.is_empty()
-        && word.non_heads().is_empty()
-        && cache.rule_requires_right_seg(mrid)
-    {
-        record_mrule_none_residual(mstats, word.shape.len() as u64);
-        return Vec::new();
-    }
+    match_affix_cached::<COLLECT_STATS>(
+        g,
+        mrid,
+        word,
+        rule,
+        cache,
+        mstats,
+        prune_disagreeing_copies,
+        recorder,
+        graph,
+        new_syn,
+        None,
+    )
+}
+
+/// The matching half of [`ana_affix_cached`], for a rule [`admit_affix_cached`] let through; `dispatched` carries what the dispatcher already built and tested.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn match_affix_cached<const COLLECT_STATS: bool>(
+    g: &Grammar,
+    mrid: MRuleId,
+    word: &Word,
+    rule: &AffixProcessRuleDef,
+    cache: &crate::cache::RuleCache,
+    mstats: Option<MRuleStatsCtx>,
+    prune_disagreeing_copies: bool,
+    recorder: Option<&dyn Recorder>,
+    graph: Option<&ShapeGraph>,
+    new_syn: FeatureStruct,
+    dispatched: Option<Dispatched<'_>>,
+) -> Vec<Word> {
+    let mstats = if COLLECT_STATS { mstats } else { None };
     let observed = recorder.is_some() || mstats.is_some();
     let run = match consult(graph, mrid, prune_disagreeing_copies, &word.shape, observed) {
         Consult::Replay(row) => {
@@ -812,8 +864,14 @@ pub(super) fn ana_affix_cached<const COLLECT_STATS: bool>(
         Consult::Run(run) => run,
     };
     let table = crate::cache::owning_table_for_morpheme(g, rule.morpheme).unwrap_or(TableId(0));
-    let (segs, node_of) = segs_of(g, table, &word.shape, false);
-    record_analysis_segs_of(mstats);
+    let (segments, built) = match dispatched {
+        Some(d) => d.shape.segments(g, table, &word.shape),
+        None => (Cow::Owned(segs_of(g, table, &word.shape, false)), true),
+    };
+    if built {
+        record_analysis_segs_of(mstats);
+    }
+    let (segs, node_of) = (&segments.0, &segments.1);
     let mut output = Vec::new();
     let mut reached: u32 = 0;
     for (i, allo) in rule.allomorphs.iter().enumerate() {
@@ -824,17 +882,12 @@ pub(super) fn ana_affix_cached<const COLLECT_STATS: bool>(
         let Some((fst, lhs)) = cache.allomorph(allo.id).ana_lhs.as_deref() else {
             continue;
         };
-        if cache.edge_prefilter() && lhs.edge_rejects(&segs) {
+        if cache.edge_prefilter()
+            && Dispatched::edge_refused(dispatched, i, || lhs.edge_rejects(segs))
+        {
             record_mrule_reach(mstats, i as u32, 0, 0, &mut reached);
             if let Some(recorder) = recorder {
-                recorder.record_at(
-                    word,
-                    Decision::MorphPatternNoMatch {
-                        allomorph: allo.id,
-                        table,
-                        analysis: true,
-                    },
-                );
+                report_pattern_no_match(recorder, word, allo.id, table);
             }
             continue;
         }
@@ -848,8 +901,8 @@ pub(super) fn ana_affix_cached<const COLLECT_STATS: bool>(
             allo,
             lhs,
             fst,
-            &segs,
-            &node_of,
+            segs,
+            node_of,
             &new_syn,
             prune_disagreeing_copies,
             recorder,

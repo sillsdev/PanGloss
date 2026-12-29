@@ -292,7 +292,7 @@ impl RuleCache {
         self.edge_index.candidates(g, table, shape)
     }
 
-    /// Turns the rule-level edge index on or off independently of the allomorph prefilter.
+    /// Turns the rule-level edge index and the refusal at dispatch on or off, independently of the allomorph prefilter.
     pub fn with_edge_index(mut self, on: bool) -> Self {
         self.edge_index_enabled = on;
         self
