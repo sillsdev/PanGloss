@@ -4,7 +4,7 @@ use std::path::Path;
 
 use pg_grammar::catalog::{CatalogEntry, CatalogLexicon};
 use pg_grammar::compile::test_support::compile_grammar;
-use pg_snapshot::Snapshot;
+use pg_snapshot::{EntryRef, Snapshot};
 
 fn snapshot() -> Snapshot {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/word-translation.fwdata");
@@ -67,4 +67,38 @@ fn an_entry_whose_lexeme_form_is_missing_is_not_abstract_by_its_last_allomorph()
     snapshot.lexicon.missing_lexeme_forms.insert(fight.clone());
     let entry = &compiled(&snapshot).entries[&fight];
     assert!(!entry.is_abstract && entry.lexeme_form.is_empty());
+}
+
+/// FieldWorks stores a complex form with no complex-form type as it stores a variant.
+#[test]
+fn a_complex_form_without_a_type_keeps_its_link() {
+    let mut snapshot = snapshot();
+    let fight = entry(&catalog(), "vropab").0.to_string();
+    let untyped = snapshot
+        .lexicon
+        .entries
+        .iter_mut()
+        .find(|e| e.guid == fight)
+        .expect("the entry is in the snapshot");
+    for entry_ref in &mut untyped.entry_refs {
+        let EntryRef::ComplexForm {
+            guid,
+            ref_type,
+            component_lexemes,
+            ..
+        } = entry_ref.clone()
+        else {
+            panic!("the example types its complex forms");
+        };
+        *entry_ref = EntryRef::Variant {
+            guid,
+            ref_type,
+            component_lexemes,
+            variant_entry_types: Vec::new(),
+        };
+    }
+    assert_eq!(
+        compiled(&snapshot).entries[&fight].complex_form_links.len(),
+        1
+    );
 }
