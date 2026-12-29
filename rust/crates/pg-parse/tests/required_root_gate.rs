@@ -1,0 +1,369 @@
+//! A null affix is refused when no root in the word can give the features it requires, and only where that loses no reading. Two variant types, `m0` and `m1`, each fill an obligatory slot with such an affix.
+
+use std::sync::Arc;
+
+use pg_grammar_model::model::{Grammar, MprSet, StratumId};
+use pg_parse::engine_config::{EngineConfig, EngineSwitches};
+use pg_parse::{
+    Morpher, ParseOptions, ParseOutcome, RootAuthority, SuppliedRoot, SuppliedRootOverlay,
+};
+use pg_rules::morph::required_root_gate::required_root_rules;
+
+fn ctx(class: &str) -> String {
+    format!(r#"<SimpleContext naturalClass="{class}"/>"#)
+}
+
+fn any_run(id: &str) -> String {
+    format!(
+        r#"<PhoneticSequence id="{id}"><OptionalSegmentSequence min="1" max="-1">{}</OptionalSegmentSequence></PhoneticSequence>"#,
+        ctx("any")
+    )
+}
+
+fn insert(shape: &str) -> String {
+    format!("<InsertSegments><PhoneticShape>{shape}</PhoneticShape></InsertSegments>")
+}
+
+fn subrule(id: &str, input_attrs: &str, input: &str, output_attrs: &str, output: &str) -> String {
+    format!(
+        r#"<MorphologicalRule id="{id}" requiredPartsOfSpeech="v"><Name>{id}</Name><MorphologicalSubrules><MorphologicalSubrule id="{id}_a"><MorphologicalInput{input_attrs}>{input}</MorphologicalInput><MorphologicalOutput{output_attrs}>{output}</MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><Gloss>{id}</Gloss></MorphologicalRule>"#
+    )
+}
+
+/// An affix that writes `shape` after the stem, or before it when `before`.
+fn affix(id: &str, shape: &str, before: bool, input_attrs: &str, output_attrs: &str) -> String {
+    let part = format!("{id}_s");
+    let copy = format!(r#"<CopyFromInput index="{part}"/>"#);
+    let output = if before {
+        insert(shape) + &copy
+    } else {
+        copy + &insert(shape)
+    };
+    subrule(id, input_attrs, &any_run(&part), output_attrs, &output)
+}
+
+fn entry(id: &str, form: &str, attrs: &str) -> String {
+    format!(
+        r#"<LexicalEntry id="{id}" partOfSpeech="v" {attrs}><Allomorphs><Allomorph id="{id}_a"><PhoneticShape>{form}</PhoneticShape></Allomorph></Allomorphs><Gloss>{id}</Gloss></LexicalEntry>"#
+    )
+}
+
+#[derive(Clone, Default)]
+struct Shape {
+    /// `s` after the first consonant, which stops the check.
+    infix: bool,
+    /// `u` is written `o` before `r+m`.
+    phonology: bool,
+    /// The same rewrite in a stratum of its own before the affixes'.
+    early_phonology: bool,
+    family: bool,
+    /// `on` gives its word no feature, so both null affixes are checked.
+    plain_on: bool,
+    /// More null affixes, each requiring a feature of its own.
+    extra: usize,
+}
+
+const WITH_INFIX: Shape = Shape {
+    infix: true,
+    phonology: false,
+    early_phonology: false,
+    family: false,
+    plain_on: false,
+    extra: 0,
+};
+
+fn xml(shape: &Shape) -> String {
+    let segments: String = "ptksmnlraeiou"
+        .chars()
+        .map(|c| format!(r#"<SegmentDefinition id="c_{c}"><Representations><Representation>{c}</Representation></Representations></SegmentDefinition>"#))
+        .collect();
+    let consonants: String = "ptksmnlr"
+        .chars()
+        .map(|c| format!(r#"<Segment segment="c_{c}"/>"#))
+        .collect();
+    let on_gives = if shape.plain_on {
+        ""
+    } else {
+        r#" MPRFeatures="m1""#
+    };
+    let mut rules = affix("ta", "+ta", false, r#" excludedMPRFeatures="m0 m1""#, "")
+        + &affix("z0", "+^0", false, r#" requiredMPRFeatures="m0""#, "")
+        + &affix("z1", "+^0", false, r#" requiredMPRFeatures="m1""#, "")
+        + &affix("mi", "+mi", false, "", "")
+        + &affix("el", "+el", false, "", "")
+        + &affix("on", "+on", false, "", on_gives)
+        + &affix("ma", "ma+", true, "", "");
+    let mut ids = "el on ma cr".to_string();
+    let (mut features, mut slot) = (String::new(), "ta z0 z1".to_string());
+    for n in 0..shape.extra {
+        let required = format!(r#" requiredMPRFeatures="x{n}""#);
+        rules += &affix(&format!("q{n}"), "+^0", false, &required, "");
+        features += &format!(
+            r#"<MorphologicalPhonologicalRuleFeature id="x{n}">X{n}</MorphologicalPhonologicalRuleFeature>"#
+        );
+        slot += &format!(" q{n}");
+    }
+    if shape.infix {
+        let input = format!(
+            r#"<PhoneticSequence id="i1">{}</PhoneticSequence>{}"#,
+            ctx("cons"),
+            any_run("i2")
+        );
+        let output = format!(
+            r#"<CopyFromInput index="i1"/>{}<CopyFromInput index="i2"/>"#,
+            insert("s")
+        );
+        rules += &subrule("inf", "", &input, "", &output);
+        ids += " inf";
+    }
+    rules += &format!(
+        r#"<CompoundingRule id="cr"><Name>cmp</Name><CompoundingSubrules><CompoundingSubrule><HeadMorphologicalInput>{}</HeadMorphologicalInput><NonHeadMorphologicalInput>{}</NonHeadMorphologicalInput><MorphologicalOutput><CopyFromInput index="n0"/>{}<CopyFromInput index="h0"/></MorphologicalOutput></CompoundingSubrule></CompoundingSubrules></CompoundingRule>"#,
+        any_run("h0"),
+        any_run("n0"),
+        insert("+"),
+    );
+    let phonology = if shape.phonology || shape.early_phonology {
+        r#"<PhonologicalRuleDefinitions><PhonologicalRule id="pr"><Name>lower</Name><PhoneticInput><PhoneticSequence><Segment segment="c_u"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="c_o"/></PhoneticSequence></PhoneticOutput><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="c_r"/><BoundaryMarker boundary="plus"/><Segment segment="c_m"/></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule></PhonologicalRuleDefinitions>"#
+    } else {
+        ""
+    };
+    let of_main = if shape.phonology {
+        r#" phonologicalRules="pr""#
+    } else {
+        ""
+    };
+    let early = if shape.early_phonology {
+        r#"<Stratum characterDefinitionTable="t" phonologicalRules="pr"><Name>Early</Name></Stratum>"#
+    } else {
+        ""
+    };
+    let (families, of_family) = if shape.family {
+        (
+            r#"<Families><Family id="f">F</Family></Families>"#,
+            r#"family="f""#,
+        )
+    } else {
+        ("", "")
+    };
+    let entries = entry("regular", "taku", "")
+        + &entry("listed", "pilo", r#"ruleFeatures="m0""#)
+        + &entry("vowel", "kur", r#"ruleFeatures="m0""#)
+        + &entry("both", "nesa", r#"ruleFeatures="m0 m1""#)
+        + &entry("other", "lume", of_family);
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>Fx</Name><PartsOfSpeech><PartOfSpeech id="v"><Name>v</Name></PartOfSpeech></PartsOfSpeech><HeadFeatures/>
+<MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="m0">T0</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeature id="m1">T1</MorphologicalPhonologicalRuleFeature>{features}<MorphologicalPhonologicalRuleFeatureGroup matchType="all" features="m0 m1"><Name>lexEntryInflTypes</Name></MorphologicalPhonologicalRuleFeatureGroup></MorphologicalPhonologicalRuleFeatures>
+<CharacterDefinitionTable id="t"><Name>t</Name><SegmentDefinitions>{segments}</SegmentDefinitions><BoundaryDefinitions><BoundaryDefinition id="plus"><Representations><Representation>+</Representation></Representations></BoundaryDefinition><BoundaryDefinition id="nul"><Representations><Representation>^0</Representation></Representations></BoundaryDefinition></BoundaryDefinitions></CharacterDefinitionTable>
+<NaturalClasses><FeatureNaturalClass id="any"><Name>Any</Name></FeatureNaturalClass><SegmentNaturalClass id="cons"><Name>C</Name>{consonants}</SegmentNaturalClass></NaturalClasses>
+{phonology}<Strata>{early}<Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="{ids}"{of_main}><Name>M</Name><MorphologicalRuleDefinitions>{rules}</MorphologicalRuleDefinitions>
+<AffixTemplates><AffixTemplate requiredPartsOfSpeech="v"><Name>T</Name><Slot optional="false" morphologicalRules="{slot}"><Name>s0</Name></Slot><Slot optional="false" morphologicalRules="mi"><Name>s1</Name></Slot></AffixTemplate></AffixTemplates>
+<LexicalEntries>{entries}</LexicalEntries></Stratum><Stratum characterDefinitionTable="t"><Name>Surface</Name></Stratum></Strata>{families}</Language></HermitCrabInput>"#
+    )
+}
+
+fn load(shape: &Shape) -> Grammar {
+    let xml = xml(shape);
+    pg_grammar::load(&xml).unwrap_or_else(|e| panic!("fixture: {e}\n{xml}"))
+}
+
+/// A grammar the check applies to, for the table's own tests.
+pub(crate) fn gated_grammar() -> Grammar {
+    load(&Shape::default())
+}
+
+/// The same grammar with more required sets than one word of bits holds.
+pub(crate) fn many_sets_grammar() -> Grammar {
+    load(&Shape {
+        extra: 70,
+        ..Shape::default()
+    })
+}
+
+fn config(gate: bool) -> EngineConfig {
+    EngineConfig::cli().with_switches(EngineSwitches {
+        required_root_gate: gate,
+        ..Default::default()
+    })
+}
+
+fn pair(g: Grammar) -> (Morpher, Morpher) {
+    let g = Arc::new(g);
+    (config(true).build(g.clone()), config(false).build(g))
+}
+
+fn readings(out: &ParseOutcome) -> Vec<String> {
+    assert!(
+        !out.capped && !out.invalid_shape,
+        "the parse did not finish"
+    );
+    let mut all: Vec<String> = out
+        .analyses
+        .iter()
+        .map(|a| format!("{a:?}"))
+        .chain(out.structured.iter().map(|a| format!("{a:?}")))
+        .collect();
+    all.sort();
+    all
+}
+
+/// Each word has `count` readings with the check on and off, and they are the same ones.
+fn reads(on: &Morpher, off: &Morpher, rows: &[(&str, usize)]) {
+    for &(word, count) in rows {
+        let want = readings(&off.parse_word(word));
+        assert_eq!(off.parse_word(word).structured.len(), count, "{word}: off");
+        assert_eq!(readings(&on.parse_word(word)), want, "{word}");
+    }
+}
+
+const ROWS: [(&str, usize); 13] = [
+    ("pilomi", 1),
+    ("pilotami", 0),
+    ("takutami", 1),
+    ("takumi", 0),
+    ("piloelmi", 1),
+    ("mapilomi", 1),
+    ("takuonmi", 1),
+    ("takupilomi", 1),
+    ("psilomi", 0),
+    ("nesami", 2),
+    ("nesaelmi", 2),
+    ("lumepilomi", 1),
+    ("pilolumetami", 1),
+];
+
+fn gated(g: &Grammar) -> usize {
+    (0..g.strata.len())
+        .map(|s| required_root_rules(g, StratumId(s as u8)).len())
+        .sum()
+}
+
+/// `m1` is what `on` gives, so only the affix that requires `m0` is checked.
+#[test]
+fn a_word_with_no_root_of_the_type_is_read_alike_for_less_work() {
+    let g = load(&Shape::default());
+    assert_eq!(gated(&g), 1);
+    let (on, off) = pair(g);
+    reads(&on, &off, &ROWS);
+    let (on, off) = (
+        on.parse_word("takumi").work_steps,
+        off.parse_word("takumi").work_steps,
+    );
+    assert!(on < off, "{on} on, {off} off");
+}
+
+/// `nesa` has both types, so each of the two checked affixes must find it.
+#[test]
+fn a_root_of_two_types_is_found_for_each_of_their_affixes() {
+    let g = load(&Shape {
+        plain_on: true,
+        ..Shape::default()
+    });
+    assert_eq!(gated(&g), 2);
+    let (on, off) = pair(g);
+    reads(&on, &off, &[("nesami", 2), ("takuonmi", 0), ("pilomi", 1)]);
+}
+
+#[test]
+fn an_infix_stops_the_check() {
+    let g = load(&WITH_INFIX);
+    assert_eq!(gated(&g), 0);
+    let (on, off) = pair(g);
+    let mut rows = ROWS;
+    rows[8] = ("psilomi", 1);
+    reads(&on, &off, &rows);
+}
+
+#[test]
+fn the_root_is_matched_in_the_word_as_phonology_leaves_it() {
+    let g = load(&Shape {
+        phonology: true,
+        ..Shape::default()
+    });
+    assert!(gated(&g) > 0);
+    let (on, off) = pair(g);
+    reads(
+        &on,
+        &off,
+        &[("kormi", 1), ("kurmi", 0), ("kortami", 0), ("pilomi", 1)],
+    );
+}
+
+#[test]
+fn phonology_in_an_earlier_stratum_and_a_lexical_family_stop_the_check() {
+    let early = Shape {
+        early_phonology: true,
+        ..Shape::default()
+    };
+    let family = Shape {
+        family: true,
+        ..Shape::default()
+    };
+    for (shape, words) in [
+        (early, [("kurmi", 1), ("pilomi", 1)]),
+        (family, [("pilomi", 1), ("lumetami", 1)]),
+    ] {
+        let g = load(&shape);
+        assert_eq!(gated(&g), 0);
+        let (on, off) = pair(g);
+        reads(&on, &off, &words);
+    }
+}
+
+#[test]
+fn a_supplied_root_of_the_type_is_not_refused() {
+    let g = Arc::new(load(&Shape::default()));
+    let mpr: MprSet = g.entries[1].mpr.clone();
+    let root = SuppliedRoot {
+        entry_id: "supplied".into(),
+        realization_id: "supplied:0".into(),
+        lexical_spelling: "sola".into(),
+        gloss: String::new(),
+        syn_fs: g.fs_interner.get(g.entries[1].syn_fs).clone(),
+        mpr,
+        stratum: StratumId(0),
+        authority: RootAuthority::Supplied,
+    };
+    let overlay = Arc::new(SuppliedRootOverlay::build(&g, vec![root]).expect("overlay"));
+    let [on, off] =
+        [true, false].map(|gate| config(gate).build_with_overlay(g.clone(), overlay.clone()));
+    let want = readings(&off.parse_word("solami"));
+    assert!(!want.is_empty());
+    assert_eq!(readings(&on.parse_word("solami")), want);
+}
+
+/// Guessed roots are in no table, and a partial reading needs no root for a missing affix.
+#[test]
+fn a_parse_that_guesses_or_asks_for_partials_costs_what_it_does_unchecked() {
+    let xml = xml(&Shape::default()).replace(
+        "<LexicalEntries>",
+        &format!(
+            "<LexicalEntries>{}",
+            entry("pattern", "[Any]*", r#"ruleFeatures="m0""#)
+        ),
+    );
+    let g = pg_grammar::load(&xml).unwrap_or_else(|e| panic!("fixture: {e}"));
+    let (on, off) = pair(g);
+    let guess = ParseOptions {
+        guess_root: true,
+        ..Default::default()
+    };
+    let partials = ParseOptions {
+        partials: 3,
+        ..Default::default()
+    };
+    let (checked, unchecked) = (
+        on.parse_word("takumi").work_steps,
+        off.parse_word("takumi").work_steps,
+    );
+    assert!(checked < unchecked, "{checked} on, {unchecked} off");
+    for opts in [guess, partials] {
+        let (on, off) = (
+            on.parse_word_opts("takumi", &opts),
+            off.parse_word_opts("takumi", &opts),
+        );
+        assert_eq!(readings(&on), readings(&off));
+        assert_eq!(on.work_steps, off.work_steps);
+    }
+}

@@ -147,6 +147,8 @@ mod perf_cold_warm_probe;
 mod phonology_gate;
 #[path = "../reduplication_gate.rs"]
 mod reduplication_gate;
+#[path = "../required_root_gate.rs"]
+pub(crate) mod required_root_gate;
 #[path = "../restricted_parse_gate.rs"]
 mod restricted_parse_gate;
 #[path = "../root_trie_gate.rs"]

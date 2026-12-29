@@ -21,6 +21,7 @@ use crate::word_set::WordSet;
 use pg_grammar_model::model::{Grammar, MRuleId, MorphRuleDef, SlotDef, StratumId, TemplateId};
 use pg_shape::Shape;
 use std::cell::Cell;
+use std::collections::HashMap;
 use web_time::Duration;
 
 mod alt_index;
@@ -94,6 +95,16 @@ pub trait NonHeadLookup {
         _shape: &dyn Fn() -> Shape,
     ) -> Option<bool> {
         None
+    }
+
+    /// The affix rules of `stratum` that `required_root_gate` checks, each with its bits in `required_roots_present`, or `None` for none.
+    fn required_root_rules(&self, _stratum: StratumId) -> Option<&HashMap<MRuleId, u64>> {
+        None
+    }
+
+    /// The bits of `required_root_rules(stratum)` whose roots can be somewhere in `shape`, the word as `stratum`'s phonology leaves it. A missing bit is a promise that no analysis of a part of `shape` reaches such a root.
+    fn required_roots_present(&self, _stratum: StratumId, _shape: &Shape) -> u64 {
+        u64::MAX
     }
 
     /// Told of a split of `word` dropped on `head_root_at_edge`'s answer, when the parse collects partial summaries.
@@ -181,6 +192,14 @@ impl NonHeadLookup for SelectedLookup<'_> {
         shape: &dyn Fn() -> Shape,
     ) -> Option<bool> {
         self.inner.head_root_at_edge(stratum, rule, shape)
+    }
+
+    fn required_root_rules(&self, stratum: StratumId) -> Option<&HashMap<MRuleId, u64>> {
+        self.inner.required_root_rules(stratum)
+    }
+
+    fn required_roots_present(&self, stratum: StratumId, shape: &Shape) -> u64 {
+        self.inner.required_roots_present(stratum, shape)
     }
 
     fn head_split_dropped(

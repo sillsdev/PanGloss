@@ -51,6 +51,9 @@ impl Morpher {
         if !switches.compound_head_gate {
             self.head_gate = Default::default();
         }
+        if !switches.required_root_gate {
+            self.required_root_gate = Default::default();
+        }
         self.prune_final_templates = switches.final_template_pruning;
         self.early_root_check_from = switches.early_root_check_from;
         self.prune_disagreeing_copies = switches.prune_disagreeing_copies;

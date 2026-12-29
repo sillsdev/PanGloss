@@ -246,6 +246,13 @@ impl SuppliedRootOverlay {
         self.tries[stratum.0 as usize].search(grammar, query)
     }
 
+    /// Whether some supplied root of `stratum` has one of `features`.
+    pub(crate) fn may_carry(&self, stratum: StratumId, features: &MprSet) -> bool {
+        self.mprs
+            .get(stratum.0 as usize)
+            .is_some_and(|mpr| mpr.overlaps(features))
+    }
+
     /// Whether a supplied root that `edge` admits is found by the lookup of some left edge of `query` in `stratum`, or `None`
     /// when the work budget ran out. The walk follows `query` down one trie, however many roots there are.
     pub(crate) fn has_root_at_edge(
