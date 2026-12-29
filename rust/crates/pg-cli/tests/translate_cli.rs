@@ -115,3 +115,105 @@ fn translate_name_flag_marks_unparsed_word_as_name() {
     assert!(!bad.status.success());
     assert!(String::from_utf8_lossy(&bad.stderr).contains("--name"));
 }
+
+#[test]
+fn include_wfi_glosses_requires_translate_and_overrides_when_opted_in() {
+    let rejected = parse("klybeq", &["--include-wfi-glosses"]);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("--include-wfi-glosses"));
+
+    let base_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../pg-fwdata/tests/data/word-translation.fwdata");
+    let base_xml = std::fs::read_to_string(&base_path).expect("reads fixture");
+    let extra = concat!(
+        r#"<rt class="CmAgent" guid="20000000-0000-0000-0000-000000000099">"#,
+        r#"<Human val="true" /><Name><AUni ws="en"></AUni></Name>"#,
+        r#"<Approves><objsur guid="10000000-0000-0000-0000-000000000099" t="o" /></Approves>"#,
+        r#"</rt>"#,
+        r#"<rt class="WfiGloss" guid="30000000-0000-0000-0000-000000000091" ownerguid="40000000-0000-0000-0000-000000000099">"#,
+        r#"<Form><AUni ws="en">human wood</AUni></Form></rt>"#,
+        r#"<rt class="WfiGloss" guid="30000000-0000-0000-0000-000000000092" ownerguid="40000000-0000-0000-0000-000000000099">"#,
+        r#"<Form><AUni ws="en">carved slab</AUni></Form></rt>"#,
+        r#"<rt class="WfiAnalysis" guid="40000000-0000-0000-0000-000000000099" ownerguid="50000000-0000-0000-0000-000000000099">"#,
+        r#"<Evaluations><objsur guid="10000000-0000-0000-0000-000000000099" t="r" /></Evaluations>"#,
+        r#"<Meanings><objsur guid="30000000-0000-0000-0000-000000000091" t="o" />"#,
+        r#"<objsur guid="30000000-0000-0000-0000-000000000092" t="o" /></Meanings></rt>"#,
+        r#"<rt class="WfiWordform" guid="50000000-0000-0000-0000-000000000099">"#,
+        r#"<Checksum val="0" /><Form><AUni ws="qaa-x-demo">klybeq</AUni></Form>"#,
+        r#"<Analyses><objsur guid="40000000-0000-0000-0000-000000000099" t="o" /></Analyses></rt>"#,
+    );
+    let dir = tempfile::tempdir().expect("scratch dir");
+    let fwdata = dir.path().join("with-wfi.fwdata");
+    std::fs::write(
+        &fwdata,
+        base_xml.replace("</languageproject>", &format!("{extra}</languageproject>")),
+    )
+    .expect("writes fixture");
+
+    let opt_out = stdout(
+        &Command::new(env!("CARGO_BIN_EXE_pangloss"))
+            .args(["parse"])
+            .arg(&fwdata)
+            .args(["klybeq", "--translate"])
+            .output()
+            .expect("runs"),
+    );
+    assert!(opt_out.contains("translation:\tplank\tentry"), "{opt_out}");
+    assert!(!opt_out.contains("human wood"), "{opt_out}");
+
+    let opt_in = stdout(
+        &Command::new(env!("CARGO_BIN_EXE_pangloss"))
+            .args(["parse"])
+            .arg(&fwdata)
+            .args(["klybeq", "--translate", "--include-wfi-glosses"])
+            .output()
+            .expect("runs"),
+    );
+    let lines: Vec<&str> = opt_in
+        .lines()
+        .filter(|l| l.starts_with("translation:"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "translation:\thuman wood\tword-gloss",
+            "translation:\tcarved slab\tword-gloss",
+            "translation:\tplank\tentry",
+            "translation:\tbench\tentry",
+        ]
+    );
+
+    // Pack with --include-wfi-glosses carries the glosses into served parse answers.
+    let pack = dir.path().join("with-wfi.pgpack");
+    stdout(
+        &Command::new(env!("CARGO_BIN_EXE_pangloss"))
+            .arg("pack")
+            .arg(&fwdata)
+            .args(["--include-wfi-glosses", "--out"])
+            .arg(&pack)
+            .output()
+            .expect("packs"),
+    );
+    let mut serve = Command::new(env!("CARGO_BIN_EXE_pangloss"))
+        .args(["serve", "--grammar"])
+        .arg(&pack)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("serve starts");
+    let req = concat!(
+        r#"{"id":"1","op":"parse","word":"klybeq","analyses":true,"translation":true,"includeWfiGlosses":true}"#,
+        "\n"
+    );
+    serve
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(req.as_bytes())
+        .unwrap();
+    let served = stdout(&serve.wait_with_output().unwrap());
+    assert!(
+        served.contains(r#""text":"human wood","source":"word-gloss""#),
+        "{served}"
+    );
+}

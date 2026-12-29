@@ -60,6 +60,10 @@ pub struct ParseRequest {
     /// With `analyses` and `translation`, return an unparsed word unchanged as a proper-name reading (`#1879`).
     #[serde(default)]
     pub name: bool,
+    /// With `translation`, allow opted-in human-approved FieldWorks `WfiGloss` readings to take
+    /// precedence over `entry`, `composed`, and `literal` readings. Defaults to `false`.
+    #[serde(default)]
+    pub include_wfi_glosses: bool,
     /// Answer with `verdict`, the word's verdict and its structured analyses, each of which `generate` takes back
     /// as `analysis`. The verdict never guesses. Cannot be combined with `analyses`, `traceDetails`, `ruleTrace`,
     /// `ruleCosts` or `casePolicy`.
@@ -98,6 +102,9 @@ impl OpRequest for ParseRequest {
         }
         if self.name && !self.translation.is_enabled() {
             return Err("\"name\" requires \"translation\" to be enabled".to_string());
+        }
+        if self.include_wfi_glosses && !self.translation.is_enabled() {
+            return Err("\"includeWfiGlosses\" requires \"translation\"".to_string());
         }
         #[cfg(target_family = "wasm")]
         if self.translation == TranslationMode::Ir {
@@ -781,10 +788,11 @@ fn translation_of(
     session: &Session,
     slot_idx: usize,
     view: &ParseView,
+    word: &str,
     parts: &ParseParts,
     mode: TranslationMode,
-    word: &str,
     name: bool,
+    include_wfi_glosses: bool,
 ) -> TranslationAnswer {
     let answer = match session.grammars[slot_idx].translator() {
         Err(why) => TranslationAnswer::unavailable(why),
@@ -793,9 +801,11 @@ fn translation_of(
             let grammar = session.grammar_of(slot_idx);
             let translation = translator.translate(
                 grammar,
+                word,
                 &parts.structured,
                 view.gloss_language.as_deref(),
                 mode,
+                include_wfi_glosses,
             );
             TranslationAnswer::of(translation, stopped, mode, grammar)
         }
@@ -808,10 +818,11 @@ fn translation_of(
     _session: &Session,
     _slot_idx: usize,
     _view: &ParseView,
+    _word: &str,
     _parts: &ParseParts,
     _mode: TranslationMode,
-    _word: &str,
     _name: bool,
+    _include_wfi_glosses: bool,
 ) -> TranslationAnswer {
     TranslationAnswer::unavailable_reason("word translation is not enabled in this build")
 }
@@ -946,10 +957,11 @@ fn run_single_form(
                 session,
                 slot_idx,
                 &view,
+                word,
                 &parts,
                 request.translation,
-                word,
                 request.name,
+                request.include_wfi_glosses,
             ));
         }
         return Ok(parts);

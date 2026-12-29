@@ -498,6 +498,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--include-wfi-glosses",
+                  "takes_value": false
+                },
+                {
                   "name": "--gloss",
                   "takes_value": false
                 },
@@ -695,6 +699,10 @@
                 },
                 {
                   "name": "--compress",
+                  "takes_value": false
+                },
+                {
+                  "name": "--include-wfi-glosses",
                   "takes_value": false
                 },
                 {

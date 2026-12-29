@@ -631,6 +631,11 @@ const PARSE_FLAGS: &[FlagSpec] = &[
         summary: "[=explain|ir]; print a translation: line per reading of the word's meaning in English, optional per-piece explain provenance, or native-only SemOp IR JSON",
     },
     FlagSpec {
+        name: "--include-wfi-glosses",
+        takes_value: false,
+        summary: "include opted-in human-approved FieldWorks WfiGloss entries ahead of entry/composed/literal readings (requires --translate)",
+    },
+    FlagSpec {
         name: "--gloss",
         takes_value: false,
         summary: "print a Leipzig gloss line per analysis",

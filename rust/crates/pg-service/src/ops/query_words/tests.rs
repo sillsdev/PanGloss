@@ -242,6 +242,7 @@ fn build_synthetic_multi_msa_grammar() -> Grammar {
         translation_revision: None,
         ir_schema_version: None,
         sem_compile_warnings: vec![],
+        wfi_glosses: BTreeMap::new(),
     });
     g
 }
@@ -1056,6 +1057,7 @@ fn homophone_grammar() -> Grammar {
         translation_revision: None,
         ir_schema_version: None,
         sem_compile_warnings: vec![],
+        wfi_glosses: BTreeMap::new(),
     });
     g
 }

@@ -179,6 +179,7 @@ pub struct Lexicon {
     msa_sem_ops: BTreeMap<String, CompiledMsaSemantics>,
     msa_pos_cats: BTreeMap<String, PosCat>,
     msa_pos_transitions: BTreeMap<String, MsaPosTransition>,
+    wfi_glosses: BTreeMap<String, Vec<String>>,
     exceptions: Exceptions,
 }
 
@@ -217,6 +218,7 @@ impl Lexicon {
         for entry in catalog.entries.values() {
             lexicon.populate_pos_metadata(&catalog.parts_of_speech, &entry.msas, representative);
         }
+        lexicon.wfi_glosses = catalog.wfi_glosses.clone();
         lexicon.exceptions = Exceptions::from_catalog(catalog.word_forms.as_ref());
         Ok(lexicon)
     }
@@ -286,6 +288,17 @@ impl Lexicon {
     /// The word forms that the catalog stores for its glosses.
     pub fn exceptions(&self) -> &Exceptions {
         &self.exceptions
+    }
+
+    /// Human-approved `WfiGloss` alternatives for a surface wordform, in deterministic order.
+    pub fn wfi_glosses(&self, word: &str) -> &[String] {
+        self.wfi_glosses.get(word).map_or(&[], Vec::as_slice)
+    }
+
+    /// Inserts human-approved `WfiGloss` entries for unit tests that build a `Lexicon` without a catalog.
+    #[cfg(test)]
+    pub(crate) fn set_wfi_glosses(&mut self, word: String, glosses: Vec<String>) {
+        self.wfi_glosses.insert(word, glosses);
     }
 
     /// The kind of head word `entry` is under `msa`.

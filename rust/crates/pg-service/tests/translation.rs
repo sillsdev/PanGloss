@@ -589,3 +589,80 @@ fn name_flag_returns_source_name_only_for_unparsed_words() {
         "Kelnor"
     );
 }
+
+#[test]
+fn wfi_glosses_opt_in_changes_revision_preserves_runtime_and_ranks_first() {
+    let base_grammar = example();
+    let base_rev = base_grammar
+        .lexicon_catalog
+        .as_ref()
+        .unwrap()
+        .translation_revision
+        .clone();
+    assert_eq!(
+        base_rev.as_deref(),
+        Some(
+            base_grammar
+                .lexicon_catalog
+                .as_ref()
+                .unwrap()
+                .compute_translation_revision()
+                .as_str()
+        )
+    );
+
+    let mut with_gloss = example();
+    let catalog = with_gloss.lexicon_catalog.as_mut().unwrap();
+    catalog.wfi_glosses.insert(
+        "zedwezim".into(),
+        vec!["I chanted".into(), "I hummed".into()],
+    );
+    let rev_with_gloss = catalog.compute_translation_revision();
+    assert_ne!(base_rev.as_deref(), Some(rev_with_gloss.as_str()));
+
+    let encode = |g: &Grammar| pg_service::encode_runtime_payload(g).expect("encodes");
+    assert_eq!(encode(&base_grammar).bytes, encode(&with_gloss).bytes);
+
+    let sess = session(with_gloss);
+
+    // Default opt-out ignores WfiGlosses completely.
+    let opt_out = ask(
+        &sess,
+        &json!({"id": "1", "op": "parse", "word": "zedwezim", "analyses": true, "translation": true}),
+    );
+    assert_eq!(opt_out["translation"]["readings"][0]["text"], "I sang");
+    assert_eq!(opt_out["translation"]["readings"][0]["source"], "composed");
+
+    // Explicit opt-in puts human-approved WfiGlosses first in deterministic order.
+    let opt_in = ask(
+        &sess,
+        &json!({
+            "id": "2",
+            "op": "parse",
+            "word": "zedwezim",
+            "analyses": true,
+            "translation": true,
+            "includeWfiGlosses": true
+        }),
+    );
+    let rows = opt_in["translation"]["readings"].as_array().unwrap();
+    assert_eq!(rows[0]["text"], "I chanted");
+    assert_eq!(rows[0]["source"], "word-gloss");
+    assert_eq!(rows[1]["text"], "I hummed");
+    assert_eq!(rows[1]["source"], "word-gloss");
+    assert_eq!(rows[2]["text"], "I sang");
+    assert_eq!(rows[2]["source"], "composed");
+
+    // Validation requires translation when includeWfiGlosses is true.
+    let rejected = ask(
+        &sess,
+        &json!({
+            "id": "3",
+            "op": "parse",
+            "word": "zedwezim",
+            "analyses": true,
+            "includeWfiGlosses": true
+        }),
+    );
+    assert_eq!(rejected["type"], "error");
+}

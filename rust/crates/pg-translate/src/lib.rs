@@ -28,9 +28,9 @@ pub use ir_export::{name_fallback_ir_reading, IrPiece, IrReading};
 pub use lexicon::{is_english, IndexSize, Lexicon, Unavailable};
 pub use names::name_fallback_reading;
 pub use readings::{
-    translate, translate_with_mode, DropReason, Dropped, ErrorReason, ExplainPiece, ExplainTie,
-    LeftOut, LeftOutReason, Marks, NotSaid, PieceOutcome, Reading, ReadingExplain, Source, TieKind,
-    TranslateMode, Translation, Uncertain, Why,
+    translate, translate_with_mode, translate_word, DropReason, Dropped, ErrorReason, ExplainPiece,
+    ExplainTie, LeftOut, LeftOutReason, Marks, NotSaid, PieceOutcome, Reading, ReadingExplain,
+    Source, TieKind, TranslateMode, Translation, Uncertain, Why,
 };
 
 /// What a piece does in its word.

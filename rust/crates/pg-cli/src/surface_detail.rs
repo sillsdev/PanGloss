@@ -125,6 +125,7 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("batch", "--stats") => NONE,
         ("parse", "--name") => at(NONE, Level::Experimental),
         ("parse", "--translate") => at(optional(choice(&["explain", "ir"])), Level::Experimental),
+        ("parse" | "pack", "--include-wfi-glosses") => at(NONE, Level::Experimental),
         ("batch", "--max-words") => at(with_default(TEXT, "all"), Level::Experimental),
         ("batch", "--screen-first") => at(choice(&["skip", "check"]), Level::Experimental),
         ("batch", "--stats-profile") => with_default(choice(&["full", "word-only"]), "full"),

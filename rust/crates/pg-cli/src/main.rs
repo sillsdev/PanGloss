@@ -411,15 +411,49 @@ fn load_grammar_impl(
     capture_metadata: bool,
     stats_request: StatsIdentityRequest,
 ) -> Result<LoadedGrammar, compile_failure::GrammarLoadError> {
-    load_grammar_capturing(path, capture_metadata, stats_request, None, None)
+    load_grammar_capturing_with(path, capture_metadata, stats_request, None, None, false)
+}
+
+pub(crate) fn load_grammar_impl_with_wfi_glosses(
+    path: &str,
+    capture_metadata: bool,
+    stats_request: StatsIdentityRequest,
+    include_wfi_glosses: bool,
+) -> Result<LoadedGrammar, compile_failure::GrammarLoadError> {
+    load_grammar_capturing_with(
+        path,
+        capture_metadata,
+        stats_request,
+        None,
+        None,
+        include_wfi_glosses,
+    )
 }
 
 pub(crate) fn load_grammar_capturing(
     path: &str,
     capture_metadata: bool,
     stats_request: StatsIdentityRequest,
+    capture: Option<&mut ImportCapture>,
+    digest: Option<&mut Option<grammar_digest::DigestReport>>,
+) -> Result<LoadedGrammar, compile_failure::GrammarLoadError> {
+    load_grammar_capturing_with(
+        path,
+        capture_metadata,
+        stats_request,
+        capture,
+        digest,
+        false,
+    )
+}
+
+fn load_grammar_capturing_with(
+    path: &str,
+    capture_metadata: bool,
+    stats_request: StatsIdentityRequest,
     mut capture: Option<&mut ImportCapture>,
     digest: Option<&mut Option<grammar_digest::DigestReport>>,
+    include_wfi_glosses: bool,
 ) -> Result<LoadedGrammar, compile_failure::GrammarLoadError> {
     let kind = pg_load::SourceKind::sniff(std::path::Path::new(path));
     let frozen = stats_request == StatsIdentityRequest::Frozen;
@@ -448,6 +482,7 @@ pub(crate) fn load_grammar_capturing(
             pg_load::ImportDetail::Lean
         },
         capture_source_bytes,
+        include_wfi_glosses,
         ..Default::default()
     };
     let loaded = match pg_load::load(pg_load::Source::Path(std::path::Path::new(path)), &options) {
@@ -573,8 +608,20 @@ fn trace_metadata_of(
 pub(crate) fn load_grammar(
     path: &str,
 ) -> Result<(Arc<Grammar>, Vec<pg_snapshot::Warning>), String> {
-    let loaded = load_grammar_impl(path, false, StatsIdentityRequest::None)
-        .map_err(|error| error.into_command_error())?;
+    load_grammar_with_wfi_glosses(path, false)
+}
+
+pub(crate) fn load_grammar_with_wfi_glosses(
+    path: &str,
+    include_wfi_glosses: bool,
+) -> Result<(Arc<Grammar>, Vec<pg_snapshot::Warning>), String> {
+    let loaded = load_grammar_impl_with_wfi_glosses(
+        path,
+        false,
+        StatsIdentityRequest::None,
+        include_wfi_glosses,
+    )
+    .map_err(|error| error.into_command_error())?;
     grammar_health::echo_substrate_report(&loaded.substrate);
     Ok((loaded.grammar, loaded.warnings))
 }

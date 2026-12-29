@@ -1120,6 +1120,7 @@ mod tests {
             translation_revision: None,
             ir_schema_version: None,
             sem_compile_warnings: vec![],
+            wfi_glosses: BTreeMap::new(),
         });
 
         let encoded = encode_runtime_payload(&grammar).unwrap();

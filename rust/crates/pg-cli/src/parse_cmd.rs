@@ -13,7 +13,7 @@ use pg_service::{rich_trace, CallCtx, CancelToken};
 use pg_stats::WorkCap;
 
 use crate::{
-    cli_args, diagnostic, grammar_health, load_diagnostic_grammar, load_grammar,
+    cli_args, diagnostic, grammar_health, load_diagnostic_grammar, load_grammar_with_wfi_glosses,
     parse_word_mem_cap, parse_work_cap, retire, validate_details, DEFAULT_WORK_CAP,
 };
 
@@ -34,6 +34,7 @@ fn run_parse_impl(
     let mut gloss = false;
     let mut translate = TranslationMode::Off;
     let mut name = false;
+    let mut include_wfi_glosses = false;
     let mut guess_arg: Option<bool> = None;
     let mut redundant_deletions_arg: Option<bool> = None;
     let mut work_cap = DEFAULT_WORK_CAP;
@@ -76,6 +77,7 @@ fn run_parse_impl(
                     }
                 };
             }
+            "--include-wfi-glosses" => include_wfi_glosses = true,
             "--guess" => guess_arg = parsed.boolean("--guess"),
             "--remove-redundant-deletion-unapplications" => {
                 redundant_deletions_arg =
@@ -125,6 +127,11 @@ fn run_parse_impl(
             "--translate cannot be combined with --trace, --rule-costs or a rejection trace",
         ));
     }
+    if include_wfi_glosses && !translate.is_enabled() {
+        return Err(crate::cli_error::usage(
+            "--include-wfi-glosses requires --translate",
+        ));
+    }
     if morph_occurrences && !trace_details {
         return Err(crate::cli_error::usage(
             "--morph-occurrences requires --trace-details",
@@ -151,7 +158,7 @@ fn run_parse_impl(
         let (grammar, warnings) = retire::load_without(grammar_path, ids, "--without")?;
         (grammar, warnings, rich_trace::TraceMetadata::default())
     } else {
-        let (grammar, warnings) = load_grammar(grammar_path)?;
+        let (grammar, warnings) = load_grammar_with_wfi_glosses(grammar_path, include_wfi_glosses)?;
         (grammar, warnings, rich_trace::TraceMetadata::default())
     };
     grammar_health::echo_load_warnings(&warnings);
@@ -212,6 +219,7 @@ fn run_parse_impl(
         morph_occurrences,
         translation: translate,
         name,
+        include_wfi_glosses,
         verdict: false,
         case_policy: None,
         language: None,
@@ -493,6 +501,7 @@ mod tests {
             morph_occurrences: false,
             translation: TranslationMode::Off,
             name: false,
+            include_wfi_glosses: false,
             verdict: false,
             case_policy: None,
             language: None,

@@ -46,8 +46,8 @@ pub(crate) fn class_role(class: &str) -> Option<ClassRole> {
         "PhPhonRuleFeat" | "LexEntryInflType" => ClassRole::Tracked(RuleFeature),
         "MoInflAffixTemplate" => ClassRole::Tracked(Template),
         "MoInflAffixSlot" => ClassRole::Tracked(TemplateSlot),
-        "LangProject" | "LexDb" | "MoMorphData" | "MoAdhocProhibGr" | "PhPhonData"
-        | "WfiWordform" | "WfiAnalysis" | "WfiMorphBundle" | "FsFeatureSystem"
+        "LangProject" | "LexDb" | "MoMorphData" | "MoAdhocProhibGr" | "PhPhonData" | "CmAgent"
+        | "WfiWordform" | "WfiAnalysis" | "WfiGloss" | "WfiMorphBundle" | "FsFeatureSystem"
         | "FsFeatStrucType" | "PhPhonemeSet" | "PhCode" | "PhSegRuleRHS" | "PhVariable"
         | "FsClosedValue" | "FsComplexValue" | "FsNegatedValue" | "FsDisjunctiveValue"
         | "FsOpenValue" | "FsSharedValue" | "FsFeatStrucDisj" | "CmPossibilityList"

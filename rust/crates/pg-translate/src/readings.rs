@@ -37,6 +37,8 @@ pub enum TranslateMode {
 #[cfg_attr(feature = "schema", schemars(rename = "TranslationSource"))]
 #[serde(rename_all = "kebab-case")]
 pub enum Source {
+    /// A human-approved wordform gloss from FieldWorks (when opted in).
+    WordGloss,
     /// A lexicon entry's sense.
     Entry,
     /// An English phrase made from a sense and the labels of the other pieces.
@@ -210,6 +212,71 @@ pub(crate) struct Way {
 /// The readings of one word, given the pieces of each of its analyses.
 pub fn translate(lexicon: &Lexicon, analyses: &[Vec<Piece>]) -> Translation {
     translate_with_mode(lexicon, analyses, TranslateMode::Basic)
+}
+
+/// Readings of one surface word; when `include_wfi_glosses` is `true`, human-approved `WfiGloss` entries precede `entry`/`composed`/`literal` in deduped order.
+pub fn translate_word(
+    lexicon: &Lexicon,
+    word: &str,
+    analyses: &[Vec<Piece>],
+    mode: TranslateMode,
+    include_wfi_glosses: bool,
+) -> Translation {
+    let mut translation = translate_with_mode(lexicon, analyses, mode);
+    if !include_wfi_glosses {
+        return translation;
+    }
+    let raw_glosses = lexicon.wfi_glosses(word);
+    if raw_glosses.is_empty() {
+        return translation;
+    }
+
+    let mut deduped: Vec<String> = Vec::new();
+    for gloss in raw_glosses {
+        let trimmed = gloss.trim();
+        if !trimmed.is_empty() && !deduped.iter().any(|existing| existing == trimmed) {
+            deduped.push(trimmed.to_string());
+        }
+    }
+    if deduped.is_empty() {
+        return translation;
+    }
+
+    let default_analyses: Vec<usize> = (0..analyses.len()).collect();
+    let mut merged: Vec<Reading> = Vec::with_capacity(deduped.len() + translation.readings.len());
+    for text in deduped {
+        let mut reading_analyses = default_analyses.clone();
+        let mut senses = Vec::new();
+        if let Some(pos) = translation.readings.iter().position(|r| r.text == text) {
+            let existing = translation.readings.remove(pos);
+            for a in existing.analyses {
+                insert_new(&mut reading_analyses, a);
+            }
+            for s in existing.senses {
+                if !senses.contains(&s) {
+                    senses.push(s);
+                }
+            }
+        }
+        merged.push(Reading {
+            text,
+            source: Source::WordGloss,
+            analyses: reading_analyses,
+            senses,
+            uncertain: Vec::new(),
+            not_said: Vec::new(),
+            dropped: Vec::new(),
+            per_analysis: Vec::new(),
+            explain: None,
+        });
+    }
+    merged.extend(translation.readings);
+    if merged.len() > MAX_READINGS {
+        merged.truncate(MAX_READINGS);
+        translation.truncated = true;
+    }
+    translation.readings = merged;
+    translation
 }
 
 /// The readings of one word with explicit detail mode (`Basic`, `Explain`, or native-only `Ir`).

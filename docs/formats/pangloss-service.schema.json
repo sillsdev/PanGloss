@@ -7708,6 +7708,11 @@
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
             },
+            "includeWfiGlosses": {
+              "default": false,
+              "description": "With `translation`, allow opted-in human-approved FieldWorks `WfiGloss` readings to take\nprecedence over `entry`, `composed`, and `literal` readings. Defaults to `false`.",
+              "type": "boolean"
+            },
             "language": {
               "default": null,
               "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
@@ -14291,6 +14296,11 @@
     "TranslationSource": {
       "description": "Where a reading's text comes from.",
       "oneOf": [
+        {
+          "const": "word-gloss",
+          "description": "A human-approved wordform gloss from FieldWorks (when opted in).",
+          "type": "string"
+        },
         {
           "const": "entry",
           "description": "A lexicon entry's sense.",

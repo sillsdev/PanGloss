@@ -1,5 +1,7 @@
 //! Read, validate and compile one grammar source.
 
+#[cfg(feature = "fieldworks")]
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -117,6 +119,8 @@ struct Extras {
     stored_analyses: Vec<pg_fwdata::StoredAnalysis>,
     #[cfg(feature = "fieldworks")]
     wordform_spellings: pg_fwdata::WordformSpellings,
+    #[cfg(feature = "fieldworks")]
+    wfi_glosses: BTreeMap<String, Vec<String>>,
 }
 
 /// [`load`] of [`Source::HcXml`] alone. A host that only ever reads HermitCrab XML calls this, so that it does not link the snapshot compiler.
@@ -266,6 +270,7 @@ fn read_fieldworks(
     let extras = Extras {
         stored_analyses: report.stored_analyses,
         wordform_spellings: report.wordform_spellings,
+        wfi_glosses: report.wfi_glosses,
     };
     Ok((snapshot, report.warnings, extras))
 }
@@ -283,12 +288,19 @@ fn read_fieldworks(
 
 /// Compile a snapshot the load owns, handing it back inside the result or the refusal.
 fn compile_owned(
-    snapshot: Snapshot,
+    #[cfg_attr(not(feature = "fieldworks"), allow(unused_mut))] mut snapshot: Snapshot,
     import_warnings: Vec<Warning>,
     extras: Extras,
     options: &LoadOptions,
     started: web_time::Instant,
 ) -> Result<Loaded, LoadRefusal> {
+    #[cfg(feature = "fieldworks")]
+    if options.include_wfi_glosses
+        && snapshot.wfi_glosses.is_empty()
+        && !extras.wfi_glosses.is_empty()
+    {
+        snapshot.wfi_glosses = extras.wfi_glosses.clone();
+    }
     let import_elapsed = started.elapsed();
     match compile(
         &snapshot,
@@ -329,6 +341,7 @@ fn compile(
             detail: options.detail,
             semantic_loss: options.semantic_loss,
             import_warnings,
+            include_wfi_glosses: options.include_wfi_glosses,
         },
     )?;
     let mut diagnostics = output.warnings;

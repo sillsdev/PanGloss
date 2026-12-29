@@ -90,6 +90,26 @@ fn grammar_hash_ignores_lexicon_homograph_numbers() {
     );
 }
 
+#[test]
+fn grammar_hash_ignores_wfi_glosses_and_omits_when_empty() {
+    let mut snapshot = sample_snapshot();
+    assert!(!snapshot.to_json().contains("wfiGlosses"));
+    let hash_before = snapshot.grammar_hash();
+    let digest_before = snapshot.grammar_digest();
+
+    snapshot
+        .wfi_glosses
+        .insert("zopa".to_string(), vec!["bright stone".to_string()]);
+    assert_eq!(snapshot.grammar_hash(), hash_before);
+    assert_eq!(snapshot.grammar_digest(), digest_before);
+
+    let json = snapshot.to_json();
+    assert!(json.contains("wfiGlosses"));
+    let round_tripped = Snapshot::from_json(&json).expect("snapshot round-trips");
+    assert_eq!(round_tripped.wfi_glosses, snapshot.wfi_glosses);
+    assert_eq!(round_tripped.grammar_hash(), hash_before);
+}
+
 /// A small but structurally rich snapshot: one closed feature, one phoneme, one POS, one lex entry with a stem MSA and a sense referencing it.
 fn sample_snapshot() -> Snapshot {
     let noun_pos_guid = "11111111-1111-1111-1111-111111111111".to_string();
@@ -803,7 +823,7 @@ fn snapshot_parts() -> Vec<(&'static str, &'static str)> {
             "phonology" => fields_of::<Phonology>(),
             "morphology" => fields_of::<Morphology>(),
             "lexicon" => fields_of::<Lexicon>(),
-            "schema" | "schemaVersion" | "conversionProvenance" => &[""],
+            "schema" | "schemaVersion" | "wfiGlosses" | "conversionProvenance" => &[""],
             other => panic!("list the fields of the new section {other} here"),
         };
         parts.extend(fields.iter().map(|&field| (section, field)));
@@ -834,6 +854,7 @@ const LEFT_OUT_OF_DIGEST: &[(&str, &str, &str)] = &[
         "missingLexemeForms",
         "tracks entries whose LexemeFormOA was absent or rejected for display metadata only; no rule, token or spelling reads it",
     ),
+    ("wfiGlosses", "", "optional human-approved wordform display glosses; no rule, token or spelling reads them"),
     ("conversionProvenance", "", "how the import went, not what it kept"),
 ];
 
@@ -865,6 +886,7 @@ fn own_values() -> serde_json::Value {
             "descriptions": {guid: "text"},
         },
         "lexicon": {"msaEquality": [], "homographNumbers": {guid: 2}, "missingLexemeForms": [guid]},
+        "wfiGlosses": {"zopa": ["bright stone"]},
         "phonology": {"featureConstraints": [{"guid": guid, "feature": guid}]},
     })
 }

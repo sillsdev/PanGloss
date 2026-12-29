@@ -27,6 +27,9 @@ pub struct CompileOptions {
     pub detail: CompileDetail,
     /// Importer warnings merged into the compile's warning set; they come first, so their linguist-facing wording wins when the compiler reports the same code and source subjects.
     pub import_warnings: Vec<pg_snapshot::Warning>,
+    /// Copy human-approved `WfiGloss` entries from the snapshot into `CatalogLexicon`.
+    /// Defaults to `false` so unpublished wordform glosses never enter compiled artifacts implicitly.
+    pub include_wfi_glosses: bool,
 }
 
 impl CompileOptions {
@@ -50,6 +53,12 @@ impl CompileOptions {
     /// Carry `import_warnings` into the compile's warning set.
     pub fn with_import_warnings(mut self, import_warnings: Vec<pg_snapshot::Warning>) -> Self {
         self.import_warnings = import_warnings;
+        self
+    }
+
+    /// Include human-approved `WfiGloss` entries in the compiled `CatalogLexicon`.
+    pub fn with_wfi_glosses(mut self, include_wfi_glosses: bool) -> Self {
+        self.include_wfi_glosses = include_wfi_glosses;
         self
     }
 
