@@ -710,8 +710,7 @@ if ($Mode -notin @('run', 'wasm-check') -and -not $runnerLabel) {
     $runnerLabel = 'wasm-size-budget.sh'
 }
 
-# Match CI's conformance step (rust-gates.yml) by running run-conformance.sh (known-conformance-divergences.txt
-# exact-count check + compare_declined.py) on full local `-Scope all` runs when prerequisites exist.
+# Match CI's conformance step (rust-gates.yml) by running run-conformance.sh on full `-Scope all` runs when prerequisites exist.
 $driverCheckRequested = ($Mode -eq 'conformance-test') -and ($Scope -eq 'all') -and (-not $CompileOnly) -and (-not $Filter) -and (-not $TestTarget)
 $driverCheckReady = $false
 $driverCheckMissing = @()
