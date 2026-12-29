@@ -156,10 +156,11 @@ and what is known to differ.
 ## Building from source
 
 ```
+bash rust/tools/setup.sh   # enables .githooks, installs service-types deps, checks tools
 cd rust && cargo build --release
 ```
 
-Layout, Windows and worktree notes are in [`docs/development/README.md`](docs/development/README.md).
+`setup.sh` enables the tracked pre-commit hook (`.githooks/pre-commit`), which formats staged Rust files and regenerates the service JSON schemas and `packages/service-types/index.d.ts` when `pg-service` or a schema file is staged. Layout, Windows and worktree notes are in [`docs/development/README.md`](docs/development/README.md).
 
 ## License
 

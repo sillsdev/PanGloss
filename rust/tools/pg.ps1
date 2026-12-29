@@ -327,6 +327,13 @@ if ($usedSccache) { $env:CARGO_INCREMENTAL = '0' }
 # After the daemon is up: a daemon auto-started inside the namespace would pin its mount.
 $stableNsNote = 'off: mode keeps the real worktree path'
 if ($Mode -in $script:LocalModes -and -not $HygieneBootstrap -and -not $inCi -and $usedSccache) { $stableNsNote = Initialize-StableNamespace -RepoRoot $repoRoot }
+if (-not $inCi -and (Test-Path -LiteralPath (Join-Path $repoRoot '.githooks') -PathType Container)) {
+    try {
+        if (-not (& git -C $repoRoot config --get core.hooksPath 2>$null)) {
+            $null = & git -C $repoRoot config core.hooksPath .githooks 2>$null
+        }
+    } catch { }
+}
 
 $freeGB = Get-FreeSpaceGB -Path $(if ($targetDir) { $targetDir } else { $rustRoot })
 $diskCheck = Test-DiskReserve -FreeGB $freeGB
@@ -980,6 +987,21 @@ try {
             $guardClock = [Diagnostics.Stopwatch]::StartNew()
             $code = Invoke-ManagedProcess @guardInvoke
             Write-Host "[pg] repository guards: $([math]::Round($guardClock.Elapsed.TotalSeconds, 1))s, exit $code" -ForegroundColor $(if ($code -eq 0) { 'Green' } else { 'Red' })
+            if ($code -eq 0 -and $IsLinux -and (Get-Command bash -ErrorAction SilentlyContinue)) {
+                $svcPaths = @()
+                try { $svcPaths = @(Get-ChangedPaths -RepoRoot $repoRoot) } catch {
+                    $svcPaths = @(& git -C $repoRoot diff --name-only HEAD 2>$null) + @(& git -C $repoRoot ls-files --others --exclude-standard 2>$null)
+                }
+                $svcChanged = @($svcPaths | Where-Object {
+                    $_ -like 'rust/crates/pg-service/*' -or $_ -in @('docs/formats/pangloss-service.schema.json', 'docs/formats/cost-table.schema.json')
+                })
+                if ($svcChanged.Count -gt 0) {
+                    $bashExe = (Get-Command bash).Source
+                    Write-Host '[pg] service-types check: bash rust/tools/gen-service-types.sh --check' -ForegroundColor Cyan
+                    $code = Invoke-ManagedProcess -Exe $bashExe -CmdArgs @('rust/tools/gen-service-types.sh', '--check') -WorkingDirectory $repoRoot -Priority $Priority
+                    if ($code -ne 0) { Write-Host '[pg] service-types are stale: run `bash rust/tools/gen-service-types.sh` and commit the result.' -ForegroundColor Red }
+                }
+            }
         }
     }
 } finally {

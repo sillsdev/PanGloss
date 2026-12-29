@@ -1,6 +1,9 @@
 #!/bin/sh
 # stile runs this in a new worktree: put the pinned conformance suite in place (a filtered clone, which needs the network) so the first test run does not clone it. Nothing here compiles; a new worktree starts with no rust/target.
 # It fails loudly: a missing pwsh or a failed sync exits non-zero so `stile worktree new` reports it (stile kills the hook after 300 s). POSIX sh has no pipefail, so the output goes to a file inside the worktree and the status is the script's own.
+if [ -z "$(git config --get core.hooksPath 2>/dev/null)" ]; then
+  git config core.hooksPath .githooks || true
+fi
 if ! command -v pwsh >/dev/null 2>&1; then
   echo "on-worktree-new: pwsh not found, so the conformance suite was not synced." >&2
   echo "fix: install PowerShell 7 (pwsh) on PATH, then run: pwsh -NoProfile -File rust/tools/conformance.ps1" >&2
