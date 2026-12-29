@@ -143,7 +143,11 @@ fn xml(shape: &Shape) -> String {
         ""
     };
     let surface = if shape.late {
-        let rule = affix("lz", "+^0", false, r#" requiredMPRFeatures="m0""#, "");
+        // Marked as a clitic so it does not mark `NonTemplate` and block stratum 0's final verb template.
+        let rule = affix("lz", "+^0", false, r#" requiredMPRFeatures="m0""#, "").replace(
+            r#"<MorphologicalRule id="lz""#,
+            r#"<MorphologicalRule id="lz" isCliticRule="true""#,
+        );
         format!(
             r#"<Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="lz"><Name>Surface</Name><MorphologicalRuleDefinitions>{rule}</MorphologicalRuleDefinitions></Stratum>"#
         )
