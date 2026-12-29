@@ -15,7 +15,10 @@
                       HC_CONFORMANCE_SUITE=<path> uses a local copy instead.
     corpus-test       test, but refuses on a missing corpus file and fails when zero corpus cases ran.
     conformance-test  the conformance program only. -Scope local (conformance-staging/**) or all (plus conformance/**)
-                      is required (exit 20): the two green results are different claims.
+                      is required (exit 20): the two green results are different claims. With -Scope all and no
+                      narrowing flags, also runs rust/tools/run-conformance.sh (divergence-count check) when the
+                      machine submodule, bash and python3 are available (warns loudly otherwise).
+    wasm-check        builds, smokes and size-checks the shipped browser wasm (rust/tools/wasm-size-budget.sh check).
     release           fat-LTO build, then copies the binaries to dist/v<version>/ with .sha256 files (exit 28 if none).
     doc               rustdoc, the only mode that enforces the doc-link deny.
     doctor            prints the preflight record and exits non-zero on an unsafe environment; runs no cargo.
@@ -50,7 +53,7 @@
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('lock-refresh', 'check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc', 'doctor', 'gc', 'run')]
+    [ValidateSet('lock-refresh', 'check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc', 'doctor', 'gc', 'run', 'wasm-check')]
     [string]$Mode,
     # conformance-test only and MANDATORY there; no default by design (see CLAUDE.md).
     [ValidateSet('local', 'all')][string]$Scope = '',
@@ -157,6 +160,14 @@ if ($Mode -eq 'lock-refresh' -and ($ExtraArgs.Count -gt 0 -or $Package -or $Test
     Write-Host '[pg] -Mode lock-refresh accepts no Cargo passthrough args, package/test selectors, or conformance scope; the release lock refresh must stay workspace-wide and offline.' -ForegroundColor Red
     exit 2
 }
+if ($Mode -eq 'wasm-check' -and ($ExtraArgs.Count -gt 0 -or $Package -or $TestTarget -or $Filter -or $Scope)) {
+    Write-Host '[pg] -Mode wasm-check builds and checks the shipped pg-wasm package; drop Cargo passthrough args, package/test selectors, and conformance scope.' -ForegroundColor Red
+    exit 2
+}
+if ($Mode -eq 'wasm-check' -and -not (Get-Command bash -ErrorAction SilentlyContinue)) {
+    Write-Host '[pg] -Mode wasm-check requires bash on PATH to run rust/tools/wasm-size-budget.sh.' -ForegroundColor Red
+    exit 2
+}
 if ($HygieneBootstrap -and ($Mode -ne 'build' -or $Package -ne 'pg-comment-hygiene' -or -not $DebugProfile -or $ExtraArgs.Count -gt 0 -or $TestTarget -or $Filter -or $Bin -or $Example -or $Exe -or $Scope)) {
     Write-Host '[pg] -HygieneBootstrap requires exactly -Mode build -Package pg-comment-hygiene -DebugProfile, without Cargo passthrough arguments.' -ForegroundColor Red
     exit 2
@@ -237,7 +248,7 @@ $availableMemGB = Get-AvailableMemoryGB
 $memCheck = Test-MemoryReserve -AvailableGB $availableMemGB
 
 # `run -Exe` compiles nothing, so it must not be counted in this COMPILE-time process memory estimate -- see Get-MemoryPerProcessGB.
-$fatLto = ($Mode -eq 'release') -or (($Mode -eq 'build') -and (-not $DebugProfile)) -or (($Mode -eq 'run') -and (-not $Exe) -and (-not $DebugProfile))
+$fatLto = ($Mode -in @('release', 'wasm-check')) -or (($Mode -eq 'build') -and (-not $DebugProfile)) -or (($Mode -eq 'run') -and (-not $Exe) -and (-not $DebugProfile))
 $perJobMemGB = Get-MemoryPerProcessGB -FatLto:$fatLto
 
 $jobsExplicit = ($Jobs -gt 0)
@@ -433,6 +444,7 @@ function Invoke-RustFmt {
 $profileLabel = switch ($Mode) {
     'lock-refresh' { '<none -- offline lockfile refresh>' }
     'release' { 'release (fat LTO)' }
+    'wasm-check' { 'release (wasm32-unknown-unknown)' }
     'check' { 'dev (check; no codegen, no linking)' }
     'test' { 'dev' }
     'corpus-test' { 'dev' }
@@ -580,8 +592,8 @@ if ($Mode -eq 'gc') {
     exit 0
 }
 
-# `run` builds its own, much simpler launch command below rather than falling through this cargo-invocation-shaping block.
-if ($Mode -ne 'run') {
+# `run` and `wasm-check` build their own launch command below rather than falling through this cargo-invocation-shaping block.
+if ($Mode -notin @('run', 'wasm-check')) {
 
 # build / test / corpus-test / release all run cargo from here.
 $useNextest = ($Mode -in @('test', 'corpus-test', 'conformance-test')) -and (-not $NoNextest) -and (Get-Command cargo-nextest -ErrorAction SilentlyContinue)
@@ -669,7 +681,7 @@ if ($Mode -in @('build', 'test', 'corpus-test', 'conformance-test', 'release') -
     $lintArgs = @(Get-ClippyInvocation -Package $lintPackages -ExtraArgs @((Split-CargoFeatureArgs -ExtraArgs $ExtraArgs).CargoArgs))
 }
 
-} # end: if ($Mode -ne 'run')
+} # end: if ($Mode -notin @('run', 'wasm-check'))
 
 if ($Mode -eq 'corpus-test') { $env:PANGLOSS_CORPUS_REQUIRED = '1' }
 
@@ -692,8 +704,27 @@ if ($Mode -eq 'run') {
     }
 }
 
-if ($Mode -ne 'run' -and -not $runnerLabel) {
+if ($Mode -notin @('run', 'wasm-check') -and -not $runnerLabel) {
     $runnerLabel = if ($useNextest) { 'nextest' } elseif ($Mode -eq 'lock-refresh') { 'cargo update --workspace --offline' } elseif ($Mode -eq 'check') { 'cargo clippy' } elseif ($Mode -eq 'build' -or $Mode -eq 'release') { 'cargo build' } elseif ($Mode -eq 'doc') { 'rustdoc' } else { 'cargo test' }
+} elseif ($Mode -eq 'wasm-check') {
+    $runnerLabel = 'wasm-size-budget.sh'
+}
+
+# Match CI's conformance step (rust-gates.yml) by running run-conformance.sh on full `-Scope all` runs when prerequisites exist.
+$driverCheckRequested = ($Mode -eq 'conformance-test') -and ($Scope -eq 'all') -and (-not $CompileOnly) -and (-not $Filter) -and (-not $TestTarget)
+$driverCheckReady = $false
+$driverCheckMissing = @()
+$driverBashExe = ''
+$driverPanglossBin = ''
+if ($driverCheckRequested) {
+    $driverCsproj = Join-Path $repoRoot 'machine/src/SIL.Machine.Morphology.HermitCrab.Conformance/SIL.Machine.Morphology.HermitCrab.Conformance.csproj'
+    if (-not (Test-Path -LiteralPath $driverCsproj -PathType Leaf)) { $driverCheckMissing += 'machine submodule (git submodule update --init machine)' }
+    $bashCmd = Get-Command bash -ErrorAction SilentlyContinue
+    if (-not $bashCmd) { $driverCheckMissing += 'bash on PATH' } else { $driverBashExe = $bashCmd.Source }
+    if (-not (Get-Command python3 -ErrorAction SilentlyContinue)) { $driverCheckMissing += 'python3 on PATH' }
+    $driverCheckReady = ($driverCheckMissing.Count -eq 0)
+    $confTargetDir = if ($targetDir) { $targetDir } else { Get-CargoTargetDir -RustRoot $rustRoot }
+    $driverPanglossBin = Join-Path $confTargetDir (Join-Path 'debug' $(if ($IsWindows) { 'pangloss.exe' } else { 'pangloss' }))
 }
 
 # Fresh tree: the clippy and compile-only steps would compile nothing, so skip admission, the build slot and both steps.
@@ -711,7 +742,7 @@ $script:CurrentPgMode = $Mode
 # -NoSccache forces one build at a time, so it gets no extra urgent slot.
 $script:CurrentPgClass = if ($NoSccache -and $Class -eq 'urgent') { 'normal' } else { $Class }
 # Heavy modes re-run themselves under `stile run` before taking a slot, after every refusal above so a refused run never waits.
-if (-not $freshTree -and ($Mode -in @('check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc') -or ($Mode -eq 'run' -and $Heavy))) {
+if (-not $freshTree -and ($Mode -in @('check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc', 'wasm-check') -or ($Mode -eq 'run' -and $Heavy))) {
     $wrapped = Invoke-PgUnderStileRun -Bound $PSBoundParameters -Mode $Mode -Class $Class
     if ($null -ne $wrapped) { exit $wrapped }
 }
@@ -759,6 +790,10 @@ try {
         $code = $script:ExitCodeLint
     } elseif ($freshTree -and $Mode -eq 'check') {
         $code = 0
+    } elseif ($Mode -eq 'wasm-check') {
+        $bashExe = (Get-Command bash -ErrorAction Stop).Source
+        Write-Host "[pg] wasm-check: $bashExe tools/wasm-size-budget.sh check" -ForegroundColor Cyan
+        $code = Invoke-ManagedProcess -Exe $bashExe -CmdArgs @('tools/wasm-size-budget.sh', 'check') -WorkingDirectory $rustRoot -Priority $Priority
     } elseif ($Mode -eq 'run') {
         Write-Host "[pg] run ($($runPlan.Label)): $($runPlan.LaunchExe) $($runPlan.LaunchArgs -join ' ')  (target-dir: $(if ($targetDir) { $targetDir } else { '<default>' }))" -ForegroundColor Cyan
         $invokeArgs = @{
@@ -835,6 +870,10 @@ try {
             $compileInvoke['CmdArgs'] = @(Get-CompileOnlyArgs -CargoArgs $cargoArgs)
             Write-Host "[pg] cargo $($compileInvoke.CmdArgs -join ' ')  (compile only; the build slot is released before the tests run)" -ForegroundColor Cyan
             $code = Invoke-ManagedProcess @compileInvoke
+            if ($code -eq 0 -and $driverCheckReady) {
+                Write-Host '[pg] conformance-test: building dev pangloss binary for rust/tools/run-conformance.sh' -ForegroundColor Cyan
+                $code = Invoke-ManagedProcess -Exe 'cargo' -CmdArgs @('build', '-p', 'pg-cli', '--locked') -WorkingDirectory $rustRoot -Priority $Priority
+            }
             $script:PgBuildMark = $script:PgTryClock.Elapsed.TotalSeconds
             if ($code -eq 0 -and $CompileOnly) {
                 Write-Host '[pg] -CompileOnly: compiled; nothing was run.' -ForegroundColor Green
@@ -861,6 +900,18 @@ try {
                     } else {
                         Write-Host '[pg] build slot released; running the tests in the run pool.' -ForegroundColor DarkGray
                         $code = Invoke-ManagedProcess @invokeArgs
+                        if ($code -eq 0 -and $driverCheckReady) {
+                            $prevPanglossBin = $env:PANGLOSS_BIN
+                            $env:PANGLOSS_BIN = $driverPanglossBin
+                            try {
+                                Write-Host '[pg] conformance-test: running C# driver + divergence check (rust/tools/run-conformance.sh)' -ForegroundColor Cyan
+                                $code = Invoke-ManagedProcess -Exe $driverBashExe -CmdArgs @('rust/tools/run-conformance.sh') -WorkingDirectory $repoRoot -Priority $Priority
+                            } finally {
+                                if ($null -eq $prevPanglossBin) { Remove-Item Env:PANGLOSS_BIN -ErrorAction SilentlyContinue } else { $env:PANGLOSS_BIN = $prevPanglossBin }
+                            }
+                        } elseif ($code -eq 0 -and $driverCheckRequested) {
+                            Write-Host "[pg] WARNING: C# conformance driver divergence check (rust/tools/run-conformance.sh / known-conformance-divergences.txt) NOT run; missing: $($driverCheckMissing -join ', ')." -ForegroundColor Yellow
+                        }
                     }
                 }
             }
