@@ -205,6 +205,7 @@ impl NonHeadPrefix<'_> {
 }
 
 /// Which input prefix lengths can end a first member the rule would keep; `None` leaves every subrule on the per-split search.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn non_head_prefix_walk<'f>(
     g: &Grammar,
     word: &Word,
