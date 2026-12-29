@@ -1,36 +1,21 @@
 name: Rust gates
 
 # The lint (fmt, clippy, comment hygiene, rustdoc), test and conformance gates shared by Rust CI and Release, so the two cannot drift. Release adds
-# its version preflight and extra gates through `include_release_gates`.
+# its WordMaker parity and conformance gates through `include_release_gates` (and runs its own `preflight` job so platform builds start in parallel).
 
 on:
   workflow_call:
     inputs:
       include_release_gates:
-        description: Include release version, WordMaker parity, and conformance gates.
+        description: Include release WordMaker parity and conformance gates.
         required: false
         default: false
         type: boolean
-      version:
-        description: Release version checked by the release gates.
-        required: false
-        default: ''
-        type: string
       source_sha:
         description: Exact release source commit. Defaults to the caller's commit for Rust CI.
         required: false
         default: ''
         type: string
-      source_tag:
-        description: Existing tag naming the release source, if the source ref is a tag.
-        required: false
-        default: ''
-        type: string
-      require_annotated_tag:
-        description: Require source_tag to be an annotated tag naming source_sha.
-        required: false
-        default: false
-        type: boolean
       run_gates:
         description: Run the lint, test and FST jobs. Rust CI passes false for a draft or docs-only pull request, and Release passes false because Rust CI already passed on its commit; every job then reports skipped.
         required: false
@@ -75,141 +60,12 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Release only. Runs first so a bad version costs seconds, not a full suite.
-  preflight:
-    name: release preflight
-    if: ${{ inputs.include_release_gates }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.source_sha || github.sha }}
-          fetch-depth: 0
-      - name: Refuse a version that is not x.y.z
-        env:
-          RELEASE_VERSION: ${{ inputs.version }}
-        run: |
-          if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo '::error::version must be exactly x.y.z with numeric components'
-            exit 1
-          fi
-          echo "version $RELEASE_VERSION"
-      - name: Verify the changelog section
-        env:
-          RELEASE_VERSION: ${{ inputs.version }}
-        run: |
-          if ! grep -Fxq -- "## $RELEASE_VERSION" CHANGELOG.md; then
-            echo "::error::CHANGELOG.md has no '## $RELEASE_VERSION' section. Release notes are authored, not generated."
-            exit 1
-          fi
-      - name: Verify main ancestry, workspace version, and tag annotation
-        env:
-          RELEASE_VERSION: ${{ inputs.version }}
-          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
-          SOURCE_TAG: ${{ inputs.source_tag }}
-          REQUIRE_ANNOTATED_TAG: ${{ inputs.require_annotated_tag }}
-        run: |
-          set -euo pipefail
-          if ! git fetch --quiet origin refs/heads/main:refs/remotes/origin/main; then
-            echo '::error::could not fetch origin/main to verify release ancestry'
-            exit 1
-          fi
-          if ! git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main; then
-            echo "::error::release source $SOURCE_SHA is not reachable from origin/main"
-            exit 1
-          fi
-
-          current_version="$(awk '
-            /^\[workspace\.package\]/ { in_workspace=1; next }
-            /^\[/ { if (in_workspace) exit; in_workspace=0 }
-            in_workspace && /^version[[:space:]]*=/ { gsub(/["\r]/, "", $3); print $3; exit }
-          ' rust/Cargo.toml)"
-          if [[ "$current_version" != "$RELEASE_VERSION" ]]; then
-            echo "::error::workspace version is $current_version; expected $RELEASE_VERSION from the release ref"
-            exit 1
-          fi
-
-          if [[ "$REQUIRE_ANNOTATED_TAG" == true ]]; then
-            if [[ -z "$SOURCE_TAG" || "$SOURCE_TAG" != "v$RELEASE_VERSION" ]]; then
-              echo "::error::release tag must be v$RELEASE_VERSION"
-              exit 1
-            fi
-            if ! git fetch --quiet --no-tags origin "refs/tags/$SOURCE_TAG:refs/tags/$SOURCE_TAG"; then
-              echo "::error::could not fetch release tag $SOURCE_TAG from origin"
-              exit 1
-            fi
-            if [[ "$(git cat-file -t "refs/tags/$SOURCE_TAG")" != tag ]]; then
-              echo "::error::$SOURCE_TAG is not an annotated tag"
-              exit 1
-            fi
-            if ! tag_sha="$(git rev-parse "refs/tags/$SOURCE_TAG^{commit}")"; then
-              echo "::error::$SOURCE_TAG does not point to a commit"
-              exit 1
-            fi
-            if [[ "$tag_sha" != "$SOURCE_SHA" ]]; then
-              echo "::error::$SOURCE_TAG points to $tag_sha; expected $SOURCE_SHA"
-              exit 1
-            fi
-          fi
-      - name: Set up Rust for locked metadata verification
-        uses: ./.github/actions/rust-toolchain
-      - name: Refuse a stale or inconsistent Cargo.lock
-        working-directory: rust
-        run: |
-          if ! cargo metadata --locked --format-version 1 >/dev/null; then
-            echo '::error::Cargo.lock is inconsistent with the release workspace; refresh and commit it before tagging'
-            exit 1
-          fi
-      - name: Require a green Rust CI run on the release source
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
-        run: |
-          set -euo pipefail
-          # Release does not re-run lint, build + test or FST: the merge queue's run (`merge_group`) tested
-          # this exact commit, because the queue fast-forwards main to the commit it built. A `push` run is
-          # still accepted for a commit that reached main some other way. One lookup settles a tag cut after
-          # the queue finished; it polls only while that run is still going, or briefly while it is not yet visible.
-          absent=0
-          for attempt in $(seq 1 40); do
-            if ! runs="$(gh run list -R "${{ github.repository }}" --workflow rust-ci.yml --commit "$SOURCE_SHA" \
-              --limit 20 --json event,status,conclusion,url \
-              --jq '[.[] | select(.event == "merge_group" or .event == "push")]')"; then
-              echo "::error::could not query Rust CI for release source $SOURCE_SHA"
-              exit 1
-            fi
-            green="$(jq -r 'map(select(.status == "completed" and .conclusion == "success")) | .[0].url // empty' <<<"$runs")"
-            if [[ -n "$green" ]]; then
-              echo "Rust CI green for $SOURCE_SHA: $green"
-              exit 0
-            fi
-            pending="$(jq -r 'map(select(.status != "completed")) | .[0].url // empty' <<<"$runs")"
-            if [[ -n "$pending" ]]; then
-              echo "Rust CI for $SOURCE_SHA is still running; waiting ($pending)"
-            elif [[ "$(jq 'length' <<<"$runs")" != 0 ]]; then
-              echo "::error::Rust CI for $SOURCE_SHA did not succeed: $(jq -r 'map("\(.event) \(.conclusion) \(.url)") | join("; ")' <<<"$runs")"
-              exit 1
-            else
-              absent=$((absent + 1))
-              if [[ $absent -ge 6 ]]; then
-                echo "::error::no Rust CI run (merge queue or push) for $SOURCE_SHA; only a commit that passed the merge queue can be released"
-                exit 1
-              fi
-              echo "Rust CI run (merge queue or push) for $SOURCE_SHA is not visible yet; waiting"
-            fi
-            sleep 30
-          done
-          echo "::error::Rust CI for $SOURCE_SHA did not complete successfully within 20 minutes"
-          exit 1
-
   # One job for the three cheap lint gates: they shared a checkout, toolchain and rust-cache restore
   # three times over. Each step still runs when an earlier one failed, so a single run reports every
   # lint failure, as the three jobs did.
   lint-run:
     name: lint (run)
-    needs: preflight
-    if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_lint }}
+    if: ${{ inputs.run_gates && inputs.run_lint }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -340,8 +196,7 @@ jobs:
   # builds `pg-cli` in parallel from t=0 with sccache and grades the C# suite.
   linux-tests-build:
     name: build + test (archive)
-    needs: preflight
-    if: ${{ !failure() && !cancelled() && inputs.run_gates && (inputs.run_test || inputs.run_fst) }}
+    if: ${{ inputs.run_gates && (inputs.run_test || inputs.run_fst) }}
     runs-on: ubuntu-latest
     # A queue run passes less than the hour the FST build can need; nightly and release pass more.
     timeout-minutes: ${{ inputs.timeout_minutes > 60 && inputs.timeout_minutes || 60 }}
@@ -515,8 +370,7 @@ jobs:
   # with sccache and no longer sits on the tail of the test job.
   conformance:
     name: conformance suite (default engine)
-    needs: preflight
-    if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_test && inputs.run_conformance && !inputs.include_release_gates }}
+    if: ${{ inputs.run_gates && inputs.run_test && inputs.run_conformance && !inputs.include_release_gates }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -662,8 +516,7 @@ jobs:
 
   release-extras:
     name: release gates (WordMaker parity, conformance)
-    needs: preflight
-    if: ${{ (inputs.include_release_gates || inputs.nightly) && !failure() && !cancelled() }}
+    if: ${{ inputs.include_release_gates || inputs.nightly }}
     runs-on: ubuntu-22.04
     timeout-minutes: ${{ inputs.timeout_minutes }}
     env:
