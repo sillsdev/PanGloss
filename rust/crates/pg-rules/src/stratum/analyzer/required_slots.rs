@@ -14,7 +14,7 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
         }
     }
 
-    /// True if `w` can no longer complete template `tid`: some required slot among `last_slot` and the slots before it cannot find its inserted material. Testing runs from the next slot to unapply and stops after an impure slot, which makes the test for any slot behind it unsound. Shadow mode prunes nothing: it counts and records the fired slots in `fired`.
+    /// True if `w` can no longer complete template `tid`: some required slot among `last_slot` and the slots before it cannot find its inserted material. Testing runs from the next slot to unapply and stops after an impure slot whose written-back segments cannot be bounded. Shadow mode prunes nothing: it counts and records the fired slots in `fired`.
     pub(super) fn required_slot_cannot_unapply(
         &self,
         tid: TemplateId,
@@ -49,7 +49,7 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
                         .0,
                     )
                 });
-                if tables.cannot_unapply(slot_id, j > 0, state, &mut walk) {
+                if tables.cannot_unapply(tid, j, slot_id, j > 0, state, &mut walk) {
                     if mode == RequiredSlotLookahead::On {
                         if let Some(recorder) = self.trace_mode.recorder() {
                             recorder.record_at(
@@ -68,8 +68,8 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
                     required_slots::shadow_fired();
                 }
             }
-            tables.advance(slot_id, &mut walk);
-            if !tables.is_pure(slot_id) {
+            tables.advance(slot_id, j, &mut walk);
+            if !tables.can_walk_past(slot_id, j) {
                 break;
             }
         }

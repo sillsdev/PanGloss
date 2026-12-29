@@ -3,6 +3,8 @@
 use pg_fst::Segment;
 use rustc_hash::FxHashMap;
 
+use pg_grammar_model::model::TemplateId;
+
 use super::{ConstraintId, SlotSummaryId};
 
 /// Stands for "any number" in the reach of a slot.
@@ -17,8 +19,10 @@ pub(crate) struct SlotWalk {
     /// The most nodes the slots walked so far can have removed from the left edge.
     reach_left: usize,
     reach_right: usize,
-    /// False once a slot walked so far can reorder the nodes it copies.
+    /// False once a slot walked so far can reorder the nodes it copies or write back segments.
     ordered: bool,
+    /// Bitmask of template slot indices walked so far that can write back bounded segment nodes.
+    suppliers: u64,
 }
 
 impl SlotWalk {
@@ -29,11 +33,21 @@ impl SlotWalk {
             reach_left: 0,
             reach_right: 0,
             ordered: true,
+            suppliers: 0,
         }
     }
 
     pub(super) fn is_ordered(&self) -> bool {
         self.ordered
+    }
+
+    pub(super) fn suppliers(&self) -> u64 {
+        self.suppliers
+    }
+
+    pub(super) fn add_supplier(&mut self, slot_index: usize) {
+        debug_assert!(slot_index < 64);
+        self.suppliers |= 1u64 << slot_index;
     }
 
     /// Records that a slot with this reach is the next to unapply, so the slots before it are tested against what it can leave of the shape.
@@ -45,6 +59,7 @@ impl SlotWalk {
                 reach_left: UNBOUNDED,
                 reach_right: UNBOUNDED,
                 ordered: false,
+                suppliers: self.suppliers,
             };
             return;
         }
@@ -92,10 +107,19 @@ pub(super) struct SlotQueryKey {
     reach_left: usize,
     reach_right: usize,
     ordered: bool,
+    suppliers: u64,
+    template: u32,
 }
 
 impl SlotQueryKey {
-    pub(super) fn new(slot: SlotSummaryId, walk: &SlotWalk, seg_len: usize) -> Self {
+    pub(super) fn new(
+        tid: TemplateId,
+        slot: SlotSummaryId,
+        walk: &SlotWalk,
+        seg_len: usize,
+    ) -> Self {
+        let suppliers = walk.suppliers();
+        let template = if suppliers == 0 { u32::MAX } else { tid.0 };
         if !walk.is_ordered() {
             SlotQueryKey {
                 slot,
@@ -104,6 +128,8 @@ impl SlotQueryKey {
                 reach_left: 0,
                 reach_right: 0,
                 ordered: false,
+                suppliers,
+                template,
             }
         } else {
             SlotQueryKey {
@@ -113,6 +139,8 @@ impl SlotQueryKey {
                 reach_left: walk.reach_left(),
                 reach_right: walk.reach_right(),
                 ordered: true,
+                suppliers,
+                template,
             }
         }
     }
@@ -179,7 +207,7 @@ impl SegIndex {
     }
 
     /// Lowest matching ordinal in `lo..hi`, lazily evaluating only unknown bits until the first match or `max_before` is exceeded.
-    fn first_match(
+    pub(super) fn first_match(
         &mut self,
         cid: ConstraintId,
         lo: usize,
@@ -483,6 +511,21 @@ fn is_star(seg: &Segment) -> bool {
     seg.iterative && seg.optional
 }
 
+/// Lowest segment ordinal matching `cid`, or `Some(None)` if none matches, or `None` on budget exhaustion.
+pub(super) fn find_first_unmasked(
+    cid: ConstraintId,
+    segs: &[Segment],
+    constraints: &[Vec<u64>],
+) -> Option<Option<usize>> {
+    let required = &constraints[cid.0 as usize];
+    for (ord, seg) in segs.iter().enumerate() {
+        if unifiable(seg, required)? {
+            return Some(Some(ord));
+        }
+    }
+    Some(None)
+}
+
 /// Each inserted segment found somewhere among the segment nodes, in no order: all that holds once a slot that can reorder has been walked.
 pub(super) fn all_present(
     allomorph: &AllomorphSummary,
@@ -490,15 +533,7 @@ pub(super) fn all_present(
     constraints: &[Vec<u64>],
 ) -> Option<bool> {
     for &cid in &*allomorph.sequence {
-        let required = &constraints[cid.0 as usize];
-        let mut found = false;
-        for seg in segs {
-            if unifiable(seg, required)? {
-                found = true;
-                break;
-            }
-        }
-        if !found {
+        if find_first_unmasked(cid, segs, constraints)?.is_none() {
             return Some(false);
         }
     }

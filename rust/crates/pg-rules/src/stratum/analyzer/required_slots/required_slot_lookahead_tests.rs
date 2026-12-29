@@ -476,3 +476,226 @@ fn cached_fail_still_records_shadow_and_required_slot_unfilled_decisions() {
         "cached Fail must still emit RequiredSlotUnfilled for every failing template"
     );
 }
+
+fn supply_grammar() -> Grammar {
+    let xml = r#"<HermitCrabInput><Language><Name>SupplyLookahead</Name>
+      <PartsOfSpeech><PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech></PartsOfSpeech>
+      <CharacterDefinitionTable id="t1"><Name>Main</Name><SegmentDefinitions>
+        <SegmentDefinition id="cM"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cI"><Representations><Representation>i</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cX"><Representations><Representation>x</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cY"><Representations><Representation>y</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cZ"><Representations><Representation>z</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions></CharacterDefinitionTable>
+      <NaturalClasses>
+        <SegmentNaturalClass id="ncAny"><Name>Any</Name>
+          <Segment segment="cM" /><Segment segment="cI" /><Segment segment="cX" /><Segment segment="cY" /><Segment segment="cZ" />
+        </SegmentNaturalClass>
+        <SegmentNaturalClass id="ncY"><Name>Y</Name><Segment segment="cY" /></SegmentNaturalClass>
+        <SegmentNaturalClass id="ncZ"><Name>Z</Name><Segment segment="cZ" /></SegmentNaturalClass>
+      </NaturalClasses>
+      <Strata><Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered"><Name>S</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrZ"><Name>z suffix</Name><MorphemeId>Z</MorphemeId>
+            <MorphologicalSubrules><MorphologicalSubrule id="sZ">
+              <MorphologicalInput><PhoneticSequence id="s"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="s" /><InsertSegments><PhoneticShape>z</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrY"><Name>y suffix</Name><MorphemeId>Y</MorphemeId>
+            <MorphologicalSubrules><MorphologicalSubrule id="sY">
+              <MorphologicalInput><PhoneticSequence id="s"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="s" /><InsertSegments><PhoneticShape>y</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrYY"><Name>yy suffix</Name><MorphemeId>YY</MorphemeId>
+            <MorphologicalSubrules><MorphologicalSubrule id="sYY">
+              <MorphologicalInput><PhoneticSequence id="s"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="s" /><InsertSegments><PhoneticShape>yy</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrX"><Name>x suffix</Name><MorphemeId>X</MorphemeId>
+            <MorphologicalSubrules><MorphologicalSubrule id="sX">
+              <MorphologicalInput><PhoneticSequence id="s"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="s" /><InsertSegments><PhoneticShape>x</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrDelY"><Name>delete y</Name><MorphemeId>DY</MorphemeId>
+            <MorphologicalSubrules><MorphologicalSubrule id="sDY">
+              <MorphologicalInput>
+                <PhoneticSequence id="s"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence>
+                <PhoneticSequence id="g"><SimpleContext naturalClass="ncY" /></PhoneticSequence>
+              </MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="s" /></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrDelZ"><Name>delete z</Name><MorphemeId>DZ</MorphemeId>
+            <MorphologicalSubrules><MorphologicalSubrule id="sDZ">
+              <MorphologicalInput>
+                <PhoneticSequence id="s"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence>
+                <PhoneticSequence id="g"><SimpleContext naturalClass="ncZ" /></PhoneticSequence>
+              </MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="s" /></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrModZ"><Name>modify to y</Name><MorphemeId>MZ</MorphemeId>
+            <MorphologicalSubrules><MorphologicalSubrule id="sMZ">
+              <MorphologicalInput>
+                <PhoneticSequence id="s"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence>
+                <PhoneticSequence id="t"><SimpleContext naturalClass="ncAny" /></PhoneticSequence>
+              </MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="s" /><ModifyFromInput index="t"><SimpleContext naturalClass="ncY" /></ModifyFromInput></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <AffixTemplates>
+          <AffixTemplate><Name>z behind delY and pure x</Name>
+            <Slot morphologicalRules="mrZ"><Name>z</Name></Slot>
+            <Slot morphologicalRules="mrDelY" optional="true"><Name>dy</Name></Slot>
+            <Slot morphologicalRules="mrX" optional="true"><Name>x</Name></Slot>
+          </AffixTemplate>
+          <AffixTemplate><Name>y behind delY</Name>
+            <Slot morphologicalRules="mrY"><Name>y</Name></Slot>
+            <Slot morphologicalRules="mrDelY" optional="true"><Name>dy</Name></Slot>
+          </AffixTemplate>
+          <AffixTemplate><Name>yy behind delY</Name>
+            <Slot morphologicalRules="mrYY"><Name>yy</Name></Slot>
+            <Slot morphologicalRules="mrDelY" optional="true"><Name>dy</Name></Slot>
+          </AffixTemplate>
+          <AffixTemplate><Name>z behind modify</Name>
+            <Slot morphologicalRules="mrZ"><Name>z</Name></Slot>
+            <Slot morphologicalRules="mrModZ" optional="true"><Name>mod</Name></Slot>
+          </AffixTemplate>
+          <AffixTemplate><Name>z behind delZ</Name>
+            <Slot morphologicalRules="mrZ"><Name>z</Name></Slot>
+            <Slot morphologicalRules="mrDelZ" optional="true"><Name>dz</Name></Slot>
+          </AffixTemplate>
+          <AffixTemplate><Name>y behind delY with pure x</Name>
+            <Slot morphologicalRules="mrY"><Name>y</Name></Slot>
+            <Slot morphologicalRules="mrDelY" optional="true"><Name>dy</Name></Slot>
+            <Slot morphologicalRules="mrX" optional="true"><Name>x</Name></Slot>
+          </AffixTemplate>
+          <AffixTemplate><Name>y behind delZ with pure x</Name>
+            <Slot morphologicalRules="mrY"><Name>y</Name></Slot>
+            <Slot morphologicalRules="mrDelZ" optional="true"><Name>dz</Name></Slot>
+            <Slot morphologicalRules="mrX" optional="true"><Name>x</Name></Slot>
+          </AffixTemplate>
+        </AffixTemplates>
+        <LexicalEntries><LexicalEntry id="eV" partOfSpeech="posV"><MorphemeId>V</MorphemeId>
+          <Allomorphs><Allomorph id="aV"><PhoneticShape>mi</PhoneticShape></Allomorph></Allomorphs>
+        </LexicalEntry></LexicalEntries>
+      </Stratum></Strata></Language></HermitCrabInput>"#;
+    pg_grammar::load(xml).expect("supply grammar loads")
+}
+
+#[test]
+fn pure_required_slot_behind_unrelated_impure_slot_is_pruned() {
+    let g = supply_grammar();
+    let tid = TemplateId(0);
+    required_slots::take_shadow();
+    let (off_out, off_work) = run(&g, RequiredSlotLookahead::Off, tid, "mix");
+    let (on_out, on_work) = run(&g, RequiredSlotLookahead::On, tid, "mix");
+    let (shadow_out, _) = run(&g, RequiredSlotLookahead::Shadow, tid, "mix");
+    let counts = required_slots::take_shadow();
+    assert!(off_out.is_empty());
+    assert_eq!(on_out, off_out);
+    assert_eq!(shadow_out, off_out);
+    assert!(counts.fired > 0, "look-ahead must fire past mrDelY");
+    assert_eq!((counts.violated, counts.completed_under_fired), (0, 0));
+    assert!(
+        on_work < off_work,
+        "pruning at root saves work: on {on_work}, off {off_work}"
+    );
+}
+
+#[test]
+fn pure_required_slot_satisfied_by_impure_or_modify_slot_is_not_pruned() {
+    let g = supply_grammar();
+    // Case 1: mrDelY deletes y, so it restores y and satisfies mrY on "mi".
+    let (off_y, _) = run(&g, RequiredSlotLookahead::Off, TemplateId(1), "mi");
+    let (on_y, _) = run(&g, RequiredSlotLookahead::On, TemplateId(1), "mi");
+    assert!(!off_y.is_empty(), "mrDelY supplies the missing y");
+    assert_eq!(on_y, off_y);
+
+    // Case 2: mrModZ uses ModifyFromInput, so look-ahead stops before it and keeps "miy".
+    let material = required_slots::RequiredSlotMaterial::build(&g, TemplateId(3), None);
+    assert!(
+        !material.can_walk_past(1),
+        "modify rule cannot be walked past"
+    );
+    let (off_mod, _) = run(&g, RequiredSlotLookahead::Off, TemplateId(3), "miy");
+    let (on_mod, _) = run(&g, RequiredSlotLookahead::On, TemplateId(3), "miy");
+    assert!(!off_mod.is_empty(), "mrModZ can undo modification to z");
+    assert_eq!(on_mod, off_mod);
+}
+
+#[test]
+fn supplier_budget_limits_missing_required_segments() {
+    let g = supply_grammar();
+    let tid = TemplateId(2);
+    // "mi" lacks two y segments, while mrDelY supplies at most one.
+    required_slots::take_shadow();
+    let (off_two, off_work) = run(&g, RequiredSlotLookahead::Off, tid, "mi");
+    let (on_two, on_work) = run(&g, RequiredSlotLookahead::On, tid, "mi");
+    let (_, _) = run(&g, RequiredSlotLookahead::Shadow, tid, "mi");
+    let counts = required_slots::take_shadow();
+    assert!(off_two.is_empty());
+    assert_eq!(on_two, off_two);
+    assert!(counts.fired > 0, "two missing > budget 1 must prune");
+    assert_eq!((counts.violated, counts.completed_under_fired), (0, 0));
+    assert!(on_work < off_work, "on {on_work}, off {off_work}");
+
+    // "miy" lacks only one y segment, within mrDelY's budget of 1.
+    let (off_one, _) = run(&g, RequiredSlotLookahead::Off, tid, "miy");
+    let (on_one, _) = run(&g, RequiredSlotLookahead::On, tid, "miy");
+    assert!(!off_one.is_empty());
+    assert_eq!(on_one, off_one);
+}
+
+#[test]
+fn shared_walk_keeps_supplier_verdicts_distinct_across_templates() {
+    let g = supply_grammar();
+    let (off, _) = run_shared(&g, RequiredSlotLookahead::Off, "mi");
+    let (on, _) = run_shared(&g, RequiredSlotLookahead::On, "mi");
+    assert_eq!(on, off);
+    assert!(
+        !off[5].is_empty(),
+        "template 5 (delY) supplies y for slot 0 on 'mi'"
+    );
+    assert!(
+        off[6].is_empty(),
+        "template 6 (delZ) does not supply y for slot 0 on 'mi'"
+    );
+    assert_eq!(on[5], off[5]);
+    assert_eq!(on[6], off[6]);
+
+    // Sweep short words across all supply templates with shadow verification.
+    let letters = ["m", "i", "x", "y", "z"];
+    let mut words = Vec::new();
+    let mut frontier = vec![String::new()];
+    for _ in 0..4 {
+        frontier = frontier
+            .iter()
+            .flat_map(|w| letters.map(|c| format!("{w}{c}")))
+            .collect();
+        words.extend(frontier.iter().cloned());
+    }
+    required_slots::take_shadow();
+    let mut nonempty = 0;
+    for text in &words {
+        let (off, _) = run_shared(&g, RequiredSlotLookahead::Off, text);
+        let (on, _) = run_shared(&g, RequiredSlotLookahead::On, text);
+        let (shadow, _) = run_shared(&g, RequiredSlotLookahead::Shadow, text);
+        assert_eq!(on, off, "word {text}");
+        assert_eq!(shadow, off, "word {text}");
+        nonempty += off.iter().map(Vec::len).sum::<usize>();
+    }
+    let sweep = required_slots::take_shadow();
+    assert!(nonempty > 50, "expected real outputs, saw {nonempty}");
+    assert!(sweep.fired > 0);
+    assert_eq!(
+        (sweep.violated, sweep.completed_under_fired),
+        (0, 0),
+        "{sweep:?}"
+    );
+}

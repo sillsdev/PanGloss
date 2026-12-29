@@ -197,6 +197,10 @@ fn narrow_early_stops_on_full_window_and_trailing_star() {
         constraints: constraints.clone(),
         slots: vec![SlotSummary {
             impure: false,
+            suppliable: false,
+            budget: 0,
+            table: None,
+            supply: Box::new([]),
             unordered: false,
             may_always_unapply: false,
             reach_left: 0,
@@ -215,6 +219,7 @@ fn narrow_early_stops_on_full_window_and_trailing_star() {
             ],
         }],
         templates: vec![Box::new([slot_id])],
+        template_cover: vec![TemplateCover::default()],
     };
     let segs = vec![
         seg(0b001, false, false),
@@ -223,8 +228,9 @@ fn narrow_early_stops_on_full_window_and_trailing_star() {
     ];
     let mut scratch = LookaheadScratch::new(segs);
     let mut walk = SlotWalk::start();
-    let (refused, work) =
-        with_unlimited_work(|| tables.cannot_unapply(slot_id, true, &mut scratch, &mut walk));
+    let (refused, work) = with_unlimited_work(|| {
+        tables.cannot_unapply(TemplateId(0), 0, slot_id, true, &mut scratch, &mut walk)
+    });
     assert!(!refused);
     assert_eq!((walk.lo(), walk.hi()), (-1, 3));
     // Only ConstraintId(0) was tested, stopping at the first match (ord 0).
@@ -236,6 +242,10 @@ fn narrow_early_stops_on_full_window_and_trailing_star() {
         constraints,
         slots: vec![SlotSummary {
             impure: false,
+            suppliable: false,
+            budget: 0,
+            table: None,
+            supply: Box::new([]),
             unordered: false,
             may_always_unapply: false,
             reach_left: 0,
@@ -254,12 +264,14 @@ fn narrow_early_stops_on_full_window_and_trailing_star() {
             ],
         }],
         templates: vec![Box::new([slot_id])],
+        template_cover: vec![TemplateCover::default()],
     };
     let segs2 = vec![seg(0b010, false, false), seg(0b001, true, true)];
     let mut scratch2 = LookaheadScratch::new(segs2);
     let mut walk2 = SlotWalk::start();
-    let (refused2, work2) =
-        with_unlimited_work(|| tables2.cannot_unapply(slot_id, true, &mut scratch2, &mut walk2));
+    let (refused2, work2) = with_unlimited_work(|| {
+        tables2.cannot_unapply(TemplateId(0), 0, slot_id, true, &mut scratch2, &mut walk2)
+    });
     assert!(!refused2);
     assert_eq!((walk2.lo(), walk2.hi()), (-1, 2));
     assert_eq!(work2, 1);
@@ -274,6 +286,10 @@ fn slot_verdict_upgrades_pass_any_to_pass_and_distinguishes_unordered_summary_wh
         constraints: constraints.clone(),
         slots: vec![SlotSummary {
             impure: false,
+            suppliable: false,
+            budget: 0,
+            table: None,
+            supply: Box::new([]),
             unordered: false,
             may_always_unapply: false,
             reach_left: 1,
@@ -285,28 +301,32 @@ fn slot_verdict_upgrades_pass_any_to_pass_and_distinguishes_unordered_summary_wh
             }],
         }],
         templates: vec![Box::new([slot_id])],
+        template_cover: vec![TemplateCover::default()],
     };
     let segs = vec![seg(0b01, false, false), seg(0b10, false, false)];
     let mut scratch = LookaheadScratch::new(segs);
 
     // First query with has_earlier_slot = false caches PassAny.
     let mut w1 = SlotWalk::start();
-    let (r1, _) =
-        with_unlimited_work(|| tables.cannot_unapply(slot_id, false, &mut scratch, &mut w1));
+    let (r1, _) = with_unlimited_work(|| {
+        tables.cannot_unapply(TemplateId(0), 0, slot_id, false, &mut scratch, &mut w1)
+    });
     assert!(!r1);
     assert_eq!((w1.lo(), w1.hi()), (-1, isize::MAX));
 
     // Second query with has_earlier_slot = true must upgrade to Pass { lo, hi } and narrow walk.
     let mut w2 = SlotWalk::start();
-    let (r2, _) =
-        with_unlimited_work(|| tables.cannot_unapply(slot_id, true, &mut scratch, &mut w2));
+    let (r2, _) = with_unlimited_work(|| {
+        tables.cannot_unapply(TemplateId(0), 0, slot_id, true, &mut scratch, &mut w2)
+    });
     assert!(!r2);
     assert_eq!((w2.lo(), w2.hi()), (0, 2));
 
     // Third query with narrow = true hits cached Pass { lo: 0, hi: 2 } with zero work.
     let mut w3 = SlotWalk::start();
-    let (r3, work3) =
-        with_unlimited_work(|| tables.cannot_unapply(slot_id, true, &mut scratch, &mut w3));
+    let (r3, work3) = with_unlimited_work(|| {
+        tables.cannot_unapply(TemplateId(0), 0, slot_id, true, &mut scratch, &mut w3)
+    });
     assert!(!r3);
     assert_eq!(work3, 0);
     assert_eq!((w3.lo(), w3.hi()), (0, 2));
@@ -316,6 +336,10 @@ fn slot_verdict_upgrades_pass_any_to_pass_and_distinguishes_unordered_summary_wh
         constraints,
         slots: vec![SlotSummary {
             impure: false,
+            suppliable: false,
+            budget: 0,
+            table: None,
+            supply: Box::new([]),
             unordered: true,
             may_always_unapply: false,
             reach_left: 0,
@@ -327,6 +351,7 @@ fn slot_verdict_upgrades_pass_any_to_pass_and_distinguishes_unordered_summary_wh
             }],
         }],
         templates: vec![Box::new([slot_id])],
+        template_cover: vec![TemplateCover::default()],
     };
     let mut uscratch =
         LookaheadScratch::new(vec![seg(0b10, false, false), seg(0b01, false, false)]);
@@ -334,7 +359,7 @@ fn slot_verdict_upgrades_pass_any_to_pass_and_distinguishes_unordered_summary_wh
     uw1.advance(true, 1, 0);
     uw1.narrow(0, 2);
     let (ur1, _) = with_unlimited_work(|| {
-        unordered_tables.cannot_unapply(slot_id, true, &mut uscratch, &mut uw1)
+        unordered_tables.cannot_unapply(TemplateId(0), 0, slot_id, true, &mut uscratch, &mut uw1)
     });
     assert!(!ur1);
 
@@ -342,7 +367,7 @@ fn slot_verdict_upgrades_pass_any_to_pass_and_distinguishes_unordered_summary_wh
     uw2.advance(true, 1, 0);
     uw2.narrow(-1, 1);
     let (ur2, _) = with_unlimited_work(|| {
-        unordered_tables.cannot_unapply(slot_id, true, &mut uscratch, &mut uw2)
+        unordered_tables.cannot_unapply(TemplateId(0), 0, slot_id, true, &mut uscratch, &mut uw2)
     });
     assert!(
         ur2,
@@ -356,6 +381,10 @@ fn work_budget_exhaustion_is_never_cached_on_masked_or_fallback_paths() {
         constraints: vec![vec![0b01u64]],
         slots: vec![SlotSummary {
             impure: false,
+            suppliable: false,
+            budget: 0,
+            table: None,
+            supply: Box::new([]),
             unordered: false,
             may_always_unapply: false,
             reach_left: 0,
@@ -367,6 +396,7 @@ fn work_budget_exhaustion_is_never_cached_on_masked_or_fallback_paths() {
             }],
         }],
         templates: vec![Box::new([SlotSummaryId(0)])],
+        template_cover: vec![TemplateCover::default()],
     };
 
     for len in [5usize, 65] {
@@ -377,7 +407,14 @@ fn work_budget_exhaustion_is_never_cached_on_masked_or_fallback_paths() {
             let tiny = WordBudget::new(2);
             let _scope = tiny.enter();
             assert!(
-                !tables.cannot_unapply(SlotSummaryId(0), false, &mut scratch, &mut walk),
+                !tables.cannot_unapply(
+                    TemplateId(0),
+                    0,
+                    SlotSummaryId(0),
+                    false,
+                    &mut scratch,
+                    &mut walk
+                ),
                 "budget exhaustion must return false conservatively (len={len})"
             );
         }
@@ -393,7 +430,14 @@ fn work_budget_exhaustion_is_never_cached_on_masked_or_fallback_paths() {
         }
 
         let (refused, _) = with_unlimited_work(|| {
-            tables.cannot_unapply(SlotSummaryId(0), false, &mut scratch, &mut walk)
+            tables.cannot_unapply(
+                TemplateId(0),
+                0,
+                SlotSummaryId(0),
+                false,
+                &mut scratch,
+                &mut walk,
+            )
         });
         assert!(
             refused,
