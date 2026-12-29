@@ -283,7 +283,7 @@ fn split_and_unsplit_agree_on_target_and_affix_shapes() {
     }
 }
 
-/// Regression shapes from review-1889 (`run2/1016` `utbub` and `run2/1122` `udbub`): a left environment with an optional or repeated class before the alpha binder where a restored deleted `t` binds the wrong voice and the right environment rejects it.
+/// Left environment with an optional or repeated class before the alpha binder, where a restored deleted `t` gives the wrong voice for the right environment.
 fn review_1889_grammar(kind: &str, split: bool) -> String {
     let (rule, dels, root, root_id) = match kind {
         "utbub" => (
