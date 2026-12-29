@@ -92,7 +92,7 @@ pub(super) fn ball_filter_for_words(
     let screen = session
         .screen_of(slot_idx, &pg_cascade::Interrupt::never())
         .ok()?;
-    // `Screen::screen_ball` refuses non-base `TopMode`, so active supplied roots use per-candidate `plain_over`.
+    // Edit-ball screening operates on the base lexicon only, so active supplied roots use per-candidate overlay screening.
     if !matches!(
         supplied_overlay_for(session, slot_idx, screen),
         crate::screen::SuppliedOverlay::None
