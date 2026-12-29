@@ -59,4 +59,4 @@ Index of PanGloss documentation, organized by reader. For machine-readable CLI a
 - [**Benchmark matrix**](benchmark-matrix.md) and [`benchmarks/`](benchmarks/) — corpus wall-clock timings vs SIL.Machine HermitCrab.
 - [**FST research index**](research/README.md) and [**technique index**](research/technique-index.md) — FST construction research and gotchas.
 - [**FST plans (`fst-plan/`)**](fst-plan/) and [**history (`history/`)**](history/) — FST strategy notes and port history.
-- [**PanGloss in Brief**](pitch/README.md) — [13-page overview PDF](pitch/dist/PanGloss-in-Brief.pdf) and [short script](pitch/pitch-short.md).
+- [**PanGloss Publications**](https://github.com/sillsdev/PanGloss-Publications) — monograph, optimization paper and talk, and [**PanGloss in Brief**](https://github.com/sillsdev/PanGloss-Publications/tree/main/pitch) ([13-page overview PDF](https://github.com/sillsdev/PanGloss-Publications/blob/main/pitch/dist/PanGloss-in-Brief.pdf), [short script](https://github.com/sillsdev/PanGloss-Publications/blob/main/pitch/pitch-short.md)).
