@@ -76,7 +76,7 @@ In the run on all ten Tamil words the required-slot test made 2,965,651 comparis
 
 ## 4. The edge question before and after the category question (Appendix C, Table C1)
 
-The change is issue #1842 and pull request #1891, open and not merged on 2026-12-29. Both versions were compared with the parser without the change (its parser code is that of commit `78e6aa8ad`), on the same grammar file and word list for both sides. Instructions are callgrind counts inside the function that parses, without loading, one thread (`rust/tools/instruction-count.ps1`).
+The change is issue #1842 and pull request #1891, merged on 2026-12-29 at commit `e73c3904b`, the second version below. Both versions were compared with the parser without the change (its parser code is that of commit `78e6aa8ad`), on the same grammar file and word list for both sides. Instructions are callgrind counts inside the function that parses, without loading, one thread (`rust/tools/instruction-count.ps1`).
 
 **First version: edge first.** Seven tests of the repository failed with it, so it is evidence about cost and nothing else. Readings were the same.
 

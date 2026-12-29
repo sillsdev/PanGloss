@@ -306,7 +306,7 @@ The formula in the figure: a is the cost of the cheap test, b the cost of the fu
 
 It is safe if a "no" is certain, as in strategy 1.
 
-The order of several cheap questions matters too. In a change that is not merged yet, asking about the edge first and the category second cost instructions on three of four grammars, and the other order saved them on three.
+The order of several cheap questions matters too. In a recent change, asking about the edge first and the category second cost instructions on three of four grammars, and the other order saved them on three.
 
 The instructions were counted by a simulator, on 60 Cebuano and 12 Tamil words.
 

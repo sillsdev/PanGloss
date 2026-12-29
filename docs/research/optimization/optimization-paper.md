@@ -232,7 +232,7 @@ Building nothing before a try has succeeded belongs to the same strategy, and so
 
 **What it brought, and where it stops.** A filter that asks whether the target and both contexts of a sound rule fit anywhere lowered the instructions on all six grammars, by 27.7% on Cebuano, 10.3% on Turkish and 1.0% on Tamil ([#1694](https://github.com/sillsdev/PanGloss/pull/1694)). A faster hash function brought between 16.3% and 47.7%, although not one step count changed ([#123](https://github.com/sillsdev/PanGloss/pull/123)).
 
-The order of the questions matters. In a change that is not merged yet, asking first about the edge of the form and then about its category cost instructions on three of four grammars. With the category first, simulated instructions fell by 17.0% on Turkish, 2.8% on Icelandic and 1.4% on Swahili, and Tamil, at −0.7%, is too close to call (Appendix C). Storing the results of single comparisons in a table made two Tamil word lists almost 1% slower in instructions. A comparison costs about as much as a lookup, and half of the lookups found nothing.
+The order of the questions matters. In a recent change ([#1891](https://github.com/sillsdev/PanGloss/pull/1891)), asking first about the edge of the form and then about its category cost instructions on three of four grammars. With the category first, simulated instructions fell by 17.0% on Turkish, 2.8% on Icelandic and 1.4% on Swahili, and Tamil, at −0.7%, is too close to call (Appendix C). Storing the results of single comparisons in a table made two Tamil word lists almost 1% slower in instructions. A comparison costs about as much as a lookup, and half of the lookups found nothing.
 
 ### 3.6 What to count before building
 
@@ -434,9 +434,9 @@ For the other three grammars only the number of readings was compared. It was th
 
 ## Appendix C. The order of two questions
 
-A change that is not merged yet shows the ordering rule of 3.5 at work ([#1891](https://github.com/sillsdev/PanGloss/pull/1891)). Before the full match of an affix rule, the parser can ask whether the category of the rule fits and whether the edge of the form can carry the affix. The first version of the change asked about the edge first.
+A change merged on 2026-12-29 shows the ordering rule of 3.5 at work ([#1891](https://github.com/sillsdev/PanGloss/pull/1891)). Before the full match of an affix rule, the parser can ask whether the category of the rule fits and whether the edge of the form can carry the affix. The first version of the change asked about the edge first.
 
-**Table C1.** One unmerged change in two versions, 500 words per grammar, instructions counted by the simulator. Three of the four grammars changed between the two runs, and each version was compared with the parser without it on the same grammar.
+**Table C1.** One change in two versions, of which the second was merged, 500 words per grammar, instructions counted by the simulator. Three of the four grammars changed between the two runs, and each version was compared with the parser without it on the same grammar.
 
 | Asked first | Unit | Turkish | Icelandic | Swahili | Tamil |
 |---|---|---|---|---|---|
