@@ -30,6 +30,7 @@ mod parser_params;
 mod writing_system;
 mod xml;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use pg_snapshot::{FwClass, FwObjectRef, InventoryDelta, Snapshot, Warning};
@@ -68,6 +69,9 @@ pub struct ImportReport {
     pub stored_analyses: Vec<StoredAnalysis>,
     /// The wordforms a person marked correct or incorrect; see [`WordformSpelling`].
     pub wordform_spellings: WordformSpellings,
+    /// Human-approved `WfiGloss` forms keyed by wordform surface form; carried into compiled
+    /// snapshots/catalogs only when opted in.
+    pub wfi_glosses: BTreeMap<String, Vec<String>>,
 }
 
 /// What a person decided about a wordform's spelling in FieldWorks; a wordform left undecided is not listed.
@@ -152,6 +156,11 @@ fn import_file_with(path: &Path, lean: bool) -> Result<(Snapshot, ImportReport),
         extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems);
     let (wordform_spellings, spelling_warnings) =
         extract::wordform_spellings(&graph, &snapshot.project.vernacular_writing_systems);
+    let wfi_glosses = extract::wfi_glosses(
+        &graph,
+        &snapshot.project.vernacular_writing_systems,
+        &snapshot.project.analysis_writing_systems,
+    );
     warnings.extend(spelling_warnings);
     let (ldml, ldml_warning) = read_sibling_writing_system_store(path);
     fwbackup::apply_writing_system_store(
@@ -167,6 +176,7 @@ fn import_file_with(path: &Path, lean: bool) -> Result<(Snapshot, ImportReport),
             warnings,
             stored_analyses,
             wordform_spellings,
+            wfi_glosses,
         },
     ))
 }
@@ -192,6 +202,11 @@ pub fn import_file_measured(
         extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems);
     let (wordform_spellings, spelling_warnings) =
         extract::wordform_spellings(&graph, &snapshot.project.vernacular_writing_systems);
+    let wfi_glosses = extract::wfi_glosses(
+        &graph,
+        &snapshot.project.vernacular_writing_systems,
+        &snapshot.project.analysis_writing_systems,
+    );
     warnings.extend(spelling_warnings);
     let (ldml, ldml_warning) = read_sibling_writing_system_store(path);
     fwbackup::apply_writing_system_store(
@@ -211,6 +226,7 @@ pub fn import_file_measured(
             warnings,
             stored_analyses,
             wordform_spellings,
+            wfi_glosses,
         },
         InventoryDelta::from_stage(inventory, issues),
     ))

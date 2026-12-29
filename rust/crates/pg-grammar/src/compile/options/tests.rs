@@ -6,10 +6,12 @@ fn default_options_refuse_at_full_detail_with_no_import_warnings() {
         semantic_loss,
         detail,
         import_warnings,
+        include_wfi_glosses,
     } = CompileOptions::default();
     assert_eq!(semantic_loss, SemanticLossPolicy::Refuse);
     assert_eq!(detail, CompileDetail::Full);
     assert!(import_warnings.is_empty());
+    assert!(!include_wfi_glosses);
 }
 
 #[test]

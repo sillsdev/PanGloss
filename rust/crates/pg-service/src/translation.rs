@@ -182,9 +182,11 @@ impl Translator {
     pub(crate) fn translate(
         &self,
         grammar: &Grammar,
+        word: &str,
         structured: &[WordAnalysis],
         gloss_language: Option<&str>,
         mode: TranslationMode,
+        include_wfi_glosses: bool,
     ) -> pg_translate::Translation {
         let english = gloss_language.is_some_and(is_english);
         let analyses: Vec<Vec<Piece>> = structured
@@ -196,7 +198,13 @@ impl Translator {
                 Some(self.pieces(grammar, a, occurrences, english))
             })
             .collect();
-        pg_translate::translate_with_mode(&self.lexicon, &analyses, mode.to_translate())
+        pg_translate::translate_word(
+            &self.lexicon,
+            word,
+            &analyses,
+            mode.to_translate(),
+            include_wfi_glosses,
+        )
     }
 }
 
@@ -520,8 +528,14 @@ mod tests {
         assert_eq!(unavailable.len(), 1);
 
         let translator = Translator::of(&grammar).expect("the catalog kept links");
-        let translation =
-            translator.translate(&grammar, &structured, Some("en"), TranslationMode::Basic);
+        let translation = translator.translate(
+            &grammar,
+            "klybeq",
+            &structured,
+            Some("en"),
+            TranslationMode::Basic,
+            false,
+        );
         assert!(!translation.readings.is_empty());
         for reading in &translation.readings {
             assert_eq!(

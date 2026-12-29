@@ -118,6 +118,11 @@ pub(crate) fn import_fwbackup(
         extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems);
     let (wordform_spellings, spelling_warnings) =
         extract::wordform_spellings(&graph, &snapshot.project.vernacular_writing_systems);
+    let wfi_glosses = extract::wfi_glosses(
+        &graph,
+        &snapshot.project.vernacular_writing_systems,
+        &snapshot.project.analysis_writing_systems,
+    );
     warnings.extend(spelling_warnings);
     apply_writing_system_store(&mut snapshot, &ldml, None, &stem, &mut warnings);
     Ok((
@@ -126,6 +131,7 @@ pub(crate) fn import_fwbackup(
             warnings,
             stored_analyses,
             wordform_spellings,
+            wfi_glosses,
         },
     ))
 }
@@ -140,6 +146,11 @@ pub(crate) fn import_fwbackup_measured(
         extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems);
     let (wordform_spellings, spelling_warnings) =
         extract::wordform_spellings(&graph, &snapshot.project.vernacular_writing_systems);
+    let wfi_glosses = extract::wfi_glosses(
+        &graph,
+        &snapshot.project.vernacular_writing_systems,
+        &snapshot.project.analysis_writing_systems,
+    );
     warnings.extend(spelling_warnings);
     apply_writing_system_store(&mut snapshot, &ldml, None, &stem, &mut warnings);
     if let Err(violation) = recorder.check_invariants() {
@@ -152,6 +163,7 @@ pub(crate) fn import_fwbackup_measured(
             warnings,
             stored_analyses,
             wordform_spellings,
+            wfi_glosses,
         },
         InventoryDelta::from_stage(inventory, issues),
     ))

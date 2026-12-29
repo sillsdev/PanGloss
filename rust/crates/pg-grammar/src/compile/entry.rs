@@ -77,7 +77,7 @@ pub fn compile_project(
         owner_warnings,
         environment_resolutions,
         allomorph_gates,
-    } = compile_project_recording_with(snapshot, options.detail)?;
+    } = compile_project_recording_with(snapshot, options.detail, options.include_wfi_glosses)?;
     check_recorder_invariants(snapshot, &recorder)?;
     let (recorded_inventory, recorded_issues, load_decisions) =
         recorder.finish_with_load_decisions();

@@ -135,6 +135,11 @@ pub struct CatalogLexicon {
     /// Non-fatal warnings emitted while compiling `CatalogMsa.sem_ops`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sem_compile_warnings: Vec<SemCompileWarning>,
+    /// Optional human-approved `WfiGloss` entries keyed by wordform surface form.
+    /// Populated only when opted in at compile time (`include_wfi_glosses: true`).
+    /// Never hashed into `grammarId`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub wfi_glosses: BTreeMap<String, Vec<String>>,
 }
 
 /// Small deterministic 64-bit FNV-1a hasher with length-prefixed framing.
@@ -376,6 +381,22 @@ impl CatalogLexicon {
                 }
             }
             None => h.byte(0),
+        }
+        // Fold `WfiGloss` entries only when non-empty so opt-out catalogs keep their digest.
+        if !self.wfi_glosses.is_empty() {
+            h.byte(1);
+            for b in (self.wfi_glosses.len() as u64).to_le_bytes() {
+                h.byte(b);
+            }
+            for (wordform, glosses) in &self.wfi_glosses {
+                h.str(wordform);
+                for b in (glosses.len() as u64).to_le_bytes() {
+                    h.byte(b);
+                }
+                for gloss in glosses {
+                    h.str(gloss);
+                }
+            }
         }
         h.finish_hex()
     }

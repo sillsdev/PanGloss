@@ -87,6 +87,8 @@ pub use warning::{
     ImportWarningCode, Warning,
 };
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -126,6 +128,10 @@ pub struct Snapshot {
     pub phonology: Phonology,
     pub morphology: Morphology,
     pub lexicon: Lexicon,
+    /// Optional human-approved `WfiGloss` entries keyed by wordform surface form.
+    /// Excluded from `Snapshot::grammar_hash` so `grammarId` never changes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub wfi_glosses: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub conversion_provenance: ConversionProvenance,
 }
@@ -149,6 +155,7 @@ impl Snapshot {
             phonology,
             morphology,
             lexicon,
+            wfi_glosses: BTreeMap::new(),
             conversion_provenance: ConversionProvenance::synthetic(),
         }
     }
@@ -286,6 +293,7 @@ impl<'a> From<&'a Snapshot> for GrammarHashInput<'a> {
             phonology,
             morphology,
             lexicon,
+            wfi_glosses: _,
             conversion_provenance: _,
         } = snapshot;
         GrammarHashInput {

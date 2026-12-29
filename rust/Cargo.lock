@@ -1295,6 +1295,7 @@ dependencies = [
  "pg-translate",
  "schemars",
  "serde",
+ "unicode-normalization",
 ]
 
 [[package]]

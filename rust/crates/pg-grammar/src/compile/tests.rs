@@ -5556,10 +5556,11 @@ fn compile_options_and_output_carry_exactly_their_declared_fields() {
         semantic_loss,
         detail,
         import_warnings,
+        include_wfi_glosses,
     } = CompileOptions::default();
     assert_eq!(semantic_loss, SemanticLossPolicy::Refuse);
     assert_eq!(detail, CompileDetail::Full);
-    assert!(import_warnings.is_empty());
+    assert!(import_warnings.is_empty() && !include_wfi_glosses);
 
     let (snapshot, _f) = fixture();
     let out = compile_output(&snapshot).expect("must compile");
@@ -5578,8 +5579,7 @@ fn compile_options_and_output_carry_exactly_their_declared_fields() {
         allomorph_gates: _,
     } = out;
     assert_eq!(grammar.entries.len(), 1);
-    assert!(issues.is_empty());
-    assert!(warnings.is_empty());
+    assert!(issues.is_empty() && warnings.is_empty());
     assert!(inventory.inventory.rejected.is_empty());
 }
 

@@ -1128,3 +1128,62 @@ fn literal_mode_counts_slot_conflicts_and_flags_unsupported_inflectional_sem_ops
     assert!(tr.readings[0].text.contains("[EVID]"));
     assert!(tr.readings[0].not_said.iter().any(|n| n.piece == 3));
 }
+
+#[test]
+fn wfi_glosses_are_ignored_when_opted_out_and_preferred_in_order_when_opted_in() {
+    let mut lex = lexicon(vec![entry("see", &["see"], &[])]);
+    lex.set_wfi_glosses(
+        "zopa".into(),
+        vec![
+            "I noticed".into(),
+            "   ".into(),
+            "I observed".into(),
+            "I noticed".into(),
+        ],
+    );
+    let analysis = vec![word(&["=see", "-past"])];
+
+    let opted_out = translate_word(&lex, "zopa", &analysis, TranslateMode::Basic, false);
+    assert_eq!(opted_out.readings[0].source, Source::Literal);
+    assert!(opted_out
+        .readings
+        .iter()
+        .all(|r| r.source != Source::WordGloss));
+
+    let opted_in = translate_word(&lex, "zopa", &analysis, TranslateMode::Basic, true);
+    let top: Vec<(&str, Source)> = opted_in
+        .readings
+        .iter()
+        .map(|r| (r.text.as_str(), r.source))
+        .collect();
+    assert_eq!(top[0], ("I noticed", Source::WordGloss));
+    assert_eq!(top[1], ("I observed", Source::WordGloss));
+    assert_eq!(top[2].1, Source::Literal);
+    assert_eq!(opted_in.readings.len(), 3);
+}
+
+#[test]
+fn wfi_gloss_deduplicates_matching_entry_reading_and_preserves_senses() {
+    let mut lex = lexicon(vec![entry("wood", &["plank"], &[])]);
+    lex.set_wfi_glosses("klyb".into(), vec!["plank".into(), "timber board".into()]);
+    let analysis = vec![word(&["=wood"])];
+    let tr = translate_word(&lex, "klyb", &analysis, TranslateMode::Basic, true);
+    assert_eq!(tr.readings.len(), 2);
+    assert_eq!(tr.readings[0].text, "plank");
+    assert_eq!(tr.readings[0].source, Source::WordGloss);
+    assert_eq!(tr.readings[0].senses, vec!["swood"]);
+    assert_eq!(tr.readings[1].text, "timber board");
+    assert_eq!(tr.readings[1].source, Source::WordGloss);
+}
+
+#[test]
+fn wfi_gloss_lookup_matches_nfd_input_against_nfc_key() {
+    let mut lex = lexicon(vec![entry("wood", &["plank"], &[])]);
+    let nfc_word = "klyb\u{00e9}q";
+    let nfd_word = "klybe\u{0301}q";
+    lex.set_wfi_glosses(nfc_word.into(), vec!["accented gloss".into()]);
+    let analysis = vec![word(&["=wood"])];
+    let tr = translate_word(&lex, nfd_word, &analysis, TranslateMode::Basic, true);
+    assert_eq!(tr.readings[0].text, "accented gloss");
+    assert_eq!(tr.readings[0].source, Source::WordGloss);
+}

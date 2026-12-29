@@ -73,6 +73,8 @@ fn carrier_classes_are_never_tracked() {
         "MoMorphData",
         "MoAdhocProhibGr",
         "PhPhonData",
+        "CmAgent",
+        "WfiGloss",
         "FsFeatureSystem",
         "PhPhonemeSet",
         "PhCode",

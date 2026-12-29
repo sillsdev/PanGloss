@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use pg_grammar_model::catalog::{CatalogEntry, CatalogLexicon, CatalogMsa, CatalogPos};
 use pg_grammar_model::sem_op::CompiledMsaSemantics;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::meaning_node::{MsaPosTransition, PosCat};
 use crate::sorted::insert_new;
@@ -179,6 +180,7 @@ pub struct Lexicon {
     msa_sem_ops: BTreeMap<String, CompiledMsaSemantics>,
     msa_pos_cats: BTreeMap<String, PosCat>,
     msa_pos_transitions: BTreeMap<String, MsaPosTransition>,
+    wfi_glosses: BTreeMap<String, Vec<String>>,
     exceptions: Exceptions,
 }
 
@@ -217,6 +219,17 @@ impl Lexicon {
         for entry in catalog.entries.values() {
             lexicon.populate_pos_metadata(&catalog.parts_of_speech, &entry.msas, representative);
         }
+        let mut wfi_glosses: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (word, glosses) in &catalog.wfi_glosses {
+            let key: String = word.nfc().collect();
+            let bucket = wfi_glosses.entry(key).or_default();
+            for gloss in glosses {
+                if !bucket.contains(gloss) {
+                    bucket.push(gloss.clone());
+                }
+            }
+        }
+        lexicon.wfi_glosses = wfi_glosses;
         lexicon.exceptions = Exceptions::from_catalog(catalog.word_forms.as_ref());
         Ok(lexicon)
     }
@@ -286,6 +299,22 @@ impl Lexicon {
     /// The word forms that the catalog stores for its glosses.
     pub fn exceptions(&self) -> &Exceptions {
         &self.exceptions
+    }
+
+    /// Human-approved `WfiGloss` alternatives for a surface wordform (NFC-normalized lookup), in deterministic order.
+    pub fn wfi_glosses(&self, word: &str) -> &[String] {
+        if let Some(glosses) = self.wfi_glosses.get(word) {
+            return glosses.as_slice();
+        }
+        let nfc: String = word.nfc().collect();
+        self.wfi_glosses.get(&nfc).map_or(&[], Vec::as_slice)
+    }
+
+    /// Inserts human-approved `WfiGloss` entries for unit tests that build a `Lexicon` without a catalog.
+    #[cfg(test)]
+    pub(crate) fn set_wfi_glosses(&mut self, word: String, glosses: Vec<String>) {
+        let key: String = word.nfc().collect();
+        self.wfi_glosses.insert(key, glosses);
     }
 
     /// The kind of head word `entry` is under `msa`.

@@ -29,13 +29,14 @@ use super::{
 pub(crate) fn compile_project_recording(
     snapshot: &Snapshot,
 ) -> Result<CompiledProject, GrammarError> {
-    compile_project_recording_with(snapshot, CompileDetail::Full)
+    compile_project_recording_with(snapshot, CompileDetail::Full, false)
 }
 
 /// Compile with the full or the grammar-only recorder; `represented` is recorded before reachability compaction, so it is a pre-compaction claim.
 pub(crate) fn compile_project_recording_with(
     snapshot: &Snapshot,
     detail: CompileDetail,
+    include_wfi_glosses: bool,
 ) -> Result<CompiledProject, GrammarError> {
     let lean = detail == CompileDetail::GrammarOnly;
     let stage = pg_snapshot::LoadPipelineStage::Compile;
@@ -360,8 +361,12 @@ pub(crate) fn compile_project_recording_with(
             (!citation.is_empty()).then(|| (entry.guid.clone(), citation.to_string()))
         })
         .collect();
-    let lexicon_catalog =
-        build_lexicon_catalog(snapshot, default_analysis_ws, default_vernacular_ws);
+    let lexicon_catalog = build_lexicon_catalog(
+        snapshot,
+        default_analysis_ws,
+        default_vernacular_ws,
+        include_wfi_glosses,
+    );
 
     let mut grammar = Grammar {
         name: Some(snapshot.project.name.clone()),
@@ -516,6 +521,7 @@ fn build_lexicon_catalog(
     snapshot: &Snapshot,
     default_analysis_ws: Option<&str>,
     default_vernacular_ws: Option<&str>,
+    include_wfi_glosses: bool,
 ) -> crate::catalog::CatalogLexicon {
     use crate::catalog::{
         CatalogAllomorph, CatalogEntry, CatalogLexicon, CatalogMsa, CatalogMsaKind, CatalogSense,
@@ -645,6 +651,11 @@ fn build_lexicon_catalog(
     let word_forms = super::word_forms::catalog_word_forms(&entries);
     #[cfg(target_family = "wasm")]
     let word_forms = None;
+    let wfi_glosses = if include_wfi_glosses {
+        snapshot.wfi_glosses.clone()
+    } else {
+        BTreeMap::new()
+    };
     let mut catalog = CatalogLexicon {
         default_analysis_ws: default_analysis_ws.map(str::to_string),
         default_vernacular_ws: default_vernacular_ws.map(str::to_string),
@@ -655,6 +666,7 @@ fn build_lexicon_catalog(
         translation_revision: None,
         ir_schema_version: None,
         sem_compile_warnings: Vec::new(),
+        wfi_glosses,
     };
     #[cfg(not(target_family = "wasm"))]
     super::sem_ops::compile_catalog_semantics(snapshot, &mut catalog, default_analysis_ws);

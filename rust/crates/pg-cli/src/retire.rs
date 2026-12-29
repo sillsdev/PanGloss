@@ -283,14 +283,22 @@ pub(crate) fn load_without(
     path: &str,
     ids: &[String],
     flag: &str,
+    include_wfi_glosses: bool,
 ) -> Result<(Arc<Grammar>, Vec<pg_snapshot::Warning>), String> {
     require_snapshot_source(path, flag)?;
-    let options = pg_load::LoadOptions::default();
-    let (mut snapshot, import_warnings) =
-        pg_load::read_snapshot(Path::new(path), options.import).map_err(|e| e.to_string())?;
+    let options = pg_load::LoadOptions {
+        include_wfi_glosses,
+        ..Default::default()
+    };
+    let read = pg_load::read_snapshot_with_extras(Path::new(path), options.import)
+        .map_err(|e| e.to_string())?;
+    let mut snapshot = read.snapshot;
+    if include_wfi_glosses && snapshot.wfi_glosses.is_empty() && !read.wfi_glosses.is_empty() {
+        snapshot.wfi_glosses = read.wfi_glosses;
+    }
     let rest = crate::without::remove_rule_objects(&mut snapshot, ids, flag)?;
     retire_from_snapshot(&mut snapshot, &rest, flag)?;
-    let loaded = pg_load::compile_snapshot(&snapshot, import_warnings, &options)
+    let loaded = pg_load::compile_snapshot(&snapshot, read.warnings, &options)
         .map_err(|e| format!("compile {path} without the {flag} ids: {e}"))?;
     Ok((loaded.grammar, loaded.diagnostics))
 }

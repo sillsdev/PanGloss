@@ -75,6 +75,11 @@ pub(crate) const PACK_FLAGS: &[FlagSpec] = &[
         summary: "gzip-compress RUNT and SCRN sections with pure-Rust flate2/miniz_oxide",
     },
     FlagSpec {
+        name: "--include-wfi-glosses",
+        takes_value: false,
+        summary: "include opted-in human-approved FieldWorks WfiGloss entries in CatalogLexicon",
+    },
+    FlagSpec {
         name: "--license-class",
         takes_value: true,
         summary: "optional license classification: open or commercial",
@@ -114,6 +119,7 @@ struct PackArgs {
     no_screen: bool,
     template_stage: bool,
     compress: bool,
+    include_wfi_glosses: bool,
     license_class: Option<String>,
     license_spdx: Option<String>,
     sign_key: Option<String>,
@@ -138,6 +144,7 @@ fn parse_args(args: &[String]) -> Result<PackArgs, String> {
     let mut no_screen = false;
     let mut template_stage = false;
     let mut compress = false;
+    let mut include_wfi_glosses = false;
     let mut license_class = None;
     let mut license_spdx = None;
     let mut sign_key = None;
@@ -166,6 +173,7 @@ fn parse_args(args: &[String]) -> Result<PackArgs, String> {
                 };
             }
             "--compress" => compress = true,
+            "--include-wfi-glosses" => include_wfi_glosses = true,
             "--license-class" => license_class = Some(value.to_string()),
             "--license-spdx" => license_spdx = Some(value.to_string()),
             "--sign-key" => sign_key = Some(value.to_string()),
@@ -210,6 +218,7 @@ fn parse_args(args: &[String]) -> Result<PackArgs, String> {
         no_screen,
         template_stage,
         compress,
+        include_wfi_glosses,
         license_class,
         license_spdx,
         sign_key,
@@ -791,8 +800,13 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
         .map(read_signing_seed)
         .transpose()?;
 
-    let loaded = crate::load_grammar_impl(&parsed.grammar, true, crate::StatsIdentityRequest::None)
-        .map_err(|e| e.into_command_error())?;
+    let loaded = crate::load_grammar_impl_with_wfi_glosses(
+        &parsed.grammar,
+        true,
+        crate::StatsIdentityRequest::None,
+        parsed.include_wfi_glosses,
+    )
+    .map_err(|e| e.into_command_error())?;
     let metadata = loaded
         .metadata
         .ok_or_else(|| "rich trace metadata was not captured".to_string())?;

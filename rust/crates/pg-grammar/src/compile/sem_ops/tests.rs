@@ -156,6 +156,7 @@ fn make_catalog(snapshot: &Snapshot) -> CatalogLexicon {
         translation_revision: None,
         ir_schema_version: None,
         sem_compile_warnings: vec![],
+        wfi_glosses: BTreeMap::new(),
     }
 }
 

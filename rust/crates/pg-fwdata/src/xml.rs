@@ -256,8 +256,10 @@ pub(crate) const ALLOWED_CLASSES: &[&str] = &[
     "LexSense",
     "LexEntryRef",
     // stored analyses
+    "CmAgent",
     "WfiWordform",
     "WfiAnalysis",
+    "WfiGloss",
     "WfiMorphBundle",
 ];
 

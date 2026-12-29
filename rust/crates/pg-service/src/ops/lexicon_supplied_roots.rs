@@ -514,6 +514,7 @@ mod tests {
             translation_revision: None,
             ir_schema_version: None,
             sem_compile_warnings: vec![],
+            wfi_glosses: BTreeMap::new(),
         });
         assert_eq!(
             expand_pos_class_ids(&grammar, "cat\u{00e9}gorie"),

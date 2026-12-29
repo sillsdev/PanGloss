@@ -499,7 +499,7 @@ fn run_batch_impl(
         diagnostic_slots = Some(slots);
         loaded
     } else if let Some(ids) = &without_arg {
-        let (grammar, warnings) = retire::load_without(grammar_path, ids, "--without")?;
+        let (grammar, warnings) = retire::load_without(grammar_path, ids, "--without", false)?;
         LoadedGrammar {
             grammar,
             warnings,

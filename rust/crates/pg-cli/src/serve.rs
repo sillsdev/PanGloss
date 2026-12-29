@@ -37,6 +37,7 @@ pub(crate) struct ServeArgs {
     redundant_deletions_arg: Option<bool>,
     word_timeout: Option<Duration>,
     guess_arg: Option<bool>,
+    include_wfi_glosses: bool,
     timing: bool,
     /// `(language, prefix)` of each `--dictionary`, in order given.
     dictionaries: Vec<(String, String)>,
@@ -82,6 +83,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
     let mut word_timeout = None;
     let mut guess_arg = None;
     let mut redundant_deletions_arg = None;
+    let mut include_wfi_glosses = false;
     let mut timing = false;
     let mut dictionaries = Vec::new();
     let mut spelling_marks = Vec::new();
@@ -103,6 +105,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
                 redundant_deletions_arg = cli.boolean("--remove-redundant-deletion-unapplications");
             }
             "--timing" => timing = true,
+            "--include-wfi-glosses" => include_wfi_glosses = true,
             "--dictionary" => {
                 dictionaries.push(crate::analyze_text_cmd::parse_dictionary_arg(value)?)
             }
@@ -158,6 +161,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
         redundant_deletions_arg,
         word_timeout,
         guess_arg,
+        include_wfi_glosses,
         timing,
         dictionaries,
         spelling_marks,
@@ -175,8 +179,20 @@ pub(crate) struct ServeLoad {
 }
 
 pub(crate) fn load_grammar_for_serve(path: &str) -> Result<ServeLoad, String> {
-    let loaded = crate::load_grammar_impl(path, true, crate::StatsIdentityRequest::None)
-        .map_err(|error| error.into_command_error())?;
+    load_grammar_for_serve_with_wfi_glosses(path, false)
+}
+
+pub(crate) fn load_grammar_for_serve_with_wfi_glosses(
+    path: &str,
+    include_wfi_glosses: bool,
+) -> Result<ServeLoad, String> {
+    let loaded = crate::load_grammar_impl_with_wfi_glosses(
+        path,
+        true,
+        crate::StatsIdentityRequest::None,
+        include_wfi_glosses,
+    )
+    .map_err(|error| error.into_command_error())?;
     let metadata = loaded
         .metadata
         .ok_or_else(|| "rich trace metadata was not captured".to_string())?;
@@ -340,7 +356,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             warnings,
             metadata,
             marks: derived_marks,
-        } = match load_grammar_for_serve(&path) {
+        } = match load_grammar_for_serve_with_wfi_glosses(&path, parsed.include_wfi_glosses) {
             Ok(loaded) => loaded,
             Err(e) => {
                 let error = crate::cli_error::CliError::from_text(&e);
