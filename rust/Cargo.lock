@@ -1204,6 +1204,7 @@ dependencies = [
  "pg-fst",
  "pg-fwdata",
  "pg-grammar",
+ "pg-grammar-model",
  "pg-health",
  "pg-keyboard",
  "pg-lexicon",
