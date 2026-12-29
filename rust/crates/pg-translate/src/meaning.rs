@@ -81,7 +81,10 @@ impl Meaning {
             let mut part = upper.as_str();
             let digits = part.len() - part.trim_start_matches(|c: char| c.is_ascii_digit()).len();
             if digits > 0 {
+                // A number on its own after a person or number is a noun class, not a second person.
+                let numbered = digits == part.len() && (person != 0 || number != 0);
                 match &part[..digits] {
+                    _ if numbered => class = true,
                     "1" => person = 1,
                     "2" => person = 2,
                     "3" => person = 3,
@@ -106,7 +109,7 @@ impl Meaning {
                 "PL" => number = PLURAL,
                 "DU" => number = DUAL,
                 "SBJ" | "SUBJ" => role = Role::Who,
-                "OBJ" | "OM" => role = Role::Whom,
+                "OBJ" => role = Role::Whom,
                 "S" | "A" if person != 0 => role = Role::Who,
                 "O" | "P" if person != 0 => role = Role::Whom,
                 "M" => gender = MASCULINE,

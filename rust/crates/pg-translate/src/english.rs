@@ -243,7 +243,8 @@ fn verb(meaning: &Meaning, gloss: &str, exceptions: &Exceptions) -> Option<Strin
     words.push(match form {
         _ if is_be => {
             let mut said = match form {
-                None if !main_first => "be".to_string(),
+                // Without a subject a verb is bare, `be` too.
+                None if !main_first || who.person == 0 => "be".to_string(),
                 _ => be(form, who).to_string(),
             };
             push(&mut said, rest);

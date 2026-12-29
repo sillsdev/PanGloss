@@ -35,6 +35,8 @@ fn a_label_is_read_in_any_case_and_with_its_separators() {
     }
     assert_eq!(verb("sing", &["3PL.A", "PST"]), "they sang");
     assert_eq!(verb("sing", &["3PL.B", "PST"]), "they sang");
+    assert_eq!(verb("sing", &["3SG.1", "PST"]), "he/she sang");
+    assert_eq!(verb("sing", &["3PL.2", "PST"]), "they sang");
     assert_eq!(verb("sing", &["go.PST"]), "?");
     assert_eq!(verb("sing", &["MIR"]), "?");
 }
@@ -90,6 +92,7 @@ fn a_passive_and_a_reflexive_are_the_inflection_of_a_verb() {
 #[test]
 fn a_be_gloss_is_conjugated_as_be() {
     assert_eq!(verb("be big", &["1SG", "PST"]), "I was big");
+    assert_eq!(verb("be big", &["HAB"]), "usually be big");
     assert_eq!(verb("be big", &["3SG", "NEG"]), "he/she is not big");
     assert_eq!(verb("be big", &["1PL", "FUT"]), "we will be big");
 }
