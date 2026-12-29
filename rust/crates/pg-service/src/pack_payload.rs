@@ -1103,6 +1103,7 @@ mod tests {
                         part_of_speech: None,
                         from_part_of_speech: None,
                         to_part_of_speech: None,
+                        sem_ops: None,
                     }],
                     complex_form_links: Vec::new(),
                     is_abstract: false,
@@ -1117,6 +1118,8 @@ mod tests {
             links_kept: false,
             word_forms: None,
             translation_revision: None,
+            ir_schema_version: None,
+            sem_compile_warnings: vec![],
         });
 
         let encoded = encode_runtime_payload(&grammar).unwrap();

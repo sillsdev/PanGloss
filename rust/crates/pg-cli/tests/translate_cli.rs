@@ -89,3 +89,15 @@ fn a_packed_project_says_the_irregular_past() {
         "{printed}"
     );
 }
+
+#[test]
+fn translate_explain_and_ir_cli_modes() {
+    let explained = stdout(&parse("zedwezimix", &["--translate=explain"]));
+    assert!(explained.contains("error=unmapped-tag"), "{explained}");
+
+    let ir = stdout(&parse("zedwezim", &["--translate=ir"]));
+    assert!(ir.contains("\"irSchemaVersion\":1"), "{ir}");
+    assert!(ir.contains("\"translationRevision\":"), "{ir}");
+    assert!(ir.contains("\"irReadings\":"), "{ir}");
+    assert!(ir.contains("\"readingId\":\"r0\""), "{ir}");
+}

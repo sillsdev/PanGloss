@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use pg_grammar_model::catalog::{CatalogEntry, CatalogLexicon, CatalogPos};
+use pg_grammar_model::sem_op::CompiledMsaSemantics;
 
 use crate::sorted::insert_new;
 use crate::word_forms::{Exceptions, HeadKind};
@@ -64,8 +65,16 @@ pub struct IndexSize {
     pub bytes: usize,
 }
 
-/// The kind of head word a part of speech makes, by the last word of its English name or its abbreviation.
+/// The kind of head word a part of speech makes, preferring `CatalogSourceId` then English name or abbreviation.
 fn head_kind(pos: &CatalogPos) -> Option<HeadKind> {
+    if let Some(cat) = pos.catalog_source_id.as_deref() {
+        match cat {
+            "Verb" => return Some(HeadKind::Verb),
+            "Noun" | "ProperNoun" => return Some(HeadKind::Noun),
+            "Adjective" => return Some(HeadKind::Adjective),
+            _ => {}
+        }
+    }
     let english = |map: &BTreeMap<String, String>| english(map).to_ascii_lowercase();
     let name = english(&pos.name);
     let kind = match name.rsplit(' ').next() {
@@ -145,6 +154,7 @@ pub struct Lexicon {
     // A map of this type is one the catalog's reader has already built code for.
     msa_entry: BTreeMap<String, String>,
     pub(crate) forms: Vec<Form>,
+    msa_sem_ops: BTreeMap<String, CompiledMsaSemantics>,
     exceptions: Exceptions,
 }
 
@@ -159,6 +169,17 @@ impl Lexicon {
             return Err(Unavailable::NoLinks);
         }
         // The catalog's map is in id order, as `new` needs.
+        let mut msa_sem_ops = BTreeMap::new();
+        for entry in catalog.entries.values() {
+            for msa in &entry.msas {
+                if let Some(sem) = &msa.sem_ops {
+                    let key = representative.get(&msa.id).unwrap_or(&msa.id);
+                    msa_sem_ops
+                        .entry(key.clone())
+                        .or_insert_with(|| sem.clone());
+                }
+            }
+        }
         let entries = catalog
             .entries
             .iter()
@@ -168,6 +189,7 @@ impl Lexicon {
             })
             .collect();
         let mut lexicon = Self::new(entries);
+        lexicon.msa_sem_ops = msa_sem_ops;
         lexicon.exceptions = Exceptions::from_catalog(catalog.word_forms.as_ref());
         Ok(lexicon)
     }
@@ -243,6 +265,17 @@ impl Lexicon {
     pub(crate) fn head_kind(&self, entry: &str, msa: &str) -> Option<HeadKind> {
         let heads = &self.held(entry)?.heads;
         heads.iter().find(|(m, _)| m == msa).map(|&(_, kind)| kind)
+    }
+
+    /// The compiled `SemOp` bundle for `msa`, when compiled into the catalog.
+    pub(crate) fn msa_sem_ops(&self, msa: &str) -> Option<&CompiledMsaSemantics> {
+        self.msa_sem_ops.get(msa)
+    }
+
+    /// Inserts compiled `SemOp` metadata for unit tests that build a `Lexicon` without a catalog.
+    #[cfg(test)]
+    pub(crate) fn set_msa_sem_ops(&mut self, msa: String, sem: CompiledMsaSemantics) {
+        self.msa_sem_ops.insert(msa, sem);
     }
 
     fn place(&self, id: &str) -> Option<usize> {

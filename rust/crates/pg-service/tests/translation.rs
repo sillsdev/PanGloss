@@ -393,3 +393,134 @@ fn changing_a_gloss_changes_translation_revision_without_changing_grammar_id() {
     let (before, after) = (encode(&grammar), encode(&changed));
     assert_eq!(before.bytes, after.bytes);
 }
+
+#[test]
+fn translate_explain_reports_per_piece_provenance_and_error_reasons() {
+    let session = session(example());
+    let req = json!({"id": "1", "op": "parse", "word": "zedwezimix", "analyses": true, "translation": "explain"});
+    let answer = ask(&session, &req);
+    assert_eq!(answer["translation"]["status"], "ok", "{answer}");
+    let row = &answer["translation"]["readings"][0];
+    let explain = &row["explain"];
+    let pieces = explain["pieces"].as_array().expect("explain pieces");
+    assert_eq!(pieces.len(), 4, "{explain}");
+    assert_eq!(pieces[3]["outcome"], "not-said");
+    assert_eq!(pieces[3]["errorReason"], "unmapped-tag");
+
+    let req2 = json!({"id": "2", "op": "parse", "word": "zedwezokokim", "analyses": true, "translation": "explain"});
+    let answer2 = ask(&session, &req2);
+    let pieces2 = answer2["translation"]["readings"][0]["explain"]["pieces"]
+        .as_array()
+        .expect("explain pieces");
+    assert!(pieces2
+        .iter()
+        .any(|p| p["outcome"] == "not-said" && p["errorReason"] == "unsupported-derivation"));
+    assert!(pieces2
+        .iter()
+        .any(|p| p["outcome"] == "dropped" && p["dropReason"] == "repeated"));
+}
+
+#[test]
+fn translate_ir_emits_schema_version_revision_sem_ops_and_flags() {
+    let grammar = example();
+    let expected_rev = grammar
+        .lexicon_catalog
+        .as_ref()
+        .unwrap()
+        .translation_revision
+        .clone()
+        .unwrap();
+    let session = session(grammar);
+    let req = json!({"id": "1", "op": "parse", "word": "zedwezim", "analyses": true, "translation": "ir"});
+    let answer = ask(&session, &req);
+    let tr = &answer["translation"];
+    assert_eq!(tr["status"], "ok", "{answer}");
+    assert_eq!(tr["irSchemaVersion"], 1);
+    assert_eq!(tr["translationRevision"], expected_rev);
+    let ir = &tr["irReadings"][0];
+    assert_eq!(ir["readingId"], "r0");
+    assert_eq!(ir["source"], "composed");
+    assert_eq!(ir["isUncertain"], false);
+    assert_eq!(ir["nUnmappedTags"], 0);
+    assert_eq!(ir["nSlotConflicts"], 0);
+    let pieces = ir["pieces"].as_array().expect("ir pieces");
+    assert!(pieces.iter().any(|p| {
+        p["semOps"]
+            .as_array()
+            .is_some_and(|ops| ops.iter().any(|op| op["op"] == "tense"))
+    }));
+}
+
+#[test]
+fn catalog_source_id_on_pos_and_features_composes_without_changing_grammar_id() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../pg-fwdata/tests/data/word-translation.fwdata");
+    let (base_snap, _) = pg_fwdata::import_file(&path).expect("imports");
+    let mut tagged_snap = base_snap.clone();
+
+    // Stamp CatalogSourceId on the morphosyntactic features without altering names/abbrs.
+    let ms = &mut tagged_snap.feature_systems.morphosyntactic;
+    for f in &mut ms.closed_features {
+        match f.abbreviation.as_str() {
+            "tense" => {
+                f.catalog_source_id = Some("fTense".into());
+                for v in &mut f.values {
+                    if v.abbreviation == "past" {
+                        v.catalog_source_id = Some("vPst".into());
+                    }
+                }
+            }
+            "person" => {
+                f.catalog_source_id = Some("fPers".into());
+                for v in &mut f.values {
+                    match v.abbreviation.as_str() {
+                        "1" => v.catalog_source_id = Some("v1".into()),
+                        "3" => v.catalog_source_id = Some("v3".into()),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(base_snap.grammar_hash(), tagged_snap.grammar_hash());
+
+    let (base_g, _) = pg_grammar::compile::test_support::compile_grammar(&base_snap).unwrap();
+    let (tagged_g, _) = pg_grammar::compile::test_support::compile_grammar(&tagged_snap).unwrap();
+    let encode = |g: &Grammar| pg_service::encode_runtime_payload(g).expect("encodes");
+    assert_eq!(encode(&base_g).bytes, encode(&tagged_g).bytes);
+
+    let answer = translated(&session(tagged_g), "zedwezim");
+    assert_eq!(texts(&answer), ["I sang"]);
+    assert_eq!(readings(&answer)[0]["source"], "composed");
+}
+
+#[test]
+fn gloss_independent_ir_emits_sem_ops_even_without_english_stem_gloss() {
+    let mut grammar = example();
+    let catalog = grammar.lexicon_catalog.as_mut().unwrap();
+    for entry in catalog.entries.values_mut() {
+        for sense in &mut entry.senses {
+            if sense.gloss.values().any(|g| g == "sing") {
+                sense.gloss.clear();
+            }
+        }
+    }
+    let session = session(grammar);
+    let req = json!({"id": "1", "op": "parse", "word": "zedwezim", "analyses": true, "translation": "ir"});
+    let answer = ask(&session, &req);
+    let ir = &answer["translation"]["irReadings"][0];
+    let pieces = ir["pieces"].as_array().expect("ir pieces");
+    assert!(pieces.iter().any(|p| {
+        p["semOps"].as_array().is_some_and(|ops| {
+            ops.iter()
+                .any(|op| op["op"] == "tense" && op["value"] == "past")
+        })
+    }));
+    assert!(pieces.iter().any(|p| {
+        p["semOps"].as_array().is_some_and(|ops| {
+            ops.iter()
+                .any(|op| op["op"] == "person" && op["value"] == "first")
+        })
+    }));
+}

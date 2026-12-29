@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use pg_snapshot::MorphType;
 
 use crate::model::{AllomorphId, Grammar};
+use crate::sem_op::{CompiledMsaSemantics, SemCompileWarning, SemOp, SemOpSource, SemWarningCode};
 
 /// Display-only part-of-speech abbreviation and name keyed by analysis writing system.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -18,6 +19,9 @@ pub struct CatalogPos {
     pub abbr: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub name: BTreeMap<String, String>,
+    /// FieldWorks `CmPossibility.CatalogSourceId`, absent when not stamped from a catalog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_source_id: Option<String>,
 }
 
 /// Display-only allomorph metadata stored in [`CatalogEntry`].
@@ -65,6 +69,9 @@ pub struct CatalogMsa {
     pub from_part_of_speech: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_part_of_speech: Option<String>,
+    /// Compiled `SemOp` bundle for affix MSAs; absent in packs compiled before Slice 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sem_ops: Option<CompiledMsaSemantics>,
 }
 
 /// One complex-form link of an entry, by FieldWorks' `RefType`.
@@ -118,10 +125,16 @@ pub struct CatalogLexicon {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word_forms: Option<CatalogWordForms>,
     /// Deterministic digest of the lexicon's translation-relevant inputs (glosses, complex-form
-    /// links, parts of speech, MSA kinds/POS, abstract flags, and word-form exceptions).
-    /// Absent in packs made before it was computed. Never hashed into `grammarId`.
+    /// links, parts of speech, MSA kinds/POS, compiled `SemOp`s, abstract flags, and word-form
+    /// exceptions). Absent in packs made before it was computed. Never hashed into `grammarId`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub translation_revision: Option<String>,
+    /// Version of the compiled `SemOp` IR stored on `CatalogMsa.sem_ops`. Absent in older packs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ir_schema_version: Option<u16>,
+    /// Non-fatal warnings emitted while compiling `CatalogMsa.sem_ops`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sem_compile_warnings: Vec<SemCompileWarning>,
 }
 
 /// Small deterministic 64-bit FNV-1a hasher with length-prefixed framing.
@@ -178,16 +191,87 @@ impl RevisionHasher {
     fn finish_hex(self) -> String {
         format!("{:016x}", self.0)
     }
+
+    fn sem_op(&mut self, op: SemOp) {
+        for b in op.code().to_le_bytes() {
+            self.byte(b);
+        }
+        match op {
+            SemOp::Person { role, value } => {
+                self.byte(role as u8);
+                self.byte(value as u8);
+            }
+            SemOp::Number { role, value } => {
+                self.byte(role as u8);
+                self.byte(value as u8);
+            }
+            SemOp::LooseNumber { value } => self.byte(value as u8),
+            SemOp::Gender { role, value } => {
+                self.byte(role as u8);
+                self.byte(value as u8);
+            }
+            SemOp::Clusivity { role, value } => {
+                self.byte(role as u8);
+                self.byte(value as u8);
+            }
+            SemOp::LooseClusivity { value } => self.byte(value as u8),
+            SemOp::Tense { value } => self.byte(value as u8),
+            SemOp::Aspect { value } => self.byte(value as u8),
+            SemOp::Mood { value } => self.byte(value as u8),
+            SemOp::Negation | SemOp::Affirmative | SemOp::Question | SemOp::Inverse => {}
+            SemOp::Voice { value } => self.byte(value as u8),
+            SemOp::Definiteness { value } => self.byte(value as u8),
+            SemOp::Case { value } => self.byte(value as u8),
+            SemOp::Degree { value } => self.byte(value as u8),
+            SemOp::ClauseLink { value } => self.byte(value as u8),
+            SemOp::Deriv { value } => self.byte(value as u8),
+            SemOp::Concord { kind } => self.byte(kind as u8),
+        }
+    }
 }
 
 impl CatalogLexicon {
+    /// Looks up the compiled `SemOp` bundle for an MSA by id.
+    pub fn msa_sem_ops(&self, msa_id: &str) -> Option<&CompiledMsaSemantics> {
+        self.entries
+            .values()
+            .flat_map(|e| &e.msas)
+            .find(|m| m.id == msa_id)
+            .and_then(|m| m.sem_ops.as_ref())
+    }
+
+    /// Reverse lookup (Morph-LM Hook 5): returns all MSA ids whose compiled `SemOp` bundle
+    /// contains `op` in any alternative, in deterministic entry/MSA order.
+    pub fn msas_with_sem_op(&self, op: &SemOp) -> Vec<&str> {
+        self.entries
+            .values()
+            .flat_map(|e| &e.msas)
+            .filter(|m| {
+                m.sem_ops
+                    .as_ref()
+                    .is_some_and(|sem| sem.alternatives.iter().any(|alt| alt.contains(op)))
+            })
+            .map(|m| m.id.as_str())
+            .collect()
+    }
+
     /// Computes a deterministic revision hash over the lexicon's translation-relevant inputs.
     ///
-    /// Changing a gloss, complex-form link, POS label, MSA kind/POS, abstract flag, or word-form
-    /// exception changes this revision without affecting `grammarId`.
+    /// Changing a gloss, complex-form link, POS label/`CatalogSourceId`, MSA kind/POS,
+    /// compiled `SemOp` bundle, abstract flag, or word-form exception changes this revision
+    /// without affecting `grammarId`.
     pub fn compute_translation_revision(&self) -> String {
         let mut h = RevisionHasher::new(b"pangloss.translation-revision.v1");
         h.byte(u8::from(self.links_kept));
+        match self.ir_schema_version {
+            Some(v) => {
+                h.byte(1);
+                for b in v.to_le_bytes() {
+                    h.byte(b);
+                }
+            }
+            None => h.byte(0),
+        }
         for b in (self.parts_of_speech.len() as u64).to_le_bytes() {
             h.byte(b);
         }
@@ -195,6 +279,7 @@ impl CatalogLexicon {
             h.str(id);
             h.map(&pos.abbr);
             h.map(&pos.name);
+            h.opt_str(pos.catalog_source_id.as_deref());
         }
         for b in (self.entries.len() as u64).to_le_bytes() {
             h.byte(b);
@@ -216,6 +301,41 @@ impl CatalogLexicon {
                 h.opt_str(msa.part_of_speech.as_deref());
                 h.opt_str(msa.from_part_of_speech.as_deref());
                 h.opt_str(msa.to_part_of_speech.as_deref());
+                match &msa.sem_ops {
+                    Some(sem) => {
+                        h.byte(1);
+                        h.byte(match sem.source {
+                            SemOpSource::FwCatalogId => 0,
+                            SemOpSource::FwSlot => 1,
+                            SemOpSource::StdTag => 2,
+                            SemOpSource::OverrideMap => 3,
+                            SemOpSource::Unmapped => 4,
+                        });
+                        h.byte(u8::from(sem.ambiguous));
+                        h.byte(match sem.unmapped_reason {
+                            None => 0,
+                            Some(SemWarningCode::UnmappedTag) => 1,
+                            Some(SemWarningCode::UnknownCatalogId) => 2,
+                            Some(SemWarningCode::UnknownFeature) => 3,
+                            Some(SemWarningCode::UnknownSlot) => 4,
+                            Some(SemWarningCode::MissingFwGloss) => 5,
+                            Some(SemWarningCode::AmbiguousTag) => 6,
+                            Some(SemWarningCode::UnsupportedDerivation) => 7,
+                        });
+                        for b in (sem.alternatives.len() as u64).to_le_bytes() {
+                            h.byte(b);
+                        }
+                        for alt in &sem.alternatives {
+                            for b in (alt.len() as u64).to_le_bytes() {
+                                h.byte(b);
+                            }
+                            for op in alt {
+                                h.sem_op(*op);
+                            }
+                        }
+                    }
+                    None => h.byte(0),
+                }
             }
             for b in (entry.senses.len() as u64).to_le_bytes() {
                 h.byte(b);

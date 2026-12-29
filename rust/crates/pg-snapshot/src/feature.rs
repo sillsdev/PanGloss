@@ -39,6 +39,27 @@ pub struct FeatureSystem {
     /// ← `FsFeatureSystem.FeaturesOC` filtered to the complex (non-closed) case
     /// (HCLoader.cs:2661-2664).
     pub complex_features: Vec<ComplexFeature>,
+    /// ← `FsFeatureSystem.TypesOC` (`FsFeatStrucType` entries constraining complex agreement
+    /// containers such as `tSubjAgr` / `tObjAgr` / `tPossessorAgr`). Excluded from `grammarId`
+    /// hashing because HermitCrab never inspects `FsFeatStrucType`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub feature_structure_types: Vec<FeatureStructureType>,
+}
+
+/// A feature-structure type (`FsFeatStrucType`) defining the role of a complex feature container
+/// (for example `tSubjAgr`, `tObjAgr`, `tPossessorAgr`, `tErgAgr`, `tAbsAgr`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureStructureType {
+    /// ← `FsFeatStrucType.Guid`.
+    pub guid: Guid,
+    /// ← `FsFeatStrucType.Name` (best analysis alternative).
+    pub name: String,
+    /// ← `FsFeatStrucType.Abbreviation` (best analysis alternative).
+    pub abbreviation: String,
+    /// ← `FsFeatStrucType.CatalogSourceId`, absent when not stamped from a catalog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_source_id: Option<String>,
 }
 
 /// A feature with a fixed, enumerated set of possible values (e.g. `number`, `gender`).
@@ -53,6 +74,14 @@ pub struct ClosedFeature {
     /// ← `FsFeatDefn.Abbreviation` (best analysis alternative) — HCLoader uses this as the
     /// HC `Description` (HCLoader.cs:2659).
     pub abbreviation: String,
+    /// ← `FsFeatDefn.CatalogSourceId`, absent when not stamped from a catalog. Excluded from
+    /// `grammarId` hashing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_source_id: Option<String>,
+    /// ← `FsFeatDefn.GlossAbbreviation` (best analysis alternative). Excluded from `grammarId`
+    /// hashing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gloss_abbreviation: String,
     /// ← `FsClosedFeature.ValuesOC`, in declaration order (HCLoader.cs:2658).
     pub values: Vec<FeatureValueSymbol>,
 }
@@ -69,6 +98,14 @@ pub struct FeatureValueSymbol {
     /// ← `FsSymFeatVal.Abbreviation` (best analysis alternative) — this is the string
     /// `HCLoader` actually uses as the HC `FeatureSymbol` description.
     pub abbreviation: String,
+    /// ← `FsSymFeatVal.CatalogSourceId`, absent when not stamped from a catalog. Excluded from
+    /// `grammarId` hashing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_source_id: Option<String>,
+    /// ← `FsSymFeatVal.GlossAbbreviation` (best analysis alternative). Excluded from `grammarId`
+    /// hashing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gloss_abbreviation: String,
 }
 
 /// A feature whose value is itself a nested feature structure (e.g. `agreement`).
@@ -82,11 +119,18 @@ pub struct ComplexFeature {
     pub name: String,
     /// ← `FsFeatDefn.Abbreviation` (best analysis alternative).
     pub abbreviation: String,
+    /// ← `FsFeatDefn.CatalogSourceId`, absent when not stamped from a catalog. Excluded from
+    /// `grammarId` hashing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_source_id: Option<String>,
+    /// ← `FsFeatDefn.GlossAbbreviation` (best analysis alternative). Excluded from `grammarId`
+    /// hashing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gloss_abbreviation: String,
     /// ← `FsComplexFeature.TypeRA` (the `FsFeatStrucType` constraining which features may
     /// appear inside this feature's value). `HCLoader` never consults this constraint (it loads
     /// whatever `FeatureSpecsOC` a feature structure actually contains, HCLoader.cs:2500-2530),
-    /// so it is carried here only for schema completeness / a future stricter compiler; T3 may
-    /// ignore it. Not resolved further (no `FsFeatStrucType` section in this format).
+    /// so it is carried here for semantic resolution against `FeatureSystem.feature_structure_types`.
     pub feature_type: Option<Guid>,
 }
 

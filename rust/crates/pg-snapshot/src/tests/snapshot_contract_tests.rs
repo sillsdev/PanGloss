@@ -122,15 +122,22 @@ fn sample_snapshot() -> Snapshot {
                         guid: sg_guid.clone(),
                         name: "singular".to_string(),
                         abbreviation: "sg".to_string(),
+                        catalog_source_id: None,
+                        gloss_abbreviation: String::new(),
                     },
                     FeatureValueSymbol {
                         guid: pl_guid.clone(),
                         name: "plural".to_string(),
                         abbreviation: "pl".to_string(),
+                        catalog_source_id: None,
+                        gloss_abbreviation: String::new(),
                     },
                 ],
+                catalog_source_id: None,
+                gloss_abbreviation: String::new(),
             }],
             complex_features: vec![],
+            feature_structure_types: vec![],
         },
     };
 
@@ -250,6 +257,25 @@ fn grammar_hash_differs_for_different_grammars() {
     let mut snap_b = sample_snapshot();
     snap_b.lexicon.entries[0].citation_form = vec![ws("sen", "different")];
     assert_ne!(snap_a.grammar_hash(), snap_b.grammar_hash());
+}
+
+#[test]
+fn grammar_hash_ignores_feature_catalog_source_id_gloss_abbr_and_types() {
+    let snap_a = sample_snapshot();
+    let mut snap_b = sample_snapshot();
+    let ms = &mut snap_b.feature_systems.morphosyntactic;
+    ms.closed_features[0].catalog_source_id = Some("fNum".into());
+    ms.closed_features[0].gloss_abbreviation = "NUM".into();
+    ms.closed_features[0].values[0].catalog_source_id = Some("vSg".into());
+    ms.closed_features[0].values[0].gloss_abbreviation = "SG".into();
+    ms.feature_structure_types.push(FeatureStructureType {
+        guid: "00000000-0000-0000-0000-0000000000f1".into(),
+        name: "Subject agreement".into(),
+        abbreviation: "subj".into(),
+        catalog_source_id: Some("tSubjAgr".into()),
+    });
+    assert_eq!(snap_a.grammar_hash(), snap_b.grammar_hash());
+    assert_eq!(snap_a.grammar_digest(), snap_b.grammar_digest());
 }
 
 #[test]

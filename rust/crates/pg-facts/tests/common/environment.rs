@@ -32,13 +32,19 @@ pub fn environment_snapshot() -> Snapshot {
                 guid: VALUE_PLUS.into(),
                 name: "Voiced".into(),
                 abbreviation: "+".into(),
+                catalog_source_id: None,
+                gloss_abbreviation: String::new(),
             },
             FeatureValueSymbol {
                 guid: VALUE_MINUS.into(),
                 name: "Voiceless".into(),
                 abbreviation: "-".into(),
+                catalog_source_id: None,
+                gloss_abbreviation: String::new(),
             },
         ],
+        catalog_source_id: None,
+        gloss_abbreviation: String::new(),
     }];
     for phoneme in &mut authored.phonology.phonemes {
         let value = if phoneme.guid == PHONEME_K {

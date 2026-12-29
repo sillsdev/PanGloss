@@ -60,8 +60,12 @@ fn closed(n: usize) -> ClosedFeature {
                 guid: format!("v{i}"),
                 name: format!("v{i}"),
                 abbreviation: format!("v{i}"),
+                catalog_source_id: None,
+                gloss_abbreviation: String::new(),
             })
             .collect(),
+        catalog_source_id: None,
+        gloss_abbreviation: String::new(),
     }
 }
 
@@ -117,6 +121,7 @@ fn phonological_feature_value_cap_63_compiles_and_64_is_refused() {
     let phon = |n| FeatureSystem {
         closed_features: vec![closed(n)],
         complex_features: Vec::new(),
+        feature_structure_types: vec![],
     };
     let mut at_cap = fixture_snapshot();
     at_cap.feature_systems.phonological = phon(63);

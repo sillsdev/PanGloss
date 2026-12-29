@@ -192,6 +192,7 @@ pub(crate) const ALLOWED_CLASSES: &[&str] = &[
     "PhPhonData",
     // feature systems
     "FsFeatureSystem",
+    "FsFeatStrucType",
     "FsClosedFeature",
     "FsComplexFeature",
     "FsSymFeatVal",

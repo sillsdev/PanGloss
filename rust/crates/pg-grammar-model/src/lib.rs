@@ -8,6 +8,7 @@ pub mod model;
 pub mod nfd;
 pub mod segment;
 pub mod self_opaquing;
+pub mod sem_op;
 pub mod stats_identity;
 
 #[doc(hidden)]

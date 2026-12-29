@@ -158,13 +158,19 @@ fn build_snapshot(inflect_before_compound: bool, derive_before_compound: bool) -
                 guid: "val-sg".into(),
                 name: "Singular".into(),
                 abbreviation: "sg".into(),
+                catalog_source_id: None,
+                gloss_abbreviation: String::new(),
             },
             FeatureValueSymbol {
                 guid: "val-pl".into(),
                 name: "Plural".into(),
                 abbreviation: "pl".into(),
+                catalog_source_id: None,
+                gloss_abbreviation: String::new(),
             },
         ],
+        catalog_source_id: None,
+        gloss_abbreviation: String::new(),
     };
 
     let entry_verb = LexEntry {
@@ -323,6 +329,7 @@ fn build_snapshot(inflect_before_compound: bool, derive_before_compound: bool) -
             morphosyntactic: FeatureSystem {
                 closed_features: vec![feat_num],
                 complex_features: Vec::new(),
+                feature_structure_types: vec![],
             },
         },
         Phonology {

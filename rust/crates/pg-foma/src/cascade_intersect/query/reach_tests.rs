@@ -958,7 +958,11 @@ fn null_rule_required_stem_name_prefilter_excludes_non_matching_roots() {
                 guid: "val-sg".to_string(),
                 name: "Sg".to_string(),
                 abbreviation: "sg".to_string(),
+                catalog_source_id: None,
+                gloss_abbreviation: String::new(),
             }],
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         },
         ClosedFeature {
             guid: "feat-case".to_string(),
@@ -968,7 +972,11 @@ fn null_rule_required_stem_name_prefilter_excludes_non_matching_roots() {
                 guid: "val-acc".to_string(),
                 name: "Acc".to_string(),
                 abbreviation: "acc".to_string(),
+                catalog_source_id: None,
+                gloss_abbreviation: String::new(),
             }],
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         },
     ]);
     s.morphology.parts_of_speech[0].affix_slots[0].optional = true;
@@ -1077,7 +1085,11 @@ fn null_rule_allo_required_syn_fs_soundness_guard() {
                 guid: "val-pl".to_string(),
                 name: "Pl".to_string(),
                 abbreviation: "pl".to_string(),
+                catalog_source_id: None,
+                gloss_abbreviation: String::new(),
             }],
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         });
     s.morphology.parts_of_speech[0].affix_slots[0].optional = true;
     s.morphology.parts_of_speech[2].affix_slots[0].optional = false;

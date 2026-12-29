@@ -6975,9 +6975,12 @@
               "type": "boolean"
             },
             "translation": {
-              "default": false,
-              "description": "With `analyses`, add `translation`: what the word means in English, from the project's lexicon.",
-              "type": "boolean"
+              "allOf": [
+                {
+                  "$ref": "#/definitions/TranslationMode"
+                }
+              ],
+              "description": "With `analyses`, add `translation`: `true` for English readings, `\"explain\"` for per-piece\nprovenance and named ties, or `\"ir\"` (native/CLI only) for gloss-independent `SemOp` IR."
             },
             "verdict": {
               "default": false,
@@ -12889,6 +12892,23 @@
     "TranslationAnswer": {
       "description": "The `translation` member of a `parse` answer.",
       "properties": {
+        "irReadings": {
+          "description": "Gloss-independent IR readings emitted only for `translation: \"ir\"` on native/CLI builds.",
+          "items": {
+            "$ref": "#/definitions/TranslationIrReading"
+          },
+          "type": "array"
+        },
+        "irSchemaVersion": {
+          "description": "Version of the `SemOp` IR schema; present when `translation: \"ir\"` is requested.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "leftOut": {
           "description": "Analyses that have no row, because another reading of the same stem says every piece.",
           "items": {
@@ -12913,6 +12933,13 @@
         "status": {
           "$ref": "#/definitions/TranslationStatus"
         },
+        "translationRevision": {
+          "description": "Lexicon `translationRevision` digest; present when `translation: \"ir\"` is requested.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "truncated": {
           "description": "There were more rows than the limit of 32.",
           "type": "boolean"
@@ -12932,7 +12959,8 @@
         "not-said",
         "tie",
         "affix-order",
-        "irregular-form"
+        "irregular-form",
+        "ambiguous"
       ],
       "type": "string"
     },
@@ -12959,6 +12987,208 @@
       "required": [
         "piece",
         "why"
+      ],
+      "type": "object"
+    },
+    "TranslationErrorReason": {
+      "description": "Typed root-cause attribution emitted in `explain` provenance.",
+      "enum": [
+        "unmapped-tag",
+        "missing-fw-gloss",
+        "unsupported-derivation",
+        "slot-conflict",
+        "ambiguous-tag"
+      ],
+      "type": "string"
+    },
+    "TranslationExplainPiece": {
+      "description": "Detailed provenance for one piece of a reading, present only in `explain` mode.",
+      "properties": {
+        "coveredByEntry": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dropReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TranslationDrop"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "entry": {
+          "type": "string"
+        },
+        "errorReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TranslationErrorReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "msa": {
+          "type": "string"
+        },
+        "notSaidWhy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TranslationMissing"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outcome": {
+          "$ref": "#/definitions/TranslationPieceOutcome"
+        },
+        "piece": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "semOpSource": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "piece",
+        "entry",
+        "msa",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "TranslationExplainTie": {
+      "description": "A named tie between competing entries, pieces, or `SemOp` alternatives.",
+      "properties": {
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/definitions/TranslationTieKind"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "items",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "TranslationIrPiece": {
+      "description": "Native/CLI-only IR record for one piece of a reading (0 bytes in `pg-wasm`).",
+      "properties": {
+        "ambiguous": {
+          "type": "boolean"
+        },
+        "entry": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "msa": {
+          "type": "string"
+        },
+        "piece": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "semOps": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "piece",
+        "entry",
+        "msa",
+        "kind",
+        "semOps",
+        "source"
+      ],
+      "type": "object"
+    },
+    "TranslationIrReading": {
+      "description": "Native/CLI-only gloss-independent IR entry for one reading (0 bytes in `pg-wasm`).",
+      "properties": {
+        "analyses": {
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "complexFormId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "isUncertain": {
+          "type": "boolean"
+        },
+        "nSlotConflicts": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "nUnmappedTags": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pieces": {
+          "items": {
+            "$ref": "#/definitions/TranslationIrPiece"
+          },
+          "type": "array"
+        },
+        "readingId": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/definitions/TranslationSource"
+        }
+      },
+      "required": [
+        "readingId",
+        "source",
+        "analyses",
+        "isUncertain",
+        "nUnmappedTags",
+        "nSlotConflicts",
+        "pieces"
       ],
       "type": "object"
     },
@@ -13036,8 +13266,28 @@
           "const": "unknown-label",
           "description": "Its gloss is a label that has no wording.",
           "type": "string"
+        },
+        {
+          "const": "ambiguous-tag",
+          "description": "Its label has multiple candidate `SemOp` readings.",
+          "type": "string"
         }
       ]
+    },
+    "TranslationMode": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "enum": [
+            "explain",
+            "ir"
+          ],
+          "type": "string"
+        }
+      ],
+      "default": false
     },
     "TranslationNotSaid": {
       "description": "A piece the text does not say.",
@@ -13058,6 +13308,17 @@
       ],
       "type": "object"
     },
+    "TranslationPieceOutcome": {
+      "description": "Per-piece provenance disposition reported in `explain` mode.",
+      "enum": [
+        "said",
+        "covered-by-entry",
+        "transparent-concord",
+        "dropped",
+        "not-said"
+      ],
+      "type": "string"
+    },
     "TranslationReading": {
       "description": "One row: a text, where it comes from and what it leaves open.",
       "properties": {
@@ -13075,6 +13336,17 @@
             "$ref": "#/definitions/TranslationDropped"
           },
           "type": "array"
+        },
+        "explain": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TranslationReadingExplain"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Per-piece provenance and named ties, present only when `translation: \"explain\"` is requested."
         },
         "notSaid": {
           "items": {
@@ -13117,6 +13389,27 @@
       ],
       "type": "object"
     },
+    "TranslationReadingExplain": {
+      "description": "Full per-reading provenance emitted when `translation: \"explain\"` is requested.",
+      "properties": {
+        "pieces": {
+          "items": {
+            "$ref": "#/definitions/TranslationExplainPiece"
+          },
+          "type": "array"
+        },
+        "ties": {
+          "items": {
+            "$ref": "#/definitions/TranslationExplainTie"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "pieces"
+      ],
+      "type": "object"
+    },
     "TranslationSource": {
       "description": "Where a reading's text comes from.",
       "oneOf": [
@@ -13153,6 +13446,16 @@
           "type": "string"
         }
       ]
+    },
+    "TranslationTieKind": {
+      "description": "Category of tie recorded in `explain` mode.",
+      "enum": [
+        "complex-form",
+        "slot-conflict",
+        "ambiguous-tag",
+        "affix-order"
+      ],
+      "type": "string"
     },
     "TruncationReason": {
       "oneOf": [

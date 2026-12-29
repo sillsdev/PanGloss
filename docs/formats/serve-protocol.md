@@ -168,9 +168,9 @@ With `--timing`, a `result` response also carries `"timing":{"parseMs":N,"render
 
 ### `parse` with `translation`
 
-`{"id":"1","op":"parse","word":"w","analyses":true,"translation":true}` also asks what the word means in English. The `result` response carries `translation` beside `analyses`; nothing else in it changes, and `workSteps` is the same. `translation` without `analyses: true` is `bad_request`.
+`{"id":"1","op":"parse","word":"w","analyses":true,"translation":true}` also asks what the word means in English. `translation` accepts `false`, `true`, `"explain"` (per-piece provenance and named ties), or native/CLI-only `"ir"` (gloss-independent `SemOp` IR). The `result` response carries `translation` beside `analyses`; nothing else in it changes, and `workSteps` is the same. `translation` without `analyses: true` is `bad_request`.
 
-`{status, reason?, readings, leftOut?, truncated}`
+`{status, reason?, irSchemaVersion?, translationRevision?, readings, irReadings?, leftOut?, truncated}`
 
 - `status` is `ok`, `partial` (a limit stopped the parse, so a reading may be missing) or `unavailable`, with `reason`: the grammar has no lexicon catalog, its pack was made before complex-form links were kept, or this build disables the `translate` feature (such as default WebAssembly builds). A project without complex forms is `ok`.
 - `readings` is best first, at most 32 (`truncated` says that there were more). Readings with the same text are one row. A literal reading is no row beside a reading of the same stem that says every piece; one of another stem stays a row with its `notSaid`, keeping natural fewest-pieces-first order alongside composed and entry readings so a fewer-piece literal of another stem is never buried beneath a higher-piece composed reading. So more than one row means that the word may mean more than one thing, or that a row lacks a piece: an `entry` row with `notSaid` (a derivation or compound member that the entry does not cover) also stays beside a complete row. When no reading says every piece, rows can differ only in their labels, or in which analysis's piece they miss. A reading marked `irregular-form` does not count as saying every piece.
@@ -181,12 +181,14 @@ With `--timing`, a `result` response also carries `"timing":{"parseMs":N,"render
 - A word with a derivational affix that no entry covers is not composed: `notSaid` names the affix.
 - A pack made from a FieldWorks project holds, in its lexicon catalog, the English forms of its glosses that the spelling rules get wrong ("sang", "went"). The WebAssembly module carries no table of them, so a host there has only the forms its packs hold. A word added at run time has none, so it takes the rules' forms even where they are wrong.
 - A root supplied by `lexicon` shows its gloss only when the document's `glossLanguage` is English (`en` or `en-*`); otherwise, as for a guessed root, its piece is `?` and `notSaid` gives `no-gloss`.
-- `uncertain` holds `literal`, `not-said`, `tie`, `affix-order` or `irregular-form`.
-- `notSaid` and `dropped` list pieces as `{piece, why}`, where `piece` is an index into that analysis's `morphOccurrences` (the list that `morphOccurrences: true` or `translation: true` returns). `notSaid` says that something is missing from the text (`not-composed`, `no-gloss`, `unknown-label`, whose piece's label is not printed); `dropped` says that a piece was left out on purpose (`repeated`, an affix directly after itself).
+- `uncertain` holds `literal`, `not-said`, `tie`, `affix-order`, `irregular-form` or `ambiguous`.
+- `notSaid` and `dropped` list pieces as `{piece, why}`, where `piece` is an index into that analysis's `morphOccurrences` (the list that `morphOccurrences: true` or `translation: true` returns). `notSaid` says that something is missing from the text (`not-composed`, `no-gloss`, `unknown-label`, whose piece's label is not printed, or `ambiguous-tag`); `dropped` says that a piece was left out on purpose (`repeated`, an affix directly after itself).
+- When `translation: "explain"` is sent, each reading gains `explain: {pieces, ties?}` accounting for every piece (`said`, `covered-by-entry`, `transparent-concord`, `dropped`, or `not-said`) with typed `errorReason` (`unmapped-tag`, `missing-fw-gloss`, `unsupported-derivation`, `slot-conflict`, `ambiguous-tag`) and named ties (`complex-form`, `slot-conflict`, `ambiguous-tag`, `affix-order`).
+- When `translation: "ir"` is sent on native/CLI builds (unavailable on wasm32), the response includes `irSchemaVersion` (`1`), `translationRevision`, and `irReadings` carrying gloss-independent compiled `Vec<SemOp>` per piece plus `readingId`, `source`, `isUncertain`, `nUnmappedTags`, `nSlotConflicts`, and optional `complexFormId`.
 - When the analyses of a row differ in any of `uncertain`, `notSaid` or `dropped` (a tie or affix order in one of them, too), the row has no `notSaid` or `dropped` of its own and `perAnalysis` gives `{analysis, uncertain?, notSaid?, dropped?}` for each. The row's `uncertain` is then empty if one analysis leaves no doubt, else every doubt of any of them.
 - Members marked `?` are absent when empty.
 
-The CLI's `parse --translate` prints one `translation:` line per reading after the parse output: the text, the source and, when in doubt, why. A `translation: partial` line comes first when a limit stopped the parse.
+The CLI's `parse --translate` prints one `translation:` line per reading after the parse output: the text, the source and, when in doubt, why. `--translate=explain` appends indented piece provenance and tie lines. `--translate=ir` prints the `translation` JSON object on a single `translation:\t{...}` line. A `translation: partial` line comes first when a limit stopped the parse.
 
 ### Error codes
 

@@ -74,6 +74,9 @@ mod warnings;
 // Left out of wasm, whose exports compile no project; `tools/wasm-package.sh` fails one that holds the table.
 #[cfg(not(target_family = "wasm"))]
 mod word_forms;
+// Left out of wasm so browser bundles carry zero bytes of the compile-time SemOp tables.
+#[cfg(not(target_family = "wasm"))]
+pub mod sem_ops;
 
 pub use entry::{compile_project, descendant_closures, DescendantClosures};
 pub use environment::{

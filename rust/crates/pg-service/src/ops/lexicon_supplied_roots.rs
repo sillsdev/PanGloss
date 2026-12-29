@@ -496,7 +496,14 @@ mod tests {
         abbr.insert("en".into(), "".into());
         abbr.insert("fr".into(), "nm".into());
         let mut parts_of_speech = BTreeMap::new();
-        parts_of_speech.insert("g-noun".into(), CatalogPos { abbr, name });
+        parts_of_speech.insert(
+            "g-noun".into(),
+            CatalogPos {
+                abbr,
+                name,
+                catalog_source_id: None,
+            },
+        );
         grammar.lexicon_catalog = Some(pg_grammar::catalog::CatalogLexicon {
             default_analysis_ws: Some("en".into()),
             default_vernacular_ws: None,
@@ -505,6 +512,8 @@ mod tests {
             links_kept: false,
             word_forms: None,
             translation_revision: None,
+            ir_schema_version: None,
+            sem_compile_warnings: vec![],
         });
         assert_eq!(
             expand_pos_class_ids(&grammar, "cat\u{00e9}gorie"),

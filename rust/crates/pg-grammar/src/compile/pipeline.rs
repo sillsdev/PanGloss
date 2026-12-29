@@ -491,7 +491,14 @@ fn collect_catalog_pos(
         if !n.is_empty() {
             name.insert(ws.to_string(), n.nfc().collect());
         }
-        out.insert(pos.guid.clone(), crate::catalog::CatalogPos { abbr, name });
+        out.insert(
+            pos.guid.clone(),
+            crate::catalog::CatalogPos {
+                abbr,
+                name,
+                catalog_source_id: pos.catalog_source_id.clone(),
+            },
+        );
         collect_catalog_pos(&pos.children, ws, out);
     }
 }
@@ -569,6 +576,7 @@ fn build_lexicon_catalog(
                     part_of_speech: part_of_speech.clone(),
                     from_part_of_speech: None,
                     to_part_of_speech: None,
+                    sem_ops: None,
                 },
                 Msa::Inflectional {
                     guid,
@@ -580,6 +588,7 @@ fn build_lexicon_catalog(
                     part_of_speech: part_of_speech.clone(),
                     from_part_of_speech: None,
                     to_part_of_speech: None,
+                    sem_ops: None,
                 },
                 Msa::Derivational {
                     guid,
@@ -592,6 +601,7 @@ fn build_lexicon_catalog(
                     part_of_speech: None,
                     from_part_of_speech: from_part_of_speech.clone(),
                     to_part_of_speech: to_part_of_speech.clone(),
+                    sem_ops: None,
                 },
                 Msa::Unclassified {
                     guid,
@@ -602,6 +612,7 @@ fn build_lexicon_catalog(
                     part_of_speech: part_of_speech.clone(),
                     from_part_of_speech: None,
                     to_part_of_speech: None,
+                    sem_ops: None,
                 },
             })
             .collect();
@@ -642,7 +653,11 @@ fn build_lexicon_catalog(
         links_kept: true,
         word_forms,
         translation_revision: None,
+        ir_schema_version: None,
+        sem_compile_warnings: Vec::new(),
     };
+    #[cfg(not(target_family = "wasm"))]
+    super::sem_ops::compile_catalog_semantics(snapshot, &mut catalog, default_analysis_ws);
     catalog.translation_revision = Some(catalog.compute_translation_revision());
     catalog
 }

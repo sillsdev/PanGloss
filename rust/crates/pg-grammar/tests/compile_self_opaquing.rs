@@ -116,6 +116,8 @@ fn snapshot(rules: Vec<PhonologicalRule>) -> Snapshot {
         guid: guid.to_string(),
         name: name.to_string(),
         abbreviation: name.to_string(),
+        catalog_source_id: None,
+        gloss_abbreviation: String::new(),
     };
     let mut features = FeatureSystems::default();
     features.phonological.closed_features.push(ClosedFeature {
@@ -126,6 +128,8 @@ fn snapshot(rules: Vec<PhonologicalRule>) -> Snapshot {
             symbol("val-voiced", "voiced"),
             symbol("val-voiceless", "voiceless"),
         ],
+        catalog_source_id: None,
+        gloss_abbreviation: String::new(),
     });
     let natural_classes = [
         ("nc-voiced", "val-voiced"),

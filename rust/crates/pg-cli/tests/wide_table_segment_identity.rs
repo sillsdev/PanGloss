@@ -70,6 +70,8 @@ fn feature_systems() -> FeatureSystems {
         guid: guid.to_string(),
         name: abbreviation.to_string(),
         abbreviation: abbreviation.to_string(),
+        catalog_source_id: None,
+        gloss_abbreviation: String::new(),
     };
     let mut systems = FeatureSystems::default();
     systems.phonological.closed_features = vec![
@@ -78,18 +80,24 @@ fn feature_systems() -> FeatureSystems {
             name: "syllabic".to_string(),
             abbreviation: "syll".to_string(),
             values: vec![symbol("v-syll-plus", "+"), symbol("v-syll-minus", "-")],
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         },
         ClosedFeature {
             guid: "f-round".to_string(),
             name: "round".to_string(),
             abbreviation: "rnd".to_string(),
             values: vec![symbol("v-round-plus", "+"), symbol("v-round-minus", "-")],
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         },
         ClosedFeature {
             guid: "f-cont".to_string(),
             name: "continuant".to_string(),
             abbreviation: "cont".to_string(),
             values: vec![symbol("v-cont-plus", "+"), symbol("v-cont-minus", "-")],
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         },
     ];
     systems

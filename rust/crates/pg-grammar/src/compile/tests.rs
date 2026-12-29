@@ -36,6 +36,16 @@ use super::pipeline::compile_project_recording;
 use super::test_support::{assert_grammars_equal, compile_grammar, compile_output};
 use super::{CompiledAllomorphOrder, CompiledMapping};
 
+fn feat_val(guid: String, name: &str, abbreviation: &str) -> FeatureValueSymbol {
+    FeatureValueSymbol {
+        guid,
+        name: name.to_string(),
+        abbreviation: abbreviation.to_string(),
+        catalog_source_id: None,
+        gloss_abbreviation: String::new(),
+    }
+}
+
 mod before_compounding_tests;
 mod dropped_class_tests;
 mod listed_class_tests;
@@ -831,11 +841,13 @@ fn subjects_without_a_tool_of_their_own_open_where_fieldworks_edits_them() {
     let (mut snapshot, _f) = fixture();
     let set = "11111111-1111-1111-1111-111111111111";
     snapshot.phonology.phoneme_set = Some(set.to_string());
-    let feature = |guid: &str| pg_snapshot::feature::ClosedFeature {
+    let feature = |guid: &str| ClosedFeature {
         guid: guid.to_string(),
         name: "feature".to_string(),
         abbreviation: "f".to_string(),
         values: Vec::new(),
+        catalog_source_id: None,
+        gloss_abbreviation: String::new(),
     };
     let phonological = "22222222-2222-2222-2222-222222222222";
     let inflection = "33333333-3333-3333-3333-333333333333";
@@ -3149,19 +3161,14 @@ fn morphosyntactic_closed_feature_compiles_into_the_syntactic_feature_system() {
             name: "Number".to_string(),
             abbreviation: "num".to_string(),
             values: vec![
-                FeatureValueSymbol {
-                    guid: sg_guid.clone(),
-                    name: "singular".to_string(),
-                    abbreviation: "sg".to_string(),
-                },
-                FeatureValueSymbol {
-                    guid: pl_guid.clone(),
-                    name: "plural".to_string(),
-                    abbreviation: "pl".to_string(),
-                },
+                feat_val(sg_guid.clone(), "singular", "sg"),
+                feat_val(pl_guid.clone(), "plural", "pl"),
             ],
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         }],
         complex_features: Vec::new(),
+        feature_structure_types: vec![],
     };
     match &mut snapshot.lexicon.entries[0].msas[0] {
         Msa::Stem { features, .. } => {
@@ -3780,19 +3787,14 @@ fn every_existing_fixture_variant_leaves_recorder_invariants_intact() {
             name: "Number".to_string(),
             abbreviation: "num".to_string(),
             values: vec![
-                FeatureValueSymbol {
-                    guid: sg_guid.clone(),
-                    name: "singular".to_string(),
-                    abbreviation: "sg".to_string(),
-                },
-                FeatureValueSymbol {
-                    guid: pl_guid.clone(),
-                    name: "plural".to_string(),
-                    abbreviation: "pl".to_string(),
-                },
+                feat_val(sg_guid.clone(), "singular", "sg"),
+                feat_val(pl_guid.clone(), "plural", "pl"),
             ],
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         }],
         complex_features: Vec::new(),
+        feature_structure_types: vec![],
     };
     match &mut closed_feature_variant.lexicon.entries[0].msas[0] {
         Msa::Stem { features, .. } => {
@@ -4450,6 +4452,8 @@ fn complex_phonological_feature_is_recorded_selected_before_rejected() {
             name: "PhonComplex".to_string(),
             abbreviation: "pc".to_string(),
             feature_type: None,
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         });
 
     let (_grammar, warnings, inventory, issues) = compile_recording_ok(&snapshot);
@@ -4482,6 +4486,8 @@ fn complex_phonological_feature_warning_is_registered_and_names_the_feature() {
             name: "PhonComplex".to_string(),
             abbreviation: "pc".to_string(),
             feature_type: None,
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         });
 
     let out = compile_output(&snapshot).expect("must compile");
@@ -5894,17 +5900,11 @@ fn add_front_feature_class_and_rewrite_rule(snapshot: &mut Snapshot) -> String {
             name: "Frontness".to_string(),
             abbreviation: "frnt".to_string(),
             values: vec![
-                FeatureValueSymbol {
-                    guid: front_guid.clone(),
-                    name: "front".to_string(),
-                    abbreviation: "fr".to_string(),
-                },
-                FeatureValueSymbol {
-                    guid: back_guid,
-                    name: "back".to_string(),
-                    abbreviation: "bk".to_string(),
-                },
+                feat_val(front_guid.clone(), "front", "fr"),
+                feat_val(back_guid, "back", "bk"),
             ],
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         });
     let nc_guid = "nc-front".to_string();
     snapshot
@@ -7177,13 +7177,12 @@ fn rule_stating_member_number(stated: bool) -> (Snapshot, String) {
             guid: number_guid.clone(),
             name: "Number".to_string(),
             abbreviation: "num".to_string(),
-            values: vec![FeatureValueSymbol {
-                guid: sg_guid.clone(),
-                name: "singular".to_string(),
-                abbreviation: "sg".to_string(),
-            }],
+            values: vec![feat_val(sg_guid.clone(), "singular", "sg")],
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         }],
         complex_features: Vec::new(),
+        feature_structure_types: vec![],
     };
     let mut rule = endocentric_rule("cr-stated", "Stated");
     if let CompoundRule::Endocentric {

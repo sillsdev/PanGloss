@@ -193,6 +193,7 @@ fn build_synthetic_multi_msa_grammar() -> Grammar {
                 part_of_speech: Some(pos_child.into()),
                 from_part_of_speech: None,
                 to_part_of_speech: None,
+                sem_ops: None,
             }],
             complex_form_links: Vec::new(),
             is_abstract: false,
@@ -218,6 +219,7 @@ fn build_synthetic_multi_msa_grammar() -> Grammar {
                 part_of_speech: None,
                 from_part_of_speech: None,
                 to_part_of_speech: None,
+                sem_ops: None,
             }],
             complex_form_links: Vec::new(),
             is_abstract: false,
@@ -231,12 +233,15 @@ fn build_synthetic_multi_msa_grammar() -> Grammar {
             CatalogPos {
                 abbr: BTreeMap::from([("en".into(), "n".into())]),
                 name: BTreeMap::from([("en".into(), "Noun".into())]),
+                catalog_source_id: None,
             },
         )]),
         entries: cat_entries,
         links_kept: false,
         word_forms: None,
         translation_revision: None,
+        ir_schema_version: None,
+        sem_compile_warnings: vec![],
     });
     g
 }
@@ -1018,6 +1023,7 @@ fn homophone_grammar() -> Grammar {
                     part_of_speech: Some(pos.into()),
                     from_part_of_speech: None,
                     to_part_of_speech: None,
+                    sem_ops: None,
                 }],
                 complex_form_links: Vec::new(),
                 is_abstract: false,
@@ -1048,6 +1054,8 @@ fn homophone_grammar() -> Grammar {
         links_kept: false,
         word_forms: None,
         translation_revision: None,
+        ir_schema_version: None,
+        sem_compile_warnings: vec![],
     });
     g
 }

@@ -1,9 +1,9 @@
 //! `featureSystems` snapshot section, plus the `FeatureStructure` resolver used everywhere else a feature structure is attached to something.
 
 use pg_snapshot::{
-    ClosedFeature, ComplexFeature, ConversionIssue, FeatureStructure, FeatureSystem,
-    FeatureSystems, FeatureValue, FeatureValueKind, FeatureValueSymbol, FwClass, InventoryKey,
-    InventoryKind, IssueClass, SourceRef, Warning,
+    ClosedFeature, ComplexFeature, ConversionIssue, FeatureStructure, FeatureStructureType,
+    FeatureSystem, FeatureSystems, FeatureValue, FeatureValueKind, FeatureValueSymbol, FwClass,
+    InventoryKey, InventoryKind, IssueClass, SourceRef, Warning,
 };
 
 use super::Ctx;
@@ -87,9 +87,24 @@ fn extract_feature_system(
             ),
         }
     }
+    let mut feature_structure_types = Vec::new();
+    for type_guid in rec.node.objsur_list("Types") {
+        if let Some(r) = ctx.get(&type_guid).filter(|r| r.class == "FsFeatStrucType") {
+            feature_structure_types.push(FeatureStructureType {
+                guid: r.guid.to_string(),
+                name: ctx.best_analysis(&r.node.ws_forms("Name")),
+                abbreviation: ctx.best_analysis(&r.node.ws_forms("Abbreviation")),
+                catalog_source_id: r
+                    .node
+                    .uni_text("CatalogSourceId")
+                    .filter(|id| !id.is_empty()),
+            });
+        }
+    }
     FeatureSystem {
         closed_features,
         complex_features,
+        feature_structure_types,
     }
 }
 
@@ -99,6 +114,11 @@ fn extract_closed_feature(ctx: &mut Ctx, rec: &Record) -> ClosedFeature {
     ctx.selected(key.clone());
     let name = ctx.best_analysis(&rec.node.ws_forms("Name"));
     let abbreviation = ctx.best_analysis(&rec.node.ws_forms("Abbreviation"));
+    let catalog_source_id = rec
+        .node
+        .uni_text("CatalogSourceId")
+        .filter(|id| !id.is_empty());
+    let gloss_abbreviation = ctx.best_analysis(&rec.node.ws_forms("GlossAbbreviation"));
     let mut values = Vec::new();
     for value_guid in rec.node.objsur_list("Values") {
         let resolution = ctx.resolve_reference(&value_guid, "FsSymFeatVal");
@@ -128,6 +148,11 @@ fn extract_closed_feature(ctx: &mut Ctx, rec: &Record) -> ClosedFeature {
                 guid: value_guid,
                 name: ctx.best_analysis(&v.node.ws_forms("Name")),
                 abbreviation: ctx.best_analysis(&v.node.ws_forms("Abbreviation")),
+                catalog_source_id: v
+                    .node
+                    .uni_text("CatalogSourceId")
+                    .filter(|id| !id.is_empty()),
+                gloss_abbreviation: ctx.best_analysis(&v.node.ws_forms("GlossAbbreviation")),
             });
         } else {
             ctx.record_rejected(
@@ -154,6 +179,8 @@ fn extract_closed_feature(ctx: &mut Ctx, rec: &Record) -> ClosedFeature {
         guid: rec.guid.to_string(),
         name,
         abbreviation,
+        catalog_source_id,
+        gloss_abbreviation,
         values,
     }
 }
@@ -166,6 +193,11 @@ fn extract_complex_feature(ctx: &mut Ctx, rec: &Record) -> ComplexFeature {
         guid: rec.guid.to_string(),
         name: ctx.best_analysis(&rec.node.ws_forms("Name")),
         abbreviation: ctx.best_analysis(&rec.node.ws_forms("Abbreviation")),
+        catalog_source_id: rec
+            .node
+            .uni_text("CatalogSourceId")
+            .filter(|id| !id.is_empty()),
+        gloss_abbreviation: ctx.best_analysis(&rec.node.ws_forms("GlossAbbreviation")),
         feature_type: rec.node.objsur_one("Type"),
     };
     ctx.represented(key);
