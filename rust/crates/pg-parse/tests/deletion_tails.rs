@@ -299,13 +299,7 @@ enum Expect {
 use Expect::{Acts, Everywhere, Limits, Off};
 
 fn check(name: &str, toy: &Toy, expect: Expect) {
-    for features in [true, false] {
-        check_one(
-            &format!("{name}, features {features}"),
-            &toy.grammar(features),
-            &expect,
-        );
-    }
+    check_one(name, &toy.grammar(false), &expect);
 }
 
 fn load(xml: &str) -> Arc<pg_grammar_model::model::Grammar> {
@@ -347,7 +341,7 @@ fn check_one(name: &str, grammar: &Arc<pg_grammar_model::model::Grammar>, expect
         "{name}"
     );
     // Undoing everywhere cannot read these either: a realizational affix with no features leaves no mark, and a changed segment cannot be restored without phoneme features.
-    let unreadable = name.starts_with("realizational") || name == "modified base, features false";
+    let unreadable = name.starts_with("realizational") || name == "modified base";
     assert!(
         unreadable || generated.lost_by_both.is_empty(),
         "{name}: {:?}",
@@ -517,8 +511,13 @@ fn rules_that_run_before_the_deletion() {
         ),
         (
             "a rule inserts the trigger",
-            &[" > x / k _ a", "a > i / _ x", "x > "],
+            &["= > x / k _ a", "a > i / _ x", "x > "],
             Everywhere,
+        ),
+        (
+            "a rule inserts one after another",
+            &[" > t / k _ a", "a > i / _ x", "x > "],
+            Off(TailOff::ShapeNotProved),
         ),
         (
             // One deleted segment made from another: the second test cannot trust where it stood.
@@ -539,7 +538,7 @@ fn rules_that_run_before_the_deletion() {
         ),
         (
             "a segment comes between",
-            &["a > i / _ x", " > k / x _ i", "x > ", "y > "],
+            &["a > i / _ x", "= > k / x _ i", "x > ", "y > "],
             Limits,
         ),
         (
@@ -555,7 +554,7 @@ fn rules_that_run_before_the_deletion() {
         (
             "the trigger trades places",
             &["switch > xi", "a > i / _ x", "x > ", "y > "],
-            Everywhere,
+            Off(TailOff::Metathesis),
         ),
         (
             "right to left",
@@ -740,14 +739,12 @@ fn supplied_roots() {
         strata: &strata,
         compounds: "",
     };
-    for features in [true, false] {
-        for (spelling, surface, expect) in [
-            ("kaxti", "kiti", Everywhere),
-            ("kaxty", "kit", Everywhere),
-            ("tatak", "tatak", Limits),
-        ] {
-            supplied_root(&grammar.grammar(features), spelling, surface, expect);
-        }
+    for (spelling, surface, expect) in [
+        ("kaxti", "kiti", Everywhere),
+        ("kaxty", "kit", Everywhere),
+        ("tatak", "tatak", Limits),
+    ] {
+        supplied_root(&grammar.grammar(false), spelling, surface, expect);
     }
 }
 
@@ -857,31 +854,16 @@ fn triggers_that_meet() {
     for (name, xml, extra) in [
         (
             "a vowel goes between them",
-            include_str!("deletion_tails_cases/a-f1.xml"),
-            BOTH,
-        ),
-        (
-            "a vowel goes between them, no features",
             include_str!("deletion_tails_cases/a-f0.xml"),
             BOTH,
         ),
         (
             "two slots",
-            include_str!("deletion_tails_cases/c-f1.xml"),
-            &[],
-        ),
-        (
-            "two slots, no features",
             include_str!("deletion_tails_cases/c-f0.xml"),
             &[],
         ),
         (
             "the same one twice",
-            include_str!("deletion_tails_cases/d-f1.xml"),
-            &[],
-        ),
-        (
-            "the same one twice, no features",
             include_str!("deletion_tails_cases/d-f0.xml"),
             &[],
         ),
@@ -917,7 +899,7 @@ fn triggers_that_meet() {
 /// `a+yk+za+yk` surfaces as `kk`, because `a` deletes before `y`: `z a y` is gone between the two `k`. The star of that gap holds all three; undoing the deletions everywhere does not find the reading.
 #[test]
 fn a_gap_of_three_deleted_segments_is_read() {
-    let grammar = load(include_str!("deletion_tails_cases/a-f1.xml"));
+    let grammar = load(include_str!("deletion_tails_cases/a-f0.xml"));
     let (on, off) = both(&grammar);
     let reads = |m: &Morpher| {
         let all = m.parse_word("kk").analyses;
@@ -936,19 +918,17 @@ fn a_suffix_deleted_by_two_rules_in_turn_is_read() {
         strata: &strata,
         compounds: "",
     };
-    for features in [true, false] {
-        let (on, off) = both(&toy.grammar(features));
-        assert!(on.deletion_tail_report().acts(), "features {features}");
-        let reads = |m: &Morpher| -> Vec<String> {
-            let all = m.parse_word("k").analyses;
-            all.iter().map(|x| format!("{x:?}")).collect()
-        };
-        let (root, both) = (r#"("k", "k")"#, r#"("k+m0x0", "k")"#);
-        assert_eq!(reads(&off), [root], "features {features}");
-        let on = reads(&on);
-        assert!(on.iter().any(|x| x == root), "features {features}: {on:?}");
-        assert!(on.iter().any(|x| x == both), "features {features}: {on:?}");
-    }
+    let (on, off) = both(&toy.grammar(false));
+    assert!(on.deletion_tail_report().acts());
+    let reads = |m: &Morpher| -> Vec<String> {
+        let all = m.parse_word("k").analyses;
+        all.iter().map(|x| format!("{x:?}")).collect()
+    };
+    let (root, both) = (r#"("k", "k")"#, r#"("k+m0x0", "k")"#);
+    assert_eq!(reads(&off), [root]);
+    let on = reads(&on);
+    assert!(on.iter().any(|x| x == root), "{on:?}");
+    assert!(on.iter().any(|x| x == both), "{on:?}");
 }
 
 /// Two triggers in one gap, wherever they come from: these words read through the star of that gap more than once.
@@ -1058,102 +1038,52 @@ fn shapes_that_read_by_an_unneeded_node() {
     for (name, xml, why) in [
         (
             "a rule changes what its run holds",
-            include_str!("deletion_tails_cases/o-f1.xml"),
-            Some(TailOff::ChangesItsOwnRun),
-        ),
-        (
-            "the same, no features",
             include_str!("deletion_tails_cases/o-f0.xml"),
             Some(TailOff::ChangesItsOwnRun),
         ),
         (
             "a rule makes a second trigger",
-            include_str!("deletion_tails_cases/p-f1.xml"),
-            Some(TailOff::MadeByRule),
-        ),
-        (
-            "the same, no features",
             include_str!("deletion_tails_cases/p-f0.xml"),
             Some(TailOff::MadeByRule),
         ),
         (
-            "two roots and suffixes that vanish, features 0",
+            "two roots and suffixes that vanish",
             include_str!("deletion_tails_cases/r4a-f0.xml"),
             None,
         ),
         (
-            "two roots and suffixes that vanish, features 1",
-            include_str!("deletion_tails_cases/r4a-f1.xml"),
-            None,
-        ),
-        (
-            "a root that is deleted whole, features 0",
+            "a root that is deleted whole",
             include_str!("deletion_tails_cases/r4b-f0.xml"),
             None,
         ),
         (
-            "a root that is deleted whole, features 1",
-            include_str!("deletion_tails_cases/r4b-f1.xml"),
-            None,
-        ),
-        (
-            "a root that is deleted whole before two suffixes, features 0",
+            "a root that is deleted whole before two suffixes",
             include_str!("deletion_tails_cases/r4c-f0.xml"),
             None,
         ),
         (
-            "a root that is deleted whole before two suffixes, features 1",
-            include_str!("deletion_tails_cases/r4c-f1.xml"),
-            None,
-        ),
-        (
-            "a left side nothing has to stand in, features 0",
+            "a left side nothing has to stand in",
             include_str!("deletion_tails_cases/r1a-f0.xml"),
             None,
         ),
         (
-            "a left side nothing has to stand in, features 1",
-            include_str!("deletion_tails_cases/r1a-f1.xml"),
-            None,
-        ),
-        (
-            "the same before a vowel, in a deletion, features 0",
+            "the same before a vowel, in a deletion",
             include_str!("deletion_tails_cases/r1b-f0.xml"),
             None,
         ),
         (
-            "the same before a vowel, in a deletion, features 1",
-            include_str!("deletion_tails_cases/r1b-f1.xml"),
-            None,
-        ),
-        (
-            "two segments another deletion takes, features 0",
+            "two segments another deletion takes",
             include_str!("deletion_tails_cases/r2a-f0.xml"),
             None,
         ),
         (
-            "two segments another deletion takes, features 1",
-            include_str!("deletion_tails_cases/r2a-f1.xml"),
-            None,
-        ),
-        (
-            "the same, right to left, features 0",
+            "the same, right to left",
             include_str!("deletion_tails_cases/r2b-f0.xml"),
             None,
         ),
         (
-            "the same, right to left, features 1",
-            include_str!("deletion_tails_cases/r2b-f1.xml"),
-            None,
-        ),
-        (
-            "a second trigger under a rule with a side nothing has to stand in, features 0",
+            "a second trigger under a rule with a side nothing has to stand in",
             include_str!("deletion_tails_cases/r3b-f0.xml"),
-            Some(TailOff::MadeByRule),
-        ),
-        (
-            "a second trigger under a rule with a side nothing has to stand in, features 1",
-            include_str!("deletion_tails_cases/r3b-f1.xml"),
             Some(TailOff::MadeByRule),
         ),
     ] {
@@ -1177,6 +1107,19 @@ fn shapes_that_read_by_an_unneeded_node() {
 
 const COPY_NEXT: &str = r#"<PhonologicalRule id="p{id}"><Name>p{id}</Name><VariableFeatures><VariableFeature id="v{id}" name="a" phonologicalFeature="name"/></VariableFeatures><PhoneticInput><PhoneticSequence><Segment segment="ck"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="any"><AlphaVariables><AlphaVariable variableFeature="v{id}"/></AlphaVariables></SimpleContext></PhoneticSequence></PhoneticOutput><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="any"><AlphaVariables><AlphaVariable variableFeature="v{id}"/></AlphaVariables></SimpleContext></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>"#;
 
+/// Phonological features alone keep the filter off, whatever the rules are.
+#[test]
+fn features_leave_the_filter_off() {
+    let strata = one(GRADES, SUFFIXES);
+    let toy = Toy {
+        roots: KAK,
+        strata: &strata,
+        compounds: "",
+    };
+    check_one("features", &toy.grammar(true), &Off(TailOff::Features));
+    check_one("no features", &toy.grammar(false), &Limits);
+}
+
 #[test]
 fn alpha_variables() {
     let strata = one(&[COPY_NEXT, "a > i / _ x", "x > ", "y > "], SUFFIXES);
@@ -1185,8 +1128,11 @@ fn alpha_variables() {
         strata: &strata,
         compounds: "",
     };
-    // The copy can make a trigger from `k`, so nothing is limited.
-    check_one("a segment copies the next", &toy.grammar(true), &Everywhere);
+    check_one(
+        "a segment copies the next",
+        &toy.grammar(true),
+        &Off(TailOff::Features),
+    );
 }
 
 #[test]
@@ -1225,12 +1171,6 @@ fn affixes_of_other_kinds() {
 #[test]
 fn sites_that_break_each_other_leave_the_filter_off() {
     for (name, xml, word, why) in [
-        (
-            "two changes",
-            include_str!("deletion_shape_cases/a.xml"),
-            "akk",
-            TailOff::SitesBreakEachOther,
-        ),
         (
             "a change and a deletion",
             include_str!("deletion_shape_cases/b.xml"),
@@ -1367,15 +1307,6 @@ fn rules_that_change_several_sounds_or_their_number() {
         ),
         (
             case(
-                "two sounds into two, all at once",
-                short(AT_ONCE, "kt", &[("iy", "t", "k?t?x")]),
-                "tktkt",
-                "tiyiya",
-            ),
-            TailOff::SitesBreakEachOther,
-        ),
-        (
-            case(
                 "two insertions, all at once",
                 short(AT_ONCE, "", &[("i", "t", "ky?x"), ("i", "tk", "y?x")]),
                 "tky",
@@ -1398,12 +1329,6 @@ fn rules_that_change_several_sounds_or_their_number() {
             "iaa",
         ),
         case(
-            "two sounds into two, all at once",
-            short(AT_ONCE, "kt", &[("iy", "t", "a?x")]),
-            "tkta",
-            "tiyaa",
-        ),
-        case(
             "two insertions, all at once",
             short(AT_ONCE, "", &[("i", "t", "kx"), ("i", "k", "tx")]),
             "tk",
@@ -1412,35 +1337,193 @@ fn rules_that_change_several_sounds_or_their_number() {
     ];
     let lost = lost.into_iter().map(|(case, why)| (case, Some(why)));
     for (case, why) in lost.chain(kept.into_iter().map(|case| (case, None))) {
-        for features in [true, false] {
-            let name = format!("{}, features {features}, {why:?}", case.name);
-            let rules = [case.rule.as_str(), "x > "];
-            let strata = one(&rules, &["-xa"]);
-            let toy = Toy {
-                roots: &[case.root],
-                strata: &strata,
-                compounds: "",
-            };
-            let (on, off) = both(&toy.grammar(features));
-            let (a, b) = (on.parse_word(case.word), off.parse_word(case.word));
-            // `tiyiya` needs its all-at-once rule undone twice. C# does that for sounds without features too; PanGloss, with the filter or without it, does it only for sounds with features.
-            let readable = features || case.word != "tiyiya";
-            assert_eq!(!b.analyses.is_empty(), readable, "{name}: {}", case.word);
-            for reading in &b.analyses {
-                assert!(
-                    a.analyses.contains(reading),
-                    "{name}: {} loses {reading:?}",
-                    case.word
-                );
-            }
-            let report = on.deletion_tail_report();
-            assert_eq!(
-                report.off.as_ref().map(|off| off.1),
-                why,
-                "{name}: {report:?}"
+        let name = format!("{}, {why:?}", case.name);
+        let rules = [case.rule.as_str(), "x > "];
+        let strata = one(&rules, &["-xa"]);
+        let toy = Toy {
+            roots: &[case.root],
+            strata: &strata,
+            compounds: "",
+        };
+        let (on, off) = both(&toy.grammar(false));
+        let (a, b) = (on.parse_word(case.word), off.parse_word(case.word));
+        assert!(!b.analyses.is_empty(), "{name}: {}", case.word);
+        for reading in &b.analyses {
+            assert!(
+                a.analyses.contains(reading),
+                "{name}: {} loses {reading:?}",
+                case.word
             );
-            assert_eq!(report.acts(), why.is_none(), "{name}: {report:?}");
         }
+        let report = on.deletion_tail_report();
+        assert_eq!(
+            report.off.as_ref().map(|off| off.1),
+            why,
+            "{name}: {report:?}"
+        );
+        assert_eq!(report.acts(), why.is_none(), "{name}: {report:?}");
+    }
+}
+
+/// Rules of each kind that may change the number of sounds, or change several: which of them let the filter act.
+#[test]
+fn which_rules_let_the_filter_act() {
+    let unproved = || Off(TailOff::ShapeNotProved);
+    for (name, rule, expect) in [
+        ("one into one", short(LTR, "k", &[("t", "", "x")]), Limits),
+        ("one into two", short(LTR, "k", &[("ti", "", "x")]), Limits),
+        (
+            "one into one, two or none",
+            short(LTR, "k", &[("t", "", "x"), ("ti", "", "y"), ("", "a", "a")]),
+            Limits,
+        ),
+        ("two into one", short(LTR, "kt", &[("i", "", "x")]), Limits),
+        (
+            "two into one, all at once",
+            short(AT_ONCE, "kt", &[("i", "", "x")]),
+            Limits,
+        ),
+        (
+            "one inserted at once",
+            short(AT_ONCE, "", &[("i", "k", "x")]),
+            Limits,
+        ),
+        (
+            "two into one, where two places can share a sound",
+            short(LTR, "kk", &[("i", "", "x")]),
+            unproved(),
+        ),
+        (
+            "three into one, where the last can be the first",
+            short(LTR, "kak", &[("i", "", "x")]),
+            unproved(),
+        ),
+        (
+            "two into two",
+            short(LTR, "kt", &[("ti", "", "x")]),
+            unproved(),
+        ),
+        (
+            "two deleted",
+            short(LTR, "kt", &[("", "", "x")]),
+            unproved(),
+        ),
+        (
+            "two into one or two",
+            short(LTR, "kt", &[("i", "", "x"), ("ti", "", "y")]),
+            unproved(),
+        ),
+        (
+            "one inserted, one after another",
+            short(LTR, "", &[("i", "k", "x")]),
+            unproved(),
+        ),
+        (
+            "two inserted at once",
+            short(AT_ONCE, "", &[("ia", "k", "x")]),
+            unproved(),
+        ),
+        (
+            "one or two inserted at once",
+            short(AT_ONCE, "", &[("i", "k", "x"), ("ia", "t", "y")]),
+            unproved(),
+        ),
+    ] {
+        let rules = [rule.as_str(), "x > ", "y > "];
+        let strata = one(&rules, SUFFIXES);
+        let toy = Toy {
+            roots: KAK,
+            strata: &strata,
+            compounds: "",
+        };
+        check_one(name, &toy.grammar(false), &expect);
+    }
+}
+
+/// Grammars outside the condition that lost a reading when the filter acted on them: the word, a reading it must keep, and what keeps the filter off.
+#[test]
+fn grammars_that_lost_a_reading_leave_the_filter_off() {
+    for (name, xml, word, why) in [
+        (
+            "two sounds into two or none, right to left",
+            include_str!("deletion_shape_cases/two-into-two-or-none.xml"),
+            "iaakk",
+            TailOff::Features,
+        ),
+        (
+            "the same without features",
+            include_str!("deletion_shape_cases/two-into-two-or-none-no-features.xml"),
+            "iaakk",
+            TailOff::ShapeNotProved,
+        ),
+        (
+            "two sounds into two, where a false place shares a sound with a true one",
+            include_str!("deletion_shape_cases/two-into-two.xml"),
+            "tttt",
+            TailOff::ShapeNotProved,
+        ),
+        (
+            "two sounds inserted at once",
+            include_str!("deletion_shape_cases/two-inserted.xml"),
+            "atkat",
+            TailOff::ShapeNotProved,
+        ),
+    ] {
+        let (on, off) = both(&load(xml));
+        let got = compare(name, &on, &off, &[word.to_string()]);
+        assert!(got.readings > 0, "{name}: {word} is read");
+        let report = on.deletion_tail_report();
+        assert_eq!(
+            report.off.as_ref().map(|off| off.1),
+            Some(why),
+            "{name}: {report:?}"
+        );
+    }
+}
+
+/// The old duplicate test (divergence gh-1904) dropped a different one of two stems with the filter than without it.
+#[test]
+fn a_circumfix_keeps_every_stem_where_the_filter_acts() {
+    for (xml, word) in [
+        (
+            include_str!("deletion_shape_cases/circumfix.xml"),
+            "ppqppp",
+        ),
+        (
+            include_str!("deletion_shape_cases/circumfix-mirrored.xml"),
+            "pppqpp",
+        ),
+    ] {
+        let (on, off) = both(&load(xml));
+        assert!(on.deletion_tail_report().acts());
+        let got = compare(word, &on, &off, &[word.to_string()]);
+        assert_eq!(got.readings, 2, "{word}");
+    }
+}
+
+/// The one rule in the way is named; two rules, or features, are not.
+#[test]
+fn the_message_names_a_rule_that_alone_keeps_the_filter_off() {
+    for (rules, affixes, features, expect) in [
+        (&["kt > ti", "x > "][..], &["-xi"][..], false, Some("p0")),
+        (&["kt > ti", "ak > ta", "x > "], &["-xi"], false, None),
+        (&["kt > ti", "x > "], &["-xi"], true, None),
+    ] {
+        let strata = one(rules, affixes);
+        let toy = Toy {
+            roots: KAK,
+            strata: &strata,
+            compounds: "",
+        };
+        let (on, _) = both(&toy.grammar(features));
+        let report = on.deletion_tail_report();
+        assert!(report.off.is_some(), "{report:?}");
+        let message = report.message();
+        assert_eq!(
+            message.as_ref().map(|m| m.contains(expect.unwrap_or("?"))),
+            expect.map(|_| true),
+            "{message:?}"
+        );
     }
 }
 

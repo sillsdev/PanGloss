@@ -278,9 +278,11 @@ impl Morpher {
         self.cache.deletion_tail_report()
     }
 
-    /// Whether undoing a deletion may rely on the grammar's own roots and affixes for where the segment can stand.
+    /// Whether undoing a deletion may rely on the grammar's own roots and affixes for where the segment can stand. The filter works on the stars that leaving out redundant undoings gives, so it needs that switch too.
     pub(crate) fn deletion_tails_hold(&self) -> bool {
-        self.deletion_tails && self.overlay_keeps_tails
+        self.deletion_tails
+            && self.overlay_keeps_tails
+            && self.remove_redundant_deletion_unapplications
     }
 
     /// Whether a guessing parse has anything to guess from: an authored lexical pattern or a request's wildcard roots.

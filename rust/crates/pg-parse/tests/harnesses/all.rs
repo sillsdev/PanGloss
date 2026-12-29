@@ -69,6 +69,8 @@ mod csharp_port_metathesis;
 mod csharp_port_morpher;
 #[path = "../csharp_port_rewrite.rs"]
 mod csharp_port_rewrite;
+#[path = "../deletion_filter_generated.rs"]
+pub(crate) mod deletion_filter_generated;
 #[path = "../deletion_review_cases.rs"]
 mod deletion_review_cases;
 #[path = "../deletion_star_only_stem.rs"]

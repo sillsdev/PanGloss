@@ -1,4 +1,5 @@
 //! What can stand to the right of a segment that only suffixes hold, computed once per grammar, so undoing a deletion puts such a segment back only where the rest of the word can follow it.
+use super::deletion_condition::unproved_rules;
 use super::deletion_shapes::unsound_rules;
 use super::deletion_star::preimages;
 use super::mut_shape::{node_full_lanes, segment_class_members, MutNode};
@@ -102,6 +103,12 @@ pub enum TailOff {
     ResizingBreaks,
     /// A rule is too large or too unusual to check for the three shapes above.
     ShapeNotChecked,
+    /// The grammar has phonological features.
+    Features,
+    /// A rule makes two segments trade places.
+    Metathesis,
+    /// A rule is none of the kinds for which the filter is known to lose nothing.
+    ShapeNotProved,
 }
 
 impl TailOff {
@@ -133,6 +140,11 @@ impl TailOff {
             TailOff::ShapeNotChecked => {
                 "a rule is too large or unusual to check for places that undo each other"
             }
+            TailOff::Features => "the grammar has phonological features",
+            TailOff::Metathesis => "a rule makes two segments trade places",
+            TailOff::ShapeNotProved => {
+                "a rule changes several segments, or inserts segments, in a way that is not known to be safe"
+            }
         }
     }
 }
@@ -146,15 +158,24 @@ pub struct DeletionTailReport {
     pub everywhere: Vec<(String, TailOff)>,
     /// The rule and condition that switched the filter off for the whole grammar.
     pub off: Option<(String, TailOff)>,
+    /// Whether that rule is the only one in the way.
+    pub off_by_one_rule: bool,
 }
 
 impl DeletionTailReport {
+    fn switch_off(&mut self, refused: Vec<(String, TailOff)>) {
+        self.limited.clear();
+        self.everywhere.clear();
+        self.off_by_one_rule = refused.iter().all(|(name, _)| *name == refused[0].0);
+        self.off = refused.into_iter().next();
+    }
+
     /// Whether any deletion is undone in fewer places.
     pub fn acts(&self) -> bool {
         !self.limited.is_empty()
     }
 
-    /// One sentence saying whether the filter acts and what stopped it; `None` for a grammar with no deletion rule.
+    /// One sentence saying whether the filter acts and what stopped it; `None` for a grammar with no deletion rule, and where more than one rule or the features are in the way.
     pub fn message(&self) -> Option<String> {
         let listed = |rules: &[(String, TailOff)]| {
             rules
@@ -164,10 +185,12 @@ impl DeletionTailReport {
                 .join("; ")
         };
         if let Some(off) = &self.off {
-            return Some(format!(
-                "The deletion filter is off for this grammar ({}).",
-                listed(std::slice::from_ref(off))
-            ));
+            return self.off_by_one_rule.then(|| {
+                format!(
+                    "The deletion filter is off for this grammar ({}).",
+                    listed(std::slice::from_ref(off))
+                )
+            });
         }
         let rest = match self.everywhere.is_empty() {
             true => String::new(),
@@ -196,7 +219,22 @@ pub(crate) fn install(g: &Grammar, prules: &mut [PruleCacheEntry]) -> DeletionTa
                     .any(|s| s.prules.iter().any(|p| p.0 as usize == i))
         })
         .collect();
-    if run.is_empty() {
+    let Some(first) = run.first() else {
+        return report;
+    };
+    if !g.phon_features.is_empty() {
+        let name = match &g.prules[*first] {
+            PhonRuleDef::Rewrite(r) => r.name.clone(),
+            PhonRuleDef::Metathesis(r) => r.name.clone(),
+        };
+        let name = name.unwrap_or_else(|| format!("rule {first}"));
+        report.off = Some((name, TailOff::Features));
+        return report;
+    }
+    let mut refused = unproved_rules(g);
+    refused.extend(unsound_rules(g));
+    if !refused.is_empty() {
+        report.switch_off(refused);
         return report;
     }
     let facts = TailFacts::of(g);
@@ -221,7 +259,7 @@ pub(crate) fn install(g: &Grammar, prules: &mut [PruleCacheEntry]) -> DeletionTa
             Err(why) => report.everywhere.push((name.clone(), why)),
             Ok(tail) => match tail.refusal() {
                 Some(why) => {
-                    report.off.get_or_insert((name.clone(), why));
+                    refused.push((name.clone(), why));
                 }
                 None => {
                     report.limited.push(name.clone());
@@ -233,13 +271,9 @@ pub(crate) fn install(g: &Grammar, prules: &mut [PruleCacheEntry]) -> DeletionTa
             },
         }
     }
-    if report.off.is_none() {
-        report.off = unsound_rules(g).into_iter().next();
-    }
     // One rule's test relies on what another restores, so one refusal is the grammar's.
-    if report.off.is_some() {
-        report.limited.clear();
-        report.everywhere.clear();
+    if !refused.is_empty() {
+        report.switch_off(refused);
         for p in prules {
             if let PruleCacheEntry::Rewrite(r) = p {
                 r.subrules.iter_mut().for_each(|s| s.tail = None);

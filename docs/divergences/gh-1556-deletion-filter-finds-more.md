@@ -1,12 +1,10 @@
 # gh-1556: the deletion filter finds generated readings that hc.dll misses
 
 Kind: behavioural (finds readings hc.dll misses).
-Status: temporary. Part 1 ends when the Machine change for sillsdev/machine#679 lands and the oracle pin moves past it. Part 2 is a `Won't fix:` row (sillsdev/machine#739) and stays as long as the filter does.
-Reference-defect rows: `edge-cases/iterative-epenthesis-cascade` (sillsdev/machine#739, `Won't fix:`). The suite has no row for part 1 yet (sillsdev/fieldworks-parser-conformance#324).
+Status: temporary. It ends when the Machine change for sillsdev/machine#679 lands and the oracle pin moves past it.
+Reference-defect rows: none yet (sillsdev/fieldworks-parser-conformance#324 asks for one).
 
 Where the deletion filter acts (`grammar.rule.deletion-tail-filter`), a deleted segment is put back only where the rest of the word can follow it, and one node per gap holds the set of segments that any deletion can put there. A confirmed candidate is always one the grammar generates, so the filter adds no wrong reading, but it can find a right one that both hc.dll and PanGloss without the filter miss.
-
-## 1. Segments deleted by several rules in one gap
 
 | | |
 |---|---|
@@ -18,19 +16,15 @@ Where the deletion filter acts (`grammar.rule.deletion-tail-filter`), a deleted 
 
 The owner's ruling on sillsdev/machine#679 (2026-12-08) covers this: for deletions of one segment, analyses are exactly what the grammar generates, at every `DeletionReapplications`.
 
-## 2. Two sounds inserted by one rule
-
-`0 -> ss / k _` beside `x -> 0 / s _`: undoing the deletion everywhere puts an optional `x` between the two inserted `s`, and undoing the insertion then marks the first `s` and that `x` as inserted. The second `s` stays and `kss` is not read. No suffix can put an `x` there, so the filter does not restore it and `kss` is read as `TWO`, the row's `intended` answer. A rule that inserts two sounds is declined (`insert-many`) and gets a load warning.
-
 ## C# site
 
-`AnalysisRewriteRule.Apply` (`AnalysisRewriteRule.cs`, the `ReapplyType.Deletion` loop and its `DeletionReapplications` limit), `NarrowAnalysisRewriteRuleSpec.Unapply` (one optional node per place and pass), `EpenthesisAnalysisRewriteRuleSpec.Unapply` (part 2).
+`AnalysisRewriteRule.Apply` (`AnalysisRewriteRule.cs`, the `ReapplyType.Deletion` loop and its `DeletionReapplications` limit), `NarrowAnalysisRewriteRuleSpec.Unapply` (one optional node per place and pass).
 
 ## Rust site
 
-`pg-rules/src/rewrite/deletion_tail.rs`, `deletion_shapes.rs`, `StarSets`; the switch is `EngineSwitches::deletion_tails`.
+`pg-rules/src/rewrite/deletion_tail.rs`, `deletion_condition.rs`, `deletion_shapes.rs`, `StarSets`; the switch is `EngineSwitches::deletion_tails`.
 
 ## Regression coverage
 
 - `pg-parse/tests/deletion_tails.rs`: `a_suffix_deleted_by_two_rules_in_turn_is_read`, `a_gap_of_three_deleted_segments_is_read`, and the extra readings pinned in `triggers_that_meet`.
-- `pg-conformance-fixtures/tests/deletion_tails_gate.rs`: `kss`; every other suite word has equal readings with the filter on and off.
+- `pg-conformance-fixtures/tests/deletion_tails_gate.rs`: every suite word has equal readings with the filter on and off.

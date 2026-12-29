@@ -396,7 +396,7 @@ fn a_star_that_holds_several_deleted_segments_can_start_the_head() {
         let build = |gate, tails| config(gate, tails).build(g.clone());
         let (on, off, unlimited) = (build(true, true), build(false, true), build(true, false));
         let report = on.deletion_tail_report();
-        assert!(report.acts(), "features {features}: {report:?}");
+        assert_eq!(report.acts(), !features, "features {features}: {report:?}");
         for (word, root) in [
             ("badu", "NONE"),
             ("bama", "FIRST"),

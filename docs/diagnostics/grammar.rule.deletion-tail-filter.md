@@ -6,11 +6,11 @@ Level: **info**
 
 ## Explanation
 
-When PanGloss analyses a word it must undo every deletion rule. For a rule that deletes a segment found only in suffixes, it can restore the segment only where the rest of the word can follow it, which saves work. The description says which rules this applies to, or which condition stops it: an affix, root, compound or earlier rule that the test does not follow, a rule that takes several segments at once, a root or prefix that holds the segment, a rule that turns another segment into a deleted one, a rule that looks across a repeated part holding segments it changes, a rule whose places can undo what each other needs (or that is too unusual to check for this), or a test over its size limit. A supplied root holding such a segment switches the filter off for that session. Where the filter acts, the restored segments of one gap are also held together as one set of sounds.
+When PanGloss analyses a word it must undo every deletion rule. For a rule that deletes a segment found only in suffixes, it can restore the segment only where the rest of the word can follow it, which saves work. It does this only for a grammar without phonological features, where every phonological rule changes one segment, joins several segments into one, or inserts one segment at every place at once, and every affix and compound leaves its base in one unchanged piece. The description says which rules this applies to, or what stops it. If one rule alone keeps the whole grammar out, the description names it; if several do, or the grammar has features, nothing is reported. A single deletion is left out when a root or prefix holds the segment, when the rule takes several segments at once, or when its test would be too large. A supplied root holding such a segment switches the filter off for that session. Where the filter acts, the restored segments of one gap are also held together as one set of sounds.
 
 ## What to do
 
-No FieldWorks correction is needed. The filter is meant to change no reading; if a word parses only with it off, report the grammar and the word. Change the grammar only if the description of a rule or affix shows that it does not do what you meant.
+No FieldWorks correction is needed. The filter is meant to change no reading; if a word parses only with it off, report the grammar and the word. Change the grammar only if the description of a rule shows that it does not do what you meant.
 
 ## Background
 

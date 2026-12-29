@@ -23,6 +23,7 @@ use crate::bridge::{CompiledPattern, PatternBridge, UNCONSTRAINED};
 pub mod agreement;
 pub mod analysis;
 pub mod analysis_narrowing;
+mod deletion_condition;
 pub mod deletion_shapes;
 pub mod deletion_star;
 pub mod deletion_tail;
