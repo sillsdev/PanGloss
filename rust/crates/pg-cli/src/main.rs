@@ -681,6 +681,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     let morpher = pg_parse::EngineConfig::cli()
         .for_generation()
         .build(Arc::clone(&grammar));
+    grammar_health::echo_unbuilt_checks(&morpher);
 
     let root = lex_entry_by_morpheme_id(&grammar, root_id)
         .ok_or_else(|| format!("no LexicalEntry with <MorphemeId>{root_id}</MorphemeId>"))?;
@@ -755,6 +756,7 @@ fn run_generate_requests(grammar_path: &str, cli: &cli_args::Parsed) -> Result<(
     // The defaults `pangloss serve` starts with, so a row equals the serve op's answer.
     let engine_config = pg_parse::EngineConfig::cli();
     let morpher = Arc::new(engine_config.build(Arc::clone(&grammar)));
+    grammar_health::echo_unbuilt_checks(&morpher);
     let supplied = match lexicon_path {
         Some(path) => {
             let loaded_lex = pg_service::ops::lexicon::supplied_morpher(

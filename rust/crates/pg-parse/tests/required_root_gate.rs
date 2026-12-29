@@ -5,9 +5,11 @@ use std::sync::Arc;
 use pg_grammar_model::model::{Grammar, MprSet, StratumId};
 use pg_parse::engine_config::{EngineConfig, EngineSwitches};
 use pg_parse::{
-    Morpher, ParseOptions, ParseOutcome, RootAuthority, SuppliedRoot, SuppliedRootOverlay,
+    Morpher, ParseOptions, ParseOutcome, ParseRun, RootAuthority, SuppliedRoot, SuppliedRootOverlay,
 };
 use pg_rules::morph::required_root_gate::required_root_rules;
+use pg_rules::observations::{Decision, Recorder};
+use pg_rules::trace::{TraceHandle, TreeTraceSink};
 
 fn ctx(class: &str) -> String {
     format!(r#"<SimpleContext naturalClass="{class}"/>"#)
@@ -61,6 +63,8 @@ struct Shape {
     plain_on: bool,
     /// More null affixes, each requiring a feature of its own.
     extra: usize,
+    /// `lz`, a null affix requiring `m0`, in the stratum after the one that lists every root.
+    late: bool,
 }
 
 const WITH_INFIX: Shape = Shape {
@@ -70,6 +74,7 @@ const WITH_INFIX: Shape = Shape {
     family: false,
     plain_on: false,
     extra: 0,
+    late: false,
 };
 
 fn xml(shape: &Shape) -> String {
@@ -137,6 +142,18 @@ fn xml(shape: &Shape) -> String {
     } else {
         ""
     };
+    let surface = if shape.late {
+        // Marked as a clitic so it does not mark `NonTemplate` and block stratum 0's final verb template.
+        let rule = affix("lz", "+^0", false, r#" requiredMPRFeatures="m0""#, "").replace(
+            r#"<MorphologicalRule id="lz""#,
+            r#"<MorphologicalRule id="lz" isCliticRule="true""#,
+        );
+        format!(
+            r#"<Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="lz"><Name>Surface</Name><MorphologicalRuleDefinitions>{rule}</MorphologicalRuleDefinitions></Stratum>"#
+        )
+    } else {
+        r#"<Stratum characterDefinitionTable="t"><Name>Surface</Name></Stratum>"#.to_string()
+    };
     let (families, of_family) = if shape.family {
         (
             r#"<Families><Family id="f">F</Family></Families>"#,
@@ -159,7 +176,7 @@ fn xml(shape: &Shape) -> String {
 <NaturalClasses><FeatureNaturalClass id="any"><Name>Any</Name></FeatureNaturalClass><SegmentNaturalClass id="cons"><Name>C</Name>{consonants}</SegmentNaturalClass></NaturalClasses>
 {phonology}<Strata>{early}<Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="{ids}"{of_main}><Name>M</Name><MorphologicalRuleDefinitions>{rules}</MorphologicalRuleDefinitions>
 <AffixTemplates><AffixTemplate requiredPartsOfSpeech="v"><Name>T</Name><Slot optional="false" morphologicalRules="{slot}"><Name>s0</Name></Slot><Slot optional="false" morphologicalRules="mi"><Name>s1</Name></Slot></AffixTemplate></AffixTemplates>
-<LexicalEntries>{entries}</LexicalEntries></Stratum><Stratum characterDefinitionTable="t"><Name>Surface</Name></Stratum></Strata>{families}</Language></HermitCrabInput>"#
+<LexicalEntries>{entries}</LexicalEntries></Stratum>{surface}</Strata>{families}</Language></HermitCrabInput>"#
     )
 }
 
@@ -311,9 +328,28 @@ fn phonology_in_an_earlier_stratum_and_a_lexical_family_stop_the_check() {
     }
 }
 
+const LATE: Shape = Shape {
+    infix: false,
+    phonology: false,
+    early_phonology: false,
+    family: false,
+    plain_on: false,
+    extra: 0,
+    late: true,
+};
+
+/// The stratum of `lz` lists no root: the one it needs is in the stratum before.
 #[test]
-fn a_supplied_root_of_the_type_is_not_refused() {
-    let g = Arc::new(load(&Shape::default()));
+fn a_rule_finds_a_root_listed_in_an_earlier_stratum() {
+    let g = load(&LATE);
+    assert_eq!(gated(&g), 2);
+    let (on, off) = pair(g);
+    reads(&on, &off, &[("pilomi", 2), ("takutami", 1)]);
+}
+
+/// `sola` supplied to the affixes' stratum with the features of `pilo`, and both parsers over it.
+fn supplied_sola(shape: &Shape) -> [Morpher; 2] {
+    let g = Arc::new(load(shape));
     let mpr: MprSet = g.entries[1].mpr.clone();
     let root = SuppliedRoot {
         entry_id: "supplied".into(),
@@ -326,11 +362,121 @@ fn a_supplied_root_of_the_type_is_not_refused() {
         authority: RootAuthority::Supplied,
     };
     let overlay = Arc::new(SuppliedRootOverlay::build(&g, vec![root]).expect("overlay"));
-    let [on, off] =
-        [true, false].map(|gate| config(gate).build_with_overlay(g.clone(), overlay.clone()));
-    let want = readings(&off.parse_word("solami"));
-    assert!(!want.is_empty());
-    assert_eq!(readings(&on.parse_word("solami")), want);
+    [true, false].map(|gate| config(gate).build_with_overlay(g.clone(), overlay.clone()))
+}
+
+#[test]
+fn a_supplied_root_of_the_type_is_not_refused() {
+    let [on, off] = supplied_sola(&Shape::default());
+    reads(&on, &off, &[("solami", 1)]);
+}
+
+#[test]
+fn a_rule_finds_a_root_supplied_to_an_earlier_stratum() {
+    let [on, off] = supplied_sola(&LATE);
+    reads(&on, &off, &[("solami", 2)]);
+}
+
+struct Explains(bool);
+
+impl Recorder for Explains {
+    fn record(&self, _decision: Decision<'_>) {}
+
+    fn wants_every_split(&self) -> bool {
+        self.0
+    }
+}
+
+/// A trace and a recorder that explains failures see every affix tried.
+#[test]
+fn a_trace_and_an_explaining_recorder_turn_the_check_off() {
+    let (on, off) = pair(load(&Shape::default()));
+    let traced = |m: &Morpher| {
+        let sink = TreeTraceSink::new();
+        let run = ParseRun::default().trace(&sink);
+        let out = m.parse_word_run("takumi", &ParseOptions::default(), &run);
+        (out.0.work_steps, trace_nodes(&sink))
+    };
+    assert_eq!(traced(&on), traced(&off));
+    let recorded = |m: &Morpher, explains| {
+        let recorder = Explains(explains);
+        let run = ParseRun::default().observer(&recorder);
+        m.parse_word_run("takumi", &ParseOptions::default(), &run)
+            .0
+            .work_steps
+    };
+    assert_eq!(recorded(&on, true), recorded(&off, true));
+    assert_eq!(recorded(&on, false), on.parse_word("takumi").work_steps);
+    assert!(recorded(&on, false) < recorded(&off, false));
+}
+
+/// Compound rules that give the feature or change their head, and realizational rules that give it, turn the check off for that feature.
+#[test]
+fn compound_and_realizational_rules_stop_the_check_for_the_feature() {
+    let base = xml(&Shape::default());
+    // Default grammar gates only z0 (m0); `on` already gives m1.
+    let compound_prod = base.replace(
+        r#"<CompoundingRule id="cr">"#,
+        r#"<CompoundingRule id="cr" outputProdRestrictionsMprFeatures="m0">"#,
+    );
+    let compound_sub = base.replace(
+        r#"</NonHeadMorphologicalInput><MorphologicalOutput><CopyFromInput index="n0"/>"#,
+        r#"</NonHeadMorphologicalInput><MorphologicalOutput MPRFeatures="m0"><CopyFromInput index="n0"/>"#,
+    );
+    let compound_head = base.replace(
+        &format!(
+            r#"<HeadMorphologicalInput>{}</HeadMorphologicalInput><NonHeadMorphologicalInput>{}</NonHeadMorphologicalInput><MorphologicalOutput><CopyFromInput index="n0"/>{}<CopyFromInput index="h0"/></MorphologicalOutput>"#,
+            any_run("h0"),
+            any_run("n0"),
+            insert("+"),
+        ),
+        &format!(
+            r#"<HeadMorphologicalInput><PhoneticSequence id="h1">{}</PhoneticSequence>{}</HeadMorphologicalInput><NonHeadMorphologicalInput>{}</NonHeadMorphologicalInput><MorphologicalOutput><CopyFromInput index="n0"/>{}<CopyFromInput index="h1"/>{}<CopyFromInput index="h2"/></MorphologicalOutput>"#,
+            ctx("cons"),
+            any_run("h2"),
+            any_run("n0"),
+            insert("+"),
+            insert("s"),
+        ),
+    );
+    let rz = format!(
+        r#"<RealizationalRule id="rz"><Name>rz</Name><MorphologicalSubrules><MorphologicalSubrule id="rz_a"><MorphologicalInput>{}</MorphologicalInput><MorphologicalOutput MPRFeatures="m0"><CopyFromInput index="rz_s"/>{}</MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules></RealizationalRule>"#,
+        any_run("rz_s"),
+        insert("+re"),
+    );
+    let real_gives = base
+        .replace(
+            r#"morphologicalRules="el on ma cr""#,
+            r#"morphologicalRules="el on ma cr rz""#,
+        )
+        .replace(
+            "</MorphologicalRuleDefinitions>",
+            &format!("{rz}</MorphologicalRuleDefinitions>"),
+        );
+    for (name, doc) in [
+        ("compound_prod", compound_prod),
+        ("compound_sub", compound_sub),
+        ("compound_head", compound_head),
+        ("real_gives", real_gives),
+    ] {
+        assert_ne!(doc, base, "{name}: xml transform did not match");
+        let g = pg_grammar::load(&doc).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(gated(&g), 0, "{name}: expected check off");
+        let (on, off) = pair(g);
+        reads(&on, &off, &[("pilomi", 1), ("takumi", 0)]);
+    }
+}
+
+fn trace_nodes(sink: &TreeTraceSink) -> usize {
+    fn walk(sink: &TreeTraceSink, h: TraceHandle) -> usize {
+        1 + sink
+            .node(h)
+            .children
+            .iter()
+            .map(|&c| walk(sink, c))
+            .sum::<usize>()
+    }
+    walk(sink, sink.root().expect("a traced parse has a root"))
 }
 
 /// Guessed roots are in no table, and a partial reading needs no root for a missing affix.

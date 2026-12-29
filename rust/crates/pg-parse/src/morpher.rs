@@ -180,6 +180,17 @@ impl Morpher {
         &self.g
     }
 
+    /// The switches of the checks left off for this grammar although some rule is gated on them, because their tables would pass the memory bound. A host says so to its user.
+    pub fn unbuilt_checks(&self) -> Vec<&'static str> {
+        [
+            (self.head_gate.past_bound, "compound_head_gate"),
+            (self.required_root_gate.past_bound, "required_root_gate"),
+        ]
+        .into_iter()
+        .filter_map(|(past, name)| past.then_some(name))
+        .collect()
+    }
+
     pub(crate) fn grammar_arc_clone(&self) -> Arc<Grammar> {
         Arc::clone(&self.g)
     }
