@@ -1,0 +1,182 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput PUBLIC "-//SIL//DTD Machine HermitCrab Input 1.0//EN" "HermitCrabInput.dtd">
+<HermitCrabInput>
+ <Language>
+  <Name>Toy</Name>
+  <PartsOfSpeech>
+   <PartOfSpeech id="n">
+    <Name>n</Name>
+   </PartOfSpeech>
+  </PartsOfSpeech>
+  <CharacterDefinitionTable id="t">
+   <Name>Main</Name>
+   <SegmentDefinitions>
+    <SegmentDefinition id="cp">
+     <Representations>
+      <Representation>p</Representation>
+     </Representations>
+    </SegmentDefinition>
+    <SegmentDefinition id="cq">
+     <Representations>
+      <Representation>q</Representation>
+     </Representations>
+    </SegmentDefinition>
+    <SegmentDefinition id="ck">
+     <Representations>
+      <Representation>k</Representation>
+     </Representations>
+    </SegmentDefinition>
+   </SegmentDefinitions>
+  </CharacterDefinitionTable>
+  <NaturalClasses>
+   <FeatureNaturalClass id="any">
+    <Name>Any</Name>
+   </FeatureNaturalClass>
+  </NaturalClasses>
+  <PhonologicalRuleDefinitions>
+   <PhonologicalRule id="r1" multipleApplicationOrder="simultaneous">
+    <Name>r1</Name>
+    <PhoneticInput>
+     <PhoneticSequence/>
+    </PhoneticInput>
+    <PhonologicalSubrules>
+     <PhonologicalSubrule>
+      <PhoneticOutput>
+       <PhoneticSequence>
+        <Segment segment="cp"/>
+       </PhoneticSequence>
+      </PhoneticOutput>
+      <Environment>
+       <LeftEnvironment>
+        <PhoneticTemplate initialBoundaryCondition="true">
+         <PhoneticSequence/>
+        </PhoneticTemplate>
+       </LeftEnvironment>
+       <RightEnvironment>
+        <PhoneticTemplate>
+         <PhoneticSequence>
+          <Segment segment="cp"/>
+          <Segment segment="cq"/>
+         </PhoneticSequence>
+        </PhoneticTemplate>
+       </RightEnvironment>
+      </Environment>
+     </PhonologicalSubrule>
+    </PhonologicalSubrules>
+   </PhonologicalRule>
+   <PhonologicalRule id="r2" multipleApplicationOrder="simultaneous">
+    <Name>r2</Name>
+    <PhoneticInput>
+     <PhoneticSequence/>
+    </PhoneticInput>
+    <PhonologicalSubrules>
+     <PhonologicalSubrule>
+      <PhoneticOutput>
+       <PhoneticSequence>
+        <Segment segment="cq"/>
+       </PhoneticSequence>
+      </PhoneticOutput>
+      <Environment>
+       <LeftEnvironment>
+        <PhoneticTemplate>
+         <PhoneticSequence>
+          <Segment segment="cp"/>
+         </PhoneticSequence>
+        </PhoneticTemplate>
+       </LeftEnvironment>
+       <RightEnvironment>
+        <PhoneticTemplate finalBoundaryCondition="true">
+         <PhoneticSequence>
+          <Segment segment="cp"/>
+          <Segment segment="cp"/>
+          <Segment segment="cp"/>
+         </PhoneticSequence>
+        </PhoneticTemplate>
+       </RightEnvironment>
+      </Environment>
+     </PhonologicalSubrule>
+    </PhonologicalSubrules>
+   </PhonologicalRule>
+   <PhonologicalRule id="r3" multipleApplicationOrder="simultaneous">
+    <Name>r3</Name>
+    <PhoneticInput>
+     <PhoneticSequence/>
+    </PhoneticInput>
+    <PhonologicalSubrules>
+     <PhonologicalSubrule>
+      <PhoneticOutput>
+       <PhoneticSequence>
+        <Segment segment="cp"/>
+       </PhoneticSequence>
+      </PhoneticOutput>
+      <Environment>
+       <LeftEnvironment>
+        <PhoneticTemplate>
+         <PhoneticSequence>
+          <Segment segment="cq"/>
+          <Segment segment="cp"/>
+          <Segment segment="cp"/>
+         </PhoneticSequence>
+        </PhoneticTemplate>
+       </LeftEnvironment>
+       <RightEnvironment>
+        <PhoneticTemplate finalBoundaryCondition="true">
+         <PhoneticSequence/>
+        </PhoneticTemplate>
+       </RightEnvironment>
+      </Environment>
+     </PhonologicalSubrule>
+    </PhonologicalSubrules>
+   </PhonologicalRule>
+  </PhonologicalRuleDefinitions>
+  <Strata>
+   <Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="m0" phonologicalRules="r1 r2 r3">
+    <Name>Main</Name>
+    <MorphologicalRuleDefinitions>
+     <MorphologicalRule id="m0" requiredPartsOfSpeech="n" outputPartOfSpeech="n" partial="false" multipleApplication="1">
+      <Name>m0</Name>
+      <MorphologicalSubrules>
+       <MorphologicalSubrule id="m0s">
+        <MorphologicalInput>
+         <PhoneticSequence id="b">
+          <OptionalSegmentSequence min="1" max="-1">
+           <SimpleContext naturalClass="any"/>
+          </OptionalSegmentSequence>
+         </PhoneticSequence>
+        </MorphologicalInput>
+        <MorphologicalOutput>
+         <InsertSegments>
+          <PhoneticShape>p</PhoneticShape>
+         </InsertSegments>
+         <CopyFromInput index="b"/>
+         <InsertSegments>
+          <PhoneticShape>p</PhoneticShape>
+         </InsertSegments>
+        </MorphologicalOutput>
+       </MorphologicalSubrule>
+      </MorphologicalSubrules>
+      <MorphemeId>P-P</MorphemeId>
+     </MorphologicalRule>
+    </MorphologicalRuleDefinitions>
+    <LexicalEntries>
+     <LexicalEntry id="e0" partOfSpeech="n" partial="false">
+      <Allomorphs>
+       <Allomorph id="a0">
+        <PhoneticShape>qpp</PhoneticShape>
+       </Allomorph>
+      </Allomorphs>
+      <MorphemeId>qpp</MorphemeId>
+     </LexicalEntry>
+     <LexicalEntry id="e1" partOfSpeech="n" partial="false">
+      <Allomorphs>
+       <Allomorph id="a1">
+        <PhoneticShape>pqp</PhoneticShape>
+       </Allomorph>
+      </Allomorphs>
+      <MorphemeId>pqp</MorphemeId>
+     </LexicalEntry>
+    </LexicalEntries>
+   </Stratum>
+  </Strata>
+ </Language>
+</HermitCrabInput>

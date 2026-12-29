@@ -1,12 +1,13 @@
 use super::affixed_non_head::{self, rule_takes_affixed_non_head};
-use super::analysis_affix::{build_analysis_lhs, push_keep_longer, shape_duplicates, AnalysisLhs};
+use super::analysis_affix::{build_analysis_lhs, AnalysisLhs};
 use super::analysis_non_head::{
     active_non_head_strata, first_member_span, non_head_is_left_edge_copy, non_head_prefix_walk,
     resolve_found_non_head_roots, NonHeadPrefix,
 };
 use super::analysis_syntactic::ana_syn_fs;
+use super::duplicates::{covers, push_unless_covered};
 use super::lanes::{group_name, group_name_into};
-use super::transfer::{compile_parts, freeze_out, generate_shape, is_star, mixed_stars, segs_of};
+use super::transfer::{compile_parts, freeze_out, generate_shape, segs_of};
 use super::{
     record_analysis_reach, record_analysis_segs_of, record_mrule_invocation_end,
     record_mrule_none_residual,
@@ -527,7 +528,6 @@ fn ana_compound_subrule_pass(
     if let Some(ends) = prefix_ends {
         transduce = transduce.group_end_mask(&group_name("n0", 0), ends);
     }
-    let mixed = mixed_stars(&word.shape, node_of);
     let fallback_strata;
     let active_strata = match root_filter {
         Some(filter) => Some(match prefix {
@@ -694,14 +694,14 @@ fn ana_compound_subrule_pass(
                     w.shape = head_shape.clone();
                     w.syn_fs = new_syn.clone();
                     w.non_head_unapplied(resolved_nh);
-                    push_remove_duplicates_compound_pinned(&mut sr_out, w, mixed);
+                    push_remove_duplicates_compound_pinned(&mut sr_out, w);
                 }
                 for affixed_nh in affixed.iter().cloned() {
                     let mut w = word.clone();
                     w.shape = head_shape.clone();
                     w.syn_fs = new_syn.clone();
                     w.non_head_unapplied(affixed_nh);
-                    push_remove_duplicates_compound_pinned(&mut sr_out, w, mixed);
+                    push_remove_duplicates_compound_pinned(&mut sr_out, w);
                 }
             }
         }
@@ -788,39 +788,28 @@ pub(super) fn pattern_min_segments(g: &Grammar, table: TableId, nodes: &[Pattern
         .sum()
 }
 
-/// `push_remove_duplicates` extended to the (head, non-head) shape pair, for the lexicon-free path; "longer" is judged on the head shape alone, mirroring C#.
+/// `push_remove_duplicates` for the (head, non-head) shape pair, for the lexicon-free path: a split is dropped only when one that stays covers both members.
 fn push_remove_duplicates_compound(out: &mut Vec<Word>, w: Word) {
-    push_keep_longer(out, w, |a, b| {
-        shape_duplicates(&a.shape, &b.shape)
-            && shape_duplicates(
-                &a.non_heads().last().unwrap().shape,
-                &b.non_heads().last().unwrap().shape,
+    push_unless_covered(out, w, |kept, dropped| {
+        covers(&kept.shape, &dropped.shape)
+            && covers(
+                &kept.non_heads().last().unwrap().shape,
+                &dropped.non_heads().last().unwrap().shape,
             )
     });
 }
 
-/// The root-allomorph-pinned sibling, used once the non-head is resolved: C#'s duplicate key is the head shape plus the same pinned allomorph id, not the non-head shape (which is already shared by construction), and one root under different unapplied rules (none for a bare root) is a different reading. Where the input holds stars of different segments (`mixed`), heads holding different stars are not duplicates: `shape_duplicates` skips optional nodes, and the head dropped may be the one that spells a root.
-fn push_remove_duplicates_compound_pinned(out: &mut Vec<Word>, w: Word, mixed: bool) {
-    push_keep_longer(out, w, |a, b| {
-        shape_duplicates(&a.shape, &b.shape)
-            && match (a.current_non_head(), b.current_non_head()) {
+/// The root-allomorph-pinned sibling, used once the non-head is resolved: C#'s duplicate key is the head shape plus the same pinned allomorph id, not the non-head shape (which is already shared by construction), and one root under different unapplied rules (none for a bare root) is a different reading.
+fn push_remove_duplicates_compound_pinned(out: &mut Vec<Word>, w: Word) {
+    push_unless_covered(out, w, |kept, dropped| {
+        covers(&kept.shape, &dropped.shape)
+            && match (kept.current_non_head(), dropped.current_non_head()) {
                 (Some(x), Some(y)) => {
                     x.root_allomorph == y.root_allomorph && x.trail.same_slots(&y.trail)
                 }
                 (x, y) => x.is_none() && y.is_none(),
             }
-            && (!mixed || same_stars(&a.shape, &b.shape))
     });
-}
-
-/// Whether two shapes hold the same deletion stars in the same order.
-fn same_stars(a: &Shape, b: &Shape) -> bool {
-    fn stars(s: &Shape) -> impl Iterator<Item = (u32, &[u64])> {
-        (0..s.len())
-            .filter(|&i| is_star(s, i))
-            .map(|i| (s.char_def(i), s.node_lanes(i)))
-    }
-    stars(a).eq(stars(b))
 }
 
 // Compile-once cache — `crate::cache::RuleCache`'s allomorph/compounding slices.
@@ -883,7 +872,7 @@ mod pinned_key_tests {
     fn kept(pushed: [Option<MRuleId>; 2]) -> usize {
         let mut out = Vec::new();
         for affix in pushed {
-            push_remove_duplicates_compound_pinned(&mut out, split(affix), false);
+            push_remove_duplicates_compound_pinned(&mut out, split(affix));
         }
         out.len()
     }

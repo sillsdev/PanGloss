@@ -81,6 +81,8 @@ mod deletion_unapplication_pruning;
 mod disjunctive_recheck_gate;
 #[path = "../do_not_parse.rs"]
 mod do_not_parse;
+#[path = "../duplicate_candidates.rs"]
+mod duplicate_candidates;
 #[path = "../early_root_lookup_gate.rs"]
 mod early_root_lookup_gate;
 #[path = "../edge_prefilter_gate.rs"]
