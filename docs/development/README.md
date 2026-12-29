@@ -22,6 +22,14 @@
 
 ## Building
 
+Run the idempotent setup script once per clone (it sets `git config core.hooksPath .githooks`, installs cached `packages/service-types` dependencies when `npm` is present, and checks `cargo`, `rustfmt`, `pwsh`, `node`, `npm`, and `sha256sum`):
+
+```
+bash rust/tools/setup.sh
+```
+
+The tracked `.githooks/pre-commit` hook formats staged Rust files (edition 2021, without touching unstaged hunks or sibling modules; partially staged files fail if their staged blob is unformatted), runs `rust/tools/gen-service-types.sh` (via `stile run --class normal` when available and not already admitted) when `rust/crates/pg-service/*` is staged, and runs `gen-service-types.sh --ts-only` when only a schema file or `packages/service-types/index.d.ts` is staged (refusing if `pg-service` or any generated output has unstaged edits). `.stile/on-worktree-new` and `rust/tools/pg.ps1` (outside `doctor`/`gc`/CI) set `core.hooksPath` when unset, respecting an explicit `""` opt-out, and `pg.ps1 -Mode check` runs `gen-service-types.sh --check` on Linux when service contract files changed.
+
 ```
 cd rust
 cargo build --release

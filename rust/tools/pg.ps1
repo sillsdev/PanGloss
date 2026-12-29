@@ -327,6 +327,19 @@ if ($usedSccache) { $env:CARGO_INCREMENTAL = '0' }
 # After the daemon is up: a daemon auto-started inside the namespace would pin its mount.
 $stableNsNote = 'off: mode keeps the real worktree path'
 if ($Mode -in $script:LocalModes -and -not $HygieneBootstrap -and -not $inCi -and $usedSccache) { $stableNsNote = Initialize-StableNamespace -RepoRoot $repoRoot }
+if (-not $inCi -and $Mode -notin @('doctor', 'gc') -and (Test-Path -LiteralPath (Join-Path $repoRoot '.githooks') -PathType Container)) {
+    try {
+        $null = & git -C $repoRoot config --get core.hooksPath 2>$null
+        if ($LASTEXITCODE -eq 1) {
+            $null = & git -C $repoRoot config core.hooksPath .githooks
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host '[pg] warning: could not set git config core.hooksPath .githooks.' -ForegroundColor Yellow
+            }
+        }
+    } catch {
+        Write-Host "[pg] warning: could not check/set git config core.hooksPath: $_" -ForegroundColor Yellow
+    }
+}
 
 $freeGB = Get-FreeSpaceGB -Path $(if ($targetDir) { $targetDir } else { $rustRoot })
 $diskCheck = Test-DiskReserve -FreeGB $freeGB
@@ -980,6 +993,28 @@ try {
             $guardClock = [Diagnostics.Stopwatch]::StartNew()
             $code = Invoke-ManagedProcess @guardInvoke
             Write-Host "[pg] repository guards: $([math]::Round($guardClock.Elapsed.TotalSeconds, 1))s, exit $code" -ForegroundColor $(if ($code -eq 0) { 'Green' } else { 'Red' })
+            if ($code -eq 0 -and $IsLinux -and (Get-Command bash -ErrorAction SilentlyContinue)) {
+                $svcPaths = @()
+                try { $svcPaths = @(Get-ChangedPaths -RepoRoot $repoRoot) } catch {
+                    Write-Host '[pg] warning: origin/main unavailable; checking uncommitted changes against HEAD only (committed branch changes in pg-service are not checked).' -ForegroundColor Yellow
+                    $svcPaths = @(& git -C $repoRoot diff --name-only --no-renames HEAD 2>$null) + @(& git -C $repoRoot ls-files --others --exclude-standard 2>$null)
+                }
+                $svcChanged = @($svcPaths | Where-Object {
+                    $_ -like 'rust/crates/pg-service/*' -or $_ -in @('docs/formats/pangloss-service.schema.json', 'docs/formats/cost-table.schema.json', 'packages/service-types/index.d.ts')
+                })
+                if ($svcChanged.Count -gt 0) {
+                    $missing = @('node', 'npm', 'sha256sum' | Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) })
+                    if ($missing.Count -gt 0) {
+                        Write-Host "[pg] warning: skipping service-types check (missing: $($missing -join ', '))." -ForegroundColor Yellow
+                    } else {
+                        $bashExe = (Get-Command bash).Source
+                        Write-Host '[pg] service-types check: bash rust/tools/gen-service-types.sh --check' -ForegroundColor Cyan
+                        $code = Invoke-ManagedProcess -Exe $bashExe -CmdArgs @('rust/tools/gen-service-types.sh', '--check') -WorkingDirectory $repoRoot -Priority $Priority
+                        if ($code -eq 1) { Write-Host '[pg] service-types check failed (stale types or skipped-field violation above): run `bash rust/tools/gen-service-types.sh` and commit the result.' -ForegroundColor Red }
+                        elseif ($code -ne 0) { Write-Host "[pg] service-types check errored (exit $code; see output above)." -ForegroundColor Red }
+                    }
+                }
+            }
         }
     }
 } finally {

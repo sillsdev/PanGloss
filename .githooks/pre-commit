@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Tracked pre-commit hook (enabled via `git config core.hooksPath .githooks`, run by `rust/tools/setup.sh`).
+# 1. Formats staged Rust files (edition 2021) without touching unstaged hunks or child `mod` files.
+# 2. Regenerates service JSON schemas and/or TypeScript types when `pg-service` or contract files are staged.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+edition=2021
+rs_files=()
+need_schema=0
+need_ts=0
+
+while IFS= read -r -d '' f; do
+  case "$f" in
+    rust/*.rs) rs_files+=("$f") ;;
+  esac
+  case "$f" in
+    rust/crates/pg-service/*) need_schema=1 ;;
+    docs/formats/pangloss-service.schema.json | docs/formats/cost-table.schema.json | packages/service-types/index.d.ts)
+      need_ts=1
+      ;;
+  esac
+done < <(git diff --cached --name-only --no-renames -z --diff-filter=ACM)
+
+# Also catch deletions inside pg-service that may alter the generated schema.
+if [ "$need_schema" -eq 0 ]; then
+  if [ -n "$(git diff --cached --name-only --no-renames --diff-filter=D -- rust/crates/pg-service)" ]; then
+    need_schema=1
+  fi
+fi
+
+if [ "${#rs_files[@]}" -eq 0 ] && [ "$need_schema" -eq 0 ] && [ "$need_ts" -eq 0 ]; then
+  exit 0
+fi
+
+failed=0
+
+if [ "${#rs_files[@]}" -gt 0 ]; then
+  if ! command -v rustfmt >/dev/null 2>&1; then
+    echo "pre-commit: warning: rustfmt not found; skipping Rust formatting check." >&2
+  else
+    # Track unstaged Rust paths so partially staged files are never clobbered.
+    declare -A dirty=()
+    while IFS= read -r -d '' u; do
+      dirty["$u"]=1
+    done < <(git diff --name-only --no-renames -z -- rust)
+
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "$tmpdir"' EXIT
+    orig="$tmpdir/orig.rs"
+    fmt="$tmpdir/fmt.rs"
+
+    for f in "${rs_files[@]}"; do
+      git show ":$f" >"$orig"
+      # Pipe via stdin so rustfmt never chases `mod` into unstaged sibling files.
+      if ! rustfmt --edition "$edition" <"$orig" >"$fmt"; then
+        echo "pre-commit: rustfmt failed on staged $f (fix syntax errors and try again)." >&2
+        failed=1
+        continue
+      fi
+      # Note: `rustfmt --check` on stdin exits 0 in stable rustfmt, so compare bytes directly.
+      if cmp -s "$orig" "$fmt"; then
+        continue
+      fi
+      if [ -n "${dirty[$f]:-}" ]; then
+        echo "pre-commit: $f has staged and unstaged changes and its staged blob is not rustfmt-clean." >&2
+        echo "  Format and stage $f (or stash unstaged hunks), then commit again." >&2
+        failed=1
+      else
+        cp "$fmt" "$f"
+        git add -- "$f"
+      fi
+    done
+  fi
+fi
+
+if { [ "$need_schema" -eq 1 ] || [ "$need_ts" -eq 1 ]; } && [ "$failed" -eq 0 ]; then
+  # Refuse to overwrite or stage outputs when pg-service or any generated output has unstaged edits.
+  dirty_svc="$(git diff --name-only --no-renames -- \
+    rust/crates/pg-service \
+    docs/formats/pangloss-service.schema.json \
+    docs/formats/cost-table.schema.json \
+    packages/service-types/index.d.ts)"
+  if [ -n "$dirty_svc" ]; then
+    echo "pre-commit: unstaged changes conflict with service schema/types regeneration:" >&2
+    printf '%s\n' "$dirty_svc" | sed 's/^/  /' >&2
+    echo "  Stage or stash those unstaged edits, then commit again." >&2
+    exit 1
+  fi
+
+  missing=()
+  for tool in bash node npm sha256sum; do
+    command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+  done
+  if [ "$need_schema" -eq 1 ]; then
+    command -v cargo >/dev/null 2>&1 || missing+=("cargo")
+  fi
+
+  if [ "${#missing[@]}" -gt 0 ]; then
+    echo "pre-commit: warning: missing ${missing[*]}; skipping service schema/types regeneration." >&2
+  elif [ "$need_schema" -eq 1 ]; then
+    if command -v stile >/dev/null 2>&1 && [ -z "${STILE_RUN_SCOPE:-}" ] && [ "${PANGLOSS_ADMITTED:-}" != "1" ]; then
+      stile run --class normal -- bash rust/tools/gen-service-types.sh
+    else
+      bash rust/tools/gen-service-types.sh
+    fi
+    git add -- docs/formats/pangloss-service.schema.json docs/formats/cost-table.schema.json packages/service-types/index.d.ts
+  else
+    bash rust/tools/gen-service-types.sh --ts-only
+    git add -- packages/service-types/index.d.ts
+  fi
+fi
+
+exit "$failed"
