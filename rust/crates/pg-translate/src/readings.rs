@@ -1,9 +1,8 @@
 //! The readings of a word, one row per text, best first.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use crate::lexicon::{Lexicon, Sense};
 use crate::matching::{covers, Cover, Word};
+use crate::sorted::{insert_by, insert_new};
 use crate::{Kind, Piece};
 
 /// The most rows one word gets.
@@ -100,6 +99,11 @@ struct Way {
     marks: Marks,
 }
 
+/// Puts a way at its rank, after the ways already there of the same rank.
+fn rank(ways: &mut Vec<(Rank, Way)>, rank: Rank, way: Way) {
+    insert_by(ways, (rank, way), |a, b| a.0.cmp(&b.0));
+}
+
 /// The readings of one word, given the pieces of each of its analyses.
 pub fn translate(lexicon: &Lexicon, analyses: &[Vec<Piece>]) -> Translation {
     let mut ways: Vec<(Rank, Way)> = Vec::new();
@@ -109,7 +113,6 @@ pub fn translate(lexicon: &Lexicon, analyses: &[Vec<Piece>]) -> Translation {
             read(lexicon, &word, &cover, analysis, &mut ways);
         }
     }
-    ways.sort_by(|a, b| a.0.cmp(&b.0));
     let mut rows: Vec<Vec<Way>> = Vec::new();
     for (_, way) in ways {
         match rows.iter_mut().find(|row| row[0].text == way.text) {
@@ -127,7 +130,7 @@ pub fn translate(lexicon: &Lexicon, analyses: &[Vec<Piece>]) -> Translation {
 /// The ways to one text as a row; `ways` is not empty and is in rank order.
 fn row(ways: Vec<Way>) -> Reading {
     // Of the ways of one analysis, the one with the least doubt speaks for it.
-    let mut marks: BTreeMap<usize, Marks> = BTreeMap::new();
+    let mut marks: Vec<Marks> = Vec::new();
     let doubt = |m: &Marks| (m.uncertain.len(), m.not_said.len());
     let mut senses: Vec<String> = Vec::new();
     for way in &ways {
@@ -136,15 +139,13 @@ fn row(ways: Vec<Way>) -> Reading {
                 senses.push(sense.clone());
             }
         }
-        let held = marks
-            .entry(way.marks.analysis)
-            .or_insert_with(|| way.marks.clone());
-        if doubt(&way.marks) < doubt(held) {
-            *held = way.marks.clone();
+        match marks.binary_search_by_key(&way.marks.analysis, |m| m.analysis) {
+            Ok(at) if doubt(&way.marks) < doubt(&marks[at]) => marks[at] = way.marks.clone(),
+            Ok(_) => {}
+            Err(at) => marks.insert(at, way.marks.clone()),
         }
     }
-    let analyses: Vec<usize> = marks.keys().copied().collect();
-    let marks: Vec<Marks> = marks.into_values().collect();
+    let analyses: Vec<usize> = marks.iter().map(|m| m.analysis).collect();
     let same = marks.windows(2).all(|w| {
         (&w[0].uncertain, &w[0].not_said, &w[0].dropped)
             == (&w[1].uncertain, &w[1].not_said, &w[1].dropped)
@@ -160,8 +161,11 @@ fn row(ways: Vec<Way>) -> Reading {
     } else if marks.iter().any(|m| m.uncertain.is_empty()) {
         (Vec::new(), Vec::new(), Vec::new(), marks)
     } else {
-        let all: BTreeSet<Uncertain> = marks.iter().flat_map(|m| m.uncertain.clone()).collect();
-        (all.into_iter().collect(), Vec::new(), Vec::new(), marks)
+        let mut all = Vec::new();
+        for &each in marks.iter().flat_map(|m| &m.uncertain) {
+            insert_new(&mut all, each);
+        }
+        (all, Vec::new(), Vec::new(), marks)
     };
     Reading {
         text: ways[0].text.clone(),
@@ -183,12 +187,12 @@ fn read(
     ways: &mut Vec<(Rank, Way)>,
 ) {
     let pieces = word.pieces;
-    let mut doubts = BTreeSet::new();
+    let mut doubts = Vec::new();
     if cover.tie {
-        doubts.insert(Uncertain::Tie);
+        insert_new(&mut doubts, Uncertain::Tie);
     }
     if word.order_in_doubt(cover) {
-        doubts.insert(Uncertain::AffixOrder);
+        insert_new(&mut doubts, Uncertain::AffixOrder);
     }
     let bare = pieces.len() == 1 && pieces[0].kind == Kind::Stem && pieces[0].infl_type.is_none();
     let core = cover.entry.map(|entry| (entry, None)).or_else(|| {
@@ -200,12 +204,12 @@ fn read(
         })
     });
     if let Some((entry, msa)) = core {
-        let repeats: BTreeSet<usize> = word.repeats().collect();
+        let repeats: Vec<usize> = word.repeats().collect();
         let (mut not_said, mut dropped) = (Vec::new(), Vec::new());
         for (i, piece) in pieces.iter().enumerate() {
             let covered = cover.covered.contains(&i);
             if covered && piece.infl_type.is_some() {
-                doubts.insert(Uncertain::IrregularForm);
+                insert_new(&mut doubts, Uncertain::IrregularForm);
             }
             if cover.dropped.contains(&i) || (!covered && repeats.contains(&i)) {
                 dropped.push(Dropped {
@@ -213,7 +217,7 @@ fn read(
                     why: DropReason::Repeated,
                 });
             } else if !covered && !bare {
-                doubts.insert(Uncertain::NotSaid);
+                insert_new(&mut doubts, Uncertain::NotSaid);
                 not_said.push(NotSaid {
                     piece: piece.place,
                     why: Why::NotComposed,
@@ -223,20 +227,18 @@ fn read(
         let units = 1 + pieces.len().saturating_sub(cover.covered.len().max(1));
         let senses = lexicon.senses(entry, msa);
         for (at, sense) in senses.iter().enumerate() {
-            ways.push((
-                (units, entry.to_string(), at, analysis),
-                Way {
-                    text: sense.gloss.clone(),
-                    source: Source::Entry,
-                    senses: vec![sense.id.clone()],
-                    marks: Marks {
-                        analysis,
-                        uncertain: doubts.iter().copied().collect(),
-                        not_said: not_said.clone(),
-                        dropped: dropped.clone(),
-                    },
+            let way = Way {
+                text: sense.gloss.clone(),
+                source: Source::Entry,
+                senses: vec![sense.id.clone()],
+                marks: Marks {
+                    analysis,
+                    uncertain: doubts.clone(),
+                    not_said: not_said.clone(),
+                    dropped: dropped.clone(),
                 },
-            ));
+            };
+            rank(ways, (units, entry.to_string(), at, analysis), way);
         }
         if !senses.is_empty() {
             return;
@@ -249,13 +251,15 @@ fn read(
 fn literal(
     lexicon: &Lexicon,
     word: &Word,
-    mut doubts: BTreeSet<Uncertain>,
+    mut doubts: Vec<Uncertain>,
     analysis: usize,
     ways: &mut Vec<(Rank, Way)>,
 ) {
-    doubts.insert(Uncertain::Literal);
-    let mut order: Vec<&Piece> = word.pieces.iter().collect();
-    order.sort_by_key(|p| p.place);
+    insert_new(&mut doubts, Uncertain::Literal);
+    let mut order: Vec<&Piece> = Vec::new();
+    for piece in word.pieces {
+        insert_by(&mut order, piece, |a, b| a.place.cmp(&b.place));
+    }
     let Some(head) = order
         .iter()
         .position(|p| p.kind == Kind::Stem)
@@ -275,7 +279,7 @@ fn literal(
             senses.into_iter().map(Some).collect()
         }
     };
-    let repeated: BTreeSet<usize> = word.repeats().map(|i| word.pieces[i].place).collect();
+    let repeated: Vec<usize> = word.repeats().map(|i| word.pieces[i].place).collect();
     let head_entry = lexicon.entry_of(&order[head].entry, &order[head].msa);
     for (at, head_sense) in senses_of(order[head]).into_iter().enumerate() {
         let (mut texts, mut senses, mut not_said) = (Vec::new(), Vec::new(), Vec::new());
@@ -307,19 +311,17 @@ fn literal(
                 }
             }
         }
-        ways.push((
-            (order.len(), head_entry.to_string(), at, analysis),
-            Way {
-                text: texts.join("-"),
-                source: Source::Literal,
-                senses,
-                marks: Marks {
-                    analysis,
-                    uncertain: doubts.iter().copied().collect(),
-                    not_said,
-                    dropped,
-                },
+        let way = Way {
+            text: texts.join("-"),
+            source: Source::Literal,
+            senses,
+            marks: Marks {
+                analysis,
+                uncertain: doubts.clone(),
+                not_said,
+                dropped,
             },
-        ));
+        };
+        rank(ways, (order.len(), head_entry.to_string(), at, analysis), way);
     }
 }

@@ -5,6 +5,7 @@
 mod lexicon;
 mod matching;
 mod readings;
+mod sorted;
 
 pub use lexicon::{IndexSize, Lexicon, Unavailable};
 pub use readings::{

@@ -1,8 +1,7 @@
 //! ADR 0034's matching: the longest entry from the stem outward, then again with its result.
 
-use std::collections::BTreeSet;
-
 use crate::lexicon::{Component, Lexicon};
+use crate::sorted::{insert_by, insert_new};
 use crate::{Kind, Piece, Position};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -23,9 +22,10 @@ struct Run {
 pub(crate) struct Cover<'a> {
     /// The complex form that is now the stem, when one matched.
     pub entry: Option<&'a str>,
-    pub covered: BTreeSet<usize>,
+    /// Piece indexes, ascending, as `dropped` is.
+    pub covered: Vec<usize>,
     /// Covered repeats of an affix that no entry names, filled when the cover is complete.
-    pub dropped: BTreeSet<usize>,
+    pub dropped: Vec<usize>,
     pub tie: bool,
     /// One entry covers derivational affixes on both sides of the stem.
     pub spans_both_sides: bool,
@@ -70,15 +70,20 @@ impl<'a> Word<'a> {
                 _ => None,
             };
             match owner {
-                Some((stem, side)) => placed.push((stem, side, i)),
+                Some((stem, side)) => {
+                    let outward = |&(stem, side, i): &(usize, Side, usize)| {
+                        let distance = pieces[i].place.abs_diff(pieces[stem].place);
+                        (pieces[stem].place, side, distance)
+                    };
+                    insert_by(&mut placed, (stem, side, i), |a, b| {
+                        outward(a).cmp(&outward(b))
+                    });
+                }
                 // On no side, it is inner only to a compound over both neighbours; other entries do not depend on it.
                 None => unplaced = true,
             }
         }
-        placed.sort_by_key(|&(stem, side, i)| {
-            let distance = pieces[i].place.abs_diff(pieces[stem].place);
-            (pieces[stem].place, side, distance)
-        });
+
         let mut runs: Vec<Run> = Vec::new();
         for (stem, side, i) in placed {
             let repeats = |run: &Run| {
@@ -147,8 +152,8 @@ impl<'a> Word<'a> {
     }
 
     /// What `components` add to `cover`, or `None` when the entry does not match.
-    fn added(&self, components: &[Component], cover: &Cover) -> Option<BTreeSet<usize>> {
-        let mut taken: BTreeSet<usize> = BTreeSet::new();
+    fn added(&self, components: &[Component], cover: &Cover) -> Option<Vec<usize>> {
+        let mut taken: Vec<usize> = Vec::new();
         // Stems first, so that an affix is taken only from a stem the entry names.
         let mut affixes = Vec::new();
         let mut core = cover.entry;
@@ -166,13 +171,13 @@ impl<'a> Word<'a> {
             });
             match stem {
                 Some(i) => {
-                    taken.insert(i);
+                    insert_new(&mut taken, i);
                     last_stem = Some(i);
                 }
                 None => affixes.push(at),
             }
         }
-        let mut used_runs: BTreeSet<usize> = BTreeSet::new();
+        let mut used_runs: Vec<usize> = Vec::new();
         let mut inflected = false;
         let mut named_up_to = 0;
         for at in affixes {
@@ -209,14 +214,16 @@ impl<'a> Word<'a> {
                     return None;
                 }
                 named_up_to = at + listed;
-                used_runs.insert(r);
-                taken.extend(&unnamed[..listed]);
+                insert_new(&mut used_runs, r);
+                for &i in &unnamed[..listed] {
+                    insert_new(&mut taken, i);
+                }
                 continue;
             }
             let inflection = (0..self.pieces.len()).find(|&i| {
                 self.pieces[i].kind == Kind::Inflectional && free(i) && self.is(i, component)
             });
-            taken.insert(inflection?);
+            insert_new(&mut taken, inflection?);
             inflected = true;
         }
         let needs_core = cover.entry.is_some() && core.is_some();
@@ -233,8 +240,8 @@ impl<'a> Word<'a> {
     /// Whether a match would leave out a derivation that applies before something it covers.
     fn passes_over(
         &self,
-        taken: &BTreeSet<usize>,
-        used_runs: &BTreeSet<usize>,
+        taken: &[usize],
+        used_runs: &[usize],
         inflected: bool,
         cover: &Cover,
     ) -> bool {
@@ -275,15 +282,15 @@ impl<'a> Word<'a> {
         for run in &self.runs {
             if run.pieces.iter().any(|i| cover.covered.contains(i)) {
                 for &i in &run.pieces {
-                    if cover.covered.insert(i) {
-                        cover.dropped.insert(i);
+                    if insert_new(&mut cover.covered, i) {
+                        insert_new(&mut cover.dropped, i);
                     }
                 }
             }
         }
     }
 
-    fn sides(&self, pieces: &BTreeSet<usize>) -> bool {
+    fn sides(&self, pieces: &[usize]) -> bool {
         self.on_both_sides(|run| run.pieces.iter().any(|i| pieces.contains(i)))
     }
 }
@@ -292,15 +299,15 @@ impl<'a> Word<'a> {
 pub(crate) fn covers<'a>(lexicon: &'a Lexicon, word: &Word<'a>) -> Vec<Cover<'a>> {
     let start = Cover {
         entry: None,
-        covered: BTreeSet::new(),
-        dropped: BTreeSet::new(),
+        covered: Vec::new(),
+        dropped: Vec::new(),
         tie: false,
         spans_both_sides: false,
     };
     let mut done = Vec::new();
     let mut open = vec![start];
     // The same cover reached by two routes is followed once.
-    let mut seen = BTreeSet::new();
+    let mut seen = Vec::new();
     // Each step covers at least one more piece, so this ends.
     while let Some(mut cover) = open.pop() {
         let stems: Vec<&str> = match cover.entry {
@@ -310,17 +317,19 @@ pub(crate) fn covers<'a>(lexicon: &'a Lexicon, word: &Word<'a>) -> Vec<Cover<'a>
                 .map(|i| word.entries[i])
                 .collect(),
         };
-        let candidates: BTreeSet<usize> = stems
-            .iter()
-            .flat_map(|s| lexicon.forms_containing(s).iter().copied())
-            .collect();
-        let found: BTreeSet<(&str, BTreeSet<usize>)> = candidates
-            .into_iter()
-            .filter_map(|f| {
-                let form = &lexicon.forms[f];
-                Some((form.entry.as_str(), word.added(&form.components, &cover)?))
-            })
-            .collect();
+        let mut candidates: Vec<usize> = Vec::new();
+        for stem in &stems {
+            for &f in lexicon.forms_containing(stem) {
+                insert_new(&mut candidates, f);
+            }
+        }
+        let mut found: Vec<(&str, Vec<usize>)> = Vec::new();
+        for f in candidates {
+            let form = &lexicon.forms[f];
+            if let Some(taken) = word.added(&form.components, &cover) {
+                insert_new(&mut found, (form.entry.as_str(), taken));
+            }
+        }
         let Some(longest) = found.iter().map(|(_, taken)| taken.len()).max() else {
             word.drop_repeats(&mut cover);
             done.push(cover);
@@ -336,12 +345,15 @@ pub(crate) fn covers<'a>(lexicon: &'a Lexicon, word: &Word<'a>) -> Vec<Cover<'a>
                     .iter()
                     .any(|(other, its)| *other != entry && its == taken);
             let spans = cover.spans_both_sides || word.sides(taken);
-            let covered: BTreeSet<usize> = cover.covered.union(taken).copied().collect();
-            if seen.insert((entry, covered.clone(), tie, spans)) {
+            let mut covered = cover.covered.clone();
+            for &i in taken {
+                insert_new(&mut covered, i);
+            }
+            if insert_new(&mut seen, (entry, covered.clone(), tie, spans)) {
                 open.push(Cover {
                     entry: Some(entry),
                     covered,
-                    dropped: BTreeSet::new(),
+                    dropped: Vec::new(),
                     tie,
                     spans_both_sides: spans,
                 });
