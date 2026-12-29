@@ -347,6 +347,9 @@ fn print_translation_lines(translation: &TranslationAnswer) -> Result<(), String
     if let Some(reason) = value["reason"].as_str() {
         println!("translation:\tunavailable: {reason}");
     }
+    if value["status"] == "partial" {
+        println!("translation:\tpartial: a limit stopped the parse");
+    }
     for reading in value["readings"].as_array().into_iter().flatten() {
         let mut line = format!(
             "translation:\t{}\t{}",

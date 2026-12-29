@@ -45,7 +45,13 @@ impl Translator {
             .unwrap_or_default()
             .into_iter()
             .enumerate()
-            .map(|(place, occurrence)| self.piece(grammar, catalog, place, occurrence))
+            .map(|(place, occurrence)| {
+                let supplied = occurrence.supplied_entry.as_deref();
+                let gloss = supplied.and_then(|id| supplied_gloss(analysis, id));
+                let mut piece = self.piece(grammar, catalog, place, occurrence);
+                piece.gloss = gloss.or(piece.gloss);
+                piece
+            })
             .collect()
     }
 
@@ -58,7 +64,7 @@ impl Translator {
     ) -> Piece {
         // A guessed or supplied root has no entry of the project's, whatever its pattern names.
         let added = occurrence.guessed_string.is_some() || occurrence.supplied_entry.is_some();
-        let entry = occurrence.entry.unwrap_or_default();
+        let entry = occurrence.entry.filter(|_| !added).unwrap_or_default();
         let msa = occurrence.msa.filter(|_| !added).unwrap_or_default();
         // A variant's occurrence names the variant entry and the main entry's MSA.
         let kind = self.kinds.get(&msa).copied().unwrap_or(Kind::Stem);
@@ -93,6 +99,13 @@ impl Translator {
             .collect();
         pg_translate::translate(&self.lexicon, &analyses)
     }
+}
+
+/// The gloss a root was supplied with at run time, when it has one.
+fn supplied_gloss(analysis: &WordAnalysis, entry: &str) -> Option<String> {
+    let mut roots = analysis.morpheme_roots.iter().flatten();
+    let root = roots.find(|r| r.entry_id == entry)?;
+    Some(root.gloss.clone()).filter(|g| !g.is_empty())
 }
 
 /// The side an affix is written on, by the morph type of the form that was used.

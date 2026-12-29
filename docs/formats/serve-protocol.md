@@ -177,10 +177,10 @@ With `--timing`, a `result` response also carries `"timing":{"parseMs":N,"render
 - Each row is `{text, source, analyses, senses, uncertain?, notSaid?, dropped?, perAnalysis?}`. `source` is `entry` (a sense of a lexicon entry that the parsed pieces are linked to) or `literal` (the pieces' glosses joined by hyphens). `analyses` indexes into the response's `analyses`; `senses` are sense ids.
 - `uncertain` holds `literal`, `not-said`, `tie`, `affix-order` or `irregular-form`.
 - `notSaid` and `dropped` list pieces as `{piece, why}`, where `piece` is an index into that analysis's `morphOccurrences` (the list that `morphOccurrences: true` returns). `notSaid` says that something is missing from the text (`not-composed`, `no-gloss`); `dropped` says that a piece was left out on purpose (`repeated`, an affix directly after itself).
-- When the analyses of a row differ in what they leave out, the row has no `notSaid` or `dropped` of its own and `perAnalysis` gives `{analysis, uncertain?, notSaid?, dropped?}` for each.
+- When the analyses of a row differ in any of `uncertain`, `notSaid` or `dropped` (a tie or affix order in one of them, too), the row has no `notSaid` or `dropped` of its own and `perAnalysis` gives `{analysis, uncertain?, notSaid?, dropped?}` for each. The row's `uncertain` is then empty if one analysis leaves no doubt, else every doubt of any of them.
 - Members marked `?` are absent when empty.
 
-The CLI's `parse --translate` prints one `translation:` line per reading after the parse output: the text, the source and, when in doubt, why.
+The CLI's `parse --translate` prints one `translation:` line per reading after the parse output: the text, the source and, when in doubt, why. A `translation: partial` line comes first when a limit stopped the parse.
 
 ### Error codes
 

@@ -37,6 +37,13 @@ fn translate_prints_each_reading_after_the_parse_output() {
 }
 
 #[test]
+fn translate_says_when_a_limit_stopped_the_parse() {
+    let output = parse("klybeq", &["--translate", "--work-cap", "1"]);
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(printed.contains("translation:\tpartial"), "{printed}");
+}
+
+#[test]
 fn translate_does_not_go_with_a_trace() {
     let output = parse("klybeq", &["--translate", "--trace"]);
     assert!(!output.status.success());
