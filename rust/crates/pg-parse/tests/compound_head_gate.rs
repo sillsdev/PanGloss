@@ -903,8 +903,9 @@ fn a_rule_with_a_head_first_and_a_head_last_subrule_asks_for_its_left_member() {
     let both = both.replacen(
         &format!(r#"<PhoneticSequence id="nD">{ANY}</PhoneticSequence>"#),
         &format!(
-            r#"<PhoneticSequence id="nD">{}</PhoneticSequence>"#,
-            lit("ki")
+            r#"<PhoneticSequence id="nD">{}{}</PhoneticSequence>"#,
+            lit("k"),
+            lit("i")
         ),
         1,
     );
