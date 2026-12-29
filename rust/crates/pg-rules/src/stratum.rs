@@ -116,16 +116,6 @@ pub trait NonHeadLookup {
     ) {
     }
 
-    /// Where this parse keeps what it worked out about affixed non-heads; `None` works each split out afresh.
-    fn affixed_memo(&self) -> Option<&AffixedMemo> {
-        None
-    }
-
-    /// Where this parse keeps the splits a compounding rule has found; `None` searches every time.
-    fn split_memo(&self) -> Option<&SplitMemo> {
-        None
-    }
-
     /// The lazy first-member walks of `shape`, taken over by the answer: its `roots_at(start, k, key)` is exactly what `search(stratum, key)` returns when `key` is a verbatim copy of segments `start..k`, and costs no more.
     /// `None` means no answer, and the caller must search as it always did.
     fn prefix_roots(
@@ -211,14 +201,6 @@ impl NonHeadLookup for SelectedLookup<'_> {
         self.inner.head_split_dropped(word, rule, head)
     }
 
-    fn affixed_memo(&self) -> Option<&AffixedMemo> {
-        self.inner.affixed_memo()
-    }
-
-    fn split_memo(&self) -> Option<&SplitMemo> {
-        self.inner.split_memo()
-    }
-
     fn prefix_roots(&self, stratum: StratumId, shape: Shape) -> Option<Box<dyn PrefixRoots + '_>> {
         self.inner.prefix_roots(stratum, shape)
     }
@@ -232,8 +214,42 @@ impl NonHeadLookup for SelectedLookup<'_> {
     }
 }
 
-pub use crate::morph::affixed_memo::AffixedMemo;
-pub use crate::morph::split_memo::{reuses as split_reuses, SplitMemo};
+pub use crate::morph::split_memo::reuses as split_reuses;
+
+/// Per-parse memos for compounding analysis (`AffixedMemo` and `SplitMemo`), scoped to one parse
+/// so consecutive parses sharing a `WordBudget` never leak rows.
+pub struct CompoundMemos {
+    affixed: crate::morph::affixed_memo::AffixedMemo,
+    splits: crate::morph::split_memo::SplitMemo,
+    compound_rows: bool,
+}
+
+impl CompoundMemos {
+    /// Creates a fresh pair of per-parse compounding memos; `compound_rows` gates `SplitMemo`.
+    pub fn new(compound_rows: bool) -> Self {
+        Self {
+            affixed: Default::default(),
+            splits: Default::default(),
+            compound_rows,
+        }
+    }
+
+    /// The affixed-non-head memo, disabled while the branch census counts every lookup.
+    pub(crate) fn affixed(&self) -> Option<&crate::morph::affixed_memo::AffixedMemo> {
+        (!crate::branch_census::enabled()).then_some(&self.affixed)
+    }
+
+    /// The compound-row memo, disabled when `compound_rows` is off or the branch census runs.
+    pub(crate) fn splits(&self) -> Option<&crate::morph::split_memo::SplitMemo> {
+        (self.compound_rows && !crate::branch_census::enabled()).then_some(&self.splits)
+    }
+}
+
+impl Default for CompoundMemos {
+    fn default() -> Self {
+        Self::new(true)
+    }
+}
 
 /// The answer of `NonHeadLookup::root_ends`; a `false` is a promise.
 pub struct RootEnds {
@@ -665,6 +681,7 @@ pub fn analyze_last_stratum(
     cache: Option<&RuleCache>,
     budget: &WordBudget,
     values: &SharedValues,
+    compound_memos: Option<&CompoundMemos>,
     policy: FinalTemplateAnalysisPolicy,
     stats: Option<&StatsCollector>,
     trace: &dyn TraceSink,
@@ -681,6 +698,7 @@ pub fn analyze_last_stratum(
         cache,
         budget,
         values,
+        compound_memos,
         policy,
         stats,
         trace,

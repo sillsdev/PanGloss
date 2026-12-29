@@ -7,7 +7,6 @@ use pg_grammar_model::model::{
 };
 use pg_rules::morph::required_root_gate::required_root_rules;
 
-use super::head_gate::MAX_BYTES;
 use crate::overlay::SuppliedRootOverlay;
 use crate::root_trie::{KindNodes, RootAllomorphIndex};
 
@@ -29,12 +28,7 @@ struct StratumGate {
 }
 
 impl RequiredRootGate {
-    /// `spent` is what the other tables under `MAX_BYTES` hold.
-    pub(super) fn build(g: &Grammar, index: &RootAllomorphIndex, spent: usize) -> Self {
-        Self::build_within(g, index, MAX_BYTES.saturating_sub(spent))
-    }
-
-    fn build_within(g: &Grammar, index: &RootAllomorphIndex, max_bytes: usize) -> Self {
+    pub(super) fn build_within(g: &Grammar, index: &RootAllomorphIndex, max_bytes: usize) -> Self {
         let mut strata = Vec::new();
         let mut bytes = 0;
         for si in 0..g.strata.len() {
@@ -146,7 +140,6 @@ impl RequiredRootGate {
         found
     }
 
-    #[cfg(test)]
     pub(super) fn bytes(&self) -> usize {
         self.strata
             .iter()
@@ -159,6 +152,7 @@ impl RequiredRootGate {
 
 #[cfg(test)]
 mod tests {
+    use super::super::root_annotations::{RootAnnotations, MAX_BYTES};
     use super::*;
 
     fn gated() -> Grammar {
@@ -182,7 +176,8 @@ mod tests {
         let mut morpher = crate::Morpher::new(g, 1_000);
         assert!(morpher.unbuilt_checks().is_empty());
         let refused = RequiredRootGate::build_within(&morpher.g, &morpher.root_index, 0);
-        morpher.required_root_gate = std::sync::Arc::new(refused);
+        morpher.root_annotations =
+            std::sync::Arc::new(RootAnnotations::with_required_root_gate(refused));
         assert_eq!(morpher.unbuilt_checks(), ["required_root_gate"]);
     }
 
@@ -201,10 +196,10 @@ mod tests {
         let overlay = std::sync::Arc::new(crate::SuppliedRootOverlay::empty(&g));
         let base = crate::Morpher::new(g, 1_000);
         let sharing = crate::Morpher::new_with_overlay_sharing(&base, 1_000, overlay);
-        assert!(base.required_root_gate.bytes() > 0);
+        assert!(base.root_annotations.required_root_gate.bytes() > 0);
         assert!(std::sync::Arc::ptr_eq(
-            &base.required_root_gate,
-            &sharing.required_root_gate
+            &base.root_annotations,
+            &sharing.root_annotations
         ));
     }
 

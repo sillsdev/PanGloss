@@ -11,7 +11,7 @@
 //! - The first member starts from a new word: its lexicon lookup and affixed pass read only the stratum, the shape and the
 //!   rule, never the head word.
 //! - The lexicon, supplied roots, lexical-entry and rule selectors and guess options are fixed for one parse, and the memo lives
-//!   in that parse's lookup.
+//!   in that parse's `CompoundMemos`.
 //! - Stem count and rule application limits are checked by the caller before the split.
 //! - Only analysis reads a row. A tree trace never does. Under a recorder, statistics or partials a repeat pays the row and then
 //!   searches again with its reservations suspended.

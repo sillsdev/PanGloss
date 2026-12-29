@@ -4,9 +4,7 @@ No memo, cache, or retained state keyed by a word, shape, or request is permitte
 
 Also listed under the standing approval: `LetterScripts` (`rust/crates/pg-analyzer/src/script.rs`, #1527), a 4 KiB table keyed by character, built for each pass over a dictionary's words at load and dropped with it.
 
-Also listed under the standing approval: `HeadGate` (`rust/crates/pg-parse/src/morpher/head_gate.rs`, #1812), the root-trie nodes under which a root with a compounding rule's head feature lies, keyed by stratum and the roots admitted (head features, and what head-last rules ask of a left member), built once per parser at load and dropped with it. Its node bits are capped at 512 KiB; a grammar past the cap is not gated, and `Morpher::unbuilt_checks` names it (the `batch` and `generate` commands print a warning). The small map and vectors that index them are not counted. It holds the grammar's roots only: a parser with added stems uses the same table and walks the stems' own trie, keeping nothing for them.
-
-Also listed under the standing approval: `RequiredRootGate` (`rust/crates/pg-parse/src/morpher/required_root_gate.rs`, #1820), per stratum, one bit per distinct set of exception features a gated null affix requires, marked on the root-trie nodes under which a root that has the set lies, built once per parser at load and dropped with it. Its node bits count under `HeadGate`'s 512 KiB; past it no affix is gated, and `Morpher::unbuilt_checks` names it. The maps and vectors that index them are not counted. What it answers for a word is one 64-bit set, kept for one stratum analysis of one word and dropped with it.
+Also listed under the standing approval: `RootAnnotations` (`rust/crates/pg-parse/src/morpher/root_annotations.rs`), the unified load-time store holding all four root-trie annotation tables under one shared 1 MiB byte cap: `HeadGate` (`rust/crates/pg-parse/src/morpher/head_gate.rs`, #1812), `RequiredRootGate` (`rust/crates/pg-parse/src/morpher/required_root_gate.rs`, #1820), `non_head_eligible` (eligibility bits per compounding rule non-head requirement), and `affixed_non_head_kinds` (root-kind masks per compounding rule that takes an affixed non-head). Built once per parser at load (and shared across overlay parsers over the same grammar) and dropped with it. Entries that do not fit in the remaining budget are omitted, callers fall back to unannotated search, and `Morpher::unbuilt_checks` names any table that hit the bound (the `batch` and `generate` commands print a warning). The small maps and vectors that index them are not counted. It holds the grammar's roots only: a parser with added stems uses the same table and walks the stems' own trie, keeping nothing for them. What `RequiredRootGate` answers for a word is one 64-bit set, kept for one stratum analysis of one word and dropped with it.
 
 ## 1. Root-trie cache
 
@@ -48,7 +46,7 @@ In the analysis stratum's morphological-rule cascade (`Cascade::permutation_prep
 
 ## 6. Affixed first members of a compound (standing approval 2026-12-21, #934)
 
-In the pass that finds a compound's first member with its affixes on (`AffixedMemo`, `rust/crates/pg-rules/src/morph/affixed_memo.rs`). Only a compound rule that sets `inflectBeforeCompounding` or `deriveBeforeCompounding` reaches it.
+In the pass that finds a compound's first member with its affixes on (`AffixedMemo`, `rust/crates/pg-rules/src/morph/affixed_memo.rs`, held in `CompoundMemos` in `rust/crates/pg-rules/src/stratum.rs`). Only a compound rule that sets `inflectBeforeCompounding` or `deriveBeforeCompounding` reaches it.
 
 - **Key and value:** By rule, stratum and exact shape: where the first members of a shape can end, and the members the pass found at a split. The pass starts from a new word with no trail, so those three determine the answer.
 - **Work accounting:** A repeat is charged 1 unit for the ends and `1 + words` for the members, never more than the first search cost. The capped flag is stored with the members and raised again on a repeat. Nothing is stored while the work meter is suspended or has stopped the word.
@@ -57,7 +55,7 @@ In the pass that finds a compound's first member with its affixes on (`AffixedMe
 
 ## 7. Compound rows (standing approval 2026-12-21, #1685)
 
-In the analysis of a compounding rule (`SplitMemo`, `rust/crates/pg-rules/src/morph/split_memo.rs`, read by `ana_compound_cached`). The module's doc comment argues the key input by input.
+In the analysis of a compounding rule (`SplitMemo`, `rust/crates/pg-rules/src/morph/split_memo.rs`, held in `CompoundMemos` in `rust/crates/pg-rules/src/stratum.rs`, read by `ana_compound_cached`). The module's doc comment argues the key input by input.
 
 - **Key and value:** By rule, stratum and exact shape: each head shape with its resolved first member. The word's syntactic features are not in the key and not in the value; they gate the rule and label the output for every arriving word, and everything else on a head output is cloned from that word.
 - **Work accounting:** A repeat is charged `1 + splits` work units, never more than the search costs. Nothing is stored from a search the work meter stopped or did not pay for.

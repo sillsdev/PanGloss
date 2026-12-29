@@ -15,7 +15,7 @@ use super::{
 use crate::bridge::BridgeError;
 use crate::observations::{Decision, Recorder};
 use crate::stats::MRuleStatsCtx;
-use crate::stratum::NonHeadRootFilter;
+use crate::stratum::{CompoundMemos, NonHeadRootFilter};
 use crate::trace::{FailureReason, TraceHandle, TraceSink};
 use crate::word::Word;
 use pg_featstruct::FeatureStruct;
@@ -36,6 +36,7 @@ pub(super) fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
     mstats: Option<MRuleStatsCtx>,
     trace: &dyn TraceSink,
     parent: TraceHandle,
+    compound_memos: Option<&CompoundMemos>,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
     let new_syn = ana_syn_fs(g, rule.head_required_syn_fs, rule.out_syn_fs, word, mstats);
@@ -53,6 +54,11 @@ pub(super) fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
     let table = crate::cache::owning_table_for_mrule(g, mrid).unwrap_or(TableId(0));
     let (segs, node_of) = segs_of(g, table, &word.shape, false);
     record_analysis_segs_of(mstats);
+    let affixed_ctx = affixed_non_head::Ctx {
+        cache,
+        mrid,
+        memo: compound_memos.and_then(CompoundMemos::affixed),
+    };
     let walk = non_head_prefix_walk(
         g,
         word,
@@ -60,7 +66,7 @@ pub(super) fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
         &node_of,
         root_filter,
         true,
-        Some(affixed_non_head::Ctx { cache, mrid }),
+        Some(affixed_ctx),
     );
     let cc = cache.compound(mrid);
     let mut output = Vec::new();
@@ -92,7 +98,7 @@ pub(super) fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
                 mstats,
                 Some(&mut prod_rejected),
                 None,
-                Some(affixed_non_head::Ctx { cache, mrid }),
+                Some(affixed_ctx),
             )
         };
         // C# `AnalysisCompoundingRule.cs` emits these while it searches the non-head roots, before this subrule's own outcome; `-1` is the rule-level index.
@@ -218,6 +224,7 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
     root_filter: Option<NonHeadRootFilter>,
     mstats: Option<MRuleStatsCtx>,
     recorder: Option<&dyn Recorder>,
+    compound_memos: Option<&CompoundMemos>,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
     let new_syn = ana_syn_fs(g, rule.head_required_syn_fs, rule.out_syn_fs, word, mstats);
@@ -228,7 +235,7 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
     // Without a subrule a search costs nothing, so there is nothing to keep.
     let mut memo = root_filter
         .filter(|_| !rule.subrules.is_empty())
-        .and_then(|filter| filter.split_memo());
+        .and_then(|_| compound_memos.and_then(CompoundMemos::splits));
     let mut _repeat = None;
     if let Some(row) = memo.and_then(|memo| memo.get(mrid, word)) {
         let Some(row) = row else {
@@ -255,6 +262,11 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
     let table = crate::cache::owning_table_for_mrule(g, mrid).unwrap_or(TableId(0));
     let (segs, node_of) = segs_of(g, table, &word.shape, false);
     record_analysis_segs_of(mstats);
+    let affixed_ctx = affixed_non_head::Ctx {
+        cache,
+        mrid,
+        memo: compound_memos.and_then(CompoundMemos::affixed),
+    };
     let walk = non_head_prefix_walk(
         g,
         word,
@@ -262,7 +274,7 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
         &node_of,
         root_filter,
         recorder.is_some_and(|r| r.wants_compound_stops()),
-        Some(affixed_non_head::Ctx { cache, mrid }),
+        Some(affixed_ctx),
     );
     let cc = cache.compound(mrid);
     let mut output = Vec::new();
@@ -297,7 +309,7 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
             mstats,
             observer.is_some().then_some(&mut prod_rejected),
             observer.as_ref(),
-            Some(affixed_non_head::Ctx { cache, mrid }),
+            Some(affixed_ctx),
         ));
         if let Some(observer) = &observer {
             if let Some(refused) = prod_rejected.first().and_then(|w| w.non_heads().last()) {

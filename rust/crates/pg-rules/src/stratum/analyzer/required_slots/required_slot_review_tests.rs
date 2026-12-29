@@ -165,6 +165,7 @@ fn run_shape(
         None,
         &budget,
         &values,
+        None,
         FinalTemplateAnalysisPolicy::default(),
         None,
         &crate::trace::NoopSink,

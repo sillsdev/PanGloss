@@ -27,7 +27,7 @@ use pg_shape::Shape;
 use rustc_hash::FxHashSet as HashSet;
 
 use super::affixed_filter::{stem_takes_root, AffixTable, Chains, IndexSet, BARE};
-use super::affixed_memo::Members;
+use super::affixed_memo::{AffixedMemo, Members};
 use super::analysis_non_head::lexicon_non_head_word;
 use super::transfer::segs_of;
 use super::{analyze_cached_non_head, analyze_stats};
@@ -54,11 +54,12 @@ pub(crate) fn rule_takes_affixed_non_head(rule: &CompoundingRuleDef) -> bool {
     rule.inflect_before_compounding || rule.derive_before_compounding
 }
 
-/// The rule cache and the compounding rule's id in it: the compiled matchers the pass reuses and the plan built with them.
+/// The rule cache, compounding rule id, and optional per-parse affixed memo.
 #[derive(Clone, Copy)]
 pub(crate) struct Ctx<'a> {
     pub(crate) cache: &'a RuleCache,
     pub(crate) mrid: MRuleId,
+    pub(crate) memo: Option<&'a AffixedMemo>,
 }
 
 /// The rules `rule`'s options let a non-head of one stratum take: the derivational rules, and the slot rules of its non-final templates.
@@ -333,7 +334,7 @@ impl<'a> Filter<'a> {
         active_strata: &'a [StratumId],
         lookup: NonHeadRootFilter<'a>,
     ) -> Option<Self> {
-        let Ctx { cache, mrid } = ctx?;
+        let Ctx { cache, mrid, .. } = ctx?;
         let allowed = plan(cache, mrid, stratum)?;
         let compiled = allowed.lexicon.as_ref()?;
         cache.affixed_non_head_filter_enabled().then_some(Filter {
@@ -431,7 +432,7 @@ pub(super) fn first_member_ends(
 ) -> Option<Rc<FirstMemberEnds>> {
     let filter = Filter::new(g, ctx, stratum, active_strata, lookup)?;
     let key = (filter.mrid, stratum, probe.clone());
-    let memo = lookup.affixed_memo();
+    let memo = ctx.and_then(|c| c.memo);
     if let Some(kept) = memo.and_then(|memo| memo.ends(&key)) {
         return pg_fst::work::consume().then_some(kept);
     }
@@ -696,9 +697,10 @@ pub(super) fn resolve_affixed_non_head(
     ENTRIES.with(|c| c.set(c.get() + 1));
     // With the lexicon filter off every split is worked out in full, so a test can hold the two to each other.
     let fast = ctx.filter(|ctx| ctx.cache.affixed_non_head_filter_enabled());
-    let kept = fast
-        .zip(filter.affixed_memo())
-        .map(|(ctx, memo)| (memo, (ctx.mrid, stratum, nh_shape.clone())));
+    let kept = fast.and_then(|ctx| {
+        ctx.memo
+            .map(|memo| (memo, (ctx.mrid, stratum, nh_shape.clone())))
+    });
     let known = kept.as_ref().and_then(|(memo, key)| memo.members(key));
     let members = match known {
         Some(known) => {

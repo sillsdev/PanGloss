@@ -8,9 +8,6 @@ use pg_rules::morph::compound_head_gate::{head_gate, EdgeRoots};
 use crate::overlay::SuppliedRootOverlay;
 use crate::root_trie::{EligibleNodes, RootAllomorphIndex};
 
-/// The most bytes of node bits one parser keeps, `required_root_gate` included. A grammar whose tables pass it has the check that passed it off for every rule, and `Morpher::unbuilt_checks` names it.
-pub(super) const MAX_BYTES: usize = 512 * 1024;
-
 #[derive(Default)]
 pub(super) struct HeadGate {
     /// The roots that may start a gated head shape, in one stratum's trie.
@@ -22,11 +19,7 @@ pub(super) struct HeadGate {
 }
 
 impl HeadGate {
-    pub(super) fn build(g: &Grammar, index: &RootAllomorphIndex) -> Self {
-        Self::build_within(g, index, MAX_BYTES)
-    }
-
-    fn build_within(g: &Grammar, index: &RootAllomorphIndex, max_bytes: usize) -> Self {
+    pub(super) fn build_within(g: &Grammar, index: &RootAllomorphIndex, max_bytes: usize) -> Self {
         let mut out = HeadGate::default();
         let mut bytes = 0;
         for (si, sd) in g.strata.iter().enumerate() {
@@ -108,6 +101,7 @@ impl HeadGate {
 
 #[cfg(test)]
 mod tests {
+    use super::super::root_annotations::MAX_BYTES;
     use super::*;
 
     #[test]
@@ -127,9 +121,15 @@ mod tests {
         let overlay = std::sync::Arc::new(crate::SuppliedRootOverlay::empty(&g));
         let base = crate::Morpher::new(g.clone(), 1_000);
         let sharing = crate::Morpher::new_with_overlay_sharing(&base, 1_000, overlay.clone());
-        assert!(std::sync::Arc::ptr_eq(&base.head_gate, &sharing.head_gate));
+        assert!(std::sync::Arc::ptr_eq(
+            &base.root_annotations,
+            &sharing.root_annotations
+        ));
         let own = crate::Morpher::new_with_overlay(g, 1_000, overlay);
-        assert_eq!(own.head_gate.bytes(), base.head_gate.bytes());
-        assert!(own.head_gate.bytes() > 0);
+        assert_eq!(
+            own.root_annotations.head_gate.bytes(),
+            base.root_annotations.head_gate.bytes()
+        );
+        assert!(own.root_annotations.head_gate.bytes() > 0);
     }
 }
