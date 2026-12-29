@@ -23,6 +23,9 @@
         <SegmentDefinition id="c75"><Representations><Representation>u</Representation></Representations></SegmentDefinition>
         <SegmentDefinition id="c7a"><Representations><Representation>z</Representation></Representations></SegmentDefinition>
         <SegmentDefinition id="c131"><Representations><Representation>ı</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c65"><Representations><Representation>e</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c6c"><Representations><Representation>l</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cee"><Representations><Representation>î</Representation></Representations></SegmentDefinition>
       </SegmentDefinitions>
     </CharacterDefinitionTable>
     <NaturalClasses>
@@ -51,6 +54,18 @@
           <LexicalEntry id="eZonad" partOfSpeech="posV">
             <Allomorphs><Allomorph id="aZonad"><PhoneticShape>zonad</PhoneticShape></Allomorph></Allomorphs>
             <MorphemeId>ZONAD</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="eResmi" partOfSpeech="posV">
+            <Allomorphs><Allomorph id="aResmi"><PhoneticShape>resmî</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>RESMI</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="eIman" partOfSpeech="posV">
+            <Allomorphs><Allomorph id="aIman"><PhoneticShape>îman</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>IMAN</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="eMilli" partOfSpeech="posV">
+            <Allomorphs><Allomorph id="aMilli"><PhoneticShape>millî</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>MILLI</MorphemeId>
           </LexicalEntry>
         </LexicalEntries>
       </Stratum>

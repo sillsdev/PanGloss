@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
-use pg_analyzer::rewrite::{is_turkic_locale, lowercase_for_locale, uppercase_for_locale};
+use pg_analyzer::rewrite::{is_turkic_locale, lowercase_for_locale, titlecase_for_locale};
 pub(crate) use pg_grammar::letter_edit::{is_mark, units};
 use unicode_normalization::UnicodeNormalization;
 
@@ -229,15 +229,8 @@ pub(crate) fn tier0(word: &str, alphabet: &Alphabet) -> (Vec<Candidate>, bool) {
         add(&mut out, reading.clone(), Kind::Case);
     }
     if lower == nfd {
-        let mut chars = nfd.chars();
-        if let Some(first) = chars.next() {
-            let capital = uppercase_for_locale(first.encode_utf8(&mut [0; 4]), alphabet.casing);
-            add(
-                &mut out,
-                capital.chars().chain(chars).nfd().collect(),
-                Kind::Case,
-            );
-        }
+        let capital = titlecase_for_locale(&nfd, alphabet.casing);
+        add(&mut out, capital.nfd().collect(), Kind::Case);
     }
     let mut capped = false;
     for reading in &readings {

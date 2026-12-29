@@ -180,6 +180,7 @@ fn weighted_osa(
     max_edits: usize,
     table: &CostTable,
     has_cost_table: bool,
+    case: Fold<'_>,
     scratch: &mut [Vec<(u8, u64)>; 3],
 ) -> Option<u64> {
     if query.len().abs_diff(target.len()) > max_edits {
@@ -190,8 +191,7 @@ fn weighted_osa(
             query
                 .iter()
                 .map(|u| {
-                    q_nfd[u.byte_start..u.byte_end]
-                        .to_lowercase()
+                    case.lowercase(&q_nfd[u.byte_start..u.byte_end])
                         .nfd()
                         .collect()
                 })
@@ -199,8 +199,7 @@ fn weighted_osa(
             target
                 .iter()
                 .map(|u| {
-                    target_text[u.byte_start..u.byte_end]
-                        .to_lowercase()
+                    case.lowercase(&target_text[u.byte_start..u.byte_end])
                         .nfd()
                         .collect()
                 })
@@ -559,6 +558,7 @@ fn match_text(
             max_edits,
             cost_table,
             has_cost_table,
+            case,
             scratch,
         ) {
             let span = span_of(&t_units, start, end);

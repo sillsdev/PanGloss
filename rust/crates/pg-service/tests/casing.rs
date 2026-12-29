@@ -217,3 +217,70 @@ fn corpus_counts_and_stems_lowercase_a_word_by_the_language_s_casing() {
     };
     assert_eq!(stems("\u{130}mbakoran"), stems("imbakoran"));
 }
+
+#[test]
+fn a_circumflexed_capital_i_is_the_capital_of_the_circumflexed_dotted_i() {
+    use unicode_normalization::UnicodeNormalization;
+    let session = session("tr");
+    let nfc = |s: &str| s.nfc().collect::<String>();
+    // (typed, what suggest gives for it with its last letter but one dropped)
+    for word in [
+        "RESM\u{ce}",
+        "Resm\u{ee}",
+        "\u{ce}man",
+        "\u{ce}MAN",
+        "M\u{130}LL\u{ce}",
+        "Mill\u{ee}",
+    ] {
+        for typed in [nfc(word), word.nfd().collect()] {
+            let answer = ask(
+                &session,
+                "check",
+                json!({"checks": [{"word": typed}], "casePolicy": "written-then-lower"}),
+            );
+            assert_eq!(
+                answer["results"][0]["status"], "accepted",
+                "{typed:?} {answer}"
+            );
+        }
+    }
+    for (typo, intended) in [
+        ("RESN\u{ce}", "RESM\u{ce}"),
+        ("Resn\u{ee}", "Resm\u{ee}"),
+        ("\u{ce}nan", "\u{ce}man"),
+        ("\u{ce}NAN", "\u{ce}MAN"),
+        ("M\u{130}LN\u{ce}", "M\u{130}LL\u{ce}"),
+        ("Miln\u{ee}", "Mill\u{ee}"),
+    ] {
+        for typed in [nfc(typo), typo.nfd().collect()] {
+            let got: Vec<String> = suggestions(&session, &typed)
+                .iter()
+                .map(|w| nfc(w))
+                .collect();
+            assert!(got.contains(&nfc(intended)), "{typed:?} got {got:?}");
+        }
+    }
+    // Typed lowercase, the capital the search tries is the circumflexed one.
+    assert!(suggestions(&session, "i\u{302}man").is_empty());
+}
+
+#[test]
+fn a_text_policy_that_turns_turkish_casing_off_is_not_answered_from_the_cache() {
+    let session = session("tr");
+    let status = || {
+        let answer = ask(
+            &session,
+            "suggest",
+            json!({"word": "Imko", "maxEdits": 1, "timeoutMs": 10000}),
+        );
+        answer["results"][0]["status"].clone()
+    };
+    assert_eq!(status(), "suggestions");
+    let update = ask(
+        &session,
+        "textPolicy",
+        json!({"document": "format = \"pangloss-text-policy/v1\"\n[normalization]\ncase_locale = \"en\"\n"}),
+    );
+    assert_eq!(update["type"], "result", "{update}");
+    assert_eq!(status(), "accepted");
+}

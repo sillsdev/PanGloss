@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use pg_analyzer::rewrite::{is_title_case, uppercase_for_locale};
+use pg_analyzer::rewrite::{is_title_case, titlecase_for_locale, uppercase_for_locale};
 use unicode_normalization::UnicodeNormalization;
 
 use super::{SuggestGroup, SuggestStatus};
@@ -29,11 +29,7 @@ fn capitals_of(word: &str) -> Option<Capitals> {
 fn capitalise(word: &str, capitals: Capitals, locale: Option<&str>) -> String {
     let raised: String = match capitals {
         Capitals::All => uppercase_for_locale(word, locale),
-        Capitals::Title => {
-            let mut chars = word.chars();
-            let first = chars.next().map(String::from).unwrap_or_default();
-            uppercase_for_locale(&first, locale) + chars.as_str()
-        }
+        Capitals::Title => titlecase_for_locale(&word.nfc().collect::<String>(), locale),
     };
     raised.nfc().collect()
 }
