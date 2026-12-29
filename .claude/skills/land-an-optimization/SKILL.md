@@ -27,6 +27,8 @@ Counted steps (`batch --work-columns`, then `parse_compare.py`) and the callgrin
 (`rust/tools/instruction-count.ps1`), ADR 0029. Linux instruction counts can misjudge a filter's cost by up to an order of
 magnitude in either direction. A claim that is small, surprising or about a filter's own overhead also gets CPU time of the
 release binaries on a few heavy words, and is labelled as such in every place it is written (PR, issue, ledger, Machine comment).
+A doubtful filter change, or a change of compiler, allocator, processor or build profile, is also checked on Windows with
+`rust/tools/instruction-count-windows.ps1` (a check only; callgrind decides).
 Sample size: `.claude/skills/optimization-research/references/sampling.md`.
 
 ## 0. Is it allowed at all?

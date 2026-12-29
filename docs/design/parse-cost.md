@@ -45,8 +45,13 @@ differs between runs, and a SKIPPED word.
   binaries, labelled as such.
 
 **Limit.** Linux instruction counts and wall time can be off by an order of magnitude in either direction for a filter's own
-cost, compared with the Windows hardware counters that were used until ADR 0029. A claim that is small, surprising or about a
-filter's own overhead also gets CPU time of the release binaries on a few heavy words, and is labelled as such.
+cost, compared with the Windows hardware counters. A claim that is small, surprising or about a filter's own overhead also
+gets CPU time of the release binaries on a few heavy words, and is labelled as such.
+
+**The Windows check.** `rust/tools/instruction-count-windows.ps1` compares two `pangloss.exe` by retired instructions, the
+parse being the whole run minus an empty-word-list run. It only checks that callgrind still holds on Windows: run it after a
+change of compiler, allocator, processor or build profile, and for a doubtful filter change (ADR 0029, which holds the
+result of the last check).
 
 ## Why the weights are fixed
 
