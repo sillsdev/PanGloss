@@ -291,39 +291,14 @@ impl<'a> Search<'a> {
 
     /// The candidates the screen proves unparsable, by position. Anything it cannot say, or does not reach, stays in.
     fn screen_rejects(&self, chunk: &[Candidate]) -> Vec<bool> {
-        use crate::screen::{Verdict, Word};
-        let words: Vec<Word> = chunk
-            .iter()
-            .enumerate()
-            .map(|(index, c)| Word {
-                index,
-                wordform: c.word.clone(),
-                count: 1,
-            })
-            .collect();
-        let mut rejected = vec![false; chunk.len()];
-        // `screen_state` built it, so this only reads the kept one.
-        let Ok(screen) = self
-            .session
-            .screen_of(self.slot_idx, &pg_cascade::Interrupt::never())
-        else {
-            return rejected;
-        };
-        let ran = screen.run_plain(
-            &words,
-            1,
-            self.bounds.mem_bytes().map(|b| b as u64),
-            |_| self.bounds.is_cancelled() || self.remaining().is_zero(),
-            |row| {
-                if row.outcome == Verdict::No {
-                    rejected[row.index] = true;
-                }
-                Ok(())
-            },
-        );
-        // A screen that fails leaves every candidate to the parser; the parser's answer is the truth.
-        drop(ran);
-        rejected
+        super::suggest_screen::screen_rejects_words(
+            self.session,
+            self.slot_idx,
+            self.bounds,
+            chunk.iter().map(|c| c.word.as_str()),
+            chunk.len(),
+            || self.bounds.is_cancelled() || self.remaining().is_zero(),
+        )
     }
 
     /// Verifies and scores one candidate: `Some(Some((word_nfc, score)))` accepted, `Some(None)` rejected, `None` the search must stop.

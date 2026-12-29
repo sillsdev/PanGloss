@@ -29,7 +29,7 @@ pub enum ScreenState {
     Failed,
 }
 
-/// The most subrules one phonology rule may have for a candidate search to use the screen.
+/// The most subrules one phonology rule may have before `screen_state_of` returns `TooCostly`, even when supplied roots fit `SuppliedTop`.
 const MAX_SUBRULES_FOR_SEARCH: usize = 64;
 
 /// A rule with very many subrules makes screening one candidate cost about as much as parsing it, so a search bounded by a deadline finds less with the screen than without (#1847). A count of the grammar, so the choice is the same on every machine; screening a word list is not affected.
@@ -39,29 +39,47 @@ pub(super) fn costs_more_than_it_saves(grammar: &Grammar) -> bool {
     })
 }
 
-/// The screen's state for `slot_idx` at once: a request never waits for the build, so its whole deadline goes to the search.
-pub(super) fn screen_state_of(session: &Session, slot_idx: usize) -> ScreenState {
-    // The screen knows the grammar's own roots only; a supplied root would be screened out of a word it makes valid.
-    if session.lexicon_has_roots_of(slot_idx) {
-        return ScreenState::RootsSupplied;
+/// Resolves the cached supplied-root overlay for `slot_idx` against a ready `screen`.
+fn supplied_overlay_for(
+    session: &Session,
+    slot_idx: usize,
+    screen: &crate::screen::ScreenSession,
+) -> crate::screen::SuppliedOverlay {
+    let snapshot = session.lexicon_snapshot_of(slot_idx);
+    if snapshot.is_none() {
+        return crate::screen::SuppliedOverlay::None;
     }
-    {
-        if !session.has_screen_source_of(slot_idx) {
-            return ScreenState::Absent;
-        }
-        match session.screen_now_of(slot_idx) {
-            Ok(Some(screen)) if screen.refusal().is_some() => ScreenState::Refused,
-            Ok(Some(screen)) if costs_more_than_it_saves(screen.grammar()) => {
-                ScreenState::TooCostly
-            }
-            Ok(Some(_)) => ScreenState::Used,
-            Ok(None) | Err(crate::screen::ScreenWaitError::Interrupted(_)) => ScreenState::Building,
-            Err(crate::screen::ScreenWaitError::BuildFailed(_)) => ScreenState::Failed,
-        }
+    match screen.universe() {
+        Some(universe) => session.overlay.supplied_overlay_of(
+            slot_idx,
+            screen.grammar(),
+            universe,
+            snapshot.as_deref(),
+        ),
+        None => crate::screen::SuppliedOverlay::Fallback,
     }
 }
 
-/// Runs the ball filter for `edits` around `word` against a ready screen; `None` if the screen cannot be read.
+/// The screen's state for `slot_idx` at once: a request never waits for the build, so supplied roots stay `Used` when `SuppliedTop` covers them and fall back to `RootsSupplied` otherwise.
+pub(super) fn screen_state_of(session: &Session, slot_idx: usize) -> ScreenState {
+    if !session.has_screen_source_of(slot_idx) {
+        return ScreenState::Absent;
+    }
+    match session.screen_now_of(slot_idx) {
+        Ok(Some(screen)) if screen.refusal().is_some() => ScreenState::Refused,
+        Ok(Some(screen)) if costs_more_than_it_saves(screen.grammar()) => ScreenState::TooCostly,
+        Ok(Some(screen)) => match supplied_overlay_for(session, slot_idx, screen) {
+            crate::screen::SuppliedOverlay::None | crate::screen::SuppliedOverlay::Ready(_) => {
+                ScreenState::Used
+            }
+            crate::screen::SuppliedOverlay::Fallback => ScreenState::RootsSupplied,
+        },
+        Ok(None) | Err(crate::screen::ScreenWaitError::Interrupted(_)) => ScreenState::Building,
+        Err(crate::screen::ScreenWaitError::BuildFailed(_)) => ScreenState::Failed,
+    }
+}
+
+/// Runs the ball filter for `edits` around `word` against a ready screen; `None` if the screen cannot be read or supplied roots require the overlay path.
 pub(super) fn ball_filter_for_words(
     session: &Session,
     slot_idx: usize,
@@ -74,10 +92,17 @@ pub(super) fn ball_filter_for_words(
     let screen = session
         .screen_of(slot_idx, &pg_cascade::Interrupt::never())
         .ok()?;
+    // `Screen::screen_ball` refuses non-base `TopMode`, so active supplied roots use per-candidate `plain_over`.
+    if !matches!(
+        supplied_overlay_for(session, slot_idx, screen),
+        crate::screen::SuppliedOverlay::None
+    ) {
+        return None;
+    }
     Some(screen.ball_filter(word, edits, alphabet, bounds, budget))
 }
 
-/// Marks each NFD word in `words` that the ball filter proves unparsable; `None` if the screen cannot be read.
+/// Marks each NFD word in `words` that the ball filter proves unparsable; `None` if the screen cannot be read or supplied roots are active.
 pub(super) fn ball_excludes_words<'a>(
     session: &Session,
     slot_idx: usize,
@@ -87,6 +112,12 @@ pub(super) fn ball_excludes_words<'a>(
     let screen = session
         .screen_of(slot_idx, &pg_cascade::Interrupt::never())
         .ok()?;
+    if !matches!(
+        supplied_overlay_for(session, slot_idx, screen),
+        crate::screen::SuppliedOverlay::None
+    ) {
+        return None;
+    }
     Some(words.map(|w| screen.ball_excludes(ball, w)).collect())
 }
 
@@ -112,10 +143,13 @@ pub(super) fn screen_rejects_words<'a>(
     let Ok(screen) = session.screen_of(slot_idx, &pg_cascade::Interrupt::never()) else {
         return rejected;
     };
-    let ran = screen.run_plain(
+    let supplied = supplied_overlay_for(session, slot_idx, screen);
+    let ran = screen.plain_over(
         &entries,
+        &supplied,
         1,
         bounds.mem_bytes().map(|b| b as u64),
+        &pg_cascade::Interrupt::never(),
         |_| interrupted(),
         |row| {
             if row.outcome == Verdict::No {
@@ -182,5 +216,197 @@ mod tests {
         assert!(costs_more_than_it_saves(&with_subrules(
             MAX_SUBRULES_FOR_SEARCH + 1
         )));
+    }
+
+    #[test]
+    fn supplied_roots_keep_too_costly_precedence() {
+        for (count, expected) in [
+            (MAX_SUBRULES_FOR_SEARCH, ScreenState::Used),
+            (MAX_SUBRULES_FOR_SEARCH + 1, ScreenState::TooCostly),
+        ] {
+            let session =
+                Session::open_hc_xml(&xml_with_subrules(count), pg_parse::EngineConfig::cli())
+                    .expect("the fixture grammar opens");
+            session
+                .screen_of(0, &pg_cascade::Interrupt::never())
+                .expect("the screen builds");
+            let lexicon = session.lexicon().expect("grammar takes stems");
+            let sig = lexicon.catalog().signatures()[0].id.clone();
+            lexicon
+                .add(pg_lexicon::AddRequest {
+                    stem: "b".into(),
+                    gloss: String::new(),
+                    signatures: vec![sig],
+                    expected_revision: None,
+                })
+                .expect("stem adds");
+            assert_eq!(screen_state_of(&session, 0), expected, "{count} subrules");
+        }
+    }
+
+    #[test]
+    fn non_compounding_supplied_roots_use_supplied_top_and_skip_ball() {
+        let session =
+            Session::open_hc_xml(&xml_with_subrules(1), pg_parse::EngineConfig::cli()).unwrap();
+        session
+            .screen_of(0, &pg_cascade::Interrupt::never())
+            .unwrap();
+        let lexicon = session.lexicon().unwrap();
+        let sig = lexicon.catalog().signatures()[0].id.clone();
+        // `xml_with_subrules` rewrites `a -> b`, so official `a` surfaces as `b` and supplied `bb` stays distinct.
+        lexicon
+            .add(pg_lexicon::AddRequest {
+                stem: "bb".into(),
+                gloss: String::new(),
+                signatures: vec![sig],
+                expected_revision: None,
+            })
+            .unwrap();
+
+        assert_eq!(screen_state_of(&session, 0), ScreenState::Used);
+        let cancel = crate::CancelToken::new();
+        let bounds = Bounds::unbounded(&cancel);
+        assert!(ball_filter_for_words(
+            &session,
+            0,
+            "b",
+            1,
+            session.alphabet_of(0),
+            &bounds,
+            Duration::from_secs(5),
+        )
+        .is_none());
+        let candidates = ["b", "bb", "bbb"];
+        let rejected = screen_rejects_words(
+            &session,
+            0,
+            &bounds,
+            candidates.iter().copied(),
+            candidates.len(),
+            || false,
+        );
+        assert_eq!(rejected, vec![false, false, true]);
+    }
+
+    #[test]
+    fn compounding_non_head_supplied_root_falls_back_to_roots_supplied() {
+        const COMPOUND_XML: &str = include_str!(
+            "../../../pg-conformance-fixtures/tests/data/edge-cases/compound-first-member-after-optional-starts/grammar.xml"
+        );
+        let session = Session::open_hc_xml(
+            COMPOUND_XML,
+            pg_parse::EngineConfig::cli().with_guess(Some(false)),
+        )
+        .unwrap();
+        session
+            .screen_of(0, &pg_cascade::Interrupt::never())
+            .unwrap();
+        let lexicon = session.lexicon().unwrap();
+        let sigs = lexicon.catalog().signatures();
+        let with_mpr = sigs.iter().find(|s| !s.mpr.is_empty()).unwrap();
+        let without_mpr = sigs.iter().find(|s| s.mpr.is_empty()).unwrap();
+
+        let ask = |word: &str, max_edits: u64| {
+            let line = serde_json::json!({
+                "id": "s",
+                "op": "suggest",
+                "word": word,
+                "maxEdits": max_edits,
+            });
+            let response = crate::handle(
+                &session,
+                crate::Request::from_value(line).unwrap(),
+                &crate::CallCtx {
+                    cancel: &crate::CancelToken::new(),
+                    marks: None,
+                },
+            );
+            serde_json::to_value(response).unwrap()
+        };
+        let words = |answer: &serde_json::Value| -> Vec<String> {
+            answer["results"][0]["suggestions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["word"].as_str().unwrap().to_string())
+                .collect()
+        };
+
+        // A root without `mprOk` cannot be a compound non-head, so screening stays `Used` at edit 2.
+        lexicon
+            .add(pg_lexicon::AddRequest {
+                stem: "bat".into(),
+                gloss: String::new(),
+                signatures: vec![without_mpr.id.clone()],
+                expected_revision: None,
+            })
+            .unwrap();
+        assert_eq!(screen_state_of(&session, 0), ScreenState::Used);
+        let safe_supplied = ask("bbb", 2);
+        assert_eq!(safe_supplied["screen"], "used", "{safe_supplied}");
+        assert_eq!(safe_supplied["maxEditsApplied"], 2, "{safe_supplied}");
+        assert!(
+            words(&safe_supplied).iter().any(|w| w == "bat"),
+            "{safe_supplied}"
+        );
+        let safe_existing = ask("kpp", 2);
+        assert_eq!(safe_existing["screen"], "used", "{safe_existing}");
+        assert_eq!(safe_existing["maxEditsApplied"], 2, "{safe_existing}");
+        assert!(
+            words(&safe_existing).iter().any(|w| w == "kan"),
+            "{safe_existing}"
+        );
+        let cancel = crate::CancelToken::new();
+        let bounds = Bounds::unbounded(&cancel);
+        let probe = ["bat", "kanta", "ppppp"];
+        let rejected = screen_rejects_words(
+            &session,
+            0,
+            &bounds,
+            probe.iter().copied(),
+            probe.len(),
+            || false,
+        );
+        assert_eq!(rejected, vec![false, false, true]);
+
+        // Adding an `mprOk` root makes non-head compounding possible, so screening falls back safely.
+        let unsafe_id = lexicon
+            .add(pg_lexicon::AddRequest {
+                stem: "ban".into(),
+                gloss: String::new(),
+                signatures: vec![with_mpr.id.clone()],
+                expected_revision: None,
+            })
+            .unwrap()
+            .value
+            .id;
+        assert_eq!(screen_state_of(&session, 0), ScreenState::RootsSupplied);
+        let fallback_answer = ask("bantp", 2);
+        assert_eq!(
+            fallback_answer["screen"], "rootsSupplied",
+            "{fallback_answer}"
+        );
+        assert_eq!(fallback_answer["maxEditsApplied"], 1, "{fallback_answer}");
+        assert!(
+            words(&fallback_answer).iter().any(|w| w == "banta"),
+            "{fallback_answer}"
+        );
+        // Even if `screen_rejects_words` runs during fallback, it never emits a false `no`.
+        let fb_probe = ["banta", "bat", "ppppp"];
+        let fb_rejected = screen_rejects_words(
+            &session,
+            0,
+            &bounds,
+            fb_probe.iter().copied(),
+            fb_probe.len(),
+            || false,
+        );
+        assert_eq!(fb_rejected, vec![false, false, false]);
+
+        // Removing the `mprOk` root restores `SuppliedTop` screening.
+        let mut doc = lexicon.export_document();
+        doc.entries.retain(|e| e.id != unsafe_id);
+        lexicon.import_document(doc).unwrap();
+        assert_eq!(screen_state_of(&session, 0), ScreenState::Used);
     }
 }

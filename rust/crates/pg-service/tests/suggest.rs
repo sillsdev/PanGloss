@@ -293,7 +293,7 @@ fn without_a_screen_the_search_stops_at_edit_one_and_says_so() {
 }
 
 #[test]
-fn a_word_only_a_supplied_root_accepts_is_still_suggested_and_the_screen_stands_down() {
+fn a_word_only_a_supplied_root_accepts_keeps_edit_two_screening_active() {
     let session = session();
     let lexicon = session.lexicon().unwrap();
     let signature = lexicon.catalog().signatures()[0].id.clone();
@@ -305,10 +305,14 @@ fn a_word_only_a_supplied_root_accepts_is_still_suggested_and_the_screen_stands_
             expected_revision: None,
         })
         .unwrap();
-    let answer = ask(&session, json!({"word": "bodo"}));
-    assert_eq!(words(&answer), ["boda"], "{answer}");
-    assert_eq!(answer["screen"], "rootsSupplied", "{answer}");
-    assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
+    let edit1 = ask(&session, json!({"word": "bodo"}));
+    assert_eq!(words(&edit1), ["boda"], "{edit1}");
+    assert_eq!(edit1["screen"], "used", "{edit1}");
+    assert_eq!(edit1["maxEditsApplied"], 2, "{edit1}");
+    let edit2 = ask(&session, json!({"word": "bado", "maxEdits": 2}));
+    assert_eq!(words(&edit2), ["boda"], "{edit2}");
+    assert_eq!(edit2["screen"], "used", "{edit2}");
+    assert_eq!(edit2["maxEditsApplied"], 2, "{edit2}");
 }
 
 #[test]
