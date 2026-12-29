@@ -1,2 +1,0 @@
-- A grammar compiled from a FieldWorks project keeps the irregular English forms of its glosses in its lexicon catalog, from a table of Wikidata lexeme forms (CC0) with corrections of our own, for word translation to use (#1867)
-  - `grammarId` does not change with that table; a pack made before has no forms, and a word added at run time takes the spelling rules' forms
