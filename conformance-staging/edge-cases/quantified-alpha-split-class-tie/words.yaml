@@ -1,0 +1,49 @@
+# An alpha variable bound by an optional-segment environment, where analysis has restored a deleted
+# segment beside a written one. Every row is what the reference returns. See README.md.
+language: QuantifiedAlphaSplitClassTie
+inspired_by: ["synthetic vowel raising between consonants that agree in voice (not modeling any real language)"]
+sources:
+  - "sillsdev/PanGloss#1873"
+  - "src/SIL.Machine.Morphology.HermitCrab/PhonologicalRules/RewriteRuleSpec.cs"
+requires: [phonology]
+words:
+  - word: adub
+    note: >-
+      Synthesis of adob gives adub. Analysis restores an optional t after the d, the left environment binds the variable from that nearer voiceless t, and the voiced b on the right then disagrees.
+    expect_fail: true
+    exercises:
+      - "Alpha-variable phonological environments (VariableFeature/AlphaVariables)"
+  - word: atup
+    note: >-
+      The written and the restored consonant are both voiceless t, so either binding agrees with p.
+    parses:
+      - signature: "ATOP|atup"
+        rules: [prHarm]
+        exercises:
+          - "Alpha-variable phonological environments (VariableFeature/AlphaVariables)"
+  - word: adob
+    note: >-
+      Raising is obligatory between agreeing consonants.
+    expect_fail: true
+    exercises:
+      - "Alpha-variable phonological environments (VariableFeature/AlphaVariables)"
+  - word: atop
+    note: >-
+      Raising is obligatory between agreeing consonants.
+    expect_fail: true
+    exercises:
+      - "Alpha-variable phonological environments (VariableFeature/AlphaVariables)"
+  - word: adup
+    note: >-
+      The consonants disagree in voice, so nothing raises o.
+    expect_fail: true
+    exercises:
+      - "Alpha-variable phonological environments (VariableFeature/AlphaVariables)"
+  - word: ada
+    note: >-
+      The written t of adta is deleted after d.
+    parses:
+      - signature: "ADTA|ada"
+        rules: [prDrop]
+        exercises:
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"

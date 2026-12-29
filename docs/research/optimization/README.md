@@ -1038,11 +1038,11 @@ Not a dead end, listed so nobody re-proposes it: shape graph, shape and feature-
 - **Mechanism:** one nondeterministic arc (`ArcInput::AnyOf`) and one binding-walk node (`AgreementNode::AnyOf`) accept a segment that satisfies any of the rows. The determinized automata still get one branch per row.
 - **Where in PanGloss:** `pg-fst` (`compile.rs`, `nfa.rs`, `fst.rs`), `pg-rules` (`bridge.rs`, `rewrite/agreement.rs`). C#: `SegmentNaturalClass.cs` builds one feature structure for the class, so there is nothing to change upstream.
 - **Expected gain:** measured, Turkish grammar with characters added to push its table past 63: steps 4,935,667 to 3,738,543 on 481 words (3,478,969 unsplit); instructions 388.5 M to 343.3 M on 60 words (308.4 M unsplit). Gate grammars: Amharic steps -2.3%, six others unchanged.
-- **Parity risk:** the rows share feature lanes, variables and commands, so the second branch only repeated instances. The binding walk now tries positions before rows, so two readings that tie can bind an alpha variable differently from the old alternation.
+- **Parity risk:** the rows share feature lanes, variables and commands, so the second branch only repeated instances. The code binds ties in the order of an unsplit class. One synthetic word reads differently, `adub` in `conformance-staging/edge-cases/quantified-alpha-split-class-tie`: the old alternation bound an alpha variable from the farther consonant and gave a reading C# HermitCrab does not give.
 - **Memo/cache?** no.
 - **Prior art:** C# HermitCrab's one constraint per natural class.
 - **Issues:** sillsdev/PanGloss#1873, #1842.
-- **Next step:** C# verdict on the tie case; then whether the determinized affix automata can take the same single test.
+- **Next step:** whether the determinized affix automata can take the same single test.
 
 ## multi-msa-pair-gate
 - **Status:** landed (PR #587, closes #584). Every-grammar sweep at head 84ef49237 against main 36dbfff2e: 369 grammars, 450,277 of 450,277 words IDENTICAL under `--multiset`, plus a lowered work-cap pass over 13 lists with all 9,172 capped words' partial signatures equal.
