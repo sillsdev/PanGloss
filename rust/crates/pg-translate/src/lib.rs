@@ -6,9 +6,9 @@ mod lexicon;
 mod matching;
 mod readings;
 
-pub use lexicon::{IndexSize, LexEntry, Lexicon, Sense, Unavailable};
+pub use lexicon::{IndexSize, Lexicon, Unavailable};
 pub use readings::{
-    translate, NotSaid, Reading, Source, Translation, Uncertain, Why, MAX_READINGS,
+    translate, DropReason, Dropped, Marks, NotSaid, Reading, Source, Translation, Uncertain, Why,
 };
 
 /// What a piece does in its word.
@@ -17,6 +17,13 @@ pub enum Kind {
     Stem,
     Derivational,
     Inflectional,
+}
+
+/// Where an affix is written: which of two neighbouring stems it belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Position {
+    Prefix,
+    Suffix,
 }
 
 /// One morpheme of one analysis.
@@ -28,11 +35,18 @@ pub struct Piece {
     /// The irregular-form type of a variant.
     pub infl_type: Option<String>,
     pub kind: Kind,
+    /// For an affix, the side of its stem it is written on, when known.
+    pub position: Option<Position>,
     /// Position in the word, in written order.
     pub place: usize,
     /// The words the literal reading prints for this piece instead of the lexicon's, for an irregular form.
     pub gloss: Option<String>,
 }
+
+#[cfg(test)]
+use lexicon::{LexEntry, Sense};
+#[cfg(test)]
+use readings::MAX_READINGS;
 
 #[cfg(test)]
 mod project_tests;

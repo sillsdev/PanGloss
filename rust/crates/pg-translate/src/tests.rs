@@ -49,20 +49,26 @@ fn lexicon(more: Vec<(String, LexEntry)>) -> Lexicon {
     Lexicon::new(entries)
 }
 
-/// Pieces in written order: `=x` a stem, `+x` a derivational affix, `-x` an inflectional one.
+/// Pieces as written: `=x` stem, `-x` inflection, `>x` prefix, `<x` suffix, `+x` position unsaid.
 fn word(written: &[&str]) -> Vec<Piece> {
     written
         .iter()
         .enumerate()
         .map(|(place, piece)| {
             let (mark, id) = piece.split_at(1);
+            let position = match mark {
+                ">" => Some(Position::Prefix),
+                "<" => Some(Position::Suffix),
+                _ => None,
+            };
             Piece {
+                position,
                 entry: id.to_string(),
                 msa: format!("m{id}"),
                 infl_type: None,
                 kind: match mark {
                     "=" => Kind::Stem,
-                    "+" => Kind::Derivational,
+                    "+" | ">" | "<" => Kind::Derivational,
                     _ => Kind::Inflectional,
                 },
                 place,
@@ -82,6 +88,13 @@ fn texts(readings: &[Reading]) -> Vec<&str> {
 
 fn unsaid(reading: &Reading) -> Vec<usize> {
     reading.not_said.iter().map(|n| n.piece).collect()
+}
+
+fn repeated(piece: usize) -> Dropped {
+    Dropped {
+        piece,
+        why: DropReason::Repeated,
+    }
 }
 
 #[test]
@@ -209,14 +222,8 @@ fn the_same_affix_twice_in_a_row_counts_once() {
     let lexicon = lexicon(vec![entry("x", &["make cry"], &[&["cry", "caus"]])]);
     let readings = read(&lexicon, &["=cry", "+caus", "+caus"]);
     assert_eq!(texts(&readings), ["make cry"]);
-    assert_eq!(
-        readings[0].not_said,
-        [NotSaid {
-            piece: 2,
-            why: Why::Repeat
-        }]
-    );
-    assert!(readings[0].uncertain.is_empty());
+    assert_eq!(readings[0].dropped, [repeated(2)]);
+    assert!(readings[0].uncertain.is_empty() && readings[0].not_said.is_empty());
 }
 
 #[test]
@@ -323,4 +330,161 @@ fn the_same_stem_twice_is_two_pieces() {
     assert_eq!(texts(&once), ["hit"]);
     let plain = read(&self::lexicon(vec![]), &["=hit", "=hit"]);
     assert_eq!(texts(&plain), ["hit-hit"]);
+}
+
+#[test]
+fn an_entry_linked_to_one_stem_alone_never_replaces_it() {
+    let lexicon = lexicon(vec![entry("x", &["hit-list"], &[&["hit"]])]);
+    let bare = read(&lexicon, &["=hit"]);
+    assert_eq!(texts(&bare), ["hit"]);
+    assert!(bare[0].uncertain.is_empty());
+    assert_eq!(texts(&read(&lexicon, &["=hit", "+recp"])), ["hit-RECP"]);
+}
+
+#[test]
+fn the_entry_that_names_a_doubled_affix_beats_the_one_that_names_it_once() {
+    let lexicon = lexicon(vec![
+        entry("a", &["make cry"], &[&["cry", "caus"]]),
+        entry("b", &["force"], &[&["cry", "caus", "caus"]]),
+    ]);
+    let readings = read(&lexicon, &["=cry", "+caus", "+caus"]);
+    assert_eq!(texts(&readings), ["force"]);
+    assert!(readings[0].uncertain.is_empty() && readings[0].dropped.is_empty());
+}
+
+#[test]
+fn one_row_keeps_apart_what_its_analyses_leave_out() {
+    let lexicon = lexicon(vec![entry("x", &["fight"], &[&["hit", "recp"]])]);
+    let analyses = [word(&["=hit", "+recp", "-past"]), word(&["=hit", "+recp"])];
+    let readings = translate(&lexicon, &analyses).readings;
+    let row = &readings[0];
+    assert_eq!(row.analyses, [0, 1]);
+    assert!(row.uncertain.is_empty() && row.not_said.is_empty());
+    let gap = Marks {
+        analysis: 0,
+        uncertain: vec![Uncertain::NotSaid],
+        not_said: vec![NotSaid {
+            piece: 2,
+            why: Why::NotComposed,
+        }],
+        dropped: vec![],
+    };
+    let none = Marks {
+        analysis: 1,
+        uncertain: vec![],
+        not_said: vec![],
+        dropped: vec![],
+    };
+    assert_eq!(row.per_analysis, [gap, none]);
+}
+
+#[test]
+fn a_row_states_the_marks_that_all_its_analyses_share() {
+    let lexicon = lexicon(vec![entry("x", &["fight"], &[&["hit", "recp"]])]);
+    let analyses = [
+        word(&["=hit", "+recp", "-past"]),
+        word(&["=hit", "+recp", "-pl"]),
+    ];
+    let readings = translate(&lexicon, &analyses).readings;
+    assert_eq!(unsaid(&readings[0]), [2]);
+    assert!(readings[0].per_analysis.is_empty());
+}
+
+#[test]
+fn a_listed_inflectional_affix_does_not_pass_over_a_derivational_one() {
+    let lexicon = lexicon(vec![
+        entry("e", &["planks"], &[&["hit", "pl"]]),
+        entry("f", &["fight"], &[&["hit", "recp"]]),
+    ]);
+    assert_eq!(texts(&read(&lexicon, &["=hit", "+recp", "-pl"])), ["fight"]);
+}
+
+#[test]
+fn prefixes_apply_outward_from_the_stem() {
+    let good = lexicon(vec![entry("x", &["yes"], &[&["hit", "caus", "recp"]])]);
+    assert_eq!(texts(&read(&good, &[">recp", ">caus", "=hit"])), ["yes"]);
+    let bad = lexicon(vec![entry("x", &["no"], &[&["hit", "recp", "caus"]])]);
+    let readings = read(&bad, &[">recp", ">caus", "=hit"]);
+    assert_eq!(readings[0].source, Source::Literal);
+}
+
+#[test]
+fn a_prefix_between_two_stems_belongs_to_the_second() {
+    let lexicon = lexicon(vec![
+        entry("good", &["good"], &[&["cry", "caus"]]),
+        entry("bad", &["bad"], &[&["cry", "recp"]]),
+    ]);
+    let readings = read(&lexicon, &["=hit", ">recp", ">caus", "=cry"]);
+    assert_eq!(texts(&readings), ["good"]);
+    assert_eq!(unsaid(&readings[0]), [0, 1]);
+}
+
+#[test]
+fn the_same_affix_on_two_stems_is_not_a_repeat() {
+    let lexicon = lexicon(vec![entry("x", &["make hit"], &[&["hit", "caus"]])]);
+    let readings = read(&lexicon, &["=hit", "<caus", "=cry", "<caus"]);
+    assert!(readings[0].dropped.is_empty());
+    assert_eq!(unsaid(&readings[0]), [2, 3]);
+}
+
+#[test]
+fn an_entry_cannot_take_the_affix_of_a_stem_it_does_not_name() {
+    let lexicon = lexicon(vec![entry("x", &["no"], &[&["hit", "caus"]])]);
+    let readings = read(&lexicon, &["=hit", "=cry", "<caus"]);
+    assert_eq!(readings[0].source, Source::Literal);
+}
+
+#[test]
+fn a_compound_entry_does_not_pass_over_an_affix_between_its_stems() {
+    let without = lexicon(vec![entry("x", &["outcry"], &[&["hit", "cry"]])]);
+    let readings = read(&without, &["=hit", "<caus", "=cry"]);
+    assert_eq!(readings[0].source, Source::Literal);
+    let with = lexicon(vec![entry("x", &["outcry"], &[&["hit", "caus", "cry"]])]);
+    let readings = read(&with, &["=hit", "<caus", "=cry"]);
+    assert_eq!(texts(&readings), ["outcry"]);
+}
+
+#[test]
+fn an_affix_between_stems_with_no_stated_position_matches_no_entry() {
+    let lexicon = lexicon(vec![
+        entry("x", &["outcry"], &[&["hit", "cry"]]),
+        entry("y", &["no"], &[&["hit", "caus"]]),
+    ]);
+    let readings = read(&lexicon, &["=hit", "+caus", "=cry"]);
+    assert_eq!(texts(&readings), ["hit-CAUS-cry"]);
+    assert_eq!(
+        readings[0].uncertain,
+        [Uncertain::Literal, Uncertain::AffixOrder]
+    );
+}
+
+#[test]
+fn entries_that_link_themselves_or_each_other_are_no_entry_for_a_word() {
+    let lexicon = lexicon(vec![
+        entry("own", &["own"], &[&["own"], &["own", "recp"]]),
+        entry("a", &["a"], &[&["b"]]),
+        entry("b", &["b"], &[&["a"]]),
+    ]);
+    assert_eq!(texts(&read(&lexicon, &["=own", "+recp"])), ["own"]);
+    assert_eq!(texts(&read(&lexicon, &["=a"])), ["a"]);
+}
+
+#[test]
+fn a_link_listed_twice_does_not_double_the_work_at_each_step() {
+    let affixes: Vec<String> = (0..6).map(|n| format!("x{n}")).collect();
+    let mut more: Vec<(String, LexEntry)> = affixes.iter().map(|a| entry(a, &["X"], &[])).collect();
+    let mut under = "hit".to_string();
+    for (n, affix) in affixes.iter().enumerate() {
+        let link: &[&str] = &[&under, affix];
+        let id = format!("d{n}");
+        more.push(entry(&id, &["d"], &[link, link]));
+        under = id;
+    }
+    let lexicon = lexicon(more);
+    let mut written = vec!["=hit".to_string()];
+    written.extend(affixes.iter().map(|a| format!("+{a}")));
+    let written: Vec<&str> = written.iter().map(String::as_str).collect();
+    let pieces = word(&written);
+    let word = crate::matching::Word::new(&lexicon, &pieces);
+    assert_eq!(crate::matching::covers(&lexicon, &word).len(), 1);
 }

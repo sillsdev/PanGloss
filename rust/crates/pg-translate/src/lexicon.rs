@@ -22,7 +22,7 @@ impl Unavailable {
 
 /// One sense of an entry, with its English gloss.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Sense {
+pub(crate) struct Sense {
     pub id: String,
     pub msa: Option<String>,
     pub gloss: String,
@@ -30,7 +30,7 @@ pub struct Sense {
 
 /// One entry as word translation reads it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LexEntry {
+pub(crate) struct LexEntry {
     pub msas: Vec<String>,
     pub senses: Vec<Sense>,
     /// Per complex-form link, its component ids in order; each names an entry or a sense.
@@ -115,7 +115,7 @@ impl Lexicon {
     }
 
     /// Entries in id order make the index, and so every result, the same on each run.
-    pub fn new(entries: BTreeMap<String, LexEntry>) -> Self {
+    pub(crate) fn new(entries: BTreeMap<String, LexEntry>) -> Self {
         let sense_owner: HashMap<&str, (&str, Option<&str>)> = entries
             .iter()
             .flat_map(|(id, entry)| {

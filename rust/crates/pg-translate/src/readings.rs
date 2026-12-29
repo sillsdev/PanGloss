@@ -1,13 +1,13 @@
-//! The readings of a word: the two sources of slice 1, one row per text, best first.
+//! The readings of a word, one row per text, best first.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::lexicon::{Lexicon, Sense};
 use crate::matching::{covers, Cover, Word};
 use crate::{Kind, Piece};
 
 /// The most rows one word gets.
-pub const MAX_READINGS: usize = 32;
+pub(crate) const MAX_READINGS: usize = 32;
 
 /// Where a reading's text comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,10 +31,8 @@ pub enum Uncertain {
 /// Why a piece is not in the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Why {
-    /// No entry covers it, and nothing composes it yet.
+    /// No entry covers it, and it is not composed with the rest.
     NotComposed,
-    /// The same affix twice in a row counts once.
-    Repeat,
     NoGloss,
 }
 
@@ -45,6 +43,29 @@ pub struct NotSaid {
     pub why: Why,
 }
 
+/// Why a piece was left out on purpose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DropReason {
+    /// The same affix directly after itself counts once.
+    Repeated,
+}
+
+/// A piece left out on purpose, named by its place in the word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Dropped {
+    pub piece: usize,
+    pub why: DropReason,
+}
+
+/// What one analysis leaves in doubt or out of a row's text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Marks {
+    pub analysis: usize,
+    pub uncertain: Vec<Uncertain>,
+    pub not_said: Vec<NotSaid>,
+    pub dropped: Vec<Dropped>,
+}
+
 /// One row: a text and where it comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reading {
@@ -52,8 +73,13 @@ pub struct Reading {
     pub source: Source,
     pub analyses: Vec<usize>,
     pub senses: Vec<String>,
+    /// The row's doubt; empty when one analysis leaves none.
     pub uncertain: Vec<Uncertain>,
+    /// Holds for every analysis of the row, as `dropped` does; empty when they differ.
     pub not_said: Vec<NotSaid>,
+    pub dropped: Vec<Dropped>,
+    /// Each analysis's marks, only when they differ.
+    pub per_analysis: Vec<Marks>,
 }
 
 /// The rows of one word.
@@ -63,56 +89,89 @@ pub struct Translation {
     pub truncated: bool,
 }
 
-/// Fewest units left, then entry order, sense order and the order of the analyses.
+/// Fewest units, entry order (which is entry id order: the catalog keeps no other), sense, analysis.
 type Rank = (usize, String, usize, usize);
+
+/// One way to one text.
+struct Way {
+    text: String,
+    source: Source,
+    senses: Vec<String>,
+    marks: Marks,
+}
 
 /// The readings of one word, given the pieces of each of its analyses.
 pub fn translate(lexicon: &Lexicon, analyses: &[Vec<Piece>]) -> Translation {
-    let mut rows: Vec<(Rank, Reading)> = Vec::new();
+    let mut ways: Vec<(Rank, Way)> = Vec::new();
     for (analysis, pieces) in analyses.iter().enumerate() {
         let word = Word::new(lexicon, pieces);
         for cover in covers(lexicon, &word) {
-            read(lexicon, &word, &cover, analysis, &mut rows);
+            read(lexicon, &word, &cover, analysis, &mut ways);
         }
     }
-    rows.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut readings: Vec<Reading> = Vec::new();
-    for (_, row) in rows {
-        match readings.iter_mut().find(|r| r.text == row.text) {
-            Some(same) => merge(same, row),
-            None => readings.push(row),
+    ways.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut rows: Vec<Vec<Way>> = Vec::new();
+    for (_, way) in ways {
+        match rows.iter_mut().find(|row| row[0].text == way.text) {
+            Some(row) => row.push(way),
+            None => rows.push(vec![way]),
         }
     }
-    let truncated = readings.len() > MAX_READINGS;
-    readings.truncate(MAX_READINGS);
+    let truncated = rows.len() > MAX_READINGS;
     Translation {
-        readings,
+        readings: rows.into_iter().take(MAX_READINGS).map(row).collect(),
         truncated,
     }
 }
 
-/// A text is in doubt only when every way to it is.
-fn merge(row: &mut Reading, other: Reading) {
-    fn union<T: Ord + Copy>(into: &mut Vec<T>, from: &[T]) {
-        let all: BTreeSet<T> = into.iter().chain(from).copied().collect();
-        *into = all.into_iter().collect();
-    }
-    if other.uncertain.is_empty() {
-        row.uncertain.clear();
-    } else if !row.uncertain.is_empty() {
-        union(&mut row.uncertain, &other.uncertain);
-    }
-    union(&mut row.not_said, &other.not_said);
-    for analysis in other.analyses {
-        if !row.analyses.contains(&analysis) {
-            row.analyses.push(analysis);
+/// The ways to one text as a row; `ways` is not empty and is in rank order.
+fn row(ways: Vec<Way>) -> Reading {
+    // Of the ways of one analysis, the one with the least doubt speaks for it.
+    let mut marks: BTreeMap<usize, Marks> = BTreeMap::new();
+    let doubt = |m: &Marks| (m.uncertain.len(), m.not_said.len());
+    let mut senses: Vec<String> = Vec::new();
+    for way in &ways {
+        for sense in &way.senses {
+            if !senses.contains(sense) {
+                senses.push(sense.clone());
+            }
+        }
+        let held = marks
+            .entry(way.marks.analysis)
+            .or_insert_with(|| way.marks.clone());
+        if doubt(&way.marks) < doubt(held) {
+            *held = way.marks.clone();
         }
     }
-    row.analyses.sort_unstable();
-    for sense in other.senses {
-        if !row.senses.contains(&sense) {
-            row.senses.push(sense);
-        }
+    let analyses: Vec<usize> = marks.keys().copied().collect();
+    let marks: Vec<Marks> = marks.into_values().collect();
+    let same = marks.windows(2).all(|w| {
+        (&w[0].uncertain, &w[0].not_said, &w[0].dropped)
+            == (&w[1].uncertain, &w[1].not_said, &w[1].dropped)
+    });
+    let (uncertain, not_said, dropped, per_analysis) = if same {
+        let shared = marks[0].clone();
+        (
+            shared.uncertain,
+            shared.not_said,
+            shared.dropped,
+            Vec::new(),
+        )
+    } else if marks.iter().any(|m| m.uncertain.is_empty()) {
+        (Vec::new(), Vec::new(), Vec::new(), marks)
+    } else {
+        let all: BTreeSet<Uncertain> = marks.iter().flat_map(|m| m.uncertain.clone()).collect();
+        (all.into_iter().collect(), Vec::new(), Vec::new(), marks)
+    };
+    Reading {
+        text: ways[0].text.clone(),
+        source: ways[0].source,
+        analyses,
+        senses,
+        uncertain,
+        not_said,
+        dropped,
+        per_analysis,
     }
 }
 
@@ -121,14 +180,14 @@ fn read(
     word: &Word,
     cover: &Cover,
     analysis: usize,
-    rows: &mut Vec<(Rank, Reading)>,
+    ways: &mut Vec<(Rank, Way)>,
 ) {
     let pieces = word.pieces;
     let mut doubts = BTreeSet::new();
     if cover.tie {
         doubts.insert(Uncertain::Tie);
     }
-    if word.has_derivations_on_both_sides() && !cover.spans_both_sides {
+    if word.order_in_doubt(cover) {
         doubts.insert(Uncertain::AffixOrder);
     }
     let bare = pieces.len() == 1 && pieces[0].kind == Kind::Stem && pieces[0].infl_type.is_none();
@@ -142,37 +201,40 @@ fn read(
     });
     if let Some((entry, msa)) = core {
         let repeats: BTreeSet<usize> = word.repeats().collect();
-        let mut not_said = Vec::new();
+        let (mut not_said, mut dropped) = (Vec::new(), Vec::new());
         for (i, piece) in pieces.iter().enumerate() {
             let covered = cover.covered.contains(&i);
             if covered && piece.infl_type.is_some() {
                 doubts.insert(Uncertain::IrregularForm);
             }
-            let why = if repeats.contains(&i) {
-                Why::Repeat
-            } else if covered || bare {
-                continue;
-            } else {
+            if cover.dropped.contains(&i) || (!covered && repeats.contains(&i)) {
+                dropped.push(Dropped {
+                    piece: piece.place,
+                    why: DropReason::Repeated,
+                });
+            } else if !covered && !bare {
                 doubts.insert(Uncertain::NotSaid);
-                Why::NotComposed
-            };
-            not_said.push(NotSaid {
-                piece: piece.place,
-                why,
-            });
+                not_said.push(NotSaid {
+                    piece: piece.place,
+                    why: Why::NotComposed,
+                });
+            }
         }
         let units = 1 + pieces.len().saturating_sub(cover.covered.len().max(1));
         let senses = lexicon.senses(entry, msa);
         for (at, sense) in senses.iter().enumerate() {
-            rows.push((
+            ways.push((
                 (units, entry.to_string(), at, analysis),
-                Reading {
+                Way {
                     text: sense.gloss.clone(),
                     source: Source::Entry,
-                    analyses: vec![analysis],
                     senses: vec![sense.id.clone()],
-                    uncertain: doubts.iter().copied().collect(),
-                    not_said: not_said.clone(),
+                    marks: Marks {
+                        analysis,
+                        uncertain: doubts.iter().copied().collect(),
+                        not_said: not_said.clone(),
+                        dropped: dropped.clone(),
+                    },
                 },
             ));
         }
@@ -180,7 +242,7 @@ fn read(
             return;
         }
     }
-    literal(lexicon, word, doubts, analysis, rows);
+    literal(lexicon, word, doubts, analysis, ways);
 }
 
 /// One row per sense of the first stem; every other piece takes its first sense.
@@ -189,7 +251,7 @@ fn literal(
     word: &Word,
     mut doubts: BTreeSet<Uncertain>,
     analysis: usize,
-    rows: &mut Vec<(Rank, Reading)>,
+    ways: &mut Vec<(Rank, Way)>,
 ) {
     doubts.insert(Uncertain::Literal);
     let mut order: Vec<&Piece> = word.pieces.iter().collect();
@@ -236,15 +298,18 @@ fn literal(
                 }
             }
         }
-        rows.push((
+        ways.push((
             (order.len(), head_entry.to_string(), at, analysis),
-            Reading {
+            Way {
                 text: texts.join("-"),
                 source: Source::Literal,
-                analyses: vec![analysis],
                 senses,
-                uncertain: doubts.iter().copied().collect(),
-                not_said,
+                marks: Marks {
+                    analysis,
+                    uncertain: doubts.iter().copied().collect(),
+                    not_said,
+                    dropped: Vec::new(),
+                },
             },
         ));
     }

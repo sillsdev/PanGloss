@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use pg_grammar::compile::test_support::compile_grammar;
-use pg_grammar_model::catalog::{CatalogLexicon, CatalogMsaKind};
+use pg_grammar_model::catalog::{label_for_morph_type, CatalogLexicon, CatalogMsaKind};
 
 use super::*;
 
@@ -48,6 +48,11 @@ impl Example {
                         CatalogMsaKind::Stem => Kind::Stem,
                         CatalogMsaKind::Inflectional => Kind::Inflectional,
                         CatalogMsaKind::Derivational | CatalogMsaKind::Affix => Kind::Derivational,
+                    },
+                    position: match label_for_morph_type(entry.morph_type) {
+                        "prefix" | "prefixing interfix" => Some(Position::Prefix),
+                        "suffix" | "suffixing interfix" => Some(Position::Suffix),
+                        _ => None,
                     },
                     place,
                     gloss: None,
