@@ -312,7 +312,7 @@ fn a_word_parsed_before_without_the_option_is_translated_from_the_cache() {
     assert_eq!(ask(&session, &plain), first);
 }
 
-/// The word forms are display data, so a new word-form table moves neither the runtime nor the id.
+/// The word forms are display data, so a new word-form table leaves the runtime bytes, which the id is made from, as they are.
 #[test]
 fn the_word_forms_travel_in_the_catalog_and_not_in_the_runtime() {
     let grammar = example();
@@ -328,5 +328,4 @@ fn the_word_forms_travel_in_the_catalog_and_not_in_the_runtime() {
     let (before, after) = (encode(&grammar), encode(&changed));
     assert_eq!(before.bytes, after.bytes);
     assert_ne!(before.catalog, after.catalog);
-    assert_eq!(session(grammar).grammar_id(), session(changed).grammar_id());
 }

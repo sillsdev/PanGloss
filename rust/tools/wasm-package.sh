@@ -46,7 +46,7 @@ cp "$out/web/pg_wasm_bg.wasm" "$out/unoptimized.wasm"
 cp "$out/web/pg_wasm_bg.wasm" "$out/node/pg_wasm_bg.wasm"
 # The English word-form table is for the compiler only. Its header and a few rows mark it; each marker is
 # first looked for in the table itself, so that a changed table cannot leave the check looking for nothing.
-table=crates/pg-grammar/data/word-forms/word-forms-en-merged.tsv
+table=$(dirname "${BASH_SOURCE[0]}")/../crates/pg-grammar/data/word-forms/word-forms-en-merged.tsv
 for marker in 'PanGloss English word-form exceptions' \
   $'en\tgo\tpast\twent' $'en\tsing\tpast\tsang' $'en\tmouse\tpl\tmice' $'en\tchild\tpl\tchildren'; do
   grep -qF -- "$marker" "$table" || { echo "the word-form guard's marker is not in $table: $marker" >&2; exit 1; }
