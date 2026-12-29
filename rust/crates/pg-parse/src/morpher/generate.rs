@@ -2,6 +2,7 @@
 
 use super::options::{ParseOptions, ParseRun};
 use super::*;
+use pg_featstruct::FsId;
 use pg_grammar_model::chardef::CharDefTable;
 
 /// How a generation seed takes its morphemes.
