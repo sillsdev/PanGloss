@@ -1,6 +1,4 @@
-//! The condition a whole grammar must meet before a deletion is undone in fewer places: the shapes for which every reading found without the restriction is still found with it.
-//!
-//! Undoing a rule of the three kinds below only adds to what a shape accepts, or changes one sound that the rest of the rule does not depend on. Affixes and compounds need no condition here: a candidate they leave is dropped only when one that stays covers it (`morph::duplicates`).
+//! Whole-grammar rule condition for the deletion tail filter: only shapes whose unapplication adds to what a shape accepts or leaves one independent sound pass.
 use super::deletion_tail::TailOff;
 use super::mut_shape::segment_class_members;
 use crate::cache::owning_table_for_prule;

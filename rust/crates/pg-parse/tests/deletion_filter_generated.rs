@@ -1,6 +1,4 @@
-//! Invented grammars, made from a number, that let the deletion filter act: with it every reading found without it is still found, as often. Contexts are read off a word the grammar can build, and few letters are used, so places where rules apply touch often.
-//!
-//! Made: rules of the three kinds that let the filter act, several in a row; prefixes, suffixes and circumfixes with one or two allomorphs and their environments; templates with optional and required slots; compounds with the head first, last or both; one or two strata; deletion reapplications 0 and 1. Not made: parts of speech beyond one, realizational affixes, partial morphemes, co-occurrence rules, affixes that repeat an environment without end, affixed second members of compounds, roots supplied from outside. Infixes, repeated and changed bases are made only to see that the filter stays off: it does not follow them.
+//! Seeded grammars inside the deletion filter's condition (and outside variants to check refusal), verifying every reading without the filter is still found with it.
 use pg_grammar_model::model::{Grammar, LexEntryId, MRuleId, MorphRuleDef};
 use pg_parse::engine_config::{EngineConfig, EngineSwitches};
 use pg_parse::morpher::GenMorpheme;
