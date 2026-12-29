@@ -282,6 +282,7 @@ fn authored_morph_keeps_lexeme_headword_when_citation_is_absent() {
             supplied_entry: None,
             overrides_entry: None,
         },
+        None,
     );
     assert_eq!(morph["headword"]["text"], expected);
     assert_eq!(morph["headword"]["sourceId"], form_id);
@@ -977,4 +978,308 @@ fn render_indexes_keep_first_match_on_duplicates() {
     }
     assert_eq!(ctx.sense_by_msa[msa.as_str()].guid, "s-first");
     assert_eq!(ctx.sense_by_msa.len(), 1);
+}
+
+fn sample_snapshot() -> pg_snapshot::Snapshot {
+    serde_json::from_str(include_str!(
+        "../../../../../docs/formats/examples/trace-details-v2-sample.snapshot.json"
+    ))
+    .unwrap()
+}
+
+fn multi_slot_snapshot(two_templates: bool) -> (pg_snapshot::Snapshot, String, String) {
+    let mut snapshot = sample_snapshot();
+    let slot_first = "00000000-0000-0000-0000-00000000010c".to_string();
+    let slot_second = "00000000-0000-0000-0000-000000000102".to_string();
+    let pos = &mut snapshot.morphology.parts_of_speech[0];
+    pos.affix_slots.insert(
+        0,
+        pg_snapshot::AffixSlot {
+            guid: slot_first.clone(),
+            name: "First".into(),
+            optional: true,
+        },
+    );
+    if two_templates {
+        pos.affix_templates[0].suffix_slots = vec![slot_first.clone()];
+        pos.affix_templates.push(pg_snapshot::AffixTemplate {
+            guid: "00000000-0000-0000-0000-00000000010d".into(),
+            name: "NounTemplateSecond".into(),
+            disabled: false,
+            prefix_slots: Vec::new(),
+            suffix_slots: vec![slot_second.clone()],
+            is_final: true,
+        });
+    }
+    let msa = &mut snapshot.lexicon.entries[1].msas[0];
+    let pg_snapshot::Msa::Inflectional { slots, .. } = msa else {
+        panic!("expected inflectional MSA");
+    };
+    *slots = vec![slot_first.clone(), slot_second.clone()];
+    (snapshot, slot_first, slot_second)
+}
+
+#[test]
+fn single_slot_msa_falls_back_to_sole_slot_without_assignment() {
+    let snapshot = sample_snapshot();
+    let affix = &snapshot.lexicon.entries[1];
+    let form_id = affix.allomorphs[0].guid.clone();
+    let msa_id = affix.msas[0].guid().to_string();
+    let trace_snapshot = super::TraceSnapshot::from(snapshot);
+    let morph = super::rich_morph(
+        &super::RichCtx::new(Some(&trace_snapshot)),
+        &pg_parse::ParseMorph {
+            form: Some(form_id),
+            msa: Some(msa_id),
+            infl_type: None,
+            guessed_string: None,
+            supplied_entry: None,
+            overrides_entry: None,
+        },
+        None,
+    );
+    assert_eq!(morph["slot"]["id"], "00000000-0000-0000-0000-000000000102");
+    assert_eq!(
+        morph["msa"]["slot"]["id"],
+        "00000000-0000-0000-0000-000000000102"
+    );
+    assert_eq!(morph["msa"]["slots"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn multi_slot_msa_without_assignment_reports_null_slot_and_keeps_all_slots() {
+    let (snapshot, slot_first, slot_second) = multi_slot_snapshot(false);
+    let affix = &snapshot.lexicon.entries[1];
+    let form_id = affix.allomorphs[0].guid.clone();
+    let msa_id = affix.msas[0].guid().to_string();
+    let trace_snapshot = super::TraceSnapshot::from(snapshot);
+    let morph = super::rich_morph(
+        &super::RichCtx::new(Some(&trace_snapshot)),
+        &pg_parse::ParseMorph {
+            form: Some(form_id),
+            msa: Some(msa_id),
+            infl_type: None,
+            guessed_string: None,
+            supplied_entry: None,
+            overrides_entry: None,
+        },
+        None,
+    );
+    assert!(morph["slot"].is_null());
+    assert!(morph["msa"]["slot"].is_null());
+    let slots = morph["msa"]["slots"].as_array().unwrap();
+    assert_eq!(slots.len(), 2);
+    assert_eq!(slots[0]["id"], slot_first);
+    assert_eq!(slots[1]["id"], slot_second);
+}
+
+#[test]
+fn multi_slot_affix_reports_filled_slot_even_when_not_first() {
+    let (snapshot, slot_first, slot_second) = multi_slot_snapshot(false);
+    let metadata = super::metadata_from_snapshot(snapshot.clone(), "snapshot");
+    let (grammar, _) = compile_grammar(&snapshot).unwrap();
+    let grammar = std::sync::Arc::new(grammar);
+    let sink = pg_rules::trace::TreeTraceSink::with_failure_context();
+    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
+    let opts = pg_parse::ParseOptions::default().with_rules_fired(true);
+    let (outcome, reports) =
+        morpher.parse_word_run("kumata", &opts, &pg_parse::ParseRun::default().trace(&sink));
+    assert_eq!(outcome.analyses.len(), 1);
+    let with_rules: serde_json::Value = serde_json::from_str(
+        &super::render_with_details(
+            &grammar,
+            &sink,
+            sink.root(),
+            "kumata",
+            &outcome,
+            &[],
+            Duration::ZERO,
+            &metadata,
+            None,
+            true,
+            Some(&reports.rules_fired),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let analysis = &with_rules["result"]["analyses"][0];
+    for key in ["morphs", "morphOccurrences"] {
+        let affix = &analysis[key][1];
+        assert_eq!(affix["slot"]["id"], slot_second, "{key}");
+        assert_eq!(affix["msa"]["slot"]["id"], slot_second, "{key}");
+        let slots = affix["msa"]["slots"].as_array().unwrap();
+        assert_eq!(slots[0]["id"], slot_first, "{key}");
+        assert_eq!(slots[1]["id"], slot_second, "{key}");
+    }
+    let from_sink: serde_json::Value = serde_json::from_str(
+        &super::render_with_occurrences(
+            &grammar,
+            &sink,
+            sink.root(),
+            "kumata",
+            &outcome,
+            &[],
+            Duration::ZERO,
+            &metadata,
+            None,
+            true,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let sink_affix = &from_sink["result"]["analyses"][0]["morphs"][1];
+    assert_eq!(sink_affix["slot"]["id"], slot_second);
+    assert_eq!(sink_affix["msa"]["slot"]["id"], slot_second);
+}
+
+#[test]
+fn multi_slot_affix_via_serve_parse_and_ambiguous_sink_fallback() {
+    let (snapshot, slot_first, slot_second) = multi_slot_snapshot(false);
+    let metadata = super::metadata_from_snapshot(snapshot.clone(), "snapshot");
+    let (grammar, _) = compile_grammar(&snapshot).unwrap();
+    let semantic_hash = metadata.grammar_hash.clone().unwrap_or_default();
+    let session = crate::Session::open(
+        std::sync::Arc::new(grammar),
+        crate::GrammarSource {
+            semantic_hash,
+            writing_system_digest: metadata.writing_system_digest.clone(),
+        },
+        pg_parse::EngineConfig::browser(),
+        crate::LoadReport {
+            metadata,
+            ..crate::LoadReport::default()
+        },
+    );
+    let response = crate::handle_line(
+        &session,
+        r#"{"id":"1","op":"parse","word":"kumata","traceDetails":true,"morphOccurrences":true}"#,
+        &crate::CallCtx {
+            cancel: &crate::CancelToken::new(),
+            marks: None,
+        },
+    );
+    let value = serde_json::to_value(response).unwrap();
+    let analysis = &value["result"]["result"]["analyses"][0];
+    assert_eq!(analysis["morphs"][1]["slot"]["id"], slot_second, "{value}");
+    assert_eq!(
+        analysis["morphOccurrences"][1]["slot"]["id"], slot_second,
+        "{value}"
+    );
+    assert_eq!(analysis["morphs"][1]["msa"]["slots"][0]["id"], slot_first);
+    assert_eq!(analysis["morphs"][1]["msa"]["slots"][1]["id"], slot_second);
+}
+
+#[test]
+fn ambiguous_multi_slot_sink_fallback_reports_null_instead_of_first() {
+    let (snapshot, slot_first, slot_second) = multi_slot_snapshot(true);
+    let metadata = super::metadata_from_snapshot(snapshot.clone(), "snapshot");
+    let (grammar, _) = compile_grammar(&snapshot).unwrap();
+    let grammar = std::sync::Arc::new(grammar);
+    let sink = pg_rules::trace::TreeTraceSink::with_failure_context();
+    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
+    let (outcome, reports) = morpher.parse_word_run(
+        "kumata",
+        &pg_parse::ParseOptions::default().with_rules_fired(true),
+        &pg_parse::ParseRun::default().trace(&sink),
+    );
+    assert_eq!(outcome.analyses.len(), 1);
+    let mut fired_first = reports.rules_fired[0].clone();
+    let mut fired_second = reports.rules_fired[0].clone();
+    let (tid_first, tid_second) = (
+        pg_grammar::model::TemplateId(0),
+        pg_grammar::model::TemplateId(1),
+    );
+    for rule in &mut fired_first {
+        if let pg_rules::extras::FiredRule::Morphological { slot, .. } = rule {
+            *slot = Some((tid_first, 0));
+        }
+    }
+    for rule in &mut fired_second {
+        if let pg_rules::extras::FiredRule::Morphological { slot, .. } = rule {
+            *slot = Some((tid_second, 0));
+        }
+    }
+    let both = ParseOutcome {
+        partials: Vec::new(),
+        analyses: vec![outcome.analyses[0].clone(), outcome.analyses[0].clone()],
+        structured: vec![outcome.structured[0].clone(), outcome.structured[0].clone()],
+        capped: outcome.capped,
+        capture_capped: outcome.capture_capped,
+        word_mem_capped: outcome.word_mem_capped,
+        invalid_shape: outcome.invalid_shape,
+        invalid_shape_position: outcome.invalid_shape_position,
+        work_steps: outcome.work_steps,
+        timed_out: outcome.timed_out,
+        guessed: outcome.guessed,
+        candidates_generated: outcome.candidates_generated,
+        cost: outcome.cost.clone(),
+        wildcard: outcome.wildcard.clone(),
+    };
+    let per_reading = vec![fired_first, fired_second];
+    let with_rules: serde_json::Value = serde_json::from_str(
+        &super::render_with_details(
+            &grammar,
+            &sink,
+            sink.root(),
+            "kumata",
+            &both,
+            &[],
+            Duration::ZERO,
+            &metadata,
+            None,
+            true,
+            Some(&per_reading),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        with_rules["result"]["analyses"][0]["morphs"][1]["slot"]["id"],
+        slot_first
+    );
+    assert_eq!(
+        with_rules["result"]["analyses"][1]["morphs"][1]["slot"]["id"],
+        slot_second
+    );
+    // Synthesize a conflicting TemplateSynthesisOutput event to confirm the sink-only fallback refuses to guess.
+    let root = sink.root().unwrap();
+    let word = sink.node(root).input.unwrap();
+    let rid =
+        pg_grammar::model::MRuleId(grammar.templates[tid_first.0 as usize].slots[0].rules[0].0);
+    use pg_rules::trace::TraceSink;
+    let first_ev = [pg_rules::trace::TemplateSlotOutcome {
+        slot_index: 0,
+        status: pg_rules::trace::TemplateSlotStatus::Applied,
+        selected_rule: Some(rid),
+    }];
+    let second_ev = [pg_rules::trace::TemplateSlotOutcome {
+        slot_index: 0,
+        status: pg_rules::trace::TemplateSlotStatus::Applied,
+        selected_rule: Some(rid),
+    }];
+    sink.end_apply_template_with_slots(root, tid_first, &word, true, &first_ev);
+    sink.end_apply_template_with_slots(root, tid_second, &word, true, &second_ev);
+    let from_sink: serde_json::Value = serde_json::from_str(
+        &super::render(
+            &grammar,
+            &sink,
+            Some(root),
+            "kumata",
+            &outcome,
+            &[],
+            Duration::ZERO,
+            &metadata,
+            None,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(from_sink["result"]["analyses"][0]["morphs"][1]["slot"].is_null());
+    assert_eq!(
+        from_sink["result"]["analyses"][0]["morphs"][1]["msa"]["slots"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
 }
