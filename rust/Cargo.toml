@@ -240,6 +240,10 @@ codegen-units = 64
 [profile.dev.package.pg-comment-hygiene]
 opt-level = 3
 
+# Word translation runs once on a parsed word, so its code is built for size: it ships in the browser wasm (#1865).
+[profile.release.package.pg-translate]
+opt-level = "s"
+
 # Release profile tuned for the FFI cdylib and CLI: max optimization, single codegen unit,
 # fat LTO. panic = "unwind" is REQUIRED — pg-ffi relies on catch_unwind at the C boundary
 # (rust-conversion.md §4.2, §8 layer 7); "abort" would break abort-safety.
