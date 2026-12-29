@@ -25,7 +25,7 @@ const HANDLED: &[(&str, usize)] = &[
     ("pg-rules/src/rewrite/deletion_tail.rs", 1),
     ("pg-rules/src/rewrite/mut_shape.rs", 3),
     ("pg-rules/src/rewrite/site_filter.rs", 1),
-    ("pg-rules/src/rewrite/star_set.rs", 4),
+    ("pg-rules/src/rewrite/star_set.rs", 5),
     ("pg-shape/src/lib.rs", 2),
 ];
 

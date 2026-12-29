@@ -52,6 +52,11 @@ impl Pass {
     pub(super) fn rereads(self, segment: &Segment) -> bool {
         self.sets() && segment.iterative
     }
+
+    /// Whether the next constraint may read this node again.
+    pub(super) fn rereads_node(self, node: &MutNode) -> bool {
+        self.sets() && node.iterative
+    }
 }
 
 impl StarSets {
