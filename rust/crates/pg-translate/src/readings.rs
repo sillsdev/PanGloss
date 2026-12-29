@@ -136,11 +136,6 @@ struct Way {
     marks: Marks,
 }
 
-/// Puts a way at its rank, after the ways already there of the same rank.
-fn rank(ways: &mut Vec<(Rank, Way)>, rank: Rank, way: Way) {
-    insert_by(ways, (rank, way), |a, b| a.0.cmp(&b.0));
-}
-
 /// The readings of one word, given the pieces of each of its analyses.
 pub fn translate(lexicon: &Lexicon, analyses: &[Vec<Piece>]) -> Translation {
     let mut ways: Vec<(Rank, Way)> = Vec::new();
@@ -150,6 +145,8 @@ pub fn translate(lexicon: &Lexicon, analyses: &[Vec<Piece>]) -> Translation {
             read(lexicon, &word, &cover, analysis, &mut ways);
         }
     }
+    // One sort, not ordered insertion: a word can have thousands of ways. It keeps equal ranks in order.
+    ways.sort_by(|a, b| a.0.cmp(&b.0));
     let mut rows: Vec<Vec<Way>> = Vec::new();
     for (_, way) in ways {
         match rows.iter_mut().find(|row| row[0].text == way.text) {
@@ -275,7 +272,7 @@ fn read(
                     dropped: dropped.clone(),
                 },
             };
-            rank(ways, (units, entry.to_string(), at, analysis), way);
+            ways.push(((units, entry.to_string(), at, analysis), way));
         }
         if !senses.is_empty() {
             return;
@@ -359,10 +356,6 @@ fn literal(
                 dropped,
             },
         };
-        rank(
-            ways,
-            (order.len(), head_entry.to_string(), at, analysis),
-            way,
-        );
+        ways.push(((order.len(), head_entry.to_string(), at, analysis), way));
     }
 }
