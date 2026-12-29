@@ -58,10 +58,10 @@ store-success-output = false
 store-failure-output = true
 
 # Start the longest tests first so none of them begins late and ends the run: the default job is bounded below by
-# total test time / CPUs, and `pg-ffi::header_abi` alone is tens of seconds that would otherwise start at t=30 s.
+# total test time / CPUs, and a 20-107 s test starting late stretches its shard's tail.
 # `priority` needs nextest 0.9.91 or later (CI pins 0.9.152 for this job).
 [[profile.ci.overrides]]
-filter = 'test(/^(integration::)?(header_abi::installed_header_compiles_links_and_runs_as_c_and_cpp|work_cap_gate::a_word_run_at_a_cap_equal_to_its_work_is_unchanged|early_root_lookup_gate::every_conformance_word_parses_the_same_with_and_without_the_early_lookup_part_[0-9]|diagnostic_trace::stop_reasons::no_work_cap_leaves_a_cut_unattributed_[a-z_]+)$/)'
+filter = 'test(/^(integration::)?(header_abi::installed_header_compiles_links_and_runs_as_c_and_cpp|work_cap_gate::a_word_run_at_a_cap_equal_to_its_work_is_unchanged|early_root_lookup_gate::every_conformance_word_parses_the_same_with_and_without_the_early_lookup_part_[0-9]|diagnostic_trace::stop_reasons::no_work_cap_leaves_a_cut_unattributed_[a-z_]+|affixed_nonhead_filter_gate::.+|batch_morph_spans::batch_spans_equal_generate_spans_on_every_fixture_parse|edge_prefilter_gate::a_refusal_at_dispatch_keeps_every_analysis_and_trace_of_every_affix_shape|cascade_query_gate::every_object::every_object_query_over_the_conformance_words_answers_and_loses_none|cascade_w6_fuzz::whole_rule::w6_site_nets_contain_hc_output_for_every_fixture|cascade_screen_agreement::screen_equals_probe_on_the_fuzz_gate_grammars|cascade_screen_conformance_gate::the_screen_loses_no_conformance_reading|screen::tests::mutation_quotient_ignoring_outputs_goes_red|screen::tests::mutation_stopping_refinement_early_goes_red|screen::coreach_tests::over_reduced_layers_and_repeated_blocks_the_pruned_search_equals_the_unpruned_one|screen::fused_tests::the_fused_search_equals_the_unfused_pipeline_and_the_probe_on_random_stacks|ops::screen::case_tests::screen_keeps_what_check_accepts_5|replace::insertion_tests::every_synthesis_output_of_an_iterative_insertion_is_in_the_net_.+)$/)'
 priority = 100
 
 # The W5/W6/W9 fuzz sweeps and the conformance-grammar sweep run as one test per seed range (`..._seeds_000_066`, ...). Each prints a `FUZZ_PART` line;

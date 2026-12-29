@@ -107,7 +107,7 @@ Profiles live in `rust/.config/nextest.toml`:
 | `census` | `--profile census` | 30 min ceiling for the deliberately long measurement tests |
 
 Rust CI and Release run the Linux tests in `.github/workflows/rust-gates.yml` as one archive build (`build + test (archive)`)
-followed by six parallel nextest shards (`1/6 (fuzz 1/2)`, `2/6 (fuzz 2/2)` using `count:` when FST is selected, and `3/6 (rest 1/4)` through `6/6 (rest 4/4)` using `hash:`), with the conformance suite running in parallel.
+followed by six parallel nextest shards (`1/6 (cascade-gates 1/2)` and `2/6 (cascade-gates 2/2)` using `count:` when FST is selected, `3/6 (cascade)`, `4/6 (parse)`, and `5/6 (rest 1/2)` through `6/6 (rest 2/2)` using `count:`), with the conformance suite running in parallel.
 When the diff can reach the FST it builds every member, so `pg-foma` and `pg-cascade-gates` (outside
 `default-members`) run too, and the `FST build + test (required)` check fails unless the archive build and all shards pass. The
 `FST job coverage guard` check fails unless the fuzz sweeps reach their floors, read from the shards'

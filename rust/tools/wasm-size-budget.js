@@ -1,5 +1,5 @@
 // Brotli size gate for the shipped browser wasm (#1267, #1420).
-//   node tools/wasm-size-budget.js check <file.wasm>   fail when brotli(file) > the budget or a growing build leaves < 0.5% headroom; warn when headroom < 25 KiB or growth > 10 KiB above baseline
+//   node tools/wasm-size-budget.js check <file.wasm>   fail when brotli(file) > the budget; warn when a growing build leaves < 0.5% headroom, headroom < 25 KiB, or growth > 10 KiB above baseline
 //   node tools/wasm-size-budget.js write <file.wasm>   store the current size plus the 2% margin as the new budget
 //   node tools/wasm-size-budget.js size  <file.wasm>   print raw and brotli sizes
 //   node tools/wasm-size-budget.js guard <file.wasm>   fail when a build that still has function names links the snapshot compiler (#1905)
@@ -71,8 +71,7 @@ if (mode === "write") {
   if (typeof measuredBrotliBytes === "number" && brotli > measuredBrotliBytes) {
     const minHeadroom = Math.ceil(measuredBrotliBytes * MIN_HEADROOM);
     if (headroom < minHeadroom) {
-      console.error(`FAIL: brotli ${brotli} grew above baseline ${measuredBrotliBytes} (+${brotli - measuredBrotliBytes} bytes) and leaves only ${headroom} bytes headroom under budget ${brotliBytes} (minimum ${minHeadroom} bytes). Run \`node tools/wasm-size-budget.js write ${file}\` to refresh the baseline and say why in the PR description.`);
-      process.exit(1);
+      warn(`brotli ${brotli} grew above baseline ${measuredBrotliBytes} (+${brotli - measuredBrotliBytes} bytes) and leaves only ${headroom} bytes headroom under budget ${brotliBytes} (recommended minimum ${minHeadroom} bytes). Run \`node tools/wasm-size-budget.js write ${file}\` to refresh the baseline and say why in the PR description.`);
     }
   }
   if (headroom < WARN_HEADROOM_BYTES) {

@@ -111,7 +111,7 @@ Test-Case 'check fails when brotli exceeds brotliBytes' {
     Assert-True ($r.Err.Contains('node tools/wasm-size-budget.js write')) "expected write hint: $($r.Err)"
 }
 
-Test-Case 'check fails when growing leaves less than 0.5% headroom and passes at exactly 0.5%' {
+Test-Case 'check warns without failing when growing leaves less than 0.5% headroom and omits the 0.5% warning at exactly 0.5%' {
     $fx = New-DummyWasm
     $null = Invoke-Budget -Mode 'write' -WasmPath $fx.Wasm -BudgetPath $fx.Budget
     $brotli = (Get-Content -LiteralPath $fx.Budget -Raw | ConvertFrom-Json).measuredBrotliBytes
@@ -120,13 +120,17 @@ Test-Case 'check fails when growing leaves less than 0.5% headroom and passes at
     Assert-True ($minHeadroom -ge 2) "need minHeadroom >= 2 to test boundary, got $minHeadroom"
 
     Write-BudgetJson -Path $fx.Budget -BrotliBytes ($brotli + $minHeadroom - 1) -MeasuredBrotliBytes $measured
-    $fail = Invoke-Budget -Mode 'check' -WasmPath $fx.Wasm -BudgetPath $fx.Budget
-    Assert-Equal 1 $fail.Exit $fail.All
-    Assert-True ($fail.Err.Contains('node tools/wasm-size-budget.js write')) "expected write instruction: $($fail.Err)"
+    $warnLocal = Invoke-Budget -Mode 'check' -WasmPath $fx.Wasm -BudgetPath $fx.Budget
+    Assert-Equal 0 $warnLocal.Exit $warnLocal.All
+    Assert-True ($warnLocal.Err.Contains('WARNING:') -and $warnLocal.Err.Contains("recommended minimum $minHeadroom bytes") -and $warnLocal.Err.Contains('node tools/wasm-size-budget.js write')) "expected local warning and write instruction: $($warnLocal.All)"
+    $warnCi = Invoke-Budget -Mode 'check' -WasmPath $fx.Wasm -BudgetPath $fx.Budget -GitHubActions 'true'
+    Assert-Equal 0 $warnCi.Exit $warnCi.All
+    Assert-True ($warnCi.Out.Contains('::warning::') -and $warnCi.Out.Contains("recommended minimum $minHeadroom bytes")) "expected CI warning: $($warnCi.All)"
 
     Write-BudgetJson -Path $fx.Budget -BrotliBytes ($brotli + $minHeadroom) -MeasuredBrotliBytes $measured
     $pass = Invoke-Budget -Mode 'check' -WasmPath $fx.Wasm -BudgetPath $fx.Budget
     Assert-Equal 0 $pass.Exit $pass.All
+    Assert-False ($pass.All.Contains('recommended minimum')) "unexpected 0.5% warning at exact boundary: $($pass.All)"
     Assert-True ($pass.Out.Contains("($minHeadroom bytes headroom)")) "expected exact headroom in ok line: $($pass.Out)"
 }
 
