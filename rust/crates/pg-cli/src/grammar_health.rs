@@ -226,6 +226,13 @@ pub(crate) fn echo_load_warnings(warnings: &[pg_snapshot::Warning]) {
     }
 }
 
+/// One `warning: ...` line per check this parser could not build for its grammar.
+pub(crate) fn echo_unbuilt_checks(morpher: &pg_parse::Morpher) {
+    for check in morpher.unbuilt_checks() {
+        eprintln!("warning: {check} is off for this grammar: its table would pass the memory bound; readings are unchanged and words cost more work");
+    }
+}
+
 /// The inferred segments and boundaries and the unresolved and ambiguous uses of a compile's substrate completion.
 pub(crate) fn echo_substrate_report(report: &pg_grammar::compile::issues::SubstrateReport) {
     for inferred in &report.inferred_segments {

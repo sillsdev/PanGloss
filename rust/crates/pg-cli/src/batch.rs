@@ -731,6 +731,7 @@ fn run_batch_impl(
     .with_capture_cap(capture_cap)
     .with_always_enforce_final_templates(Some(always_enforce_final_templates));
     let morpher = Arc::new(config.build(Arc::clone(&grammar)));
+    crate::grammar_health::echo_unbuilt_checks(&morpher);
     // `--lexicon` swaps in the parser that also sees the document's active roots; absent, `morpher` is untouched.
     let morpher = match &lexicon_path_arg {
         Some(path) => {

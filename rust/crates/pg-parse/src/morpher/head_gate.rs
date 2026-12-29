@@ -8,7 +8,7 @@ use pg_rules::morph::compound_head_gate::{head_gate, EdgeRoots};
 use crate::overlay::SuppliedRootOverlay;
 use crate::root_trie::{EligibleNodes, RootAllomorphIndex};
 
-/// The most bytes of node bits one parser keeps, `required_root_gate` included. A grammar whose tables pass it has the check that passed it off for every rule, without a message.
+/// The most bytes of node bits one parser keeps, `required_root_gate` included. A grammar whose tables pass it has the check that passed it off for every rule, and `Morpher::unbuilt_checks` names it.
 pub(super) const MAX_BYTES: usize = 512 * 1024;
 
 #[derive(Default)]
@@ -17,6 +17,8 @@ pub(super) struct HeadGate {
     nodes: Vec<(StratumId, EdgeRoots, EligibleNodes)>,
     /// For a gated rule met in a stratum, its `EdgeRoots` and the `nodes` of that stratum and those before it.
     rules: HashMap<(StratumId, MRuleId), (EdgeRoots, Vec<usize>)>,
+    /// Gated rules were left unchecked because the table would pass the bound.
+    pub(super) past_bound: bool,
 }
 
 impl HeadGate {
@@ -52,7 +54,10 @@ impl HeadGate {
                         out.nodes.len() - 1
                     });
                     if bytes > max_bytes {
-                        return HeadGate::default();
+                        return HeadGate {
+                            past_bound: true,
+                            ..Default::default()
+                        };
                     }
                     of_rule.push(at);
                 }
@@ -113,6 +118,7 @@ mod tests {
         assert!(!built.rules.is_empty() && built.bytes() > 0);
         let refused = HeadGate::build_within(&g, &index, built.bytes() - 1);
         assert!(refused.rules.is_empty() && refused.bytes() == 0);
+        assert!(refused.past_bound && !built.past_bound);
     }
 
     #[test]

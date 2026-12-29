@@ -15,6 +15,8 @@ use crate::root_trie::{KindNodes, RootAllomorphIndex};
 pub(super) struct RequiredRootGate {
     /// Indexed by stratum; empty when nothing is gated.
     strata: Vec<Option<StratumGate>>,
+    /// Gated rules were left unchecked because the table would pass the bound.
+    pub(super) past_bound: bool,
 }
 
 struct StratumGate {
@@ -75,7 +77,10 @@ impl RequiredRootGate {
                 });
                 bytes += nodes.bytes();
                 if bytes > max_bytes {
-                    return RequiredRootGate::default();
+                    return RequiredRootGate {
+                        past_bound: true,
+                        ..Default::default()
+                    };
                 }
                 tries.push((target, nodes));
             }
@@ -84,7 +89,10 @@ impl RequiredRootGate {
         if strata.iter().all(Option::is_none) {
             strata.clear();
         }
-        RequiredRootGate { strata }
+        RequiredRootGate {
+            strata,
+            past_bound: false,
+        }
     }
 
     fn stratum(&self, stratum: StratumId) -> Option<&StratumGate> {
@@ -170,6 +178,17 @@ mod tests {
         assert!(!built.strata.is_empty() && built.bytes() > 0);
         let refused = RequiredRootGate::build_within(&g, &index, built.bytes() - 1);
         assert!(refused.strata.is_empty() && refused.bytes() == 0);
+        assert!(refused.past_bound && !built.past_bound);
+    }
+
+    #[test]
+    fn a_parser_names_the_check_it_could_not_build() {
+        let g = std::sync::Arc::new(gated());
+        let mut morpher = crate::Morpher::new(g, 1_000);
+        assert!(morpher.unbuilt_checks().is_empty());
+        let refused = RequiredRootGate::build_within(&morpher.g, &morpher.root_index, 0);
+        morpher.required_root_gate = std::sync::Arc::new(refused);
+        assert_eq!(morpher.unbuilt_checks(), ["required_root_gate"]);
     }
 
     #[test]
