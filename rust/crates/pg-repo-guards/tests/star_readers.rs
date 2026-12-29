@@ -9,7 +9,8 @@ const HANDLED: &[(&str, usize)] = &[
     ("pg-fst/src/traverse/result.rs", 2),
     ("pg-parse/src/guess.rs", 2),
     ("pg-parse/src/overlay.rs", 1),
-    ("pg-parse/src/root_trie.rs", 3),
+    ("pg-parse/src/root_trie/mod.rs", 1),
+    ("pg-parse/src/root_trie/walk.rs", 3),
     ("pg-rules/src/morph/affixed_filter.rs", 1),
     // The span check repeats a set star like any star, each copy against its union, so it can spell several members; one line is its test.
     ("pg-rules/src/morph/analysis_affix.rs", 4),
