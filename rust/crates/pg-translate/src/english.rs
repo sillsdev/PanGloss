@@ -390,10 +390,13 @@ fn noun(meaning: &mut Meaning, gloss: &str, exceptions: &Exceptions) -> String {
             _ => "",
         },
     );
-    // On a noun a person is its owner, with or without POSS; two that differ are a tie.
-    for at in [slot::PERSON, slot::NUMBER, slot::GENDER, slot::CLUSIVITY] {
-        meaning.merge(slot::WHO + at, slot::OWNER + at);
+    // On a noun a person with no subject role is its owner; two that differ are a tie.
+    if meaning.bare() {
+        for at in [slot::PERSON, slot::NUMBER, slot::GENDER, slot::CLUSIVITY] {
+            meaning.merge(slot::WHO + at, slot::OWNER + at);
+        }
     }
+    meaning.take(slot::NOUN_MARK);
     if meaning.get(slot::OWNER + slot::PERSON) != 0 {
         meaning.merge(slot::LOOSE_CLUSIVITY, slot::OWNER + slot::CLUSIVITY);
     }

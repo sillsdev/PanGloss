@@ -46,7 +46,7 @@ fn a_label_is_read_in_any_case_and_with_its_separators() {
         assert_eq!(verb("sing", &[label, "PST"]), "I sang", "{label}");
     }
     assert_eq!(verb("sing", &["3PL.A", "PST"]), "they sang");
-    assert_eq!(verb("sing", &["3PL.B", "PST"]), "they sang");
+    assert_eq!(verb("sing", &["3PL.S", "PST"]), "they sang");
     assert_eq!(verb("sing", &["3SG.7", "PST"]), "he/she sang");
     assert_eq!(verb("sing", &["3PL.8", "PST"]), "they sang");
     assert_eq!(verb("sing", &["go.PST"]), "?");
@@ -290,6 +290,124 @@ fn a_long_adjective_compares_with_more_and_most() {
 #[test]
 fn a_capitalised_be_is_be() {
     assert_eq!(verb("Be big", &["3SG", "Q"]), "is he/she big?");
+}
+
+#[test]
+fn a_role_letter_before_its_person_gives_it_that_role() {
+    assert_eq!(verb("see", &["O.3SG"]), "see him/her");
+    assert_eq!(verb("sing", &["O.3PL", "PST"]), "sang them");
+    assert_eq!(verb("see", &["S.1SG.O.3SG"]), "I see him/her");
+    assert_eq!(verb("see", &["A.3SG.3PL.O"]), "he/she sees them");
+    for label in ["O.3SG.A", "A.3SG.A", "3SG.O.3PL", "3SG.PST.A"] {
+        assert_eq!(verb("see", &[label]), "?", "{label}");
+    }
+}
+
+#[test]
+fn a_lone_letter_is_a_class_only_beside_a_number_on_a_noun() {
+    for label in ["3PL.B", "3SG.R", "1SG.B.PST"] {
+        assert_eq!(verb("sing", &[label]), "?", "{label}");
+    }
+    assert_eq!(verb("sing", &["B.PL"]), "?");
+    assert_eq!(say(HeadKind::Noun, "plank", &["B.PL"]), "planks");
+    assert_eq!(say(HeadKind::Noun, "plank", &["B"]), "?");
+}
+
+#[test]
+fn a_case_or_a_subject_role_is_not_dropped_from_a_word_that_cannot_say_it() {
+    assert_eq!(verb("see", &["3SG.ACC"]), "?");
+    assert_eq!(say(HeadKind::Noun, "plank", &["ACC"]), "plank");
+    assert_eq!(say(HeadKind::Noun, "plank", &["3SG.SBJ"]), "?");
+    assert_eq!(say(HeadKind::Noun, "plank", &["All"]), "?");
+}
+
+#[test]
+fn the_same_person_on_two_affixes_without_a_role_is_a_tie() {
+    assert_eq!(verb("see", &["3SG", "3SG"]), "tie");
+    assert_eq!(verb("see", &["3SG", "3SG.SBJ"]), "tie");
+    assert_eq!(verb("see", &["3SG.SBJ", "3SG.SBJ"]), "he/she sees");
+}
+
+/// Every part of a label that the reader knows, with two it does not: a class letter and number.
+const PARTS: &[&str] = &[
+    "1", "2", "3", "1SG", "1PL", "2SG", "2PL", "3SG", "3PL", "3DU", "SG", "PL", "DU", "INCL",
+    "EXCL", "M", "F", "N", "Q", "POSS", "SBJ", "SUBJ", "OBJ", "S", "A", "O", "P", "PST", "PRS",
+    "PRES", "NPST", "FUT", "PRF", "PERF", "PROG", "IPFV", "CONT", "HAB", "PFV", "IMP", "SBJV",
+    "SJV", "COND", "INF", "NEG", "PASS", "REFL", "LOC", "DAT", "INS", "INST", "COM", "ABL", "ALL",
+    "GEN", "CMPR", "CMPV", "COMP", "SUPL", "SPRL", "NOM", "ACC", "ERG", "ABS", "VOC", "IND",
+    "DECL", "B", "7",
+];
+
+/// The one list of what a composed phrase may leave unwritten: `part`, beside `other`.
+fn silent(kind: HeadKind, part: &str, other: &str) -> bool {
+    let noun = kind == HeadKind::Noun;
+    let person = other.starts_with(['1', '2', '3']);
+    let numeral = part.len() == 1 && part.starts_with(|c: char| c.is_ascii_digit());
+    // Both give one value, so one of them adds nothing: PERF beside PRF, PL beside 3PL.
+    let repeated = other.ends_with(part) && matches!(part, "SG" | "PL" | "DU")
+        || !part.starts_with(['1', '2', '3'])
+            && matches!(
+                (Meaning::of(part), Meaning::of(other)),
+                (Some(part), Some(other)) if other.says(&part)
+            );
+    // A number right after a third person, or beside a number on a noun, is a noun class.
+    let classed = numeral
+        && (other.starts_with('3') || noun && matches!(other, "SG" | "PL" | "DU"))
+        || other == "3" && part.starts_with('3');
+    repeated
+        || classed
+        || match part {
+            // English leaves one of a number and the present unmarked; the indicative has no word.
+            "SG" | "PRS" | "PRES" | "NPST" | "IND" | "DECL" => true,
+            // A command is the plain verb, and the person commanded is "you".
+            "IMP" => !noun,
+            "2" | "2SG" => other == "IMP",
+            "PST" => other == "PFV",
+            "PFV" => other == "PST",
+            // A person without a role is the subject, or on a noun the owner.
+            "SBJ" | "SUBJ" | "S" | "A" if person => !noun,
+            "POSS" => noun && person,
+            // Only "he", "she" and "it" mark a gender; beside a number on a noun it is a class.
+            "M" | "F" | "N" => !matches!(other, "3" | "3SG"),
+            // A noun's class and its unmarked cases.
+            "S" | "A" | "O" | "P" | "B" | "NOM" | "ACC" | "ERG" | "ABS" | "VOC" => noun,
+            _ => false,
+        }
+}
+
+#[test]
+fn every_part_of_a_label_is_said_or_reported() {
+    let none = Exceptions::default();
+    let mut dropped = Vec::new();
+    for (kind, gloss) in [(HeadKind::Verb, "see"), (HeadKind::Noun, "plank")] {
+        let said = |labels: &[&str]| {
+            let mut meaning = Meaning::default();
+            for label in labels {
+                meaning.add(&Meaning::of(label)?);
+            }
+            compose(meaning, gloss, kind, &none)
+        };
+        let bare = said(&[]);
+        for a in PARTS {
+            for b in PARTS {
+                let joined = format!("{a}.{b}");
+                for labels in [vec![joined.as_str()], vec![*a, *b]] {
+                    let Some(text) = said(&labels) else { continue };
+                    for (part, other) in [(a, b), (b, a)] {
+                        let without = said(&[other]);
+                        // Beside a part that says nothing alone, the text must still show this one.
+                        let lost = without.as_ref() == Some(&text)
+                            || without.is_none() && bare.as_ref() == Some(&text);
+                        if lost && !silent(kind, part, other) {
+                            dropped.push(format!("{gloss} {labels:?} drops {part}: {text}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let first: Vec<&String> = dropped.iter().take(60).collect();
+    assert!(dropped.is_empty(), "{} dropped: {first:#?}", dropped.len());
 }
 
 /// Every slot with every value it can hold.
