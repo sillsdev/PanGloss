@@ -424,8 +424,8 @@ fn a_star_that_holds_several_deleted_segments_can_start_the_head() {
                 readings(&on.parse_word(word)),
                 readings(&off.parse_word(word))
             );
-            // With features the filter and star sets are off, leaving three separate stars per gap that the gate walks uncached.
-            if !features {
+            // With features the filter and star sets are off (three separate stars per gap); bare words have only one split, so check savings on suffixed `bakis`.
+            if !features && word == "bakis" {
                 let (on, off) = (steps(&on, word), steps(&off, word));
                 assert!(on < off, "{word}, features {features}: {on} on, {off} off");
             }
