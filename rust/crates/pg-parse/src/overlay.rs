@@ -246,7 +246,7 @@ impl SuppliedRootOverlay {
         self.tries[stratum.0 as usize].search(grammar, query)
     }
 
-    /// Whether a supplied root with a `head` feature is found by the lookup of some left edge of `query` in `stratum`, or `None`
+    /// Whether a supplied root that `edge` admits is found by the lookup of some left edge of `query` in `stratum`, or `None`
     /// when the work budget ran out. The walk follows `query` down one trie, however many roots there are.
     pub(crate) fn has_root_at_edge(
         &self,

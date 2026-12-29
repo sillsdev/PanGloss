@@ -820,6 +820,22 @@ fn a_truncated_left_member_keeps_the_split() {
     keeps(of_rules("mD mC", &rules, &left("MOP", "mop")), &["bamodu"]);
 }
 
+#[test]
+fn a_left_member_with_its_parts_swapped_keeps_the_split() {
+    let output = r#"<CopyFromInput index="n1D" /><CopyFromInput index="n0D" /><CopyFromInput index="hD" />"#;
+    let rules = head_last("C", "") + &left_rule(&[ONE, ANY], output);
+    keeps(of_rules("mD mC", &rules, &left("MO", "mo")), &["baomdu"]);
+}
+
+#[test]
+fn material_put_inside_the_left_member_keeps_the_split() {
+    let output = r#"<CopyFromInput index="n0D" />"#.to_string()
+        + &insert("in")
+        + r#"<CopyFromInput index="n1D" /><CopyFromInput index="hD" />"#;
+    let rules = head_last("C", "") + &left_rule(&[ONE, ANY], &output);
+    keeps(of_rules("mD mC", &rules, &left("MO", "mo")), &["baminodu"]);
+}
+
 /// The left member gets `mL` from a suffix, so its root does not say what may stand there.
 #[test]
 fn an_affixed_left_member_keeps_the_split() {
