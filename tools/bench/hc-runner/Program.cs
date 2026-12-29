@@ -1,5 +1,6 @@
 // HcRunner: parse a word list with the published HermitCrab NuGet and report wall time, words and GC.
 //   HcRunner <grammar.hc.xml> <words.txt> --cpus N --limit-ms MS --result <result.json> [--words-out <words.tsv>]
+// --words-out rows are word\tparses\tms\tstatus (ok, errored or unfinished); parses is "-" when status is not ok.
 // Natural parallel mode: the Morpher gets maxDegreeOfParallelism = N and N workers take words in file order, so the
 // words attempted are always a prefix of the list. HermitCrab has no per-word or per-run time limit: at --limit-ms the
 // runner stops taking words, writes its result and exits, abandoning words still in flight (counted as attempted, not
@@ -84,34 +85,38 @@ namespace HcRunner
             }
             long loadMs = wall.ElapsedMilliseconds;
 
+            const int StatusOk = 1, StatusErrored = 2; // status[i] defaults to 0 (unfinished)
             int next = -1, started = 0, finished = 0, errored = 0, withParse = 0;
             long parses = 0;
             var counts = new int[list.Length];
             var ms = new int[list.Length];
+            var status = new int[list.Length];
             bool stopped = false, oom = false, crashed = false;
             var parseClock = Stopwatch.StartNew();
             long deadline = Math.Max(0, limitMs - loadMs); // the limit covers the whole process, load included
 
-            string Snapshot(bool final)
+            string Snapshot(bool final, int s, int f, int err, int wp, long p, bool stp, bool o, bool cr)
             {
-                int s = Volatile.Read(ref started), f = Volatile.Read(ref finished);
                 return "{\"hermitcrab_version\":\"" + informational + "\",\"cpus\":" + cpus
-                    + ",\"words_total\":" + list.Length + ",\"words_attempted\":" + s + ",\"words_finished\":" + f + ",\"words_errored\":" + Volatile.Read(ref errored)
-                    + ",\"words_with_parse\":" + Volatile.Read(ref withParse) + ",\"parses\":" + Interlocked.Read(ref parses)
+                    + ",\"words_total\":" + list.Length + ",\"words_attempted\":" + s + ",\"words_finished\":" + f + ",\"words_errored\":" + err
+                    + ",\"words_with_parse\":" + wp + ",\"parses\":" + p
                     + ",\"load_ms\":" + loadMs + ",\"parse_ms\":" + parseClock.ElapsedMilliseconds
-                    + ",\"stopped_at_limit\":" + (Volatile.Read(ref stopped) ? "true" : "false")
-                    + ",\"oom\":" + (Volatile.Read(ref oom) ? "true" : "false")
-                    + ",\"crashed\":" + (Volatile.Read(ref crashed) ? "true" : "false")
+                    + ",\"stopped_at_limit\":" + (stp ? "true" : "false")
+                    + ",\"oom\":" + (o ? "true" : "false")
+                    + ",\"crashed\":" + (cr ? "true" : "false")
                     + ",\"gc_pause_ms\":" + (long)GC.GetTotalPauseDuration().TotalMilliseconds
                     + ",\"gc_gen0\":" + GC.CollectionCount(0) + ",\"gc_gen1\":" + GC.CollectionCount(1) + ",\"gc_gen2\":" + GC.CollectionCount(2)
                     + ",\"final\":" + (final ? "true" : "false") + "}";
             }
-            void Write(bool final)
+            void WriteJson(string json)
             {
                 var tmp = result + ".tmp";
-                File.WriteAllText(tmp, Snapshot(final));
+                File.WriteAllText(tmp, json);
                 File.Move(tmp, result, true);
             }
+            void Write(bool final) => WriteJson(Snapshot(final, Volatile.Read(ref started), Volatile.Read(ref finished),
+                Volatile.Read(ref errored), Volatile.Read(ref withParse), Interlocked.Read(ref parses),
+                Volatile.Read(ref stopped), Volatile.Read(ref oom), Volatile.Read(ref crashed)));
 
             var workers = new List<Thread>();
             for (int w = 0; w < cpus; w++)
@@ -132,6 +137,8 @@ namespace HcRunner
                         catch (OutOfMemoryException) { Volatile.Write(ref oom, true); Volatile.Write(ref stopped, true); return; }
                         catch (Exception)
                         {
+                            ms[i] = (int)sw.ElapsedMilliseconds;
+                            Volatile.Write(ref status[i], StatusErrored);
                             Interlocked.Increment(ref errored);
                             if (parseClock.ElapsedMilliseconds > deadline) { Volatile.Write(ref stopped, true); return; }
                             continue;
@@ -139,6 +146,7 @@ namespace HcRunner
                         if (parseClock.ElapsedMilliseconds > deadline) { Volatile.Write(ref stopped, true); return; }
                         counts[i] = n;
                         ms[i] = (int)sw.ElapsedMilliseconds;
+                        Volatile.Write(ref status[i], StatusOk);
                         Interlocked.Add(ref parses, n);
                         if (n > 0) Interlocked.Increment(ref withParse);
                         Interlocked.Increment(ref finished);
@@ -172,18 +180,52 @@ namespace HcRunner
                     lastStarted = s2; lastDone = f2; lastWrite = parseClock.ElapsedMilliseconds;
                 }
             }
-            // Stopped at the limit means not every word finished before the deadline (and the cause was not memory).
-            Volatile.Write(ref stopped, !Volatile.Read(ref oom) && !Volatile.Read(ref crashed) && Volatile.Read(ref finished) + Volatile.Read(ref errored) < list.Length);
+            Volatile.Write(ref stopped, true);
             parseClock.Stop();
-            Write(true);
+            int attempted = Math.Min(Volatile.Read(ref started), list.Length);
+            var snapStatus = new int[attempted];
+            var snapCounts = new int[attempted];
+            var snapMs = new int[attempted];
+            int snapFinished = 0, snapErrored = 0, snapWithParse = 0;
+            long snapParses = 0;
+            for (int i = 0; i < attempted; i++)
+            {
+                int st = Volatile.Read(ref status[i]);
+                snapStatus[i] = st;
+                if (st == StatusOk)
+                {
+                    int n = counts[i];
+                    snapCounts[i] = n;
+                    snapMs[i] = ms[i];
+                    snapFinished++;
+                    snapParses += n;
+                    if (n > 0) snapWithParse++;
+                }
+                else if (st == StatusErrored)
+                {
+                    snapMs[i] = ms[i];
+                    snapErrored++;
+                }
+            }
+            bool snapOom = Volatile.Read(ref oom);
+            bool snapCrashed = Volatile.Read(ref crashed);
+            // Stopped at the limit means not every word finished before the deadline (and the cause was not memory).
+            bool snapStopped = !snapOom && !snapCrashed && snapFinished + snapErrored < list.Length;
+            WriteJson(Snapshot(true, attempted, snapFinished, snapErrored, snapWithParse, snapParses, snapStopped, snapOom, snapCrashed));
             if (wordsOut != null)
             {
                 var sb = new StringBuilder();
-                int s = Volatile.Read(ref started);
-                for (int i = 0; i < Math.Min(s, list.Length); i++) sb.Append(list[i]).Append('\t').Append(counts[i]).Append('\t').Append(ms[i]).Append('\n');
+                for (int i = 0; i < attempted; i++)
+                {
+                    int st = snapStatus[i];
+                    string label = st == StatusOk ? "ok" : st == StatusErrored ? "errored" : "unfinished";
+                    sb.Append(list[i]).Append('\t');
+                    if (st == StatusOk) sb.Append(snapCounts[i]); else sb.Append('-');
+                    sb.Append('\t').Append(st == 0 ? 0 : snapMs[i]).Append('\t').Append(label).Append('\n');
+                }
                 File.WriteAllText(wordsOut, sb.ToString(), new UTF8Encoding(false));
             }
-            int code = Volatile.Read(ref oom) ? 3 : Volatile.Read(ref crashed) ? 4 : 0;
+            int code = snapOom ? 3 : snapCrashed ? 4 : 0;
             Environment.Exit(code);
             return code;
         }

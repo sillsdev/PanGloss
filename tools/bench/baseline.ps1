@@ -3,7 +3,7 @@
 #
 # Layout of a baseline folder (tools/bench/baseline):
 #   baseline.json            one entry per Machine version and grammar: hashes, counts and the comparator's result row
-#   <version>/<grammar>.tsv  header "index parses ms", then one row per word the comparator attempted, in list order
+#   <version>/<grammar>.tsv  header "index parses ms status" (legacy 3-column files accepted as ok), one row per attempted word
 # No word text is stored: the word list is identified by its sha256 and a row's index is its position in that list.
 
 $script:BaselineRowFields = 'grammar', 'engine', 'version', 'row', 'comparator', 'cpus', 'words_total', 'words_attempted', 'words_finished', 'words_errored',
@@ -53,22 +53,34 @@ function Test-BaselineEntry {
     }
 }
 
+function ConvertFrom-MachineWordStatus([string[]]$Fields, [string]$Context) {
+    if ($Fields.Count -eq 3) { return 'ok' }
+    if ($Fields.Count -ne 4 -or $Fields[3] -notin 'ok', 'errored', 'unfinished') {
+        throw "$Context has invalid status or column count (expected 3 legacy columns or 4 columns with status ok, errored, or unfinished)."
+    }
+    $Fields[3]
+}
+
 function Read-BaselineWords {
-    # The stored per-word rows: index, parses, ms.
+    # The stored per-word rows: index, parses ($null when not ok), ms, status (legacy 3-column rows default to ok).
     param([Parameter(Mandatory)][string]$Dir, [Parameter(Mandatory)]$Entry)
     if (-not $Entry.file) { return @() }
     $p = Join-Path $Dir $Entry.file
     if (-not (Test-Path -LiteralPath $p)) { throw "Machine baseline file missing: $p" }
     $lines = @([IO.File]::ReadAllLines($p) | Select-Object -Skip 1 | Where-Object { $_ })
-    $rows = foreach ($l in $lines) { $f = $l.Split("`t"); [pscustomobject]@{ Index = [int]$f[0]; Parses = [int]$f[1]; Ms = [int]$f[2] } }
+    $rows = foreach ($l in $lines) {
+        $f = $l.Split("`t")
+        $status = ConvertFrom-MachineWordStatus $f "Machine baseline file $p (index $($f[0]))"
+        $parses = if ($status -ne 'ok') { $null } else { [int]$f[1] }
+        [pscustomobject]@{ Index = [int]$f[0]; Parses = $parses; Ms = [int]$f[2]; Status = $status }
+    }
     $rows = @($rows)
     if ($rows.Count -ne [int]$Entry.wordsAttempted) { throw "Machine baseline file $p has $($rows.Count) rows, the entry says $($Entry.wordsAttempted) words were attempted." }
     $rows
 }
 
 function Join-BaselineWords {
-    # Joins Machine's stored per-word counts with a PanGloss batch TSV (index, word, ms, status, readings) by index.
-    # Returns the joined rows and the summary counts; only words both engines finished are compared.
+    # Joins Machine's stored per-word counts with a PanGloss batch TSV (index, word, ms, status, readings) by index; only ok rows on both sides are compared.
     param([Parameter(Mandatory)]$Machine, [Parameter(Mandatory)][string]$PanGlossTsv)
     $pg = @{}
     foreach ($line in [IO.File]::ReadLines($PanGlossTsv)) {
@@ -79,24 +91,27 @@ function Join-BaselineWords {
     }
     $joined = foreach ($m in $Machine) {
         $p = $pg[$m.Index]
+        $mStatus = if ($m.PSObject.Properties['Status'] -and $m.Status) { "$($m.Status)" } elseif ($null -ne $m.Parses) { 'ok' } else { 'unfinished' }
+        $mParses = if ($mStatus -eq 'ok') { $m.Parses } else { $null }
         [pscustomobject]@{
-            Index = $m.Index; MachineParses = $m.Parses; MachineMs = $m.Ms
+            Index = $m.Index; MachineStatus = $mStatus; MachineParses = $mParses; MachineMs = $m.Ms
             PanGlossStatus = if ($p) { $p.Status } else { 'missing' }; PanGlossParses = if ($p) { $p.Parses } else { $null }; PanGlossMs = if ($p) { $p.Ms } else { $null }
         }
     }
     $joined = @($joined)
-    $both = @($joined | Where-Object { $null -ne $_.PanGlossParses })
+    $both = @($joined | Where-Object { $null -ne $_.MachineParses -and $null -ne $_.PanGlossParses })
     [pscustomobject]@{
         Rows = $joined; Words = $joined.Count; Compared = $both.Count
         Same = @($both | Where-Object { $_.MachineParses -eq $_.PanGlossParses }).Count
         MachineMore = @($both | Where-Object { $_.MachineParses -gt $_.PanGlossParses }).Count
         PanGlossMore = @($both | Where-Object { $_.MachineParses -lt $_.PanGlossParses }).Count
+        MachineUnfinished = @($joined | Where-Object { $_.MachineStatus -eq 'unfinished' }).Count
+        MachineErrored = @($joined | Where-Object { $_.MachineStatus -eq 'errored' }).Count
     }
 }
 
 function Get-FreshRefusal {
-    # Why a freshly measured Machine row cannot stand for the stored one, or '' when it can: it must have tried the whole
-    # list and got the same number of parses for every word. $HcWords: the runner's per-word file (word, parses, ms).
+    # Why a freshly measured Machine row cannot stand for the stored one, or '' when it can ($HcWords: word, parses, ms[, status]).
     param([Parameter(Mandatory)]$Entry, [Parameter(Mandatory)][string]$Dir, [Parameter(Mandatory)]$Row, [Parameter(Mandatory)][string]$HcWords)
     $total = [int]$Entry.wordsTotal
     if ("$($Row.stopped_at_limit)" -eq 'True' -or "$($Row.hit_memory_cap)" -eq 'True' -or "$($Row.final)" -ne 'True') { return 'the fresh HermitCrab run did not finish' }
@@ -106,7 +121,12 @@ function Get-FreshRefusal {
     if ([int]$Row.words_finished -ne [int]$Entry.row.words_finished) { return "the fresh HermitCrab run finished $($Row.words_finished) words, the stored one $($Entry.row.words_finished)" }
     $lines = @(if (Test-Path -LiteralPath $HcWords) { [IO.File]::ReadAllLines($HcWords) | Where-Object { $_ } })
     if ($lines.Count -ne $total) { return 'the fresh HermitCrab run wrote no per-word result for the whole list' }
-    $other = @($stored | Where-Object { [int]$lines[$_.Index].Split("`t")[1] -ne $_.Parses }).Count
+    $other = @($stored | Where-Object {
+        $f = $lines[$_.Index].Split("`t")
+        $st = ConvertFrom-MachineWordStatus $f "Fresh HermitCrab file $HcWords (line $($_.Index + 1))"
+        $p = if ($st -eq 'ok') { [int]$f[1] } else { $null }
+        ($st -ne $_.Status) -or ($p -ne $_.Parses)
+    }).Count
     if ($other) { return "the fresh HermitCrab run has other parse counts than the stored one on $other words" }
     ''
 }
