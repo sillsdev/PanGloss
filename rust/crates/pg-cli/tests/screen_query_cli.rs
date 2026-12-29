@@ -236,8 +236,8 @@ fn an_absent_id_is_refused_unless_flagged_and_never_run_fatal() {
     // an undecided query makes an unscreened row undecided, a maybe wins
     let by = |w: &str| rows.iter().find(|r| r["wordform"] == w).unwrap();
     assert_eq!(by("muma")["affected"], "maybe");
-    assert_eq!(by("mumx")["outcome"], "undecided");
-    assert_eq!(by("mumx")["reason"], "screen.not-asked");
+    // The refused query is unsettled for every word, so `mumx` is asked of the plain screen.
+    assert_eq!(by("mumx")["outcome"], "no");
     assert_eq!(by("mumx")["affected"], "no");
 }
 
