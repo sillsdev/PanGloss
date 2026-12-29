@@ -793,10 +793,9 @@ fn translation_of(
     view: &ParseView,
     word: &str,
     parts: &ParseParts,
-    mode: TranslationMode,
-    name: bool,
-    include_wfi_glosses: bool,
+    request: &ParseRequest,
 ) -> TranslationAnswer {
+    let mode = request.translation;
     let answer = match session.grammars[slot_idx].translator() {
         Err(why) => TranslationAnswer::unavailable(why),
         Ok(translator) => {
@@ -808,12 +807,18 @@ fn translation_of(
                 &parts.structured,
                 view.gloss_language.as_deref(),
                 mode,
-                include_wfi_glosses,
+                request.include_wfi_glosses,
             );
             TranslationAnswer::of(translation, stopped, mode, grammar)
         }
     };
-    crate::translation::apply_name_fallback(answer, word, name, parts.structured.is_empty(), mode)
+    crate::translation::apply_name_fallback(
+        answer,
+        word,
+        request.name,
+        parts.structured.is_empty(),
+        mode,
+    )
 }
 
 #[cfg(not(feature = "translate"))]
@@ -823,9 +828,7 @@ fn translation_of(
     _view: &ParseView,
     _word: &str,
     _parts: &ParseParts,
-    _mode: TranslationMode,
-    _name: bool,
-    _include_wfi_glosses: bool,
+    _request: &ParseRequest,
 ) -> TranslationAnswer {
     TranslationAnswer::unavailable_reason("word translation is not enabled in this build")
 }
@@ -957,14 +960,7 @@ fn run_single_form(
         )?;
         if request.translation.is_enabled() {
             parts.translation = Some(translation_of(
-                session,
-                slot_idx,
-                &view,
-                word,
-                &parts,
-                request.translation,
-                request.name,
-                request.include_wfi_glosses,
+                session, slot_idx, &view, word, &parts, request,
             ));
         }
         return Ok(parts);
