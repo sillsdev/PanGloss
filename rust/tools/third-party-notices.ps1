@@ -116,6 +116,9 @@ own code.
 - `rust/crates/pg-analyzer/src/unicode-14.bin` holds Unicode 14.0 general-category ranges derived
   from the Unicode Character Database, which is distributed under the Unicode License v3 (the
   `unicode-ident` entry below carries that licence's text).
+- `rust/crates/pg-grammar/data/word-forms/word-forms-en-merged.tsv` holds English word forms from
+  the Wikidata lexemes dump of 2026-12-23, which Wikidata releases under CC0-1.0, with PanGloss's own
+  corrections. It is built into the grammar compiler, not into the WebAssembly module.
 - `libsqlite3-sys` builds SQLite from source into the `pangloss` binary. SQLite is in the public domain.
 - `zstd-sys` builds the Zstandard C library into the `pangloss` binary under its BSD-3-Clause option.
 
