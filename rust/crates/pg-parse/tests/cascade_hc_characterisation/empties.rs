@@ -40,7 +40,10 @@ fn e02_any_value_lane_with_no_char_def_binding_drops_the_node() {
 #[test]
 fn e03_segment_list_modify_writes_only_the_shared_features() {
     let g = r31_grammar();
-    assert!(analyses(&g, "aa").is_empty(), "`aa` does not analyse as `ab`");
+    assert!(
+        analyses(&g, "aa").is_empty(),
+        "`aa` does not analyse as `ab`"
+    );
     assert_eq!(generate(&g, "AB", &["SUF"]), ["ab"]);
 }
 
