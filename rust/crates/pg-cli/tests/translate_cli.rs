@@ -1,7 +1,8 @@
 //! `pangloss parse --translate`, from the invented FieldWorks project to the printed meaning.
 
+use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 fn parse(word: &str, flags: &[&str]) -> Output {
     let project = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -57,22 +58,34 @@ fn a_packed_project_says_the_irregular_past() {
         .join("../pg-fwdata/tests/data/word-translation.fwdata");
     let dir = tempfile::tempdir().expect("a scratch folder");
     let pack = dir.path().join("example.pgpack");
-    let run = |args: &[&std::ffi::OsStr]| {
-        let command = Command::new(env!("CARGO_BIN_EXE_pangloss"))
-            .args(args)
-            .output();
-        stdout(&command.expect("the command runs"))
-    };
-    let (pack_path, flag) = (pack.as_os_str(), "--translate".as_ref());
-    run(&[
-        "pack".as_ref(),
-        project.as_os_str(),
-        "--out".as_ref(),
-        pack_path,
-    ]);
-    let printed = run(&["parse".as_ref(), pack_path, "zedwezim".as_ref(), flag]);
+    let packed = Command::new(env!("CARGO_BIN_EXE_pangloss"))
+        .arg("pack")
+        .arg(project)
+        .arg("--out")
+        .arg(&pack)
+        .output()
+        .expect("the command runs");
+    stdout(&packed);
+    let mut serve = Command::new(env!("CARGO_BIN_EXE_pangloss"))
+        .args(["serve", "--grammar"])
+        .arg(&pack)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("serve starts");
+    let request = concat!(
+        r#"{"id":"1","op":"parse","word":"zedwezim","#,
+        r#""analyses":true,"translation":true}"#,
+        "\n"
+    );
+    let mut stdin = serve.stdin.take().expect("a pipe");
+    stdin
+        .write_all(request.as_bytes())
+        .expect("the request is sent");
+    drop(stdin);
+    let printed = stdout(&serve.wait_with_output().expect("serve ends"));
     assert!(
-        printed.ends_with("translation:\tI sang\tcomposed\n"),
+        printed.contains(r#""text":"I sang","source":"composed""#),
         "{printed}"
     );
 }
