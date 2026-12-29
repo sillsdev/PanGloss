@@ -131,7 +131,7 @@ pub struct Reading {
 #[cfg_attr(feature = "schema", schemars(rename = "TranslationLeftOutReason"))]
 #[serde(rename_all = "kebab-case")]
 pub enum LeftOutReason {
-    /// Its reading is literal, and another reading says every piece.
+    /// Its reading is literal, and another reading of the same stem says every piece.
     Literal,
 }
 
@@ -174,7 +174,8 @@ pub fn translate(lexicon: &Lexicon, analyses: &[Vec<Piece>]) -> Translation {
     }
     // One sort, not ordered insertion: a word can have thousands of ways. It keeps equal ranks in order.
     ways.sort_by(|a, b| a.0.cmp(&b.0));
-    let left_out = leave_out(&mut ways);
+    let stems: Vec<_> = analyses.iter().map(|a| stems_of(lexicon, a)).collect();
+    let left_out = leave_out(&mut ways, &stems);
     let mut rows: Vec<Vec<Way>> = Vec::new();
     for (_, way) in ways {
         match rows.iter_mut().find(|row| row[0].text == way.text) {
@@ -190,22 +191,43 @@ pub fn translate(lexicon: &Lexicon, analyses: &[Vec<Piece>]) -> Translation {
     }
 }
 
-/// Drops the literal ways when some way says every piece, and names the analyses left without one.
-fn leave_out(ways: &mut Vec<(Rank, Way)>) -> Vec<LeftOut> {
+/// The stem entries of one analysis in written order; `None` when a stem cannot be told.
+fn stems_of<'a>(lexicon: &'a Lexicon, pieces: &'a [Piece]) -> Option<Vec<(bool, &'a str)>> {
+    let stems = pieces.iter().filter(|piece| piece.kind == Kind::Stem);
+    let each = stems.map(|piece| match &piece.root {
+        Some(root) => Some((false, root.as_str())),
+        None => Some(lexicon.entry_of(&piece.entry, &piece.msa))
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| (true, entry)),
+    });
+    each.collect()
+}
+
+/// Drops each literal way whose stems a way that says every piece has, and names the analyses left without one.
+fn leave_out(ways: &mut Vec<(Rank, Way)>, stems: &[Option<Vec<(bool, &str)>>]) -> Vec<LeftOut> {
     // An irregular form may say something that the phrase lost.
     let complete = |w: &Way| {
         w.source != Source::Literal
             && w.marks.not_said.is_empty()
             && !w.marks.uncertain.contains(&Uncertain::IrregularForm)
     };
-    if !ways.iter().any(|(_, way)| complete(way)) {
+    let said: Vec<usize> = ways
+        .iter()
+        .filter(|(_, way)| complete(way))
+        .map(|(_, way)| way.marks.analysis)
+        .collect();
+    if said.is_empty() {
         return Vec::new();
     }
+    let shared = |a: usize| stems[a].is_some() && said.iter().any(|&b| stems[a] == stems[b]);
+    let goes = |way: &Way| way.source == Source::Literal && shared(way.marks.analysis);
     let mut analyses: Vec<usize> = Vec::new();
-    for (_, way) in ways.iter().filter(|(_, w)| w.source == Source::Literal) {
+    for (_, way) in ways.iter().filter(|(_, way)| goes(way)) {
         insert_new(&mut analyses, way.marks.analysis);
     }
-    ways.retain(|(_, way)| way.source != Source::Literal);
+    ways.retain(|(_, way)| !goes(way));
+    // A literal way that stays comes after the others; the sort keeps the rank order of each side.
+    ways.sort_by_key(|(_, way)| way.source == Source::Literal);
     analyses.retain(|&a| !ways.iter().any(|(_, way)| way.marks.analysis == a));
     let why = LeftOutReason::Literal;
     let left = |analysis| LeftOut { analysis, why };

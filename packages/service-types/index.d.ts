@@ -2891,7 +2891,7 @@ export interface ParseTiming {
  */
 export interface TranslationAnswer {
   /**
-   * Analyses that have no row, because another reading says every piece.
+   * Analyses that have no row, because another reading of the same stem says every piece.
    */
   leftOut?: TranslationLeftOut[];
   /**

@@ -58,6 +58,7 @@ impl Example {
                     },
                     place,
                     gloss: None,
+                    root: None,
                 }
             })
             .collect()

@@ -12890,7 +12890,7 @@
       "description": "The `translation` member of a `parse` answer.",
       "properties": {
         "leftOut": {
-          "description": "Analyses that have no row, because another reading says every piece.",
+          "description": "Analyses that have no row, because another reading of the same stem says every piece.",
           "items": {
             "$ref": "#/definitions/TranslationLeftOut"
           },
@@ -12985,7 +12985,7 @@
       "oneOf": [
         {
           "const": "literal",
-          "description": "Its reading is literal, and another reading says every piece.",
+          "description": "Its reading is literal, and another reading of the same stem says every piece.",
           "type": "string"
         }
       ]

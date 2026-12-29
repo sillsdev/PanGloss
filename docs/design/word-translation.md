@@ -86,7 +86,7 @@ A piece that no source knows is **named in the result and never printed**, and t
 - `source`: `word-gloss`, `entry`, `composed`, `literal` or `name`.
 - Readings with the same text are one row. So a host shows "…" exactly when there is more than one row, and there is no separate field for it.
 - **Every piece is accounted for.** `notSaid` means something is missing: it marks the reading uncertain. `dropped` means a piece was left out on purpose, with the reason, such as an affix `repeated` directly after itself; that is not uncertain.
-- When some reading says every piece, the literal ones are not shown. Their analyses stand under `leftOut` with the reason.
+- When a reading says every piece, a literal reading of the same stem entry (in a compound, all stems the same) is not shown; its analysis stands under `leftOut` with the reason. A literal reading of another stem stays a row, after the others, with its `notSaid`: its analysis may be the right one. A supplied or guessed root is never the same stem as an entry.
 - `dropped` names each such piece as `{piece, why}`; `why` is its reason.
 - When the analyses of one row differ in what they leave in doubt or out, `perAnalysis` gives each analysis its own `uncertain`, `notSaid` and `dropped`.
 - `uncertain`, `notSaid`, `dropped` and `leftOut` are absent when empty. At most 32 rows; `truncated` says that there were more.

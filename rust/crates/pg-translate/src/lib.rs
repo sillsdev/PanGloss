@@ -47,6 +47,8 @@ pub struct Piece {
     pub place: usize,
     /// The words the literal reading prints for this piece instead of the lexicon's, for an irregular form.
     pub gloss: Option<String>,
+    /// What tells one root without an entry, supplied or guessed, from another.
+    pub root: Option<String>,
 }
 
 #[cfg(test)]

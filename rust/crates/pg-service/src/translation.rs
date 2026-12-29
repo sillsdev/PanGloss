@@ -65,6 +65,11 @@ impl Translator {
     ) -> Piece {
         // A guessed or supplied root has no entry of the project's, whatever its pattern names.
         let added = occurrence.guessed_string.is_some() || occurrence.supplied_entry.is_some();
+        let supplied = occurrence.supplied_entry.map(|id| format!("supplied:{id}"));
+        let guessed = occurrence
+            .guessed_string
+            .map(|text| format!("guessed:{text}"));
+        let root = supplied.or(guessed);
         let entry = occurrence.entry.filter(|_| !added).unwrap_or_default();
         let msa = occurrence.msa.filter(|_| !added).unwrap_or_default();
         // A variant's occurrence names the variant entry and the main entry's MSA.
@@ -84,6 +89,7 @@ impl Translator {
             position,
             place,
             gloss,
+            root,
         }
     }
 
@@ -166,7 +172,7 @@ pub struct TranslationAnswer {
     pub reason: Option<String>,
     /// Best first; readings with the same text are one row.
     pub readings: Vec<pg_translate::Reading>,
-    /// Analyses that have no row, because another reading says every piece.
+    /// Analyses that have no row, because another reading of the same stem says every piece.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<pg_translate::LeftOut>,
     /// There were more rows than the limit of 32.

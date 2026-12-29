@@ -75,6 +75,7 @@ fn word(written: &[&str]) -> Vec<Piece> {
                 },
                 place,
                 gloss: None,
+                root: None,
             }
         })
         .collect()
@@ -300,10 +301,9 @@ fn one_text_is_one_row_and_fewer_pieces_come_first() {
         word(&["=cry", "-pl"]),
     ];
     let translation = translate(&lexicon, &analyses);
-    assert_eq!(translation.left_out.len(), 1);
-    assert_eq!(translation.left_out[0].analysis, 2);
+    assert!(translation.left_out.is_empty(), "cry is another stem");
     let readings = translation.readings;
-    assert_eq!(texts(&readings), ["fight"]);
+    assert_eq!(texts(&readings), ["fight", "cry-PL"]);
     assert_eq!(readings[0].analyses, [0, 1]);
     assert!(
         readings[0].uncertain.is_empty(),
@@ -583,6 +583,56 @@ fn a_refused_phrase_is_left_out_beside_a_whole_one() {
     assert_eq!(translation.readings.len(), 1);
     assert_eq!(translation.readings[0].analyses, [1]);
     assert_eq!(translation.left_out.len(), 1);
+}
+
+/// `see` as a verb, and `plank` of another stem as a noun with a label that has no wording.
+fn two_stems() -> Lexicon {
+    let mut see = entry("see", &["see"], &[]);
+    see.1.heads = vec![("msee".to_string(), HeadKind::Verb)];
+    let mut plank = entry("plank", &["plank"], &[]);
+    plank.1.heads = vec![("mplank".to_string(), HeadKind::Noun)];
+    let mir = entry("mir", &["MIR"], &[]);
+    lexicon(vec![see, plank, mir, entry("obj", &["1SG.OBJ"], &[])])
+}
+
+#[test]
+fn a_literal_reading_of_another_stem_stays_after_the_complete_ones() {
+    // The literal reading has fewer pieces, so by rank alone it would come first.
+    let analyses = [word(&["=plank", "-mir"]), word(&["=see", "-past", "-obj"])];
+    let translation = translate(&two_stems(), &analyses);
+    assert!(translation.left_out.is_empty());
+    let readings = translation.readings;
+    assert_eq!(readings.len(), 2);
+    assert_eq!(readings[0].analyses, [1]);
+    assert_eq!(readings[1].source, Source::Literal);
+    assert_eq!(unsaid(&readings[1]), [1]);
+}
+
+#[test]
+fn a_literal_reading_of_the_same_stem_is_left_out() {
+    let analyses = [word(&["=see", "-mir"]), word(&["=see", "-past"])];
+    let translation = translate(&two_stems(), &analyses);
+    assert_eq!(translation.readings.len(), 1);
+    assert_eq!(translation.left_out.len(), 1);
+}
+
+#[test]
+fn a_compound_is_the_same_stem_only_with_every_stem_the_same() {
+    let analyses = [word(&["=see", "=plank", "-mir"]), word(&["=see", "-past"])];
+    let translation = translate(&two_stems(), &analyses);
+    assert_eq!(translation.readings.len(), 2);
+    assert!(translation.left_out.is_empty());
+}
+
+#[test]
+fn a_root_without_an_entry_is_never_the_stem_of_an_entry() {
+    let mut added = word(&["=see", "-past"]);
+    added[0].entry = String::new();
+    added[0].msa = String::new();
+    added[0].root = Some("see".to_string());
+    let translation = translate(&two_stems(), &[added, word(&["=see", "-past"])]);
+    assert_eq!(translation.readings.len(), 2);
+    assert!(translation.left_out.is_empty());
 }
 
 #[test]
