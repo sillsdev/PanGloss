@@ -392,3 +392,51 @@ fn a_compiled_project_flags_a_chain_over_featureless_phonemes_beside_featured_on
     let (grammar, _warnings) = compile_grammar(&project).expect("compiles");
     assert_eq!(flags(&grammar), [true]);
 }
+
+#[test]
+fn an_all_at_once_chain_after_a_segment_string_is_read() {
+    let left =
+        r#"<Segments characterDefinitionTable="table"><PhoneticShape>k</PhoneticShape></Segments>"#;
+    assert_eq!(
+        parsed(issue_grammar(Declared::NoFeatureSystem, left)),
+        ["ktt"]
+    );
+}
+
+/// `C -> [α voi] / C[-α voi] _`, all at once, over the root `ttt`: of the eight words of `t` and `d`, C# HermitCrab at Machine f444ec0d reads `tdd`.
+#[test]
+fn an_all_at_once_rule_of_opposite_alpha_polarity_is_undone_until_nothing_changes() {
+    let agreeing = |polarity: &str| {
+        format!(
+            r#"<SimpleContext naturalClass="ncC"><AlphaVariables><AlphaVariable variableFeature="v" polarity="{polarity}"/></AlphaVariables></SimpleContext>"#
+        )
+    };
+    let (output, left) = (agreeing("plus"), agreeing("minus"));
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput><Language><Name>Alpha</Name>
+<PartsOfSpeech><PartOfSpeech id="N"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+<PhonologicalFeatureSystem><SymbolicFeature id="voi"><Name>voi</Name><Symbols><Symbol id="voip">+</Symbol><Symbol id="voim">-</Symbol></Symbols></SymbolicFeature></PhonologicalFeatureSystem>
+<CharacterDefinitionTable id="table"><Name>Main</Name><SegmentDefinitions>
+<SegmentDefinition id="t"><Representations><Representation>t</Representation></Representations><FeatureValue feature="voi" symbolValues="voim"/></SegmentDefinition>
+<SegmentDefinition id="d"><Representations><Representation>d</Representation></Representations><FeatureValue feature="voi" symbolValues="voip"/></SegmentDefinition>
+</SegmentDefinitions></CharacterDefinitionTable>
+<NaturalClasses><FeatureNaturalClass id="ncC"><Name>C</Name></FeatureNaturalClass></NaturalClasses>
+<PhonologicalRuleDefinitions><PhonologicalRule id="r" multipleApplicationOrder="simultaneous"><Name>r</Name>
+<VariableFeatures><VariableFeature id="v" name="α" phonologicalFeature="voi"/></VariableFeatures>
+<PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncC"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence>{output}</PhoneticSequence></PhoneticOutput>
+<Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence>{left}</PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule></PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="table" morphologicalRuleOrder="unordered" phonologicalRules="r"><Name>Main</Name>
+<LexicalEntries><LexicalEntry id="e" partOfSpeech="N"><Allomorphs><Allomorph id="al"><PhoneticShape>ttt</PhoneticShape></Allomorph></Allomorphs><MorphemeId>ROOT</MorphemeId></LexicalEntry></LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>"#
+    );
+    let grammar = std::sync::Arc::new(pg_grammar::load(&xml).expect("loads"));
+    let morpher = pg_parse::Morpher::new(grammar, usize::MAX);
+    let read: Vec<&str> = ["ttt", "ttd", "tdt", "tdd", "dtt", "dtd", "ddt", "ddd"]
+        .into_iter()
+        .filter(|word| !morpher.parse_word(word).structured.is_empty())
+        .collect();
+    assert_eq!(read, ["tdd"]);
+}
