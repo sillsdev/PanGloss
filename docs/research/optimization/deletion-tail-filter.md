@@ -1,6 +1,6 @@
 # deletion-tail-filter: why it loses no reading
 
-Back to the [ledger](README.md#deletion-tail-filter). The argument is on paper: read against the code and tested by fuzzing (last section), not checked by a proof tool.
+Back to the [ledger](README.md#deletion-tail-filter). The argument is on paper: read against the code, not checked by a proof tool.
 
 ## What is claimed
 

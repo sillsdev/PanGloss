@@ -673,6 +673,7 @@ fn words(g: &Grammar, m: &Morpher) -> BTreeSet<String> {
     out
 }
 
+#[allow(dead_code)]
 #[derive(Default, Debug)]
 pub(crate) struct Outcome {
     pub(crate) acts: bool,

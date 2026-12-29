@@ -37,7 +37,10 @@ fn proved_kind(g: &Grammar, table: &CharDefTable, rule: &RewriteRuleDef) -> bool
     };
     match sounds(table, &rule.lhs) {
         Some(0) => rule.mode == RewriteMode::Simultaneous && all_make_one(),
-        Some(1) => true,
+        Some(1) => rule
+            .subrules
+            .iter()
+            .all(|sr| sounds(table, &sr.rhs).is_some()),
         Some(_) => all_make_one() && !can_overlap(g, table, &rule.lhs),
         None => false,
     }

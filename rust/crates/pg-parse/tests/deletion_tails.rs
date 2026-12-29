@@ -1485,10 +1485,7 @@ fn grammars_that_lost_a_reading_leave_the_filter_off() {
 #[test]
 fn a_circumfix_keeps_every_stem_where_the_filter_acts() {
     for (xml, word) in [
-        (
-            include_str!("deletion_shape_cases/circumfix.xml"),
-            "ppqppp",
-        ),
+        (include_str!("deletion_shape_cases/circumfix.xml"), "ppqppp"),
         (
             include_str!("deletion_shape_cases/circumfix-mirrored.xml"),
             "pppqpp",
