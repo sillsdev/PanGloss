@@ -886,7 +886,10 @@ fn a_rule_with_a_head_first_and_a_head_last_subrule_asks_for_its_left_member() {
     // The head-first subrule takes only `ki` as its non-head, so it leaves `mo` to the other.
     let both = both.replacen(
         &format!(r#"<PhoneticSequence id="nD">{ANY}</PhoneticSequence>"#),
-        &format!(r#"<PhoneticSequence id="nD">{}</PhoneticSequence>"#, lit("ki")),
+        &format!(
+            r#"<PhoneticSequence id="nD">{}</PhoneticSequence>"#,
+            lit("ki")
+        ),
         1,
     );
     let rules = head_last("C", "") + &both;
