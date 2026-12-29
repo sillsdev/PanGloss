@@ -75,6 +75,14 @@ impl RootAnnotations {
     }
 
     #[cfg(test)]
+    pub(super) fn with_required_root_gate(required_root_gate: RequiredRootGate) -> Self {
+        Self {
+            required_root_gate,
+            ..Default::default()
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn bytes(&self) -> usize {
         self.head_gate.bytes()
             + self.required_root_gate.bytes()
@@ -224,7 +232,7 @@ mod tests {
 
         // One byte shy of full forces at least one table to stop before exceeding the cap.
         let tight = RootAnnotations::build_within(&g, &cache, &index, full.bytes() - 1);
-        assert!(tight.bytes() <= full.bytes() - 1);
+        assert!(tight.bytes() < full.bytes());
         assert!(
             tight.head_gate.past_bound
                 || tight.required_root_gate.past_bound

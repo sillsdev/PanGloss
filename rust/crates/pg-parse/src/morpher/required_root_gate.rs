@@ -176,10 +176,8 @@ mod tests {
         let mut morpher = crate::Morpher::new(g, 1_000);
         assert!(morpher.unbuilt_checks().is_empty());
         let refused = RequiredRootGate::build_within(&morpher.g, &morpher.root_index, 0);
-        morpher.root_annotations = std::sync::Arc::new(RootAnnotations {
-            required_root_gate: refused,
-            ..Default::default()
-        });
+        morpher.root_annotations =
+            std::sync::Arc::new(RootAnnotations::with_required_root_gate(refused));
         assert_eq!(morpher.unbuilt_checks(), ["required_root_gate"]);
     }
 
