@@ -1212,8 +1212,8 @@ fn ambiguous_multi_slot_sink_fallback_reports_null_instead_of_first() {
         timed_out: outcome.timed_out,
         guessed: outcome.guessed,
         candidates_generated: outcome.candidates_generated,
-        cost: outcome.cost.clone(),
-        wildcard: outcome.wildcard.clone(),
+        cost: outcome.cost,
+        wildcard: outcome.wildcard,
     };
     let per_reading = vec![fired_first, fired_second];
     let with_rules: serde_json::Value = serde_json::from_str(
@@ -1281,5 +1281,55 @@ fn ambiguous_multi_slot_sink_fallback_reports_null_instead_of_first() {
             .unwrap()
             .len(),
         2
+    );
+}
+
+#[test]
+fn failed_template_synthesis_event_does_not_pollute_sink_fallback() {
+    let (mut snapshot, slot_first, slot_second) = multi_slot_snapshot(false);
+    snapshot.morphology.parts_of_speech[0].affix_templates[0].suffix_slots =
+        vec![slot_first, slot_second.clone()];
+    let metadata = super::metadata_from_snapshot(snapshot.clone(), "snapshot");
+    let (grammar, _) = compile_grammar(&snapshot).unwrap();
+    let grammar = std::sync::Arc::new(grammar);
+    let sink = pg_rules::trace::TreeTraceSink::with_failure_context();
+    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
+    let outcome = morpher
+        .parse_word_run(
+            "kumata",
+            &pg_parse::ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
+    assert_eq!(outcome.analyses.len(), 1);
+    let root = sink.root().unwrap();
+    let word = sink.node(root).input.unwrap();
+    let tid = pg_grammar::model::TemplateId(0);
+    let rid = pg_grammar::model::MRuleId(grammar.templates[0].slots[0].rules[0].0);
+    use pg_rules::trace::TraceSink;
+    let applied_slot = [pg_rules::trace::TemplateSlotOutcome {
+        slot_index: 0,
+        status: pg_rules::trace::TemplateSlotStatus::Applied,
+        selected_rule: Some(rid),
+    }];
+    sink.end_apply_template_with_slots(root, tid, &word, false, &applied_slot);
+    let from_sink: serde_json::Value = serde_json::from_str(
+        &super::render(
+            &grammar,
+            &sink,
+            Some(root),
+            "kumata",
+            &outcome,
+            &[],
+            Duration::ZERO,
+            &metadata,
+            None,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        from_sink["result"]["analyses"][0]["morphs"][1]["slot"]["id"],
+        slot_second
     );
 }

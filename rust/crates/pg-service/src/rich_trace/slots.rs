@@ -91,7 +91,7 @@ pub(super) fn collect_synthesis_slot_map<'a>(
     map: &mut SlotMap<'a>,
 ) {
     let node = sink.node(handle);
-    if node.type_ == TraceType::TemplateSynthesisOutput {
+    if node.type_ == TraceType::TemplateSynthesisOutput && node.output.is_some() {
         if let (TraceSource::Template(tid), Some(slots)) = (node.source, &node.template_slots) {
             record_template_node_slots(grammar, tid, slots, map);
         }
