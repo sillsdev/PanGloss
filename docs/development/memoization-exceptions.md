@@ -6,6 +6,8 @@ Also listed under the standing approval: `LetterScripts` (`rust/crates/pg-analyz
 
 Also listed under the standing approval: `HeadGate` (`rust/crates/pg-parse/src/morpher/head_gate.rs`, #1812), the root-trie nodes under which a root with a compounding rule's head feature lies, keyed by stratum and the roots admitted (head features, and what head-last rules ask of a left member), built once per parser at load and dropped with it. Its node bits are capped at 512 KiB; a grammar past the cap is not gated. The small map and vectors that index them are not counted. It holds the grammar's roots only: a parser with added stems uses the same table and walks the stems' own trie, keeping nothing for them.
 
+Also listed under the standing approval: `RequiredRootGate` (`rust/crates/pg-parse/src/morpher/required_root_gate.rs`, #1820), per stratum, one bit per distinct set of exception features a gated null affix requires, marked on the root-trie nodes under which a root that has the set lies, built once per parser at load and dropped with it. Its node bits count under `HeadGate`'s 512 KiB; past it no affix is gated. The maps and vectors that index them are not counted. What it answers for a word is one 64-bit set, kept for one stratum analysis of one word and dropped with it.
+
 ## 1. Root-trie cache
 
 A per-word cache for root-trie searches, keyed by exact stratum and shape, capped at 1 MiB of conservatively accounted allocations. It may retain only immutable index results. Overlay suppression, filtering, deduplication, and materialization still run on every lookup. The cache is discarded at the end of each word.

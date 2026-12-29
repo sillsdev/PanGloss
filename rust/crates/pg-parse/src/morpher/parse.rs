@@ -169,6 +169,10 @@ impl Morpher {
             remove_redundant_deletion_unapplications: self.remove_redundant_deletion_unapplications,
             required_slot_lookahead: self.required_slot_lookahead,
         };
+        let gate_heads = !tree_tracing
+            && !recorder.is_some_and(|recorder| recorder.wants_every_split())
+            && !pg_rules::branch_census::enabled()
+            && !(opts.guess_root && self.guess_sources_present());
         // Closure lives here because `pg-parse` owns `RootAllomorphIndex` and `pg-rules` cannot depend on `pg-parse`.
         let lookup = MorpherLookup {
             morpher: self,
@@ -176,10 +180,9 @@ impl Morpher {
             affixed: Default::default(),
             splits: Default::default(),
             // A trace and a recorder that explains failures see every split, and guessed roots are in no table. Other recorders and partials keep the gate, so they cost what an ordinary parse does.
-            gate_heads: !tree_tracing
-                && !recorder.is_some_and(|recorder| recorder.wants_every_split())
-                && !pg_rules::branch_census::enabled()
-                && !(opts.guess_root && self.guess_sources_present()),
+            gate_heads,
+            // A partial reading can need no root for what a missing affix requires, so partials unapply every affix.
+            gate_roots: gate_heads && opts.partials == 0,
         };
         let filter: NonHeadRootFilter = &lookup;
         // One set per analysed stratum, in the order the strata ran.

@@ -767,6 +767,13 @@ pub struct KindNodes {
 const ELIGIBLE_HERE: u8 = 1;
 const ELIGIBLE_BELOW: u8 = 2;
 
+impl KindNodes {
+    pub(crate) fn bytes(&self) -> usize {
+        self.of_node.len() * std::mem::size_of::<u32>()
+            + self.pool.len() * std::mem::size_of::<(u64, u64)>()
+    }
+}
+
 impl EligibleNodes {
     /// Whether any root allomorph in the stratum is eligible at all.
     pub fn any(&self) -> bool {

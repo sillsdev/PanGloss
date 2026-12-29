@@ -8,8 +8,8 @@ use pg_rules::morph::compound_head_gate::{head_gate, EdgeRoots};
 use crate::overlay::SuppliedRootOverlay;
 use crate::root_trie::{EligibleNodes, RootAllomorphIndex};
 
-/// The most bytes of node bits one parser keeps. A grammar whose tables pass it together has the check off for every rule, without a message.
-const MAX_BYTES: usize = 512 * 1024;
+/// The most bytes of node bits one parser keeps, `required_root_gate` included. A grammar whose tables pass it has the check that passed it off for every rule, without a message.
+pub(super) const MAX_BYTES: usize = 512 * 1024;
 
 #[derive(Default)]
 pub(super) struct HeadGate {
@@ -62,7 +62,6 @@ impl HeadGate {
         out
     }
 
-    #[cfg(test)]
     pub(super) fn bytes(&self) -> usize {
         self.nodes.iter().map(|(_, _, n)| n.bytes()).sum()
     }

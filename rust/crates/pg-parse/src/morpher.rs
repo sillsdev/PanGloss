@@ -80,6 +80,8 @@ pub struct Morpher {
     prune_disagreeing_copies: bool,
     /// `EngineSwitches::compound_head_gate`; empty when off.
     head_gate: Arc<head_gate::HeadGate>,
+    /// `EngineSwitches::required_root_gate`; empty when off.
+    required_root_gate: Arc<required_root_gate::RequiredRootGate>,
     /// `EngineSwitches::compound_rows`.
     compound_rows: bool,
     /// Machine `Morpher.RemoveRedundantDeletionUnapplications`; on by default, as in Machine's constructors.
@@ -121,7 +123,11 @@ impl Morpher {
         let cache = Arc::new(RuleCache::build(&grammar));
         let mut morpher = Self::with_rule_cache(grammar, work_cap, cache);
         let table = head_gate::HeadGate::build(&morpher.g, &morpher.root_index);
+        let spent = table.bytes();
         morpher.head_gate = Arc::new(table);
+        let table =
+            required_root_gate::RequiredRootGate::build(&morpher.g, &morpher.root_index, spent);
+        morpher.required_root_gate = Arc::new(table);
         morpher
     }
 
@@ -146,6 +152,7 @@ impl Morpher {
             non_head_eligible,
             affixed_non_head_kinds,
             head_gate: Default::default(),
+            required_root_gate: Default::default(),
             overlay: None,
             lexical_patterns: collect_lexical_patterns(g),
             work_cap,
@@ -206,6 +213,7 @@ impl Morpher {
             Self::with_rule_cache(Arc::clone(&base.g), work_cap, Arc::clone(&base.cache));
         // The table holds only the grammar's roots, and the same grammar gives the same trie nodes.
         morpher.head_gate = Arc::clone(&base.head_gate);
+        morpher.required_root_gate = Arc::clone(&base.required_root_gate);
         morpher.overlay = Some(overlay);
         morpher
     }
@@ -265,6 +273,7 @@ mod non_head_lookup;
 pub mod options;
 pub mod outcome;
 mod parse;
+mod required_root_gate;
 mod trace;
 mod validity;
 mod wildcard_order;

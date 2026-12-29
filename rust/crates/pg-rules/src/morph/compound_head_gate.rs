@@ -5,7 +5,7 @@
 use pg_featstruct::{FeatureStruct, FsId};
 use pg_grammar_model::model::{
     CompoundingRuleDef, CompoundingSubruleDef, Grammar, MRuleId, MorphRuleDef, MprSet,
-    OutputAction, PartRef, StratumId, TableId,
+    OutputAction, PartRef, StratumDef, StratumId, TableId,
 };
 
 use super::affixed_filter::root_fits;
@@ -59,22 +59,10 @@ pub fn head_gate(g: &Grammar, stratum: StratumId, rule: MRuleId) -> Option<EdgeR
     if head.is_empty() {
         return None;
     }
-    let below = &g.strata[..=stratum.0 as usize];
-    let table = g.strata[stratum.0 as usize].table;
-    // An earlier stratum's phonology is undone after the split, and can change the head's left edge.
-    let phonology = below[..stratum.0 as usize]
-        .iter()
-        .any(|s| !s.prules.is_empty());
-    if phonology || below.iter().any(|s| s.table != table) {
-        return None;
-    }
+    let table = plain_below(g, stratum)?;
     let mut left = Vec::new();
-    for sd in below {
-        let slots = sd.templates.iter().flat_map(|t| {
-            let slots = g.templates[t.0 as usize].slots.iter();
-            slots.flat_map(|slot| slot.rules.iter())
-        });
-        for &id in sd.mrules.iter().chain(slots) {
+    for sd in &g.strata[..=stratum.0 as usize] {
+        for id in stratum_rules(g, sd) {
             match &g.mrules[id.0 as usize] {
                 MorphRuleDef::Compounding(other) => {
                     if let Some(asked) = compound_keeps(g, table, head, other, id == rule)? {
@@ -84,7 +72,7 @@ pub fn head_gate(g: &Grammar, stratum: StratumId, rule: MRuleId) -> Option<EdgeR
                     }
                 }
                 affix => {
-                    if !affix_keeps(g, table, head, affix) {
+                    if !affix_keeps(g, table, head, affix, true) {
                         return None;
                     }
                 }
@@ -97,15 +85,43 @@ pub fn head_gate(g: &Grammar, stratum: StratumId, rule: MRuleId) -> Option<EdgeR
     })
 }
 
-/// Whether an affix rule can neither give a word a head feature nor, undone, change anything left of or inside the stem.
-fn affix_keeps(g: &Grammar, table: TableId, head: &MprSet, rule: &MorphRuleDef) -> bool {
+/// The one table of `stratum` and the strata before it, or `None` when they differ in table or an earlier one has phonology, which is undone later and can change the shape.
+pub(super) fn plain_below(g: &Grammar, stratum: StratumId) -> Option<TableId> {
+    let below = &g.strata[..=stratum.0 as usize];
+    let table = g.strata[stratum.0 as usize].table;
+    let phonology = below[..stratum.0 as usize]
+        .iter()
+        .any(|s| !s.prules.is_empty());
+    (!phonology && below.iter().all(|s| s.table == table)).then_some(table)
+}
+
+/// Every rule a stratum can apply: its own and those in its templates' slots.
+pub(super) fn stratum_rules<'g>(
+    g: &'g Grammar,
+    sd: &'g StratumDef,
+) -> impl Iterator<Item = MRuleId> + 'g {
+    let slots = sd.templates.iter().flat_map(|t| {
+        let slots = g.templates[t.0 as usize].slots.iter();
+        slots.flat_map(|slot| slot.rules.iter())
+    });
+    sd.mrules.iter().chain(slots).copied()
+}
+
+/// Whether an affix rule can neither give a word a feature of `features` nor, undone, change anything inside the stem, or with `stem_at_start` put anything left of it.
+pub(super) fn affix_keeps(
+    g: &Grammar,
+    table: TableId,
+    features: &MprSet,
+    rule: &MorphRuleDef,
+    stem_at_start: bool,
+) -> bool {
     let allomorphs = match rule {
         MorphRuleDef::AffixProcess(def) => &def.allomorphs,
         MorphRuleDef::Realizational(def) => &def.allomorphs,
         MorphRuleDef::Compounding(_) => return false,
     };
     allomorphs.iter().all(|allo| {
-        if head.overlaps(&allo.out_mpr) {
+        if features.overlaps(&allo.out_mpr) {
             return false;
         }
         // An allomorph whose pattern does not compile is never undone.
@@ -113,7 +129,7 @@ fn affix_keeps(g: &Grammar, table: TableId, head: &MprSet, rule: &MorphRuleDef) 
             return true;
         };
         let material = lhs.inserted_material();
-        material.pre == 0 && copies_whole_input(g, table, &allo.lhs, &allo.rhs)
+        (!stem_at_start || material.pre == 0) && copies_whole_input(g, table, &allo.lhs, &allo.rhs)
     })
 }
 
@@ -125,12 +141,7 @@ fn compound_keeps(
     rule: &CompoundingRuleDef,
     gated: bool,
 ) -> Option<Option<(FsId, MprSet)>> {
-    let gives_nothing = !head.overlaps(&rule.output_prod_restrictions_mpr)
-        && rule
-            .subrules
-            .iter()
-            .all(|sr| !head.overlaps(&sr.out_mpr) && copies_head(g, table, sr));
-    if !gives_nothing {
+    if !compound_keeps_head(g, table, head, rule) {
         return None;
     }
     // Applied once, the gated rule never meets its own output as a head.
@@ -152,6 +163,20 @@ fn compound_keeps(
         .iter()
         .all(|sr| head_first(sr) || copies_left_member(g, table, sr))
         .then(|| Some((required, restrictions.clone())))
+}
+
+/// Whether a compounding rule can neither give a word a feature of `features` nor, undone, change its head.
+pub(super) fn compound_keeps_head(
+    g: &Grammar,
+    table: TableId,
+    features: &MprSet,
+    rule: &CompoundingRuleDef,
+) -> bool {
+    !features.overlaps(&rule.output_prod_restrictions_mpr)
+        && rule
+            .subrules
+            .iter()
+            .all(|sr| !features.overlaps(&sr.out_mpr) && copies_head(g, table, sr))
 }
 
 fn is_head(action: &OutputAction) -> bool {

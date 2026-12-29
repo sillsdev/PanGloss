@@ -110,6 +110,11 @@ pub(super) struct StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
     slot_trie: std::cell::OnceCell<SlotTrie>,
     /// The look-ahead tables when there is no `RuleCache` to hold them.
     fallback_material: std::cell::OnceCell<Vec<RequiredSlotMaterial>>,
+    /// `NonHeadLookup::required_root_rules` of this stratum.
+    required_root_rules: Option<&'f std::collections::HashMap<MRuleId, u64>>,
+    /// The word as this stratum's phonology left it, kept only when some rule is gated on it.
+    unapplied_phonology: std::cell::OnceCell<pg_shape::Shape>,
+    required_roots: std::cell::OnceCell<u64>,
 }
 
 impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
@@ -158,6 +163,10 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             parent,
             slot_trie: std::cell::OnceCell::new(),
             fallback_material: std::cell::OnceCell::new(),
+            required_root_rules: non_head_root_filter
+                .and_then(|lookup| lookup.required_root_rules(stratum_id)),
+            unapplied_phonology: std::cell::OnceCell::new(),
+            required_roots: std::cell::OnceCell::new(),
         }
     }
 
@@ -205,6 +214,22 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 },
             );
         }
+    }
+
+    /// Whether `id` requires something no root in this word can give.
+    fn lacks_required_root(&self, id: MRuleId) -> bool {
+        let Some(&wanted) = self.required_root_rules.and_then(|rules| rules.get(&id)) else {
+            return false;
+        };
+        let (Some(lookup), Some(shape)) =
+            (self.non_head_root_filter, self.unapplied_phonology.get())
+        else {
+            return false;
+        };
+        let present = self
+            .required_roots
+            .get_or_init(|| lookup.required_roots_present(self.stratum_id, shape));
+        present & wanted == 0
     }
 
     fn tick(&self) -> bool {
@@ -267,7 +292,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         dispatch: Option<&DispatchShape<'_>>,
     ) -> Vec<Word> {
         // Checked before the budget tick: a rejected-by-gate rule was never attempted.
-        if !self.rule_admitted(RuleRef::MRule(id)) {
+        if !self.rule_admitted(RuleRef::MRule(id)) || self.lacks_required_root(id) {
             return Vec::new();
         }
         if self.over_budget() {
@@ -725,6 +750,9 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             }
         }
         self.values.share(&mut input);
+        if self.required_root_rules.is_some() {
+            let _ = self.unapplied_phonology.set(input.shape.clone());
+        }
 
         // The first end-event, for `input` itself, placed before any nested template/mrule event since C#'s lazy evaluation reaches it first there and this port is eager.
         if self.trace_mode.is_tree() {

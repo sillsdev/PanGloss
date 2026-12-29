@@ -92,6 +92,8 @@ pub(super) struct MorpherLookup<'m> {
     pub(super) splits: pg_rules::stratum::SplitMemo,
     /// Whether this parse may drop compounding splits by their head.
     pub(super) gate_heads: bool,
+    /// Whether this parse may refuse affixes by the roots in the word.
+    pub(super) gate_roots: bool,
 }
 
 impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
@@ -165,6 +167,23 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
         let overlay = m.overlay.as_deref();
         m.head_gate
             .root_at_edge(&m.g, &m.root_index, overlay, st, rule, shape)
+    }
+
+    fn required_root_rules(
+        &self,
+        st: StratumId,
+    ) -> Option<&std::collections::HashMap<MRuleId, u64>> {
+        if !self.gate_roots {
+            return None;
+        }
+        self.morpher.required_root_gate.rules(st)
+    }
+
+    fn required_roots_present(&self, st: StratumId, shape: &pg_shape::Shape) -> u64 {
+        let m = self.morpher;
+        let overlay = m.overlay.as_deref();
+        m.required_root_gate
+            .present(&m.g, &m.root_index, overlay, st, shape)
     }
 
     fn head_split_dropped(

@@ -1,0 +1,196 @@
+//! The bounded per-parser table behind `required_root_gate` (#1820): for each gated affix rule, the trie nodes under which lies a root that has what the rule requires.
+
+use std::collections::HashMap;
+
+use pg_grammar_model::model::{
+    mpr_group::mpr_required_ok, Grammar, LexEntryId, MRuleId, MprSet, StratumId,
+};
+use pg_rules::morph::required_root_gate::required_root_rules;
+
+use super::head_gate::MAX_BYTES;
+use crate::overlay::SuppliedRootOverlay;
+use crate::root_trie::{KindNodes, RootAllomorphIndex};
+
+#[derive(Default)]
+pub(super) struct RequiredRootGate {
+    /// Indexed by stratum; empty when nothing is gated.
+    strata: Vec<Option<StratumGate>>,
+}
+
+struct StratumGate {
+    /// Each gated rule's bits, one for each set one of its allomorphs requires.
+    rules: HashMap<MRuleId, u64>,
+    /// The required set of each bit.
+    sets: Vec<MprSet>,
+    /// The bits of the roots, in the trie of this stratum and of each before it.
+    tries: Vec<(StratumId, KindNodes)>,
+}
+
+impl RequiredRootGate {
+    /// `spent` is what the other tables under `MAX_BYTES` hold.
+    pub(super) fn build(g: &Grammar, index: &RootAllomorphIndex, spent: usize) -> Self {
+        Self::build_within(g, index, MAX_BYTES.saturating_sub(spent))
+    }
+
+    fn build_within(g: &Grammar, index: &RootAllomorphIndex, max_bytes: usize) -> Self {
+        let mut strata = Vec::new();
+        let mut bytes = 0;
+        for si in 0..g.strata.len() {
+            let stratum = StratumId(si as u8);
+            let mut sets: Vec<MprSet> = Vec::new();
+            let mut rules = HashMap::new();
+            for (rule, required) in required_root_rules(g, stratum) {
+                let known = sets.len();
+                let mut bits = 0u64;
+                for set in required {
+                    let at = sets.iter().position(|s| *s == set).unwrap_or_else(|| {
+                        sets.push(set);
+                        sets.len() - 1
+                    });
+                    if at < 64 {
+                        bits |= 1 << at;
+                    }
+                }
+                // One bit per set: a rule whose sets do not all fit is not gated.
+                if sets.len() > 64 {
+                    sets.truncate(known);
+                } else {
+                    rules.insert(rule, bits);
+                }
+            }
+            if rules.is_empty() {
+                strata.push(None);
+                continue;
+            }
+            let mut tries = Vec::new();
+            for target in (0..=si).map(|j| StratumId(j as u8)) {
+                if g.strata[target.0 as usize].entries.is_empty() {
+                    continue;
+                }
+                let nodes = index.trie(target).kind_nodes(&mut |le: LexEntryId| {
+                    let mpr = &g.entries[le.0 as usize].mpr;
+                    sets.iter().enumerate().fold(0, |bits, (at, set)| {
+                        bits | u64::from(mpr_required_ok(&g.mpr_groups, set, mpr)) << at
+                    })
+                });
+                bytes += nodes.bytes();
+                if bytes > max_bytes {
+                    return RequiredRootGate::default();
+                }
+                tries.push((target, nodes));
+            }
+            strata.push(Some(StratumGate { rules, sets, tries }));
+        }
+        if strata.iter().all(Option::is_none) {
+            strata.clear();
+        }
+        RequiredRootGate { strata }
+    }
+
+    fn stratum(&self, stratum: StratumId) -> Option<&StratumGate> {
+        self.strata.get(stratum.0 as usize)?.as_ref()
+    }
+
+    /// See `NonHeadLookup::required_root_rules`.
+    pub(super) fn rules(&self, stratum: StratumId) -> Option<&HashMap<MRuleId, u64>> {
+        self.stratum(stratum).map(|gate| &gate.rules)
+    }
+
+    /// See `NonHeadLookup::required_roots_present`.
+    pub(super) fn present(
+        &self,
+        g: &Grammar,
+        index: &RootAllomorphIndex,
+        overlay: Option<&SuppliedRootOverlay>,
+        stratum: StratumId,
+        shape: &pg_shape::Shape,
+    ) -> u64 {
+        let Some(gate) = self.stratum(stratum) else {
+            return u64::MAX;
+        };
+        let all = u64::MAX >> (64 - gate.sets.len());
+        let mut found = 0;
+        // Added roots are not in the table: a set one of them may have is not refused.
+        if let Some(overlay) = overlay {
+            for (at, set) in gate.sets.iter().enumerate() {
+                if (0..=stratum.0).any(|t| overlay.may_carry(StratumId(t), set)) {
+                    found |= 1 << at;
+                }
+            }
+        }
+        // A word handed to an earlier stratum is looked up with its pinned identities dropped, which can only match more.
+        let unpinned;
+        let shape = if stratum.0 > 0 {
+            unpinned = shape.unpinned();
+            &unpinned
+        } else {
+            shape
+        };
+        for (target, nodes) in &gate.tries {
+            // A root can start at any segment: unapplying an affix can take off what stands before it.
+            let mut start = 0;
+            let mut segments = 0;
+            while found != all && start <= segments {
+                let Some(ends) = index.root_ends(g, *target, shape, start, nodes, all & !found)
+                else {
+                    return u64::MAX;
+                };
+                segments = ends.len() - 1;
+                found |= ends.iter().fold(0, |bits, &end| bits | end);
+                start += 1;
+            }
+        }
+        found
+    }
+
+    #[cfg(test)]
+    pub(super) fn bytes(&self) -> usize {
+        self.strata
+            .iter()
+            .flatten()
+            .flat_map(|gate| gate.tries.iter())
+            .map(|(_, nodes)| nodes.bytes())
+            .sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gated() -> Grammar {
+        crate::integration::required_root_gate::gated_grammar()
+    }
+
+    #[test]
+    fn a_grammar_past_the_bound_is_not_gated() {
+        let g = gated();
+        let index = RootAllomorphIndex::build(&g);
+        let built = RequiredRootGate::build_within(&g, &index, MAX_BYTES);
+        assert!(!built.strata.is_empty() && built.bytes() > 0);
+        let refused = RequiredRootGate::build_within(&g, &index, built.bytes() - 1);
+        assert!(refused.strata.is_empty() && refused.bytes() == 0);
+    }
+
+    #[test]
+    fn only_as_many_sets_as_one_word_of_bits_holds_are_gated() {
+        let g = crate::integration::required_root_gate::many_sets_grammar();
+        let index = RootAllomorphIndex::build(&g);
+        let built = RequiredRootGate::build_within(&g, &index, MAX_BYTES);
+        let gate = built.strata.iter().flatten().next().expect("gated");
+        assert_eq!((gate.sets.len(), gate.rules.len()), (64, 64));
+    }
+
+    #[test]
+    fn a_parser_over_a_base_shares_its_table() {
+        let g = std::sync::Arc::new(gated());
+        let overlay = std::sync::Arc::new(crate::SuppliedRootOverlay::empty(&g));
+        let base = crate::Morpher::new(g, 1_000);
+        let sharing = crate::Morpher::new_with_overlay_sharing(&base, 1_000, overlay);
+        assert!(base.required_root_gate.bytes() > 0);
+        assert!(std::sync::Arc::ptr_eq(
+            &base.required_root_gate,
+            &sharing.required_root_gate
+        ));
+    }
+}
