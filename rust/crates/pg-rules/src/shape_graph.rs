@@ -448,13 +448,14 @@ fn run_without_graph<'g>() -> Consult<'g> {
 
 /// Look up the row of `rule` on `shape` after the caller's per-path gates have passed.
 ///
-/// A found row is charged here. When `observed` (a trace recorder, a tree trace or a stats collector wants every event of the real search) the caller still re-runs the match, with its reservations suspended so the word is charged exactly the row.
+/// A found row is charged here. When `observed` (a trace recorder, a tree trace or a stats collector wants every event of the real search) the caller still re-runs the match, with its reservations suspended so the word is charged exactly the row. When `counted` (a `Recorder` replay) the suspended reservations share the word's `2 * work_cap` bound via `suspend_counted`.
 pub(crate) fn consult<'g>(
     graph: Option<&'g ShapeGraph>,
     rule: MRuleId,
     prune_disagreeing_copies: bool,
     shape: &Shape,
     observed: bool,
+    counted: bool,
 ) -> Consult<'g> {
     let Some(graph) = graph else {
         return run_without_graph();
@@ -496,7 +497,13 @@ pub(crate) fn consult<'g>(
     if observed {
         return Consult::Run(Run {
             probe: None,
-            _suspended: pg_fst::work::active_budget().map(|budget| budget.suspend()),
+            _suspended: pg_fst::work::active_budget().map(|budget| {
+                if counted {
+                    budget.suspend_counted()
+                } else {
+                    budget.suspend()
+                }
+            }),
         });
     }
     Consult::Replay(Replay { graph, edges })
@@ -638,5 +645,39 @@ mod tests {
             .is_none());
         assert!(g.read(R, true, &shape(1)).is_none());
         assert!(!work.word_capped());
+    }
+
+    #[test]
+    fn counted_observed_consult_bounds_replay_work_at_twice_cap() {
+        let work = WorkBudget::new(10);
+        let _scope = work.enter();
+        let g = ShapeGraph::new(work.clone());
+        let s = shape(1);
+        g.record(R, true, &s, &[(Some(A), shape(7))], 2).unwrap();
+        // Uncounted observation (e.g. stats/tree trace) does not consume the 2 * cap bound.
+        {
+            let run = match consult(Some(&g), R, true, &s, true, false) {
+                Consult::Run(run) => run,
+                _ => panic!("expected observed rerun"),
+            };
+            assert!((0..100).all(|_| pg_fst::work::consume()));
+            drop(run);
+        }
+        assert!(!work.capped());
+        assert_eq!(work.counted_free(), 0);
+        // Counted observation (Recorder replay) stops once used + counted_free reaches 2 * cap.
+        let granted = {
+            let run = match consult(Some(&g), R, true, &s, true, true) {
+                Consult::Run(run) => run,
+                _ => panic!("expected counted observed rerun"),
+            };
+            let count = (0..100).take_while(|_| pg_fst::work::consume()).count();
+            drop(run);
+            count
+        };
+        assert!(work.capped());
+        assert_eq!(work.used(), 4);
+        assert_eq!(granted, 16);
+        assert_eq!(work.counted_free(), 16);
     }
 }

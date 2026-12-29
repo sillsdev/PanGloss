@@ -321,14 +321,14 @@ impl Capture {
             Witness::Merge { into, .. } => *into,
             _ => None,
         };
-        let plan = self.lineage.plan(parent, join, false);
-        self.tally.depth_cut |= plan.depth_cut;
         self.tally.bytes_cut |= matches!(parent, Parent::Path(TraceHandle::OMITTED_OBSERVATION))
             || join == Some(TraceHandle::OMITTED_OBSERVATION);
-        if (capped || (reserved && !can_defer)) && self.tally.bytes_cut {
+        if capped || (reserved && !can_defer) {
             self.omit(event);
             return;
         }
+        let plan = self.lineage.plan(parent, join, false);
+        self.tally.depth_cut |= plan.depth_cut;
         let mut reason = None;
         let mut encode = |plan: &lineage::Plan| {
             self.evidence.stage(limits.row, |group| {

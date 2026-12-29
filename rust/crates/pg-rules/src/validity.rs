@@ -244,8 +244,14 @@ impl EnvCheck<'_> {
                     _ => None,
                 };
                 let unmet = if env.require {
-                    // Naming the failed side re-runs the matchers, which must not spend the parse's work: a traced parse keeps the cost of an untraced one.
-                    let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
+                    // Naming the failed side re-runs the matchers, which must not spend the parse's work: a traced parse keeps the cost of an untraced one. Under a recorder, those checks share the word's `2 * work_cap` bound via `suspend_counted`.
+                    let _free = pg_fst::work::active_budget().map(|budget| {
+                        if matches!(capture, EnvironmentCapture::Observe) {
+                            budget.suspend_counted()
+                        } else {
+                            budget.suspend()
+                        }
+                    });
                     {
                         let sides = |left: &Option<EnvFst>, right: &Option<EnvFst>| {
                             let left_ok = independent_env_ok(g, left, &segs, start as usize, true);
@@ -934,7 +940,9 @@ fn allomorphs_valid_impl(
         return true;
     }
     let environment_capture = match trace.mode() {
-        crate::trace::TraceMode::Observe(_) => EnvironmentCapture::Observe,
+        crate::trace::TraceMode::Observe(recorder) if !recorder.is_saturated() => {
+            EnvironmentCapture::Observe
+        }
         crate::trace::TraceMode::Tree if trace.captures_failure_context() => {
             EnvironmentCapture::Tree
         }
