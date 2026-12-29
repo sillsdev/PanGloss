@@ -374,44 +374,98 @@ fn walk_all_natclass_ids_mut(grammar: &mut Grammar, f: &mut dyn FnMut(&mut NatCl
     }
 }
 
-/// Whether a serialized rule or environment holds a context naming `class`: every such context is a `SimpleContext`, whose only class field is `nat_class`.
-fn names_class(value: &serde_json::Value, class: NatClassId) -> bool {
-    match value {
-        serde_json::Value::Object(fields) => fields.iter().any(|(key, value)| {
-            (key == "nat_class" && value.as_u64() == Some(u64::from(class.0)))
-                || names_class(value, class)
+fn pattern_uses(p: &Pattern, class: NatClassId) -> bool {
+    p.nodes.iter().any(|n| node_uses(n, class))
+}
+
+fn node_uses(n: &PatternNode, class: NatClassId) -> bool {
+    match n {
+        PatternNode::Context(sc) => sc.nat_class == class,
+        PatternNode::Quantifier { children, .. } => children.iter().any(|c| node_uses(c, class)),
+        PatternNode::CharDef(_) | PatternNode::Segments { .. } | PatternNode::Anchor(_) => false,
+    }
+}
+
+fn envs_use(envs: &[EnvironmentDef], class: NatClassId) -> bool {
+    envs.iter().any(|e| {
+        e.left.as_ref().is_some_and(|p| pattern_uses(p, class))
+            || e.right.as_ref().is_some_and(|p| pattern_uses(p, class))
+    })
+}
+
+fn output_uses(a: &OutputAction, class: NatClassId) -> bool {
+    match a {
+        OutputAction::Modify(_, sc) | OutputAction::InsertContext(sc) => sc.nat_class == class,
+        OutputAction::Copy(_) | OutputAction::InsertSegments { .. } => false,
+    }
+}
+
+fn affix_allos_use(allos: &[AffixAllomorphDef], class: NatClassId) -> bool {
+    allos.iter().any(|a| {
+        envs_use(&a.environments, class)
+            || a.lhs.iter().any(|p| pattern_uses(p, class))
+            || a.rhs.iter().any(|o| output_uses(o, class))
+    })
+}
+
+fn prule_uses(p: &PhonRuleDef, class: NatClassId) -> bool {
+    match p {
+        PhonRuleDef::Rewrite(r) => {
+            pattern_uses(&r.lhs, class)
+                || r.subrules.iter().any(|s| {
+                    pattern_uses(&s.rhs, class)
+                        || s.left_env.as_ref().is_some_and(|p| pattern_uses(p, class))
+                        || s.right_env.as_ref().is_some_and(|p| pattern_uses(p, class))
+                })
+        }
+        PhonRuleDef::Metathesis(m) => pattern_uses(&m.pattern, class),
+    }
+}
+
+fn mrule_uses(r: &MorphRuleDef, class: NatClassId) -> bool {
+    match r {
+        MorphRuleDef::AffixProcess(d) => affix_allos_use(&d.allomorphs, class),
+        MorphRuleDef::Realizational(d) => affix_allos_use(&d.allomorphs, class),
+        MorphRuleDef::Compounding(d) => d.subrules.iter().any(|s| {
+            s.head_lhs.iter().any(|p| pattern_uses(p, class))
+                || s.non_head_lhs.iter().any(|p| pattern_uses(p, class))
+                || s.rhs.iter().any(|o| output_uses(o, class))
         }),
-        serde_json::Value::Array(items) => items.iter().any(|item| names_class(item, class)),
-        _ => false,
     }
 }
 
 /// The names of the rules whose patterns name the class, then "stem environments" if a stem allomorph's environment does.
 pub(crate) fn natclass_users(grammar: &Grammar, class: NatClassId) -> Vec<String> {
-    let uses = |item: serde_json::Result<serde_json::Value>| {
-        item.is_ok_and(|item| names_class(&item, class))
+    let mut users: Vec<String> = Vec::new();
+    let mut record = |name: Option<&str>, uses: &dyn Fn() -> bool| {
+        let Some(name) = name else { return };
+        if !users.iter().any(|u| u.as_str() == name) && uses() {
+            users.push(name.to_string());
+        }
     };
-    let mut users = Vec::new();
     for rule in &grammar.prules {
         let name = match rule {
-            PhonRuleDef::Rewrite(r) => &r.name,
-            PhonRuleDef::Metathesis(r) => &r.name,
+            PhonRuleDef::Rewrite(r) => r.name.as_deref(),
+            PhonRuleDef::Metathesis(r) => r.name.as_deref(),
         };
-        users.extend(name.clone().filter(|_| uses(serde_json::to_value(rule))));
+        record(name, &|| prule_uses(rule, class));
     }
     for rule in &grammar.mrules {
         let name = match rule {
-            MorphRuleDef::AffixProcess(r) => &r.name,
-            MorphRuleDef::Realizational(r) => &r.name,
-            MorphRuleDef::Compounding(r) => &r.name,
+            MorphRuleDef::AffixProcess(r) => r.name.as_deref(),
+            MorphRuleDef::Realizational(r) => r.name.as_deref(),
+            MorphRuleDef::Compounding(r) => r.name.as_deref(),
         };
-        users.extend(name.clone().filter(|_| uses(serde_json::to_value(rule))));
+        record(name, &|| mrule_uses(rule, class));
     }
-    let mut allomorphs = grammar.entries.iter().flat_map(|e| &e.allomorphs);
-    if allomorphs.any(|a| uses(serde_json::to_value(&a.environments))) {
+    if grammar
+        .entries
+        .iter()
+        .flat_map(|e| &e.allomorphs)
+        .any(|a| envs_use(&a.environments, class))
+    {
         users.push("stem environments".to_string());
     }
-    users.dedup();
     users
 }
 
