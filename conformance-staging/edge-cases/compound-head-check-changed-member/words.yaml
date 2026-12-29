@@ -1,4 +1,4 @@
-# HAND DERIVATION from the rules, NOT yet replayed on the C# oracle.
+# Signatures replayed on C# HermitCrab; a chain names a morpheme used twice only once.
 language: CompoundHeadCheckChangedMember
 inspired_by: ["left members that a compound rule changes, and a rule written in both orders"]
 sources: ["sillsdev/PanGloss#1874"]
@@ -16,9 +16,9 @@ words:
   - word: tatago
     note: The head ta+go starts with ta, which lacks mprH.
     parses:
-      - signature: "TA+TA+GO|ta+?ta+?go"
+      - signature: "TA+GO|ta+?ta+?go"
         rules: [crMixed, crOut]
-      - signature: "TA+TA+GO|ta+?ta+?go"
+      - signature: "TA+GO|ta+?ta+?go"
         rules: [crOut, crMixed]
   - word: gone
     note: The head-first subrule.

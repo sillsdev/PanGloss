@@ -1,4 +1,4 @@
-# HAND DERIVATION from the rules, NOT yet replayed on the C# oracle.
+# Signatures replayed on C# HermitCrab; a chain names a morpheme used twice only once.
 language: CompoundHeadLastLeftMember
 inspired_by: ["a head restriction beside head-last and head-first compound rules"]
 sources: ["sillsdev/PanGloss#1874"]
@@ -19,7 +19,7 @@ words:
   - word: momodu
     note: The outer head mo+du starts with mo, which lacks mprH.
     parses:
-      - signature: "MO+MO+DU|mo+?mo+?du"
+      - signature: "MO+DU|mo+?mo+?du"
         rules: [crLast, crLast]
   - word: bamodu
     note: As momodu with two different left members.

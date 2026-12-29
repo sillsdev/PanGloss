@@ -5,4 +5,4 @@ feature, after a rule written in both orders, one that inserts before the left m
 
 upstream: not-producible: row 33 the non-head is split into two parts and one is dropped (also row 34, inserted material, and one rule with subrules in both orders)
 
-Oracle: hand derivation, not yet replayed on C# `hc.dll`.
+Oracle: founding-oracle (`hc-conformance` self-check at sillsdev/machine f444ec0d).

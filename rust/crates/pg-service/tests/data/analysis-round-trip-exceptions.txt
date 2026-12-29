@@ -689,6 +689,8 @@ staging:edge-cases/backend-ordered-generic	mu+i	written-boundary
 staging:edge-cases/backend-strata-generic	takuvuq	no-analysis-guess-only
 staging:edge-cases/compound-allomorph-identity-affix-reuse	aaa	repeated-morpheme
 staging:edge-cases/compound-allomorph-identity-affix-reuse	app	repeated-morpheme
+staging:edge-cases/compound-head-check-changed-member	tatago	repeated-morpheme
+staging:edge-cases/compound-head-last-left-member	momodu	repeated-morpheme
 staging:edge-cases/featureless-segment-class-rewrite	aza	other-word-of-the-analysis
 staging:edge-cases/featureless-segment-class-rewrite	iza	other-word-of-the-analysis
 staging:edge-cases/generated-full-intermediate	aua	other-word-of-the-analysis
