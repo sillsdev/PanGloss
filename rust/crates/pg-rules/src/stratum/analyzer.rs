@@ -338,6 +338,20 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 }
             }
         }
+        // Skip early co-occurrence pruning only under tree tracing so `why_not` reports the full validity failure.
+        if !self.trace_mode.is_tree() {
+            if let (Some(cache), MorphRuleDef::AffixProcess(affix)) = (self.cache, rule) {
+                if crate::exclude_anywhere::reject_rule(
+                    cache,
+                    self.g,
+                    w,
+                    affix,
+                    self.trace_mode.recorder(),
+                ) {
+                    return Vec::new();
+                }
+            }
+        }
         let _obj_time = self.stats.map(|stats| {
             stats.time_enter(
                 crate::stats::ObjectKind::MorphRule,
@@ -584,6 +598,10 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             .with_twins(twins::CascadeTwins {
                 budget: self.budget,
                 observed: self.observed(),
+                cooc: self
+                    .cache
+                    .and_then(|c| c.facts().exclude_anywhere())
+                    .filter(|ex| ex.has_allomorph_rules()),
             });
         let n = self.reversed_mrules.len();
         let out = match self.order {

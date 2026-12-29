@@ -837,6 +837,10 @@ pub(super) fn ana_affix_cached<const COLLECT_STATS: bool>(
     graph: Option<&ShapeGraph>,
     is_non_head: bool,
 ) -> Vec<Word> {
+    if crate::exclude_anywhere::reject_rule(cache, g, word, rule, recorder) {
+        record_mrule_none_residual(mstats, word.shape.len() as u64);
+        return Vec::new();
+    }
     let Some(new_syn) =
         admit_affix_cached::<COLLECT_STATS>(g, mrid, word, rule, cache, mstats, is_non_head)
     else {
@@ -876,6 +880,10 @@ pub(super) fn match_affix_cached<const COLLECT_STATS: bool>(
     let saturated = recorder.is_some_and(Recorder::is_saturated);
     let active_recorder = recorder.filter(|_| !saturated);
     let observed = active_recorder.is_some() || mstats.is_some();
+    let ex = cache
+        .facts()
+        .exclude_anywhere()
+        .filter(|e| e.any_allomorph_violated(g, &word.trail, rule));
     let run = match consult(
         graph,
         mrid,
@@ -890,10 +898,14 @@ pub(super) fn match_affix_cached<const COLLECT_STATS: bool>(
                     r.note_skipped_replay();
                 }
             }
-            return row.words(word, |w, allomorph| {
+            let mut words = row.words(word, |w, allomorph| {
                 w.syn_fs = new_syn.clone();
                 w.analysis_allomorph = allomorph;
             });
+            if let Some(ex) = ex {
+                ex.retain_allowed(g, &word.trail, &mut words);
+            }
+            return words;
         }
         Consult::Stopped => {
             record_interrupted_mrule_attempt(mstats, 0);
@@ -913,6 +925,9 @@ pub(super) fn match_affix_cached<const COLLECT_STATS: bool>(
     let mut output = Vec::new();
     let mut reached: u32 = 0;
     for (i, allo) in rule.allomorphs.iter().enumerate() {
+        if ex.is_some_and(|e| e.skip_allomorph(g, word, allo.id, recorder)) {
+            continue;
+        }
         if !pg_fst::work::consume() {
             record_interrupted_mrule_attempt(mstats, reached);
             return Vec::new();
@@ -950,7 +965,9 @@ pub(super) fn match_affix_cached<const COLLECT_STATS: bool>(
         record_analysis_reach(mstats, i as u32, segs.len() as u64, n, &mut reached);
     }
     record_mrule_invocation_end(mstats, reached, output.len() as u64, segs.len() as u64);
-    run.finish(&mut output);
+    if ex.is_none() {
+        run.finish(&mut output);
+    }
     output
 }
 

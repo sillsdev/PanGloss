@@ -43,7 +43,11 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
         let in_key = input.dedup_key();
         // The battery's buffer is given back as this loop empties it.
         let (batch, _memory) = self.run_template_batch(input);
-        let mut twins = super::twins::Twins::of(&batch);
+        let cooc = self
+            .cache
+            .and_then(|c| c.facts().exclude_anywhere())
+            .filter(|ex| ex.has_allomorph_rules());
+        let mut twins = super::twins::Twins::of(&batch, cooc);
         for (at, t) in Releasing::new(batch).enumerate() {
             if self.budget.word_capped() {
                 self.cut(&t.into_word(input));

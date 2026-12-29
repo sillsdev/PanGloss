@@ -304,6 +304,8 @@ pub struct GrammarFacts {
     same_stratum_table: bool,
     mpr: MprFacts,
     mutable_syn_paths: MutableSynPaths,
+    has_exclude_anywhere_cooccurrence: bool,
+    exclude_anywhere: Option<crate::exclude_anywhere::ExcludeAnywhereIndex>,
 }
 
 impl GrammarFacts {
@@ -311,6 +313,8 @@ impl GrammarFacts {
     pub(crate) fn build(g: &Grammar, allomorphs: &[AllomorphCache]) -> Self {
         let mpr = MprFacts::build(g);
         let mutable_syn_paths = MutableSynPaths::build(g);
+        let exclude_anywhere = crate::exclude_anywhere::ExcludeAnywhereIndex::build(g);
+        let has_exclude_anywhere_cooccurrence = exclude_anywhere.is_some();
         let no_right_insertion = no_right_insertion_after_morph(g);
 
         let mut affixes = Vec::new();
@@ -407,6 +411,8 @@ impl GrammarFacts {
             same_stratum_table: same_table_so_far,
             mpr,
             mutable_syn_paths,
+            has_exclude_anywhere_cooccurrence,
+            exclude_anywhere,
         }
     }
 
@@ -432,6 +438,18 @@ impl GrammarFacts {
     #[inline]
     pub fn mpr(&self) -> &MprFacts {
         &self.mpr
+    }
+
+    /// True when the grammar contains any `Exclude + Anywhere` morpheme or allomorph co-occurrence rule.
+    #[inline]
+    pub fn has_exclude_anywhere_cooccurrence(&self) -> bool {
+        self.has_exclude_anywhere_cooccurrence
+    }
+
+    /// Precomputed index for `Exclude + Anywhere` co-occurrence pruning, or `None` when none exist.
+    #[inline]
+    pub fn exclude_anywhere(&self) -> Option<&crate::exclude_anywhere::ExcludeAnywhereIndex> {
+        self.exclude_anywhere.as_ref()
     }
 
     /// Syntactic feature paths modified by rules or stem-family swaps.

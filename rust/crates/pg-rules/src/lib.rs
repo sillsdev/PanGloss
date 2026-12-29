@@ -21,6 +21,7 @@ pub mod cache;
 pub mod canonical;
 pub mod cascade;
 pub mod dead;
+pub mod exclude_anywhere;
 pub mod extras;
 mod gates;
 pub mod grammar_facts;

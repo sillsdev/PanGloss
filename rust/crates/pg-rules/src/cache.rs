@@ -425,6 +425,17 @@ impl RuleCache {
         self.allo_req_syn_prune && self.facts.rule_requires_right_seg(mrid)
     }
 
+    pub(crate) fn exclude_anywhere_rule_exclusion(
+        &self,
+        g: &Grammar,
+        trail: &crate::trail::Trail,
+        rule: &pg_grammar_model::model::AffixProcessRuleDef,
+    ) -> Option<Option<AllomorphId>> {
+        self.facts
+            .exclude_anywhere()
+            .and_then(|ex| ex.rule_exclusion(g, trail, rule))
+    }
+
     /// The dead adjacent affix pairs, or `None` when the gate is off or no pair is dead.
     pub(crate) fn mpr_dead_pairs(&self) -> Option<&crate::pair_gate::MprDeadPairs> {
         (self.mpr_pair_gate && !self.mpr_dead_pairs.is_empty()).then_some(&self.mpr_dead_pairs)
