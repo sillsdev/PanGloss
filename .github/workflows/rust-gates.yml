@@ -330,13 +330,14 @@ jobs:
   # the runner minutes a failed lint wastes cost nothing. A needs list cannot depend on the event, so this holds for
   # pull requests too.
   #
-  # One archive build (with sccache for workspace library crates), six parallel nextest shards (2 fuzz + 4 rest when
-  # the diff can reach the FST, 4 rest otherwise), and a parallel conformance job (all sharing the native feature set).
-  # linux-tests-build compiles the default members (and every member, with pg-foma and pg-cascade-gates, when the diff
-  # can reach the FST) once, runs doctests while target/ is warm, and ships the compiled binaries as a nextest archive.
-  # linux-tests-shard splits the heavy cascade fuzz tests evenly across two `count:` shards and spreads every remaining
-  # test across four `hash:` shards (an exact `F` / `not (F)` partition, so every test runs once). conformance builds
-  # `pg-cli` in parallel from t=0 with sccache and grades the C# suite.
+  # One archive build (with sccache for workspace library crates), six parallel nextest shards (2 cascade-gates +
+  # cascade + parse + 2 rest when the diff can reach the FST, 4 shards without cascade-gates otherwise), and a
+  # parallel conformance job (all sharing the native feature set). linux-tests-build compiles the default members
+  # (and every member, with pg-foma and pg-cascade-gates, when the diff can reach the FST) once, runs doctests
+  # while target/ is warm, and ships the compiled binaries as a nextest archive. linux-tests-shard isolates the
+  # three heaviest crates into exact disjoint shards (`pg-cascade-gates` split `count:1/2..2/2`, `pg-cascade`,
+  # `pg-parse`) and splits every remaining test across two `count:` shards so every test runs once. conformance
+  # builds `pg-cli` in parallel from t=0 with sccache and grades the C# suite.
   linux-tests-build:
     name: build + test (archive)
     needs: preflight
@@ -409,30 +410,30 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - shard: 1/6 (fuzz 1/2)
-            id: fuzz-1
-            kind: fuzz
+          - shard: 1/6 (cascade-gates 1/2)
+            id: cascade-gates-1
+            kind: cascade-gates
             part: 1/2
-          - shard: 2/6 (fuzz 2/2)
-            id: fuzz-2
-            kind: fuzz
+          - shard: 2/6 (cascade-gates 2/2)
+            id: cascade-gates-2
+            kind: cascade-gates
             part: 2/2
-          - shard: 3/6 (rest 1/4)
+          - shard: 3/6 (cascade)
+            id: cascade
+            kind: cascade
+            part: ''
+          - shard: 4/6 (parse)
+            id: parse
+            kind: parse
+            part: ''
+          - shard: 5/6 (rest 1/2)
             id: rest-1
             kind: rest
-            part: 1/4
-          - shard: 4/6 (rest 2/4)
+            part: 1/2
+          - shard: 6/6 (rest 2/2)
             id: rest-2
             kind: rest
-            part: 2/4
-          - shard: 5/6 (rest 3/4)
-            id: rest-3
-            kind: rest
-            part: 3/4
-          - shard: 6/6 (rest 4/4)
-            id: rest-4
-            kind: rest
-            part: 4/4
+            part: 2/2
     env:
       # Fixture discovery refuses an unclaimed run; claim both roots, as `pg.ps1 -Mode test` does.
       PANGLOSS_CONFORMANCE_SCOPE: all
@@ -442,58 +443,65 @@ jobs:
       PANGLOSS_FUZZ_SCALE: ${{ github.event_name == 'merge_group' && 'full' || format('small@{0}', github.event.pull_request.head.sha || github.sha) }}
     steps:
       # The checkout supplies the fixtures, the conformance suite and the nextest config; the binaries come from the archive.
-      # When run_fst is false, pg-cascade-gates is not in the archive, so the two fuzz legs skip every step and exit cleanly.
+      # When run_fst is false, pg-cascade-gates is not in the archive, so those two legs skip every step and exit cleanly.
       - uses: actions/checkout@v4
-        if: ${{ inputs.run_fst || matrix.kind == 'rest' }}
+        if: ${{ inputs.run_fst || matrix.kind != 'cascade-gates' }}
         with:
           ref: ${{ inputs.source_sha || github.sha }}
           submodules: true
           fetch-depth: 0
       - name: Fetch the conformance suite
-        if: ${{ inputs.run_fst || matrix.kind == 'rest' }}
+        if: ${{ inputs.run_fst || matrix.kind != 'cascade-gates' }}
         uses: ./.github/actions/conformance-suite
       # Kept because tests (e.g. pg-repo-guards cost_bounds) invoke cargo directly.
       - uses: ./.github/actions/rust-toolchain
-        if: ${{ inputs.run_fst || matrix.kind == 'rest' }}
+        if: ${{ inputs.run_fst || matrix.kind != 'cascade-gates' }}
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
-        if: ${{ inputs.run_fst || matrix.kind == 'rest' }}
+        if: ${{ inputs.run_fst || matrix.kind != 'cascade-gates' }}
         with:
           tool: nextest@0.9.152
       - name: Download test archive
-        if: ${{ inputs.run_fst || matrix.kind == 'rest' }}
+        if: ${{ inputs.run_fst || matrix.kind != 'cascade-gates' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: linux-tests-archive
           path: ${{ runner.temp }}/archive
       # Tests write scratch files under rust/target/tmp, which a build creates and an archive does not carry.
       - name: Scratch directory the archive does not carry
-        if: ${{ inputs.run_fst || matrix.kind == 'rest' }}
+        if: ${{ inputs.run_fst || matrix.kind != 'cascade-gates' }}
         run: mkdir -p rust/target/tmp
       # Extract into rust/target, the path the archive was built at: tests bake `env!("CARGO_BIN_EXE_...")`
       # in at compile time, so binaries must sit at the build-time path.
       - name: nextest (ci profile, shard ${{ matrix.shard }})
-        if: ${{ inputs.run_fst || matrix.kind == 'rest' }}
+        if: ${{ inputs.run_fst || matrix.kind != 'cascade-gates' }}
         working-directory: rust
         env:
-          FUZZ_FILTER: binary_id(pg-cascade-gates::cascade) & test(/^cascade_w[569]_fuzz::(the_cascade_agrees_with_plain_hc_|whole_rule::w6_nets_contain_single_rule_synthesis_shard)/)
-          RUN_FST: ${{ inputs.run_fst }}
           KIND: ${{ matrix.kind }}
           PART: ${{ matrix.part }}
         run: |
           set -euo pipefail
-          if [ "$RUN_FST" = true ]; then
-            if [ "$KIND" = fuzz ]; then
-              filter_args=(-E "$FUZZ_FILTER" --partition "count:$PART")
-            else
-              filter_args=(-E "not ($FUZZ_FILTER)" --partition "hash:$PART")
-            fi
-          else
-            filter_args=(--partition "hash:$PART")
-          fi
+          case "$KIND" in
+            cascade-gates)
+              filter_args=(-E 'package(=pg-cascade-gates)' --partition "count:$PART")
+              ;;
+            cascade)
+              filter_args=(-E 'package(=pg-cascade)')
+              ;;
+            parse)
+              filter_args=(-E 'package(=pg-parse)')
+              ;;
+            rest)
+              filter_args=(-E 'not (package(=pg-cascade-gates) | package(=pg-cascade) | package(=pg-parse))' --partition "count:$PART")
+              ;;
+            *)
+              echo "::error::unknown shard kind: $KIND" >&2
+              exit 1
+              ;;
+          esac
           cargo nextest run --archive-file "$RUNNER_TEMP/archive/tests.tar.zst" --extract-to . --extract-overwrite --workspace-remap . \
             --profile ci --no-fail-fast "${filter_args[@]}"
       - name: Upload JUnit report
-        if: ${{ !cancelled() && (inputs.run_fst || matrix.kind == 'rest') }}
+        if: ${{ !cancelled() && (inputs.run_fst || matrix.kind != 'cascade-gates') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: nextest-junit-${{ matrix.id }}
@@ -569,7 +577,7 @@ jobs:
         run: sccache --show-stats || true
 
   # The required check. Its name is what branch protection reads, so it stays "build + test". It fails unless the
-  # archive build, all shards (2 fuzz + 4 rest), and conformance either succeeded or were legitimately skipped (a pull request
+  # archive build, all shards (2 cascade-gates + cascade + parse + 2 rest), and conformance either succeeded or were legitimately skipped (a pull request
   # that cannot reach the pangloss crates, or a release); a cancelled or failed job is a failure.
   test:
     name: build + test
@@ -601,7 +609,7 @@ jobs:
             fi
             exit
           fi
-          echo "linux-tests-build: $BUILD; linux-tests-shard (2 fuzz + 4 rest): $SHARDS; conformance: $CONFORMANCE (expected to run: $EXPECT_CONFORMANCE)"
+          echo "linux-tests-build: $BUILD; linux-tests-shard (2 cascade-gates + cascade + parse + 2 rest): $SHARDS; conformance: $CONFORMANCE (expected to run: $EXPECT_CONFORMANCE)"
           [ "$BUILD" = success ] && [ "$SHARDS" = success ] || exit 1
           if [ "$EXPECT_CONFORMANCE" = true ]; then [ "$CONFORMANCE" = success ]; fi
 
@@ -627,7 +635,7 @@ jobs:
             echo "skipped: FST build + test (${REASON:-FST not selected for this diff or run})"
             exit
           fi
-          echo "linux-tests-build: $BUILD; linux-tests-shard (2 fuzz + 4 rest): $SHARDS"
+          echo "linux-tests-build: $BUILD; linux-tests-shard (2 cascade-gates + cascade + parse + 2 rest): $SHARDS"
           [ "$BUILD" = success ] && [ "$SHARDS" = success ]
 
   # The W5/W6/W9 and conformance fuzz sweeps run as several tests; their whole-sweep floors are checked here, over
