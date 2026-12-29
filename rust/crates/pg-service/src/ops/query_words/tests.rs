@@ -235,6 +235,7 @@ fn build_synthetic_multi_msa_grammar() -> Grammar {
         )]),
         entries: cat_entries,
         links_kept: false,
+        word_forms: None,
     });
     g
 }
@@ -1044,6 +1045,7 @@ fn homophone_grammar() -> Grammar {
         parts_of_speech: BTreeMap::new(),
         entries: cat_entries,
         links_kept: false,
+        word_forms: None,
     });
     g
 }

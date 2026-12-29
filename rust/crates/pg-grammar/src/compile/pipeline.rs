@@ -629,11 +629,13 @@ fn build_lexicon_catalog(
         );
     }
 
+    let word_forms = super::word_forms::catalog_word_forms(&entries);
     CatalogLexicon {
         default_analysis_ws: default_analysis_ws.map(str::to_string),
         default_vernacular_ws: default_vernacular_ws.map(str::to_string),
         parts_of_speech,
         entries,
         links_kept: true,
+        word_forms,
     }
 }

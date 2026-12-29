@@ -44,3 +44,8 @@ cp "$out/web/pg_wasm_bg.wasm" "$out/unoptimized.wasm"
   --enable-mutable-globals --enable-reference-types --enable-multivalue \
   "$out/unoptimized.wasm" -o "$out/web/pg_wasm_bg.wasm"
 cp "$out/web/pg_wasm_bg.wasm" "$out/node/pg_wasm_bg.wasm"
+# The English word-form table is for the compiler only; its header line marks it.
+if grep -aq 'PanGloss English word-form exceptions' "$out/web/pg_wasm_bg.wasm"; then
+  echo "the wasm holds the English word-form table, which only the compiler may carry" >&2
+  exit 1
+fi

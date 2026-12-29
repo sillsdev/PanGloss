@@ -1023,6 +1023,7 @@ dependencies = [
  "pg-shape",
  "pg-snapshot",
  "pg-test-features",
+ "pg-translate",
  "quick-xml",
  "serde",
  "serde_json",

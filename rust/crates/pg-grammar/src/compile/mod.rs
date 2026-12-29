@@ -70,6 +70,7 @@ mod tests;
 #[cfg(test)]
 mod variant_source_tests;
 mod warnings;
+mod word_forms;
 
 pub use entry::{compile_project, descendant_closures, DescendantClosures};
 pub use environment::{

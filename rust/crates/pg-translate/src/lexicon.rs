@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use pg_grammar_model::catalog::{CatalogEntry, CatalogLexicon};
 
 use crate::sorted::insert_new;
+use crate::word_forms::Exceptions;
 
 /// Why a grammar cannot be translated from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +107,7 @@ pub struct Lexicon {
     // A map of this type is one the catalog's reader has already built code for.
     msa_entry: BTreeMap<String, String>,
     pub(crate) forms: Vec<Form>,
+    exceptions: Exceptions,
 }
 
 impl Lexicon {
@@ -124,7 +126,9 @@ impl Lexicon {
             .iter()
             .map(|(id, entry)| (id.clone(), lex_entry(entry, representative)))
             .collect();
-        Ok(Self::new(entries))
+        let mut lexicon = Self::new(entries);
+        lexicon.exceptions = Exceptions::from_catalog(catalog.word_forms.as_ref());
+        Ok(lexicon)
     }
 
     /// Entries in id order make the index, and so every result, the same on each run.
@@ -186,6 +190,11 @@ impl Lexicon {
             }
         }
         lexicon
+    }
+
+    /// The word forms that the catalog stores for its glosses.
+    pub fn exceptions(&self) -> &Exceptions {
+        &self.exceptions
     }
 
     fn place(&self, id: &str) -> Option<usize> {

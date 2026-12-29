@@ -311,3 +311,21 @@ fn a_word_parsed_before_without_the_option_is_translated_from_the_cache() {
     assert_eq!(cached["workSteps"], first["workSteps"]);
     assert_eq!(ask(&session, &plain), first);
 }
+
+/// The word forms are display data, so a new word-form table leaves what a grammar's id is made from.
+#[test]
+fn the_word_forms_travel_in_the_catalog_and_not_in_the_runtime() {
+    let grammar = example();
+    let mut changed = example();
+    let catalog = changed.lexicon_catalog.as_mut().expect("a catalog");
+    catalog.word_forms = Some(pg_grammar::catalog::CatalogWordForms {
+        version: "another".into(),
+        source: "another".into(),
+        licence: "CC0-1.0".into(),
+        rows: vec![["en", "go", "past", "goed"].map(str::to_string).to_vec()],
+    });
+    let encode = |g: &Grammar| pg_service::encode_runtime_payload(g).expect("encodes");
+    let (before, after) = (encode(&grammar), encode(&changed));
+    assert_eq!(before.bytes, after.bytes);
+    assert_ne!(before.catalog, after.catalog);
+}
