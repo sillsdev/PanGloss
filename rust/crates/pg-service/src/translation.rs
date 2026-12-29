@@ -1,16 +1,24 @@
 //! `translation` on `parse`: each analysis turned into `pg-translate`'s pieces, and its readings on the wire.
 
+#[cfg(feature = "translate")]
 use std::collections::HashMap;
 
+#[cfg(feature = "translate")]
 use pg_grammar::catalog::{CatalogEntry, CatalogLexicon, CatalogMsaKind};
+#[cfg(feature = "translate")]
 use pg_grammar::model::Grammar;
+#[cfg(feature = "translate")]
 use pg_parse::parse_morph::ParseMorphOccurrence;
+#[cfg(feature = "translate")]
 use pg_parse::{project_parse_analysis, project_parse_analysis_occurrences, WordAnalysis};
+#[cfg(feature = "translate")]
 use pg_snapshot::MorphType;
+#[cfg(feature = "translate")]
 use pg_translate::{is_english, Kind, Lexicon, Piece, Position, Unavailable};
 use serde::Serialize;
 
 /// The most that word translation needs of one grammar, built on first use and kept with it.
+#[cfg(feature = "translate")]
 #[derive(Debug)]
 pub(crate) struct Translator {
     lexicon: Lexicon,
@@ -18,6 +26,7 @@ pub(crate) struct Translator {
     kinds: HashMap<String, Kind>,
 }
 
+#[cfg(feature = "translate")]
 impl Translator {
     pub(crate) fn of(grammar: &Grammar) -> Result<Self, Unavailable> {
         let catalog = grammar.lexicon_catalog.as_ref();
@@ -30,7 +39,8 @@ impl Translator {
                 let kind = match msa.kind {
                     CatalogMsaKind::Stem => Kind::Stem,
                     CatalogMsaKind::Inflectional => Kind::Inflectional,
-                    CatalogMsaKind::Derivational | CatalogMsaKind::Affix => Kind::Derivational,
+                    CatalogMsaKind::Derivational => Kind::Derivational,
+                    CatalogMsaKind::Affix => Kind::Unclassified,
                 };
                 (msa.id.clone(), kind)
             })
@@ -39,10 +49,15 @@ impl Translator {
     }
 
     /// The pieces of one analysis, one per morph occurrence: `morphs` names a repeated form once.
-    fn pieces(&self, grammar: &Grammar, analysis: &WordAnalysis, english: bool) -> Vec<Piece> {
+    fn pieces(
+        &self,
+        grammar: &Grammar,
+        analysis: &WordAnalysis,
+        occurrences: Vec<ParseMorphOccurrence>,
+        english: bool,
+    ) -> Vec<Piece> {
         let catalog = grammar.lexicon_catalog.as_ref();
-        project_parse_analysis_occurrences(analysis, grammar)
-            .unwrap_or_default()
+        occurrences
             .into_iter()
             .enumerate()
             .map(|(place, occurrence)| {
@@ -104,14 +119,19 @@ impl Translator {
         let english = gloss_language.is_some_and(is_english);
         let analyses: Vec<Vec<Piece>> = structured
             .iter()
-            .filter(|a| project_parse_analysis(a, grammar).is_ok())
-            .map(|a| self.pieces(grammar, a, english))
+            .filter_map(|a| {
+                // Match `project_structured_readings(..., true)` so failed occurrence projections never shift indices.
+                project_parse_analysis(a, grammar).ok()?;
+                let occurrences = project_parse_analysis_occurrences(a, grammar).ok()?;
+                Some(self.pieces(grammar, a, occurrences, english))
+            })
             .collect();
         pg_translate::translate(&self.lexicon, &analyses)
     }
 }
 
 /// The gloss a root was supplied with at run time, when it has one.
+#[cfg(feature = "translate")]
 fn supplied_gloss(analysis: &WordAnalysis, entry: &str) -> Option<String> {
     let mut roots = analysis.morpheme_roots.iter().flatten();
     let root = roots.find(|r| r.entry_id == entry)?;
@@ -119,6 +139,7 @@ fn supplied_gloss(analysis: &WordAnalysis, entry: &str) -> Option<String> {
 }
 
 /// The side an affix is written on, by the morph type of the form that was used.
+#[cfg(feature = "translate")]
 fn position(entry: &CatalogEntry, form: Option<&str>) -> Option<Position> {
     // One half of a circumfix says nothing about the whole.
     if entry.morph_type == MorphType::Circumfix {
@@ -136,6 +157,7 @@ fn position(entry: &CatalogEntry, form: Option<&str>) -> Option<Position> {
 }
 
 /// The gloss of an irregular form, which carries what its inflection type adds to the main entry's.
+#[cfg(feature = "translate")]
 fn irregular_gloss(grammar: &Grammar, entry: &str, msa: &str, infl_type: &str) -> Option<String> {
     grammar
         .morphemes
@@ -171,25 +193,40 @@ pub struct TranslationAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// Best first; readings with the same text are one row.
+    #[cfg(feature = "translate")]
     pub readings: Vec<pg_translate::Reading>,
+    /// Always empty when the `translate` feature is disabled.
+    #[cfg(not(feature = "translate"))]
+    pub readings: Vec<serde_json::Value>,
     /// Analyses that have no row, because another reading of the same stem says every piece.
+    #[cfg(feature = "translate")]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<pg_translate::LeftOut>,
+    /// Always empty when the `translate` feature is disabled.
+    #[cfg(not(feature = "translate"))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<serde_json::Value>,
     /// There were more rows than the limit of 32.
     pub truncated: bool,
 }
 
 impl TranslationAnswer {
+    #[cfg(feature = "translate")]
     pub(crate) fn unavailable(why: Unavailable) -> Self {
+        Self::unavailable_reason(why.reason())
+    }
+
+    pub(crate) fn unavailable_reason(reason: &str) -> Self {
         Self {
             status: TranslationStatus::Unavailable,
-            reason: Some(why.reason().to_string()),
+            reason: Some(reason.to_string()),
             readings: Vec::new(),
             left_out: Vec::new(),
             truncated: false,
         }
     }
 
+    #[cfg(feature = "translate")]
     pub(crate) fn of(translation: pg_translate::Translation, stopped: bool) -> Self {
         Self {
             status: if stopped {
@@ -205,7 +242,7 @@ impl TranslationAnswer {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "translate"))]
 mod tests {
     use std::path::Path;
 
@@ -250,5 +287,116 @@ mod tests {
         let readings = pg_translate::translate(&translator.lexicon, &[pieces]).readings;
         let texts: Vec<&str> = readings.iter().map(|r| r.text.as_str()).collect();
         assert_eq!(texts, [format!("?-{gloss}")]);
+    }
+
+    #[test]
+    fn unclassified_affix_msa_is_not_coerced_to_derivational() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../pg-fwdata/tests/data/word-translation.fwdata");
+        let (snapshot, _) = pg_fwdata::import_file(&path).expect("the example project imports");
+        let (mut grammar, _) = pg_grammar::compile::test_support::compile_grammar(&snapshot)
+            .expect("the example project compiles");
+        let catalog = grammar.lexicon_catalog.as_mut().expect("a catalog");
+        let target_msa = "00000000-0000-0000-0000-00000000aff1".to_string();
+        let entry = catalog
+            .entries
+            .values_mut()
+            .next()
+            .expect("at least one entry");
+        entry.msas.push(pg_grammar::catalog::CatalogMsa {
+            id: target_msa.clone(),
+            kind: CatalogMsaKind::Affix,
+            part_of_speech: None,
+            from_part_of_speech: None,
+            to_part_of_speech: None,
+        });
+        let translator = Translator::of(&grammar).expect("the catalog kept links");
+        assert_eq!(
+            translator.kinds.get(&target_msa),
+            Some(&Kind::Unclassified),
+            "CatalogMsaKind::Affix must not be coerced to Kind::Derivational"
+        );
+    }
+
+    #[test]
+    fn failed_occurrence_projection_does_not_shift_later_analysis_indices() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../pg-fwdata/tests/data/word-translation.fwdata");
+        let (snapshot, _) = pg_fwdata::import_file(&path).expect("the example project imports");
+        let (grammar, _) = pg_grammar::compile::test_support::compile_grammar(&snapshot)
+            .expect("the example project compiles");
+
+        // Parse a known real word to obtain a valid WordAnalysis for analysis 1.
+        let grammar = std::sync::Arc::new(grammar);
+        let morpher = pg_parse::Morpher::new(std::sync::Arc::clone(&grammar), 10_000);
+        let outcome = morpher.parse_word("klybeq");
+        let good = outcome.structured[0].clone();
+        drop(morpher);
+        let Ok(mut grammar) = std::sync::Arc::try_unwrap(grammar) else {
+            panic!("unique grammar");
+        };
+
+        // Two circumfix halves with distinct `application` pass plain projection but fail occurrence projection.
+        let bad_allomorph = grammar.allomorph_sources.len() as u32;
+        let bad_morpheme = grammar.morphemes.len() as u32;
+        let mut morph = grammar.morphemes[good.morpheme_ids[0] as usize].clone();
+        morph.gloss = Some("CIRC".into());
+        grammar.morphemes.push(morph);
+        grammar
+            .allomorph_sources
+            .push(pg_grammar::model::AllomorphSource {
+                form_guids: vec![
+                    Some("00000000-0000-0000-0000-0000000000c1".into()),
+                    Some("00000000-0000-0000-0000-0000000000c2".into()),
+                ],
+                form_texts: vec![Some("a-".into()), Some("-b".into())],
+                omitted: false,
+                placement: pg_grammar::model::SourceMorphPlacement::Append,
+            });
+        let mut bad = good.clone();
+        bad.morpheme_ids = vec![bad_morpheme];
+        bad.morph_occurrences = vec![
+            pg_parse::MorphOccurrence {
+                order: 0,
+                allomorph_id: bad_allomorph,
+                morpheme_id: bad_morpheme,
+                application: Some(0),
+                subsumed: None,
+            },
+            pg_parse::MorphOccurrence {
+                order: 1,
+                allomorph_id: bad_allomorph,
+                morpheme_id: bad_morpheme,
+                application: Some(1),
+                subsumed: None,
+            },
+        ];
+        assert!(project_parse_analysis(&bad, &grammar).is_ok());
+        assert!(project_parse_analysis_occurrences(&bad, &grammar).is_err());
+
+        let structured = [bad, good];
+        let reports = pg_parse::morpher::options::ReadingReports::default();
+        let (wire_analyses, unavailable) = crate::readings::project_structured_readings(
+            "klybeq",
+            false,
+            &structured,
+            &grammar,
+            &reports,
+            false,
+            true,
+        );
+        assert_eq!(wire_analyses.len(), 1);
+        assert_eq!(unavailable.len(), 1);
+
+        let translator = Translator::of(&grammar).expect("the catalog kept links");
+        let translation = translator.translate(&grammar, &structured, Some("en"));
+        assert!(!translation.readings.is_empty());
+        for reading in &translation.readings {
+            assert_eq!(
+                reading.analyses,
+                [0],
+                "analysis index must match wire analyses array, not shift past dropped analysis 0"
+            );
+        }
     }
 }

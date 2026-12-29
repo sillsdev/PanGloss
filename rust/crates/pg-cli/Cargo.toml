@@ -27,7 +27,7 @@ required-features = ["examples"]
 
 [dependencies]
 pg-cost.workspace = true
-pg-service = { workspace = true, features = ["keyboard"] }
+pg-service = { workspace = true, features = ["keyboard", "translate"] }
 pg-analyzer.workspace = true
 pg-parse.workspace = true
 pg-grammar.workspace = true

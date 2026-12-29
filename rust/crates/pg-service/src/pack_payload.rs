@@ -1116,6 +1116,7 @@ mod tests {
             entries,
             links_kept: false,
             word_forms: None,
+            translation_revision: None,
         });
 
         let encoded = encode_runtime_payload(&grammar).unwrap();
