@@ -10,7 +10,7 @@ use pg_rules::observations::{Decision, Recorder};
 use pg_rules::stats::{mpr_check, mpr_check_observed, GateFeature, ObjectKind, StatsCollector};
 use pg_rules::word::Word;
 
-/// Rejects lexical-lookup alternatives using `GrammarFacts::mpr` and `ImmutableSyn`; tracks diagnostic work per parser.
+/// Filters lexical-lookup alternatives using precomputed MPR and immutable syntactic facts; tracks diagnostic work per parser.
 pub(crate) struct LookupReplay {
     /// One unit per feature-set match, union or copy; diagnostic only.
     work: AtomicU64,
