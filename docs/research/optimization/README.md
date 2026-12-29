@@ -649,12 +649,12 @@ Screen changes that landed after the 2026-12-08 pass without a row of their own.
 - **Blowup it targets:** a variant type that fills an obligatory slot becomes a null affix that requires the type's exception feature; analysis takes it off every word, and the branch dies only at synthesis.
 - **Mechanism:** at load, the root-trie nodes under which a root that passes each required feature set lies. Per stratum analysis of a word, one walk from each segment of the word as the stratum's phonology leaves it gives the sets some root in it has; a null affix whose sets are all missing is not unapplied. Only for affixes no rule can give the features, in a stratum where undoing any rule up to it only takes material off the edges. Off for a trace, why-not, partials, guessed roots and the census.
 - **Where in PanGloss:** `pg-rules/src/morph/required_root_gate.rs`, `pg-rules/src/stratum/analyzer.rs`, `pg-parse/src/morpher/required_root_gate.rs`. In C#: `AnalysisAffixTemplateRule`.
-- **Expected gain:** not yet measured.
+- **Expected gain:** measured on 400 words of one grammar with irregular form types: 21.0% fewer work steps and 25.7% fewer instructions (Linux callgrind). A second grammar: 13.3% fewer steps on 4,421 words. A grammar without such types: instructions +0.03%. Readings identical on nine grammars.
 - **Parity risk:** none intended; a refused affix fails the synthesis required-feature gate. Work steps drop.
 - **Memo/cache?** no (a table built once per parser under `HeadGate`'s 512 KiB).
 - **Prior art:** compound-head-gate.
 - **Issues:** sillsdev/PanGloss#1820.
-- **Next step:** measurements.
+- **Next step:** instruction counts on Windows.
 
 ### compound-first-member-search
 - **Status:** landed (#572 and #631, the latter merged 2026-12-01; PanGloss #437, sillsdev/machine#657). Follow-up for restored optional segments (shared prefix walk per first-member start, D1): [restored-segment-compound-splits](restored-segment-compound-splits.md). Fix 1 landed in #572; Fix 2 (per-split skip) landed in #631; Fix 4 (`group_end_mask`: drop the instance on the arc that closes the first member) landed in #673, merged 2026-12-02. 2026-11-27 idea; 2026-11-27 measured.
