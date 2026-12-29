@@ -4,7 +4,7 @@
 //! structurally-equal frozen FS values get the same `crate::FsId`, so `ValueEquals` (deep
 //! structural equality, the cost center of the C# engine) is paid **once** at intern time and
 //! never again. Grammar-tier FS (syntactic/head/foot, arc constraints) are interned at load and
-//! frozen for the process; per-parse interners live in the parse arena and die with it (§6.2).
+//! frozen for the process.
 //!
 //! Interning happens at grammar-load / shape-freeze time, never inside the traversal loop
 //! (plan §9: "hash only at memo boundaries"), so the map stores an owned clone of each value
