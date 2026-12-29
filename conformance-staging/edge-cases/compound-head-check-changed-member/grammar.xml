@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+  <Language>
+    <Name>CompoundHeadCheckChangedMember</Name>
+    <!-- Synthetic, invented lexemes. Three cells, each with its own part of speech, for shapes FieldWorks does not write. Stratum Early: a rule with a
+         head-first subrule (non-head ne only) and a head-last one. Stratum Late: a head-last rule that writes n before the left member, and one
+         that drops the last segment of the left member (sillsdev/PanGloss#1874). -->
+    <PartsOfSpeech>
+      <PartOfSpeech id="posM"><Name>posM</Name></PartOfSpeech>
+      <PartOfSpeech id="posB"><Name>posB</Name></PartOfSpeech>
+      <PartOfSpeech id="posC"><Name>posC</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <MorphologicalPhonologicalRuleFeatures>
+      <MorphologicalPhonologicalRuleFeature id="mprH">mprH</MorphologicalPhonologicalRuleFeature>
+      <MorphologicalPhonologicalRuleFeature id="mprL">mprL</MorphologicalPhonologicalRuleFeature>
+    </MorphologicalPhonologicalRuleFeatures>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="ca"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cb"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cd"><Representations><Representation>d</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="ce"><Representations><Representation>e</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cg"><Representations><Representation>g</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="ci"><Representations><Representation>i</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cm"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cn"><Representations><Representation>n</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="co"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cp"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cs"><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="ct"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cu"><Representations><Representation>u</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+      <BoundaryDefinitions><BoundaryDefinition id="bPlus"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="crOut crMixed">
+        <Name>Early</Name>
+        <MorphologicalRuleDefinitions>
+          <CompoundingRule id="crOut" headPartsOfSpeech="posM" nonHeadPartsOfSpeech="posM" outputPartOfSpeech="posM" headProdRestrictionsMprFeatures="mprH">
+            <Name>crOut</Name>
+            <CompoundingSubrules>
+              <CompoundingSubrule>
+                <HeadMorphologicalInput><PhoneticSequence id="hO"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+                <NonHeadMorphologicalInput><PhoneticSequence id="n0O"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="n0O" /><InsertSegments><PhoneticShape>+</PhoneticShape></InsertSegments><CopyFromInput index="hO" /></MorphologicalOutput>
+              </CompoundingSubrule>
+            </CompoundingSubrules>
+          </CompoundingRule>
+          <CompoundingRule id="crMixed" headPartsOfSpeech="posM" nonHeadPartsOfSpeech="posM" outputPartOfSpeech="posM" headProdRestrictionsMprFeatures="mprH" nonHeadProdRestrictionsMprFeatures="mprL">
+            <Name>crMixed</Name>
+            <CompoundingSubrules>
+              <CompoundingSubrule>
+                <HeadMorphologicalInput><PhoneticSequence id="hF"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+                <NonHeadMorphologicalInput><PhoneticSequence id="n0F"><Segment segment="cn" /><Segment segment="ce" /></PhoneticSequence></NonHeadMorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="hF" /><InsertSegments><PhoneticShape>+</PhoneticShape></InsertSegments><CopyFromInput index="n0F" /></MorphologicalOutput>
+              </CompoundingSubrule>
+              <CompoundingSubrule>
+                <HeadMorphologicalInput><PhoneticSequence id="hL"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+                <NonHeadMorphologicalInput><PhoneticSequence id="n0L"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="n0L" /><InsertSegments><PhoneticShape>+</PhoneticShape></InsertSegments><CopyFromInput index="hL" /></MorphologicalOutput>
+              </CompoundingSubrule>
+            </CompoundingSubrules>
+          </CompoundingRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="eGO" partOfSpeech="posM" ruleFeatures="mprH"><Allomorphs><Allomorph id="aGO"><PhoneticShape>go</PhoneticShape></Allomorph></Allomorphs><MorphemeId>GO</MorphemeId></LexicalEntry>
+          <LexicalEntry id="eTA" partOfSpeech="posM" ruleFeatures="mprL"><Allomorphs><Allomorph id="aTA"><PhoneticShape>ta</PhoneticShape></Allomorph></Allomorphs><MorphemeId>TA</MorphemeId></LexicalEntry>
+          <LexicalEntry id="eNE" partOfSpeech="posM" ruleFeatures="mprL"><Allomorphs><Allomorph id="aNE"><PhoneticShape>ne</PhoneticShape></Allomorph></Allomorphs><MorphemeId>NE</MorphemeId></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="crPlainB crInsert crPlainC crCut">
+        <Name>Late</Name>
+        <MorphologicalRuleDefinitions>
+          <CompoundingRule id="crPlainB" headPartsOfSpeech="posB" nonHeadPartsOfSpeech="posB" outputPartOfSpeech="posB" headProdRestrictionsMprFeatures="mprH">
+            <Name>crPlainB</Name>
+            <CompoundingSubrules>
+              <CompoundingSubrule>
+                <HeadMorphologicalInput><PhoneticSequence id="hPB"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+                <NonHeadMorphologicalInput><PhoneticSequence id="n0PB"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="n0PB" /><InsertSegments><PhoneticShape>+</PhoneticShape></InsertSegments><CopyFromInput index="hPB" /></MorphologicalOutput>
+              </CompoundingSubrule>
+            </CompoundingSubrules>
+          </CompoundingRule>
+          <CompoundingRule id="crInsert" headPartsOfSpeech="posB" nonHeadPartsOfSpeech="posB" outputPartOfSpeech="posB" headProdRestrictionsMprFeatures="mprH">
+            <Name>crInsert</Name>
+            <CompoundingSubrules>
+              <CompoundingSubrule>
+                <HeadMorphologicalInput><PhoneticSequence id="hI"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+                <NonHeadMorphologicalInput><PhoneticSequence id="n0I"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>n</PhoneticShape></InsertSegments><CopyFromInput index="n0I" /><InsertSegments><PhoneticShape>+</PhoneticShape></InsertSegments><CopyFromInput index="hI" /></MorphologicalOutput>
+              </CompoundingSubrule>
+            </CompoundingSubrules>
+          </CompoundingRule>
+          <CompoundingRule id="crPlainC" headPartsOfSpeech="posC" nonHeadPartsOfSpeech="posC" outputPartOfSpeech="posC" headProdRestrictionsMprFeatures="mprH">
+            <Name>crPlainC</Name>
+            <CompoundingSubrules>
+              <CompoundingSubrule>
+                <HeadMorphologicalInput><PhoneticSequence id="hPC"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+                <NonHeadMorphologicalInput><PhoneticSequence id="n0PC"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="n0PC" /><InsertSegments><PhoneticShape>+</PhoneticShape></InsertSegments><CopyFromInput index="hPC" /></MorphologicalOutput>
+              </CompoundingSubrule>
+            </CompoundingSubrules>
+          </CompoundingRule>
+          <CompoundingRule id="crCut" headPartsOfSpeech="posC" nonHeadPartsOfSpeech="posC" outputPartOfSpeech="posC" headProdRestrictionsMprFeatures="mprH">
+            <Name>crCut</Name>
+            <CompoundingSubrules>
+              <CompoundingSubrule>
+                <HeadMorphologicalInput><PhoneticSequence id="hC"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+                <NonHeadMorphologicalInput><PhoneticSequence id="n0C"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence><PhoneticSequence id="n1C"><Segment segment="cp" /></PhoneticSequence></NonHeadMorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="n0C" /><InsertSegments><PhoneticShape>+</PhoneticShape></InsertSegments><CopyFromInput index="hC" /></MorphologicalOutput>
+              </CompoundingSubrule>
+            </CompoundingSubrules>
+          </CompoundingRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="eBA" partOfSpeech="posB"><Allomorphs><Allomorph id="aBA"><PhoneticShape>ba</PhoneticShape></Allomorph></Allomorphs><MorphemeId>BA</MorphemeId></LexicalEntry>
+          <LexicalEntry id="eMO" partOfSpeech="posB"><Allomorphs><Allomorph id="aMO"><PhoneticShape>mo</PhoneticShape></Allomorph></Allomorphs><MorphemeId>MO</MorphemeId></LexicalEntry>
+          <LexicalEntry id="eDU" partOfSpeech="posB" ruleFeatures="mprH"><Allomorphs><Allomorph id="aDU"><PhoneticShape>du</PhoneticShape></Allomorph></Allomorphs><MorphemeId>DU</MorphemeId></LexicalEntry>
+          <LexicalEntry id="eSA" partOfSpeech="posC"><Allomorphs><Allomorph id="aSA"><PhoneticShape>sa</PhoneticShape></Allomorph></Allomorphs><MorphemeId>SA</MorphemeId></LexicalEntry>
+          <LexicalEntry id="eTOP" partOfSpeech="posC"><Allomorphs><Allomorph id="aTOP"><PhoneticShape>top</PhoneticShape></Allomorph></Allomorphs><MorphemeId>TOP</MorphemeId></LexicalEntry>
+          <LexicalEntry id="eMI" partOfSpeech="posC" ruleFeatures="mprH"><Allomorphs><Allomorph id="aMI"><PhoneticShape>mi</PhoneticShape></Allomorph></Allomorphs><MorphemeId>MI</MorphemeId></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>
