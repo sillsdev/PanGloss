@@ -309,7 +309,11 @@ pub(super) fn cacheable(answer: &SuggestAnswer) -> bool {
     let screen_ok = |s: Option<ScreenState>| match s {
         None
         | Some(
-            ScreenState::Used | ScreenState::Refused | ScreenState::Absent | ScreenState::Failed,
+            ScreenState::Used
+            | ScreenState::Refused
+            | ScreenState::TooCostly
+            | ScreenState::Absent
+            | ScreenState::Failed,
         ) => true,
         Some(ScreenState::Building | ScreenState::RootsSupplied) => false,
     };

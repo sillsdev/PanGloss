@@ -727,8 +727,20 @@ fn a_stop_after_the_first_words_of_a_long_query_phase_still_refuses_the_query() 
             None
         })
     };
+    let mut full = Vec::new();
     session
-        .run_until(&list, &specs, 1, None, &probe, |_| false, |_| Ok(()))
+        .run_until(
+            &list,
+            &specs,
+            1,
+            None,
+            &probe,
+            |_| false,
+            |row| {
+                full.push(serde_json::to_value(&row).unwrap());
+                Ok(())
+            },
+        )
         .unwrap();
     let total = counted.load(std::sync::atomic::Ordering::SeqCst);
     assert!(
@@ -738,7 +750,7 @@ fn a_stop_after_the_first_words_of_a_long_query_phase_still_refuses_the_query() 
     let mut refused_mid_loop = 0;
     for asks in 0..total {
         let interrupt = after_asks(asks);
-        let mut rows = 0;
+        let mut rows = Vec::new();
         let run = session
             .run_until(
                 &list,
@@ -747,21 +759,70 @@ fn a_stop_after_the_first_words_of_a_long_query_phase_still_refuses_the_query() 
                 None,
                 &interrupt,
                 |_| false,
-                |_| {
-                    rows += 1;
+                |row| {
+                    rows.push(serde_json::to_value(&row).unwrap());
                     Ok(())
                 },
             )
             .unwrap();
         let q = &run.queries.as_ref().unwrap()["a"];
-        assert_eq!(rows, 0, "asks={asks}: no word is answered after a stop");
         assert!(run.stopped, "asks={asks}");
+        // A stop in the plain screen comes after the query answered: its rows are a prefix.
+        if q["code"].is_null() {
+            assert!(rows.len() < full.len(), "asks={asks}: {}", rows.len());
+            assert_eq!(rows, full[..rows.len()], "asks={asks}");
+            continue;
+        }
+        assert!(
+            rows.is_empty(),
+            "asks={asks}: no word is answered after a stop"
+        );
         assert_eq!(q["code"], "stopped.cancelled", "asks={asks}: {q}");
         assert_eq!(q["counts"]["no"], 0);
         assert_eq!(q["counts"]["maybe"], 0);
         refused_mid_loop += 1;
     }
-    assert_eq!(refused_mid_loop, total);
+    assert!(refused_mid_loop > 4, "{refused_mid_loop} of {total}");
+}
+
+#[test]
+fn a_stop_between_the_query_phase_and_the_plain_screen_keeps_a_correct_prefix() {
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)));
+    let specs = vec![root_query("q")];
+    let list = many_words(1000);
+    for threads in [1, 4] {
+        // `stop` is asked only after the queries have answered; `limit` 0 stops between the two.
+        let run_to = |limit: usize| {
+            let mut asks = 0;
+            let mut rows = Vec::new();
+            let run = session
+                .run(
+                    &list,
+                    &specs,
+                    threads,
+                    None,
+                    |_| {
+                        asks += 1;
+                        asks > limit
+                    },
+                    |row| {
+                        rows.push(serde_json::to_value(&row).unwrap());
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            (rows, run)
+        };
+        let (full, _) = run_to(usize::MAX);
+        assert_eq!(full.len(), list.len());
+        for limit in [0, 1, 40] {
+            let (rows, run) = run_to(limit);
+            assert!(run.stopped, "limit={limit} on {threads}");
+            assert_eq!(run.queries_refused, 0, "the queries had finished");
+            assert!(rows.len() >= limit && rows.len() < full.len());
+            assert_eq!(rows, full[..rows.len()], "limit={limit} on {threads}");
+        }
+    }
 }
 
 #[test]
@@ -1021,7 +1082,7 @@ fn with_the_stage_off_a_plain_no_word_keeps_a_uniform_query_reason_and_its_undec
 }
 
 #[test]
-fn plain_no_skips_marked_chain_for_non_skip_queries_and_keeps_phon_queries() {
+fn a_plain_no_word_is_no_for_the_queries_and_phon_queries_still_run_their_chain() {
     let session = ScreenSession::build(Arc::new(grammar(STAGE_GRAMMAR)));
     let specs = vec![root_query("q")];
     let no_only = ["kat", "at", "katt"];
@@ -1040,7 +1101,8 @@ fn plain_no_skips_marked_chain_for_non_skip_queries_and_keeps_phon_queries() {
         )
         .unwrap();
     for row in &no_rows {
-        assert_eq!(row.outcome, Verdict::No);
+        assert_eq!(row.outcome, Verdict::Undecided);
+        assert_eq!(row.reason.as_deref(), Some("screen.not-asked"));
         assert_eq!(row.affected, Some("no"));
         assert!(row.uses.is_empty());
     }
@@ -1048,10 +1110,6 @@ fn plain_no_skips_marked_chain_for_non_skip_queries_and_keeps_phon_queries() {
     assert_eq!(
         no_q["counts"],
         serde_json::json!({"maybe": 0, "no": 3, "undecided": 0})
-    );
-    assert_eq!(
-        no_q["screen"]["preimages"], 0,
-        "marked chain must not run on plain-no words: {no_q}"
     );
 
     let mixed = ["taks", "kat", "tasm", "at"];
@@ -1071,9 +1129,9 @@ fn plain_no_skips_marked_chain_for_non_skip_queries_and_keeps_phon_queries() {
         .unwrap();
     assert_eq!(mixed_rows[0].outcome, Verdict::Yes);
     assert_eq!(mixed_rows[0].uses, vec!["q"]);
-    assert_eq!(mixed_rows[1].outcome, Verdict::No);
+    assert_eq!(mixed_rows[1].affected, Some("no"));
     assert_eq!(mixed_rows[2].outcome, Verdict::Yes);
-    assert_eq!(mixed_rows[3].outcome, Verdict::No);
+    assert_eq!(mixed_rows[3].affected, Some("no"));
     assert_eq!(
         mixed_run.queries.unwrap()["q"]["counts"],
         serde_json::json!({"maybe": 2, "no": 2, "undecided": 0})
@@ -1138,7 +1196,7 @@ fn plain_no_skips_marked_chain_for_non_skip_queries_and_keeps_phon_queries() {
             },
         )
         .unwrap();
-    assert_eq!(phon_rows[0].outcome, Verdict::No, "bb is plain-no");
+    assert_eq!(phon_rows[0].affected, Some("no"), "bb is plain-no");
     assert!(phon_rows[0].uses.is_empty());
     let phon_q = &phon_run.queries.unwrap()["pr"];
     assert_eq!(

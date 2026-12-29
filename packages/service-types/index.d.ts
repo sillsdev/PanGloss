@@ -1834,7 +1834,7 @@ export type CoverageState = "complete" | "partial";
 /**
  * Whether the candidate screen backed the search.
  */
-export type ScreenState = "used" | "building" | "absent" | "refused" | "rootsSupplied" | "failed";
+export type ScreenState = "used" | "building" | "absent" | "refused" | "tooCostly" | "rootsSupplied" | "failed";
 /**
  * What one language's search came to.
  */
@@ -3684,7 +3684,7 @@ export interface SuggestAnswer {
    */
   results: SuggestGroup[];
   /**
-   * Why the screen did or did not back the search: `used`, or `building` (the background build is not done; the answer did not wait), `absent` (a build without the screen), `refused` (the grammar's layers), `rootsSupplied` (the lexicon holds supplied roots) or `failed` (the build thread died); every state but `used` caps edits at 1. Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as "slow".
+   * Why the screen did or did not back the search: `used`, or `building` (the background build is not done; the answer did not wait), `absent` (a build without the screen), `refused` (the grammar's layers), `tooCostly` (screening a candidate would cost about as much as parsing it), `rootsSupplied` (the lexicon holds supplied roots) or `failed` (the build thread died); every state but `used` caps edits at 1. Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as "slow".
    */
   screen?: ScreenState | null;
   /**
@@ -4977,7 +4977,7 @@ export interface ScreenCounts {
   yes: number;
 }
 /**
- * One `screen-row`: the screen's answer for one wordform and what its queries say of it.
+ * One `screen-row`: a wordform's screen verdict and query answers; with `reason: screen.not-asked`, `outcome` says nothing about the grammar (every query proved `no`).
  */
 export interface ScreenRow {
   /**

@@ -253,13 +253,19 @@ fn stem_request(policy: bool, query: bool) -> Value {
 fn assert_query_screens_overlay(session: &Session, policy: bool) {
     let answer = ask(session, stem_request(policy, true));
     let at = format!("casePolicy {policy}: {answer}");
+    // Without a policy the mark is tried first, and a word it rejects is not asked of the plain screen.
+    let (yes, undecided, word) = if policy {
+        (2, 0, "yes")
+    } else {
+        (0, 2, "undecided")
+    };
     assert_eq!(
         answer["counts"],
-        json!({"yes": 2, "no": 1, "undecided": 0}),
+        json!({"yes": yes, "no": 1, "undecided": undecided}),
         "{at}"
     );
-    assert_eq!(answer["rows"][0]["outcome"], "yes", "{at}");
-    assert_eq!(answer["rows"][1]["outcome"], "yes", "{at}");
+    assert_eq!(answer["rows"][0]["outcome"], word, "{at}");
+    assert_eq!(answer["rows"][1]["outcome"], word, "{at}");
     assert_eq!(answer["rows"][2]["outcome"], "no", "{at}");
     assert_eq!(answer["rows"][2]["reason"], "shape.invalid", "{at}");
     for row in answer["rows"].as_array().unwrap() {

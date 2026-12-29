@@ -10,6 +10,8 @@ use pg_cascade::Interrupt;
 #[cfg(not(target_arch = "wasm32"))]
 use pg_cascade::InterruptReason;
 #[cfg(not(target_arch = "wasm32"))]
+use pg_cascade::QueryAnswer;
+#[cfg(not(target_arch = "wasm32"))]
 use pg_foma::cascade_intersect::query::{
     resolve_with_supplied, MemberStatus, QuerySpec, SuppliedQueryEntry, SuppliedQueryState,
 };
@@ -18,10 +20,10 @@ use serde::Serialize as SerializeDerive;
 
 use super::outcome::Verdict;
 #[cfg(not(target_arch = "wasm32"))]
-use super::outcome::SUPPLIED_ROOTS;
+use super::outcome::{Tokenized, NOT_ASKED, SUPPLIED_ROOTS};
 #[cfg(not(target_arch = "wasm32"))]
 use super::query_run::{
-    affected, run_queries_with_extra, stopped_runs, Cell, QueryRun, Reasons, MAX_CELL_BYTES,
+    affected, run_queries_with_extra, stopped_runs, Cell, Cells, QueryRun, Reasons, MAX_CELL_BYTES,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use super::query_summary::summary_json;
@@ -57,7 +59,7 @@ impl Serialize for RowReasons {
     }
 }
 
-/// One `screen-row`: the screen's answer for one wordform and what its queries say of it.
+/// One `screen-row`: a wordform's screen verdict and query answers; with `reason: screen.not-asked`, `outcome` says nothing about the grammar (every query proved `no`).
 #[derive(Debug, Clone, SerializeDerive)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -327,63 +329,25 @@ impl ScreenSession {
             .analyzer
             .as_ref()
             .map_or(&[][..], |a| a.phonology.as_slice());
-        let mut screen = match &self.answerer {
+        let lock = || match &self.answerer {
             Answerer::Screen(screen) => Some(screen.lock().unwrap_or_else(PoisonError::into_inner)),
             Answerer::Refused(_) => None,
         };
-        if let Some(screen) = screen.as_mut() {
-            screen.begin_run(mem_bytes);
-        }
-        let (mut guard, plain_added_stems) = TopGuard::attach(screen.as_deref_mut(), supplied);
-        let effective_added = added_stems || plain_added_stems;
+        let effective_added = {
+            let mut screen = lock();
+            let (_guard, plain_added_stems) = TopGuard::attach(screen.as_deref_mut(), supplied);
+            added_stems || plain_added_stems
+        };
         let mut tally = Tally::default();
         let mut distinct = HashSet::new();
         let mut interned = Reasons {
             added_stems: effective_added,
             ..Reasons::default()
         };
-        let parallel_plain = guard.screen_ref().is_some()
-            && !cfg!(target_arch = "wasm32")
-            && threads > 1
-            && words.len() > BLOCK;
-        let (plain_answers, plain_stopped) = if parallel_plain {
-            let primary = guard.screen_mut().expect("checked is_some");
-            let Answers::Ready(iter, _) =
-                self.answer_in_parallel(primary, words, effective_added, threads, interrupt)
-            else {
-                unreachable!("parallel answerer returns Ready");
-            };
-            let collected: Vec<Timed> = iter.collect();
-            let short = collected.len() < words.len();
-            (collected, short)
-        } else {
-            let mut collected = Vec::with_capacity(words.len());
-            let mut short = false;
-            let mut steps = 0u64;
-            for word in words {
-                if stop(steps) || interrupt.why().is_some() {
-                    short = true;
-                    break;
-                }
-                let answer = self.answer(guard.screen_mut(), &word.wordform, effective_added);
-                let after = guard.screen_ref().map_or(0, |s| s.stats().steps);
-                collected.push((answer, after.saturating_sub(steps)));
-                steps = after;
-            }
-            (collected, short)
-        };
-        drop(guard);
-        let stats = screen.as_ref().map(|screen| screen.stats());
-        drop(screen);
-        let plain_no: Vec<bool> = (0..words.len())
-            .map(|i| {
-                plain_answers
-                    .get(i)
-                    .is_some_and(|((verdict, _, _), _)| *verdict == Verdict::No)
-            })
-            .collect();
+        // The marks are tried first, so no query may be narrowed by a plain answer that is not there yet.
+        let unscreened = vec![false; words.len()];
         let fallback_active = effective_added;
-        let (query_runs, queries_stopped) = run_queries_with_extra(
+        let (mut query_runs, queries_stopped) = run_queries_with_extra(
             self,
             specs,
             |spec| {
@@ -402,15 +366,93 @@ impl ScreenSession {
             },
             supplied.extra_raw(),
             words,
-            &plain_no,
+            &unscreened,
             &mut interned,
             MAX_CELL_BYTES,
             threads,
             interrupt,
         );
+        // `screen.not-asked` needs every query's `no` to be proven; with added stems that may be unproven, every word is asked.
+        let asked: Vec<usize> = if queries_stopped.is_some() {
+            Vec::new()
+        } else {
+            (0..words.len())
+                .filter(|&row| {
+                    let tokens = self.tokenize(&words[row].wordform);
+                    effective_added
+                        || !matches!(tokens, Some(Tokenized::Tokens(_)))
+                        || query_runs
+                            .iter()
+                            .any(|run| run.cell_code(row, &interned, false).0 != Cell::No)
+                })
+                .collect()
+        };
+        let not_asked: Timed = ((Verdict::Undecided, Some(NOT_ASKED.to_string()), None), 0);
+        let mut plain_answers = vec![not_asked; words.len()];
+        let mut screen = lock();
+        if let Some(screen) = screen.as_mut() {
+            screen.begin_run(mem_bytes);
+        }
+        let (mut guard, _) = TopGuard::attach(screen.as_deref_mut(), supplied);
+        let parallel_plain = guard.screen_ref().is_some()
+            && !cfg!(target_arch = "wasm32")
+            && threads > 1
+            && asked.len() > BLOCK;
+        let answered: Vec<Timed> = if parallel_plain {
+            let subset: Vec<Word> = asked.iter().map(|&row| words[row].clone()).collect();
+            let primary = guard.screen_mut().expect("checked is_some");
+            let Answers::Ready(iter, _) =
+                self.answer_in_parallel(primary, &subset, effective_added, threads, interrupt)
+            else {
+                unreachable!("parallel answerer returns Ready");
+            };
+            iter.collect()
+        } else {
+            let mut collected = Vec::with_capacity(asked.len());
+            let mut steps = 0u64;
+            for &row in &asked {
+                if stop(steps) || interrupt.why().is_some() {
+                    break;
+                }
+                let answer = self.answer(guard.screen_mut(), &words[row].wordform, effective_added);
+                let after = guard.screen_ref().map_or(0, |s| s.stats().steps);
+                collected.push((answer, after.saturating_sub(steps)));
+                steps = after;
+            }
+            collected
+        };
+        drop(guard);
+        let stats = screen.as_ref().map(|screen| screen.stats());
+        drop(screen);
+        // A run cut short keeps the rows before the first word still waiting for its plain answer.
+        let cut_at = asked.get(answered.len()).copied();
+        for (&row, timed) in asked.iter().zip(answered) {
+            // A plain `no` settles every screened answer; an answer given for all words at once is left as it is.
+            if timed.0 .0 == Verdict::No {
+                for run in query_runs.iter_mut().filter(|run| !run.refused()) {
+                    if let Cells::Answers(answers) = &mut run.cells {
+                        answers[row] = Some(QueryAnswer::No);
+                    }
+                }
+            }
+            plain_answers[row] = timed;
+        }
+        if let Some(cut_at) = cut_at {
+            plain_answers.truncate(cut_at);
+        }
+        if queries_stopped.is_some() {
+            plain_answers.clear();
+        }
+        let plain_no: Vec<bool> = (0..words.len())
+            .map(|i| {
+                plain_answers
+                    .get(i)
+                    .is_some_and(|((verdict, _, _), _)| *verdict == Verdict::No)
+            })
+            .collect();
         let staged = *self.template_stage() == StageStatus::Built;
         let mut staged_no_limit = 0usize;
-        let mut stopped = plain_stopped || queries_stopped.is_some();
+        let mut stopped = cut_at.is_some() || queries_stopped.is_some();
         if queries_stopped.is_none() {
             let mut steps = 0u64;
             for (row_index, ((verdict, reason, unsegmentable_at), used)) in

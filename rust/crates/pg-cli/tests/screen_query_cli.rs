@@ -236,6 +236,7 @@ fn an_absent_id_is_refused_unless_flagged_and_never_run_fatal() {
     // an undecided query makes an unscreened row undecided, a maybe wins
     let by = |w: &str| rows.iter().find(|r| r["wordform"] == w).unwrap();
     assert_eq!(by("muma")["affected"], "maybe");
+    // The refused query is unsettled for every word, so `mumx` is asked of the plain screen.
     assert_eq!(by("mumx")["outcome"], "no");
     assert_eq!(by("mumx")["affected"], "no");
 }
@@ -380,9 +381,23 @@ fn without_query_the_rows_and_summary_keys_are_unchanged() {
         }
         r
     };
-    let plain: Vec<Value> = rows(dir.path());
-    let queried: Vec<Value> = rows(with.path()).into_iter().map(strip).collect();
-    assert_eq!(plain, queried, "--query adds keys and changes none");
+    let mut plain: Vec<Value> = rows(dir.path());
+    let mut queried: Vec<Value> = rows(with.path()).into_iter().map(strip).collect();
+    // A word every query answers `no` is not asked of the plain screen, so it has no verdict to compare.
+    for (p, q) in plain.iter_mut().zip(&mut queried) {
+        if q["reason"] == "screen.not-asked" {
+            assert_eq!(q["outcome"], "undecided", "{q}");
+            for row in [p, q] {
+                let row = row.as_object_mut().unwrap();
+                row.remove("outcome");
+                row.remove("reason");
+            }
+        }
+    }
+    assert_eq!(
+        plain, queried,
+        "--query changes nothing else on a row, whether or not the plain screen was asked"
+    );
 }
 
 /// A `.fwdata` project whose enclitic entry `ke` is also loaded as an affix-process rule: HermitCrab parses `take` through that rule.
