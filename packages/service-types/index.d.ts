@@ -491,7 +491,7 @@ export type Request =
        */
       languages?: string[] | null;
       /**
-       * A work bound that does not depend on the clock: the search stops with `work_limit` once it has tried this many candidates, and a `costTable` search stops making edit-2 candidates once it has made this many unique edit candidates. 1 to 1000000000; absent is no bound. The deterministic counterpart of `timeoutMs`: the same request gives the same answer on every run, which the clock cannot promise. `maxWork` is not this bound; it bounds each candidate's verification.
+       * A work bound that does not depend on the clock: the search stops with `work_limit` once it has verified (or tried in tier 0) this many candidates (screened-out misses do not charge it), and a fallback `costTable` search stops making edit-2 candidates once it has made this many unique edit candidates. 1 to 1000000000; absent is no bound. The deterministic counterpart of `timeoutMs`: the same request gives the same answer on every run, which the clock cannot promise. `maxWork` is not this bound; it bounds each candidate's verification.
        */
       maxCandidates?: number | null;
       /**
@@ -4260,11 +4260,11 @@ export interface SuggestGroup {
    */
   candidatesMade?: number;
   /**
-   * Candidates the search reached, screened out or verified.
+   * Candidates verified (or tried in tier 0); screened-out misses are counted only in `screenedOut`.
    */
   candidatesTried: number;
   /**
-   * True when every candidate the request allowed was tried.
+   * True when every candidate the request allowed was tried, or when a clean tier-confidence early stop skipped edit-2 because earlier hits are guaranteed to outrank every edit-2 candidate.
    */
   complete: boolean;
   /**

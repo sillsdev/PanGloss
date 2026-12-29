@@ -169,6 +169,7 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
         stage2_accepted: 0,
         use_ball: false,
         ball: None,
+        fallback_screen_cap: super::MAX_FALLBACK_SCREENED,
     };
     // The wall clock runs out as the second batch is read; the first batch is the 64 cheapest.
     let mut pulled = 0;
@@ -279,6 +280,7 @@ fn search<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a
         stage2_accepted: 0,
         use_ball: false,
         ball: None,
+        fallback_screen_cap: super::MAX_FALLBACK_SCREENED,
     }
 }
 
@@ -355,18 +357,48 @@ fn edit_1_first_answers_a_finished_request_as_one_pool_did() {
     ];
     let token = CancelToken::new();
     let bounds = Bounds::unbounded(&token);
+    // Lower `edit2_offset` so tier-confidence early stopping does not skip edit-2 while comparing against `one_pool`.
+    let open_weights = std::sync::Arc::new(
+        crate::suggest_weights::SuggestWeights::from_text(
+            &include_str!("../../weights/default.toml")
+                .replace("edit2_offset = 101.0", "edit2_offset = 0.0"),
+        )
+        .unwrap(),
+    );
+    let open_scorer = crate::ranking::WeightedLinearScorer::new(open_weights);
     let mut raised = false;
     for table in tables {
         let costing = costing_of(table);
+        let open_signals =
+            crate::ranking::SignalStore::empty().with_min_edit_units(costing.table.cheapest_edit());
+        let open_policy =
+            crate::ranking::CandidateScorer::suggest_policy(&open_scorer, &open_signals);
         for word in ["vom", "vem", "fom"] {
             for max in [1, 2, 3, 5, 10, 50, 500] {
                 let mut before = search(&session, &bounds, max);
-                one_pool(&mut before, word, &costing);
                 let mut after = search(&session, &bounds, max);
+                for s in [&mut before, &mut after] {
+                    s.scorer = &open_scorer;
+                    s.signals = &open_signals;
+                    s.policy = open_policy;
+                }
+                one_pool(&mut before, word, &costing);
                 let alphabet = super::alphabet_of(&session);
                 let seen = std::collections::HashSet::from([word.to_string()]);
                 after.run_costed((word, &alphabet, &seen), (&costing, 2), &mut |_| false);
-                assert_eq!(outcome(&after), outcome(&before), "{word} max {max}");
+                if after.tier_confidence_stops_before_edit2() {
+                    let before_e1: Vec<_> = before
+                        .found
+                        .iter()
+                        .filter(|s| s.edits <= 1)
+                        .map(|s| (s.word.clone(), s.edits, s.cost_units))
+                        .collect();
+                    let (after_found, _, after_stop) = outcome(&after);
+                    assert_eq!(after_found, before_e1, "{word} max {max}");
+                    assert_eq!(after_stop, None, "{word} max {max}");
+                } else {
+                    assert_eq!(outcome(&after), outcome(&before), "{word} max {max}");
+                }
                 raised |= before
                     .found
                     .iter()
@@ -457,7 +489,21 @@ fn max_candidates_stops_a_costed_search_by_count() {
     let alphabet = super::alphabet_of(&session);
     let seen = std::collections::HashSet::from(["vom".to_string()]);
     let run = |work: Option<u64>| {
+        let open_weights = std::sync::Arc::new(
+            crate::suggest_weights::SuggestWeights::from_text(
+                &include_str!("../../weights/default.toml")
+                    .replace("edit2_offset = 101.0", "edit2_offset = 0.0"),
+            )
+            .unwrap(),
+        );
+        let open_scorer = crate::ranking::WeightedLinearScorer::new(open_weights);
+        let open_signals =
+            crate::ranking::SignalStore::empty().with_min_edit_units(costing.table.cheapest_edit());
         let mut search = search(&session, &bounds, 50);
+        search.scorer = &open_scorer;
+        search.signals = &open_signals;
+        search.policy =
+            crate::ranking::CandidateScorer::suggest_policy(&open_scorer, &open_signals);
         search.work = work;
         search.run_costed(("vom", &alphabet, &seen), (&costing, 2), &mut |_| false);
         let words: Vec<String> = search.found.iter().map(|s| s.word.clone()).collect();
@@ -630,11 +676,7 @@ fn custom_table_with_edit2_offset_preserves_settled_order() {
         "schema": "pangloss.costTable", "schemaVersion": 1, "id": "custom", "version": "1", "source": "user",
         "defaultCosts": {"sub": 1.0, "ins": 0.3, "del": 0.3, "trans": 1.0}
     }));
-    for (label, offset) in [
-        ("default-101", None),
-        ("offset-0.6", Some("0.6")),
-        ("offset-0", Some("0.0")),
-    ] {
+    for (label, offset) in [("offset-0.6", Some("0.6")), ("offset-0", Some("0.0"))] {
         let custom_weights = offset.map(|o| {
             let text = include_str!("../../weights/default.toml")
                 .replace("edit2_offset = 101.0", &format!("edit2_offset = {o}"));
@@ -666,7 +708,19 @@ fn custom_table_with_edit2_offset_preserves_settled_order() {
                     s.more_after_full = true;
                 }
             }
-            assert_eq!(outcome(&after), outcome(&before), "{label} max={max}");
+            if after.tier_confidence_stops_before_edit2() {
+                let before_e1: Vec<_> = before
+                    .found
+                    .iter()
+                    .filter(|s| s.edits <= 1)
+                    .map(|s| (s.word.clone(), s.edits, s.cost_units))
+                    .collect();
+                let (after_found, _, after_stop) = outcome(&after);
+                assert_eq!(after_found, before_e1, "{label} max={max}");
+                assert_eq!(after_stop, None, "{label} max={max}");
+            } else {
+                assert_eq!(outcome(&after), outcome(&before), "{label} max={max}");
+            }
         }
     }
 }

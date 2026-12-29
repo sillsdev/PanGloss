@@ -45,6 +45,8 @@ const MAX_EDITS_WITHOUT_SCREEN: u64 = 1;
 /// Accepted edit-2 candidates required before a dynamic-signal edit-2 search may stop early once `max` suggestions are held.
 const STAGE2_DYNAMIC_OVERSAMPLE_MULT: usize = 4;
 const STAGE2_DYNAMIC_OVERSAMPLE_CAP: usize = 64;
+/// Most per-candidate screen rejections allowed in fallback mode before stopping with `work_limit`.
+const MAX_FALLBACK_SCREENED: u64 = 200_000;
 
 #[cfg(test)]
 pub(crate) fn alphabet_of(session: &Session) -> Alphabet {
@@ -114,6 +116,8 @@ struct Search<'a> {
     use_ball: bool,
     /// The ball screen's survivors for the edit tier now running; `None` screens candidate by candidate.
     ball: Option<crate::screen::BallFilter>,
+    /// Separate cap on screened-out misses in fallback mode so `maxCandidates` is never starved by misses.
+    fallback_screen_cap: u64,
 }
 
 impl<'a> Search<'a> {
@@ -158,6 +162,7 @@ impl<'a> Search<'a> {
             max_edits: 0,
             use_ball: screening.ball,
             ball: None,
+            fallback_screen_cap: MAX_FALLBACK_SCREENED,
         }
     }
 
@@ -203,6 +208,19 @@ impl<'a> Search<'a> {
             return true;
         }
         false
+    }
+
+    /// True when accepted script, tier0, or edit-1 hits are guaranteed to outrank every edit-2 candidate, so edit-2 is skipped cleanly.
+    fn tier_confidence_stops_before_edit2(&self) -> bool {
+        #[cfg(test)]
+        if crate::suggest_weights::tests::NO_EARLY_STOP.with(std::cell::Cell::get) {
+            return false;
+        }
+        if self.found.is_empty() {
+            return false;
+        }
+        let worst_held = self.found.iter().map(|s| s.cost_units).max().unwrap_or(0);
+        self.policy.stages_strictly_ordered || self.policy.stage_floors[2] > worst_held
     }
 
     fn remaining(&self) -> Duration {
@@ -387,6 +405,16 @@ impl<'a> Search<'a> {
 
     /// One tier of candidates in order. `false` means the search is over (a stop, or `max` suggestions found).
     fn run_tier<I: Iterator<Item = Candidate>>(&mut self, tier: I, later_tiers: bool) -> bool {
+        self.run_tier_inner(tier, later_tiers, false)
+    }
+
+    /// Like `Self::run_tier`, skipping screening when `prescreened` candidates already survived `crate::screen::BallFilter`.
+    fn run_tier_inner<I: Iterator<Item = Candidate>>(
+        &mut self,
+        tier: I,
+        later_tiers: bool,
+        prescreened: bool,
+    ) -> bool {
         let mut tier: Peekable<I> = tier.peekable();
         loop {
             if self.stop_now() {
@@ -397,7 +425,7 @@ impl<'a> Search<'a> {
                 return true;
             }
             self.publish();
-            let rejected = if self.screen != ScreenState::Used {
+            let rejected = if prescreened || self.screen != ScreenState::Used {
                 vec![false; chunk.len()]
             } else if let Some(rejected) = self.ball_rejects(&chunk) {
                 rejected
@@ -406,8 +434,12 @@ impl<'a> Search<'a> {
             };
             for (at, candidate) in chunk.iter().enumerate() {
                 if rejected[at] {
-                    self.tried += 1;
                     self.screened_out += 1;
+                    // Screened-out misses never charge `maxCandidates`; fallback mode enforces its own cap instead.
+                    if self.ball.is_none() && self.screened_out >= self.fallback_screen_cap {
+                        self.stop = Some(StopReason::WorkLimit);
+                        return false;
+                    }
                     continue;
                 }
                 let kind = match candidate.kind {
@@ -452,6 +484,31 @@ impl<'a> Search<'a> {
                 }
             }
         }
+    }
+
+    /// Verifies uncosted edit-2 ball survivors directly in deterministic NFD order without enumerating `Tier2`.
+    fn run_ball_edit2(
+        &mut self,
+        filter: &crate::screen::BallFilter,
+        seen: &HashSet<String>,
+    ) -> bool {
+        let mut survivors: Vec<&str> = Vec::new();
+        for (idx, word) in filter.words().enumerate() {
+            if idx % 256 == 0 && self.stop_now() {
+                return false;
+            }
+            if !seen.contains(word) {
+                survivors.push(word);
+            }
+        }
+        survivors.sort_unstable();
+        let candidates = survivors.into_iter().map(|word| Candidate {
+            word: word.to_string(),
+            kind: Kind::Edit,
+            edits: 2,
+            cost: 2 * cost_table::UNIT,
+        });
+        self.run_tier_inner(candidates, false, true)
     }
 }
 
@@ -647,11 +704,16 @@ fn search_language(
     if !search.run_tier(edit1.iter().cloned().map(as_edit(1)), max_edits >= 2)
         || max_edits == 1
         || search.done_before(2, true)
+        || search.tier_confidence_stops_before_edit2()
     {
         return group(search, status);
     }
     search.ball_screen(&word, alphabet, 2, search.edit_ball_limit());
-    search.run_tier(Tier2::new(&edit1, alphabet, seen).map(as_edit(2)), false);
+    if let Some(filter) = search.ball.take() {
+        search.run_ball_edit2(&filter, &seen);
+    } else if search.stop.is_none() {
+        search.run_tier(Tier2::new(&edit1, alphabet, seen).map(as_edit(2)), false);
+    }
     group(search, status)
 }
 

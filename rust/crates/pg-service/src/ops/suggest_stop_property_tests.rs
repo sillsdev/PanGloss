@@ -256,11 +256,49 @@ fn stopping_at_max_gives_the_answer_of_a_search_that_cannot_stop() {
                 NO_EARLY_STOP.with(|flag| flag.set(true));
                 let never = ask_without_deadline(&session, "suggest", request.clone());
                 NO_EARLY_STOP.with(|flag| flag.set(false));
-                assert_eq!(
-                    suggestions(&stops),
-                    suggestions(&never),
-                    "seed {seed}, counts {counted}, doc_counts {doc_counted}, request {request}\nstops {stops}\nnever {never}\nweights:\n{file}"
-                );
+                let stops_group = &stops["results"][0];
+                let never_group = &never["results"][0];
+                let stops_list = stops_group["suggestions"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                let never_list = never_group["suggestions"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                let clean_skip = stops_group["complete"] == true
+                    && !stops_list.is_empty()
+                    && (stops_list.len() as u64) < max
+                    && never_list.len() > stops_list.len();
+                if clean_skip {
+                    // Tier-confidence early stop may omit only strictly costlier edit-2 words.
+                    let worst_kept = stops_list
+                        .iter()
+                        .filter_map(|s| s["cost"].as_f64())
+                        .fold(0.0f64, f64::max);
+                    assert_eq!(
+                        stops_list,
+                        never_list[..stops_list.len()],
+                        "seed {seed}, counts {counted}, doc_counts {doc_counted}, request {request}\nstops {stops}\nnever {never}\nweights:\n{file}"
+                    );
+                    for dropped in &never_list[stops_list.len()..] {
+                        assert_eq!(
+                            dropped["edits"].as_u64(),
+                            Some(2),
+                            "seed {seed}, dropped non-edit2 {dropped}\nstops {stops}\nnever {never}\nweights:\n{file}"
+                        );
+                        assert!(
+                            dropped["cost"].as_f64().unwrap() > worst_kept,
+                            "seed {seed}, dropped costlier/equal {dropped} vs worst_kept {worst_kept}\nstops {stops}\nnever {never}\nweights:\n{file}"
+                        );
+                    }
+                } else {
+                    assert_eq!(
+                        suggestions(&stops),
+                        suggestions(&never),
+                        "seed {seed}, counts {counted}, doc_counts {doc_counted}, request {request}\nstops {stops}\nnever {never}\nweights:\n{file}"
+                    );
+                }
                 if counted || doc_counted {
                     let edits: Vec<u64> = stops["results"][0]["suggestions"]
                         .as_array()

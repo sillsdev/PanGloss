@@ -167,6 +167,25 @@ pub(crate) struct BallFilter {
     words: HashSet<String>,
 }
 
+impl BallFilter {
+    /// The NFD spellings the screen did not exclude, in arbitrary hash order.
+    pub(crate) fn words(&self) -> impl Iterator<Item = &str> {
+        self.words.iter().map(String::as_str)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.words.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn empty() -> Self {
+        Self {
+            words: HashSet::new(),
+        }
+    }
+}
+
 /// Why a ball excluded nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Undecided {

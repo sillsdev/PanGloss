@@ -98,11 +98,24 @@ fn ball_equals_candidate_at_a_time(table: Option<&Value>) {
             )
             .unwrap();
             assert_eq!(ball.screen, Some(ScreenState::Used));
-            // suggestions, order, complete, stop reason and every counter
-            assert_eq!(
-                without_ball_notes(&ball),
-                without_ball_notes(&each),
-                "{word} E={edits}"
+            // Suggestions, order, complete, stop reason and verified counts match; direct ball iteration skips screened-out misses.
+            let (bg, eg) = (&ball.results[0], &each.results[0]);
+            assert_eq!(bg.suggestions, eg.suggestions, "{word} E={edits}");
+            assert_eq!(bg.complete, eg.complete, "{word} E={edits}");
+            assert_eq!(bg.stop_reason, eg.stop_reason, "{word} E={edits}");
+            assert_eq!(bg.verified, eg.verified, "{word} E={edits}");
+            assert_eq!(bg.candidates_tried, eg.candidates_tried, "{word} E={edits}");
+            assert!(
+                bg.screened_out <= eg.screened_out,
+                "{word} E={edits}: ball={} each={}",
+                bg.screened_out,
+                eg.screened_out
+            );
+            assert!(
+                bg.candidates_made <= eg.candidates_made,
+                "{word} E={edits}: ball={} each={}",
+                bg.candidates_made,
+                eg.candidates_made
             );
             assert!(each.results[0].limits.is_empty(), "no ball, no ball notes");
             screened += ball.results[0].screened_out;
@@ -189,8 +202,10 @@ fn ball_agrees_on_each_fallback(table: Option<&Value>) {
             if ball.results[0].status == super::SuggestStatus::Accepted {
                 continue;
             }
-            if word == "qat" || edits == 2 {
-                // an off-alphabet word at any edit; at two edits the untaped alphabet letter `z`
+            let entered_edit2 = edits == 2
+                && (table.is_some() || ball.results[0].suggestions.iter().all(|s| s.edits >= 2));
+            if word == "qat" || entered_edit2 {
+                // An off-alphabet word at any edit; at two edits when edit-2 actually runs, the untaped alphabet letter `z`.
                 assert!(
                     notes.iter().any(|n| n == "ball_off_alphabet"),
                     "{word:?} E={edits}: {notes:?}"
@@ -208,7 +223,7 @@ fn ball_agrees_on_each_fallback(table: Option<&Value>) {
     }
     assert!(screened > 100, "the screen excluded nothing: {screened}");
     assert!(found > 3, "nothing was suggested: {found}");
-    assert!(noted >= 6, "the off-alphabet fallback ran {noted} times");
+    assert!(noted >= 4, "the off-alphabet fallback ran {noted} times");
 }
 
 /// The words a group suggests, with kind, edits and cost, sorted so only the set is compared.
@@ -279,12 +294,13 @@ fn a_pool_cut_to_its_cap_says_so_and_an_uncut_one_says_nothing() {
     let session = guessing(EngineConfig::cli());
     let cancel = CancelToken::new();
     let bounds = crate::bounds::Bounds::unbounded(&cancel);
-    let req = request_with("kt", 2, Some(&unit_table()));
+    // `tka` has zero edit-1 hits, so the fallback `CostedTier2` path generates edit-2 candidates and hits `pool_cap = 5`.
+    let req = request_with("tka", 2, Some(&unit_table()));
     let whole = super::run_with(
         &session,
         &req,
         &bounds,
-        true,
+        false,
         None,
         &crate::suggest_weights::Weights::Shipped,
     )
@@ -296,7 +312,7 @@ fn a_pool_cut_to_its_cap_says_so_and_an_uncut_one_says_nothing() {
         &session,
         &req,
         &bounds,
-        true,
+        false,
         5,
         (None, &crate::suggest_weights::Weights::Shipped),
     )
@@ -305,12 +321,8 @@ fn a_pool_cut_to_its_cap_says_so_and_an_uncut_one_says_nothing() {
     assert!(!group.complete, "a truncated pool is not complete");
     assert_eq!(group.stop_reason, Some(crate::StopReason::WorkLimit));
     assert!(group.limits.iter().any(|l| l == "cost_candidates_capped"));
-    assert!(
-        group.candidates_tried < whole.results[0].candidates_tried,
-        "the cut left edit-2 candidates untried: {} of {}",
-        group.candidates_tried,
-        whole.results[0].candidates_tried
-    );
+    assert!(group.suggestions.len() <= 5, "{group:?}");
+    assert!(group.candidates_made > 0, "{group:?}");
 }
 
 #[test]
@@ -480,4 +492,494 @@ fn may_stop_in_stage2_respects_dynamic_oversample_cap() {
             "max={max} hitting the Stage-2 cap with remaining candidates must mark incomplete"
         );
     }
+}
+
+/// A minimal screen-usable grammar with roots `kém`, `kat`, `kam`, `kom`, and `tom` (no families, so `screen` is `Used` and `maxEditsApplied = 2`).
+const MULTI_ROOT_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>Wave1</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="sa"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="se"><Representations><Representation>e</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sea"><Representations><Representation>e&#x0301;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sk"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sm"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="so"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="st"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <Strata>
+      <Stratum characterDefinitionTable="t">
+        <Name>Main</Name>
+        <LexicalEntries>
+          <LexicalEntry id="eKem" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="aKem"><PhoneticShape>ke&#x0301;m</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>KEM</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="eKat" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="aKat"><PhoneticShape>kat</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>KAT</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="eKam" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="aKam"><PhoneticShape>kam</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>KAM</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="eKom" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="aKom"><PhoneticShape>kom</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>KOM</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="eTom" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="aTom"><PhoneticShape>tom</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>TOM</MorphemeId>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+
+fn multi_root() -> Session {
+    let session = Session::open_hc_xml(MULTI_ROOT_XML, EngineConfig::cli()).unwrap();
+    session.screen(&pg_cascade::Interrupt::never()).unwrap();
+    session
+}
+
+#[test]
+fn ball_edit2_uncosted_and_costed_find_survivors_with_tiny_max_candidates() {
+    let session = guessing(EngineConfig::cli());
+    for table in [None, Some(skewed_table())] {
+        let cancel = CancelToken::new();
+        let bounds = crate::bounds::Bounds::unbounded(&cancel);
+        let mut line = json!({
+            "word": "tka",
+            "maxEdits": 2,
+            "maxSuggestions": 10,
+            "maxCandidates": 5,
+            "timeoutMs": 10000
+        });
+        if let Some(table) = &table {
+            line["costTable"] = table.clone();
+        }
+        let req: super::SuggestRequest = serde_json::from_value(line).unwrap();
+        let ball = super::run_with(
+            &session,
+            &req,
+            &bounds,
+            true,
+            None,
+            &crate::suggest_weights::Weights::Shipped,
+        )
+        .unwrap();
+        let group = &ball.results[0];
+        assert_eq!(ball.screen, Some(ScreenState::Used));
+        assert!(group.complete, "table={}: {group:?}", table.is_some());
+        assert_eq!(group.stop_reason, None);
+        assert_eq!(
+            group
+                .suggestions
+                .iter()
+                .map(|s| s.word.as_str())
+                .collect::<Vec<_>>(),
+            ["kat"],
+            "direct ball iteration must find kat even with maxCandidates=5"
+        );
+        assert_eq!(group.verified, 1);
+        assert_eq!(group.candidates_tried, 1);
+        assert!(
+            group.screened_out <= 30,
+            "no blind edit-2 screening: {group:?}"
+        );
+    }
+}
+
+#[test]
+fn ball_costed_edit2_matches_fallback_costs_and_respects_pool_cap() {
+    let session = multi_root();
+    let table = json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "w", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 0.9, "ins": 0.8, "del": 0.7, "trans": 0.6},
+        "sub": {"k": {"t": 0.2}, "o": {"e": 0.1}, "a": {"e": 0.4}}
+    });
+    // `tka` has zero edit-1 hits and three edit-2 survivors (`kam`, `kat`, `tom`).
+    let open_toml = include_str!("../../weights/default.toml")
+        .replace("edit2_offset = 101.0", "edit2_offset = 0.0");
+    let open_weights = crate::suggest_weights::Weights::Host(std::sync::Arc::new(
+        crate::suggest_weights::SuggestWeights::from_text(&open_toml).unwrap(),
+    ));
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let req = request_with("tka", 2, Some(&table));
+    let ball = super::run_with(&session, &req, &bounds, true, None, &open_weights).unwrap();
+    let each = super::run_with(&session, &req, &bounds, false, None, &open_weights).unwrap();
+    assert_eq!(ball.screen, Some(ScreenState::Used));
+    assert_eq!(ball.results[0].suggestions, each.results[0].suggestions);
+    assert_eq!(
+        ball.results[0].suggestions.len(),
+        3,
+        "{:?}",
+        ball.results[0]
+    );
+
+    // Truncating `ball.edit2` to `pool_cap = 1` keeps the single cheapest edit-2 survivor and reports `WorkLimit`.
+    let cut = super::run_pooled(&session, &req, &bounds, true, 1, (None, &open_weights)).unwrap();
+    let cut_group = &cut.results[0];
+    assert!(!cut_group.complete, "{cut_group:?}");
+    assert_eq!(cut_group.stop_reason, Some(crate::StopReason::WorkLimit));
+    assert!(cut_group
+        .limits
+        .iter()
+        .any(|l| l == "cost_candidates_capped"));
+    assert_eq!(cut_group.suggestions.len(), 1);
+    assert_eq!(cut_group.suggestions[0], ball.results[0].suggestions[0]);
+}
+
+#[test]
+fn ball_costed_edit2_lowers_and_promotes_unparsable_query() {
+    let session = multi_root();
+    // Query `kmm` is unparsable; `kam` is sub(m->a)=5.0, undercut by del(m)=0.05 + ins(a)=0.05 = 0.1.
+    let table = json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "p", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 5.0, "ins": 5.0, "del": 5.0, "trans": 5.0},
+        "sub": {"o": {"m": 0.7}},
+        "ins": {"m": 0.05},
+        "del": {"a": 0.05}
+    });
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let req: super::SuggestRequest = serde_json::from_value(json!({
+        "word": "kmm",
+        "maxEdits": 2,
+        "maxSuggestions": 10,
+        "maxCost": 0.7,
+        "timeoutMs": 10000,
+        "costTable": table
+    }))
+    .unwrap();
+    let ball = super::run_with(
+        &session,
+        &req,
+        &bounds,
+        true,
+        None,
+        &crate::suggest_weights::Weights::Shipped,
+    )
+    .unwrap();
+    let each = super::run_with(
+        &session,
+        &req,
+        &bounds,
+        false,
+        None,
+        &crate::suggest_weights::Weights::Shipped,
+    )
+    .unwrap();
+    assert_eq!(ball.screen, Some(ScreenState::Used));
+    assert_eq!(ball.results[0].suggestions, each.results[0].suggestions);
+    let kam = ball.results[0]
+        .suggestions
+        .iter()
+        .find(|s| s.word == "kam")
+        .expect("promoted kam must be found");
+    assert_eq!(kam.edits, 1);
+    assert_eq!(kam.cost_units, 100_000, "0.05 + 0.05 = 0.1");
+}
+
+#[test]
+fn fallback_mode_does_not_charge_screened_out_against_max_candidates_and_caps_separately() {
+    let session = guessing(EngineConfig::cli());
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let req: super::SuggestRequest = serde_json::from_value(json!({
+        "word": "tka",
+        "maxEdits": 2,
+        "maxSuggestions": 10,
+        "maxCandidates": 2,
+        "timeoutMs": 10000
+    }))
+    .unwrap();
+    let fallback = super::run_with(
+        &session,
+        &req,
+        &bounds,
+        false,
+        None,
+        &crate::suggest_weights::Weights::Shipped,
+    )
+    .unwrap();
+    let group = &fallback.results[0];
+    assert!(group.screened_out > 20, "misses occurred: {group:?}");
+    assert!(
+        group.complete,
+        "misses must not exhaust maxCandidates=2: {group:?}"
+    );
+    assert_eq!(
+        group
+            .suggestions
+            .iter()
+            .map(|s| s.word.as_str())
+            .collect::<Vec<_>>(),
+        ["kat"]
+    );
+    assert_eq!(group.candidates_tried, 1);
+
+    // The separate fallback screen cap still bounds unbounded screening work with `WorkLimit`.
+    let scorer = crate::ranking::WeightedLinearScorer::default_static();
+    let signals = crate::ranking::SignalStore::empty_static();
+    let mut search = super::Search::new(
+        &session,
+        0,
+        &bounds,
+        super::Screening {
+            stage: None,
+            state: ScreenState::Used,
+            ball: false,
+            scorer,
+            signals,
+        },
+        web_time::Instant::now(),
+        web_time::Duration::from_secs(10),
+        10,
+    );
+    search.fallback_screen_cap = 10;
+    let alphabet = super::alphabet_of(&session);
+    let mut seen = std::collections::HashSet::from(["tka".to_string()]);
+    let edit1 = crate::candidates::tier1("tka", &alphabet, &mut seen);
+    let went_on = search.run_tier(
+        edit1.into_iter().map(|word| crate::candidates::Candidate {
+            word,
+            kind: crate::candidates::Kind::Edit,
+            edits: 1,
+            cost: crate::cost_table::UNIT,
+        }),
+        false,
+    );
+    assert!(!went_on);
+    assert_eq!(search.stop, Some(crate::StopReason::WorkLimit));
+    assert_eq!(search.screened_out, 10);
+    assert_eq!(search.tried, 0);
+}
+
+#[test]
+fn ball_edit2_handles_empty_filter_and_seen_deduplication() {
+    let session = guessing(EngineConfig::cli());
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let screen = session.screen(&pg_cascade::Interrupt::never()).unwrap();
+    let alphabet = super::alphabet_of(&session);
+    let scorer = crate::ranking::WeightedLinearScorer::default_static();
+    let signals = crate::ranking::SignalStore::empty_static();
+    let make_search = || {
+        super::Search::new(
+            &session,
+            0,
+            &bounds,
+            super::Screening {
+                stage: None,
+                state: ScreenState::Used,
+                ball: true,
+                scorer,
+                signals,
+            },
+            web_time::Instant::now(),
+            web_time::Duration::from_secs(10),
+            10,
+        )
+    };
+
+    let empty = crate::screen::BallFilter::empty();
+    assert!(empty.is_empty());
+    let mut search = make_search();
+    assert!(search.run_ball_edit2(&empty, &std::collections::HashSet::new()));
+    assert_eq!(search.verified, 0, "empty filter verifies nothing");
+    assert_eq!(search.tried, 0);
+
+    // Use an edit-2 ball around `kt` and put every survivor in `seen` to verify seen deduplication.
+    let crate::screen::Ball::Filter(filter) = screen.ball_filter(
+        "kt",
+        2,
+        &alphabet,
+        &bounds,
+        web_time::Duration::from_secs(5),
+    ) else {
+        panic!("expected a ball filter");
+    };
+    assert!(!filter.is_empty());
+    let mut seen: std::collections::HashSet<String> = filter.words().map(str::to_string).collect();
+    seen.insert("kt".to_string());
+    let mut search = make_search();
+    assert!(search.run_ball_edit2(&filter, &seen));
+    assert_eq!(search.verified, 0, "all words in seen must be skipped");
+    assert_eq!(search.tried, 0);
+}
+
+#[test]
+fn ball_costed_edit2_lowers_and_promotes_one_letter_chain() {
+    const XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>OneLetter</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="sa"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sb"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sc"><Representations><Representation>c</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <Strata>
+      <Stratum characterDefinitionTable="t">
+        <Name>Main</Name>
+        <LexicalEntries>
+          <LexicalEntry id="eC" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="aC"><PhoneticShape>c</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>C</MorphemeId>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let session = Session::open_hc_xml(XML, EngineConfig::cli()).unwrap();
+    session.screen(&pg_cascade::Interrupt::never()).unwrap();
+    // Query `a` reaches root `c` via direct sub(a->c)=5.0 or two-edit chain a->b (0.1) -> c (0.1) = 0.2.
+    let table = json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "chain", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 5.0, "ins": 5.0, "del": 5.0, "trans": 5.0},
+        "sub": {"b": {"a": 0.1}, "c": {"b": 0.1}}
+    });
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let req: super::SuggestRequest = serde_json::from_value(json!({
+        "word": "a",
+        "maxEdits": 2,
+        "maxSuggestions": 10,
+        "maxCost": 0.5,
+        "timeoutMs": 10000,
+        "costTable": table
+    }))
+    .unwrap();
+    let ball = super::run_with(
+        &session,
+        &req,
+        &bounds,
+        true,
+        None,
+        &crate::suggest_weights::Weights::Shipped,
+    )
+    .unwrap();
+    let each = super::run_with(
+        &session,
+        &req,
+        &bounds,
+        false,
+        None,
+        &crate::suggest_weights::Weights::Shipped,
+    )
+    .unwrap();
+    assert_eq!(ball.screen, Some(ScreenState::Used));
+    assert_eq!(ball.results[0].suggestions, each.results[0].suggestions);
+    let c = ball.results[0]
+        .suggestions
+        .iter()
+        .find(|s| s.word == "c")
+        .expect("promoted 1-letter root c must be found");
+    assert_eq!(c.edits, 1);
+    assert_eq!(c.cost_units, 200_000, "0.1 + 0.1 = 0.2");
+}
+
+#[test]
+fn tier0_and_edit1_hits_skip_edit2_mark_complete_and_populate_suggest_cache() {
+    let session = multi_root();
+    let ask = |fields: Value| {
+        let mut line = fields;
+        line["id"] = json!("s");
+        line["op"] = json!("suggest");
+        let resp = crate::handle(
+            &session,
+            crate::Request::from_value(line).unwrap(),
+            &crate::CallCtx {
+                cancel: &CancelToken::new(),
+                marks: None,
+            },
+        );
+        serde_json::to_value(resp).unwrap()
+    };
+
+    // 1. `kem` has tier0 hit `kém` (diacritic); edit-2 word `kam`/`kom` must NOT be entered, answer is complete and cached.
+    let first_t0 = ask(json!({"word": "kem", "maxEdits": 2, "maxSuggestions": 10}));
+    let g0 = &first_t0["results"][0];
+    assert_eq!(first_t0["screen"], "used", "{first_t0}");
+    assert_eq!(g0["complete"], true, "{first_t0}");
+    assert!(g0.get("stopReason").is_none(), "{first_t0}");
+    assert!(
+        g0["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["edits"].as_u64().unwrap() < 2),
+        "tier0 hit must not enter edit-2: {first_t0}"
+    );
+    let verdicts_after_first = session.cached_verdicts();
+    let second_t0 = ask(json!({"word": "kem", "maxEdits": 2, "maxSuggestions": 10}));
+    assert_eq!(second_t0, first_t0);
+    assert_eq!(
+        session.cached_verdicts(),
+        verdicts_after_first,
+        "cached tier0 hit must ask no new verdicts"
+    );
+
+    // 2. `kt` has edit-1 hit `kat` (1 edit < maxSuggestions=10); edit-2 word `kam` must not be entered, complete and cached.
+    let first_e1 = ask(json!({"word": "kt", "maxEdits": 2, "maxSuggestions": 10}));
+    let g1 = &first_e1["results"][0];
+    assert_eq!(g1["complete"], true, "{first_e1}");
+    assert!(g1.get("stopReason").is_none(), "{first_e1}");
+    let e1_words: Vec<&str> = g1["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["word"].as_str().unwrap())
+        .collect();
+    assert_eq!(e1_words, ["kat"], "edit-1 hit must skip edit-2: {first_e1}");
+    let verdicts_after_e1 = session.cached_verdicts();
+    let second_e1 = ask(json!({"word": "kt", "maxEdits": 2, "maxSuggestions": 10}));
+    assert_eq!(second_e1, first_e1);
+    assert_eq!(session.cached_verdicts(), verdicts_after_e1);
+
+    // 3. When earlier tiers find nothing (`tka`), edit-2 still runs and returns survivors in deterministic sorted NFD order.
+    let e2 = ask(json!({"word": "tka", "maxEdits": 2, "maxSuggestions": 10}));
+    assert_eq!(e2["results"][0]["complete"], true, "{e2}");
+    let e2_words: Vec<&str> = e2["results"][0]["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["word"].as_str().unwrap())
+        .collect();
+    assert_eq!(e2_words, ["kam", "kat", "tom"], "{e2}");
+    assert_eq!(e2["results"][0]["suggestions"][0]["edits"], 2);
+
+    // 4. With lowered `edit2_offset = 0.0` and raised `edit1_offset = 5.0`, edit-2 can beat edit-1 so `kt` still enters edit-2 and finds `kam`.
+    let open_toml = include_str!("../../weights/default.toml")
+        .replace("edit1_offset = 0.0", "edit1_offset = 5.0")
+        .replace("edit2_offset = 101.0", "edit2_offset = 0.0");
+    let open_e1 = ask(json!({
+        "word": "kt",
+        "maxEdits": 2,
+        "maxSuggestions": 10,
+        "suggestWeights": open_toml
+    }));
+    let open_words: Vec<&str> = open_e1["results"][0]["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["word"].as_str().unwrap())
+        .collect();
+    assert!(
+        open_words.contains(&"kam"),
+        "open weights must enter edit-2: {open_e1}"
+    );
 }

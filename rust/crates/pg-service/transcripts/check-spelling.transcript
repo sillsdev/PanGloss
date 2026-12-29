@@ -27,9 +27,9 @@
 
 # a word that parses, is marked incorrect and has a parsing one-edit neighbour gets that neighbour as its correction, never itself
 # requires: screen
-# the cascade screens out 20 candidates and verifies 1; the mark filters the rest
+# the cascade screens out 20 candidates and verifies 1; screened-out misses do not charge candidatesTried (#1943)
 > {"id":"6","op":"suggest","word":"t\u00e9","maxEdits":1,"timeoutMs":10000}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"t\u00e9","screen":"used","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"d\u00e9","edits":1,"kind":"edit","cost":1.0}],"complete":true,"candidatesTried":21,"verified":1,"screenedOut":20,"language":"fx","weights":{"language":"default","sha":"$str"}}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"t\u00e9","screen":"used","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"d\u00e9","edits":1,"kind":"edit","cost":1.0}],"complete":true,"candidatesTried":1,"verified":1,"screenedOut":20,"language":"fx","weights":{"language":"default","sha":"$str"}}]}
 # end
 # requires: !screen
 # with no cascade each candidate is verified (20); the mark filters the rest
@@ -47,9 +47,9 @@
 
 # a case candidate (T e-acute) whose lowercase is marked incorrect is never offered
 # requires: screen
-# the cascade screens out 17 candidates and verifies 0; the mark filters the rest
+# the cascade screens out 17 candidates and verifies 0; screened-out misses do not charge candidatesTried (#1943)
 > {"id":"9","op":"suggest","word":"Tt","maxEdits":1,"timeoutMs":10000}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"suggest","word":"Tt","screen":"used","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":1,"status":"none","suggestions":[],"complete":true,"candidatesTried":18,"verified":0,"screenedOut":17,"language":"fx","weights":{"language":"default","sha":"$str"}}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"suggest","word":"Tt","screen":"used","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":1,"status":"none","suggestions":[],"complete":true,"candidatesTried":1,"verified":0,"screenedOut":17,"language":"fx","weights":{"language":"default","sha":"$str"}}]}
 # end
 # requires: !screen
 # with no cascade each candidate is verified (17); the mark filters the rest
