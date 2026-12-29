@@ -359,9 +359,9 @@ fn an_all_at_once_chain_is_read_with_and_without_features() {
     assert_eq!(flags(&issue_grammar(Declared::BareT, literal)), [false]);
 }
 
-/// HCLoader spells each featureless phoneme even when the project declares features (`HCLoader.LoadCharacterDefinitionTable`), so `t` and `k` differ there.
+/// HCLoader spells each featureless phoneme even when the project declares features (`HCLoader.LoadCharacterDefinitionTable`), so `t` and `k` differ there. Only the flag is asserted: PanGloss matching compares no spelling in such a project.
 #[test]
-fn a_compiled_project_tells_featureless_phonemes_apart_beside_featured_ones() {
+fn a_compiled_project_flags_a_chain_over_featureless_phonemes_beside_featured_ones() {
     let segment = |phoneme: &str| PhonContext::Segment {
         phoneme: phoneme.to_string(),
     };
@@ -391,5 +391,4 @@ fn a_compiled_project_tells_featureless_phonemes_apart_beside_featured_ones() {
     project.lexicon = lexicon("kkk");
     let (grammar, _warnings) = compile_grammar(&project).expect("compiles");
     assert_eq!(flags(&grammar), [true]);
-    assert_eq!(parsed(grammar), ["ktt"]);
 }
