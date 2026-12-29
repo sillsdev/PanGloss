@@ -326,3 +326,216 @@ fn wfi_glosses_match_nfd_and_work_with_without_and_live_serve() {
         "{served}"
     );
 }
+
+fn run_batch_analyses(
+    grammar: &Path,
+    words: &[&str],
+    extra_flags: &[&str],
+) -> (Output, Vec<serde_json::Value>) {
+    let dir = tempfile::tempdir().expect("scratch dir");
+    let words_path = dir.path().join("words.txt");
+    let out_path = dir.path().join("out.tsv");
+    let analyses_path = dir.path().join("analyses.jsonl");
+    std::fs::write(&words_path, format!("{}\n", words.join("\n"))).expect("writes words");
+    let output = Command::new(env!("CARGO_BIN_EXE_pangloss"))
+        .arg("batch")
+        .arg(grammar)
+        .arg(&words_path)
+        .arg("--out")
+        .arg(&out_path)
+        .arg("--analyses")
+        .arg(&analyses_path)
+        .args(extra_flags)
+        .output()
+        .expect("batch runs");
+    let rows = std::fs::read_to_string(&analyses_path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).expect("valid JSONL row"))
+        .collect();
+    (output, rows)
+}
+
+#[test]
+fn batch_translate_emits_basic_explain_ir_and_name_readings() {
+    let project = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../pg-fwdata/tests/data/word-translation.fwdata");
+
+    // Without --translate, the translation member is omitted completely.
+    let (plain_out, plain_rows) = run_batch_analyses(&project, &["klybeq"], &["--threads", "1"]);
+    assert!(
+        plain_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&plain_out.stderr)
+    );
+    assert_eq!(plain_rows.len(), 1);
+    assert!(plain_rows[0].get("translation").is_none());
+
+    // Basic mode on both serial and parallel paths.
+    for threads in ["1", "2"] {
+        let (out, rows) = run_batch_analyses(
+            &project,
+            &["klybeq", "zevropabem", "Kelnor"],
+            &["--translate", "--threads", threads],
+        );
+        assert!(
+            out.status.success(),
+            "threads={threads}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(rows.len(), 3);
+        let texts: Vec<&str> = rows[0]["translation"]["readings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(texts, ["plank", "bench"]);
+        assert_eq!(
+            rows[1]["translation"]["readings"][0]["text"].as_str(),
+            Some("we fought")
+        );
+        assert_eq!(
+            rows[1]["translation"]["readings"][0]["source"].as_str(),
+            Some("composed")
+        );
+        assert!(rows[2]["translation"]["readings"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
+
+    // --translate=explain includes per-piece provenance.
+    let (exp_out, exp_rows) =
+        run_batch_analyses(&project, &["zedwezimix"], &["--translate=explain"]);
+    assert!(
+        exp_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&exp_out.stderr)
+    );
+    let exp_json = exp_rows[0]["translation"].to_string();
+    assert!(exp_json.contains("unmapped-tag"), "{exp_json}");
+
+    // --translate=ir emits IR schema metadata and meaning nodes.
+    let (ir_out, ir_rows) = run_batch_analyses(&project, &["zedwezim"], &["--translate=ir"]);
+    assert!(
+        ir_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ir_out.stderr)
+    );
+    let ir = &ir_rows[0]["translation"];
+    assert_eq!(ir["irSchemaVersion"].as_u64(), Some(1));
+    assert!(ir.get("translationRevision").is_some());
+    assert_eq!(ir["irReadings"][0]["readingId"].as_str(), Some("r0"));
+    assert!(ir["irReadings"][0].get("meaningNode").is_some());
+    assert!(ir["irReadings"][0].get("realizationTier").is_some());
+
+    // --name fills unparsed words as proper names.
+    let (name_out, name_rows) =
+        run_batch_analyses(&project, &["Kelnor"], &["--translate", "--name"]);
+    assert!(
+        name_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&name_out.stderr)
+    );
+    assert_eq!(
+        name_rows[0]["translation"]["readings"][0]["text"].as_str(),
+        Some("Kelnor")
+    );
+    assert_eq!(
+        name_rows[0]["translation"]["readings"][0]["source"].as_str(),
+        Some("name")
+    );
+
+    // Words past --max-words omit translation rather than emitting a name fallback.
+    let (lim_out, lim_rows) = run_batch_analyses(
+        &project,
+        &["klybeq", "Kelnor"],
+        &["--translate", "--name", "--max-words", "1"],
+    );
+    assert!(
+        lim_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&lim_out.stderr)
+    );
+    assert!(lim_rows[0].get("translation").is_some());
+    assert_eq!(lim_rows[1]["notParsed"].as_bool(), Some(true));
+    assert!(lim_rows[1].get("translation").is_none());
+}
+
+#[test]
+fn batch_translate_flag_validation_and_wfi_glosses() {
+    let base_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../pg-fwdata/tests/data/word-translation.fwdata");
+    let dir = tempfile::tempdir().expect("scratch dir");
+    let words_path = dir.path().join("words.txt");
+    std::fs::write(&words_path, "klybeq\n").expect("writes words");
+
+    // --translate requires --analyses.
+    let no_analyses = Command::new(env!("CARGO_BIN_EXE_pangloss"))
+        .arg("batch")
+        .arg(&base_path)
+        .arg(&words_path)
+        .arg("--translate")
+        .output()
+        .expect("runs");
+    assert!(!no_analyses.status.success());
+    assert!(String::from_utf8_lossy(&no_analyses.stderr).contains("--translate"));
+
+    // --name and --include-wfi-glosses require --translate.
+    let (no_tr_name, _) = run_batch_analyses(&base_path, &["klybeq"], &["--name"]);
+    assert!(!no_tr_name.status.success());
+    assert!(String::from_utf8_lossy(&no_tr_name.stderr).contains("--name"));
+
+    let (no_tr_wfi, _) = run_batch_analyses(&base_path, &["klybeq"], &["--include-wfi-glosses"]);
+    assert!(!no_tr_wfi.status.success());
+    assert!(String::from_utf8_lossy(&no_tr_wfi.stderr).contains("--include-wfi-glosses"));
+
+    // --include-wfi-glosses surfaces opted-in human-approved WfiGloss ahead of entry readings.
+    let base_xml = std::fs::read_to_string(&base_path).expect("reads fixture");
+    let extra = concat!(
+        r#"<rt class="CmAgent" guid="20000000-0000-0000-0000-000000000077">"#,
+        r#"<Human val="true" /><Name><AUni ws="en"></AUni></Name>"#,
+        r#"<Approves><objsur guid="10000000-0000-0000-0000-000000000077" t="o" /></Approves>"#,
+        r#"</rt>"#,
+        r#"<rt class="WfiGloss" guid="30000000-0000-0000-0000-000000000077" ownerguid="40000000-0000-0000-0000-000000000077">"#,
+        r#"<Form><AUni ws="en">batch human gloss</AUni></Form></rt>"#,
+        r#"<rt class="WfiAnalysis" guid="40000000-0000-0000-0000-000000000077" ownerguid="50000000-0000-0000-0000-000000000077">"#,
+        r#"<Evaluations><objsur guid="10000000-0000-0000-0000-000000000077" t="r" /></Evaluations>"#,
+        r#"<Meanings><objsur guid="30000000-0000-0000-0000-000000000077" t="o" /></Meanings></rt>"#,
+        r#"<rt class="WfiWordform" guid="50000000-0000-0000-0000-000000000077">"#,
+        r#"<Checksum val="0" /><Form><AUni ws="qaa-x-demo">klybeq</AUni></Form>"#,
+        r#"<Analyses><objsur guid="40000000-0000-0000-0000-000000000077" t="o" /></Analyses></rt>"#,
+    );
+    let fwdata = dir.path().join("batch-wfi.fwdata");
+    std::fs::write(
+        &fwdata,
+        base_xml.replace("</languageproject>", &format!("{extra}</languageproject>")),
+    )
+    .expect("writes fixture");
+
+    let (off_out, off_rows) = run_batch_analyses(&fwdata, &["klybeq"], &["--translate"]);
+    assert!(
+        off_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&off_out.stderr)
+    );
+    assert!(!off_rows[0]["translation"]
+        .to_string()
+        .contains("batch human gloss"));
+
+    let (on_out, on_rows) = run_batch_analyses(
+        &fwdata,
+        &["klybeq"],
+        &["--translate", "--include-wfi-glosses"],
+    );
+    assert!(
+        on_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&on_out.stderr)
+    );
+    let first = &on_rows[0]["translation"]["readings"][0];
+    assert_eq!(first["text"].as_str(), Some("batch human gloss"));
+    assert_eq!(first["source"].as_str(), Some("word-gloss"));
+}

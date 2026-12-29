@@ -447,6 +447,24 @@ pub(crate) fn load_grammar_capturing(
     )
 }
 
+pub(crate) fn load_grammar_capturing_with_wfi_glosses(
+    path: &str,
+    capture_metadata: bool,
+    stats_request: StatsIdentityRequest,
+    capture: Option<&mut ImportCapture>,
+    digest: Option<&mut Option<grammar_digest::DigestReport>>,
+    include_wfi_glosses: bool,
+) -> Result<LoadedGrammar, compile_failure::GrammarLoadError> {
+    load_grammar_capturing_with(
+        path,
+        capture_metadata,
+        stats_request,
+        capture,
+        digest,
+        include_wfi_glosses,
+    )
+}
+
 fn load_grammar_capturing_with(
     path: &str,
     capture_metadata: bool,

@@ -380,6 +380,55 @@ pub(crate) fn apply_name_fallback(
     answer
 }
 
+/// Reusable word translator for callers that parse many words against one grammar (e.g. `batch --analyses --translate`).
+#[cfg(feature = "translate")]
+pub struct BatchTranslator {
+    translator: Result<Translator, String>,
+}
+
+#[cfg(feature = "translate")]
+impl BatchTranslator {
+    /// Builds the translator once from `grammar`; keeps any unavailability reason so every row reports it honestly.
+    pub fn of(grammar: &Grammar) -> Self {
+        Self {
+            translator: Translator::of(grammar).map_err(|why| why.reason().to_string()),
+        }
+    }
+
+    /// Translates one parsed word's `outcome` identically to `parse`'s `translation_of`.
+    pub fn translate(
+        &self,
+        grammar: &Grammar,
+        word: &str,
+        outcome: &pg_parse::ParseOutcome,
+        gloss_language: Option<&str>,
+        mode: TranslationMode,
+        name: bool,
+        include_wfi_glosses: bool,
+    ) -> TranslationAnswer {
+        let answer = match &self.translator {
+            Err(reason) => TranslationAnswer::unavailable_reason(reason),
+            Ok(translator) => {
+                let status = crate::ops::parse::ParseStatus::of(outcome);
+                let stopped = !matches!(
+                    status,
+                    crate::ops::parse::ParseStatus::Ok | crate::ops::parse::ParseStatus::Skipped
+                );
+                let translation = translator.translate(
+                    grammar,
+                    word,
+                    &outcome.structured,
+                    gloss_language,
+                    mode,
+                    include_wfi_glosses,
+                );
+                TranslationAnswer::of(translation, stopped, mode, grammar)
+            }
+        };
+        apply_name_fallback(answer, word, name, outcome.structured.is_empty(), mode)
+    }
+}
+
 #[cfg(all(test, feature = "translate"))]
 mod tests {
     use std::path::Path;

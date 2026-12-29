@@ -16,13 +16,15 @@ use crate::batch_row::{BatchRow, BatchRowFlags, BatchRowTail, NOT_PARSED};
 use crate::output_paths::{
     path_key, reject_analysis_path_collisions, reject_frozen_stats_path_collisions, same_path,
 };
-use crate::parse_analysis_row::{write_not_parsed_row, write_parse_analysis_row_spans, RowReports};
+use crate::parse_analysis_row::{
+    write_not_parsed_row, write_parse_analysis_row_spans, RowReports, RowTranslation,
+};
 use crate::{
     batch_facts, batch_limit, batch_query, batch_result_cache, batch_rules, batch_screen,
     batch_stream, cli_args, diagnostic, diagnostics_out, engine, engine_config, grammar_health,
-    load_diagnostic_grammar, load_grammar_capturing, parse_capture_cap, parse_word_mem_cap,
-    parse_work_cap, retire, stats_cmd, stats_manifest, LoadedGrammar, LoadedStatsIdentity,
-    StatsIdentityRequest, DEFAULT_WORK_CAP,
+    load_diagnostic_grammar, load_grammar_capturing_with_wfi_glosses, parse_capture_cap,
+    parse_word_mem_cap, parse_work_cap, retire, stats_cmd, stats_manifest, LoadedGrammar,
+    LoadedStatsIdentity, StatsIdentityRequest, DEFAULT_WORK_CAP,
 };
 
 #[derive(Clone, Default)]
@@ -270,6 +272,9 @@ fn run_batch_impl(
     let mut without_arg: Option<Vec<String>> = None;
     let mut query_fields_flag = false;
     let mut analysis_facts_flag = false;
+    let mut translate = pg_service::translation::TranslationMode::Off;
+    let mut name = false;
+    let mut include_wfi_glosses = false;
     let mut lexicon_path_arg: Option<String> = None;
     let mut cost_column = false;
     // Measurement only: skips the per-word flushes of the `--threads 1` path, whose write syscalls add kernel instructions to the run.
@@ -321,6 +326,20 @@ fn run_batch_impl(
             }
             "--query-fields" => query_fields_flag = true,
             "--analysis-facts" => analysis_facts_flag = true,
+            "--name" => name = true,
+            "--include-wfi-glosses" => include_wfi_glosses = true,
+            "--translate" => {
+                translate = match flag.value.as_deref() {
+                    None => pg_service::translation::TranslationMode::Basic,
+                    Some("explain") => pg_service::translation::TranslationMode::Explain,
+                    Some("ir") => pg_service::translation::TranslationMode::Ir,
+                    Some(other) => {
+                        return Err(crate::cli_error::usage(format!(
+                            "--translate expects explain or ir, got `{other}`"
+                        )))
+                    }
+                };
+            }
             "--lexicon" => lexicon_path_arg = Some(value().to_string()),
             "--work-columns" => work_columns = true,
             "--cost-column" => cost_column = true,
@@ -477,6 +496,19 @@ fn run_batch_impl(
     {
         return Err(crate::cli_error::usage("--analysis-facts requires --analyses and cannot be combined with --partials or a diagnostic run"));
     }
+    if translate.is_enabled() && (analyses_path_arg.is_none() || diagnostic.is_some()) {
+        return Err(crate::cli_error::usage(
+            "--translate requires --analyses and cannot be combined with a diagnostic run",
+        ));
+    }
+    if name && !translate.is_enabled() {
+        return Err(crate::cli_error::usage("--name requires --translate"));
+    }
+    if include_wfi_glosses && !translate.is_enabled() {
+        return Err(crate::cli_error::usage(
+            "--include-wfi-glosses requires --translate",
+        ));
+    }
     let query_fields = query_fields_flag.then(|| batch_query::QueryFields::new(&work_cap));
     if cost_column && stats_requested {
         return Err(crate::cli_error::usage(
@@ -499,7 +531,8 @@ fn run_batch_impl(
         diagnostic_slots = Some(slots);
         loaded
     } else if let Some(ids) = &without_arg {
-        let (grammar, warnings) = retire::load_without(grammar_path, ids, "--without", false)?;
+        let (grammar, warnings) =
+            retire::load_without(grammar_path, ids, "--without", include_wfi_glosses)?;
         LoadedGrammar {
             grammar,
             warnings,
@@ -518,12 +551,13 @@ fn run_batch_impl(
             StatsIdentityRequest::None
         };
         let mut digest = None;
-        let loaded = load_grammar_capturing(
+        let loaded = load_grammar_capturing_with_wfi_glosses(
             grammar_path,
             lexicon_path_arg.is_some(),
             stats_request,
             None,
             analyses_path_arg.is_some().then_some(&mut digest),
+            include_wfi_glosses,
         )
         .map_err(|error| error.into_command_error())?;
         grammar_health::echo_substrate_report(&loaded.substrate);
@@ -733,7 +767,7 @@ fn run_batch_impl(
     let morpher = Arc::new(config.build(Arc::clone(&grammar)));
     crate::grammar_health::echo_unbuilt_checks(&morpher);
     // `--lexicon` swaps in the parser that also sees the document's active roots; absent, `morpher` is untouched.
-    let morpher = match &lexicon_path_arg {
+    let (morpher, supplied_gloss_language) = match &lexicon_path_arg {
         Some(path) => {
             let supplied = pg_service::ops::lexicon::supplied_morpher(
                 path,
@@ -755,9 +789,10 @@ fn run_batch_impl(
                     supplied.report.inactive_entries.len()
                 ));
             }
-            supplied.morpher
+            let gloss_lang = supplied.snapshot.gloss_language().map(str::to_string);
+            (supplied.morpher, gloss_lang)
         }
-        None => morpher,
+        None => (morpher, None),
     };
     let morpher_build_ms = t_morpher.elapsed().as_secs_f64() * 1e3;
     if let Some(found) =
@@ -824,6 +859,16 @@ fn run_batch_impl(
     let reports_requested = morph_spans || rules_fired;
     let analysis_facts = analysis_facts_flag.then(|| batch_facts::AnalysisFacts::new(&grammar));
     let rule_report = rules_fired.then(|| batch_rules::RuleReport::new(&grammar));
+    let translator = translate
+        .is_enabled()
+        .then(|| pg_service::translation::BatchTranslator::of(&grammar));
+    let row_translation = translator.as_ref().map(|translator| RowTranslation {
+        translator,
+        gloss_language: supplied_gloss_language.as_deref(),
+        mode: translate,
+        name,
+        include_wfi_glosses,
+    });
     let row_flags = BatchRowFlags {
         engine,
         partials: partials != 0,
@@ -1072,6 +1117,7 @@ fn run_batch_impl(
                     analysis_facts.as_ref(),
                     screened,
                     morph_occurrences,
+                    row_translation,
                 )
                 .map_err(analyses_error)?;
             }
@@ -1133,6 +1179,7 @@ fn run_batch_impl(
                         analysis_facts.as_ref(),
                         screened,
                         morph_occurrences,
+                        row_translation,
                     ) {
                         ordered.fail(analyses_error(e));
                         return;
