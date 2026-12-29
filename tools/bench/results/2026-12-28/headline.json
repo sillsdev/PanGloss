@@ -1,0 +1,109 @@
+{
+  "date": "2026-12-28",
+  "harness": "bench-parse-only a7f31ce8e",
+  "pangloss": "v0.57.0",
+  "machine": "Intel i7-12700 (12 cores, 20 threads); PanGloss and the C# runs of 28 December on Ubuntu 26.04 LTS under WSL2, the stored C# results on Windows 10",
+  "limitMinutes": 10,
+  "memoryCapGB": 4,
+  "cpus": 8,
+  "words": {
+    "indonesian": 70,
+    "aweti": 206,
+    "amharic": 673,
+    "mbugwe": 1645,
+    "sena": 6146,
+    "tam": 6959,
+    "swh": 6346,
+    "sme": 2000
+  },
+  "resultsPath": "tools/bench/results/2026-12-28",
+  "resultsUrl": "https://github.com/sillsdev/PanGloss/tree/main/tools/bench/results/2026-12-28",
+  "erroredNote": "had run out of time or memory, have letters that the grammar does not define (above all in Swahili and Sena), or stopped with an error whose cause we have not confirmed (a few in Mbugwe, and with 3.8.1 also in Amharic and Awetí).",
+  "notes": [
+    "Where C# stopped before the end of a list in the first two tables, its time is a stored one from 14 December 2026: the same kind of processor (Intel i7-12700), under Windows, with other programs running during some of the runs. All other C# times, and all PanGloss times, are from the night of 28 December 2026 on one Linux machine that was kept quiet.",
+    "† stands only on C# runs. A busier machine can slow C# down, so those factors may be somewhat too high.",
+    "Much of C#'s time is memory clean-up, during which its cores wait: 410 of the 597 seconds for North Sámi with 3.9.8."
+  ],
+  "names": {
+    "indonesian": "Indonesian",
+    "aweti": "Awetí",
+    "amharic": "Amharic",
+    "mbugwe": "Mbugwe",
+    "sena": "Sena",
+    "tam": "Tamil",
+    "swh": "Swahili",
+    "sme": "North Sámi",
+    "tur": "Turkish",
+    "isl": "Icelandic",
+    "ceb": "Cebuano"
+  },
+  "grammars": [
+    "indonesian",
+    "aweti",
+    "amharic",
+    "mbugwe",
+    "sena",
+    "tam",
+    "swh",
+    "sme"
+  ],
+  "columns": [
+    {
+      "key": "today",
+      "label": "the newest release",
+      "version": "3.9.8",
+      "sources": {
+        "indonesian": "fresh-398-indonesian",
+        "aweti": "fresh-398-aweti",
+        "amharic": "fresh-398-amharic",
+        "mbugwe": "stored-398-mbugwe",
+        "sena": "fresh-398-sena",
+        "tam": "fresh-398-tam",
+        "swh": "fresh-398-swh",
+        "sme": "stored-398-sme"
+      }
+    },
+    {
+      "key": "early",
+      "label": "early 2026",
+      "version": "3.8.1",
+      "sources": {
+        "indonesian": "fresh-381-indonesian",
+        "aweti": "stored-381-aweti",
+        "amharic": "stored-381-amharic",
+        "mbugwe": "stored-381-mbugwe",
+        "sena": "stored-381-sena",
+        "tam": "fresh-381-tam",
+        "swh": "stored-381-swh",
+        "sme": "stored-381-sme"
+      }
+    },
+    {
+      "key": "public",
+      "label": "the newest release, grammars and word lists that are public",
+      "version": "3.9.8",
+      "grammars": [
+        "tam",
+        "swh",
+        "tur",
+        "isl",
+        "ceb"
+      ],
+      "words": {
+        "tam": 14334,
+        "swh": 6705,
+        "tur": 11089,
+        "isl": 9588,
+        "ceb": 7044
+      },
+      "sources": {
+        "tam": "public-tam",
+        "swh": "public-swh",
+        "tur": "public-tur",
+        "isl": "public-isl",
+        "ceb": "public-ceb"
+      },
+      "optional": true
+    }
+  ]
+}
