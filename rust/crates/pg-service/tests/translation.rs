@@ -235,8 +235,8 @@ fn a_guessed_root_leaves_a_real_affix_beside_it_its_own_gloss() {
     assert!(!found.iter().any(|t| t.contains("proper.name")), "{answer}");
 }
 
-#[test]
-fn a_root_supplied_at_run_time_shows_its_own_gloss() {
+/// The answer of a new session to a document that supplies the stem `tavrik`.
+fn supply(gloss_language: Option<&str>, gloss: &str) -> (Session, Value) {
     let scratch = session(example());
     let lexicon = scratch.lexicon().expect("the session takes stems");
     let classes = lexicon.catalog().signatures();
@@ -250,18 +250,53 @@ fn a_root_supplied_at_run_time_shows_its_own_gloss() {
         })
         .expect("the stem is added");
     let mut document = lexicon.export_document();
-    document.gloss_language = Some("en".to_string());
-    document.entries[0].gloss = "lantern".to_string();
+    document.gloss_language = gloss_language.map(str::to_string);
+    document.entries[0].gloss = gloss.to_string();
     let session = session(example());
     let loaded = ask(
         &session,
         &json!({"id": "2", "op": "lexicon", "document": document}),
     );
+    (session, loaded)
+}
+
+fn translated_supplied(gloss_language: Option<&str>, gloss: &str) -> Value {
+    let (session, loaded) = supply(gloss_language, gloss);
     assert_eq!(loaded["type"], "result", "{loaded}");
-    let answer = translated(&session, "tavrikeq");
-    let rows = readings(&answer);
-    assert!(texts(&answer).contains(&"lantern-A.SG"), "{answer}");
-    assert!(rows.iter().all(|row| row["source"] == "literal"));
+    translated(&session, "tavrikeq")
+}
+
+#[test]
+fn a_root_supplied_at_run_time_shows_its_english_gloss() {
+    for language in ["en", "en-GB"] {
+        let answer = translated_supplied(Some(language), "lantern");
+        assert!(texts(&answer).contains(&"lantern-A.SG"), "{answer}");
+        assert!(readings(&answer).iter().all(|r| r["source"] == "literal"));
+    }
+}
+
+#[test]
+fn a_supplied_gloss_in_another_language_leaves_the_root_unknown() {
+    let answer = translated_supplied(Some("fr"), "lanterne");
+    let found = texts(&answer);
+    assert!(found.contains(&"?-A.SG"), "{answer}");
+    assert!(!found.iter().any(|t| t.contains("lanterne")), "{answer}");
+}
+
+#[test]
+fn a_supplied_root_without_a_gloss_is_unknown() {
+    let answer = translated_supplied(Some("en"), "");
+    assert!(texts(&answer).contains(&"?-A.SG"), "{answer}");
+}
+
+/// The protocol takes a gloss only with its language, so no gloss reaches a translation without one.
+#[test]
+fn a_supplied_gloss_without_a_language_is_refused() {
+    let (_, loaded) = supply(None, "lantern");
+    assert_eq!(loaded["type"], "error", "{loaded}");
+    assert!(loaded.to_string().contains("gloss language"), "{loaded}");
+    let unnamed = translated_supplied(None, "");
+    assert!(texts(&unnamed).contains(&"?-A.SG"), "{unnamed}");
 }
 
 #[test]

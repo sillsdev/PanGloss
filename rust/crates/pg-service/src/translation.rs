@@ -39,14 +39,15 @@ impl Translator {
     }
 
     /// The pieces of one analysis, one per morph occurrence: `morphs` names a repeated form once.
-    fn pieces(&self, grammar: &Grammar, analysis: &WordAnalysis) -> Vec<Piece> {
+    fn pieces(&self, grammar: &Grammar, analysis: &WordAnalysis, english: bool) -> Vec<Piece> {
         let catalog = grammar.lexicon_catalog.as_ref();
         project_parse_analysis_occurrences(analysis, grammar)
             .unwrap_or_default()
             .into_iter()
             .enumerate()
             .map(|(place, occurrence)| {
-                let supplied = occurrence.supplied_entry.as_deref();
+                // Text in another language is not the word's meaning in English.
+                let supplied = occurrence.supplied_entry.as_deref().filter(|_| english);
                 let gloss = supplied.and_then(|id| supplied_gloss(analysis, id));
                 let mut piece = self.piece(grammar, catalog, place, occurrence);
                 piece.gloss = gloss.or(piece.gloss);
@@ -87,18 +88,26 @@ impl Translator {
     }
 
     /// The readings of a parse; `analyses` indexes count the readings that `parse` lists.
+    /// `gloss_language` is that of the supplied roots' glosses.
     pub(crate) fn translate(
         &self,
         grammar: &Grammar,
         structured: &[WordAnalysis],
+        gloss_language: Option<&str>,
     ) -> pg_translate::Translation {
+        let english = gloss_language.is_some_and(is_english);
         let analyses: Vec<Vec<Piece>> = structured
             .iter()
             .filter(|a| project_parse_analysis(a, grammar).is_ok())
-            .map(|a| self.pieces(grammar, a))
+            .map(|a| self.pieces(grammar, a, english))
             .collect();
         pg_translate::translate(&self.lexicon, &analyses)
     }
+}
+
+fn is_english(tag: &str) -> bool {
+    let language = tag.split('-').next().unwrap_or(tag);
+    language.eq_ignore_ascii_case("en")
 }
 
 /// The gloss a root was supplied with at run time, when it has one.
@@ -345,5 +354,53 @@ impl From<pg_translate::Reading> for TranslationReading {
                 })
                 .collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    /// The example project has no compound rule, so the two occurrences are written here.
+    #[test]
+    fn a_guessed_root_inside_a_compound_is_unknown_beside_a_real_stem() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../pg-fwdata/tests/data/word-translation.fwdata");
+        let (snapshot, _) = pg_fwdata::import_file(&path).expect("the example project imports");
+        let (grammar, _) = pg_grammar::compile::test_support::compile_grammar(&snapshot)
+            .expect("the example project compiles");
+        let translator = Translator::of(&grammar).expect("the catalog kept links");
+        let catalog = grammar.lexicon_catalog.as_ref();
+        let (id, wood) = catalog
+            .expect("a project has a catalog")
+            .entries
+            .iter()
+            .find(|(_, e)| {
+                e.senses
+                    .iter()
+                    .any(|s| s.gloss.values().any(|g| g == "wood"))
+            })
+            .expect("the wood entry");
+        let gloss = wood.senses[0].gloss["en"].replace(' ', ".");
+        let stem = |guessed: Option<&str>| ParseMorphOccurrence {
+            form: None,
+            entry: Some(id.clone()),
+            msa: Some(wood.msas[0].id.clone()),
+            infl_type: None,
+            guessed_string: guessed.map(str::to_string),
+            supplied_entry: None,
+            overrides_entry: None,
+            application: None,
+            subsumed: None,
+        };
+        let pieces = vec![
+            translator.piece(&grammar, catalog, 0, stem(Some("zork"))),
+            translator.piece(&grammar, catalog, 1, stem(None)),
+        ];
+        let readings = pg_translate::translate(&translator.lexicon, &[pieces]).readings;
+        let texts: Vec<&str> = readings.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, [format!("?-{gloss}")]);
     }
 }

@@ -100,6 +100,8 @@ pub(crate) struct ParseView {
     pub(crate) morpher: Arc<Morpher>,
     pub(crate) overridden: Vec<String>,
     pub(crate) lexicon_hash: String,
+    /// The language of the supplied roots' glosses.
+    pub(crate) gloss_language: Option<String>,
 }
 
 /// What the adapter observed while loading the grammar; every field is empty for an adapter that observed nothing.

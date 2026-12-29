@@ -16,7 +16,7 @@ use crate::ops::ServiceOp;
 use crate::readings;
 use crate::response_cache::{CachedTraceDetails, TraceDetailsKey};
 use crate::rich_trace;
-use crate::session::Session;
+use crate::session::{ParseView, Session};
 use crate::stop::StopReason;
 use crate::translation::TranslationAnswer;
 use crate::verdict::effective_case_eval;
@@ -760,12 +760,21 @@ fn parts_cancelled(res: &Result<ParseParts, ErrorBody>) -> bool {
 }
 
 /// The meaning of the parsed word; a parse that a limit stopped may lack a reading.
-fn translation_of(session: &Session, slot_idx: usize, parts: &ParseParts) -> TranslationAnswer {
+fn translation_of(
+    session: &Session,
+    slot_idx: usize,
+    view: &ParseView,
+    parts: &ParseParts,
+) -> TranslationAnswer {
     match session.grammars[slot_idx].translator() {
         Err(why) => TranslationAnswer::unavailable(why),
         Ok(translator) => {
             let stopped = !matches!(parts.status, ParseStatus::Ok | ParseStatus::Skipped);
-            let translation = translator.translate(session.grammar_of(slot_idx), &parts.structured);
+            let translation = translator.translate(
+                session.grammar_of(slot_idx),
+                &parts.structured,
+                view.gloss_language.as_deref(),
+            );
             TranslationAnswer::of(translation, stopped)
         }
     }
@@ -896,7 +905,7 @@ fn run_single_form(
             timing,
         )?;
         if request.translation {
-            parts.translation = Some(translation_of(session, slot_idx, &parts));
+            parts.translation = Some(translation_of(session, slot_idx, &view, &parts));
         }
         return Ok(parts);
     }
