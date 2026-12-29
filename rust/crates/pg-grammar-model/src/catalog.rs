@@ -117,6 +117,148 @@ pub struct CatalogLexicon {
     /// Absent when no gloss needs one, and in packs made before the forms were kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word_forms: Option<CatalogWordForms>,
+    /// Deterministic digest of the lexicon's translation-relevant inputs (glosses, complex-form
+    /// links, parts of speech, MSA kinds/POS, abstract flags, and word-form exceptions).
+    /// Absent in packs made before it was computed. Never hashed into `grammarId`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation_revision: Option<String>,
+}
+
+/// Small deterministic 64-bit FNV-1a hasher with length-prefixed framing.
+struct RevisionHasher(u64);
+
+impl RevisionHasher {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+
+    fn new(domain: &[u8]) -> Self {
+        let mut h = Self(Self::OFFSET);
+        h.bytes(domain);
+        h
+    }
+
+    fn byte(&mut self, b: u8) {
+        self.0 ^= u64::from(b);
+        self.0 = self.0.wrapping_mul(Self::PRIME);
+    }
+
+    fn bytes(&mut self, data: &[u8]) {
+        for b in (data.len() as u64).to_le_bytes() {
+            self.byte(b);
+        }
+        for &b in data {
+            self.byte(b);
+        }
+    }
+
+    fn str(&mut self, s: &str) {
+        self.bytes(s.as_bytes());
+    }
+
+    fn opt_str(&mut self, s: Option<&str>) {
+        match s {
+            Some(v) => {
+                self.byte(1);
+                self.str(v);
+            }
+            None => self.byte(0),
+        }
+    }
+
+    fn map(&mut self, m: &BTreeMap<String, String>) {
+        for b in (m.len() as u64).to_le_bytes() {
+            self.byte(b);
+        }
+        for (k, v) in m {
+            self.str(k);
+            self.str(v);
+        }
+    }
+
+    fn finish_hex(self) -> String {
+        format!("{:016x}", self.0)
+    }
+}
+
+impl CatalogLexicon {
+    /// Computes a deterministic revision hash over the lexicon's translation-relevant inputs.
+    ///
+    /// Changing a gloss, complex-form link, POS label, MSA kind/POS, abstract flag, or word-form
+    /// exception changes this revision without affecting `grammarId`.
+    pub fn compute_translation_revision(&self) -> String {
+        let mut h = RevisionHasher::new(b"pangloss.translation-revision.v1");
+        h.byte(u8::from(self.links_kept));
+        for b in (self.parts_of_speech.len() as u64).to_le_bytes() {
+            h.byte(b);
+        }
+        for (id, pos) in &self.parts_of_speech {
+            h.str(id);
+            h.map(&pos.abbr);
+            h.map(&pos.name);
+        }
+        for b in (self.entries.len() as u64).to_le_bytes() {
+            h.byte(b);
+        }
+        for (id, entry) in &self.entries {
+            h.str(id);
+            h.byte(u8::from(entry.is_abstract));
+            for b in (entry.msas.len() as u64).to_le_bytes() {
+                h.byte(b);
+            }
+            for msa in &entry.msas {
+                h.str(&msa.id);
+                h.byte(match msa.kind {
+                    CatalogMsaKind::Stem => 0,
+                    CatalogMsaKind::Inflectional => 1,
+                    CatalogMsaKind::Derivational => 2,
+                    CatalogMsaKind::Affix => 3,
+                });
+                h.opt_str(msa.part_of_speech.as_deref());
+                h.opt_str(msa.from_part_of_speech.as_deref());
+                h.opt_str(msa.to_part_of_speech.as_deref());
+            }
+            for b in (entry.senses.len() as u64).to_le_bytes() {
+                h.byte(b);
+            }
+            for sense in &entry.senses {
+                h.str(&sense.id);
+                h.opt_str(sense.msa_id.as_deref());
+                h.map(&sense.gloss);
+            }
+            for b in (entry.complex_form_links.len() as u64).to_le_bytes() {
+                h.byte(b);
+            }
+            for link in &entry.complex_form_links {
+                for b in (link.components.len() as u64).to_le_bytes() {
+                    h.byte(b);
+                }
+                for component in &link.components {
+                    h.str(component);
+                }
+            }
+        }
+        match &self.word_forms {
+            Some(wf) => {
+                h.byte(1);
+                h.str(&wf.version);
+                h.str(&wf.source);
+                h.str(&wf.licence);
+                for b in (wf.rows.len() as u64).to_le_bytes() {
+                    h.byte(b);
+                }
+                for row in &wf.rows {
+                    for b in (row.len() as u64).to_le_bytes() {
+                        h.byte(b);
+                    }
+                    for col in row {
+                        h.str(col);
+                    }
+                }
+            }
+            None => h.byte(0),
+        }
+        h.finish_hex()
+    }
 }
 
 /// The word forms of this lexicon's glosses that the spelling rules get wrong, copied from the

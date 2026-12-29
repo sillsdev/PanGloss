@@ -236,6 +236,7 @@ fn build_synthetic_multi_msa_grammar() -> Grammar {
         entries: cat_entries,
         links_kept: false,
         word_forms: None,
+        translation_revision: None,
     });
     g
 }
@@ -1046,6 +1047,7 @@ fn homophone_grammar() -> Grammar {
         entries: cat_entries,
         links_kept: false,
         word_forms: None,
+        translation_revision: None,
     });
     g
 }

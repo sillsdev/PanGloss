@@ -97,7 +97,11 @@ pub fn inflect(gloss: &str, form: Form, kind: HeadKind, exceptions: &Exceptions)
     match exceptions
         .get(head_key, form)
         .or_else(|| of_be(head_key, form))
-    {
+        .or_else(|| {
+            (kind == HeadKind::Verb)
+                .then(|| of_modal(head_key, form))
+                .flatten()
+        }) {
         Some(value) => out.push_str(value),
         None => out.push_str(&rule(word, form)),
     }
@@ -174,6 +178,33 @@ fn of_be(word: &str, form: Form) -> Option<&'static str> {
         ("be", Form::PastParticiple) => Some("been"),
         _ => None,
     }
+}
+
+/// Closed-class English modal verbs kept out of the word-form table: they take no `-s`/`-ed`/`-ing`.
+fn of_modal(word: &str, form: Form) -> Option<&'static str> {
+    let past = match word {
+        "can" => "could",
+        "may" => "might",
+        "shall" => "should",
+        "will" => "would",
+        "must" => "must",
+        "would" => "would",
+        "could" => "could",
+        "should" => "should",
+        "might" => "might",
+        "ought" => "ought",
+        _ => return None,
+    };
+    Some(match form {
+        Form::Past => past,
+        _ => match word {
+            "can" => "can",
+            "may" => "may",
+            "shall" => "shall",
+            "will" => "will",
+            _ => past,
+        },
+    })
 }
 
 fn is_vowel(c: u8) -> bool {

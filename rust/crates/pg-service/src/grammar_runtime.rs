@@ -34,6 +34,7 @@ pub(crate) struct GrammarRuntime {
     pub(crate) static_ngrams: OnceLock<pg_analyzer::NgramProfile>,
     pub(crate) alphabet: OnceLock<crate::candidates::Alphabet>,
     pub(crate) identities: OnceLock<StatsIdentityCatalog>,
+    #[cfg(feature = "translate")]
     pub(crate) translator:
         OnceLock<Result<crate::translation::Translator, pg_translate::Unavailable>>,
     pub(crate) feature_abbreviations: FeatureAbbreviations,
@@ -51,6 +52,7 @@ pub(crate) struct GrammarRuntime {
 
 impl GrammarRuntime {
     /// What word translation reads of this grammar, built on first use.
+    #[cfg(feature = "translate")]
     pub(crate) fn translator(
         &self,
     ) -> Result<&crate::translation::Translator, pg_translate::Unavailable> {
@@ -107,6 +109,7 @@ impl GrammarRuntime {
             static_ngrams: OnceLock::new(),
             alphabet: OnceLock::new(),
             identities: OnceLock::new(),
+            #[cfg(feature = "translate")]
             translator: OnceLock::new(),
             feature_abbreviations,
             lexicon_search_rows: OnceLock::new(),

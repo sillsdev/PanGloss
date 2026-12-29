@@ -504,6 +504,7 @@ mod tests {
             entries: BTreeMap::new(),
             links_kept: false,
             word_forms: None,
+            translation_revision: None,
         });
         assert_eq!(
             expand_pos_class_ids(&grammar, "cat\u{00e9}gorie"),

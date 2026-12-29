@@ -760,6 +760,7 @@ fn parts_cancelled(res: &Result<ParseParts, ErrorBody>) -> bool {
 }
 
 /// The meaning of the parsed word; a parse that a limit stopped may lack a reading.
+#[cfg(feature = "translate")]
 fn translation_of(
     session: &Session,
     slot_idx: usize,
@@ -778,6 +779,16 @@ fn translation_of(
             TranslationAnswer::of(translation, stopped)
         }
     }
+}
+
+#[cfg(not(feature = "translate"))]
+fn translation_of(
+    _session: &Session,
+    _slot_idx: usize,
+    _view: &ParseView,
+    _parts: &ParseParts,
+) -> TranslationAnswer {
+    TranslationAnswer::unavailable_reason("word translation is not enabled in this build")
 }
 
 fn run_single_form(
@@ -899,7 +910,7 @@ fn run_single_form(
             &view,
             word,
             request.morph_spans,
-            request.morph_occurrences,
+            request.morph_occurrences || (request.translation && cfg!(feature = "translate")),
             bounds,
             &budget,
             timing,

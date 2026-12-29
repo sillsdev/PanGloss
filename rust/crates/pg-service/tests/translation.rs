@@ -156,17 +156,26 @@ fn without_the_option_the_answer_and_its_work_are_as_before() {
     asked["translation"] = json!(false);
     let without = ask(&session(example()), &plain);
     assert!(without.get("translation").is_none(), "{without}");
+    assert!(without["analyses"][0].get("morphOccurrences").is_none());
     assert_eq!(ask(&session(example()), &asked), without);
+
+    let mut plain_occ = plain.clone();
+    plain_occ["morphOccurrences"] = json!(true);
+    let with_occ = ask(&session(example()), &plain_occ);
     let mut with = ask(&session(example()), &{
         let mut on = plain.clone();
         on["translation"] = json!(true);
         on
     });
+    assert!(
+        with["analyses"][0].get("morphOccurrences").is_some(),
+        "translation: true must produce morphOccurrences: {with}"
+    );
     let removed = with
         .as_object_mut()
         .and_then(|members| members.remove("translation"));
     assert!(removed.is_some());
-    assert_eq!(with, without);
+    assert_eq!(with, with_occ);
 }
 
 #[test]
@@ -338,4 +347,49 @@ fn the_word_forms_travel_in_the_catalog_and_not_in_the_runtime() {
     let (before, after) = (encode(&grammar), encode(&changed));
     assert_eq!(before.bytes, after.bytes);
     assert_ne!(before.catalog, after.catalog);
+}
+
+#[test]
+fn changing_a_gloss_changes_translation_revision_without_changing_grammar_id() {
+    let grammar = example();
+    let mut changed = example();
+    let before_rev = grammar
+        .lexicon_catalog
+        .as_ref()
+        .expect("a catalog")
+        .translation_revision
+        .clone();
+    assert!(
+        before_rev.is_some(),
+        "compile must populate translationRevision"
+    );
+    assert_eq!(
+        before_rev.as_deref(),
+        Some(
+            grammar
+                .lexicon_catalog
+                .as_ref()
+                .expect("a catalog")
+                .compute_translation_revision()
+                .as_str()
+        )
+    );
+    let catalog = changed.lexicon_catalog.as_mut().expect("a catalog");
+    let entry = catalog
+        .entries
+        .values_mut()
+        .find(|e| e.senses.iter().any(|s| s.gloss.contains_key("en")))
+        .expect("an entry with an English gloss");
+    let sense = entry
+        .senses
+        .iter_mut()
+        .find(|s| s.gloss.contains_key("en"))
+        .expect("an English sense");
+    sense.gloss.insert("en".into(), "renamed gloss".into());
+    let after_rev = catalog.compute_translation_revision();
+    assert_ne!(before_rev.as_deref(), Some(after_rev.as_str()));
+
+    let encode = |g: &Grammar| pg_service::encode_runtime_payload(g).expect("encodes");
+    let (before, after) = (encode(&grammar), encode(&changed));
+    assert_eq!(before.bytes, after.bytes);
 }

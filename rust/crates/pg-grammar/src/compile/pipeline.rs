@@ -633,12 +633,15 @@ fn build_lexicon_catalog(
     let word_forms = super::word_forms::catalog_word_forms(&entries);
     #[cfg(target_family = "wasm")]
     let word_forms = None;
-    CatalogLexicon {
+    let mut catalog = CatalogLexicon {
         default_analysis_ws: default_analysis_ws.map(str::to_string),
         default_vernacular_ws: default_vernacular_ws.map(str::to_string),
         parts_of_speech,
         entries,
         links_kept: true,
         word_forms,
-    }
+        translation_revision: None,
+    };
+    catalog.translation_revision = Some(catalog.compute_translation_revision());
+    catalog
 }

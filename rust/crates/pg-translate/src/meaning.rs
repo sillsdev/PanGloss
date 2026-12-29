@@ -84,16 +84,30 @@ pub(crate) struct Meaning {
 /// Lower-case labels that are also English words, which an affix may be glossed with.
 const WORDS: [&str; 8] = ["all", "pass", "ins", "com", "abs", "cont", "comp", "perf"];
 
+/// Part-of-speech hint for disambiguating labels whose meaning depends on category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pos {
+    Verb,
+    Noun,
+    Adjective,
+}
+
 impl Meaning {
-    /// What one gloss of labels says; `None` when a part is in no slot and no rule here names it.
+    /// What one gloss of labels says without a part-of-speech hint; `None` when unknown.
+    #[cfg(test)]
     pub(crate) fn of(gloss: &str) -> Option<Meaning> {
+        Self::of_pos(gloss, None)
+    }
+
+    /// What one gloss of labels says for `pos`; `None` when a part is in no slot and no rule here names it.
+    pub(crate) fn of_pos(gloss: &str, pos: Option<Pos>) -> Option<Meaning> {
         let mut meaning = Meaning::default();
         let mut groups: Vec<Group> = Vec::new();
         let mut items: Vec<Item> = Vec::new();
         // A lone letter or a number that may name a noun's class.
         let (mut class, mut any) = (false, false);
         let mut parts = gloss
-            .split(['.', '-', '_', ':', ' '])
+            .split(['.', '-', '_', ':', ' ', '+'])
             .filter(|part| !part.is_empty())
             .peekable();
         let alone = parts.clone().count() == 1;
@@ -101,7 +115,9 @@ impl Meaning {
             any = true;
             let upper = part.to_ascii_uppercase();
             let word = WORDS.iter().any(|word| part.eq_ignore_ascii_case(word));
-            if part != upper && (part.len() == 1 || word) {
+            let lower = part == part.to_ascii_lowercase();
+            // Guard lowercase English words and lone Title-case words; allow mixed-case multi-part tags (`Pl+Com`).
+            if part != upper && (part.len() == 1 || (word && (alone || lower))) {
                 return None;
             }
             let digits = upper.len() - upper.trim_start_matches(|c: char| c.is_ascii_digit()).len();
@@ -137,6 +153,10 @@ impl Meaning {
                 continue;
             }
             let part = upper.as_str();
+            // On verbs, POSS (possibility) and LOC (locative voice) are not nominal possessive/locative.
+            if pos == Some(Pos::Verb) && matches!(part, "POSS" | "LOC") {
+                return None;
+            }
             let role = match part {
                 "SBJ" | "SUBJ" => Some((Role::Who, false)),
                 "OBJ" => Some((Role::Whom, false)),

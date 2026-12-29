@@ -115,6 +115,9 @@ fn a_noun_takes_number_possessor_and_case() {
     assert_eq!(noun(&["PL"]), "planks");
     assert_eq!(noun(&["A.PL"]), "planks");
     assert_eq!(noun(&["1SG"]), "my plank");
+    assert_eq!(noun(&["1", "PL"]), "our plank");
+    assert_eq!(noun(&["3", "PL"]), "their plank");
+    assert_eq!(noun(&["1SG", "PL"]), "my planks");
     assert_eq!(noun(&["POSS.3PL", "PL"]), "their planks");
     assert_eq!(noun(&["GEN"]), "of plank");
     assert_eq!(noun(&["1PL.POSS", "LOC"]), "in our plank");
@@ -122,6 +125,65 @@ fn a_noun_takes_number_possessor_and_case() {
     assert_eq!(noun(&["NOM"]), "plank");
     assert_eq!(noun(&["PST"]), "?");
     assert_eq!(say(HeadKind::Noun, "planks", &["PL"]), "planks");
+}
+
+#[test]
+fn modal_verbs_do_not_take_regular_inflection() {
+    assert_eq!(verb("can", &["1SG", "PST"]), "I could");
+    assert_eq!(verb("can", &["3SG"]), "he/she can");
+    assert_eq!(verb("may", &["1SG", "PST"]), "I might");
+    assert_eq!(verb("may", &["3SG"]), "he/she may");
+    assert_eq!(verb("must", &["1SG", "PST"]), "I must");
+    assert_eq!(verb("must", &["3SG"]), "he/she must");
+    assert_eq!(verb("shall", &["1SG", "PST"]), "I should");
+    assert_eq!(verb("will", &["1SG", "PST"]), "I would");
+    assert_eq!(verb("would", &["3SG", "PST"]), "he/she would");
+    assert_eq!(verb("could", &["3SG", "PST"]), "he/she could");
+    assert_eq!(verb("should", &["3SG", "PST"]), "he/she should");
+    assert_eq!(verb("might", &["3SG", "PST"]), "he/she might");
+    assert_eq!(verb("ought", &["3SG", "PST"]), "he/she ought");
+    // Homograph nouns keep normal pluralization.
+    assert_eq!(say(HeadKind::Noun, "can", &["PL"]), "cans");
+    assert_eq!(say(HeadKind::Noun, "will", &["PL"]), "wills");
+}
+
+#[test]
+fn not_verb_glosses_use_do_support_instead_of_inflecting_not() {
+    assert_eq!(verb("not know", &["1SG", "PST"]), "I did not know");
+    assert_eq!(verb("not know", &["3SG"]), "he/she does not know");
+    assert_eq!(verb("not know", &["1SG", "FUT"]), "I will not know");
+    assert_eq!(verb("not sing", &["1SG", "PRF"]), "I have not sung");
+    assert_eq!(verb("not know", &["IMP"]), "do not know");
+    assert_eq!(verb("not know", &["INF"]), "not to know");
+    assert_eq!(verb("not know", &["2SG", "PST", "Q"]), "did you not know?");
+    assert_eq!(
+        verb("not know", &["1SG", "PST", "NEG"]),
+        "I did not not know"
+    );
+    assert_eq!(verb("not be big", &["3SG"]), "he/she is not big");
+}
+
+#[test]
+fn plus_separator_and_mixed_case_tags_respect_english_word_guard() {
+    let noun = |labels: &[&str]| say(HeadKind::Noun, "plank", labels);
+    assert_eq!(noun(&["Sg+Nom"]), "plank");
+    assert_eq!(noun(&["Pl+Com"]), "with planks");
+    assert_eq!(noun(&["Com+Sg"]), "with plank");
+    assert_eq!(noun(&["Sg+All"]), "to plank");
+    assert_eq!(noun(&["com.pl"]), "?");
+    assert_eq!(noun(&["Com"]), "?");
+    assert_eq!(noun(&["All"]), "?");
+}
+
+#[test]
+fn meaning_of_pos_separates_verbal_poss_and_loc_pass() {
+    use crate::meaning::Pos;
+    assert!(Meaning::of_pos("POSS", Some(Pos::Verb)).is_none());
+    assert!(Meaning::of_pos("3SG.POSS", Some(Pos::Verb)).is_none());
+    assert!(Meaning::of_pos("LOC.PASS", Some(Pos::Verb)).is_none());
+    assert!(Meaning::of_pos("PASS", Some(Pos::Verb)).is_some());
+    assert!(Meaning::of_pos("POSS", Some(Pos::Noun)).is_some());
+    assert!(Meaning::of_pos("LOC", Some(Pos::Noun)).is_some());
 }
 
 #[test]
@@ -441,8 +503,13 @@ fn unmarked(kind: HeadKind, set: &[(usize, u8)], at: usize, value: u8) -> bool {
             _ => (base, base + slot::NUMBER),
         };
         let third = has(base + slot::PERSON, 3) || has(other + slot::PERSON, 3);
-        let plural = [base + slot::NUMBER, number];
-        return !third || plural.iter().any(|&n| has(n, m::PLURAL) || has(n, m::DUAL));
+        let loose =
+            kind == HeadKind::Noun && base == slot::OWNER && !has(base + slot::NUMBER, m::SINGULAR);
+        let plural = [base + slot::NUMBER, number]
+            .into_iter()
+            .chain(loose.then_some(slot::LOOSE_NUMBER))
+            .any(|n| has(n, m::PLURAL) || has(n, m::DUAL));
+        return !third || plural;
     }
     match at {
         _ if number => value == m::SINGULAR,
