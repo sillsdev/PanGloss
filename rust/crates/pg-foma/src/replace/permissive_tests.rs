@@ -439,21 +439,25 @@ fn unsupported_later_rule_cannot_return_an_earlier_partial_cascade() {
 fn a_segment_class_output_keeps_the_lanes_it_does_not_pin() {
     let mut g = fixture("nullable-disagree-bounded-ltr-left");
     // The merged cell has no partial class; build i, y, a (not u) from its vowel class.
-    let pg_grammar::model::NaturalClassKind::Segments(vowels) = &g
+    let pg_grammar::model::NaturalClassKind::SharedFeatures { listed: vowels, .. } = &g
         .natural_classes
         .iter()
         .find(|class| class.xml_id == "ncVowel_plain-ltr-left_oa")
         .expect("the overridden-alpha cell's vowel class")
         .kind
     else {
-        panic!("vowel class is a segment class")
+        panic!("vowel class is a list over featured sounds")
     };
     let partial_segments = vowels[..3].to_vec();
     g.natural_classes.push(pg_grammar::model::NaturalClass {
         xml_id: "ncPartial_plain-ltr-left".to_string(),
         name: Some("partial vowels".to_string()),
         full_name: None,
-        kind: pg_grammar::model::NaturalClassKind::Segments(partial_segments),
+        // As the loader unions them: these members hold both values of each feature.
+        kind: pg_grammar::model::NaturalClassKind::SharedFeatures {
+            listed: partial_segments,
+            pairs: Vec::new(),
+        },
     });
     let partial = pg_grammar::model::NatClassId((g.natural_classes.len() - 1) as u32);
     let rule = rewrite(&mut g, 0);

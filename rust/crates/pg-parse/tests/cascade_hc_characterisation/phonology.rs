@@ -371,8 +371,8 @@ fn test_20_r31_grammar_word_aa() {
     let g = r31_grammar();
     assert_eq!(
         generate(&g, "AB", &["SUF"]),
-        ["a"],
-        "the Modify node and the inserted `e` leave `ab+SUF` as `a`"
+        ["ab"],
+        "the class's shared features leave `b` a `b`, as in hc.dll"
     );
     assert_eq!(analyses(&g, "ab"), ["AB"]);
     assert!(

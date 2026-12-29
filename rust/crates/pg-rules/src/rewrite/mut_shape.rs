@@ -415,11 +415,14 @@ fn generated_full_of(g: &Grammar, table: &CharDefTable, node: &PatternNode) -> V
                 return false;
             }
             match &g.natural_classes[sc.nat_class.0 as usize].kind {
-                NaturalClassKind::Feature(pairs)
-                | NaturalClassKind::SharedFeatures { pairs, .. } => pairs
+                NaturalClassKind::Feature(pairs) => pairs
                     .iter()
                     .any(|(feature, bits)| feature.0 as usize == f && bits.0 == full_mask(g, f)),
-                NaturalClassKind::Segments(members) => {
+                // By members, not pairs: a list's full union is no constraint, and what it writes still meets no narrower one.
+                NaturalClassKind::Segments(members)
+                | NaturalClassKind::SharedFeatures {
+                    listed: members, ..
+                } => {
                     !members.is_empty()
                         && members
                             .iter()

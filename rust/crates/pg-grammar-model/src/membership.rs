@@ -18,7 +18,7 @@ pub fn literal_lanes(feature_lanes: &[u64]) -> Vec<u64> {
     lanes
 }
 
-/// The feature-by-feature union C# `FeatureStruct.Union` makes of a segment list's members: a feature stays only when every member has it, with every value any of them has.
+/// The feature-by-feature union C# `FeatureStruct.Union` makes of a segment list's members: a feature stays only when every member has it, with every value any of them has, and a union of two or more members that holds all of a feature's values drops the feature.
 pub fn shared_features(
     listed: Vec<CharDefId>,
     members: &[&CharDef],
@@ -27,11 +27,12 @@ pub fn shared_features(
     let pairs = (0..phon.len())
         .map(|f| FlatIndex(f as u32))
         .filter(|&f| members.iter().all(|m| !m.feature_is_defaulted(f)))
-        .map(|f| {
+        .filter_map(|f| {
             let bits = members
                 .iter()
                 .fold(0, |bits, m| bits | m.feature_lanes()[f.0 as usize]);
-            (f, SymbolBits(bits))
+            // A rule writing the class must not overwrite a feature C# dropped.
+            (members.len() < 2 || bits != phon.mask(f)).then_some((f, SymbolBits(bits)))
         })
         .collect();
     NaturalClassKind::SharedFeatures { listed, pairs }

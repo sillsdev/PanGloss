@@ -267,6 +267,7 @@ pub struct PatternBridge<'g> {
     // Allomorph identity inputs: docs/research/pg-rules-p10-identity-lane-design-notes.md.
     id_lane: bool,
     strrep: Option<StrRepMatcher>,
+    listed_exact: bool,
     /// Classes the pattern defines itself, numbered after the grammar's own: a `NatClassId` at or past `grammar.natural_classes.len()` indexes here. Query patterns such as `[+voice]` have no class in the grammar.
     extra_classes: &'g [NaturalClass],
 }
@@ -393,7 +394,23 @@ impl<'g> PatternBridge<'g> {
             deterministic: true,
             id_lane: false,
             strrep: None,
+            listed_exact: false,
             extra_classes: &[],
+        }
+    }
+
+    /// Match a listed class of featured sounds by its list, for a query that asks for exact membership.
+    pub(crate) fn listed_exact(mut self, on: bool) -> Self {
+        self.listed_exact = on;
+        self
+    }
+
+    /// The sounds `kind` matches by identity; a featured list has them only under `listed_exact`.
+    fn members_by_identity<'k>(&self, kind: &'k NaturalClassKind) -> Option<&'k [CharDefId]> {
+        match kind {
+            NaturalClassKind::Segments(members) => Some(members),
+            NaturalClassKind::SharedFeatures { listed, .. } if self.listed_exact => Some(listed),
+            NaturalClassKind::SharedFeatures { .. } | NaturalClassKind::Feature(_) => None,
         }
     }
 
@@ -473,6 +490,30 @@ impl<'g> PatternBridge<'g> {
     fn nat_class_lanes(&self, id: NatClassId) -> Result<Vec<u64>, BridgeError> {
         let nc = self.class(id).ok_or(BridgeError::BadNatClass(id))?;
         let w = self.feature_width();
+        if let Some(segs) = self.members_by_identity(&nc.kind) {
+            // A SegmentNaturalClass matches any listed segment, so the constraint is the lane-wise union of their feature bundles, starting from all-zero (no segment).
+            let table = &self.grammar.char_tables[self.table.0 as usize];
+            let mut lanes = vec![0u64; w];
+            for cd in segs {
+                let member = table.get(*cd).matching_lanes();
+                for (i, &l) in member.iter().enumerate() {
+                    lanes[i] |= l;
+                }
+            }
+            lanes[w - 1] &= pg_grammar_model::membership::class_bits(
+                nc,
+                self.grammar.phon_features.type_flat(),
+            );
+            self.unpin_absent_lanes(&mut lanes);
+            // Member-set bits preserve identity where feature unions lose correlation.
+            if self.id_lane {
+                if let Some(idw) = id_lane_width(self.grammar, self.table) {
+                    let bits = segs.iter().fold(0u64, |acc, cd| acc | (1u64 << cd.0));
+                    push_id_lane(&mut lanes, idw, bits);
+                }
+            }
+            return Ok(lanes);
+        }
         match &nc.kind {
             NaturalClassKind::SharedFeatures { pairs, .. } => {
                 let mut lanes = vec![UNCONSTRAINED; w];
@@ -501,30 +542,7 @@ impl<'g> PatternBridge<'g> {
                     pg_grammar_model::featsys::TYPE_SEGMENT_BITS;
                 Ok(lanes)
             }
-            NaturalClassKind::Segments(segs) => {
-                // A SegmentNaturalClass matches any listed segment, so the constraint is the lane-wise union of their feature bundles, starting from all-zero (no segment).
-                let table = &self.grammar.char_tables[self.table.0 as usize];
-                let mut lanes = vec![0u64; w];
-                for cd in segs {
-                    let member = table.get(*cd).matching_lanes();
-                    for (i, &l) in member.iter().enumerate() {
-                        lanes[i] |= l;
-                    }
-                }
-                lanes[w - 1] &= pg_grammar_model::membership::class_bits(
-                    nc,
-                    self.grammar.phon_features.type_flat(),
-                );
-                self.unpin_absent_lanes(&mut lanes);
-                // Member-set bits preserve identity where feature unions lose correlation.
-                if self.id_lane {
-                    if let Some(idw) = id_lane_width(self.grammar, self.table) {
-                        let bits = segs.iter().fold(0u64, |acc, cd| acc | (1u64 << cd.0));
-                        push_id_lane(&mut lanes, idw, bits);
-                    }
-                }
-                Ok(lanes)
-            }
+            NaturalClassKind::Segments(_) => unreachable!("a list matches by identity above"),
         }
     }
 
@@ -577,8 +595,8 @@ impl<'g> PatternBridge<'g> {
                     let class = self
                         .class(sc.nat_class)
                         .ok_or(BridgeError::BadNatClass(sc.nat_class))?;
-                    if let (Some(strrep), NaturalClassKind::Segments(members)) =
-                        (self.strrep, &class.kind)
+                    if let (Some(strrep), Some(members)) =
+                        (self.strrep, self.members_by_identity(&class.kind))
                     {
                         // One row per chunk the members touch: within a chunk the member bits union exactly.
                         let mut rows: Vec<Vec<u64>> = strrep

@@ -44,14 +44,17 @@ fn with_refused_sound(xml: &str) -> String {
 }
 
 fn assert_counts(xml: &str) {
-    let xml = &with_refused_sound(xml);
+    assert_word_counts(&with_refused_sound(xml), &EXPECTED);
+}
+
+fn assert_word_counts(xml: &str, expected: &[(&str, usize)]) {
     let grammar = Arc::new(pg_grammar::load(xml).expect("the fixture grammar loads"));
     let morpher = Morpher::new(grammar, usize::MAX);
-    let got: Vec<(&str, usize)> = EXPECTED
+    let got: Vec<(&str, usize)> = expected
         .iter()
         .map(|&(word, _)| (word, morpher.parse_word(word).analyses.len()))
         .collect();
-    assert_eq!(got, EXPECTED);
+    assert_eq!(got, expected);
 }
 
 /// The class as an affix input pattern and as a rewrite environment.
@@ -64,13 +67,16 @@ fn patterns_and_rewrite_environments_match_the_shared_features() {
 #[test]
 fn allomorph_environments_match_the_shared_features() {
     let environment = r#"<RequiredEnvironments><Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncL" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment></RequiredEnvironments></MorphologicalSubrule>"#;
-    let subrule = "+a</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule>";
+    let subrule =
+        "+a</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule>";
     assert!(GRAMMAR.contains(subrule));
     let xml = GRAMMAR.replace(
         subrule,
         &subrule.replace("</MorphologicalSubrule>", environment),
     );
-    assert_counts(&xml);
+    // The suffix no longer follows `t`.
+    let expected = EXPECTED.map(|(word, count)| (word, if word == "anta" { 0 } else { count }));
+    assert_word_counts(&with_refused_sound(&xml), &expected);
 }
 
 /// Over 64 character definitions, identity travels in chunked lanes instead of one lane.
@@ -88,16 +94,6 @@ fn a_wide_table_matches_the_shared_features() {
         &format!("{padding}</SegmentDefinitions>"),
     );
     assert_counts(&xml);
-}
-
-fn assert_word_counts(xml: &str, expected: &[(&str, usize)]) {
-    let grammar = Arc::new(pg_grammar::load(xml).expect("the fixture grammar loads"));
-    let morpher = Morpher::new(grammar, usize::MAX);
-    let got: Vec<(&str, usize)> = expected
-        .iter()
-        .map(|&(word, _)| (word, morpher.parse_word(word).analyses.len()))
-        .collect();
-    assert_eq!(got, expected);
 }
 
 /// Class `bt` lists `b t`; its members share consonant and take either voicing and either place, so `d` fits it.

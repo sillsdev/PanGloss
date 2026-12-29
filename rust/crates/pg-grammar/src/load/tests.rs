@@ -1596,7 +1596,7 @@ fn listed_class_grammar(features: bool) -> String {
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
-<HermitCrabInput><Language><Name>listed</Name>{system}
+<HermitCrabInput><Language><Name>listed</Name><PartsOfSpeech><PartOfSpeech id="p"><Name>P</Name></PartOfSpeech></PartsOfSpeech>{system}
 <CharacterDefinitionTable id="t"><Name>main</Name><SegmentDefinitions>{segments}</SegmentDefinitions></CharacterDefinitionTable>
 <NaturalClasses>
 <SegmentNaturalClass id="ncL"><Name>L</Name><Segment segment="cp" /><Segment segment="cb" /><Segment segment="ck" /></SegmentNaturalClass>

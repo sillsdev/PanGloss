@@ -235,6 +235,7 @@ fn compile_env_impl(
         synthesis,
         &[],
         false,
+        false,
     )
     .expect("environment compiles")
 }
@@ -245,6 +246,7 @@ pub(crate) fn try_compile_env(
     table_id: TableId,
     env: &Pattern,
     extra_classes: &[NaturalClass],
+    listed_exact: bool,
 ) -> Result<Option<EnvFst>, String> {
     try_compile_env_impl(
         g,
@@ -255,6 +257,7 @@ pub(crate) fn try_compile_env(
         true,
         extra_classes,
         false,
+        listed_exact,
     )
     .map_err(|e| e.to_string())
 }
@@ -275,6 +278,7 @@ pub(crate) fn try_compile_env_as_engine(
         true,
         extra_classes,
         true,
+        false,
     )
     .map_err(|e| e.to_string())
 }
@@ -289,6 +293,7 @@ fn try_compile_env_impl(
     synthesis: bool,
     extra_classes: &[NaturalClass],
     engine_target: bool,
+    listed_exact: bool,
 ) -> Result<Option<EnvFst>, crate::bridge::BridgeError> {
     let Some(env) = env else { return Ok(None) };
     let stripped;
@@ -315,6 +320,7 @@ fn try_compile_env_impl(
     let bridge = PatternBridge::new(g)
         .with_table(table_id)
         .with_extra_classes(extra_classes)
+        .listed_exact(listed_exact)
         .id_lane(id_lane)
         .deterministic(!strip_boundaries);
     let bridge = if engine_target {

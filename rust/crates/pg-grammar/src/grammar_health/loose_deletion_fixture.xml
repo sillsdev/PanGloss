@@ -10,14 +10,17 @@
       <SymbolicFeature id="featCons"><Name>cons</Name>
         <Symbols><Symbol id="cPos">+</Symbol><Symbol id="cNeg">-</Symbol></Symbols>
       </SymbolicFeature>
+      <SymbolicFeature id="featPlace"><Name>place</Name>
+        <Symbols><Symbol id="plLab">lab</Symbol><Symbol id="plCor">cor</Symbol></Symbols>
+      </SymbolicFeature>
     </PhonologicalFeatureSystem>
     <CharacterDefinitionTable id="tbl">
       <Name>Main</Name>
       <SegmentDefinitions>
-        <SegmentDefinition id="cP"><Representations><Representation>p</Representation></Representations><FeatureValue feature="featVoice" symbolValues="vNeg" /><FeatureValue feature="featCons" symbolValues="cPos" /></SegmentDefinition>
-        <SegmentDefinition id="cB"><Representations><Representation>b</Representation></Representations><FeatureValue feature="featVoice" symbolValues="vPos" /><FeatureValue feature="featCons" symbolValues="cPos" /></SegmentDefinition>
-        <SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations><FeatureValue feature="featVoice" symbolValues="vNeg" /><FeatureValue feature="featCons" symbolValues="cPos" /></SegmentDefinition>
-        <SegmentDefinition id="cD"><Representations><Representation>d</Representation></Representations><FeatureValue feature="featVoice" symbolValues="vPos" /><FeatureValue feature="featCons" symbolValues="cPos" /></SegmentDefinition>
+        <SegmentDefinition id="cP"><Representations><Representation>p</Representation></Representations><FeatureValue feature="featVoice" symbolValues="vNeg" /><FeatureValue feature="featCons" symbolValues="cPos" /><FeatureValue feature="featPlace" symbolValues="plLab" /></SegmentDefinition>
+        <SegmentDefinition id="cB"><Representations><Representation>b</Representation></Representations><FeatureValue feature="featVoice" symbolValues="vPos" /><FeatureValue feature="featCons" symbolValues="cPos" /><FeatureValue feature="featPlace" symbolValues="plLab" /></SegmentDefinition>
+        <SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations><FeatureValue feature="featVoice" symbolValues="vNeg" /><FeatureValue feature="featCons" symbolValues="cPos" /><FeatureValue feature="featPlace" symbolValues="plCor" /></SegmentDefinition>
+        <SegmentDefinition id="cD"><Representations><Representation>d</Representation></Representations><FeatureValue feature="featVoice" symbolValues="vPos" /><FeatureValue feature="featCons" symbolValues="cPos" /><FeatureValue feature="featPlace" symbolValues="plCor" /></SegmentDefinition>
         <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations><FeatureValue feature="featVoice" symbolValues="vPos" /><FeatureValue feature="featCons" symbolValues="cNeg" /></SegmentDefinition>
       </SegmentDefinitions>
     </CharacterDefinitionTable>

@@ -66,10 +66,13 @@ fn single_segment_side_lists_its_members() {
     assert_eq!(side_row(&db, ENV_SIDE_C_RIGHT, "right").1, "single_segment");
     assert_eq!(
         side_members(&db, ENV_SIDE_C_RIGHT, "right"),
-        vec![
-            ("phoneme".to_string(), Some(PHONEME_K.to_string())),
-            ("phoneme".to_string(), Some(PHONEME_M.to_string())),
-        ]
+        // The class lists K and M over featured sounds, so it takes every sound with their shared features.
+        ["101", "102", "103", "104", "105", "106", "110"]
+            .map(|n| (
+                "phoneme".to_string(),
+                Some(format!("00000000-0000-0000-0000-000000000{n}"))
+            ))
+            .to_vec()
     );
     assert_eq!(side_row(&db, ENV_RIGHT_ANCHOR, "right").1, "single_segment");
     assert_eq!(

@@ -210,10 +210,10 @@ fn load_feature_grammar() -> Grammar {
     pg_grammar::load(FEATURE_XML).expect("feature grammar loads")
 }
 
-/// `nc_bd` is `Segments`-kind with exactly `{b, d}`, but `g` and `a` share the same voice lane; the fix must render exactly `[bd]p`, not `[bdga]p`.
+/// `nc_bd` lists `{b, d}` over featured sounds, so as in C# it takes every sound with their shared voicing: `g` and `a` too.
 /// See `docs/research/pg-parse-cd-set-gate-notes.md`.
 #[test]
-fn feature_grammar_segments_class_narrows_tighter_than_lane_union() {
+fn a_listed_class_over_featured_sounds_takes_every_sound_with_the_shared_features() {
     let g = load_feature_grammar();
     assert!(
         !g.phon_features.is_empty(),
@@ -222,10 +222,7 @@ fn feature_grammar_segments_class_narrows_tighter_than_lane_union() {
     let rule = prefix_rule(200, "nc_bd", &g);
 
     let sig = synth_display(&g, "p", &rule);
-    assert_eq!(
-        sig, "[bd]p",
-        "Segments-kind class must narrow to its exact explicit members"
-    );
+    assert_eq!(sig, "[bdga]p");
 }
 
 /// `nc_voiced` is `Feature`-kind, matching b/d/g/a but excluding p; must render unchanged as `[bdga]`.
