@@ -1,8 +1,8 @@
 //! An alpha variable that a rule's environment can bind from more than one segment: the parse finds every root that synthesis says gives the word, whether or not the class bound spans two identity words.
 
 use pg_featstruct::FeatureStruct;
-use pg_grammar_model::model::LexEntryId;
-use pg_parse::Morpher;
+use pg_grammar_model::model::{LexEntryId, MRuleId};
+use pg_parse::{GenMorpheme, Morpher};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -251,13 +251,15 @@ fn split_and_unsplit_agree_on_target_and_affix_shapes() {
         let morpher = Morpher::new(g, usize::MAX);
         let mut out = Answers::new();
         for (entry, root) in ["ad", "at", "ap", "ab"].iter().enumerate() {
-            for surface in
-                morpher.generate_words(LexEntryId(entry as u32), &[], FeatureStruct::EMPTY)
-            {
-                out.entry(surface)
-                    .or_default()
-                    .0
-                    .insert((*root).to_string());
+            for others in [&[][..], &[GenMorpheme::Rule(MRuleId(0))][..]] {
+                for surface in
+                    morpher.generate_words(LexEntryId(entry as u32), others, FeatureStruct::EMPTY)
+                {
+                    out.entry(surface)
+                        .or_default()
+                        .0
+                        .insert((*root).to_string());
+                }
             }
         }
         for (surface, (_, parsed)) in &mut out {
