@@ -2,10 +2,12 @@
 //!
 //! It knows the lexicon and its own [`Piece`]s, not the parser and not a session.
 
+pub mod gloss;
 mod lexicon;
 mod matching;
 mod readings;
 mod sorted;
+pub mod word_forms;
 
 pub use lexicon::{IndexSize, Lexicon, Unavailable};
 pub use readings::{

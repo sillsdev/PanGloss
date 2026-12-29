@@ -114,6 +114,21 @@ pub struct CatalogLexicon {
     /// Complex-form links were kept, so an entry without any has none; false in packs made before they were.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub links_kept: bool,
+    /// Absent when no gloss needs one, and in packs made before the forms were kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_forms: Option<CatalogWordForms>,
+}
+
+/// The word forms of this lexicon's glosses that the spelling rules get wrong, copied from the
+/// compiler's table, with that table's version, source and licence.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogWordForms {
+    pub version: String,
+    pub source: String,
+    pub licence: String,
+    /// Each row is language, word, form (`pl`, `3sg`, `past`, `pp`, `ing`, `cmp`, `sup`) and value.
+    pub rows: Vec<Vec<String>>,
 }
 
 /// Picks `preferred` (exact, then ASCII case-insensitive), else the first entry in `map`.
