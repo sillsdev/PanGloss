@@ -573,7 +573,7 @@ fn right_edge_required_env_prunes_empty_trail_and_keeps_followed_suffix() {
     ));
     let cache = pg_rules::cache::RuleCache::build(&g);
     assert!(cache
-        .immutable_syn()
+        .facts()
         .rule_requires_right_seg(rule_id(&g, "mrTitle")));
 
     let (on, off) = morphers(&g);
@@ -609,7 +609,7 @@ fn right_edge_required_env_prunes_empty_trail_and_keeps_followed_suffix() {
     ));
     let cache_ins = pg_rules::cache::RuleCache::build(&g_ins);
     assert!(!cache_ins
-        .immutable_syn()
+        .facts()
         .rule_requires_right_seg(rule_id(&g_ins, "mrTitle")));
 }
 
@@ -710,7 +710,7 @@ fn boundary_epenthesis_and_boundary_in_segment_class_are_not_pruned() {
     let cache = pg_rules::cache::RuleCache::build(&g);
     assert!(
         !cache
-            .immutable_syn()
+            .facts()
             .rule_requires_right_seg(rule_id(&g, "mrBnd")),
         "boundary-only epenthesis and boundary-containing SegmentNaturalClass must disable right-edge pruning"
     );
@@ -728,7 +728,7 @@ fn boundary_epenthesis_and_boundary_in_segment_class_are_not_pruned() {
     let cache_class = pg_rules::cache::RuleCache::build(&g_class);
     assert!(
         !cache_class
-            .immutable_syn()
+            .facts()
             .rule_requires_right_seg(rule_id(&g_class, "mrBnd")),
         "a SegmentNaturalClass containing a boundary must drop its minimum segment count to 0 even without epenthesis"
     );

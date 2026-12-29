@@ -5,6 +5,8 @@
 mod alpha_gate;
 #[path = "../analysis_syn_fs_gate.rs"]
 mod analysis_syn_fs_gate;
+#[path = "../common/mod.rs"]
+pub(crate) mod common;
 #[path = "../compound_recorder_gate.rs"]
 mod compound_recorder_gate;
 #[path = "../fst_probe.rs"]

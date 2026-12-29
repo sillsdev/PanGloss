@@ -6,9 +6,8 @@ use pg_grammar_model::model::{
     CompoundingRuleDef, Grammar, LexEntryDef, MRuleId, MorphRuleDef, MprSet, StratumId, TableId,
 };
 
-use super::analysis_affix::build_analysis_lhs_for;
 use super::analysis_syntactic::{ana_syn_fs, compound_gate};
-use super::merge_captures::copies_whole_input;
+use crate::grammar_facts::GrammarFacts;
 use crate::word::Word;
 
 /// A set of small indices: affixes while walking, allowed rules in the answer.
@@ -158,6 +157,7 @@ pub(super) type RootsFrom<'a> = dyn FnMut(usize, u64) -> Option<Vec<u64>> + 'a;
 impl AffixTable {
     pub(super) fn build<'r>(
         g: &Grammar,
+        facts: &GrammarFacts,
         stratum: StratumId,
         rules: impl Iterator<Item = &'r MRuleId>,
     ) -> AffixTable {
@@ -170,22 +170,16 @@ impl AffixTable {
             opaque: Vec::new(),
         };
         for (rule, id) in rules.enumerate() {
-            let MorphRuleDef::AffixProcess(def) = &g.mrules[id.0 as usize] else {
+            if !matches!(g.mrules[id.0 as usize], MorphRuleDef::AffixProcess(_)) {
                 out.opaque.push(rule);
                 continue;
-            };
-            let table =
-                crate::cache::owning_table_for_morpheme(g, def.morpheme).unwrap_or(TableId(0));
-            for allo in &def.allomorphs {
+            }
+            for af in facts.rule_affixes(*id) {
                 // An allomorph whose pattern does not compile has no matcher either, so it never unapplies.
-                let Ok(lhs) = build_analysis_lhs_for(g, table, allo) else {
+                let Some(material) = af.inserted_material.as_ref() else {
                     continue;
                 };
-                let material = lhs.inserted_material();
-                if table != out.table
-                    || material.infix
-                    || !copies_whole_input(g, table, &allo.lhs, &allo.rhs)
-                {
+                if af.table != out.table || material.infix || !af.copies_whole_input {
                     if out.opaque.last() != Some(&rule) {
                         out.opaque.push(rule);
                     }

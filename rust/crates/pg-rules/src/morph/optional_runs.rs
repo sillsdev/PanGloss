@@ -7,7 +7,7 @@ use pg_grammar_model::model::{AffixAllomorphDef, Grammar, TableId};
 use pg_shape::{EffectiveCdSet, Shape};
 
 use super::analysis_affix::AnalysisLhs;
-use crate::required_slots::min_segments;
+use crate::grammar_facts::min_segments;
 
 /// The arguments of `Transduce::interchangeable_runs` for one shape and allomorph.
 pub(super) struct RunPlan {

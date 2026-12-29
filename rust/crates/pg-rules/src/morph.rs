@@ -65,7 +65,7 @@ mod edge_prefilter;
 #[cfg(test)]
 mod gate_tests;
 pub mod lanes;
-mod merge_captures;
+pub(crate) mod merge_captures;
 mod optional_runs;
 #[cfg(test)]
 mod recorded_skip_tests;

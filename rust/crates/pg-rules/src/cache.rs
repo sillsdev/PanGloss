@@ -187,6 +187,8 @@ pub struct RuleCache {
     compounds: Vec<Option<CompoundCache>>,
     /// Indexed by `TemplateId.0`; the required-slot look-ahead tables, read from the analysis LHS of `allomorphs`.
     templates: Vec<RequiredSlotMaterial>,
+    /// Whole-grammar summary built once right after `allomorphs` are compiled.
+    facts: crate::grammar_facts::GrammarFacts,
     /// Skip an analysis allomorph whose mandatory pattern edge cannot unify with the word's mandatory edge segment. Pure speed; on by default.
     edge_prefilter: bool,
     /// Packed necessary-edge candidate rows, built once with the compiled allomorphs.
@@ -235,7 +237,8 @@ impl RuleCache {
             .allomorph_owners
             .iter()
             .map(|owner| build_allomorph_cache(g, owner))
-            .collect();
+            .collect::<Vec<_>>();
+        let facts = crate::grammar_facts::GrammarFacts::build(g, &allomorphs);
         let compounds = g
             .mrules
             .iter()
@@ -246,22 +249,25 @@ impl RuleCache {
                     let table =
                         owning_table_for_mrule(g, MRuleId(idx as u32)).unwrap_or(TableId(0));
                     Some(morph::analysis_compound::build_compound_cache(
-                        g, table, def,
+                        g, table, def, &facts,
                     ))
                 }
                 MorphRuleDef::AffixProcess(_) | MorphRuleDef::Realizational(_) => None,
             })
             .collect();
+        let mpr_dead_pairs = crate::pair_gate::MprDeadPairs::build_with_mpr(g, facts.mpr());
+        let immutable_syn = crate::immutable_syn::ImmutableSyn::build_from_facts(g, &facts);
         let mut cache = RuleCache {
             prules,
             allomorphs,
             compounds,
             templates: Vec::new(),
+            facts,
             edge_prefilter: true,
             edge_index: EdgeIndex::default(),
             edge_index_enabled: true,
-            mpr_dead_pairs: crate::pair_gate::MprDeadPairs::build(g),
-            immutable_syn: crate::immutable_syn::ImmutableSyn::build(g),
+            mpr_dead_pairs,
+            immutable_syn,
             allo_req_syn_prune: true,
             mpr_pair_gate: true,
             affixed_non_head_filter: true,
@@ -371,6 +377,11 @@ impl RuleCache {
         self.allo_req_syn_prune
     }
 
+    /// Whole-grammar rule summary computed once alongside the compiled allomorph matchers.
+    pub fn facts(&self) -> &crate::grammar_facts::GrammarFacts {
+        &self.facts
+    }
+
     /// Precomputed immutable projections of affix allomorph `required_syn_fs` constraints.
     pub fn immutable_syn(&self) -> &crate::immutable_syn::ImmutableSyn {
         &self.immutable_syn
@@ -385,7 +396,7 @@ impl RuleCache {
     }
 
     pub(crate) fn rule_requires_right_seg(&self, mrid: MRuleId) -> bool {
-        self.allo_req_syn_prune && self.immutable_syn.rule_requires_right_seg(mrid)
+        self.allo_req_syn_prune && self.facts.rule_requires_right_seg(mrid)
     }
 
     /// The dead adjacent affix pairs, or `None` when the gate is off or no pair is dead.

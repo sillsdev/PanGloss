@@ -6,12 +6,19 @@ use pg_grammar_model::model::{
     AffixProcessRuleDef, Grammar, MRuleId, MorphRuleDef, MprSet, OutputAction, StratumId, TableId,
 };
 
-use super::compound_head_gate::{affix_keeps, compound_keeps_head, plain_below, stratum_rules};
+use super::compound_head_gate::{affix_keeps, compound_keeps_head};
+use crate::grammar_facts::GrammarFacts;
 
 /// The affix rules of `stratum` that may be refused, each with the feature sets its allomorphs require: the rule is refused when no root passing any of them can be in the shape.
-pub fn required_root_rules(g: &Grammar, stratum: StratumId) -> Vec<(MRuleId, Vec<MprSet>)> {
-    let sd = &g.strata[stratum.0 as usize];
-    let candidates: Vec<(MRuleId, &AffixProcessRuleDef)> = stratum_rules(g, sd)
+pub fn required_root_rules(
+    g: &Grammar,
+    facts: &GrammarFacts,
+    stratum: StratumId,
+) -> Vec<(MRuleId, Vec<MprSet>)> {
+    let candidates: Vec<(MRuleId, &AffixProcessRuleDef)> = facts
+        .stratum_rules(stratum)
+        .iter()
+        .copied()
         .filter_map(|id| match &g.mrules[id.0 as usize] {
             MorphRuleDef::AffixProcess(def) if needs_features(def) && takes_nothing(def) => {
                 Some((id, def))
@@ -22,10 +29,10 @@ pub fn required_root_rules(g: &Grammar, stratum: StratumId) -> Vec<(MRuleId, Vec
     if candidates.is_empty() {
         return Vec::new();
     }
-    let Some(table) = plain_below(g, stratum) else {
+    let Some(table) = facts.plain_below(stratum) else {
         return Vec::new();
     };
-    let Some(given) = given_features(g, table, stratum) else {
+    let Some(given) = given_features(g, facts, table, stratum) else {
         return Vec::new();
     };
     let mut out: Vec<(MRuleId, Vec<MprSet>)> = Vec::new();
@@ -62,20 +69,20 @@ fn takes_nothing(def: &AffixProcessRuleDef) -> bool {
 }
 
 /// Every feature a rule of `stratum` or an earlier one can give a word, or `None` when one of them can do more than take material off, or a root can be swapped for a relative.
-fn given_features(g: &Grammar, table: TableId, stratum: StratumId) -> Option<MprSet> {
-    let below = &g.strata[..=stratum.0 as usize];
-    let family = below
-        .iter()
-        .flat_map(|s| s.entries.iter())
-        .any(|e| g.entries[e.0 as usize].family.is_some());
-    if family {
+fn given_features(
+    g: &Grammar,
+    facts: &GrammarFacts,
+    table: TableId,
+    stratum: StratumId,
+) -> Option<MprSet> {
+    if facts.family_below(stratum) {
         return None;
     }
     // Asked of no feature, the helpers answer only for the shape.
     let none = MprSet::EMPTY;
     let mut given = MprSet::EMPTY;
-    for sd in below {
-        for id in stratum_rules(g, sd) {
+    for s in 0..=stratum.0 as usize {
+        for &id in facts.stratum_rules(StratumId(s as u8)) {
             let rule = &g.mrules[id.0 as usize];
             match rule {
                 MorphRuleDef::Compounding(def) => {
@@ -88,7 +95,7 @@ fn given_features(g: &Grammar, table: TableId, stratum: StratumId) -> Option<Mpr
                     }
                 }
                 MorphRuleDef::AffixProcess(def) => {
-                    if !affix_keeps(g, table, &none, rule, false) {
+                    if !affix_keeps(facts, id, table, &none, rule, false) {
                         return None;
                     }
                     for allo in &def.allomorphs {
@@ -96,7 +103,7 @@ fn given_features(g: &Grammar, table: TableId, stratum: StratumId) -> Option<Mpr
                     }
                 }
                 MorphRuleDef::Realizational(def) => {
-                    if !affix_keeps(g, table, &none, rule, false) {
+                    if !affix_keeps(facts, id, table, &none, rule, false) {
                         return None;
                     }
                     for allo in &def.allomorphs {

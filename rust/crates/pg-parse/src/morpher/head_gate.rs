@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use pg_grammar_model::model::{Grammar, LexEntryId, MRuleId, StratumId};
+use pg_rules::grammar_facts::GrammarFacts;
 use pg_rules::morph::compound_head_gate::{head_gate, EdgeRoots};
 
 use crate::overlay::SuppliedRootOverlay;
@@ -19,13 +20,18 @@ pub(super) struct HeadGate {
 }
 
 impl HeadGate {
-    pub(super) fn build_within(g: &Grammar, index: &RootAllomorphIndex, max_bytes: usize) -> Self {
+    pub(super) fn build_within(
+        g: &Grammar,
+        facts: &GrammarFacts,
+        index: &RootAllomorphIndex,
+        max_bytes: usize,
+    ) -> Self {
         let mut out = HeadGate::default();
         let mut bytes = 0;
         for (si, sd) in g.strata.iter().enumerate() {
             let stratum = StratumId(si as u8);
             for &rule in &sd.mrules {
-                let Some(edge) = head_gate(g, stratum, rule) else {
+                let Some(edge) = head_gate(g, facts, stratum, rule) else {
                     continue;
                 };
                 let mut of_rule = Vec::new();
@@ -107,10 +113,11 @@ mod tests {
     #[test]
     fn a_grammar_past_the_bound_is_not_gated() {
         let g = crate::integration::compound_head_gate::gated_grammar();
+        let cache = pg_rules::cache::RuleCache::build(&g);
         let index = RootAllomorphIndex::build(&g);
-        let built = HeadGate::build_within(&g, &index, MAX_BYTES);
+        let built = HeadGate::build_within(&g, cache.facts(), &index, MAX_BYTES);
         assert!(!built.rules.is_empty() && built.bytes() > 0);
-        let refused = HeadGate::build_within(&g, &index, built.bytes() - 1);
+        let refused = HeadGate::build_within(&g, cache.facts(), &index, built.bytes() - 1);
         assert!(refused.rules.is_empty() && refused.bytes() == 0);
         assert!(refused.past_bound && !built.past_bound);
     }

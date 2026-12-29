@@ -1,6 +1,6 @@
 //! Folds adjacent single-use copies whose empty captures restore no material; internal split points cannot affect the emitted stem.
 
-use crate::required_slots::{min_segments, restored_segments};
+use crate::grammar_facts::{min_segments, restored_segments};
 use pg_grammar_model::model::{Grammar, Pattern, TableId};
 use pg_grammar_model::model::{OutputAction, PartRef};
 
@@ -31,7 +31,7 @@ pub(super) fn empty_capture_restores_nothing(g: &Grammar, table: TableId, part: 
 }
 
 /// Whether `rhs` copies every input part once, in order and without a break, and undoing it therefore leaves one unbroken slice of the matched shape: nothing restored, changed, dropped or moved.
-pub(super) fn copies_whole_input(
+pub(crate) fn copies_whole_input(
     g: &Grammar,
     table: TableId,
     lhs: &[Pattern],
@@ -87,13 +87,9 @@ pub(super) fn runs(
 }
 
 #[cfg(test)]
-#[path = "../../tests/common/mod.rs"]
-mod test_common;
-
-#[cfg(test)]
 mod tests {
-    use super::test_common as common;
     use super::*;
+    use crate::integration::common;
     use pg_grammar_model::model::{NatClassId, PatternNode, SimpleContext};
 
     fn ctx() -> PatternNode {
