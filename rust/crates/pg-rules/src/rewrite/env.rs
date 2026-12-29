@@ -1,5 +1,6 @@
 use super::agreement::{environment_bindings, match_binding_environment, Bindings};
 use super::mut_shape::full_mask;
+use super::star_set::{Ends, Pass};
 use crate::bridge::{AgreementNode, PatternBridge, VarOccur};
 use pg_fst::{
     CompileInput, CompileNode, Direction, Fst, FstResult, Segment, Transduce, ENTIRE_MATCH,
@@ -641,6 +642,7 @@ pub(crate) fn independent_env_ok(
             nodes,
             input,
             reverse,
+            Pass::Synthesis,
             &Bindings::default(),
             &mut Some,
         )
@@ -662,7 +664,16 @@ pub(crate) fn environment_holds(
     right: &Option<EnvFst>,
     bindings: Bindings,
 ) -> bool {
-    environment_bindings(g, segs, start, end, left, right, bindings).is_some()
+    environment_bindings(
+        g,
+        segs,
+        Ends::whole(start, end),
+        Pass::Synthesis,
+        left,
+        right,
+        bindings,
+    )
+    .is_some()
 }
 
 impl EnvFst {

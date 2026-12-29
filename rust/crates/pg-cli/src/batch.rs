@@ -19,7 +19,7 @@ use crate::output_paths::{
 use crate::parse_analysis_row::{write_not_parsed_row, write_parse_analysis_row_spans, RowReports};
 use crate::{
     batch_facts, batch_limit, batch_query, batch_result_cache, batch_rules, batch_screen,
-    batch_stream, cli_args, diagnostic, engine, engine_config, grammar_health,
+    batch_stream, cli_args, diagnostic, diagnostics_out, engine, engine_config, grammar_health,
     load_diagnostic_grammar, load_grammar_capturing, parse_capture_cap, parse_word_mem_cap,
     parse_work_cap, retire, stats_cmd, stats_manifest, LoadedGrammar, LoadedStatsIdentity,
     StatsIdentityRequest, DEFAULT_WORK_CAP,
@@ -760,6 +760,11 @@ fn run_batch_impl(
         None => morpher,
     };
     let morpher_build_ms = t_morpher.elapsed().as_secs_f64() * 1e3;
+    if let Some(found) =
+        grammar_health::deletion_tail_diagnostic(&grammar, morpher.deletion_tail_report())
+    {
+        diagnostics_out::record_items(std::slice::from_ref(&found));
+    }
 
     // start_idx=0 is a fresh run (truncate); >0 is a resume (append to the prior partial TSV).
     let sink: Box<dyn Write + Send> = match out_path {

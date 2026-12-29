@@ -170,3 +170,7 @@ edge-cases/epenthesis-then-swap-with-root-keeps-its-edge 2
 # edge-cases/fieldworks-compound-rules -- `foberuda` (default and `three-roots`, sillsdev/machine#738, PanGloss#1701): PanGloss gives the `intended` answers; the C# driver cannot read them.
 # docs/divergences/149-compound-non-head-earlier-stratum.md.
 edge-cases/fieldworks-compound-rules
+
+# edge-cases/iterative-epenthesis-cascade -- `kss` (`Won't fix:` row, sillsdev/machine#739): with the deletion filter PanGloss gives the `intended` answer `TWO`; the C# driver cannot read it.
+# docs/divergences/gh-1556-deletion-filter-finds-more.md.
+edge-cases/iterative-epenthesis-cascade 1

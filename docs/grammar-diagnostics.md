@@ -206,6 +206,42 @@ It is off by default, needs no parse, and changes no other finding.
 pangloss grammar-health project.fwdata --out report.json --shadowed
 ```
 
+## The deletion filter
+
+`pangloss grammar-health` and `pangloss batch --diagnostics-out` report `grammar.rule.deletion-tail-filter` (info)
+for a grammar with a phonological rule that deletes. It names the rules whose deletion PanGloss undoes only where the deleted segment can
+have stood, or the rule and condition that keep it undoing the deletion everywhere. It is meant to lose no reading, but its conditions were
+found by testing and are not proved. It can find readings that the grammar generates and that undoing the deletion everywhere misses
+([divergence](divergences/gh-1556-deletion-filter-finds-more.md)). It acts only if all of these hold, read from the grammar at load:
+
+- affixes only add at their edges, no root is a pattern, no metathesis runs before the deletion, and the strata share one character table;
+- the rule deletes one segment, and the deletion is not undone jointly with others;
+- no root or prefix holds that segment, and no rule inserts it or makes it from something a root or prefix holds;
+- no rule turns another segment into one of these, or into a segment that a rule deletes with nothing required around it, and no rule reads its environment across
+  a repeated part that can hold segments the rule changes. In both shapes PanGloss has read words only because undoing the deletion
+  everywhere left an optional segment in a helpful place.
+
+Where the filter acts, PanGloss also keeps one restored-segment node in each gap between sounds, holding the set of
+sounds any deletion rule can put there, in place of one node for each rule. It then skips HermitCrab's pruning of
+redundant restorations, which the one node makes unnecessary. A grammar the filter does not act on is parsed as if
+neither change existed.
+
+- no rule changes places that can undo what each other needs. PanGloss reads some words for such a rule only because undoing
+  a deletion everywhere left an optional segment in a helpful place. What counts depends on how the rule is undone:
+  - a simultaneous rule that keeps the number of segments, or deletes one, fails this where two of its places each stand in the
+    other's environment and both environments can be left unmatched, by each other or by a third place;
+  - any other rule that changes the number of segments fails it where changing one place leaves another's environment unmatched.
+    If it goes left to right or right to left, only a later place can do that to an earlier one;
+  - a rule that inserts segments fails it where two places of one subrule each stand inside the other's environment, or where a
+    place of a later subrule stands inside the environment of an earlier subrule.
+
+  The check ignores parts of speech and inflection classes, and ignores the order of subrules except for insertions, so it can
+  name a rule that never does this. It also names any such rule it cannot check.
+
+A grammar with a rule failing the last three conditions has the filter off altogether.
+
+A supplied root that holds such a segment turns the filter off for that session; the diagnostic describes the grammar without supplied roots.
+
 ## Loose deletion rules
 
 Every `pangloss grammar-health` run reports `grammar.rule.loose-deletion` (a warning) for a phonological

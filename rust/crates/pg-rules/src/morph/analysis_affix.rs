@@ -1463,5 +1463,15 @@ mod span_match_tests {
         assert!(run_matches_span(&t_plus_p, &[t_star, p_plain], true));
 
         assert!(run_matches_span(&[plus(lit(p))], &[p_star], false));
+
+        // A set star's lanes are the union of its members, so only repeating it can spell two of them in turn.
+        let set_star = star(t | p);
+        let t_then_p = vec![lit(t), lit(p)];
+        assert!(!run_matches_span(
+            &t_then_p,
+            std::slice::from_ref(&set_star),
+            false
+        ));
+        assert!(run_matches_span(&t_then_p, &[set_star], true));
     }
 }

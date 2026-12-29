@@ -45,6 +45,8 @@ pub struct EngineSwitches {
     pub early_root_check_from: Option<usize>,
     /// C# `Morpher.PruneDisagreeingCopies` for repeated affix-process copies.
     pub prune_disagreeing_copies: bool,
+    /// Undoing a deletion puts a segment only suffixes hold back only where the rest of the word can follow it. It is meant to lose no reading; it can find readings the grammar generates and the search without it misses (`docs/divergences/gh-1556-deletion-filter-finds-more.md`).
+    pub deletion_tails: bool,
     /// C# `Morpher.RequiredSlotLookahead`; `None` keeps the parser's own (`On`, or what `HC_RSL=off|shadow|on` names).
     pub required_slot_lookahead: Option<RequiredSlotLookahead>,
     /// The skip of a rewrite rule with no site on a shape; its own work is counted, so a word near the work cap can stop or finish differently.
@@ -67,6 +69,7 @@ impl EngineSwitches {
             final_template_pruning: true,
             early_root_check_from: Some(EARLY_ROOT_CHECK_WORDS),
             prune_disagreeing_copies: true,
+            deletion_tails: true,
             required_slot_lookahead: None,
             site_filter: SiteFilterMode::On,
         }

@@ -114,6 +114,11 @@ fn root_ids(
     let morpher = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_redundant_deletions(Some(default))
+        // hc.dll has no deletion filter, whose star holds several copies.
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            deletion_tails: default,
+            ..Default::default()
+        })
         .build(std::sync::Arc::clone(grammar));
     let mut ids: Vec<String> = morpher
         .parse_word(word)

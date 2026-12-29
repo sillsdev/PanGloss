@@ -1,5 +1,8 @@
 //! Replays discovered upstream and staged conformance fixtures against HC-Rust.
 
+#[path = "deletion_tails_gate.rs"]
+mod deletion_tails_gate;
+
 use pg_conformance_fixtures::{
     all_staged_fixtures, claimed_scope, discover, divergence_doc_row_violations, divergence_docs,
     graduation_guard_violations, known_divergences_path, pangloss_expectation_for,

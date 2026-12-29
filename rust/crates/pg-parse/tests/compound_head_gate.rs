@@ -338,6 +338,110 @@ fn deletion_in_an_earlier_stratum_keeps_the_split() {
     keeps(load(&g), &["badua"]);
 }
 
+/// Rules delete `x`, `y` and `z` everywhere; roots hold the first two and only suffixes hold `z`, so the deletion filter acts and one star per gap holds all three.
+fn deleting(features: bool) -> Arc<Grammar> {
+    let chars = "abdikmopstuxyz";
+    let rules = suffix("S", "zs") + &suffix("T", "zt") + &head_last("C", "");
+    let mut lang = lang(
+        chars,
+        vec![Stratum::new("S")
+            .order("unordered")
+            .prules("pG pX pY pZ")
+            .rules("mS mT mC", &rules)
+            .entries(
+                &(entry("BA", "ba")
+                    + &entry("KI", "ki")
+                    + &head("NONE", "du")
+                    + &head("FIRST", "yma")
+                    + &head("MIXED", "xyti")
+                    + &head("TWICE", "xxpu")
+                    + &head("INSIDE", "dyxyo")),
+            )],
+    );
+    let deletes = |id: &str, c: &str| rewrite(id, &lit(c), "", "", "");
+    lang.prules = rewrite("pG", &lit("a"), &lit("i"), "", &lit("z"))
+        + &deletes("pX", "x")
+        + &deletes("pY", "y")
+        + &deletes("pZ", "z");
+    if features {
+        let symbols: String = chars
+            .chars()
+            .map(|c| format!(r#"<Symbol id="v{c}">{c}</Symbol>"#))
+            .collect();
+        lang.phon_features = format!(
+            r#"<SymbolicFeature id="name"><Name>name</Name><Symbols>{symbols}</Symbols></SymbolicFeature>"#
+        );
+        lang.segments = chars
+            .chars()
+            .map(|c| seg(&c.to_string(), &[], &[("name", format!("v{c}").as_str())]))
+            .collect();
+    }
+    Arc::new(load(&lang))
+}
+
+/// The gate reads the star at a head's left edge, or inside its root, no times, once, twice, and as different members in turn.
+#[test]
+fn a_star_that_holds_several_deleted_segments_can_start_the_head() {
+    for features in [true, false] {
+        let g = deleting(features);
+        let config = |gate, deletion_tails| {
+            EngineConfig::cli()
+                .with_work_cap(usize::MAX)
+                .with_switches(EngineSwitches {
+                    compound_head_gate: gate,
+                    deletion_tails,
+                    ..Default::default()
+                })
+        };
+        let build = |gate, tails| config(gate, tails).build(g.clone());
+        let (on, off, unlimited) = (build(true, true), build(false, true), build(true, false));
+        let report = on.deletion_tail_report();
+        assert!(report.acts(), "features {features}: {report:?}");
+        for (word, root) in [
+            ("badu", "NONE"),
+            ("bama", "FIRST"),
+            ("bati", "MIXED"),
+            ("bapu", "TWICE"),
+            ("bado", "INSIDE"),
+            ("bamis", "FIRST"),
+        ] {
+            let name = format!("{word}, features {features}");
+            let want = off.parse_word(word);
+            let reads = |(ids, _): &(String, String)| ids.contains("BA") && ids.contains(root);
+            assert!(
+                want.analyses.iter().any(reads),
+                "{name}: {:?}",
+                want.analyses
+            );
+            let got = on.parse_word(word);
+            assert_eq!(readings(&got), readings(&want), "{name}");
+            for reading in &unlimited.parse_word(word).analyses {
+                assert!(got.analyses.contains(reading), "{name}: lost {reading:?}");
+            }
+        }
+        for word in ["baki", "kiba", "bakis"] {
+            assert_eq!(
+                readings(&on.parse_word(word)),
+                readings(&off.parse_word(word))
+            );
+            let (on, off) = (steps(&on, word), steps(&off, word));
+            assert!(on < off, "{word}, features {features}: {on} on, {off} off");
+        }
+        // An added root reads the star by the added stems' own walk.
+        let overlay = SuppliedRootOverlay::build(&g, vec![added(&g, "xymo", true)]);
+        let overlay = Arc::new(overlay.expect("overlay"));
+        let [on, off] = [true, false]
+            .map(|gate| config(gate, true).build_with_overlay(g.clone(), overlay.clone()));
+        let want = readings(&off.parse_word("bamo"));
+        assert!(!want.is_empty(), "features {features}");
+        assert_eq!(
+            readings(&on.parse_word("bamo")),
+            want,
+            "features {features}"
+        );
+    }
+}
+
 #[test]
 fn a_supplied_root_can_be_the_head() {
     let g = lang(
