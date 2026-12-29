@@ -123,6 +123,8 @@ FieldWorks keeps such a gloss under **one analysis** of a word, not under the wo
 
 These glosses can come from unpublished texts, and packs are published. So the import takes them only when asked.
 
+In Slice 5 (`#1871`), `wfiGlosses` is keyed by NFC-normalized surface wordform (`BTreeMap<String, Vec<String>>`) rather than analysis MSA sequence, so when opted in, approved glosses for a wordform precede `entry`, `composed`, and `literal` readings across its analyses.
+
 ## 7. Format
 
 All new data goes inside `CatalogLexicon` and `CatalogEntry`: per entry its complex-form links and an abstract flag, one marker that links were kept, a deterministic `translationRevision` digest computed at compile time from translation-relevant lexicon inputs (glosses, complex-form links, POS labels, MSA kinds/POS, abstract flags, and word-form exceptions), the irregular English forms of section 4 with the version, source and licence of their table, and (when deferred work lands) the table of section 5. Features come only together with the table that says what each feature and value id means, and only if the compiled grammar does not hold them already. Older readers ignore them, `grammarId` does not move, and serve stays at version 4. A host that stores translations should key caches by `(grammarId, translationRevision)` rather than `grammarId` alone, because a changed gloss changes `translationRevision` without changing `grammarId`.

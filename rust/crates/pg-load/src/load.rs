@@ -51,6 +51,9 @@ pub struct ReadSnapshot {
     /// The wordforms a person marked correct or incorrect in a FieldWorks project; empty for any other source.
     #[cfg(feature = "fieldworks")]
     pub wordform_spellings: pg_fwdata::WordformSpellings,
+    /// Human-approved `WfiGloss` entries extracted from a FieldWorks project; empty for any other source.
+    #[cfg(feature = "fieldworks")]
+    pub wfi_glosses: BTreeMap<String, Vec<String>>,
 }
 
 /// The compile's results apart from the grammar, warnings and substrate report; what the facts export reads.
@@ -176,6 +179,8 @@ pub fn read_snapshot_with_extras(
         stored_analyses: extras.stored_analyses,
         #[cfg(feature = "fieldworks")]
         wordform_spellings: extras.wordform_spellings,
+        #[cfg(feature = "fieldworks")]
+        wfi_glosses: extras.wfi_glosses,
     })
 }
 

@@ -129,7 +129,7 @@ pub struct Snapshot {
     pub morphology: Morphology,
     pub lexicon: Lexicon,
     /// Optional human-approved `WfiGloss` entries keyed by wordform surface form.
-    /// Excluded from [`Snapshot::grammar_hash`] so `grammarId` never changes.
+    /// Excluded from `Snapshot::grammar_hash` so `grammarId` never changes.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub wfi_glosses: BTreeMap<String, Vec<String>>,
     #[serde(default)]

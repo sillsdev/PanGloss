@@ -18,7 +18,7 @@ pub(crate) fn extract(
     }
 
     let mut wordforms: Vec<_> = graph.by_class("WfiWordform").collect();
-    wordforms.sort_by(|left, right| left.guid.cmp(&right.guid));
+    wordforms.sort_by_key(|left| canonical_guid(&left.guid));
 
     let mut result: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for wordform in wordforms {
@@ -39,6 +39,7 @@ pub(crate) fn extract(
                 .node
                 .objsur_list("Evaluations")
                 .iter()
+                .filter(|eval_guid| !eval_guid.trim().is_empty())
                 .any(|eval_guid| human_approved_evals.contains(&canonical_guid(eval_guid)));
             if !approved {
                 continue;
@@ -75,7 +76,9 @@ fn collect_human_approved_evals(graph: &RawGraph) -> HashSet<String> {
             continue;
         }
         for eval_guid in agent.node.objsur_list("Approves") {
-            evals.insert(canonical_guid(&eval_guid));
+            if !eval_guid.trim().is_empty() {
+                evals.insert(canonical_guid(&eval_guid));
+            }
         }
     }
     evals
@@ -100,15 +103,15 @@ fn preferred_non_empty(
     for ws in preferred_writing_systems {
         if let Some(val) = forms
             .iter()
-            .find(|f| f.ws == *ws)
-            .and_then(|f| clean(&f.form))
+            .filter(|f| f.ws == *ws)
+            .find_map(|f| clean(&f.form))
         {
             return Some(val);
         }
         if let Some(val) = forms
             .iter()
-            .find(|f| f.ws.eq_ignore_ascii_case(ws))
-            .and_then(|f| clean(&f.form))
+            .filter(|f| f.ws.eq_ignore_ascii_case(ws))
+            .find_map(|f| clean(&f.form))
         {
             return Some(val);
         }
@@ -117,19 +120,19 @@ fn preferred_non_empty(
     if preferred_writing_systems.is_empty() {
         if let Some(val) = forms
             .iter()
-            .find(|f| f.ws.eq_ignore_ascii_case("en"))
-            .and_then(|f| clean(&f.form))
+            .filter(|f| f.ws.eq_ignore_ascii_case("en"))
+            .find_map(|f| clean(&f.form))
         {
             return Some(val);
         }
         if let Some(val) = forms
             .iter()
-            .find(|f| {
+            .filter(|f| {
                 f.ws.split('-')
                     .next()
                     .is_some_and(|l| l.eq_ignore_ascii_case("en"))
             })
-            .and_then(|f| clean(&f.form))
+            .find_map(|f| clean(&f.form))
         {
             return Some(val);
         }
@@ -399,5 +402,75 @@ mod tests {
         // Comparing against base fixture without CmAgent/WfiGloss proves grammar_hash invariance.
         let (base_snap, _) = import_with_extra("");
         assert_eq!(with_gloss.grammar_hash(), base_snap.grammar_hash());
+    }
+
+    #[test]
+    fn empty_eval_guid_never_approves_an_unapproved_analysis() {
+        let extra = [
+            cm_agent(
+                "23000000-0000-0000-0000-000000000001",
+                "true",
+                Some(""),
+                &["", "   "],
+                &[],
+            ),
+            wfi_gloss(
+                "33000000-0000-0000-0000-000000000001",
+                "43000000-0000-0000-0000-000000000001",
+                &[("en", "false approval")],
+            ),
+            wfi_analysis(
+                "43000000-0000-0000-0000-000000000001",
+                "53000000-0000-0000-0000-000000000001",
+                &[""],
+                &["33000000-0000-0000-0000-000000000001"],
+            ),
+            wfi_wordform(
+                "53000000-0000-0000-0000-000000000001",
+                "pavo",
+                &["43000000-0000-0000-0000-000000000001"],
+            ),
+        ]
+        .concat();
+
+        let (_, report) = import_with_extra(&extra);
+        assert!(report.wfi_glosses.is_empty(), "{:?}", report.wfi_glosses);
+    }
+
+    #[test]
+    fn duplicate_ws_entries_skip_whitespace_only_first_element() {
+        let eval = "14000000-0000-0000-0000-000000000001";
+        let extra = [
+            cm_agent(
+                "24000000-0000-0000-0000-000000000001",
+                "true",
+                None,
+                &[eval],
+                &[],
+            ),
+            wfi_gloss(
+                "34000000-0000-0000-0000-000000000001",
+                "44000000-0000-0000-0000-000000000001",
+                &[("en", "   "), ("en", "real gloss")],
+            ),
+            wfi_analysis(
+                "44000000-0000-0000-0000-000000000001",
+                "54000000-0000-0000-0000-000000000001",
+                &[eval],
+                &["34000000-0000-0000-0000-000000000001"],
+            ),
+            wfi_wordform(
+                "54000000-0000-0000-0000-000000000001",
+                "selo",
+                &["44000000-0000-0000-0000-000000000001"],
+            ),
+        ]
+        .concat();
+
+        let (_, report) = import_with_extra(&extra);
+        assert_eq!(
+            report.wfi_glosses.get("selo"),
+            Some(&vec!["real gloss".to_string()])
+        );
     }
 }

@@ -17,6 +17,7 @@ schema = ["dep:schemars"]
 pg-grammar-model.workspace = true
 schemars = { workspace = true, optional = true }
 serde.workspace = true
+unicode-normalization.workspace = true
 
 [dev-dependencies]
 pg-test-features.workspace = true

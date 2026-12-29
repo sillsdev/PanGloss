@@ -539,6 +539,11 @@ const SERVE_FLAGS: &[FlagSpec] = &[
         summary: "force the root guesser on, or off with =false, as `parse --guess`",
     },
     FlagSpec {
+        name: "--include-wfi-glosses",
+        takes_value: false,
+        summary: "include opted-in human-approved FieldWorks WfiGloss entries when loading non-pack grammars",
+    },
+    FlagSpec {
         name: "--remove-redundant-deletion-unapplications",
         takes_value: true,
         summary: "the batch/parse flag of the same name: Machine's RemoveRedundantDeletionUnapplications, on by default, =false for exact pre-pruning behaviour",

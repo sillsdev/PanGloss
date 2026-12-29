@@ -217,3 +217,112 @@ fn include_wfi_glosses_requires_translate_and_overrides_when_opted_in() {
         "{served}"
     );
 }
+
+#[test]
+fn wfi_glosses_match_nfd_and_work_with_without_and_live_serve() {
+    let base_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../pg-fwdata/tests/data/word-translation.fwdata");
+    let base_xml = std::fs::read_to_string(&base_path).expect("reads fixture");
+    let nfd_word = "klybe\u{0301}q";
+    let nfc_word = "klyb\u{00e9}q";
+    let extra = format!(
+        concat!(
+            r#"<rt class="CmAgent" guid="20000000-0000-0000-0000-000000000088">"#,
+            r#"<Human val="true" /><Name><AUni ws="en"></AUni></Name>"#,
+            r#"<Approves><objsur guid="10000000-0000-0000-0000-000000000088" t="o" /></Approves>"#,
+            r#"</rt>"#,
+            r#"<rt class="WfiGloss" guid="30000000-0000-0000-0000-000000000088" ownerguid="40000000-0000-0000-0000-000000000088">"#,
+            r#"<Form><AUni ws="en">accented gloss</AUni></Form></rt>"#,
+            r#"<rt class="WfiAnalysis" guid="40000000-0000-0000-0000-000000000088" ownerguid="50000000-0000-0000-0000-000000000088">"#,
+            r#"<Evaluations><objsur guid="10000000-0000-0000-0000-000000000088" t="r" /></Evaluations>"#,
+            r#"<Meanings><objsur guid="30000000-0000-0000-0000-000000000088" t="o" /></Meanings></rt>"#,
+            r#"<rt class="WfiWordform" guid="50000000-0000-0000-0000-000000000088">"#,
+            r#"<Checksum val="0" /><Form><AUni ws="qaa-x-demo">{nfd}</AUni></Form>"#,
+            r#"<Analyses><objsur guid="40000000-0000-0000-0000-000000000088" t="o" /></Analyses></rt>"#,
+            r#"<rt class="CmAgent" guid="20000000-0000-0000-0000-000000000089">"#,
+            r#"<Human val="true" /><Name><AUni ws="en"></AUni></Name>"#,
+            r#"<Approves><objsur guid="10000000-0000-0000-0000-000000000089" t="o" /></Approves>"#,
+            r#"</rt>"#,
+            r#"<rt class="WfiGloss" guid="30000000-0000-0000-0000-000000000089" ownerguid="40000000-0000-0000-0000-000000000089">"#,
+            r#"<Form><AUni ws="en">plain gloss</AUni></Form></rt>"#,
+            r#"<rt class="WfiAnalysis" guid="40000000-0000-0000-0000-000000000089" ownerguid="50000000-0000-0000-0000-000000000089">"#,
+            r#"<Evaluations><objsur guid="10000000-0000-0000-0000-000000000089" t="r" /></Evaluations>"#,
+            r#"<Meanings><objsur guid="30000000-0000-0000-0000-000000000089" t="o" /></Meanings></rt>"#,
+            r#"<rt class="WfiWordform" guid="50000000-0000-0000-0000-000000000089">"#,
+            r#"<Checksum val="0" /><Form><AUni ws="qaa-x-demo">klybeq</AUni></Form>"#,
+            r#"<Analyses><objsur guid="40000000-0000-0000-0000-000000000089" t="o" /></Analyses></rt>"#,
+        ),
+        nfd = nfd_word,
+    );
+    let dir = tempfile::tempdir().expect("scratch dir");
+    let fwdata = dir.path().join("nfd-wfi.fwdata");
+    std::fs::write(
+        &fwdata,
+        base_xml.replace("</languageproject>", &format!("{extra}</languageproject>")),
+    )
+    .expect("writes fixture");
+
+    for query in [nfc_word, nfd_word] {
+        let out = stdout(
+            &Command::new(env!("CARGO_BIN_EXE_pangloss"))
+                .args(["parse"])
+                .arg(&fwdata)
+                .args([query, "--translate", "--include-wfi-glosses"])
+                .output()
+                .expect("runs"),
+        );
+        assert!(
+            out.contains("translation:\taccented gloss\tword-gloss"),
+            "query={query:?} out={out}"
+        );
+    }
+
+    // Grab an unrelated entry GUID for `--without` so `klybeq` stays parsed.
+    let without_id = base_xml
+        .lines()
+        .find(|line| line.contains("class=\"LexEntry\"") && line.contains("guid="))
+        .and_then(|line| line.split("guid=\"").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .expect("fixture entry guid");
+    let with_without = stdout(
+        &Command::new(env!("CARGO_BIN_EXE_pangloss"))
+            .args(["parse"])
+            .arg(&fwdata)
+            .args([
+                "klybeq",
+                "--without",
+                without_id,
+                "--translate",
+                "--include-wfi-glosses",
+            ])
+            .output()
+            .expect("runs"),
+    );
+    assert!(
+        with_without.contains("translation:\tplain gloss\tword-gloss"),
+        "{with_without}"
+    );
+
+    // Live `serve --grammar <fwdata> --include-wfi-glosses` serves WfiGlosses without packing.
+    let mut serve = Command::new(env!("CARGO_BIN_EXE_pangloss"))
+        .args(["serve", "--include-wfi-glosses", "--grammar"])
+        .arg(&fwdata)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("serve starts");
+    let req = format!(
+        r#"{{"id":"1","op":"parse","word":"{nfd_word}","analyses":true,"translation":true,"includeWfiGlosses":true}}"#
+    );
+    serve
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(format!("{req}\n").as_bytes())
+        .unwrap();
+    let served = stdout(&serve.wait_with_output().unwrap());
+    assert!(
+        served.contains(r#""text":"accented gloss","source":"word-gloss""#),
+        "{served}"
+    );
+}

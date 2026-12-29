@@ -155,7 +155,8 @@ fn run_parse_impl(
         let load = crate::serve::load_grammar_for_serve(grammar_path)?;
         (load.grammar, load.warnings, load.metadata)
     } else if let Some(ids) = &without_arg {
-        let (grammar, warnings) = retire::load_without(grammar_path, ids, "--without")?;
+        let (grammar, warnings) =
+            retire::load_without(grammar_path, ids, "--without", include_wfi_glosses)?;
         (grammar, warnings, rich_trace::TraceMetadata::default())
     } else {
         let (grammar, warnings) = load_grammar_with_wfi_glosses(grammar_path, include_wfi_glosses)?;

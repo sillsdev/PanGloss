@@ -408,7 +408,7 @@ fn verdict_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema
 pub fn describe() -> Value {
     json!({
         // Hand-kept; describe_declares_the_parse_request_fields pins ruleTrace and traceDetails.
-        "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts", "analyses", "morphSpans", "morphOccurrences", "translation", "name", "verdict", "casePolicy", "language", "grammarId"],
+        "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts", "analyses", "morphSpans", "morphOccurrences", "translation", "name", "includeWfiGlosses", "verdict", "casePolicy", "language", "grammarId"],
         "casePolicies": ["written-then-lower", "exact"],
         "forms": ["written", "lowercase"],
         "casePolicy": "optional written-then-lower or exact, judged by check's judge_case_policy helper using the session text policy's locale; when sent, the answer carries form (written or lowercase) and the other fields describe that form. Cannot be combined with verdict. Absent: parses word as sent and omits form",
@@ -422,6 +422,8 @@ pub fn describe() -> Value {
         "translation": "true, \"explain\", or native-only \"ir\" (only with analyses) adds a top-level translation member: status (ok, partial after a limit, or unavailable with a reason), readings in English best first, leftOut for omitted literal readings, optional per-piece explain provenance and named ties for \"explain\", and irSchemaVersion/translationRevision/irReadings for \"ir\" (docs/formats/serve-protocol.md, \"`parse` with `translation`\")",
         "defaultName": false,
         "name": "true, with analyses and translation, adds the word as written as a name reading only when the word has no parse",
+        "defaultIncludeWfiGlosses": false,
+        "includeWfiGlosses": "true, only with translation, allows opted-in human-approved FieldWorks WfiGloss entries (loaded via --include-wfi-glosses) to precede entry, composed, and literal readings in deterministic deduped order",
         "defaultTraceDetails": false,
         "defaultRuleTrace": false,
         "defaultRuleCosts": false,

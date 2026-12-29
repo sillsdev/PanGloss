@@ -1175,3 +1175,15 @@ fn wfi_gloss_deduplicates_matching_entry_reading_and_preserves_senses() {
     assert_eq!(tr.readings[1].text, "timber board");
     assert_eq!(tr.readings[1].source, Source::WordGloss);
 }
+
+#[test]
+fn wfi_gloss_lookup_matches_nfd_input_against_nfc_key() {
+    let mut lex = lexicon(vec![entry("wood", &["plank"], &[])]);
+    let nfc_word = "klyb\u{00e9}q";
+    let nfd_word = "klybe\u{0301}q";
+    lex.set_wfi_glosses(nfc_word.into(), vec!["accented gloss".into()]);
+    let analysis = vec![word(&["=wood"])];
+    let tr = translate_word(&lex, nfd_word, &analysis, TranslateMode::Basic, true);
+    assert_eq!(tr.readings[0].text, "accented gloss");
+    assert_eq!(tr.readings[0].source, Source::WordGloss);
+}

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use pg_grammar_model::catalog::{CatalogEntry, CatalogLexicon, CatalogMsa, CatalogPos};
 use pg_grammar_model::sem_op::CompiledMsaSemantics;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::meaning_node::{MsaPosTransition, PosCat};
 use crate::sorted::insert_new;
@@ -218,7 +219,17 @@ impl Lexicon {
         for entry in catalog.entries.values() {
             lexicon.populate_pos_metadata(&catalog.parts_of_speech, &entry.msas, representative);
         }
-        lexicon.wfi_glosses = catalog.wfi_glosses.clone();
+        let mut wfi_glosses: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (word, glosses) in &catalog.wfi_glosses {
+            let key: String = word.nfc().collect();
+            let bucket = wfi_glosses.entry(key).or_default();
+            for gloss in glosses {
+                if !bucket.contains(gloss) {
+                    bucket.push(gloss.clone());
+                }
+            }
+        }
+        lexicon.wfi_glosses = wfi_glosses;
         lexicon.exceptions = Exceptions::from_catalog(catalog.word_forms.as_ref());
         Ok(lexicon)
     }
@@ -290,15 +301,20 @@ impl Lexicon {
         &self.exceptions
     }
 
-    /// Human-approved `WfiGloss` alternatives for a surface wordform, in deterministic order.
+    /// Human-approved `WfiGloss` alternatives for a surface wordform (NFC-normalized lookup), in deterministic order.
     pub fn wfi_glosses(&self, word: &str) -> &[String] {
-        self.wfi_glosses.get(word).map_or(&[], Vec::as_slice)
+        if let Some(glosses) = self.wfi_glosses.get(word) {
+            return glosses.as_slice();
+        }
+        let nfc: String = word.nfc().collect();
+        self.wfi_glosses.get(&nfc).map_or(&[], Vec::as_slice)
     }
 
     /// Inserts human-approved `WfiGloss` entries for unit tests that build a `Lexicon` without a catalog.
     #[cfg(test)]
     pub(crate) fn set_wfi_glosses(&mut self, word: String, glosses: Vec<String>) {
-        self.wfi_glosses.insert(word, glosses);
+        let key: String = word.nfc().collect();
+        self.wfi_glosses.insert(key, glosses);
     }
 
     /// The kind of head word `entry` is under `msa`.
