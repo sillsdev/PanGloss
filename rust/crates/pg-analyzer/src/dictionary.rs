@@ -452,9 +452,9 @@ fn declares_flag_num(aff: &str) -> bool {
         if line.trim_start().starts_with('#') {
             continue;
         }
-        let (spans, count, has_more) = first_four_tokens(line);
-        if count >= 1 && &line[spans[0].0..spans[0].1] == "FLAG" {
-            flag_num = count == 2 && !has_more && &line[spans[1].0..spans[1].1] == "num";
+        let (spans, count, _) = first_four_tokens(line);
+        if count >= 2 && &line[spans[0].0..spans[0].1] == "FLAG" {
+            flag_num = &line[spans[1].0..spans[1].1] == "num";
         }
     }
     flag_num
@@ -462,9 +462,23 @@ fn declares_flag_num(aff: &str) -> bool {
 
 enum AffixLine {
     Header,
-    Rule { cont_start: Option<usize> },
+    Rule {
+        cont_start: Option<usize>,
+    },
     SingleFlagDirective,
+    CompoundRuleRow,
+    CompoundPatternRow {
+        first_flag: Option<usize>,
+        second_flag: Option<usize>,
+    },
     Other,
+}
+
+fn flag_after_slash(line: &str, span: (usize, usize)) -> Option<usize> {
+    line[span.0..span.1]
+        .find('/')
+        .map(|i| span.0 + i + 1)
+        .filter(|&start| start < span.1)
 }
 
 fn classify_aff_line<'a>(
@@ -480,14 +494,21 @@ fn classify_aff_line<'a>(
             if *rows == 0 {
                 *remaining_rows = None;
             }
-            let cont_start = if count >= 4 {
-                line[spans[3].0..spans[3].1]
-                    .find('/')
-                    .map(|i| spans[3].0 + i + 1)
-            } else {
-                None
+            return match kw {
+                "SFX" | "PFX" => AffixLine::Rule {
+                    cont_start: (count >= 4)
+                        .then(|| flag_after_slash(line, spans[3]))
+                        .flatten(),
+                },
+                "COMPOUNDRULE" => AffixLine::CompoundRuleRow,
+                "CHECKCOMPOUNDPATTERN" => AffixLine::CompoundPatternRow {
+                    first_flag: flag_after_slash(line, spans[1]),
+                    second_flag: (count >= 3)
+                        .then(|| flag_after_slash(line, spans[2]))
+                        .flatten(),
+                },
+                _ => AffixLine::Other,
             };
-            return AffixLine::Rule { cont_start };
         }
         *remaining_rows = None;
     }
@@ -501,6 +522,14 @@ fn classify_aff_line<'a>(
                 }
                 return AffixLine::Header;
             }
+        }
+    }
+    if (kw == "COMPOUNDRULE" || kw == "CHECKCOMPOUNDPATTERN") && count >= 2 {
+        if let Ok(n) = line[spans[1].0..spans[1].1].parse::<usize>() {
+            if n > 0 {
+                *remaining_rows = Some((kw, n));
+            }
+            return AffixLine::Other;
         }
     }
     if SINGLE_FLAG_DIRECTIVES.contains(&kw) {
@@ -523,6 +552,46 @@ fn scan_flag_list(flags: &str, used: &mut UsedNumericFlags) -> bool {
     has_zero
 }
 
+fn scan_compound_rule(expr: &str, used: &mut UsedNumericFlags) -> bool {
+    let mut has_zero = false;
+    let mut rest = expr;
+    while let Some(open) = rest.find('(') {
+        let after_open = &rest[open + 1..];
+        let Some(close) = after_open.find(')') else {
+            break;
+        };
+        if let Some(flag) = parse_numeric_flag(&after_open[..close]) {
+            used.insert(flag);
+            has_zero |= flag == 0;
+        }
+        rest = &after_open[close + 1..];
+    }
+    has_zero
+}
+
+fn append_rewritten_compound_rule(out: &mut String, expr: &str, replacement: &str) -> bool {
+    let mut changed = false;
+    let mut rest = expr;
+    while let Some(open) = rest.find('(') {
+        let after_open = &rest[open + 1..];
+        let Some(close) = after_open.find(')') else {
+            break;
+        };
+        out.push_str(&rest[..open + 1]);
+        let inner = &after_open[..close];
+        if parse_numeric_flag(inner) == Some(0) {
+            out.push_str(replacement);
+            changed = true;
+        } else {
+            out.push_str(inner);
+        }
+        out.push(')');
+        rest = &after_open[close + 1..];
+    }
+    out.push_str(rest);
+    changed
+}
+
 fn scan_aff_flags(aff: &str, used: &mut UsedNumericFlags) -> bool {
     let (_, body) = split_bom(aff);
     let mut has_zero = false;
@@ -535,19 +604,40 @@ fn scan_aff_flags(aff: &str, used: &mut UsedNumericFlags) -> bool {
         if count < 2 {
             continue;
         }
-        let kind = classify_aff_line(line, &spans, count, &mut remaining_rows);
-        if matches!(kind, AffixLine::Other) {
-            continue;
-        }
-        if let Some(flag) = parse_numeric_flag(&line[spans[1].0..spans[1].1]) {
-            used.insert(flag);
-            has_zero |= flag == 0;
-        }
-        if let AffixLine::Rule {
-            cont_start: Some(start),
-        } = kind
-        {
-            has_zero |= scan_flag_list(&line[start..spans[3].1], used);
+        match classify_aff_line(line, &spans, count, &mut remaining_rows) {
+            AffixLine::Header | AffixLine::SingleFlagDirective => {
+                if let Some(flag) = parse_numeric_flag(&line[spans[1].0..spans[1].1]) {
+                    used.insert(flag);
+                    has_zero |= flag == 0;
+                }
+            }
+            AffixLine::Rule { cont_start } => {
+                if let Some(flag) = parse_numeric_flag(&line[spans[1].0..spans[1].1]) {
+                    used.insert(flag);
+                    has_zero |= flag == 0;
+                }
+                if let Some(start) = cont_start {
+                    has_zero |= scan_flag_list(&line[start..spans[3].1], used);
+                }
+            }
+            AffixLine::CompoundRuleRow => {
+                has_zero |= scan_compound_rule(&line[spans[1].0..spans[1].1], used);
+            }
+            AffixLine::CompoundPatternRow {
+                first_flag,
+                second_flag,
+            } => {
+                for (flag_start, token_end) in [(first_flag, spans[1].1), (second_flag, spans[2].1)]
+                {
+                    if let Some(start) = flag_start {
+                        if let Some(flag) = parse_numeric_flag(&line[start..token_end]) {
+                            used.insert(flag);
+                            has_zero |= flag == 0;
+                        }
+                    }
+                }
+            }
+            AffixLine::Other => {}
         }
     }
     has_zero
@@ -582,27 +672,55 @@ fn rewrite_aff_flag_zero(aff: &str, replacement: &str) -> String {
             out.push_str(raw_line);
             continue;
         }
-        let kind = classify_aff_line(line, &spans, count, &mut remaining_rows);
-        if matches!(kind, AffixLine::Other) {
-            out.push_str(raw_line);
-            continue;
-        }
         let mut cursor = 0;
-        if parse_numeric_flag(&line[spans[1].0..spans[1].1]) == Some(0) {
-            out.push_str(&line[..spans[1].0]);
-            out.push_str(replacement);
-            cursor = spans[1].1;
-        }
-        if let AffixLine::Rule {
-            cont_start: Some(start),
-        } = kind
-        {
-            let cont = &line[start..spans[3].1];
-            if cont.split(',').any(|p| parse_numeric_flag(p) == Some(0)) {
-                out.push_str(&line[cursor..start]);
-                append_rewritten_flag_list(&mut out, cont, replacement);
-                cursor = spans[3].1;
+        match classify_aff_line(line, &spans, count, &mut remaining_rows) {
+            AffixLine::Header | AffixLine::SingleFlagDirective => {
+                if parse_numeric_flag(&line[spans[1].0..spans[1].1]) == Some(0) {
+                    out.push_str(&line[..spans[1].0]);
+                    out.push_str(replacement);
+                    cursor = spans[1].1;
+                }
             }
+            AffixLine::Rule { cont_start } => {
+                if parse_numeric_flag(&line[spans[1].0..spans[1].1]) == Some(0) {
+                    out.push_str(&line[..spans[1].0]);
+                    out.push_str(replacement);
+                    cursor = spans[1].1;
+                }
+                if let Some(start) = cont_start {
+                    let cont = &line[start..spans[3].1];
+                    if cont.split(',').any(|p| parse_numeric_flag(p) == Some(0)) {
+                        out.push_str(&line[cursor..start]);
+                        append_rewritten_flag_list(&mut out, cont, replacement);
+                        cursor = spans[3].1;
+                    }
+                }
+            }
+            AffixLine::CompoundRuleRow => {
+                let expr = &line[spans[1].0..spans[1].1];
+                let mut rewritten = String::with_capacity(expr.len());
+                if append_rewritten_compound_rule(&mut rewritten, expr, replacement) {
+                    out.push_str(&line[..spans[1].0]);
+                    out.push_str(&rewritten);
+                    cursor = spans[1].1;
+                }
+            }
+            AffixLine::CompoundPatternRow {
+                first_flag,
+                second_flag,
+            } => {
+                for (flag_start, token_end) in [(first_flag, spans[1].1), (second_flag, spans[2].1)]
+                {
+                    if let Some(start) = flag_start {
+                        if parse_numeric_flag(&line[start..token_end]) == Some(0) {
+                            out.push_str(&line[cursor..start]);
+                            out.push_str(replacement);
+                            cursor = token_end;
+                        }
+                    }
+                }
+            }
+            AffixLine::Other => {}
         }
         out.push_str(&line[cursor..]);
         out.push_str(eol);
@@ -615,16 +733,29 @@ fn is_dic_count_line(line: &str) -> bool {
     !trimmed.is_empty() && trimmed.bytes().all(|b| b.is_ascii_digit())
 }
 
+fn is_morph_separator(after_space: &str) -> bool {
+    let mut chars = after_space.trim_start().chars();
+    chars.next().is_some_and(char::is_lowercase)
+        && chars.next().is_some_and(char::is_lowercase)
+        && chars.next() == Some(':')
+}
+
 fn dic_flag_span(line: &str) -> Option<(usize, usize)> {
-    let mut chars = line.char_indices().peekable();
+    let trim_offset = line.len() - line.trim_start().len();
+    let trimmed = &line[trim_offset..];
+    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('/') {
+        return None;
+    }
+    let mut chars = trimmed.char_indices().peekable();
     while let Some((idx, ch)) = chars.next() {
         match ch {
             '\\' if chars.peek().is_some_and(|&(_, next)| next == '/') => {
                 chars.next();
             }
-            c if c.is_whitespace() => return None,
+            '\t' => return None,
+            ' ' if is_morph_separator(&trimmed[idx + 1..]) => return None,
             '/' if idx != 0 => {
-                let start = idx + 1;
+                let start = trim_offset + idx + 1;
                 let end = line[start..]
                     .find(char::is_whitespace)
                     .map_or(line.len(), |offset| start + offset);
@@ -814,5 +945,132 @@ mod tests {
             }
         }
         assert_eq!(used.pick_unused(), None);
+    }
+
+    #[test]
+    fn flag_num_zero_compound_rule() {
+        let aff = concat!(
+            "SET UTF-8\n",
+            "FLAG num\n",
+            "COMPOUNDMIN 1\n",
+            "COMPOUNDRULE 2\n",
+            "COMPOUNDRULE (0)(1)\n",
+            "COMPOUNDRULE (65534)(1)\n",
+        );
+        let dic = "2\nfoo/0\nbar/1\n";
+        let (new_aff, new_dic) = remap_numeric_flag_zero(aff, dic);
+        assert_eq!(
+            new_aff.as_ref(),
+            concat!(
+                "SET UTF-8\n",
+                "FLAG num\n",
+                "COMPOUNDMIN 1\n",
+                "COMPOUNDRULE 2\n",
+                "COMPOUNDRULE (65533)(1)\n",
+                "COMPOUNDRULE (65534)(1)\n",
+            )
+        );
+        assert_eq!(new_dic.as_ref(), "2\nfoo/65533\nbar/1\n");
+        let pack = test_pack(aff, dic);
+        assert!(pack.accepts("foobar"));
+        assert!(!pack.accepts("barfoo"));
+    }
+
+    #[test]
+    fn flag_num_zero_compound_pattern() {
+        let aff = concat!(
+            "SET UTF-8\n",
+            "FLAG num\n",
+            "COMPOUNDMIN 1\n",
+            "COMPOUNDFLAG 2\n",
+            "CHECKCOMPOUNDPATTERN 1\n",
+            "CHECKCOMPOUNDPATTERN 0/0 b/1\n",
+        );
+        let dic = "3\nfoo/0,2\nbar/1,2\ndar/1,2\n";
+        let (new_aff, new_dic) = remap_numeric_flag_zero(aff, dic);
+        assert_eq!(
+            new_aff.as_ref(),
+            concat!(
+                "SET UTF-8\n",
+                "FLAG num\n",
+                "COMPOUNDMIN 1\n",
+                "COMPOUNDFLAG 2\n",
+                "CHECKCOMPOUNDPATTERN 1\n",
+                "CHECKCOMPOUNDPATTERN 0/65534 b/1\n",
+            )
+        );
+        assert_eq!(new_dic.as_ref(), "3\nfoo/65534,2\nbar/1,2\ndar/1,2\n");
+        let pack = test_pack(aff, dic);
+        assert!(pack.accepts("foodar"));
+        assert!(!pack.accepts("foobar"));
+    }
+
+    #[test]
+    fn flag_num_zero_pfx_and_null_affix_cont() {
+        let aff_exact = "SET UTF-8\nFLAG num\nSFX 0 N 1\nSFX 0 0 0/0 .\n";
+        let (rewritten, _) = remap_numeric_flag_zero(aff_exact, "1\nx/0\n");
+        assert_eq!(
+            rewritten.as_ref(),
+            "SET UTF-8\nFLAG num\nSFX 65534 N 1\nSFX 65534 0 0/65534 .\n"
+        );
+
+        let aff = concat!(
+            "SET UTF-8\n",
+            "FLAG num\n",
+            "PFX 0 N 1\n",
+            "PFX 0 0 pre .\n",
+            "SFX 0 N 1\n",
+            "SFX 0 0 suf .\n",
+            "SFX 1 N 1\n",
+            "SFX 1 0 0/0 .\n",
+        );
+        let dic = "2\nword/0\nstem/1\n";
+        let pack = test_pack(aff, dic);
+        assert!(pack.accepts("preword"));
+        assert!(pack.accepts("wordsuf"));
+        assert!(pack.accepts("stemsuf"));
+    }
+
+    #[test]
+    fn flag_num_zero_dic_multiword_and_comments() {
+        let aff = "SET UTF-8\nFLAG num\nSFX 0 N 1\nSFX 0 0 s .\n";
+        let dic = concat!(
+            "4\n",
+            "  foo bar/0\n",
+            "  # comment/0\n",
+            "/ comment/0\n",
+            "baz/0 po:noun\n",
+            "qux po:noun/0\n",
+        );
+        let (_, new_dic) = remap_numeric_flag_zero(aff, dic);
+        assert_eq!(
+            new_dic.as_ref(),
+            concat!(
+                "4\n",
+                "  foo bar/65534\n",
+                "  # comment/0\n",
+                "/ comment/0\n",
+                "baz/65534 po:noun\n",
+                "qux po:noun/0\n",
+            )
+        );
+        let pack = test_pack(aff, dic);
+        assert!(pack.accepts("baz"));
+        assert!(pack.accepts("bazs"));
+    }
+
+    #[test]
+    fn flag_num_with_trailing_comment() {
+        let aff = "SET UTF-8\nFLAG num # comment\nSFX 0 N 1\nSFX 0 0 s .\n";
+        let dic = "1\nword/0\n";
+        let (new_aff, new_dic) = remap_numeric_flag_zero(aff, dic);
+        assert_eq!(
+            new_aff.as_ref(),
+            "SET UTF-8\nFLAG num # comment\nSFX 65534 N 1\nSFX 65534 0 s .\n"
+        );
+        assert_eq!(new_dic.as_ref(), "1\nword/65534\n");
+        let pack = test_pack(aff, dic);
+        assert!(pack.accepts("word"));
+        assert!(pack.accepts("words"));
     }
 }
