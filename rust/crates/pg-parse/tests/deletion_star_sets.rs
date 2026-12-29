@@ -81,9 +81,10 @@ fn an_observed_parse_with_sets_spends_the_steps_of_an_ordinary_one() {
         let sink = TreeTraceSink::new();
         let run = ParseRun::default().trace(&sink);
         let traced = parser.parse_word_run(word, &options, &run).0;
-        for other in [observed, traced] {
-            assert_eq!(readings(&plain), readings(&other), "{name}");
-            assert_eq!(plain.work_steps, other.work_steps, "{name}");
-        }
+        let expected = readings(&plain);
+        assert_eq!(expected, readings(&observed), "{name} (observed)");
+        assert_eq!(plain.work_steps, observed.work_steps, "{name} (observed)");
+        // `TreeTraceSink` bypasses `dispatch_shape` (#1891), so only an observed parse matches `plain`'s step count.
+        assert_eq!(expected, readings(&traced), "{name} (traced)");
     }
 }
