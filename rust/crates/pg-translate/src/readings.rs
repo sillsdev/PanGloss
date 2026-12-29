@@ -359,6 +359,10 @@ fn literal(
                 dropped,
             },
         };
-        rank(ways, (order.len(), head_entry.to_string(), at, analysis), way);
+        rank(
+            ways,
+            (order.len(), head_entry.to_string(), at, analysis),
+            way,
+        );
     }
 }
