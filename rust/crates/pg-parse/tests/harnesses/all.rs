@@ -121,6 +121,8 @@ mod infix_split_application_gate;
 mod lexical_lookup_matched_allomorph;
 #[path = "../lexical_pattern_trie_exclusion_gate.rs"]
 mod lexical_pattern_trie_exclusion_gate;
+#[path = "../listed_class_features.rs"]
+mod listed_class_features;
 #[path = "../loader_n3_pattern_shapes_gate.rs"]
 mod loader_n3_pattern_shapes_gate;
 #[path = "../lookup_replay_gate.rs"]
