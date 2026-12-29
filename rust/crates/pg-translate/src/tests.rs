@@ -25,6 +25,7 @@ fn entry(id: &str, glosses: &[&str], complex_forms: &[&[&str]]) -> (String, LexE
         msas: vec![format!("m{id}")],
         senses,
         complex_forms,
+        heads: Vec::new(),
     };
     (id.to_string(), entry)
 }
@@ -121,7 +122,11 @@ fn a_word_no_entry_covers_is_a_literal_reading() {
     let readings = read(&lexicon(vec![]), &["-past", "=hit", "+recp"]);
     assert_eq!(texts(&readings), ["PST-hit-RECP"]);
     assert_eq!(readings[0].source, Source::Literal);
-    assert_eq!(readings[0].uncertain, [Uncertain::Literal]);
+    assert_eq!(
+        readings[0].uncertain,
+        [Uncertain::Literal, Uncertain::NotSaid]
+    );
+    assert_eq!(unsaid(&readings[0]), [2]);
 }
 
 #[test]
@@ -256,7 +261,11 @@ fn affixes_on_both_sides_are_uncertain() {
     let readings = read(&lexicon, &["+caus", "=hit", "+recp"]);
     assert_eq!(
         readings[0].uncertain,
-        [Uncertain::Literal, Uncertain::AffixOrder]
+        [
+            Uncertain::Literal,
+            Uncertain::NotSaid,
+            Uncertain::AffixOrder
+        ]
     );
     let lexicon = self::lexicon(vec![entry("x", &["fight"], &[&["hit", "recp"]])]);
     let readings = read(&lexicon, &["+caus", "=hit", "+recp"]);
@@ -289,8 +298,11 @@ fn one_text_is_one_row_and_fewer_pieces_come_first() {
         word(&["=hit", "+recp"]),
         word(&["=cry", "-pl"]),
     ];
-    let readings = translate(&lexicon, &analyses).readings;
-    assert_eq!(texts(&readings), ["fight", "cry-PL"]);
+    let translation = translate(&lexicon, &analyses);
+    assert_eq!(translation.left_out.len(), 1);
+    assert_eq!(translation.left_out[0].analysis, 2);
+    let readings = translation.readings;
+    assert_eq!(texts(&readings), ["fight"]);
     assert_eq!(readings[0].analyses, [0, 1]);
     assert!(
         readings[0].uncertain.is_empty(),
@@ -321,7 +333,7 @@ fn a_literal_reading_says_a_doubled_affix_once_and_lists_the_repeat() {
     let readings = read(&lexicon(vec![]), &["=cry", "+caus", "+caus"]);
     assert_eq!(texts(&readings), ["cry-CAUS"]);
     assert_eq!(readings[0].dropped, [repeated(2)]);
-    assert_eq!(readings[0].uncertain, [Uncertain::Literal]);
+    assert_eq!(unsaid(&readings[0]), [1]);
 }
 
 #[test]
@@ -456,7 +468,11 @@ fn an_affix_between_stems_with_no_stated_position_matches_no_entry() {
     assert_eq!(texts(&readings), ["hit-CAUS-cry"]);
     assert_eq!(
         readings[0].uncertain,
-        [Uncertain::Literal, Uncertain::AffixOrder]
+        [
+            Uncertain::Literal,
+            Uncertain::NotSaid,
+            Uncertain::AffixOrder
+        ]
     );
 }
 

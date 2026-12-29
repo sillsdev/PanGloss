@@ -2,10 +2,13 @@
 
 use serde::Serialize;
 
+use crate::english::{phrase, said};
 use crate::lexicon::{Lexicon, Sense};
 use crate::matching::{covers, Cover, Word};
+use crate::meaning::Meaning;
 use crate::sorted::{insert_by, insert_new};
-use crate::{Kind, Piece};
+use crate::word_forms::HeadKind;
+use crate::{gloss, Kind, Piece};
 
 /// The most rows one word gets.
 pub(crate) const MAX_READINGS: usize = 32;
@@ -21,6 +24,8 @@ pub enum Source {
     // A complex form over its parts, or the one stem of the word.
     /// A lexicon entry's sense.
     Entry,
+    /// An English phrase made from a sense and the labels of the other pieces.
+    Composed,
     /// The pieces' glosses joined by hyphens.
     Literal,
 }
@@ -47,6 +52,8 @@ pub enum Why {
     // No entry covers it, and it is not composed with the rest.
     NotComposed,
     NoGloss,
+    /// Its gloss is a label that has no wording.
+    UnknownLabel,
 }
 
 /// A piece the text does not say.
@@ -118,10 +125,30 @@ pub struct Reading {
     pub per_analysis: Vec<Marks>,
 }
 
+/// Why an analysis has no row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "TranslationLeftOutReason"))]
+#[serde(rename_all = "kebab-case")]
+pub enum LeftOutReason {
+    /// Its reading is literal, and another reading says every piece.
+    Literal,
+}
+
+/// An analysis without a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "TranslationLeftOut"))]
+pub struct LeftOut {
+    pub analysis: usize,
+    pub why: LeftOutReason,
+}
+
 /// The rows of one word.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Translation {
     pub readings: Vec<Reading>,
+    pub left_out: Vec<LeftOut>,
     pub truncated: bool,
 }
 
@@ -147,6 +174,7 @@ pub fn translate(lexicon: &Lexicon, analyses: &[Vec<Piece>]) -> Translation {
     }
     // One sort, not ordered insertion: a word can have thousands of ways. It keeps equal ranks in order.
     ways.sort_by(|a, b| a.0.cmp(&b.0));
+    let left_out = leave_out(&mut ways);
     let mut rows: Vec<Vec<Way>> = Vec::new();
     for (_, way) in ways {
         match rows.iter_mut().find(|row| row[0].text == way.text) {
@@ -157,8 +185,31 @@ pub fn translate(lexicon: &Lexicon, analyses: &[Vec<Piece>]) -> Translation {
     let truncated = rows.len() > MAX_READINGS;
     Translation {
         readings: rows.into_iter().take(MAX_READINGS).map(row).collect(),
+        left_out,
         truncated,
     }
+}
+
+/// Drops the literal ways when some way says every piece, and names the analyses left without one.
+fn leave_out(ways: &mut Vec<(Rank, Way)>) -> Vec<LeftOut> {
+    let complete = |w: &Way| w.source != Source::Literal && w.marks.not_said.is_empty();
+    if !ways.iter().any(|(_, way)| complete(way)) {
+        return Vec::new();
+    }
+    let (kept, literal): (Vec<_>, Vec<_>) = std::mem::take(ways)
+        .into_iter()
+        .partition(|(_, way)| way.source != Source::Literal);
+    *ways = kept;
+    let mut analyses: Vec<usize> = Vec::new();
+    for (_, way) in literal {
+        let analysis = way.marks.analysis;
+        if !ways.iter().any(|(_, w)| w.marks.analysis == analysis) {
+            insert_new(&mut analyses, analysis);
+        }
+    }
+    let why = LeftOutReason::Literal;
+    let left = |analysis| LeftOut { analysis, why };
+    analyses.into_iter().map(left).collect()
 }
 
 /// The ways to one text as a row; `ways` is not empty and is in rank order.
@@ -213,6 +264,99 @@ fn row(ways: Vec<Way>) -> Reading {
     }
 }
 
+/// The one stem of a word that has no derivation but repeats, which only its inflection goes around.
+fn lone_stem<'a>(word: &Word<'a>) -> Option<&'a Piece> {
+    let repeats: Vec<usize> = word.repeats().collect();
+    let mut stem = None;
+    for (i, piece) in word.pieces.iter().enumerate() {
+        match piece.kind {
+            Kind::Stem if stem.is_some() => return None,
+            Kind::Stem => stem = Some(piece),
+            Kind::Derivational if !repeats.contains(&i) => return None,
+            _ => {}
+        }
+    }
+    stem
+}
+
+/// The senses of a piece's own entry.
+fn senses_of<'a>(lexicon: &'a Lexicon, piece: &Piece) -> Vec<&'a Sense> {
+    let entry = lexicon.entry_of(&piece.entry, &piece.msa);
+    lexicon.senses(entry, Some(&piece.msa))
+}
+
+/// What an irregular form's gloss adds to the gloss of its main entry, as labels.
+fn added_labels<'a>(piece: &'a Piece, sense: Option<&Sense>) -> Option<&'a str> {
+    let own = piece.gloss.as_deref()?;
+    let main = &sense?.gloss;
+    let rest = own.strip_prefix(main.as_str());
+    let rest = rest.or_else(|| own.strip_suffix(main.as_str()))?;
+    Some(rest.trim_matches('.')).filter(|rest| !rest.is_empty())
+}
+
+/// The parts of speech and the inflection around one entry's sense.
+struct Around {
+    meaning: Meaning,
+    not_said: Vec<NotSaid>,
+    /// Some piece or irregular form is to be said by the phrase.
+    inflected: bool,
+}
+
+fn around(lexicon: &Lexicon, word: &Word, cover: &Cover, kind: Option<HeadKind>) -> Around {
+    let repeats: Vec<usize> = word.repeats().collect();
+    let mut out = Around {
+        meaning: Meaning::default(),
+        not_said: Vec::new(),
+        inflected: false,
+    };
+    for (i, piece) in word.pieces.iter().enumerate() {
+        let variant = piece.kind == Kind::Stem && piece.infl_type.is_some();
+        let covered = cover.covered.contains(&i);
+        if covered || repeats.contains(&i) || (piece.kind == Kind::Stem && !variant) {
+            // A second stem that no entry names is a member of a compound.
+            if !covered && piece.kind == Kind::Stem && cover.entry.is_some() {
+                out.not_said.push(missing(piece, Why::NotComposed));
+            }
+            continue;
+        }
+        let label = match piece.kind {
+            Kind::Derivational => Err(Why::NotComposed),
+            Kind::Stem => {
+                let sense = senses_of(lexicon, piece).first().copied();
+                match added_labels(piece, sense) {
+                    Some(labels) => Ok(labels),
+                    None => continue,
+                }
+            }
+            Kind::Inflectional => piece
+                .gloss
+                .as_deref()
+                .or_else(|| senses_of(lexicon, piece).first().map(|s| s.gloss.as_str()))
+                .ok_or(Why::NoGloss),
+        };
+        let one = label.and_then(|label| {
+            let kind = kind.ok_or(Why::NotComposed)?;
+            let one = Meaning::of(label).ok_or(Why::UnknownLabel)?;
+            said(kind, one.filled())
+                .then_some(one)
+                .ok_or(Why::NotComposed)
+        });
+        out.inflected |= piece.kind != Kind::Derivational && kind.is_some();
+        match one {
+            Ok(one) => out.meaning.add(&one),
+            Err(why) => out.not_said.push(missing(piece, why)),
+        }
+    }
+    out
+}
+
+fn missing(piece: &Piece, why: Why) -> NotSaid {
+    NotSaid {
+        piece: piece.place,
+        why,
+    }
+}
+
 fn read(
     lexicon: &Lexicon,
     word: &Word,
@@ -228,57 +372,98 @@ fn read(
     if word.order_in_doubt(cover) {
         insert_new(&mut doubts, Uncertain::AffixOrder);
     }
-    let bare = pieces.len() == 1 && pieces[0].kind == Kind::Stem && pieces[0].infl_type.is_none();
+    let stem = lone_stem(word);
     let core = cover.entry.map(|entry| (entry, None)).or_else(|| {
-        bare.then(|| {
+        stem.map(|stem| {
             (
-                lexicon.entry_of(&pieces[0].entry, &pieces[0].msa),
-                Some(pieces[0].msa.as_str()),
+                lexicon.entry_of(&stem.entry, &stem.msa),
+                Some(stem.msa.as_str()),
             )
         })
     });
-    if let Some((entry, msa)) = core {
-        let repeats: Vec<usize> = word.repeats().collect();
-        let (mut not_said, mut dropped) = (Vec::new(), Vec::new());
-        for (i, piece) in pieces.iter().enumerate() {
-            let covered = cover.covered.contains(&i);
-            if covered && piece.infl_type.is_some() {
-                insert_new(&mut doubts, Uncertain::IrregularForm);
-            }
-            if cover.dropped.contains(&i) || (!covered && repeats.contains(&i)) {
-                dropped.push(Dropped {
-                    piece: piece.place,
-                    why: DropReason::Repeated,
-                });
-            } else if !covered && !bare {
-                insert_new(&mut doubts, Uncertain::NotSaid);
-                not_said.push(NotSaid {
-                    piece: piece.place,
-                    why: Why::NotComposed,
-                });
-            }
+    let Some((entry, msa)) = core else {
+        return literal(lexicon, word, doubts, analysis, ways);
+    };
+    let repeats: Vec<usize> = word.repeats().collect();
+    let mut dropped = Vec::new();
+    for (i, piece) in pieces.iter().enumerate() {
+        let covered = cover.covered.contains(&i);
+        // An irregular form whose gloss adds no label says something the phrase cannot.
+        let silent = || added_labels(piece, senses_of(lexicon, piece).first().copied()).is_none();
+        if piece.infl_type.is_some() && (covered || silent()) {
+            insert_new(&mut doubts, Uncertain::IrregularForm);
         }
-        let units = 1 + pieces.len().saturating_sub(cover.covered.len().max(1));
-        let senses = lexicon.senses(entry, msa);
-        for (at, sense) in senses.iter().enumerate() {
-            let way = Way {
-                text: sense.gloss.clone(),
-                source: Source::Entry,
-                senses: vec![sense.id.clone()],
-                marks: Marks {
-                    analysis,
-                    uncertain: doubts.clone(),
-                    not_said: not_said.clone(),
-                    dropped: dropped.clone(),
-                },
-            };
-            ways.push(((units, entry.to_string(), at, analysis), way));
-        }
-        if !senses.is_empty() {
-            return;
+        if cover.dropped.contains(&i) || (!covered && repeats.contains(&i)) {
+            dropped.push(Dropped {
+                piece: piece.place,
+                why: DropReason::Repeated,
+            });
         }
     }
-    literal(lexicon, word, doubts, analysis, ways);
+    let units = 1 + pieces.len().saturating_sub(cover.covered.len().max(1));
+    let senses = lexicon.senses(entry, msa);
+    let mut found = false;
+    for (at, sense) in senses.iter().enumerate() {
+        // A link's MSA can lack a part of speech that the stem it is made from has.
+        let kind = sense
+            .msa
+            .as_deref()
+            .and_then(|msa| lexicon.head_kind(entry, msa))
+            .or_else(|| {
+                let stem = pieces.iter().find(|p| p.kind == Kind::Stem)?;
+                lexicon.head_kind(lexicon.entry_of(&stem.entry, &stem.msa), &stem.msa)
+            });
+        let around = around(lexicon, word, cover, kind);
+        // Without a part of speech there is no phrase, and only an entry or a plain stem stands alone.
+        let plain = pieces.len() == 1 && pieces[0].infl_type.is_none();
+        if kind.is_none() && cover.entry.is_none() && !plain {
+            break;
+        }
+        let cleaned = gloss::clean(&sense.gloss);
+        let cleaned = if cleaned.is_empty() {
+            &sense.gloss
+        } else {
+            &cleaned
+        };
+        let mut doubts = doubts.clone();
+        let composed = kind.filter(|_| around.inflected).map(|kind| {
+            let meaning = &around.meaning;
+            let said = phrase(meaning, cleaned, kind, lexicon.exceptions());
+            said.filter(|_| !meaning.tie())
+        });
+        let (mut text, mut source) = match composed {
+            Some(Some(text)) => (text, Source::Composed),
+            Some(None) => {
+                insert_new(&mut doubts, Uncertain::Tie);
+                return literal(lexicon, word, doubts, analysis, ways);
+            }
+            None => (cleaned.to_string(), Source::Entry),
+        };
+        if !around.not_said.is_empty() {
+            insert_new(&mut doubts, Uncertain::NotSaid);
+            // A phrase that misses a piece is printed grouped, so that it does not pass for the word.
+            if source == Source::Composed {
+                (text, source) = (text.replace(' ', "-"), Source::Literal);
+                insert_new(&mut doubts, Uncertain::Literal);
+            }
+        }
+        found = true;
+        let way = Way {
+            text,
+            source,
+            senses: vec![sense.id.clone()],
+            marks: Marks {
+                analysis,
+                uncertain: doubts,
+                not_said: around.not_said,
+                dropped: dropped.clone(),
+            },
+        };
+        ways.push(((units, entry.to_string(), at, analysis), way));
+    }
+    if !found {
+        literal(lexicon, word, doubts, analysis, ways);
+    }
 }
 
 /// One row per sense of the first stem; a doubled affix is said once and its repeat listed in `dropped`.
@@ -301,12 +486,11 @@ fn literal(
     else {
         return;
     };
-    let senses_of = |piece: &Piece| -> Vec<Option<&Sense>> {
+    let choices = |piece: &Piece| -> Vec<Option<&Sense>> {
         if piece.gloss.is_some() {
             return vec![None];
         }
-        let entry = lexicon.entry_of(&piece.entry, &piece.msa);
-        let senses = lexicon.senses(entry, Some(&piece.msa));
+        let senses = senses_of(lexicon, piece);
         if senses.is_empty() {
             vec![None]
         } else {
@@ -315,7 +499,7 @@ fn literal(
     };
     let repeated: Vec<usize> = word.repeats().map(|i| word.pieces[i].place).collect();
     let head_entry = lexicon.entry_of(&order[head].entry, &order[head].msa);
-    for (at, head_sense) in senses_of(order[head]).into_iter().enumerate() {
+    for (at, head_sense) in choices(order[head]).into_iter().enumerate() {
         let (mut texts, mut senses, mut not_said) = (Vec::new(), Vec::new(), Vec::new());
         let mut dropped = Vec::new();
         for (i, piece) in order.iter().enumerate() {
@@ -329,21 +513,39 @@ fn literal(
             let sense = if i == head {
                 head_sense
             } else {
-                senses_of(piece)[0]
+                choices(piece)[0]
             };
             if let Some(sense) = sense.filter(|s| !senses.contains(&s.id)) {
                 senses.push(sense.id.clone());
             }
-            match piece.gloss.as_deref().or(sense.map(|s| s.gloss.as_str())) {
+            let mut gloss = piece.gloss.as_deref().or(sense.map(|s| s.gloss.as_str()));
+            if piece.kind == Kind::Stem && piece.infl_type.is_some() {
+                let main = senses_of(lexicon, piece).first().copied();
+                let added = added_labels(piece, main);
+                if added.is_some_and(|labels| Meaning::of(labels).is_none()) {
+                    not_said.push(missing(piece, Why::UnknownLabel));
+                    gloss = main.map(|s| s.gloss.as_str());
+                }
+            }
+            // A label without wording is named, never printed.
+            if piece.kind == Kind::Inflectional && gloss.is_some_and(|g| Meaning::of(g).is_none()) {
+                not_said.push(missing(piece, Why::UnknownLabel));
+                continue;
+            }
+            if piece.kind == Kind::Derivational {
+                not_said.push(missing(piece, Why::NotComposed));
+            }
+            match gloss {
                 Some(gloss) => texts.push(gloss.replace(' ', ".")),
                 None => {
                     texts.push("?".to_string());
-                    not_said.push(NotSaid {
-                        piece: piece.place,
-                        why: Why::NoGloss,
-                    });
+                    not_said.push(missing(piece, Why::NoGloss));
                 }
             }
+        }
+        let mut doubts = doubts.clone();
+        if !not_said.is_empty() {
+            insert_new(&mut doubts, Uncertain::NotSaid);
         }
         let way = Way {
             text: texts.join("-"),
@@ -351,7 +553,7 @@ fn literal(
             senses,
             marks: Marks {
                 analysis,
-                uncertain: doubts.clone(),
+                uncertain: doubts,
                 not_said,
                 dropped,
             },

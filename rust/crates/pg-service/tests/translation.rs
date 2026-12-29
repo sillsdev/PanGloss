@@ -78,18 +78,45 @@ fn a_linked_entry_gives_the_parsed_word_its_meaning() {
         assert!(row.get("uncertain").is_none() && row.get("notSaid").is_none());
     }
     assert_eq!(texts(&translated(&session, "klyboy")), ["planks"]);
-    let fight = translated(&session, "zevropabem");
-    assert_eq!(texts(&fight), ["fight"]);
-    let row = &readings(&fight)[0];
-    assert_eq!(row["uncertain"], json!(["not-said"]));
+}
+
+#[test]
+fn inflection_around_a_stem_or_an_entry_is_composed_into_a_phrase() {
+    let session = session(example());
+    for (word, text) in [
+        ("zedwezim", "I sang"),
+        ("zevropabem", "we fought"),
+        ("zedwezol", "they sang"),
+        ("wemim", "I went"),
+    ] {
+        let answer = translated(&session, word);
+        assert_eq!(texts(&answer), [text], "{word}: {answer}");
+        let row = &readings(&answer)[0];
+        assert_eq!(row["source"], "composed", "{word}");
+        assert!(row.get("uncertain").is_none() && row.get("notSaid").is_none());
+    }
+    assert_eq!(
+        readings(&translated(&session, "zedwezol"))[0]["analyses"],
+        json!([0, 1])
+    );
+    assert!(readings(&translated(&session, "tavrik")).is_empty());
+}
+
+#[test]
+fn a_label_without_wording_is_named_and_never_printed() {
+    let answer = translated(&session(example()), "zedwezimix");
+    assert_eq!(texts(&answer), ["I-sang"], "{answer}");
+    let row = &readings(&answer)[0];
+    assert_eq!(row["source"], "literal");
+    assert_eq!(row["uncertain"], json!(["literal", "not-said"]));
     assert_eq!(
         row["notSaid"],
-        json!([{"piece": 0, "why": "not-composed"}, {"piece": 3, "why": "not-composed"}])
+        json!([{"piece": 3, "why": "unknown-label"}])
     );
 }
 
 #[test]
-fn a_doubled_affix_reaches_the_translation_as_two_occurrences() {
+fn a_derivation_without_an_entry_is_named_and_the_word_stays_literal() {
     let answer = translated(&session(example()), "zedwezokokim");
     let analysis = &answer["analyses"][0];
     assert_eq!(analysis["morphs"].as_array().map(Vec::len), Some(4));
@@ -98,28 +125,11 @@ fn a_doubled_affix_reaches_the_translation_as_two_occurrences() {
         Some(5)
     );
     let row = &readings(&answer)[0];
+    assert_eq!(row["text"], "PST-sing-CAUS-1SG", "{answer}");
     assert_eq!(row["source"], "literal");
-    assert_eq!(row["uncertain"], json!(["literal"]));
+    assert_eq!(row["uncertain"], json!(["literal", "not-said"]));
+    assert_eq!(row["notSaid"], json!([{"piece": 2, "why": "not-composed"}]));
     assert_eq!(row["dropped"], json!([{"piece": 3, "why": "repeated"}]));
-}
-
-/// The composed phrases of these words come with later parts of the translation.
-#[test]
-fn a_word_with_no_entry_is_literal_and_uncertain() {
-    let session = session(example());
-    for word in ["zedwezim", "zedwezol", "zedwezimix", "wemim"] {
-        let answer = translated(&session, word);
-        let rows = readings(&answer);
-        assert!(!rows.is_empty(), "{word}: {answer}");
-        for row in rows {
-            assert_eq!(row["source"], "literal", "{word}");
-            assert!(row["uncertain"]
-                .as_array()
-                .is_some_and(|u| u.contains(&json!("literal"))));
-        }
-    }
-    let none = translated(&session, "tavrik");
-    assert!(readings(&none).is_empty());
 }
 
 #[test]

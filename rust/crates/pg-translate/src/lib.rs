@@ -2,16 +2,19 @@
 //!
 //! It knows the lexicon and its own [`Piece`]s, not the parser and not a session.
 
+mod english;
 pub mod gloss;
 mod lexicon;
 mod matching;
+mod meaning;
 mod readings;
 mod sorted;
 pub mod word_forms;
 
-pub use lexicon::{IndexSize, Lexicon, Unavailable};
+pub use lexicon::{is_english, IndexSize, Lexicon, Unavailable};
 pub use readings::{
-    translate, DropReason, Dropped, Marks, NotSaid, Reading, Source, Translation, Uncertain, Why,
+    translate, DropReason, Dropped, LeftOut, LeftOutReason, Marks, NotSaid, Reading, Source,
+    Translation, Uncertain, Why,
 };
 
 /// What a piece does in its word.
@@ -51,6 +54,8 @@ use lexicon::{LexEntry, Sense};
 #[cfg(test)]
 use readings::MAX_READINGS;
 
+#[cfg(test)]
+mod phrase_tests;
 #[cfg(test)]
 mod project_tests;
 #[cfg(test)]
