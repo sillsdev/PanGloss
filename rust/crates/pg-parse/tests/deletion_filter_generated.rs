@@ -589,6 +589,21 @@ pub(crate) fn toy(seed: u64, outside: Option<Outside>) -> Toy {
     }
     let shaped = outside.filter(|_| shape.is_none() && outside != Some(Outside::Features));
     for (s, level) in levels.iter_mut().enumerate() {
+        if shape.is_some() {
+            if s + 1 == count || d.chance(50) {
+                let deleted: &[&str] =
+                    d.pick(&[&["x", "y"][..], &["y", "x"], &["T"], &["x", "y", "z"]]);
+                for from in deleted {
+                    level.rules.push(Rule {
+                        order: "leftToRightIterative",
+                        from: (*from).into(),
+                        each: vec![(String::new(), String::new(), String::new())],
+                        swaps: false,
+                    });
+                }
+            }
+            continue;
+        }
         let n = 1 + d.below(3);
         for _ in 0..n {
             level.rules.push(d.rule(&stems[s], None));
