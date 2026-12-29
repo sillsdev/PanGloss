@@ -2,8 +2,9 @@
 //!
 //! Only `type="exclude"` with `adjacency="anywhere"` is monotonic under adding morphs: once the
 //! owner and every listed partner are present, no later rule can undo the match (except suppletive
-//! family blocking, which `LookupReplay` guards via `entry.family.is_some()`). `Require` rules and
-//! directional adjacency rules depend on the complete synthesized word order and are never pruned here.
+//! family blocking, which analysis guards via `family_below` and `LookupReplay` via `entry.family`).
+//! `Require` rules and directional adjacency rules depend on the complete synthesized word order and
+//! are never pruned here.
 
 use pg_grammar_model::model::{
     AffixProcessRuleDef, AllomorphCoOccurrenceRuleDef, AllomorphId, AllomorphOwner,
@@ -348,7 +349,8 @@ pub(crate) fn reject_rule(
     rule: &AffixProcessRuleDef,
     recorder: Option<&dyn crate::observations::Recorder>,
 ) -> bool {
-    let Some(allomorph) = cache.exclude_anywhere_rule_exclusion(g, &word.trail, rule) else {
+    let Some(allomorph) = cache.exclude_anywhere_rule_exclusion(g, word.stratum, &word.trail, rule)
+    else {
         return false;
     };
     if let Some(recorder) = recorder {
@@ -523,13 +525,15 @@ mod tests {
             .id
     }
 
+    type AnalysisTrails = (Vec<Vec<(Option<MRuleId>, Option<AllomorphId>)>>, usize);
+
     fn analyze_words(
         g: &Grammar,
         cache: &RuleCache,
         text: &str,
         prune: bool,
         use_twins: bool,
-    ) -> (Vec<Vec<(Option<MRuleId>, Option<AllomorphId>)>>, usize) {
+    ) -> AnalysisTrails {
         test_disable(!prune);
         twins::test_disable(!use_twins);
         let shape = pg_grammar_model::segment::segment(&g.char_tables[0], text).unwrap();

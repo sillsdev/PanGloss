@@ -192,9 +192,19 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 .is_some_and(|a| !slot.rules.iter().any(|id| a[id.0 as usize]))
     }
 
+    fn cooc_allomorph_index(&self) -> Option<&crate::exclude_anywhere::ExcludeAnywhereIndex> {
+        self.cache
+            .and_then(|c| c.facts().exclude_anywhere())
+            .filter(|ex| ex.has_allomorph_rules())
+    }
+
     /// The order-independent state key for `w` (`AnalyzerConfig::merge_equivalent`'s fold key), with each rule's count saturated at its `max_apps` -- readers compare `count >= max_apps` (and, for affix rules, `count >= FIELDWORKS_MAX_APPLICATIONS` when `max_apps` exceeds it), so counts above `max_apps` are behaviorally identical (C# does not saturate, `AnalysisStateKey.cs:14-34` -- deliberate divergence).
     fn state_key(&self, w: &Word) -> AnalysisStateKey {
-        crate::analysis_state_key::key_of(w, &|id| self.max_apps(id))
+        crate::analysis_state_key::key_of_with_cooc(
+            w,
+            &|id| self.max_apps(id),
+            self.cooc_allomorph_index(),
+        )
     }
 
     fn max_apps(&self, id: MRuleId) -> u32 {
@@ -892,9 +902,12 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                         let keyed_syn_fs = alt_keys
                             .get(&at)
                             .map_or(words.syn_fs(at), |seen| &seen.canonical_syn_fs);
-                        state_key.matches_fields(&words.key_fields(at), keyed_syn_fs, &|id| {
-                            self.max_apps(id)
-                        })
+                        state_key.matches_fields_with_cooc(
+                            &words.key_fields(at),
+                            keyed_syn_fs,
+                            &|id| self.max_apps(id),
+                            self.cooc_allomorph_index(),
+                        )
                     });
                     let canonical = state_canonical.or_else(|| words.position(&dedup_key));
                     if let (true, Some(idx)) = (census, canonical) {

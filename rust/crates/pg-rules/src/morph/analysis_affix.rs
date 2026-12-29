@@ -881,8 +881,7 @@ pub(super) fn match_affix_cached<const COLLECT_STATS: bool>(
     let active_recorder = recorder.filter(|_| !saturated);
     let observed = active_recorder.is_some() || mstats.is_some();
     let ex = cache
-        .facts()
-        .exclude_anywhere()
+        .exclude_anywhere_for(word.stratum)
         .filter(|e| e.any_allomorph_violated(g, &word.trail, rule));
     let run = match consult(
         graph,

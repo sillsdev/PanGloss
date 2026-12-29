@@ -425,14 +425,24 @@ impl RuleCache {
         self.allo_req_syn_prune && self.facts.rule_requires_right_seg(mrid)
     }
 
+    /// Returns the `Exclude + Anywhere` index for analysis on `stratum`, or `None` when a family below can wipe affixes via blocking.
+    pub(crate) fn exclude_anywhere_for(
+        &self,
+        stratum: pg_grammar_model::model::StratumId,
+    ) -> Option<&crate::exclude_anywhere::ExcludeAnywhereIndex> {
+        (!self.facts.family_below(stratum))
+            .then(|| self.facts.exclude_anywhere())
+            .flatten()
+    }
+
     pub(crate) fn exclude_anywhere_rule_exclusion(
         &self,
         g: &Grammar,
+        stratum: pg_grammar_model::model::StratumId,
         trail: &crate::trail::Trail,
         rule: &pg_grammar_model::model::AffixProcessRuleDef,
     ) -> Option<Option<AllomorphId>> {
-        self.facts
-            .exclude_anywhere()
+        self.exclude_anywhere_for(stratum)
             .and_then(|ex| ex.rule_exclusion(g, trail, rule))
     }
 
