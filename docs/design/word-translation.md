@@ -38,7 +38,15 @@ Each inflectional piece fills typed slots: who, whom, number, tense, aspect, moo
 2. the standard id that FieldWorks keeps on a feature value (`CatalogSourceId`), set when the feature comes from its built-in catalog;
 3. a shipped list of standard gloss labels (`PST`, `3PL`, `NEG`).
 
-**The label file** is a small versioned document (`pangloss.translation-labels`): label to slot value, the affix pairs of ADR 0034, and an English form where the usual one is wrong for this project. It is given at compile time, checked then, and stored in the lexicon catalog. It is for labels that no standard covers. A project that uses FieldWorks' catalog features needs none.
+**The label file** (#1868, not built yet) is a small versioned document (`pangloss.translation-labels`): label to slot value, the affix pairs of ADR 0034, and an English form where the usual one is wrong for this project. It is given at compile time, checked then, and stored in the lexicon catalog. It is for labels that no standard covers. A project that uses FieldWorks' catalog features needs none. Its rules, with invented labels:
+
+- A row says what it names: a part of a label or a whole label. A row for a project's feature value may follow in the same file.
+- The file states the separators. With `.` as one, `ZOR.PLU` is the parts `ZOR` and `PLU`.
+- Without a separator, a label is cut only where the file's parts cover it in exactly one way, and never inside a run of letters that the file does not name. `ZORPLU` is `ZOR` and `PLU` when the file names both and no other cut covers it; `ZORQ` is not `ZOR` and something.
+- It is unknown when two ways cover it, when a part is left over, or when two parts give one slot different values.
+- A row for a whole label wins over its parts.
+- A noun-class number is "he", "she", "it" or "they" only as far as the file says so for that class.
+- The answer names the words that stay literal because of an unknown label, and lists those labels with their counts.
 
 A piece that no source knows is **named in the result and never printed**, and the reading is uncertain. Two pieces that fill one slot with different values are a tie.
 
@@ -124,7 +132,7 @@ All new data goes inside `CatalogLexicon` and `CatalogEntry`: per entry its comp
 | Measure | Target |
 |---|---|
 | Option off | output bytes, work steps and loaded memory as before, except for the new catalog fields |
-| Option on, time | under 5% of the parse time over a word list |
+| Option on, time | measured, no target: +4 to +13 % of parse time over 2,000 words (runs on a busy machine); nothing with the option off |
 | Wasm | under 30 KB more, compressed, for the whole feature; measured in every slice. Whatever comes later (English word forms, names) must not add to the wasm without its own measured figure |
 | Memory | index size and peak reported for the largest project |
 
