@@ -3,9 +3,10 @@
 use super::alt_index::{dedup_alternative, AltKeys};
 use super::slot_trie::{fired_of, SlotTrie, TrieWalk};
 use crate::analysis_state_key::AnalysisStateKey;
-use crate::cache::RuleCache;
+use crate::cache::{owning_table_for_morpheme, RuleCache};
 use crate::canonical::Canonicals;
 use crate::cascade::Cascade;
+use crate::morph::dispatch_shape::{DispatchShape, Dispatched};
 use crate::observations::Decision;
 use crate::required_slots::{RequiredSlotLookahead, RequiredSlotMaterial};
 use crate::shared_values::SharedValues;
@@ -21,7 +22,8 @@ use crate::word::Word;
 use crate::word_set::{fold_hash, PositionIndex};
 use crate::{metathesis, morph, rewrite};
 use pg_grammar_model::model::{
-    Grammar, MRuleId, MorphRuleDef, MorphRuleOrder, SlotDef, StratumId, TemplateId,
+    AffixProcessRuleDef, Grammar, MRuleId, MorphRuleDef, MorphRuleOrder, SlotDef, StratumId,
+    TableId, TemplateId,
 };
 use rustc_hash::FxHashMap as HashMap;
 use std::cell::Cell;
@@ -40,6 +42,21 @@ use final_template_policy::analysis_state_after_mrule;
 
 /// The most `HCLoader` lets an affix rule apply in one word.
 const FIELDWORKS_MAX_APPLICATIONS: u32 = 10;
+
+/// How one rule dispatch goes on.
+enum Attempt<'d> {
+    /// The general entry point decides everything.
+    Full,
+    /// An affix the syntactic gates turned down: charged as an attempt, with no output.
+    NotAdmitted,
+    /// An affix through the gates with some allomorph that fits the shape's edges.
+    Admitted {
+        affix: &'d AffixProcessRuleDef,
+        cache: &'d RuleCache,
+        new_syn: pg_featstruct::FeatureStruct,
+        dispatched: Dispatched<'d>,
+    },
+}
 
 /// Where `apply_mrules`/`apply_templates` push each produced word instead of returning an owned `Vec<Word>` for the caller to concatenate -- the fix for the multiplicative re-flattening `docs/research/live-frontier-memory-bound.md` measured (`push` is the stratum's own dedup fold; `remaining`, when set, is `AnalyzerConfig::max_unapplications`'s live budget).
 struct WordSink<'x> {
@@ -194,18 +211,15 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         self.budget.tick()
     }
 
-    fn edge_candidates<'a>(
-        &'a self,
-        w: &Word,
-        mut rules: impl Iterator<Item = MRuleId>,
-    ) -> Option<crate::morph::edge_index::EdgeCandidates<'a>> {
+    /// What the rules dispatched on `w`'s shape share, or `None` for a tree trace, which attempts every rule in full.
+    fn dispatch_shape<'a>(&'a self, w: &Word) -> Option<DispatchShape<'a>> {
         if self.trace_mode.is_tree() || self.over_budget() {
             return None;
         }
-        let candidates = self
-            .cache?
-            .edge_candidates(self.g, self.stratum.table, &w.shape)?;
-        rules.any(|id| candidates.rejects(id)).then_some(candidates)
+        let rows = self
+            .cache
+            .and_then(|c| c.edge_candidates(self.g, self.stratum.table, &w.shape));
+        Some(DispatchShape::new(rows))
     }
 
     /// Unapply a single morphological rule and record the bookkeeping on every output; `morph::analyze` stays semantics-pure.
@@ -214,10 +228,10 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         id: MRuleId,
         w: &Word,
         role: RuleInvocationRole,
-        candidates: Option<&crate::morph::edge_index::EdgeCandidates<'_>>,
+        dispatch: Option<&DispatchShape<'_>>,
     ) -> Vec<Word> {
         if !crate::branch_census::enabled() {
-            return self.apply_one_mrule_uncounted(id, w, role, candidates);
+            return self.apply_one_mrule_uncounted(id, w, role, dispatch);
         }
         let parent = crate::branch_census::node(w);
         let may_compound = (w.non_heads().len() as u32 + 1) < self.cfg.max_stem_count
@@ -233,7 +247,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         }
         let work0 = self.budget.work_steps();
         let t0 = web_time::Instant::now();
-        let outs = self.apply_one_mrule_uncounted(id, w, role, candidates);
+        let outs = self.apply_one_mrule_uncounted(id, w, role, dispatch);
         crate::branch_census::charge_analysis(
             parent,
             (self.budget.work_steps() - work0) as u64,
@@ -250,7 +264,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         id: MRuleId,
         w: &Word,
         role: RuleInvocationRole,
-        candidates: Option<&crate::morph::edge_index::EdgeCandidates<'_>>,
+        dispatch: Option<&DispatchShape<'_>>,
     ) -> Vec<Word> {
         // Checked before the budget tick: a rejected-by-gate rule was never attempted.
         if !self.rule_admitted(RuleRef::MRule(id)) {
@@ -282,35 +296,6 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 }
             }
         }
-        if let (Some(candidates), MorphRuleDef::AffixProcess(affix)) = (candidates, rule) {
-            let syn_admitted = morph::ana_syn_gate(
-                self.g,
-                affix.required_syn_fs,
-                affix.out_syn_fs,
-                w,
-                self.stats.map(|stats| crate::stats::MRuleStatsCtx {
-                    stats,
-                    stratum: self.stratum_id,
-                    id,
-                    direction: crate::stats::Direction::Analysis,
-                }),
-            );
-            if syn_admitted && candidates.rejects(id) {
-                if candidates.charge_needed() {
-                    let _owner = self.stats.map(|stats| {
-                        stats.time_enter(
-                            crate::stats::ObjectKind::MorphRule,
-                            self.stratum_id,
-                            id.0,
-                            crate::stats::ALLOMORPH_NONE,
-                            crate::stats::Direction::Analysis,
-                        )
-                    });
-                    pg_fst::work::consume();
-                }
-                return Vec::new();
-            }
-        }
         let _obj_time = self.stats.map(|stats| {
             stats.time_enter(
                 crate::stats::ObjectKind::MorphRule,
@@ -320,10 +305,6 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 crate::stats::Direction::Analysis,
             )
         });
-        if !self.tick() {
-            self.cut(w);
-            return Vec::new();
-        }
         // `morph`'s allomorph loops record attempts/work/outputs themselves now; see `crate::stats::MRuleStatsCtx`.
         let mstats = self.stats.map(|stats| crate::stats::MRuleStatsCtx {
             stats,
@@ -331,6 +312,21 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             id,
             direction: crate::stats::Direction::Analysis,
         });
+        let attempt = match (dispatch, self.cache, rule) {
+            (Some(shape), Some(cache), MorphRuleDef::AffixProcess(affix))
+                if cache.edge_prefilter() && cache.edge_index_enabled() =>
+            {
+                match self.dispatch_affix(id, affix, w, shape, cache, mstats) {
+                    Some(attempt) => attempt,
+                    None => return Vec::new(),
+                }
+            }
+            _ => Attempt::Full,
+        };
+        if !self.tick() {
+            self.cut(w);
+            return Vec::new();
+        }
         // Threaded into `morph::ana_compound` rather than post-filtering: root-allomorph resolution must join `ana_compound_subrule`'s own per-subrule dedup scope.
         let node_parent = w.trace.unwrap_or(self.parent);
         let selected = self
@@ -341,46 +337,71 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             Some(selected) => Some(selected),
             None => self.non_head_root_filter,
         };
-        let mut outs = match (rule, root_filter) {
-            (MorphRuleDef::Compounding(_), Some(filter)) => match self.cache {
-                Some(cache) => morph::analyze_cached_with_root_filter_traced(
-                    self.g,
-                    id,
-                    w,
-                    rule,
-                    cache,
-                    filter,
-                    mstats,
-                    self.trace,
-                    node_parent,
-                    self.cfg.prune_disagreeing_copies,
-                    Some(self.budget.shape_graph()),
-                ),
-                None => morph::analyze_with_root_filter_stats(
-                    self.g,
-                    w,
-                    rule,
-                    filter,
-                    mstats,
-                    self.cfg.prune_disagreeing_copies,
-                ),
-            },
-            _ => match self.cache {
-                Some(cache) => morph::analyze_cached_traced(
-                    self.g,
-                    id,
-                    w,
-                    rule,
-                    cache,
-                    mstats,
-                    self.trace,
-                    node_parent,
-                    self.cfg.prune_disagreeing_copies,
-                    Some(self.budget.shape_graph()),
-                ),
-                None => {
-                    morph::analyze_stats(self.g, w, rule, mstats, self.cfg.prune_disagreeing_copies)
-                }
+        let mut outs = match attempt {
+            Attempt::NotAdmitted => Vec::new(),
+            Attempt::Admitted {
+                affix,
+                cache,
+                new_syn,
+                dispatched,
+            } => morph::analyze_admitted_affix(
+                self.g,
+                id,
+                w,
+                affix,
+                cache,
+                mstats,
+                self.cfg.prune_disagreeing_copies,
+                self.trace_mode.recorder(),
+                Some(self.budget.shape_graph()),
+                new_syn,
+                dispatched,
+            ),
+            Attempt::Full => match (rule, root_filter) {
+                (MorphRuleDef::Compounding(_), Some(filter)) => match self.cache {
+                    Some(cache) => morph::analyze_cached_with_root_filter_traced(
+                        self.g,
+                        id,
+                        w,
+                        rule,
+                        cache,
+                        filter,
+                        mstats,
+                        self.trace,
+                        node_parent,
+                        self.cfg.prune_disagreeing_copies,
+                        Some(self.budget.shape_graph()),
+                    ),
+                    None => morph::analyze_with_root_filter_stats(
+                        self.g,
+                        w,
+                        rule,
+                        filter,
+                        mstats,
+                        self.cfg.prune_disagreeing_copies,
+                    ),
+                },
+                _ => match self.cache {
+                    Some(cache) => morph::analyze_cached_traced(
+                        self.g,
+                        id,
+                        w,
+                        rule,
+                        cache,
+                        mstats,
+                        self.trace,
+                        node_parent,
+                        self.cfg.prune_disagreeing_copies,
+                        Some(self.budget.shape_graph()),
+                    ),
+                    None => morph::analyze_stats(
+                        self.g,
+                        w,
+                        rule,
+                        mstats,
+                        self.cfg.prune_disagreeing_copies,
+                    ),
+                },
             },
         };
         drop(_obj_time);
@@ -443,30 +464,72 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         outs
     }
 
+    /// Decides an affix rule for `w` before its attempt is charged: the edge index, then the syntactic gates, then the allomorph edges. `None` is a refusal, charged and reported here.
+    fn dispatch_affix<'d>(
+        &self,
+        id: MRuleId,
+        affix: &'d AffixProcessRuleDef,
+        w: &Word,
+        shape: &'d DispatchShape<'d>,
+        cache: &'d RuleCache,
+        mstats: Option<crate::stats::MRuleStatsCtx>,
+    ) -> Option<Attempt<'d>> {
+        let gate =
+            |stats| morph::ana_syn_gate(self.g, affix.required_syn_fs, affix.out_syn_fs, w, stats);
+        if shape.index_rejects(id) && gate(None) {
+            // Recorded only for a refusal; `admit_affix` records the check of every other rule.
+            if mstats.is_some() {
+                gate(mstats);
+            }
+            self.charge_refusal(shape, w);
+            return None;
+        }
+        let Some(new_syn) = morph::admit_affix(self.g, id, w, affix, cache, mstats) else {
+            return Some(Attempt::NotAdmitted);
+        };
+        let (first_fit, built) = shape.first_fit(self.g, cache, affix, &w.shape);
+        if let (true, Some(stats)) = (built, mstats) {
+            stats.record_segs_of_build();
+        }
+        let Some(first_fit) = first_fit else {
+            self.charge_refusal(shape, w);
+            // What the full attempt would have reported for each allomorph.
+            if let Some(recorder) = self.trace_mode.recorder() {
+                let table = owning_table_for_morpheme(self.g, affix.morpheme).unwrap_or(TableId(0));
+                for allo in &affix.allomorphs {
+                    if cache.allomorph(allo.id).ana_lhs.is_some() {
+                        morph::report_pattern_no_match(recorder, w, allo.id, table);
+                    }
+                }
+            }
+            return None;
+        };
+        Some(Attempt::Admitted {
+            affix,
+            cache,
+            new_syn,
+            dispatched: Dispatched { shape, first_fit },
+        })
+    }
+
+    /// The refusals of one dispatch set share one charged step.
+    fn charge_refusal(&self, shape: &DispatchShape<'_>, w: &Word) {
+        if shape.charge_needed() && !pg_fst::work::consume() {
+            self.cut(w);
+        }
+    }
+
     /// The mrule cascade over the reversed rule list: permutation for `Linear`, combination for `Unordered`, deduped by full word key.
     fn run_mrule_cascade(&self, input: &Word) -> crate::cascade::CascadeOutput<Word> {
-        let prepare = |w: &Word, start: usize, applied: Option<&[bool]>| {
-            self.edge_candidates(
+        let prepare = |w: &Word, _: usize, _: Option<&[bool]>| self.dispatch_shape(w);
+        let apply_rule = |i: usize, w: &Word, dispatch: &Option<DispatchShape<'_>>| {
+            self.apply_one_mrule(
+                self.reversed_mrules[i],
                 w,
-                self.reversed_mrules
-                    .iter()
-                    .enumerate()
-                    .skip(start)
-                    .filter(|(i, _)| applied.is_none_or(|a| !a[*i]))
-                    .map(|(_, &id)| id),
+                RuleInvocationRole::Ordinary,
+                dispatch.as_ref(),
             )
         };
-        let apply_rule =
-            |i: usize,
-             w: &Word,
-             candidates: &Option<crate::morph::edge_index::EdgeCandidates<'_>>| {
-                self.apply_one_mrule(
-                    self.reversed_mrules[i],
-                    w,
-                    RuleInvocationRole::Ordinary,
-                    candidates.as_ref(),
-                )
-            };
         let key = |w: &Word| w.dedup_key();
         let casc = Cascade::new(true, usize::MAX)
             .with_rule_work_owner(

@@ -436,13 +436,13 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
                 rules.len() as u64,
             );
         }
-        let candidates = self.edge_candidates(in_word, rules.iter().copied());
+        let dispatch = self.dispatch_shape(in_word);
         for &rid in &rules {
             for w in self.apply_one_mrule(
                 rid,
                 in_word,
                 RuleInvocationRole::TemplateSlot,
-                candidates.as_ref(),
+                dispatch.as_ref(),
             ) {
                 let key = w.dedup_key();
                 match seen.find(&key, |at| &out[at].0) {

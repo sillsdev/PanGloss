@@ -25,18 +25,22 @@
 
 use pg_featstruct::FeatureStruct;
 use pg_grammar_model::model::{
-    AllomorphId, AllomorphOwner, Grammar, LexEntryId, MRuleId, MorphRuleDef,
+    AffixProcessRuleDef, AllomorphId, AllomorphOwner, Grammar, LexEntryId, MRuleId, MorphRuleDef,
+    TableId,
 };
 
-use self::analysis_affix::{ana_affix, ana_affix_cached, ana_affix_cached_traced};
+use self::analysis_affix::{
+    admit_affix_cached, ana_affix, ana_affix_cached, ana_affix_cached_traced, match_affix_cached,
+};
 use self::analysis_compound::{ana_compound, ana_compound_cached, ana_compound_cached_traced};
 use self::analysis_realizational::{
     ana_realizational, ana_realizational_cached, ana_realizational_cached_traced,
 };
+use self::dispatch_shape::Dispatched;
 use self::synthesis_affix::{synth_affix, synth_affix_cached};
 use self::synthesis_compound::{synth_compound, synth_compound_cached};
 use self::synthesis_realizational::{synth_realizational, synth_realizational_cached};
-use crate::observations::MprGateOwner;
+use crate::observations::{Decision, MprGateOwner, Recorder};
 use crate::shape_graph::ShapeGraph;
 use crate::stats::{MRuleStatsCtx, ObjectKind};
 use crate::stratum::{FinalTemplateSynthesisPolicy, NonHeadRootFilter, RuleInvocationRole};
@@ -52,6 +56,7 @@ mod analysis_non_head;
 mod analysis_realizational;
 pub(crate) mod analysis_syntactic;
 pub mod compound_head_gate;
+pub(crate) mod dispatch_shape;
 pub(crate) mod edge_index;
 mod edge_prefilter;
 #[cfg(test)]
@@ -459,6 +464,71 @@ pub(crate) fn analyze_cached(
         prune_disagreeing_copies,
         graph,
         false,
+    )
+}
+
+/// Tells `recorder` that `allomorph` of an analysed affix matched nothing in `word`.
+pub(crate) fn report_pattern_no_match(
+    recorder: &dyn Recorder,
+    word: &Word,
+    allomorph: AllomorphId,
+    table: TableId,
+) {
+    recorder.record_at(
+        word,
+        Decision::MorphPatternNoMatch {
+            allomorph,
+            table,
+            analysis: true,
+        },
+    );
+}
+
+/// The syntactic gates of a cached affix analysis; see [`admit_affix_cached`].
+pub(crate) fn admit_affix(
+    g: &Grammar,
+    mrid: MRuleId,
+    word: &Word,
+    rule: &AffixProcessRuleDef,
+    cache: &crate::cache::RuleCache,
+    mstats: Option<MRuleStatsCtx>,
+) -> Option<FeatureStruct> {
+    with_mrule_stats!(
+        mstats,
+        admit_affix_cached(g, mrid, word, rule, cache, mstats, false)
+    )
+}
+
+/// The rest of [`analyze_cached`] for an affix rule [`admit_affix`] let through and the dispatcher tested at the edges.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn analyze_admitted_affix(
+    g: &Grammar,
+    mrid: MRuleId,
+    word: &Word,
+    rule: &AffixProcessRuleDef,
+    cache: &crate::cache::RuleCache,
+    mstats: Option<MRuleStatsCtx>,
+    prune_disagreeing_copies: bool,
+    recorder: Option<&dyn Recorder>,
+    graph: Option<&ShapeGraph>,
+    new_syn: FeatureStruct,
+    dispatched: Dispatched<'_>,
+) -> Vec<Word> {
+    with_mrule_stats!(
+        mstats,
+        match_affix_cached(
+            g,
+            mrid,
+            word,
+            rule,
+            cache,
+            mstats,
+            prune_disagreeing_copies,
+            recorder,
+            graph,
+            new_syn,
+            Some(dispatched)
+        )
     )
 }
 
