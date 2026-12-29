@@ -452,9 +452,10 @@ function Invoke-BaselineGrammar($g, [string]$dir, $words, $hcXml, $skipNote) {
     if ($machine.Count -eq 0 -or -not (Test-Path -LiteralPath $tsv)) { Add-Note $pgRow 'no word-by-word join: the baseline has no per-word file for this grammar or PanGloss wrote no TSV'; Write-Results; return }
     $j = Join-BaselineWords $machine $tsv
     $out = Join-Path $dir 'join.tsv'
-    $lines = @("index`tmachine_parses`tmachine_ms`tpangloss_status`tpangloss_parses`tpangloss_ms") + @($j.Rows | ForEach-Object { "$($_.Index)`t$($_.MachineParses)`t$($_.MachineMs)`t$($_.PanGlossStatus)`t$($_.PanGlossParses)`t$($_.PanGlossMs)" })
+    $lines = @("index`tmachine_status`tmachine_parses`tmachine_ms`tpangloss_status`tpangloss_parses`tpangloss_ms") + @($j.Rows | ForEach-Object { "$($_.Index)`t$($_.MachineStatus)`t$($_.MachineParses)`t$($_.MachineMs)`t$($_.PanGlossStatus)`t$($_.PanGlossParses)`t$($_.PanGlossMs)" })
     [IO.File]::WriteAllText($out, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
-    Add-Note $pgRow "join with the baseline ($($g.Name)/join.tsv): $($j.Compared) of $($j.Words) words finished by PanGloss; same parse count on $($j.Same), Machine more on $($j.MachineMore), PanGloss more on $($j.PanGlossMore)"
+    $machineSkip = if ($j.MachineUnfinished -or $j.MachineErrored) { " (Machine unfinished: $($j.MachineUnfinished), errored: $($j.MachineErrored))" } else { '' }
+    Add-Note $pgRow "join with the baseline ($($g.Name)/join.tsv): $($j.Compared) of $($j.Words) words finished by both$machineSkip; same parse count on $($j.Same), Machine more on $($j.MachineMore), PanGloss more on $($j.PanGlossMore)"
     Write-Results
 }
 

@@ -1,5 +1,6 @@
 // HcRunner: parse a word list with the published HermitCrab NuGet and report wall time, words and GC.
 //   HcRunner <grammar.hc.xml> <words.txt> --cpus N --limit-ms MS --result <result.json> [--words-out <words.tsv>]
+// --words-out rows are word\tparses\tms\tstatus (ok, errored or unfinished); parses is "-" when status is not ok.
 // Natural parallel mode: the Morpher gets maxDegreeOfParallelism = N and N workers take words in file order, so the
 // words attempted are always a prefix of the list. HermitCrab has no per-word or per-run time limit: at --limit-ms the
 // runner stops taking words, writes its result and exits, abandoning words still in flight (counted as attempted, not
@@ -84,10 +85,12 @@ namespace HcRunner
             }
             long loadMs = wall.ElapsedMilliseconds;
 
+            const int StatusOk = 1, StatusErrored = 2; // status[i] defaults to 0 (unfinished)
             int next = -1, started = 0, finished = 0, errored = 0, withParse = 0;
             long parses = 0;
             var counts = new int[list.Length];
             var ms = new int[list.Length];
+            var status = new int[list.Length];
             bool stopped = false, oom = false, crashed = false;
             var parseClock = Stopwatch.StartNew();
             long deadline = Math.Max(0, limitMs - loadMs); // the limit covers the whole process, load included
@@ -132,6 +135,8 @@ namespace HcRunner
                         catch (OutOfMemoryException) { Volatile.Write(ref oom, true); Volatile.Write(ref stopped, true); return; }
                         catch (Exception)
                         {
+                            ms[i] = (int)sw.ElapsedMilliseconds;
+                            Volatile.Write(ref status[i], StatusErrored);
                             Interlocked.Increment(ref errored);
                             if (parseClock.ElapsedMilliseconds > deadline) { Volatile.Write(ref stopped, true); return; }
                             continue;
@@ -139,6 +144,7 @@ namespace HcRunner
                         if (parseClock.ElapsedMilliseconds > deadline) { Volatile.Write(ref stopped, true); return; }
                         counts[i] = n;
                         ms[i] = (int)sw.ElapsedMilliseconds;
+                        Volatile.Write(ref status[i], StatusOk);
                         Interlocked.Add(ref parses, n);
                         if (n > 0) Interlocked.Increment(ref withParse);
                         Interlocked.Increment(ref finished);
@@ -180,7 +186,14 @@ namespace HcRunner
             {
                 var sb = new StringBuilder();
                 int s = Volatile.Read(ref started);
-                for (int i = 0; i < Math.Min(s, list.Length); i++) sb.Append(list[i]).Append('\t').Append(counts[i]).Append('\t').Append(ms[i]).Append('\n');
+                for (int i = 0; i < Math.Min(s, list.Length); i++)
+                {
+                    int st = Volatile.Read(ref status[i]);
+                    string label = st == StatusOk ? "ok" : st == StatusErrored ? "errored" : "unfinished";
+                    sb.Append(list[i]).Append('\t');
+                    if (st == StatusOk) sb.Append(counts[i]); else sb.Append('-');
+                    sb.Append('\t').Append(ms[i]).Append('\t').Append(label).Append('\n');
+                }
                 File.WriteAllText(wordsOut, sb.ToString(), new UTF8Encoding(false));
             }
             int code = Volatile.Read(ref oom) ? 3 : Volatile.Read(ref crashed) ? 4 : 0;

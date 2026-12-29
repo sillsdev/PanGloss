@@ -47,11 +47,12 @@ foreach ($row in @($csv | Where-Object { $_.row -eq 'comparator' -and $_.engine 
         $rel = "$($row.version)/$name.tsv"
         $out = Join-Path $BaselineDir $rel
         New-Item -ItemType Directory -Force (Split-Path $out) | Out-Null
-        $body = [System.Text.StringBuilder]::new("index`tparses`tms`n")
+        $body = [System.Text.StringBuilder]::new("index`tparses`tms`tstatus`n")
         for ($i = 0; $i -lt $tsv.Count; $i++) {
-            $f = $tsv[$i].Split("`t")   # word, parses, ms: the word is dropped here
-            if ($f.Count -ne 3) { throw "${name}: hc-words.tsv line $($i + 1) does not have 3 fields" }
-            [void]$body.Append("$i`t$($f[1])`t$($f[2])`n")
+            $f = $tsv[$i].Split("`t")   # word, parses, ms, status: the word is dropped here
+            if ($f.Count -ne 4) { throw "${name}: hc-words.tsv line $($i + 1) does not have 4 fields (word, parses, ms, status)" }
+            if ($f[3] -notin 'ok', 'errored', 'unfinished') { throw "${name}: hc-words.tsv line $($i + 1) has unknown status '$($f[3])'" }
+            [void]$body.Append("$i`t$($f[1])`t$($f[2])`t$($f[3])`n")
         }
         [IO.File]::WriteAllText($out, $body.ToString(), $utf8)
     }

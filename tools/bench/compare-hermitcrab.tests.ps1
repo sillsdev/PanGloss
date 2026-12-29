@@ -220,6 +220,53 @@ exit 0
     Assert-True ($pg.note -match 'no word-by-word join') "expected no-join note, got: $($pg.note)"
 }
 
+Test-Case 'compare-hermitcrab -PanGlossOnly excludes unfinished and errored baseline words from the join summary' -LinuxOnly 'tests Linux stub binary end-to-end' {
+    $dir = New-TestTempDir 'join-status'
+    New-Item -ItemType Directory "$dir/bl", "$dir/out/tools/pangloss-v0.0.0" | Out-Null
+    Set-Content "$dir/g.xml" '<g/>'
+    Set-Content "$dir/w.txt" "aa`nbb`ncc`ndd"
+    $gHash = (Get-FileHash "$dir/g.xml" -Algorithm SHA256).Hash.ToLowerInvariant()
+    $wBytes = [Text.UTF8Encoding]::new($false).GetBytes("aa`nbb`ncc`ndd`n")
+    $wHash = ([BitConverter]::ToString([Security.Cryptography.SHA256]::HashData($wBytes)) -replace '-', '').ToLowerInvariant()
+    Set-Content "$dir/bl/m.tsv" "index`tparses`tms`tstatus`n0`t1`t5`tok`n1`t0`t2`tok`n2`t-`t0`tunfinished`n3`t-`t1`terrored"
+    $entry = @{
+        machineVersion = '3.9.8'; grammar = 'g'; grammarSha256 = $gHash; wordsSha256 = $wHash; wordsTotal = 4; wordsAttempted = 4
+        harness = 'h'; date = '2026-12-14'; file = 'm.tsv'
+        row = @{
+            grammar = 'g'; engine = 'HermitCrab'; version = '3.9.8'; row = 'comparator'; comparator = 'hermitcrab'; cpus = '1'
+            words_total = '4'; words_attempted = '4'; words_finished = '2'; words_errored = '1'; wall_ms = '500'; load_ms = '100'; parse_ms = '400'
+            exit_code = '0'; final = 'True'; stopped_at_limit = 'True'; avg_mb = '10'; peak_mb = '10'; hit_memory_cap = 'False'
+            gc_ms = '0'; parses = '1'; load_before = '0'; load_after = '0'; contested = 'False'; note = ''
+        }
+    }
+    ConvertTo-Json -Depth 6 @{ entries = @($entry) } | Set-Content "$dir/bl/baseline.json"
+    ConvertTo-Json @(@{ name = 'g'; project = 'g.xml'; words = 'w.txt'; comparator = 'hermitcrab' }) | Set-Content "$dir/list.json"
+    $stub = @"
+#!/usr/bin/env bash
+out=""
+while [ `$# -gt 0 ]; do
+  if [ "`$1" = "--out" ]; then out="`$2"; shift 2; else shift; fi
+done
+printf '0\taa\t1\tok\tx\n1\tbb\t1\tok\t-\n2\tcc\t1\tok\tx\n3\tdd\t1\tok\tx;y\n' > "`$out"
+printf 'LOADTIME\ttotal_ms=1\n' >&2
+exit 0
+"@
+    $stubPath = "$dir/out/tools/pangloss-v0.0.0/pangloss-linux-x64"
+    [IO.File]::WriteAllText($stubPath, ($stub -replace "`r`n", "`n"), [Text.UTF8Encoding]::new($false))
+    & chmod +x $stubPath
+
+    $script = Join-Path $PSScriptRoot 'compare-hermitcrab.ps1'
+    & pwsh -NoProfile -File $script -Grammars "$dir/list.json" -PanGlossOnly -Baseline "$dir/bl" `
+        -MachineVersion 3.9.8 -PanGlossVersion v0.0.0 -TimeLimit 1m -Cpus 1 -OutDir "$dir/out" -MaxForeignCores 99 -MaxLoad 99 | Out-Null
+    Assert-Equal 0 $LASTEXITCODE
+    $pg = @(Import-Csv "$dir/out/results.csv") | Where-Object { $_.engine -eq 'PanGloss' -and $_.row -eq 'matched' } | Select-Object -First 1
+    Assert-True ($pg.note -match '2 of 4 words finished by both \(Machine unfinished: 1, errored: 1\); same parse count on 2, Machine more on 0, PanGloss more on 0') $pg.note
+    $joinLines = @(Get-Content "$dir/out/g/join.tsv")
+    Assert-Equal "index`tmachine_status`tmachine_parses`tmachine_ms`tpangloss_status`tpangloss_parses`tpangloss_ms" $joinLines[0]
+    Assert-Equal "2`tunfinished`t`t0`tok`t1`t1" $joinLines[3]
+    Assert-Equal "3`terrored`t`t1`tok`t2`t1" $joinLines[4]
+}
+
 Test-Case 'Invoke-Measured reports the processor time of the process, not its wall time' -LinuxOnly 'uses python3 and /proc/self/stat' {
     $dir = New-TestTempDir 'cpu'
     foreach ($case in @{ code = 'import time; time.sleep(0.6)'; min = 0; max = 300 }, @{ code = "import time`nwhile time.process_time() < 0.8: pass"; min = 780; max = 1200 }) {

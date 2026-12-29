@@ -52,6 +52,73 @@ Test-Case 'the join compares parse counts by index and counts words only one eng
         Assert-Equal 'SKIPPED' $j.Rows[2].PanGlossStatus
     } finally { Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue }
 }
+Test-Case 'Read-BaselineWords preserves ok 0-parse words and marks unfinished and errored as null parses' {
+    $dir = New-TestTempDir 'status-read'
+    New-Item -ItemType Directory "$dir/3.9.8" | Out-Null
+    Set-Content "$dir/3.9.8/g.tsv" "index`tparses`tms`tstatus`n0`t2`t10`tok`n1`t0`t0`tok`n2`t-`t0`tunfinished`n3`t-`t5`terrored"
+    $e4 = [pscustomobject]@{ wordsAttempted = 4; file = '3.9.8/g.tsv' }
+    $rows = @(Read-BaselineWords $dir $e4)
+    Assert-Equal 4 $rows.Count
+    Assert-Equal 'ok' $rows[0].Status; Assert-Equal 2 $rows[0].Parses
+    Assert-Equal 'ok' $rows[1].Status; Assert-Equal 0 $rows[1].Parses
+    Assert-Equal 'unfinished' $rows[2].Status; Assert-True ($null -eq $rows[2].Parses)
+    Assert-Equal 'errored' $rows[3].Status; Assert-True ($null -eq $rows[3].Parses)
+    Set-Content "$dir/3.9.8/legacy.tsv" "index`tparses`tms`n0`t1`t7`n1`t0`t0"
+    $legacy = @(Read-BaselineWords $dir ([pscustomobject]@{ wordsAttempted = 2; file = '3.9.8/legacy.tsv' }))
+    Assert-Equal 'ok' $legacy[0].Status; Assert-Equal 1 $legacy[0].Parses
+    Assert-Equal 'ok' $legacy[1].Status; Assert-Equal 0 $legacy[1].Parses
+}
+Test-Case 'the join leaves unfinished and errored C# words out of parse comparisons and never counts them as 0' {
+    $dir = New-TestTempDir 'status-join'
+    $tsv = Join-Path $dir 'pg.tsv'
+    [IO.File]::WriteAllText($tsv, "0`ta`t1`tok`t-`n1`tb`t1`tok`tx|a`n2`tc`t1`tok`tx|a`n3`td`t1`tok`t-`n4`te`t1`tok`tx|a;x|b`n5`tf`t1`tSKIPPED`t-`n")
+    $machine = @(
+        [pscustomobject]@{ Index = 0; Parses = 0; Ms = 0; Status = 'ok' }
+        [pscustomobject]@{ Index = 1; Parses = 0; Ms = 3; Status = 'ok' }
+        [pscustomobject]@{ Index = 2; Parses = 2; Ms = 4; Status = 'ok' }
+        [pscustomobject]@{ Index = 3; Parses = 0; Ms = 0; Status = 'unfinished' }
+        [pscustomobject]@{ Index = 4; Parses = 0; Ms = 0; Status = 'errored' }
+        [pscustomobject]@{ Index = 5; Parses = $null; Ms = 0; Status = 'unfinished' }
+    )
+    $j = Join-BaselineWords $machine $tsv
+    Assert-Equal 6 $j.Words; Assert-Equal 3 $j.Compared
+    Assert-Equal 1 $j.Same; Assert-Equal 1 $j.MachineMore; Assert-Equal 1 $j.PanGlossMore
+    Assert-Equal 2 $j.MachineUnfinished; Assert-Equal 1 $j.MachineErrored
+    Assert-True ($null -eq $j.Rows[3].MachineParses); Assert-Equal 'unfinished' $j.Rows[3].MachineStatus
+    Assert-True ($null -eq $j.Rows[4].MachineParses); Assert-Equal 'errored' $j.Rows[4].MachineStatus
+}
+Test-Case 'Get-FreshRefusal handles 4-column hc-words.tsv with errored rows and rejects status mismatches' {
+    $dir = New-TestTempDir 'fresh-status'
+    New-Item -ItemType Directory "$dir/3.9.8" | Out-Null
+    Set-Content "$dir/3.9.8/g.tsv" "index`tparses`tms`tstatus`n0`t1`t5`tok`n1`t-`t0`terrored`n2`t0`t2`tok"
+    $e = [pscustomobject]@{ wordsTotal = 3; wordsAttempted = 3; file = '3.9.8/g.tsv'; row = [pscustomobject]@{ words_finished = '2' } }
+    $row = @{ stopped_at_limit = $false; hit_memory_cap = $false; final = $true; words_attempted = 3; words_finished = 2 }
+    Set-Content "$dir/hc.tsv" "aa`t1`t9`tok`nbb`t-`t1`terrored`ncc`t0`t3`tok"
+    Assert-Equal '' (Get-FreshRefusal $e $dir $row "$dir/hc.tsv")
+    Set-Content "$dir/hc.tsv" "aa`t1`t9`tok`nbb`t0`t1`tok`ncc`t-`t3`terrored"
+    Assert-True ((Get-FreshRefusal $e $dir $row "$dir/hc.tsv") -match 'other parse counts than the stored one on 2')
+}
+Test-Case 'export-baseline writes 4-column status rows and refuses 3-column or unknown status files' {
+    $dir = New-TestTempDir 'export-status'
+    New-Item -ItemType Directory "$dir/run/g", "$dir/bl" | Out-Null
+    Set-Content "$dir/g.xml" '<g/>'
+    Set-Content "$dir/run/g/words.txt" "aa`nbb`ncc"
+    @{ hermitcrab_version = '3.9.8' } | ConvertTo-Json | Set-Content "$dir/run/g/hc-result.json"
+    $header = 'grammar,engine,version,row,comparator,cpus,words_total,words_attempted,words_finished,words_errored,wall_ms,load_ms,parse_ms,exit_code,final,stopped_at_limit,avg_mb,peak_mb,hit_memory_cap,gc_ms,parses,load_before,load_after,contested,cpu_ms,words_gave_up,runs,parse_spread,refused,note'
+    Set-Content "$dir/run/results.csv" "$header`ng,HermitCrab,3.9.8,comparator,hermitcrab,1,3,3,1,1,10,1,9,0,True,True,1,1,False,0,1,0,0,False,0,0,,,,"
+    ConvertTo-Json @(@{ name = 'g'; project = "$dir/g.xml"; words = "$dir/run/g/words.txt" }) | Set-Content "$dir/grammars.json"
+    $exporter = Join-Path $PSScriptRoot 'export-baseline.ps1'
+    Set-Content "$dir/run/g/hc-words.tsv" "aa`t1`t2`tok`nbb`t-`t0`tunfinished`ncc`t-`t4`terrored"
+    & $exporter -RunDir "$dir/run" -Grammars "$dir/grammars.json" -Date 2026-12-29 -Harness test -BaselineDir "$dir/bl" | Out-Null
+    $b = Read-Baseline "$dir/bl"
+    $rows = @(Read-BaselineWords "$dir/bl" (Find-BaselineEntry $b '3.9.8' 'g'))
+    Assert-Equal 'ok,unfinished,errored' (($rows | ForEach-Object Status) -join ',')
+    Assert-Equal 1 $rows[0].Parses; Assert-True ($null -eq $rows[1].Parses); Assert-True ($null -eq $rows[2].Parses)
+    Set-Content "$dir/run/g/hc-words.tsv" "aa`t1`t2`nbb`t0`t0`ncc`t0`t4"
+    Assert-True ((Get-Failure { & $exporter -RunDir "$dir/run" -Grammars "$dir/grammars.json" -Date 2026-12-29 -Harness test -BaselineDir "$dir/bl" }) -match '4 fields')
+    Set-Content "$dir/run/g/hc-words.tsv" "aa`t1`t2`tok`nbb`t-`t0`tbogus`ncc`t-`t4`terrored"
+    Assert-True ((Get-Failure { & $exporter -RunDir "$dir/run" -Grammars "$dir/grammars.json" -Date 2026-12-29 -Harness test -BaselineDir "$dir/bl" }) -match "unknown status 'bogus'")
+}
 Test-Case 'a fresh Machine row stands for the stored one only with the whole list and the same parse counts' {
     $dir = New-TestTempDir 'fresh'
     New-Item -ItemType Directory "$dir/3.9.8" | Out-Null
