@@ -14,8 +14,9 @@ path = "tests/harnesses/all.rs"
 # `compile::test_support` holds `assert_grammars_equal`, a field-for-field `Grammar` comparison, and the
 # `compile_grammar` / `compile_output` helpers tests use; none has construction authority, unlike pg-foma's
 # `candidate_filter::test_support` (which can build a filter that deletes candidates). Feature-gated so no
-# production build carries test-only code.
-test-support = []
+# production build carries test-only code. Turning on `pg-translate/schema` here keeps every `-p` test build
+# of a crate that uses `pg-grammar` on the same features as the full test build (`test-features.tests.ps1`).
+test-support = ["pg-translate/schema"]
 
 [dependencies]
 pg-grammar-model.workspace = true
