@@ -40,12 +40,16 @@ Each inflectional piece fills typed slots: who, whom, number, tense, aspect, moo
 
 **The label file** (#1868, not built yet) is a small versioned document (`pangloss.translation-labels`): label to slot value, the affix pairs of ADR 0034, and an English form where the usual one is wrong for this project. It is given at compile time, checked then, and stored in the lexicon catalog. It is for labels that no standard covers. A project that uses FieldWorks' catalog features needs none. Its rules, with invented labels:
 
-- A row says what it names: a part of a label or a whole label. A row for a project's feature value may follow in the same file.
+- A row says what it names: a part of a label or a whole label. A row for a project's feature value may follow in the same file. A whole-label row says all that the label means.
+- A row may hold only together with another part of the **same** label, or only for an affix before, or after, the stem. No condition is more general than these.
 - The file states the separators. With `.` as one, `ZOR.PLU` is the parts `ZOR` and `PLU`.
+- The shipped labels count as parts too. There is no cut between two digits.
 - Without a separator, a label is cut only where the file's parts cover it in exactly one way, and never inside a run of letters that the file does not name. `ZORPLU` is `ZOR` and `PLU` when the file names both and no other cut covers it; `ZORQ` is not `ZOR` and something.
-- It is unknown when two ways cover it, when a part is left over, or when two parts give one slot different values.
+- It is unknown when two ways of cutting cover it, when a part is left over, or when two parts give one slot different values.
+- A label that the file gives more than one meaning gives one reading per meaning, in the order of the file, and the answer marks that the label was ambiguous. The limit per analysis holds, and `dropped` says what fell away.
 - A row for a whole label wins over its parts.
 - A noun-class number is "he", "she", "it" or "they" only as far as the file says so for that class.
+- What has no wording stays literal, with `notSaid`.
 - The answer names the words that stay literal because of an unknown label, and lists those labels with their counts.
 
 A piece that no source knows is **named in the result and never printed**, and the reading is uncertain. Two pieces that fill one slot with different values are a tie.
