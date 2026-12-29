@@ -47,6 +47,8 @@ pub struct AnalysisStateKey {
     morph_history: Vec<MorphHistoryKey>,
     /// Final-template interleaving state.
     state: FinalTemplateState,
+    /// Sorted trail allomorphs mentioned by `Exclude + Anywhere` allomorph rules.
+    cooc_allomorphs: Vec<AllomorphId>,
 }
 
 impl AnalysisStateKey {
@@ -71,7 +73,14 @@ impl AnalysisStateKey {
             rule_counts,
             morph_history,
             state,
+            cooc_allomorphs: Vec::new(),
         }
+    }
+
+    /// Attach sorted trail allomorphs relevant to `Exclude + Anywhere` pruning.
+    pub(crate) fn with_cooc_allomorphs(mut self, cooc_allomorphs: Vec<AllomorphId>) -> Self {
+        self.cooc_allomorphs = cooc_allomorphs;
+        self
     }
 
     /// Whether this is the key [`key_of`] gives for `w` taken with syntactic feature structure `syntactic_fs`, decided from the word's own fields without building its key. The stratum's visited set holds positions of canonical words and compares through this, so it keeps no second copy of a canonical's shape, counts and morph history. `syntactic_fs` is passed apart because a stored canonical's own is widened after its key was taken.
@@ -91,6 +100,17 @@ impl AnalysisStateKey {
         syntactic_fs: &FeatureStruct,
         max_apps: &impl Fn(MRuleId) -> u32,
     ) -> bool {
+        self.matches_fields_with_cooc(fields, syntactic_fs, max_apps, None)
+    }
+
+    /// `matches_fields` including `Exclude + Anywhere`-relevant trail allomorphs when `cooc` is `Some`.
+    pub(crate) fn matches_fields_with_cooc(
+        &self,
+        fields: &crate::word::key::KeyFields<'_>,
+        syntactic_fs: &FeatureStruct,
+        max_apps: &impl Fn(MRuleId) -> u32,
+        cooc: Option<&crate::exclude_anywhere::ExcludeAnywhereIndex>,
+    ) -> bool {
         // The word may be stored as a difference: its shape, trail and template state are `fields`' own, and `w` holds the rest.
         let w = fields.rest;
         // Every field is named, so a new key field fails to compile here until it is compared.
@@ -103,6 +123,7 @@ impl AnalysisStateKey {
             rule_counts,
             morph_history,
             state,
+            cooc_allomorphs,
         } = self;
         *stratum == w.stratum
             && *state == fields.final_template_state
@@ -126,11 +147,60 @@ impl AnalysisStateKey {
                 .trail
                 .counted_rules()
                 .all(|rule| rule_counts.contains_key(&rule) || max_apps(rule) == 0)
+            && cooc_allomorphs_match(cooc_allomorphs, fields.trail, cooc)
     }
+}
+
+fn mentioned_cooc_allomorphs(
+    trail: &crate::trail::Trail,
+    cooc: Option<&crate::exclude_anywhere::ExcludeAnywhereIndex>,
+) -> Vec<AllomorphId> {
+    let Some(ex) = cooc.filter(|e| e.has_allomorph_rules()) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<AllomorphId> = trail
+        .slots_rev()
+        .filter_map(|(_, allo)| allo.filter(|&a| ex.mentions_allomorph(a)))
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+fn cooc_allomorphs_match(
+    keyed: &[AllomorphId],
+    trail: &crate::trail::Trail,
+    cooc: Option<&crate::exclude_anywhere::ExcludeAnywhereIndex>,
+) -> bool {
+    let Some(ex) = cooc.filter(|e| e.has_allomorph_rules()) else {
+        return keyed.is_empty();
+    };
+    if keyed.is_empty() {
+        return !trail
+            .slots_rev()
+            .any(|(_, allo)| allo.is_some_and(|a| ex.mentions_allomorph(a)));
+    }
+    let mut actual: Vec<AllomorphId> = trail
+        .slots_rev()
+        .filter_map(|(_, allo)| allo.filter(|&a| ex.mentions_allomorph(a)))
+        .collect();
+    if actual.len() != keyed.len() {
+        return false;
+    }
+    actual.sort_unstable();
+    actual == keyed
 }
 
 /// The state key of `w`, with each rule's count saturated at `max_apps` and a rule saturated to zero left out.
 pub fn key_of(w: &Word, max_apps: &impl Fn(MRuleId) -> u32) -> AnalysisStateKey {
+    key_of_with_cooc(w, max_apps, None)
+}
+
+/// `key_of` including `Exclude + Anywhere`-relevant trail allomorphs when `cooc` is `Some`.
+pub(crate) fn key_of_with_cooc(
+    w: &Word,
+    max_apps: &impl Fn(MRuleId) -> u32,
+    cooc: Option<&crate::exclude_anywhere::ExcludeAnywhereIndex>,
+) -> AnalysisStateKey {
     let morph_history = w
         .morphs
         .iter()
@@ -161,6 +231,7 @@ pub fn key_of(w: &Word, max_apps: &impl Fn(MRuleId) -> u32) -> AnalysisStateKey 
         w.flags.final_template_state,
         morph_history,
     )
+    .with_cooc_allomorphs(mentioned_cooc_allomorphs(&w.trail, cooc))
 }
 
 #[cfg(test)]

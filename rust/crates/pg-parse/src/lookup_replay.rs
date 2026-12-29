@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pg_grammar_model::model::{
     AffixProcessRuleDef, AllomorphId, AllomorphOwner, Grammar, MorphRuleDef, MprSet,
 };
-use pg_rules::grammar_facts::MprFacts;
+use pg_rules::exclude_anywhere::LookupExclusion;
+use pg_rules::grammar_facts::GrammarFacts;
 use pg_rules::observations::{Decision, Recorder};
 use pg_rules::stats::{mpr_check, mpr_check_observed, GateFeature, ObjectKind, StatsCollector};
 use pg_rules::word::Word;
@@ -32,15 +33,17 @@ impl LookupReplay {
     pub(crate) fn is_feasible(
         &self,
         g: &Grammar,
-        mpr: &MprFacts,
+        facts: &GrammarFacts,
         immutable_syn: &pg_rules::immutable_syn::ImmutableSyn,
         allo_req_syn_prune: bool,
         alt: &Word,
         stats: Option<&StatsCollector>,
         recorder: Option<&dyn Recorder>,
     ) -> bool {
+        let mpr = facts.mpr();
         let checks_syn = allo_req_syn_prune && immutable_syn.has_any_allo_req();
-        if !mpr.checks_mpr() && !checks_syn {
+        let checks_cooc = facts.has_exclude_anywhere_cooccurrence();
+        if !mpr.checks_mpr() && !checks_syn && !checks_cooc {
             return true;
         }
         let Some(root_id) = alt.root_allomorph else {
@@ -58,6 +61,52 @@ impl LookupReplay {
             return true;
         }
         let mut work = 0;
+        if let Some(ex) = facts.exclude_anywhere() {
+            work += 1;
+            if let Some(failure) = ex.lookup_violated(g, &alt.trail, root_id, entry.morpheme) {
+                self.work.fetch_add(work, Ordering::Relaxed);
+                let owner_allo = match failure {
+                    LookupExclusion::Allomorph(a) => Some(a),
+                    LookupExclusion::Morpheme(_, a) => a,
+                };
+                if alt.collect_partials() {
+                    let (kind, obj) = match owner_allo {
+                        Some(a) => match g.allomorph_owners.get(a.0 as usize) {
+                            Some(&AllomorphOwner::Affix(..)) => (
+                                pg_rules::partials::FailureKind::AffixGate,
+                                pg_rules::partials::RejectingObject::Allomorph(a),
+                            ),
+                            _ => (
+                                pg_rules::partials::FailureKind::RootGate,
+                                pg_rules::partials::RejectingObject::Allomorph(a),
+                            ),
+                        },
+                        None => (
+                            pg_rules::partials::FailureKind::AffixGate,
+                            pg_rules::partials::RejectingObject::Stratum(alt.stratum),
+                        ),
+                    };
+                    pg_rules::partials::record(kind, obj);
+                }
+                if let Some(recorder) = recorder {
+                    pg_rules::observations::record_terminal_or_cut(
+                        recorder,
+                        alt,
+                        Decision::ValidityRejected {
+                            stratum: alt.stratum,
+                            allomorph: owner_allo,
+                        },
+                    );
+                }
+                return false;
+            }
+        }
+        if !mpr.checks_mpr() && !checks_syn {
+            if work > 0 {
+                self.work.fetch_add(work, Ordering::Relaxed);
+            }
+            return true;
+        }
         let feasible = self.trail_is_feasible(
             g,
             mpr,
@@ -83,7 +132,7 @@ impl LookupReplay {
     fn trail_is_feasible(
         &self,
         g: &Grammar,
-        mpr: &MprFacts,
+        mpr: &pg_rules::grammar_facts::MprFacts,
         immutable_syn: &pg_rules::immutable_syn::ImmutableSyn,
         checks_syn: bool,
         alt: &Word,

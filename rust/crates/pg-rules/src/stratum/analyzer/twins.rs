@@ -229,7 +229,10 @@ pub(crate) struct Twins<'b> {
 
 impl<'b> Twins<'b> {
     /// The twin classes of `batch`; a class of one word is no class.
-    pub(super) fn of(batch: &[BatteryWord]) -> Option<Self> {
+    pub(super) fn of(
+        batch: &[BatteryWord],
+        cooc: Option<&crate::exclude_anywhere::ExcludeAnywhereIndex>,
+    ) -> Option<Self> {
         if batch.len() < 2 || disabled() {
             return None;
         }
@@ -241,11 +244,11 @@ impl<'b> Twins<'b> {
             let Some(delta) = word.as_delta() else {
                 continue;
             };
-            let candidates = by_hash.entry(delta.twin_hash()).or_default();
+            let candidates = by_hash.entry(delta.twin_hash_with_cooc(cooc)).or_default();
             let found = candidates.iter().copied().find(|&class| {
                 batch[classes[class].0]
                     .as_delta()
-                    .is_some_and(|first| delta.is_twin_of(first))
+                    .is_some_and(|first| delta.is_twin_of_with_cooc(first, cooc))
             });
             let class = found.unwrap_or_else(|| {
                 classes.push((at, 0));
@@ -363,11 +366,12 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
     }
 }
 
-/// How a free-rule cascade replays twins: the budget that holds its logs and whether an observer must see every event.
+/// How a free-rule cascade replays twins: the budget that holds its logs, whether an observer must see every event, and any allomorph `Exclude + Anywhere` index.
 #[derive(Clone, Copy)]
 pub(crate) struct CascadeTwins<'b> {
     pub budget: &'b WordBudget,
     pub observed: bool,
+    pub cooc: Option<&'b crate::exclude_anywhere::ExcludeAnywhereIndex>,
 }
 
 /// What to do about one twin class of a cascade group.
@@ -413,12 +417,16 @@ impl CascadeTwins<'_> {
         let mut of = vec![None; results.len()];
         for (at, delta) in deltas.iter().enumerate() {
             let Some(delta) = delta else { continue };
-            let hash = if planted() { 0 } else { delta.twin_hash() };
+            let hash = if planted() {
+                0
+            } else {
+                delta.twin_hash_with_cooc(self.cooc)
+            };
             let candidates = by_hash.entry(hash).or_default();
             let found = candidates.iter().copied().find(|&class| {
                 deltas[classes[class].0]
                     .as_ref()
-                    .is_some_and(|first| planted() || delta.is_twin_of(first))
+                    .is_some_and(|first| planted() || delta.is_twin_of_with_cooc(first, self.cooc))
             });
             let class = found.unwrap_or_else(|| {
                 classes.push((at, 0));

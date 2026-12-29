@@ -128,6 +128,43 @@ impl DeltaWord {
             && self.trail.same_rules(&other.trail)
     }
 
+    /// Twin hash that also distinguishes allomorphs mentioned by an `Exclude + Anywhere` allomorph rule.
+    pub(crate) fn twin_hash_with_cooc(
+        &self,
+        ex: Option<&crate::exclude_anywhere::ExcludeAnywhereIndex>,
+    ) -> u64 {
+        let Some(ex) = ex else {
+            return self.twin_hash();
+        };
+        use std::hash::{Hash, Hasher};
+        let mut state = rustc_hash::FxHasher::default();
+        self.shape.hash(&mut state);
+        self.syn_fs.hash(&mut state);
+        self.mrule_app_index.hash(&mut state);
+        self.final_template_state.hash(&mut state);
+        self.trail
+            .rules_hash_with_allomorph_filter(&mut state, |id| ex.mentions_allomorph(id));
+        state.finish()
+    }
+
+    /// Twin equality that also requires matching allomorphs wherever an `Exclude + Anywhere` allomorph rule names one.
+    pub(crate) fn is_twin_of_with_cooc(
+        &self,
+        other: &DeltaWord,
+        ex: Option<&crate::exclude_anywhere::ExcludeAnywhereIndex>,
+    ) -> bool {
+        let Some(ex) = ex else {
+            return self.is_twin_of(other);
+        };
+        self.mrule_app_index == other.mrule_app_index
+            && self.final_template_state == other.final_template_state
+            && self.shape == other.shape
+            && self.syn_fs == other.syn_fs
+            && self
+                .trail
+                .same_rules_with_allomorph_filter(&other.trail, |id| ex.mentions_allomorph(id))
+    }
+
     pub(crate) fn key_fields<'a>(&'a self, input: &'a Word) -> KeyFields<'a> {
         KeyFields {
             shape: &self.shape,

@@ -362,6 +362,57 @@ impl Trail {
         });
     }
 
+    /// Whether both trails hold the same rules in the same steps and agree on every allomorph matching `mentioned`.
+    pub(crate) fn same_rules_with_allomorph_filter(
+        &self,
+        other: &Trail,
+        mentioned: impl Fn(AllomorphId) -> bool,
+    ) -> bool {
+        SLAB.with(|slab| {
+            let slab = slab.borrow();
+            let (mut a, mut b) = (self.0, other.0);
+            while a != b {
+                if a == 0 || b == 0 {
+                    return false;
+                }
+                let (x, y) = (slab.get(a), slab.get(b));
+                if x.rule() != y.rule() || x.is_slot() != y.is_slot() {
+                    return false;
+                }
+                let ma = x.allomorph().filter(|&id| mentioned(id));
+                let mb = y.allomorph().filter(|&id| mentioned(id));
+                if ma != mb {
+                    return false;
+                }
+                a = x.parent;
+                b = y.parent;
+            }
+            true
+        })
+    }
+
+    /// A hash of the steps' rules and any allomorph matching `mentioned`, equal for trails `same_rules_with_allomorph_filter` calls equal.
+    pub(crate) fn rules_hash_with_allomorph_filter(
+        &self,
+        state: &mut impl Hasher,
+        mentioned: impl Fn(AllomorphId) -> bool,
+    ) {
+        SLAB.with(|slab| {
+            let slab = slab.borrow();
+            let mut node = self.0;
+            while node != 0 {
+                let step = slab.get(node);
+                (
+                    step.rule(),
+                    step.is_slot(),
+                    step.allomorph().filter(|&id| mentioned(id)),
+                )
+                    .hash(state);
+                node = step.parent;
+            }
+        });
+    }
+
     /// The steps added after `base`, oldest first as (rule, allomorph, is slot), or `None` when this trail does not extend `base`.
     pub(crate) fn steps_since(&self, base: &Trail) -> Option<Vec<TrailStep>> {
         SLAB.with(|slab| {
