@@ -88,7 +88,7 @@ jobs:
           key: fst
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
-          tool: nextest@0.9.100
+          tool: nextest@0.9.152
       - name: Say how to reproduce a failure
         run: |
           echo "commit:  $GITHUB_SHA"
