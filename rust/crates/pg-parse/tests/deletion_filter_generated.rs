@@ -52,13 +52,15 @@ pub(crate) struct Allomorph {
 }
 
 type Affix = Vec<Allomorph>;
+type Slot = (bool, Vec<Affix>);
+type Template = (bool, Vec<Slot>);
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Level {
     pub(crate) rules: Vec<Rule>,
     pub(crate) affixes: Vec<Affix>,
     /// Whether the template is final, and per slot whether it can stay empty.
-    pub(crate) template: Option<(bool, Vec<(bool, Vec<Affix>)>)>,
+    pub(crate) template: Option<Template>,
     /// `<` puts a compound's head last, `>` first.
     pub(crate) compounds: &'static str,
 }
@@ -571,7 +573,7 @@ pub(crate) fn toy(seed: u64, outside: Option<Outside>) -> Toy {
     // A word: perhaps two roots, then every affix that stands alone, in turn.
     let mut word = root;
     if !levels[0].compounds.is_empty() && d.chance(50) {
-        word += &d.pick(&roots.iter().map(String::as_str).collect::<Vec<_>>());
+        word += d.pick(&roots.iter().map(String::as_str).collect::<Vec<_>>());
     }
     let mut stems = Vec::new();
     for level in &levels {
@@ -609,7 +611,7 @@ pub(crate) fn toy(seed: u64, outside: Option<Outside>) -> Toy {
     Toy {
         levels,
         roots,
-        reapplications: u32::from(seed % 4 == 0),
+        reapplications: u32::from(seed.is_multiple_of(4)),
         features: outside == Some(Outside::Features),
     }
 }
@@ -647,7 +649,7 @@ fn words(g: &Grammar, m: &Morpher) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for e in 0..g.entries.len() {
         for chain in &chains {
-            let others: Vec<GenMorpheme> = chain.iter().map(|p| parts[*p].clone()).collect();
+            let others: Vec<GenMorpheme> = chain.iter().map(|p| parts[*p]).collect();
             let made = m.generate_words_bounded(
                 LexEntryId(e as u32),
                 &others,
