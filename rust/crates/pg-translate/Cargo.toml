@@ -1,0 +1,23 @@
+[package]
+name = "pg-translate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+autotests = false
+
+[lib]
+doctest = false
+
+[dependencies]
+pg-grammar-model.workspace = true
+
+[dev-dependencies]
+pg-fwdata.workspace = true
+# Tests compile the example project through the shared `compile::test_support` helpers.
+pg-grammar = { workspace = true, features = ["test-support"] }
+pg-test-features.workspace = true
+
+# Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
+[lints]
+workspace = true
