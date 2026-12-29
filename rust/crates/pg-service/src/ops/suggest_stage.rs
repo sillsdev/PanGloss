@@ -223,7 +223,7 @@ impl Drop for Stage {
 impl Search<'_> {
     /// The group as it stands, for a `partial` frame: not complete, stopped by `stage`.
     pub(super) fn snapshot(&self) -> SuggestGroup {
-        SuggestGroup {
+        let mut group = SuggestGroup {
             language: self.language.clone(),
             source: Source::Grammar,
             status: if self.found.is_empty() {
@@ -243,7 +243,9 @@ impl Search<'_> {
             candidates_made: self.made,
             weights: self.scorer.weights_used(),
             screen: self.session.is_multi_grammar().then_some(self.screen),
-        }
+        };
+        super::capitals::apply(&mut group, self.typed, self.bounds);
+        group
     }
 
     /// Hands the stage timer what this group has found, so a `partial` frame never waits on the search.
@@ -297,6 +299,8 @@ pub(super) fn key_of(
             .map(|entry| format!("{}:{}", entry.language, entry.source_sha256))
             .chain(bounds.lists().identities())
             .collect(),
+        casing: crate::verdict::casing_locale(bounds.text_policy(), session.check_language())
+            .map(str::to_string),
     }
 }
 

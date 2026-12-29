@@ -212,6 +212,7 @@ fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search
         pool_cut: None,
         more_after_full: false,
         settle: None,
+        typed: "",
         swaps: Vec::new(),
         stage: None,
         max_edits: 2,

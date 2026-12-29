@@ -8,7 +8,7 @@ use pg_cascade::screen::{ball_build, BallOutcome, ScreenReason, StringsStop};
 use super::outcome::Tokenized;
 use super::{Answerer, ScreenSession};
 use crate::bounds::Bounds;
-use crate::candidates::{lower_nfd, strip, units, Alphabet};
+use crate::candidates::{readings, strip, units, Alphabet};
 
 /// Most survivors one ball lists; a larger answer is undecided, not truncated.
 const MAX_SURVIVORS: usize = 200_000;
@@ -35,10 +35,34 @@ pub(super) struct BallSurvivors {
 }
 
 impl ScreenSession {
-    /// Ball survivors; `Undecided` or `Stopped` excludes nothing, so the caller keeps screening candidate by candidate.
+    /// The survivors around every reading of the typed `word`; `Undecided` or `Stopped` excludes nothing, so the caller keeps screening candidate by candidate.
     pub(super) fn survivors(
         &self,
         word: &str,
+        edits: u8,
+        alphabet: &Alphabet,
+        bounds: &Bounds,
+        timeout: Duration,
+    ) -> Survivors {
+        let started = web_time::Instant::now();
+        let mut all: Option<BallSurvivors> = None;
+        for reading in readings(word, alphabet.casing()) {
+            let left = timeout.saturating_sub(started.elapsed());
+            match self.survivors_around(&reading, edits, alphabet, bounds, left) {
+                Survivors::Words(found) => match &mut all {
+                    Some(held) => held.words.extend(found.words),
+                    None => all = Some(found),
+                },
+                other => return other,
+            }
+        }
+        Survivors::Words(all.expect("a word has a reading"))
+    }
+
+    /// The survivors within `edits` of the lowercase NFD `lower`.
+    fn survivors_around(
+        &self,
+        lower: &str,
         edits: u8,
         alphabet: &Alphabet,
         bounds: &Bounds,
@@ -55,8 +79,7 @@ impl ScreenSession {
         let tokens = |unit: &str| -> Option<Vec<u32>> {
             unit.chars().map(|c| ids.get(&c).copied()).collect()
         };
-        let lower = lower_nfd(word);
-        let Some(word_tokens) = units(&lower)
+        let Some(word_tokens) = units(lower)
             .into_iter()
             .map(tokens)
             .collect::<Option<Vec<_>>>()

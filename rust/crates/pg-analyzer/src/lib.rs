@@ -27,9 +27,10 @@ pub use non_word_rules::{
     match_non_word, NonWordEvidence, NonWordMatch, NonWordRuleId, NonWordRules,
 };
 pub use rewrite::{
-    apply_equivalences, is_title_case, lowercase_for_locale, map_sent_to_raw,
-    nfc_decomposed_defect_at, normalize_nfc_with_map, normalize_nfd, EquivalenceReplacement,
-    EquivalenceRewrite, EquivalenceRule, PolicyCasePolicy, UnicodeNormalizationPolicy,
+    apply_equivalences, is_title_case, is_turkic_locale, lowercase_for_locale, map_sent_to_raw,
+    nfc_decomposed_defect_at, normalize_nfc_with_map, normalize_nfd, titlecase_for_locale,
+    uppercase_for_locale, EquivalenceReplacement, EquivalenceRewrite, EquivalenceRule,
+    PolicyCasePolicy, UnicodeNormalizationPolicy,
 };
 pub use script::{
     foreign_if_wholly_other_script, scan_encoding_defects, scripts_from_bcp47,

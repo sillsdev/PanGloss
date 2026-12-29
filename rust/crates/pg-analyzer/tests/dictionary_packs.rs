@@ -773,3 +773,31 @@ fn dictionary_pack_normalizes_nfc_and_nfd_inputs_against_nfc_and_nfd_packs() {
         .suggestions
         .contains(&"t\u{00e9}p".to_owned()));
 }
+
+#[test]
+fn a_turkic_word_list_is_read_with_the_language_s_casing() {
+    let pack = DictionaryPack::new(
+        DictionaryIdentity {
+            language: "tr".into(),
+            source_id: "tr_test".into(),
+            source_sha256: "cd".repeat(32),
+            version: "1".into(),
+            licence: "CC0-1.0".into(),
+        },
+        AFF,
+        "1\nzzzz\n",
+    )
+    .unwrap()
+    .with_word_list(["imko", "\u{131}rmo"]);
+    for word in ["\u{130}mko", "Irmo"] {
+        assert_eq!(
+            pack.accepts_with_policy(word, CasePolicy::WrittenThenLower),
+            Some(CaseForm::Written),
+            "{word}"
+        );
+    }
+    assert_eq!(
+        pack.accepts_with_policy("Imko", CasePolicy::WrittenThenLower),
+        None
+    );
+}

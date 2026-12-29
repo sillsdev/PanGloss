@@ -1,5 +1,6 @@
 //! Live per-document word-shape counters (#1339), updated incrementally from word verdicts.
 
+use pg_analyzer::rewrite::lowercase_for_locale;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -1440,7 +1441,7 @@ fn check_word_record(
     }
     let mut stopped = written.stopped();
     let mut readings = extract_readings(inventory, &written.structured);
-    let lower = word.to_lowercase();
+    let lower = lowercase_for_locale(word, session.check_language_of(slot_idx));
     if readings.is_empty() && lower != word {
         let lower_verdict = session.check_word_bounded_of(slot_idx, &lower, bounds);
         if &lower_verdict.revision != expected_rev {

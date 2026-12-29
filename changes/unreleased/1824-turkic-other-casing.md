@@ -1,0 +1,1 @@
+- For Turkish and Azerbaijani, lexicon search, stem proposals, morpheme statistics, `analyze-text`, dictionary word lists and `wordRange` now lowercase `I` to `ı` and `İ` to `i`, so a capitalised word is found, counted and highlighted like its lowercase form (#1824).

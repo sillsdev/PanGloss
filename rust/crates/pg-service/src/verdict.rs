@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use pg_analyzer::intake::{judge_case_policy, CaseEval, FormOutcome, PreparedToken};
-use pg_analyzer::rewrite::lowercase_for_locale;
+use pg_analyzer::rewrite::{is_turkic_locale, lowercase_for_locale};
 use pg_analyzer::{CaseForm, CasePolicy, CheckStatus, LimitReason, WordCheck, WordChecker};
 use pg_lexicon::Revision;
 use pg_parse::{AnalysisProvenance, ParseOptions, StopReasons, UnsegmentableAt, WordAnalysis};
@@ -495,6 +495,30 @@ pub(crate) struct Judged {
     pub(crate) by: Option<Source>,
 }
 
+/// The casing language without a text policy: the source's, else the session's, and only when it cases I its own way, so that every other language keeps the Unicode rule and a dictionary its own case folding.
+fn default_locale<'a>(session: &'a Session, held_language: Option<&'a str>) -> Option<&'a str> {
+    held_language
+        .or_else(|| session.check_language())
+        .filter(|tag| is_turkic_locale(Some(tag)))
+}
+
+/// The `tr` or `az` casing that decides a word of `language`: the text policy's locale, else the language. `None` is the Unicode rule.
+pub(crate) fn casing_locale<'a>(
+    policy_snap: &'a TextPolicySnapshot,
+    language: Option<&'a str>,
+) -> Option<&'a str> {
+    let effective = &policy_snap.effective;
+    let policy = (!policy_snap.is_default())
+        .then(|| {
+            let case_locale = effective.normalization.case_locale.as_deref();
+            case_locale.or(effective.language.as_deref())
+        })
+        .flatten();
+    policy
+        .or(language)
+        .filter(|tag| is_turkic_locale(Some(tag)))
+}
+
 /// Resolves the effective [`CaseEval`] for a language from the active policy snapshot and request policy.
 pub(crate) fn effective_case_eval<'a>(
     session: &'a Session,
@@ -506,7 +530,7 @@ pub(crate) fn effective_case_eval<'a>(
         return CaseEval {
             policy: request_policy.unwrap_or(CasePolicy::WrittenThenLower),
             title_case_only: false,
-            locale: None,
+            locale: default_locale(session, held_language),
         };
     }
     let eff = &policy_snap.effective;
@@ -531,7 +555,7 @@ pub(crate) fn effective_case_eval_for_override<'a>(
         return CaseEval {
             policy: override_policy.unwrap_or(CasePolicy::WrittenThenLower),
             title_case_only: false,
-            locale: None,
+            locale: default_locale(session, held_language),
         };
     }
     let eff = &policy_snap.effective;
@@ -590,25 +614,6 @@ pub(crate) fn remap_script_evidence(
     for l in out_of_inventory_letters {
         l.at = pw.map_to_raw(l.at, 0).0;
     }
-}
-
-pub(crate) fn judge(
-    verdicts: &mut Verdicts<'_>,
-    slot_idx: usize,
-    word: &str,
-    policy: CasePolicy,
-) -> Judged {
-    judge_with_case_eval_bounded(
-        verdicts,
-        slot_idx,
-        word,
-        CaseEval {
-            policy,
-            title_case_only: false,
-            locale: None,
-        },
-        verdicts.bounds,
-    )
 }
 
 pub(crate) fn judge_with_case_eval_bounded(
@@ -672,21 +677,6 @@ pub(crate) fn judge_with_case_eval_bounded(
 }
 
 /// The person's decision on `word` (NFD) in `language` and the form it was found on.
-pub(crate) fn spelling_mark(
-    marks: &crate::SpellingMarks,
-    language: Option<&str>,
-    word: &str,
-    policy: CasePolicy,
-) -> Option<(SpellingMark, CaseForm)> {
-    spelling_mark_with_locale(
-        marks,
-        language,
-        word,
-        policy == CasePolicy::WrittenThenLower,
-        None,
-    )
-}
-
 fn spelling_mark_with_locale(
     marks: &crate::SpellingMarks,
     language: Option<&str>,
@@ -714,35 +704,15 @@ fn spelling_mark_with_locale(
 /// Whether a person's decision keeps `word` from ever being offered as a correction.
 pub(crate) fn never_offered(bounds: &Bounds, language: Option<&str>, word: &str) -> bool {
     let nfd: String = word.nfd().collect();
+    let locale = casing_locale(bounds.text_policy(), language);
     matches!(
-        spelling_mark(bounds.marks(), language, &nfd, CasePolicy::WrittenThenLower),
+        spelling_mark_with_locale(bounds.marks(), language, &nfd, true, locale),
         Some((SpellingMark::Rejected, _))
     ) || matches!(
-        bounds.lists().lookup(language, &nfd, true),
+        bounds
+            .lists()
+            .lookup_with_locale(language, &nfd, true, locale),
         Some((Listed::Ignored, _))
-    )
-}
-
-/// Applies FieldWorks spelling marks and user word lists before consulting any grammar or dictionary.
-pub(crate) fn judge_marked(
-    marks: &crate::SpellingMarks,
-    lists: &crate::HeldWordLists,
-    language: Option<&str>,
-    marked: &mut HashSet<String>,
-    word: &str,
-    policy: CasePolicy,
-) -> Option<Judged> {
-    judge_marked_with_case_eval(
-        marks,
-        lists,
-        language,
-        marked,
-        word,
-        CaseEval {
-            policy,
-            title_case_only: false,
-            locale: None,
-        },
     )
 }
 
@@ -833,23 +803,6 @@ pub(crate) fn judge_with_marks_bounded(
     judged.unwrap_or_else(|| {
         judge_with_case_eval_bounded(verdicts, slot_idx, word, case_eval, call_bounds)
     })
-}
-
-/// One dictionary's verdict on a word under the case policy; a dictionary never stops short.
-pub(crate) fn judge_dictionary(
-    pack: &pg_analyzer::DictionaryPack,
-    word: &str,
-    policy: CasePolicy,
-) -> Judged {
-    judge_dictionary_with_case_eval(
-        pack,
-        word,
-        CaseEval {
-            policy,
-            title_case_only: false,
-            locale: None,
-        },
-    )
 }
 
 pub(crate) fn judge_dictionary_with_case_eval(

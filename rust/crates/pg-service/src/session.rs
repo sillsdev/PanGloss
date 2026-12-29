@@ -474,7 +474,8 @@ impl Session {
     pub(crate) fn alphabet_of(&self, slot_idx: usize) -> &crate::candidates::Alphabet {
         let slot = &self.grammars[slot_idx];
         slot.alphabet.get_or_init(|| {
-            crate::candidates::Alphabet::with_attested(
+            crate::candidates::Alphabet::cased(
+                self.check_language_of(slot_idx),
                 crate::script::entries_of(self, slot_idx),
                 crate::script::lexicon_forms_of(self, slot_idx),
             )

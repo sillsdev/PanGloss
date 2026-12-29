@@ -8,10 +8,11 @@ use std::collections::HashSet;
 use std::iter::Peekable;
 use std::sync::Arc;
 
+use pg_analyzer::intake::CaseEval;
 use unicode_normalization::UnicodeNormalization;
 use web_time::{Duration, Instant};
 
-use super::check::{judge, Verdicts};
+use super::check::Verdicts;
 use super::suggest_screen::screen_state_of;
 use super::{suggest_dictionary, suggest_words};
 use crate::bounds::Bounds;
@@ -25,7 +26,9 @@ use crate::ranking::{
 };
 use crate::session::{Session, SpellingSource};
 use crate::suggest_weights::{SuggestWeights, Weights};
-use crate::verdict::Status;
+use crate::verdict::{
+    casing_locale, judge_marked_with_case_eval, judge_with_case_eval_bounded, Status,
+};
 use crate::{ScriptChange, Source, StopReason};
 
 pub use super::suggest_screen::ScreenState;
@@ -93,6 +96,8 @@ struct Search<'a> {
     more_after_full: bool,
     /// While set, reaching `max` stops a tier only at a candidate costing less than this, which no later raise of a cost can overtake; anything else is resolved after the tier.
     settle: Option<u64>,
+    /// The word as sent, whose capitals a partial frame's suggestions take.
+    typed: &'a str,
     /// The word's wrong-script swaps, which every suggestion lists.
     swaps: Vec<ScriptChange>,
     /// The first-answer state, when the request asked for one.
@@ -142,6 +147,7 @@ impl<'a> Search<'a> {
             pool_cut: None,
             more_after_full: false,
             settle: None,
+            typed: "",
             swaps: Vec::new(),
             stage: screening.stage,
             scorer: screening.scorer,
@@ -474,6 +480,9 @@ impl<'a> Search<'a> {
     }
 }
 
+#[path = "suggest_capitals.rs"]
+mod capitals;
+
 #[path = "suggest_costed.rs"]
 mod costed;
 
@@ -520,6 +529,7 @@ fn search_language(
     let max = request.max_suggestions.unwrap_or(DEFAULT_SUGGESTIONS) as usize;
     let mut search = Search::new(session, slot_idx, bounds, screening, started, timeout, max);
     search.language.clone_from(&language);
+    search.typed = sent;
     search.max_edits = max_edits;
     search.work = request.max_candidates;
     search.publish();
@@ -580,23 +590,24 @@ fn search_language(
     let mut verdicts = Verdicts::new(session, &first);
     // A person's FieldWorks mark decides as `check` does: approved needs no fix, rejected gets fixes even if it parses.
     let nfd_word: String = request.word.nfd().collect();
-    let decided = super::check::judge_marked(
+    let case_eval = CaseEval {
+        policy: super::check::CasePolicy::WrittenThenLower,
+        title_case_only: false,
+        locale: casing_locale(bounds.text_policy(), language.as_deref()),
+    };
+    let decided = judge_marked_with_case_eval(
         bounds.marks(),
         &verdicts.lists,
         language.as_deref(),
         &mut HashSet::new(),
         &nfd_word,
-        super::check::CasePolicy::WrittenThenLower,
+        case_eval,
     );
     let status = decided.as_ref().map_or_else(
         || {
-            judge(
-                &mut verdicts,
-                slot_idx,
-                &request.word,
-                super::check::CasePolicy::WrittenThenLower,
-            )
-            .status
+            let bounds = verdicts.bounds;
+            judge_with_case_eval_bounded(&mut verdicts, slot_idx, &request.word, case_eval, bounds)
+                .status
         },
         |judged| judged.status,
     );
@@ -627,7 +638,8 @@ fn search_language(
             return group(search, status);
         }
     }
-    let alphabet = session.alphabet_of(slot_idx);
+    let alphabet = session.alphabet_of(slot_idx).read_with(case_eval.locale);
+    let alphabet = alphabet.as_ref();
     let (tier0, capped) = candidates::tier0(&word, alphabet);
     if capped {
         search.note("diacritic_variants_capped".to_string());
@@ -683,7 +695,12 @@ pub(crate) fn run(
     request: &SuggestRequest,
     bounds: &Bounds,
 ) -> Result<SuggestAnswer, ErrorBody> {
-    run_with_training(session, request, bounds, session.training().as_deref())
+    let training = session.training();
+    let mut answer = run_with_training(session, request, bounds, training.as_deref())?;
+    for group in &mut answer.results {
+        capitals::apply(group, &request.word, bounds);
+    }
+    Ok(answer)
 }
 
 /// The weights `request` names: its inline file, its file, or the shipped ones.
@@ -1150,7 +1167,9 @@ fn run_pooled_with_doc(
             )?,
         };
         if let Some(stage) = &stage {
-            stage.finished(&group);
+            let mut shown = group.clone();
+            capitals::apply(&mut shown, &request.word, bounds);
+            stage.finished(&shown);
         }
         results.push(group);
     }

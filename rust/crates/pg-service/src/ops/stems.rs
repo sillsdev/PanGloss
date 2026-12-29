@@ -5,6 +5,7 @@
 //! a request-scoped literal preview ([`pg_lexicon::SuppliedLexiconRuntime::preview_morpher`]). Neither touches the
 //! session's lexicon, `configHash`, verdicts or verdict cache: guessing is a per-call parse option, not a session setting.
 
+use pg_analyzer::rewrite::lowercase_for_locale;
 use std::collections::{BTreeMap, HashMap};
 
 use pg_lexicon::{
@@ -636,8 +637,13 @@ fn preview_choice(analysis: &WordAnalysis) -> Option<(String, SignatureId)> {
 }
 
 /// The word as the parser takes it: NFD, as written, or its lowercase when the written form is outside the orthography.
-fn searched_form(run: &mut Run<'_>, morpher: &Morpher, word: &str) -> (String, CaseForm) {
-    let lower: String = word.to_lowercase();
+fn searched_form(
+    run: &mut Run<'_>,
+    morpher: &Morpher,
+    word: &str,
+    language: Option<&str>,
+) -> (String, CaseForm) {
+    let lower = lowercase_for_locale(word, language);
     if lower == word {
         return (word.to_string(), CaseForm::Written);
     }
@@ -1003,7 +1009,12 @@ pub(crate) fn run_slot_with_scorer(
     if let (Some(word), Some(stem), Some(class)) = (&request.word, &request.stem, &request.class) {
         let mut run = new_run();
         let nfd: String = word.nfd().collect();
-        let (word, form) = searched_form(&mut run, &morpher, &nfd);
+        let (word, form) = searched_form(
+            &mut run,
+            &morpher,
+            &nfd,
+            session.check_language_of(slot_idx),
+        );
         let (mut answer, mut used_morphemes) =
             preview(grammar, lexicon, &mut run, &word, form, stem, class)?;
         if request.detail && !answer.choices.is_empty() && run.request_ended().is_none() {
@@ -1059,7 +1070,12 @@ pub(crate) fn run_slot_with_scorer(
             None => {}
         }
         let nfd: String = text.nfd().collect();
-        let (word, form) = searched_form(&mut run, &morpher, &nfd);
+        let (word, form) = searched_form(
+            &mut run,
+            &morpher,
+            &nfd,
+            session.check_language_of(slot_idx),
+        );
         let (mut answer, mut answer_morphemes) = propose(
             grammar,
             lexicon,

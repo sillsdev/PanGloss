@@ -2366,7 +2366,7 @@ export interface ClassifySimilarityOptions {
  * A `pangloss.costTable/1` document, as it arrives in a request's `costTable`.
  *
  * Keys are one grapheme (a base character and its combining marks; letters, apostrophes and tone letters included), NFC,
- * lowercase, because the search runs on lowercased text. Turkish İ is written as its lowercase, `i` + U+0307. The typist's slip is described from the intended
+ * lowercase, because the search runs on lowercased text. Turkish İ is written as its lowercase: `i` for a `tr` or `az` grammar (whose `I` is written `ı`), else `i` + U+0307. The typist's slip is described from the intended
  * text: `sub[intended][typed]`, `ins[typed]` (an extra grapheme), `del[intended]` (a missing one) and
  * `trans[first intended][second intended]` (typed in the other order).
  */

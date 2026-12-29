@@ -199,7 +199,7 @@ fn the_tiers_come_in_order_case_and_diacritic_then_all_of_edit_one_then_edit_two
     );
     // completeness: every one-edit word over the alphabet is in tier 1, and every edit of a tier-1 word is in tier 1 or 2
     let letters: Vec<&str> = a.units.iter().map(String::as_str).collect();
-    let lowered = lower_nfd(word);
+    let lowered = lower_nfd(word, None);
     let base = units(&lowered);
     let mut expected: Vec<String> = Vec::new();
     for at in 0..=base.len() {

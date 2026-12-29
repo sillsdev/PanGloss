@@ -32,7 +32,7 @@ Keyman keyboard (a compiled `.kmx`: base, Shift and AltGr plain keys; deadkeys a
 A cost is a number from 0 to 100. Keys are one grapheme (a base character and its combining marks; letters, apostrophes and tone letters included), NFC,
 lowercase. A key that is uppercase, not NFC or more than one grapheme is refused (the search runs on lowercased text, so
 such a key could never apply); the refusal for an uppercase key names the lowercase form. Turkish İ is written as its
-lowercase, `i` followed by U+0307. A table lists at most 20,000 costs. Only keyboard costs belong here:
+lowercase: `i` for a `tr` or `az` grammar (whose `I` is written `ı`), else `i` followed by U+0307. A table lists at most 20,000 costs. Only keyboard costs belong here:
 case, diacritic and wrong-script equivalences are built into PanGloss and cannot be tuned through the table.
 
 The lists describe the typist's slip, read from the text the person meant:

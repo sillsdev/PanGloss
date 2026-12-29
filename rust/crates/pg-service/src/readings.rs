@@ -1,5 +1,6 @@
 //! A parse's readings as the wire writes them: `batch --analyses` rows and the service's `analyses` share this code.
 
+use pg_analyzer::rewrite::lowercase_for_locale;
 use pg_grammar::model::Grammar;
 use pg_parse::morpher::options::ReadingReports;
 use pg_parse::morpher::{ParseSpans, SegmentSpan, SpanReason, StepRule};
@@ -9,6 +10,7 @@ use pg_parse::{
 };
 use serde::Serialize;
 use serde_json::{json, Value};
+use unicode_normalization::char::canonical_combining_class;
 use unicode_normalization::UnicodeNormalization;
 
 /// One reading; optional reports are present only when asked for, and the flattened `morphs` keep their own key order.
@@ -157,18 +159,39 @@ pub fn render_morph_spans(word: &str, spans: Option<&ParseSpans>) -> Value {
 struct WordMap(Vec<(usize, usize)>, (usize, usize));
 
 impl WordMap {
-    /// `None` unless the surface is the word's NFD lowercase, char by char.
+    /// `None` unless the surface is the word's NFD lowercase, char by char, by the general casing or the Turkic.
     fn new(word: &str, surface: &str) -> Option<Self> {
+        Self::cased(word, surface, None).or_else(|| Self::cased(word, surface, Some("tr")))
+    }
+
+    fn cased(word: &str, surface: &str, locale: Option<&str>) -> Option<Self> {
         let mut starts = Vec::with_capacity(word.len());
         let mut built = String::with_capacity(surface.len());
         let mut units = 0;
-        for c in word.chars() {
+        let mut chars = word.chars().peekable();
+        // The dot of a Turkic `İ` written apart is no char of the lowercase word.
+        let mut drop_dot = false;
+        while let Some(c) = chars.next() {
             starts.push((built.len(), units));
-            built.extend(
-                c.to_lowercase()
-                    .flat_map(|l| l.to_string().nfd().collect::<Vec<_>>()),
-            );
             units += c.len_utf16();
+            if drop_dot && c == '\u{307}' {
+                drop_dot = false;
+                continue;
+            }
+            if locale.is_some() && c == 'I' {
+                // The marks after it decide which letter a Turkic `I` is.
+                let mut cluster = String::from(c);
+                let mut ahead = chars.clone();
+                cluster.extend(std::iter::from_fn(|| {
+                    ahead.next_if(|&m| canonical_combining_class(m) != 0)
+                }));
+                let lowered = lowercase_for_locale(&cluster, locale);
+                let dots = |s: &str| s.nfd().filter(|&m| m == '\u{307}').count();
+                drop_dot = dots(&cluster) > dots(&lowered);
+                built.extend(lowered.chars().next());
+                continue;
+            }
+            built.extend(lowercase_for_locale(&c.to_string(), locale).nfd());
         }
         (built == surface).then_some(Self(starts, (built.len(), units)))
     }
@@ -232,5 +255,9 @@ mod tests {
         assert_eq!(range("\u{e9}t", "e\u{301}t", 0, 3), Some([0, 1]));
         assert_eq!(range("\u{1d11e}x", "\u{1d11e}x", 4, 5), Some([2, 3]));
         assert_eq!(range("ab", "ba", 0, 1), None);
+        assert_eq!(range("\u{130}t", "it", 0, 2), Some([0, 2]));
+        assert_eq!(range("It", "\u{131}t", 2, 3), Some([1, 2]));
+        assert_eq!(range("I\u{302}t", "i\u{302}t", 3, 4), Some([2, 3]));
+        assert_eq!(range("I\u{323}\u{307}t", "i\u{323}t", 3, 4), Some([3, 4]));
     }
 }

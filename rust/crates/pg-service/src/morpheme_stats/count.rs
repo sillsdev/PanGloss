@@ -1,6 +1,7 @@
 //! Parsing each distinct word once and adding its counts.
 
 use crate::morpheme_stats::CountError;
+use pg_analyzer::rewrite::lowercase_for_locale;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -159,7 +160,7 @@ fn parse(session: &Session, inventory: &Inventory, word: &str) -> Parsed {
     };
     // As `check` does: the lowercase form is tried when the written one has no reading, stopped or not.
     let (mut readings, mut stopped) = attempt(word);
-    let lower = word.to_lowercase();
+    let lower = lowercase_for_locale(word, session.check_language());
     if readings.is_empty() && lower != word {
         let (again, again_stopped) = attempt(&lower);
         stopped |= again_stopped;

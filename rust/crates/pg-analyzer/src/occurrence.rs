@@ -316,7 +316,7 @@ fn run_check(
     let eval = CaseEval {
         policy: case_policy,
         title_case_only: false,
-        locale: None,
+        locale: Some(&pack.language),
     };
     let result = judge_case_policy(
         &written_word,

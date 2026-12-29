@@ -21,8 +21,8 @@ use crate::non_word_rules::{match_non_word, NonWordRuleId};
 use crate::ops::ServiceOp;
 use crate::session::{Session, SpellingSource};
 pub(crate) use crate::verdict::{
-    effective_case_eval, judge, judge_dictionary, judge_marked, judge_marked_with_case_eval,
-    judge_with_marks, never_offered, remap_script_evidence, Status, Verdicts,
+    effective_case_eval, judge_marked_with_case_eval, judge_with_marks, never_offered,
+    remap_script_evidence, Status, Verdicts,
 };
 use crate::Source;
 use crate::StopReason;

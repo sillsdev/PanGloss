@@ -1,6 +1,7 @@
 //! Reversible single-pass equivalence rewriting, canonical normalization, and locale-aware case folding.
 
 use std::borrow::Cow;
+use unicode_normalization::char::{canonical_combining_class, compose};
 
 use serde::{Deserialize, Serialize};
 use unicode_normalization::char::is_combining_mark;
@@ -306,7 +307,8 @@ fn map_axis(pos: usize, spans: impl Iterator<Item = (usize, usize, usize, usize)
     orig_base + pos.saturating_sub(new_base)
 }
 
-fn is_turkic_locale(locale: Option<&str>) -> bool {
+/// Whether the locale's primary subtag is `tr` or `az`, which case the dotted and dotless I their own way.
+pub fn is_turkic_locale(locale: Option<&str>) -> bool {
     let Some(loc) = locale else {
         return false;
     };
@@ -314,7 +316,7 @@ fn is_turkic_locale(locale: Option<&str>) -> bool {
     primary.eq_ignore_ascii_case("tr") || primary.eq_ignore_ascii_case("az")
 }
 
-/// Lowercases `text` with targeted Turkic (`tr`, `az` primary subtag) dotted/dotless-I handling.
+/// Lowercases `text` with targeted Turkic (`tr`, `az` primary subtag) dotted/dotless-I handling, the same letters whether `text` comes composed or decomposed.
 pub fn lowercase_for_locale(text: &str, locale: Option<&str>) -> String {
     if !is_turkic_locale(locale) {
         return text.to_lowercase();
@@ -322,24 +324,77 @@ pub fn lowercase_for_locale(text: &str, locale: Option<&str>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
-        match ch {
-            'I' => {
-                if chars.peek() == Some(&'\u{0307}') {
-                    chars.next();
-                    out.push('i');
-                } else {
-                    out.push('\u{0131}');
-                }
-            }
-            '\u{0130}' => out.push('i'),
-            other => {
-                for lc in other.to_lowercase() {
-                    out.push(lc);
-                }
-            }
+        if ch.nfd().next() != Some('I') {
+            out.extend(ch.to_lowercase());
+            continue;
+        }
+        let mut cluster = String::from(ch);
+        cluster.extend(std::iter::from_fn(|| chars.next_if(|&c| is_attached(c))));
+        let mut marks: Vec<char> = cluster.nfd().skip(1).collect();
+        // The dot of `İ` is the writing's own; any other mark that makes one letter with `I` makes a dotted letter too.
+        let dot = composing_mark(&marks, |m| m == '\u{307}');
+        let dotted = dot.is_some() || composing_mark(&marks, |_| true).is_some();
+        if let Some(at) = dot {
+            marks.remove(at);
+        }
+        let letter = if dotted { 'i' } else { '\u{0131}' };
+        let lowered = std::iter::once(letter).chain(marks.into_iter().flat_map(char::to_lowercase));
+        if ch == 'I' {
+            out.extend(lowered);
+        } else {
+            out.extend(lowered.nfc());
         }
     }
     out
+}
+
+/// Whether `c` is a mark that belongs to the letter before it.
+fn is_attached(c: char) -> bool {
+    canonical_combining_class(c) != 0
+}
+
+/// Where in `marks`, in canonical order, is the first that `wanted` takes and that composes with `I`, no mark before it blocking.
+fn composing_mark(marks: &[char], wanted: impl Fn(char) -> bool) -> Option<usize> {
+    (0..marks.len()).find(|&at| {
+        let mark = marks[at];
+        let class = canonical_combining_class(mark);
+        wanted(mark)
+            && compose('I', mark).is_some()
+            && marks[..at]
+                .iter()
+                .all(|&before| canonical_combining_class(before) < class)
+    })
+}
+
+/// Uppercases `text`; for `tr` and `az`, a bare `i` becomes `İ` and one under a mark that composes with `I` does not gain a dot.
+pub fn uppercase_for_locale(text: &str, locale: Option<&str>) -> String {
+    if !is_turkic_locale(locale) {
+        return text.to_uppercase();
+    }
+    let mut dotted = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != 'i' {
+            dotted.push(ch);
+            continue;
+        }
+        let mut marks: Vec<char> =
+            std::iter::from_fn(|| chars.next_if(|&c| is_attached(c))).collect();
+        marks.sort_by_key(|&m| canonical_combining_class(m));
+        let marked = composing_mark(&marks, |_| true).is_some();
+        dotted.push(if marked { 'i' } else { '\u{0130}' });
+        dotted.extend(marks);
+    }
+    dotted.to_uppercase()
+}
+
+/// `text` with its first letter, marks and all, uppercased.
+pub fn titlecase_for_locale(text: &str, locale: Option<&str>) -> String {
+    let after_first = text.chars().next().map_or(0, char::len_utf8);
+    let end = text[after_first..]
+        .find(|c| !is_attached(c))
+        .map_or(text.len(), |at| after_first + at);
+    uppercase_for_locale(&text[..end], locale) + &text[end..]
 }
 
 /// Whether `text` is title-cased: first letter is uppercase and no subsequent scalar is uppercase.
@@ -352,4 +407,80 @@ pub fn is_title_case(text: &str) -> bool {
         return false;
     }
     !chars.any(char::is_uppercase)
+}
+
+#[cfg(test)]
+mod casing_tests {
+    use super::{lowercase_for_locale, titlecase_for_locale, uppercase_for_locale};
+    use unicode_normalization::UnicodeNormalization;
+
+    fn nfd(s: &str) -> String {
+        s.nfd().collect()
+    }
+
+    /// Every word of an I letter, or the two that lowercase to it, under one or two combining marks.
+    fn words() -> impl Iterator<Item = String> {
+        let marks: Vec<char> = ('\u{300}'..='\u{36f}').collect();
+        let two = marks.clone();
+        ['I', '\u{130}', '\u{131}', 'i']
+            .into_iter()
+            .flat_map(move |base| {
+                let seconds = two.clone();
+                marks.clone().into_iter().flat_map(move |first| {
+                    let pairs = seconds
+                        .clone()
+                        .into_iter()
+                        .map(move |second| format!("a{base}{first}{second}b"));
+                    std::iter::once(format!("a{base}{first}b")).chain(pairs)
+                })
+            })
+    }
+
+    #[test]
+    fn composed_and_decomposed_words_are_cased_alike() {
+        for word in words() {
+            let composed: String = word.nfc().collect();
+            let decomposed = nfd(&word);
+            for locale in [Some("tr"), None] {
+                assert_eq!(
+                    nfd(&lowercase_for_locale(&composed, locale)),
+                    nfd(&lowercase_for_locale(&decomposed, locale)),
+                    "lower {word:?} {locale:?}"
+                );
+                assert_eq!(
+                    nfd(&uppercase_for_locale(&composed, locale)),
+                    nfd(&uppercase_for_locale(&decomposed, locale)),
+                    "upper {word:?} {locale:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_marked_capital_i_is_a_dotted_letter_and_a_bare_one_is_not() {
+        let lower = |s: &str| nfd(&lowercase_for_locale(s, Some("tr")));
+        for (from, to) in [
+            ("I", "\u{131}"),
+            ("\u{130}", "i"),
+            ("I\u{307}", "i"),
+            ("I\u{323}\u{307}", "i\u{323}"),
+            ("\u{130}\u{323}", "i\u{323}"),
+            ("\u{ce}", "i\u{302}"),
+            ("I\u{302}", "i\u{302}"),
+            ("\u{cd}", "i\u{301}"),
+            ("\u{cc}", "i\u{300}"),
+            ("\u{cf}", "i\u{308}"),
+            ("I\u{323}\u{302}", "i\u{323}\u{302}"),
+            ("I\u{331}", "\u{131}\u{331}"),
+        ] {
+            assert_eq!(lower(from), nfd(to), "{from:?}");
+        }
+        let title = |s: &str| nfd(&titlecase_for_locale(s, Some("tr")));
+        assert_eq!(title("i\u{302}man"), nfd("\u{ce}man"));
+        assert_eq!(title("imko"), nfd("\u{130}mko"));
+        assert_eq!(
+            nfd(&uppercase_for_locale("resmi\u{302}", Some("tr"))),
+            nfd("RESM\u{ce}")
+        );
+    }
 }

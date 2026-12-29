@@ -13,7 +13,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use self::extract::build_supplied_rows;
 pub(crate) use self::extract::extract_grammar_rows;
-use self::matcher::{match_row, tokenize_units};
+use self::matcher::{match_row, tokenize_units, Fold};
 use crate::bounds::Bounds;
 use crate::cost_table::{self, CostTable, CostTableWire};
 use crate::envelope::{AnswerBody, ErrorBody, OpRequest};
@@ -453,11 +453,22 @@ pub(crate) fn run_slot(
     } else {
         query_trimmed.nfd().collect()
     };
-    let query_units = if browse_mode {
-        Vec::new()
-    } else {
-        tokenize_units(&q_nfd, match_case)
+    let vernacular = Fold {
+        match_case,
+        language: session.check_language_of(slot_idx),
     };
+    let analysis = Fold {
+        match_case,
+        language: None,
+    };
+    let units = |case| {
+        if browse_mode {
+            Vec::new()
+        } else {
+            tokenize_units(&q_nfd, case)
+        }
+    };
+    let (vernacular_units, analysis_units) = (units(vernacular), units(analysis));
 
     let entry_filter = guid_filter_set(request.entry_guids.as_deref());
     let sense_filter = guid_filter_set(request.sense_guids.as_deref());
@@ -503,8 +514,8 @@ pub(crate) fn run_slot(
                 row,
                 selected_gloss,
                 &q_nfd,
-                &query_units,
-                match_case,
+                (&vernacular_units, vernacular),
+                (&analysis_units, analysis),
                 whole_word,
                 &compiled_table,
                 has_cost_table,
