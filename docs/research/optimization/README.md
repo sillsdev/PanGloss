@@ -622,15 +622,15 @@ Screen changes that landed after the 2026-12-08 pass without a row of their own.
 - **Parity risk:** medium to high overall; per design row. **Memo/cache?** no, except synthesis-prefix-table (yes, owner decision). **Prior art:** machine PR #570, PanGloss #21, machine#601. **Issues:** sillsdev/PanGloss#550 (the first design). **Next step:** slice 1 of recorded-allomorph-replay, then repeat the death census.
 
 ### compound-head-gate
-- **Status:** in-progress (#1812).
+- **Status:** in-progress (#1812, #1874).
 - **Blowup it targets:** a compounding rule's head restriction is checked in synthesis only, so every split with an impossible head is analysed further.
-- **Mechanism:** at load, the trie nodes under which a root with one of the rule's head features lies; per split, one walk of the head shape along the stratum tries, then along the tries of a session's added stems when the grammar's answer is no, charged as work. Off for any grammar, rule or parse where the head could gain the feature otherwise or its root could leave the left edge.
+- **Mechanism:** at load, the trie nodes under which a root with one of the rule's head features lies; per split, one walk of the head shape along the stratum tries, then along the tries of a session's added stems when the grammar's answer is no, charged as work. Beside a head-last rule in the same or an earlier stratum (the rule itself only when it applies more than once), the nodes also admit the roots that fit that rule's left member (part of speech, features, exception features), since a compound's head then starts with them. Off for any grammar, rule or parse where the head could gain the feature otherwise or its root could leave the left edge, and where such a left member is changed, has material before it, is affixed first, or is not restricted at all (the last is a cost choice: every root would be admitted).
 - **Where in PanGloss:** `pg-rules/src/morph/compound_head_gate.rs`, `pg-rules/src/morph/analysis_compound.rs`, `pg-parse/src/morpher/head_gate.rs`. In C#: `AnalysisCompoundingRule`.
-- **Expected gain:** measured with `batch --work-columns` on 18 words of one compounding grammar at the 100 MiB per-word cap: 18 capped without, 1 with.
+- **Expected gain:** measured with `batch --work-columns` on 18 words of one compounding grammar at the 100 MiB per-word cap: 18 capped without, 1 with. With head-last rules in the grammar (#1874), 18 words at 200M work: 14 capped before, 1 after; 1.47x fewer steps on the 4 that finish on both; 40 ordinary words: 10.5% fewer instructions; 93 words of another grammar of the same language: no change, their cost is not in compounding.
 - **Parity risk:** none intended; the dropped split fails the synthesis head gate. Same readings on the conformance fixtures and 500 words of each of three grammars.
 - **Memo/cache?** no (a table built once per parser, at most 512 KiB; 14 KiB on the grammar above).
 - **Prior art:** compound-first-member-search.
-- **Issues:** sillsdev/PanGloss#1812; sillsdev/machine#743; added stems keep the gate on since sillsdev/PanGloss#1835.
+- **Issues:** sillsdev/PanGloss#1812, #1874; sillsdev/machine#743; added stems keep the gate on since sillsdev/PanGloss#1835.
 - **Next step:** the conformance fixture and instruction counts of `land-an-optimization`.
 
 ### compound-first-member-search

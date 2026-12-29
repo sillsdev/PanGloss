@@ -1,0 +1,46 @@
+# Signatures replayed on C# HermitCrab; a chain names a morpheme used twice only once.
+language: CompoundHeadLastLeftMember
+inspired_by: ["a head restriction beside head-last and head-first compound rules"]
+sources: ["sillsdev/PanGloss#1874"]
+requires: [morpher-settings]
+morpher:
+  MaxRoots: 3
+words:
+  - word: du
+    note: Bare head root.
+    parses:
+      - signature: "DU|du"
+        rules: []
+  - word: modu
+    note: One head-last compound.
+    parses:
+      - signature: "MO+DU|mo+?du"
+        rules: [crLast]
+  - word: momodu
+    note: The outer head mo+du starts with mo, which lacks mprH.
+    parses:
+      - signature: "MO+DU|mo+?mo+?du"
+        rules: [crLast, crLast]
+  - word: bamodu
+    note: As momodu with two different left members.
+    parses:
+      - signature: "BA+MO+DU|ba+?mo+?du"
+        rules: [crLast, crLast]
+  - word: duki
+    note: One head-first compound.
+    parses:
+      - signature: "DU+KI|du+?ki"
+        rules: [crFirst]
+  - word: moduki
+    note: Head-first over a head-last head, and head-last over a head-first head.
+    parses:
+      - signature: "MO+DU+KI|mo+?du+?ki"
+        rules: [crLast, crFirst]
+      - signature: "MO+DU+KI|mo+?du+?ki"
+        rules: [crFirst, crLast]
+  - word: kidu
+    note: ki lacks mprL, so it is no left member, and lacks mprH, so it is no head.
+    expect_fail: true
+  - word: kimodu
+    note: As kidu, outside a compound.
+    expect_fail: true

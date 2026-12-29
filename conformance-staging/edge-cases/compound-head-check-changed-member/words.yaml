@@ -1,0 +1,58 @@
+# Signatures replayed on C# HermitCrab; a chain names a morpheme used twice only once.
+language: CompoundHeadCheckChangedMember
+inspired_by: ["left members that a compound rule changes, and a rule written in both orders"]
+sources: ["sillsdev/PanGloss#1874"]
+requires: [morpher-settings]
+morpher:
+  MaxRoots: 3
+words:
+  - word: tago
+    note: The head-last subrule, or the other head-last rule.
+    parses:
+      - signature: "TA+GO|ta+?go"
+        rules: [crOut]
+      - signature: "TA+GO|ta+?go"
+        rules: [crMixed]
+  - word: tatago
+    note: The head ta+go starts with ta, which lacks mprH.
+    parses:
+      - signature: "TA+GO|ta+?ta+?go"
+        rules: [crMixed, crOut]
+      - signature: "TA+GO|ta+?ta+?go"
+        rules: [crOut, crMixed]
+  - word: gone
+    note: The head-first subrule.
+    parses:
+      - signature: "GO+NE|go+?ne"
+        rules: [crMixed]
+  - word: nego
+    note: crMixed builds gone from ne and go, so only crOut gives nego.
+    parses:
+      - signature: "NE+GO|ne+?go"
+        rules: [crOut]
+  - word: gota
+    note: go lacks mprL and ta lacks mprH.
+    expect_fail: true
+  - word: banmodu
+    note: The outer head nmo+du starts with inserted material.
+    parses:
+      - signature: "BA+MO+DU|ba+?nmo+?du"
+        rules: [crInsert, crPlainB]
+  - word: nmodu
+    note: One inserting compound.
+    parses:
+      - signature: "MO+DU|nmo+?du"
+        rules: [crInsert]
+  - word: bamodu
+    note: Each rule applies once, so no n is left out.
+    expect_fail: true
+  - word: tomi
+    note: top loses its p.
+    parses:
+      - signature: "TOP+MI|to+?mi"
+        rules: [crCut]
+  - word: satomi
+    note: The outer head to+mi starts with a truncated left member.
+    parses:
+      - signature: "SA+TOP+MI|sa+?to+?mi"
+        rules: [crCut, crPlainC]
