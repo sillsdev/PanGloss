@@ -19,15 +19,18 @@ pub trait Recorder {
         true
     }
 
-    /// Whether the recorder explains why a word has no reading, so the parse must take every split and let the recorder see it refused (`compound_head_gate` is then off, and the parse costs more than an unrecorded one).
+    /// Whether the recorder explains why a target derivation has no reading, so the parse takes every split and turns off both `compound_head_gate` and `required_root_gate` (false for untargeted `explain`, keeping both gates on).
     fn wants_every_split(&self) -> bool {
         false
     }
 
-    /// Whether the recorder can retain no more decision or merge events, so callers may skip observation-only replays and event recording.
+    /// Whether the recorder can retain no more decision or merge events, so callers may skip observation-only replays.
     fn is_saturated(&self) -> bool {
         false
     }
+
+    /// Note that an observation-only replay or compound-stop pass was skipped after saturation, so omission counts are a lower bound and `truncatedBy` reflects the active cap.
+    fn note_skipped_replay(&self) {}
 
     fn record_at(&self, _word: &Word, decision: Decision<'_>) {
         self.record(decision);

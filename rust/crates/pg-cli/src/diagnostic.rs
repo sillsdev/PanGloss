@@ -543,6 +543,7 @@ struct Tally {
     bytes_cut: bool,
     omitted_paths: usize,
     omitted_events: usize,
+    omitted_lower_bound: bool,
     omitted_outputs: usize,
     omitted_inputs: usize,
 }
@@ -556,12 +557,19 @@ impl Tally {
         self.bytes_cut |= other.bytes_cut;
         self.omitted_paths = self.omitted_paths.saturating_add(other.omitted_paths);
         self.omitted_events = self.omitted_events.saturating_add(other.omitted_events);
+        self.omitted_lower_bound |= other.omitted_lower_bound;
         self.omitted_outputs = self.omitted_outputs.saturating_add(other.omitted_outputs);
         self.omitted_inputs = self.omitted_inputs.saturating_add(other.omitted_inputs);
     }
 
     fn json(&self) -> Value {
         let count = |value| json!({"value": value, "accuracy": "exact"});
+        let omitted_accuracy = if self.omitted_lower_bound {
+            "lowerBound"
+        } else {
+            "exact"
+        };
+        let omitted = |value| json!({"value": value, "accuracy": omitted_accuracy});
         let truncated: Vec<_> = [
             (self.paths_cut, "paths"),
             (self.depth_cut, "depth"),
@@ -573,8 +581,8 @@ impl Tally {
         .collect();
         json!({
             "truncatedBy": truncated,
-            "omittedPaths": count(self.omitted_paths),
-            "omittedEvents": count(self.omitted_events),
+            "omittedPaths": omitted(self.omitted_paths),
+            "omittedEvents": omitted(self.omitted_events),
             "omittedOutputs": count(self.omitted_outputs),
             "omittedInputs": count(self.omitted_inputs)
         })

@@ -228,7 +228,8 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
     compound_memos: Option<&CompoundMemos>,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
-    let recorder = recorder.filter(|r| !r.is_saturated());
+    let saturated = recorder.is_some_and(Recorder::is_saturated);
+    let active_recorder = recorder.filter(|_| !saturated);
     let new_syn = ana_syn_fs(g, rule.head_required_syn_fs, rule.out_syn_fs, word, mstats);
     let Some(new_syn) = new_syn else {
         record_mrule_none_residual(mstats, word.shape.len() as u64);
@@ -243,9 +244,14 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
         let Some(row) = row else {
             return Vec::new();
         };
-        let observed = recorder.is_some() || mstats.is_some() || word.collect_partials();
+        let observed = active_recorder.is_some() || mstats.is_some() || word.collect_partials();
         // A row whose payment reached the cap is returned as it is: no search can run past the cap.
         if !observed || pg_fst::work::stopped() {
+            if saturated {
+                if let Some(r) = recorder {
+                    r.note_skipped_replay();
+                }
+            }
             return row
                 .iter()
                 .map(|(shape, member)| {
@@ -259,7 +265,7 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
         }
         // An observer must see the search itself, which the row has already paid for.
         _repeat = pg_fst::work::active_budget().map(|budget| {
-            if recorder.is_some() {
+            if active_recorder.is_some() {
                 budget.suspend_counted()
             } else {
                 budget.suspend()
@@ -275,7 +281,12 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
         mrid,
         memo: compound_memos.and_then(CompoundMemos::affixed),
     };
-    let wants_compound_stops = recorder.is_some_and(|r| r.wants_compound_stops());
+    let wants_compound_stops = active_recorder.is_some_and(|r| r.wants_compound_stops());
+    if saturated && !rule.subrules.is_empty() {
+        if let Some(r) = recorder {
+            r.note_skipped_replay();
+        }
+    }
     let walk = non_head_prefix_walk(
         g,
         word,
@@ -299,7 +310,7 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
         let before = output.len();
         // Tier-1: this subrule's own self time, keyed apart from the rule's `ALLOMORPH_NONE` row (+1 matches `record_mrule_reach`'s convention). Nesting-aware: excludes whatever a non-head lexicon lookup inside `ana_compound_subrule` already claimed for itself when `root_filter` is `Some` and that filter also calls `StatsCollector::time_enter`.
         let _sr_time = mstats.map(|m| m.time_allomorph(i));
-        let observer = recorder
+        let observer = active_recorder
             .filter(|recorder| recorder.wants_compound_stops())
             .map(|recorder| CompoundObserver::new(recorder, mrid, i));
         let mut prod_rejected = Vec::new();

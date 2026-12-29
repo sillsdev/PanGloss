@@ -537,7 +537,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         let Some(first_fit) = first_fit else {
             self.charge_refusal(shape, w);
             // What the full attempt would have reported for each allomorph.
-            if let Some(recorder) = self.trace_mode.recorder().filter(|r| !r.is_saturated()) {
+            if let Some(recorder) = self.trace_mode.recorder() {
                 let table = owning_table_for_morpheme(self.g, affix.morpheme).unwrap_or(TableId(0));
                 for allo in &affix.allomorphs {
                     if cache.allomorph(allo.id).ana_lhs.is_some() {
@@ -889,7 +889,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                             if census {
                                 crate::branch_census::record_early_root_refusal();
                             }
-                            if let Some(recorder) = self.trace_mode.recorder().filter(|r| !r.is_saturated()) {
+                            if let Some(recorder) = self.trace_mode.recorder() {
                                 recorder
                                     .record_at(&w, Decision::RootNotViable { stratum: w.stratum });
                             }
@@ -920,7 +920,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                             if census {
                                 crate::branch_census::record_early_root_refusal();
                             }
-                            if let Some(recorder) = self.trace_mode.recorder().filter(|r| !r.is_saturated()) {
+                            if let Some(recorder) = self.trace_mode.recorder() {
                                 recorder
                                     .record_at(&w, Decision::RootNotViable { stratum: w.stratum });
                             }
@@ -954,7 +954,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 }
                 if let Some(idx) = words.position(&dedup_key) {
                     merged = true;
-                    if let Some(recorder) = self.trace_mode.recorder().filter(|r| !r.is_saturated()) {
+                    if let Some(recorder) = self.trace_mode.recorder() {
                         recorder.merged(&w, words.trace_at(idx), true);
                     }
                 } else {

@@ -284,8 +284,7 @@ impl<'a> Recorder<'a> {
 
 impl Recorder<'_> {
     fn is_saturated_inner(&self, capture: &Capture) -> bool {
-        self.target.is_none()
-            && (capture.kept >= self.paths || capture.kept_events >= self.events)
+        self.target.is_none() && (capture.kept >= self.paths || capture.kept_events >= self.events)
     }
 
     fn retain(&self, witness: Witness<'_>, parent: Parent) {
@@ -317,6 +316,17 @@ impl pg_rules::observations::Recorder for Recorder<'_> {
 
     fn is_saturated(&self) -> bool {
         self.is_saturated_inner(&self.capture.borrow())
+    }
+
+    fn note_skipped_replay(&self) {
+        let mut capture = self.capture.borrow_mut();
+        if capture.kept >= self.paths {
+            capture.tally.paths_cut = true;
+        }
+        if capture.kept_events >= self.events {
+            capture.tally.events_cut = true;
+        }
+        capture.tally.omitted_lower_bound = true;
     }
 
     fn record(&self, decision: Decision<'_>) {
@@ -544,6 +554,37 @@ mod tests {
         // Advance also stops allocating lineage nodes once kept >= paths for an untargeted row.
         drop(capture);
         assert!(recorder.advance(None).is_none());
+        assert_eq!(
+            recorder.capture.borrow().tally.json()["omittedPaths"]["accuracy"],
+            "exact"
+        );
+    }
+
+    #[test]
+    fn skipped_replay_marks_truncated_by_and_lower_bound_accuracy() {
+        let grammar = test_grammar();
+        let metadata = test_metadata();
+        let slots = SlotBindings::default();
+        let identity = Identity::new(&grammar, &metadata, &slots).unwrap();
+        let recorder = Recorder::new(&identity, 0, 1, 8, 1, 1024, None);
+        let decision = Decision::RootNotViable {
+            stratum: StratumId(0),
+        };
+        recorder.record(decision);
+        assert!(recorder.is_saturated());
+        // Before any replay is skipped or another decision arrives, truncatedBy is still empty.
+        let before = recorder.capture.borrow().tally.json();
+        assert_eq!(before["truncatedBy"], json!([]));
+        assert_eq!(before["omittedPaths"]["accuracy"], "exact");
+        assert_eq!(before["omittedEvents"]["accuracy"], "exact");
+        // Skipping a replay marks active limits in truncatedBy and switches omission accuracy to lowerBound.
+        recorder.note_skipped_replay();
+        let after = recorder.capture.borrow().tally.json();
+        assert_eq!(after["truncatedBy"], json!(["paths", "events"]));
+        assert_eq!(after["omittedPaths"]["accuracy"], "lowerBound");
+        assert_eq!(after["omittedEvents"]["accuracy"], "lowerBound");
+        assert_eq!(after["omittedOutputs"]["accuracy"], "exact");
+        assert_eq!(after["omittedInputs"]["accuracy"], "exact");
     }
 
     #[test]
