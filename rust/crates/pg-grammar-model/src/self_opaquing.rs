@@ -1,17 +1,38 @@
 //! The one `RewriteSubruleDef::self_opaquing` computation, called by both `pg_grammar::load` and `pg_grammar::compile`.
 
-use std::collections::HashSet;
+use pg_shape::{NodeKind, NO_CHAR_DEF};
 
-use crate::chardef::CharDefTable;
+use crate::chardef::{CharDef, CharDefId, CharDefKind, CharDefTable};
 use crate::featsys::{FlatIndex, PhonFeatureSystem};
-use crate::model::{NaturalClass, NaturalClassKind, Pattern, PatternNode, RewriteMode};
+use crate::model::{
+    NaturalClass, NaturalClassKind, Pattern, PatternNode, RewriteMode, SimpleContext, TableId,
+    VarId,
+};
+
+/// Which segments carry their spelling as the feature C# calls `StrRep` (`CharacterDefinitionTable.Add` adds it to a segment built without a feature struct), which differs by loader.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum SpellingFeature {
+    /// C# `XmlLanguageLoader`: every segment of a grammar that declares no phonological feature, and none otherwise.
+    NoFeaturesDeclared,
+    /// FieldWorks `HCLoader`: each segment whose phoneme has no feature values, whatever the grammar declares.
+    FeaturelessSegments,
+}
+
+/// What the precheck reads besides the rule's own patterns.
+#[derive(Copy, Clone)]
+pub struct Inventory<'a> {
+    pub phon: &'a PhonFeatureSystem,
+    /// Every character definition table; a `<Segments>` node names its own.
+    pub tables: &'a [CharDefTable],
+    /// The table the rule's literal segments and segment classes belong to.
+    pub table: TableId,
+    pub natural_classes: &'a [NaturalClass],
+    pub spelling: SpellingFeature,
+}
 
 /// C# `AnalysisRewriteRule`'s self-opaquing precheck. See `RewriteSubruleDef::self_opaquing`'s doc for the per-kind dispatch this implements.
-#[allow(clippy::too_many_arguments)]
 pub fn compute_self_opaquing(
-    phon: &PhonFeatureSystem,
-    table: &CharDefTable,
-    natural_classes: &[NaturalClass],
+    inventory: Inventory,
     mode: RewriteMode,
     lhs: &Pattern,
     rhs: &Pattern,
@@ -26,86 +47,147 @@ pub fn compute_self_opaquing(
         // Epenthesis: unconditional whenever Simultaneous, no unifiability precheck. Narrow/Expansion: irrelevant field, this kind's analysis is always unconditionally Simultaneous+Deletion regardless of rule.mode.
         return lhs.nodes.is_empty();
     }
-    // Feature: self-opaquing iff some RHS constraint is not feature-unifiable with every Segment-typed node of either environment.
-    rhs.nodes.iter().any(|rhs_node| {
-        let rhs_pins = pattern_node_pin_bits(phon, table, natural_classes, rhs_node);
-        !env_unifiable(phon, table, natural_classes, &rhs_pins, left_env)
-            || !env_unifiable(phon, table, natural_classes, &rhs_pins, right_env)
-    })
+    // Feature: self-opaquing iff some RHS segment constraint is not unifiable with every segment constraint of either environment.
+    rhs.nodes
+        .iter()
+        .filter_map(|node| inventory.constraint(node))
+        .any(|output| {
+            [left_env, right_env]
+                .into_iter()
+                .flatten()
+                .any(|env| !inventory.all_unifiable(&output, &env.nodes))
+        })
 }
 
-/// `IsUnifiable(rhsConstraint, environment)`: every Segment-typed node inside `environment`'s pattern (recursing into quantifiers) must be feature-unifiable with `rhs_pins`, i.e. for every phonological feature both sides pin, their symbol-bit sets must overlap. No environment, or one with no Segment-typed nodes, is vacuously unifiable.
-fn env_unifiable(
-    phon: &PhonFeatureSystem,
-    table: &CharDefTable,
-    natural_classes: &[NaturalClass],
-    rhs_pins: &[(usize, u64)],
-    env: Option<&Pattern>,
-) -> bool {
-    let Some(env) = env else { return true };
-    env_nodes_unifiable(phon, table, natural_classes, rhs_pins, &env.nodes)
+/// The feature struct of one segment-typed constraint, as far as `IsUnifiable` can tell two of them apart. Pinned by `self_opaquing/tests.rs`.
+struct Constraint<'a> {
+    /// Phonological features with a fixed value.
+    values: Vec<(usize, u64)>,
+    /// Phonological features bound to an alpha variable, as `(feature, variable, agrees)`.
+    alphas: Vec<(usize, VarId, bool)>,
+    /// The `StrRep` values; `None` where the struct has no `StrRep`.
+    spellings: Option<Vec<&'a str>>,
 }
 
-fn env_nodes_unifiable(
-    phon: &PhonFeatureSystem,
-    table: &CharDefTable,
-    natural_classes: &[NaturalClass],
-    rhs_pins: &[(usize, u64)],
-    nodes: &[PatternNode],
-) -> bool {
-    nodes.iter().all(|n| match n {
-        PatternNode::Quantifier { children, .. } => {
-            env_nodes_unifiable(phon, table, natural_classes, rhs_pins, children)
+impl Constraint<'_> {
+    /// C# `FeatureStruct.IsUnifiable` without bindings: only a feature both sides have can conflict. A variable unifies with any fixed value, and with a variable only of the same name and polarity (`SimpleFeatureValue.IsUnifiableImpl`).
+    fn unifiable(&self, other: &Constraint) -> bool {
+        let values = self.values.iter().all(|&(f, bits)| {
+            other
+                .values
+                .iter()
+                .all(|&(g, others)| f != g || bits & others != 0)
+        });
+        let alphas = self.alphas.iter().all(|&(f, var, plus)| {
+            other
+                .alphas
+                .iter()
+                .all(|&(g, v, p)| f != g || (var, plus) == (v, p))
+        });
+        let spellings = match (&self.spellings, &other.spellings) {
+            (Some(mine), Some(theirs)) => mine.iter().any(|s| theirs.contains(s)),
+            _ => true,
+        };
+        values && alphas && spellings
+    }
+}
+
+impl<'a> Inventory<'a> {
+    /// `IsUnifiable(rhsConstraint, environment)`: every segment constraint at any depth of `nodes` must be unifiable with `output`.
+    fn all_unifiable(&self, output: &Constraint, nodes: &[PatternNode]) -> bool {
+        nodes.iter().all(|node| match node {
+            PatternNode::Quantifier { children, .. } => self.all_unifiable(output, children),
+            PatternNode::Segments { table, shape } => shape
+                .shape
+                .interior()
+                .filter(|&(_, kind, cd, _)| kind == NodeKind::Segment && cd != NO_CHAR_DEF)
+                .all(|(_, _, cd, _)| output.unifiable(&self.segment(*table, CharDefId(cd)))),
+            _ => self
+                .constraint(node)
+                .is_none_or(|context| output.unifiable(&context)),
+        })
+    }
+
+    /// The segment constraint one literal or class node stands for. `None` for a boundary or anchor, which C# skips by type, and for a group.
+    fn constraint(&self, node: &PatternNode) -> Option<Constraint<'a>> {
+        match node {
+            PatternNode::CharDef(cd) => (self.definition(self.table, *cd).kind()
+                == CharDefKind::Segment)
+                .then(|| self.segment(self.table, *cd)),
+            PatternNode::Context(context) => self.class(context),
+            _ => None,
         }
-        PatternNode::Context(_) | PatternNode::CharDef(_) => {
-            let node_pins = pattern_node_pin_bits(phon, table, natural_classes, n);
-            rhs_pins.iter().all(
-                |&(f, bits)| match node_pins.iter().find(|&&(nf, _)| nf == f) {
-                    Some(&(_, nbits)) => bits & nbits != 0,
-                    None => true,
-                },
-            )
-        }
-        // Anchor/Segments: no phonological feature pin to violate.
-        _ => true,
-    })
-}
+    }
 
-/// The phonological feature pins one pattern node places on a segment, as C# `IsUnifiable` reads them off the node's feature struct. Pinned by `self_opaquing/tests.rs`.
-fn pattern_node_pin_bits(
-    phon: &PhonFeatureSystem,
-    table: &CharDefTable,
-    natural_classes: &[NaturalClass],
-    node: &PatternNode,
-) -> Vec<(usize, u64)> {
-    let w = phon.len();
-    match node {
-        PatternNode::Context(sc) => {
-            let alpha: HashSet<usize> = sc.vars.iter().map(|v| v.feature.0 as usize).collect();
-            match &natural_classes[sc.nat_class.0 as usize].kind {
-                NaturalClassKind::Feature(pairs) => pairs
+    fn definition(&self, table: TableId, cd: CharDefId) -> &'a CharDef {
+        self.tables[table.0 as usize].get(cd)
+    }
+
+    /// The spellings a segment definition carries as `StrRep`, if it carries the feature.
+    fn spellings(&self, definition: &'a CharDef) -> Option<&'a [String]> {
+        let carries = match self.spelling {
+            SpellingFeature::NoFeaturesDeclared => self.phon.is_empty(),
+            SpellingFeature::FeaturelessSegments => !definition.has_authored_features(),
+        };
+        carries.then(|| definition.representations_nfd())
+    }
+
+    fn segment(&self, table: TableId, cd: CharDefId) -> Constraint<'a> {
+        let definition = self.definition(table, cd);
+        Constraint {
+            values: self.pinned(definition.feature_lanes().iter().copied()),
+            alphas: Vec::new(),
+            spellings: self
+                .spellings(definition)
+                .map(|reps| reps.iter().map(String::as_str).collect()),
+        }
+    }
+
+    /// The lanes that say something: a full mask unifies with anything.
+    fn pinned(&self, lanes: impl Iterator<Item = u64>) -> Vec<(usize, u64)> {
+        lanes
+            .take(self.phon.len())
+            .enumerate()
+            .filter(|&(f, bits)| bits != self.phon.mask(FlatIndex(f as u32)))
+            .collect()
+    }
+
+    /// A class's struct with the context's alpha variables replacing its values (C# `SimpleContext`). A segment class is the union of its members, which keeps a feature only where every member has it (`SegmentNaturalClass`); an empty one has no type and constrains nothing.
+    fn class(&self, context: &SimpleContext) -> Option<Constraint<'a>> {
+        let (values, spellings) = match &self.natural_classes[context.nat_class.0 as usize].kind {
+            NaturalClassKind::Feature(pairs) => (
+                pairs
                     .iter()
-                    .filter(|(f, _)| !alpha.contains(&(f.0 as usize)))
-                    .map(|(f, b)| (f.0 as usize, b.0))
+                    .map(|(f, bits)| (f.0 as usize, bits.0))
                     .collect(),
-                NaturalClassKind::Segments(segs) => (0..w)
-                    .filter_map(|f| {
-                        let bits = segs
-                            .iter()
-                            .fold(0u64, |acc, cd| acc | table.get(*cd).feature_lanes()[f]);
-                        (bits != phon.mask(FlatIndex(f as u32))).then_some((f, bits))
-                    })
-                    .collect(),
+                None,
+            ),
+            NaturalClassKind::Segments(segments) => {
+                if segments.is_empty() {
+                    return None;
+                }
+                let members = || segments.iter().map(|&cd| self.definition(self.table, cd));
+                let union = (0..self.phon.len())
+                    .map(|f| members().fold(0, |acc, cd| acc | cd.feature_lanes()[f]));
+                let spellings = members()
+                    .map(|cd| self.spellings(cd))
+                    .collect::<Option<Vec<_>>>()
+                    .map(|reps| reps.into_iter().flatten().map(String::as_str).collect());
+                (self.pinned(union), spellings)
             }
+        };
+        let mut constraint = Constraint {
+            values,
+            alphas: Vec::new(),
+            spellings,
+        };
+        for alpha in &context.vars {
+            let f = alpha.feature.0 as usize;
+            constraint.values.retain(|&(g, _)| g != f);
+            constraint.alphas.retain(|&(g, _, _)| g != f);
+            constraint.alphas.push((f, alpha.var, alpha.plus));
         }
-        PatternNode::CharDef(cd) => {
-            let lanes = table.get(*cd).feature_lanes();
-            (0..w)
-                .filter(|&f| lanes[f] != phon.mask(FlatIndex(f as u32)))
-                .map(|f| (f, lanes[f]))
-                .collect()
-        }
-        _ => Vec::new(),
+        Some(constraint)
     }
 }
 

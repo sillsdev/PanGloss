@@ -139,6 +139,8 @@ mod metathesis_every_place;
 mod metathesis_match_order;
 #[path = "../metathesis_prefix_right_env.rs"]
 mod metathesis_prefix_right_env;
+#[path = "../modify_open_feature.rs"]
+mod modify_open_feature;
 #[path = "../mpr_pair_gate.rs"]
 mod mpr_pair_gate;
 #[path = "../optional_run_tilings.rs"]
@@ -185,6 +187,8 @@ mod trace_stop_reasons;
 mod trace_template_outcomes;
 #[path = "../truncate_morphotactic_identity.rs"]
 mod truncate_morphotactic_identity;
+#[path = "../unbound_alpha_synthesis.rs"]
+mod unbound_alpha_synthesis;
 #[path = "../why_not_fieldworks_guids.rs"]
 mod why_not_fieldworks_guids;
 #[path = "../word_timeout_gate.rs"]

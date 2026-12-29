@@ -45,18 +45,18 @@ fn voice_structure(value: &str) -> FeatureStructure {
     }
 }
 
-/// One noun root `ttt`.
-fn lexicon() -> Lexicon {
+/// One noun root `form`.
+fn lexicon(form: &str) -> Lexicon {
     Lexicon {
         entries: vec![LexEntry {
             guid: "entry-ttt".to_string(),
-            citation_form: vec![ws("ttt")],
+            citation_form: vec![ws(form)],
             lexeme_morph_type: MorphType::Root,
             allomorphs: vec![Allomorph {
                 guid: "allo-ttt".to_string(),
                 morph_type: MorphType::Root,
                 is_abstract: false,
-                forms: vec![ws("ttt")],
+                forms: vec![ws(form)],
                 environments: Vec::new(),
                 positions: Vec::new(),
                 stem_name: None,
@@ -167,7 +167,7 @@ fn snapshot(rules: Vec<PhonologicalRule>) -> Snapshot {
             ..Phonology::default()
         },
         morphology(),
-        lexicon(),
+        lexicon("ttt"),
     )
 }
 
@@ -204,17 +204,7 @@ fn voicing_rule(
 /// The compiled `self_opaquing` of each rule's one subrule.
 fn compiled_flags(rules: Vec<PhonologicalRule>) -> Vec<bool> {
     let (grammar, _warnings) = compile_grammar(&snapshot(rules)).expect("compiles");
-    grammar
-        .prules
-        .iter()
-        .map(|r| {
-            let pg_grammar::model::PhonRuleDef::Rewrite(r) = r else {
-                panic!("rewrite rule expected");
-            };
-            assert_eq!(r.subrules.len(), 1);
-            r.subrules[0].self_opaquing
-        })
-        .collect()
+    flags(&grammar)
 }
 
 #[test]
@@ -281,4 +271,172 @@ fn a_compiled_self_opaquing_subrule_lets_analysis_reach_the_root_behind_a_chain(
     assert_eq!(parses("tkk"), 1, "tkk is ttt after the rule");
     assert_eq!(parses("ttt"), 0, "the rule is obligatory");
     assert_eq!(parses("tkt"), 0);
+}
+
+/// How the issue grammar's two segments `k` and `t` are declared.
+#[derive(Clone, Copy, Debug)]
+enum Declared {
+    /// The grammar declares no feature.
+    NoFeatureSystem,
+    /// `k` and `t` differ in one feature.
+    Featured,
+    /// The grammar declares the feature and `t` has no value for it.
+    BareT,
+}
+
+/// `k -> t / left _`, all at once, over the root `kkk`; `left` is its one environment node.
+fn issue_grammar(declared: Declared, left: &str) -> pg_grammar::model::Grammar {
+    let (system, k, t) = match declared {
+        Declared::NoFeatureSystem => ("", "", ""),
+        Declared::Featured | Declared::BareT => (
+            r#"<PhonologicalFeatureSystem><SymbolicFeature id="voi"><Name>voi</Name><Symbols><Symbol id="voip">+</Symbol><Symbol id="voim">-</Symbol></Symbols></SymbolicFeature></PhonologicalFeatureSystem>"#,
+            r#"<FeatureValue feature="voi" symbolValues="voip"/>"#,
+            if matches!(declared, Declared::Featured) {
+                r#"<FeatureValue feature="voi" symbolValues="voim"/>"#
+            } else {
+                ""
+            },
+        ),
+    };
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput><Language><Name>Chain</Name>
+<PartsOfSpeech><PartOfSpeech id="N"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+{system}
+<CharacterDefinitionTable id="table"><Name>Main</Name><SegmentDefinitions>
+<SegmentDefinition id="k"><Representations><Representation>k</Representation></Representations>{k}</SegmentDefinition>
+<SegmentDefinition id="t"><Representations><Representation>t</Representation></Representations>{t}</SegmentDefinition>
+</SegmentDefinitions></CharacterDefinitionTable>
+<NaturalClasses><SegmentNaturalClass id="ncK"><Name>K</Name><Segment segment="k"/></SegmentNaturalClass></NaturalClasses>
+<PhonologicalRuleDefinitions><PhonologicalRule id="r" multipleApplicationOrder="simultaneous"><Name>r</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="k"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="t"/></PhoneticSequence></PhoneticOutput>
+<Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence>{left}</PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule></PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="table" morphologicalRuleOrder="unordered" phonologicalRules="r"><Name>Main</Name>
+<LexicalEntries><LexicalEntry id="e" partOfSpeech="N"><Allomorphs><Allomorph id="al"><PhoneticShape>kkk</PhoneticShape></Allomorph></Allomorphs><MorphemeId>ROOT</MorphemeId></LexicalEntry></LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>"#
+    );
+    pg_grammar::load(&xml).expect("loads")
+}
+
+/// Which of `ktt`, `kkk` and `ktk` the grammar parses.
+fn parsed(grammar: pg_grammar::model::Grammar) -> Vec<&'static str> {
+    let morpher = pg_parse::Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
+    ["ktt", "kkk", "ktk"]
+        .into_iter()
+        .filter(|word| !morpher.parse_word(word).structured.is_empty())
+        .collect()
+}
+
+/// The `self_opaquing` flag of each rule's one subrule.
+fn flags(grammar: &pg_grammar::model::Grammar) -> Vec<bool> {
+    grammar
+        .prules
+        .iter()
+        .map(|r| {
+            let pg_grammar::model::PhonRuleDef::Rewrite(r) = r else {
+                panic!("rewrite rule expected");
+            };
+            assert_eq!(r.subrules.len(), 1);
+            r.subrules[0].self_opaquing
+        })
+        .collect()
+}
+
+/// Expected parses are C# HermitCrab's at Machine f444ec0d. Its XML loader gives no spelling to a bare segment of a grammar that declares features, so there the rule is undone once.
+#[test]
+fn an_all_at_once_chain_is_read_with_and_without_features() {
+    let literal = r#"<Segment segment="k"/>"#;
+    let class = r#"<SimpleContext naturalClass="ncK"/>"#;
+    for left in [literal, class] {
+        for declared in [Declared::NoFeatureSystem, Declared::Featured] {
+            let grammar = issue_grammar(declared, left);
+            assert_eq!(flags(&grammar), [true], "{declared:?} {left}");
+            assert_eq!(parsed(grammar), ["ktt"], "{declared:?} {left}");
+        }
+    }
+    assert_eq!(flags(&issue_grammar(Declared::BareT, literal)), [false]);
+}
+
+/// HCLoader spells each featureless phoneme even when the project declares features (`HCLoader.LoadCharacterDefinitionTable`), so `t` and `k` differ there. Only the flag is asserted: PanGloss matching compares no spelling in such a project.
+#[test]
+fn a_compiled_project_flags_a_chain_over_featureless_phonemes_beside_featured_ones() {
+    let segment = |phoneme: &str| PhonContext::Segment {
+        phoneme: phoneme.to_string(),
+    };
+    let rule = PhonologicalRule::Rewrite(RewriteRule {
+        guid: "r-bare".to_string(),
+        name: "r-bare".to_string(),
+        direction: RuleDirection::Simultaneous,
+        structural_description: vec![segment("ph-k")],
+        feature_constraint_variables: Vec::new(),
+        right_hand_sides: vec![RewriteRhs {
+            structural_change: vec![segment("ph-t")],
+            left_context: Some(segment("ph-k")),
+            ..RewriteRhs::default()
+        }],
+    });
+    let mut project = snapshot(vec![rule]);
+    for phoneme in &mut project.phonology.phonemes {
+        phoneme.features = None;
+    }
+    project.phonology.phonemes.push(Phoneme {
+        guid: "ph-a".to_string(),
+        name: "a".to_string(),
+        representations: vec![ws("a")],
+        features: Some(voice_structure("val-voiced")),
+        basic_ipa_symbol: None,
+    });
+    project.lexicon = lexicon("kkk");
+    let (grammar, _warnings) = compile_grammar(&project).expect("compiles");
+    assert_eq!(flags(&grammar), [true]);
+}
+
+#[test]
+fn an_all_at_once_chain_after_a_segment_string_is_read() {
+    let left =
+        r#"<Segments characterDefinitionTable="table"><PhoneticShape>k</PhoneticShape></Segments>"#;
+    assert_eq!(
+        parsed(issue_grammar(Declared::NoFeatureSystem, left)),
+        ["ktt"]
+    );
+}
+
+/// `C -> [α voi] / C[-α voi] _`, all at once, over the root `ttt`: of the eight words of `t` and `d`, C# HermitCrab at Machine f444ec0d reads `tdd`.
+#[test]
+fn an_all_at_once_rule_of_opposite_alpha_polarity_is_undone_until_nothing_changes() {
+    let agreeing = |polarity: &str| {
+        format!(
+            r#"<SimpleContext naturalClass="ncC"><AlphaVariables><AlphaVariable variableFeature="v" polarity="{polarity}"/></AlphaVariables></SimpleContext>"#
+        )
+    };
+    let (output, left) = (agreeing("plus"), agreeing("minus"));
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput><Language><Name>Alpha</Name>
+<PartsOfSpeech><PartOfSpeech id="N"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+<PhonologicalFeatureSystem><SymbolicFeature id="voi"><Name>voi</Name><Symbols><Symbol id="voip">+</Symbol><Symbol id="voim">-</Symbol></Symbols></SymbolicFeature></PhonologicalFeatureSystem>
+<CharacterDefinitionTable id="table"><Name>Main</Name><SegmentDefinitions>
+<SegmentDefinition id="t"><Representations><Representation>t</Representation></Representations><FeatureValue feature="voi" symbolValues="voim"/></SegmentDefinition>
+<SegmentDefinition id="d"><Representations><Representation>d</Representation></Representations><FeatureValue feature="voi" symbolValues="voip"/></SegmentDefinition>
+</SegmentDefinitions></CharacterDefinitionTable>
+<NaturalClasses><FeatureNaturalClass id="ncC"><Name>C</Name></FeatureNaturalClass></NaturalClasses>
+<PhonologicalRuleDefinitions><PhonologicalRule id="r" multipleApplicationOrder="simultaneous"><Name>r</Name>
+<VariableFeatures><VariableFeature id="v" name="α" phonologicalFeature="voi"/></VariableFeatures>
+<PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncC"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence>{output}</PhoneticSequence></PhoneticOutput>
+<Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence>{left}</PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule></PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="table" morphologicalRuleOrder="unordered" phonologicalRules="r"><Name>Main</Name>
+<LexicalEntries><LexicalEntry id="e" partOfSpeech="N"><Allomorphs><Allomorph id="al"><PhoneticShape>ttt</PhoneticShape></Allomorph></Allomorphs><MorphemeId>ROOT</MorphemeId></LexicalEntry></LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>"#
+    );
+    let grammar = std::sync::Arc::new(pg_grammar::load(&xml).expect("loads"));
+    let morpher = pg_parse::Morpher::new(grammar, usize::MAX);
+    let read: Vec<&str> = ["ttt", "ttd", "tdt", "tdd", "dtt", "dtd", "ddt", "ddd"]
+        .into_iter()
+        .filter(|word| !morpher.parse_word(word).structured.is_empty())
+        .collect();
+    assert_eq!(read, ["tdd"]);
 }

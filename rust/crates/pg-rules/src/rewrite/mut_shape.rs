@@ -128,6 +128,10 @@ pub(crate) struct MutShape {
     pub(super) strrep: Option<StrRepMatcher>,
     /// Identity lanes for environment matching on a featured grammar, where `strrep` stays `None`; see `StrRepMatcher::identity`.
     pub(super) identity: Option<StrRepMatcher>,
+    /// The nodes the running same-length or epenthesis pass marked dirty; empty between passes.
+    pub(super) pass_marks: Vec<usize>,
+    /// Whether that pass added a lane bit, a spelling or an optional node, which a matched and rewritten site need not.
+    pub(super) pass_changed: bool,
 }
 
 impl MutShape {
@@ -163,6 +167,43 @@ impl MutShape {
             nodes,
             strrep: None,
             identity: None,
+            pass_marks: Vec::new(),
+            pass_changed: false,
+        }
+    }
+
+    /// Mark node `n` for the rest of this pass, leaving an earlier mark to whoever set it.
+    pub(super) fn mark(&mut self, n: usize) {
+        if !self.nodes[n].dirty {
+            self.nodes[n].dirty = true;
+            self.pass_marks.push(n);
+        }
+    }
+
+    /// Un-apply an inserted node: it becomes optional and is marked.
+    pub(super) fn unapply_inserted(&mut self, n: usize) {
+        self.pass_changed |= !self.nodes[n].optional;
+        self.nodes[n].optional = true;
+        self.mark(n);
+    }
+
+    /// Run `pass` as C# runs one subrule, clearing its marks after it as `IterativePhonologicalPatternRule.Apply` does with `ResetDirty()`, and again while `repeat` and it changes the shape. Narrowing's marks stay (#1736, #1740). Returns whether it applied and whether the shape changed.
+    pub(super) fn run_passes(
+        &mut self,
+        repeat: bool,
+        mut pass: impl FnMut(&mut Self) -> bool,
+    ) -> (bool, bool) {
+        let (mut applied, mut changed) = (false, false);
+        loop {
+            self.pass_changed = false;
+            applied |= pass(self);
+            for n in self.pass_marks.drain(..) {
+                self.nodes[n].dirty = false;
+            }
+            changed |= self.pass_changed;
+            if !(repeat && self.pass_changed) {
+                return (applied, changed);
+            }
         }
     }
 
@@ -578,3 +619,27 @@ pub(super) fn new_seg_node_dirty(
 }
 
 // Compile-once cache: `crate::cache::RuleCache`'s per-phonological-rule slice.
+
+#[cfg(test)]
+mod tests {
+    use super::MutShape;
+
+    /// A site can be rewritten without the shape changing, as an alpha variable on both sides does, so a repeating pass stops on the shape and not on the rewrite.
+    #[test]
+    fn a_repeating_pass_that_changes_nothing_runs_once() {
+        let mut ms = MutShape {
+            w: 0,
+            nodes: Vec::new(),
+            strrep: None,
+            identity: None,
+            pass_marks: Vec::new(),
+            pass_changed: false,
+        };
+        let mut runs = 0;
+        let outcome = ms.run_passes(true, |_| {
+            runs += 1;
+            runs < 3
+        });
+        assert_eq!((outcome, runs), ((true, false), 1));
+    }
+}

@@ -1436,9 +1436,7 @@ fn load_rewrite_subrule(
     };
 
     let self_opaquing = pg_grammar_model::self_opaquing::compute_self_opaquing(
-        ro.phon.feature_system(),
-        &ro.phon.tables()[default_table.0 as usize],
-        ro.natural_class_defs,
+        ro.phon.xml_inventory(default_table, ro.natural_class_defs),
         mode,
         lhs,
         &rhs,

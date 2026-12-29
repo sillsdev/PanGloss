@@ -3,6 +3,8 @@
 
 #[path = "../affix_max_applications.rs"]
 mod affix_max_applications;
+#[path = "../analysis_marks.rs"]
+mod analysis_marks;
 #[path = "../circumfix_conditioning_parity.rs"]
 mod circumfix_conditioning_parity;
 #[path = "../circumfix_inflection_classes.rs"]

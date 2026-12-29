@@ -51,6 +51,8 @@ pub fn focus_outputs(
         dir_of(rule) == Direction::RightToLeft,
     )?;
     let mut shape = MutShape {
+        pass_marks: Vec::new(),
+        pass_changed: false,
         w: width,
         nodes,
         strrep: None,

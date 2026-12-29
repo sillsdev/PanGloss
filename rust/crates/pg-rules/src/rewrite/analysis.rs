@@ -145,9 +145,9 @@ fn unapply_subrules(
             if !pg_fst::work::consume() {
                 break 'rounds;
             }
-            let did = matchers.with(g, table, rule, i, |m| {
+            let (did, moved) = matchers.with(g, table, rule, i, |m| {
                 let (left, right) = (m.left, m.right);
-                // `sr.self_opaquing` (Feature/Epenthesis only, always false for Narrow) gates a repeat-until-fixpoint loop, matching C#'s repeat-until-no-change.
+                // `sr.self_opaquing` (Feature/Epenthesis only, always false for Narrow) repeats a pass until it changes nothing, as C# does.
                 match kind {
                     Kind::Feature => {
                         let target = m
@@ -156,21 +156,13 @@ fn unapply_subrules(
                         let names = m
                             .names
                             .expect("Feature subrule always has compiled ana target group names");
-                        let mut pass =
-                            || ana_feature(g, table, rule, sr, ms, target, names, left, right);
-                        if sr.self_opaquing {
-                            let mut any = false;
-                            while pass() {
-                                any = true;
-                            }
-                            any
-                        } else {
-                            pass()
-                        }
+                        ms.run_passes(sr.self_opaquing, |ms| {
+                            ana_feature(g, table, rule, sr, ms, target, names, left, right)
+                        })
                     }
                     Kind::Narrow => {
                         let bound = bound.or_else(|| matchers.bound(g, table, rule, i, prune));
-                        reapply_deletion(
+                        let did = reapply_deletion(
                             del_reapps(g, bound),
                             bound.is_some_and(|b| b.feeds_itself),
                             || {
@@ -188,44 +180,34 @@ fn unapply_subrules(
                                     )
                                 }
                             },
+                        );
+                        (did, did)
+                    }
+                    Kind::Epenthesis => ms.run_passes(sr.self_opaquing, |ms| {
+                        ana_epenthesis(
+                            g,
+                            table,
+                            sr,
+                            ms,
+                            m.target,
+                            sr.rhs.nodes.len(),
+                            left,
+                            right,
+                            rule.mode,
+                            reverse(dir_of(rule)),
                         )
-                    }
-                    Kind::Epenthesis => {
-                        let mut pass = || {
-                            ana_epenthesis(
-                                g,
-                                table,
-                                sr,
-                                ms,
-                                m.target,
-                                sr.rhs.nodes.len(),
-                                left,
-                                right,
-                                rule.mode,
-                                reverse(dir_of(rule)),
-                            )
-                        };
-                        if sr.self_opaquing {
-                            let mut any = false;
-                            while pass() {
-                                any = true;
-                            }
-                            any
-                        } else {
-                            pass()
-                        }
-                    }
+                    }),
                 }
             });
-            if did {
-                applied = true;
+            applied |= did;
+            if moved {
                 added = true;
                 last_changed = Some(i);
                 if multi {
                     changed[i] = true;
                 }
             }
-            if did || later_rounds == 0 {
+            if moved || later_rounds == 0 {
                 observe(i, did, ms);
             }
         }

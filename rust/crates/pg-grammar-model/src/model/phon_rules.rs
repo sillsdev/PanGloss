@@ -109,8 +109,9 @@ pub struct RewriteSubruleDef {
     /// computed-at-load-and-stored-here convention.
     ///
     /// - **Feature** subrule (`lhs.len() == rhs.len()`, both nonzero): `rule.mode ==
-    ///   Simultaneous && ` some RHS pin is not feature-unifiable with every Segment-typed node of
-    ///   the subrule's own left/right environment (C# `AnalysisRewriteRule.cs:106-120`'s
+    ///   Simultaneous && ` some RHS segment constraint is not unifiable (features, alpha
+    ///   variables, `StrRep`) with every segment constraint of the subrule's own left/right
+    ///   environment (C# `AnalysisRewriteRule.cs:106-120`'s
     ///   `IsUnifiable` precheck, `AnalysisRewriteRule.cs:75-80`). `false` whenever `rule.mode ==
     ///   Iterative` (Iterative's `AnalysisRewriteRule.Apply` `Normal` branch, one pass, no fixpoint
     ///   needed regardless of unifiability).
