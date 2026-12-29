@@ -34,7 +34,7 @@ Sections 1 to 9 hold counts and commands for numbers in `optimization-paper.md`,
     pangloss batch GRAMMAR words.txt --threads=1 --work-columns --work-cap 60000000 --out plain.tsv
     HC_BRANCH_CENSUS=1 pangloss batch GRAMMAR words.txt --threads=1 --work-columns --work-cap 200000000 --out census.tsv
 
-The census adds up the steps of each branch of the search and says whether a root was found in it. It is defined in `rust/crates/pg-rules/src/branch_census.rs`. To do this it switches some filters off. On Icelandic and North Sámi that raises the steps 14 and 11 times, so their shares are not used.
+The census adds up the steps of each branch of the search and says whether a root was found in it. It is defined in `rust/crates/pg-rules/src/branch_census.rs`. In production code, `branch_census::enabled()` disables seven production optimizations (`HeadGate` — and transitively `RequiredRootGate` after #1907 — `early_root_check`, `eligible_prefix_ends`, `root_ends` / `affixed_non_head_kinds`, `AffixedMemo`, `SplitMemo`, and `CachedPrefixRoots`). Even on the four grammars below, the census runs are therefore not measurements of production PanGloss 0.57.0: Tamil rose by 1.80M non-production steps (+9.0%), while Turkish, Swahili, and Cebuano recorded fewer total steps than ordinary runs because disabling `early_root_check` removed its own lookup steps. On Icelandic and North Sámi it raised steps 14 and 11 times, so their shares are not used. Clean post-#1891 census numbers will replace this table after E1 repairs `branch_census`.
 
 | Steps | Turkish | Swahili | Cebuano | Tamil | Icelandic | North Sámi |
 |---|---|---|---|---|---|---|
@@ -76,7 +76,9 @@ In the run on all ten Tamil words the required-slot test made 2,965,651 comparis
 
 ## 4. The edge question before and after the category question (Appendix C, Table C1)
 
-The change is issue #1842 and pull request #1891, merged on 2026-12-29 at commit `e73c3904b`, the second version below. Both versions were compared with the parser without the change (its parser code is that of commit `78e6aa8ad`), on the same grammar file and word list for both sides. Instructions are callgrind counts inside the function that parses, without loading, one thread (`rust/tools/instruction-count.ps1`).
+The change is issue #1842 and pull request #1891, merged on 2026-12-29 as squash commit `65560430c` (measured from pre-merge PR branch commit `e73c3904b`, the second version below). Both versions were compared with the parser without the change (its parser code is that of commit `78e6aa8ad`), on the same grammar file and word list for both sides. Instructions are callgrind counts inside the function that parses, without loading, one thread (`rust/tools/instruction-count.ps1`).
+
+**Step-accounting caveat.** In `rust/crates/pg-rules/src/stratum/analyzer.rs`, `#1891` runs `dispatch_affix` before `self.tick()` and charges one work unit per dispatch set (`charge_refusal`) for all edge-refused rules rather than one tick per refused rule. Pre- and post-`#1891` step counts below are therefore not measured on the same accounting unit.
 
 **First version: edge first.** Seven tests of the repository failed with it, so it is evidence about cost and nothing else. Readings were the same.
 
@@ -87,7 +89,7 @@ The change is issue #1842 and pull request #1891, merged on 2026-12-29 at commit
 | Swahili | 500 | −0.55% | 5,827 | 6,058 | +3.96% |
 | Tamil | 500 | −0.28% | 49,458 | 50,700 | +2.51% |
 
-**Second version: category first** (commit `e73c3904b`). Readings were the same, compared as multisets. On 37,586 random grammars, in 27,030 of which the change refused something, no reading was lost or added.
+**Second version: category first** (PR branch commit `e73c3904b`, squash-merged as `65560430c`). Readings were the same, compared as multisets. On 37,586 random grammars, in 27,030 of which the change refused something, no reading was lost or added.
 
 | | Words | Steps | Instructions before, in millions | after | Change |
 |---|---|---|---|---|---|
@@ -99,7 +101,7 @@ The change is issue #1842 and pull request #1891, merged on 2026-12-29 at commit
 | Cebuano | 500 | −3.96% | 4,575 | 4,225 | −7.64% |
 | North Sámi, heavy words | 20 | −1.17% | 14,581 | 14,609 | +0.19% |
 
-The instruction counts were taken before some small corrections from the review and were not repeated after them.
+The instruction counts were taken on pre-merge branch commit `e73c3904b`, before some small corrections from review, and were not repeated on the squash-merged commit `65560430c`.
 
 **Why Icelandic became slower in the first version.** A callgrind profile of the whole process on the 500 Icelandic words, without the change and with its first version:
 
@@ -238,7 +240,7 @@ Merging the orders in which independent rules are undone could have saved at mos
 
 It is also worth reading a stand-in wrongly on purpose. When the model treats an optional segment as always present in the lexicon, 101 of 1,662 random strings get wrong readings. Only 223 of the strings have a reading at all, so this is a large share of the ones that can show an error. The shortest example is the plain root *kisa*. The other two guards that were removed on purpose, the key and the last segment, were tested on the same 1,662 strings.
 
-**Once each.** Keeping the results of compound rules per form halved the counted steps on 617 North Sámi words, from 656.4 to 327.3 million steps ([#1693](https://github.com/sillsdev/PanGloss/pull/1693)). Recognising equal results of a single rule saved 24.3% of the steps on 500 heavy North Sámi words. On Swahili the steps fell by 1.4%, and on Tamil they did not change ([#1541](https://github.com/sillsdev/PanGloss/pull/1541)). Keeping root searches per form saved 21.3% of the steps on Sena and at most 1.2% on the other grammars ([#96](https://github.com/sillsdev/PanGloss/pull/96)). The merged changes were not counted in instructions. The prototype of the first one was: 2.49 times fewer on 30 North Sámi words ([#1685](https://github.com/sillsdev/PanGloss/issues/1685)). Where the steps hardly moved, a small gain is possible, and so is a small loss, because the cost of building keys shows up as dearer steps and not as more of them.
+**Once each.** Caching `(rule, shape)` transitions in `ShapeGraph` (a bounded per-word table that discards features and trails, leaving syntactic unification, rule counts, and recursion outside the cached entry; [#481](https://github.com/sillsdev/PanGloss/issues/481)) reduced work steps in the v0.35.0 sweep on the Tamil heaviest-24 variant (750M to 114M), the Tamil core list (20.2G to 13.2G), the base core (11.7G to 9.9G), and Mbugwe (7.79G to 4.95G); instructions fell by 13% to 85% on the heaviest Tamil grammars and about 3% to 85% elsewhere, with a +0.78% regression on one light grammar (source: `docs/research/optimization/README.md`). Keeping the results of compound rules per form halved the counted steps on 617 North Sámi words, from 656.4 to 327.3 million steps ([#1693](https://github.com/sillsdev/PanGloss/pull/1693)). Recognising equal results of a single rule saved 24.3% of the steps on 500 heavy North Sámi words. On Swahili the steps fell by 1.4%, and on Tamil they did not change ([#1541](https://github.com/sillsdev/PanGloss/pull/1541)). Keeping root searches per form saved 21.3% of the steps on Sena and at most 1.2% on the other grammars ([#96](https://github.com/sillsdev/PanGloss/pull/96)). The merged changes were not counted in instructions. The prototype of the first one was: 2.49 times fewer on 30 North Sámi words ([#1685](https://github.com/sillsdev/PanGloss/issues/1685)). Where the steps hardly moved, a small gain is possible, and so is a small loss, because the cost of building keys shows up as dearer steps and not as more of them.
 
 The obvious design, one table for all states, did badly in an early trial. On 44 Aweti words, with a cap of 200,000 steps per word, the run took 21.3 s with the table and 9.7 s without it, and the peak of memory rose from 43 to 363 MB. The two runs did not do the same work, because with the table eight more words finished within the cap. For words that reached the cap either way, each step had become about three times dearer. On a second grammar, Sena, the table was 2.6% faster and used no more memory. The key had to be built at every lookup, hit or miss, and that cost was not recovered on Aweti. These figures are elapsed times.
 
@@ -248,7 +250,9 @@ Everything known at load could in principle be compiled into one automaton (Kapl
 
 If each row of a table is a string of bits with one bit per rule, combining rows takes one machine operation for every 64 rules.
 
-**Cheap first.** A filter for sound rules, which asks whether the target and both contexts fit anywhere, lowered instructions by 27.7% on Cebuano, 12.7% on North Sámi, 10.3% on Turkish and 1.0% on Tamil, and on all six grammars of this file by some amount ([#1694](https://github.com/sillsdev/PanGloss/pull/1694)). The samples were 60 words per grammar, and 12 for Tamil. An earlier version of the change was checked on 4,000 random grammars with words of at most three letters, where all of its 949,343 refusals were right. Asking whether an affix pattern could match at all, before computing how, lowered instructions by 84.9% on the 24 heaviest words of a Tamil list, 4.0% on Swahili and 0.3% on Sena, counted by the processor itself ([#585](https://github.com/sillsdev/PanGloss/pull/585)). A faster hash function brought between 16.3% and 47.7% on six grammars ([#123](https://github.com/sillsdev/PanGloss/pull/123)), although not one step count changed.
+**Cheap first.** A filter for sound rules, which asks whether the target and both contexts fit anywhere, lowered instructions by 27.7% on Cebuano, 12.7% on North Sámi, 10.3% on Turkish and 1.0% on Tamil, and on all six grammars of this file by some amount ([#1694](https://github.com/sillsdev/PanGloss/pull/1694)). The samples were 60 words per grammar, and 12 for Tamil. An earlier version of the change was checked on 4,000 random grammars with words of at most three letters, where all of its 949,343 refusals were right. Asking whether an affix pattern could match at all, before computing how, lowered instructions by 84.9% on the 24 heaviest words of a Tamil list, 4.0% on Swahili and 0.3% on Sena, counted by the processor itself ([#585](https://github.com/sillsdev/PanGloss/pull/585)).
+
+**Constant-factor engineering (outside the five strategies).** A faster hash function brought between 16.3% and 47.7% on six grammars ([#123](https://github.com/sillsdev/PanGloss/pull/123)), although not one step count changed.
 
 Storing the results of single comparisons in a table raised the instructions by 0.73% and 0.85% on two Tamil word lists. A comparison costs about as much as a lookup, and half of the lookups found nothing.
 

@@ -98,7 +98,12 @@ class Parser:
         return [k for k in rules if k == "+" or k in rows]
 
     def expand(self, state):
-        """All ways to finish from a state: a list of trails (tuples of morphs, inner to outer)."""
+        """All ways to finish from a state: a list of trails (tuples of morphs, inner to outer).
+
+        Note: Strategy 3 here illustrates full-state tabling (which PanGloss rejected after the
+        Aweti trial). In production, PanGloss uses bounded local sub-operation reuse instead:
+        ShapeGraph, SplitMemo, Twins, and RootSearchCache.
+        """
         if 3 in self.on:
             self.compared += len(state[1])                 # building the key reads the form once
             if state in self.table:

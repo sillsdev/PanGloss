@@ -6,7 +6,7 @@ An invented grammar, its word list, and a small model parser that counts states,
 |---|---|
 | `make_grammar.py` | the grammar as data; writes `grammar.xml` and `grammar-no-compounds.xml` (HermitCrab XML) |
 | `words.txt` | 40 words, 33 of which have a reading |
-| `model.py` | the model parser, with each strategy behind a switch. It is not PanGloss |
+| `model.py` | the model parser, with each strategy behind a switch. It is not PanGloss (note: Strategy 3 here illustrates full-state tabling, which PanGloss rejected after Aweti; PanGloss instead uses bounded local reuse: `ShapeGraph`, `SplitMemo`, `Twins`, and `RootSearchCache`) |
 | `model-readings.tsv` | readings per word; the same for all 32 settings of the switches |
 | `model-words.md` | the counts for the single words that the paper quotes, among them Table 2 |
 | `totals.py`, `model-totals.md` | the counts over all 40 words |

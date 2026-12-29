@@ -2,7 +2,7 @@
 
 John Lambert and John Maxwell
 
-*Draft for review. The venue and the statement on the use of AI are open questions. Places marked `TODO(measure)` need a number that does not exist yet.*
+*Draft for review. Target venue: `[TBD]`. Statement on the use of AI: `[TBD]`. Places marked `TODO(measure)` need a number that does not exist yet.*
 
 ## Abstract
 
@@ -56,11 +56,11 @@ Let $D$ be the number of distinct cores that the analysis expands, $m$ the avera
 
 $$T = D \cdot m \cdot r \cdot c .$$
 
-With averages defined in this way the formula is an identity. It leaves out loading, synthesis and memory. It cannot predict a time, but it sorts ideas. Two questions can be asked of any proposed speedup: which factor does it reduce, and how large is that factor now? For *makisa* without any strategy the model counts $D = 14$, $m = 1.36$, $r = 6.63$ and $c = 4.13$, which multiply to 520 comparisons of segments.
+With averages defined in this way the formula is an identity. It leaves out loading, synthesis, memory, and whole-word finite-state pre-screening (`Screen`, which sits in front of HermitCrab and intersects backward pre-images over compiled layers rather than traversing states $(D, m, r, c)$). It cannot predict a time, but it sorts ideas. Two questions can be asked of any proposed speedup: which factor does it reduce, and how large is that factor now? For *makisa* without any strategy the model counts $D = 14$, $m = 1.36$, $r = 6.63$ and $c = 4.13$, which multiply to 520 comparisons of segments.
 
 The factors are not equally dangerous. $D$ and $m$ can grow exponentially with the word and the grammar, while $r$ is at most the number of rules. $c$ grows with the length of the form, and much faster when a pattern can be laid over optional segments in many ways. A deletion with $n$ possible places gives up to $2^n$ forms. If $j$ affixes can come off in any order, there are up to $j!$ paths over $2^j$ sets of removed affixes. For two-level rules, a relative of the rules used here, recognition is NP-hard in general (Barton 1986), although Koskenniemi and Church (1988) argue that natural languages have few of the interactions that cause the trouble and found recognition of Finnish words linear in word length. The strategies below do not remove the worst case. They keep ordinary grammars away from it.
 
-On six real grammars under active development, with 40 random words each, between 96% and 99% of the tries of affix rules gave nothing. In other respects the grammars differ. PanGloss counts its own work in *steps*; a step is roughly one small operation of the matcher or of a lexicon lookup. A *branch* is everything the search does below one state. On Swahili at least 40% of all steps were spent in branches without a root, and on Turkish at least 8%. Synthesis took 1% of the steps on Tamil and 40% on Cebuano. A strategy that pays on one grammar may therefore have little to do on the next. The full counts, and what the method could not assign to a branch, are in [`paper-measurements.md`](paper-measurements.md).
+On six real grammars under active development, with 40 random words each, between 96% and 99% of the tries of affix rules gave nothing. In other respects the grammars differ. PanGloss counts its own work in *steps*; a step is roughly one small operation of the matcher or of a lexicon lookup. A *branch* is everything the search does below one state. On Swahili at least 40% of all steps were spent in branches without a root, and on Turkish at least 8%. Synthesis took 1% of the steps on Tamil and 40% on Cebuano. Note that the branch census (`HC_BRANCH_CENSUS=1`) switches off seven production optimizations (`HeadGate` and, after #1907, transitively `RequiredRootGate`; `early_root_check`; `eligible_prefix_ends`; `root_ends`; `AffixedMemo`; `SplitMemo`; and `CachedPrefixRoots`). That inflated Tamil by 9.0% (+1.80M non-production steps), pushed Turkish, Swahili, and Cebuano slightly below their ordinary step totals by removing `early_root_check`'s own lookups, and raised Icelandic and North Sámi 14 and 11 times (excluded). Clean post-#1891 census numbers will replace these once the census is repaired. A strategy that pays on one grammar may therefore have little to do on the next. The full counts, and what the method could not assign to a branch, are in [`paper-measurements.md`](paper-measurements.md).
 
 ## 3. The five strategies
 
@@ -143,13 +143,13 @@ To take *nemakisakasi*, "in my stone nets", apart, the parser may remove *ne-* f
 
 ![Left: a tree of nineteen nodes labelled A to I, many letters more than once. Right: the same search as a graph with nine nodes.](paper-figures/fig-4-once-each.svg)
 
-**Figure 4.** Once each. The tree on the left visits nine different states nineteen times. In the graph on the right the six derivations are still the six paths from top to bottom.
+**Figure 4.** Once each. The tree on the left visits nine different states nineteen times. In the graph on the right the six derivations are still the six paths from top to bottom. This figure and `model.py` illustrate *full-state tabling* (which PanGloss rejected after the Aweti trial below), whereas PanGloss's shipped tables perform bounded *local* sub-operation reuse.
 
 Let $g(\sigma, \tau)$ be a piece of work. Its result can be reused under a key $\kappa$ if
 
 $$\kappa(\sigma, \tau) = \kappa(\sigma', \tau') \enspace \Rightarrow\enspace g(\sigma, \tau) = \tau \cdot h \ \text{ and }\ g(\sigma', \tau') = \tau' \cdot h \ \text{ with the same } h, \tag{4}$$
 
-that is, if equal keys give the same result apart from the trail, which is put in front of the stored answer for each path. Whatever $g$ reads of the trail, such as the rule undone just before, belongs in the key.
+that is, if equal keys give the same result apart from the trail, which is put in front of the stored answer for each path. Whatever $g$ reads of the trail, such as the rule undone just before, belongs in the key. Condition (4) describes full-state tabling as illustrated by `model.py`; for local sub-operation reuse, $g$ is instead a single transition, split, battery replay, or trie lookup, and the recursive search and syntactic checks stay outside the table.
 
 *Proof sketch.* List every input that $g$ reads. Each must be part of the key, or be constant as long as the table lives. Then two calls with equal keys compute the same $h$, and a lookup can replace the second. A search that was cut off by a limit is incomplete and must not be stored. ∎
 
@@ -165,11 +165,15 @@ If each distinct piece is asked for $m$ times on average, building and looking u
 
 $$c_\kappa < \Bigl(1 - \frac{1}{m}\Bigr) w . \tag{5}$$
 
-**What it brought, and where it stops.** Keeping the results of compound rules per form halved the counted steps on 617 North Sámi words ([#1693](https://github.com/sillsdev/PanGloss/pull/1693)). Its prototype had cut the instructions by a factor of 2.49 on 30 words ([#1685](https://github.com/sillsdev/PanGloss/issues/1685)). Recognising equal results of a single rule saved 24.3% of the steps on 500 heavy North Sámi words, 1.4% on Swahili and none on Tamil ([#1541](https://github.com/sillsdev/PanGloss/pull/1541)). The obvious design, one table for all states, did badly in an early trial. On 44 Aweti words, with a cap on the work per word, the run took 21.3 s with the table and 9.7 s without it, and the peak of memory rose from 43 to 363 MB. More words finished with the table, but where a word reached the cap either way, each step had become about three times dearer. On Sena the table was 2.6% faster at equal memory. All of these are elapsed times of single runs. Tables seem to pay on particular pieces that are both repeated and expensive.
+**What it brought, and where it stops.** PanGloss rejected full-state tabling (what `model.py` illustrates) after an early trial. On 44 Aweti words, with a cap on the work per word, the run took 21.3 s with the table and 9.7 s without it, and the peak of memory rose from 43 to 363 MB. More words finished with the table, but where a word reached the cap either way, each step had become about three times dearer. On Sena the table was 2.6% faster at equal memory. All of these are elapsed times of single runs.
+
+Instead, PanGloss ships bounded **local** sub-operation reuse, which discards features and trails and leaves syntactic unification, rule counts, and recursion outside the cached entry: `ShapeGraph` caches `(rule, shape)` transitions ([#481](https://github.com/sillsdev/PanGloss/issues/481)), `SplitMemo` caches compound rule splits ([#1693](https://github.com/sillsdev/PanGloss/pull/1693)), `Twins` replays equal results within one rule or battery ([#1541](https://github.com/sillsdev/PanGloss/pull/1541)), and `RootSearchCache` caches single trie lookups ([#96](https://github.com/sillsdev/PanGloss/pull/96)). Keeping the results of compound rules per form halved the counted steps on 617 North Sámi words ([#1693](https://github.com/sillsdev/PanGloss/pull/1693)). Its prototype had cut the instructions by a factor of 2.49 on 30 words ([#1685](https://github.com/sillsdev/PanGloss/issues/1685)). Recognising equal results of a single rule saved 24.3% of the steps on 500 heavy North Sámi words, 1.4% on Swahili and none on Tamil ([#1541](https://github.com/sillsdev/PanGloss/pull/1541)). Caching `(rule, shape)` transitions in `ShapeGraph` lowered instructions by 13% to 85% on the heaviest Tamil grammars and 3% to 85% elsewhere, with a +0.78% regression on one light grammar ([#481](https://github.com/sillsdev/PanGloss/issues/481)). Tables seem to pay on particular pieces that are both repeated and expensive.
 
 ### 3.4 Settle at load what the grammar alone decides
 
 *If the answer does not depend on the word, work it out once, when the grammar is loaded.*
+
+Rather than a disjoint search family, this strategy is the load-time staging of facts used by look-ahead (3.1) and cheap-first tests (3.5).
 
 In the state *pilusi* the parser may try nine noun rules: two prefixes, six suffixes and the compound rule. Seven fail, and that could have been foreseen without the word, since *-ka*, for example, only comes off a form that ends in *a*. When the grammar is loaded, each affix can be listed under the segment that it needs at its edge. A form that starts in *p* and ends in *i* then calls up a single affix, *-si*, and the compound rule, which can apply to any form. Two rules are tried instead of nine. The compound rule fits at *pilu + si* and has to be tried, although *si* is not a root.
 
@@ -225,14 +229,14 @@ Real tests are seldom independent, so the rule is only a guide.
 try(ρ, σ):
   for each cheap test of ρ, by increasing a/(1−p):
       if it says no: return nothing
-  run the full match; build the new form only now
+  run the full match
 ```
 
-Building nothing before a try has succeeded belongs to the same strategy, and so does a faster data layout or hash function.
-
-**What it brought, and where it stops.** A filter that asks whether the target and both contexts of a sound rule fit anywhere lowered the instructions on all six grammars, by 27.7% on Cebuano, 10.3% on Turkish and 1.0% on Tamil ([#1694](https://github.com/sillsdev/PanGloss/pull/1694)). A faster hash function brought between 16.3% and 47.7%, although not one step count changed ([#123](https://github.com/sillsdev/PanGloss/pull/123)).
+**What it brought, and where it stops.** A filter that asks whether the target and both contexts of a sound rule fit anywhere lowered the instructions on all six grammars, by 27.7% on Cebuano, 10.3% on Turkish and 1.0% on Tamil ([#1694](https://github.com/sillsdev/PanGloss/pull/1694)).
 
 The order of the questions matters. In a recent change ([#1891](https://github.com/sillsdev/PanGloss/pull/1891)), asking first about the edge of the form and then about its category cost instructions on three of four grammars. With the category first, simulated instructions fell by 17.0% on Turkish, 2.8% on Icelandic and 1.4% on Swahili, and Tamil, at −0.7%, is too close to call (Appendix C). Storing the results of single comparisons in a table made two Tamil word lists almost 1% slower in instructions. A comparison costs about as much as a lookup, and half of the lookups found nothing.
+
+**Constant-factor engineering (outside the five strategies).** Building nothing before a try has succeeded (lazy allocation), faster data layouts, and faster hashing change no search decision and have no pass rate $p$ or soundness gate (1). They are kept separate from the five strategies above, though they can move instruction counts sharply: replacing the hash function with `FxHash` lowered instructions by 16.3% to 47.7% on six grammars ([#123](https://github.com/sillsdev/PanGloss/pull/123)), while leaving every step count unchanged.
 
 ### 3.6 What to count before building
 
@@ -305,14 +309,15 @@ Each line of Table 3 stands alone. The versions, word lists and grammars differ 
 | | the same test, later and on other word lists, on → off ([trials](https://github.com/sillsdev/PanGloss/blob/main/docs/research/parse-cost-weights-history.md)); steps marked ‡ are from an earlier trial | Sena; Swahili, 323; Mbugwe; Aweti | −0.6% ‡; −6.4%; +2.0% ‡; +2.3% ‡ | +2.5% p; +2.6% s; +6.0% p; +17.3% p |
 | Stand-in | redundant restored segments, not exact as merged, see 3.2 ([#875](https://github.com/sillsdev/PanGloss/pull/875)) | Mbugwe | −34.8% | |
 | | one choice in a run of equals, with a second rule ([#237](https://github.com/sillsdev/PanGloss/pull/237)) | Cebuano, 3,180 | −1.1% ° | |
-| Once each | results of compound rules ([#1693](https://github.com/sillsdev/PanGloss/pull/1693)) | North Sámi, 617 | 656.4M → 327.3M | prototype, 30 words: divided by 2.49 |
+| Once each | `(rule, shape)` transitions in `ShapeGraph` ([#481](https://github.com/sillsdev/PanGloss/issues/481)) | Tamil heaviest-24; Tamil core; base core; Mbugwe | 750M → 114M; 20.2G → 13.2G; 11.7G → 9.9G; 7.79G → 4.95G | −13% to −85% (heaviest Tamil); −3% to −85% (others); +0.78% (one light grammar) |
+| | results of compound rules ([#1693](https://github.com/sillsdev/PanGloss/pull/1693)) | North Sámi, 617 | 656.4M → 327.3M | prototype, 30 words: divided by 2.49 |
 | | equal results of one rule ([#1541](https://github.com/sillsdev/PanGloss/pull/1541)) | North Sámi, 500 H; Swahili, 499; Tamil, 500 | −24.3%; −1.4% °; 0.0% ° | |
 | | root searches ([#96](https://github.com/sillsdev/PanGloss/pull/96)) | Sena; others | −21.3%; 0% to −1.2% ° | |
 | At load | affixes by edge segment ([#95](https://github.com/sillsdev/PanGloss/pull/95)) | Cebuano; four others | −11.8%; 0% to −4.9% ° | |
 | | rules that cannot follow ([#587](https://github.com/sillsdev/PanGloss/pull/587)) | a draft Swahili grammar, 11; Swahili in use | 256.7M → 0.45M; −0.12% ° | |
 | Cheap first | sound-rule filter ([#1694](https://github.com/sillsdev/PanGloss/pull/1694)) | Cebuano; N. Sámi; Turkish; Tamil (instructions: 60, 60, 60 and 12 words) | −5.8%; −12.8%; −4.9%; −0.7% | −27.7%; −12.7%; −10.3%; −1.0%, all s |
 | | could the pattern match ([#585](https://github.com/sillsdev/PanGloss/pull/585)) | Tamil, 24 H; Swahili; Sena | −74% to −87% on other lists; +1.6%; +0.6% | −84.9%; −4.0%; −0.3%, all p |
-| | faster hashing ([#123](https://github.com/sillsdev/PanGloss/pull/123)) | six grammars | 0% | −16.3% to −47.7%, all s |
+| Constant-factor (outside) | faster hashing ([#123](https://github.com/sillsdev/PanGloss/pull/123)) | six grammars | 0% | −16.3% to −47.7%, all s |
 
 Changes that act on $D$, $m$ and $r$ gave the most extreme ratios, on grammars that have the problem. Elsewhere their steps changed little, and for most of them instructions were not counted there. The merged changes that act on $c$ helped, by very different amounts, every grammar on which their instructions were counted. The steps often understate this or miss it.
 
@@ -449,4 +454,4 @@ A profile of the Icelandic words explains the loss. The category refuses about n
 
 With the category first, the change is a gain on Turkish, Icelandic and Swahili. Tamil's −0.7% is smaller than the 0.84 points by which the simulator missed the processor in Appendix A, so it is too close to call. The change also saves 7.6% of the instructions on Cebuano, and on 20 heavy North Sámi words it costs 0.2% more, which is again too close to call. The steps fell in both versions on every grammar and gave no sign of the loss.
 
-Two limits apply. The first version failed seven tests of the repository, so it is evidence about cost and nothing else. The counts were taken before some small corrections from the review and were not repeated after them. The overhead of a filter is also a case that Section 5 asks to check by processor time, and this has not been done.
+Three limits apply. The first version failed seven tests of the repository, so it is evidence about cost and nothing else. The counts were taken on the pre-merge branch commit (`e73c3904b`), before some small corrections from review, and were not repeated on the squash-merged commit (`65560430c`). In addition, `dispatch_affix` runs before `self.tick()` and charges one work unit per dispatch set (`charge_refusal`) for all edge-refused rules rather than one tick per refused rule, so pre- and post-#1891 step counts in Table C1 are not on the same accounting unit. The overhead of a filter is also a case that Section 5 asks to check by processor time, and this has not been done.
