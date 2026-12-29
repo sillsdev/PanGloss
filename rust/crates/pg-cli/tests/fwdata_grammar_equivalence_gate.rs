@@ -167,7 +167,7 @@ impl<'g> GV<'g> {
                 reps.sort();
                 format!("SEG[{}]", reps.join(","))
             }
-            NaturalClassKind::Feature(pairs) => {
+            NaturalClassKind::Feature(pairs) | NaturalClassKind::SharedFeatures { pairs, .. } => {
                 let mut parts: Vec<String> = pairs
                     .iter()
                     .map(|(flat, bits)| {
