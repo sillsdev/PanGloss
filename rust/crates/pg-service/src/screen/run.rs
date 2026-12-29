@@ -8,9 +8,9 @@ use std::sync::PoisonError;
 use pg_cascade::screen::{Screen, ScreenStats};
 use pg_cascade::Interrupt;
 #[cfg(not(target_arch = "wasm32"))]
-use pg_cascade::QueryAnswer;
-#[cfg(not(target_arch = "wasm32"))]
 use pg_cascade::InterruptReason;
+#[cfg(not(target_arch = "wasm32"))]
+use pg_cascade::QueryAnswer;
 #[cfg(not(target_arch = "wasm32"))]
 use pg_foma::cascade_intersect::query::{
     resolve_with_supplied, MemberStatus, QuerySpec, SuppliedQueryEntry, SuppliedQueryState,
@@ -68,6 +68,7 @@ pub struct ScreenRow {
     pub kind: &'static str,
     pub index: usize,
     pub wordform: String,
+    /// Whether the grammar accepts the wordform: `yes`, `no`, `undecided`, or `ignored` for a non-word. With queries and no `casePolicy`, a word every query answers `no` reads `undecided` with `reason` `screen.not-asked`: the plain screen was not asked, so this says nothing about whether the grammar accepts the word, and `affected` is `no`.
     pub outcome: Verdict,
     /// Why the outcome is not `yes`: a stable code (`docs/formats/screen.md`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -381,17 +382,16 @@ impl ScreenSession {
         } else {
             (0..words.len())
                 .filter(|&row| {
-                    !matches!(self.tokenize(&words[row].wordform), Some(Tokenized::Tokens(_)))
-                        || query_runs
-                            .iter()
-                            .any(|run| run.cell_code(row, &interned, false).0 != Cell::No)
+                    !matches!(
+                        self.tokenize(&words[row].wordform),
+                        Some(Tokenized::Tokens(_))
+                    ) || query_runs
+                        .iter()
+                        .any(|run| run.cell_code(row, &interned, false).0 != Cell::No)
                 })
                 .collect()
         };
-        let not_asked: Timed = (
-            (Verdict::Undecided, Some(NOT_ASKED.to_string()), None),
-            0,
-        );
+        let not_asked: Timed = ((Verdict::Undecided, Some(NOT_ASKED.to_string()), None), 0);
         let mut plain_answers = vec![not_asked; words.len()];
         let mut screen = lock();
         let (mut guard, _) = TopGuard::attach(screen.as_deref_mut(), supplied);

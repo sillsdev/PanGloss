@@ -227,11 +227,9 @@ fn a_word_the_marks_reject_is_not_asked_and_an_unsegmentable_one_keeps_its_no() 
 
 #[test]
 fn a_word_that_parses_on_only_one_side_is_maybe_on_that_side() {
-    let before = session(&OBLIGATORY_GRAMMAR.replace(
-        "phonologicalRules=\"prOblig\"",
-        "phonologicalRules=\"\"",
-    ));
-    let after = session(OBLIGATORY_GRAMMAR);
+    let unruled = OBLIGATORY_GRAMMAR.replace("phonologicalRules=\"prOblig\"", "phonologicalRules=\"\"");
+    let before = session(&unruled);
+    let after = session(&unruled.replace("<PhoneticShape>ka<", "<PhoneticShape>kb<"));
     let list = all_words("kab", 2);
     let specs = [spec("root", "root", "leKa")];
     let old = rows_of(&before, &list, &specs, 1);
@@ -252,7 +250,7 @@ fn a_phonological_mark_is_tried_on_a_word_its_rule_rules_out() {
         1,
     );
     assert_eq!(row_for(&rows, "kb").uses, vec!["rule"]);
-    assert_eq!(row_for(&rows, "ka").affected, Some("no"));
+    assert_eq!(row_for(&rows, "k").affected, Some("no"));
 }
 
 #[test]

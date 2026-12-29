@@ -152,7 +152,11 @@ mod tests {
 
     #[test]
     fn a_search_leaves_the_screen_off_only_past_the_subrule_count() {
-        assert!(!costs_more_than_it_saves(&with_subrules(MAX_SUBRULES_FOR_SEARCH)));
-        assert!(costs_more_than_it_saves(&with_subrules(MAX_SUBRULES_FOR_SEARCH + 1)));
+        assert!(!costs_more_than_it_saves(&with_subrules(
+            MAX_SUBRULES_FOR_SEARCH
+        )));
+        assert!(costs_more_than_it_saves(&with_subrules(
+            MAX_SUBRULES_FOR_SEARCH + 1
+        )));
     }
 }

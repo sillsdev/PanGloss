@@ -10394,7 +10394,8 @@
           "type": "integer"
         },
         "outcome": {
-          "$ref": "#/definitions/Verdict"
+          "$ref": "#/definitions/Verdict",
+          "description": "Whether the grammar accepts the wordform: `yes`, `no`, `undecided`, or `ignored` for a non-word. With queries and no `casePolicy`, a word every query answers `no` reads `undecided` with `reason` `screen.not-asked`: the plain screen was not asked, so this says nothing about whether the grammar accepts the word, and `affected` is `no`."
         },
         "queryReasons": {
           "additionalProperties": {
