@@ -16,6 +16,7 @@ use super::to_fst_lanes;
 use crate::bridge::{pattern_var_occurrences, StrRepMatcher, VarOccur};
 use pg_fst::{Direction, Fst, Segment, Transduce};
 use pg_grammar_model::chardef::{CharDefId, CharDefTable};
+use pg_grammar_model::featsys::FlatIndex;
 use pg_grammar_model::model::{
     Grammar, PatternNode, RewriteMode, RewriteRuleDef, RewriteSubruleDef,
 };
@@ -681,8 +682,17 @@ fn narrow_node_covers(g: &Grammar, existing: &MutNode, leftover: &MutNode) -> bo
             .all(|(&e, &l)| e & l == l)
         && spelling_covers(existing, leftover)
         && (0..g.phon_features.len()).all(|f| {
-            leftover.lanes[f] != full_mask(g, f)
-                || existing.is_explicit_full(f) == leftover.is_explicit_full(f)
+            let mask = full_mask(g, f);
+            let l = leftover.lanes[f];
+            if l == mask {
+                existing.is_explicit_full(f) == leftover.is_explicit_full(f)
+            } else if existing.lanes[f] == mask && !existing.is_explicit_full(f) {
+                g.phon_features
+                    .default_bits(FlatIndex(f as u32))
+                    .is_none_or(|d| d & l == l)
+            } else {
+                true
+            }
         })
         && existing
             .unresolved_variables
