@@ -2057,7 +2057,7 @@ fn a_modify_that_changes_nothing_is_still_tagged() {
 
 #[test]
 fn a_segment_class_modify_whose_image_no_member_spells_is_dropped_like_hc() {
-    // Image of `a` under {T, s}: the row of `t`, which neither member spells.
+    // Under #1895, {T, s} matches by its shared features (fc=P, fp=C), which admit `t` directly, so the image of `a` is spelled as `t` with no epsilon widening.
     for order in ["linear", "unordered"] {
         let modify = lng_rule(
             vec![lng_sub(
@@ -2082,7 +2082,7 @@ fn a_segment_class_modify_whose_image_no_member_spells_is_dropped_like_hc() {
         let grammar = load_checked(&x);
         let mut meter = BuildMeter::default_limits();
         let (_, acct) = build_cascade(grammar, false, &mut meter).unwrap();
-        assert!(acct.epsilon_widened_rows > 0, "{order} {acct:?}");
+        assert_eq!(acct.epsilon_widened_rows, 0, "{order} {acct:?}");
     }
 }
 
