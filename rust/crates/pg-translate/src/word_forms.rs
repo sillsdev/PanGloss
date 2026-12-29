@@ -149,7 +149,7 @@ fn starts_a_tail(word: &str) -> bool {
 }
 
 /// Where the head word is: a verb phrase's first word, else the last word before its tail.
-fn head(gloss: &str, kind: HeadKind) -> (usize, usize) {
+pub(crate) fn head(gloss: &str, kind: HeadKind) -> (usize, usize) {
     let mut at = 0;
     let mut found = (0, 0);
     for word in gloss.split(' ') {

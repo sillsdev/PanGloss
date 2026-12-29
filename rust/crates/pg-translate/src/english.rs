@@ -1,7 +1,7 @@
 //! English phrase patterns: slots and a cleaned gloss in, words in English order out.
 
 use crate::meaning::{self as m, slot, Meaning};
-use crate::word_forms::{inflect, lookup_keys, Exceptions, Form, HeadKind};
+use crate::word_forms::{self, inflect, lookup_keys, Exceptions, Form, HeadKind};
 
 /// The phrase, and what of the meaning it does not say. The phrase stands only when nothing is left.
 pub(crate) fn phrase(
@@ -37,19 +37,18 @@ struct Who {
     clusivity: u8,
 }
 
-/// Takes one person with what its pronoun can say: a gender on the third singular, clusivity on "we".
+/// Takes one person with what its pronoun can say; a gender that no English word marks is taken too.
 fn who(meaning: &mut Meaning, base: usize) -> Who {
     let person = meaning.take(base + slot::PERSON);
     if person == 0 {
         return Who::default();
     }
     let number = meaning.take(base + slot::NUMBER);
-    let gendered = person == 3 && number <= m::SINGULAR;
     let clusive = person == 1 && number >= m::PLURAL;
     Who {
         person,
         number,
-        gender: meaning.take_if(base + slot::GENDER, |_| gendered),
+        gender: meaning.take(base + slot::GENDER),
         clusivity: meaning.take_if(base + slot::CLUSIVITY, |_| clusive),
     }
 }
@@ -127,31 +126,13 @@ const PREPOSITIONS: &[&str] = &[
     "on", "onto", "over", "to", "toward", "towards", "upon", "with", "without",
 ];
 
-/// A gloss without the parentheses it ends in, and those.
-fn without_note(gloss: &str) -> (&str, &str) {
-    match gloss.rfind(" (") {
-        Some(at) if gloss.ends_with(')') => (&gloss[..at], &gloss[at + 1..]),
-        _ => (gloss, ""),
-    }
-}
-
-/// How many words of a verb gloss come up to its head, the word that takes the ending.
-fn head_end(gloss: &str) -> usize {
-    let head = lookup_keys(gloss, HeadKind::Verb).pop();
-    let at = gloss
-        .split(' ')
-        .position(|word| Some(word) == head.as_deref());
-    at.map_or(1, |at| at + 1)
-}
-
 /// The verbs of a phrase from the first to the gloss, each in the form the one before it asks for.
 fn verb(meaning: &mut Meaning, gloss: &str, exceptions: &Exceptions) -> String {
-    let (gloss, note) = without_note(gloss);
     let (head, rest) = gloss.split_once(' ').unwrap_or((gloss, ""));
-    let is_be = head == "be";
+    let is_be = head.eq_ignore_ascii_case("be");
     let prepositional = gloss
         .rsplit_once(' ')
-        .is_some_and(|(_, last)| PREPOSITIONS.contains(&last));
+        .is_some_and(|(_, last)| PREPOSITIONS.iter().any(|p| last.eq_ignore_ascii_case(p)));
     // "be angry me" is no English; "be angry with me" is.
     let takes_object = !is_be || prepositional;
     let mood = meaning.take(slot::MOOD);
@@ -165,6 +146,8 @@ fn verb(meaning: &mut Meaning, gloss: &str, exceptions: &Exceptions) -> String {
         m::IMPERATIVE => {
             let person = meaning.take_if(slot::WHO + slot::PERSON, |p| p == 2);
             let number = if person != 0 {
+                // "you" has one form for every gender.
+                meaning.take(slot::WHO + slot::GENDER);
                 meaning.take(slot::WHO + slot::NUMBER)
             } else if meaning.get(slot::WHO + slot::PERSON) == 0 {
                 meaning.take(slot::LOOSE_NUMBER)
@@ -319,10 +302,10 @@ fn verb(meaning: &mut Meaning, gloss: &str, exceptions: &Exceptions) -> String {
             Some(form) => inflect(gloss, form, HeadKind::Verb, exceptions),
             None => gloss.to_string(),
         };
-        if has_object && !prepositional {
-            if let Some((at, _)) = verb.match_indices(' ').nth(head_end(gloss) - 1) {
-                tail = verb.split_off(at).split_off(1);
-            }
+        let after_head = &gloss[word_forms::head(gloss, HeadKind::Verb).1..];
+        if has_object && !prepositional && verb.ends_with(after_head) {
+            verb.truncate(verb.len() - after_head.len());
+            tail.push_str(after_head.trim_start());
         }
         words.push(verb);
     }
@@ -372,7 +355,6 @@ fn verb(meaning: &mut Meaning, gloss: &str, exceptions: &Exceptions) -> String {
         push_who(&mut out, whom, Case::Object);
     }
     push(&mut out, &tail);
-    push(&mut out, note);
     if question {
         out.push('?');
     }

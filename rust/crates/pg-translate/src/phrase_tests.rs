@@ -7,6 +7,7 @@ fn compose(meaning: Meaning, gloss: &str, kind: HeadKind, e: &Exceptions) -> Opt
     let (text, left) = phrase(meaning, gloss, kind, e);
     (left.filled() == 0 && !left.tie()).then_some(text)
 }
+use crate::gloss::clean;
 use crate::meaning::{self as m, slot, Meaning};
 use crate::word_forms::{Exceptions, Form, HeadKind};
 
@@ -245,13 +246,15 @@ fn an_object_follows_the_head_word_of_its_verb() {
         ("move in", "I move in them"),
         ("call on", "I call on them"),
         ("watch over", "I watch over them"),
-        ("tuck in (at night)", "I tuck in them (at night)"),
-        ("put to bed (at night)", "I put them to bed (at night)"),
+        ("Put to bed", "I Put them to bed"),
         ("be angry with", "I am angry with them"),
     ];
     for (gloss, text) in cases {
         assert_eq!(verb(gloss, &["1SG", "3PL.O"]), text, "{gloss}");
     }
+    // A remark in parentheses is gone before a phrase is made.
+    let cleaned = clean("put to bed (at night)");
+    assert_eq!(verb(&cleaned, &["1SG", "3PL.O"]), "I put them to bed");
     assert_eq!(verb("be big", &["1SG", "3PL.O"]), "?");
     assert_eq!(
         verb("put to bed", &["3PL", "REFL"]),
@@ -262,6 +265,31 @@ fn an_object_follows_the_head_word_of_its_verb() {
         "do you look at me?"
     );
     assert_eq!(verb("bring up", &["IMP", "1SG.OBJ"]), "bring me up");
+}
+
+#[test]
+fn a_gender_that_english_does_not_mark_does_not_block_the_phrase() {
+    assert_eq!(verb("sing", &["3PL.F", "PST"]), "they sang");
+    assert_eq!(verb("sing", &["2SG.F", "PST"]), "you sang");
+    assert_eq!(verb("sing", &["1SG.F", "PST"]), "I sang");
+    assert_eq!(verb("sing", &["2SG.F", "IMP"]), "sing");
+    assert_eq!(verb("see", &["1SG", "3PL.M.OBJ"]), "I see them");
+    assert_eq!(say(HeadKind::Noun, "plank", &["2SG.F.POSS"]), "your plank");
+    assert_eq!(verb("sing", &["3SG.F", "PST"]), "she sang");
+    assert_eq!(verb("sing", &["3SG.F.M"]), "tie");
+    assert_eq!(verb("sing", &["3PL.F", "3PL.M"]), "tie");
+}
+
+#[test]
+fn a_long_adjective_compares_with_more_and_most() {
+    let adjective = |labels: &[&str]| say(HeadKind::Adjective, "beautiful", labels);
+    assert_eq!(adjective(&["CMPR"]), "more beautiful");
+    assert_eq!(adjective(&["SUPL"]), "most beautiful");
+}
+
+#[test]
+fn a_capitalised_be_is_be() {
+    assert_eq!(verb("Be big", &["3SG", "Q"]), "is he/she big?");
 }
 
 /// Every slot with every value it can hold.
@@ -282,9 +310,22 @@ fn all_values() -> Vec<(usize, u8)> {
 }
 
 /// The values that English says by writing nothing.
-fn unmarked(set: &[(usize, u8)], at: usize, value: u8) -> bool {
+fn unmarked(kind: HeadKind, set: &[(usize, u8)], at: usize, value: u8) -> bool {
     let has = |at, value| set.contains(&(at, value));
     let number = at == slot::LOOSE_NUMBER || at < slot::LOOSE_NUMBER && at % 4 == slot::NUMBER;
+    if at < slot::LOOSE_NUMBER && at % 4 == slot::GENDER {
+        // Only "he", "she" and "it" mark a gender. On a noun WHO and OWNER are one person.
+        let base = at - slot::GENDER;
+        let (other, number) = match (kind, base) {
+            (HeadKind::Noun, slot::WHO) => (slot::OWNER, slot::OWNER + slot::NUMBER),
+            (HeadKind::Noun, slot::OWNER) => (slot::WHO, slot::WHO + slot::NUMBER),
+            (_, slot::WHO) => (base, slot::LOOSE_NUMBER),
+            _ => (base, base + slot::NUMBER),
+        };
+        let third = has(base + slot::PERSON, 3) || has(other + slot::PERSON, 3);
+        let plural = [base + slot::NUMBER, number];
+        return !third || plural.iter().any(|&n| has(n, m::PLURAL) || has(n, m::DUAL));
+    }
     match at {
         _ if number => value == m::SINGULAR,
         slot::TENSE => value == m::PRESENT || value == m::PAST && has(slot::ASPECT, m::PERFECTIVE),
@@ -325,7 +366,7 @@ fn every_value_is_said_or_left_over() {
         let check = |set: &[(usize, u8)]| {
             let Some(text) = said(set) else { return };
             for (i, &(at, value)) in set.iter().enumerate() {
-                if unmarked(set, at, value) || twice(kind, set, at, value) {
+                if unmarked(kind, set, at, value) || twice(kind, set, at, value) {
                     continue;
                 }
                 let mut without = set.to_vec();
@@ -336,7 +377,7 @@ fn every_value_is_said_or_left_over() {
                     "{gloss}: {set:?} drops {at}={value}"
                 );
                 for &(_, other) in all.iter().filter(|v| v.0 == at && v.1 != value) {
-                    if unmarked(set, at, other) {
+                    if unmarked(kind, set, at, other) {
                         continue;
                     }
                     let mut changed = set.to_vec();
