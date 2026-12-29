@@ -1152,7 +1152,8 @@ impl Builder<'_> {
                     left.push(sc(&v));
                     nodes += 1;
                 }
-                if spec.opaque && left.is_empty() {
+                // `boundary_ctx` replaces `env_left` with a boundary marker, which C# skips in the self-opaquing check (only segment constraints are tested).
+                if spec.opaque && left.is_empty() && !(spec.boundary_ctx && bnd.is_some()) {
                     feats.push(Feature::SelfOpaquingSimultaneous);
                     left.push(sc(&in_nc));
                     nodes += 1;
