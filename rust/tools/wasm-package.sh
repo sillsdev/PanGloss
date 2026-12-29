@@ -44,8 +44,14 @@ cp "$out/web/pg_wasm_bg.wasm" "$out/unoptimized.wasm"
   --enable-mutable-globals --enable-reference-types --enable-multivalue \
   "$out/unoptimized.wasm" -o "$out/web/pg_wasm_bg.wasm"
 cp "$out/web/pg_wasm_bg.wasm" "$out/node/pg_wasm_bg.wasm"
-# The English word-form table is for the compiler only; its header line marks it.
-if grep -aq 'PanGloss English word-form exceptions' "$out/web/pg_wasm_bg.wasm"; then
-  echo "the wasm holds the English word-form table, which only the compiler may carry" >&2
-  exit 1
-fi
+# The English word-form table is for the compiler only. Its header and a few rows mark it; each marker is
+# first looked for in the table itself, so that a changed table cannot leave the check looking for nothing.
+table=crates/pg-grammar/data/word-forms/word-forms-en-merged.tsv
+for marker in 'PanGloss English word-form exceptions' \
+  $'en\tgo\tpast\twent' $'en\tsing\tpast\tsang' $'en\tmouse\tpl\tmice' $'en\tchild\tpl\tchildren'; do
+  grep -qF -- "$marker" "$table" || { echo "the word-form guard's marker is not in $table: $marker" >&2; exit 1; }
+  if grep -aqF -- "$marker" "$out/web/pg_wasm_bg.wasm"; then
+    echo "the wasm holds the English word-form table, which only the compiler may carry: $marker" >&2
+    exit 1
+  fi
+done

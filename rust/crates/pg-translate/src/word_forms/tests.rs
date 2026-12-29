@@ -83,6 +83,10 @@ fn a_verb_phrase_inflects_its_first_word_unless_the_whole_of_it_is_listed() {
     assert_eq!(verb("be big", Form::Past), "was big");
     assert_eq!(verb("be big", Form::ThirdSingular), "is big");
     assert_eq!(verb("be big", Form::PresentParticiple), "being big");
+    assert_eq!(verb("Be big", Form::Past), "was big");
+    assert_eq!(verb("Be big", Form::ThirdSingular), "is big");
+    let cleaned = crate::gloss::clean("To Be big");
+    assert_eq!(verb(&cleaned, Form::PastParticiple), "been big");
     assert_eq!(verb("", Form::Past), "");
 }
 

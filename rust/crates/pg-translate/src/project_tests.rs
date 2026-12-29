@@ -119,3 +119,14 @@ fn a_catalog_without_links_is_unavailable() {
     let old = CatalogLexicon::default();
     assert_eq!(without(Some(&old)), Err(Unavailable::NoLinks));
 }
+
+#[test]
+fn the_catalogs_word_forms_reach_the_lexicon() {
+    let example = Example::load();
+    let forms = example.lexicon.exceptions();
+    assert_eq!(forms.get("fight", word_forms::Form::Past), Some("fought"));
+    assert_eq!(
+        forms.get("sing", word_forms::Form::PastParticiple),
+        Some("sung")
+    );
+}

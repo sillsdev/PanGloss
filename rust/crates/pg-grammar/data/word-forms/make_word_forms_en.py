@@ -203,7 +203,8 @@ def write(path, header, rows):
 # Words that reach the rules the tables' words may miss.
 EDGES = """by cry dry day boy go do echo box buzz church wash panic picnic die toe see dye be age owe
 play stop plan sit quit quiz equip yell yet little gentle simple happy yellow narrow clever big hot
-fat red thin late wide free true shy gray easy angry quiet cruel idle able""".split()
+fat red thin late wide free true shy gray easy angry quiet cruel idle able
+\u00e9e caf\u00e9 na\u00efve""".split()
 
 
 def write_rules(table_path, merged_path, out):

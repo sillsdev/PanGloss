@@ -94,7 +94,10 @@ pub fn inflect(gloss: &str, form: Form, kind: HeadKind, exceptions: &Exceptions)
     let (start, end) = head(gloss, kind);
     let word = &gloss[start..end];
     let mut out = gloss[..start].to_string();
-    match exceptions.get(head_key, form).or_else(|| of_be(word, form)) {
+    match exceptions
+        .get(head_key, form)
+        .or_else(|| of_be(head_key, form))
+    {
         Some(value) => out.push_str(value),
         None => out.push_str(&rule(word, form)),
     }
@@ -255,7 +258,7 @@ fn rule(word: &str, form: Form) -> String {
         }
         Form::PresentParticiple => {
             let silent_e = word.ends_with('e')
-                && bytes.len() > 2
+                && word.chars().count() > 2
                 && !["ee", "oe", "ye"].iter().any(|e| word.ends_with(e));
             if word.ends_with("ie") {
                 end_with(word, 2, "ying")
