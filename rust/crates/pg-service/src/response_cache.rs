@@ -141,6 +141,7 @@ impl CachedTraceDetails {
             document: Document::DetailsRaw(Arc::clone(&self.document)),
             rule_costs: None,
             readings: None,
+            translation: None,
             structured: self.structured.clone(),
             stops: self.stops,
             unsegmentable_at: self.unsegmentable_at,

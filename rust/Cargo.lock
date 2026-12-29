@@ -1212,6 +1212,7 @@ dependencies = [
  "pg-rules",
  "pg-snapshot",
  "pg-test-features",
+ "pg-translate",
  "schemars",
  "serde",
  "serde_json",

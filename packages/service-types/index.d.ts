@@ -84,6 +84,10 @@ export type Request =
        */
       traceDetails?: boolean;
       /**
+       * With `analyses`, add `translation`: what the word means in English, from the project's lexicon.
+       */
+      translation?: boolean;
+      /**
        * Answer with `verdict`, the word's verdict and its structured analyses, each of which `generate` takes back
        * as `analysis`. The verdict never guesses. Cannot be combined with `analyses`, `traceDetails`, `ruleTrace`,
        * `ruleCosts` or `casePolicy`.
@@ -1739,6 +1743,26 @@ export type StopReason =
   | "classes_capped"
   | "stage";
 /**
+ * Why a piece was left out on purpose.
+ */
+export type TranslationDrop = "repeated";
+/**
+ * Why a piece is missing from the text.
+ */
+export type TranslationMissing = "not-composed" | "no-gloss";
+/**
+ * Why a reading's text is in doubt.
+ */
+export type TranslationDoubt = "literal" | "not-said" | "tie" | "affix-order" | "irregular-form";
+/**
+ * Where a reading's text comes from.
+ */
+export type TranslationSource = "entry" | "literal";
+/**
+ * Whether the word could be translated from this grammar and this parse.
+ */
+export type TranslationStatus = ("ok" | "unavailable") | "partial";
+/**
  * What a check concludes. The vocabulary is the resident `check` op's (#911): a word verdict produces `accepted`,
  * `misspelled` and `incomplete`; the others describe a span or a text, and are the vocabulary's, not this module's.
  */
@@ -2835,6 +2859,10 @@ export interface ParseAnswer {
    */
   timing?: ParseTiming | null;
   /**
+   * The word's meaning, when `translation` was asked for.
+   */
+  translation?: TranslationAnswer | null;
+  /**
    * One diagnostic per reading that could not be projected, when `analyses` was asked for.
    */
   unavailable?: string[] | null;
@@ -2853,6 +2881,75 @@ export interface ParseAnswer {
 export interface ParseTiming {
   parseMs: number;
   renderMs: number;
+}
+/**
+ * The `translation` member of a `parse` answer.
+ */
+export interface TranslationAnswer {
+  /**
+   * Best first; readings with the same text are one row.
+   */
+  readings: TranslationReading[];
+  /**
+   * Why there is no translation; present when `status` is `unavailable`.
+   */
+  reason?: string | null;
+  status: TranslationStatus;
+  /**
+   * There were more rows than the limit of 32.
+   */
+  truncated: boolean;
+}
+/**
+ * One row: a text, where it comes from and what it leaves open.
+ */
+export interface TranslationReading {
+  /**
+   * Indexes into `analyses`.
+   */
+  analyses: number[];
+  dropped?: TranslationDropped[];
+  notSaid?: TranslationNotSaid[];
+  /**
+   * Each analysis's marks, only when they differ; `notSaid` and `dropped` above are then absent.
+   */
+  perAnalysis?: TranslationMarks[];
+  senses: string[];
+  source: TranslationSource;
+  text: string;
+  /**
+   * Empty when one analysis leaves no doubt.
+   */
+  uncertain?: TranslationDoubt[];
+}
+/**
+ * A piece left out on purpose.
+ */
+export interface TranslationDropped {
+  /**
+   * Its index in the analysis's `morphOccurrences`.
+   */
+  piece: number;
+  why: TranslationDrop;
+}
+/**
+ * A piece the text does not say.
+ */
+export interface TranslationNotSaid {
+  /**
+   * Its index in the analysis's `morphOccurrences`.
+   */
+  piece: number;
+  why: TranslationMissing;
+}
+/**
+ * What one analysis of a row leaves in doubt or out.
+ */
+export interface TranslationMarks {
+  analysis: number;
+  dropped?: TranslationDropped[];
+  notSaid?: TranslationNotSaid[];
+  uncertain?: TranslationDoubt[];
 }
 /**
  * Where a word stops segmenting.

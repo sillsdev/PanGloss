@@ -106,6 +106,8 @@ mod stats_memory;
 #[path = "../stderr_lines_have_codes.rs"]
 mod stderr_lines_have_codes;
 
+#[path = "../translate_cli.rs"]
+mod translate_cli;
 #[path = "../underdefined_measurement_integrity_gate.rs"]
 mod underdefined_measurement_integrity_gate;
 

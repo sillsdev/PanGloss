@@ -621,6 +621,11 @@ const PARSE_FLAGS: &[FlagSpec] = &[
         summary: "add surface-ordered morphOccurrences to each analysis in --trace-details output (requires --trace-details)",
     },
     FlagSpec {
+        name: "--translate",
+        takes_value: false,
+        summary: "print a translation: line per reading of the word's meaning in English, from the project's lexicon",
+    },
+    FlagSpec {
         name: "--gloss",
         takes_value: false,
         summary: "print a Leipzig gloss line per analysis",

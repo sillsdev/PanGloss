@@ -34,6 +34,8 @@ pub(crate) struct GrammarRuntime {
     pub(crate) static_ngrams: OnceLock<pg_analyzer::NgramProfile>,
     pub(crate) alphabet: OnceLock<crate::candidates::Alphabet>,
     pub(crate) identities: OnceLock<StatsIdentityCatalog>,
+    pub(crate) translator:
+        OnceLock<Result<crate::translation::Translator, pg_translate::Unavailable>>,
     pub(crate) feature_abbreviations: FeatureAbbreviations,
     pub(crate) lexicon_search_rows: OnceLock<Vec<crate::ops::lexicon_search::IndexedRow>>,
     pub(crate) lexicon_entry_index: OnceLock<crate::ops::lexicon_entry::LexiconEntryIndex>,
@@ -48,6 +50,16 @@ pub(crate) struct GrammarRuntime {
 }
 
 impl GrammarRuntime {
+    /// What word translation reads of this grammar, built on first use.
+    pub(crate) fn translator(
+        &self,
+    ) -> Result<&crate::translation::Translator, pg_translate::Unavailable> {
+        self.translator
+            .get_or_init(|| crate::translation::Translator::of(&self.grammar))
+            .as_ref()
+            .map_err(|why| *why)
+    }
+
     pub(crate) fn new(input: GrammarInput, engine: &Engine, ceilings: &Limits) -> Self {
         let GrammarInput {
             grammar,
@@ -95,6 +107,7 @@ impl GrammarRuntime {
             static_ngrams: OnceLock::new(),
             alphabet: OnceLock::new(),
             identities: OnceLock::new(),
+            translator: OnceLock::new(),
             feature_abbreviations,
             lexicon_search_rows: OnceLock::new(),
             lexicon_entry_index: OnceLock::new(),

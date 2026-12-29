@@ -5745,6 +5745,17 @@
           ],
           "description": "Phase timings, present only when the server was started with `--timing`."
         },
+        "translation": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TranslationAnswer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The word's meaning, when `translation` was asked for."
+        },
         "unavailable": {
           "description": "One diagnostic per reading that could not be projected, when `analyses` was asked for.",
           "items": {
@@ -6961,6 +6972,11 @@
             "traceDetails": {
               "default": false,
               "description": "Answer with the `pangloss.trace-details` document as `result`.",
+              "type": "boolean"
+            },
+            "translation": {
+              "default": false,
+              "description": "With `analyses`, add `translation`: what the word means in English, from the project's lexicon.",
               "type": "boolean"
             },
             "verdict": {
@@ -12869,6 +12885,225 @@
         "message"
       ],
       "type": "object"
+    },
+    "TranslationAnswer": {
+      "description": "The `translation` member of a `parse` answer.",
+      "properties": {
+        "readings": {
+          "description": "Best first; readings with the same text are one row.",
+          "items": {
+            "$ref": "#/definitions/TranslationReading"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "description": "Why there is no translation; present when `status` is `unavailable`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/definitions/TranslationStatus"
+        },
+        "truncated": {
+          "description": "There were more rows than the limit of 32.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "status",
+        "readings",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "TranslationDoubt": {
+      "description": "Why a reading's text is in doubt.",
+      "enum": [
+        "literal",
+        "not-said",
+        "tie",
+        "affix-order",
+        "irregular-form"
+      ],
+      "type": "string"
+    },
+    "TranslationDrop": {
+      "description": "Why a piece was left out on purpose.",
+      "enum": [
+        "repeated"
+      ],
+      "type": "string"
+    },
+    "TranslationDropped": {
+      "description": "A piece left out on purpose.",
+      "properties": {
+        "piece": {
+          "description": "Its index in the analysis's `morphOccurrences`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "why": {
+          "$ref": "#/definitions/TranslationDrop"
+        }
+      },
+      "required": [
+        "piece",
+        "why"
+      ],
+      "type": "object"
+    },
+    "TranslationMarks": {
+      "description": "What one analysis of a row leaves in doubt or out.",
+      "properties": {
+        "analysis": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "dropped": {
+          "items": {
+            "$ref": "#/definitions/TranslationDropped"
+          },
+          "type": "array"
+        },
+        "notSaid": {
+          "items": {
+            "$ref": "#/definitions/TranslationNotSaid"
+          },
+          "type": "array"
+        },
+        "uncertain": {
+          "items": {
+            "$ref": "#/definitions/TranslationDoubt"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "analysis"
+      ],
+      "type": "object"
+    },
+    "TranslationMissing": {
+      "description": "Why a piece is missing from the text.",
+      "enum": [
+        "not-composed",
+        "no-gloss"
+      ],
+      "type": "string"
+    },
+    "TranslationNotSaid": {
+      "description": "A piece the text does not say.",
+      "properties": {
+        "piece": {
+          "description": "Its index in the analysis's `morphOccurrences`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "why": {
+          "$ref": "#/definitions/TranslationMissing"
+        }
+      },
+      "required": [
+        "piece",
+        "why"
+      ],
+      "type": "object"
+    },
+    "TranslationReading": {
+      "description": "One row: a text, where it comes from and what it leaves open.",
+      "properties": {
+        "analyses": {
+          "description": "Indexes into `analyses`.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "dropped": {
+          "items": {
+            "$ref": "#/definitions/TranslationDropped"
+          },
+          "type": "array"
+        },
+        "notSaid": {
+          "items": {
+            "$ref": "#/definitions/TranslationNotSaid"
+          },
+          "type": "array"
+        },
+        "perAnalysis": {
+          "description": "Each analysis's marks, only when they differ; `notSaid` and `dropped` above are then absent.",
+          "items": {
+            "$ref": "#/definitions/TranslationMarks"
+          },
+          "type": "array"
+        },
+        "senses": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/definitions/TranslationSource"
+        },
+        "text": {
+          "type": "string"
+        },
+        "uncertain": {
+          "description": "Empty when one analysis leaves no doubt.",
+          "items": {
+            "$ref": "#/definitions/TranslationDoubt"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "text",
+        "source",
+        "analyses",
+        "senses"
+      ],
+      "type": "object"
+    },
+    "TranslationSource": {
+      "description": "Where a reading's text comes from.",
+      "oneOf": [
+        {
+          "const": "entry",
+          "description": "A lexicon entry's sense.",
+          "type": "string"
+        },
+        {
+          "const": "literal",
+          "description": "The pieces' glosses joined by hyphens.",
+          "type": "string"
+        }
+      ]
+    },
+    "TranslationStatus": {
+      "description": "Whether the word could be translated from this grammar and this parse.",
+      "oneOf": [
+        {
+          "enum": [
+            "ok",
+            "unavailable"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "partial",
+          "description": "A limit stopped the parse, so a reading may be missing.",
+          "type": "string"
+        }
+      ]
     },
     "TruncationReason": {
       "oneOf": [

@@ -111,7 +111,7 @@ One JSON object per line. Blank lines are ignored.
 - `schemaVersion` is optional: the contract version the caller was written against. Absent means current. A number greater than the server's is `unsupported_version`.
 - A request is refused at the first of these, in order: not JSON (`malformed_json`); a `schemaVersion` greater than the server's (`unsupported_version`); a missing, empty or mistyped `id` (`bad_request`); an `op` that is not a known op (`unknown_op`); a mistyped `schemaVersion` (`bad_request`); then the op's own fields (`bad_request`, or the op's own code).
 - An unknown field is `bad_request`, and the message names it (for every op). A field that is present and mistyped is `bad_request` too, named by path.
-- `parse`: `word` is a non-empty string. `traceDetails` is optional (default `false`). `ruleTrace` is optional (default `false`) and only affects `traceDetails: false`: the JSON rule-trace tree is built and appended to `result` only when it is `true`; `traceDetails: true` ignores it. `ruleCosts` is optional (default `false`): `true`, or a positive integer N (`true` is 8), adds a top-level `ruleCosts` object to the `result` response (see below); anything else is `bad_request`. `verdict` is optional (default `false`): see "`parse` with `verdict`".
+- `parse`: `word` is a non-empty string. `traceDetails` is optional (default `false`). `ruleTrace` is optional (default `false`) and only affects `traceDetails: false`: the JSON rule-trace tree is built and appended to `result` only when it is `true`; `traceDetails: true` ignores it. `ruleCosts` is optional (default `false`): `true`, or a positive integer N (`true` is 8), adds a top-level `ruleCosts` object to the `result` response (see below); anything else is `bad_request`. `verdict` is optional (default `false`): see "`parse` with `verdict`". `translation` is optional (default `false`), needs `analyses: true`: see "`parse` with `translation`".
 - `shutdown`: the process answers `bye`, then exits 0.
 - End of input on stdin drains the queue, then exits 0 (see Closing stdin). Cancellation is `shutdown` or the host killing the process.
 
@@ -165,6 +165,22 @@ With `--timing`, a `result` response also carries `"timing":{"parseMs":N,"render
 - The verdict never guesses a root, and `guessed` is `false`. It is exact as written, and is computed once per lexicon revision.
 - The request's bounds and `cancel` apply. A cancelled verdict is `incomplete`, carries `cancelled: true` and is never cached, nor is a timed-out one.
 - `verdict` with `analyses`, `traceDetails`, `ruleTrace`, `ruleCosts` or `casePolicy` is `bad_request`.
+
+### `parse` with `translation`
+
+`{"id":"1","op":"parse","word":"w","analyses":true,"translation":true}` also asks what the word means in English. The `result` response carries `translation` beside `analyses`; nothing else in it changes, and `workSteps` is the same. `translation` without `analyses: true` is `bad_request`.
+
+`{status, reason?, readings, truncated}`
+
+- `status` is `ok`, `partial` (a limit stopped the parse, so a reading may be missing) or `unavailable`, with `reason`: the grammar has no lexicon catalog, or its pack was made before complex-form links were kept. A project without complex forms is `ok`.
+- `readings` is best first, at most 32 (`truncated` says that there were more). Readings with the same text are one row, so more than one row means the word has more than one meaning.
+- Each row is `{text, source, analyses, senses, uncertain?, notSaid?, dropped?, perAnalysis?}`. `source` is `entry` (a sense of a lexicon entry that the parsed pieces are linked to) or `literal` (the pieces' glosses joined by hyphens). `analyses` indexes into the response's `analyses`; `senses` are sense ids.
+- `uncertain` holds `literal`, `not-said`, `tie`, `affix-order` or `irregular-form`.
+- `notSaid` and `dropped` list pieces as `{piece, why}`, where `piece` is an index into that analysis's `morphOccurrences` (the list that `morphOccurrences: true` returns). `notSaid` says that something is missing from the text (`not-composed`, `no-gloss`); `dropped` says that a piece was left out on purpose (`repeated`, an affix directly after itself).
+- When the analyses of a row differ in what they leave out, the row has no `notSaid` or `dropped` of its own and `perAnalysis` gives `{analysis, uncertain?, notSaid?, dropped?}` for each.
+- Members marked `?` are absent when empty.
+
+The CLI's `parse --translate` prints one `translation:` line per reading after the parse output: the text, the source and, when in doubt, why.
 
 ### Error codes
 

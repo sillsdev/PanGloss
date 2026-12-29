@@ -36,6 +36,8 @@ pg-health.workspace = true
 pg-parse.workspace = true
 pg-rules.workspace = true
 pg-snapshot.workspace = true
+# What a parsed word means in English, for `parse` with `translation`.
+pg-translate.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error.workspace = true
