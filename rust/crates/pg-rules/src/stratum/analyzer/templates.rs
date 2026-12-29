@@ -184,12 +184,13 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
             admitted,
         };
         if walk.admitted.iter().any(|&a| a) {
-            self.walk_slot_trie(trie, SlotTrie::ROOT, input, &mut walk, &[], true);
+            self.walk_slot_trie(trie, SlotTrie::ROOT, input, &mut walk, &[], true, &mut None);
         }
         walk.outs
     }
 
     /// `template_unapply_slots` for every live template below `node`; `entered` is false on an optional skip. A template that fails the look-ahead on `w` is dead below this node while its siblings go on (divergence 110).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn walk_slot_trie(
         &self,
         trie: &SlotTrie,
@@ -198,13 +199,14 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
         walk: &mut TrieWalk<'_>,
         fired: &[Vec<usize>],
         entered: bool,
+        scratch: &mut Option<crate::required_slots::LookaheadScratch>,
     ) {
         if entered && self.over_budget() {
             self.cut(w);
             return;
         }
         let here = &trie.nodes[node];
-        let (marked, fired_here) = self.shared_look_ahead(here, w, walk, fired);
+        let (marked, fired_here) = self.shared_look_ahead(here, w, walk, fired, scratch);
         let fired = fired_here.as_deref().unwrap_or(fired);
         for &pos in &here.terminal {
             if walk.admitted[pos] && !walk.dead[pos] {
@@ -227,7 +229,7 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
                 let optional = slot_optional(slot);
                 self.observe_shared_slot(&trie.nodes[child], walk, w, optional);
                 if optional {
-                    self.walk_slot_trie(trie, child, w, walk, fired, false);
+                    self.walk_slot_trie(trie, child, w, walk, fired, false, scratch);
                 }
                 continue;
             }
@@ -255,11 +257,11 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
                         - trie.nodes[child].depth;
                     self.shadow_violated(fired_of(fired, pos), slot_index);
                 }
-                self.walk_slot_trie(trie, child, &ow, walk, fired, true);
+                self.walk_slot_trie(trie, child, &ow, walk, fired, true, &mut None);
             }
             if slot_optional(slot) {
                 self.observe_shared_slot(&trie.nodes[child], walk, w, true);
-                self.walk_slot_trie(trie, child, w, walk, fired, false);
+                self.walk_slot_trie(trie, child, w, walk, fired, false, scratch);
             } else {
                 self.observe_shared_slot(&trie.nodes[child], walk, w, false);
             }
