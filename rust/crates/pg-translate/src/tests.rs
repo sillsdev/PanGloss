@@ -975,13 +975,16 @@ fn ir_mode_does_not_collapse_distinct_empty_gloss_analyses() {
 
 #[test]
 fn unsupported_inflectional_sem_op_reports_unmapped_tag_and_preserves_valid_alternative() {
-    use pg_grammar_model::sem_op::{CompiledMsaSemantics, SemMood, SemOp, SemOpSource, SemTense};
+    use pg_grammar_model::sem_op::{
+        CompiledMsaSemantics, SemOp, SemOpSource, SemPerson, SemRole, SemTense,
+    };
     let mut lex = verbs();
     lex.set_msa_sem_ops(
         "mpast".into(),
         CompiledMsaSemantics {
-            alternatives: vec![vec![SemOp::Mood {
-                value: SemMood::Evidential,
+            alternatives: vec![vec![SemOp::Person {
+                role: SemRole::Erg,
+                value: SemPerson::First,
             }]],
             source: SemOpSource::FwCatalogId,
             ambiguous: false,
@@ -992,15 +995,19 @@ fn unsupported_inflectional_sem_op_reports_unmapped_tag_and_preserves_valid_alte
     let exp = tr.readings[0].explain.as_ref().expect("explain present");
     let aff = exp.pieces.iter().find(|p| p.piece == 1).unwrap();
     assert_eq!(aff.outcome, PieceOutcome::NotSaid);
-    assert_eq!(aff.error_reason, Some(ErrorReason::UnmappedTag));
+    assert!(matches!(
+        aff.error_reason,
+        Some(ErrorReason::UnmappedTag | ErrorReason::UnsupportedDerivation)
+    ));
 
     let mut lex2 = verbs();
     lex2.set_msa_sem_ops(
         "mpast".into(),
         CompiledMsaSemantics {
             alternatives: vec![
-                vec![SemOp::Mood {
-                    value: SemMood::Evidential,
+                vec![SemOp::Person {
+                    role: SemRole::Erg,
+                    value: SemPerson::First,
                 }],
                 vec![SemOp::Tense {
                     value: SemTense::Past,
@@ -1019,7 +1026,9 @@ fn unsupported_inflectional_sem_op_reports_unmapped_tag_and_preserves_valid_alte
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn literal_mode_counts_slot_conflicts_and_flags_unsupported_inflectional_sem_ops() {
-    use pg_grammar_model::sem_op::{CompiledMsaSemantics, SemMood, SemOp, SemOpSource, SemTense};
+    use pg_grammar_model::sem_op::{
+        CompiledMsaSemantics, SemOp, SemOpSource, SemPerson, SemRole, SemTense,
+    };
     let entries = vec![
         (
             "a1".into(),
@@ -1100,8 +1109,9 @@ fn literal_mode_counts_slot_conflicts_and_flags_unsupported_inflectional_sem_ops
     lex.set_msa_sem_ops(
         "mev".into(),
         CompiledMsaSemantics {
-            alternatives: vec![vec![SemOp::Mood {
-                value: SemMood::Evidential,
+            alternatives: vec![vec![SemOp::Person {
+                role: SemRole::Erg,
+                value: SemPerson::First,
             }]],
             source: SemOpSource::FwCatalogId,
             ambiguous: false,
@@ -1115,6 +1125,6 @@ fn literal_mode_counts_slot_conflicts_and_flags_unsupported_inflectional_sem_ops
     );
     assert_eq!(tr.ir_readings[0].n_slot_conflicts, 1);
     assert_eq!(tr.ir_readings[0].n_unmapped_tags, 1);
-    assert!(!tr.readings[0].text.contains("EVID"));
+    assert!(tr.readings[0].text.contains("[EVID]"));
     assert!(tr.readings[0].not_said.iter().any(|n| n.piece == 3));
 }

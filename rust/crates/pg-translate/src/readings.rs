@@ -43,6 +43,8 @@ pub enum Source {
     Composed,
     /// The pieces' glosses joined by hyphens.
     Literal,
+    /// An unparsed proper name supplied with `name: true`.
+    Name,
 }
 
 /// Why a reading's text is in doubt.
@@ -116,11 +118,11 @@ pub struct Dropped {
 }
 
 #[cfg(not(target_family = "wasm"))]
-use crate::provenance::{build_ir_readings, ir_piece_from_lexicon, kind_str, IrWay};
-use crate::provenance::{sem_source_str, warning_to_error};
+use crate::ir_export::{
+    build_ir_readings, build_ir_way, ir_piece_from_lexicon, kind_str, IrPiece, IrReading, IrWay,
+};
+pub(crate) use crate::provenance::{sem_source_str, warning_to_error};
 pub use crate::provenance::{ExplainPiece, ExplainTie, PieceOutcome, ReadingExplain, TieKind};
-#[cfg(not(target_family = "wasm"))]
-pub use crate::provenance::{IrPiece, IrReading};
 
 /// What one analysis of a row leaves in doubt or out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -344,15 +346,19 @@ fn row(ways: Vec<Way>) -> Reading {
     }
 }
 
-/// The one stem of a word that has no derivation but repeats, which only its inflection goes around.
-fn lone_stem<'a>(word: &Word<'a>) -> Option<&'a Piece> {
+/// The single stem of a word with no unclassified affixes or unmodeled derivations.
+fn lone_stem<'a>(lexicon: &Lexicon, word: &Word<'a>) -> Option<&'a Piece> {
     let repeats: Vec<usize> = word.repeats().collect();
     let mut stem = None;
     for (i, piece) in word.pieces.iter().enumerate() {
         match piece.kind {
             Kind::Stem if stem.is_some() => return None,
             Kind::Stem => stem = Some(piece),
-            Kind::Derivational if !repeats.contains(&i) => return None,
+            Kind::Derivational
+                if !repeats.contains(&i) && !crate::node_read::has_node_ops(lexicon, piece) =>
+            {
+                return None
+            }
             Kind::Unclassified => return None,
             _ => {}
         }
@@ -895,7 +901,7 @@ fn read(
     if word.order_in_doubt(cover) {
         insert_new(&mut doubts, Uncertain::AffixOrder);
     }
-    let stem = lone_stem(word);
+    let stem = lone_stem(lexicon, word);
     let core = cover.entry.map(|entry| (entry, None)).or_else(|| {
         stem.map(|stem| {
             (
@@ -927,6 +933,49 @@ fn read(
     let mut found = false;
     let mut refused: Option<(bool, Vec<NotSaid>)> = None;
     for (at, sense) in senses.iter().enumerate() {
+        let head_pos = sense
+            .msa
+            .as_deref()
+            .and_then(|m| lexicon.pos_cat(entry, m))
+            .or_else(|| msa.and_then(|m| lexicon.pos_cat(entry, m)))
+            .or_else(|| {
+                let stem = pieces.iter().find(|p| p.kind == Kind::Stem)?;
+                lexicon.pos_cat(lexicon.entry_of(&stem.entry, &stem.msa), &stem.msa)
+            });
+        if let Some(pos) = head_pos {
+            if crate::node_read::can_use_node_pipeline(lexicon, word, cover, Some(pos)) {
+                let node_outcomes = crate::node_read::read_via_node(
+                    lexicon,
+                    word,
+                    cover,
+                    entry,
+                    sense.msa.as_deref().or(msa),
+                    sense,
+                    pos,
+                    &doubts,
+                    mode,
+                );
+                for outcome in node_outcomes {
+                    found = true;
+                    let way = Way {
+                        text: outcome.text,
+                        source: outcome.source,
+                        senses: vec![sense.id.clone()],
+                        marks: Marks {
+                            analysis,
+                            uncertain: outcome.uncertain,
+                            not_said: outcome.not_said,
+                            dropped: dropped.clone(),
+                        },
+                        explain: outcome.explain,
+                        #[cfg(not(target_family = "wasm"))]
+                        ir: outcome.ir,
+                    };
+                    ways.push(((units, entry.to_string(), at, analysis), way));
+                }
+                continue;
+            }
+        }
         let kind = sense
             .msa
             .as_deref()
@@ -979,6 +1028,26 @@ fn read(
                 if source == Source::Composed {
                     (text, source) = (text.replace(' ', "-"), Source::Literal);
                     insert_new(&mut doubts, Uncertain::Literal);
+                    for missed in &around.not_said {
+                        let Some(p) = word.pieces.iter().find(|p| p.place == missed.piece) else {
+                            continue;
+                        };
+                        if p.kind == Kind::Inflectional
+                            && matches!(missed.why, Why::UnknownLabel | Why::NoGloss)
+                        {
+                            let label = p
+                                .gloss
+                                .as_deref()
+                                .or_else(|| senses_of(lexicon, p).first().map(|s| s.gloss.as_str()))
+                                .filter(|g| !g.is_empty());
+                            let marker = match label {
+                                Some(g) => format!("[{}]", g.replace(' ', ".")),
+                                None => "[?]".to_string(),
+                            };
+                            text.push('-');
+                            text.push_str(&marker);
+                        }
+                    }
                 }
             }
             found = true;
@@ -987,11 +1056,20 @@ fn read(
                 ties: around.ties,
             });
             #[cfg(not(target_family = "wasm"))]
-            let ir = (mode == TranslateMode::Ir).then_some(IrWay {
-                n_unmapped_tags: around.n_unmapped_tags,
-                n_slot_conflicts: around.n_slot_conflicts,
-                complex_form_id: cover.entry.map(str::to_string),
-                pieces: around.ir_pieces,
+            let ir = (mode == TranslateMode::Ir).then(|| {
+                build_ir_way(
+                    lexicon,
+                    word,
+                    cover,
+                    entry,
+                    sense.msa.as_deref().or(msa),
+                    Some(sense.id.clone()),
+                    around.n_unmapped_tags,
+                    around.n_slot_conflicts,
+                    around.ir_pieces,
+                    source,
+                    &around.not_said,
+                )
             });
             let way = Way {
                 text,
@@ -1246,6 +1324,11 @@ fn literal(
                 }
             }
             if piece_unmapped {
+                let marker = match gloss.filter(|g| !g.is_empty()) {
+                    Some(g) => format!("[{}]", g.replace(' ', ".")),
+                    None => "[?]".to_string(),
+                };
+                texts.push(marker);
                 continue;
             }
             let mut err_reason = None;
@@ -1315,11 +1398,20 @@ fn literal(
             ties,
         });
         #[cfg(not(target_family = "wasm"))]
-        let ir = (mode == TranslateMode::Ir).then_some(IrWay {
-            n_unmapped_tags,
-            n_slot_conflicts,
-            complex_form_id: cover.entry.map(str::to_string),
-            pieces: ir_pieces,
+        let ir = (mode == TranslateMode::Ir).then(|| {
+            build_ir_way(
+                lexicon,
+                word,
+                cover,
+                head_entry,
+                Some(order[head].msa.as_str()),
+                head_sense.map(|s| s.id.clone()),
+                n_unmapped_tags,
+                n_slot_conflicts,
+                ir_pieces,
+                Source::Literal,
+                &not_said,
+            )
         });
         let way = Way {
             text: texts.join("-"),

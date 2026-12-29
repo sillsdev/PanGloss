@@ -105,7 +105,7 @@ fn two_classes_with_one_english_text_are_one_row() {
 #[test]
 fn a_literal_reading_is_left_out_beside_one_that_says_every_piece() {
     let example = Example::load();
-    let analyses: Vec<Vec<Piece>> = ["ze dwez im", "ze dwez ok ok im"]
+    let analyses: Vec<Vec<Piece>> = ["ze dwez im", "ze dwez im ix"]
         .iter()
         .map(|a| example.word(a))
         .collect();
@@ -118,8 +118,8 @@ fn a_literal_reading_is_left_out_beside_one_that_says_every_piece() {
             why: LeftOutReason::Literal
         }]
     );
-    let only_literal = example.read(&["ze dwez ok im", "ze dwez im ix"]);
-    assert_eq!(only_literal.len(), 2);
+    let caus_and_literal = example.read(&["ze dwez ok im", "ze dwez im ix"]);
+    assert_eq!(texts(&caus_and_literal), ["I caused to sing"]);
 }
 
 #[test]

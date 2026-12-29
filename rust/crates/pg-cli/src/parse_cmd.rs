@@ -33,6 +33,7 @@ fn run_parse_impl(
     let mut morph_occurrences = false;
     let mut gloss = false;
     let mut translate = TranslationMode::Off;
+    let mut name = false;
     let mut guess_arg: Option<bool> = None;
     let mut redundant_deletions_arg: Option<bool> = None;
     let mut work_cap = DEFAULT_WORK_CAP;
@@ -61,6 +62,7 @@ fn run_parse_impl(
             "--json" => json_trace = true,
             "--trace-details" => trace_details = true,
             "--morph-occurrences" => morph_occurrences = true,
+            "--name" => name = true,
             "--gloss" => gloss = true,
             "--translate" => {
                 translate = match flag.value.as_deref() {
@@ -197,6 +199,9 @@ fn run_parse_impl(
         return Ok(());
     }
 
+    if name && !translate.is_enabled() {
+        return Err(crate::cli_error::usage("--name requires --translate"));
+    }
     let request = ParseRequest {
         word: word.clone(),
         trace_details,
@@ -206,6 +211,7 @@ fn run_parse_impl(
         morph_spans: false,
         morph_occurrences,
         translation: translate,
+        name,
         verdict: false,
         case_policy: None,
         language: None,
@@ -486,6 +492,7 @@ mod tests {
             morph_spans: false,
             morph_occurrences: false,
             translation: TranslationMode::Off,
+            name: false,
             verdict: false,
             case_policy: None,
             language: None,

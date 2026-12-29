@@ -621,6 +621,11 @@ const PARSE_FLAGS: &[FlagSpec] = &[
         summary: "add surface-ordered morphOccurrences to each analysis in --trace-details output (requires --trace-details)",
     },
     FlagSpec {
+        name: "--name",
+        takes_value: false,
+        summary: "treat an unparsed word as a proper name and return its surface form unchanged",
+    },
+    FlagSpec {
         name: "--translate",
         takes_value: true,
         summary: "[=explain|ir]; print a translation: line per reading of the word's meaning in English, optional per-piece explain provenance, or native-only SemOp IR JSON",

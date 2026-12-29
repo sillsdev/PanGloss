@@ -57,6 +57,9 @@ pub struct ParseRequest {
     /// provenance and named ties, or `"ir"` (native/CLI only) for gloss-independent `SemOp` IR.
     #[serde(default)]
     pub translation: TranslationMode,
+    /// With `analyses` and `translation`, return an unparsed word unchanged as a proper-name reading (`#1879`).
+    #[serde(default)]
+    pub name: bool,
     /// Answer with `verdict`, the word's verdict and its structured analyses, each of which `generate` takes back
     /// as `analysis`. The verdict never guesses. Cannot be combined with `analyses`, `traceDetails`, `ruleTrace`,
     /// `ruleCosts` or `casePolicy`.
@@ -92,6 +95,9 @@ impl OpRequest for ParseRequest {
         }
         if self.translation.is_enabled() && !self.analyses {
             return Err("\"translation\" requires \"analyses\": true".to_string());
+        }
+        if self.name && !self.translation.is_enabled() {
+            return Err("\"name\" requires \"translation\" to be enabled".to_string());
         }
         #[cfg(target_family = "wasm")]
         if self.translation == TranslationMode::Ir {
@@ -395,7 +401,7 @@ fn verdict_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema
 pub fn describe() -> Value {
     json!({
         // Hand-kept; describe_declares_the_parse_request_fields pins ruleTrace and traceDetails.
-        "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts", "analyses", "morphSpans", "morphOccurrences", "translation", "verdict", "casePolicy", "language", "grammarId"],
+        "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts", "analyses", "morphSpans", "morphOccurrences", "translation", "name", "verdict", "casePolicy", "language", "grammarId"],
         "casePolicies": ["written-then-lower", "exact"],
         "forms": ["written", "lowercase"],
         "casePolicy": "optional written-then-lower or exact, judged by check's judge_case_policy helper using the session text policy's locale; when sent, the answer carries form (written or lowercase) and the other fields describe that form. Cannot be combined with verdict. Absent: parses word as sent and omits form",
@@ -407,6 +413,8 @@ pub fn describe() -> Value {
         "morphOccurrences": "true, with analyses or traceDetails, adds each reading's surface-ordered morphOccurrences preserving repeated affixes and compound members with optional application and subsumed",
         "defaultTranslation": false,
         "translation": "true, \"explain\", or native-only \"ir\" (only with analyses) adds a top-level translation member: status (ok, partial after a limit, or unavailable with a reason), readings in English best first, leftOut for omitted literal readings, optional per-piece explain provenance and named ties for \"explain\", and irSchemaVersion/translationRevision/irReadings for \"ir\" (docs/formats/serve-protocol.md, \"`parse` with `translation`\")",
+        "defaultName": false,
+        "name": "true, with analyses and translation, adds the word as written as a name reading only when the word has no parse",
         "defaultTraceDetails": false,
         "defaultRuleTrace": false,
         "defaultRuleCosts": false,
@@ -444,6 +452,7 @@ impl ServiceOp for ParseRequest {
         "morphSpans",
         "morphOccurrences",
         "translation",
+        "name",
         "verdict",
         "casePolicy",
         "language",
@@ -774,8 +783,10 @@ fn translation_of(
     view: &ParseView,
     parts: &ParseParts,
     mode: TranslationMode,
+    word: &str,
+    name: bool,
 ) -> TranslationAnswer {
-    match session.grammars[slot_idx].translator() {
+    let answer = match session.grammars[slot_idx].translator() {
         Err(why) => TranslationAnswer::unavailable(why),
         Ok(translator) => {
             let stopped = !matches!(parts.status, ParseStatus::Ok | ParseStatus::Skipped);
@@ -788,7 +799,8 @@ fn translation_of(
             );
             TranslationAnswer::of(translation, stopped, mode, grammar)
         }
-    }
+    };
+    crate::translation::apply_name_fallback(answer, word, name, parts.structured.is_empty(), mode)
 }
 
 #[cfg(not(feature = "translate"))]
@@ -798,6 +810,8 @@ fn translation_of(
     _view: &ParseView,
     _parts: &ParseParts,
     _mode: TranslationMode,
+    _word: &str,
+    _name: bool,
 ) -> TranslationAnswer {
     TranslationAnswer::unavailable_reason("word translation is not enabled in this build")
 }
@@ -934,6 +948,8 @@ fn run_single_form(
                 &view,
                 &parts,
                 request.translation,
+                word,
+                request.name,
             ));
         }
         return Ok(parts);

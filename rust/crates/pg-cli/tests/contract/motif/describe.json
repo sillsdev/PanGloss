@@ -490,6 +490,10 @@
                   "takes_value": false
                 },
                 {
+                  "name": "--name",
+                  "takes_value": false
+                },
+                {
                   "name": "--translate",
                   "takes_value": true
                 },
@@ -2805,6 +2809,7 @@
                 "defaultAnalyses": false,
                 "defaultMorphOccurrences": false,
                 "defaultMorphSpans": false,
+                "defaultName": false,
                 "defaultRuleCosts": false,
                 "defaultRuleTrace": false,
                 "defaultTraceDetails": false,
@@ -2816,6 +2821,7 @@
                 ],
                 "morphOccurrences": "true, with analyses or traceDetails, adds each reading's surface-ordered morphOccurrences preserving repeated affixes and compound members with optional application and subsumed",
                 "morphSpans": "true, only with analyses, adds each reading's morphSpans exactly as pangloss batch --analyses --morph-spans writes it (null where no sound span exists, with a typed reason per morph)",
+                "name": "true, with analyses and translation, adds the word as written as a name reading only when the word has no parse",
                 "request": [
                   "id",
                   "op",
@@ -2827,6 +2833,7 @@
                   "morphSpans",
                   "morphOccurrences",
                   "translation",
+                  "name",
                   "verdict",
                   "casePolicy",
                   "language",
