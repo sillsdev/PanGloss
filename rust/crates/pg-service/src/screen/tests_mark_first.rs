@@ -227,7 +227,8 @@ fn a_word_the_marks_reject_is_not_asked_and_an_unsegmentable_one_keeps_its_no() 
 
 #[test]
 fn a_word_that_parses_on_only_one_side_is_maybe_on_that_side() {
-    let unruled = OBLIGATORY_GRAMMAR.replace("phonologicalRules=\"prOblig\"", "phonologicalRules=\"\"");
+    let unruled =
+        OBLIGATORY_GRAMMAR.replace("phonologicalRules=\"prOblig\"", "phonologicalRules=\"\"");
     let before = session(&unruled);
     let after = session(&unruled.replace("<PhoneticShape>ka<", "<PhoneticShape>kb<"));
     let list = all_words("kab", 2);

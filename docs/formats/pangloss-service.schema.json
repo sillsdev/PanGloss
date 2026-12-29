@@ -10368,7 +10368,7 @@
       "type": "object"
     },
     "ScreenRow": {
-      "description": "One `screen-row`: the screen's answer for one wordform and what its queries say of it.",
+      "description": "One `screen-row`: the screen's answer for one wordform and what its queries say of it.\n\n`outcome` says whether the grammar accepts the wordform, except on a row whose `reason` is `screen.not-asked`: with queries and no `casePolicy`, a word every query answers `no` is not asked of the plain screen, so its `undecided` says nothing about the grammar, and `affected` is `no`.",
       "properties": {
         "affected": {
           "description": "`maybe` if any query is, else `undecided` if any is, else `no`.",
@@ -10394,8 +10394,7 @@
           "type": "integer"
         },
         "outcome": {
-          "$ref": "#/definitions/Verdict",
-          "description": "Whether the grammar accepts the wordform: `yes`, `no`, `undecided`, or `ignored` for a non-word. With queries and no `casePolicy`, a word every query answers `no` reads `undecided` with `reason` `screen.not-asked`: the plain screen was not asked, so this says nothing about whether the grammar accepts the word, and `affected` is `no`."
+          "$ref": "#/definitions/Verdict"
         },
         "queryReasons": {
           "additionalProperties": {

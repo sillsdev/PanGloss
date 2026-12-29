@@ -60,6 +60,8 @@ impl Serialize for RowReasons {
 }
 
 /// One `screen-row`: the screen's answer for one wordform and what its queries say of it.
+///
+/// `outcome` says whether the grammar accepts the wordform, except on a row whose `reason` is `screen.not-asked`: with queries and no `casePolicy`, a word every query answers `no` is not asked of the plain screen, so its `undecided` says nothing about the grammar, and `affected` is `no`.
 #[derive(Debug, Clone, SerializeDerive)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -68,7 +70,6 @@ pub struct ScreenRow {
     pub kind: &'static str,
     pub index: usize,
     pub wordform: String,
-    /// Whether the grammar accepts the wordform: `yes`, `no`, `undecided`, or `ignored` for a non-word. With queries and no `casePolicy`, a word every query answers `no` reads `undecided` with `reason` `screen.not-asked`: the plain screen was not asked, so this says nothing about whether the grammar accepts the word, and `affected` is `no`.
     pub outcome: Verdict,
     /// Why the outcome is not `yes`: a stable code (`docs/formats/screen.md`).
     #[serde(skip_serializing_if = "Option::is_none")]

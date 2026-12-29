@@ -4978,6 +4978,8 @@ export interface ScreenCounts {
 }
 /**
  * One `screen-row`: the screen's answer for one wordform and what its queries say of it.
+ *
+ * `outcome` says whether the grammar accepts the wordform, except on a row whose `reason` is `screen.not-asked`: with queries and no `casePolicy`, a word every query answers `no` is not asked of the plain screen, so its `undecided` says nothing about the grammar, and `affected` is `no`.
  */
 export interface ScreenRow {
   /**
