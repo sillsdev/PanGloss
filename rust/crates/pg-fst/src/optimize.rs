@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
-use crate::fst::{ConstraintPool, Fst, MatchInput, StateMeta};
+use crate::fst::{ConstraintPool, Fst, InternKey, MatchInput, StateMeta};
 use crate::lanes::{canonicalize, flat_unify, is_empty};
 use crate::nfa::{ArcInput, Nfa};
 use crate::{AcceptInfo, Arc, Cmd, Direction, CURRENT_POSITION};
@@ -384,6 +384,10 @@ fn deterministic_get_arcs(nfa: &Nfa, from: &SubsetState) -> Vec<(SubsetState, Ma
     let mut cond_map: HashMap<Vec<u64>, Vec<Nsi>> = HashMap::new();
     for st in &from.states {
         for arc in &nfa.states[st.state].arcs {
+            assert!(
+                !matches!(arc.input, ArcInput::AnyOf(_)),
+                "a determinized automaton cannot hold an any-of arc"
+            );
             if let ArcInput::Fs(lanes) = &arc.input {
                 let key = canonicalize(lanes.clone());
                 let nsi = Nsi {
@@ -436,7 +440,11 @@ fn deterministic_get_arcs(nfa: &Nfa, from: &SubsetState) -> Vec<(SubsetState, Ma
         if states.is_empty() {
             continue;
         }
-        let input = MatchInput { pos, negated: neg };
+        let input = MatchInput {
+            pos,
+            negated: neg,
+            also: Vec::new(),
+        };
         if !input.is_satisfiable() {
             continue;
         }
@@ -456,7 +464,12 @@ fn epsilon_removal_get_arcs(nfa: &Nfa, from: &SubsetState) -> Vec<(SubsetState, 
     let idx = get_first_free_index(from);
     for q in &from.states {
         for arc in &nfa.states[q.state].arcs {
-            if let ArcInput::Fs(lanes) = &arc.input {
+            let rows = match &arc.input {
+                ArcInput::Epsilon => None,
+                ArcInput::Fs(lanes) => Some(std::slice::from_ref(lanes)),
+                ArcInput::AnyOf(rows) => Some(rows.as_slice()),
+            };
+            if let Some((first, also)) = rows.and_then(<[Vec<u64>]>::split_first) {
                 let nsi = Nsi {
                     state: arc.target,
                     max_priority: arc.priority.max(q.max_priority),
@@ -468,8 +481,9 @@ fn epsilon_removal_get_arcs(nfa: &Nfa, from: &SubsetState) -> Vec<(SubsetState, 
                 out.push((
                     SubsetState::new(closed),
                     MatchInput {
-                        pos: canonicalize(lanes.clone()),
+                        pos: canonicalize(first.clone()),
                         negated: Vec::new(),
+                        also: also.iter().map(|row| canonicalize(row.clone())).collect(),
                     },
                     priority,
                 ));
@@ -486,7 +500,7 @@ fn minimize(states: &mut Vec<BuildState>, start: usize) {
         accepting: bool,
         finishers: Vec<Cmd>,
         accept_ids: Vec<Option<String>>,
-        input: Option<(Vec<u64>, Vec<Vec<u64>>)>,
+        input: Option<InternKey>,
         commands: Vec<Cmd>,
     }
     fn key(state: &BuildState, arc: Option<&BuildArc>) -> Key {
@@ -494,7 +508,7 @@ fn minimize(states: &mut Vec<BuildState>, start: usize) {
             let mut negated = arc.input.negated.clone();
             negated.sort();
             negated.dedup();
-            (arc.input.pos.clone(), negated)
+            (arc.input.pos.clone(), negated, arc.input.also.clone())
         });
         Key {
             accepting: state.accepting,

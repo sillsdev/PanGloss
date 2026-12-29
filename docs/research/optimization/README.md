@@ -59,6 +59,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 
 | Idea | Status | Target blowup | Issues | Entry |
 |---|---|---|---|---|
+| split-class-one-constraint | in-progress (#1873; steps on 481 synthetic-variant words, against the unsplit table: 1.42x before, 1.08x after) | every segment test of a class that spans two identity words run twice, doubling again at each position under a repeat | #1873, #1842 | [entry](#split-class-one-constraint) |
 | compound-rows | landed (#1693) | a compounding rule searching an equal shape again within one word | #1685; sillsdev/machine#653 | [entry](#compound-rows) |
 | affix-edge-refusal | in-progress (measured: instructions -18% on a Turkish grammar of today, -17% on an older one, -8% on ceb, -3% on isl, -1.4% on swh, -0.7% on tam, +0.2% on 20 heavy sme words; readings identical) | every affix rule pays for a whole attempt on a word whose edge it cannot match | #1842 | [entry](#affix-edge-refusal) |
 | affixed-non-head-filter | in-progress | every allowed affix tried on every compound split, twice over, in a grammar that sets a before-compounding option | #934 | [entry](#affixed-non-head-filter) |
@@ -1053,6 +1054,18 @@ Not a dead end, listed so nobody re-proposes it: shape graph, shape and feature-
 - **Prior art:** none needed.
 - **Issues:** sillsdev/PanGloss#535, PR #566.
 - **Next step (what would revive it):** a cheaper design with no retained state, or a grammar where `synthesize_sites` dominates total work (it is 26% on Mbugwe and inlined or small on Tamil base and Sena). Still owed had it gone on: Windows instruction-compare, retune-parser-work, the remaining all-grammars sweep.
+
+## split-class-one-constraint
+- **Status:** in-progress (#1873). Measured 2026-12-27 on Linux, work steps and callgrind, provisional.
+- **Blowup it targets:** identity is one 63-bit word per 63 character definitions, so a segment natural class with members in two words compiled to an alternation of two constraints. Each test ran twice, and a repeat over the class doubled the paths at each position.
+- **Mechanism:** one nondeterministic arc (`ArcInput::AnyOf`) and one binding-walk node (`AgreementNode::AnyOf`) accept a segment that satisfies any of the rows. The determinized automata still get one branch per row.
+- **Where in PanGloss:** `pg-fst` (`compile.rs`, `nfa.rs`, `fst.rs`), `pg-rules` (`bridge.rs`, `rewrite/agreement.rs`). C#: `SegmentNaturalClass.cs` builds one feature structure for the class, so there is nothing to change upstream.
+- **Expected gain:** measured, Turkish grammar with characters added to push its table past 63: steps 4,935,667 to 3,738,543 on 481 words (3,478,969 unsplit); instructions 388.5 M to 343.8 M on 60 words (308.4 M before / 309.0 M after unsplit; digits+hyphen 464.5 M to 419.9 M). Gate grammars: Amharic steps -2.3%, instructions -1.24%; six others unchanged in steps, within +0.14% in instructions.
+- **Parity risk:** the rows share feature lanes, variables and commands, so the second branch only repeated instances. The old alternation also tried one row over every position before the other, which by accident bound an alpha variable from a farther segment and kept readings that one constraint would lose. Analysis now tries each distinct left-environment binding (`docs/divergences/150-analysis-tries-the-next-environment-binding.md`, sillsdev/machine#745), so no reading is lost. That also finds words hc.dll parses that PanGloss missed on a table of any size, because its first match is not always the one PanGloss tried first.
+- **Memo/cache?** no.
+- **Prior art:** C# HermitCrab's one constraint per natural class.
+- **Issues:** sillsdev/PanGloss#1873, #1842.
+- **Next step:** whether the determinized affix automata can take the same single test.
 
 ## multi-msa-pair-gate
 - **Status:** landed (PR #587, closes #584). Every-grammar sweep at head 84ef49237 against main 36dbfff2e: 369 grammars, 450,277 of 450,277 words IDENTICAL under `--multiset`, plus a lowered work-cap pass over 13 lists with all 9,172 capped words' partial signatures equal.

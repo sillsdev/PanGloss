@@ -10,13 +10,16 @@ pub struct MatchInput {
     /// Canonical positive constraint lanes (an empty slice matches any segment).
     pub pos: Vec<u64>,
     pub negated: Vec<Vec<u64>>,
+    /// Further positive rows, any of which accepts in place of `pos`; empty on a determinized arc.
+    pub also: Vec<Vec<u64>>,
 }
 
 impl MatchInput {
     /// C# `Input.Matches`: unifiable with the positive constraint and not unifiable with any negated one.
     #[inline]
     pub fn matches(&self, seg: &[u64]) -> bool {
-        flat_unifiable(seg, &self.pos) && self.negated.iter().all(|n| !flat_unifiable(seg, n))
+        (flat_unifiable(seg, &self.pos) || self.also.iter().any(|row| flat_unifiable(seg, row)))
+            && self.negated.iter().all(|n| !flat_unifiable(seg, n))
     }
 
     /// C# `Input.IsSatisfiable` (Input.cs:60-63): no negated constraint subsumes the positive one.
@@ -328,11 +331,14 @@ impl Fst {
     }
 }
 
+/// Positive row, negated rows and further positive rows.
+pub(crate) type InternKey = (Vec<u64>, Vec<Vec<u64>>, Vec<Vec<u64>>);
+
 /// Intern a constraint pool while freezing; canonical lanes make structurally-equal inputs share an id.
 #[derive(Default)]
 pub(crate) struct ConstraintPool {
     pub items: Vec<MatchInput>,
-    index: std::collections::HashMap<(Vec<u64>, Vec<Vec<u64>>), u32>,
+    index: std::collections::HashMap<InternKey, u32>,
 }
 
 impl ConstraintPool {
@@ -341,7 +347,7 @@ impl ConstraintPool {
         let mut neg = input.negated.clone();
         neg.sort();
         neg.dedup();
-        let key = (input.pos.clone(), neg.clone());
+        let key = (input.pos.clone(), neg.clone(), input.also.clone());
         if let Some(&id) = self.index.get(&key) {
             return ConstraintId(id);
         }
@@ -349,6 +355,7 @@ impl ConstraintPool {
         self.items.push(MatchInput {
             pos: input.pos,
             negated: neg,
+            also: input.also,
         });
         self.index.insert(key, id);
         ConstraintId(id)

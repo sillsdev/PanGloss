@@ -788,15 +788,22 @@ pub(super) fn strip_boundaries(g: &Grammar, table: TableId, part: &Pattern) -> P
     }
 }
 
+fn pin_lanes(lanes: &mut [u64], pins: &[(usize, u64)]) {
+    for &(f, bits) in pins {
+        if f < lanes.len() {
+            lanes[f] = bits;
+        }
+    }
+}
+
 /// Applies ctx pins recursively to every `Constraint` node, so the analysis-side `ModifyFromInput` matches the modified surface.
 pub(super) fn apply_ctx_to_nodes(nodes: &mut [CompileNode], pins: &[(usize, u64)]) {
     for n in nodes {
         match n {
-            CompileNode::Constraint(lanes) => {
-                for &(f, bits) in pins {
-                    if f < lanes.len() {
-                        lanes[f] = bits;
-                    }
+            CompileNode::Constraint(lanes) => pin_lanes(lanes, pins),
+            CompileNode::AnyOf(rows) => {
+                for lanes in rows {
+                    pin_lanes(lanes, pins);
                 }
             }
             CompileNode::Group { children, .. } | CompileNode::UnnamedGroup { children } => {

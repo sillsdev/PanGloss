@@ -44,16 +44,21 @@ enum Node {
 struct Constraints(Vec<Vec<u64>>);
 
 impl Constraints {
+    fn test(&mut self, lanes: &Vec<u64>) -> Node {
+        let known = self.0.iter().position(|known| known == lanes);
+        Node::Test(known.unwrap_or_else(|| {
+            self.0.push(lanes.clone());
+            self.0.len() - 1
+        }))
+    }
+
     fn number(&mut self, nodes: &[AgreementNode]) -> Vec<Node> {
         nodes
             .iter()
             .map(|node| match node {
-                AgreementNode::Constraint { lanes, .. } => {
-                    let known = self.0.iter().position(|known| known == lanes);
-                    Node::Test(known.unwrap_or_else(|| {
-                        self.0.push(lanes.clone());
-                        self.0.len() - 1
-                    }))
+                AgreementNode::Constraint { lanes, .. } => self.test(lanes),
+                AgreementNode::AnyOf { rows, .. } => {
+                    Node::Either(rows.iter().map(|lanes| self.test(lanes)).collect())
                 }
                 AgreementNode::Group(children) => Node::Row(self.number(children)),
                 AgreementNode::Alternation(branches) => Node::Either(self.number(branches)),

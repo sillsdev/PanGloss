@@ -16,6 +16,8 @@ pub enum ArcInput {
     Epsilon,
     /// A single-segment constraint as canonical `u64` lanes (§5.3).
     Fs(Vec<u64>),
+    /// A segment satisfying any of these canonical rows; never built for a determinized automaton.
+    AnyOf(Vec<Vec<u64>>),
 }
 
 /// One NFA arc. `tag == -1` means "no tag"; otherwise this is an epsilon arc that records the
@@ -160,6 +162,25 @@ impl Nfa {
             source,
             NfaArc {
                 input: ArcInput::Fs(lanes),
+                target,
+                tag: -1,
+                priority: -1,
+                ptype: 1,
+            },
+        );
+    }
+
+    /// One arc for `rows`; a single row is a plain constraint arc.
+    pub fn add_any_input(&mut self, source: usize, target: usize, mut rows: Vec<Vec<u64>>) {
+        let input = if rows.len() == 1 {
+            ArcInput::Fs(rows.remove(0))
+        } else {
+            ArcInput::AnyOf(rows)
+        };
+        self.insert_arc(
+            source,
+            NfaArc {
+                input,
                 target,
                 tag: -1,
                 priority: -1,
