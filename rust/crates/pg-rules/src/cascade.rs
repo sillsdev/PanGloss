@@ -223,11 +223,19 @@ impl<'a> Cascade<'a> {
                     return recurse(acc);
                 }
                 let charge = if weakened(GUARD_FREE) { 0 } else { *charge };
+                let mut charged = 0u64;
                 for _ in 0..charge {
                     if !pg_fst::work::consume() {
+                        if crate::branch_census::enabled() {
+                            crate::branch_census::record_twin_replay(charged);
+                        }
                         acc.capped = true;
                         return;
                     }
+                    charged += 1;
+                }
+                if crate::branch_census::enabled() {
+                    crate::branch_census::record_twin_replay(charged);
                 }
                 if twins.observed {
                     let _free =
@@ -265,7 +273,11 @@ impl<'a> Cascade<'a> {
                 owner.direction,
             )
         });
-        pg_fst::work::consume()
+        let ok = pg_fst::work::consume();
+        if ok && self.twins.is_some() && crate::branch_census::enabled() {
+            crate::branch_census::record_cascade_work(1);
+        }
+        ok
     }
 
     /// Port of `LinearRuleCascade.Apply` (LinearRuleCascade.cs:25-56).

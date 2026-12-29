@@ -230,10 +230,23 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         else {
             return false;
         };
-        let present = self
-            .required_roots
-            .get_or_init(|| lookup.required_roots_present(self.stratum_id, shape));
-        present & wanted == 0
+        let census = crate::branch_census::enabled();
+        let present = *self.required_roots.get_or_init(|| {
+            let start = census.then(|| (self.budget.work_steps(), web_time::Instant::now()));
+            let bits = lookup.required_roots_present(self.stratum_id, shape);
+            if let Some((work0, t0)) = start {
+                crate::branch_census::record_gate_required_root_work(
+                    (self.budget.work_steps() - work0) as u64,
+                    t0.elapsed().as_nanos() as u64,
+                );
+            }
+            bits
+        });
+        let refused = present & wanted == 0;
+        if census && refused {
+            crate::branch_census::record_gate_required_root_refusal();
+        }
+        refused
     }
 
     fn tick(&self) -> bool {
@@ -657,6 +670,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         // A pinned copy's spellings hold only in the stratum that restored it; an inner stratum's rules widen it as usual.
         input.shape = input.shape.unpinned();
         // A linear cascade over the prules reversed, applied in place with no per-prule cursor advance (a deliberately coarser trace depth).
+        let prule_start = census.then(|| (self.budget.work_steps(), web_time::Instant::now()));
         for &pid in self.stratum.prules.iter().rev() {
             if !self.budget.analysis_unit() {
                 self.cut(&input);
@@ -754,6 +768,12 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 }
             }
         }
+        if let Some((work0, t0)) = prule_start {
+            crate::branch_census::record_prule(
+                (self.budget.work_steps() - work0) as u64,
+                t0.elapsed().as_nanos() as u64,
+            );
+        }
         self.values.share(&mut input);
         if self.required_root_rules.is_some() {
             let _ = self.unapplied_phonology.set(input.shape.clone());
@@ -781,6 +801,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         // What the gate said of each word it was asked about, by the word's position; grown only when the gate is asked.
         let mut rooted: Vec<Option<bool>> = Vec::new();
         // An arrival that folds into canonical `idx` is kept as an alternative unless the gate, once the output is large enough to ask it, finds the canonical rootless.
+        let early_root_delta = Cell::new(0u64);
         let keeps_alternatives =
             |rooted: &mut Vec<Option<bool>>, words: &Canonicals, idx: usize| {
                 root_gate.is_none_or(|gate| {
@@ -790,7 +811,21 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                     if rooted.len() < words.len() {
                         rooted.resize(words.len(), None);
                     }
-                    *rooted[idx].get_or_insert_with(|| (gate.has_root)(&words.word(idx)))
+                    *rooted[idx].get_or_insert_with(|| {
+                        if !census {
+                            return (gate.has_root)(&words.word(idx));
+                        }
+                        let work0 = self.budget.work_steps();
+                        let t0 = web_time::Instant::now();
+                        let viable = (gate.has_root)(&words.word(idx));
+                        let work = (self.budget.work_steps() - work0) as u64;
+                        early_root_delta.set(early_root_delta.get() + work);
+                        crate::branch_census::record_early_root_check(
+                            work,
+                            t0.elapsed().as_nanos() as u64,
+                        );
+                        viable
+                    })
                 })
             };
         words.push_new(&input.dedup_key(), input.clone());
@@ -811,112 +846,145 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 self.cut(&w);
                 return;
             }
-            let pre_fold = census.then(|| crate::branch_census::node(&w));
-            w.source = Some(source.clone());
-            let dedup_key = w.dedup_key();
-            if let Some(pre_fold) = pre_fold {
-                crate::branch_census::edge(pre_fold, crate::branch_census::node(&w));
-            }
-            let state_key = self.cfg.merge_equivalent.then(|| {
-                use std::hash::BuildHasher;
-                let key = self.state_key(&w);
-                let hash = fold_hash(rustc_hash::FxBuildHasher.hash_one(&key));
-                (key, hash)
+            let fold_start = census.then(|| {
+                (
+                    self.budget.work_steps(),
+                    web_time::Instant::now(),
+                    early_root_delta.get(),
+                )
             });
-            if let Some((state_key, state_hash)) = &state_key {
-                let state_canonical = state_words.find(*state_hash, |at| {
-                    // A canonical's own syntactic features are widened once alternatives arrive; the features its key was taken with are the ones `alt_keys` froze at the first arrival.
-                    let keyed_syn_fs = alt_keys
-                        .get(&at)
-                        .map_or(words.syn_fs(at), |seen| &seen.canonical_syn_fs);
-                    state_key.matches_fields(&words.key_fields(at), keyed_syn_fs, &|id| {
-                        self.max_apps(id)
-                    })
+            let mut merged = false;
+            let run = || {
+                let pre_fold = census.then(|| crate::branch_census::node(&w));
+                w.source = Some(source.clone());
+                let dedup_key = w.dedup_key();
+                if let Some(pre_fold) = pre_fold {
+                    crate::branch_census::edge(pre_fold, crate::branch_census::node(&w));
+                }
+                let state_key = self.cfg.merge_equivalent.then(|| {
+                    use std::hash::BuildHasher;
+                    let key = self.state_key(&w);
+                    let hash = fold_hash(rustc_hash::FxBuildHasher.hash_one(&key));
+                    (key, hash)
                 });
-                let canonical = state_canonical.or_else(|| words.position(&dedup_key));
-                if let (true, Some(idx)) = (census, canonical) {
-                    crate::branch_census::alias(
-                        crate::branch_census::node(&words.word(idx)),
-                        crate::branch_census::node(&w),
-                    );
-                }
-                if let Some(idx) = state_canonical {
-                    if !keeps_alternatives(&mut rooted, &words, idx) {
-                        if let Some(recorder) = self.trace_mode.recorder() {
-                            recorder.record_at(&w, Decision::RootNotViable { stratum: w.stratum });
+                if let Some((state_key, state_hash)) = &state_key {
+                    let state_canonical = state_words.find(*state_hash, |at| {
+                        // A canonical's own syntactic features are widened once alternatives arrive; the features its key was taken with are the ones `alt_keys` froze at the first arrival.
+                        let keyed_syn_fs = alt_keys
+                            .get(&at)
+                            .map_or(words.syn_fs(at), |seen| &seen.canonical_syn_fs);
+                        state_key.matches_fields(&words.key_fields(at), keyed_syn_fs, &|id| {
+                            self.max_apps(id)
+                        })
+                    });
+                    let canonical = state_canonical.or_else(|| words.position(&dedup_key));
+                    if let (true, Some(idx)) = (census, canonical) {
+                        crate::branch_census::alias(
+                            crate::branch_census::node(&words.word(idx)),
+                            crate::branch_census::node(&w),
+                        );
+                    }
+                    if let Some(idx) = state_canonical {
+                        if !keeps_alternatives(&mut rooted, &words, idx) {
+                            if census {
+                                crate::branch_census::record_early_root_refusal();
+                            }
+                            if let Some(recorder) = self.trace_mode.recorder() {
+                                recorder
+                                    .record_at(&w, Decision::RootNotViable { stratum: w.stratum });
+                            }
+                            return;
+                        }
+                        merged = true;
+                        if let Some(w) = dedup_alternative(
+                            &mut words,
+                            &mut alt_keys,
+                            idx,
+                            &dedup_key,
+                            w,
+                            &|f| self.g.syn_features.mask(f),
+                            self.trace_mode.recorder(),
+                        ) {
+                            words.fold_alternative(idx, w);
+                            let stored = words.alternatives(idx).iter().next_back();
+                            live_bytes.set(
+                                live_bytes.get()
+                                    + stored.map_or(0, |alt| alt.estimated_bytes()) as u64,
+                            );
                         }
                         return;
                     }
-                    if let Some(w) = dedup_alternative(
-                        &mut words,
-                        &mut alt_keys,
-                        idx,
-                        &dedup_key,
-                        w,
-                        &|f| self.g.syn_features.mask(f),
-                        self.trace_mode.recorder(),
-                    ) {
-                        words.fold_alternative(idx, w);
-                        let stored = words.alternatives(idx).iter().next_back();
-                        live_bytes.set(
-                            live_bytes.get() + stored.map_or(0, |alt| alt.estimated_bytes()) as u64,
-                        );
+                    // `WordKey` ignores syntactic FS, so a distinct state key can still collide here; fold rather than let output dedup drop it silently.
+                    if let Some(idx) = words.position(&dedup_key) {
+                        if !keeps_alternatives(&mut rooted, &words, idx) {
+                            if census {
+                                crate::branch_census::record_early_root_refusal();
+                            }
+                            if let Some(recorder) = self.trace_mode.recorder() {
+                                recorder
+                                    .record_at(&w, Decision::RootNotViable { stratum: w.stratum });
+                            }
+                            return;
+                        }
+                        merged = true;
+                        if let Some(w) = dedup_alternative(
+                            &mut words,
+                            &mut alt_keys,
+                            idx,
+                            &dedup_key,
+                            w,
+                            &|f| self.g.syn_features.mask(f),
+                            self.trace_mode.recorder(),
+                        ) {
+                            words.fold_alternative(idx, w);
+                            let stored = words.alternatives(idx).iter().next_back();
+                            live_bytes.set(
+                                live_bytes.get()
+                                    + stored.map_or(0, |alt| alt.estimated_bytes()) as u64,
+                            );
+                        }
+                        return;
                     }
-                    return;
                 }
-                // `WordKey` ignores syntactic FS, so a distinct state key can still collide here; fold rather than let output dedup drop it silently.
+                // The second end-event, once per surviving candidate; must NOT be gated on the `output_keys` insert below, since a key-duplicate still fires it.
+                if self.trace_mode.is_tree() {
+                    let w_parent = w.trace.unwrap_or(node_parent);
+                    self.trace
+                        .end_unapply_stratum(w_parent, self.stratum_id, &w);
+                }
                 if let Some(idx) = words.position(&dedup_key) {
-                    if !keeps_alternatives(&mut rooted, &words, idx) {
-                        if let Some(recorder) = self.trace_mode.recorder() {
-                            recorder.record_at(&w, Decision::RootNotViable { stratum: w.stratum });
-                        }
-                        return;
+                    merged = true;
+                    if let Some(recorder) = self.trace_mode.recorder() {
+                        recorder.merged(&w, words.trace_at(idx), true);
                     }
-                    if let Some(w) = dedup_alternative(
-                        &mut words,
-                        &mut alt_keys,
-                        idx,
-                        &dedup_key,
-                        w,
-                        &|f| self.g.syn_features.mask(f),
-                        self.trace_mode.recorder(),
-                    ) {
-                        words.fold_alternative(idx, w);
-                        let stored = words.alternatives(idx).iter().next_back();
-                        live_bytes.set(
-                            live_bytes.get() + stored.map_or(0, |alt| alt.estimated_bytes()) as u64,
-                        );
+                } else {
+                    // Registered only once the word is certain to reach the output, so a rejected word never becomes a canonical.
+                    if let Some((_, state_hash)) = state_key {
+                        state_words.insert(state_hash, words.len());
                     }
-                    return;
+                    live_bytes.set(live_bytes.get() + estimate_word_bytes(&w) as u64);
+                    words.push_new(&dedup_key, w);
+                    if let Some(r) = &remaining {
+                        r.set(r.get().saturating_sub(1));
+                    }
                 }
-            }
-            // The second end-event, once per surviving candidate; must NOT be gated on the `output_keys` insert below, since a key-duplicate still fires it.
-            if self.trace_mode.is_tree() {
-                let w_parent = w.trace.unwrap_or(node_parent);
-                self.trace
-                    .end_unapply_stratum(w_parent, self.stratum_id, &w);
-            }
-            if let Some(idx) = words.position(&dedup_key) {
-                if let Some(recorder) = self.trace_mode.recorder() {
-                    recorder.merged(&w, words.trace_at(idx), true);
+                // The durable accumulator's size plus the live recursion depth: everything this stratum call can hold at once, now that no level returns an owned subtree (`docs/research/live-frontier-memory-bound.md`).
+                if frontier_profile::enabled() {
+                    frontier_profile::record_live_words(
+                        words.len() as u64 + frontier_profile::current_depth(),
+                    );
+                    frontier_profile::record_live_bytes(live_bytes.get());
                 }
-            } else {
-                // Registered only once the word is certain to reach the output, so a rejected word never becomes a canonical.
-                if let Some((_, state_hash)) = state_key {
-                    state_words.insert(state_hash, words.len());
-                }
-                live_bytes.set(live_bytes.get() + estimate_word_bytes(&w) as u64);
-                words.push_new(&dedup_key, w);
-                if let Some(r) = &remaining {
-                    r.set(r.get().saturating_sub(1));
-                }
-            }
-            // The durable accumulator's size plus the live recursion depth: everything this stratum call can hold at once, now that no level returns an owned subtree (`docs/research/live-frontier-memory-bound.md`).
-            if frontier_profile::enabled() {
-                frontier_profile::record_live_words(
-                    words.len() as u64 + frontier_profile::current_depth(),
+            };
+            run();
+            if let Some((work0, t0, early0)) = fold_start {
+                let total_work = (self.budget.work_steps() - work0) as u64;
+                let early_work = early_root_delta.get().saturating_sub(early0);
+                crate::branch_census::record_dedup(
+                    total_work.saturating_sub(early_work),
+                    t0.elapsed().as_nanos() as u64,
+                    merged,
                 );
-                frontier_profile::record_live_bytes(live_bytes.get());
             }
         };
         let mut sink = WordSink {

@@ -1,6 +1,7 @@
 //! `HC_BRANCH_CENSUS=1` diagnostic (env-gated, off by default, never prunes): the hindsight
 //! ceiling on pruning analysis branches that can never reach a lexical root.
 //!
+//! Runs with production gates, filters, and memos enabled so counted work matches ordinary runs.
 //! Every analysis word is a node named by a hash of its `WordKey`. Unapplication records a
 //! parent-to-child edge and charges the attempt's work and time to its input node; a
 //! word folded into a canonical as an alternative is an alias that shares the canonical's fate.
@@ -12,10 +13,16 @@
 //! could still split off a compound non-head, and the remaining internal nodes, the only bucket a
 //! summary blind to both the rule matchers and non-head lookup could hope to cut.
 //!
+//! Analysis-phase work outside `apply_one_mrule` is partitioned into disjoint buckets
+//! (`required_slot_work`, `prule_work`, `dedup_work`, `early_root_work`, `twin_work`,
+//! `template_work`, `cascade_work`, `transition_work`) so `unassigned_work` measures only what
+//! remains unattributed. Gate/filter sub-counters (`gate_*`, `prefix_root_*`) measure work inside
+//! `apply_one_mrule` and are not added to that disjoint sum.
+//!
 //! The same pass counts lookup calls against distinct `(stratum, shape)` pairs, top-level and
 //! compound non-head separately.
 //!
-//! Zero cost when unset: [`enabled`] caches one env read per thread.
+//! Zero cost when unset: `enabled` caches one env read per thread.
 
 use std::cell::{Cell, RefCell};
 use std::hash::{Hash, Hasher};
@@ -49,6 +56,35 @@ struct Census {
     non_head_shapes: FxHashSet<u64>,
     phase_analysis_work: u64,
     phase_analysis_ns: u64,
+    required_slot_work: u64,
+    required_slot_ns: u64,
+    required_slot_refusals: u64,
+    prule_work: u64,
+    prule_ns: u64,
+    dedup_work: u64,
+    dedup_ns: u64,
+    dedup_merges: u64,
+    early_root_work: u64,
+    early_root_ns: u64,
+    early_root_refusals: u64,
+    twin_work: u64,
+    twin_replays: u64,
+    template_work: u64,
+    cascade_work: u64,
+    transition_work: u64,
+    gate_head_work: u64,
+    gate_head_ns: u64,
+    gate_head_refusals: u64,
+    gate_required_root_work: u64,
+    gate_required_root_ns: u64,
+    gate_required_root_refusals: u64,
+    gate_eligible_prefix_work: u64,
+    gate_eligible_prefix_ns: u64,
+    gate_eligible_prefix_refusals: u64,
+    gate_root_ends_work: u64,
+    gate_root_ends_ns: u64,
+    prefix_root_hits: u64,
+    prefix_root_misses: u64,
     dup_lookup_work: u64,
     may_compound: FxHashSet<u64>,
 }
@@ -56,6 +92,30 @@ struct Census {
 thread_local! {
     static ENABLED: Cell<Option<bool>> = const { Cell::new(None) };
     static STATE: RefCell<Option<Census>> = const { RefCell::new(None) };
+}
+
+/// Restores the thread's previous census gate on drop.
+pub struct EnabledGuard(Option<bool>);
+
+impl Drop for EnabledGuard {
+    fn drop(&mut self) {
+        ENABLED.with(|c| c.set(self.0));
+    }
+}
+
+/// Enable or disable the census on the current thread until the guard drops.
+pub fn scoped(on: bool) -> EnabledGuard {
+    let prev = ENABLED.with(|c| {
+        let prev = c.get();
+        c.set(Some(on));
+        prev
+    });
+    EnabledGuard(prev)
+}
+
+/// Active thread-local budget's consumed work steps, or 0 outside a budget scope.
+pub fn active_work_steps() -> u64 {
+    pg_fst::work::active_budget().map_or(0, |b| b.used() as u64)
 }
 
 /// Cached `HC_BRANCH_CENSUS` read (one env lookup per thread).
@@ -197,6 +257,128 @@ pub fn record_analysis_phase(work: u64, ns: u64) {
     });
 }
 
+/// Work and outcome of one `required_slot_cannot_unapply` call (disjoint from `work`).
+pub fn record_required_slot(work: u64, ns: u64, refused: bool) {
+    with(|c| {
+        c.required_slot_work += work;
+        c.required_slot_ns += ns;
+        if refused {
+            c.required_slot_refusals += 1;
+        }
+    });
+}
+
+/// Work and time of one stratum's phonological-rule unapplication loop (disjoint from `work`).
+pub fn record_prule(work: u64, ns: u64) {
+    with(|c| {
+        c.prule_work += work;
+        c.prule_ns += ns;
+    });
+}
+
+/// Work and time of one stratum dedup fold, excluding `early_root_work` (disjoint from `work`).
+pub fn record_dedup(work: u64, ns: u64, merged: bool) {
+    with(|c| {
+        c.dedup_work += work;
+        c.dedup_ns += ns;
+        if merged {
+            c.dedup_merges += 1;
+        }
+    });
+}
+
+/// Work and time of one `early_root_check` evaluation inside the dedup fold (disjoint from `dedup_work`).
+pub fn record_early_root_check(work: u64, ns: u64) {
+    with(|c| {
+        c.early_root_work += work;
+        c.early_root_ns += ns;
+    });
+}
+
+/// One folded arrival dropped because `early_root_check` marked its canonical rootless.
+pub fn record_early_root_refusal() {
+    with(|c| c.early_root_refusals += 1);
+}
+
+/// One battery or cascade twin replay charge (disjoint from `work`).
+pub fn record_twin_replay(work: u64) {
+    with(|c| {
+        c.twin_work += work;
+        c.twin_replays += 1;
+    });
+}
+
+/// Work consumed directly by template slot dispatch (disjoint from `work`).
+pub fn record_template_work(work: u64) {
+    with(|c| c.template_work += work);
+}
+
+/// Work consumed directly by an analysis cascade attempt reservation (disjoint from `work`).
+pub fn record_cascade_work(work: u64) {
+    with(|c| c.cascade_work += work);
+}
+
+/// Work consumed by stratum-transition steps during analysis (disjoint from `work`).
+pub fn record_transition_work(work: u64) {
+    with(|c| c.transition_work += work);
+}
+
+/// Sub-counter for `head_root_at_edge` work inside `apply_one_mrule` and its dead refusals.
+pub fn record_gate_head(work: u64, ns: u64, refused: bool) {
+    with(|c| {
+        c.gate_head_work += work;
+        c.gate_head_ns += ns;
+        if refused {
+            c.gate_head_refusals += 1;
+        }
+    });
+}
+
+/// Sub-counter for `required_roots_present` work inside `apply_one_mrule`.
+pub fn record_gate_required_root_work(work: u64, ns: u64) {
+    with(|c| {
+        c.gate_required_root_work += work;
+        c.gate_required_root_ns += ns;
+    });
+}
+
+/// One rule application refused by `required_root_gate`.
+pub fn record_gate_required_root_refusal() {
+    with(|c| c.gate_required_root_refusals += 1);
+}
+
+/// Sub-counter for `eligible_prefix_ends` work inside `apply_one_mrule`.
+pub fn record_gate_eligible_prefix(work: u64, ns: u64) {
+    with(|c| {
+        c.gate_eligible_prefix_work += work;
+        c.gate_eligible_prefix_ns += ns;
+    });
+}
+
+/// One compound split refused by `eligible_prefix_ends`.
+pub fn record_gate_eligible_prefix_refusal() {
+    with(|c| c.gate_eligible_prefix_refusals += 1);
+}
+
+/// Sub-counter for `root_ends` work inside `apply_one_mrule`.
+pub fn record_gate_root_ends(work: u64, ns: u64) {
+    with(|c| {
+        c.gate_root_ends_work += work;
+        c.gate_root_ends_ns += ns;
+    });
+}
+
+/// One `CachedPrefixRoots::roots_at` lookup outcome.
+pub fn record_prefix_root(hit: bool) {
+    with(|c| {
+        if hit {
+            c.prefix_root_hits += 1;
+        } else {
+            c.prefix_root_misses += 1;
+        }
+    });
+}
+
 /// Per-word totals: `dead_*` is cost charged to lexically dead nodes, `pdead_*` to nodes that
 /// are not parse-live.
 #[derive(Debug, Clone, Copy, Default)]
@@ -232,12 +414,42 @@ pub struct BranchCensusSnapshot {
     pub dead_compound_work: u64,
     pub dead_internal_plain_work: u64,
     pub dead_internal_plain_lookup_work: u64,
+    pub required_slot_work: u64,
+    pub required_slot_ns: u64,
+    pub required_slot_refusals: u64,
+    pub prule_work: u64,
+    pub prule_ns: u64,
+    pub dedup_work: u64,
+    pub dedup_ns: u64,
+    pub dedup_merges: u64,
+    pub early_root_work: u64,
+    pub early_root_ns: u64,
+    pub early_root_refusals: u64,
+    pub twin_work: u64,
+    pub twin_replays: u64,
+    pub template_work: u64,
+    pub cascade_work: u64,
+    pub transition_work: u64,
+    pub unassigned_work: u64,
+    pub gate_head_work: u64,
+    pub gate_head_ns: u64,
+    pub gate_head_refusals: u64,
+    pub gate_required_root_work: u64,
+    pub gate_required_root_ns: u64,
+    pub gate_required_root_refusals: u64,
+    pub gate_eligible_prefix_work: u64,
+    pub gate_eligible_prefix_ns: u64,
+    pub gate_eligible_prefix_refusals: u64,
+    pub gate_root_ends_work: u64,
+    pub gate_root_ends_ns: u64,
+    pub prefix_root_hits: u64,
+    pub prefix_root_misses: u64,
 }
 
 impl BranchCensusSnapshot {
     /// `name=value` fields, tab-separated, in declaration order.
     pub fn to_tsv(&self) -> String {
-        let fields: [(&str, u64); 31] = [
+        let fields: &[(&str, u64)] = &[
             ("nodes", self.nodes),
             ("dead_nodes", self.dead_nodes),
             ("pdead_nodes", self.pdead_nodes),
@@ -272,6 +484,42 @@ impl BranchCensusSnapshot {
                 "dead_internal_plain_lookup_work",
                 self.dead_internal_plain_lookup_work,
             ),
+            ("required_slot_work", self.required_slot_work),
+            ("required_slot_ns", self.required_slot_ns),
+            ("required_slot_refusals", self.required_slot_refusals),
+            ("prule_work", self.prule_work),
+            ("prule_ns", self.prule_ns),
+            ("dedup_work", self.dedup_work),
+            ("dedup_ns", self.dedup_ns),
+            ("dedup_merges", self.dedup_merges),
+            ("early_root_work", self.early_root_work),
+            ("early_root_ns", self.early_root_ns),
+            ("early_root_refusals", self.early_root_refusals),
+            ("twin_work", self.twin_work),
+            ("twin_replays", self.twin_replays),
+            ("template_work", self.template_work),
+            ("cascade_work", self.cascade_work),
+            ("transition_work", self.transition_work),
+            ("unassigned_work", self.unassigned_work),
+            ("gate_head_work", self.gate_head_work),
+            ("gate_head_ns", self.gate_head_ns),
+            ("gate_head_refusals", self.gate_head_refusals),
+            ("gate_required_root_work", self.gate_required_root_work),
+            ("gate_required_root_ns", self.gate_required_root_ns),
+            (
+                "gate_required_root_refusals",
+                self.gate_required_root_refusals,
+            ),
+            ("gate_eligible_prefix_work", self.gate_eligible_prefix_work),
+            ("gate_eligible_prefix_ns", self.gate_eligible_prefix_ns),
+            (
+                "gate_eligible_prefix_refusals",
+                self.gate_eligible_prefix_refusals,
+            ),
+            ("gate_root_ends_work", self.gate_root_ends_work),
+            ("gate_root_ends_ns", self.gate_root_ends_ns),
+            ("prefix_root_hits", self.prefix_root_hits),
+            ("prefix_root_misses", self.prefix_root_misses),
         ];
         fields
             .iter()
@@ -322,6 +570,35 @@ pub fn snapshot() -> BranchCensusSnapshot {
             non_head_lookups: c.non_head_lookups,
             distinct_non_head_shapes: c.non_head_shapes.len() as u64,
             dup_lookup_work: c.dup_lookup_work,
+            required_slot_work: c.required_slot_work,
+            required_slot_ns: c.required_slot_ns,
+            required_slot_refusals: c.required_slot_refusals,
+            prule_work: c.prule_work,
+            prule_ns: c.prule_ns,
+            dedup_work: c.dedup_work,
+            dedup_ns: c.dedup_ns,
+            dedup_merges: c.dedup_merges,
+            early_root_work: c.early_root_work,
+            early_root_ns: c.early_root_ns,
+            early_root_refusals: c.early_root_refusals,
+            twin_work: c.twin_work,
+            twin_replays: c.twin_replays,
+            template_work: c.template_work,
+            cascade_work: c.cascade_work,
+            transition_work: c.transition_work,
+            gate_head_work: c.gate_head_work,
+            gate_head_ns: c.gate_head_ns,
+            gate_head_refusals: c.gate_head_refusals,
+            gate_required_root_work: c.gate_required_root_work,
+            gate_required_root_ns: c.gate_required_root_ns,
+            gate_required_root_refusals: c.gate_required_root_refusals,
+            gate_eligible_prefix_work: c.gate_eligible_prefix_work,
+            gate_eligible_prefix_ns: c.gate_eligible_prefix_ns,
+            gate_eligible_prefix_refusals: c.gate_eligible_prefix_refusals,
+            gate_root_ends_work: c.gate_root_ends_work,
+            gate_root_ends_ns: c.gate_root_ends_ns,
+            prefix_root_hits: c.prefix_root_hits,
+            prefix_root_misses: c.prefix_root_misses,
             ..Default::default()
         };
         let has_child: FxHashSet<u64> = c.parents.values().flatten().copied().collect();
@@ -356,6 +633,17 @@ pub fn snapshot() -> BranchCensusSnapshot {
                 s.pdead_syn_ns += e.syn_ns;
             }
         }
+        let attributed = s
+            .work
+            .saturating_add(s.required_slot_work)
+            .saturating_add(s.prule_work)
+            .saturating_add(s.dedup_work)
+            .saturating_add(s.early_root_work)
+            .saturating_add(s.twin_work)
+            .saturating_add(s.template_work)
+            .saturating_add(s.cascade_work)
+            .saturating_add(s.transition_work);
+        s.unassigned_work = s.phase_analysis_work.saturating_sub(attributed);
         s
     })
 }

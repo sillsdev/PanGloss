@@ -40,8 +40,8 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
         non_head_prod: &MprSet,
         shape: &pg_shape::Shape,
     ) -> Option<Vec<bool>> {
-        // Roots the grammar does not own, and the census that counts every lookup, need the search itself.
-        if self.morpher.overlay.is_some() || pg_rules::branch_census::enabled() {
+        // Roots the grammar does not own need the search itself.
+        if self.morpher.overlay.is_some() {
             return None;
         }
         let eligible = self.morpher.root_annotations.non_head_eligible(
@@ -49,9 +49,24 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
             non_head_required,
             non_head_prod,
         )?;
-        self.morpher
-            .root_index
-            .eligible_prefix_ends(&self.morpher.g, st, shape, eligible)
+        let census = pg_rules::branch_census::enabled();
+        let start = census.then(|| {
+            (
+                pg_rules::branch_census::active_work_steps(),
+                pg_rules::branch_census::Timer::start(),
+            )
+        });
+        let ans =
+            self.morpher
+                .root_index
+                .eligible_prefix_ends(&self.morpher.g, st, shape, eligible);
+        if let Some((work0, t0)) = start {
+            pg_rules::branch_census::record_gate_eligible_prefix(
+                pg_rules::branch_census::active_work_steps().saturating_sub(work0),
+                t0.ns(),
+            );
+        }
+        ans
     }
 
     fn root_ends(
@@ -62,18 +77,27 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
         start: usize,
         wanted: u64,
     ) -> Option<pg_rules::stratum::RootEnds> {
-        // The census counts every lookup, so it needs the search itself.
-        if pg_rules::branch_census::enabled() {
-            return None;
-        }
         let kinds = self
             .morpher
             .root_annotations
             .affixed_non_head_kinds(st, rule)?;
+        let census = pg_rules::branch_census::enabled();
+        let start_t = census.then(|| {
+            (
+                pg_rules::branch_census::active_work_steps(),
+                pg_rules::branch_census::Timer::start(),
+            )
+        });
         let ends =
             self.morpher
                 .root_index
                 .root_ends(&self.morpher.g, st, shape, start, kinds, wanted)?;
+        if let Some((work0, t0)) = start_t {
+            pg_rules::branch_census::record_gate_root_ends(
+                pg_rules::branch_census::active_work_steps().saturating_sub(work0),
+                t0.ns(),
+            );
+        }
         Some(pg_rules::stratum::RootEnds {
             ends,
             all_roots: self.morpher.overlay.is_none(),
@@ -91,9 +115,29 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
         }
         let m = self.morpher;
         let overlay = m.overlay.as_deref();
-        m.root_annotations
-            .head_gate
-            .root_at_edge(&m.g, &m.root_index, overlay, st, rule, shape)
+        let census = pg_rules::branch_census::enabled();
+        let start = census.then(|| {
+            (
+                pg_rules::branch_census::active_work_steps(),
+                pg_rules::branch_census::Timer::start(),
+            )
+        });
+        let ans = m.root_annotations.head_gate.root_at_edge(
+            &m.g,
+            &m.root_index,
+            overlay,
+            st,
+            rule,
+            shape,
+        );
+        if let Some(((work0, t0), value)) = start.zip(ans) {
+            pg_rules::branch_census::record_gate_head(
+                pg_rules::branch_census::active_work_steps().saturating_sub(work0),
+                t0.ns(),
+                !value,
+            );
+        }
+        ans
     }
 
     fn required_root_rules(
@@ -133,8 +177,8 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
         st: StratumId,
         shape: pg_shape::Shape,
     ) -> Option<Box<dyn pg_rules::stratum::PrefixRoots + '_>> {
-        // As `eligible_prefix_ends`: supplied roots and the census need the search itself.
-        if self.morpher.overlay.is_some() || pg_rules::branch_census::enabled() {
+        // Supplied roots need the search itself.
+        if self.morpher.overlay.is_some() {
             return None;
         }
         Some(Box::new(CachedPrefixRoots {
@@ -175,6 +219,10 @@ impl pg_rules::stratum::PrefixRoots for CachedPrefixRoots<'_> {
             .lock()
             .expect("root cache poisoned")
             .get(self.stratum, key);
+        let hit = cached.is_some();
+        if pg_rules::branch_census::enabled() {
+            pg_rules::branch_census::record_prefix_root(hit);
+        }
         let raw = match cached {
             Some(raw) => raw,
             None => {
@@ -200,5 +248,84 @@ impl pg_rules::stratum::PrefixRoots for CachedPrefixRoots<'_> {
                 .map(|(allo, entry)| ResolvedRoot::Grammar(allo, entry))
                 .collect(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use crate::engine_config::EngineConfig;
+    use pg_rules::branch_census::{self, BranchCensusSnapshot};
+
+    fn parse_with_census(
+        morpher: &crate::Morpher,
+        word: &str,
+    ) -> (crate::ParseOutcome, BranchCensusSnapshot) {
+        let _on = branch_census::scoped(true);
+        branch_census::reset();
+        let outcome = morpher.parse_word(word);
+        let snap = branch_census::snapshot();
+        branch_census::reset();
+        (outcome, snap)
+    }
+
+    fn assert_non_destructive_and_attributed(morpher: &crate::Morpher, words: &[&str]) {
+        for &word in words {
+            let off = {
+                let _off = branch_census::scoped(false);
+                morpher.parse_word(word)
+            };
+            let (on, snap) = parse_with_census(morpher, word);
+            assert_eq!(on.analyses, off.analyses, "analyses differ for {word}");
+            assert_eq!(
+                on.work_steps, off.work_steps,
+                "census changed work steps for {word}"
+            );
+            assert_eq!(
+                snap.unassigned_work,
+                0,
+                "unassigned work for {word}: {}",
+                snap.to_tsv()
+            );
+        }
+    }
+
+    #[test]
+    fn census_keeps_head_gate_and_compound_filters_active() {
+        let g = Arc::new(crate::integration::compound_head_gate::gated_grammar());
+        let morpher = EngineConfig::cli().build(g);
+        assert_non_destructive_and_attributed(
+            &morpher,
+            &["bakist", "bakists", "badu", "badust", "kidus"],
+        );
+        let (_, snap) = parse_with_census(&morpher, "bakist");
+        assert!(
+            snap.gate_head_refusals > 0,
+            "expected head gate refusals: {}",
+            snap.to_tsv()
+        );
+    }
+
+    #[test]
+    fn census_keeps_required_root_gate_active_and_attributes_required_slots() {
+        let g = Arc::new(crate::integration::required_root_gate::gated_grammar());
+        let morpher = EngineConfig::cli().build(g);
+        assert_non_destructive_and_attributed(
+            &morpher,
+            &["pilomi", "takumi", "taku", "takutami", "nesami"],
+        );
+        let (_, takumi) = parse_with_census(&morpher, "takumi");
+        assert!(
+            takumi.gate_required_root_refusals > 0,
+            "expected required-root gate refusals: {}",
+            takumi.to_tsv()
+        );
+        let (_, taku) = parse_with_census(&morpher, "taku");
+        assert!(
+            taku.required_slot_work > 0 && taku.required_slot_refusals > 0,
+            "expected attributed required-slot work and refusal: {}",
+            taku.to_tsv()
+        );
     }
 }

@@ -572,6 +572,9 @@ fn ana_compound_subrule_pass(
             .zip(first_member)
             .is_some_and(|(ends, (_, end))| !ends[end])
         {
+            if crate::branch_census::enabled() {
+                crate::branch_census::record_gate_eligible_prefix_refusal();
+            }
             // The first member is a verbatim copy of input segments ending at `e` (after optional ones it skipped), and no root the rule would keep matches those, so the root search below would come back empty.
             continue;
         }

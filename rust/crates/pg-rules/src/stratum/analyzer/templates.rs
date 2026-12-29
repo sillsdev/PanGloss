@@ -235,6 +235,9 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
                 self.cut(w);
                 break;
             }
+            if crate::branch_census::enabled() {
+                crate::branch_census::record_template_work(1);
+            }
             if served > 1 {
                 if let Some(stats) = self.stats {
                     stats.record_shared_slot_batch(
@@ -349,6 +352,9 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
             if !pg_fst::work::consume() {
                 self.cut(in_word);
                 return;
+            }
+            if crate::branch_census::enabled() {
+                crate::branch_census::record_template_work(1);
             }
             let slot = &tmpl.slots[i as usize];
             let slot_index = i as usize;

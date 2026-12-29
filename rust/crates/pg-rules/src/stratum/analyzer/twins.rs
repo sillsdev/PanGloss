@@ -328,11 +328,19 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 true
             }
             State::Ready { log, charge } => {
+                let mut charged = 0u64;
                 for _ in 0..*charge {
                     if !pg_fst::work::consume() {
+                        if crate::branch_census::enabled() {
+                            crate::branch_census::record_twin_replay(charged);
+                        }
                         self.cut(t);
                         return false;
                     }
+                    charged += 1;
+                }
+                if crate::branch_census::enabled() {
+                    crate::branch_census::record_twin_replay(charged);
                 }
                 if self.observed() {
                     let _free =

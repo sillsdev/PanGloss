@@ -171,7 +171,6 @@ impl Morpher {
         };
         let gate_common = !tree_tracing
             && !recorder.is_some_and(|recorder| recorder.wants_every_split())
-            && !pg_rules::branch_census::enabled()
             && !(opts.guess_root && self.guess_sources_present());
         // Closure lives here because `pg-parse` owns `RootAllomorphIndex` and `pg-rules` cannot depend on `pg-parse`.
         let compound_memos = pg_rules::stratum::CompoundMemos::new(self.compound_rows);
@@ -186,12 +185,11 @@ impl Morpher {
         let filter: NonHeadRootFilter = &lookup;
         // One set per analysed stratum, in the order the strata ran.
         let mut results: Vec<Canonicals> = Vec::new();
-        // Stratum 0 is analysed last and its outputs feed no other stratum, so a word of it that no root matches is never read again. Not where something does read such a word: a trace, the root guesser, and the census and alternative-yield diagnostics.
+        // Stratum 0 is analysed last and its outputs feed no other stratum, so a word of it that no root matches is never read again. Not where something does read such a word: a trace, the root guesser, and the alternative-yield diagnostic.
         let early_lookup = self.early_root_check_from.is_some()
             && !tree_tracing
             && !opts.guess_only
             && !(opts.guess_root && self.guess_sources_present())
-            && !pg_rules::branch_census::enabled()
             && !alt_yield::enabled();
         // Within this call the check depends only on shape and stratum, and many states of a word share a shape.
         let root_answers = std::cell::RefCell::new(crate::root_answers::RootAnswers::new(
@@ -228,6 +226,9 @@ impl Morpher {
                 ) {
                     record_stratum_cut(recorder, budget, StratumId(s as u8));
                     break;
+                }
+                if census {
+                    pg_rules::branch_census::record_transition_work(1);
                 }
                 let w = match inputs {
                     Some(inputs) => inputs.word(at),
