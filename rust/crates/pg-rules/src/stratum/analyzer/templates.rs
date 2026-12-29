@@ -190,6 +190,7 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
     }
 
     /// `template_unapply_slots` for every live template below `node`; `entered` is false on an optional skip. A template that fails the look-ahead on `w` is dead below this node while its siblings go on (divergence 110).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn walk_slot_trie(
         &self,
         trie: &SlotTrie,

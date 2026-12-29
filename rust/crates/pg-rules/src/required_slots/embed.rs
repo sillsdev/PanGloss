@@ -392,7 +392,10 @@ pub(super) fn embeds(
                 return Some(None);
             }
             while taken < allomorph.post
-                && unifiable(seg, &constraints[sequence[sequence.len() - 1 - taken].0 as usize])?
+                && unifiable(
+                    seg,
+                    &constraints[sequence[sequence.len() - 1 - taken].0 as usize],
+                )?
             {
                 suffix_start = ordinal as isize + isize::from(is_star(seg));
                 taken += 1;

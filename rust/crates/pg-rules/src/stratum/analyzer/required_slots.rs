@@ -40,8 +40,13 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
             if !slot_optional(&tmpl.slots[j]) && !fired.contains(&j) {
                 let state = scratch.get_or_insert_with(|| {
                     LookaheadScratch::new(
-                        crate::morph::transfer::segs_of(self.g, self.stratum.table, &w.shape, false)
-                            .0,
+                        crate::morph::transfer::segs_of(
+                            self.g,
+                            self.stratum.table,
+                            &w.shape,
+                            false,
+                        )
+                        .0,
                     )
                 });
                 if tables.cannot_unapply(slot_id, j > 0, state, &mut walk) {
@@ -114,13 +119,7 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
             let last_slot =
                 self.g.templates[tid.0 as usize].slots.len() as isize - 1 - node.depth as isize;
             let mut template_fired = fired_of(fired, pos).to_vec();
-            if self.required_slot_cannot_unapply(
-                tid,
-                w,
-                last_slot,
-                &mut template_fired,
-                scratch,
-            ) {
+            if self.required_slot_cannot_unapply(tid, w, last_slot, &mut template_fired, scratch) {
                 walk.dead[pos] = true;
                 marked.push(pos);
             } else if template_fired.len() != fired_of(fired, pos).len() {

@@ -28,11 +28,11 @@ use pg_grammar_model::model::{Grammar, MRuleId, MorphRuleDef, TableId, TemplateI
 use rustc_hash::FxHashMap;
 
 pub use self::cover::{hosting_templates, target_unreachable, unfillable_required_slot};
-pub(crate) use self::embed::{LookaheadScratch, SlotWalk};
 use self::embed::{
     all_present, all_present_masked, embeds, embeds_masked, AllomorphSummary, SlotQueryKey,
     SlotVerdict, UNBOUNDED,
 };
+pub(crate) use self::embed::{LookaheadScratch, SlotWalk};
 use crate::cache::{owning_table_for_morpheme, RuleCache};
 use crate::grammar_facts::{is_ordered_allomorph, is_pure_allomorph};
 use crate::morph::analysis_affix::build_analysis_lhs_for;

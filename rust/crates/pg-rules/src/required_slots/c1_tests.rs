@@ -135,9 +135,14 @@ fn masked_matches_unmasked_embeds_and_all_present_across_lengths_and_stars() {
     }
 
     // len == 65 must fall back to the unmasked path.
-    let segs65: Vec<Segment> = (0..65).map(|i| seg(1u64 << (i % 4), false, false)).collect();
+    let segs65: Vec<Segment> = (0..65)
+        .map(|i| seg(1u64 << (i % 4), false, false))
+        .collect();
     let scratch65 = LookaheadScratch::new(segs65);
-    assert!(scratch65.index.is_none(), "len=65 must use unmasked fallback");
+    assert!(
+        scratch65.index.is_none(),
+        "len=65 must use unmasked fallback"
+    );
 }
 
 #[test]
@@ -207,7 +212,11 @@ fn narrow_early_stops_on_full_window_and_trailing_star() {
         }],
         templates: vec![Box::new([slot_id])],
     };
-    let segs = vec![seg(0b001, false, false), seg(0b010, false, false), seg(0b100, false, false)];
+    let segs = vec![
+        seg(0b001, false, false),
+        seg(0b010, false, false),
+        seg(0b100, false, false),
+    ];
     let mut scratch = LookaheadScratch::new(segs);
     let mut walk = SlotWalk::start();
     let (refused, work) =
@@ -278,13 +287,15 @@ fn slot_verdict_upgrades_pass_any_to_pass_and_distinguishes_unordered_summary_wh
 
     // First query with has_earlier_slot = false caches PassAny.
     let mut w1 = SlotWalk::start();
-    let (r1, _) = with_unlimited_work(|| tables.cannot_unapply(slot_id, false, &mut scratch, &mut w1));
+    let (r1, _) =
+        with_unlimited_work(|| tables.cannot_unapply(slot_id, false, &mut scratch, &mut w1));
     assert!(!r1);
     assert_eq!((w1.lo(), w1.hi()), (-1, isize::MAX));
 
     // Second query with has_earlier_slot = true must upgrade to Pass { lo, hi } and narrow walk.
     let mut w2 = SlotWalk::start();
-    let (r2, _) = with_unlimited_work(|| tables.cannot_unapply(slot_id, true, &mut scratch, &mut w2));
+    let (r2, _) =
+        with_unlimited_work(|| tables.cannot_unapply(slot_id, true, &mut scratch, &mut w2));
     assert!(!r2);
     assert_eq!((w2.lo(), w2.hi()), (0, 2));
 
@@ -313,20 +324,26 @@ fn slot_verdict_upgrades_pass_any_to_pass_and_distinguishes_unordered_summary_wh
         }],
         templates: vec![Box::new([slot_id])],
     };
-    let mut uscratch = LookaheadScratch::new(vec![seg(0b10, false, false), seg(0b01, false, false)]);
+    let mut uscratch =
+        LookaheadScratch::new(vec![seg(0b10, false, false), seg(0b01, false, false)]);
     let mut uw1 = SlotWalk::start();
     uw1.advance(true, 1, 0);
     uw1.narrow(0, 2);
-    let (ur1, _) =
-        with_unlimited_work(|| unordered_tables.cannot_unapply(slot_id, true, &mut uscratch, &mut uw1));
+    let (ur1, _) = with_unlimited_work(|| {
+        unordered_tables.cannot_unapply(slot_id, true, &mut uscratch, &mut uw1)
+    });
     assert!(!ur1);
 
     let mut uw2 = SlotWalk::start();
     uw2.advance(true, 1, 0);
     uw2.narrow(-1, 1);
-    let (ur2, _) =
-        with_unlimited_work(|| unordered_tables.cannot_unapply(slot_id, true, &mut uscratch, &mut uw2));
-    assert!(ur2, "must not reuse ordered verdict from a different window");
+    let (ur2, _) = with_unlimited_work(|| {
+        unordered_tables.cannot_unapply(slot_id, true, &mut uscratch, &mut uw2)
+    });
+    assert!(
+        ur2,
+        "must not reuse ordered verdict from a different window"
+    );
 }
 
 #[test]
@@ -374,7 +391,10 @@ fn work_budget_exhaustion_is_never_cached_on_masked_or_fallback_paths() {
         let (refused, _) = with_unlimited_work(|| {
             tables.cannot_unapply(SlotSummaryId(0), false, &mut scratch, &mut walk)
         });
-        assert!(refused, "subsequent full-budget query must fail (len={len})");
+        assert!(
+            refused,
+            "subsequent full-budget query must fail (len={len})"
+        );
     }
 }
 
@@ -449,8 +469,14 @@ fn tables_deduplicate_env_splits_sort_infix_first_and_share_slots_ignoring_optio
 
     let t0 = tables.template_slots(TemplateId(0));
     let t1 = tables.template_slots(TemplateId(1));
-    assert_eq!(t0[0], t1[0], "same slot.rules shares SlotSummaryId across req/opt");
-    assert_eq!(t0[1], t1[1], "same slot.rules shares SlotSummaryId across opt/req");
+    assert_eq!(
+        t0[0], t1[0],
+        "same slot.rules shares SlotSummaryId across req/opt"
+    );
+    assert_eq!(
+        t0[1], t1[1],
+        "same slot.rules shares SlotSummaryId across opt/req"
+    );
     assert_eq!(tables.slots.len(), 2);
 
     let dup_slot = &tables.slots[t0[0].0 as usize];
