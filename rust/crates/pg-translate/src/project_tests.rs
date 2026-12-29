@@ -104,7 +104,9 @@ fn a_word_without_an_entry_is_literal_and_uncertain() {
         assert!(readings[0].not_said.is_empty());
     }
     let doubled = example.read(&["ze dwez ok ok im"]);
-    assert_eq!(doubled[0].text.split('-').count(), 5);
+    assert_eq!(doubled[0].text.split('-').count(), 4);
+    let dropped: Vec<usize> = doubled[0].dropped.iter().map(|d| d.piece).collect();
+    assert_eq!(dropped, [3]);
     let two_classes = example.read(&["ze dwez ol", "ze dwez ol.1"]);
     assert_eq!(two_classes.len(), 2);
 }

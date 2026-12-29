@@ -245,7 +245,7 @@ fn read(
     literal(lexicon, word, doubts, analysis, ways);
 }
 
-/// One row per sense of the first stem; every other piece takes its first sense.
+/// One row per sense of the first stem; a doubled affix is said once and its repeat listed in `dropped`.
 fn literal(
     lexicon: &Lexicon,
     word: &Word,
@@ -275,10 +275,19 @@ fn literal(
             senses.into_iter().map(Some).collect()
         }
     };
+    let repeated: BTreeSet<usize> = word.repeats().map(|i| word.pieces[i].place).collect();
     let head_entry = lexicon.entry_of(&order[head].entry, &order[head].msa);
     for (at, head_sense) in senses_of(order[head]).into_iter().enumerate() {
         let (mut texts, mut senses, mut not_said) = (Vec::new(), Vec::new(), Vec::new());
+        let mut dropped = Vec::new();
         for (i, piece) in order.iter().enumerate() {
+            if repeated.contains(&piece.place) {
+                dropped.push(Dropped {
+                    piece: piece.place,
+                    why: DropReason::Repeated,
+                });
+                continue;
+            }
             let sense = if i == head {
                 head_sense
             } else {
@@ -308,7 +317,7 @@ fn literal(
                     analysis,
                     uncertain: doubts.iter().copied().collect(),
                     not_said,
-                    dropped: Vec::new(),
+                    dropped,
                 },
             },
         ));

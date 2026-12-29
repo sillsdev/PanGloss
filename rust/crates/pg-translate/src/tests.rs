@@ -317,9 +317,11 @@ fn the_index_size_counts_forms_and_components() {
 }
 
 #[test]
-fn a_doubled_affix_is_two_pieces_with_their_own_places() {
+fn a_literal_reading_says_a_doubled_affix_once_and_lists_the_repeat() {
     let readings = read(&lexicon(vec![]), &["=cry", "+caus", "+caus"]);
-    assert_eq!(texts(&readings), ["cry-CAUS-CAUS"]);
+    assert_eq!(texts(&readings), ["cry-CAUS"]);
+    assert_eq!(readings[0].dropped, [repeated(2)]);
+    assert_eq!(readings[0].uncertain, [Uncertain::Literal]);
 }
 
 #[test]
@@ -422,7 +424,7 @@ fn a_prefix_between_two_stems_belongs_to_the_second() {
 #[test]
 fn the_same_affix_on_two_stems_is_not_a_repeat() {
     let lexicon = lexicon(vec![entry("x", &["make hit"], &[&["hit", "caus"]])]);
-    let readings = read(&lexicon, &["=hit", "<caus", "=cry", "<caus"]);
+    let readings = read(&lexicon, &["=hit", "<caus", ">caus", "=cry"]);
     assert!(readings[0].dropped.is_empty());
     assert_eq!(unsaid(&readings[0]), [2, 3]);
 }
@@ -487,4 +489,44 @@ fn a_link_listed_twice_does_not_double_the_work_at_each_step() {
     let pieces = word(&written);
     let word = crate::matching::Word::new(&lexicon, &pieces);
     assert_eq!(crate::matching::covers(&lexicon, &word).len(), 1);
+}
+
+#[test]
+fn a_larger_entry_takes_the_repeat_that_it_names() {
+    let single = entry("x", &["make cry"], &[&["cry", "caus"]]);
+    let twice = entry("y", &["force"], &[&["x", "caus"]]);
+    let thrice = entry("z", &["compel"], &[&["y", "caus"]]);
+    let word = ["=cry", "<caus", "<caus", "<caus"];
+    let all = lexicon(vec![single.clone(), twice, thrice]);
+    for (written, text) in [(3, "force"), (4, "compel")] {
+        let readings = read(&all, &word[..written]);
+        assert_eq!(texts(&readings), [text]);
+        assert!(readings[0].dropped.is_empty() && readings[0].uncertain.is_empty());
+    }
+    let alone = read(&lexicon(vec![single]), &word);
+    assert_eq!(texts(&alone), ["make cry"]);
+    assert_eq!(alone[0].dropped, [repeated(2), repeated(3)]);
+    assert!(alone[0].uncertain.is_empty() && alone[0].not_said.is_empty());
+}
+
+#[test]
+fn an_unnamed_repeat_is_not_passed_over_by_a_listed_inflection() {
+    let lexicon = lexicon(vec![entry("x", &["planks"], &[&["cry", "caus", "pl"]])]);
+    let readings = read(&lexicon, &["=cry", "<caus", "<caus", "-pl"]);
+    assert_eq!(texts(&readings), ["planks"]);
+    assert_eq!(readings[0].dropped, [repeated(2)]);
+}
+
+#[test]
+fn a_row_with_no_clean_analysis_carries_the_doubt_of_all() {
+    let lexicon = lexicon(vec![entry("x", &["fight"], &[&["hit", "recp"]])]);
+    let analyses = [
+        word(&["=hit", "+recp", "-past"]),
+        word(&["+caus", "=hit", "+recp"]),
+    ];
+    let readings = translate(&lexicon, &analyses).readings;
+    let row = &readings[0];
+    assert_eq!(row.uncertain, [Uncertain::NotSaid, Uncertain::AffixOrder]);
+    assert!(row.not_said.is_empty() && row.dropped.is_empty());
+    assert_eq!(row.per_analysis.len(), 2);
 }
