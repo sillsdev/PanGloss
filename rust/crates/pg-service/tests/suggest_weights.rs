@@ -195,7 +195,8 @@ fn counts_stop_the_search_at_max_only_when_no_unseen_word_can_beat_what_is_held(
     let lowered = tuned("units_per_nat = 0.033", "units_per_nat = 10.0")
         .replace("edit2_offset = 101.0", "edit2_offset = 0.0");
     for (label, file, max_n, stops) in [
-        ("default", DEFAULT.to_string(), 1, true),
+        // Default weights skip edit-2 cleanly after edit-1 finds `da` (#1945), so `maxSuggestions = 1` and `5` try the same edit-1 candidate.
+        ("default", DEFAULT.to_string(), 1, false),
         // With `stage_floors[2] = offset[2] + 2 * min_edit = 2.0`, finding zero-penalty `dada` (cost 2.0) proves no unseen edit-2 candidate can beat it.
         ("lowered", lowered.clone(), 1, true),
         // At `maxSuggestions = 2`, the second held word (`da`) has frequency penalty pushing its cost above `stage_floors[2] = 2.0`, so search must not stop early.
@@ -210,7 +211,8 @@ fn counts_stop_the_search_at_max_only_when_no_unseen_word_can_beat_what_is_held(
         };
         let (few, all) = (ask_n(max_n), ask_n(5));
         assert_eq!(words(&few)[0], words(&all)[0], "{label}: {few} {all}");
-        assert_eq!(tried(&few) < tried(&all), stops, "{label}: {few} {all}");
+        let reached = |a: &Value| tried(a) + a["results"][0]["screenedOut"].as_u64().unwrap_or(0);
+        assert_eq!(reached(&few) < reached(&all), stops, "{label}: {few} {all}");
     }
 }
 
@@ -220,7 +222,9 @@ fn lowered_offsets_put_a_two_edit_word_ahead_of_a_one_edit_word() {
     let session = dada_session();
     let table = json!({"schema":"pangloss.costTable","schemaVersion":1,"id":"x-is-far","version":"1","source":"user","ins":{"x":2.0},"sub":{"d":{"x":0.1}},"del":{"a":0.1}});
     let default = ask(&session, "suggest", json!({"word": "dax"}));
-    assert_eq!(words(&default), ["da", "dada"], "{default}");
+    // Under default weights (`edit2_offset = 101.0`), the edit-1 hit `da` skips edit-2 cleanly (#1945).
+    assert_eq!(words(&default), ["da"], "{default}");
+    assert_eq!(default["results"][0]["complete"], true, "{default}");
     let plain = ask(
         &session,
         "suggest",

@@ -1,4 +1,4 @@
-//! `suggest` with a `costTable`: edit-1 verified to the end before edit-2 is made, and lazy best-first edit-2.
+//! `suggest` with a `costTable`: edit-1 verified to the end before edit-2 is made, and ball-direct or lazy best-first edit-2.
 
 use std::collections::{HashMap, HashSet};
 
@@ -6,12 +6,193 @@ use unicode_normalization::UnicodeNormalization;
 use web_time::Instant;
 
 use super::{pool_cut_reason, Costing, Search, SuggestionKind};
-use crate::candidates::{self, Alphabet, Candidate};
+use crate::bounds::Bounds;
+use crate::candidates::{self, Alphabet, Candidate, EditOp, Kind};
+use crate::cost_table::CostTable;
 use crate::ranking::{CandidateOrigin, SuggestFeatures};
+use crate::screen::BallFilter;
 use crate::StopReason;
 
+/// Exact 2-edit distances and edit-1 lowerings computed directly over `BallFilter::words`.
+struct BallEdit2 {
+    lowered: HashMap<String, u64>,
+    promoted: Vec<Candidate>,
+    edit2: Vec<Candidate>,
+    stopped: bool,
+}
+
+fn push_swap(buf: &mut String, units: &[&str], i: usize) {
+    buf.clear();
+    for unit in &units[..i] {
+        buf.push_str(unit);
+    }
+    buf.push_str(units[i + 1]);
+    buf.push_str(units[i]);
+    for unit in &units[i + 2..] {
+        buf.push_str(unit);
+    }
+}
+
+fn push_without(buf: &mut String, units: &[&str], i: usize) {
+    buf.clear();
+    for (idx, unit) in units.iter().enumerate() {
+        if idx != i {
+            buf.push_str(unit);
+        }
+    }
+}
+
+/// Computes the exact minimum 2-edit cost from `edit1.parents` to each survivor in `filter` using a delete-1 index.
+#[allow(clippy::too_many_arguments)]
+fn ball_costed_edit2(
+    filter: &BallFilter,
+    seen: &HashSet<String>,
+    edit1: &candidates::CostedEdit1,
+    alphabet: &Alphabet,
+    table: &CostTable,
+    max_cost: Option<u64>,
+    may_lower_edit1: bool,
+    bounds: &Bounds,
+    deadline: Instant,
+) -> BallEdit2 {
+    let mut out = BallEdit2 {
+        lowered: HashMap::new(),
+        promoted: Vec::new(),
+        edit2: Vec::new(),
+        stopped: false,
+    };
+    if edit1.parents.is_empty() {
+        return out;
+    }
+    let alphabet_set: HashSet<&str> = alphabet.unit_list().iter().map(String::as_str).collect();
+    let attested_set: HashSet<&str> = alphabet
+        .attested_list()
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let mut parent_units: Vec<Vec<&str>> = Vec::with_capacity(edit1.parents.len());
+    let mut parent_costs: Vec<u64> = Vec::with_capacity(edit1.parents.len());
+    let mut parent_map: HashMap<&str, u64> = HashMap::with_capacity(edit1.parents.len());
+    let mut del1_map: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
+    let mut buf = String::new();
+    for (p_idx, (parent, base)) in edit1.parents.iter().enumerate() {
+        if p_idx % 256 == 0 && (bounds.is_cancelled() || Instant::now() >= deadline) {
+            out.stopped = true;
+            return out;
+        }
+        let units = candidates::units(parent);
+        if units.len() > 1 {
+            for j in 0..units.len() {
+                push_without(&mut buf, &units, j);
+                del1_map.entry(buf.clone()).or_default().push((p_idx, j));
+            }
+        }
+        parent_map.insert(parent.as_str(), *base);
+        parent_costs.push(*base);
+        parent_units.push(units);
+    }
+    for (idx, word) in filter.words().enumerate() {
+        if idx % 256 == 0 && (bounds.is_cancelled() || Instant::now() >= deadline) {
+            out.stopped = true;
+            return out;
+        }
+        if seen.contains(word) {
+            continue;
+        }
+        let existing_one = edit1.one.get(word).copied();
+        if existing_one.is_some() && !may_lower_edit1 {
+            continue;
+        }
+        let v = candidates::units(word);
+        let n = v.len();
+        let mut best: Option<u64> = None;
+        let mut consider = |cost: u64| {
+            if max_cost.is_none_or(|m| cost <= m) {
+                best = Some(best.map_or(cost, |b| b.min(cost)));
+            }
+        };
+        for i in 0..n.saturating_sub(1) {
+            if v[i] == v[i + 1] {
+                continue;
+            }
+            push_swap(&mut buf, &v, i);
+            if let Some(&base) = parent_map.get(buf.as_str()) {
+                let op = EditOp::Transpose {
+                    first: v[i + 1],
+                    second: v[i],
+                };
+                consider(base.saturating_add(table.cost(op)));
+            }
+        }
+        for i in 0..n {
+            if !alphabet_set.contains(v[i]) {
+                continue;
+            }
+            push_without(&mut buf, &v, i);
+            if let Some(&base) = parent_map.get(buf.as_str()) {
+                consider(base.saturating_add(table.cost(EditOp::Insert { unit: v[i] })));
+            }
+            if let Some(list) = del1_map.get(buf.as_str()) {
+                let to = v[i];
+                let to_attested = attested_set.contains(to);
+                for &(p_idx, j) in list {
+                    if j != i {
+                        continue;
+                    }
+                    let from = parent_units[p_idx][i];
+                    if !pg_grammar::letter_edit::may_replace(
+                        to == from,
+                        to_attested,
+                        candidates::strip(to) == candidates::strip(from),
+                    ) {
+                        continue;
+                    }
+                    let op = EditOp::Substitute { from, to };
+                    consider(parent_costs[p_idx].saturating_add(table.cost(op)));
+                }
+            }
+        }
+        if let Some(list) = del1_map.get(word) {
+            for &(p_idx, j) in list {
+                let op = EditOp::Delete {
+                    unit: parent_units[p_idx][j],
+                };
+                consider(parent_costs[p_idx].saturating_add(table.cost(op)));
+            }
+        }
+        let Some(cost) = best else {
+            continue;
+        };
+        if let Some(one_cost) = existing_one {
+            if cost < one_cost {
+                out.lowered.insert(word.to_string(), cost);
+                if max_cost.is_some_and(|m| one_cost > m) {
+                    out.promoted.push(Candidate {
+                        word: word.to_string(),
+                        kind: Kind::Edit,
+                        edits: 1,
+                        cost,
+                    });
+                }
+            }
+        } else {
+            out.edit2.push(Candidate {
+                word: word.to_string(),
+                kind: Kind::Edit,
+                edits: 2,
+                cost,
+            });
+        }
+    }
+    out.promoted
+        .sort_by(|a, b| (a.cost, &a.word).cmp(&(b.cost, &b.word)));
+    out.edit2
+        .sort_by(|a, b| (a.cost, &a.word).cmp(&(b.cost, &b.word)));
+    out
+}
+
 impl Search<'_> {
-    /// The costed tiers after tier 0: edit-1 verified first, then lazy best-first edit-2 inside the time left.
+    /// The costed tiers after tier 0: edit-1 verified first, then ball-direct or lazy best-first edit-2 inside the time left.
     pub(super) fn run_costed(
         &mut self,
         (word, alphabet, seen): (&str, &Alphabet, &HashSet<String>),
@@ -45,6 +226,29 @@ impl Search<'_> {
         if !can_edit2 {
             return;
         }
+        // Skip ball screen and edit-2 generation entirely when edit-1 already settled the answer.
+        if !may_lower_edit1
+            && (self.done_before(2, true) || self.tier_confidence_stops_before_edit2())
+        {
+            return;
+        }
+
+        self.ball_screen(word, alphabet, 2, self.edit_ball_limit());
+        if self.stop.is_some() {
+            return;
+        }
+        if let Some(filter) = self.ball.take() {
+            self.run_costed_ball(
+                &filter,
+                seen,
+                &edit1,
+                alphabet,
+                costing,
+                base_made,
+                may_lower_edit1,
+            );
+            return;
+        }
 
         let (bounds, deadline, verified) =
             (self.bounds, self.started + self.timeout, self.verified);
@@ -63,7 +267,7 @@ impl Search<'_> {
         );
 
         // Expand only the parents cheap enough to undercut an accepted edit-1 word or bring an over-`maxCost` edit-1 word into budget.
-        let max_found_raw = self.max_edit1_raw(&tier2);
+        let max_found_raw = self.max_edit1_raw(|w| tier2.one_cost(w));
         let settle_bound = match (max_found_raw, costing.max_cost) {
             (Some(r), Some(m)) if tier2.has_unverified_one() => Some(r.max(m.saturating_add(1))),
             (None, Some(m)) if tier2.has_unverified_one() => Some(m.saturating_add(1)),
@@ -73,75 +277,166 @@ impl Search<'_> {
         if let Some(bound) = settle_bound {
             tier2.settle_below(bound);
         }
-        let mut promoted = tier2.take_promoted();
-        if !promoted.is_empty() {
-            self.apply_lowered_edit1(&tier2.lowered);
-            let mut skipped_promoted = false;
-            if self.policy.stages_strictly_ordered
-                && !self.policy.has_dynamic_signals
-                && self.found.len() >= self.max
-            {
-                if let Some(kth_raw) = self
-                    .found
-                    .get(self.max - 1)
-                    .filter(|s| s.edits == 1)
-                    .and_then(|s| tier2.one_cost(&s.word.nfd().collect::<String>()))
-                {
-                    let keep = promoted.partition_point(|c| c.cost <= kth_raw);
-                    if keep < promoted.len() {
-                        promoted.truncate(keep);
-                        skipped_promoted = true;
-                    }
-                }
-            }
-            if skipped_promoted {
-                self.more_after_full = true;
-            }
-            if !promoted.is_empty() {
-                // Verify promoted edit-1 words without stopping mid-list on `may_stop`, then sort before any truncation.
-                self.settle = Some(0);
-                let ok = self.run_tier(promoted.into_iter(), true);
-                self.settle = None;
-                if !ok {
-                    if self.policy.stages_strictly_ordered {
-                        self.sort_edit1_found();
-                    } else {
-                        self.scorer.sort_suggest(&mut self.found);
-                    }
-                    if self.found.len() > self.max {
-                        self.found.truncate(self.max);
-                        self.more_after_full = true;
-                    }
-                    self.made = base_made + tier2.generated;
-                    self.note_tier2(&tier2);
-                    return;
-                }
-            }
+        let promoted = tier2.take_promoted();
+        if !self.verify_promoted(promoted, &tier2.lowered, false, |w| tier2.one_cost(w)) {
+            self.made = base_made + tier2.generated;
+            self.note_tier2(&tier2);
+            return;
         }
 
         // Unless the weights keep the stages in order, a two-edit word may still rank among the first `max`, so edit-2 runs even with `max` edit-1 words in hand.
-        let full = self.settle_edit1(&edit1.candidates, &mut tier2);
+        let has_next = tier2.peek_has_next();
+        let full = self.settle_edit1(&edit1.candidates, &tier2.lowered, has_next, || {
+            tier2
+                .settled_edit1_order()
+                .into_iter()
+                .map(|(c, w)| (c, w.to_string()))
+                .collect()
+        });
         if (full && self.policy.stages_strictly_ordered)
             || self.done_before(2, true)
+            || self.tier_confidence_stops_before_edit2()
             || !tier2.peek_has_next()
         {
             self.made = base_made + tier2.generated;
             self.note_tier2(&tier2);
             return;
         }
-        self.ball_screen(word, alphabet, 2, self.edit_ball_limit());
         self.run_tier(tier2.by_ref(), false);
         self.made = base_made + tier2.generated;
         self.note_tier2(&tier2);
     }
 
-    fn max_edit1_raw(&self, tier2: &candidates::CostedTier2<'_>) -> Option<u64> {
+    #[allow(clippy::too_many_arguments)]
+    fn run_costed_ball(
+        &mut self,
+        filter: &BallFilter,
+        seen: &HashSet<String>,
+        edit1: &candidates::CostedEdit1,
+        alphabet: &Alphabet,
+        costing: &Costing,
+        base_made: u64,
+        may_lower_edit1: bool,
+    ) {
+        let mut ball = ball_costed_edit2(
+            filter,
+            seen,
+            edit1,
+            alphabet,
+            &costing.table,
+            costing.max_cost,
+            may_lower_edit1,
+            self.bounds,
+            self.started + self.timeout,
+        );
+        if ball.stopped {
+            self.stop = Some(if self.bounds.is_cancelled() {
+                StopReason::Cancelled
+            } else {
+                StopReason::Deadline
+            });
+            return;
+        }
+        let one_cost = |w: &str| ball.lowered.get(w).or_else(|| edit1.one.get(w)).copied();
+        if !self.verify_promoted(ball.promoted, &ball.lowered, true, one_cost) {
+            return;
+        }
+        let full = self.settle_edit1(
+            &edit1.candidates,
+            &ball.lowered,
+            !ball.edit2.is_empty(),
+            || {
+                let mut settled: Vec<(u64, String)> = edit1
+                    .one
+                    .iter()
+                    .map(|(w, c)| (ball.lowered.get(w).copied().unwrap_or(*c), w.clone()))
+                    .filter(|(_, w)| {
+                        !costing
+                            .max_cost
+                            .is_some_and(|m| one_cost(w).is_some_and(|c| c > m))
+                    })
+                    .collect();
+                settled.sort_unstable();
+                settled
+            },
+        );
+        if (full && self.policy.stages_strictly_ordered)
+            || self.done_before(2, true)
+            || self.tier_confidence_stops_before_edit2()
+            || ball.edit2.is_empty()
+        {
+            return;
+        }
+        if ball.edit2.len() > costing.pool_cap {
+            ball.edit2.truncate(costing.pool_cap);
+            self.note("cost_candidates_capped".to_string());
+            self.pool_cut = Some(StopReason::WorkLimit);
+        }
+        self.made = base_made + ball.edit2.len() as u64;
+        self.run_tier_inner(ball.edit2.into_iter(), false, true);
+    }
+
+    fn verify_promoted(
+        &mut self,
+        mut promoted: Vec<Candidate>,
+        lowered: &HashMap<String, u64>,
+        prescreened: bool,
+        one_cost: impl Fn(&str) -> Option<u64>,
+    ) -> bool {
+        if promoted.is_empty() {
+            return true;
+        }
+        self.apply_lowered_edit1(lowered);
+        let mut skipped_promoted = false;
+        if self.policy.stages_strictly_ordered
+            && !self.policy.has_dynamic_signals
+            && self.found.len() >= self.max
+        {
+            if let Some(kth_raw) = self
+                .found
+                .get(self.max - 1)
+                .filter(|s| s.edits == 1)
+                .and_then(|s| one_cost(&s.word.nfd().collect::<String>()))
+            {
+                let keep = promoted.partition_point(|c| c.cost <= kth_raw);
+                if keep < promoted.len() {
+                    promoted.truncate(keep);
+                    skipped_promoted = true;
+                }
+            }
+        }
+        if skipped_promoted {
+            self.more_after_full = true;
+        }
+        if promoted.is_empty() {
+            return true;
+        }
+        // Verify promoted edit-1 words without stopping mid-list on `may_stop`, then sort before any truncation.
+        self.settle = Some(0);
+        let ok = self.run_tier_inner(promoted.into_iter(), true, prescreened);
+        self.settle = None;
+        if !ok {
+            if self.policy.stages_strictly_ordered {
+                self.sort_edit1_found();
+            } else {
+                self.scorer.sort_suggest(&mut self.found);
+            }
+            if self.found.len() > self.max {
+                self.found.truncate(self.max);
+                self.more_after_full = true;
+            }
+            return false;
+        }
+        true
+    }
+
+    fn max_edit1_raw(&self, one_cost: impl Fn(&str) -> Option<u64>) -> Option<u64> {
         self.found
             .iter()
             .filter(|s| s.edits == 1)
             .filter_map(|s| {
                 let nfd: String = s.word.nfd().collect();
-                tier2.one_cost(&nfd)
+                one_cost(&nfd)
             })
             .max()
     }
@@ -206,7 +501,9 @@ impl Search<'_> {
     fn settle_edit1(
         &mut self,
         edit1: &[Candidate],
-        tier2: &mut candidates::CostedTier2<'_>,
+        lowered: &HashMap<String, u64>,
+        has_more_edit2: bool,
+        settled_edit1_order: impl FnOnce() -> Vec<(u64, String)>,
     ) -> bool {
         let Some(start) = self.found.iter().position(|s| s.edits == 1) else {
             return false;
@@ -214,9 +511,9 @@ impl Search<'_> {
         let nfd = |word: &str| -> String { word.nfd().collect() };
         let swapped = !self.swaps.is_empty();
         let mut tail = self.found.split_off(start);
-        if !tier2.lowered.is_empty() || self.policy.has_dynamic_signals {
+        if !lowered.is_empty() || self.policy.has_dynamic_signals {
             for s in &mut tail {
-                if let Some(&c) = tier2.lowered.get(&nfd(&s.word)) {
+                if let Some(&c) = lowered.get(&nfd(&s.word)) {
                     let score = self.scorer.rescore_suggest_with_penalty(
                         &SuggestFeatures {
                             word: &s.word,
@@ -246,19 +543,19 @@ impl Search<'_> {
             true
         } else if tail.len() == room {
             let kept: HashSet<String> = tail.iter().map(|s| nfd(&s.word)).collect();
-            let more_edit1 = if tier2.lowered.is_empty() {
+            let more_edit1 = if lowered.is_empty() {
                 edit1
                     .iter()
                     .rposition(|c| kept.contains(&c.word))
                     .is_some_and(|at| at + 1 < edit1.len())
             } else {
-                let settled = tier2.settled_edit1_order();
+                let settled = settled_edit1_order();
                 settled
                     .iter()
-                    .rposition(|(_, w)| kept.contains(*w))
+                    .rposition(|(_, w)| kept.contains(w))
                     .is_some_and(|at| at + 1 < settled.len())
             };
-            more_edit1 || tier2.peek_has_next()
+            more_edit1 || has_more_edit2
         } else {
             false
         };
