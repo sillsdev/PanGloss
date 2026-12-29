@@ -11,6 +11,8 @@ const SHAPE_INVALID: &str = "shape.invalid";
 
 /// Why a word or a query is not `no`: the lexicon adds stems, which the grammar-only screen does not read (ADR 0017).
 pub(super) const SUPPLIED_ROOTS: &str = "lexicon.supplied-roots";
+/// The reason of a `--query` row whose plain screen was not asked: every query already answers `no` for the word.
+pub(super) const NOT_ASKED: &str = "screen.not-asked";
 
 /// One wordform's outcome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

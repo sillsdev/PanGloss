@@ -1021,7 +1021,7 @@ fn with_the_stage_off_a_plain_no_word_keeps_a_uniform_query_reason_and_its_undec
 }
 
 #[test]
-fn plain_no_skips_marked_chain_for_non_skip_queries_and_keeps_phon_queries() {
+fn a_plain_no_word_is_no_for_the_queries_and_phon_queries_still_run_their_chain() {
     let session = ScreenSession::build(Arc::new(grammar(STAGE_GRAMMAR)));
     let specs = vec![root_query("q")];
     let no_only = ["kat", "at", "katt"];
@@ -1040,7 +1040,8 @@ fn plain_no_skips_marked_chain_for_non_skip_queries_and_keeps_phon_queries() {
         )
         .unwrap();
     for row in &no_rows {
-        assert_eq!(row.outcome, Verdict::No);
+        assert_eq!(row.outcome, Verdict::Undecided);
+        assert_eq!(row.reason.as_deref(), Some("screen.not-asked"));
         assert_eq!(row.affected, Some("no"));
         assert!(row.uses.is_empty());
     }
@@ -1048,10 +1049,6 @@ fn plain_no_skips_marked_chain_for_non_skip_queries_and_keeps_phon_queries() {
     assert_eq!(
         no_q["counts"],
         serde_json::json!({"maybe": 0, "no": 3, "undecided": 0})
-    );
-    assert_eq!(
-        no_q["screen"]["preimages"], 0,
-        "marked chain must not run on plain-no words: {no_q}"
     );
 
     let mixed = ["taks", "kat", "tasm", "at"];
@@ -1071,9 +1068,9 @@ fn plain_no_skips_marked_chain_for_non_skip_queries_and_keeps_phon_queries() {
         .unwrap();
     assert_eq!(mixed_rows[0].outcome, Verdict::Yes);
     assert_eq!(mixed_rows[0].uses, vec!["q"]);
-    assert_eq!(mixed_rows[1].outcome, Verdict::No);
+    assert_eq!(mixed_rows[1].affected, Some("no"));
     assert_eq!(mixed_rows[2].outcome, Verdict::Yes);
-    assert_eq!(mixed_rows[3].outcome, Verdict::No);
+    assert_eq!(mixed_rows[3].affected, Some("no"));
     assert_eq!(
         mixed_run.queries.unwrap()["q"]["counts"],
         serde_json::json!({"maybe": 2, "no": 2, "undecided": 0})
@@ -1138,7 +1135,7 @@ fn plain_no_skips_marked_chain_for_non_skip_queries_and_keeps_phon_queries() {
             },
         )
         .unwrap();
-    assert_eq!(phon_rows[0].outcome, Verdict::No, "bb is plain-no");
+    assert_eq!(phon_rows[0].affected, Some("no"), "bb is plain-no");
     assert!(phon_rows[0].uses.is_empty());
     let phon_q = &phon_run.queries.unwrap()["pr"];
     assert_eq!(
@@ -1621,6 +1618,7 @@ fn compact_cells_stream_identical_rows_and_summaries_for_normal_refused_stopped_
         resolved: resolve(&g, &[], &specs[2]),
         refusal: None,
         cells: super::query_run::Cells::All(Cell::Undecided, Some(undecided_id)),
+        skips: false,
         build_seconds: 0.0,
         run_seconds: 0.0,
         carriers: 0,
@@ -1636,6 +1634,7 @@ fn compact_cells_stream_identical_rows_and_summaries_for_normal_refused_stopped_
     let refused_all = super::query_run::QueryRun {
         refusal: Some("mark.unknown-id".to_string()),
         cells: super::query_run::Cells::All(Cell::Undecided, Some(refused_id)),
+        skips: false,
         ..unrefused_all
     };
     assert_eq!(

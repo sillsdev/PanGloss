@@ -41,6 +41,8 @@ mod tests_env_split;
 #[cfg(test)]
 mod tests_magg;
 #[cfg(test)]
+mod tests_mark_first;
+#[cfg(test)]
 mod tests_resource_profile;
 
 use std::sync::{Arc, Mutex};

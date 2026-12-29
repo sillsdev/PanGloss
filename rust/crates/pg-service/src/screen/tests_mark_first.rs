@@ -1,0 +1,289 @@
+//! A `--query` run tries the marks before the plain screen: `affected` and `uses` are those of the plain-screen-first order, and nothing unproven is `no`.
+
+use std::sync::Arc;
+
+use pg_cascade::screen::ScreenCaps;
+use pg_cascade::{Interrupt, QueryCaps};
+use pg_foma::cascade_intersect::query::{resolve, QueryObject, QuerySpec};
+
+use super::query_run::{run_queries, Reasons, MAX_CELL_BYTES};
+use super::run::{row_of, ScreenRow};
+use super::{ScreenSession, Verdict, Word};
+
+const STAGE_GRAMMAR: &str = include_str!("../../tests/data/screen-template-stage-grammar.xml");
+
+/// One root `ka` and one obligatory rule writing `b` for `a`, so its surface is `kb`.
+const OBLIGATORY_GRAMMAR: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+  <Language>
+    <Name>Obligatory</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>
+      <SegmentDefinition id="sa"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+      <SegmentDefinition id="sb"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+      <SegmentDefinition id="sk"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+    </SegmentDefinitions></CharacterDefinitionTable>
+    <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+    <PhonologicalRuleDefinitions>
+      <PhonologicalRule id="prOblig"><Name>aToB</Name>
+        <PhoneticInput><PhoneticSequence><Segment segment="sa" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="sb" /></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules>
+      </PhonologicalRule>
+    </PhonologicalRuleDefinitions>
+    <Strata>
+      <Stratum characterDefinitionTable="tbl" phonologicalRules="prOblig" morphologicalRuleOrder="unordered" morphologicalRules="" isActive="yes">
+        <Name>Main</Name>
+        <LexicalEntries>
+          <LexicalEntry id="leKa" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="aKa"><PhoneticShape>ka</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>KA</MorphemeId><Gloss>ka</Gloss>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+
+fn session_with(xml: &str, plain: ScreenCaps, queries: QueryCaps) -> ScreenSession {
+    let grammar = pg_grammar::load(xml).expect("the fixture grammar loads");
+    let session = ScreenSession::build_capped(Arc::new(grammar), plain, queries);
+    assert!(session.refusal().is_none(), "{:?}", session.refusal());
+    session
+}
+
+fn session(xml: &str) -> ScreenSession {
+    session_with(xml, ScreenCaps::default(), QueryCaps::default())
+}
+
+fn spec(name: &str, kind: &str, id: &str) -> QuerySpec {
+    QuerySpec {
+        name: name.to_string(),
+        objects: vec![QueryObject {
+            kind: kind.to_string(),
+            id: Some(id.to_string()),
+            may_be_absent: false,
+        }],
+    }
+}
+
+/// Every string of one to `longest` letters of `alphabet`.
+fn all_words(alphabet: &str, longest: usize) -> Vec<Word> {
+    let mut forms = vec![String::new()];
+    let mut from = 0;
+    for _ in 0..longest {
+        let to = forms.len();
+        for at in from..to {
+            for letter in alphabet.chars() {
+                let longer = format!("{}{letter}", forms[at]);
+                forms.push(longer);
+            }
+        }
+        from = to;
+    }
+    forms
+        .into_iter()
+        .skip(1)
+        .enumerate()
+        .map(|(index, wordform)| Word {
+            index,
+            wordform,
+            count: 1,
+        })
+        .collect()
+}
+
+fn rows_of(
+    session: &ScreenSession,
+    list: &[Word],
+    specs: &[QuerySpec],
+    threads: usize,
+) -> Vec<ScreenRow> {
+    let mut rows = Vec::new();
+    session
+        .run(
+            list,
+            specs,
+            threads,
+            None,
+            |_| false,
+            |row| {
+                rows.push(row);
+                Ok(())
+            },
+        )
+        .expect("the run completes");
+    rows
+}
+
+/// The rows of the other order: every word's plain answer first, then the queries narrowed by its `no`.
+fn plain_first(session: &ScreenSession, list: &[Word], specs: &[QuerySpec]) -> Vec<ScreenRow> {
+    let plain = rows_of(session, list, &[], 1);
+    let plain_no: Vec<bool> = plain.iter().map(|r| r.outcome == Verdict::No).collect();
+    let phonology = session
+        .analyzer
+        .as_ref()
+        .map_or(&[][..], |a| a.phonology.as_slice());
+    let mut reasons = Reasons::default();
+    let (runs, _) = run_queries(
+        session,
+        specs,
+        |spec| resolve(&session.grammar, phonology, spec),
+        list,
+        &plain_no,
+        &mut reasons,
+        MAX_CELL_BYTES,
+        1,
+        &Interrupt::never(),
+    );
+    plain
+        .into_iter()
+        .enumerate()
+        .map(|(at, row)| {
+            row_of(
+                &list[at],
+                row.outcome,
+                row.reason,
+                row.unsegmentable_at,
+                &runs,
+                &reasons,
+                at,
+                false,
+            )
+        })
+        .collect()
+}
+
+fn assert_same_as_plain_first(
+    session: &ScreenSession,
+    list: &[Word],
+    specs: &[QuerySpec],
+) -> Vec<ScreenRow> {
+    let expected = plain_first(session, list, specs);
+    for threads in [1, 4] {
+        let rows = rows_of(session, list, specs, threads);
+        assert_eq!(rows.len(), expected.len());
+        for (row, other) in rows.iter().zip(&expected) {
+            let word = &row.wordform;
+            assert_eq!(row.affected, other.affected, "{word} on {threads}");
+            assert_eq!(row.uses, other.uses, "{word} on {threads}");
+            if row.reason.as_deref() == Some("screen.not-asked") {
+                assert_eq!(row.outcome, Verdict::Undecided, "{word}");
+                assert_eq!(row.affected, Some("no"), "{word}");
+            } else {
+                assert_eq!(row.outcome, other.outcome, "{word} on {threads}");
+                assert_eq!(row.reason, other.reason, "{word} on {threads}");
+            }
+        }
+    }
+    expected
+}
+
+#[test]
+fn affected_and_uses_are_those_of_the_plain_screen_first_order() {
+    let stage = session(STAGE_GRAMMAR);
+    let specs = [
+        spec("root", "root", "le1"),
+        spec("first", "affix", "mr0"),
+        spec("second", "affix", "mr1"),
+        spec("absent", "root", "missing"),
+    ];
+    let list = all_words("atksm", 4);
+    let rows = assert_same_as_plain_first(&stage, &list, &specs[..3]);
+    assert!(rows.iter().any(|r| r.affected == Some("maybe")));
+    assert!(rows.iter().any(|r| r.outcome == Verdict::No));
+    assert_same_as_plain_first(&stage, &list, &specs);
+
+    let phon = session(OBLIGATORY_GRAMMAR);
+    let list = all_words("kab", 3);
+    let specs = [
+        spec("root", "root", "leKa"),
+        spec("rule", "phon-rule", "prOblig"),
+    ];
+    assert_same_as_plain_first(&phon, &list, &specs);
+    assert_same_as_plain_first(&phon, &list, &specs[1..]);
+}
+
+fn row_for<'a>(rows: &'a [ScreenRow], wordform: &str) -> &'a ScreenRow {
+    rows.iter()
+        .find(|r| r.wordform == wordform)
+        .expect("the word is in the list")
+}
+
+#[test]
+fn a_word_the_marks_reject_is_not_asked_and_an_unsegmentable_one_keeps_its_no() {
+    let stage = session(STAGE_GRAMMAR);
+    let mut list = all_words("atksm", 2);
+    list[0].wordform = "q".to_string();
+    let rows = rows_of(&stage, &list, &[spec("root", "root", "le1")], 1);
+    assert_eq!(rows[0].outcome, Verdict::No);
+    assert_eq!(rows[0].reason.as_deref(), Some("shape.invalid"));
+    let skipped = rows
+        .iter()
+        .filter(|r| r.reason.as_deref() == Some("screen.not-asked"))
+        .count();
+    assert!(skipped > 0, "the premise needs a word the mark rejects");
+}
+
+#[test]
+fn a_word_that_parses_on_only_one_side_is_maybe_on_that_side() {
+    let before = session(&OBLIGATORY_GRAMMAR.replace(
+        "phonologicalRules=\"prOblig\"",
+        "phonologicalRules=\"\"",
+    ));
+    let after = session(OBLIGATORY_GRAMMAR);
+    let list = all_words("kab", 2);
+    let specs = [spec("root", "root", "leKa")];
+    let old = rows_of(&before, &list, &specs, 1);
+    let new = rows_of(&after, &list, &specs, 1);
+    assert_eq!(row_for(&old, "ka").affected, Some("maybe"));
+    assert_eq!(row_for(&new, "ka").affected, Some("no"));
+    assert_eq!(row_for(&old, "kb").affected, Some("no"));
+    assert_eq!(row_for(&new, "kb").affected, Some("maybe"));
+}
+
+#[test]
+fn a_phonological_mark_is_tried_on_a_word_its_rule_rules_out() {
+    let phon = session(OBLIGATORY_GRAMMAR);
+    let rows = rows_of(
+        &phon,
+        &all_words("kab", 2),
+        &[spec("rule", "phon-rule", "prOblig")],
+        1,
+    );
+    assert_eq!(row_for(&rows, "kb").uses, vec!["rule"]);
+    assert_eq!(row_for(&rows, "ka").affected, Some("no"));
+}
+
+#[test]
+fn a_word_at_the_work_cap_is_never_no() {
+    let capped = ScreenCaps {
+        max_steps: 1,
+        ..ScreenCaps::default()
+    };
+    let queries = QueryCaps {
+        screen: capped,
+        ..QueryCaps::default()
+    };
+    let list = all_words("atksm", 4);
+    let specs = [spec("root", "root", "le1")];
+    let used: Vec<String> = rows_of(&session(STAGE_GRAMMAR), &list, &specs, 1)
+        .into_iter()
+        .filter(|r| r.affected == Some("maybe"))
+        .map(|r| r.wordform)
+        .collect();
+    assert!(!used.is_empty());
+    for plain in [ScreenCaps::default(), capped] {
+        let session = session_with(STAGE_GRAMMAR, plain, queries);
+        let rows = rows_of(&session, &list, &specs, 1);
+        for word in &used {
+            let row = row_for(&rows, word);
+            assert_ne!(row.affected, Some("no"), "{word}: {row:?}");
+            assert_ne!(row.reason.as_deref(), Some("screen.not-asked"), "{word}");
+        }
+        assert!(
+            rows.iter().any(|r| r.affected == Some("undecided")),
+            "the premise needs a mark that ran into the cap"
+        );
+    }
+}

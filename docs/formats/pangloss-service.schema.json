@@ -10477,7 +10477,7 @@
         },
         {
           "const": "refused",
-          "description": "The grammar's layers are beyond the screen, or the build overran its limit; never retried.",
+          "description": "The grammar's layers are beyond the screen, the build overran its limit, or screening costs this search more than it saves; never retried.",
           "type": "string"
         },
         {
