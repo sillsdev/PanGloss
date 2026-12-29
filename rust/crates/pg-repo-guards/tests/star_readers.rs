@@ -14,6 +14,8 @@ const HANDLED: &[(&str, usize)] = &[
     // The span check repeats a set star like any star, each copy against its union, so it can spell several members; one line is its test.
     ("pg-rules/src/morph/analysis_affix.rs", 4),
     ("pg-rules/src/morph/analysis_non_head.rs", 1),
+    // Covers a set star only with an equal set star (matching lanes, spelling set and pin); two lines are its tests.
+    ("pg-rules/src/morph/duplicates.rs", 4),
     ("pg-rules/src/morph/split_memo.rs", 1),
     ("pg-rules/src/morph/transfer.rs", 10),
     ("pg-rules/src/required_slots/embed.rs", 1),
@@ -22,7 +24,7 @@ const HANDLED: &[(&str, usize)] = &[
     ("pg-rules/src/rewrite/deletion_tail.rs", 1),
     ("pg-rules/src/rewrite/mut_shape.rs", 3),
     ("pg-rules/src/rewrite/site_filter.rs", 1),
-    ("pg-rules/src/rewrite/star_set.rs", 6),
+    ("pg-rules/src/rewrite/star_set.rs", 4),
     ("pg-shape/src/lib.rs", 2),
 ];
 
