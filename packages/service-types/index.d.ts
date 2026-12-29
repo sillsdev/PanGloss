@@ -43,6 +43,11 @@ export type Request =
        */
       id: string;
       /**
+       * With `translation`, allow opted-in human-approved FieldWorks `WfiGloss` readings to take
+       * precedence over `entry`, `composed`, and `literal` readings. Defaults to `false`.
+       */
+      includeWfiGlosses?: boolean;
+      /**
        * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
        */
       language?: string | null;
@@ -1974,7 +1979,7 @@ export type RealizationTier = "tier1-direct" | "tier2-transparent" | "tier2-anno
 /**
  * Where a reading's text comes from.
  */
-export type TranslationSource = "entry" | "composed" | "literal" | "name";
+export type TranslationSource = "word-gloss" | "entry" | "composed" | "literal" | "name";
 /**
  * Why an analysis has no row.
  */

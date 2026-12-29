@@ -606,6 +606,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--include-wfi-glosses",
+                  "takes_value": false
+                },
+                {
                   "name": "--remove-redundant-deletion-unapplications",
                   "takes_value": true
                 },
@@ -2815,6 +2819,7 @@
                 ],
                 "casePolicy": "optional written-then-lower or exact, judged by check's judge_case_policy helper using the session text policy's locale; when sent, the answer carries form (written or lowercase) and the other fields describe that form. Cannot be combined with verdict. Absent: parses word as sent and omits form",
                 "defaultAnalyses": false,
+                "defaultIncludeWfiGlosses": false,
                 "defaultMorphOccurrences": false,
                 "defaultMorphSpans": false,
                 "defaultName": false,
@@ -2827,6 +2832,7 @@
                   "written",
                   "lowercase"
                 ],
+                "includeWfiGlosses": "true, only with translation, allows opted-in human-approved FieldWorks WfiGloss entries (loaded via --include-wfi-glosses) to precede entry, composed, and literal readings in deterministic deduped order",
                 "morphOccurrences": "true, with analyses or traceDetails, adds each reading's surface-ordered morphOccurrences preserving repeated affixes and compound members with optional application and subsumed",
                 "morphSpans": "true, only with analyses, adds each reading's morphSpans exactly as pangloss batch --analyses --morph-spans writes it (null where no sound span exists, with a typed reason per morph)",
                 "name": "true, with analyses and translation, adds the word as written as a name reading only when the word has no parse",
@@ -2842,6 +2848,7 @@
                   "morphOccurrences",
                   "translation",
                   "name",
+                  "includeWfiGlosses",
                   "verdict",
                   "casePolicy",
                   "language",
