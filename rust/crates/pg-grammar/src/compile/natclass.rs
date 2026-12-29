@@ -46,7 +46,7 @@ fn segment_list_kind(
         return NaturalClassKind::Segments(listed);
     }
     if members.iter().any(|m| m.has_authored_features()) {
-        return crate::membership::shared_features(listed, &members, phon);
+        return pg_grammar_model::membership::shared_features(listed, &members, phon);
     }
     for (id, definition) in table.iter() {
         if definition.kind() == CharDefKind::Segment && definition.has_authored_features() {
@@ -374,37 +374,41 @@ fn walk_all_natclass_ids_mut(grammar: &mut Grammar, f: &mut dyn FnMut(&mut NatCl
     }
 }
 
+/// Whether a serialized rule or environment holds a context naming `class`: every such context is a `SimpleContext`, whose only class field is `nat_class`.
+fn names_class(value: &serde_json::Value, class: NatClassId) -> bool {
+    match value {
+        serde_json::Value::Object(fields) => fields.iter().any(|(key, value)| {
+            (key == "nat_class" && value.as_u64() == Some(u64::from(class.0)))
+                || names_class(value, class)
+        }),
+        serde_json::Value::Array(items) => items.iter().any(|item| names_class(item, class)),
+        _ => false,
+    }
+}
+
 /// The names of the rules whose patterns name the class, then "stem environments" if a stem allomorph's environment does.
 pub(crate) fn natclass_users(grammar: &Grammar, class: NatClassId) -> Vec<String> {
+    let uses = |item: serde_json::Result<serde_json::Value>| {
+        item.is_ok_and(|item| names_class(&item, class))
+    };
     let mut users = Vec::new();
     for rule in &grammar.prules {
-        let mut used = false;
-        walk_prule_mut(&mut rule.clone(), &mut |id| used |= *id == class);
         let name = match rule {
             PhonRuleDef::Rewrite(r) => &r.name,
             PhonRuleDef::Metathesis(r) => &r.name,
         };
-        users.extend(name.clone().filter(|_| used));
+        users.extend(name.clone().filter(|_| uses(serde_json::to_value(rule))));
     }
     for rule in &grammar.mrules {
-        let mut used = false;
-        walk_mrule_mut(&mut rule.clone(), &mut |id| used |= *id == class);
         let name = match rule {
             MorphRuleDef::AffixProcess(r) => &r.name,
             MorphRuleDef::Realizational(r) => &r.name,
             MorphRuleDef::Compounding(r) => &r.name,
         };
-        users.extend(name.clone().filter(|_| used));
+        users.extend(name.clone().filter(|_| uses(serde_json::to_value(rule))));
     }
-    let mut in_stems = false;
-    for entry in &grammar.entries {
-        for allomorph in &entry.allomorphs {
-            walk_envs_mut(&mut allomorph.environments.clone(), &mut |id| {
-                in_stems |= *id == class
-            });
-        }
-    }
-    if in_stems {
+    let mut allomorphs = grammar.entries.iter().flat_map(|e| &e.allomorphs);
+    if allomorphs.any(|a| uses(serde_json::to_value(&a.environments))) {
         users.push("stem environments".to_string());
     }
     users.dedup();

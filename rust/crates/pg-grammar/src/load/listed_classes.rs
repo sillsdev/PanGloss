@@ -23,6 +23,6 @@ pub(super) fn kind(
     if phon.feature_system().is_empty() || members.is_empty() || !segments_only {
         NaturalClassKind::Segments(listed)
     } else {
-        crate::membership::shared_features(listed, &members, phon.feature_system())
+        pg_grammar_model::membership::shared_features(listed, &members, phon.feature_system())
     }
 }
