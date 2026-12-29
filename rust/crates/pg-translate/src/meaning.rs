@@ -2,26 +2,27 @@
 
 /// The slots, as indexes into [`Meaning`]; a set of them is one bit each.
 pub(crate) mod slot {
-    pub const WHO_PERSON: usize = 0;
-    pub const WHO_NUMBER: usize = 1;
-    pub const WHOM_PERSON: usize = 2;
-    pub const WHOM_NUMBER: usize = 3;
-    pub const OWNER_PERSON: usize = 4;
-    pub const OWNER_NUMBER: usize = 5;
-    /// A number that no person or role goes with.
-    pub const NUMBER: usize = 6;
-    pub const TENSE: usize = 7;
-    pub const ASPECT: usize = 8;
-    pub const MOOD: usize = 9;
-    pub const NEGATION: usize = 10;
-    pub const VOICE: usize = 11;
-    pub const POSSESSIVE: usize = 12;
-    pub const CASE: usize = 13;
-    pub const DEGREE: usize = 14;
-    pub const QUESTION: usize = 15;
-    pub const CLUSIVITY: usize = 16;
-    pub const GENDER: usize = 17;
-    pub const COUNT: usize = 18;
+    // Each person has its own four: the base plus PERSON, NUMBER, GENDER or CLUSIVITY.
+    pub const WHO: usize = 0;
+    pub const WHOM: usize = 4;
+    pub const OWNER: usize = 8;
+    pub const PERSON: usize = 0;
+    pub const NUMBER: usize = 1;
+    pub const GENDER: usize = 2;
+    pub const CLUSIVITY: usize = 3;
+    /// A number that no person goes with.
+    pub const LOOSE_NUMBER: usize = 12;
+    pub const LOOSE_CLUSIVITY: usize = 13;
+    pub const TENSE: usize = 14;
+    pub const ASPECT: usize = 15;
+    pub const MOOD: usize = 16;
+    pub const NEGATION: usize = 17;
+    pub const VOICE: usize = 18;
+    pub const POSSESSIVE: usize = 19;
+    pub const CASE: usize = 20;
+    pub const DEGREE: usize = 21;
+    pub const QUESTION: usize = 22;
+    pub const COUNT: usize = 23;
 }
 
 // A slot's values start at 1; 0 is an empty slot.
@@ -57,106 +58,173 @@ pub(crate) const NEUTER: u8 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Role {
-    Unsaid,
     Who,
     Whom,
     Owner,
 }
 
-/// The slots that labels fill.
+/// A person as one gloss writes it, with what is written beside it.
+#[derive(Default)]
+struct Group {
+    values: [u8; 4],
+    role: Option<Role>,
+}
+
+/// The slots that labels fill. A phrase takes values out; what stays is not said.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Meaning {
     slots: [u8; slot::COUNT],
     tie: bool,
 }
 
+/// Lower-case labels that are also English words, which an affix may be glossed with.
+const WORDS: [&str; 8] = ["all", "pass", "ins", "com", "abs", "cont", "comp", "perf"];
+
 impl Meaning {
     /// What one gloss made of labels says, or `None` when any part of it is not a known label.
     pub(crate) fn of(gloss: &str) -> Option<Meaning> {
         let mut meaning = Meaning::default();
-        let (mut person, mut number, mut role) = (0, 0, Role::Unsaid);
-        let (mut class, mut gender, mut any) = (false, 0, false);
-        for part in gloss.split(['.', '-', '_', ':', ' ', '+']) {
+        let mut groups: Vec<Group> = Vec::new();
+        // A role written before its person.
+        let mut waiting: Option<Role> = None;
+        let (mut class, mut any) = (false, false);
+        let mut parts = gloss
+            .split(['.', '-', '_', ':', ' '])
+            .filter(|part| !part.is_empty())
+            .peekable();
+        let alone = parts.clone().count() == 1;
+        while let Some(part) = parts.next() {
+            any = true;
             let upper = part.to_ascii_uppercase();
-            let mut part = upper.as_str();
-            let digits = part.len() - part.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-            if digits > 0 {
-                // A number on its own after a person or number is a noun class, not a second person.
-                let numbered = digits == part.len() && (person != 0 || number != 0);
-                match &part[..digits] {
-                    _ if numbered => class = true,
-                    "1" => person = 1,
-                    "2" => person = 2,
-                    "3" => person = 3,
-                    _ => class = true,
-                }
-                part = part[digits..].trim_start_matches('/');
-                any = true;
-                if part
-                    .trim_start_matches(|c: char| c.is_ascii_digit())
-                    .is_empty()
-                {
-                    class |= !part.is_empty();
-                    continue;
-                }
+            if part != upper && (part.len() == 1 || WORDS.contains(&part)) {
+                return None;
             }
-            if part.is_empty() {
+            let digits = upper.len() - upper.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            if digits > 0 {
+                let (number, rest) = upper.split_at(digits);
+                let rest = rest.trim_start_matches('/');
+                let person = match number {
+                    "1" => 1,
+                    "2" => 2,
+                    "3" => 3,
+                    _ => 0,
+                };
+                let follows = |next: &&str| personal(&next.to_ascii_uppercase());
+                let written = match rest {
+                    "" => alone || parts.peek().is_some_and(follows),
+                    rest => personal(rest),
+                };
+                if person != 0 && written {
+                    groups.push(Group {
+                        values: [person, 0, 0, 0],
+                        role: waiting.take(),
+                    });
+                    meaning.beside(&mut groups, rest);
+                } else if rest.is_empty() && (!groups.is_empty() || meaning.has_number()) {
+                    // A number after a person or number is a noun class.
+                    class = true;
+                } else {
+                    return None;
+                }
                 continue;
             }
-            any = true;
+            let part = upper.as_str();
+            let group = !groups.is_empty();
+            let role = match part {
+                "SBJ" | "SUBJ" => Some(Role::Who),
+                "OBJ" => Some(Role::Whom),
+                "POSS" => Some(Role::Owner),
+                "S" | "A" if group => Some(Role::Who),
+                "O" | "P" if group => Some(Role::Whom),
+                _ => None,
+            };
+            if let Some(role) = role {
+                match groups.last_mut() {
+                    Some(last) if last.role.is_none() => last.role = Some(role),
+                    _ if waiting.is_none() => waiting = Some(role),
+                    _ => return None,
+                }
+                continue;
+            }
+            if meaning.beside(&mut groups, part) {
+                continue;
+            }
             match part {
-                "SG" => number = SINGULAR,
-                "PL" => number = PLURAL,
-                "DU" => number = DUAL,
-                "SBJ" | "SUBJ" => role = Role::Who,
-                "OBJ" => role = Role::Whom,
-                "S" | "A" if person != 0 => role = Role::Who,
-                "O" | "P" if person != 0 => role = Role::Whom,
-                "M" => gender = MASCULINE,
-                "F" => gender = FEMININE,
-                "N" => gender = NEUTER,
                 "Q" => meaning.put(slot::QUESTION, 1),
-                "POSS" => role = Role::Owner,
                 _ => match LABELS.iter().find(|row| row.0 == part) {
                     Some(&(_, at, value)) => {
                         if at < slot::COUNT {
                             meaning.put(at, value);
                         }
                     }
-                    // A lone letter or a number is a noun class, which English does not say.
-                    None if part.len() == 1 || part.starts_with("CL") => class = true,
+                    // A noun class that is written out is not known to be silent.
+                    None if part.starts_with("CL") || part.starts_with("NC") => return None,
+                    // A lone letter beside a person or number is a noun class.
+                    None if part.len() == 1 => class = true,
                     None => return None,
                 },
             }
         }
-        if !any || (class && person == 0 && number == 0) {
+        if !any || (class && groups.is_empty() && !meaning.has_number()) {
             return None;
         }
-        if meaning.slots[slot::CLUSIVITY] != 0 && number == 0 {
-            number = PLURAL;
-        }
-        let (of_person, of_number) = match role {
-            Role::Whom => (slot::WHOM_PERSON, slot::WHOM_NUMBER),
-            Role::Owner if person != 0 || number != 0 => (slot::OWNER_PERSON, slot::OWNER_NUMBER),
-            Role::Owner => (slot::POSSESSIVE, slot::POSSESSIVE),
-            Role::Who => (slot::WHO_PERSON, slot::WHO_NUMBER),
-            Role::Unsaid if person != 0 => (slot::WHO_PERSON, slot::WHO_NUMBER),
-            Role::Unsaid => (slot::NUMBER, slot::NUMBER),
-        };
-        if of_person == slot::POSSESSIVE {
-            meaning.put(slot::POSSESSIVE, 1);
-        } else {
-            if person != 0 {
-                meaning.put(of_person, person);
+        match waiting {
+            None => {}
+            Some(Role::Owner) if groups.is_empty() && !meaning.has_number() => {
+                meaning.put(slot::POSSESSIVE, 1);
             }
-            if number != 0 {
-                meaning.put(of_number, number);
-            }
+            Some(_) => return None,
         }
-        if gender != 0 {
-            meaning.put(slot::GENDER, gender);
+        // Two persons whom nothing tells apart.
+        meaning.tie |= groups.iter().filter(|g| g.role.is_none()).count() > 1;
+        for group in groups {
+            let base = match group.role {
+                Some(Role::Whom) => slot::WHOM,
+                Some(Role::Owner) => slot::OWNER,
+                Some(Role::Who) | None => slot::WHO,
+            };
+            let mut values = group.values;
+            if values[slot::CLUSIVITY] != 0 && values[slot::NUMBER] == 0 {
+                values[slot::NUMBER] = PLURAL;
+            }
+            for (at, value) in values.into_iter().enumerate() {
+                if value != 0 {
+                    meaning.put(base + at, value);
+                }
+            }
         }
         Some(meaning)
+    }
+
+    /// Writes a number, clusivity or gender beside the last person, or on its own; false when it is none.
+    fn beside(&mut self, groups: &mut [Group], part: &str) -> bool {
+        let (at, value) = match part {
+            "SG" => (slot::NUMBER, SINGULAR),
+            "PL" => (slot::NUMBER, PLURAL),
+            "DU" => (slot::NUMBER, DUAL),
+            "INCL" => (slot::CLUSIVITY, INCLUSIVE),
+            "EXCL" => (slot::CLUSIVITY, EXCLUSIVE),
+            "M" => (slot::GENDER, MASCULINE),
+            "F" => (slot::GENDER, FEMININE),
+            "N" => (slot::GENDER, NEUTER),
+            _ => return false,
+        };
+        match (groups.last_mut(), at) {
+            (Some(group), _) => {
+                let held = &mut group.values[at];
+                self.tie |= *held != 0 && *held != value;
+                *held = value;
+            }
+            (None, slot::NUMBER) => self.put(slot::LOOSE_NUMBER, value),
+            (None, slot::CLUSIVITY) => self.put(slot::LOOSE_CLUSIVITY, value),
+            // A gender that no person has is a noun's class.
+            (None, _) => return false,
+        }
+        true
+    }
+
+    fn has_number(&self) -> bool {
+        self.slots[slot::LOOSE_NUMBER] != 0
     }
 
     fn put(&mut self, at: usize, value: u8) {
@@ -179,6 +247,28 @@ impl Meaning {
         self.slots[at]
     }
 
+    /// Takes a value out to be said.
+    pub(crate) fn take(&mut self, at: usize) -> u8 {
+        std::mem::take(&mut self.slots[at])
+    }
+
+    /// Takes the value only when the pattern can say it; 0 leaves it where it is.
+    pub(crate) fn take_if(&mut self, at: usize, says: impl Fn(u8) -> bool) -> u8 {
+        if says(self.slots[at]) {
+            self.take(at)
+        } else {
+            0
+        }
+    }
+
+    /// Moves one slot's value onto another, where two values make a tie.
+    pub(crate) fn merge(&mut self, from: usize, onto: usize) {
+        let value = self.take(from);
+        if value != 0 {
+            self.put(onto, value);
+        }
+    }
+
     pub(crate) fn tie(&self) -> bool {
         self.tie
     }
@@ -188,6 +278,20 @@ impl Meaning {
         let slots = self.slots.iter().enumerate();
         slots.fold(0, |set, (at, &v)| set | u32::from(v != 0) << at)
     }
+
+    #[cfg(test)]
+    pub(crate) fn from_slots(values: &[(usize, u8)]) -> Meaning {
+        let mut meaning = Meaning::default();
+        for &(at, value) in values {
+            meaning.slots[at] = value;
+        }
+        meaning
+    }
+}
+
+/// Whether this may follow a person's digit.
+fn personal(part: &str) -> bool {
+    matches!(part, "SG" | "PL" | "DU" | "INCL" | "EXCL")
 }
 
 /// The labels that fill one slot, with the slot and its value.
@@ -225,8 +329,6 @@ const LABELS: &[(&str, usize, u8)] = &[
     ("COMP", slot::DEGREE, COMPARATIVE),
     ("SUPL", slot::DEGREE, SUPERLATIVE),
     ("SPRL", slot::DEGREE, SUPERLATIVE),
-    ("INCL", slot::CLUSIVITY, INCLUSIVE),
-    ("EXCL", slot::CLUSIVITY, EXCLUSIVE),
     // Said by word order or by nothing at all.
     ("NOM", slot::COUNT, 0),
     ("ACC", slot::COUNT, 0),

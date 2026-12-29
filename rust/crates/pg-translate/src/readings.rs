@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::english::{phrase, said};
+use crate::english::phrase;
 use crate::lexicon::{Lexicon, Sense};
 use crate::matching::{covers, Cover, Word};
 use crate::meaning::Meaning;
@@ -192,7 +192,12 @@ pub fn translate(lexicon: &Lexicon, analyses: &[Vec<Piece>]) -> Translation {
 
 /// Drops the literal ways when some way says every piece, and names the analyses left without one.
 fn leave_out(ways: &mut Vec<(Rank, Way)>) -> Vec<LeftOut> {
-    let complete = |w: &Way| w.source != Source::Literal && w.marks.not_said.is_empty();
+    // An irregular form may say something that the phrase lost.
+    let complete = |w: &Way| {
+        w.source != Source::Literal
+            && w.marks.not_said.is_empty()
+            && !w.marks.uncertain.contains(&Uncertain::IrregularForm)
+    };
     if !ways.iter().any(|(_, way)| complete(way)) {
         return Vec::new();
     }
@@ -284,14 +289,21 @@ fn senses_of<'a>(lexicon: &'a Lexicon, piece: &Piece) -> Vec<&'a Sense> {
 fn added_labels<'a>(piece: &'a Piece, sense: Option<&Sense>) -> Option<&'a str> {
     let own = piece.gloss.as_deref()?;
     let main = &sense?.gloss;
-    let rest = own.strip_prefix(main.as_str());
-    let rest = rest.or_else(|| own.strip_suffix(main.as_str()))?;
+    // A label is set off by a full stop; "seen" is not "see" and the label "n".
+    let after = own.strip_prefix(main.as_str());
+    let after = after.filter(|rest| rest.starts_with('.'));
+    let rest = after.or_else(|| {
+        own.strip_suffix(main.as_str())
+            .filter(|rest| rest.ends_with('.'))
+    })?;
     Some(rest.trim_matches('.')).filter(|rest| !rest.is_empty())
 }
 
 /// The parts of speech and the inflection around one entry's sense.
 struct Around {
     meaning: Meaning,
+    /// Each piece that says something, with the slots it fills.
+    fills: Vec<(usize, u32)>,
     not_said: Vec<NotSaid>,
     /// Some piece or irregular form is to be said by the phrase.
     inflected: bool,
@@ -301,6 +313,7 @@ fn around(lexicon: &Lexicon, word: &Word, cover: &Cover, kind: Option<HeadKind>)
     let repeats: Vec<usize> = word.repeats().collect();
     let mut out = Around {
         meaning: Meaning::default(),
+        fills: Vec::new(),
         not_said: Vec::new(),
         inflected: false,
     };
@@ -330,15 +343,15 @@ fn around(lexicon: &Lexicon, word: &Word, cover: &Cover, kind: Option<HeadKind>)
                 .ok_or(Why::NoGloss),
         };
         let one = label.and_then(|label| {
-            let kind = kind.ok_or(Why::NotComposed)?;
-            let one = Meaning::of(label).ok_or(Why::UnknownLabel)?;
-            said(kind, one.filled())
-                .then_some(one)
-                .ok_or(Why::NotComposed)
+            kind.ok_or(Why::NotComposed)?;
+            Meaning::of(label).ok_or(Why::UnknownLabel)
         });
         out.inflected |= piece.kind != Kind::Derivational && kind.is_some();
         match one {
-            Ok(one) => out.meaning.add(&one),
+            Ok(one) => {
+                out.fills.push((piece.place, one.filled()));
+                out.meaning.add(&one);
+            }
             Err(why) => out.not_said.push(missing(piece, why)),
         }
     }
@@ -377,7 +390,7 @@ fn read(
         })
     });
     let Some((entry, msa)) = core else {
-        return literal(lexicon, word, doubts, analysis, ways);
+        return literal(lexicon, word, doubts, &[], analysis, ways);
     };
     let repeats: Vec<usize> = word.repeats().collect();
     let mut dropped = Vec::new();
@@ -398,6 +411,8 @@ fn read(
     let units = 1 + pieces.len().saturating_sub(cover.covered.len().max(1));
     let senses = lexicon.senses(entry, msa);
     let mut found = false;
+    // What the first phrase that could not be made leaves in doubt and unsaid.
+    let mut refused: Option<(bool, Vec<NotSaid>)> = None;
     for (at, sense) in senses.iter().enumerate() {
         // A link's MSA can lack a part of speech that the stem it is made from has.
         let kind = sense
@@ -421,16 +436,23 @@ fn read(
             &cleaned
         };
         let mut doubts = doubts.clone();
-        let composed = kind.filter(|_| around.inflected).map(|kind| {
-            let meaning = &around.meaning;
-            let said = phrase(meaning, cleaned, kind, lexicon.exceptions());
-            said.filter(|_| !meaning.tie())
-        });
-        let (mut text, mut source) = match composed {
-            Some(Some(text)) => (text, Source::Composed),
-            Some(None) => {
-                insert_new(&mut doubts, Uncertain::Tie);
-                return literal(lexicon, word, doubts, analysis, ways);
+        let (mut text, mut source) = match kind.filter(|_| around.inflected) {
+            Some(kind) => {
+                let meaning = around.meaning;
+                let (text, left) = phrase(meaning, cleaned, kind, lexicon.exceptions());
+                if left.tie() || left.filled() != 0 {
+                    refused.get_or_insert_with(|| {
+                        let over = around.fills.iter();
+                        let over = over.filter(|(_, fills)| fills & left.filled() != 0);
+                        let not_said = over.map(|&(piece, _)| NotSaid {
+                            piece,
+                            why: Why::NotComposed,
+                        });
+                        (left.tie(), not_said.collect())
+                    });
+                    continue;
+                }
+                (text, Source::Composed)
             }
             None => (cleaned.to_string(), Source::Entry),
         };
@@ -457,7 +479,11 @@ fn read(
         ways.push(((units, entry.to_string(), at, analysis), way));
     }
     if !found {
-        literal(lexicon, word, doubts, analysis, ways);
+        let (tie, not_said) = refused.unwrap_or_default();
+        if tie {
+            insert_new(&mut doubts, Uncertain::Tie);
+        }
+        literal(lexicon, word, doubts, &not_said, analysis, ways);
     }
 }
 
@@ -466,6 +492,7 @@ fn literal(
     lexicon: &Lexicon,
     word: &Word,
     mut doubts: Vec<Uncertain>,
+    unsaid: &[NotSaid],
     analysis: usize,
     ways: &mut Vec<(Rank, Way)>,
 ) {
@@ -536,6 +563,11 @@ fn literal(
                     texts.push("?".to_string());
                     not_said.push(missing(piece, Why::NoGloss));
                 }
+            }
+        }
+        for &missed in unsaid {
+            if !not_said.iter().any(|n: &NotSaid| n.piece == missed.piece) {
+                insert_new(&mut not_said, missed);
             }
         }
         let mut doubts = doubts.clone();

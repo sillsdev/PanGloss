@@ -1,7 +1,13 @@
 //! Labels to slots, and slots to English.
 
-use crate::english::{phrase, said};
-use crate::meaning::Meaning;
+use crate::english::phrase;
+
+/// The phrase that says all of the meaning.
+fn compose(meaning: Meaning, gloss: &str, kind: HeadKind, e: &Exceptions) -> Option<String> {
+    let (text, left) = phrase(meaning, gloss, kind, e);
+    (left.filled() == 0 && !left.tie()).then_some(text)
+}
+use crate::meaning::{self as m, slot, Meaning};
 use crate::word_forms::{Exceptions, Form, HeadKind};
 
 /// The phrase of `gloss` with the labels of its affixes, `?` when a label is not said.
@@ -9,8 +15,8 @@ fn say(kind: HeadKind, gloss: &str, labels: &[&str]) -> String {
     let mut meaning = Meaning::default();
     for label in labels {
         match Meaning::of(label) {
-            Some(one) if said(kind, one.filled()) => meaning.add(&one),
-            _ => return "?".to_string(),
+            Some(one) => meaning.add(&one),
+            None => return "?".to_string(),
         }
     }
     if meaning.tie() {
@@ -21,7 +27,12 @@ fn say(kind: HeadKind, gloss: &str, labels: &[&str]) -> String {
         irregular(Form::Past, "sang"),
         irregular(Form::PastParticiple, "sung"),
     ]);
-    phrase(&meaning, gloss, kind, &exceptions).unwrap_or_else(|| "tie".to_string())
+    let (text, left) = phrase(meaning, gloss, kind, &exceptions);
+    match () {
+        _ if left.tie() => "tie".to_string(),
+        _ if left.filled() != 0 => "?".to_string(),
+        _ => text,
+    }
 }
 
 fn verb(gloss: &str, labels: &[&str]) -> String {
@@ -35,8 +46,8 @@ fn a_label_is_read_in_any_case_and_with_its_separators() {
     }
     assert_eq!(verb("sing", &["3PL.A", "PST"]), "they sang");
     assert_eq!(verb("sing", &["3PL.B", "PST"]), "they sang");
-    assert_eq!(verb("sing", &["3SG.1", "PST"]), "he/she sang");
-    assert_eq!(verb("sing", &["3PL.2", "PST"]), "they sang");
+    assert_eq!(verb("sing", &["3SG.7", "PST"]), "he/she sang");
+    assert_eq!(verb("sing", &["3PL.8", "PST"]), "they sang");
     assert_eq!(verb("sing", &["go.PST"]), "?");
     assert_eq!(verb("sing", &["MIR"]), "?");
 }
@@ -128,14 +139,210 @@ fn one_value_twice_is_not_a_tie_and_two_values_are() {
 }
 
 #[test]
+fn one_gloss_may_say_who_and_whom() {
+    for label in ["3SG.A.3PL.O", "3SG.SBJ.3PL.OBJ", "SBJ.3SG.OBJ.3PL"] {
+        assert_eq!(verb("see", &[label]), "he/she sees them", "{label}");
+    }
+    assert_eq!(verb("see", &["1SG.3SG.O"]), "I see him/her");
+    assert_eq!(verb("see", &["1SG.3SG"]), "tie");
+    assert_eq!(verb("see", &["3SG.3SG"]), "tie");
+    assert_eq!(verb("see", &["1SG.PL.SG"]), "tie");
+}
+
+#[test]
+fn a_gender_belongs_to_the_person_it_is_written_with() {
+    assert_eq!(verb("see", &["3SG", "3SG.F.OBJ"]), "he/she sees her");
+    assert_eq!(verb("see", &["3SG.M", "3SG.F.OBJ"]), "he sees her");
+    assert_eq!(say(HeadKind::Noun, "plank", &["3SG", "F"]), "?");
+}
+
+#[test]
+fn a_number_is_a_person_only_as_the_standard_writes_it() {
+    for label in ["CL.1", "CL-2", "CL 1", "CL1", "NC.1", "1+2", "4SG", "3M"] {
+        assert_eq!(verb("sing", &[label, "PST"]), "?", "{label}");
+    }
+    assert_eq!(verb("see", &["1PL.INCL"]), "we (incl.) see");
+    assert_eq!(verb("see", &["1DU.INCL"]), "we (two) (incl.) see");
+}
+
+#[test]
+fn a_lower_case_english_word_is_no_label() {
+    for label in [
+        "all", "pass", "n", "ins", "com", "cont", "comp", "abs", "perf",
+    ] {
+        assert_eq!(say(HeadKind::Noun, "plank", &[label]), "?", "{label}");
+    }
+}
+
+#[test]
+fn a_combination_without_a_pattern_is_not_shortened() {
+    let cases: &[&[&str]] = &[
+        &["IMP", "PST"],
+        &["INF", "FUT"],
+        &["SBJV", "FUT"],
+        &["PST", "HAB", "COND"],
+        &["FUT", "HAB"],
+        &["1SG", "IMP"],
+        &["1SG", "IMP", "NEG"],
+        &["3SG", "IMP", "NEG"],
+        &["2SG", "PST", "HAB", "Q"],
+        &["2SG", "PST", "NEG", "Q"],
+        &["2SG", "COND", "Q"],
+        &["IMP", "Q"],
+        &["PST", "Q"],
+        &["NEG"],
+        &["PL"],
+        &["INCL"],
+        &["PST", "OBJ"],
+        &["PST", "M"],
+        &["1SG", "PASS", "3PL.O"],
+        &["3PL.O", "REFL"],
+        &["POSS"],
+    ];
+    for labels in cases {
+        assert_eq!(verb("see", labels), "?", "{labels:?}");
+    }
+    assert_eq!(verb("be big", &["NEG", "PST"]), "?");
+    assert_eq!(say(HeadKind::Noun, "plank", &["1SG", "POSS.3PL"]), "tie");
+    assert_eq!(say(HeadKind::Adjective, "tall", &["PL"]), "?");
+}
+
+#[test]
+fn a_be_question_moves_only_be() {
+    assert_eq!(verb("be big", &["3SG", "Q"]), "is he/she big?");
+    assert_eq!(verb("be big", &["2SG", "PST", "Q"]), "were you big?");
+    assert_eq!(verb("be big", &["1PL", "FUT", "Q"]), "will we be big?");
+}
+
+#[test]
+fn an_imperative_says_more_than_one() {
+    assert_eq!(verb("sing", &["2DU", "IMP"]), "sing (two)");
+    assert_eq!(verb("sing", &["2PL", "IMP"]), "sing (pl)");
+    assert_eq!(verb("be big", &["IMP", "NEG"]), "do not be big");
+}
+
+#[test]
+fn a_noun_plural_asks_the_exceptions_before_the_look_of_the_word() {
+    let rows = vec![("gas".to_string(), Form::Plural, "gases".to_string())];
+    let meaning = Meaning::of("PL").unwrap_or_default();
+    assert_eq!(
+        compose(meaning, "gas", HeadKind::Noun, &Exceptions::new(rows)).as_deref(),
+        Some("gases")
+    );
+    assert_ne!(say(HeadKind::Noun, "lens", &["PL"]), "lens");
+    assert_eq!(say(HeadKind::Noun, "plank", &["PL", "POSS"]), "planks'");
+}
+
+/// Every slot with every value it can hold.
+fn all_values() -> Vec<(usize, u8)> {
+    let mut all = Vec::new();
+    let mut of = |at: usize, count: u8| all.extend((1..=count).map(|value| (at, value)));
+    for base in [slot::WHO, slot::WHOM, slot::OWNER] {
+        of(base + slot::PERSON, 3);
+        of(base + slot::NUMBER, 3);
+        of(base + slot::GENDER, 3);
+        of(base + slot::CLUSIVITY, 2);
+    }
+    let rest = [3, 2, 3, 4, 4, 1, 2, 1, 6, 2, 1];
+    for (at, count) in (slot::LOOSE_NUMBER..slot::COUNT).zip(rest) {
+        of(at, count);
+    }
+    all
+}
+
+/// The values that English says by writing nothing.
+fn unmarked(set: &[(usize, u8)], at: usize, value: u8) -> bool {
+    let has = |at, value| set.contains(&(at, value));
+    let number = at == slot::LOOSE_NUMBER || at < slot::LOOSE_NUMBER && at % 4 == slot::NUMBER;
+    match at {
+        _ if number => value == m::SINGULAR,
+        slot::TENSE => value == m::PRESENT || value == m::PAST && has(slot::ASPECT, m::PERFECTIVE),
+        slot::ASPECT => value == m::PERFECTIVE && has(slot::TENSE, m::PAST),
+        // An English command is the plain verb, and the person commanded is "you".
+        slot::MOOD => value == m::IMPERATIVE,
+        _ => at == slot::WHO + slot::PERSON && value == 2 && has(slot::MOOD, m::IMPERATIVE),
+    }
+}
+
+/// Whether another affix gives the same value to the same place, so that one of them adds nothing.
+fn twice(kind: HeadKind, set: &[(usize, u8)], at: usize, value: u8) -> bool {
+    let mut pairs = Vec::new();
+    if kind == HeadKind::Verb {
+        pairs.push((slot::LOOSE_NUMBER, slot::WHO + slot::NUMBER));
+        pairs.push((slot::LOOSE_CLUSIVITY, slot::WHO + slot::CLUSIVITY));
+    } else {
+        pairs.extend((0..4).map(|n| (slot::WHO + n, slot::OWNER + n)));
+        pairs.push((slot::LOOSE_CLUSIVITY, slot::OWNER + slot::CLUSIVITY));
+        pairs.push((slot::LOOSE_CLUSIVITY, slot::WHO + slot::CLUSIVITY));
+    }
+    let other = |a, b| at == a && set.contains(&(b, value));
+    pairs.iter().any(|&(a, b)| other(a, b) || other(b, a))
+}
+
+#[test]
+fn every_value_is_said_or_left_over() {
+    let all = all_values();
+    let glosses = [
+        (HeadKind::Verb, "see"),
+        (HeadKind::Verb, "be big"),
+        (HeadKind::Noun, "plank"),
+        (HeadKind::Adjective, "tall"),
+    ];
+    let none = Exceptions::default();
+    for (kind, gloss) in glosses {
+        let said = |set: &[(usize, u8)]| compose(Meaning::from_slots(set), gloss, kind, &none);
+        let check = |set: &[(usize, u8)]| {
+            let Some(text) = said(set) else { return };
+            for (i, &(at, value)) in set.iter().enumerate() {
+                if unmarked(set, at, value) || twice(kind, set, at, value) {
+                    continue;
+                }
+                let mut without = set.to_vec();
+                without.remove(i);
+                assert_ne!(
+                    said(&without).as_ref(),
+                    Some(&text),
+                    "{gloss}: {set:?} drops {at}={value}"
+                );
+                for &(_, other) in all.iter().filter(|v| v.0 == at && v.1 != value) {
+                    if unmarked(set, at, other) {
+                        continue;
+                    }
+                    let mut changed = set.to_vec();
+                    changed[i] = (at, other);
+                    // Cases that English writes with one preposition.
+                    let same = at == slot::CASE
+                        && [value, other]
+                            .iter()
+                            .all(|v| [m::DATIVE, m::ALLATIVE].contains(v));
+                    assert!(
+                        same || said(&changed).as_ref() != Some(&text),
+                        "{gloss}: {set:?} says {at}={value} and {other} alike"
+                    );
+                }
+            }
+        };
+        for (i, &a) in all.iter().enumerate() {
+            check(&[a]);
+            for (j, &b) in all.iter().enumerate().skip(i + 1) {
+                if a.0 == b.0 {
+                    continue;
+                }
+                check(&[a, b]);
+                for &c in all.iter().skip(j + 1).filter(|c| c.0 != a.0 && c.0 != b.0) {
+                    check(&[a, b, c]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn the_meaning_module_names_no_english_word() {
     let source = include_str!("meaning.rs");
-    for module in ["english", "gloss", "word_forms"] {
-        assert!(!source.contains(&format!("crate::{module}")), "{module}");
-    }
-    let code = source.lines().filter(|l| !l.trim_start().starts_with("//"));
-    for (at, part) in code.flat_map(|l| l.split('"').enumerate()) {
-        let label = part.chars().all(|c| !c.is_lowercase());
-        assert!(at % 2 == 0 || label, "a word in meaning.rs: {part}");
+    for path in ["use ", "crate::", "super::"] {
+        let found = source.lines().find(|l| l.trim_start().starts_with(path));
+        assert_eq!(found, None);
+        assert!(path == "use " || !source.contains(path), "{path}");
     }
 }

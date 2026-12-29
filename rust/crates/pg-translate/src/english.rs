@@ -1,76 +1,57 @@
 //! English phrase patterns: slots and a cleaned gloss in, words in English order out.
 
 use crate::meaning::{self as m, slot, Meaning};
-use crate::word_forms::{inflect, Exceptions, Form, HeadKind};
+use crate::word_forms::{inflect, lookup_keys, Exceptions, Form, HeadKind};
 
-const fn bits(slots: &[usize]) -> u32 {
-    let (mut set, mut i) = (0, 0);
-    while i < slots.len() {
-        set |= 1 << slots[i];
-        i += 1;
-    }
-    set
-}
-
-/// Whether the phrase of a head word of this kind has a place for all the slots in `filled`.
-pub(crate) fn said(kind: HeadKind, filled: u32) -> bool {
-    use slot::*;
-    let places = match kind {
-        HeadKind::Verb => bits(&[
-            WHO_PERSON,
-            WHO_NUMBER,
-            WHOM_PERSON,
-            WHOM_NUMBER,
-            NUMBER,
-            TENSE,
-            ASPECT,
-            MOOD,
-            NEGATION,
-            VOICE,
-            QUESTION,
-            CLUSIVITY,
-            GENDER,
-        ]),
-        HeadKind::Noun => bits(&[
-            WHO_PERSON,
-            WHO_NUMBER,
-            OWNER_PERSON,
-            OWNER_NUMBER,
-            NUMBER,
-            POSSESSIVE,
-            CASE,
-            CLUSIVITY,
-            GENDER,
-        ]),
-        HeadKind::Adjective => bits(&[NUMBER, DEGREE, GENDER]),
-    };
-    filled & !places == 0
-}
-
-/// The phrase, or `None` when two slots disagree.
+/// The phrase, and what of the meaning it does not say. The phrase stands only when nothing is left.
 pub(crate) fn phrase(
-    meaning: &Meaning,
+    mut meaning: Meaning,
     gloss: &str,
     kind: HeadKind,
     exceptions: &Exceptions,
-) -> Option<String> {
-    let say = |form| inflect(gloss, form, kind, exceptions);
-    Some(match kind {
-        HeadKind::Verb => return verb(meaning, gloss, exceptions),
-        HeadKind::Noun => noun(meaning, gloss, exceptions),
-        HeadKind::Adjective => match meaning.get(slot::DEGREE) {
-            m::COMPARATIVE => say(Form::Comparative),
-            m::SUPERLATIVE => say(Form::Superlative),
-            _ => gloss.to_string(),
-        },
-    })
+) -> (String, Meaning) {
+    let text = match kind {
+        HeadKind::Verb => verb(&mut meaning, gloss, exceptions),
+        HeadKind::Noun => noun(&mut meaning, gloss, exceptions),
+        HeadKind::Adjective => {
+            let form = match meaning.take(slot::DEGREE) {
+                m::COMPARATIVE => Some(Form::Comparative),
+                m::SUPERLATIVE => Some(Form::Superlative),
+                _ => None,
+            };
+            match form {
+                Some(form) => inflect(gloss, form, kind, exceptions),
+                None => gloss.to_string(),
+            }
+        }
+    };
+    (text, meaning)
 }
 
-/// A person and number to say a pronoun for; `person` 0 is nobody.
-#[derive(Clone, Copy)]
+/// A person to say a pronoun for; `person` 0 is nobody.
+#[derive(Clone, Copy, Default)]
 struct Who {
     person: u8,
     number: u8,
+    gender: u8,
+    clusivity: u8,
+}
+
+/// Takes one person with what its pronoun can say: a gender on the third singular, clusivity on "we".
+fn who(meaning: &mut Meaning, base: usize) -> Who {
+    let person = meaning.take(base + slot::PERSON);
+    if person == 0 {
+        return Who::default();
+    }
+    let number = meaning.take(base + slot::NUMBER);
+    let gendered = person == 3 && number <= m::SINGULAR;
+    let clusive = person == 1 && number >= m::PLURAL;
+    Who {
+        person,
+        number,
+        gender: meaning.take_if(base + slot::GENDER, |_| gendered),
+        clusivity: meaning.take_if(base + slot::CLUSIVITY, |_| clusive),
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -81,7 +62,7 @@ enum Case {
     Reflexive,
 }
 
-fn pronoun(who: Who, case: Case, meaning: &Meaning) -> &'static str {
+fn pronoun(who: Who, case: Case) -> &'static str {
     let plural = who.number >= m::PLURAL;
     let words: [&str; 4] = match (who.person, plural) {
         (1, false) => ["I", "me", "my", "myself"],
@@ -89,7 +70,7 @@ fn pronoun(who: Who, case: Case, meaning: &Meaning) -> &'static str {
         (2, false) => ["you", "you", "your", "yourself"],
         (2, true) => ["you", "you", "your", "yourselves"],
         (_, true) => ["they", "them", "their", "themselves"],
-        _ => match meaning.get(slot::GENDER) {
+        _ => match who.gender {
             m::MASCULINE => ["he", "him", "his", "himself"],
             m::FEMININE => ["she", "her", "her", "herself"],
             m::NEUTER => ["it", "it", "its", "itself"],
@@ -100,14 +81,17 @@ fn pronoun(who: Who, case: Case, meaning: &Meaning) -> &'static str {
 }
 
 /// What English leaves unsaid about a person, in parentheses.
-fn aside(who: Who, meaning: &Meaning) -> &'static str {
-    match (who.person, who.number, meaning.get(slot::CLUSIVITY)) {
-        (1, _, m::INCLUSIVE) => " (incl.)",
-        (1, _, m::EXCLUSIVE) => " (excl.)",
-        (_, m::DUAL, _) => " (two)",
-        (2, m::PLURAL, _) => " (pl)",
+fn push_aside(out: &mut String, who: Who) {
+    out.push_str(match who.number {
+        m::DUAL => " (two)",
+        m::PLURAL if who.person == 2 => " (pl)",
         _ => "",
-    }
+    });
+    out.push_str(match who.clusivity {
+        m::INCLUSIVE => " (incl.)",
+        m::EXCLUSIVE => " (excl.)",
+        _ => "",
+    });
 }
 
 fn push(out: &mut String, word: &str) {
@@ -117,18 +101,9 @@ fn push(out: &mut String, word: &str) {
     out.push_str(word);
 }
 
-fn push_who(out: &mut String, who: Who, case: Case, meaning: &Meaning) {
-    push(out, pronoun(who, case, meaning));
-    out.push_str(aside(who, meaning));
-}
-
-/// The number that goes with a person: its own, or the one no person came with.
-fn number_of(meaning: &Meaning, own: usize) -> Option<u8> {
-    let (own, loose) = (meaning.get(own), meaning.get(slot::NUMBER));
-    if own != 0 && loose != 0 && own != loose {
-        return None;
-    }
-    Some(own.max(loose))
+fn push_who(out: &mut String, who: Who, case: Case) {
+    push(out, pronoun(who, case));
+    push_aside(out, who);
 }
 
 fn be(form: Option<Form>, who: Who) -> &'static str {
@@ -147,26 +122,88 @@ fn be(form: Option<Form>, who: Who) -> &'static str {
 }
 
 /// The verbs of a phrase from the first to the gloss, each in the form the one before it asks for.
-fn verb(meaning: &Meaning, gloss: &str, exceptions: &Exceptions) -> Option<String> {
-    let number = number_of(meaning, slot::WHO_NUMBER)?;
-    let mood = meaning.get(slot::MOOD);
-    let aspect = meaning.get(slot::ASPECT);
-    let tense = match meaning.get(slot::TENSE) {
+fn verb(meaning: &mut Meaning, gloss: &str, exceptions: &Exceptions) -> String {
+    let (head, rest) = gloss.split_once(' ').unwrap_or((gloss, ""));
+    let is_be = head == "be";
+    let mood = meaning.take(slot::MOOD);
+    let imperative = mood == m::IMPERATIVE;
+    let infinitive = mood == m::INFINITIVE;
+    let indicative = mood == 0;
+
+    let subject = match mood {
+        m::INFINITIVE => Who::default(),
+        // Only the person spoken to is commanded, and "you" is not said.
+        m::IMPERATIVE => {
+            let person = meaning.take_if(slot::WHO + slot::PERSON, |p| p == 2);
+            let number = if person != 0 {
+                meaning.take(slot::WHO + slot::NUMBER)
+            } else if meaning.get(slot::WHO + slot::PERSON) == 0 {
+                meaning.take(slot::LOOSE_NUMBER)
+            } else {
+                0
+            };
+            Who {
+                person,
+                number,
+                ..Who::default()
+            }
+        }
+        _ => {
+            if meaning.get(slot::WHO + slot::PERSON) != 0 {
+                meaning.merge(slot::LOOSE_NUMBER, slot::WHO + slot::NUMBER);
+                meaning.merge(slot::LOOSE_CLUSIVITY, slot::WHO + slot::CLUSIVITY);
+            }
+            who(meaning, slot::WHO)
+        }
+    };
+    let named = !imperative && subject.person != 0;
+
+    let tense = meaning.take_if(slot::TENSE, |tense| match mood {
+        0 => true,
+        m::CONDITIONAL | m::SUBJUNCTIVE => tense == m::PAST,
+        _ => false,
+    });
+    let aspect = meaning.take_if(slot::ASPECT, |aspect| match mood {
+        0 => match aspect {
+            m::HABITUAL => tense != m::FUTURE,
+            m::PERFECTIVE => tense == 0 || tense == m::PAST,
+            _ => true,
+        },
+        // A past here is already said with `have`, which a perfect would need too.
+        m::CONDITIONAL => aspect == m::PERFECT && tense == 0 || aspect == m::PROGRESSIVE,
+        _ => false,
+    });
+    let tense = match tense {
         0 if aspect == m::PERFECTIVE => m::PAST,
         tense => tense,
     };
     let past = tense == m::PAST;
-    let mut who = Who {
-        person: meaning.get(slot::WHO_PERSON),
-        number,
-    };
-    if who.person == 0 && number != 0 {
-        who.person = 3;
-    }
-    let negative = meaning.get(slot::NEGATION) != 0;
-    let question = meaning.get(slot::QUESTION) != 0;
-    let third = who.person == 3 && who.number <= m::SINGULAR;
+    let habitual = aspect == m::HABITUAL;
 
+    // A negation that would read as a command, or before a bare "be", is not said.
+    let negative = meaning.take_if(slot::NEGATION, |_| match mood {
+        0 => !habitual && (named || !is_be && (past || tense == m::FUTURE)),
+        m::CONDITIONAL | m::SUBJUNCTIVE => named,
+        _ => true,
+    }) != 0;
+    let question = meaning.take_if(slot::QUESTION, |_| {
+        indicative && named && !negative && !habitual
+    }) != 0;
+
+    let whom_person = meaning.get(slot::WHOM + slot::PERSON) != 0;
+    let passive_says = !is_be && !whom_person && !habitual && !imperative && !infinitive;
+    let reflexive_says = !is_be && !whom_person && (named || infinitive);
+    let voice = meaning.take_if(slot::VOICE, |voice| match voice {
+        m::PASSIVE => passive_says,
+        _ => reflexive_says,
+    });
+    let whom = if is_be || voice != 0 {
+        Who::default()
+    } else {
+        who(meaning, slot::WHOM)
+    };
+
+    let third = subject.person == 3 && subject.number <= m::SINGULAR;
     #[derive(Clone, Copy)]
     enum Helper {
         Have,
@@ -178,19 +215,17 @@ fn verb(meaning: &Meaning, gloss: &str, exceptions: &Exceptions) -> Option<Strin
         (m::CONDITIONAL, _) => "would",
         (m::SUBJUNCTIVE, _) => "may",
         (_, m::FUTURE) => "will",
-        (_, m::PAST) if aspect == m::HABITUAL => "used to",
+        (_, m::PAST) if habitual => "used to",
         _ => "",
     };
     // A past under a modal is said with `have`.
-    let have = aspect == m::PERFECT || past && matches!(mood, m::CONDITIONAL | m::SUBJUNCTIVE);
+    let have = aspect == m::PERFECT || past && !indicative;
     let chain = [
         have.then_some(Helper::Have),
         (aspect == m::PROGRESSIVE).then_some(Helper::Be),
-        (meaning.get(slot::VOICE) == m::PASSIVE).then_some(Helper::Passive),
+        (voice == m::PASSIVE).then_some(Helper::Passive),
     ];
-    let (head, rest) = gloss.split_once(' ').unwrap_or((gloss, ""));
-    let is_be = head == "be";
-    let finite = modal.is_empty() && !matches!(mood, m::IMPERATIVE | m::INFINITIVE);
+    let finite = modal.is_empty() && !imperative && !infinitive;
     let mut words: Vec<String> = Vec::new();
     if !modal.is_empty() {
         words.push(modal.to_string());
@@ -213,7 +248,7 @@ fn verb(meaning: &Meaning, gloss: &str, exceptions: &Exceptions) -> Option<Strin
             }
             .to_string(),
             _ if !first && form.is_none() => "be".to_string(),
-            _ => be(form, who).to_string(),
+            _ => be(form, subject).to_string(),
         });
         form = Some(match helper {
             Helper::Be => Form::PresentParticiple,
@@ -237,101 +272,94 @@ fn verb(meaning: &Meaning, gloss: &str, exceptions: &Exceptions) -> Option<Strin
         };
         words.push(support.to_string());
         form = None;
-    } else if mood == m::IMPERATIVE && negative {
+    } else if imperative && negative {
         words.push("do".to_string());
     }
-    words.push(match form {
-        _ if is_be => {
-            let mut said = match form {
-                // Without a subject a verb is bare, `be` too.
-                None if !main_first || who.person == 0 => "be".to_string(),
-                _ => be(form, who).to_string(),
-            };
-            push(&mut said, rest);
-            said
-        }
-        Some(form) => inflect(gloss, form, HeadKind::Verb, exceptions),
-        None => gloss.to_string(),
-    });
+    if is_be {
+        words.push(match form {
+            // Without a subject a verb is bare, `be` too.
+            None if !main_first || subject.person == 0 => "be".to_string(),
+            _ => be(form, subject).to_string(),
+        });
+        words.push(rest.to_string());
+    } else {
+        words.push(match form {
+            Some(form) => inflect(gloss, form, HeadKind::Verb, exceptions),
+            None => gloss.to_string(),
+        });
+    }
 
     let mut out = String::new();
-    let subject = match mood {
-        m::IMPERATIVE if who.person != 1 && who.person != 3 => None,
-        m::IMPERATIVE => Some(Case::Object),
-        m::INFINITIVE => None,
-        _ => (who.person != 0).then_some(Case::Subject),
-    };
     let mut words = words.into_iter();
-    if question && mood != m::IMPERATIVE && mood != m::INFINITIVE {
+    if question {
         push(&mut out, &words.next().unwrap_or_default());
     }
-    if mood == m::IMPERATIVE && subject.is_some() {
-        push(&mut out, "let");
+    if named {
+        push_who(&mut out, subject, Case::Subject);
     }
-    if let Some(case) = subject {
-        push_who(&mut out, who, case, meaning);
-    }
-    if mood == m::INFINITIVE {
+    if infinitive {
         push(&mut out, if negative { "not to" } else { "to" });
-    } else if negative && mood == m::IMPERATIVE {
+    } else if negative && imperative {
         push(&mut out, &words.next().unwrap_or_default());
         push(&mut out, "not");
     }
-    if aspect == m::HABITUAL && !past {
+    if habitual && !past {
         push(&mut out, "usually");
     }
-    // `not` follows the first verb; a question has already taken it.
-    let mut after_first = negative && !matches!(mood, m::IMPERATIVE | m::INFINITIVE);
-    if after_first && question {
-        push(&mut out, "not");
-        after_first = false;
-    }
+    // `not` follows the first verb.
+    let mut after_first = negative && !imperative && !infinitive;
     for word in words {
-        let (first, more) = word.split_once(' ').unwrap_or((&word, ""));
-        if after_first {
-            push(&mut out, first);
+        push(&mut out, &word);
+        if std::mem::take(&mut after_first) {
             push(&mut out, "not");
-            push(&mut out, more);
-            after_first = false;
-        } else {
-            push(&mut out, &word);
         }
     }
-    if mood == m::IMPERATIVE && subject.is_none() && who.number == m::PLURAL {
-        out.push_str(" (pl)");
+    if imperative {
+        push_aside(
+            &mut out,
+            Who {
+                person: 2,
+                ..subject
+            },
+        );
     }
-    if meaning.get(slot::VOICE) == m::REFLEXIVE {
-        if who.person == 0 {
+    if voice == m::REFLEXIVE {
+        if named {
+            push_who(&mut out, subject, Case::Reflexive);
+        } else {
             push(&mut out, "oneself");
-        } else {
-            push_who(&mut out, who, Case::Reflexive, meaning);
         }
     }
-    let whom = Who {
-        person: meaning.get(slot::WHOM_PERSON),
-        number: meaning.get(slot::WHOM_NUMBER),
-    };
-    if whom.person != 0 || whom.number != 0 {
-        push_who(&mut out, whom, Case::Object, meaning);
+    if whom.person != 0 {
+        push_who(&mut out, whom, Case::Object);
     }
     if question {
         out.push('?');
     }
-    Some(out)
+    out
 }
 
 /// A gloss that names more than one already, which takes no plural ending.
-fn already_plural(gloss: &str) -> bool {
-    let last = gloss.rsplit(' ').next().unwrap_or(gloss);
-    matches!(last, "people" | "men" | "women" | "children")
-        || last.ends_with('s') && !["ss", "us", "is"].iter().any(|end| last.ends_with(end))
+fn already_plural(gloss: &str, exceptions: &Exceptions) -> bool {
+    let keys = lookup_keys(gloss, HeadKind::Noun);
+    if keys
+        .iter()
+        .any(|key| exceptions.get(key, Form::Plural).is_some())
+    {
+        return false;
+    }
+    let head = keys.last().map_or(gloss, String::as_str);
+    matches!(head, "people" | "men" | "women" | "children")
+        || head.ends_with('s')
+            && !["ss", "us", "is"].iter().any(|end| head.ends_with(end))
+            && !matches!(head, "gas" | "lens" | "atlas" | "canvas")
 }
 
-fn noun(meaning: &Meaning, gloss: &str, exceptions: &Exceptions) -> String {
+fn noun(meaning: &mut Meaning, gloss: &str, exceptions: &Exceptions) -> String {
     let mut out = String::new();
     push(
         &mut out,
-        match meaning.get(slot::CASE) {
+        match meaning.take(slot::CASE) {
             m::LOCATIVE => "in",
             m::DATIVE | m::ALLATIVE => "to",
             m::INSTRUMENTAL => "with",
@@ -340,31 +368,32 @@ fn noun(meaning: &Meaning, gloss: &str, exceptions: &Exceptions) -> String {
             _ => "",
         },
     );
-    // On a noun a person is its owner.
-    let owned = |person, number| {
-        let who = Who {
-            person: meaning.get(person),
-            number: meaning.get(number),
-        };
-        (who.person != 0 || who.number != 0).then_some(who)
-    };
-    let who_owns = owned(slot::OWNER_PERSON, slot::OWNER_NUMBER)
-        .or_else(|| owned(slot::WHO_PERSON, slot::WHO_NUMBER));
-    if let Some(who) = who_owns {
-        push_who(&mut out, who, Case::Possessor, meaning);
+    // On a noun a person is its owner, with or without POSS; two that differ are a tie.
+    for at in [slot::PERSON, slot::NUMBER, slot::GENDER, slot::CLUSIVITY] {
+        meaning.merge(slot::WHO + at, slot::OWNER + at);
     }
-    let number = meaning.get(slot::NUMBER);
-    if number >= m::PLURAL && !already_plural(gloss) {
-        let plural = inflect(gloss, Form::Plural, HeadKind::Noun, exceptions);
-        push(&mut out, &plural);
+    if meaning.get(slot::OWNER + slot::PERSON) != 0 {
+        meaning.merge(slot::LOOSE_CLUSIVITY, slot::OWNER + slot::CLUSIVITY);
+    }
+    let owner = who(meaning, slot::OWNER);
+    if owner.person != 0 {
+        push_who(&mut out, owner, Case::Possessor);
+    }
+    let number = meaning.take(slot::LOOSE_NUMBER);
+    let plural = number >= m::PLURAL && !already_plural(gloss, exceptions);
+    if plural {
+        push(
+            &mut out,
+            &inflect(gloss, Form::Plural, HeadKind::Noun, exceptions),
+        );
     } else {
         push(&mut out, gloss);
     }
     if number == m::DUAL {
         out.push_str(" (two)");
     }
-    if meaning.get(slot::POSSESSIVE) != 0 && who_owns.is_none() {
-        out.push_str("'s");
+    if meaning.take_if(slot::POSSESSIVE, |_| owner.person == 0) != 0 {
+        out.push_str(if out.ends_with('s') { "'" } else { "'s" });
     }
     out
 }

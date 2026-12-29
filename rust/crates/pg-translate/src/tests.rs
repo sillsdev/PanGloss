@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::word_forms::HeadKind;
 
 fn entry(id: &str, glosses: &[&str], complex_forms: &[&[&str]]) -> (String, LexEntry) {
     let senses = glosses
@@ -545,4 +546,60 @@ fn a_row_with_no_clean_analysis_carries_the_doubt_of_all() {
     assert_eq!(row.uncertain, [Uncertain::NotSaid, Uncertain::AffixOrder]);
     assert!(row.not_said.is_empty() && row.dropped.is_empty());
     assert_eq!(row.per_analysis.len(), 2);
+}
+
+/// An invented verb `see` and the affixes a phrase can be made with.
+fn verbs() -> Lexicon {
+    let mut see = entry("see", &["see"], &[]);
+    see.1.heads = vec![("msee".to_string(), HeadKind::Verb)];
+    let more = [("imp", "IMP"), ("obj", "1SG.OBJ")];
+    let mut entries = vec![see];
+    entries.extend(more.iter().map(|(id, gloss)| entry(id, &[gloss], &[])));
+    lexicon(entries)
+}
+
+#[test]
+fn a_phrase_with_a_value_left_over_is_the_literal_reading_and_names_its_piece() {
+    let readings = read(&verbs(), &["=see", "-imp", "-past"]);
+    assert_eq!(texts(&readings), ["see-IMP-PST"]);
+    assert_eq!(readings[0].source, Source::Literal);
+    assert_eq!(
+        readings[0].uncertain,
+        [Uncertain::Literal, Uncertain::NotSaid]
+    );
+    let not_said = readings[0].not_said.iter();
+    let why: Vec<(usize, Why)> = not_said.map(|n| (n.piece, n.why)).collect();
+    assert_eq!(why, [(2, Why::NotComposed)]);
+}
+
+#[test]
+fn a_refused_phrase_is_left_out_beside_a_whole_one() {
+    let analyses = [
+        word(&["=see", "-imp", "-past"]),
+        word(&["=see", "-past", "-obj"]),
+    ];
+    let translation = translate(&verbs(), &analyses);
+    // The second analysis says every piece, so the refused one is only the literal kind.
+    assert_eq!(translation.readings.len(), 1);
+    assert_eq!(translation.readings[0].analyses, [1]);
+    assert_eq!(translation.left_out.len(), 1);
+}
+
+#[test]
+fn a_variant_whose_addition_is_no_label_beside_a_stop_is_in_doubt() {
+    let mut pieces = word(&["=see"]);
+    pieces[0].infl_type = Some("irregular".to_string());
+    pieces[0].gloss = Some("seen".to_string());
+    let readings = translate(&verbs(), &[pieces]).readings;
+    assert_eq!(texts(&readings), ["see"]);
+    assert_eq!(readings[0].uncertain, [Uncertain::IrregularForm]);
+}
+
+#[test]
+fn an_irregular_form_does_not_leave_out_a_literal_reading() {
+    let mut irregular = word(&["=see"]);
+    irregular[0].infl_type = Some("irregular".to_string());
+    let translation = translate(&verbs(), &[irregular, word(&["=see", "+caus"])]);
+    assert_eq!(translation.readings.len(), 2);
+    assert!(translation.left_out.is_empty());
 }
