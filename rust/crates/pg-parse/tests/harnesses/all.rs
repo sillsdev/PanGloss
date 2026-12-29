@@ -135,6 +135,8 @@ mod metathesis_every_place;
 mod metathesis_match_order;
 #[path = "../metathesis_prefix_right_env.rs"]
 mod metathesis_prefix_right_env;
+#[path = "../modify_open_feature.rs"]
+mod modify_open_feature;
 #[path = "../mpr_pair_gate.rs"]
 mod mpr_pair_gate;
 #[path = "../optional_run_tilings.rs"]

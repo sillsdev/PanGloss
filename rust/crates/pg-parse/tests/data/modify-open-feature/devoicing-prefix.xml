@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+<Language>
+<Name>Ex</Name>
+<PartsOfSpeech>
+<PartOfSpeech id="posN">
+<Name>N</Name>
+</PartOfSpeech>
+</PartsOfSpeech>
+<PhonologicalFeatureSystem>
+<SymbolicFeature id="kind">
+<Name>kind</Name>
+<Symbols>
+<Symbol id="cons">cons</Symbol>
+<Symbol id="vow">vow</Symbol>
+</Symbols>
+</SymbolicFeature>
+<SymbolicFeature id="voice">
+<Name>voice</Name>
+<Symbols>
+<Symbol id="vd">vd</Symbol>
+<Symbol id="vl">vl</Symbol>
+</Symbols>
+</SymbolicFeature>
+<SymbolicFeature id="place">
+<Name>place</Name>
+<Symbols>
+<Symbol id="lab">lab</Symbol>
+<Symbol id="cor">cor</Symbol>
+</Symbols>
+</SymbolicFeature>
+<SymbolicFeature id="height">
+<Name>height</Name>
+<Symbols>
+<Symbol id="mid">mid</Symbol>
+<Symbol id="high">high</Symbol>
+</Symbols>
+</SymbolicFeature>
+</PhonologicalFeatureSystem>
+<CharacterDefinitionTable id="tbl">
+<Name>Main</Name>
+<SegmentDefinitions>
+<SegmentDefinition id="cp">
+<Representations>
+<Representation>p</Representation>
+</Representations>
+<FeatureValue feature="kind" symbolValues="cons" />
+<FeatureValue feature="voice" symbolValues="vl" />
+<FeatureValue feature="place" symbolValues="lab" />
+</SegmentDefinition>
+<SegmentDefinition id="cb">
+<Representations>
+<Representation>b</Representation>
+</Representations>
+<FeatureValue feature="kind" symbolValues="cons" />
+<FeatureValue feature="voice" symbolValues="vd" />
+<FeatureValue feature="place" symbolValues="lab" />
+</SegmentDefinition>
+<SegmentDefinition id="ct">
+<Representations>
+<Representation>t</Representation>
+</Representations>
+<FeatureValue feature="kind" symbolValues="cons" />
+<FeatureValue feature="voice" symbolValues="vl" />
+<FeatureValue feature="place" symbolValues="cor" />
+</SegmentDefinition>
+<SegmentDefinition id="cd">
+<Representations>
+<Representation>d</Representation>
+</Representations>
+<FeatureValue feature="kind" symbolValues="cons" />
+<FeatureValue feature="voice" symbolValues="vd" />
+<FeatureValue feature="place" symbolValues="cor" />
+</SegmentDefinition>
+<SegmentDefinition id="co">
+<Representations>
+<Representation>o</Representation>
+</Representations>
+<FeatureValue feature="kind" symbolValues="vow" />
+<FeatureValue feature="height" symbolValues="mid" />
+</SegmentDefinition>
+<SegmentDefinition id="cu">
+<Representations>
+<Representation>u</Representation>
+</Representations>
+<FeatureValue feature="kind" symbolValues="vow" />
+<FeatureValue feature="height" symbolValues="high" />
+</SegmentDefinition>
+</SegmentDefinitions>
+</CharacterDefinitionTable>
+<NaturalClasses>
+<FeatureNaturalClass id="any">
+<Name>any</Name>
+</FeatureNaturalClass>
+<FeatureNaturalClass id="ncCons">
+<Name>cons</Name>
+<FeatureValue feature="kind" symbolValues="cons" />
+</FeatureNaturalClass>
+<FeatureNaturalClass id="vls">
+<Name>vls</Name>
+<FeatureValue feature="voice" symbolValues="vl" />
+</FeatureNaturalClass>
+</NaturalClasses>
+<PhonologicalRuleDefinitions>
+<PhonologicalRule id="r">
+<Name>r</Name>
+<PhoneticInput>
+<PhoneticSequence>
+<Segment segment="cb" />
+</PhoneticSequence>
+</PhoneticInput>
+<PhonologicalSubrules>
+<PhonologicalSubrule>
+<PhoneticOutput>
+<PhoneticSequence>
+<Segment segment="cp" />
+</PhoneticSequence>
+</PhoneticOutput>
+<Environment />
+</PhonologicalSubrule>
+</PhonologicalSubrules>
+</PhonologicalRule>
+</PhonologicalRuleDefinitions>
+<Strata>
+<Stratum characterDefinitionTable="tbl" morphologicalRuleOrder="unordered" phonologicalRules="r" morphologicalRules="m">
+<Name>Main</Name>
+<MorphologicalRuleDefinitions>
+<MorphologicalRule id="m" requiredPartsOfSpeech="posN" outputPartOfSpeech="posN">
+<Name>m</Name>
+<MorphologicalSubrules>
+<MorphologicalSubrule id="ms">
+<MorphologicalInput>
+<PhoneticSequence id="p1">
+<SimpleContext naturalClass="ncCons" />
+</PhoneticSequence>
+<PhoneticSequence id="p2">
+<OptionalSegmentSequence min="1" max="-1">
+<SimpleContext naturalClass="any" />
+</OptionalSegmentSequence>
+</PhoneticSequence>
+</MorphologicalInput>
+<MorphologicalOutput>
+<InsertSegments characterDefinitionTable="tbl">
+<PhoneticShape>d</PhoneticShape>
+</InsertSegments>
+<ModifyFromInput index="p1">
+<SimpleContext naturalClass="vls" />
+</ModifyFromInput>
+<CopyFromInput index="p2" />
+</MorphologicalOutput>
+</MorphologicalSubrule>
+</MorphologicalSubrules>
+<MorphemeId>M</MorphemeId>
+<Gloss>M</Gloss>
+</MorphologicalRule>
+</MorphologicalRuleDefinitions>
+<LexicalEntries>
+<LexicalEntry id="epo" partOfSpeech="posN">
+<Allomorphs>
+<Allomorph id="apo">
+<PhoneticShape>po</PhoneticShape>
+</Allomorph>
+</Allomorphs>
+<MorphemeId>po</MorphemeId>
+<Gloss>po</Gloss>
+</LexicalEntry>
+</LexicalEntries>
+</Stratum>
+</Strata>
+</Language>
+</HermitCrabInput>
