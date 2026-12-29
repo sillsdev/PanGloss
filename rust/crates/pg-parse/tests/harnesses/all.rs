@@ -179,6 +179,8 @@ mod trace_stop_reasons;
 mod trace_template_outcomes;
 #[path = "../truncate_morphotactic_identity.rs"]
 mod truncate_morphotactic_identity;
+#[path = "../unbound_alpha_synthesis.rs"]
+mod unbound_alpha_synthesis;
 #[path = "../why_not_fieldworks_guids.rs"]
 mod why_not_fieldworks_guids;
 #[path = "../word_timeout_gate.rs"]
