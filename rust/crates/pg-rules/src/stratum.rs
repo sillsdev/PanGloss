@@ -29,6 +29,7 @@ pub(crate) mod analyzer;
 pub mod frontier_profile;
 pub mod phonological_stratum;
 mod slot_trie;
+pub(crate) use slot_trie::SlotTrie;
 mod synthesis;
 pub mod synthesis_slots;
 

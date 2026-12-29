@@ -165,9 +165,12 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
 
     /// Per-template `analyze_template` outputs, running each shared slot batch once (divergence 095).
     pub(super) fn shared_slot_battery<'i>(&self, input: &'i Word) -> Vec<BatterySet<'i>> {
-        let trie = self
-            .slot_trie
-            .get_or_init(|| SlotTrie::build(self.g, &self.stratum.templates));
+        let trie = match self.cache {
+            Some(cache) => cache.slot_trie(self.stratum_id),
+            None => self
+                .fallback_slot_trie
+                .get_or_init(|| SlotTrie::build(self.g, &self.stratum.templates)),
+        };
         let admitted: Vec<bool> = self
             .stratum
             .templates

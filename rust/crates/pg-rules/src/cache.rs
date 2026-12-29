@@ -42,6 +42,7 @@ use crate::rewrite;
 use crate::rewrite::env::EnvFst;
 use crate::rewrite::prule_cache::PruleCache;
 use crate::rewrite::site_filter::SiteFilterMode;
+use crate::stratum::SlotTrie;
 
 // Owning-table resolution: table zero is never an implicit default, mirroring `pg_foma::replace::owning_table`'s precedent on the compiled-net side.
 
@@ -192,6 +193,8 @@ pub struct RuleCache {
     compounds: Vec<Option<CompoundCache>>,
     /// The canonicalized required-slot look-ahead tables, read from the analysis LHS of `allomorphs`.
     templates: RequiredSlotTables,
+    /// Indexed by `StratumId.0`; each stratum's reversed template slot trie.
+    slot_tries: Vec<SlotTrie>,
     /// Whole-grammar summary built once right after `allomorphs` are compiled.
     facts: crate::grammar_facts::GrammarFacts,
     /// Skip an analysis allomorph whose mandatory pattern edge cannot unify with the word's mandatory edge segment. Pure speed; on by default.
@@ -285,12 +288,18 @@ impl RuleCache {
             .collect();
         let mpr_dead_pairs = crate::pair_gate::MprDeadPairs::build_with_mpr(g, facts.mpr());
         let immutable_syn = crate::immutable_syn::ImmutableSyn::build_from_facts(g, &facts);
+        let slot_tries = g
+            .strata
+            .iter()
+            .map(|s| SlotTrie::build(g, &s.templates))
+            .collect();
         let mut cache = RuleCache {
             prules,
             deletion_tails,
             allomorphs,
             compounds,
             templates: RequiredSlotTables::default(),
+            slot_tries,
             facts,
             edge_prefilter: true,
             edge_index: EdgeIndex::default(),
@@ -332,6 +341,10 @@ impl RuleCache {
 
     pub(crate) fn template_tables(&self) -> &RequiredSlotTables {
         &self.templates
+    }
+
+    pub(crate) fn slot_trie(&self, stratum: pg_grammar_model::model::StratumId) -> &SlotTrie {
+        &self.slot_tries[stratum.0 as usize]
     }
 
     /// Turns the analysis edge-segment prefilter on or off; it never changes an analysis.
