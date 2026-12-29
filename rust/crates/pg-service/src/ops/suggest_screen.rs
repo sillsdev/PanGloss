@@ -19,8 +19,10 @@ pub enum ScreenState {
     Building,
     /// This build cannot build a screen (the browser build).
     Absent,
-    /// The grammar's layers are beyond the screen, the build overran its limit, or screening costs this search more than it saves; never retried.
+    /// The grammar's layers are beyond the screen, or the build overran its limit; never retried.
     Refused,
+    /// The screen builds, but screening one candidate costs about as much as parsing it, so the search leaves it off.
+    TooCostly,
     /// The lexicon holds supplied roots, which the grammar-only screen would wrongly screen out.
     RootsSupplied,
     /// The build thread panicked or could not start.
@@ -49,7 +51,9 @@ pub(super) fn screen_state_of(session: &Session, slot_idx: usize) -> ScreenState
         }
         match session.screen_now_of(slot_idx) {
             Ok(Some(screen)) if screen.refusal().is_some() => ScreenState::Refused,
-            Ok(Some(screen)) if costs_more_than_it_saves(screen.grammar()) => ScreenState::Refused,
+            Ok(Some(screen)) if costs_more_than_it_saves(screen.grammar()) => {
+                ScreenState::TooCostly
+            }
             Ok(Some(_)) => ScreenState::Used,
             Ok(None) | Err(crate::screen::ScreenWaitError::Interrupted(_)) => ScreenState::Building,
             Err(crate::screen::ScreenWaitError::BuildFailed(_)) => ScreenState::Failed,
@@ -129,8 +133,12 @@ mod tests {
     use super::*;
 
     fn with_subrules(count: usize) -> Grammar {
+        pg_grammar::load(&xml_with_subrules(count)).expect("the fixture grammar loads")
+    }
+
+    fn xml_with_subrules(count: usize) -> String {
         let subrule = "<PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment=\"sb\" /></PhoneticSequence></PhoneticOutput></PhonologicalSubrule>";
-        let xml = format!(
+        format!(
             r#"<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
 <HermitCrabInput><Language><Name>Many</Name>
@@ -146,8 +154,24 @@ mod tests {
 <LexicalEntries><LexicalEntry id="le" partOfSpeech="posN"><Allomorphs><Allomorph id="al"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs><MorphemeId>A</MorphemeId><Gloss>a</Gloss></LexicalEntry></LexicalEntries>
 </Stratum></Strata></Language></HermitCrabInput>"#,
             subrule.repeat(count)
-        );
-        pg_grammar::load(&xml).expect("the fixture grammar loads")
+        )
+    }
+
+    #[test]
+    fn a_session_reports_why_its_search_leaves_the_screen_off() {
+        for (count, expected) in [
+            (MAX_SUBRULES_FOR_SEARCH, ScreenState::Used),
+            (MAX_SUBRULES_FOR_SEARCH + 1, ScreenState::TooCostly),
+        ] {
+            let session =
+                Session::open_hc_xml(&xml_with_subrules(count), pg_parse::EngineConfig::cli())
+                    .expect("the fixture grammar opens");
+            let screen = session
+                .screen_of(0, &pg_cascade::Interrupt::never())
+                .expect("the screen builds");
+            assert!(screen.refusal().is_none(), "{:?}", screen.refusal());
+            assert_eq!(screen_state_of(&session, 0), expected, "{count} subrules");
+        }
     }
 
     #[test]

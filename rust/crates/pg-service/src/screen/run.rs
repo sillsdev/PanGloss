@@ -10,8 +10,6 @@ use pg_cascade::Interrupt;
 #[cfg(not(target_arch = "wasm32"))]
 use pg_cascade::InterruptReason;
 #[cfg(not(target_arch = "wasm32"))]
-use pg_cascade::QueryAnswer;
-#[cfg(not(target_arch = "wasm32"))]
 use pg_foma::cascade_intersect::query::{
     resolve_with_supplied, MemberStatus, QuerySpec, SuppliedQueryEntry, SuppliedQueryState,
 };
@@ -23,13 +21,11 @@ use super::outcome::Verdict;
 use super::outcome::{Tokenized, NOT_ASKED, SUPPLIED_ROOTS};
 #[cfg(not(target_arch = "wasm32"))]
 use super::query_run::{
-    affected, run_queries_with_extra, stopped_runs, Cell, Cells, QueryRun, Reasons, MAX_CELL_BYTES,
+    affected, run_queries_with_extra, stopped_runs, Cell, QueryRun, Reasons, MAX_CELL_BYTES,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use super::query_summary::summary_json;
 use super::supplied::{SuppliedOverlay, TopGuard};
-#[cfg(not(target_arch = "wasm32"))]
-use super::StageStatus;
 use super::{Answerer, ScreenSession};
 use crate::non_word_rules::NonWordRuleId;
 use crate::UnsegmentableAt;
@@ -59,9 +55,7 @@ impl Serialize for RowReasons {
     }
 }
 
-/// One `screen-row`: the screen's answer for one wordform and what its queries say of it.
-///
-/// `outcome` says whether the grammar accepts the wordform, except on a row whose `reason` is `screen.not-asked`: with queries and no `casePolicy`, a word every query answers `no` is not asked of the plain screen, so its `undecided` says nothing about the grammar, and `affected` is `no`.
+/// One `screen-row`: a wordform's screen verdict and query answers; with `reason: screen.not-asked`, `outcome` says nothing about the grammar (every query proved `no`).
 #[derive(Debug, Clone, SerializeDerive)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -337,9 +331,6 @@ impl ScreenSession {
         };
         let effective_added = {
             let mut screen = lock();
-            if let Some(screen) = screen.as_mut() {
-                screen.begin_run(mem_bytes);
-            }
             let (_guard, plain_added_stems) = TopGuard::attach(screen.as_deref_mut(), supplied);
             added_stems || plain_added_stems
         };
@@ -352,7 +343,7 @@ impl ScreenSession {
         // The marks are tried first, so no query may be narrowed by a plain answer that is not there yet.
         let unscreened = vec![false; words.len()];
         let fallback_active = effective_added;
-        let (mut query_runs, queries_stopped) = run_queries_with_extra(
+        let (query_runs, queries_stopped) = run_queries_with_extra(
             self,
             specs,
             |spec| {
@@ -377,24 +368,27 @@ impl ScreenSession {
             threads,
             interrupt,
         );
-        // The plain screen is asked only about a word some query did not answer `no`, and about one it answers without screening.
+        // `screen.not-asked` needs every query's `no` to be proven; with added stems that may be unproven, every word is asked.
         let asked: Vec<usize> = if queries_stopped.is_some() {
             Vec::new()
         } else {
             (0..words.len())
                 .filter(|&row| {
-                    !matches!(
-                        self.tokenize(&words[row].wordform),
-                        Some(Tokenized::Tokens(_))
-                    ) || query_runs
-                        .iter()
-                        .any(|run| run.cell_code(row, &interned, false).0 != Cell::No)
+                    let tokens = self.tokenize(&words[row].wordform);
+                    effective_added
+                        || !matches!(tokens, Some(Tokenized::Tokens(_)))
+                        || query_runs
+                            .iter()
+                            .any(|run| run.cell_code(row, &interned, false).0 != Cell::No)
                 })
                 .collect()
         };
         let not_asked: Timed = ((Verdict::Undecided, Some(NOT_ASKED.to_string()), None), 0);
         let mut plain_answers = vec![not_asked; words.len()];
         let mut screen = lock();
+        if let Some(screen) = screen.as_mut() {
+            screen.begin_run(mem_bytes);
+        }
         let (mut guard, _) = TopGuard::attach(screen.as_deref_mut(), supplied);
         let parallel_plain = guard.screen_ref().is_some()
             && !cfg!(target_arch = "wasm32")
@@ -429,14 +423,6 @@ impl ScreenSession {
         // A run cut short keeps the rows before the first word still waiting for its plain answer.
         let cut_at = asked.get(answered.len()).copied();
         for (&row, timed) in asked.iter().zip(answered) {
-            // A plain `no` settles every query no carrier of which can be skipped.
-            if timed.0 .0 == Verdict::No {
-                for run in query_runs.iter_mut().filter(|run| !run.skips) {
-                    if let Cells::Answers(answers) = &mut run.cells {
-                        answers[row] = Some(QueryAnswer::No);
-                    }
-                }
-            }
             plain_answers[row] = timed;
         }
         if let Some(cut_at) = cut_at {
@@ -452,8 +438,6 @@ impl ScreenSession {
                     .is_some_and(|((verdict, _, _), _)| *verdict == Verdict::No)
             })
             .collect();
-        let staged = *self.template_stage() == StageStatus::Built;
-        let mut staged_no_limit = 0usize;
         let mut stopped = cut_at.is_some() || queries_stopped.is_some();
         if queries_stopped.is_none() {
             let mut steps = 0u64;
@@ -466,10 +450,8 @@ impl ScreenSession {
                 }
                 steps = steps.saturating_add(used);
                 let word = &words[row_index];
-                let staged_no = staged && verdict == Verdict::No;
-                if staged {
-                    staged_no_limit = row_index + 1;
-                }
+                // A plain `no` proves the word has no derivation, so no query's object is in one.
+                let proven_no = verdict == Verdict::No;
                 tally.add(verdict, reason.as_deref(), word.count);
                 distinct.insert(pg_grammar::nfd::nfd(&word.wordform));
                 emit(row_of(
@@ -480,13 +462,13 @@ impl ScreenSession {
                     &query_runs,
                     &interned,
                     row_index,
-                    staged_no,
+                    proven_no,
                 ))?;
             }
         }
         let counts: Vec<u64> = words.iter().map(|w| w.count).collect();
         let queries = (!query_runs.is_empty())
-            .then(|| summary_json(&query_runs, &interned, &counts, &plain_no, staged_no_limit));
+            .then(|| summary_json(&query_runs, &interned, &counts, &plain_no, words.len()));
         let queries_refused = query_runs.iter().filter(|run| run.refused()).count();
         Ok(ScreenRun {
             tally,

@@ -41,7 +41,9 @@ unchanged (`ScreenReason::code` in `pg-cascade`, for example `construct.unknown-
 
 With `--query` (the command, or the serve op without a `casePolicy`) the queries are answered first, and the plain screen is asked only about a word that some query did not answer `no`, or that needs no screen (`shape.invalid`, a refused screen). A word every query answers `no` has `outcome` `undecided`, `reason` `screen.not-asked` and `affected` `no`: it says nothing about whether the grammar accepts the word, and `affected` and `uses` are what they are when every word is screened. `counts`, `tokenCounts` and `undecidedByReason` count these words as `undecided`, and `screen.preimages` and `screen.steps` cover the screened words alone. To learn whether the grammar accepts each word, run without `--query`.
 
-A plain `no` still makes the word `no` for every query with no skip track, so a capped marked chain on such a word is not reported.
+`screen.not-asked` is given only when every query has a proven `no`. A query that is `undecided` for the word, a refused query, and a supplied stem that leaves a `no` unproven (`lexicon.supplied-roots`) all make the plain screen be asked.
+
+A plain `no` makes the word `no` for every query: it proves the word has no derivation, so no queried object is in one.
 
 ## Summary: `pangloss.screen` version 2 (JSON)
 

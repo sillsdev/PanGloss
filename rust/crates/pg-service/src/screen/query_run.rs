@@ -47,8 +47,6 @@ pub(super) struct QueryRun {
     /// The refusal code of the whole query: the resolver's, `CELLS_BUDGET`, the code the session is refused with, or the reason its marked screens were refused (`budget.query-build`).
     pub(super) refusal: Option<String>,
     pub(super) cells: Cells,
-    /// Some pass has a skip track, so a plain `no` does not settle this query.
-    pub(super) skips: bool,
     pub(super) build_seconds: f64,
     pub(super) run_seconds: f64,
     pub(super) carriers: usize,
@@ -285,7 +283,6 @@ pub(super) fn run_queries_with_extra(
                 resolved: query,
                 refusal: refusal.map(str::to_string),
                 cells: Cells::All(cell, code.map(|c| reasons.id(c))),
-                skips: false,
                 build_seconds: 0.0,
                 run_seconds: 0.0,
                 carriers: 0,
@@ -403,7 +400,6 @@ pub(super) fn run_queries_with_extra(
                 resolved: query,
                 refusal: None,
                 cells: Cells::Answers(answers),
-                skips: false,
                 build_seconds: 0.0,
                 run_seconds: 0.0,
                 carriers: 0,
@@ -588,7 +584,6 @@ fn refused_by_stop(
         resolved: query,
         refusal: Some(code.clone()),
         cells: Cells::All(Cell::Undecided, Some(reasons.id(&code))),
-        skips: false,
         build_seconds: 0.0,
         run_seconds: 0.0,
         carriers: 0,
@@ -619,10 +614,6 @@ fn finish(
             None => QueryAnswer::No,
         });
     }
-    let skips = plan
-        .passes
-        .iter()
-        .any(|(_, pass)| !pass.mark.changed_layers.is_empty());
     let head_json = plan.query.head.as_ref().map(|h| {
         let named = |c: &[u64; 3]| json!({"maybe": c[0], "no": c[1], "undecided": c[2]});
         let compound_idx = plan
@@ -663,7 +654,6 @@ fn finish(
         stats: Some((state.preimages, state.cycle_skips, state.table_bytes)),
         env_gate: plan.env_gate,
         head: head_json,
-        skips,
     }
 }
 
@@ -702,7 +692,6 @@ pub(super) fn stopped_runs(
             resolved: unresolved(),
             refusal: Some(code.clone()),
             cells: Cells::All(Cell::Undecided, Some(reasons.id(&code))),
-            skips: false,
             build_seconds: 0.0,
             run_seconds: 0.0,
             carriers: 0,

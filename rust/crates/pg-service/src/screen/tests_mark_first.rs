@@ -8,6 +8,7 @@ use pg_foma::cascade_intersect::query::{resolve, QueryObject, QuerySpec};
 
 use super::query_run::{run_queries, Reasons, MAX_CELL_BYTES};
 use super::run::{row_of, ScreenRow};
+use super::supplied::SuppliedOverlay;
 use super::{ScreenSession, Verdict, Word};
 
 const STAGE_GRAMMAR: &str = include_str!("../../tests/data/screen-template-stage-grammar.xml");
@@ -242,16 +243,78 @@ fn a_word_that_parses_on_only_one_side_is_maybe_on_that_side() {
 }
 
 #[test]
-fn a_phonological_mark_is_tried_on_a_word_its_rule_rules_out() {
+fn a_plain_no_word_uses_no_phonological_mark_and_a_refused_query_stays_undecided() {
     let phon = session(OBLIGATORY_GRAMMAR);
-    let rows = rows_of(
-        &phon,
-        &all_words("kab", 2),
-        &[spec("rule", "phon-rule", "prOblig")],
-        1,
-    );
+    let list = all_words("kab", 2);
+    // The refused query leaves every word unsettled, so every word is asked of the plain screen.
+    let specs = [
+        spec("rule", "phon-rule", "prOblig"),
+        spec("unknown", "root", "missing"),
+    ];
+    let mut rows = Vec::new();
+    let run = phon
+        .run(
+            &list,
+            &specs,
+            1,
+            None,
+            |_| false,
+            |row| {
+                rows.push(row);
+                Ok(())
+            },
+        )
+        .expect("the run completes");
+    assert_eq!(row_for(&rows, "ka").uses, vec!["rule"]);
     assert_eq!(row_for(&rows, "kb").uses, vec!["rule"]);
-    assert_eq!(row_for(&rows, "k").affected, Some("no"));
+    assert_eq!(row_for(&rows, "k").outcome, Verdict::No);
+    for row in rows.iter().filter(|r| r.outcome == Verdict::No) {
+        assert!(row.uses.is_empty(), "{row:?}");
+        assert_eq!(row.affected, Some("no"), "{row:?}");
+    }
+    let unknown = &run.queries.expect("the run has queries")["unknown"];
+    assert_eq!(unknown["counts"]["no"], 0);
+    assert_eq!(unknown["counts"]["undecided"], list.len());
+}
+
+#[test]
+fn a_no_that_added_stems_leave_unproven_is_never_not_asked() {
+    let stage = session(STAGE_GRAMMAR);
+    let list = all_words("atksm", 2);
+    let specs = [spec("root", "root", "le1")];
+    assert!(
+        rows_of(&stage, &list, &specs, 1)
+            .iter()
+            .any(|r| r.reason.as_deref() == Some("screen.not-asked")),
+        "the premise needs a word the mark rejects"
+    );
+    let mut rows = Vec::new();
+    stage
+        .run_over(
+            &list,
+            &specs,
+            false,
+            &SuppliedOverlay::Fallback,
+            &[],
+            1,
+            None,
+            &Interrupt::never(),
+            |_| false,
+            |row| {
+                rows.push(row);
+                Ok(())
+            },
+        )
+        .expect("the run completes");
+    assert_eq!(rows.len(), list.len());
+    for row in &rows {
+        assert_ne!(row.reason.as_deref(), Some("screen.not-asked"), "{row:?}");
+        assert_ne!(row.outcome, Verdict::No, "{row:?}");
+        assert_ne!(row.affected, Some("no"), "{row:?}");
+    }
+    assert!(rows
+        .iter()
+        .any(|r| r.reason.as_deref() == Some("lexicon.supplied-roots")));
 }
 
 #[test]
@@ -280,9 +343,15 @@ fn a_word_at_the_work_cap_is_never_no() {
             assert_ne!(row.affected, Some("no"), "{word}: {row:?}");
             assert_ne!(row.reason.as_deref(), Some("screen.not-asked"), "{word}");
         }
+        let at_cap: Vec<&ScreenRow> = used
+            .iter()
+            .map(|word| row_for(&rows, word))
+            .filter(|row| row.affected == Some("undecided"))
+            .collect();
         assert!(
-            rows.iter().any(|r| r.affected == Some("undecided")),
-            "the premise needs a mark that ran into the cap"
+            !at_cap.is_empty(),
+            "the premise needs a used word that ran into the cap"
         );
+        assert!(at_cap.iter().all(|row| row.query_reasons.is_some()));
     }
 }

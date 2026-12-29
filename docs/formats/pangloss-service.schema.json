@@ -10368,7 +10368,7 @@
       "type": "object"
     },
     "ScreenRow": {
-      "description": "One `screen-row`: the screen's answer for one wordform and what its queries say of it.\n\n`outcome` says whether the grammar accepts the wordform, except on a row whose `reason` is `screen.not-asked`: with queries and no `casePolicy`, a word every query answers `no` is not asked of the plain screen, so its `undecided` says nothing about the grammar, and `affected` is `no`.",
+      "description": "One `screen-row`: a wordform's screen verdict and query answers; with `reason: screen.not-asked`, `outcome` says nothing about the grammar (every query proved `no`).",
       "properties": {
         "affected": {
           "description": "`maybe` if any query is, else `undecided` if any is, else `no`.",
@@ -10477,7 +10477,12 @@
         },
         {
           "const": "refused",
-          "description": "The grammar's layers are beyond the screen, the build overran its limit, or screening costs this search more than it saves; never retried.",
+          "description": "The grammar's layers are beyond the screen, or the build overran its limit; never retried.",
+          "type": "string"
+        },
+        {
+          "const": "tooCostly",
+          "description": "The screen builds, but screening one candidate costs about as much as parsing it, so the search leaves it off.",
           "type": "string"
         },
         {
@@ -11779,7 +11784,7 @@
               "type": "null"
             }
           ],
-          "description": "Why the screen did or did not back the search: `used`, or `building` (the background build is not done; the answer did not wait), `absent` (a build without the screen), `refused` (the grammar's layers), `rootsSupplied` (the lexicon holds supplied roots) or `failed` (the build thread died); every state but `used` caps edits at 1. Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as \"slow\"."
+          "description": "Why the screen did or did not back the search: `used`, or `building` (the background build is not done; the answer did not wait), `absent` (a build without the screen), `refused` (the grammar's layers), `tooCostly` (screening a candidate would cost about as much as parsing it), `rootsSupplied` (the lexicon holds supplied roots) or `failed` (the build thread died); every state but `used` caps edits at 1. Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as \"slow\"."
         },
         "stage": {
           "description": "1 on a `partial` frame, 2 on the final `result` of a request that sent `firstAnswerMs`; absent otherwise.",
