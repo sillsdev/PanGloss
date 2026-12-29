@@ -3,7 +3,7 @@
 Kind: behavioural (C# defect, sillsdev/machine#747, confirmed reference defect).
 Status: temporary: remove when the Machine change for sillsdev/machine#747 lands and the oracle pin moves past it. Upstream: sillsdev/machine#747; PanGloss #1900.
 
-No `Reference-defect rows:` line yet: the pinned conformance suite has no row for this shape. The suite's `edge-cases/process-morphology-in-place-mutation` cell `voicing` gains one, and this entry names it when the pin moves.
+No `Reference-defect rows:` line yet: the suite's row for `dpo` (`edge-cases/process-morphology-in-place-mutation` cell `voicing`, sillsdev/machine#747, landed in sillsdev/fieldworks-parser-conformance#328 `a4bc19c`) is newer than the pinned suite commit (`10e47009b1ee`). Name it here when the pin moves.
 
 ## Decision
 
