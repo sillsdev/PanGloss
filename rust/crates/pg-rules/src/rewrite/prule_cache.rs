@@ -129,7 +129,9 @@ pub(crate) fn build_prule_cache(
     let flat = target.iter().all(|node| {
         matches!(
             node,
-            AgreementNode::Constraint { .. } | AgreementNode::Alternation(_)
+            AgreementNode::Constraint { .. }
+                | AgreementNode::AnyOf { .. }
+                | AgreementNode::Alternation(_)
         )
     });
     let syn_sites = flat.then(|| {

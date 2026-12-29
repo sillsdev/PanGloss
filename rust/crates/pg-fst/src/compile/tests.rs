@@ -26,7 +26,7 @@ fn shape(nfa: &Nfa) -> Vec<Vec<(usize, char, u8)>> {
 
 fn quantified(min: u32, max: Option<u32>, children: Vec<CompileNode>) -> (Nfa, usize) {
     let mut nfa = Nfa::new();
-    let end = gen_quantifier(&mut nfa, 0, min, max, &children);
+    let end = gen_quantifier(&mut nfa, 0, min, max, &children, false);
     (nfa, end)
 }
 

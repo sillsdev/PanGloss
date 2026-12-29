@@ -242,12 +242,15 @@ fn binding_constraint_can_match(
             return false;
         }
         match node {
-            AgreementNode::Constraint { lanes, vars } => {
+            AgreementNode::Constraint { .. } | AgreementNode::AnyOf { .. } => {
+                let (rows, vars) = node.segment_test().expect("a segment node");
                 let mut candidate = bindings.clone();
-                (if synthesis {
-                    synthesis_constraint_matches(g, segment, lanes)
-                } else {
-                    pg_featstruct::flat_unifiable(&segment.lanes, lanes)
+                rows.iter().any(|lanes| {
+                    if synthesis {
+                        synthesis_constraint_matches(g, segment, lanes)
+                    } else {
+                        pg_featstruct::flat_unifiable(&segment.lanes, lanes)
+                    }
                 }) && vars.iter().all(|occ| {
                     bind_or_check(
                         g,
@@ -336,7 +339,10 @@ pub(super) fn walk_binding_environment<'a>(
             .then_some((pos, bindings));
     };
     match task {
-        BindingTask::Node(AgreementNode::Constraint { lanes, vars }) => {
+        BindingTask::Node(
+            node @ (AgreementNode::Constraint { .. } | AgreementNode::AnyOf { .. }),
+        ) => {
+            let (rows, vars) = node.segment_test().expect("a segment node");
             let mut candidate = pos;
             let mut best: Option<(usize, Bindings)> = None;
             while let Some(segment) = input.get(candidate) {
@@ -344,10 +350,12 @@ pub(super) fn walk_binding_environment<'a>(
                     return None;
                 }
                 let mut next = bindings.clone();
-                if (if synthesis {
-                    synthesis_constraint_matches(g, segment, lanes)
-                } else {
-                    pg_featstruct::flat_unifiable(&segment.lanes, lanes)
+                if rows.iter().any(|lanes| {
+                    if synthesis {
+                        synthesis_constraint_matches(g, segment, lanes)
+                    } else {
+                        pg_featstruct::flat_unifiable(&segment.lanes, lanes)
+                    }
                 }) && vars.iter().all(|occ| {
                     bind_or_check(
                         g,
@@ -621,12 +629,15 @@ fn agreement_node(
             .iter()
             .flat_map(|branch| agreement_node(g, branch, input, reverse, state.clone()))
             .collect(),
-        AgreementNode::Constraint { lanes, vars } => {
+        AgreementNode::Constraint { .. } | AgreementNode::AnyOf { .. } => {
+            let (rows, vars) = node.segment_test().expect("a segment node");
             let (mut pos, bindings) = state;
             let mut matched = Vec::new();
             while let Some(segment) = input.get(pos) {
                 let mut found = bindings.clone();
-                if pg_featstruct::flat_unifiable(&segment.lanes, lanes)
+                if rows
+                    .iter()
+                    .any(|lanes| pg_featstruct::flat_unifiable(&segment.lanes, lanes))
                     && vars.iter().all(|occ| {
                         bind_or_check(
                             g,

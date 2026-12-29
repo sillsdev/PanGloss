@@ -123,6 +123,7 @@ fn minimize_test_state(
 fn minimize_test_arc(input: u64, target: usize, commands: Vec<Cmd>, priority: i32) -> BuildArc {
     BuildArc {
         input: MatchInput {
+            also: Vec::new(),
             pos: vec![input],
             negated: Vec::new(),
         },

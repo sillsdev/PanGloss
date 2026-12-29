@@ -262,6 +262,13 @@ fn star_repeats_in(nodes: &[CompileNode], star: &[u64], last: &mut bool) -> bool
                     return true;
                 }
             }
+            CompileNode::AnyOf(rows) => {
+                let ok = rows.iter().any(|lanes| flat_unifiable(star, lanes));
+                if ok && *last {
+                    return true;
+                }
+                *last = ok;
+            }
             CompileNode::Alternation(alts) => {
                 let before = *last;
                 let mut after = false;
@@ -312,6 +319,7 @@ fn star_repeats_in(nodes: &[CompileNode], star: &[u64], last: &mut bool) -> bool
 fn run_meets(nodes: &[CompileNode], star: &[u64]) -> bool {
     nodes.iter().any(|node| match node {
         CompileNode::Constraint(lanes) => flat_unifiable(star, lanes),
+        CompileNode::AnyOf(rows) => rows.iter().any(|lanes| flat_unifiable(star, lanes)),
         CompileNode::Group { children, .. }
         | CompileNode::UnnamedGroup { children }
         | CompileNode::Quantifier { children, .. } => run_meets(children, star),
@@ -352,6 +360,13 @@ impl<'a> SpanNfa<'a> {
             }
             CompileNode::Group { children, .. } | CompileNode::UnnamedGroup { children } => {
                 self.emit_seq(start, children)
+            }
+            CompileNode::AnyOf(rows) => {
+                let end = self.new_state();
+                for lanes in rows {
+                    self.edges.push((start, end, lanes.as_slice()));
+                }
+                end
             }
             CompileNode::Alternation(alts) => {
                 let end = self.new_state();
@@ -479,7 +494,7 @@ fn run_matches_span(nodes: &[CompileNode], segs: &[Segment], repeat_stars: bool)
 /// Whether `nodes` can match nothing.
 fn nullable(nodes: &[CompileNode]) -> bool {
     nodes.iter().all(|node| match node {
-        CompileNode::Constraint(_) => false,
+        CompileNode::Constraint(_) | CompileNode::AnyOf(_) => false,
         CompileNode::Group { children, .. } | CompileNode::UnnamedGroup { children } => {
             nullable(children)
         }

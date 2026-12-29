@@ -57,6 +57,11 @@ pub(crate) enum AgreementNode {
         lanes: Vec<u64>,
         vars: Vec<VarOccur>,
     },
+    /// One segment satisfying any of these rows: a class split over identity chunks, matched as the one constraint it is.
+    AnyOf {
+        rows: Vec<Vec<u64>>,
+        vars: Vec<VarOccur>,
+    },
     Group(Vec<AgreementNode>),
     Alternation(Vec<AgreementNode>),
     Repeat {
@@ -73,6 +78,7 @@ impl AgreementNode {
             Self::Group(children) => CompileNode::UnnamedGroup {
                 children: children.iter().map(Self::compile_node).collect(),
             },
+            Self::AnyOf { rows, .. } => CompileNode::AnyOf(rows.clone()),
             Self::Alternation(branches) => CompileNode::Alternation(
                 branches
                     .iter()
@@ -87,9 +93,18 @@ impl AgreementNode {
         }
     }
 
+    /// The rows and variables of a node that consumes one segment.
+    pub(crate) fn segment_test(&self) -> Option<(&[Vec<u64>], &[VarOccur])> {
+        match self {
+            Self::Constraint { lanes, vars } => Some((std::slice::from_ref(lanes), vars)),
+            Self::AnyOf { rows, vars } => Some((rows, vars)),
+            Self::Group(_) | Self::Alternation(_) | Self::Repeat { .. } => None,
+        }
+    }
+
     pub(crate) fn has_vars(&self) -> bool {
         match self {
-            Self::Constraint { vars, .. } => !vars.is_empty(),
+            Self::Constraint { vars, .. } | Self::AnyOf { vars, .. } => !vars.is_empty(),
             Self::Group(children) => children.iter().any(Self::has_vars),
             Self::Alternation(branches) => branches.iter().any(Self::has_vars),
             Self::Repeat { children, .. } => children.iter().any(Self::has_vars),
@@ -118,14 +133,30 @@ pub(crate) fn containment_encodable(full: u64, pin_count: usize) -> bool {
     pin_count < 63 && full & CONTAIN_RESERVED == 0
 }
 
+fn collect_lane_pins(lanes: &[u64], pins: &mut [Vec<u64>]) {
+    for (f, &lane) in lanes.iter().enumerate().take(pins.len()) {
+        if lane != UNCONSTRAINED && !pins[f].contains(&lane) {
+            pins[f].push(lane);
+        }
+    }
+}
+
+fn rewrite_lane_pins(lanes: &mut [u64], tables: &[ContainmentTable]) {
+    for (f, sets) in tables {
+        if let Some(lane) = lanes.get_mut(*f).filter(|l| **l != UNCONSTRAINED) {
+            let j = sets.iter().position(|s| s == lane).expect("collected pin");
+            *lane = 1 << j;
+        }
+    }
+}
+
 fn collect_pins(nodes: &[AgreementNode], pins: &mut [Vec<u64>]) {
     for node in nodes {
         match node {
-            AgreementNode::Constraint { lanes, .. } => {
-                for (f, &lane) in lanes.iter().enumerate().take(pins.len()) {
-                    if lane != UNCONSTRAINED && !pins[f].contains(&lane) {
-                        pins[f].push(lane);
-                    }
+            AgreementNode::Constraint { lanes, .. } => collect_lane_pins(lanes, pins),
+            AgreementNode::AnyOf { rows, .. } => {
+                for lanes in rows {
+                    collect_lane_pins(lanes, pins);
                 }
             }
             AgreementNode::Group(children) | AgreementNode::Repeat { children, .. } => {
@@ -139,12 +170,10 @@ fn collect_pins(nodes: &[AgreementNode], pins: &mut [Vec<u64>]) {
 fn rewrite_pins(nodes: &mut [AgreementNode], tables: &[ContainmentTable]) {
     for node in nodes {
         match node {
-            AgreementNode::Constraint { lanes, .. } => {
-                for (f, sets) in tables {
-                    if let Some(lane) = lanes.get_mut(*f).filter(|l| **l != UNCONSTRAINED) {
-                        let j = sets.iter().position(|s| s == lane).expect("collected pin");
-                        *lane = 1 << j;
-                    }
+            AgreementNode::Constraint { lanes, .. } => rewrite_lane_pins(lanes, tables),
+            AgreementNode::AnyOf { rows, .. } => {
+                for lanes in rows {
+                    rewrite_lane_pins(lanes, tables);
                 }
             }
             AgreementNode::Group(children) | AgreementNode::Repeat { children, .. } => {
@@ -539,21 +568,25 @@ impl<'g> PatternBridge<'g> {
                     if let (Some(strrep), NaturalClassKind::Segments(members)) =
                         (self.strrep, &class.kind)
                     {
-                        // One alternative per chunk the members touch: within a chunk the member bits union exactly.
-                        out.push(AgreementNode::Alternation(
-                            strrep
-                                .chunks_of(members.iter().map(|cd| cd.0))
-                                .into_iter()
-                                .map(|(chunk, bits)| {
-                                    let mut member = lanes.clone();
-                                    strrep.constrain_chunk(&mut member, chunk, bits);
-                                    AgreementNode::Constraint {
-                                        lanes: member,
-                                        vars: context_vars(sc),
-                                    }
-                                })
-                                .collect(),
-                        ));
+                        // One row per chunk the members touch: within a chunk the member bits union exactly.
+                        let mut rows: Vec<Vec<u64>> = strrep
+                            .chunks_of(members.iter().map(|cd| cd.0))
+                            .into_iter()
+                            .map(|(chunk, bits)| {
+                                let mut member = lanes.clone();
+                                strrep.constrain_chunk(&mut member, chunk, bits);
+                                member
+                            })
+                            .collect();
+                        let vars = context_vars(sc);
+                        out.push(match rows.len() {
+                            0 => AgreementNode::Alternation(Vec::new()),
+                            1 => AgreementNode::Alternation(vec![AgreementNode::Constraint {
+                                lanes: rows.remove(0),
+                                vars,
+                            }]),
+                            _ => AgreementNode::AnyOf { rows, vars },
+                        });
                     } else {
                         out.push(AgreementNode::Constraint {
                             lanes,

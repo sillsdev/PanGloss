@@ -21,7 +21,9 @@ fn edge_constraint(nodes: &[CompileNode], first: bool) -> Option<&[u64]> {
         CompileNode::Quantifier { min, children, .. } if *min >= 1 => {
             edge_constraint(children, first)
         }
-        CompileNode::Quantifier { .. } | CompileNode::Alternation(_) => None,
+        CompileNode::Quantifier { .. } | CompileNode::Alternation(_) | CompileNode::AnyOf(_) => {
+            None
+        }
     })
 }
 
