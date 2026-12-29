@@ -938,10 +938,6 @@ impl Session {
         )
     }
 
-    pub(crate) fn lexicon_has_roots_of(&self, slot_idx: usize) -> bool {
-        self.overlay.lexicon_snapshot_of(slot_idx).is_some()
-    }
-
     pub(crate) fn lexicon_snapshot_of(
         &self,
         slot_idx: usize,

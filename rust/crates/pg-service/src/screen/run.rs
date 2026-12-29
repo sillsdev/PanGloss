@@ -198,7 +198,7 @@ impl ScreenSession {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn plain_over(
+    pub(crate) fn plain_over(
         &self,
         words: &[Word],
         supplied: &SuppliedOverlay,

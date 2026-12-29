@@ -293,7 +293,7 @@ fn without_a_screen_the_search_stops_at_edit_one_and_says_so() {
 }
 
 #[test]
-fn a_word_only_a_supplied_root_accepts_is_still_suggested_and_the_screen_stands_down() {
+fn a_word_only_a_supplied_root_accepts_reports_refused_on_a_refused_grammar() {
     let session = session();
     let lexicon = session.lexicon().unwrap();
     let signature = lexicon.catalog().signatures()[0].id.clone();
@@ -307,8 +307,65 @@ fn a_word_only_a_supplied_root_accepts_is_still_suggested_and_the_screen_stands_
         .unwrap();
     let answer = ask(&session, json!({"word": "bodo"}));
     assert_eq!(words(&answer), ["boda"], "{answer}");
-    assert_eq!(answer["screen"], "rootsSupplied", "{answer}");
+    // `suggest-diacritic.xml` has families, so its screen is refused even with a supplied root added.
+    assert_eq!(answer["screen"], "refused", "{answer}");
     assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
+}
+
+#[test]
+fn a_word_only_a_supplied_root_accepts_keeps_edit_two_screening_active() {
+    const XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>SuppliedEditTwo</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="ca"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cb"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cd"><Representations><Representation>d</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="ci"><Representations><Representation>i</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="ck"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="co"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <Strata>
+      <Stratum characterDefinitionTable="t">
+        <Name>Main</Name>
+        <LexicalEntries>
+          <LexicalEntry id="eKib" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="aKib"><PhoneticShape>kib</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>KIB</MorphemeId>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let session = Session::open_hc_xml(XML, EngineConfig::cli()).unwrap();
+    let lexicon = session.lexicon().unwrap();
+    let signature = lexicon.catalog().signatures()[0].id.clone();
+    lexicon
+        .add(pg_lexicon::AddRequest {
+            stem: "boda".into(),
+            gloss: String::new(),
+            signatures: vec![signature],
+            expected_revision: None,
+        })
+        .unwrap();
+    let edit1 = ask(&session, json!({"word": "bodo"}));
+    assert_eq!(words(&edit1), ["boda"], "{edit1}");
+    assert_eq!(edit1["screen"], "used", "{edit1}");
+    assert_eq!(edit1["maxEditsApplied"], 2, "{edit1}");
+    let edit2_supplied = ask(&session, json!({"word": "bado", "maxEdits": 2}));
+    assert_eq!(words(&edit2_supplied), ["boda"], "{edit2_supplied}");
+    assert_eq!(edit2_supplied["screen"], "used", "{edit2_supplied}");
+    assert_eq!(edit2_supplied["maxEditsApplied"], 2, "{edit2_supplied}");
+    let edit2_official = ask(&session, json!({"word": "kbo", "maxEdits": 2}));
+    assert_eq!(words(&edit2_official), ["kib"], "{edit2_official}");
+    assert_eq!(edit2_official["screen"], "used", "{edit2_official}");
+    assert_eq!(edit2_official["maxEditsApplied"], 2, "{edit2_official}");
 }
 
 #[test]

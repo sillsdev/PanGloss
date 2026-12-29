@@ -217,7 +217,7 @@ mod screen {
     }
 
     #[test]
-    fn a_supplied_root_stands_the_screen_down_on_a_guessing_session_too() {
+    fn a_supplied_root_keeps_the_screen_active_on_a_non_compounding_session() {
         let session = guessing(EngineConfig::cli());
         session.screen(&Interrupt::never()).unwrap();
         assert_eq!(ask(&session, json!({"word": "tak"}))["screen"], "used");
@@ -232,8 +232,8 @@ mod screen {
             })
             .unwrap();
         let answer = ask(&session, json!({"word": "tk", "maxEdits": 2}));
-        assert_eq!(answer["screen"], "rootsSupplied", "{answer}");
-        assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
+        assert_eq!(answer["screen"], "used", "{answer}");
+        assert_eq!(answer["maxEditsApplied"], 2, "{answer}");
         assert_eq!(
             answer["results"][0]["suggestions"][0]["word"], "tak",
             "{answer}"
