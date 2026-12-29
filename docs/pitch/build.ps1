@@ -1,9 +1,10 @@
 <#
 .SYNOPSIS
-  Builds PanGloss in Brief (pitch-short.md) into dist/ as PDF, HTML or PPTX.
+  Builds PanGloss in Brief (pitch-short.md) into dist/ as PDF, HTML or PPTX, or another deck beside its source.
 .EXAMPLE
   ./build.ps1                # PDF and HTML
   ./build.ps1 -Format pdf    # one format: pdf, html or pptx
+  ./build.ps1 -Format pdf -Source ../research/optimization/optimization-talk.md    # a path from this folder
 .NOTES
   The release version and the divergence count are read at build time and replace {{VERSION}} and
   {{DIVERGENCES}} in the deck, so the deck cannot drift from them.
@@ -19,6 +20,9 @@ Set-Location $PSScriptRoot
 $names = @{ 'pitch-short.md' = 'PanGloss-in-Brief' }
 if (-not (Test-Path $Source)) { throw "no such deck: $Source" }
 $leaf = Split-Path -Leaf $Source
+# A deck in another folder keeps its own figures, and its output goes beside it.
+$deckDir = Split-Path -Parent (Resolve-Path $Source).Path
+$outDir = if ($deckDir -eq $PSScriptRoot) { 'dist' } else { $deckDir }
 $name = if ($names.ContainsKey($leaf)) { $names[$leaf] } else { [IO.Path]::GetFileNameWithoutExtension($leaf) }
 
 # Latest released version: the highest v* tag. A shallow clone with no tags falls back to the newest CHANGELOG section.
@@ -50,7 +54,7 @@ if (-not $onWindows) {
     }
     if ($browser) { $marpOptions += @('--browser-path', $browser) }
 }
-New-Item -ItemType Directory -Force dist | Out-Null
+New-Item -ItemType Directory -Force $outDir | Out-Null
 
 # An artboard is a Claude Design file, kept verbatim: only the markup between its <helmet> and the end of
 # <x-dc> is drawing, and it is drawn at its slot's exact size, so it goes in unscaled.
@@ -86,20 +90,20 @@ function Expand-Deck([string] $text) {
     if ($text.Contains('{{BENCH_')) { $bench = Get-Bench; foreach ($k in $bench.Keys) { $text = $text.Replace($k, $bench[$k]) } }
     [regex]::Replace($text, $figure, {
             param($m)
-            $page = Get-Content -Raw -Encoding utf8 $m.Groups['path'].Value
+            $page = Get-Content -Raw -Encoding utf8 (Join-Path $deckDir $m.Groups['path'].Value)
             $body = [regex]::Match($page, '(?s)</helmet>(?<body>.*)</x-dc>')
             if (-not $body.Success) { throw "not an artboard: $($m.Groups['path'].Value)" }
             "<figure class=`"frame $($m.Groups['class'].Value)`">$($body.Groups['body'].Value.Trim())</figure>"
         })
 }
 
-# One intermediate file, so two builds in this folder never overwrite each other's.
-$build = ".$([IO.Path]::GetFileNameWithoutExtension($leaf)).build.md"
+# One intermediate file per deck, beside it so that its figure paths hold; two builds never overwrite each other's.
+$build = Join-Path $deckDir ".$([IO.Path]::GetFileNameWithoutExtension($leaf)).build.md"
 Set-Content -NoNewline -Encoding utf8 $build (Expand-Deck (Get-Content -Raw -Encoding utf8 $Source))
 try {
     $formats = if ($Format -eq 'all') { @('pdf', 'html') } else { @($Format) }
     foreach ($f in $formats) {
-        $out = "dist/$name.$f"
+        $out = Join-Path $outDir "$name.$f"
         $flag = if ($f -eq 'html') { @() } else { @("--$f") }
         $cmd = $marpBase + @($build) + $marpOptions + $flag + @('-o', $out)
         npx @cmd
@@ -108,5 +112,5 @@ try {
     }
 }
 finally {
-    Remove-Item $build -ErrorAction SilentlyContinue
+    Remove-Item -Force $build -ErrorAction SilentlyContinue    # on Linux a dot file is hidden and needs -Force
 }

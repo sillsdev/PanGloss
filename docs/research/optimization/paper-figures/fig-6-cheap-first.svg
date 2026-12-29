@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 912 270" width="912" height="270" role="img" aria-labelledby="t d" font-family="'Source Sans 3','Segoe UI','DejaVu Sans',Arial,sans-serif">
+<title id="t">Cheap question first: -ka and -si tried on pilusi</title>
+<desc id="d">Before: each try reads all six segments, whether it fails or not. After: the affix is compared at its own edge first. The failing try -ka reads one segment; the successful try -si reads two and then all six.</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#005CB9"/></marker></defs>
+<rect width="912" height="270" fill="#FFFFFF"/>
+<text x="12" y="26" font-size="20" text-anchor="start" font-weight="600" fill="#003049">Before</text>
+<text x="98" y="26" font-size="18" text-anchor="start" font-weight="400" fill="#5B6770">every try reads the whole form</text>
+<text x="480" y="26" font-size="20" text-anchor="start" font-weight="600" fill="#003049">After</text>
+<text x="552" y="26" font-size="18" text-anchor="start" font-weight="400" fill="#5B6770">the edge first</text>
+<line x1="456" y1="8" x2="456" y2="206" stroke="#9AA8B5" stroke-width="1"/>
+<text x="12" y="90" font-size="20" text-anchor="start" font-weight="600" fill="#003049">-ka</text>
+<rect x="64" y="62" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="83" y="90" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">p</text>
+<rect x="104" y="62" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="123" y="90" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">i</text>
+<rect x="144" y="62" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="163" y="90" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">l</text>
+<rect x="184" y="62" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="203" y="90" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">u</text>
+<rect x="224" y="62" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="243" y="90" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">s</text>
+<rect x="264" y="62" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="283" y="90" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">i</text>
+<path d="M318 77L330 89M318 89L330 77" stroke="#003049" stroke-width="2.4" stroke-linecap="round"/>
+<text x="344" y="90" font-size="19" text-anchor="start" font-weight="400" fill="#003049">6 read</text>
+<text x="12" y="174" font-size="20" text-anchor="start" font-weight="600" fill="#003049">-si</text>
+<rect x="64" y="146" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="83" y="174" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">p</text>
+<rect x="104" y="146" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="123" y="174" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">i</text>
+<rect x="144" y="146" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="163" y="174" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">l</text>
+<rect x="184" y="146" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="203" y="174" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">u</text>
+<rect x="224" y="146" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="243" y="174" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">s</text>
+<rect x="264" y="146" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="283" y="174" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">i</text>
+<path d="M317 167L322.6 172.6L331 161.4" fill="none" stroke="#005CB9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="344" y="174" font-size="19" text-anchor="start" font-weight="400" fill="#003049">6 read</text>
+<text x="480" y="90" font-size="20" text-anchor="start" font-weight="600" fill="#003049">-ka</text>
+<rect x="532" y="62" width="38" height="42" fill="#FFFFFF" stroke="#9AA8B5" stroke-width="1.4"/>
+<text x="551" y="90" font-size="20" text-anchor="middle" font-weight="400" fill="#5B6770">p</text>
+<rect x="572" y="62" width="38" height="42" fill="#FFFFFF" stroke="#9AA8B5" stroke-width="1.4"/>
+<text x="591" y="90" font-size="20" text-anchor="middle" font-weight="400" fill="#5B6770">i</text>
+<rect x="612" y="62" width="38" height="42" fill="#FFFFFF" stroke="#9AA8B5" stroke-width="1.4"/>
+<text x="631" y="90" font-size="20" text-anchor="middle" font-weight="400" fill="#5B6770">l</text>
+<rect x="652" y="62" width="38" height="42" fill="#FFFFFF" stroke="#9AA8B5" stroke-width="1.4"/>
+<text x="671" y="90" font-size="20" text-anchor="middle" font-weight="400" fill="#5B6770">u</text>
+<rect x="692" y="62" width="38" height="42" fill="#FFFFFF" stroke="#9AA8B5" stroke-width="1.4"/>
+<text x="711" y="90" font-size="20" text-anchor="middle" font-weight="400" fill="#5B6770">s</text>
+<rect x="732" y="62" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="751" y="90" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">i</text>
+<path d="M786 77L798 89M786 89L798 77" stroke="#003049" stroke-width="2.4" stroke-linecap="round"/>
+<text x="812" y="90" font-size="19" text-anchor="start" font-weight="400" fill="#003049">1 read</text>
+<text x="480" y="174" font-size="20" text-anchor="start" font-weight="600" fill="#003049">-si</text>
+<rect x="532" y="146" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="551" y="174" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">p</text>
+<rect x="572" y="146" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="591" y="174" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">i</text>
+<rect x="612" y="146" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="631" y="174" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">l</text>
+<rect x="652" y="146" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="671" y="174" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">u</text>
+<rect x="692" y="146" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="711" y="174" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">s</text>
+<rect x="732" y="146" width="38" height="42" fill="#E1EEF9" stroke="#005CB9" stroke-width="2.2"/>
+<text x="751" y="174" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">i</text>
+<path d="M785 167L790.6 172.6L799 161.4" fill="none" stroke="#005CB9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="812" y="174" font-size="19" text-anchor="start" font-weight="400" fill="#003049">2 + 6</text>
+<text x="12" y="238" font-size="19" text-anchor="start" font-weight="400" fill="#003049">Worth it when a &lt; (1 − p) · b:  a = edge test, b = full match, p = share of tries that pass</text>
+</svg>

@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 912 330" width="912" height="330" role="img" aria-labelledby="t d" font-family="'Source Sans 3','Segoe UI','DejaVu Sans',Arial,sans-serif">
+<title id="t">Settle at load: pilusi</title>
+<desc id="d">Before: in the state pilusi nine rules are tried. Seven fail, -si fits, and the compound rule fits but leads to a dead state, shown as an open circle. After: a table made when the grammar is loaded lists the affixes by first and last segment, so only -si and the compound rule are tried.</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#005CB9"/></marker></defs>
+<rect width="912" height="330" fill="#FFFFFF"/>
+<text x="12" y="26" font-size="20" text-anchor="start" font-weight="600" fill="#003049">Before</text>
+<text x="98" y="26" font-size="18" text-anchor="start" font-weight="400" fill="#5B6770">9 rules tried</text>
+<text x="440" y="26" font-size="20" text-anchor="start" font-weight="600" fill="#003049">After</text>
+<text x="512" y="26" font-size="18" text-anchor="start" font-weight="400" fill="#5B6770">2 rules tried</text>
+<line x1="416" y1="8" x2="416" y2="322" stroke="#9AA8B5" stroke-width="1"/>
+<rect x="12" y="150" width="112" height="44" rx="7" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="68" y="179" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">pilusi</text>
+<line x1="124" y1="172" x2="238" y2="54" stroke="#9AA8B5" stroke-width="1.6" stroke-dasharray="5 4"/>
+<text x="246" y="60" font-size="19" text-anchor="start" font-weight="400" fill="#5B6770">ne-</text>
+<path d="M356 48L368 60M356 60L368 48" stroke="#003049" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="124" y1="172" x2="238" y2="85" stroke="#9AA8B5" stroke-width="1.6" stroke-dasharray="5 4"/>
+<text x="246" y="91" font-size="19" text-anchor="start" font-weight="400" fill="#5B6770">i-</text>
+<path d="M356 79L368 91M356 91L368 79" stroke="#003049" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="124" y1="172" x2="238" y2="116" stroke="#9AA8B5" stroke-width="1.6" stroke-dasharray="5 4"/>
+<text x="246" y="122" font-size="19" text-anchor="start" font-weight="400" fill="#5B6770">-ka</text>
+<path d="M356 110L368 122M356 122L368 110" stroke="#003049" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="124" y1="172" x2="238" y2="147" stroke="#005CB9" stroke-width="2.2"/>
+<text x="246" y="153" font-size="19" text-anchor="start" font-weight="600" fill="#003049">-si</text>
+<path d="M356 147L360.8 151.8L368 142.2" fill="none" stroke="#005CB9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="124" y1="172" x2="238" y2="178" stroke="#9AA8B5" stroke-width="1.6" stroke-dasharray="5 4"/>
+<text x="246" y="184" font-size="19" text-anchor="start" font-weight="400" fill="#5B6770">-nu</text>
+<path d="M356 172L368 184M356 184L368 172" stroke="#003049" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="124" y1="172" x2="238" y2="209" stroke="#9AA8B5" stroke-width="1.6" stroke-dasharray="5 4"/>
+<text x="246" y="215" font-size="19" text-anchor="start" font-weight="400" fill="#5B6770">-pe</text>
+<path d="M356 203L368 215M356 215L368 203" stroke="#003049" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="124" y1="172" x2="238" y2="240" stroke="#9AA8B5" stroke-width="1.6" stroke-dasharray="5 4"/>
+<text x="246" y="246" font-size="19" text-anchor="start" font-weight="400" fill="#5B6770">-lim</text>
+<path d="M356 234L368 246M356 246L368 234" stroke="#003049" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="124" y1="172" x2="238" y2="271" stroke="#9AA8B5" stroke-width="1.6" stroke-dasharray="5 4"/>
+<text x="246" y="277" font-size="19" text-anchor="start" font-weight="400" fill="#5B6770">-ma</text>
+<path d="M356 265L368 277M356 277L368 265" stroke="#003049" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="124" y1="172" x2="238" y2="302" stroke="#005CB9" stroke-width="2.2"/>
+<text x="246" y="308" font-size="19" text-anchor="start" font-weight="400" fill="#003049">compound</text>
+<circle cx="362" cy="302" r="6" fill="#FFFFFF" stroke="#005CB9" stroke-width="2.4"/>
+<circle cx="20" cy="317" r="5" fill="#FFFFFF" stroke="#005CB9" stroke-width="2.4"/>
+<text x="32" y="322" font-size="15" text-anchor="start" font-weight="400" fill="#5B6770">fits, next state is dead</text>
+<rect x="440" y="150" width="112" height="44" rx="7" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="496" y="179" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">pilusi</text>
+<rect x="592" y="66" width="178" height="212" rx="7" fill="#FFFFFF" stroke="#003049" stroke-width="1.4"/>
+<text x="681" y="56" font-size="17" text-anchor="middle" font-weight="400" fill="#5B6770">noun rules, listed at load</text>
+<text x="602" y="91" font-size="17" text-anchor="start" font-weight="400" fill="#003049">starts in n</text>
+<text x="760" y="91" font-size="17" text-anchor="end" font-weight="400" fill="#003049">ne-</text>
+<text x="602" y="120.4" font-size="17" text-anchor="start" font-weight="400" fill="#003049">starts in i</text>
+<text x="760" y="120.4" font-size="17" text-anchor="end" font-weight="400" fill="#003049">i-</text>
+<text x="602" y="149.8" font-size="17" text-anchor="start" font-weight="400" fill="#003049">ends in a</text>
+<text x="760" y="149.8" font-size="17" text-anchor="end" font-weight="400" fill="#003049">-ka -ma</text>
+<rect x="594" y="158.2" width="174" height="29" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="602" y="179.2" font-size="17" text-anchor="start" font-weight="600" fill="#003049">ends in i</text>
+<text x="760" y="179.2" font-size="17" text-anchor="end" font-weight="600" fill="#003049">-si</text>
+<text x="602" y="208.6" font-size="17" text-anchor="start" font-weight="400" fill="#003049">ends in u</text>
+<text x="760" y="208.6" font-size="17" text-anchor="end" font-weight="400" fill="#003049">-nu</text>
+<text x="602" y="238" font-size="17" text-anchor="start" font-weight="400" fill="#003049">ends in e</text>
+<text x="760" y="238" font-size="17" text-anchor="end" font-weight="400" fill="#003049">-pe</text>
+<text x="602" y="267.4" font-size="17" text-anchor="start" font-weight="400" fill="#003049">ends in m</text>
+<text x="760" y="267.4" font-size="17" text-anchor="end" font-weight="400" fill="#003049">-lim</text>
+<line x1="552" y1="172" x2="590" y2="172" stroke="#005CB9" stroke-width="2.2" marker-end="url(#a)"/>
+<line x1="770" y1="172" x2="812" y2="172" stroke="#005CB9" stroke-width="2.2" marker-end="url(#a)"/>
+<text x="820" y="178" font-size="19" text-anchor="start" font-weight="600" fill="#003049">-si</text>
+<path d="M864 172L868.8 176.8L876 167.2" fill="none" stroke="#005CB9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M496 194V304H782" fill="none" stroke="#005CB9" stroke-width="2.2" marker-end="url(#a)"/>
+<text x="790" y="310" font-size="18" text-anchor="start" font-weight="400" fill="#003049">compound</text>
+<circle cx="897" cy="304" r="6" fill="#FFFFFF" stroke="#005CB9" stroke-width="2.4"/>
+</svg>

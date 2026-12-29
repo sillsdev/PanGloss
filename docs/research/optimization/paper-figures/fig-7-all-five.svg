@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 912 330" width="912" height="330" role="img" aria-labelledby="t d" font-family="'Source Sans 3','Segoe UI','DejaVu Sans',Arial,sans-serif">
+<title id="t">Work for nemakisakasi as the strategies are added</title>
+<desc id="d">Dot plot on a logarithmic scale: 20,885 comparisons with no strategy; 6,305 with one stand-in, 3.31 times fewer; 1,186 with look ahead added, 5.32 times fewer; 839 with once each, 1.41 times fewer; 442 with settling at load, 1.90 times fewer; 423 with the cheap question first, 1.04 times fewer.</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#005CB9"/></marker></defs>
+<rect width="912" height="330" fill="#FFFFFF"/>
+<text x="12" y="26" font-size="19" text-anchor="start" font-weight="600" fill="#003049">Comparisons for nemakisakasi in the model parser (logarithmic scale)</text>
+<path d="M727 62V107H617.8V152H465.5V197H433.9V242H375.5V287H371.5" fill="none" stroke="#9AA8B5" stroke-width="2"/>
+<text x="228" y="68" font-size="19" text-anchor="end" font-weight="400" fill="#003049">no strategy</text>
+<text x="713" y="68" font-size="20" text-anchor="end" font-weight="600" fill="#003049">20,885</text>
+<circle cx="727" cy="62" r="7" fill="#005CB9"/>
+<text x="228" y="113" font-size="19" text-anchor="end" font-weight="400" fill="#003049">+ one stand-in</text>
+<text x="603.8" y="113" font-size="20" text-anchor="end" font-weight="600" fill="#003049">6,305</text>
+<circle cx="617.8" cy="107" r="7" fill="#005CB9"/>
+<text x="739" y="113" font-size="19" text-anchor="start" font-weight="400" fill="#5B6770">÷ 3.31</text>
+<text x="228" y="158" font-size="19" text-anchor="end" font-weight="400" fill="#003049">+ look ahead</text>
+<text x="451.5" y="158" font-size="20" text-anchor="end" font-weight="600" fill="#003049">1,186</text>
+<circle cx="465.5" cy="152" r="7" fill="#005CB9"/>
+<text x="629.8" y="158" font-size="19" text-anchor="start" font-weight="400" fill="#5B6770">÷ 5.32</text>
+<text x="228" y="203" font-size="19" text-anchor="end" font-weight="400" fill="#003049">+ once each</text>
+<text x="419.9" y="203" font-size="20" text-anchor="end" font-weight="600" fill="#003049">839</text>
+<circle cx="433.9" cy="197" r="7" fill="#005CB9"/>
+<text x="477.5" y="203" font-size="19" text-anchor="start" font-weight="400" fill="#5B6770">÷ 1.41</text>
+<text x="228" y="248" font-size="19" text-anchor="end" font-weight="400" fill="#003049">+ settle at load</text>
+<text x="361.5" y="248" font-size="20" text-anchor="end" font-weight="600" fill="#003049">442</text>
+<circle cx="375.5" cy="242" r="7" fill="#005CB9"/>
+<text x="445.9" y="248" font-size="19" text-anchor="start" font-weight="400" fill="#5B6770">÷ 1.90</text>
+<text x="228" y="293" font-size="19" text-anchor="end" font-weight="400" fill="#003049">+ cheap question first</text>
+<text x="357.5" y="293" font-size="20" text-anchor="end" font-weight="600" fill="#003049">423</text>
+<circle cx="371.5" cy="287" r="7" fill="#005CB9"/>
+<text x="387.5" y="293" font-size="19" text-anchor="start" font-weight="400" fill="#5B6770">÷ 1.04</text>
+<line x1="240" y1="312" x2="760" y2="312" stroke="#003049"/>
+<line x1="240.0" y1="312" x2="240.0" y2="318" stroke="#003049"/>
+<text x="240" y="329" font-size="14" text-anchor="middle" font-weight="400" fill="#5B6770">100</text>
+<line x1="449.9" y1="312" x2="449.9" y2="318" stroke="#003049"/>
+<text x="449.921" y="329" font-size="14" text-anchor="middle" font-weight="400" fill="#5B6770">1,000</text>
+<line x1="659.8" y1="312" x2="659.8" y2="318" stroke="#003049"/>
+<text x="659.842" y="329" font-size="14" text-anchor="middle" font-weight="400" fill="#5B6770">10,000</text>
+</svg>

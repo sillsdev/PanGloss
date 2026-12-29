@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 912 270" width="912" height="270" role="img" aria-labelledby="t d" font-family="'Source Sans 3','Segoe UI','DejaVu Sans',Arial,sans-serif">
+<title id="t">One stand-in: makisaka</title>
+<desc id="d">Before: a t may have stood before each of the two k&#x27;s, so four forms are searched separately. After: one form with two optional t&#x27;s, written in brackets, is searched once.</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#005CB9"/></marker></defs>
+<rect width="912" height="270" fill="#FFFFFF"/>
+<text x="12" y="26" font-size="20" text-anchor="start" font-weight="600" fill="#003049">Before</text>
+<text x="98" y="26" font-size="18" text-anchor="start" font-weight="400" fill="#5B6770">4 forms, 52 states</text>
+<text x="600" y="26" font-size="20" text-anchor="start" font-weight="600" fill="#003049">After</text>
+<text x="672" y="26" font-size="18" text-anchor="start" font-weight="400" fill="#5B6770">1 form, 21 states</text>
+<line x1="576" y1="8" x2="576" y2="262" stroke="#9AA8B5" stroke-width="1"/>
+<rect x="12" y="62" width="126" height="44" rx="7" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="75" y="91" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">makisaka</text>
+<line x1="75" y1="106" x2="75" y2="128" stroke="#005CB9" stroke-width="2.2"/>
+<path d="M75 128L23.0 204H127.0Z" fill="#E1EEF9" stroke="#005CB9" stroke-width="1.8"/>
+<text x="75" y="190" font-size="17" text-anchor="middle" font-weight="400" fill="#003049">search</text>
+<rect x="151" y="62" width="126" height="44" rx="7" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="214" y="91" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">matkisaka</text>
+<line x1="214" y1="106" x2="214" y2="128" stroke="#005CB9" stroke-width="2.2"/>
+<path d="M214 128L162.0 204H266.0Z" fill="#E1EEF9" stroke="#005CB9" stroke-width="1.8"/>
+<text x="214" y="190" font-size="17" text-anchor="middle" font-weight="400" fill="#003049">search</text>
+<rect x="290" y="62" width="126" height="44" rx="7" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="353" y="91" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">makisatka</text>
+<line x1="353" y1="106" x2="353" y2="128" stroke="#005CB9" stroke-width="2.2"/>
+<path d="M353 128L301.0 204H405.0Z" fill="#E1EEF9" stroke="#005CB9" stroke-width="1.8"/>
+<text x="353" y="190" font-size="17" text-anchor="middle" font-weight="400" fill="#003049">search</text>
+<rect x="429" y="62" width="126" height="44" rx="7" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="492" y="91" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">matkisatka</text>
+<line x1="492" y1="106" x2="492" y2="128" stroke="#005CB9" stroke-width="2.2"/>
+<path d="M492 128L440.0 204H544.0Z" fill="#E1EEF9" stroke="#005CB9" stroke-width="1.8"/>
+<text x="492" y="190" font-size="17" text-anchor="middle" font-weight="400" fill="#003049">search</text>
+<text x="290" y="244" font-size="19" text-anchor="middle" font-weight="400" fill="#5B6770">n places give 2ⁿ forms</text>
+<rect x="652" y="62" width="190" height="44" rx="7" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="747" y="91" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">ma(t)kisa(t)ka</text>
+<line x1="747" y1="106" x2="747" y2="128" stroke="#005CB9" stroke-width="2.2"/>
+<path d="M747 128L685.0 204H809.0Z" fill="#E1EEF9" stroke="#005CB9" stroke-width="1.8"/>
+<text x="747" y="190" font-size="17" text-anchor="middle" font-weight="400" fill="#003049">search</text>
+<text x="747" y="244" font-size="19" text-anchor="middle" font-weight="400" fill="#5B6770">n places give n marks</text>
+</svg>

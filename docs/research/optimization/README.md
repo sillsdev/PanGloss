@@ -60,7 +60,6 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 | Idea | Status | Target blowup | Issues | Entry |
 |---|---|---|---|---|
 | compound-rows | landed (#1693) | a compounding rule searching an equal shape again within one word | #1685; sillsdev/machine#653 | [entry](#compound-rows) |
-| affix-edge-refusal | in-progress (measured: instructions -18% on a Turkish grammar of today, -17% on an older one, -8% on ceb, -3% on isl, -1.4% on swh, -0.7% on tam, +0.2% on 20 heavy sme words; readings identical) | every affix rule pays for a whole attempt on a word whose edge it cannot match | #1842 | [entry](#affix-edge-refusal) |
 | affixed-non-head-filter | in-progress | every allowed affix tried on every compound split, twice over, in a grammar that sets a before-compounding option | #934 | [entry](#affixed-non-head-filter) |
 | screen-first-batch | in-progress (#1553, `batch --screen-first`, opt-in; measured: user CPU on 5,000 words down 43% on sme, 18% on tam, 8% on swh; Linux, provisional) | a full parse of words the grammar cannot parse | PanGloss #1553 | [entry](#screen-first-batch) |
 | query-one-pass-marks | idea (the read-out exists, #1437; its cost on real grammars is not measured) | one marked chain per query and word in `screen --query` | PanGloss #739 | [entry](#query-one-pass-marks) |
@@ -437,15 +436,6 @@ Screen changes that landed after the 2026-12-08 pass without a row of their own.
 ### expand-alternatives-memo
 - **Status:** rejected: word clones unchanged at 4,747,013 (machine#584).
 
-### affix-edge-refusal
-- **Status:** in-progress.
-- **Blowup:** each affix rule that cannot match a shape's edge was still attempted: charged, looked up in the shape graph, and given its own copy of the matcher segments. The per-grammar edge index decides few of these once a phonological rule widens edge features or leaves optional segments.
-- **Mechanism:** at rule dispatch, in this order: the edge index, the syntactic gates, then the existing edge predicate on each allomorph, over segments built once for the dispatch set and handed to the attempt. The gates and each edge test run once. Off for tree traces and with `edge_index` off.
-- **Parity:** the predicate, segments and shape are those the attempt itself would use, so a refused rule could produce nothing.
-- **Rejected:** testing the edges before the syntactic gates cost isl +5.5% instructions, since most affix attempts there fail the gates.
-- **Memo/cache?** no; the segments are dropped with the dispatch set.
-- **Next:** the dead-affix step by letters. C# needs no port: `AnalysisAffixProcessRule.Apply` already tests each allomorph's edges before it builds or matches anything.
-
 ### edge-segment-prefilter
 - **Status:** rejected: 0 work steps saved, time only (machine#564). (survey)
 
@@ -632,15 +622,15 @@ Screen changes that landed after the 2026-12-08 pass without a row of their own.
 - **Parity risk:** medium to high overall; per design row. **Memo/cache?** no, except synthesis-prefix-table (yes, owner decision). **Prior art:** machine PR #570, PanGloss #21, machine#601. **Issues:** sillsdev/PanGloss#550 (the first design). **Next step:** slice 1 of recorded-allomorph-replay, then repeat the death census.
 
 ### compound-head-gate
-- **Status:** in-progress (#1812, #1874).
+- **Status:** in-progress (#1812).
 - **Blowup it targets:** a compounding rule's head restriction is checked in synthesis only, so every split with an impossible head is analysed further.
-- **Mechanism:** at load, the trie nodes under which a root with one of the rule's head features lies; per split, one walk of the head shape along the stratum tries, then along the tries of a session's added stems when the grammar's answer is no, charged as work. Beside a head-last rule in the same or an earlier stratum (the rule itself only when it applies more than once), the nodes also admit the roots that fit that rule's left member (part of speech, features, exception features), since a compound's head then starts with them. Off for any grammar, rule or parse where the head could gain the feature otherwise or its root could leave the left edge, and where such a left member is changed, has material before it, is affixed first, or is not restricted at all (the last is a cost choice: every root would be admitted).
+- **Mechanism:** at load, the trie nodes under which a root with one of the rule's head features lies; per split, one walk of the head shape along the stratum tries, then along the tries of a session's added stems when the grammar's answer is no, charged as work. Off for any grammar, rule or parse where the head could gain the feature otherwise or its root could leave the left edge.
 - **Where in PanGloss:** `pg-rules/src/morph/compound_head_gate.rs`, `pg-rules/src/morph/analysis_compound.rs`, `pg-parse/src/morpher/head_gate.rs`. In C#: `AnalysisCompoundingRule`.
-- **Expected gain:** measured with `batch --work-columns` on 18 words of one compounding grammar at the 100 MiB per-word cap: 18 capped without, 1 with. With head-last rules in the grammar (#1874), 18 words at 200M work: 14 capped before, 1 after; 1.47x fewer steps on the 4 that finish on both; 40 ordinary words: 10.5% fewer instructions; 93 words of another grammar of the same language: no change, their cost is not in compounding.
+- **Expected gain:** measured with `batch --work-columns` on 18 words of one compounding grammar at the 100 MiB per-word cap: 18 capped without, 1 with.
 - **Parity risk:** none intended; the dropped split fails the synthesis head gate. Same readings on the conformance fixtures and 500 words of each of three grammars.
 - **Memo/cache?** no (a table built once per parser, at most 512 KiB; 14 KiB on the grammar above).
 - **Prior art:** compound-first-member-search.
-- **Issues:** sillsdev/PanGloss#1812, #1874; sillsdev/machine#743; added stems keep the gate on since sillsdev/PanGloss#1835.
+- **Issues:** sillsdev/PanGloss#1812; sillsdev/machine#743; added stems keep the gate on since sillsdev/PanGloss#1835.
 - **Next step:** the conformance fixture and instruction counts of `land-an-optimization`.
 
 ### compound-first-member-search

@@ -1,0 +1,5 @@
+1662 strings, 223 with a reading, 493 readings; all 32 settings agree
+ShortKey: wrong on 0 
+ReadsOptionalAsPresent: wrong on 101 ('kisa', ['net'], [])
+NoOptionalAtEdge: wrong on 26 ('matmaka', ['stone+TOP+PL', 'stone+stone+PL', 'stone+stone+PL'], ['stone+stone+PL', 'stone+stone+PL'])
+with a second suffix -si, ShortKey: wrong on 2 of 63 ['pilusisi'] ['fish+in+near', 'fish+near+in'] ['fish+in+in', 'fish+in+near']

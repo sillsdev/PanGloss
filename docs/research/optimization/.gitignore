@@ -1,0 +1,4 @@
+# Built from optimization-talk.md by docs/pitch/build.ps1; only the PDF is committed.
+optimization-talk.html
+optimization-talk.pptx
+.*.build.md

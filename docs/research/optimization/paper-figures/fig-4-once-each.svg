@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 912 390" width="912" height="390" role="img" aria-labelledby="t d" font-family="'Source Sans 3','Segoe UI','DejaVu Sans',Arial,sans-serif">
+<title id="t">Once each: nemakisakasi</title>
+<desc id="d">Before: the search is a tree of nineteen visits with six leaves. After: visits to the same state are joined, which gives a graph of nine states; the six paths through it are still the six derivations.</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#005CB9"/></marker></defs>
+<rect width="912" height="390" fill="#FFFFFF"/>
+<text x="12" y="26" font-size="20" text-anchor="start" font-weight="600" fill="#003049">Before</text>
+<text x="98" y="26" font-size="18" text-anchor="start" font-weight="400" fill="#5B6770">19 visits</text>
+<text x="400" y="26" font-size="20" text-anchor="start" font-weight="600" fill="#003049">After</text>
+<text x="472" y="26" font-size="18" text-anchor="start" font-weight="400" fill="#5B6770">9 states, the same 6 paths</text>
+<line x1="380" y1="8" x2="380" y2="382" stroke="#9AA8B5" stroke-width="1"/>
+<line x1="34" y1="282" x2="34" y2="354" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="94" y1="282" x2="94" y2="354" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="64" y1="210" x2="34" y2="282" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="64" y1="210" x2="94" y2="282" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="154" y1="282" x2="154" y2="354" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="154" y1="210" x2="154" y2="282" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="109" y1="138" x2="64" y2="210" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="109" y1="138" x2="154" y2="210" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="214" y1="282" x2="214" y2="354" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="274" y1="282" x2="274" y2="354" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="244" y1="210" x2="214" y2="282" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="244" y1="210" x2="274" y2="282" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="334" y1="282" x2="334" y2="354" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="334" y1="210" x2="334" y2="282" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="289" y1="138" x2="244" y2="210" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="289" y1="138" x2="334" y2="210" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="199" y1="66" x2="109" y2="138" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="199" y1="66" x2="289" y2="138" stroke="#005CB9" stroke-width="2.2"/>
+<circle cx="34" cy="354" r="13" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="34" y="359.5" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">I</text>
+<circle cx="34" cy="282" r="13" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="34" y="287.5" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">G</text>
+<circle cx="94" cy="354" r="13" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="94" y="359.5" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">I</text>
+<circle cx="94" cy="282" r="13" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="94" y="287.5" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">H</text>
+<circle cx="64" cy="210" r="13" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="64" y="215.5" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">D</text>
+<circle cx="154" cy="354" r="13" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="154" y="359.5" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">I</text>
+<circle cx="154" cy="282" r="13" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="154" y="287.5" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">H</text>
+<circle cx="154" cy="210" r="13" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="154" y="215.5" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">E</text>
+<circle cx="109" cy="138" r="13" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="109" y="143.5" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">B</text>
+<circle cx="214" cy="354" r="13" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="214" y="359.5" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">I</text>
+<circle cx="214" cy="282" r="13" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="214" y="287.5" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">G</text>
+<circle cx="274" cy="354" r="13" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="274" y="359.5" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">I</text>
+<circle cx="274" cy="282" r="13" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="274" y="287.5" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">H</text>
+<circle cx="244" cy="210" r="13" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="244" y="215.5" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">D</text>
+<circle cx="334" cy="354" r="13" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="334" y="359.5" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">I</text>
+<circle cx="334" cy="282" r="13" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="334" y="287.5" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">G</text>
+<circle cx="334" cy="210" r="13" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="334" y="215.5" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">F</text>
+<circle cx="289" cy="138" r="13" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="289" y="143.5" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">C</text>
+<circle cx="199" cy="66" r="13" fill="#003049" stroke="#003049" stroke-width="2"/>
+<text x="199" y="71.5" font-size="16" text-anchor="middle" font-weight="400" fill="#FFFFFF">A</text>
+<line x1="652" y1="82" x2="560" y2="122" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="652" y1="82" x2="744" y2="122" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="560" y1="154" x2="652" y2="194" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="560" y1="154" x2="474" y2="194" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="744" y1="154" x2="652" y2="194" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="744" y1="154" x2="830" y2="194" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="652" y1="226" x2="744" y2="266" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="652" y1="226" x2="560" y2="266" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="474" y1="226" x2="560" y2="266" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="830" y1="226" x2="744" y2="266" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="744" y1="298" x2="652" y2="338" stroke="#005CB9" stroke-width="2.2"/>
+<line x1="560" y1="298" x2="652" y2="338" stroke="#005CB9" stroke-width="2.2"/>
+<rect x="561" y="49" width="182" height="34" rx="7" fill="#003049" stroke="#003049" stroke-width="2"/>
+<text x="652" y="71.6" font-size="16" text-anchor="middle" font-weight="400" fill="#FFFFFF">A  nema(t)kisa(t)kasi</text>
+<rect x="474" y="121" width="172" height="34" rx="7" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="560" y="143.6" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">B  ma(t)kisa(t)kasi</text>
+<rect x="658" y="121" width="172" height="34" rx="7" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="744" y="143.6" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">C  nema(t)kisa(t)ka</text>
+<rect x="574" y="193" width="156" height="34" rx="7" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="652" y="215.6" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">D  ma(t)kisa(t)ka</text>
+<rect x="412" y="193" width="124" height="34" rx="7" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="474" y="215.6" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">E  kisa(t)kasi</text>
+<rect x="752" y="193" width="156" height="34" rx="7" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="830" y="215.6" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">F  nema(t)kisa(t)</text>
+<rect x="666" y="265" width="156" height="34" rx="7" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="744" y="287.6" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">G  ma(t)kisa(t)</text>
+<rect x="482" y="265" width="156" height="34" rx="7" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="560" y="287.6" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">H  kisa(t)ka</text>
+<rect x="574" y="337" width="156" height="34" rx="7" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="652" y="359.6" font-size="16" text-anchor="middle" font-weight="400" fill="#003049">I  kisa(t)</text>
+</svg>

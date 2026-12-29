@@ -1,0 +1,349 @@
+Parsing "mat"
+Parse 1
+Morphs: mat
+Gloss:  ?  
+Parse time: 156ms
+
+Parsing "maka"
+Parse 1
+Morphs: ma ka
+Gloss:  ?  ? 
+Parse time: 25ms
+
+Parsing "matka"
+No valid parses.
+Parse time: 11ms
+
+Parsing "makaka"
+No valid parses.
+Parse time: 8ms
+
+Parsing "nematsi"
+Parse 1
+Morphs: ne mat si
+Gloss:  ?  ?   ? 
+Parse 2
+Morphs: ne mat si
+Gloss:  ?  ?   ? 
+Parse time: 12ms
+
+Parsing "matpilu"
+Parse 1
+Morphs: mat pilu
+Gloss:  ?   ?   
+Parse time: 7ms
+
+Parsing "nematpilusi"
+Parse 1
+Morphs: ne mat pilu si
+Gloss:  ?  ?   ?    ? 
+Parse 2
+Morphs: ne mat pilu si
+Gloss:  ?  ?   ?    ? 
+Parse 3
+Morphs: ne mat pilu si
+Gloss:  ?  ?   ?    ? 
+Parse time: 30ms
+
+Parsing "makisa"
+Parse 1
+Morphs: ma kisa
+Gloss:  ?  ?   
+Parse time: 16ms
+
+Parsing "makisaka"
+Parse 1
+Morphs: ma kisa ka
+Gloss:  ?  ?    ? 
+Parse 2
+Morphs: ma kisa ka
+Gloss:  ?  ?    ? 
+Parse time: 14ms
+
+Parsing "nemakisaka"
+Parse 1
+Morphs: ne ma kisa ka
+Gloss:  ?  ?  ?    ? 
+Parse 2
+Morphs: ne ma kisa ka
+Gloss:  ?  ?  ?    ? 
+Parse 3
+Morphs: ne ma kisa ka
+Gloss:  ?  ?  ?    ? 
+Parse time: 37ms
+
+Parsing "nemakisakasi"
+Parse 1
+Morphs: ne ma kisa ka si
+Gloss:  ?  ?  ?    ?  ? 
+Parse 2
+Morphs: ne ma kisa ka si
+Gloss:  ?  ?  ?    ?  ? 
+Parse 3
+Morphs: ne ma kisa ka si
+Gloss:  ?  ?  ?    ?  ? 
+Parse 4
+Morphs: ne ma kisa ka si
+Gloss:  ?  ?  ?    ?  ? 
+Parse 5
+Morphs: ne ma kisa ka si
+Gloss:  ?  ?  ?    ?  ? 
+Parse 6
+Morphs: ne ma kisa ka si
+Gloss:  ?  ?  ?    ?  ? 
+Parse time: 81ms
+
+Parsing "inemakisakasi"
+Parse 1
+Morphs: i ne ma kisa ka si
+Gloss:  ? ?  ?  ?    ?  ? 
+Parse 2
+Morphs: i ne ma kisa ka si
+Gloss:  ? ?  ?  ?    ?  ? 
+Parse 3
+Morphs: i ne ma kisa ka si
+Gloss:  ? ?  ?  ?    ?  ? 
+Parse 4
+Morphs: i ne ma kisa ka si
+Gloss:  ? ?  ?  ?    ?  ? 
+Parse 5
+Morphs: i ne ma kisa ka si
+Gloss:  ? ?  ?  ?    ?  ? 
+Parse 6
+Morphs: i ne ma kisa ka si
+Gloss:  ? ?  ?  ?    ?  ? 
+Parse 7
+Morphs: i ne ma kisa ka si
+Gloss:  ? ?  ?  ?    ?  ? 
+Parse 8
+Morphs: i ne ma kisa ka si
+Gloss:  ? ?  ?  ?    ?  ? 
+Parse 9
+Morphs: i ne ma kisa ka si
+Gloss:  ? ?  ?  ?    ?  ? 
+Parse 10
+Morphs: i ne ma kisa ka si
+Gloss:  ? ?  ?  ?    ?  ? 
+Parse time: 174ms
+
+Parsing "pilusi"
+Parse 1
+Morphs: pilu si
+Gloss:  ?    ? 
+Parse time: 4ms
+
+Parsing "nepilu"
+Parse 1
+Morphs: ne pilu
+Gloss:  ?  ?   
+Parse time: 4ms
+
+Parsing "ipilu"
+Parse 1
+Morphs: i pilu
+Gloss:  ? ?   
+Parse time: 3ms
+
+Parsing "matlim"
+Parse 1
+Morphs: mat lim
+Gloss:  ?   ?  
+Parse time: 3ms
+
+Parsing "lumasika"
+Parse 1
+Morphs: luma si ka
+Gloss:  ?    ?  ? 
+Parse time: 11ms
+
+Parsing "sanekisapesi"
+Parse 1
+Morphs: sane kisa pe si
+Gloss:  ?    ?    ?  ? 
+Parse 2
+Morphs: sane kisa pe si
+Gloss:  ?    ?    ?  ? 
+Parse 3
+Morphs: sane kisa pe si
+Gloss:  ?    ?    ?  ? 
+Parse time: 34ms
+
+Parsing "lumakisanuka"
+Parse 1
+Morphs: luma kisa nu ka
+Gloss:  ?    ?    ?  ? 
+Parse 2
+Morphs: luma kisa nu ka
+Gloss:  ?    ?    ?  ? 
+Parse 3
+Morphs: luma kisa nu ka
+Gloss:  ?    ?    ?  ? 
+Parse time: 72ms
+
+Parsing "sapanamita"
+Parse 1
+Morphs: sa pana mi ta
+Gloss:  ?  ?    ?  ? 
+Parse time: 25ms
+
+Parsing "panata"
+Parse 1
+Morphs: pana ta
+Gloss:  ?    ? 
+Parse time: 5ms
+
+Parsing "panami"
+No valid parses.
+Parse time: 2ms
+
+Parsing "sulitta"
+Parse 1
+Morphs: sulit ta
+Gloss:  ?     ? 
+Parse time: 4ms
+
+Parsing "suliku"
+Parse 1
+Morphs: suli ku
+Gloss:  ?    ? 
+Parse time: 4ms
+
+Parsing "sasuliku"
+Parse 1
+Morphs: sa suli ku
+Gloss:  ?  ?    ? 
+Parse time: 5ms
+
+Parsing "sulitmiku"
+Parse 1
+Morphs: sulit mi ku
+Gloss:  ?     ?  ? 
+Parse time: 7ms
+
+Parsing "sasulitmiku"
+Parse 1
+Morphs: sa sulit mi ku
+Gloss:  ?  ?     ?  ? 
+Parse time: 11ms
+
+Parsing "ketaku"
+Parse 1
+Morphs: keta ku
+Gloss:  ?    ? 
+Parse time: 7ms
+
+Parsing "sasuli"
+No valid parses.
+Parse time: 2ms
+
+Parsing "mipilu"
+No valid parses.
+Parse time: 2ms
+
+Parsing "makasaneka"
+No valid parses.
+Parse time: 21ms
+
+Parsing "kisakanusi"
+Parse 1
+Morphs: kisa ka nu si
+Gloss:  ?    ?  ?  ? 
+Parse time: 34ms
+
+Parsing "nepilusane"
+Parse 1
+Morphs: ne pilu sane
+Gloss:  ?  ?    ?   
+Parse time: 8ms
+
+Parsing "matluma"
+Parse 1
+Morphs: mat luma
+Gloss:  ?   ?   
+Parse time: 6ms
+
+Parsing "tikakisaka"
+Parse 1
+Morphs: tika kisa ka
+Gloss:  ?    ?    ? 
+Parse 2
+Morphs: tika kisa ka
+Gloss:  ?    ?    ? 
+Parse time: 20ms
+
+Parsing "nekaka"
+No valid parses.
+Parse time: 16ms
+
+Parsing "itikamasi"
+Parse 1
+Morphs: i tika ma si
+Gloss:  ? ?    ?  ? 
+Parse 2
+Morphs: i tika ma si
+Gloss:  ? ?    ?  ? 
+Parse 3
+Morphs: i tika ma si
+Gloss:  ? ?    ?  ? 
+Parse time: 32ms
+
+Parsing "lumama"
+Parse 1
+Morphs: luma ma
+Gloss:  ?    ? 
+Parse time: 4ms
+
+Parsing "nesanepilukasi"
+Parse 1
+Morphs: ne sane pilu ka si
+Gloss:  ?  ?    ?    ?  ? 
+Parse 2
+Morphs: ne sane pilu ka si
+Gloss:  ?  ?    ?    ?  ? 
+Parse 3
+Morphs: ne sane pilu ka si
+Gloss:  ?  ?    ?    ?  ? 
+Parse 4
+Morphs: ne sane pilu ka si
+Gloss:  ?  ?    ?    ?  ? 
+Parse 5
+Morphs: ne sane pilu ka si
+Gloss:  ?  ?    ?    ?  ? 
+Parse 6
+Morphs: ne sane pilu ka si
+Gloss:  ?  ?    ?    ?  ? 
+Parse time: 78ms
+
+Parsing "inematpilusika"
+Parse 1
+Morphs: i ne mat pilu si ka
+Gloss:  ? ?  ?   ?    ?  ? 
+Parse 2
+Morphs: i ne mat pilu si ka
+Gloss:  ? ?  ?   ?    ?  ? 
+Parse 3
+Morphs: i ne mat pilu si ka
+Gloss:  ? ?  ?   ?    ?  ? 
+Parse 4
+Morphs: i ne mat pilu si ka
+Gloss:  ? ?  ?   ?    ?  ? 
+Parse 5
+Morphs: i ne mat pilu si ka
+Gloss:  ? ?  ?   ?    ?  ? 
+Parse 6
+Morphs: i ne mat pilu si ka
+Gloss:  ? ?  ?   ?    ?  ? 
+Parse 7
+Morphs: i ne mat pilu si ka
+Gloss:  ? ?  ?   ?    ?  ? 
+Parse 8
+Morphs: i ne mat pilu si ka
+Gloss:  ? ?  ?   ?    ?  ? 
+Parse 9
+Morphs: i ne mat pilu si ka
+Gloss:  ? ?  ?   ?    ?  ? 
+Parse 10
+Morphs: i ne mat pilu si ka
+Gloss:  ? ?  ?   ?    ?  ? 
+Parse time: 159ms
+

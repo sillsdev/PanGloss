@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+  <Language>
+    <Name>PaperExample</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="N"><Name>noun</Name></PartOfSpeech>
+      <PartOfSpeech id="V"><Name>verb</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <CharacterDefinitionTable id="table">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="c_a"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c_e"><Representations><Representation>e</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c_i"><Representations><Representation>i</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c_u"><Representations><Representation>u</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c_k"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c_s"><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c_t"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c_p"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c_n"><Representations><Representation>n</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c_l"><Representations><Representation>l</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c_m"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses><FeatureNaturalClass id="any"><Name>any</Name></FeatureNaturalClass></NaturalClasses>
+    <PhonologicalRuleDefinitions>
+      <PhonologicalRule id="p_del">
+        <Name>t is lost before k</Name>
+        <PhoneticInput><PhoneticSequence><Segment segment="c_t" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules><PhonologicalSubrule>
+          <PhoneticOutput />
+          <Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="c_k" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment>
+        </PhonologicalSubrule></PhonologicalSubrules>
+      </PhonologicalRule>
+    </PhonologicalRuleDefinitions>
+    <Strata>
+      <Stratum characterDefinitionTable="table" morphologicalRuleOrder="unordered" morphologicalRules="r_ne r_i r_ka r_si r_nu r_pe r_lim r_ma r_cmp" phonologicalRules="p_del">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="r_ne" requiredPartsOfSpeech="N" outputPartOfSpeech="N">
+            <Name>ne-</Name>
+            <MorphologicalSubrules><MorphologicalSubrule id="s_ne">
+              <MorphologicalInput><PhoneticSequence id="st_ne"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><InsertSegments><PhoneticShape>ne</PhoneticShape></InsertSegments><CopyFromInput index="st_ne" /></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+            <MorphemeId>my</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="r_i" requiredPartsOfSpeech="N" outputPartOfSpeech="N">
+            <Name>i-</Name>
+            <MorphologicalSubrules><MorphologicalSubrule id="s_i">
+              <MorphologicalInput><PhoneticSequence id="st_i"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><InsertSegments><PhoneticShape>i</PhoneticShape></InsertSegments><CopyFromInput index="st_i" /></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+            <MorphemeId>this</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="r_ka" requiredPartsOfSpeech="N" outputPartOfSpeech="N">
+            <Name>-ka</Name>
+            <MorphologicalSubrules><MorphologicalSubrule id="s_ka">
+              <MorphologicalInput><PhoneticSequence id="st_ka"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="st_ka" /><InsertSegments><PhoneticShape>ka</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+            <MorphemeId>PL</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="r_si" requiredPartsOfSpeech="N" outputPartOfSpeech="N">
+            <Name>-si</Name>
+            <MorphologicalSubrules><MorphologicalSubrule id="s_si">
+              <MorphologicalInput><PhoneticSequence id="st_si"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="st_si" /><InsertSegments><PhoneticShape>si</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+            <MorphemeId>in</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="r_nu" requiredPartsOfSpeech="N" outputPartOfSpeech="N">
+            <Name>-nu</Name>
+            <MorphologicalSubrules><MorphologicalSubrule id="s_nu">
+              <MorphologicalInput><PhoneticSequence id="st_nu"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="st_nu" /><InsertSegments><PhoneticShape>nu</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+            <MorphemeId>DIM</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="r_pe" requiredPartsOfSpeech="N" outputPartOfSpeech="N">
+            <Name>-pe</Name>
+            <MorphologicalSubrules><MorphologicalSubrule id="s_pe">
+              <MorphologicalInput><PhoneticSequence id="st_pe"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="st_pe" /><InsertSegments><PhoneticShape>pe</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+            <MorphemeId>with</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="r_lim" requiredPartsOfSpeech="N" outputPartOfSpeech="N">
+            <Name>-lim</Name>
+            <MorphologicalSubrules><MorphologicalSubrule id="s_lim">
+              <MorphologicalInput><PhoneticSequence id="st_lim"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="st_lim" /><InsertSegments><PhoneticShape>lim</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+            <MorphemeId>big</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="r_ma" requiredPartsOfSpeech="N" outputPartOfSpeech="N">
+            <Name>-ma</Name>
+            <MorphologicalSubrules><MorphologicalSubrule id="s_ma">
+              <MorphologicalInput><PhoneticSequence id="st_ma"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="st_ma" /><InsertSegments><PhoneticShape>ma</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+            <MorphemeId>TOP</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="r_sa" requiredPartsOfSpeech="V" outputPartOfSpeech="V">
+            <Name>sa-</Name>
+            <MorphologicalSubrules><MorphologicalSubrule id="s_sa">
+              <MorphologicalInput><PhoneticSequence id="st_sa"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><InsertSegments><PhoneticShape>sa</PhoneticShape></InsertSegments><CopyFromInput index="st_sa" /></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+            <MorphemeId>NEG</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="r_mi" requiredPartsOfSpeech="V" outputPartOfSpeech="V">
+            <Name>-mi</Name>
+            <MorphologicalSubrules><MorphologicalSubrule id="s_mi">
+              <MorphologicalInput><PhoneticSequence id="st_mi"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="st_mi" /><InsertSegments><PhoneticShape>mi</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+            <MorphemeId>us</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="r_ta" requiredPartsOfSpeech="V" outputPartOfSpeech="V">
+            <Name>-ta</Name>
+            <MorphologicalSubrules><MorphologicalSubrule id="s_ta">
+              <MorphologicalInput><PhoneticSequence id="st_ta"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="st_ta" /><InsertSegments><PhoneticShape>ta</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+            <MorphemeId>PST</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="r_ku" requiredPartsOfSpeech="V" outputPartOfSpeech="V">
+            <Name>-ku</Name>
+            <MorphologicalSubrules><MorphologicalSubrule id="s_ku">
+              <MorphologicalInput><PhoneticSequence id="st_ku"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="st_ku" /><InsertSegments><PhoneticShape>ku</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+            <MorphemeId>FUT</MorphemeId>
+          </MorphologicalRule>
+          <CompoundingRule id="r_cmp" headPartsOfSpeech="N" nonHeadPartsOfSpeech="N" outputPartOfSpeech="N">
+            <Name>compound</Name>
+            <CompoundingSubrules><CompoundingSubrule>
+              <HeadMorphologicalInput><PhoneticSequence id="head"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+              <NonHeadMorphologicalInput><PhoneticSequence id="nonhead"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="nonhead" /><CopyFromInput index="head" /></MorphologicalOutput>
+            </CompoundingSubrule></CompoundingSubrules>
+          </CompoundingRule>
+        </MorphologicalRuleDefinitions>
+        <AffixTemplates>
+          <AffixTemplate requiredPartsOfSpeech="V">
+            <Name>verb</Name>
+            <Slot optional="true" morphologicalRules="r_mi"><Name>object</Name></Slot>
+            <Slot morphologicalRules="r_ta r_ku"><Name>tense</Name></Slot>
+            <Slot optional="true" morphologicalRules="r_sa"><Name>negation</Name></Slot>
+          </AffixTemplate>
+        </AffixTemplates>
+        <LexicalEntries>
+          <LexicalEntry id="e_mat" partOfSpeech="N">
+            <Allomorphs><Allomorph id="a_mat"><PhoneticShape>mat</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>stone</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="e_pilu" partOfSpeech="N">
+            <Allomorphs><Allomorph id="a_pilu"><PhoneticShape>pilu</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>fish</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="e_sane" partOfSpeech="N">
+            <Allomorphs><Allomorph id="a_sane"><PhoneticShape>sane</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>river</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="e_tika" partOfSpeech="N">
+            <Allomorphs><Allomorph id="a_tika"><PhoneticShape>tika</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>bird</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="e_luma" partOfSpeech="N">
+            <Allomorphs><Allomorph id="a_luma"><PhoneticShape>luma</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>fire</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="e_kisa" partOfSpeech="N">
+            <Allomorphs><Allomorph id="a_kisa"><PhoneticShape>kisa</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>net</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="e_pana" partOfSpeech="V">
+            <Allomorphs><Allomorph id="a_pana"><PhoneticShape>pana</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>carry</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="e_sulit" partOfSpeech="V">
+            <Allomorphs><Allomorph id="a_sulit"><PhoneticShape>sulit</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>sing</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="e_keta" partOfSpeech="V">
+            <Allomorphs><Allomorph id="a_keta"><PhoneticShape>keta</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>break</MorphemeId>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>

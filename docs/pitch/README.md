@@ -15,6 +15,13 @@ The committed PDF is `dist/PanGloss-in-Brief.pdf`; HTML and PPTX stay ignored. T
 `npx` and needs Node.js plus Chrome, Edge or Chromium. On Linux set `CHROME_PATH`, or install a headless Chrome under
 `~/.cache/pangloss-pitch` (Motif's `docs/pitch/README.md` shows how).
 
+`-Source` takes the path of another deck, from this folder. It is built with the same theme, and its output goes beside
+it. The slides of the [optimization paper](../research/optimization/optimization-paper.md) are built this way:
+
+```powershell
+./build.ps1 -Format pdf -Source ../research/optimization/optimization-talk.md
+```
+
 `build.ps1` reads two facts at build time and puts them in the deck: the newest `v*` release tag
 (`{{VERSION}}`) and the number of entries in `docs/divergences` (`{{DIVERGENCES}}`).
 

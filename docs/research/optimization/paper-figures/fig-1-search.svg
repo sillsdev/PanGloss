@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 912 330" width="912" height="330" role="img" aria-labelledby="t d" font-family="'Source Sans 3','Segoe UI','DejaVu Sans',Arial,sans-serif">
+<title id="t">The search for makisa</title>
+<desc id="d">From the state ma(t)kisa nine rules are tried. Only the compound rule fits; it splits off the root mat and leads to the state kisa, which is a root. Synthesis runs the rules forwards and gets makisa again. The four factors are marked: D states, m paths per state, r rules per state, c work per try.</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#005CB9"/></marker></defs>
+<rect width="912" height="330" fill="#FFFFFF"/>
+<rect x="12" y="118" width="120" height="46" rx="7" fill="#003049" stroke="#003049" stroke-width="2"/>
+<text x="72" y="148" font-size="20" text-anchor="middle" font-weight="400" fill="#FFFFFF">makisa</text>
+<text x="72" y="104" font-size="17" text-anchor="middle" font-weight="400" fill="#5B6770">word</text>
+<line x1="132" y1="141" x2="192" y2="141" stroke="#005CB9" stroke-width="2.2" marker-end="url(#a)"/>
+<rect x="196" y="118" width="140" height="46" rx="7" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="266" y="148" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">ma(t)kisa</text>
+<text x="266" y="104" font-size="17" text-anchor="middle" font-weight="400" fill="#5B6770">state</text>
+<line x1="338" y1="141" x2="420" y2="35" stroke="#9AA8B5" stroke-width="1.6" stroke-dasharray="5 4"/>
+<text x="428" y="40" font-size="18" text-anchor="start" font-weight="400" fill="#5B6770">ne-</text>
+<path d="M475 29L485 39M475 39L485 29" stroke="#003049" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="338" y1="141" x2="420" y2="60" stroke="#9AA8B5" stroke-width="1.6" stroke-dasharray="5 4"/>
+<text x="428" y="65" font-size="18" text-anchor="start" font-weight="400" fill="#5B6770">i-</text>
+<path d="M475 54L485 64M475 64L485 54" stroke="#003049" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="338" y1="141" x2="420" y2="85" stroke="#9AA8B5" stroke-width="1.6" stroke-dasharray="5 4"/>
+<text x="428" y="90" font-size="18" text-anchor="start" font-weight="400" fill="#5B6770">-ka</text>
+<path d="M475 79L485 89M475 89L485 79" stroke="#003049" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="338" y1="141" x2="420" y2="110" stroke="#9AA8B5" stroke-width="1.6" stroke-dasharray="5 4"/>
+<text x="428" y="115" font-size="18" text-anchor="start" font-weight="400" fill="#5B6770">-si</text>
+<path d="M475 104L485 114M475 114L485 104" stroke="#003049" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="338" y1="141" x2="420" y2="139" stroke="#9AA8B5" stroke-width="1.6" stroke-dasharray="5 4"/>
+<text x="428" y="144" font-size="18" text-anchor="start" font-weight="400" fill="#5B6770">-nu</text>
+<path d="M475 133L485 143M475 143L485 133" stroke="#003049" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="338" y1="141" x2="420" y2="164" stroke="#9AA8B5" stroke-width="1.6" stroke-dasharray="5 4"/>
+<text x="428" y="169" font-size="18" text-anchor="start" font-weight="400" fill="#5B6770">-pe</text>
+<path d="M475 158L485 168M475 168L485 158" stroke="#003049" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="338" y1="141" x2="420" y2="189" stroke="#9AA8B5" stroke-width="1.6" stroke-dasharray="5 4"/>
+<text x="428" y="194" font-size="18" text-anchor="start" font-weight="400" fill="#5B6770">-lim</text>
+<path d="M475 183L485 193M475 193L485 183" stroke="#003049" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="338" y1="141" x2="420" y2="214" stroke="#9AA8B5" stroke-width="1.6" stroke-dasharray="5 4"/>
+<text x="428" y="219" font-size="18" text-anchor="start" font-weight="400" fill="#5B6770">-ma</text>
+<path d="M475 208L485 218M475 218L485 208" stroke="#003049" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="338" y1="146" x2="422" y2="258" stroke="#005CB9" stroke-width="2.2"/>
+<text x="428" y="268" font-size="18" text-anchor="start" font-weight="600" fill="#003049">compound</text>
+<path d="M539 262L544.6 267.6L553 256.4" fill="none" stroke="#005CB9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="562" y1="256" x2="612" y2="204" stroke="#005CB9" stroke-width="2.2" marker-end="url(#a)"/>
+<rect x="616" y="170" width="108" height="46" rx="7" fill="#E1EEF9" stroke="#005CB9" stroke-width="2"/>
+<text x="670" y="200" font-size="20" text-anchor="middle" font-weight="400" fill="#003049">kisa</text>
+<text x="670" y="156" font-size="17" text-anchor="middle" font-weight="400" fill="#5B6770">state</text>
+<text x="670" y="240" font-size="17" text-anchor="middle" font-weight="400" fill="#5B6770">with mat split off</text>
+<line x1="724" y1="193" x2="776" y2="193" stroke="#005CB9" stroke-width="2.2" marker-end="url(#a)"/>
+<rect x="780" y="170" width="120" height="46" rx="7" fill="#FFFFFF" stroke="#003049" stroke-width="1.4"/>
+<text x="840" y="199.65" font-size="19" text-anchor="middle" font-weight="400" fill="#003049">mat + kisa</text>
+<text x="840" y="156" font-size="17" text-anchor="middle" font-weight="400" fill="#5B6770">both are roots</text>
+<path d="M840 216V310H72V168" fill="none" stroke="#005CB9" stroke-width="2.2" marker-end="url(#a)"/>
+<rect x="216" y="296" width="468" height="28" fill="#FFFFFF"/>
+<text x="450" y="316" font-size="17" text-anchor="middle" font-weight="400" fill="#003049">synthesis: run the rules forwards, get makisa again</text>
+<text x="566" y="34" font-size="20" text-anchor="start" font-weight="700" fill="#005CB9">D</text>
+<text x="596" y="34" font-size="18" text-anchor="start" font-weight="400" fill="#003049">different states</text>
+<text x="566" y="60" font-size="20" text-anchor="start" font-weight="700" fill="#005CB9">m</text>
+<text x="596" y="60" font-size="18" text-anchor="start" font-weight="400" fill="#003049">paths that reach each of them</text>
+<text x="566" y="86" font-size="20" text-anchor="start" font-weight="700" fill="#005CB9">r</text>
+<text x="596" y="86" font-size="18" text-anchor="start" font-weight="400" fill="#003049">rules tried in one state</text>
+<text x="566" y="112" font-size="20" text-anchor="start" font-weight="700" fill="#005CB9">c</text>
+<text x="596" y="112" font-size="18" text-anchor="start" font-weight="400" fill="#003049">work for one try</text>
+</svg>
