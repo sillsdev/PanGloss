@@ -5,9 +5,11 @@ name: Cache warm
 # the Rust CI jobs build, on main, under the same rust-cache `shared-key`s, so every later run restores
 # a cache that matches Cargo.lock and the toolchain instead of recompiling 60-90 dependencies.
 #
-# The same run also saves two sccache directories (workspace crates, keyed by content): the pg-cli build for
-# conformance (`sccache-conformance`, Linux) and the Windows dev build (`windows-release`), pruning the older ones so they cannot crowd the rust-cache entries out of the
-# repository's 10 GB cache budget, plus the pinned CLDR keyboard XML files (`cldr-keyboards`). It runs when the dependency inputs change on main, daily (an entry unused for 7 days is evicted), and on demand.
+# The same run also saves three sccache directories (workspace crates, keyed by content): the Linux workspace test
+# and conformance builds (`test`), the Linux wasm32 builds (`wasm`), and the Windows dev build (`windows-release`),
+# pruning the older ones so they cannot crowd the rust-cache entries out of the repository's 10 GB cache budget, plus
+# binaryen (`wasm-opt`) and the pinned CLDR keyboard XML files (`cldr-keyboards`). It runs when the dependency inputs
+# change on main, daily (an entry unused for 7 days is evicted), and on demand.
 # Keep each job's build commands equal to the matching Rust CI job's; the shared-key names are the contract.
 on:
   push:
@@ -59,33 +61,12 @@ jobs:
           shared-key: gate-lint
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: clippy (as the lint job runs it)
-        run: cargo clippy --workspace --all-targets --features pg-cli/examples,pg-foma/examples --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --features pg-cli/examples,pg-foma/examples,pg-conformance-fixtures/conformance-adapter --locked -- -D warnings
 
   test:
     name: warm build + test cache
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: true
-      - uses: ./.github/actions/rust-toolchain
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-          shared-key: gate-test
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
-        with:
-          tool: nextest@0.9.152
-      - name: build the test binaries (as build + test lists and runs them)
-        run: cargo nextest run --no-run --locked --workspace
-  sccache-conformance:
-    # One of the two sccache writers (the other is windows-release): the test job's conformance build of pg-cli is the only Linux
-    # build that sccache speeds up (the test build is test-harness and bin compiles, which it cannot cache).
-    name: warm conformance sccache
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
     permissions:
       contents: read
       # gh cache delete, to drop the entries older than this run's.
@@ -99,13 +80,20 @@ jobs:
         with:
           workspaces: rust
           shared-key: gate-test
-          save-if: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: sccache (workspace crates)
         id: sccache
         uses: ./.github/actions/sccache
         with:
           key: linux
-      - name: compile the conformance binary (as the test job does for conformance)
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
+        with:
+          tool: nextest@0.9.152
+      - name: build the test binaries (as build + test lists and runs them)
+        run: cargo nextest run --no-run --locked --workspace
+      # Conformance builds pg-cli with default features (different from the test-unified pg-parse features above);
+      # both share the content-addressed Linux sccache directory.
+      - name: compile the conformance binary (as the conformance job does)
         run: cargo build -p pg-cli --locked
       - name: sccache stats
         if: ${{ !cancelled() }}
@@ -132,6 +120,77 @@ jobs:
             while IFS= read -r key; do
               if [[ "$key" != "$KEEP" ]]; then gh cache delete -R "${{ github.repository }}" "$key"; fi
             done
+
+  wasm:
+    name: warm wasm cache
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # gh cache delete, to drop the entries older than this run's.
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          shared-key: gate-wasm
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: sccache (workspace crates)
+        id: sccache
+        uses: ./.github/actions/sccache
+        with:
+          key: wasm
+      - name: pg-foma builds for wasm32
+        run: cargo check -p pg-foma --target wasm32-unknown-unknown --locked
+      - name: pg-wasm release build for wasm32
+        run: cargo build --release --locked -p pg-wasm --target wasm32-unknown-unknown
+      - name: pg-cascade builds for wasm32
+        run: cargo check -p pg-cascade --target wasm32-unknown-unknown --locked
+      - name: sccache stats
+        if: ${{ !cancelled() }}
+        shell: bash
+        continue-on-error: true
+        run: sccache --show-stats || true
+      - name: Save the sccache directory
+        if: ${{ github.ref == 'refs/heads/main' && success() && steps.sccache.outputs.active == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ steps.sccache.outputs.cache-key }}
+      - name: Keep only the newest sccache entry
+        if: ${{ github.ref == 'refs/heads/main' && success() && steps.sccache.outputs.active == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: ${{ steps.sccache.outputs.cache-key }}
+        run: |
+          set -euo pipefail
+          gh cache list -R "${{ github.repository }}" --key sccache-wasm-Linux- --limit 100 --json key --jq '.[].key' |
+            while IFS= read -r key; do
+              if [[ "$key" != "$KEEP" ]]; then gh cache delete -R "${{ github.repository }}" "$key"; fi
+            done
+      - name: Restore existing binaryen cache
+        id: binaryen-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/binaryen
+          key: binaryen-132.0.0-${{ runner.os }}-${{ runner.arch }}
+      - name: Install binaryen (wasm-opt)
+        if: ${{ steps.binaryen-cache.outputs.cache-hit != 'true' }}
+        run: npm install --prefix "$RUNNER_TEMP/binaryen" binaryen@132.0.0
+      - name: Save the binaryen cache
+        if: ${{ github.ref == 'refs/heads/main' && success() && steps.binaryen-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/binaryen
+          key: binaryen-132.0.0-${{ runner.os }}-${{ runner.arch }}
 
   windows:
     name: warm Windows cache
@@ -169,7 +228,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-          shared-key: gate-windows-test-opt
+          shared-key: gate-windows-dev
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: sccache (workspace crates)
         id: sccache
