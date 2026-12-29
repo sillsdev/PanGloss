@@ -12,3 +12,5 @@ mod fixture_pins_never_self_skip;
 mod ignored_tests_name_a_runner;
 #[path = "../skills_never_instruct_bare_cargo.rs"]
 mod skills_never_instruct_bare_cargo;
+#[path = "../star_readers.rs"]
+mod star_readers;

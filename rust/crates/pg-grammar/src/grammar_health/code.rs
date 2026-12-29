@@ -23,6 +23,7 @@ pub enum GrammarHealthCode {
     StoredAnalysisExtraReading,
     ShadowedAlternate,
     LooseDeletion,
+    DeletionTailFilter,
     FstPatternRootShape,
     FstCircumfixNoRoute,
     FstReduplicationNoRoute,
@@ -47,6 +48,7 @@ impl GrammarHealthCode {
         Self::StoredAnalysisExtraReading,
         Self::ShadowedAlternate,
         Self::LooseDeletion,
+        Self::DeletionTailFilter,
         Self::FstPatternRootShape,
         Self::FstCircumfixNoRoute,
         Self::FstReduplicationNoRoute,
@@ -72,6 +74,7 @@ impl GrammarHealthCode {
             Self::StoredAnalysisExtraReading => "grammar.stored-analysis.extra-reading",
             Self::ShadowedAlternate => "grammar.allomorph.shadowed",
             Self::LooseDeletion => "grammar.rule.loose-deletion",
+            Self::DeletionTailFilter => "grammar.rule.deletion-tail-filter",
             Self::FstPatternRootShape => "fst.pattern-root-shape",
             Self::FstCircumfixNoRoute => "fst.circumfix-no-route",
             Self::FstReduplicationNoRoute => "fst.reduplication-no-route",
@@ -97,7 +100,7 @@ impl GrammarHealthCode {
             Self::DuplicateFeatureBundle | Self::ProvisionalPhonemeFeatures
             | Self::StoredAnalysisNoLongerParses | Self::StoredAnalysisIncomplete
             | Self::StoredAnalysisBudgetReached | Self::StoredAnalysisExtraReading
-            | Self::ShadowedAlternate | Self::LooseDeletion
+            | Self::ShadowedAlternate | Self::LooseDeletion | Self::DeletionTailFilter
             | Self::ImportWarning(_) => None,
         }
     }
@@ -222,6 +225,12 @@ fn check_diagnostic_metadata(code: &GrammarHealthCode) -> Option<CheckDiagnostic
             "In Grammar > Phonological Rules, open the named rule. If it should delete only the second half of a geminate, write one right-hand side per segment (for example k \u{2192} \u{2205} / k __), or give the segments phonological features and bind the input and its neighbour with the same variable. If the wide deletion is intended, narrow the input class or the environment.",
             vec![place("PhonologicalRuleEdit", "Environment")], PARSER_HELP,
         ),
+        GrammarHealthCode::DeletionTailFilter => (
+            "Deletion filter", Info,
+            "When PanGloss analyses a word it must undo every deletion rule. For a rule that deletes a segment found only in suffixes, it can restore the segment only where the rest of the word can follow it, which saves work. It does this only for a grammar without phonological features, where every phonological rule changes one segment, joins several segments into one, or inserts one segment at every place at once, and every affix and compound leaves its base in one unchanged piece. The description says which rules this applies to, or what stops it. If one rule alone keeps the whole grammar out, the description names it; if several do, or the grammar has features, nothing is reported. A single deletion is left out when a root or prefix holds the segment, when the rule takes several segments at once, or when its test would be too large. A supplied root holding such a segment switches the filter off for that session. Where the filter acts, the restored segments of one gap are also held together as one set of sounds.",
+            "No FieldWorks correction is needed. The filter is meant to change no reading; if a word parses only with it off, report the grammar and the word. Change the grammar only if the description of a rule shows that it does not do what you meant.",
+            vec![], PARSER_HELP,
+        ),
         GrammarHealthCode::FstPatternRootShape => (
             "Pattern root has no FST route", Warning,
             "The lexical pattern root is retained in the Grammar but its complete spelling set has no supported FST route.",
@@ -327,6 +336,7 @@ impl<'de> serde::Deserialize<'de> for GrammarHealthCode {
             "grammar.stored-analysis.extra-reading" => Self::StoredAnalysisExtraReading,
             "grammar.allomorph.shadowed" => Self::ShadowedAlternate,
             "grammar.rule.loose-deletion" => Self::LooseDeletion,
+            "grammar.rule.deletion-tail-filter" => Self::DeletionTailFilter,
             "fst.pattern-root-shape" => Self::FstPatternRootShape,
             "fst.circumfix-no-route" => Self::FstCircumfixNoRoute,
             "fst.reduplication-no-route" => Self::FstReduplicationNoRoute,

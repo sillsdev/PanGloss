@@ -69,12 +69,18 @@ mod csharp_port_metathesis;
 mod csharp_port_morpher;
 #[path = "../csharp_port_rewrite.rs"]
 mod csharp_port_rewrite;
+#[path = "../deletion_filter_generated.rs"]
+pub(crate) mod deletion_filter_generated;
 #[path = "../deletion_review_cases.rs"]
 mod deletion_review_cases;
 #[path = "../deletion_star_only_stem.rs"]
 mod deletion_star_only_stem;
 #[path = "../deletion_star_reread.rs"]
 mod deletion_star_reread;
+#[path = "../deletion_star_sets.rs"]
+mod deletion_star_sets;
+#[path = "../deletion_tails.rs"]
+mod deletion_tails;
 #[path = "../deletion_unapplication_pruning.rs"]
 mod deletion_unapplication_pruning;
 #[path = "../disjunctive_recheck_gate.rs"]

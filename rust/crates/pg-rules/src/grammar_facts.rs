@@ -301,6 +301,7 @@ pub struct GrammarFacts {
     rule_affix_ranges: Vec<(usize, usize)>,
     rule_requires_right_seg: Vec<bool>,
     strata: Vec<StratumFacts>,
+    same_stratum_table: bool,
     mpr: MprFacts,
     mutable_syn_paths: MutableSynPaths,
 }
@@ -403,6 +404,7 @@ impl GrammarFacts {
             rule_affix_ranges,
             rule_requires_right_seg,
             strata,
+            same_stratum_table: same_table_so_far,
             mpr,
             mutable_syn_paths,
         }
@@ -436,6 +438,12 @@ impl GrammarFacts {
     #[inline]
     pub(crate) fn mutable_syn_paths(&self) -> &MutableSynPaths {
         &self.mutable_syn_paths
+    }
+
+    /// Whether all strata in the grammar share one character table.
+    #[inline]
+    pub(crate) fn same_stratum_table(&self) -> bool {
+        self.same_stratum_table
     }
 
     /// The shared table of `stratum` and all earlier strata when no earlier stratum has phonology.

@@ -82,6 +82,10 @@ pub struct Morpher {
     required_root_gate_enabled: bool,
     /// `EngineSwitches::compound_rows`.
     compound_rows: bool,
+    /// The switch `EngineSwitches::deletion_tails`; see [`deletion_tails_hold`](Self::deletion_tails_hold).
+    deletion_tails: bool,
+    /// No root of the overlay breaks what the rule cache took from the grammar about where a deleted segment can stand.
+    overlay_keeps_tails: bool,
     /// Machine `Morpher.RemoveRedundantDeletionUnapplications`; on by default, as in Machine's constructors.
     remove_redundant_deletion_unapplications: bool,
     /// C# `Morpher.RequiredSlotLookahead`; on by default, as in C#. `HC_RSL=off|shadow|on` overrides it for diagnostics.
@@ -165,6 +169,8 @@ impl Morpher {
             max_stem_count: g.max_stem_count,
             prune_disagreeing_copies: true,
             compound_rows: true,
+            deletion_tails: true,
+            overlay_keeps_tails: true,
             remove_redundant_deletion_unapplications: true,
             required_slot_lookahead: match std::env::var("HC_RSL").as_deref() {
                 Ok("off") => RequiredSlotLookahead::Off,
@@ -241,7 +247,7 @@ impl Morpher {
             Arc::clone(&base.cache),
             Some(Arc::clone(&base.root_annotations)),
         );
-        morpher.overlay = Some(overlay);
+        morpher.set_overlay(overlay);
         morpher
     }
 
@@ -256,8 +262,27 @@ impl Morpher {
         overlay: Arc<SuppliedRootOverlay>,
     ) -> Self {
         let mut morpher = Self::new(g, work_cap);
-        morpher.overlay = Some(overlay);
+        morpher.set_overlay(overlay);
         morpher
+    }
+
+    fn set_overlay(&mut self, overlay: Arc<SuppliedRootOverlay>) {
+        self.overlay_keeps_tails = overlay
+            .segments()
+            .is_some_and(|held| self.cache.deletion_tails_admit(&held));
+        self.overlay = Some(overlay);
+    }
+
+    /// What the deletion-tail filter does for this grammar, as built; a supplied root can still switch it off for this morpher.
+    pub fn deletion_tail_report(&self) -> &pg_rules::cache::DeletionTailReport {
+        self.cache.deletion_tail_report()
+    }
+
+    /// Whether undoing a deletion may rely on the grammar's own roots and affixes for where the segment can stand. The filter works on the stars that leaving out redundant undoings gives, so it needs that switch too.
+    pub(crate) fn deletion_tails_hold(&self) -> bool {
+        self.deletion_tails
+            && self.overlay_keeps_tails
+            && self.remove_redundant_deletion_unapplications
     }
 
     /// Whether a guessing parse has anything to guess from: an authored lexical pattern or a request's wildcard roots.
