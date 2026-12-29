@@ -1,19 +1,16 @@
 //! The required-slot look-ahead as the analyzer applies it (see `crate::required_slots`).
 
 use super::*;
-use crate::required_slots::{self, SlotWalk};
+use crate::required_slots::{self, LookaheadScratch, SlotWalk};
 use crate::stratum::slot_trie::SlotTrieNode;
-use pg_fst::Segment;
 
 impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
-    pub(super) fn slot_material(&self, tid: TemplateId) -> &RequiredSlotMaterial {
+    pub(super) fn slot_tables(&self) -> &RequiredSlotTables {
         match self.cache {
-            Some(cache) => cache.template_material(tid),
-            None => &self.fallback_material.get_or_init(|| {
-                (0..self.g.templates.len())
-                    .map(|t| RequiredSlotMaterial::build(self.g, TemplateId(t as u32), None))
-                    .collect()
-            })[tid.0 as usize],
+            Some(cache) => cache.template_tables(),
+            None => self
+                .fallback_material
+                .get_or_init(|| RequiredSlotTables::build(self.g, None)),
         }
     }
 
@@ -24,7 +21,7 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
         w: &Word,
         last_slot: isize,
         fired: &mut Vec<usize>,
-        segs: &mut Option<Vec<Segment>>,
+        scratch: &mut Option<LookaheadScratch>,
     ) -> bool {
         let mode = self.cfg.required_slot_lookahead;
         if mode == RequiredSlotLookahead::Off {
@@ -33,16 +30,21 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
         let census_start = crate::branch_census::enabled()
             .then(|| (self.budget.work_steps(), web_time::Instant::now()));
         let mut refused = false;
-        let material = self.slot_material(tid);
+        let tables = self.slot_tables();
+        let template_slots = tables.template_slots(tid);
         let tmpl = &self.g.templates[tid.0 as usize];
         let mut walk = SlotWalk::start();
         for j in (0..=last_slot).rev() {
             let j = j as usize;
+            let slot_id = template_slots[j];
             if !slot_optional(&tmpl.slots[j]) && !fired.contains(&j) {
-                let rows = segs.get_or_insert_with(|| {
-                    crate::morph::transfer::segs_of(self.g, self.stratum.table, &w.shape, false).0
+                let state = scratch.get_or_insert_with(|| {
+                    LookaheadScratch::new(
+                        crate::morph::transfer::segs_of(self.g, self.stratum.table, &w.shape, false)
+                            .0,
+                    )
                 });
-                if material.cannot_unapply(j, rows, &mut walk) {
+                if tables.cannot_unapply(slot_id, j > 0, state, &mut walk) {
                     if mode == RequiredSlotLookahead::On {
                         if let Some(recorder) = self.trace_mode.recorder() {
                             recorder.record_at(
@@ -61,8 +63,8 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
                     required_slots::shadow_fired();
                 }
             }
-            material.advance(j, &mut walk);
-            if !material.is_pure(j) {
+            tables.advance(slot_id, &mut walk);
+            if !tables.is_pure(slot_id) {
                 break;
             }
         }
@@ -97,12 +99,12 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
         w: &Word,
         walk: &mut TrieWalk,
         fired: &[Vec<usize>],
+        scratch: &mut Option<LookaheadScratch>,
     ) -> (Vec<usize>, Option<Vec<Vec<usize>>>) {
         let mut marked = Vec::new();
         if self.cfg.required_slot_lookahead == RequiredSlotLookahead::Off {
             return (marked, None);
         }
-        let mut segs = None;
         let mut fired_here: Option<Vec<Vec<usize>>> = None;
         for &pos in &node.below {
             if !walk.live(pos) {
@@ -112,8 +114,13 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
             let last_slot =
                 self.g.templates[tid.0 as usize].slots.len() as isize - 1 - node.depth as isize;
             let mut template_fired = fired_of(fired, pos).to_vec();
-            if self.required_slot_cannot_unapply(tid, w, last_slot, &mut template_fired, &mut segs)
-            {
+            if self.required_slot_cannot_unapply(
+                tid,
+                w,
+                last_slot,
+                &mut template_fired,
+                scratch,
+            ) {
                 walk.dead[pos] = true;
                 marked.push(pos);
             } else if template_fired.len() != fired_of(fired, pos).len() {

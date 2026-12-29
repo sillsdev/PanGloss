@@ -352,3 +352,127 @@ fn a_template_dead_in_one_branch_is_alive_in_the_branch_that_skips_the_slot() {
     assert!(!off[y_then_y2.0 as usize].is_empty());
     assert_eq!(on, off);
 }
+
+#[derive(Default)]
+struct UnfilledRecorder {
+    unfilled: std::cell::RefCell<Vec<(TemplateId, usize)>>,
+}
+
+impl crate::observations::Recorder for UnfilledRecorder {
+    fn record(&self, decision: Decision<'_>) {
+        if let Decision::RequiredSlotUnfilled {
+            template,
+            slot,
+            analysis: true,
+        } = decision
+        {
+            self.unfilled.borrow_mut().push((template, slot));
+        }
+    }
+}
+
+#[test]
+fn cached_fail_still_records_shadow_and_required_slot_unfilled_decisions() {
+    let xml = r#"<HermitCrabInput><Language><Name>C1Shadow</Name>
+      <PartsOfSpeech><PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech></PartsOfSpeech>
+      <CharacterDefinitionTable id="t1"><Name>Main</Name><SegmentDefinitions>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cB"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cC"><Representations><Representation>c</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions></CharacterDefinitionTable>
+      <NaturalClasses>
+        <SegmentNaturalClass id="ncAny"><Name>Any</Name>
+          <Segment segment="cA" /><Segment segment="cB" /><Segment segment="cC" />
+        </SegmentNaturalClass>
+      </NaturalClasses>
+      <Strata><Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered"><Name>S</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrB"><Name>b</Name><MorphemeId>B</MorphemeId>
+            <MorphologicalSubrules><MorphologicalSubrule id="sb">
+              <MorphologicalInput><PhoneticSequence id="x"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="x" /><InsertSegments><PhoneticShape>b</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrC"><Name>c</Name><MorphemeId>C</MorphemeId>
+            <MorphologicalSubrules><MorphologicalSubrule id="sc">
+              <MorphologicalInput><PhoneticSequence id="x"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="x" /><InsertSegments><PhoneticShape>c</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <AffixTemplates>
+          <AffixTemplate><Name>T0</Name>
+            <Slot morphologicalRules="mrB"><Name>b</Name></Slot>
+            <Slot morphologicalRules="mrC" optional="true"><Name>c</Name></Slot>
+          </AffixTemplate>
+          <AffixTemplate><Name>T1</Name>
+            <Slot morphologicalRules="mrB"><Name>b</Name></Slot>
+            <Slot morphologicalRules="mrC" optional="true"><Name>c</Name></Slot>
+          </AffixTemplate>
+        </AffixTemplates>
+        <LexicalEntries><LexicalEntry id="eV" partOfSpeech="posV"><MorphemeId>V</MorphemeId>
+          <Allomorphs><Allomorph id="aV"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs>
+        </LexicalEntry></LexicalEntries>
+      </Stratum></Strata></Language></HermitCrabInput>"#;
+    let g = pg_grammar::load(xml).expect("shadow grammar loads");
+    let cache = RuleCache::build(&g);
+    let shape = pg_grammar_model::segment::segment(&g.char_tables[0], "a").expect("segments");
+    let input = Word::new(shape, StratumId(0));
+
+    // Shadow mode: both templates share slot mrB and must both increment shadow.fired.
+    required_slots::take_shadow();
+    {
+        let budget = WordBudget::new(usize::MAX);
+        let _scope = budget.enter();
+        let values = crate::shared_values::SharedValues::default();
+        let a = StratumAnalyzer::new(
+            &g,
+            StratumId(0),
+            config(RequiredSlotLookahead::Shadow),
+            None,
+            None,
+            Some(&cache),
+            &budget,
+            &values,
+            None,
+            FinalTemplateAnalysisPolicy::default(),
+            None,
+            &crate::trace::NoopSink,
+            TraceHandle::DUMMY,
+        );
+        let _ = a.shared_slot_battery(&input);
+    }
+    let counts = required_slots::take_shadow();
+    assert_eq!(counts.fired, 2, "both templates must fire shadow count");
+    assert_eq!((counts.violated, counts.completed_under_fired), (0, 0));
+
+    // On mode with ObservationTrace recorder: both templates must emit RequiredSlotUnfilled.
+    let recorder = UnfilledRecorder::default();
+    let trace = crate::observations::ObservationTrace(&recorder);
+    {
+        let budget = WordBudget::new(usize::MAX);
+        let _scope = budget.enter();
+        let values = crate::shared_values::SharedValues::default();
+        let a = StratumAnalyzer::new(
+            &g,
+            StratumId(0),
+            config(RequiredSlotLookahead::On),
+            None,
+            None,
+            Some(&cache),
+            &budget,
+            &values,
+            None,
+            FinalTemplateAnalysisPolicy::default(),
+            None,
+            &trace,
+            TraceHandle::DUMMY,
+        );
+        let _ = a.shared_slot_battery(&input);
+    }
+    assert_eq!(
+        *recorder.unfilled.borrow(),
+        vec![(TemplateId(0), 0), (TemplateId(1), 0)],
+        "cached Fail must still emit RequiredSlotUnfilled for every failing template"
+    );
+}

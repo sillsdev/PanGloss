@@ -8,7 +8,7 @@ use crate::canonical::Canonicals;
 use crate::cascade::Cascade;
 use crate::morph::dispatch_shape::{DispatchShape, Dispatched};
 use crate::observations::Decision;
-use crate::required_slots::{RequiredSlotLookahead, RequiredSlotMaterial};
+use crate::required_slots::{RequiredSlotLookahead, RequiredSlotTables};
 use crate::shared_values::SharedValues;
 use crate::stats::{PRuleStatsCtx, StatsCollector};
 use crate::stratum::{admitted_mrule_flags, frontier_profile, slot_optional};
@@ -111,7 +111,7 @@ pub(super) struct StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
     /// The stratum's templates' reversed slot sequences, built on the first untraced battery.
     slot_trie: std::cell::OnceCell<SlotTrie>,
     /// The look-ahead tables when there is no `RuleCache` to hold them.
-    fallback_material: std::cell::OnceCell<Vec<RequiredSlotMaterial>>,
+    fallback_material: std::cell::OnceCell<RequiredSlotTables>,
     /// `NonHeadLookup::required_root_rules` of this stratum.
     required_root_rules: Option<&'f std::collections::HashMap<MRuleId, u64>>,
     /// The word as this stratum's phonology left it, kept only when some rule is gated on it.

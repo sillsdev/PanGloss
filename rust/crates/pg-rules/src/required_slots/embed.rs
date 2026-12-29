@@ -1,6 +1,9 @@
 //! Order, edge and window tests of the required-slot look-ahead (machine #576); the argument is in docs/divergences/111.
 
 use pg_fst::Segment;
+use rustc_hash::FxHashMap;
+
+use super::{ConstraintId, SlotSummaryId};
 
 /// Stands for "any number" in the reach of a slot.
 pub(super) const UNBOUNDED: usize = usize::MAX / 4;
@@ -62,13 +65,174 @@ impl SlotWalk {
     pub(super) fn hi(&self) -> isize {
         self.hi
     }
+
+    pub(super) fn reach_left(&self) -> usize {
+        self.reach_left
+    }
+
+    pub(super) fn reach_right(&self) -> usize {
+        self.reach_right
+    }
 }
 
-/// One allomorph's inserted segments and where they sit among its copied parts.
+/// One allomorph's inserted segments (interned constraint ids) and where they sit among its copied parts.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct AllomorphSummary {
-    pub(super) sequence: Vec<Vec<u64>>,
+    pub(super) sequence: Box<[ConstraintId]>,
     pub(super) pre: usize,
     pub(super) post: usize,
+}
+
+/// Call-local key for a required-slot verdict on a single word shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct SlotQueryKey {
+    slot: SlotSummaryId,
+    lo: isize,
+    hi: isize,
+    reach_left: usize,
+    reach_right: usize,
+    ordered: bool,
+}
+
+impl SlotQueryKey {
+    pub(super) fn new(slot: SlotSummaryId, walk: &SlotWalk, seg_len: usize) -> Self {
+        if !walk.is_ordered() {
+            SlotQueryKey {
+                slot,
+                lo: -1,
+                hi: isize::MAX,
+                reach_left: 0,
+                reach_right: 0,
+                ordered: false,
+            }
+        } else {
+            SlotQueryKey {
+                slot,
+                lo: walk.lo().max(-1),
+                hi: walk.hi().min(seg_len as isize),
+                reach_left: walk.reach_left(),
+                reach_right: walk.reach_right(),
+                ordered: true,
+            }
+        }
+    }
+}
+
+/// Cached outcome of testing a slot against one word shape and walk state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SlotVerdict {
+    Fail,
+    PassAny,
+    Pass { lo: isize, hi: isize },
+}
+
+/// Precomputed bitmask index for shapes with at most 64 segments.
+pub(super) struct SegIndex {
+    star_mask: u64,
+    non_opt_before: [u8; 64],
+    non_opt_after: [u8; 64],
+    masks: FxHashMap<ConstraintId, u64>,
+}
+
+impl SegIndex {
+    #[cfg(test)]
+    pub(super) fn mask_count(&self) -> usize {
+        self.masks.len()
+    }
+    fn build(segs: &[Segment]) -> Option<Self> {
+        if segs.len() > 64 {
+            return None;
+        }
+        let mut star_mask = 0u64;
+        let mut non_opt_before = [0u8; 64];
+        let mut non_opt_after = [0u8; 64];
+        let mut before = 0u8;
+        for (ord, seg) in segs.iter().enumerate() {
+            non_opt_before[ord] = before;
+            if is_star(seg) {
+                star_mask |= 1u64 << ord;
+            }
+            if !seg.optional {
+                before += 1;
+            }
+        }
+        let mut after = 0u8;
+        for (ord, seg) in segs.iter().enumerate().rev() {
+            non_opt_after[ord] = after;
+            if !seg.optional {
+                after += 1;
+            }
+        }
+        Some(SegIndex {
+            star_mask,
+            non_opt_before,
+            non_opt_after,
+            masks: FxHashMap::default(),
+        })
+    }
+
+    #[inline]
+    fn is_star(&self, ord: usize) -> bool {
+        (self.star_mask >> ord) & 1 != 0
+    }
+
+    fn mask(
+        &mut self,
+        cid: ConstraintId,
+        segs: &[Segment],
+        constraints: &[Vec<u64>],
+    ) -> Option<u64> {
+        if let Some(&m) = self.masks.get(&cid) {
+            return Some(m);
+        }
+        let required = &constraints[cid.0 as usize];
+        let mut bits = 0u64;
+        for (ord, seg) in segs.iter().enumerate() {
+            if !unifiable(seg, required)? {
+                continue;
+            }
+            bits |= 1u64 << ord;
+        }
+        // Only store complete masks; work-budget exhaustion returns `None` above.
+        self.masks.insert(cid, bits);
+        Some(bits)
+    }
+}
+
+/// Strictly call-local scratch shared while evaluating look-ahead on a single `Word` shape.
+pub(crate) struct LookaheadScratch {
+    pub(super) segs: Vec<Segment>,
+    pub(super) index: Option<SegIndex>,
+    pub(super) verdicts: FxHashMap<SlotQueryKey, SlotVerdict>,
+}
+
+impl LookaheadScratch {
+    pub(crate) fn new(segs: Vec<Segment>) -> Self {
+        let index = SegIndex::build(&segs);
+        LookaheadScratch {
+            segs,
+            index,
+            verdicts: FxHashMap::default(),
+        }
+    }
+}
+
+#[inline]
+fn prefix_mask(n: usize) -> u64 {
+    if n >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << n) - 1
+    }
+}
+
+#[inline]
+fn range_mask(lo: usize, hi: usize) -> u64 {
+    if lo >= hi {
+        0
+    } else {
+        prefix_mask(hi) & !prefix_mask(lo)
+    }
 }
 
 /// `None` when the work budget ran out mid-test.
@@ -82,11 +246,105 @@ pub(super) struct Embedding {
     pub(super) suffix_start: isize,
 }
 
+/// Bitmask equivalent of `embeds` for shapes with at most 64 segments.
+pub(super) fn embeds_masked(
+    allomorph: &AllomorphSummary,
+    index: &mut SegIndex,
+    segs: &[Segment],
+    walk: &SlotWalk,
+    constraints: &[Vec<u64>],
+) -> Option<Option<Embedding>> {
+    let sequence = &allomorph.sequence;
+    let front = sequence.len() - allomorph.post;
+    let len = segs.len() as isize;
+    let lower = (walk.lo + 1).max(0).min(len) as usize;
+    let upper = walk.hi.min(len).max(0) as usize;
+    let mut cursor = lower;
+    let mut prefix_end = -1;
+    let mut forward_end = -1;
+    let mut next = 0;
+    while next < front {
+        let range = range_mask(cursor, upper);
+        if range == 0 {
+            return Some(None);
+        }
+        let available = index.mask(sequence[next], segs, constraints)? & range;
+        if available == 0 {
+            return Some(None);
+        }
+        let ord = available.trailing_zeros() as usize;
+        if next < allomorph.pre
+            && index.non_opt_before[ord] as usize > UNBOUNDED.min(walk.reach_left + next)
+        {
+            return Some(None);
+        }
+        let star = index.is_star(ord);
+        if next + 1 == allomorph.pre {
+            prefix_end = ord as isize - isize::from(star);
+        }
+        forward_end = ord as isize;
+        next += 1;
+        cursor = if star { ord } else { ord + 1 };
+    }
+    let mut suffix_start = isize::MAX;
+    if allomorph.post > 0 {
+        let forward_floor = if forward_end < 0 {
+            0
+        } else if index.is_star(forward_end as usize) {
+            forward_end as usize
+        } else {
+            forward_end as usize + 1
+        };
+        let rev_lo = lower.max(forward_floor);
+        let mut cursor_end = upper;
+        let mut taken = 0;
+        while taken < allomorph.post {
+            let range = range_mask(rev_lo, cursor_end);
+            if range == 0 {
+                return Some(None);
+            }
+            let cid = sequence[sequence.len() - 1 - taken];
+            let available = index.mask(cid, segs, constraints)? & range;
+            if available == 0 {
+                return Some(None);
+            }
+            let ord = 63 - available.leading_zeros() as usize;
+            if index.non_opt_after[ord] as usize > UNBOUNDED.min(walk.reach_right + taken) {
+                return Some(None);
+            }
+            let star = index.is_star(ord);
+            suffix_start = ord as isize + isize::from(star);
+            taken += 1;
+            cursor_end = if star { ord + 1 } else { ord };
+        }
+    }
+    Some(Some(Embedding {
+        prefix_end,
+        suffix_start,
+    }))
+}
+
+/// Bitmask equivalent of `all_present` for shapes with at most 64 segments.
+pub(super) fn all_present_masked(
+    allomorph: &AllomorphSummary,
+    index: &mut SegIndex,
+    segs: &[Segment],
+    constraints: &[Vec<u64>],
+) -> Option<bool> {
+    for &cid in &*allomorph.sequence {
+        if index.mask(cid, segs, constraints)? == 0 {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
 /// The earliest embedding of the inserted segments, in order, into segment nodes inside the window with the prefix and suffix within reach of their edge; `Some(None)` if there is none, `None` if the budget ran out. A node takes one segment, except a Kleene star, which stands for any number of them, also across slots: a star this embedding used stays inside the window left for the next. A node counts against the reach only when it cannot be skipped, because the matcher may skip an optional node.
 pub(super) fn embeds(
     allomorph: &AllomorphSummary,
     segs: &[Segment],
     walk: &SlotWalk,
+    constraints: &[Vec<u64>],
 ) -> Option<Option<Embedding>> {
     let sequence = &allomorph.sequence;
     let front = sequence.len() - allomorph.post;
@@ -102,7 +360,7 @@ pub(super) fn embeds(
             if next < allomorph.pre && before > UNBOUNDED.min(walk.reach_left + next) {
                 return Some(None);
             }
-            while next < front && unifiable(seg, &sequence[next])? {
+            while next < front && unifiable(seg, &constraints[sequence[next].0 as usize])? {
                 if next + 1 == allomorph.pre {
                     prefix_end = ordinal as isize - isize::from(is_star(seg));
                 }
@@ -133,7 +391,9 @@ pub(super) fn embeds(
             if after > UNBOUNDED.min(walk.reach_right + taken) {
                 return Some(None);
             }
-            while taken < allomorph.post && unifiable(seg, &sequence[sequence.len() - 1 - taken])? {
+            while taken < allomorph.post
+                && unifiable(seg, &constraints[sequence[sequence.len() - 1 - taken].0 as usize])?
+            {
                 suffix_start = ordinal as isize + isize::from(is_star(seg));
                 taken += 1;
                 if !is_star(seg) {
@@ -157,8 +417,13 @@ fn is_star(seg: &Segment) -> bool {
 }
 
 /// Each inserted segment found somewhere among the segment nodes, in no order: all that holds once a slot that can reorder has been walked.
-pub(super) fn all_present(allomorph: &AllomorphSummary, segs: &[Segment]) -> Option<bool> {
-    for required in &allomorph.sequence {
+pub(super) fn all_present(
+    allomorph: &AllomorphSummary,
+    segs: &[Segment],
+    constraints: &[Vec<u64>],
+) -> Option<bool> {
+    for &cid in &*allomorph.sequence {
+        let required = &constraints[cid.0 as usize];
         let mut found = false;
         for seg in segs {
             if unifiable(seg, required)? {
