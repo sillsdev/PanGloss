@@ -106,42 +106,61 @@ pub fn char_def_skip_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
     warnings
 }
 
-/// One warning per segment list that matches more sounds than it names, because the grammar's sounds have features and the list is read as the features its members share.
+/// One warning per listed class the parser matches more widely than its list: the class, the extra sounds, and where it is used.
 pub fn widened_class_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
     let [table] = grammar.char_tables.as_slice() else {
         return Vec::new();
     };
-    let spelled = |id: &crate::chardef::CharDefId| {
-        table
-            .get(*id)
-            .representations()
-            .first()
-            .map_or("", String::as_str)
+    let spelled = |ids: &[crate::chardef::CharDefId]| {
+        let first: Vec<&str> = ids
+            .iter()
+            .filter_map(|&id| table.get(id).representations().first())
+            .map(String::as_str)
+            .collect();
+        first.join(" ")
     };
     grammar
         .natural_classes
         .iter()
-        .filter_map(|class| {
-            let NaturalClassKind::SharedFeatures { listed, .. } = &class.kind else {
-                return None;
+        .enumerate()
+        .filter_map(|(index, class)| {
+            let members = || crate::segment::nat_class_member_ids(table, class);
+            let (listed, also): (Vec<_>, Vec<_>) = match &class.kind {
+                NaturalClassKind::SharedFeatures { listed, .. } => (
+                    listed.clone(),
+                    members()
+                        .into_iter()
+                        .filter(|id| !listed.contains(id))
+                        .collect(),
+                ),
+                // Only a list of featureless sounds beside featured ones mixes the two (see `compile::natclass`).
+                NaturalClassKind::Segments(ids)
+                    if ids.iter().all(|&id| {
+                        table.get(id).kind() == crate::chardef::CharDefKind::Segment
+                    }) =>
+                {
+                    ids.iter()
+                        .partition(|&&id| !table.get(id).has_authored_features())
+                }
+                _ => return None,
             };
-            let also: Vec<&str> = crate::segment::nat_class_member_ids(table, class)
-                .iter()
-                .filter(|id| !listed.contains(id))
-                .map(spelled)
-                .collect();
-            if also.is_empty() {
+            if listed.is_empty() || also.is_empty() {
                 return None;
             }
+            let users = crate::compile::natclass_users(grammar, NatClassId(index as u32));
+            let users = if users.is_empty() {
+                String::new()
+            } else {
+                format!("; used in {}", users.join(", "))
+            };
             let name = class.name.as_deref().unwrap_or(&class.xml_id);
-            let listed: Vec<&str> = listed.iter().map(spelled).collect();
             Some(
                 pg_snapshot::Warning::new(
                     pg_snapshot::ImportWarningCode::NatclassMatchesUnlisted,
                     format!(
-                        "natural class {name:?} lists {}; the parser also matches {}, which have the features the listed sounds share",
-                        listed.join(" "),
-                        also.join(" ")
+                        "natural class {name:?} lists {}; the parser also matches {}, which fit the feature values of the listed sounds{users}",
+                        spelled(&listed),
+                        spelled(&also),
                     ),
                 )
                 .with_subject(xml_subject(pg_snapshot::FwClass::PhNaturalClass, &class.xml_id)),

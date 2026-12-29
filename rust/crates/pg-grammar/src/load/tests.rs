@@ -1602,7 +1602,8 @@ fn listed_class_grammar(features: bool) -> String {
 <SegmentNaturalClass id="ncL"><Name>L</Name><Segment segment="cp" /><Segment segment="cb" /><Segment segment="ck" /></SegmentNaturalClass>
 <SegmentNaturalClass id="ncD"><Name>D</Name><Segment segment="cp" /><Segment segment="c1" /></SegmentNaturalClass>
 </NaturalClasses>
-<Strata><Stratum characterDefinitionTable="t"><Name>Main</Name></Stratum></Strata>
+<PhonologicalRuleDefinitions><PhonologicalRule id="pr"><Name>drop</Name><PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncL" /></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput /></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule></PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="t" phonologicalRules="pr"><Name>Main</Name></Stratum></Strata>
 </Language></HermitCrabInput>"#
     )
 }
@@ -1631,7 +1632,8 @@ fn a_segment_list_over_featured_sounds_is_the_union_of_their_features() {
     assert!(
         warnings[0]
             .message
-            .contains(r#""L" lists p b k; the parser also matches g 1,"#),
+            .contains(r#""L" lists p b k; the parser also matches g 1,"#)
+            && warnings[0].message.ends_with("; used in drop"),
         "{}",
         warnings[0].message
     );

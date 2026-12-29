@@ -49,6 +49,7 @@ mod lineage;
 mod mpr;
 mod msa_merge;
 mod natclass;
+pub(crate) use natclass::natclass_users;
 pub mod options;
 mod pending_refusal;
 mod pipeline;

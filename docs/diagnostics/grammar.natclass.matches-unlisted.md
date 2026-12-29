@@ -6,7 +6,7 @@ Level: **warning**
 
 ## Explanation
 
-A natural class listed by its sounds matches every sound that has the features the listed ones share, as FieldWorks's parser does, so it also matches sounds the list leaves out.
+A natural class listed by its sounds matches, as FieldWorks's parser does, every sound that fits the feature values of the listed ones: for each feature they all have, any of their values or no value. A feature one of them lacks does not restrict it. So it can match sounds the list leaves out.
 
 ## What to do
 

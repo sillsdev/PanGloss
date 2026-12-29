@@ -2,6 +2,7 @@
 use super::*;
 
 use crate::model::{Grammar, NaturalClassKind};
+use crate::widened_class_warnings;
 
 fn compiled(classes: &[(&str, &[&str])]) -> Grammar {
     let (mut snapshot, _) = fixture();
@@ -57,6 +58,11 @@ fn a_list_of_featureless_phonemes_also_takes_every_featured_sound() {
     let plain = members(&grammar, "plain");
     assert!(plain.contains('k') && plain.contains('q'), "{plain}");
     assert!(!plain.contains('w') && !plain.contains('t'), "{plain}");
+    let warnings = widened_class_warnings(&compiled(&[("plain", &["ph-k"])]));
+    assert!(
+        warnings[0].message.contains(r#""plain" lists k; the parser also matches"#),
+        "{warnings:?}"
+    );
 }
 
 #[test]
