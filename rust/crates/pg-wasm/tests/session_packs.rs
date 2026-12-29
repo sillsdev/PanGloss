@@ -44,12 +44,27 @@ fn a_pack_with_scrn_screens_suggest_from_its_layers_and_one_without_builds_its_o
     let request = json!({"id": "1", "op": "suggest", "word": "dax"});
     let (with, without) = (call(&screened, request.clone()), call(&plain, request));
     assert_eq!(with["screen"], "used", "{with}");
-    assert_eq!(words(&with), ["da", "dada"], "{with}");
+    assert_eq!(words(&with), ["da"], "{with}");
     assert_eq!(with["maxEditsApplied"], 2, "{with}");
     // Natively a pack without SCRN builds its own screen at open.
     assert_eq!(without["screen"], "used", "{without}");
-    assert_eq!(words(&without), ["da", "dada"], "{without}");
+    assert_eq!(words(&without), ["da"], "{without}");
     assert_eq!(without["maxEditsApplied"], 2, "{without}");
+    // An edit-2-only word confirms both still reach edit-2 via `BallFilter::words`.
+    let edit2_req = json!({"id": "2", "op": "suggest", "word": "ddat"});
+    let (with2, without2) = (call(&screened, edit2_req.clone()), call(&plain, edit2_req));
+    assert_eq!(with2["screen"], "used", "{with2}");
+    assert_eq!(with2["maxEditsApplied"], 2, "{with2}");
+    assert!(
+        with2["results"][0]["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["edits"] == 2),
+        "ddat must have no edit-1 hits: {with2}"
+    );
+    assert!(words(&with2).iter().any(|w| w == "dada"), "{with2}");
+    assert_eq!(words(&with2), words(&without2), "{with2} vs {without2}");
 }
 
 #[test]

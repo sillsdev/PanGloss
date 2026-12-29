@@ -31,12 +31,17 @@ async function run(pkg, check) {
   const plain = open(pkg, "plain.pgpack");
   const refused = open(pkg, "refused.pgpack");
   const suggest = { id: "1", op: "suggest", word: "dax" };
+  const suggestEdit2 = { id: "2", op: "suggest", word: "ddat" };
   const withScreen = call(screened, suggest);
+  const withScreenEdit2 = call(screened, suggestEdit2);
   const without = call(plain, suggest);
+  const withoutEdit2 = call(plain, suggestEdit2);
   check("session: a pack with SCRN suggests from its layers", withScreen.screen === "used" &&
-    JSON.stringify(words(withScreen)) === '["da","dada"]', JSON.stringify(withScreen));
+    JSON.stringify(words(withScreen)) === '["da"]' && withScreenEdit2.maxEditsApplied === 2 &&
+    words(withScreenEdit2).includes("dada"), JSON.stringify({ withScreen, withScreenEdit2 }));
   check("session: a pack without SCRN falls back to parse-and-filter", without.screen !== "used" &&
-    JSON.stringify(words(without)) === '["da"]' && without.maxEditsApplied === 1, JSON.stringify(without));
+    JSON.stringify(words(without)) === '["da"]' && without.maxEditsApplied === 1 &&
+    words(withoutEdit2).length === 0, JSON.stringify({ without, withoutEdit2 }));
   const far = call(plain, { id: "c", op: "classify", words: ["aaaa"], similarity: { enabled: true, maxCandidates: 256 } });
   check("session: without layers classify searches one edit only", far.results && far.results[0].bucket === "unknown",
     JSON.stringify(far));
