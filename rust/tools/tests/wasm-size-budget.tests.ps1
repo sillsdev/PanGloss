@@ -25,7 +25,8 @@ function Invoke-Budget {
     param(
         [Parameter(Mandatory)][string]$Mode,
         [Parameter(Mandatory)][string]$WasmPath,
-        [Parameter(Mandatory)][string]$BudgetPath
+        [Parameter(Mandatory)][string]$BudgetPath,
+        [string]$GitHubActions = ''
     )
     $psi = [System.Diagnostics.ProcessStartInfo]::new('node')
     foreach ($a in @($budgetScript, $Mode, $WasmPath)) { $psi.ArgumentList.Add($a) }
@@ -33,6 +34,11 @@ function Invoke-Budget {
     $psi.RedirectStandardError = $true
     $psi.UseShellExecute = $false
     $psi.Environment['WASM_SIZE_BUDGET_FILE'] = $BudgetPath
+    if ($GitHubActions) {
+        $psi.Environment['GITHUB_ACTIONS'] = $GitHubActions
+    } else {
+        $null = $psi.Environment.Remove('GITHUB_ACTIONS')
+    }
     $proc = [System.Diagnostics.Process]::Start($psi)
     $errTask = $proc.StandardError.ReadToEndAsync()
     $stdout = $proc.StandardOutput.ReadToEnd()
@@ -138,6 +144,36 @@ Test-Case 'check passes when non-growing even if remaining headroom is under 0.5
     $shrank = Invoke-Budget -Mode 'check' -WasmPath $fx.Wasm -BudgetPath $fx.Budget
     Assert-Equal 0 $shrank.Exit $shrank.All
     Assert-True ($shrank.Out.Contains('(0 bytes headroom)')) "expected 0 bytes headroom: $($shrank.Out)"
+}
+
+Test-Case 'check warns without failing when headroom < 25 KiB or growth > 10 KiB' {
+    $fx = New-DummyWasm -Length 24576
+    $null = Invoke-Budget -Mode 'write' -WasmPath $fx.Wasm -BudgetPath $fx.Budget
+    $brotli = (Get-Content -LiteralPath $fx.Budget -Raw | ConvertFrom-Json).measuredBrotliBytes
+
+    # Healthy headroom and no excess growth -> no warning.
+    Write-BudgetJson -Path $fx.Budget -BrotliBytes ($brotli + 25600) -MeasuredBrotliBytes $brotli
+    $clean = Invoke-Budget -Mode 'check' -WasmPath $fx.Wasm -BudgetPath $fx.Budget
+    Assert-Equal 0 $clean.Exit $clean.All
+    Assert-False ($clean.All.Contains('WARNING:') -or $clean.All.Contains('::warning::')) "unexpected warning: $($clean.All)"
+
+    # Low headroom (< 25600 bytes) warns locally and uses ::warning:: in GitHub Actions, exiting 0.
+    Write-BudgetJson -Path $fx.Budget -BrotliBytes ($brotli + 25599) -MeasuredBrotliBytes $brotli
+    $lowLocal = Invoke-Budget -Mode 'check' -WasmPath $fx.Wasm -BudgetPath $fx.Budget
+    Assert-Equal 0 $lowLocal.Exit $lowLocal.All
+    Assert-True ($lowLocal.Err.Contains('WARNING:') -and $lowLocal.Err.Contains('25600')) "expected local headroom warning: $($lowLocal.All)"
+    $lowCi = Invoke-Budget -Mode 'check' -WasmPath $fx.Wasm -BudgetPath $fx.Budget -GitHubActions 'true'
+    Assert-Equal 0 $lowCi.Exit $lowCi.All
+    Assert-True ($lowCi.Out.Contains('::warning::') -and $lowCi.Out.Contains('25600')) "expected CI headroom warning: $($lowCi.All)"
+
+    # Growth > 10240 bytes above baseline warns even when headroom >= 25600 bytes, exiting 0.
+    Write-BudgetJson -Path $fx.Budget -BrotliBytes ($brotli + 30000) -MeasuredBrotliBytes ($brotli - 10241)
+    $growLocal = Invoke-Budget -Mode 'check' -WasmPath $fx.Wasm -BudgetPath $fx.Budget
+    Assert-Equal 0 $growLocal.Exit $growLocal.All
+    Assert-True ($growLocal.Err.Contains('WARNING:') -and $growLocal.Err.Contains('10240')) "expected local growth warning: $($growLocal.All)"
+    $growCi = Invoke-Budget -Mode 'check' -WasmPath $fx.Wasm -BudgetPath $fx.Budget -GitHubActions 'true'
+    Assert-Equal 0 $growCi.Exit $growCi.All
+    Assert-True ($growCi.Out.Contains('::warning::') -and $growCi.Out.Contains('10240')) "expected CI growth warning: $($growCi.All)"
 }
 
 function Invoke-PackageScriptWithStubs {

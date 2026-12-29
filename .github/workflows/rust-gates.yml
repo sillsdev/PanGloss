@@ -259,6 +259,18 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: rust
         run: cargo clippy -p pg-load --locked -- -D warnings
+      # The workspace clippy turns on default features everywhere, hiding feature-gate regressions in optional paths.
+      # Dependencies are already warm from clippy above (and gate-lint rust-cache). pg-grammar-gen has no features.
+      - name: feature matrix (pg-service, pg-cli)
+        if: ${{ !cancelled() }}
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          cargo check -p pg-service --no-default-features --locked
+          cargo check -p pg-service --no-default-features --features translate --locked
+          cargo check -p pg-service --no-default-features --features keyboard --locked
+          cargo check -p pg-service --no-default-features --features schema --locked
+          cargo check -p pg-cli --features alloc-trace --locked
       # `cargo metadata` unifies features, so no test can see that the wasm build alone avoids the importer; `cargo tree` resolves per package. It must not list pg-fwdata.
       - name: pg-wasm graph has no FieldWorks importer
         if: ${{ !cancelled() }}
@@ -463,7 +475,7 @@ jobs:
         if: ${{ inputs.run_fst || matrix.kind == 'rest' }}
         working-directory: rust
         env:
-          FUZZ_FILTER: binary(cascade) & test(/^cascade_w[569]_fuzz::(the_cascade_agrees_with_plain_hc_|whole_rule::w6_nets_contain_single_rule_synthesis_shard)/)
+          FUZZ_FILTER: binary_id(pg-cascade-gates::cascade) & test(/^cascade_w[569]_fuzz::(the_cascade_agrees_with_plain_hc_|whole_rule::w6_nets_contain_single_rule_synthesis_shard)/)
           RUN_FST: ${{ inputs.run_fst }}
           KIND: ${{ matrix.kind }}
           PART: ${{ matrix.part }}

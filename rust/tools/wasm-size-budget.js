@@ -1,5 +1,5 @@
 // Brotli size gate for the shipped browser wasm (#1267, #1420).
-//   node tools/wasm-size-budget.js check <file.wasm>   fail when brotli(file) > the budget or a growing build leaves < 0.5% headroom
+//   node tools/wasm-size-budget.js check <file.wasm>   fail when brotli(file) > the budget or a growing build leaves < 0.5% headroom; warn when headroom < 25 KiB or growth > 10 KiB above baseline
 //   node tools/wasm-size-budget.js write <file.wasm>   store the current size plus the 2% margin as the new budget
 //   node tools/wasm-size-budget.js size  <file.wasm>   print raw and brotli sizes
 //   node tools/wasm-size-budget.js guard <file.wasm>   fail when a build that still has function names links the snapshot compiler (#1905)
@@ -12,6 +12,8 @@ const zlib = require("zlib");
 const BUDGET_FILE = process.env.WASM_SIZE_BUDGET_FILE || path.join(__dirname, "wasm-size-budget.json");
 const MARGIN = 0.02;
 const MIN_HEADROOM = 0.005;
+const WARN_HEADROOM_BYTES = 25600;
+const WARN_GROWTH_BYTES = 10240;
 // Module paths as they appear inside mangled function names: the compiler's, and the XML loader every build links.
 const COMPILER_SYMBOL = "10pg_grammar7compile8pipeline";
 const LOADER_SYMBOL = "10pg_grammar4load";
@@ -36,6 +38,13 @@ const raw = fs.readFileSync(file);
 function fail(message) {
   console.error(`FAIL: ${message}`);
   process.exit(1);
+}
+function warn(message) {
+  if (process.env.GITHUB_ACTIONS === "true") {
+    console.log(`::warning::${message}`);
+  } else {
+    console.warn(`WARNING: ${message}`);
+  }
 }
 if (mode === "guard") {
   if (!fs.existsSync(COMPILER_SOURCE)) fail(`${COMPILER_SOURCE} is gone, so the compiler guard looks for a module that no longer exists; update COMPILER_SYMBOL.`);
@@ -65,6 +74,12 @@ if (mode === "write") {
       console.error(`FAIL: brotli ${brotli} grew above baseline ${measuredBrotliBytes} (+${brotli - measuredBrotliBytes} bytes) and leaves only ${headroom} bytes headroom under budget ${brotliBytes} (minimum ${minHeadroom} bytes). Run \`node tools/wasm-size-budget.js write ${file}\` to refresh the baseline and say why in the PR description.`);
       process.exit(1);
     }
+  }
+  if (headroom < WARN_HEADROOM_BYTES) {
+    warn(`brotli headroom is ${headroom} bytes (< ${WARN_HEADROOM_BYTES} bytes / 25 KiB) under budget ${brotliBytes}; refresh or trim before hitting the cliff.`);
+  }
+  if (typeof measuredBrotliBytes === "number" && brotli - measuredBrotliBytes > WARN_GROWTH_BYTES) {
+    warn(`brotli ${brotli} exceeds baseline ${measuredBrotliBytes} by ${brotli - measuredBrotliBytes} bytes (> ${WARN_GROWTH_BYTES} bytes / 10 KiB); check for accidental bloat.`);
   }
   console.log(`ok: ${pct}% of the ${brotliBytes} byte budget (${headroom} bytes headroom)`);
 }

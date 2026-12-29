@@ -35,14 +35,15 @@ jobs:
   # (a workflow that never starts leaves its required checks pending forever).
   # Fail closed: a skipped job counts as passing, so every required job below runs in full when this job
   # fails or is cancelled (its result is not `success` and not the draft `skipped`). Only a draft pull request
-  # (changes skipped) skips everything. A docs-only diff skips the Rust jobs in a pull request AND in the merge
+  # without `[full-ci]` / `full-ci` label (changes skipped) skips everything; `selection-verdict` still runs to
+  # announce skipped-by-draft. A docs-only diff skips the Rust jobs in a pull request AND in the merge
   # queue (rule `docs-only` in rust/tools/ci-preflight.py, which logs the rule and matched paths behind each skip;
   # nightly.yml runs the full suite on main as the net). A default non-draft pull request runs lint, and the Linux script tests when `scripts` selects them; every
   # other job runs in the merge queue, or on the pull request when `[full-ci]` is in its title or it has the
   # `full-ci` label. If the file list is unavailable the queue runs everything.
   changes:
     name: changes
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true || contains(github.event.pull_request.title, '[full-ci]') || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     defaults:
@@ -354,6 +355,10 @@ jobs:
       - name: Cascade runtime builds for wasm32
         working-directory: rust
         run: cargo check -p pg-cascade --target wasm32-unknown-unknown --locked
+      # Release ships pg-wasm with pack-gzip (release.yml); check it here so pack-gzip regressions cannot wait for a tag.
+      - name: pg-wasm (pack-gzip) builds for wasm32
+        working-directory: rust
+        run: cargo check -p pg-wasm --target wasm32-unknown-unknown --features pack-gzip --locked
       - name: sccache stats
         if: ${{ !cancelled() }}
         run: sccache --show-stats || true
@@ -424,7 +429,7 @@ jobs:
   selection-verdict:
     name: CI selection verdict
     needs: [changes, gates, linux-containment, wasm-js-smoke, linux-script-tests, windows]
-    if: ${{ always() && needs.changes.result != 'skipped' }}
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -436,6 +441,7 @@ jobs:
       - name: Selected jobs passed; skipped jobs were skipped by a named rule
         env:
           EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
           CHANGES: ${{ needs.changes.result }}
           SCOPE: ${{ needs.changes.outputs.scope }}
           REASON: ${{ needs.changes.outputs.skip_reason || needs.changes.outputs.defer_reason }}
@@ -455,6 +461,18 @@ jobs:
           R_SCRIPTS: ${{ needs.linux-script-tests.result }}
         run: |
           set -u
+          if [[ "$CHANGES" == skipped ]]; then
+            if [[ "$DRAFT" == true ]]; then
+              msg="skipped-by-draft: pull request is a draft without full-ci; no CI gates ran. Mark ready for review, or add the full-ci label / [full-ci] in title before pushing to run CI."
+            else
+              msg="changes job was skipped (event=$EVENT, draft=${DRAFT:-false}); no CI gates ran."
+            fi
+            echo "::warning::$msg"
+            echo "### CI selection verdict" >> "$GITHUB_STEP_SUMMARY"
+            echo "**$msg**" >> "$GITHUB_STEP_SUMMARY"
+            echo "$msg"
+            exit 0
+          fi
           echo "changes: $CHANGES, event=$EVENT, full_ci=${FULL_CI:-false}, scope=${SCOPE:-n/a}, ${REASON:-nothing skipped by rule}"
           bad=0
           # Fail closed: a failed or cancelled changes job ran everything, so every job must have succeeded.
