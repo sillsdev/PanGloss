@@ -1103,7 +1103,6 @@ mod tests {
                         part_of_speech: None,
                         from_part_of_speech: None,
                         to_part_of_speech: None,
-                        features: None,
                     }],
                     complex_form_links: Vec::new(),
                     is_abstract: false,

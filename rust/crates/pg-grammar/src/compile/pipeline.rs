@@ -495,6 +495,15 @@ fn collect_catalog_pos(
     }
 }
 
+/// The entry's `LexemeFormOA`: `AlternateFormsOS` come first and it is last, so none when it is absent or rejected.
+fn lexeme_allomorph<'a>(
+    snapshot: &Snapshot,
+    entry: &'a pg_snapshot::LexEntry,
+) -> Option<&'a pg_snapshot::Allomorph> {
+    let missing = snapshot.lexicon.missing_lexeme_forms.contains(&entry.guid);
+    entry.allomorphs.last().filter(|_| !missing)
+}
+
 fn build_lexicon_catalog(
     snapshot: &Snapshot,
     default_analysis_ws: Option<&str>,
@@ -516,16 +525,10 @@ fn build_lexicon_catalog(
     let mut entries = BTreeMap::new();
     for entry in &snapshot.lexicon.entries {
         let citation_form = ws_forms_to_map(&entry.citation_form);
-        // `AlternateFormsOS` come first and `LexemeFormOA` is last; do not report an alternate as `lexemeForm` when `LexemeFormOA` is absent/rejected.
-        let lexeme_form = if snapshot.lexicon.missing_lexeme_forms.contains(&entry.guid) {
-            BTreeMap::new()
-        } else {
-            entry
-                .allomorphs
-                .last()
-                .map(|a| ws_forms_to_map(&a.forms))
-                .unwrap_or_default()
-        };
+        let lexeme = lexeme_allomorph(snapshot, entry);
+        let lexeme_form = lexeme
+            .map(|a| ws_forms_to_map(&a.forms))
+            .unwrap_or_default();
         let homograph = snapshot
             .lexicon
             .homograph_numbers
@@ -558,11 +561,9 @@ fn build_lexicon_catalog(
                 Msa::Stem {
                     guid,
                     part_of_speech,
-                    features,
                     ..
                 } => CatalogMsa {
                     id: guid.clone(),
-                    features: features.clone(),
                     kind: CatalogMsaKind::Stem,
                     part_of_speech: part_of_speech.clone(),
                     from_part_of_speech: None,
@@ -571,11 +572,9 @@ fn build_lexicon_catalog(
                 Msa::Inflectional {
                     guid,
                     part_of_speech,
-                    features,
                     ..
                 } => CatalogMsa {
                     id: guid.clone(),
-                    features: features.clone(),
                     kind: CatalogMsaKind::Inflectional,
                     part_of_speech: part_of_speech.clone(),
                     from_part_of_speech: None,
@@ -585,11 +584,9 @@ fn build_lexicon_catalog(
                     guid,
                     from_part_of_speech,
                     to_part_of_speech,
-                    to_features,
                     ..
                 } => CatalogMsa {
                     id: guid.clone(),
-                    features: to_features.clone(),
                     kind: CatalogMsaKind::Derivational,
                     part_of_speech: None,
                     from_part_of_speech: from_part_of_speech.clone(),
@@ -600,7 +597,6 @@ fn build_lexicon_catalog(
                     part_of_speech,
                 } => CatalogMsa {
                     id: guid.clone(),
-                    features: None,
                     kind: CatalogMsaKind::Affix,
                     part_of_speech: part_of_speech.clone(),
                     from_part_of_speech: None,
@@ -616,8 +612,7 @@ fn build_lexicon_catalog(
                 components: r.component_lexemes().to_vec(),
             })
             .collect();
-        let is_abstract = !snapshot.lexicon.missing_lexeme_forms.contains(&entry.guid)
-            && entry.allomorphs.last().is_some_and(|a| a.is_abstract);
+        let is_abstract = lexeme.is_some_and(|a| a.is_abstract);
         entries.insert(
             entry.guid.clone(),
             CatalogEntry {

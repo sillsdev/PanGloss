@@ -1,0 +1,1 @@
+- A grammar compiled from a FieldWorks project keeps each entry's complex-form links and abstract lexeme form in its lexicon catalog, for the word translation to come (#1865)

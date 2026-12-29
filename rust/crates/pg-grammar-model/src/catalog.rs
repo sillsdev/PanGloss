@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use pg_snapshot::{FeatureStructure, MorphType};
+use pg_snapshot::MorphType;
 
 use crate::model::{AllomorphId, Grammar};
 
@@ -65,16 +65,13 @@ pub struct CatalogMsa {
     pub from_part_of_speech: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_part_of_speech: Option<String>,
-    /// The MSA's morphosyntactic features; for a derivational affix, those of its result.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub features: Option<FeatureStructure>,
 }
 
 /// One complex-form link of an entry, by FieldWorks' `RefType`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogComplexFormLink {
-    /// Entry or sense ids, in authored order.
+    /// In authored order; each id names an entry, or a sense, which stands for its entry with its MSA.
     pub components: Vec<String>,
 }
 

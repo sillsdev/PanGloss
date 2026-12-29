@@ -1,15 +1,24 @@
-//! The lexicon catalog keeps complex-form links, abstract lexeme forms and MSA features, over the invented word-translation project.
+//! The lexicon catalog keeps complex-form links and abstract lexeme forms, over the invented word-translation project.
 
 use std::path::Path;
 
 use pg_grammar::catalog::{CatalogEntry, CatalogLexicon};
 use pg_grammar::compile::test_support::compile_grammar;
+use pg_snapshot::Snapshot;
 
-fn catalog() -> CatalogLexicon {
+fn snapshot() -> Snapshot {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/word-translation.fwdata");
     let (snapshot, _) = pg_fwdata::import_file(&path).expect("the example project imports");
-    let (grammar, _) = compile_grammar(&snapshot).expect("the example project compiles");
+    snapshot
+}
+
+fn compiled(snapshot: &Snapshot) -> CatalogLexicon {
+    let (grammar, _) = compile_grammar(snapshot).expect("the example project compiles");
     grammar.lexicon_catalog.expect("a project has a catalog")
+}
+
+fn catalog() -> CatalogLexicon {
+    compiled(&snapshot())
 }
 
 fn entry<'a>(catalog: &'a CatalogLexicon, form: &str) -> (&'a str, &'a CatalogEntry) {
@@ -35,14 +44,9 @@ fn a_complex_form_keeps_its_components_in_order_and_its_abstract_form() {
 }
 
 #[test]
-fn a_variant_link_is_not_a_complex_form_link_and_features_are_kept() {
+fn a_variant_link_is_not_a_complex_form_link() {
     let catalog = catalog();
     assert!(entry(&catalog, "wem").1.complex_form_links.is_empty());
-    assert!(catalog
-        .entries
-        .values()
-        .flat_map(|e| &e.msas)
-        .any(|msa| msa.features.is_some()));
 }
 
 /// A pack made before links were kept loads, and says it has none.
@@ -54,4 +58,13 @@ fn a_catalog_without_the_link_fields_loads_and_writes_none_back() {
     let entry = &catalog.entries["e"];
     assert!(entry.complex_form_links.is_empty() && !entry.is_abstract);
     assert_eq!(serde_json::to_string(&catalog).expect("serializes"), old);
+}
+
+#[test]
+fn an_entry_whose_lexeme_form_is_missing_is_not_abstract_by_its_last_allomorph() {
+    let mut snapshot = snapshot();
+    let fight = entry(&catalog(), "vropab").0.to_string();
+    snapshot.lexicon.missing_lexeme_forms.insert(fight.clone());
+    let entry = &compiled(&snapshot).entries[&fight];
+    assert!(!entry.is_abstract && entry.lexeme_form.is_empty());
 }
