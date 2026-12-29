@@ -251,8 +251,9 @@ const ROWS: [(&str, usize); 13] = [
 ];
 
 fn gated(g: &Grammar) -> usize {
+    let cache = pg_rules::cache::RuleCache::build(g);
     (0..g.strata.len())
-        .map(|s| required_root_rules(g, StratumId(s as u8)).len())
+        .map(|s| required_root_rules(g, cache.facts(), StratumId(s as u8)).len())
         .sum()
 }
 

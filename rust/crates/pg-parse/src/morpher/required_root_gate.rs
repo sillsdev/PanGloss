@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use pg_grammar_model::model::{
     mpr_group::mpr_required_ok, Grammar, LexEntryId, MRuleId, MprSet, StratumId,
 };
+use pg_rules::grammar_facts::GrammarFacts;
 use pg_rules::morph::required_root_gate::required_root_rules;
 
 use crate::overlay::SuppliedRootOverlay;
@@ -28,14 +29,19 @@ struct StratumGate {
 }
 
 impl RequiredRootGate {
-    pub(super) fn build_within(g: &Grammar, index: &RootAllomorphIndex, max_bytes: usize) -> Self {
+    pub(super) fn build_within(
+        g: &Grammar,
+        facts: &GrammarFacts,
+        index: &RootAllomorphIndex,
+        max_bytes: usize,
+    ) -> Self {
         let mut strata = Vec::new();
         let mut bytes = 0;
         for si in 0..g.strata.len() {
             let stratum = StratumId(si as u8);
             let mut sets: Vec<MprSet> = Vec::new();
             let mut rules = HashMap::new();
-            for (rule, required) in required_root_rules(g, stratum) {
+            for (rule, required) in required_root_rules(g, facts, stratum) {
                 let known = sets.len();
                 let mut bits = 0u64;
                 for set in required {
@@ -162,10 +168,11 @@ mod tests {
     #[test]
     fn a_grammar_past_the_bound_is_not_gated() {
         let g = gated();
+        let cache = pg_rules::cache::RuleCache::build(&g);
         let index = RootAllomorphIndex::build(&g);
-        let built = RequiredRootGate::build_within(&g, &index, MAX_BYTES);
+        let built = RequiredRootGate::build_within(&g, cache.facts(), &index, MAX_BYTES);
         assert!(!built.strata.is_empty() && built.bytes() > 0);
-        let refused = RequiredRootGate::build_within(&g, &index, built.bytes() - 1);
+        let refused = RequiredRootGate::build_within(&g, cache.facts(), &index, built.bytes() - 1);
         assert!(refused.strata.is_empty() && refused.bytes() == 0);
         assert!(refused.past_bound && !built.past_bound);
     }
@@ -175,7 +182,12 @@ mod tests {
         let g = std::sync::Arc::new(gated());
         let mut morpher = crate::Morpher::new(g, 1_000);
         assert!(morpher.unbuilt_checks().is_empty());
-        let refused = RequiredRootGate::build_within(&morpher.g, &morpher.root_index, 0);
+        let refused = RequiredRootGate::build_within(
+            &morpher.g,
+            morpher.cache.facts(),
+            &morpher.root_index,
+            0,
+        );
         morpher.root_annotations =
             std::sync::Arc::new(RootAnnotations::with_required_root_gate(refused));
         assert_eq!(morpher.unbuilt_checks(), ["required_root_gate"]);
@@ -184,8 +196,9 @@ mod tests {
     #[test]
     fn only_as_many_sets_as_one_word_of_bits_holds_are_gated() {
         let g = crate::integration::required_root_gate::many_sets_grammar();
+        let cache = pg_rules::cache::RuleCache::build(&g);
         let index = RootAllomorphIndex::build(&g);
-        let built = RequiredRootGate::build_within(&g, &index, MAX_BYTES);
+        let built = RequiredRootGate::build_within(&g, cache.facts(), &index, MAX_BYTES);
         let gate = built.strata.iter().flatten().next().expect("gated");
         assert_eq!((gate.sets.len(), gate.rules.len()), (64, 64));
     }
@@ -206,8 +219,9 @@ mod tests {
     #[test]
     fn single_pass_kinds_present_matches_per_start_root_ends() {
         let g = gated();
+        let cache = pg_rules::cache::RuleCache::build(&g);
         let index = RootAllomorphIndex::build(&g);
-        let gate = RequiredRootGate::build_within(&g, &index, MAX_BYTES);
+        let gate = RequiredRootGate::build_within(&g, cache.facts(), &index, MAX_BYTES);
         let sg = gate.stratum(StratumId(0)).expect("stratum 0 gated");
         let (target, nodes) = &sg.tries[0];
         let all = u64::MAX >> (64 - sg.sets.len());

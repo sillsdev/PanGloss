@@ -23,18 +23,14 @@ mod embed;
 use std::cell::Cell;
 
 use pg_fst::Segment;
-use pg_grammar_model::chardef::{CharDefId, CharDefKind};
-use pg_grammar_model::model::{
-    AffixAllomorphDef, Grammar, MRuleId, MorphRuleDef, OutputAction, PartRef, Pattern, PatternNode,
-    TableId, TemplateId,
-};
-use pg_shape::NodeKind;
+use pg_grammar_model::model::{Grammar, MRuleId, MorphRuleDef, TableId, TemplateId};
 
 pub use self::cover::{hosting_templates, target_unreachable, unfillable_required_slot};
 pub(crate) use self::embed::SlotWalk;
 use self::embed::{all_present, embeds, AllomorphSummary, UNBOUNDED};
 use crate::cache::{owning_table_for_morpheme, RuleCache};
-use crate::morph::analysis_affix::{build_analysis_lhs_for, InsertedMaterial};
+use crate::grammar_facts::{is_ordered_allomorph, is_pure_allomorph};
+use crate::morph::analysis_affix::build_analysis_lhs_for;
 
 /// How the analysis template walk uses the look-ahead (C# `RequiredSlotLookaheadMode`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -202,11 +198,24 @@ fn summarize(g: &Grammar, rules: &[MRuleId], cache: Option<&RuleCache>) -> SlotS
             }
         };
         let table = owning_table_for_morpheme(g, morpheme).unwrap_or(TableId(0));
-        for allo in allos {
-            let pure = is_pure_allomorph(g, table, allo);
+        let cached_allos = cache.map(|c| c.facts().rule_affixes(rid));
+        for (allo_idx, allo) in allos.iter().enumerate() {
+            let (pure, ordered, inserted) = match cached_allos {
+                Some(facts_allos) => match facts_allos.get(allo_idx) {
+                    Some(af) => (af.is_pure, af.is_ordered, af.inserted_material.clone()),
+                    None => (false, false, None),
+                },
+                None => (
+                    is_pure_allomorph(g, table, allo),
+                    is_ordered_allomorph(allo),
+                    build_analysis_lhs_for(g, table, allo)
+                        .ok()
+                        .map(|lhs| lhs.inserted_material()),
+                ),
+            };
             summary.impure |= !pure;
-            summary.unordered |= !pure || !is_ordered_allomorph(allo);
-            let Some(inserted) = inserted_material(g, table, allo, cache) else {
+            summary.unordered |= !pure || !ordered;
+            let Some(inserted) = inserted else {
                 // The analysis pattern did not build, so the rule is never applied; stay conservative.
                 summary.may_always_unapply = true;
                 summary.impure = true;
@@ -235,113 +244,4 @@ fn summarize(g: &Grammar, rules: &[MRuleId], cache: Option<&RuleCache>) -> SlotS
         }
     }
     summary
-}
-
-fn inserted_material(
-    g: &Grammar,
-    table: TableId,
-    allo: &AffixAllomorphDef,
-    cache: Option<&RuleCache>,
-) -> Option<InsertedMaterial> {
-    match cache {
-        Some(c) => c
-            .allomorph(allo.id)
-            .ana_lhs
-            .as_deref()
-            .map(|(_, lhs)| lhs.inserted_material()),
-        None => build_analysis_lhs_for(g, table, allo)
-            .ok()
-            .map(|lhs| lhs.inserted_material()),
-    }
-}
-
-/// `generate_shape` writes parts in left-hand order, so copying them in another order, or one twice, can reorder or repeat nodes.
-fn is_ordered_allomorph(allo: &AffixAllomorphDef) -> bool {
-    let mut previous = None;
-    for action in &allo.rhs {
-        if let OutputAction::Copy(PartRef::Input(i)) = action {
-            if previous.is_some_and(|p| *i <= p) {
-                return false;
-            }
-            previous = Some(*i);
-        }
-    }
-    true
-}
-
-/// Every right-hand action copies an input part or inserts material, and every left-hand part holding a segment is copied and captures at least one.
-fn is_pure_allomorph(g: &Grammar, table: TableId, allo: &AffixAllomorphDef) -> bool {
-    let mut copied: Vec<u16> = Vec::new();
-    for action in &allo.rhs {
-        match action {
-            OutputAction::Copy(PartRef::Input(i)) => copied.push(*i),
-            OutputAction::InsertSegments { .. } | OutputAction::InsertContext(_) => {}
-            _ => return false,
-        }
-    }
-    allo.lhs.iter().enumerate().all(|(i, part)| {
-        !has_segment(g, table, &part.nodes)
-            || restored_segments(g, table, &part.nodes) == 0
-            || (copied.contains(&(i as u16)) && min_segments(g, table, part) > 0)
-    })
-}
-
-fn is_segment_chardef(g: &Grammar, table: TableId, cd: CharDefId) -> bool {
-    let t = &g.char_tables[table.0 as usize];
-    (cd.0 as usize) < t.len() && t.get(cd).kind() == CharDefKind::Segment
-}
-
-fn has_segment(g: &Grammar, table: TableId, nodes: &[PatternNode]) -> bool {
-    nodes.iter().any(|n| match n {
-        PatternNode::Context(_) => true,
-        PatternNode::CharDef(cd) => is_segment_chardef(g, table, *cd),
-        PatternNode::Quantifier { children, .. } => has_segment(g, table, children),
-        PatternNode::Segments { shape, .. } => shape
-            .shape
-            .interior()
-            .any(|(_, kind, _, _)| kind == NodeKind::Segment),
-        PatternNode::Anchor(_) => false,
-    })
-}
-
-/// The segment nodes `untruncate` writes for a part that was not captured; an unbounded quantifier, a segment string and an anchor write none.
-pub(crate) fn restored_segments(g: &Grammar, table: TableId, nodes: &[PatternNode]) -> u64 {
-    nodes
-        .iter()
-        .map(|n| match n {
-            PatternNode::Context(_) => 1,
-            PatternNode::CharDef(cd) => u64::from(is_segment_chardef(g, table, *cd)),
-            PatternNode::Quantifier {
-                max: Some(max),
-                children,
-                ..
-            } => u64::from(*max).saturating_mul(restored_segments(g, table, children)),
-            PatternNode::Quantifier { max: None, .. }
-            | PatternNode::Segments { .. }
-            | PatternNode::Anchor(_) => 0,
-        })
-        .fold(0, u64::saturating_add)
-}
-
-/// The fewest segments a successful match of the part must consume. A part matching none is captured as a null range, and `generate_shape` then untruncates it, which adds segments that are not copies.
-pub(crate) fn min_segments(g: &Grammar, table: TableId, part: &Pattern) -> u64 {
-    fn nodes_min(g: &Grammar, table: TableId, nodes: &[PatternNode]) -> u64 {
-        nodes
-            .iter()
-            .map(|n| match n {
-                PatternNode::Context(_) => 1,
-                PatternNode::CharDef(cd) => u64::from(is_segment_chardef(g, table, *cd)),
-                PatternNode::Quantifier { min, children, .. } => {
-                    u64::from(*min) * nodes_min(g, table, children)
-                }
-                PatternNode::Segments { shape, .. } => shape
-                    .shape
-                    .interior()
-                    .filter(|(_, kind, _, _)| *kind == NodeKind::Segment)
-                    .count() as u64,
-                PatternNode::Anchor(_) => 0,
-            })
-            .sum()
-    }
-    nodes_min(g, table, &part.nodes)
 }

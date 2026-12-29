@@ -156,6 +156,7 @@ pub(crate) struct MergedRun {
 }
 
 /// The material an affix inserts, as the analysis LHS requires it, with its position among the copied parts.
+#[derive(Clone, Debug)]
 pub(crate) struct InsertedMaterial {
     /// One constraint's lanes per inserted segment, in right-hand-side order.
     pub(crate) sequence: Vec<Vec<u64>>,

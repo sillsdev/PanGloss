@@ -845,6 +845,7 @@ pub(crate) fn build_compound_cache(
     g: &Grammar,
     table: TableId,
     rule: &CompoundingRuleDef,
+    facts: &crate::grammar_facts::GrammarFacts,
 ) -> CompoundCache {
     let subrules = rule
         .subrules
@@ -857,7 +858,7 @@ pub(crate) fn build_compound_cache(
         .collect();
     CompoundCache {
         subrules,
-        affixed: affixed_non_head::build_plans(g, rule),
+        affixed: affixed_non_head::build_plans(g, facts, rule),
     }
 }
 

@@ -5,9 +5,9 @@
 //! Only the failing direction is proved: a pair is dead when some single group fails for every allomorph of `O`. Anything this cannot decide (an ungrouped feature, a group `I` does not always overwrite, a group a realizational rule also writes, a template rule) leaves the pair alive. Surviving candidates are still checked in full, so this only removes candidates synthesis would reject.
 
 use pg_grammar_model::model::mpr_group::mpr_required_ok;
-use pg_grammar_model::model::{
-    AffixProcessRuleDef, Grammar, MRuleId, MorphRuleDef, MprGroupOutput, MprSet,
-};
+use pg_grammar_model::model::{AffixProcessRuleDef, Grammar, MRuleId, MorphRuleDef, MprSet};
+
+use crate::grammar_facts::MprFacts;
 
 /// Dead `(outer, inner)` pairs, by outer rule id; built once from the grammar.
 #[derive(Default)]
@@ -20,43 +20,17 @@ pub struct MprDeadPairs {
 
 impl MprDeadPairs {
     pub fn build(g: &Grammar) -> Self {
+        Self::build_with_mpr(g, &MprFacts::build(g))
+    }
+
+    pub fn build_with_mpr(g: &Grammar, mpr: &MprFacts) -> Self {
         let n = g.mrules.len();
         let mut rows: Vec<Option<Vec<u64>>> = vec![None; n];
         let mut pairs = 0;
-        // A group whose members no other group shares: its bucket in a required set is exactly the required members in it.
-        let groups: Vec<usize> = (0..g.mpr_groups.len())
-            .filter(|&i| {
-                g.mpr_groups[i].output == MprGroupOutput::Overwrite
-                    && g.mpr_groups.iter().enumerate().all(|(j, other)| {
-                        i == j || !other.members.overlaps(&g.mpr_groups[i].members)
-                    })
-            })
-            .collect();
+        let groups = mpr.trusted_overwrite_groups();
         if groups.is_empty() {
             return Self { rows, pairs };
         }
-        // Rules whose output a realizational rule or compounding rule might also write are not trusted for those members.
-        let mut elsewhere = MprSet::EMPTY;
-        for rule in &g.mrules {
-            match rule {
-                MorphRuleDef::Realizational(r) => {
-                    for a in &r.allomorphs {
-                        elsewhere = elsewhere.union(&a.out_mpr);
-                    }
-                }
-                MorphRuleDef::Compounding(c) => {
-                    elsewhere = elsewhere.union(&c.output_prod_restrictions_mpr);
-                    for s in &c.subrules {
-                        elsewhere = elsewhere.union(&s.out_mpr);
-                    }
-                }
-                MorphRuleDef::AffixProcess(_) => {}
-            }
-        }
-        let groups: Vec<usize> = groups
-            .into_iter()
-            .filter(|&i| !g.mpr_groups[i].members.overlaps(&elsewhere))
-            .collect();
         for (o, outer) in g.mrules.iter().enumerate() {
             let Some(outer) = eligible(g, outer) else {
                 continue;

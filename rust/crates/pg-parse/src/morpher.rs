@@ -161,7 +161,7 @@ impl Morpher {
             capture_cap: Some(pg_fst::work::DEFAULT_RETAINED_CAP_BYTES),
             word_mem_cap: Some(DEFAULT_WORD_MEM_CAP_BYTES),
             cache,
-            lookup_replay: Some(crate::lookup_replay::LookupReplay::build(g)),
+            lookup_replay: Some(crate::lookup_replay::LookupReplay::new()),
             max_stem_count: g.max_stem_count,
             prune_disagreeing_copies: true,
             compound_rows: true,

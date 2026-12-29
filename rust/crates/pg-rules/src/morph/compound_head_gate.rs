@@ -5,13 +5,13 @@
 use pg_featstruct::{FeatureStruct, FsId};
 use pg_grammar_model::model::{
     CompoundingRuleDef, CompoundingSubruleDef, Grammar, MRuleId, MorphRuleDef, MprSet,
-    OutputAction, PartRef, StratumDef, StratumId, TableId,
+    OutputAction, PartRef, StratumId, TableId,
 };
 
 use super::affixed_filter::root_fits;
 use super::affixed_non_head::rule_takes_affixed_non_head;
-use super::analysis_affix::build_analysis_lhs_for;
-use super::merge_captures::{copies_whole_input, empty_capture_restores_nothing};
+use super::merge_captures::empty_capture_restores_nothing;
+use crate::grammar_facts::GrammarFacts;
 
 /// The roots that may start the head shape a gated split leaves.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -51,7 +51,12 @@ impl EdgeRoots {
 }
 
 /// The roots one of which must start the head `rule`'s split in `stratum` leaves for it to lead to a word, or `None` when the grammar lets something else stand there, or lets the head get its feature some other way.
-pub fn head_gate(g: &Grammar, stratum: StratumId, rule: MRuleId) -> Option<EdgeRoots> {
+pub fn head_gate(
+    g: &Grammar,
+    facts: &GrammarFacts,
+    stratum: StratumId,
+    rule: MRuleId,
+) -> Option<EdgeRoots> {
     let MorphRuleDef::Compounding(def) = &g.mrules[rule.0 as usize] else {
         return None;
     };
@@ -59,10 +64,10 @@ pub fn head_gate(g: &Grammar, stratum: StratumId, rule: MRuleId) -> Option<EdgeR
     if head.is_empty() {
         return None;
     }
-    let table = plain_below(g, stratum)?;
+    let table = facts.plain_below(stratum)?;
     let mut left = Vec::new();
-    for sd in &g.strata[..=stratum.0 as usize] {
-        for id in stratum_rules(g, sd) {
+    for s in 0..=stratum.0 as usize {
+        for &id in facts.stratum_rules(StratumId(s as u8)) {
             match &g.mrules[id.0 as usize] {
                 MorphRuleDef::Compounding(other) => {
                     if let Some(asked) = compound_keeps(g, table, head, other, id == rule)? {
@@ -72,7 +77,7 @@ pub fn head_gate(g: &Grammar, stratum: StratumId, rule: MRuleId) -> Option<EdgeR
                     }
                 }
                 affix => {
-                    if !affix_keeps(g, table, head, affix, true) {
+                    if !affix_keeps(facts, id, table, head, affix, true) {
                         return None;
                     }
                 }
@@ -85,31 +90,10 @@ pub fn head_gate(g: &Grammar, stratum: StratumId, rule: MRuleId) -> Option<EdgeR
     })
 }
 
-/// The one table of `stratum` and the strata before it, or `None` when they differ in table or an earlier one has phonology, which is undone later and can change the shape.
-pub(super) fn plain_below(g: &Grammar, stratum: StratumId) -> Option<TableId> {
-    let below = &g.strata[..=stratum.0 as usize];
-    let table = g.strata[stratum.0 as usize].table;
-    let phonology = below[..stratum.0 as usize]
-        .iter()
-        .any(|s| !s.prules.is_empty());
-    (!phonology && below.iter().all(|s| s.table == table)).then_some(table)
-}
-
-/// Every rule a stratum can apply: its own and those in its templates' slots.
-pub(super) fn stratum_rules<'g>(
-    g: &'g Grammar,
-    sd: &'g StratumDef,
-) -> impl Iterator<Item = MRuleId> + 'g {
-    let slots = sd.templates.iter().flat_map(|t| {
-        let slots = g.templates[t.0 as usize].slots.iter();
-        slots.flat_map(|slot| slot.rules.iter())
-    });
-    sd.mrules.iter().chain(slots).copied()
-}
-
 /// Whether an affix rule can neither give a word a feature of `features` nor, undone, change anything inside the stem, or with `stem_at_start` put anything left of it.
 pub(super) fn affix_keeps(
-    g: &Grammar,
+    facts: &GrammarFacts,
+    id: MRuleId,
     table: TableId,
     features: &MprSet,
     rule: &MorphRuleDef,
@@ -120,16 +104,22 @@ pub(super) fn affix_keeps(
         MorphRuleDef::Realizational(def) => &def.allomorphs,
         MorphRuleDef::Compounding(_) => return false,
     };
-    allomorphs.iter().all(|allo| {
+    let allo_facts = facts.rule_affixes(id);
+    allomorphs.iter().enumerate().all(|(idx, allo)| {
         if features.overlaps(&allo.out_mpr) {
             return false;
         }
+        let Some(af) = allo_facts.get(idx) else {
+            return false;
+        };
+        if af.table != table {
+            return false;
+        }
         // An allomorph whose pattern does not compile is never undone.
-        let Ok(lhs) = build_analysis_lhs_for(g, table, allo) else {
+        let Some(material) = af.inserted_material.as_ref() else {
             return true;
         };
-        let material = lhs.inserted_material();
-        (!stem_at_start || material.pre == 0) && copies_whole_input(g, table, &allo.lhs, &allo.rhs)
+        (!stem_at_start || material.pre == 0) && af.copies_whole_input
     })
 }
 

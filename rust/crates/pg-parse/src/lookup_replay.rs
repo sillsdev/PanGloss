@@ -3,65 +3,22 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pg_grammar_model::model::{
-    AffixProcessRuleDef, AllomorphId, AllomorphOwner, Grammar, MorphRuleDef, MprGroupOutput, MprSet,
+    AffixProcessRuleDef, AllomorphId, AllomorphOwner, Grammar, MorphRuleDef, MprSet,
 };
+use pg_rules::grammar_facts::MprFacts;
 use pg_rules::observations::{Decision, Recorder};
 use pg_rules::stats::{mpr_check, mpr_check_observed, GateFeature, ObjectKind, StatsCollector};
 use pg_rules::word::Word;
 
-/// What the grammar's rules can add to a word's MPR set beyond the root's, computed once from the grammar and never from a word.
+/// Rejects lexical-lookup alternatives using `GrammarFacts::mpr` and `ImmutableSyn`; tracks diagnostic work per parser.
 pub(crate) struct LookupReplay {
-    /// False when no rule has a stem-name or MPR gate, so no alternative can be rejected.
-    checks_mpr: bool,
-    /// Outputs of realizational rules, which are not on the trail and may fire anywhere.
-    realizational_out: MprSet,
-    /// Outputs of every compounding rule.
-    compounding_out: MprSet,
-    /// Whether some output can remove another feature through an overwrite group.
-    overwrite_reachable: bool,
     /// One unit per feature-set match, union or copy; diagnostic only.
     work: AtomicU64,
 }
 
 impl LookupReplay {
-    pub(crate) fn build(g: &Grammar) -> Self {
-        let mut checks_mpr = false;
-        let mut all_out = MprSet::EMPTY;
-        let mut realizational_out = MprSet::EMPTY;
-        let mut compounding_out = MprSet::EMPTY;
-        for rule in &g.mrules {
-            match rule {
-                MorphRuleDef::AffixProcess(rule) => {
-                    checks_mpr |= rule.required_stem_name.is_some();
-                    for allo in &rule.allomorphs {
-                        checks_mpr |=
-                            !allo.required_mpr.is_empty() || !allo.excluded_mpr.is_empty();
-                        all_out = all_out.union(&allo.out_mpr);
-                    }
-                }
-                MorphRuleDef::Realizational(rule) => {
-                    for allo in &rule.allomorphs {
-                        realizational_out = realizational_out.union(&allo.out_mpr);
-                        all_out = all_out.union(&allo.out_mpr);
-                    }
-                }
-                MorphRuleDef::Compounding(rule) => {
-                    compounding_out = compounding_out.union(&rule.output_prod_restrictions_mpr);
-                    for sub in &rule.subrules {
-                        compounding_out = compounding_out.union(&sub.out_mpr);
-                    }
-                    all_out = all_out.union(&compounding_out);
-                }
-            }
-        }
-        let overwrite_reachable = g.mpr_groups.iter().any(|group| {
-            group.output == MprGroupOutput::Overwrite && group.members.overlaps(&all_out)
-        });
+    pub(crate) fn new() -> Self {
         LookupReplay {
-            checks_mpr,
-            realizational_out,
-            compounding_out,
-            overwrite_reachable,
             work: AtomicU64::new(0),
         }
     }
@@ -71,9 +28,11 @@ impl LookupReplay {
     }
 
     /// False only when no synthesis of `alt` can apply every trail rule. A root in a family is never rejected, because stem choice and blocking can replace it.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn is_feasible(
         &self,
         g: &Grammar,
+        mpr: &MprFacts,
         immutable_syn: &pg_rules::immutable_syn::ImmutableSyn,
         allo_req_syn_prune: bool,
         alt: &Word,
@@ -81,7 +40,7 @@ impl LookupReplay {
         recorder: Option<&dyn Recorder>,
     ) -> bool {
         let checks_syn = allo_req_syn_prune && immutable_syn.has_any_allo_req();
-        if !self.checks_mpr && !checks_syn {
+        if !mpr.checks_mpr() && !checks_syn {
             return true;
         }
         let Some(root_id) = alt.root_allomorph else {
@@ -101,6 +60,7 @@ impl LookupReplay {
         let mut work = 0;
         let feasible = self.trail_is_feasible(
             g,
+            mpr,
             immutable_syn,
             checks_syn,
             alt,
@@ -123,6 +83,7 @@ impl LookupReplay {
     fn trail_is_feasible(
         &self,
         g: &Grammar,
+        mpr: &MprFacts,
         immutable_syn: &pg_rules::immutable_syn::ImmutableSyn,
         checks_syn: bool,
         alt: &Word,
@@ -134,8 +95,8 @@ impl LookupReplay {
         stats: Option<&StatsCollector>,
         observation: Option<(&dyn Recorder, AllomorphId, &Word)>,
     ) -> bool {
-        let mut extra = self.realizational_out.clone();
-        let mut excluded_ok = !self.overwrite_reachable;
+        let mut extra = mpr.realizational_out().clone();
+        let mut excluded_ok = !mpr.overwrite_reachable();
         let mut stem_ok = true;
         let mut syn_ok = checks_syn;
         for (entry, _) in alt.trail.slots_rev() {
@@ -144,9 +105,9 @@ impl LookupReplay {
                 _ => None,
             });
             let Some(rule) = rule else {
-                if !self.compounding_out.is_empty() {
+                if !mpr.compounding_out().is_empty() {
                     *work += 1;
-                    extra = extra.union(&self.compounding_out);
+                    extra = extra.union(mpr.compounding_out());
                 }
                 excluded_ok = false;
                 stem_ok = false;

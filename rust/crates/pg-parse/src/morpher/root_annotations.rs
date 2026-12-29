@@ -38,10 +38,14 @@ impl RootAnnotations {
         index: &RootAllomorphIndex,
         max_bytes: usize,
     ) -> Self {
-        let head_gate = HeadGate::build_within(g, index, max_bytes);
+        let head_gate = HeadGate::build_within(g, cache.facts(), index, max_bytes);
         let mut spent = head_gate.bytes();
-        let required_root_gate =
-            RequiredRootGate::build_within(g, index, max_bytes.saturating_sub(spent));
+        let required_root_gate = RequiredRootGate::build_within(
+            g,
+            cache.facts(),
+            index,
+            max_bytes.saturating_sub(spent),
+        );
         spent = spent.saturating_add(required_root_gate.bytes());
         let eligible = build_non_head_eligible(g, index, max_bytes.saturating_sub(spent));
         spent = spent.saturating_add(eligible.bytes);

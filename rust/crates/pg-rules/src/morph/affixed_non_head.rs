@@ -32,6 +32,7 @@ use super::analysis_non_head::lexicon_non_head_word;
 use super::transfer::segs_of;
 use super::{analyze_cached_non_head, analyze_stats};
 use crate::cache::RuleCache;
+use crate::grammar_facts::GrammarFacts;
 use crate::stratum::synthesis_slots::member_can_finish;
 use crate::stratum::{NonHeadRootFilter, RootEnds, RuleRef};
 use crate::word::key::WordKey;
@@ -86,7 +87,11 @@ impl Allowed {
 }
 
 /// One `Allowed` per stratum, worked out once when the rule cache is built; `None` for a rule that sets neither option.
-pub(crate) fn build_plans(g: &Grammar, rule: &CompoundingRuleDef) -> Option<Vec<Allowed>> {
+pub(crate) fn build_plans(
+    g: &Grammar,
+    facts: &GrammarFacts,
+    rule: &CompoundingRuleDef,
+) -> Option<Vec<Allowed>> {
     rule_takes_affixed_non_head(rule).then(|| {
         (0..g.strata.len())
             .map(|i| {
@@ -94,7 +99,7 @@ pub(crate) fn build_plans(g: &Grammar, rule: &CompoundingRuleDef) -> Option<Vec<
                 let mut plan = allowed(g, rule, stratum);
                 let rules: Vec<MRuleId> = plan.rules().copied().collect();
                 plan.lexicon = Some(LexiconPlan {
-                    affixes: AffixTable::build(g, stratum, rules.iter()),
+                    affixes: AffixTable::build(g, facts, stratum, rules.iter()),
                     chains: Chains::build(g, stratum, rule, &rules, plan.longest),
                 });
                 plan
