@@ -23,6 +23,8 @@ pub enum Kind {
     Stem,
     Derivational,
     Inflectional,
+    /// An affix whose lexicon MSA is unclassified (`MoUnclassifiedAffixMsa`).
+    Unclassified,
 }
 
 /// Where an affix is written: which of two neighbouring stems it belongs to.

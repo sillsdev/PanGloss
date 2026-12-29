@@ -128,6 +128,12 @@ const PREPOSITIONS: &[&str] = &[
 
 /// The verbs of a phrase from the first to the gloss, each in the form the one before it asks for.
 fn verb(meaning: &mut Meaning, gloss: &str, exceptions: &Exceptions) -> String {
+    let (gloss_neg, gloss) = match gloss.split_once(' ') {
+        Some((first, rest)) if first.eq_ignore_ascii_case("not") && !rest.is_empty() => {
+            (true, rest)
+        }
+        _ => (false, gloss),
+    };
     let (head, rest) = gloss.split_once(' ').unwrap_or((gloss, ""));
     let is_be = head.eq_ignore_ascii_case("be");
     let prepositional = gloss
@@ -276,7 +282,8 @@ fn verb(meaning: &mut Meaning, gloss: &str, exceptions: &Exceptions) -> String {
         };
     }
     // Negation and questions need a helping verb in front of any verb but `be`.
-    if main_first && !is_be && (negative || question) {
+    let neg_do = negative || gloss_neg;
+    if main_first && !is_be && (neg_do || question) {
         let support = match form {
             Some(Form::Past) => "did",
             Some(_) => "does",
@@ -284,7 +291,7 @@ fn verb(meaning: &mut Meaning, gloss: &str, exceptions: &Exceptions) -> String {
         };
         words.push(support.to_string());
         form = None;
-    } else if imperative && negative {
+    } else if imperative && neg_do {
         words.push("do".to_string());
     }
     // An object stands after the head word, so what follows the head waits for it.
@@ -319,20 +326,42 @@ fn verb(meaning: &mut Meaning, gloss: &str, exceptions: &Exceptions) -> String {
         push_who(&mut out, subject, Case::Subject);
     }
     if infinitive {
-        push(&mut out, if negative { "not to" } else { "to" });
-    } else if negative && imperative {
+        push(
+            &mut out,
+            if negative || gloss_neg {
+                "not to"
+            } else {
+                "to"
+            },
+        );
+        if negative && gloss_neg {
+            push(&mut out, "not");
+        }
+    } else if neg_do && imperative {
         push(&mut out, &words.next().unwrap_or_default());
         push(&mut out, "not");
+        if negative && gloss_neg {
+            push(&mut out, "not");
+        }
     }
     if habitual && !past {
         push(&mut out, "usually");
     }
-    // `not` follows the first verb.
-    let mut after_first = negative && !imperative && !infinitive;
+    // `not` follows the first verb (or follows the subject in a negated question).
+    let mut after_first = if question && gloss_neg && !negative {
+        push(&mut out, "not");
+        false
+    } else {
+        neg_do && !imperative && !infinitive
+    };
+    let mut extra_not = negative && gloss_neg && !imperative && !infinitive;
     for word in words {
         push(&mut out, &word);
         if std::mem::take(&mut after_first) {
             push(&mut out, "not");
+            if std::mem::take(&mut extra_not) {
+                push(&mut out, "not");
+            }
         }
     }
     if imperative {
@@ -398,6 +427,10 @@ fn noun(meaning: &mut Meaning, gloss: &str, exceptions: &Exceptions) -> String {
     }
     meaning.take(slot::NOUN_MARK);
     if meaning.get(slot::OWNER + slot::PERSON) != 0 {
+        // A numberless owner takes the loose number (`["1", "PL"]` -> "our plank").
+        if meaning.get(slot::OWNER + slot::NUMBER) == 0 {
+            meaning.merge(slot::LOOSE_NUMBER, slot::OWNER + slot::NUMBER);
+        }
         meaning.merge(slot::LOOSE_CLUSIVITY, slot::OWNER + slot::CLUSIVITY);
     }
     let owner = who(meaning, slot::OWNER);

@@ -596,16 +596,85 @@ fn two_stems() -> Lexicon {
 }
 
 #[test]
-fn a_literal_reading_of_another_stem_stays_after_the_complete_ones() {
-    // The literal reading has fewer pieces, so by rank alone it would come first.
+fn a_fewer_piece_literal_of_another_stem_comes_before_a_composed_one() {
+    // Cross-stem readings stay ordered by fewest pieces first.
     let analyses = [word(&["=plank", "-mir"]), word(&["=see", "-past", "-obj"])];
     let translation = translate(&two_stems(), &analyses);
     assert!(translation.left_out.is_empty());
     let readings = translation.readings;
     assert_eq!(readings.len(), 2);
-    assert_eq!(readings[0].analyses, [1]);
-    assert_eq!(readings[1].source, Source::Literal);
-    assert_eq!(unsaid(&readings[1]), [1]);
+    assert_eq!(readings[0].analyses, [0]);
+    assert_eq!(readings[0].source, Source::Literal);
+    assert_eq!(unsaid(&readings[0]), [1]);
+    assert_eq!(readings[1].analyses, [1]);
+    assert_eq!(readings[1].source, Source::Composed);
+}
+
+#[test]
+fn an_unclassified_affix_stays_literal_without_affix_order_doubt() {
+    let pieces = vec![
+        Piece {
+            entry: "aff1".into(),
+            msa: "maff1".into(),
+            infl_type: None,
+            kind: Kind::Unclassified,
+            position: Some(Position::Prefix),
+            place: 0,
+            gloss: Some("FOO".into()),
+            root: None,
+        },
+        Piece {
+            entry: "hit".into(),
+            msa: "mhit".into(),
+            infl_type: None,
+            kind: Kind::Stem,
+            position: None,
+            place: 1,
+            gloss: None,
+            root: None,
+        },
+        Piece {
+            entry: "aff2".into(),
+            msa: "maff2".into(),
+            infl_type: None,
+            kind: Kind::Unclassified,
+            position: Some(Position::Suffix),
+            place: 2,
+            gloss: Some("BAR".into()),
+            root: None,
+        },
+    ];
+    let readings = translate(&lexicon(vec![]), &[pieces]).readings;
+    assert_eq!(texts(&readings), ["FOO-hit-BAR"]);
+    assert_eq!(readings[0].source, Source::Literal);
+    assert_eq!(
+        readings[0].uncertain,
+        [Uncertain::Literal, Uncertain::NotSaid]
+    );
+    assert_eq!(unsaid(&readings[0]), [0, 2]);
+}
+
+#[test]
+fn verbal_poss_and_loc_pass_report_unknown_label_instead_of_nominal_collision() {
+    let mut see = entry("see", &["see"], &[]);
+    see.1.heads = vec![("msee".to_string(), HeadKind::Verb)];
+    let lex = lexicon(vec![
+        see,
+        entry("poss", &["POSS"], &[]),
+        entry("locpass", &["LOC.PASS"], &[]),
+    ]);
+    for affix in ["-poss", "-locpass"] {
+        let readings = read(&lex, &["=see", affix]);
+        assert_eq!(readings[0].source, Source::Literal, "{affix}");
+        assert_eq!(
+            readings[0].not_said,
+            [NotSaid {
+                piece: 1,
+                why: Why::UnknownLabel
+            }],
+            "{affix}"
+        );
+    }
 }
 
 #[test]

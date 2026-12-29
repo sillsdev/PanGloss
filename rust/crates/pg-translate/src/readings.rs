@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::english::phrase;
 use crate::lexicon::{Lexicon, Sense};
 use crate::matching::{covers, Cover, Word};
-use crate::meaning::Meaning;
+use crate::meaning::{Meaning, Pos};
 use crate::sorted::{insert_by, insert_new};
 use crate::word_forms::HeadKind;
 use crate::{gloss, Kind, Piece};
@@ -226,8 +226,6 @@ fn leave_out(ways: &mut Vec<(Rank, Way)>, stems: &[Option<Vec<(bool, &str)>>]) -
         insert_new(&mut analyses, way.marks.analysis);
     }
     ways.retain(|(_, way)| !goes(way));
-    // A literal way that stays comes after the others; the sort keeps the rank order of each side.
-    ways.sort_by_key(|(_, way)| way.source == Source::Literal);
     analyses.retain(|&a| !ways.iter().any(|(_, way)| way.marks.analysis == a));
     let why = LeftOutReason::Literal;
     let left = |analysis| LeftOut { analysis, why };
@@ -295,6 +293,7 @@ fn lone_stem<'a>(word: &Word<'a>) -> Option<&'a Piece> {
             Kind::Stem if stem.is_some() => return None,
             Kind::Stem => stem = Some(piece),
             Kind::Derivational if !repeats.contains(&i) => return None,
+            Kind::Unclassified => return None,
             _ => {}
         }
     }
@@ -331,8 +330,17 @@ struct Around {
     inflected: bool,
 }
 
+fn pos_of(kind: Option<HeadKind>) -> Option<Pos> {
+    kind.map(|k| match k {
+        HeadKind::Verb => Pos::Verb,
+        HeadKind::Noun => Pos::Noun,
+        HeadKind::Adjective => Pos::Adjective,
+    })
+}
+
 fn around(lexicon: &Lexicon, word: &Word, cover: &Cover, kind: Option<HeadKind>) -> Around {
     let repeats: Vec<usize> = word.repeats().collect();
+    let pos = pos_of(kind);
     let mut out = Around {
         meaning: Meaning::default(),
         fills: Vec::new(),
@@ -350,7 +358,7 @@ fn around(lexicon: &Lexicon, word: &Word, cover: &Cover, kind: Option<HeadKind>)
             continue;
         }
         let label = match piece.kind {
-            Kind::Derivational => Err(Why::NotComposed),
+            Kind::Derivational | Kind::Unclassified => Err(Why::NotComposed),
             Kind::Stem => {
                 let sense = senses_of(lexicon, piece).first().copied();
                 match added_labels(piece, sense) {
@@ -366,9 +374,9 @@ fn around(lexicon: &Lexicon, word: &Word, cover: &Cover, kind: Option<HeadKind>)
         };
         let one = label.and_then(|label| {
             kind.ok_or(Why::NotComposed)?;
-            Meaning::of(label).ok_or(Why::UnknownLabel)
+            Meaning::of_pos(label, pos).ok_or(Why::UnknownLabel)
         });
-        out.inflected |= piece.kind != Kind::Derivational && kind.is_some();
+        out.inflected |= matches!(piece.kind, Kind::Stem | Kind::Inflectional) && kind.is_some();
         match one {
             Ok(one) => {
                 out.fills.push((piece.place, one.filled()));
@@ -543,6 +551,7 @@ fn literal(
     };
     let repeated: Vec<usize> = word.repeats().map(|i| word.pieces[i].place).collect();
     let head_entry = lexicon.entry_of(&order[head].entry, &order[head].msa);
+    let head_pos = pos_of(lexicon.head_kind(head_entry, &order[head].msa));
     for (at, head_sense) in choices(order[head]).into_iter().enumerate() {
         let (mut texts, mut senses, mut not_said) = (Vec::new(), Vec::new(), Vec::new());
         let mut dropped = Vec::new();
@@ -566,17 +575,19 @@ fn literal(
             if piece.kind == Kind::Stem && piece.infl_type.is_some() {
                 let main = senses_of(lexicon, piece).first().copied();
                 let added = added_labels(piece, main);
-                if added.is_some_and(|labels| Meaning::of(labels).is_none()) {
+                if added.is_some_and(|labels| Meaning::of_pos(labels, head_pos).is_none()) {
                     not_said.push(missing(piece, Why::UnknownLabel));
                     gloss = main.map(|s| s.gloss.as_str());
                 }
             }
             // A label without wording is named, never printed.
-            if piece.kind == Kind::Inflectional && gloss.is_some_and(|g| Meaning::of(g).is_none()) {
+            if piece.kind == Kind::Inflectional
+                && gloss.is_some_and(|g| Meaning::of_pos(g, head_pos).is_none())
+            {
                 not_said.push(missing(piece, Why::UnknownLabel));
                 continue;
             }
-            if piece.kind == Kind::Derivational {
+            if matches!(piece.kind, Kind::Derivational | Kind::Unclassified) {
                 not_said.push(missing(piece, Why::NotComposed));
             }
             match gloss {
