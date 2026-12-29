@@ -313,3 +313,44 @@ fn untraced_battery_runs_a_shared_slot_batch_once() {
     );
     assert!(shared.slot_rule_attempts < own.slot_rule_attempts);
 }
+
+#[test]
+fn cached_analyzer_reuses_rule_cache_slot_trie_without_fallback() {
+    let g = grammar();
+    let cache = crate::cache::RuleCache::build(&g);
+    let input = word(&g, "miedd");
+    let budget = WordBudget::new(usize::MAX);
+    let values = crate::shared_values::SharedValues::default();
+    let a = StratumAnalyzer::new(
+        &g,
+        StratumId(0),
+        AnalyzerConfig::default(),
+        None,
+        None,
+        Some(&cache),
+        &budget,
+        &values,
+        None,
+        FinalTemplateAnalysisPolicy::default(),
+        None,
+        &crate::trace::NoopSink,
+        TraceHandle::DUMMY,
+    );
+    let cached_out = a.shared_slot_battery(&input);
+    assert!(
+        a.fallback_slot_trie.get().is_none(),
+        "cached analyzer must reuse RuleCache's prebuilt SlotTrie"
+    );
+    let uncached = analyzer(&g, &budget, None);
+    let uncached_out = uncached.shared_slot_battery(&input);
+    assert!(
+        uncached.fallback_slot_trie.get().is_some(),
+        "uncached analyzer falls back to its OnceCell"
+    );
+    let project = |sets: Vec<crate::battery::BatterySet<'_>>| -> Vec<Vec<WordKey>> {
+        sets.into_iter()
+            .map(|s| s.into_vec().iter().map(Word::dedup_key).collect())
+            .collect()
+    };
+    assert_eq!(project(cached_out), project(uncached_out));
+}

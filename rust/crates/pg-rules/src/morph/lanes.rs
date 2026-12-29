@@ -80,7 +80,7 @@ pub(crate) fn ctx_lanes(g: &Grammar, table: TableId, ctx: &SimpleContext) -> Vec
 }
 
 /// The char-def-set a `SimpleContext`'s natural class carries; `Unrestricted` rather than a full-table bitset when the class means "any segment".
-pub(super) fn ctx_cd_set(g: &Grammar, table: TableId, ctx: &SimpleContext) -> CdSet {
+pub(crate) fn ctx_cd_set(g: &Grammar, table: TableId, ctx: &SimpleContext) -> CdSet {
     let nc = &g.natural_classes[ctx.nat_class.0 as usize];
     let pins: Vec<_> = ctx_pins(g, table, ctx)
         .into_iter()
@@ -116,7 +116,7 @@ pub(super) fn cd_set_of(shape: &Shape, p: usize) -> CdSet {
 }
 
 /// Converts driver full-mask lanes to FST-facing lanes (`full_mask` -> `u64::MAX`) so constraints canonicalize identically to `bridge`/`rewrite`.
-pub(super) fn to_fst(g: &Grammar, lanes: &[u64]) -> Vec<u64> {
+pub(crate) fn to_fst(g: &Grammar, lanes: &[u64]) -> Vec<u64> {
     lanes
         .iter()
         .enumerate()

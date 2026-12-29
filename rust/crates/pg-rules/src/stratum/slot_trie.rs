@@ -5,7 +5,7 @@ use crate::stratum::slot_optional;
 use pg_grammar_model::model::{Grammar, SlotDef, TemplateId};
 
 /// Templates' slots in walk order (last first), sharing a node only while every walked slot is identical.
-pub(super) struct SlotTrie {
+pub(crate) struct SlotTrie {
     pub(super) nodes: Vec<SlotTrieNode>,
 }
 
@@ -42,7 +42,7 @@ pub(super) fn fired_of(fired: &[Vec<usize>], pos: usize) -> &[usize] {
 impl SlotTrie {
     pub(super) const ROOT: usize = 0;
 
-    pub(super) fn build(g: &Grammar, templates: &[TemplateId]) -> Self {
+    pub(crate) fn build(g: &Grammar, templates: &[TemplateId]) -> Self {
         let mut nodes = vec![SlotTrieNode {
             depth: 0,
             slot: None,

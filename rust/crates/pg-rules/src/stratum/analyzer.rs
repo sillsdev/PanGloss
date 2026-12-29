@@ -108,8 +108,8 @@ pub(super) struct StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
     trace_mode: crate::trace::TraceMode<'t>,
     /// The ambient trace cursor; call sites resolve `word.trace.unwrap_or(parent)` so successful (un)applications nest under the deepest event on that branch.
     parent: TraceHandle,
-    /// The stratum's templates' reversed slot sequences, built on the first untraced battery.
-    slot_trie: std::cell::OnceCell<SlotTrie>,
+    /// The reversed template slot trie when there is no `RuleCache` to hold it.
+    fallback_slot_trie: std::cell::OnceCell<SlotTrie>,
     /// The look-ahead tables when there is no `RuleCache` to hold them.
     fallback_material: std::cell::OnceCell<RequiredSlotTables>,
     /// `NonHeadLookup::required_root_rules` of this stratum.
@@ -165,7 +165,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             trace,
             trace_mode: trace.mode(),
             parent,
-            slot_trie: std::cell::OnceCell::new(),
+            fallback_slot_trie: std::cell::OnceCell::new(),
             fallback_material: std::cell::OnceCell::new(),
             required_root_rules: non_head_root_filter
                 .and_then(|lookup| lookup.required_root_rules(stratum_id)),
