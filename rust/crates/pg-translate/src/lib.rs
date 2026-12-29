@@ -8,14 +8,18 @@ mod lexicon;
 mod matching;
 mod meaning;
 mod readings;
+mod sem_op_map;
 mod sorted;
 pub mod word_forms;
 
 pub use lexicon::{is_english, IndexSize, Lexicon, Unavailable};
 pub use readings::{
-    translate, DropReason, Dropped, LeftOut, LeftOutReason, Marks, NotSaid, Reading, Source,
-    Translation, Uncertain, Why,
+    translate, translate_with_mode, DropReason, Dropped, ErrorReason, ExplainPiece, ExplainTie,
+    LeftOut, LeftOutReason, Marks, NotSaid, PieceOutcome, Reading, ReadingExplain, Source, TieKind,
+    TranslateMode, Translation, Uncertain, Why,
 };
+#[cfg(not(target_family = "wasm"))]
+pub use readings::{IrPiece, IrReading};
 
 /// What a piece does in its word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

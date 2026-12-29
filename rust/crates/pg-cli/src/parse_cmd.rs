@@ -8,7 +8,7 @@ use pg_grammar::model::Grammar;
 use pg_parse::WordAnalysis;
 use pg_service::ops::parse::{Document, ParseParts, ParseRequest, RuleCosts};
 use pg_service::session::{GrammarSource, LoadReport, Session};
-use pg_service::translation::TranslationAnswer;
+use pg_service::translation::{TranslationAnswer, TranslationMode};
 use pg_service::{rich_trace, CallCtx, CancelToken};
 use pg_stats::WorkCap;
 
@@ -32,7 +32,7 @@ fn run_parse_impl(
     let mut trace_details = false;
     let mut morph_occurrences = false;
     let mut gloss = false;
-    let mut translate = false;
+    let mut translate = TranslationMode::Off;
     let mut guess_arg: Option<bool> = None;
     let mut redundant_deletions_arg: Option<bool> = None;
     let mut work_cap = DEFAULT_WORK_CAP;
@@ -62,7 +62,18 @@ fn run_parse_impl(
             "--trace-details" => trace_details = true,
             "--morph-occurrences" => morph_occurrences = true,
             "--gloss" => gloss = true,
-            "--translate" => translate = true,
+            "--translate" => {
+                translate = match flag.value.as_deref() {
+                    None => TranslationMode::Basic,
+                    Some("explain") => TranslationMode::Explain,
+                    Some("ir") => TranslationMode::Ir,
+                    Some(other) => {
+                        return Err(crate::cli_error::usage(format!(
+                            "--translate expects explain or ir, got `{other}`"
+                        )))
+                    }
+                };
+            }
             "--guess" => guess_arg = parsed.boolean("--guess"),
             "--remove-redundant-deletion-unapplications" => {
                 redundant_deletions_arg =
@@ -105,7 +116,9 @@ fn run_parse_impl(
         ));
     }
     validate_details(trace_dest.is_some(), json_trace, trace_details, gloss)?;
-    if translate && (trace_dest.is_some() || rule_costs.is_some() || diagnostic.is_some()) {
+    if translate.is_enabled()
+        && (trace_dest.is_some() || rule_costs.is_some() || diagnostic.is_some())
+    {
         return Err(crate::cli_error::usage(
             "--translate cannot be combined with --trace, --rule-costs or a rejection trace",
         ));
@@ -189,7 +202,7 @@ fn run_parse_impl(
         trace_details,
         rule_trace: trace_dest.is_some() && !trace_details,
         rule_costs: rule_costs.map_or(RuleCosts::Off, RuleCosts::Top),
-        analyses: translate,
+        analyses: translate.is_enabled(),
         morph_spans: false,
         morph_occurrences,
         translation: translate,
@@ -226,7 +239,7 @@ fn run_parse_impl(
     }
     print_gloss_lines(session.grammar(), &parts.structured, word, gloss);
     if let Some(translation) = &parts.translation {
-        print_translation_lines(translation)?;
+        print_translation_lines(translation, translate)?;
     }
     match (trace_dest, parts.document) {
         (Some(dest), Document::Tree(tree)) => write_document(&dest, tree)?,
@@ -340,8 +353,16 @@ fn print_guessed_line(guess_requested: bool, guessed: bool) {
 /// The stderr marker for analyses guessed because the project, not the command line, enabled guessing.
 const GUESSED_NOTE: &str = "note: these analyses were guessed from a lexical pattern, not found in the lexicon; the project's GuessRoots setting enabled guessing, and --guess=false turns it off";
 
-/// A `translation:` line per reading: its text, its source and, when in doubt, why.
-fn print_translation_lines(translation: &TranslationAnswer) -> Result<(), String> {
+/// A `translation:` line per reading, optional `explain` provenance lines, or JSON for `ir`.
+fn print_translation_lines(
+    translation: &TranslationAnswer,
+    mode: TranslationMode,
+) -> Result<(), String> {
+    if mode == TranslationMode::Ir {
+        let json = serde_json::to_string(translation).map_err(|e| e.to_string())?;
+        println!("translation:\t{json}");
+        return Ok(());
+    }
     let value = serde_json::to_value(translation).map_err(|e| e.to_string())?;
     let word = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
     if let Some(reason) = value["reason"].as_str() {
@@ -366,6 +387,39 @@ fn print_translation_lines(translation: &TranslationAnswer) -> Result<(), String
             line.push_str(&format!("\tuncertain: {}", doubts.join(", ")));
         }
         println!("{line}");
+        if mode == TranslationMode::Explain {
+            if let Some(explain) = reading.get("explain") {
+                for p in explain["pieces"].as_array().into_iter().flatten() {
+                    let mut detail = format!("  piece {}:\t{}", p["piece"], word(&p["outcome"]));
+                    if let Some(src) = p["semOpSource"].as_str() {
+                        detail.push_str(&format!("\tsource={src}"));
+                    }
+                    if let Some(err) = p["errorReason"].as_str() {
+                        detail.push_str(&format!("\terror={err}"));
+                    }
+                    if let Some(drop) = p["dropReason"].as_str() {
+                        detail.push_str(&format!("\tdrop={drop}"));
+                    }
+                    if let Some(by) = p["coveredByEntry"].as_str() {
+                        detail.push_str(&format!("\tby={by}"));
+                    }
+                    println!("{detail}");
+                }
+                for tie in explain["ties"].as_array().into_iter().flatten() {
+                    println!(
+                        "  tie {}:\t{}",
+                        word(&tie["kind"]),
+                        tie["items"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(word)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                }
+            }
+        }
     }
     if translation.truncated {
         println!("translation:\tmore readings were cut");
@@ -431,7 +485,7 @@ mod tests {
             analyses: matches!(mode, RequestMode::Readings),
             morph_spans: false,
             morph_occurrences: false,
-            translation: false,
+            translation: TranslationMode::Off,
             verdict: false,
             case_policy: None,
             language: None,

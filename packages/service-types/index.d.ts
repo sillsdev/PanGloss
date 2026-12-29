@@ -84,9 +84,10 @@ export type Request =
        */
       traceDetails?: boolean;
       /**
-       * With `analyses`, add `translation`: what the word means in English, from the project's lexicon.
+       * With `analyses`, add `translation`: `true` for English readings, `"explain"` for per-piece
+       * provenance and named ties, or `"ir"` (native/CLI only) for gloss-independent `SemOp` IR.
        */
-      translation?: boolean;
+      translation?: TranslationMode;
       /**
        * Answer with `verdict`, the word's verdict and its structured analyses, each of which `generate` takes back
        * as `analysis`. The verdict never guesses. Cannot be combined with `analyses`, `traceDetails`, `ruleTrace`,
@@ -1444,6 +1445,7 @@ export type Request =
  * How a word's case is treated before the grammar sees it. The engine itself is case-exact.
  */
 export type CasePolicy = "written-then-lower" | "exact";
+export type TranslationMode = boolean | ("explain" | "ir");
 /**
  * How a segment is tested against a pattern.
  */
@@ -1743,6 +1745,10 @@ export type StopReason =
   | "classes_capped"
   | "stage";
 /**
+ * Where a reading's text comes from.
+ */
+export type TranslationSource = "entry" | "composed" | "literal";
+/**
  * Why an analysis has no row.
  */
 export type TranslationLeftOutReason = "literal";
@@ -1751,17 +1757,26 @@ export type TranslationLeftOutReason = "literal";
  */
 export type TranslationDrop = "repeated";
 /**
+ * Typed root-cause attribution emitted in `explain` provenance.
+ */
+export type TranslationErrorReason =
+  "unmapped-tag" | "missing-fw-gloss" | "unsupported-derivation" | "slot-conflict" | "ambiguous-tag";
+/**
  * Why a piece is missing from the text.
  */
-export type TranslationMissing = ("not-composed" | "no-gloss") | "unknown-label";
+export type TranslationMissing = ("not-composed" | "no-gloss") | "unknown-label" | "ambiguous-tag";
+/**
+ * Per-piece provenance disposition reported in `explain` mode.
+ */
+export type TranslationPieceOutcome = "said" | "covered-by-entry" | "transparent-concord" | "dropped" | "not-said";
+/**
+ * Category of tie recorded in `explain` mode.
+ */
+export type TranslationTieKind = "complex-form" | "slot-conflict" | "ambiguous-tag" | "affix-order";
 /**
  * Why a reading's text is in doubt.
  */
-export type TranslationDoubt = "literal" | "not-said" | "tie" | "affix-order" | "irregular-form";
-/**
- * Where a reading's text comes from.
- */
-export type TranslationSource = "entry" | "composed" | "literal";
+export type TranslationDoubt = "literal" | "not-said" | "tie" | "affix-order" | "irregular-form" | "ambiguous";
 /**
  * Whether the word could be translated from this grammar and this parse.
  */
@@ -2891,6 +2906,14 @@ export interface ParseTiming {
  */
 export interface TranslationAnswer {
   /**
+   * Gloss-independent IR readings emitted only for `translation: "ir"` on native/CLI builds.
+   */
+  irReadings?: TranslationIrReading[];
+  /**
+   * Version of the `SemOp` IR schema; present when `translation: "ir"` is requested.
+   */
+  irSchemaVersion?: number | null;
+  /**
    * Analyses that have no row, because another reading of the same stem says every piece.
    */
   leftOut?: TranslationLeftOut[];
@@ -2904,9 +2927,38 @@ export interface TranslationAnswer {
   reason?: string | null;
   status: TranslationStatus;
   /**
+   * Lexicon `translationRevision` digest; present when `translation: "ir"` is requested.
+   */
+  translationRevision?: string | null;
+  /**
    * There were more rows than the limit of 32.
    */
   truncated: boolean;
+}
+/**
+ * Native/CLI-only gloss-independent IR entry for one reading (0 bytes in `pg-wasm`).
+ */
+export interface TranslationIrReading {
+  analyses: number[];
+  complexFormId?: string | null;
+  isUncertain: boolean;
+  nSlotConflicts: number;
+  nUnmappedTags: number;
+  pieces: TranslationIrPiece[];
+  readingId: string;
+  source: TranslationSource;
+}
+/**
+ * Native/CLI-only IR record for one piece of a reading (0 bytes in `pg-wasm`).
+ */
+export interface TranslationIrPiece {
+  ambiguous?: boolean;
+  entry: string;
+  kind: string;
+  msa: string;
+  piece: number;
+  semOps: {}[];
+  source: string;
 }
 /**
  * An analysis without a row.
@@ -2924,6 +2976,10 @@ export interface TranslationReading {
    */
   analyses: number[];
   dropped?: TranslationDropped[];
+  /**
+   * Per-piece provenance and named ties, present only when `translation: "explain"` is requested.
+   */
+  explain?: TranslationReadingExplain | null;
   notSaid?: TranslationNotSaid[];
   /**
    * Each analysis's marks, only when they differ; `notSaid` and `dropped` above are then absent.
@@ -2946,6 +3002,36 @@ export interface TranslationDropped {
    */
   piece: number;
   why: TranslationDrop;
+}
+/**
+ * Full per-reading provenance emitted when `translation: "explain"` is requested.
+ */
+export interface TranslationReadingExplain {
+  pieces: TranslationExplainPiece[];
+  ties?: TranslationExplainTie[];
+}
+/**
+ * Detailed provenance for one piece of a reading, present only in `explain` mode.
+ */
+export interface TranslationExplainPiece {
+  coveredByEntry?: string | null;
+  dropReason?: TranslationDrop | null;
+  entry: string;
+  errorReason?: TranslationErrorReason | null;
+  msa: string;
+  notSaidWhy?: TranslationMissing | null;
+  note?: string | null;
+  outcome: TranslationPieceOutcome;
+  piece: number;
+  semOpSource?: string | null;
+}
+/**
+ * A named tie between competing entries, pieces, or `SemOp` alternatives.
+ */
+export interface TranslationExplainTie {
+  items: string[];
+  kind: TranslationTieKind;
+  reason: string;
 }
 /**
  * A piece the text does not say.

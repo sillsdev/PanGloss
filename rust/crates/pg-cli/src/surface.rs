@@ -622,8 +622,8 @@ const PARSE_FLAGS: &[FlagSpec] = &[
     },
     FlagSpec {
         name: "--translate",
-        takes_value: false,
-        summary: "print a translation: line per reading of the word's meaning in English, from the project's lexicon",
+        takes_value: true,
+        summary: "[=explain|ir]; print a translation: line per reading of the word's meaning in English, optional per-piece explain provenance, or native-only SemOp IR JSON",
     },
     FlagSpec {
         name: "--gloss",

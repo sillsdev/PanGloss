@@ -722,3 +722,132 @@ fn an_irregular_form_does_not_leave_out_a_literal_reading() {
     assert_eq!(translation.readings.len(), 2);
     assert!(translation.left_out.is_empty());
 }
+
+#[test]
+fn ambiguous_sem_op_alternatives_emit_multiple_readings_marked_ambiguous() {
+    use pg_grammar_model::sem_op::{CompiledMsaSemantics, SemAspect, SemOp, SemOpSource, SemTense};
+    let mut lex = verbs();
+    lex.set_msa_sem_ops(
+        "mpast".to_string(),
+        CompiledMsaSemantics {
+            alternatives: vec![
+                vec![SemOp::Tense {
+                    value: SemTense::Past,
+                }],
+                vec![SemOp::Aspect {
+                    value: SemAspect::Perfect,
+                }],
+            ],
+            source: SemOpSource::StdTag,
+            ambiguous: true,
+            unmapped_reason: None,
+        },
+    );
+    let tr = translate_with_mode(&lex, &[word(&["=see", "-past"])], TranslateMode::Explain);
+    assert_eq!(texts(&tr.readings), ["seed", "have seed"]);
+    for r in &tr.readings {
+        assert!(r.uncertain.contains(&Uncertain::Ambiguous), "{r:?}");
+        let exp = r.explain.as_ref().expect("explain present");
+        assert!(exp.ties.iter().any(|t| t.kind == TieKind::AmbiguousTag));
+    }
+}
+
+#[test]
+fn transparent_concord_is_absorbed_without_not_said_in_explain_mode() {
+    use pg_grammar_model::sem_op::{CompiledMsaSemantics, SemConcord, SemOp, SemOpSource};
+    let mut lex = verbs();
+    lex.set_msa_sem_ops(
+        "mpast".to_string(),
+        CompiledMsaSemantics {
+            alternatives: vec![vec![SemOp::Concord {
+                kind: SemConcord::NounClass,
+            }]],
+            source: SemOpSource::FwCatalogId,
+            ambiguous: false,
+            unmapped_reason: None,
+        },
+    );
+    let tr = translate_with_mode(&lex, &[word(&["=see", "-past"])], TranslateMode::Explain);
+    assert_eq!(tr.readings.len(), 1);
+    assert!(tr.readings[0].not_said.is_empty());
+    assert!(tr.readings[0].uncertain.is_empty());
+    let exp = tr.readings[0].explain.as_ref().expect("explain present");
+    assert!(exp
+        .pieces
+        .iter()
+        .any(|p| p.outcome == PieceOutcome::TransparentConcord));
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn gloss_independent_ir_keeps_sem_ops_when_stem_has_no_english_gloss() {
+    use pg_grammar_model::sem_op::{CompiledMsaSemantics, SemOp, SemOpSource, SemTense};
+    let mut lex = Lexicon::new(vec![
+        (
+            "e-stem".into(),
+            LexEntry {
+                msas: vec!["m-stem".into()],
+                senses: vec![Sense {
+                    id: "s-stem".into(),
+                    msa: Some("m-stem".into()),
+                    gloss: String::new(),
+                }],
+                complex_forms: vec![],
+                heads: vec![("m-stem".into(), crate::word_forms::HeadKind::Verb)],
+            },
+        ),
+        (
+            "e-pst".into(),
+            LexEntry {
+                msas: vec!["m-pst".into()],
+                senses: vec![],
+                complex_forms: vec![],
+                heads: vec![],
+            },
+        ),
+    ]);
+    lex.set_msa_sem_ops(
+        "m-pst".into(),
+        CompiledMsaSemantics {
+            alternatives: vec![vec![SemOp::Tense {
+                value: SemTense::Past,
+            }]],
+            source: SemOpSource::FwCatalogId,
+            ambiguous: false,
+            unmapped_reason: None,
+        },
+    );
+    let pieces = vec![
+        Piece {
+            entry: "e-stem".into(),
+            msa: "m-stem".into(),
+            infl_type: None,
+            kind: Kind::Stem,
+            position: None,
+            place: 0,
+            gloss: None,
+            root: None,
+        },
+        Piece {
+            entry: "e-pst".into(),
+            msa: "m-pst".into(),
+            infl_type: None,
+            kind: Kind::Inflectional,
+            position: Some(Position::Suffix),
+            place: 1,
+            gloss: None,
+            root: None,
+        },
+    ];
+    let tr = translate_with_mode(&lex, &[pieces], TranslateMode::Ir);
+    assert_eq!(tr.ir_readings.len(), 1);
+    let ir = &tr.ir_readings[0];
+    assert_eq!(ir.reading_id, "r0");
+    assert_eq!(ir.pieces.len(), 2);
+    assert_eq!(
+        ir.pieces[1].sem_ops,
+        vec![SemOp::Tense {
+            value: SemTense::Past
+        }]
+    );
+}

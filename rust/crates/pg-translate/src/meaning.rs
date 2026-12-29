@@ -93,6 +93,18 @@ pub(crate) enum Pos {
 }
 
 impl Meaning {
+    pub(crate) fn set_slot(&mut self, at: usize, value: u8) {
+        self.put(at, value);
+    }
+
+    pub(crate) fn mark_bare(&mut self) {
+        self.bare = true;
+    }
+
+    pub(crate) fn mark_tie(&mut self) {
+        self.tie = true;
+    }
+
     /// What one gloss of labels says without a part-of-speech hint; `None` when unknown.
     #[cfg(test)]
     pub(crate) fn of(gloss: &str) -> Option<Meaning> {

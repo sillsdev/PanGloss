@@ -27,6 +27,8 @@ pub(crate) struct Cover<'a> {
     /// Covered repeats of an affix that no entry names, filled when the cover is complete.
     pub dropped: Vec<usize>,
     pub tie: bool,
+    /// Names of complex-form entries tied with `entry` on the exact same covered pieces.
+    pub tie_entries: Vec<String>,
     /// One entry covers derivational affixes on both sides of the stem.
     pub spans_both_sides: bool,
 }
@@ -302,6 +304,7 @@ pub(crate) fn covers<'a>(lexicon: &'a Lexicon, word: &Word<'a>) -> Vec<Cover<'a>
         covered: Vec::new(),
         dropped: Vec::new(),
         tie: false,
+        tie_entries: Vec::new(),
         spans_both_sides: false,
     };
     let mut done = Vec::new();
@@ -340,10 +343,17 @@ pub(crate) fn covers<'a>(lexicon: &'a Lexicon, word: &Word<'a>) -> Vec<Cover<'a>
             .filter(|(_, taken)| taken.len() == longest)
             .collect();
         for (entry, taken) in best.iter().rev().map(|b| (b.0, &b.1)) {
-            let tie = cover.tie
-                || best
-                    .iter()
-                    .any(|(other, its)| *other != entry && its == taken);
+            let mut tie_entries = cover.tie_entries.clone();
+            let mut tie = cover.tie;
+            for (other, its) in &best {
+                if *other != entry && its == taken {
+                    tie = true;
+                    insert_new(&mut tie_entries, (*other).to_string());
+                }
+            }
+            if tie && !tie_entries.is_empty() {
+                insert_new(&mut tie_entries, entry.to_string());
+            }
             let spans = cover.spans_both_sides || word.sides(taken);
             let mut covered = cover.covered.clone();
             for &i in taken {
@@ -355,6 +365,7 @@ pub(crate) fn covers<'a>(lexicon: &'a Lexicon, word: &Word<'a>) -> Vec<Cover<'a>
                     covered,
                     dropped: Vec::new(),
                     tie,
+                    tie_entries,
                     spans_both_sides: spans,
                 });
             }

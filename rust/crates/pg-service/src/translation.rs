@@ -15,7 +15,76 @@ use pg_parse::{project_parse_analysis, project_parse_analysis_occurrences, WordA
 use pg_snapshot::MorphType;
 #[cfg(feature = "translate")]
 use pg_translate::{is_english, Kind, Lexicon, Piece, Position, Unavailable};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+/// Requested translation mode on `parse`: `false`, `true`, `"explain"`, or native-only `"ir"`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TranslationMode {
+    #[default]
+    Off,
+    Basic,
+    Explain,
+    Ir,
+}
+
+impl TranslationMode {
+    pub fn is_enabled(self) -> bool {
+        self != Self::Off
+    }
+
+    #[cfg(feature = "translate")]
+    pub(crate) fn to_translate(self) -> pg_translate::TranslateMode {
+        match self {
+            Self::Off | Self::Basic => pg_translate::TranslateMode::Basic,
+            Self::Explain => pg_translate::TranslateMode::Explain,
+            Self::Ir => pg_translate::TranslateMode::Ir,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for TranslationMode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = TranslationMode;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a boolean, \"explain\", or \"ir\"")
+            }
+            fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(if v {
+                    TranslationMode::Basic
+                } else {
+                    TranslationMode::Off
+                })
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                match v {
+                    "explain" => Ok(TranslationMode::Explain),
+                    "ir" => Ok(TranslationMode::Ir),
+                    other => Err(E::invalid_value(serde::de::Unexpected::Str(other), &self)),
+                }
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for TranslationMode {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("TranslationMode")
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "anyOf": [
+                {"type": "boolean"},
+                {"type": "string", "enum": ["explain", "ir"]}
+            ],
+            "default": false
+        })
+    }
+}
 
 /// The most that word translation needs of one grammar, built on first use and kept with it.
 #[cfg(feature = "translate")]
@@ -115,6 +184,7 @@ impl Translator {
         grammar: &Grammar,
         structured: &[WordAnalysis],
         gloss_language: Option<&str>,
+        mode: TranslationMode,
     ) -> pg_translate::Translation {
         let english = gloss_language.is_some_and(is_english);
         let analyses: Vec<Vec<Piece>> = structured
@@ -126,7 +196,7 @@ impl Translator {
                 Some(self.pieces(grammar, a, occurrences, english))
             })
             .collect();
-        pg_translate::translate(&self.lexicon, &analyses)
+        pg_translate::translate_with_mode(&self.lexicon, &analyses, mode.to_translate())
     }
 }
 
@@ -192,12 +262,22 @@ pub struct TranslationAnswer {
     /// Why there is no translation; present when `status` is `unavailable`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Version of the `SemOp` IR schema; present when `translation: "ir"` is requested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ir_schema_version: Option<u16>,
+    /// Lexicon `translationRevision` digest; present when `translation: "ir"` is requested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation_revision: Option<String>,
     /// Best first; readings with the same text are one row.
     #[cfg(feature = "translate")]
     pub readings: Vec<pg_translate::Reading>,
     /// Always empty when the `translate` feature is disabled.
     #[cfg(not(feature = "translate"))]
     pub readings: Vec<serde_json::Value>,
+    /// Gloss-independent IR readings emitted only for `translation: "ir"` on native/CLI builds.
+    #[cfg(all(feature = "translate", not(target_family = "wasm")))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ir_readings: Vec<pg_translate::IrReading>,
     /// Analyses that have no row, because another reading of the same stem says every piece.
     #[cfg(feature = "translate")]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -220,14 +300,34 @@ impl TranslationAnswer {
         Self {
             status: TranslationStatus::Unavailable,
             reason: Some(reason.to_string()),
+            ir_schema_version: None,
+            translation_revision: None,
             readings: Vec::new(),
+            #[cfg(all(feature = "translate", not(target_family = "wasm")))]
+            ir_readings: Vec::new(),
             left_out: Vec::new(),
             truncated: false,
         }
     }
 
     #[cfg(feature = "translate")]
-    pub(crate) fn of(translation: pg_translate::Translation, stopped: bool) -> Self {
+    pub(crate) fn of(
+        translation: pg_translate::Translation,
+        stopped: bool,
+        mode: TranslationMode,
+        grammar: &Grammar,
+    ) -> Self {
+        let (ir_schema_version, translation_revision) = if mode == TranslationMode::Ir {
+            (
+                Some(pg_grammar::sem_op::IR_SCHEMA_VERSION),
+                grammar
+                    .lexicon_catalog
+                    .as_ref()
+                    .and_then(|c| c.translation_revision.clone()),
+            )
+        } else {
+            (None, None)
+        };
         Self {
             status: if stopped {
                 TranslationStatus::Partial
@@ -235,7 +335,11 @@ impl TranslationAnswer {
                 TranslationStatus::Ok
             },
             reason: None,
+            ir_schema_version,
+            translation_revision,
             readings: translation.readings,
+            #[cfg(all(feature = "translate", not(target_family = "wasm")))]
+            ir_readings: translation.ir_readings,
             left_out: translation.left_out,
             truncated: translation.truncated,
         }
@@ -309,6 +413,7 @@ mod tests {
             part_of_speech: None,
             from_part_of_speech: None,
             to_part_of_speech: None,
+            sem_ops: None,
         });
         let translator = Translator::of(&grammar).expect("the catalog kept links");
         assert_eq!(
@@ -389,7 +494,8 @@ mod tests {
         assert_eq!(unavailable.len(), 1);
 
         let translator = Translator::of(&grammar).expect("the catalog kept links");
-        let translation = translator.translate(&grammar, &structured, Some("en"));
+        let translation =
+            translator.translate(&grammar, &structured, Some("en"), TranslationMode::Basic);
         assert!(!translation.readings.is_empty());
         for reading in &translation.readings {
             assert_eq!(

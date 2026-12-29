@@ -18,7 +18,7 @@ use crate::response_cache::{CachedTraceDetails, TraceDetailsKey};
 use crate::rich_trace;
 use crate::session::{ParseView, Session};
 use crate::stop::StopReason;
-use crate::translation::TranslationAnswer;
+use crate::translation::{TranslationAnswer, TranslationMode};
 use crate::verdict::effective_case_eval;
 use crate::UnsegmentableAt;
 
@@ -53,9 +53,10 @@ pub struct ParseRequest {
     /// affixes and compound members with optional `application` and `subsumed`.
     #[serde(default)]
     pub morph_occurrences: bool,
-    /// With `analyses`, add `translation`: what the word means in English, from the project's lexicon.
+    /// With `analyses`, add `translation`: `true` for English readings, `"explain"` for per-piece
+    /// provenance and named ties, or `"ir"` (native/CLI only) for gloss-independent `SemOp` IR.
     #[serde(default)]
-    pub translation: bool,
+    pub translation: TranslationMode,
     /// Answer with `verdict`, the word's verdict and its structured analyses, each of which `generate` takes back
     /// as `analysis`. The verdict never guesses. Cannot be combined with `analyses`, `traceDetails`, `ruleTrace`,
     /// `ruleCosts` or `casePolicy`.
@@ -89,8 +90,14 @@ impl OpRequest for ParseRequest {
                     .to_string(),
             );
         }
-        if self.translation && !self.analyses {
+        if self.translation.is_enabled() && !self.analyses {
             return Err("\"translation\" requires \"analyses\": true".to_string());
+        }
+        #[cfg(target_family = "wasm")]
+        if self.translation == TranslationMode::Ir {
+            return Err(
+                "\"translation\": \"ir\" is only available in native/CLI builds".to_string(),
+            );
         }
         if self.analyses
             && (self.trace_details || self.rule_trace || self.rule_costs.top().is_some())
@@ -399,7 +406,7 @@ pub fn describe() -> Value {
         "morphSpans": "true, only with analyses, adds each reading's morphSpans exactly as pangloss batch --analyses --morph-spans writes it (null where no sound span exists, with a typed reason per morph)",
         "morphOccurrences": "true, with analyses or traceDetails, adds each reading's surface-ordered morphOccurrences preserving repeated affixes and compound members with optional application and subsumed",
         "defaultTranslation": false,
-        "translation": "true, only with analyses, adds a top-level translation member: status (ok, partial after a limit, or unavailable with a reason) and the word's readings in English, best first, each from a lexicon entry, a phrase composed from affix labels or a hyphenated literal form, and leftOut for analyses whose literal reading is not listed (docs/formats/serve-protocol.md, \"`parse` with `translation`\")",
+        "translation": "true, \"explain\", or native-only \"ir\" (only with analyses) adds a top-level translation member: status (ok, partial after a limit, or unavailable with a reason), readings in English best first, leftOut for omitted literal readings, optional per-piece explain provenance and named ties for \"explain\", and irSchemaVersion/translationRevision/irReadings for \"ir\" (docs/formats/serve-protocol.md, \"`parse` with `translation`\")",
         "defaultTraceDetails": false,
         "defaultRuleTrace": false,
         "defaultRuleCosts": false,
@@ -766,17 +773,20 @@ fn translation_of(
     slot_idx: usize,
     view: &ParseView,
     parts: &ParseParts,
+    mode: TranslationMode,
 ) -> TranslationAnswer {
     match session.grammars[slot_idx].translator() {
         Err(why) => TranslationAnswer::unavailable(why),
         Ok(translator) => {
             let stopped = !matches!(parts.status, ParseStatus::Ok | ParseStatus::Skipped);
+            let grammar = session.grammar_of(slot_idx);
             let translation = translator.translate(
-                session.grammar_of(slot_idx),
+                grammar,
                 &parts.structured,
                 view.gloss_language.as_deref(),
+                mode,
             );
-            TranslationAnswer::of(translation, stopped)
+            TranslationAnswer::of(translation, stopped, mode, grammar)
         }
     }
 }
@@ -787,6 +797,7 @@ fn translation_of(
     _slot_idx: usize,
     _view: &ParseView,
     _parts: &ParseParts,
+    _mode: TranslationMode,
 ) -> TranslationAnswer {
     TranslationAnswer::unavailable_reason("word translation is not enabled in this build")
 }
@@ -910,13 +921,20 @@ fn run_single_form(
             &view,
             word,
             request.morph_spans,
-            request.morph_occurrences || (request.translation && cfg!(feature = "translate")),
+            request.morph_occurrences
+                || (request.translation.is_enabled() && cfg!(feature = "translate")),
             bounds,
             &budget,
             timing,
         )?;
-        if request.translation {
-            parts.translation = Some(translation_of(session, slot_idx, &view, &parts));
+        if request.translation.is_enabled() {
+            parts.translation = Some(translation_of(
+                session,
+                slot_idx,
+                &view,
+                &parts,
+                request.translation,
+            ));
         }
         return Ok(parts);
     }
