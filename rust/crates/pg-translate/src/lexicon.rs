@@ -1,0 +1,247 @@
+//! The part of a lexicon that word translation reads, with the index from a component to its complex forms.
+
+use std::collections::BTreeMap;
+
+use pg_grammar_model::catalog::{CatalogEntry, CatalogLexicon};
+
+use crate::sorted::insert_new;
+
+/// Why a grammar cannot be translated from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unavailable {
+    NoCatalog,
+    NoLinks,
+}
+
+impl Unavailable {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::NoCatalog => "the grammar has no lexicon catalog",
+            Self::NoLinks => "the pack was made before complex-form links were kept",
+        }
+    }
+}
+
+/// One sense of an entry, with its English gloss.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Sense {
+    pub id: String,
+    pub msa: Option<String>,
+    pub gloss: String,
+}
+
+/// One entry as word translation reads it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct LexEntry {
+    pub msas: Vec<String>,
+    pub senses: Vec<Sense>,
+    /// Per complex-form link, its component ids in order; each names an entry or a sense.
+    pub complex_forms: Vec<Vec<String>>,
+}
+
+/// A component link's target: a sense means its entry plus its MSA.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Component {
+    pub entry: String,
+    pub msa: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Form {
+    pub entry: String,
+    pub components: Vec<Component>,
+}
+
+/// The size of the complex-form index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IndexSize {
+    pub forms: usize,
+    pub components: usize,
+    /// Bytes held by the ids and records of the index, without allocator overhead.
+    pub bytes: usize,
+}
+
+fn lex_entry(entry: &CatalogEntry, representative: &BTreeMap<String, String>) -> LexEntry {
+    let merged = |msa: &String| representative.get(msa).unwrap_or(msa).clone();
+    let senses = entry.senses.iter().map(|sense| Sense {
+        id: sense.id.clone(),
+        msa: sense.msa_id.as_ref().map(merged),
+        gloss: english(&sense.gloss),
+    });
+    LexEntry {
+        msas: entry.msas.iter().map(|m| merged(&m.id)).collect(),
+        senses: senses.collect(),
+        complex_forms: entry
+            .complex_form_links
+            .iter()
+            .map(|link| link.components.clone())
+            .collect(),
+    }
+}
+
+/// The gloss in `en`, else in another English writing system, else none.
+fn english(gloss: &BTreeMap<String, String>) -> String {
+    let regional = || gloss.iter().find(|(ws, _)| ws.starts_with("en-"));
+    gloss
+        .get("en")
+        .or_else(|| regional().map(|(_, text)| text))
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// One entry that a piece can stand for.
+#[derive(Debug)]
+struct Held {
+    id: String,
+    senses: Vec<Sense>,
+    /// The complex forms it is a component of, as indexes into `Lexicon::forms`.
+    forms: Vec<usize>,
+}
+
+/// Entries by id, and the complex forms each entry is a component of.
+#[derive(Debug, Default)]
+pub struct Lexicon {
+    /// In id order.
+    entries: Vec<Held>,
+    // A map of this type is one the catalog's reader has already built code for.
+    msa_entry: BTreeMap<String, String>,
+    pub(crate) forms: Vec<Form>,
+}
+
+impl Lexicon {
+    /// `representative` maps a merged MSA to the one analyses name.
+    pub fn from_catalog(
+        catalog: Option<&CatalogLexicon>,
+        representative: &BTreeMap<String, String>,
+    ) -> Result<Self, Unavailable> {
+        let catalog = catalog.ok_or(Unavailable::NoCatalog)?;
+        if !catalog.links_kept {
+            return Err(Unavailable::NoLinks);
+        }
+        // The catalog's map is in id order, as `new` needs.
+        let entries = catalog
+            .entries
+            .iter()
+            .map(|(id, entry)| (id.clone(), lex_entry(entry, representative)))
+            .collect();
+        Ok(Self::new(entries))
+    }
+
+    /// Entries in id order make the index, and so every result, the same on each run.
+    pub(crate) fn new(entries: Vec<(String, LexEntry)>) -> Self {
+        let mut lexicon = Lexicon::default();
+        let mut sense_owner: BTreeMap<String, String> = BTreeMap::new();
+        let mut links = Vec::new();
+        for (id, entry) in entries {
+            for msa in entry.msas {
+                lexicon.msa_entry.insert(msa, id.clone());
+            }
+            for sense in &entry.senses {
+                sense_owner.insert(sense.id.clone(), id.clone());
+            }
+            if entry.senses.iter().any(|s| !s.gloss.is_empty()) {
+                links.push((id.clone(), entry.complex_forms));
+            }
+            lexicon.entries.push(Held {
+                id,
+                senses: entry.senses,
+                forms: Vec::new(),
+            });
+        }
+        for (id, complex_forms) in links {
+            for link in complex_forms {
+                let components: Option<Vec<Component>> = link
+                    .iter()
+                    .map(|target| -> Option<Component> {
+                        if lexicon.held(target).is_some() {
+                            return Some(Component {
+                                entry: target.clone(),
+                                msa: None,
+                            });
+                        }
+                        let owner = sense_owner.get(target.as_str())?;
+                        let senses = &lexicon.held(owner)?.senses;
+                        let sense = senses.iter().rev().find(|s| &s.id == target)?;
+                        Some(Component {
+                            entry: owner.clone(),
+                            msa: sense.msa.clone(),
+                        })
+                    })
+                    .collect();
+                // A link with an unknown target says nothing about which words it covers.
+                let Some(components) = components.filter(|c| !c.is_empty()) else {
+                    continue;
+                };
+                let at = lexicon.forms.len();
+                for component in &components {
+                    // Forms are numbered as they come, so this list stays ascending and without repeats.
+                    if let Some(place) = lexicon.place(&component.entry) {
+                        insert_new(&mut lexicon.entries[place].forms, at);
+                    }
+                }
+                lexicon.forms.push(Form {
+                    entry: id.clone(),
+                    components,
+                });
+            }
+        }
+        lexicon
+    }
+
+    fn place(&self, id: &str) -> Option<usize> {
+        self.entries
+            .binary_search_by(|held| held.id.as_str().cmp(id))
+            .ok()
+    }
+
+    fn held(&self, id: &str) -> Option<&Held> {
+        self.place(id).map(|at| &self.entries[at])
+    }
+
+    /// The entry a piece stands for: the one that owns its MSA, which for a variant is the main entry.
+    pub(crate) fn entry_of<'a>(&'a self, entry: &'a str, msa: &str) -> &'a str {
+        self.msa_entry.get(msa).map_or(entry, String::as_str)
+    }
+
+    pub(crate) fn forms_containing(&self, entry: &str) -> &[usize] {
+        self.held(entry).map_or(&[], |held| held.forms.as_slice())
+    }
+
+    /// The glossed senses of `entry` under `msa`, or all its glossed senses when none names that MSA.
+    pub(crate) fn senses(&self, entry: &str, msa: Option<&str>) -> Vec<&Sense> {
+        let glossed = self
+            .held(entry)
+            .into_iter()
+            .flat_map(|held| &held.senses)
+            .filter(|s| !s.gloss.is_empty());
+        let of_msa: Vec<&Sense> = glossed
+            .clone()
+            .filter(|s| msa.is_some() && s.msa.as_deref() == msa)
+            .collect();
+        if of_msa.is_empty() {
+            glossed.collect()
+        } else {
+            of_msa
+        }
+    }
+
+    pub fn index_size(&self) -> IndexSize {
+        let components: usize = self.forms.iter().map(|f| f.components.len()).sum();
+        let named = || self.entries.iter().filter(|held| !held.forms.is_empty());
+        let ids: usize = self
+            .forms
+            .iter()
+            .map(|f| f.entry.len() + f.components.iter().map(|c| c.entry.len()).sum::<usize>())
+            .sum::<usize>()
+            + named().map(|held| held.id.len()).sum::<usize>();
+        let listed: usize = named().map(|held| held.forms.len()).sum();
+        IndexSize {
+            forms: self.forms.len(),
+            components,
+            bytes: ids
+                + self.forms.len() * std::mem::size_of::<Form>()
+                + components * std::mem::size_of::<Component>()
+                + listed * std::mem::size_of::<usize>(),
+        }
+    }
+}

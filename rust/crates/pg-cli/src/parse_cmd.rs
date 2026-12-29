@@ -8,6 +8,7 @@ use pg_grammar::model::Grammar;
 use pg_parse::WordAnalysis;
 use pg_service::ops::parse::{Document, ParseParts, ParseRequest, RuleCosts};
 use pg_service::session::{GrammarSource, LoadReport, Session};
+use pg_service::translation::TranslationAnswer;
 use pg_service::{rich_trace, CallCtx, CancelToken};
 use pg_stats::WorkCap;
 
@@ -31,6 +32,7 @@ fn run_parse_impl(
     let mut trace_details = false;
     let mut morph_occurrences = false;
     let mut gloss = false;
+    let mut translate = false;
     let mut guess_arg: Option<bool> = None;
     let mut redundant_deletions_arg: Option<bool> = None;
     let mut work_cap = DEFAULT_WORK_CAP;
@@ -60,6 +62,7 @@ fn run_parse_impl(
             "--trace-details" => trace_details = true,
             "--morph-occurrences" => morph_occurrences = true,
             "--gloss" => gloss = true,
+            "--translate" => translate = true,
             "--guess" => guess_arg = parsed.boolean("--guess"),
             "--remove-redundant-deletion-unapplications" => {
                 redundant_deletions_arg =
@@ -102,6 +105,11 @@ fn run_parse_impl(
         ));
     }
     validate_details(trace_dest.is_some(), json_trace, trace_details, gloss)?;
+    if translate && (trace_dest.is_some() || rule_costs.is_some() || diagnostic.is_some()) {
+        return Err(crate::cli_error::usage(
+            "--translate cannot be combined with --trace, --rule-costs or a rejection trace",
+        ));
+    }
     if morph_occurrences && !trace_details {
         return Err(crate::cli_error::usage(
             "--morph-occurrences requires --trace-details",
@@ -181,9 +189,10 @@ fn run_parse_impl(
         trace_details,
         rule_trace: trace_dest.is_some() && !trace_details,
         rule_costs: rule_costs.map_or(RuleCosts::Off, RuleCosts::Top),
-        analyses: false,
+        analyses: translate,
         morph_spans: false,
         morph_occurrences,
+        translation: translate,
         verdict: false,
         case_policy: None,
         language: None,
@@ -216,6 +225,9 @@ fn run_parse_impl(
         println!("ruleCosts:\t{costs}");
     }
     print_gloss_lines(session.grammar(), &parts.structured, word, gloss);
+    if let Some(translation) = &parts.translation {
+        print_translation_lines(translation)?;
+    }
     match (trace_dest, parts.document) {
         (Some(dest), Document::Tree(tree)) => write_document(&dest, tree)?,
         (Some(dest), Document::None) if text_trace => write_document(&dest, String::new())?,
@@ -328,6 +340,39 @@ fn print_guessed_line(guess_requested: bool, guessed: bool) {
 /// The stderr marker for analyses guessed because the project, not the command line, enabled guessing.
 const GUESSED_NOTE: &str = "note: these analyses were guessed from a lexical pattern, not found in the lexicon; the project's GuessRoots setting enabled guessing, and --guess=false turns it off";
 
+/// A `translation:` line per reading: its text, its source and, when in doubt, why.
+fn print_translation_lines(translation: &TranslationAnswer) -> Result<(), String> {
+    let value = serde_json::to_value(translation).map_err(|e| e.to_string())?;
+    let word = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
+    if let Some(reason) = value["reason"].as_str() {
+        println!("translation:\tunavailable: {reason}");
+    }
+    if value["status"] == "partial" {
+        println!("translation:\tpartial: a limit stopped the parse");
+    }
+    for reading in value["readings"].as_array().into_iter().flatten() {
+        let mut line = format!(
+            "translation:\t{}\t{}",
+            word(&reading["text"]),
+            word(&reading["source"])
+        );
+        let doubts: Vec<String> = reading["uncertain"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(word)
+            .collect();
+        if !doubts.is_empty() {
+            line.push_str(&format!("\tuncertain: {}", doubts.join(", ")));
+        }
+        println!("{line}");
+    }
+    if translation.truncated {
+        println!("translation:\tmore readings were cut");
+    }
+    Ok(())
+}
+
 /// For each analysis, prints a `gloss:` line when `--gloss` was given; reads `.structured`, not `.analyses`, since `gloss_bundle` needs numeric morpheme ordinals.
 fn print_gloss_lines(grammar: &Grammar, structured: &[WordAnalysis], word: &str, gloss: bool) {
     if !gloss {
@@ -386,6 +431,7 @@ mod tests {
             analyses: matches!(mode, RequestMode::Readings),
             morph_spans: false,
             morph_occurrences: false,
+            translation: false,
             verdict: false,
             case_policy: None,
             language: None,

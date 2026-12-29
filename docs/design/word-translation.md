@@ -118,7 +118,7 @@ All new data goes inside `CatalogLexicon` and `CatalogEntry`: per entry its comp
 |---|---|
 | Option off | output bytes, work steps and loaded memory as before, except for the new catalog fields |
 | Option on, time | under 5% of the parse time over a word list |
-| Wasm | under 30 KB more, compressed, for the whole feature; measured in every slice |
+| Wasm | under 30 KB more, compressed, for the whole feature; measured in every slice. Whatever comes later (English word forms, names) must not add to the wasm without its own measured figure |
 | Memory | index size and peak reported for the largest project |
 
 **Tests.** One invented project with a handful of words is the example in the documentation and the end-to-end test. Each rule of ADR 0034 has a test in `pg-translate`. No real words in the repository. This is display and not parse behaviour, so it needs no conformance case.

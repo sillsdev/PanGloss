@@ -1,0 +1,3 @@
+- `parse` takes `translation: true` with `analyses: true`, and the CLI `parse --translate`: a parsed word shows the meaning of the lexicon entry its pieces are linked to, else a hyphenated literal reading (#1865)
+  - A grammar compiled from a FieldWorks project keeps each entry's complex-form links and abstract lexeme form in its lexicon catalog; a pack made before answers `unavailable` and needs to be made again
+  - Motif sees only additions in `--describe`: the `parse` flag `--translate`, and on the serve `parse` op the request field `translation` with `defaultTranslation: false` and its description; no version changes

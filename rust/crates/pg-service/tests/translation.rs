@@ -1,0 +1,313 @@
+//! `parse` with `translation`, over the invented word-translation project and the real parser.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use pg_grammar::model::Grammar;
+use pg_lexicon::AddRequest;
+use pg_parse::EngineConfig;
+use pg_service::{CallCtx, CancelToken, GrammarSource, LoadReport, Request, Session};
+use pg_snapshot::phonology::NaturalClass;
+use serde_json::{json, Value};
+
+fn example() -> Grammar {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../pg-fwdata/tests/data/word-translation.fwdata");
+    let (snapshot, _) = pg_fwdata::import_file(&path).expect("the example project imports");
+    pg_grammar::compile::test_support::compile_grammar(&snapshot)
+        .expect("the example project compiles")
+        .0
+}
+
+fn session(grammar: Grammar) -> Session {
+    let source = GrammarSource {
+        semantic_hash: "example".to_string(),
+        writing_system_digest: None,
+    };
+    Session::open(
+        Arc::new(grammar),
+        source,
+        EngineConfig::cli(),
+        LoadReport::default(),
+    )
+}
+
+fn ask(session: &Session, request: &Value) -> Value {
+    let response = match Request::from_value(request.clone()) {
+        Ok(request) => pg_service::handle(
+            session,
+            request,
+            &CallCtx {
+                cancel: &CancelToken::new(),
+                marks: None,
+            },
+        ),
+        Err(refused) => *refused,
+    };
+    serde_json::to_value(response).expect("a response serializes")
+}
+
+fn translated(session: &Session, word: &str) -> Value {
+    let request = json!({"id": "1", "op": "parse", "word": word, "analyses": true,
+        "morphOccurrences": true, "translation": true});
+    ask(session, &request)
+}
+
+fn readings(answer: &Value) -> &[Value] {
+    assert_eq!(answer["translation"]["status"], "ok", "{answer}");
+    answer["translation"]["readings"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no readings in {answer}"))
+}
+
+fn texts(answer: &Value) -> Vec<&str> {
+    readings(answer)
+        .iter()
+        .map(|r| r["text"].as_str().expect("a text"))
+        .collect()
+}
+
+#[test]
+fn a_linked_entry_gives_the_parsed_word_its_meaning() {
+    let session = session(example());
+    let plank = translated(&session, "klybeq");
+    assert_eq!(texts(&plank), ["plank", "bench"]);
+    for row in readings(&plank) {
+        assert_eq!(row["source"], "entry");
+        assert_eq!(row["analyses"], json!([0]));
+        assert!(row.get("uncertain").is_none() && row.get("notSaid").is_none());
+    }
+    assert_eq!(texts(&translated(&session, "klyboy")), ["planks"]);
+    let fight = translated(&session, "zevropabem");
+    assert_eq!(texts(&fight), ["fight"]);
+    let row = &readings(&fight)[0];
+    assert_eq!(row["uncertain"], json!(["not-said"]));
+    assert_eq!(
+        row["notSaid"],
+        json!([{"piece": 0, "why": "not-composed"}, {"piece": 3, "why": "not-composed"}])
+    );
+}
+
+#[test]
+fn a_doubled_affix_reaches_the_translation_as_two_occurrences() {
+    let answer = translated(&session(example()), "zedwezokokim");
+    let analysis = &answer["analyses"][0];
+    assert_eq!(analysis["morphs"].as_array().map(Vec::len), Some(4));
+    assert_eq!(
+        analysis["morphOccurrences"].as_array().map(Vec::len),
+        Some(5)
+    );
+    let row = &readings(&answer)[0];
+    assert_eq!(row["source"], "literal");
+    assert_eq!(row["uncertain"], json!(["literal"]));
+    assert_eq!(row["dropped"], json!([{"piece": 3, "why": "repeated"}]));
+}
+
+/// The composed phrases of these words come with later parts of the translation.
+#[test]
+fn a_word_with_no_entry_is_literal_and_uncertain() {
+    let session = session(example());
+    for word in ["zedwezim", "zedwezol", "zedwezimix", "wemim"] {
+        let answer = translated(&session, word);
+        let rows = readings(&answer);
+        assert!(!rows.is_empty(), "{word}: {answer}");
+        for row in rows {
+            assert_eq!(row["source"], "literal", "{word}");
+            assert!(row["uncertain"]
+                .as_array()
+                .is_some_and(|u| u.contains(&json!("literal"))));
+        }
+    }
+    let none = translated(&session, "tavrik");
+    assert!(readings(&none).is_empty());
+}
+
+#[test]
+fn a_catalog_from_before_links_were_kept_answers_unavailable() {
+    let mut grammar = example();
+    grammar
+        .lexicon_catalog
+        .as_mut()
+        .expect("a project has a catalog")
+        .links_kept = false;
+    let answer = translated(&session(grammar), "klybeq");
+    assert_eq!(answer["translation"]["status"], "unavailable", "{answer}");
+    assert_eq!(
+        answer["translation"]["reason"],
+        "the pack was made before complex-form links were kept"
+    );
+    assert_eq!(answer["translation"]["readings"], json!([]));
+}
+
+#[test]
+fn without_the_option_the_answer_and_its_work_are_as_before() {
+    let plain = json!({"id": "1", "op": "parse", "word": "klybeq", "analyses": true});
+    let mut asked = plain.clone();
+    asked["translation"] = json!(false);
+    let without = ask(&session(example()), &plain);
+    assert!(without.get("translation").is_none(), "{without}");
+    assert_eq!(ask(&session(example()), &asked), without);
+    let mut with = ask(&session(example()), &{
+        let mut on = plain.clone();
+        on["translation"] = json!(true);
+        on
+    });
+    let removed = with
+        .as_object_mut()
+        .and_then(|members| members.remove("translation"));
+    assert!(removed.is_some());
+    assert_eq!(with, without);
+}
+
+#[test]
+fn translation_needs_analyses() {
+    let request = json!({"id": "1", "op": "parse", "word": "klybeq", "translation": true});
+    let answer = ask(&session(example()), &request);
+    assert_eq!(answer["code"], "bad_request", "{answer}");
+}
+
+/// The project's `klyb` entry turned into a lexical pattern, the only kind a guess can come from.
+fn example_that_guesses() -> Session {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../pg-fwdata/tests/data/word-translation.fwdata");
+    let (mut snapshot, _) = pg_fwdata::import_file(&path).expect("the example project imports");
+    let phonemes = &snapshot.phonology.phonemes;
+    let all = phonemes.iter().map(|p| p.guid.clone()).collect();
+    snapshot
+        .phonology
+        .natural_classes
+        .push(NaturalClass::Segments {
+            guid: "00000000-0000-0000-0000-0000000000a1".to_string(),
+            name: "Any".to_string(),
+            display_name: None,
+            phonemes: all,
+        });
+    let pattern = snapshot
+        .lexicon
+        .entries
+        .iter_mut()
+        .find(|e| {
+            e.senses
+                .iter()
+                .any(|s| s.gloss.iter().any(|g| g.form == "wood"))
+        })
+        .expect("the wood entry");
+    pattern.senses.truncate(1);
+    pattern.senses[0].gloss[0].form = "proper name".to_string();
+    for allomorph in &mut pattern.allomorphs {
+        allomorph.forms[0].form = "[Any]*".to_string();
+    }
+    let (grammar, _) = pg_grammar::compile::test_support::compile_grammar(&snapshot)
+        .expect("the guessing project compiles");
+    let source = GrammarSource {
+        semantic_hash: "guessing".to_string(),
+        writing_system_digest: None,
+    };
+    Session::open(
+        Arc::new(grammar),
+        source,
+        EngineConfig::cli().with_guess(Some(true)),
+        LoadReport::default(),
+    )
+}
+
+#[test]
+fn a_guessed_root_does_not_take_its_patterns_meaning() {
+    let answer = translated(&example_that_guesses(), "zork");
+    assert_eq!(answer["guessed"], true, "{answer}");
+    let rows = readings(&answer);
+    assert!(!rows.is_empty(), "{answer}");
+    for row in rows {
+        assert_eq!(row["source"], "literal", "{answer}");
+        assert!(!row["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("proper.name")));
+    }
+    assert!(rows.iter().any(|row| row["text"] == "?"), "{answer}");
+}
+
+#[test]
+fn a_guessed_root_leaves_a_real_affix_beside_it_its_own_gloss() {
+    let answer = translated(&example_that_guesses(), "zorkeq");
+    assert_eq!(answer["guessed"], true, "{answer}");
+    let found = texts(&answer);
+    assert!(found.contains(&"?-A.SG"), "{answer}");
+    assert!(!found.iter().any(|t| t.contains("proper.name")), "{answer}");
+}
+
+/// The answer of a new session to a document that supplies the stem `tavrik`.
+fn supply(gloss_language: Option<&str>, gloss: &str) -> (Session, Value) {
+    let scratch = session(example());
+    let lexicon = scratch.lexicon().expect("the session takes stems");
+    let classes = lexicon.catalog().signatures();
+    let signatures = classes.iter().map(|c| c.id.clone()).collect();
+    lexicon
+        .add(AddRequest {
+            stem: "tavrik".into(),
+            gloss: String::new(),
+            signatures,
+            expected_revision: None,
+        })
+        .expect("the stem is added");
+    let mut document = lexicon.export_document();
+    document.gloss_language = gloss_language.map(str::to_string);
+    document.entries[0].gloss = gloss.to_string();
+    let session = session(example());
+    let loaded = ask(
+        &session,
+        &json!({"id": "2", "op": "lexicon", "document": document}),
+    );
+    (session, loaded)
+}
+
+fn translated_supplied(gloss_language: Option<&str>, gloss: &str) -> Value {
+    let (session, loaded) = supply(gloss_language, gloss);
+    assert_eq!(loaded["type"], "result", "{loaded}");
+    translated(&session, "tavrikeq")
+}
+
+#[test]
+fn a_root_supplied_at_run_time_shows_its_english_gloss() {
+    for language in ["en", "en-GB"] {
+        let answer = translated_supplied(Some(language), "lantern");
+        assert!(texts(&answer).contains(&"lantern-A.SG"), "{answer}");
+        assert!(readings(&answer).iter().all(|r| r["source"] == "literal"));
+    }
+}
+
+#[test]
+fn a_supplied_gloss_in_another_language_leaves_the_root_unknown() {
+    let answer = translated_supplied(Some("fr"), "lanterne");
+    let found = texts(&answer);
+    assert!(found.contains(&"?-A.SG"), "{answer}");
+    assert!(!found.iter().any(|t| t.contains("lanterne")), "{answer}");
+}
+
+#[test]
+fn a_supplied_root_without_a_gloss_is_unknown() {
+    let answer = translated_supplied(Some("en"), "");
+    assert!(texts(&answer).contains(&"?-A.SG"), "{answer}");
+}
+
+/// The protocol takes a gloss only with its language, so no gloss reaches a translation without one.
+#[test]
+fn a_supplied_gloss_without_a_language_is_refused() {
+    let (_, loaded) = supply(None, "lantern");
+    assert_eq!(loaded["type"], "error", "{loaded}");
+    assert!(loaded.to_string().contains("gloss language"), "{loaded}");
+    let unnamed = translated_supplied(None, "");
+    assert!(texts(&unnamed).contains(&"?-A.SG"), "{unnamed}");
+}
+
+#[test]
+fn a_word_parsed_before_without_the_option_is_translated_from_the_cache() {
+    let session = session(example());
+    let plain = json!({"id": "1", "op": "parse", "word": "klybeq", "analyses": true});
+    let first = ask(&session, &plain);
+    let mut on = plain.clone();
+    on["translation"] = json!(true);
+    let cached = ask(&session, &on);
+    assert_eq!(texts(&cached), ["plank", "bench"]);
+    assert_eq!(cached["workSteps"], first["workSteps"]);
+    assert_eq!(ask(&session, &plain), first);
+}

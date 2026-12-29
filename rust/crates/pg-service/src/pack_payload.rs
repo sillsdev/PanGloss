@@ -1104,6 +1104,8 @@ mod tests {
                         from_part_of_speech: None,
                         to_part_of_speech: None,
                     }],
+                    complex_form_links: Vec::new(),
+                    is_abstract: false,
                 },
             );
         }
@@ -1112,6 +1114,7 @@ mod tests {
             default_vernacular_ws: Some("und".to_string()),
             parts_of_speech: BTreeMap::new(),
             entries,
+            links_kept: false,
         });
 
         let encoded = encode_runtime_payload(&grammar).unwrap();

@@ -71,6 +71,8 @@ mod templates;
 mod text_policy;
 #[path = "../transcripts.rs"]
 mod transcripts;
+#[path = "../translation.rs"]
+mod translation;
 #[path = "../verdict.rs"]
 mod verdict;
 #[path = "../word_lists.rs"]

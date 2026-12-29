@@ -67,6 +67,14 @@ pub struct CatalogMsa {
     pub to_part_of_speech: Option<String>,
 }
 
+/// One complex-form link of an entry, by FieldWorks' `RefType`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogComplexFormLink {
+    /// In authored order; each id names an entry, or a sense, which stands for its entry with its MSA.
+    pub components: Vec<String>,
+}
+
 /// Display-only entry metadata stored in [`CatalogLexicon`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -84,6 +92,11 @@ pub struct CatalogEntry {
     pub senses: Vec<CatalogSense>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub msas: Vec<CatalogMsa>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub complex_form_links: Vec<CatalogComplexFormLink>,
+    /// The entry's lexeme form is marked abstract, so the parser does not load it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_abstract: bool,
 }
 
 /// Multi-writing-system display-only lexicon catalog carried in `META` and never hashed into `grammarId`.
@@ -98,6 +111,9 @@ pub struct CatalogLexicon {
     pub parts_of_speech: BTreeMap<String, CatalogPos>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub entries: BTreeMap<String, CatalogEntry>,
+    /// Complex-form links were kept, so an entry without any has none; false in packs made before they were.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub links_kept: bool,
 }
 
 /// Picks `preferred` (exact, then ASCII case-insensitive), else the first entry in `map`.

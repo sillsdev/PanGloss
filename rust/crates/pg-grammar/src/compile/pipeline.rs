@@ -495,6 +495,15 @@ fn collect_catalog_pos(
     }
 }
 
+/// The entry's `LexemeFormOA`: `AlternateFormsOS` come first and it is last, so none when it is absent or rejected.
+fn lexeme_allomorph<'a>(
+    snapshot: &Snapshot,
+    entry: &'a pg_snapshot::LexEntry,
+) -> Option<&'a pg_snapshot::Allomorph> {
+    let missing = snapshot.lexicon.missing_lexeme_forms.contains(&entry.guid);
+    entry.allomorphs.last().filter(|_| !missing)
+}
+
 fn build_lexicon_catalog(
     snapshot: &Snapshot,
     default_analysis_ws: Option<&str>,
@@ -516,16 +525,10 @@ fn build_lexicon_catalog(
     let mut entries = BTreeMap::new();
     for entry in &snapshot.lexicon.entries {
         let citation_form = ws_forms_to_map(&entry.citation_form);
-        // `AlternateFormsOS` come first and `LexemeFormOA` is last; do not report an alternate as `lexemeForm` when `LexemeFormOA` is absent/rejected.
-        let lexeme_form = if snapshot.lexicon.missing_lexeme_forms.contains(&entry.guid) {
-            BTreeMap::new()
-        } else {
-            entry
-                .allomorphs
-                .last()
-                .map(|a| ws_forms_to_map(&a.forms))
-                .unwrap_or_default()
-        };
+        let lexeme = lexeme_allomorph(snapshot, entry);
+        let lexeme_form = lexeme
+            .map(|a| ws_forms_to_map(&a.forms))
+            .unwrap_or_default();
         let homograph = snapshot
             .lexicon
             .homograph_numbers
@@ -601,6 +604,15 @@ fn build_lexicon_catalog(
                 },
             })
             .collect();
+        let complex_form_links = entry
+            .entry_refs
+            .iter()
+            .filter(|r| r.ref_type() == pg_snapshot::RefType::ComplexForm)
+            .map(|r| crate::catalog::CatalogComplexFormLink {
+                components: r.component_lexemes().to_vec(),
+            })
+            .collect();
+        let is_abstract = lexeme.is_some_and(|a| a.is_abstract);
         entries.insert(
             entry.guid.clone(),
             CatalogEntry {
@@ -611,6 +623,8 @@ fn build_lexicon_catalog(
                 allomorphs,
                 senses,
                 msas,
+                complex_form_links,
+                is_abstract,
             },
         );
     }
@@ -620,5 +634,6 @@ fn build_lexicon_catalog(
         default_vernacular_ws: default_vernacular_ws.map(str::to_string),
         parts_of_speech,
         entries,
+        links_kept: true,
     }
 }

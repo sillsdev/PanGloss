@@ -16,8 +16,9 @@ use crate::ops::ServiceOp;
 use crate::readings;
 use crate::response_cache::{CachedTraceDetails, TraceDetailsKey};
 use crate::rich_trace;
-use crate::session::Session;
+use crate::session::{ParseView, Session};
 use crate::stop::StopReason;
+use crate::translation::TranslationAnswer;
 use crate::verdict::effective_case_eval;
 use crate::UnsegmentableAt;
 
@@ -52,6 +53,9 @@ pub struct ParseRequest {
     /// affixes and compound members with optional `application` and `subsumed`.
     #[serde(default)]
     pub morph_occurrences: bool,
+    /// With `analyses`, add `translation`: what the word means in English, from the project's lexicon.
+    #[serde(default)]
+    pub translation: bool,
     /// Answer with `verdict`, the word's verdict and its structured analyses, each of which `generate` takes back
     /// as `analysis`. The verdict never guesses. Cannot be combined with `analyses`, `traceDetails`, `ruleTrace`,
     /// `ruleCosts` or `casePolicy`.
@@ -84,6 +88,9 @@ impl OpRequest for ParseRequest {
                 "\"morphOccurrences\" requires \"analyses\": true or \"traceDetails\": true"
                     .to_string(),
             );
+        }
+        if self.translation && !self.analyses {
+            return Err("\"translation\" requires \"analyses\": true".to_string());
         }
         if self.analyses
             && (self.trace_details || self.rule_trace || self.rule_costs.top().is_some())
@@ -305,6 +312,9 @@ pub struct ParseAnswer {
     /// One diagnostic per reading that could not be projected, when `analyses` was asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<Vec<String>>,
+    /// The word's meaning, when `translation` was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation: Option<TranslationAnswer>,
     /// Phase timings, present only when the server was started with `--timing`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timing: Option<ParseTiming>,
@@ -378,7 +388,7 @@ fn verdict_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema
 pub fn describe() -> Value {
     json!({
         // Hand-kept; describe_declares_the_parse_request_fields pins ruleTrace and traceDetails.
-        "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts", "analyses", "morphSpans", "morphOccurrences", "verdict", "casePolicy", "language", "grammarId"],
+        "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts", "analyses", "morphSpans", "morphOccurrences", "translation", "verdict", "casePolicy", "language", "grammarId"],
         "casePolicies": ["written-then-lower", "exact"],
         "forms": ["written", "lowercase"],
         "casePolicy": "optional written-then-lower or exact, judged by check's judge_case_policy helper using the session text policy's locale; when sent, the answer carries form (written or lowercase) and the other fields describe that form. Cannot be combined with verdict. Absent: parses word as sent and omits form",
@@ -388,6 +398,8 @@ pub fn describe() -> Value {
         "analyses": "true adds top-level analyses and unavailable members: the readings of a pangloss.parse-analysis row (docs/parse-analysis-format.md), the values pangloss batch --analyses writes for the word (and batch --lexicon reads the same LexiconDocument as serve lexicon): a root supplied by lexicon is a morph with suppliedEntry and null form and msa. No trace tree is built. It cannot be combined with traceDetails, ruleTrace or ruleCosts",
         "morphSpans": "true, only with analyses, adds each reading's morphSpans exactly as pangloss batch --analyses --morph-spans writes it (null where no sound span exists, with a typed reason per morph)",
         "morphOccurrences": "true, with analyses or traceDetails, adds each reading's surface-ordered morphOccurrences preserving repeated affixes and compound members with optional application and subsumed",
+        "defaultTranslation": false,
+        "translation": "true, only with analyses, adds a top-level translation member: status (ok, partial after a limit, or unavailable with a reason) and the word's readings in English, best first, each from a lexicon entry or a hyphenated literal form (docs/formats/serve-protocol.md, \"`parse` with `translation`\")",
         "defaultTraceDetails": false,
         "defaultRuleTrace": false,
         "defaultRuleCosts": false,
@@ -424,6 +436,7 @@ impl ServiceOp for ParseRequest {
         "analyses",
         "morphSpans",
         "morphOccurrences",
+        "translation",
         "verdict",
         "casePolicy",
         "language",
@@ -481,6 +494,9 @@ impl ParseAnswer {
         if let Some(unavailable) = &self.unavailable {
             map.serialize_entry("unavailable", unavailable)?;
         }
+        if let Some(translation) = &self.translation {
+            map.serialize_entry("translation", translation)?;
+        }
         if let Some(timing) = &self.timing {
             map.serialize_entry("timing", timing)?;
         }
@@ -531,6 +547,8 @@ pub struct ParseParts {
     pub rule_costs: Option<Value>,
     /// The `analyses` and `unavailable` members, when `analyses` was asked for.
     pub readings: Option<(Value, Vec<String>)>,
+    /// The `translation` member, when asked for.
+    pub translation: Option<TranslationAnswer>,
     /// The word's readings, the input of `--gloss`.
     pub structured: Vec<pg_parse::WordAnalysis>,
     pub stops: pg_parse::StopReasons,
@@ -549,6 +567,7 @@ impl ParseParts {
             document: Document::None,
             rule_costs: None,
             readings: None,
+            translation: None,
             structured: Vec::new(),
             stops: pg_parse::StopReasons::default(),
             unsegmentable_at: None,
@@ -587,6 +606,7 @@ impl ParseParts {
             rule_costs: self.rule_costs,
             analyses,
             unavailable,
+            translation: self.translation,
             timing: self.timing,
         })
     }
@@ -739,6 +759,27 @@ fn parts_cancelled(res: &Result<ParseParts, ErrorBody>) -> bool {
     matches!(res, Ok(parts) if parts.status == ParseStatus::Cancelled)
 }
 
+/// The meaning of the parsed word; a parse that a limit stopped may lack a reading.
+fn translation_of(
+    session: &Session,
+    slot_idx: usize,
+    view: &ParseView,
+    parts: &ParseParts,
+) -> TranslationAnswer {
+    match session.grammars[slot_idx].translator() {
+        Err(why) => TranslationAnswer::unavailable(why),
+        Ok(translator) => {
+            let stopped = !matches!(parts.status, ParseStatus::Ok | ParseStatus::Skipped);
+            let translation = translator.translate(
+                session.grammar_of(slot_idx),
+                &parts.structured,
+                view.gloss_language.as_deref(),
+            );
+            TranslationAnswer::of(translation, stopped)
+        }
+    }
+}
+
 fn run_single_form(
     session: &Session,
     slot_idx: usize,
@@ -843,6 +884,7 @@ fn run_single_form(
             document: Document::DetailsRaw(raw_doc),
             rule_costs: None,
             readings: None,
+            translation: None,
             structured,
             stops,
             unsegmentable_at,
@@ -851,7 +893,7 @@ fn run_single_form(
         });
     }
     if request.analyses {
-        return parse_readings(
+        let mut parts = parse_readings(
             session,
             slot_idx,
             &view,
@@ -861,7 +903,11 @@ fn run_single_form(
             bounds,
             &budget,
             timing,
-        );
+        )?;
+        if request.translation {
+            parts.translation = Some(translation_of(session, slot_idx, &view, &parts));
+        }
+        return Ok(parts);
     }
     let sink = pg_rules::trace::TreeTraceSink::new();
     let started = Instant::now();
@@ -911,6 +957,7 @@ fn run_single_form(
         document,
         rule_costs,
         readings: None,
+        translation: None,
         structured: std::mem::take(&mut outcome.structured),
         stops: outcome.stop_reasons(),
         unsegmentable_at: unsegmentable_at_of(word, &outcome, &budget),
@@ -1015,6 +1062,7 @@ fn parse_readings(
             serde_json::to_value(analyses).map_err(render_err)?,
             unavailable,
         )),
+        translation: None,
         structured: std::mem::take(&mut outcome.structured),
         stops: outcome.stop_reasons(),
         unsegmentable_at: unsegmentable_at_of(word, &outcome, budget),
@@ -1113,6 +1161,7 @@ fn parse_parts_from_verdict(
             serde_json::to_value(analyses).map_err(render_err)?,
             unavailable,
         )),
+        translation: None,
         structured: verdict.structured.clone(),
         stops,
         unsegmentable_at,

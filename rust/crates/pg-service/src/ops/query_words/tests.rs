@@ -194,6 +194,8 @@ fn build_synthetic_multi_msa_grammar() -> Grammar {
                 from_part_of_speech: None,
                 to_part_of_speech: None,
             }],
+            complex_form_links: Vec::new(),
+            is_abstract: false,
         },
     );
     cat_entries.insert(
@@ -217,6 +219,8 @@ fn build_synthetic_multi_msa_grammar() -> Grammar {
                 from_part_of_speech: None,
                 to_part_of_speech: None,
             }],
+            complex_form_links: Vec::new(),
+            is_abstract: false,
         },
     );
     g.lexicon_catalog = Some(CatalogLexicon {
@@ -230,6 +234,7 @@ fn build_synthetic_multi_msa_grammar() -> Grammar {
             },
         )]),
         entries: cat_entries,
+        links_kept: false,
     });
     g
 }
@@ -1012,6 +1017,8 @@ fn homophone_grammar() -> Grammar {
                     from_part_of_speech: None,
                     to_part_of_speech: None,
                 }],
+                complex_form_links: Vec::new(),
+                is_abstract: false,
             },
         );
     }
@@ -1036,6 +1043,7 @@ fn homophone_grammar() -> Grammar {
         default_vernacular_ws: None,
         parts_of_speech: BTreeMap::new(),
         entries: cat_entries,
+        links_kept: false,
     });
     g
 }

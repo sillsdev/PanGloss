@@ -130,6 +130,7 @@ impl SlotOverlay {
                 morpher,
                 overridden,
                 lexicon_hash: snapshot.active_content_hash().to_string(),
+                gloss_language: snapshot.gloss_language().map(str::to_string),
             };
         }
         ParseView {
@@ -137,6 +138,7 @@ impl SlotOverlay {
             morpher: Arc::clone(runtime.grammar_morpher()),
             overridden: Vec::new(),
             lexicon_hash: pg_lexicon::empty_active_content_hash().to_string(),
+            gloss_language: None,
         }
     }
 
