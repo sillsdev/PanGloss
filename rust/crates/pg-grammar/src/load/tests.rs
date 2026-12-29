@@ -1627,7 +1627,7 @@ fn a_segment_list_over_featured_sounds_is_the_union_of_their_features() {
     assert_eq!(warnings.len(), 2, "{warnings:?}");
     assert_eq!(
         warnings[0].code,
-        pg_snapshot::ImportWarningCode::NatclassMatchesUnlisted
+        pg_snapshot::ImportWarningCode::NatclassMatchesUnlisted.wire()
     );
     assert!(
         warnings[0]
