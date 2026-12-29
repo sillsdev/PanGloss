@@ -114,8 +114,8 @@ impl Meaning {
                 "N" => gender = NEUTER,
                 "Q" => meaning.put(slot::QUESTION, 1),
                 "POSS" => role = Role::Owner,
-                _ => match value(part) {
-                    Some((at, value)) => {
+                _ => match LABELS.iter().find(|row| row.0 == part) {
+                    Some(&(_, at, value)) => {
                         if at < slot::COUNT {
                             meaning.put(at, value);
                         }
@@ -187,35 +187,49 @@ impl Meaning {
     }
 }
 
-/// The slot and value of a label that fills one slot; a label that is not worded fills none.
-fn value(label: &str) -> Option<(usize, u8)> {
-    Some(match label {
-        "PST" => (slot::TENSE, PAST),
-        "PRS" | "PRES" | "NPST" => (slot::TENSE, PRESENT),
-        "FUT" => (slot::TENSE, FUTURE),
-        "PRF" | "PERF" => (slot::ASPECT, PERFECT),
-        "PROG" | "IPFV" | "CONT" => (slot::ASPECT, PROGRESSIVE),
-        "HAB" => (slot::ASPECT, HABITUAL),
-        "PFV" => (slot::ASPECT, PERFECTIVE),
-        "IMP" => (slot::MOOD, IMPERATIVE),
-        "SBJV" | "SJV" => (slot::MOOD, SUBJUNCTIVE),
-        "COND" => (slot::MOOD, CONDITIONAL),
-        "INF" => (slot::MOOD, INFINITIVE),
-        "NEG" => (slot::NEGATION, 1),
-        "PASS" => (slot::VOICE, PASSIVE),
-        "REFL" => (slot::VOICE, REFLEXIVE),
-        "LOC" => (slot::CASE, LOCATIVE),
-        "DAT" => (slot::CASE, DATIVE),
-        "INS" | "INST" | "COM" => (slot::CASE, INSTRUMENTAL),
-        "ABL" => (slot::CASE, ABLATIVE),
-        "ALL" => (slot::CASE, ALLATIVE),
-        "GEN" => (slot::CASE, GENITIVE),
-        "CMPR" | "CMPV" | "COMP" => (slot::DEGREE, COMPARATIVE),
-        "SUPL" | "SPRL" => (slot::DEGREE, SUPERLATIVE),
-        "INCL" => (slot::CLUSIVITY, INCLUSIVE),
-        "EXCL" => (slot::CLUSIVITY, EXCLUSIVE),
-        // Said by word order or by nothing at all.
-        "NOM" | "ACC" | "ERG" | "ABS" | "VOC" | "IND" | "DECL" => (slot::COUNT, 0),
-        _ => return None,
-    })
-}
+/// The labels that fill one slot, with the slot and its value.
+const LABELS: &[(&str, usize, u8)] = &[
+    ("PST", slot::TENSE, PAST),
+    ("PRS", slot::TENSE, PRESENT),
+    ("PRES", slot::TENSE, PRESENT),
+    ("NPST", slot::TENSE, PRESENT),
+    ("FUT", slot::TENSE, FUTURE),
+    ("PRF", slot::ASPECT, PERFECT),
+    ("PERF", slot::ASPECT, PERFECT),
+    ("PROG", slot::ASPECT, PROGRESSIVE),
+    ("IPFV", slot::ASPECT, PROGRESSIVE),
+    ("CONT", slot::ASPECT, PROGRESSIVE),
+    ("HAB", slot::ASPECT, HABITUAL),
+    ("PFV", slot::ASPECT, PERFECTIVE),
+    ("IMP", slot::MOOD, IMPERATIVE),
+    ("SBJV", slot::MOOD, SUBJUNCTIVE),
+    ("SJV", slot::MOOD, SUBJUNCTIVE),
+    ("COND", slot::MOOD, CONDITIONAL),
+    ("INF", slot::MOOD, INFINITIVE),
+    ("NEG", slot::NEGATION, 1),
+    ("PASS", slot::VOICE, PASSIVE),
+    ("REFL", slot::VOICE, REFLEXIVE),
+    ("LOC", slot::CASE, LOCATIVE),
+    ("DAT", slot::CASE, DATIVE),
+    ("INS", slot::CASE, INSTRUMENTAL),
+    ("INST", slot::CASE, INSTRUMENTAL),
+    ("COM", slot::CASE, INSTRUMENTAL),
+    ("ABL", slot::CASE, ABLATIVE),
+    ("ALL", slot::CASE, ALLATIVE),
+    ("GEN", slot::CASE, GENITIVE),
+    ("CMPR", slot::DEGREE, COMPARATIVE),
+    ("CMPV", slot::DEGREE, COMPARATIVE),
+    ("COMP", slot::DEGREE, COMPARATIVE),
+    ("SUPL", slot::DEGREE, SUPERLATIVE),
+    ("SPRL", slot::DEGREE, SUPERLATIVE),
+    ("INCL", slot::CLUSIVITY, INCLUSIVE),
+    ("EXCL", slot::CLUSIVITY, EXCLUSIVE),
+    // Said by word order or by nothing at all.
+    ("NOM", slot::COUNT, 0),
+    ("ACC", slot::COUNT, 0),
+    ("ERG", slot::COUNT, 0),
+    ("ABS", slot::COUNT, 0),
+    ("VOC", slot::COUNT, 0),
+    ("IND", slot::COUNT, 0),
+    ("DECL", slot::COUNT, 0),
+];

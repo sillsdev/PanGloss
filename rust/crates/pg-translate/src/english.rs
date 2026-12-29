@@ -167,7 +167,7 @@ fn verb(meaning: &Meaning, gloss: &str, exceptions: &Exceptions) -> Option<Strin
     let question = meaning.get(slot::QUESTION) != 0;
     let third = who.person == 3 && who.number <= m::SINGULAR;
 
-    #[derive(Clone, Copy, PartialEq)]
+    #[derive(Clone, Copy)]
     enum Helper {
         Have,
         Be,
@@ -181,18 +181,13 @@ fn verb(meaning: &Meaning, gloss: &str, exceptions: &Exceptions) -> Option<Strin
         (_, m::PAST) if aspect == m::HABITUAL => "used to",
         _ => "",
     };
-    let mut chain: Vec<Helper> = Vec::new();
     // A past under a modal is said with `have`.
-    if aspect == m::PERFECT || (past && matches!(mood, m::CONDITIONAL | m::SUBJUNCTIVE)) {
-        chain.push(Helper::Have);
-    }
-    if aspect == m::PROGRESSIVE {
-        chain.push(Helper::Be);
-    }
-    if meaning.get(slot::VOICE) == m::PASSIVE {
-        chain.push(Helper::Passive);
-    }
-
+    let have = aspect == m::PERFECT || past && matches!(mood, m::CONDITIONAL | m::SUBJUNCTIVE);
+    let chain = [
+        have.then_some(Helper::Have),
+        (aspect == m::PROGRESSIVE).then_some(Helper::Be),
+        (meaning.get(slot::VOICE) == m::PASSIVE).then_some(Helper::Passive),
+    ];
     let (head, rest) = gloss.split_once(' ').unwrap_or((gloss, ""));
     let is_be = head == "be";
     let finite = modal.is_empty() && !matches!(mood, m::IMPERATIVE | m::INFINITIVE);
@@ -202,8 +197,10 @@ fn verb(meaning: &Meaning, gloss: &str, exceptions: &Exceptions) -> Option<Strin
     }
     // The form the next verb takes; `None` is the plain or present form.
     let mut form = None;
-    for (at, helper) in chain.iter().enumerate() {
-        let first = at == 0 && finite;
+    let mut helped = false;
+    for helper in chain.into_iter().flatten() {
+        let first = !helped && finite;
+        helped = true;
         if first {
             form = past.then_some(Form::Past);
         }
@@ -223,7 +220,7 @@ fn verb(meaning: &Meaning, gloss: &str, exceptions: &Exceptions) -> Option<Strin
             _ => Form::PastParticiple,
         });
     }
-    let main_first = chain.is_empty() && finite;
+    let main_first = !helped && finite;
     if main_first {
         form = if past {
             Some(Form::Past)

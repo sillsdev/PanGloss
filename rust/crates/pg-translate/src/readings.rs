@@ -196,17 +196,12 @@ fn leave_out(ways: &mut Vec<(Rank, Way)>) -> Vec<LeftOut> {
     if !ways.iter().any(|(_, way)| complete(way)) {
         return Vec::new();
     }
-    let (kept, literal): (Vec<_>, Vec<_>) = std::mem::take(ways)
-        .into_iter()
-        .partition(|(_, way)| way.source != Source::Literal);
-    *ways = kept;
     let mut analyses: Vec<usize> = Vec::new();
-    for (_, way) in literal {
-        let analysis = way.marks.analysis;
-        if !ways.iter().any(|(_, w)| w.marks.analysis == analysis) {
-            insert_new(&mut analyses, analysis);
-        }
+    for (_, way) in ways.iter().filter(|(_, w)| w.source == Source::Literal) {
+        insert_new(&mut analyses, way.marks.analysis);
     }
+    ways.retain(|(_, way)| way.source != Source::Literal);
+    analyses.retain(|&a| !ways.iter().any(|(_, way)| way.marks.analysis == a));
     let why = LeftOutReason::Literal;
     let left = |analysis| LeftOut { analysis, why };
     analyses.into_iter().map(left).collect()
