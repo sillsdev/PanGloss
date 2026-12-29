@@ -859,6 +859,43 @@ impl RootAllomorphTrie {
         KindNodes { of_node, pool }
     }
 
+    /// The `wanted` kinds of roots starting at any segment of `shape`, encoding it once in a single pass.
+    pub fn kinds_present(
+        &self,
+        grammar: &Grammar,
+        shape: &Shape,
+        kinds: &KindNodes,
+        wanted: u64,
+    ) -> Option<u64> {
+        let kinds_at = |n: usize| kinds.pool[kinds.of_node[n] as usize];
+        let (here0, below0) = kinds_at(0);
+        let (mut found, mut need) = (here0 & wanted, wanted & !here0);
+        if need == 0 || (below0 & need) == 0 {
+            return Some(found);
+        }
+        let table = &grammar.char_tables[self.table.0 as usize];
+        let segs = shape_search_segments(shape, table, self.feat_width);
+        let (idents, iter) = (self.query_identities(shape), shape_iterative_flags(shape));
+        let closure = table.unif_closure_rows();
+        let mut active = Vec::new();
+        for (qi, seg) in segs.iter().enumerate() {
+            if !active.contains(&0) {
+                active.push(0);
+            }
+            let ident = idents.as_deref().and_then(|ids| ids[qi].as_ref());
+            active = self.step_kinds(&active, seg, closure, ident, iter[qi], false, &mut |n| {
+                let (here, below) = kinds_at(n);
+                found |= here & need;
+                need = wanted & !found;
+                below & need != 0
+            })?;
+            if need == 0 {
+                return Some(found);
+            }
+        }
+        Some(found)
+    }
+
     /// The `wanted` kinds of the roots that start at segment `start` of `shape`, by where they end: the walk of `eligible_prefix_ends` from there, for many requirements at once. Elements count from the shape's first segment and are 0 before `start`.
     pub fn root_ends(
         &self,
@@ -906,6 +943,65 @@ impl RootAllomorphTrie {
         Some(ends.into_iter().map(|mask| mask != 0).collect())
     }
 
+    /// Steps `active` across one query segment, keeping every reached node `keep` selects; returns `None` if the work budget runs out.
+    #[allow(clippy::too_many_arguments)]
+    fn step_kinds(
+        &self,
+        active: &[usize],
+        seg: &(u32, Vec<u64>, bool),
+        closure: Option<&[CdBits]>,
+        ident: Option<&CdBits>,
+        iterative: bool,
+        keep_root_on_opt: bool,
+        keep: &mut dyn FnMut(usize) -> bool,
+    ) -> Option<Vec<usize>> {
+        let (cd, lanes, optional) = seg;
+        if !pg_fst::work::consume() {
+            return None;
+        }
+        let mut next: Vec<usize> = Vec::new();
+        // A Kleene-star node is consumed again from each node it reached, as in `search_segs_ident`.
+        let repeat = *optional && iterative;
+        let mut frontier: Vec<usize> = active.to_vec();
+        while !frontier.is_empty() {
+            let mut reached: Vec<usize> = Vec::new();
+            for &node in &frontier {
+                for e in &self.nodes[node].edges {
+                    if self.pin_refuses(e, ident, closure) {
+                        continue;
+                    }
+                    if !pg_fst::work::consume() {
+                        return None;
+                    }
+                    if !Self::edge_matches(e, *cd, lanes, closure) {
+                        continue;
+                    }
+                    if self.featureless
+                        && ident.is_some_and(|q| !Self::edge_in_identity(e, q, closure))
+                    {
+                        continue;
+                    }
+                    if keep(e.target) && !next.contains(&e.target) {
+                        next.push(e.target);
+                        reached.push(e.target);
+                    }
+                }
+            }
+            frontier = if repeat { reached } else { Vec::new() };
+        }
+        if *optional {
+            for &node in active {
+                if !pg_fst::work::consume() {
+                    return None;
+                }
+                if (keep_root_on_opt || node != 0) && !next.contains(&node) {
+                    next.push(node);
+                }
+            }
+        }
+        Some(next)
+    }
+
     /// The walk behind both. `kinds` gives the kinds of root that accept at a node, and at it or below; a branch is left as soon as the second is empty.
     fn prefix_ends_segs(
         &self,
@@ -922,51 +1018,12 @@ impl RootAllomorphTrie {
         if below == 0 {
             return Some(ends);
         }
-        for (qi, (cd, lanes, optional)) in segs.iter().enumerate() {
+        for (qi, seg) in segs.iter().enumerate() {
             let ident = idents.and_then(|ids| ids[qi].as_ref());
-            if !pg_fst::work::consume() {
-                return None;
-            }
-            let mut next: Vec<usize> = Vec::new();
-            // A Kleene-star node is consumed again from each node it reached, as in `search_segs_ident`.
-            let repeat = *optional && iterative.is_some_and(|it| it[qi]);
-            let mut frontier: Vec<usize> = active.clone();
-            while !frontier.is_empty() {
-                let mut reached: Vec<usize> = Vec::new();
-                for &node in &frontier {
-                    for e in &self.nodes[node].edges {
-                        if self.pin_refuses(e, ident, closure) {
-                            continue;
-                        }
-                        if !pg_fst::work::consume() {
-                            return None;
-                        }
-                        if !Self::edge_matches(e, *cd, lanes, closure) {
-                            continue;
-                        }
-                        if self.featureless
-                            && ident.is_some_and(|q| !Self::edge_in_identity(e, q, closure))
-                        {
-                            continue;
-                        }
-                        if kinds(e.target).1 != 0 && !next.contains(&e.target) {
-                            next.push(e.target);
-                            reached.push(e.target);
-                        }
-                    }
-                }
-                frontier = if repeat { reached } else { Vec::new() };
-            }
-            if *optional {
-                for &node in &active {
-                    if !pg_fst::work::consume() {
-                        return None;
-                    }
-                    if !next.contains(&node) {
-                        next.push(node);
-                    }
-                }
-            }
+            let iter = iterative.is_some_and(|it| it[qi]);
+            let next = self.step_kinds(&active, seg, closure, ident, iter, true, &mut |n| {
+                kinds(n).1 != 0
+            })?;
             if next.is_empty() {
                 return Some(ends);
             }
@@ -1338,6 +1395,18 @@ impl RootAllomorphIndex {
         eligible: &EligibleNodes,
     ) -> Option<Vec<bool>> {
         self.tries[stratum.0 as usize].eligible_prefix_ends(grammar, shape, eligible)
+    }
+
+    /// The `wanted` kinds of roots of `stratum` starting at any segment of `shape`; see `RootAllomorphTrie::kinds_present`.
+    pub fn kinds_present(
+        &self,
+        grammar: &Grammar,
+        stratum: StratumId,
+        shape: &Shape,
+        kinds: &KindNodes,
+        wanted: u64,
+    ) -> Option<u64> {
+        self.tries[stratum.0 as usize].kinds_present(grammar, shape, kinds, wanted)
     }
 
     /// Where roots of `stratum` that start at segment `start` of `shape` can end; see `RootAllomorphTrie::root_ends`.

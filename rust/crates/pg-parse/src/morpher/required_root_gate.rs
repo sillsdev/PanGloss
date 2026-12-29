@@ -135,18 +135,13 @@ impl RequiredRootGate {
             shape
         };
         for (target, nodes) in &gate.tries {
-            // A root can start at any segment: unapplying an affix can take off what stands before it.
-            let mut start = 0;
-            let mut segments = 0;
-            while found != all && start <= segments {
-                let Some(ends) = index.root_ends(g, *target, shape, start, nodes, all & !found)
-                else {
-                    return u64::MAX;
-                };
-                segments = ends.len() - 1;
-                found |= ends.iter().fold(0, |bits, &end| bits | end);
-                start += 1;
+            if found == all {
+                break;
             }
+            let Some(here) = index.kinds_present(g, *target, shape, nodes, all & !found) else {
+                return u64::MAX;
+            };
+            found |= here;
         }
         found
     }
@@ -211,5 +206,35 @@ mod tests {
             &base.required_root_gate,
             &sharing.required_root_gate
         ));
+    }
+
+    #[test]
+    fn single_pass_kinds_present_matches_per_start_root_ends() {
+        let g = gated();
+        let index = RootAllomorphIndex::build(&g);
+        let gate = RequiredRootGate::build_within(&g, &index, MAX_BYTES);
+        let sg = gate.stratum(StratumId(0)).expect("stratum 0 gated");
+        let (target, nodes) = &sg.tries[0];
+        let all = u64::MAX >> (64 - sg.sets.len());
+        let table = &g.char_tables[0];
+        for word in ["", "pilo", "takumi", "pilomi", "nesa", "takupilomi", "lume"] {
+            let shape =
+                pg_rules::shape_feat::segment_with_features(&g, table, word).expect("shape");
+            let single = index
+                .kinds_present(&g, *target, &shape, nodes, all)
+                .expect("kinds_present");
+            let mut per_start = 0u64;
+            let mut start = 0;
+            let mut segments = 0;
+            while start <= segments {
+                let ends = index
+                    .root_ends(&g, *target, &shape, start, nodes, all)
+                    .expect("root_ends");
+                segments = ends.len() - 1;
+                per_start |= ends.iter().fold(0, |acc, &b| acc | b);
+                start += 1;
+            }
+            assert_eq!(single, per_start, "word={word}");
+        }
     }
 }
