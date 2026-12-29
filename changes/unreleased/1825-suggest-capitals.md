@@ -1,1 +1,0 @@
-- `suggest` keeps the typed word's capitals: a title-case word gets title-case suggestions and an all-capitals word all capitals, so accepting one no longer lowercases a name or the start of a sentence (#1825).

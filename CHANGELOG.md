@@ -5,6 +5,34 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.58.0
+
+Released 2026-12-29.
+
+### Breaking and format changes
+
+- `screen --query` answers the queries first and asks the plain screen only about words some query did not answer `no`, so it takes less than half the instructions per word (measured on North Sámi, 2,000 words); `affected` is unchanged, as is `uses` except that a row whose plain answer is `no` no longer lists a phonological query (its counts drop by that row), and a word every query answers `no` now reads `outcome: undecided` with `reason: screen.not-asked` where it read `yes` or `no` (#1847)
+  - A client that reads `outcome` or `counts` from a `--query` run must read `affected` and `uses`, or run the screen without `--query`
+- `suggest` and `classify` similarity leave the screen off for a grammar with a phonology rule of more than 64 subrules, where it cost more than it saved, so their suggestions stay at one edit; the answer reads `screen: tooCostly` (#1847)
+- No `schemaVersion` changes: the new reason code and the new `screen` value are added to the current versions (#1847)
+
+### Parse results may change
+
+- An affix none of whose allomorphs can match the word's edges is now turned down before it is attempted, so words with many affix rules parse in fewer steps, and a word near a work limit may now finish; readings are unchanged (#1842)
+  - `--stats` no longer counts allomorph attempts for an affix turned down this way, and counts each inverse syntactic check once where it could count it twice
+  - tree traces and `--partials` are unchanged
+  - `edge_index` off turns it off for comparisons
+- A head-last compounding rule no longer switches the compound head check off for the whole grammar; the check also admits the roots such a rule can put to the left of the head, so words that stopped at the memory cap can finish with the same readings (#1874)
+
+### Changes
+
+- With a Turkish or Azerbaijani grammar or dictionary, `check`, `parse` and `screen` follow the language's casing without a text policy: `İ` is the capital of `i` and `I` of `ı`, so a wrong `I` is no longer accepted as `i` (#1824).
+- For Turkish and Azerbaijani, lexicon search, stem proposals, morpheme statistics, `analyze-text`, dictionary word lists and `wordRange` now lowercase `I` to `ı` and `İ` to `i`, so a capitalised word is found, counted and highlighted like its lowercase form (#1824).
+- `suggest` answers misspelled Turkish and Azerbaijani words that start with `İ`, offers `İ` words for a wrong `I`, and a cost table for such a grammar writes `İ` as `i` (#1824).
+- `suggest` keeps the typed word's capitals: a title-case word gets title-case suggestions and an all-capitals word all capitals, so accepting one no longer lowercases a name or the start of a sentence (#1825).
+- The screen builds again for a grammar whose phonological rule has many subrules writing the same change: those subrules share one replace rule, so the rule's construction is charged for its changes, not its subrules (#1847)
+- A look-alike letter from another script (a Cyrillic `о` in a Latin word) is reported and repaired again in a project whose letters include a modifier apostrophe (U+02BC) or another letter that several scripts share (#1850).
+
 ## 0.57.0
 
 Released 2026-12-28.
