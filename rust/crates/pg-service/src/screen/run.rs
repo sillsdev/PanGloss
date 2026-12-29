@@ -10,6 +10,8 @@ use pg_cascade::Interrupt;
 #[cfg(not(target_arch = "wasm32"))]
 use pg_cascade::InterruptReason;
 #[cfg(not(target_arch = "wasm32"))]
+use pg_cascade::QueryAnswer;
+#[cfg(not(target_arch = "wasm32"))]
 use pg_foma::cascade_intersect::query::{
     resolve_with_supplied, MemberStatus, QuerySpec, SuppliedQueryEntry, SuppliedQueryState,
 };
@@ -21,11 +23,13 @@ use super::outcome::Verdict;
 use super::outcome::{Tokenized, NOT_ASKED, SUPPLIED_ROOTS};
 #[cfg(not(target_arch = "wasm32"))]
 use super::query_run::{
-    affected, run_queries_with_extra, stopped_runs, Cell, QueryRun, Reasons, MAX_CELL_BYTES,
+    affected, run_queries_with_extra, stopped_runs, Cell, Cells, QueryRun, Reasons, MAX_CELL_BYTES,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use super::query_summary::summary_json;
 use super::supplied::{SuppliedOverlay, TopGuard};
+#[cfg(not(target_arch = "wasm32"))]
+use super::StageStatus;
 use super::{Answerer, ScreenSession};
 use crate::non_word_rules::NonWordRuleId;
 use crate::UnsegmentableAt;
@@ -343,7 +347,7 @@ impl ScreenSession {
         // The marks are tried first, so no query may be narrowed by a plain answer that is not there yet.
         let unscreened = vec![false; words.len()];
         let fallback_active = effective_added;
-        let (query_runs, queries_stopped) = run_queries_with_extra(
+        let (mut query_runs, queries_stopped) = run_queries_with_extra(
             self,
             specs,
             |spec| {
@@ -423,6 +427,14 @@ impl ScreenSession {
         // A run cut short keeps the rows before the first word still waiting for its plain answer.
         let cut_at = asked.get(answered.len()).copied();
         for (&row, timed) in asked.iter().zip(answered) {
+            // A plain `no` settles every screened answer; an answer given for all words at once is left as it is.
+            if timed.0 .0 == Verdict::No {
+                for run in query_runs.iter_mut().filter(|run| !run.refused()) {
+                    if let Cells::Answers(answers) = &mut run.cells {
+                        answers[row] = Some(QueryAnswer::No);
+                    }
+                }
+            }
             plain_answers[row] = timed;
         }
         if let Some(cut_at) = cut_at {
@@ -438,6 +450,8 @@ impl ScreenSession {
                     .is_some_and(|((verdict, _, _), _)| *verdict == Verdict::No)
             })
             .collect();
+        let staged = *self.template_stage() == StageStatus::Built;
+        let mut staged_no_limit = 0usize;
         let mut stopped = cut_at.is_some() || queries_stopped.is_some();
         if queries_stopped.is_none() {
             let mut steps = 0u64;
@@ -450,8 +464,10 @@ impl ScreenSession {
                 }
                 steps = steps.saturating_add(used);
                 let word = &words[row_index];
-                // A plain `no` proves the word has no derivation, so no query's object is in one.
-                let proven_no = verdict == Verdict::No;
+                let staged_no = staged && verdict == Verdict::No;
+                if staged {
+                    staged_no_limit = row_index + 1;
+                }
                 tally.add(verdict, reason.as_deref(), word.count);
                 distinct.insert(pg_grammar::nfd::nfd(&word.wordform));
                 emit(row_of(
@@ -462,13 +478,13 @@ impl ScreenSession {
                     &query_runs,
                     &interned,
                     row_index,
-                    proven_no,
+                    staged_no,
                 ))?;
             }
         }
         let counts: Vec<u64> = words.iter().map(|w| w.count).collect();
         let queries = (!query_runs.is_empty())
-            .then(|| summary_json(&query_runs, &interned, &counts, &plain_no, words.len()));
+            .then(|| summary_json(&query_runs, &interned, &counts, &plain_no, staged_no_limit));
         let queries_refused = query_runs.iter().filter(|run| run.refused()).count();
         Ok(ScreenRun {
             tally,

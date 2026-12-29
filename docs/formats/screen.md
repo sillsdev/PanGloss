@@ -43,7 +43,7 @@ With `--query` (the command, or the serve op without a `casePolicy`) the queries
 
 `screen.not-asked` is given only when every query has a proven `no`. A query that is `undecided` for the word, a refused query, and a supplied stem that leaves a `no` unproven (`lexicon.supplied-roots`) all make the plain screen be asked.
 
-A plain `no` makes the word `no` for every query: it proves the word has no derivation, so no queried object is in one.
+A plain `no` makes a screened query's answer `no` for the word, so a capped marked chain on such a word is not reported. A refused query keeps its answer, and a query that is `undecided` for every word keeps it unless the template stage is built.
 
 ## Summary: `pangloss.screen` version 2 (JSON)
 
