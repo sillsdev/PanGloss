@@ -374,7 +374,11 @@ fn test_20_r31_grammar_word_aa() {
         ["ab"],
         "the class's shared features leave `b` a `b`, as in hc.dll"
     );
-    assert_eq!(analyses(&g, "ab"), ["AB"]);
+    assert_eq!(
+        analyses(&g, "ab"),
+        ["AB", "AB+SUF"],
+        "SUF's shared features leave `b` a `b`, so `ab` parses both bare and with `SUF`"
+    );
     assert!(
         analyses(&g, "aa").is_empty(),
         "HC does not return root `ab` for the word `aa`"
