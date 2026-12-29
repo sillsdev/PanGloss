@@ -284,15 +284,19 @@ pub(super) fn ana_feature(
                     {
                         ms.nodes[node].generated_full.push(f as u32);
                     }
+                    ms.pass_changed |= previous != ms.nodes[node].lanes[f];
                 }
-                ms.nodes[node].dirty = true;
+                ms.mark(node);
                 if let Some(spellings) = input_spellings[k] {
                     for cd in spellings {
+                        ms.pass_changed |= !ms.nodes[node].contains_strrep(cd.0);
                         ms.nodes[node].add_strrep(g, table, cd.0);
                     }
                 } else if ms.strrep.is_none() {
+                    ms.pass_changed |= ms.nodes[node].char_def != pg_shape::NO_CHAR_DEF;
                     ms.nodes[node].char_def = pg_shape::NO_CHAR_DEF;
                     if !ms.nodes[node].pinned {
+                        ms.pass_changed |= ms.nodes[node].cd_set != CdSet::Unrestricted;
                         ms.nodes[node].cd_set = CdSet::Unrestricted;
                     }
                 }
@@ -912,8 +916,7 @@ pub(super) fn ana_epenthesis(
                 continue;
             }
             for &n in &target_nodes {
-                ms.nodes[n].optional = true;
-                ms.nodes[n].dirty = true;
+                ms.unapply_inserted(n);
             }
             applied = true;
         }
@@ -971,8 +974,7 @@ pub(super) fn ana_epenthesis(
                 }
             }
             for &n in &target_nodes {
-                ms.nodes[n].optional = true;
-                ms.nodes[n].dirty = true;
+                ms.unapply_inserted(n);
             }
             cursor = Some(beyond);
             applied = true;
