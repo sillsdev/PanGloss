@@ -1,5 +1,6 @@
 use super::analysis_syntactic::ana_syn_fs;
 use super::dispatch_shape::Dispatched;
+use super::duplicates::{covers, push_unless_covered};
 use super::lanes::{
     cd_lanes, ctx_lanes, ctx_pins, group_name, input_part_name, part_name, to_fst, to_fst_lane,
 };
@@ -1257,29 +1258,13 @@ pub(super) fn ana_affix_allomorph(
 
 // Realizational affix process — analysis.
 
-/// C# `RemoveDuplicates`: inserts `w` unless `out` holds a candidate with an identical **non-Optional** sequence, keeping the longer shape — not cosmetic, since Optional-segment proliferation is otherwise a combinatorial blow-up nothing downstream ever unifies away.
+/// C# `RemoveDuplicates` for one affix allomorph (`super::duplicates`).
 pub(super) fn push_remove_duplicates(out: &mut Vec<Word>, w: Word) {
     // `web_time::Instant`, since std's `Instant` panics on wasm32-unknown-unknown, which this crate is built for.
     let start = web_time::Instant::now();
     let out_len = out.len();
-    push_keep_longer(out, w, |a, b| shape_duplicates(&a.shape, &b.shape));
+    push_unless_covered(out, w, |kept, dropped| covers(&kept.shape, &dropped.shape));
     dedup_profile::record(start.elapsed().as_nanos(), out_len);
-}
-
-/// The shared body of the three dedup passes: replace the first `dup`-matching candidate only when `w`'s shape is strictly longer, else append.
-pub(super) fn push_keep_longer(out: &mut Vec<Word>, w: Word, dup: impl Fn(&Word, &Word) -> bool) {
-    for existing in out.iter_mut() {
-        if !pg_fst::work::consume() {
-            return;
-        }
-        if dup(&w, existing) {
-            if w.shape.len() > existing.shape.len() {
-                *existing = w;
-            }
-            return;
-        }
-    }
-    out.push(w);
 }
 
 // Measures `push_remove_duplicates`'s own cost separately from pg-fst's `Transduce` dedup, since both are linear scans that can explode on Optional-flooded shapes and only a split measurement says which dominates.
@@ -1316,36 +1301,6 @@ pub mod dedup_profile {
         NANOS.with(|c| c.set(0));
         MAX_OUT_LEN.with(|c| c.set(0));
         TOTAL_OUT_LEN.with(|c| c.set(0));
-    }
-}
-
-/// C# `Duplicates`: two shapes duplicate each other iff their **non-Optional** nodes carry an identical feature structure (lanes AND `StrRep`, load-bearing since it is a boundary's only identity); this port is deliberately finer than C# here, so err toward finer, never coarser, if you touch it.
-pub(super) fn shape_duplicates(a: &Shape, b: &Shape) -> bool {
-    let idx = |s: &Shape| -> Vec<usize> {
-        (0..s.len())
-            .filter(|&i| !s.flags(i).is_optional())
-            .collect()
-    };
-    let ia = idx(a);
-    let ib = idx(b);
-    ia.len() == ib.len()
-        && ia.iter().zip(&ib).all(|(&x, &y)| {
-            a.node_lanes(x) == b.node_lanes(y)
-                && effective_cd_sets_eq(a.node_cd_set(x), b.node_cd_set(y))
-        })
-}
-
-/// Set-equality over `EffectiveCdSet` — `shape_duplicates`'s `StrRep` dimension; `Unrestricted` equals only `Unrestricted`, since a node with `StrRep` and one without are different feature structures.
-fn effective_cd_sets_eq(a: EffectiveCdSet, b: EffectiveCdSet) -> bool {
-    match (a, b) {
-        (EffectiveCdSet::Singleton(x), EffectiveCdSet::Singleton(y)) => x == y,
-        (EffectiveCdSet::Unrestricted, EffectiveCdSet::Unrestricted) => true,
-        (EffectiveCdSet::Members(x), EffectiveCdSet::Members(y)) => x == y,
-        (EffectiveCdSet::Singleton(x), EffectiveCdSet::Members(m))
-        | (EffectiveCdSet::Members(m), EffectiveCdSet::Singleton(x)) => {
-            m.count() == 1 && m.contains(x)
-        }
-        _ => false,
     }
 }
 

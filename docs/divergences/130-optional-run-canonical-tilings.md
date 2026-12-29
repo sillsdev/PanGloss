@@ -8,7 +8,7 @@ Issues: sillsdev/PanGloss#236, sillsdev/machine#635 (hc.dll enumerates every cho
 
 Unapplying a deletion rule re-inserts the deleted segment as an optional node, and later unapplications see those nodes, so a shape can hold runs of identical optional nodes (2, 6, 14, 30 in a row). The analysis pattern of an affix allomorph is matched anchored at both ends with every match returned, and the traversal spawns a skip path for every optional node. A pattern such as `C V V C V V` therefore yields one match per way of picking the consumed nodes out of each run (`C(15,2) x C(31,2)` on one real word) and nearly all of them produce the same analysis.
 
-PanGloss enumerates one match per tiling class instead, and adds a second, independent prune: under an end anchor an arc is not taken when the required (non-optional) segments still ahead exceed the longest remaining path to an accepting state. The set of analyses that survive `RemoveDuplicates`, and the analysis that survives for each duplicate class, are those of hc.dll.
+PanGloss enumerates one match per tiling class instead, and adds a second, independent prune: under an end anchor an arc is not taken when the required (non-optional) segments still ahead exceed the longest remaining path to an accepting state. The matches left out give the same candidate as one that stays, so the candidates that reach duplicate removal ([gh-1904](gh-1904-duplicate-only-when-covered.md)) are the same set.
 
 ## C# site
 
