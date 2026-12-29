@@ -836,9 +836,7 @@ pub(super) fn ana_narrow_general(
             if sets.holds(&ms.nodes[last]) && leftovers.iter().all(|n| n.kind == NodeKind::Segment)
             {
                 applied |= sets.restore(g, ms, insert_at, &leftovers);
-            } else if !(prior_sr
-                && leftovers_present(g, &ms.nodes, insert_at, sr_id, &leftovers))
-            {
+            } else if !(prior_sr && leftovers_present(g, &ms.nodes, insert_at, sr_id, &leftovers)) {
                 for node in &mut leftovers {
                     node.restored_by = sr_id;
                 }
