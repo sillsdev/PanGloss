@@ -1,12 +1,13 @@
 //! Phonological rules: rewrite rules placed on the stratum `NotOnClitics` selects. Unsupported active rules produce fatal conversion issues rather than silently changing the cascade.
 
+use pg_grammar_model::self_opaquing::{compute_self_opaquing, Inventory, SpellingFeature};
 use pg_snapshot::phonology::{PhonContext, PhonologicalRule, RewriteRhs, RewriteRule};
 use pg_snapshot::ImportWarningCode;
 use pg_snapshot::{InventoryKey, InventoryKind, IssueClass, Snapshot};
 
 use crate::model::{
     AlphaVar, AnchorSide, Dir, MetathesisRuleDef, PRuleId, Pattern, PatternNode, PhonRuleDef,
-    RewriteMode, RewriteRuleDef, RewriteSubruleDef, SimpleContext, VarTable,
+    RewriteMode, RewriteRuleDef, RewriteSubruleDef, SimpleContext, TableId, VarTable,
 };
 use crate::GrammarError;
 
@@ -380,10 +381,14 @@ fn build_subrule(
         }
     };
 
-    let self_opaquing = pg_grammar_model::self_opaquing::compute_self_opaquing(
-        ctx.phon,
-        ctx.table,
-        ctx.natural_class_defs,
+    let self_opaquing = compute_self_opaquing(
+        Inventory {
+            phon: ctx.phon,
+            tables: std::slice::from_ref(ctx.table),
+            table: TableId(0),
+            natural_classes: ctx.natural_class_defs,
+            spelling: SpellingFeature::FeaturelessSegments,
+        },
         mode,
         lhs,
         &rhs_pattern,
