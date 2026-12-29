@@ -245,7 +245,7 @@ fn compound_stops_do_not_crowd_the_default_capture() {
 
 const MPR_DEFS: &str = r#"<MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="mprNeed">Needed</MorphologicalPhonologicalRuleFeature></MorphologicalPhonologicalRuleFeatures><Strata>"#;
 
-/// The compounding rule asks its head, or its non-head, for an MPR feature that neither `kib` nor `zod` carries. For `head`, a short prefix root `z` carries `mprNeed` so `compound_head_gate` (still active on untargeted traces) admits `zod` to synthesis, where `head_productivity_features` rejects it.
+/// The compounding rule requires an MPR feature on `side` that neither `kib` nor `zod` carries; for `head`, a short prefix root `z` carries `mprNeed` so `compound_head_gate` keeps `zod` open for synthesis `head_productivity_features`.
 fn compound_productivity_grammar(side: &str) -> String {
     let xml = compound_grammar().replace("<Strata>", MPR_DEFS).replace(
         r#"outputPartOfSpeech="p"><Name>nounNoun"#,
