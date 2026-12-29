@@ -28,7 +28,7 @@ Given a word and its parses, PanGloss returns short English readings, best first
 - **What an entry links is covered, and is not said again.** This holds for inflectional affixes too: an entry for stem + plural prefix already means the plural.
 - **A tie is reported,** never settled by file order.
 
-**The order of affixes.** On one side of the stem, the nearer affix applies first; that is the written order and is safe. With derivational affixes on both sides, the parser numbers its rule applications, but it merges two derivations that differ only in that order and keeps one. So the number shows one possible order, not the only one. The translator uses it and marks the reading uncertain, unless one entry covers both sides or the project states the pair. No parser change is needed.
+**The order of affixes.** Derivational affixes are matched outward from the stem in written order: on one side, the nearer affix applies first. The parser's application number is not used, because the parser merges two derivations that differ only in that order and keeps one. With derivational affixes on both sides the reading is uncertain, unless one entry covers both sides.
 
 ## 3. From labels to meaning (step 3)
 
@@ -45,10 +45,10 @@ A piece that no source knows is **named in the result and never printed**, and t
 ## 4. English (step 4)
 
 - **Three modules:** the meaning slots, the phrase patterns of a language (verb phrase, noun phrase, "who" phrase, comparison), and its word forms. Another output language replaces the last two. English is the only one built, and there is no trait or plug-in for more.
-- **Spelling rules are Rust code; irregular forms are data.** The data is a ready-made set, Wikidata's lexemes (CC0), with a small corrections file of our own. The table has a row (language, word, form, value) only where the rules give a wrong form, so table and rules are versioned together. On 1,757 test forms the rules alone get 352 wrong, and with Wikidata 14, before the corrections.
+- **Spelling rules are Rust code; irregular forms are data.** The data is a ready-made set, Wikidata's lexemes (CC0), with a small corrections file of our own. The table has a row (language, word, form, value) only where the rules give a wrong form, so table and rules are versioned together. Of 399 fresh forms the rules alone get 103 wrong, with Wikidata 21, and with our corrections 21. These words were drawn because they looked suspicious, so this is not the error rate of running text.
 - **The table stays in the compiler.** Compile looks up the project's glosses and stores in the lexicon catalog only the forms this project needs, about 300 to 350 for a large lexicon. Nothing is written into the FieldWorks project, and wasm does not carry the table. Compile and run time find the head word of a phrase gloss ("to run away") with the same function.
 - Helping verbs, pronouns and possessive endings stay in the crate. No jsRealB, no WordNet, no table of derived meanings.
-- **Two known limits.** A word added at run time has the rules only. A gloss does not say which meaning it has, so "lie" and "hang" get one form each (lay, hung); the project's label file can state another.
+- **Two known limits.** A word added at run time has the rules only. A gloss does not say which meaning it has, so "lie" and "hang" get one form each (lied, hung); the project's label file can state another.
 - **Input is the meaning, never the source word's order.**
 - A gloss is cleaned by general rules only ("to hit", "hit, strike", "(be) big"). The part of speech comes from the entry, not from guessing at the gloss.
 - When some piece cannot be expressed, the reading is the grouped literal form with hyphens, marked uncertain.
@@ -74,6 +74,8 @@ A piece that no source knows is **named in the result and never printed**, and t
 - Readings with the same text are one row. So a host shows "…" exactly when there is more than one row, and there is no separate field for it.
 - **Every piece is accounted for.** `notSaid` means something is missing: it marks the reading uncertain. `dropped` means a piece was left out on purpose, with the reason, such as an affix `repeated` directly after itself; that is not uncertain.
 - When some reading says every piece, the literal ones are not shown. Their analyses stand under `leftOut` with the reason.
+- `dropped` names each such piece as `{piece, why}`; `why` is its reason.
+- When the analyses of one row differ in what they leave in doubt or out, `perAnalysis` gives each analysis its own `uncertain`, `notSaid` and `dropped`.
 - `uncertain`, `notSaid`, `dropped` and `leftOut` are absent when empty. At most 32 rows; `truncated` says that there were more.
 - `analyses` and `senses` say where the text comes from; a host that wants to point at one reading uses them.
 
@@ -128,7 +130,7 @@ All new data goes inside `CatalogLexicon` and `CatalogEntry`: per entry its comp
 ## 9. Changes to the proposed decisions
 
 1. **ADR 0033, rule 1.** "A person glossed this word" becomes "a person glossed this analysis", and the other readings stay available (section 6).
-2. **ADR 0034, application order.** The parser's number is one possible order. Affixes on both sides of the stem therefore make a reading uncertain unless an entry or a stated pair settles it (section 2).
+2. **ADR 0034, application order.** The parser's number is not used. Affixes are matched in written order outward from the stem, and affixes on both sides make a reading uncertain unless an entry settles it (section 2).
 
 ## 10. Not chosen
 

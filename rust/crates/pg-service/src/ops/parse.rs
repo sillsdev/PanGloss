@@ -399,7 +399,7 @@ pub fn describe() -> Value {
         "morphSpans": "true, only with analyses, adds each reading's morphSpans exactly as pangloss batch --analyses --morph-spans writes it (null where no sound span exists, with a typed reason per morph)",
         "morphOccurrences": "true, with analyses or traceDetails, adds each reading's surface-ordered morphOccurrences preserving repeated affixes and compound members with optional application and subsumed",
         "defaultTranslation": false,
-        "translation": "true, only with analyses, adds a top-level translation member: status (ok, partial after a limit, or unavailable with a reason) and the word's readings in English, best first, each from a lexicon entry or a hyphenated literal form (docs/formats/serve-protocol.md, \"`parse` with `translation`\")",
+        "translation": "true, only with analyses, adds a top-level translation member: status (ok, partial after a limit, or unavailable with a reason) and the word's readings in English, best first, each from a lexicon entry, a phrase composed from affix labels or a hyphenated literal form, and leftOut for analyses whose literal reading is not listed (docs/formats/serve-protocol.md, \"`parse` with `translation`\")",
         "defaultTraceDetails": false,
         "defaultRuleTrace": false,
         "defaultRuleCosts": false,

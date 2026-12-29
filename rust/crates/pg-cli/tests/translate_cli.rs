@@ -33,7 +33,7 @@ fn translate_prints_each_reading_after_the_parse_output() {
         format!("{plain}translation:\tplank\tentry\ntranslation:\tbench\tentry\n")
     );
     assert!(stdout(&parse("zevropabem", &["--translate"]))
-        .ends_with("translation:\tfight\tentry\tuncertain: not-said\n"));
+        .ends_with("translation:\twe fought\tcomposed\n"));
 }
 
 #[test]
