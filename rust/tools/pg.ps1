@@ -329,7 +329,7 @@ $stableNsNote = 'off: mode keeps the real worktree path'
 if ($Mode -in $script:LocalModes -and -not $HygieneBootstrap -and -not $inCi -and $usedSccache) { $stableNsNote = Initialize-StableNamespace -RepoRoot $repoRoot }
 if (-not $inCi -and $Mode -notin @('doctor', 'gc') -and (Test-Path -LiteralPath (Join-Path $repoRoot '.githooks') -PathType Container)) {
     try {
-        $null = & git -C $repoRoot config --local --get core.hooksPath 2>$null
+        $null = & git -C $repoRoot config --get core.hooksPath 2>$null
         if ($LASTEXITCODE -eq 1) {
             $null = & git -C $repoRoot config core.hooksPath .githooks
             if ($LASTEXITCODE -ne 0) {
@@ -996,6 +996,7 @@ try {
             if ($code -eq 0 -and $IsLinux -and (Get-Command bash -ErrorAction SilentlyContinue)) {
                 $svcPaths = @()
                 try { $svcPaths = @(Get-ChangedPaths -RepoRoot $repoRoot) } catch {
+                    Write-Host '[pg] warning: origin/main unavailable; checking uncommitted changes against HEAD only (committed branch changes in pg-service are not checked).' -ForegroundColor Yellow
                     $svcPaths = @(& git -C $repoRoot diff --name-only --no-renames HEAD 2>$null) + @(& git -C $repoRoot ls-files --others --exclude-standard 2>$null)
                 }
                 $svcChanged = @($svcPaths | Where-Object {

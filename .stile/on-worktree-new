@@ -1,7 +1,7 @@
 #!/bin/sh
 # stile runs this in a new worktree: put the pinned conformance suite in place (a filtered clone, which needs the network) so the first test run does not clone it. Nothing here compiles; a new worktree starts with no rust/target.
 # It fails loudly: a missing pwsh or a failed sync exits non-zero so `stile worktree new` reports it (stile kills the hook after 300 s). POSIX sh has no pipefail, so the output goes to a file inside the worktree and the status is the script's own.
-if git config --local --get core.hooksPath >/dev/null 2>&1; then
+if git config --get core.hooksPath >/dev/null 2>&1; then
   :
 else
   rc=$?
@@ -10,7 +10,7 @@ else
       echo "on-worktree-new: warning: could not set git config core.hooksPath .githooks." >&2
     fi
   else
-    echo "on-worktree-new: warning: git config --local --get core.hooksPath failed (exit $rc)." >&2
+    echo "on-worktree-new: warning: git config --get core.hooksPath failed (exit $rc)." >&2
   fi
 fi
 if ! command -v pwsh >/dev/null 2>&1; then

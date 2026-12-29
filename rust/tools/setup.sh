@@ -9,8 +9,8 @@ status=0
 rows=()
 add_row() { rows+=("$(printf '  %-16s %-8s %s' "$1" "$2" "$3")"); }
 
-# 1. Tracked git hooks (respect explicit local opt-outs including empty string)
-if hooks_cur="$(git config --local --get core.hooksPath 2>/dev/null)"; then
+# 1. Tracked git hooks (respect explicit opt-outs including empty string in effective config)
+if hooks_cur="$(git config --get core.hooksPath 2>/dev/null)"; then
   if [ "$hooks_cur" = ".githooks" ]; then
     add_row "core.hooksPath" "ok" ".githooks"
   elif [ -z "$hooks_cur" ]; then
@@ -28,7 +28,7 @@ else
       status=1
     fi
   else
-    add_row "core.hooksPath" "FAIL" "git config --local --get core.hooksPath failed (exit $rc)"
+    add_row "core.hooksPath" "FAIL" "git config --get core.hooksPath failed (exit $rc)"
     status=1
   fi
 fi
