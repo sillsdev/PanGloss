@@ -671,3 +671,67 @@ impl<'g> PatternBridge<'g> {
         })
     }
 }
+
+#[cfg(test)]
+mod split_class_tests {
+    use super::*;
+
+    /// `ncSplit` has a member on each side of the 63rd character definition; `ncNear` has both below it.
+    fn grammar() -> Grammar {
+        let segment = |id: String, rep: char| {
+            format!(
+                r#"<SegmentDefinition id="{id}"><Representations><Representation>{rep}</Representation></Representations></SegmentDefinition>"#
+            )
+        };
+        let segments: String = (0..64)
+            .map(|n| {
+                let rep = char::from_u32(0x4E00 + n).expect("a CJK ideograph");
+                segment(format!("c{n}"), rep)
+            })
+            .collect();
+        let xml = format!(
+            r#"<HermitCrabInput><Language><Name>Split</Name>
+<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+<CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>{segments}</SegmentDefinitions></CharacterDefinitionTable>
+<NaturalClasses>
+<SegmentNaturalClass id="ncSplit"><Name>Split</Name><Segment segment="c0" /><Segment segment="c63" /></SegmentNaturalClass>
+<SegmentNaturalClass id="ncNear"><Name>Near</Name><Segment segment="c0" /><Segment segment="c1" /></SegmentNaturalClass>
+</NaturalClasses>
+<Strata><Stratum characterDefinitionTable="tbl"><Name>Main</Name></Stratum></Strata>
+</Language></HermitCrabInput>"#
+        );
+        pg_grammar::load(&xml).expect("split-class grammar loads")
+    }
+
+    #[test]
+    fn a_class_split_over_identity_chunks_is_one_nondeterministic_constraint() {
+        let grammar = grammar();
+        let bridge = PatternBridge::new(&grammar)
+            .deterministic(false)
+            .identity_lanes(true);
+        let repeated = |class: u32| {
+            let context = PatternNode::Context(SimpleContext {
+                nat_class: NatClassId(class),
+                vars: Vec::new(),
+            });
+            let pattern = Pattern {
+                nodes: vec![PatternNode::Quantifier {
+                    min: 2,
+                    max: Some(3),
+                    children: vec![context],
+                }],
+            };
+            bridge.compile_pattern(&pattern).expect("pattern compiles")
+        };
+        let (split, near) = (repeated(0), repeated(1));
+
+        assert_eq!(split.compile().arc_count(), near.compile().arc_count());
+        let AgreementNode::Repeat { children, .. } = &split.agreement_nodes[0] else {
+            panic!("the quantifier stays a repeat");
+        };
+        assert!(
+            !matches!(&children[..], [AgreementNode::Alternation(rows)] if rows.len() > 1),
+            "the binding walk would try one identity row completely before the other"
+        );
+    }
+}

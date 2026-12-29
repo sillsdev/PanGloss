@@ -59,6 +59,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 
 | Idea | Status | Target blowup | Issues | Entry |
 |---|---|---|---|---|
+| split-class-one-constraint | in-progress (#1873; steps on 481 synthetic-variant words, against the unsplit table: 1.42x before, 1.08x after) | every segment test of a class that spans two identity words run twice, doubling again at each position under a repeat | #1873, #1842 | [entry](#split-class-one-constraint) |
 | compound-rows | landed (#1693) | a compounding rule searching an equal shape again within one word | #1685; sillsdev/machine#653 | [entry](#compound-rows) |
 | affixed-non-head-filter | in-progress | every allowed affix tried on every compound split, twice over, in a grammar that sets a before-compounding option | #934 | [entry](#affixed-non-head-filter) |
 | screen-first-batch | in-progress (#1553, `batch --screen-first`, opt-in; measured: user CPU on 5,000 words down 43% on sme, 18% on tam, 8% on swh; Linux, provisional) | a full parse of words the grammar cannot parse | PanGloss #1553 | [entry](#screen-first-batch) |
@@ -1030,6 +1031,18 @@ Not a dead end, listed so nobody re-proposes it: shape graph, shape and feature-
 - **Prior art:** none needed.
 - **Issues:** sillsdev/PanGloss#535, PR #566.
 - **Next step (what would revive it):** a cheaper design with no retained state, or a grammar where `synthesize_sites` dominates total work (it is 26% on Mbugwe and inlined or small on Tamil base and Sena). Still owed had it gone on: Windows instruction-compare, retune-parser-work, the remaining all-grammars sweep.
+
+## split-class-one-constraint
+- **Status:** in-progress (#1873). Measured 2026-12-27 on Linux, work steps and callgrind, provisional.
+- **Blowup it targets:** identity is one 63-bit word per 63 character definitions, so a segment natural class with members in two words compiled to an alternation of two constraints. Each test ran twice, and a repeat over the class doubled the paths at each position.
+- **Mechanism:** one nondeterministic arc (`ArcInput::AnyOf`) and one binding-walk node (`AgreementNode::AnyOf`) accept a segment that satisfies any of the rows. The determinized automata still get one branch per row.
+- **Where in PanGloss:** `pg-fst` (`compile.rs`, `nfa.rs`, `fst.rs`), `pg-rules` (`bridge.rs`, `rewrite/agreement.rs`). C#: `SegmentNaturalClass.cs` builds one feature structure for the class, so there is nothing to change upstream.
+- **Expected gain:** measured, Turkish grammar with characters added to push its table past 63: steps 4,935,667 to 3,738,543 on 481 words (3,478,969 unsplit); instructions 388.5 M to 343.3 M on 60 words (308.4 M unsplit). Gate grammars: Amharic steps -2.3%, six others unchanged.
+- **Parity risk:** the rows share feature lanes, variables and commands, so the second branch only repeated instances. The binding walk now tries positions before rows, so two readings that tie can bind an alpha variable differently from the old alternation.
+- **Memo/cache?** no.
+- **Prior art:** C# HermitCrab's one constraint per natural class.
+- **Issues:** sillsdev/PanGloss#1873, #1842.
+- **Next step:** C# verdict on the tie case; then whether the determinized affix automata can take the same single test.
 
 ## multi-msa-pair-gate
 - **Status:** landed (PR #587, closes #584). Every-grammar sweep at head 84ef49237 against main 36dbfff2e: 369 grammars, 450,277 of 450,277 words IDENTICAL under `--multiset`, plus a lowered work-cap pass over 13 lists with all 9,172 capped words' partial signatures equal.
