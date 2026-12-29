@@ -15,8 +15,17 @@ statistical verdicts, a calibration set with its own counts, and a tool that ref
 - The daily measure is counted parser steps: `batch --work-columns`, then `parse_compare.py`.
 - A parser speed claim also has a before/after instruction count from `rust/tools/instruction-count.ps1`, which runs callgrind
   over the parse only.
-- The Windows counters, the verdict statistics and the weight refitting are gone. The parser-work report and its weights
+- The verdict statistics and the weight refitting are gone. The parser-work report and its weights
   (200 / 1.25 / 0 / 150) stay as they are.
+- `rust/tools/instruction-count-windows.ps1` counts two `pangloss.exe` with the Windows hardware counters. It is a check
+  that callgrind still holds there, not a second measure and not a gate: callgrind decides. Run it after a change of
+  compiler, allocator, processor or build profile, and for a doubtful filter change.
+
+## Checked against Windows, 2026-12-28
+
+On four pairs of released versions over up to six grammars, callgrind was within 0.84 points of the Windows counters on all
+18 comparisons, with the same direction wherever Windows moved 1% or more. Counted steps were off by up to 15 points and
+the cost column by up to 6, so size a speed change, or say it has none, by callgrind.
 
 ## Cost
 

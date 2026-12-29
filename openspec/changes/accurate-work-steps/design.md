@@ -32,7 +32,7 @@ determinism and availability.
 
 ### D2: Instructions are the ground truth, with two tools
 
-The Windows PMC tool is dropped (ADR 0029); only Valgrind remains.
+Valgrind decides (ADR 0029); the Windows count only checks that it still holds there.
 
 - Windows: PMC on context switch through the `\PanGloss\` scheduled tasks or an elevated shell.
   Includes kernel time. Heavy on a busy host (about 20 MB/s).
