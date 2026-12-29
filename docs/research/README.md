@@ -235,6 +235,11 @@ Hard negatives are the cheapest research in the corpus. Do not re-run them.
 `../adr/0004-runtime-feature-compatibility.md`, `../cleanup-decisions.md`,
 `../fwdata-import-plan.md`, `../grammar-json-export-plan.md`, `../snapshot-format.md`.
 
+**Parser optimization ledger & upstream audit**:
+[`optimization/README.md`](optimization/README.md) tracks landed, rejected, and open parser-speedup
+ideas. [`2026-12-29-machine-maxwell-optimization-audit.md`](2026-12-29-machine-maxwell-optimization-audit.md)
+audits PanGloss against merged and unmerged HermitCrab optimizations in `sillsdev/machine`.
+
 **XAMPLE-authored FieldWorks projects on HC**:
 `xample-grammars-on-hc-rust.md` — **VERIFIED + DECIDED** — long-lived engine comparison and
 conversion record. It explains the shared FieldWorks source model, which morphology is equivalent,
