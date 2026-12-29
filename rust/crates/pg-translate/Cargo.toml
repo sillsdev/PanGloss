@@ -9,8 +9,14 @@ autotests = false
 [lib]
 doctest = false
 
+[features]
+# The JSON Schema of a reading, for the service contract.
+schema = ["dep:schemars"]
+
 [dependencies]
 pg-grammar-model.workspace = true
+schemars = { workspace = true, optional = true }
+serde.workspace = true
 
 [dev-dependencies]
 pg-fwdata.workspace = true

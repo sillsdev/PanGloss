@@ -14,7 +14,7 @@ doctest = false
 # What a `-p pg-service` build has, so that its test run needs no `--features`: a test build cannot turn a feature of its own crate on without compiling the crate a second time. The workspace dependency sets `default-features = false`, so no other crate, and nothing shipped, gets a feature from here.
 default = ["schema", "keyboard"]
 # The JSON Schema of the contract (`docs/formats/pangloss-service.schema.json`). Off for the wasm build, which carries no derive code for it.
-schema = ["dep:schemars", "pg-lexicon/schema", "pg-analyzer/schema", "pg-parse/schema"]
+schema = ["dep:schemars", "pg-lexicon/schema", "pg-analyzer/schema", "pg-parse/schema", "pg-translate/schema"]
 # The `keyboardCostTable` op: the CLDR layouts (about 280 KB) embedded in the binary. Off for the wasm build, which would carry them for nothing; hosts that want it turn it on.
 keyboard = ["dep:pg-keyboard"]
 # Gunzip `--compress` `.pgpack` sections (`RUNT`, `SCRN`) on wasm32 too, with flate2's pure-Rust `miniz_oxide` backend. Native targets always carry flate2 (below); the browser opts in because it costs bytes of the wasm budget.

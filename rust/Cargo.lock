@@ -1294,6 +1294,8 @@ dependencies = [
  "pg-grammar",
  "pg-grammar-model",
  "pg-test-features",
+ "schemars",
+ "serde",
 ]
 
 [[package]]

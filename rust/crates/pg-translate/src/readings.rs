@@ -1,5 +1,7 @@
 //! The readings of a word, one row per text, best first.
 
+use serde::Serialize;
+
 use crate::lexicon::{Lexicon, Sense};
 use crate::matching::{covers, Cover, Word};
 use crate::sorted::{insert_by, insert_new};
@@ -8,17 +10,26 @@ use crate::{Kind, Piece};
 /// The most rows one word gets.
 pub(crate) const MAX_READINGS: usize = 32;
 
+// The names and doc comments below are those of the service contract's schema.
+
 /// Where a reading's text comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "TranslationSource"))]
+#[serde(rename_all = "kebab-case")]
 pub enum Source {
-    /// A lexicon entry's sense: a complex form over its parts, or the one stem of the word.
+    // A complex form over its parts, or the one stem of the word.
+    /// A lexicon entry's sense.
     Entry,
     /// The pieces' glosses joined by hyphens.
     Literal,
 }
 
 /// Why a reading's text is in doubt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "TranslationDoubt"))]
+#[serde(rename_all = "kebab-case")]
 pub enum Uncertain {
     Literal,
     NotSaid,
@@ -27,57 +38,83 @@ pub enum Uncertain {
     IrregularForm,
 }
 
-/// Why a piece is not in the text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// Why a piece is missing from the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "TranslationMissing"))]
+#[serde(rename_all = "kebab-case")]
 pub enum Why {
-    /// No entry covers it, and it is not composed with the rest.
+    // No entry covers it, and it is not composed with the rest.
     NotComposed,
     NoGloss,
 }
 
-/// A piece the text does not say, named by its place in the word.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// A piece the text does not say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "TranslationNotSaid"))]
 pub struct NotSaid {
+    /// Its index in the analysis's `morphOccurrences`.
     pub piece: usize,
     pub why: Why,
 }
 
 /// Why a piece was left out on purpose.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "TranslationDrop"))]
+#[serde(rename_all = "kebab-case")]
 pub enum DropReason {
-    /// The same affix directly after itself counts once.
+    // The same affix directly after itself counts once.
     Repeated,
 }
 
-/// A piece left out on purpose, named by its place in the word.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// A piece left out on purpose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "TranslationDropped"))]
 pub struct Dropped {
+    /// Its index in the analysis's `morphOccurrences`.
     pub piece: usize,
     pub why: DropReason,
 }
 
-/// What one analysis leaves in doubt or out of a row's text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What one analysis of a row leaves in doubt or out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "TranslationMarks"))]
+#[serde(rename_all = "camelCase")]
 pub struct Marks {
     pub analysis: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uncertain: Vec<Uncertain>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_said: Vec<NotSaid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dropped: Vec<Dropped>,
 }
 
-/// One row: a text and where it comes from.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One row: a text, where it comes from and what it leaves open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "TranslationReading"))]
+#[serde(rename_all = "camelCase")]
 pub struct Reading {
     pub text: String,
     pub source: Source,
+    /// Indexes into `analyses`.
     pub analyses: Vec<usize>,
     pub senses: Vec<String>,
-    /// The row's doubt; empty when one analysis leaves none.
+    /// Empty when one analysis leaves no doubt.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uncertain: Vec<Uncertain>,
-    /// Holds for every analysis of the row, as `dropped` does; empty when they differ.
+    // `not_said` and `dropped` hold for every analysis of the row; empty when they differ.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_said: Vec<NotSaid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dropped: Vec<Dropped>,
-    /// Each analysis's marks, only when they differ.
+    /// Each analysis's marks, only when they differ; `notSaid` and `dropped` above are then absent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub per_analysis: Vec<Marks>,
 }
 
