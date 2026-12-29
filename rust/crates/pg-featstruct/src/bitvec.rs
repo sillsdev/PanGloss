@@ -1,11 +1,11 @@
-//! Bit-vector symbolic feature structures (plan §5.3) — the primary, hot-path representation
+//! Bit-vector symbolic feature structures — the primary, hot-path representation
 //! for closed-class segment-domain features.
 //!
-//! This module is a faithful port of C# `UlongSymbolicFeatureValueFlags` (per-feature symbol
-//! set) and `FeatureStruct.TryFastUnifiable`/`EnsureFlat` (the whole-FS flat-unify fast path),
-//! both on branch `hc-rustify` (PR #446). The port keeps the exact bit arithmetic — including
-//! the 64-symbol mask boundary #446 pinned with a regression test — because parse results are
-//! not allowed to change (plan §8).
+//! This module ports C# `UlongSymbolicFeatureValueFlags` (per-feature symbol set) and
+//! `FeatureStruct.TryFastUnifiable`/`EnsureFlat` (a whole-FS flat-unify fast path). The latter two
+//! come from the `hc-rustify` branch of `sillsdev/machine`, which was closed without merging, so
+//! they are not in Machine's `master`. The port keeps the exact bit arithmetic, including the
+//! 64-symbol mask boundary, because parse results are not allowed to change.
 //!
 //! ## Representation split
 //! - `SymbolBits` is one symbolic feature's allowed-symbol set: bit `i` = the symbol with

@@ -1,20 +1,11 @@
-//! Shapes and annotations (plan §5.2).
+//! Shapes and annotations.
 //!
 //! A **frozen shape** is a contiguous struct-of-arrays block (no node objects, no in-array
-//! linked list, no annotation tree) interned per parse to a `ShapeId`. This is the Rust-native
-//! form of C#'s flat `Shape`: C# kept a doubly-linked list inside its flat arrays only to
-//! preserve `ShapeNode` reference identity and O(1) splice under the existing API; Rust owes
-//! nothing to that API, so a shape is just parallel `Box<[_]>` columns.
+//! linked list, no annotation tree): parallel `Box<[_]>` columns.
 //!
 //! A C# `Shape` is always bracketed by a left and a right anchor node (`LeftSideAnchor` /
 //! `RightSideAnchor`), with the segmented interior between them; we mirror that exactly so node
 //! indices and counts line up with the managed engine for the §8 layer-1 segmentation gate.
-//!
-//! ## Scope note
-//! M1 implemented the segmentation-relevant core: node kind + char-definition reference + flags,
-//! an append `ShapeBuilder`, and the `ShapeId` interner. **M3 (this file) adds** the per-node
-//! **feature matrix** (`W` symbolic `u64` lanes per node, plan §5.2/§5.3) and the positional
-//! copy-on-write mutation ops (`insert`/`delete`/`modify`) that phonological rewrite rules need.
 //!
 //! ## Feature lanes (plan §5.2/§5.3)
 //! Each node carries `W` inline `u64` lanes, stored SoA in one flat `feat_lanes` block: node `i`'s
@@ -30,7 +21,7 @@
 //! signature); the live phonological state is the lanes, and the two intentionally diverge.
 //!
 //! Feature lanes are part of a shape's **identity**: two shapes with identical structure but
-//! differing lanes intern to different `ShapeId`s.
+//! differing lanes are not equal.
 //!
 //! The default lane fill for anchors / no-lane pushes is `u64::MAX` ("unconstrained", matching
 //! `flat_unifiable`'s treatment of an absent lane); real segment lanes come from callers. Do not
@@ -41,7 +32,6 @@ use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use pg_featstruct::Interner;
 use smallvec::SmallVec;
 
 /// Sentinel `char_def` for anchor nodes (they reference no character definition).
@@ -914,46 +904,7 @@ impl Default for ShapeBuilder {
     }
 }
 
-/// Per-parse identity of a frozen, interned shape (plan §5.2). Clone = copy this id; memo-key
-/// shape equality = integer compare.
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
-pub struct ShapeId(pub u32);
-
-/// Hash-cons interner for shapes (per-parse scope; lives in the parse arena, plan §6.2). Reuses
-/// the generic `Interner` from `pg-featstruct` but hands back a distinct `ShapeId` type.
-#[derive(Debug, Default, Clone)]
-pub struct ShapeInterner {
-    inner: Interner<Shape>,
-}
-
-impl ShapeInterner {
-    pub fn new() -> Self {
-        ShapeInterner {
-            inner: Interner::new(),
-        }
-    }
-
-    /// Intern a frozen shape; structurally-equal shapes get the same id.
-    pub fn intern(&mut self, shape: Shape) -> ShapeId {
-        ShapeId(self.inner.intern(shape).0)
-    }
-
-    /// The shape behind an id.
-    pub fn get(&self, id: ShapeId) -> &Shape {
-        self.inner.get(pg_featstruct::FsId(id.0))
-    }
-
-    pub fn len(&self) -> usize {
-        self.inner.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.inner.is_empty()
-    }
-}
-
-// Ids are copied/compared in the memo and traversal hot paths; `NodeKind`/`NodeFlags` pack to one byte each so the SoA columns stay cache-dense.
-const _: () = assert!(std::mem::size_of::<ShapeId>() == 4);
+// `NodeKind`/`NodeFlags` pack to one byte each so the SoA columns stay cache-dense.
 const _: () = assert!(std::mem::size_of::<NodeKind>() == 1);
 const _: () = assert!(std::mem::size_of::<NodeFlags>() == 1);
 

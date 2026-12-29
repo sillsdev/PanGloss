@@ -1,10 +1,8 @@
-//! The Morpher pipeline (plan §2.1, §5): segment → analyze (unapply) → lexical lookup →
+//! The Morpher pipeline: segment → analyze (unapply) → lexical lookup →
 //! synthesize (confirm) → dedup → canonical order → morpheme sequences out.
 //!
 //! This is the only crate `pg-ffi` and `pg-cli` call; everything below it is engine-internal
-//! and free to change shape under the parity gates. Per-word transients allocate in a
-//! `bumpalo::Bump` arena reset at word completion — the no-GC answer to the Server-GC memory
-//! blowup (plan §6).
+//! and free to change shape under the parity gates.
 #![forbid(unsafe_code)]
 
 // The tests under tests/ compile into this library's own test program, so testing the crate links one program.

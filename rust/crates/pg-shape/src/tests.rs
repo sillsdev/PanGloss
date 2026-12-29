@@ -66,22 +66,6 @@ fn boundaries_are_optional() {
     );
 }
 
-#[test]
-fn interner_dedups_equal_shapes() {
-    let mut it = ShapeInterner::new();
-    let a = it.intern(build_cvc());
-    let b = it.intern(build_cvc());
-    assert_eq!(a, b);
-    assert_eq!(it.len(), 1);
-    assert_eq!(it.get(a).len(), 5);
-
-    let mut bld = ShapeBuilder::new();
-    bld.push_segment(10);
-    let c = it.intern(bld.finish());
-    assert_ne!(a, c);
-    assert_eq!(it.len(), 2);
-}
-
 // --- M3: feature lanes + positional COW mutation -------------------------------------------
 
 /// Build a two-segment shape with a `W`-lane feature matrix from explicit lane rows.
@@ -110,16 +94,13 @@ fn feature_lanes_round_trip_and_default_fill() {
 
 #[test]
 fn feature_lanes_are_part_of_identity() {
-    let mut it = ShapeInterner::new();
-    let a = it.intern(build_with_lanes(2, &[0b0011, 0b0101], &[0b1000, 0b0001]));
-    // Identical structure AND lanes -> same id.
-    let b = it.intern(build_with_lanes(2, &[0b0011, 0b0101], &[0b1000, 0b0001]));
+    let a = build_with_lanes(2, &[0b0011, 0b0101], &[0b1000, 0b0001]);
+    // Identical structure AND lanes -> equal.
+    let b = build_with_lanes(2, &[0b0011, 0b0101], &[0b1000, 0b0001]);
     assert_eq!(a, b);
-    assert_eq!(it.len(), 1);
-    // Same structure/char_defs but one differing lane -> different id.
-    let c = it.intern(build_with_lanes(2, &[0b0011, 0b0101], &[0b1000, 0b0010]));
+    // Same structure/char_defs but one differing lane -> not equal.
+    let c = build_with_lanes(2, &[0b0011, 0b0101], &[0b1000, 0b0010]);
     assert_ne!(a, c);
-    assert_eq!(it.len(), 2);
 }
 
 #[test]

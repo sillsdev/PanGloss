@@ -6,7 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-pg-featstruct.workspace = true
 smallvec.workspace = true
 hashbrown.workspace = true
 rustc-hash.workspace = true

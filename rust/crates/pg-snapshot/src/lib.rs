@@ -17,7 +17,7 @@
 //!
 //! Every snapshot JSON document is wrapped in a versioned envelope:
 //! ```json
-//! { "schema": "pangloss.snapshot", "schemaVersion": 3, "project": { ... }, ... }
+//! { "schema": "pangloss.snapshot", "schemaVersion": 4, "project": { ... }, ... }
 //! ```
 //! A document whose `schema`/`schemaVersion` don't match what this build understands is refused with a
 //! specific `SnapshotError` variant — never a generic parse failure, pinned by

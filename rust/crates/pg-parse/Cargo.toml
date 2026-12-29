@@ -16,7 +16,6 @@ pg-grammar-model.workspace = true
 pg-snapshot.workspace = true
 rustc-hash.workspace = true
 unicode-normalization.workspace = true
-bumpalo.workspace = true
 smallvec.workspace = true
 rayon.workspace = true
 serde.workspace = true

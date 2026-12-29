@@ -1,7 +1,6 @@
 //! Phonological and morphological rules, affix templates, strata, and cascades.
 //!
-//! Rules are enum dispatch (not trait objects) on the hot path; rule *data* lives in flat
-//! per-grammar tables indexed by `RuleId(u32)`.
+//! Rules are enum dispatch (not trait objects) on the hot path.
 // The test build holds `tests/shape_graph_heap.rs`, whose allocator needs `unsafe`, so only the shipped build can forbid it.
 #![cfg_attr(not(test), forbid(unsafe_code))]
 #![cfg_attr(test, deny(unsafe_code))]
@@ -57,7 +56,3 @@ pub use word::key::WordKey;
 pub use word::{
     FinalTemplateState, MorphRecord, SegmentOwner, SpanAttribution, SpanRecord, Word, WordFlags,
 };
-
-/// Flat index of a rule in the grammar's rule tables.
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
-pub struct RuleId(pub u32);
