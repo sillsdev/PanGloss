@@ -155,7 +155,11 @@ fn match_basis_uses_assignment_provenance_for_single_valued_features() {
                 guid: coronal.into(),
                 name: "Coronal".into(),
                 abbreviation: "cor".into(),
+                catalog_source_id: None,
+                gloss_abbreviation: String::new(),
             }],
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         });
     source
         .phonology
@@ -202,6 +206,8 @@ fn match_basis_uses_assignment_provenance_for_single_valued_features() {
             guid: VALUE_MINUS.into(),
             name: "Voiceless".into(),
             abbreviation: "-".into(),
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         });
     assert_eq!(
         labels(&source),
@@ -227,7 +233,11 @@ fn underspecified_member_has_match_basis_underspecified() {
                 guid: value_guid.into(),
                 name: "Coronal".into(),
                 abbreviation: "cor".into(),
+                catalog_source_id: None,
+                gloss_abbreviation: String::new(),
             }],
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         });
     source
         .phonology

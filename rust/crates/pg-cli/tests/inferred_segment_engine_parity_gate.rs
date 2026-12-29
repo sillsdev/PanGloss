@@ -209,13 +209,19 @@ fn base_snapshot() -> Snapshot {
                     guid: front_guid.clone(),
                     name: "front".to_string(),
                     abbreviation: "fr".to_string(),
+                    catalog_source_id: None,
+                    gloss_abbreviation: String::new(),
                 },
                 FeatureValueSymbol {
                     guid: back_guid,
                     name: "back".to_string(),
                     abbreviation: "bk".to_string(),
+                    catalog_source_id: None,
+                    gloss_abbreviation: String::new(),
                 },
             ],
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         });
     snapshot
         .phonology

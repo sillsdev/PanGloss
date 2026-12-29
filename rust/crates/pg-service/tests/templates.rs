@@ -132,7 +132,11 @@ fn snapshot_fixture() -> Snapshot {
             guid: "val-1st".into(),
             name: "First".into(),
             abbreviation: "1st".into(),
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         }],
+        catalog_source_id: None,
+        gloss_abbreviation: String::new(),
     };
     let feat_tense = ClosedFeature {
         guid: "feat-tense".into(),
@@ -142,7 +146,11 @@ fn snapshot_fixture() -> Snapshot {
             guid: "val-pst".into(),
             name: "Past".into(),
             abbreviation: "pst".into(),
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         }],
+        catalog_source_id: None,
+        gloss_abbreviation: String::new(),
     };
 
     let entry_root = LexEntry {
@@ -401,6 +409,7 @@ fn snapshot_fixture() -> Snapshot {
             morphosyntactic: FeatureSystem {
                 closed_features: vec![feat_person, feat_tense],
                 complex_features: Vec::new(),
+                feature_structure_types: vec![],
             },
         },
         Phonology {

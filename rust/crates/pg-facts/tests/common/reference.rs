@@ -434,13 +434,19 @@ pub fn reference_snapshot() -> Snapshot {
                 guid: MS_SINGULAR.into(),
                 name: "singular".into(),
                 abbreviation: "sg".into(),
+                catalog_source_id: None,
+                gloss_abbreviation: String::new(),
             },
             FeatureValueSymbol {
                 guid: MS_PLURAL.into(),
                 name: "plural".into(),
                 abbreviation: "pl".into(),
+                catalog_source_id: None,
+                gloss_abbreviation: String::new(),
             },
         ],
+        catalog_source_id: None,
+        gloss_abbreviation: String::new(),
     }];
     source.morphology.exception_features = vec![ExceptionFeature {
         guid: COMPOUND_EXCEPTION.into(),

@@ -63,8 +63,8 @@ pub use conversion::{
     SelectionRecorder, SourceInventoryStatus, SourceRef, CONVERSION_PROVENANCE_SCHEMA_VERSION,
 };
 pub use feature::{
-    ClosedFeature, ComplexFeature, FeatureStructure, FeatureSystem, FeatureSystems, FeatureValue,
-    FeatureValueKind, FeatureValueSymbol,
+    ClosedFeature, ComplexFeature, FeatureStructure, FeatureStructureType, FeatureSystem,
+    FeatureSystems, FeatureValue, FeatureValueKind, FeatureValueSymbol,
 };
 pub use lexicon::{
     AffixProcess, Allomorph, EntryRef, EqualMsas, LexEntry, Lexicon, Msa, RefType, RuleMapping,
@@ -270,7 +270,7 @@ struct GrammarHashInput<'a> {
     schema: &'a str,
     schema_version: u32,
     project: ProjectHashInput<'a>,
-    feature_systems: &'a FeatureSystems,
+    feature_systems: FeatureSystemsHashInput<'a>,
     phonology: &'a Phonology,
     morphology: MorphologyHashInput<'a>,
     lexicon: LexiconHashInput<'a>,
@@ -292,10 +292,142 @@ impl<'a> From<&'a Snapshot> for GrammarHashInput<'a> {
             schema: schema.as_str(),
             schema_version: *schema_version,
             project: ProjectHashInput::from(project),
-            feature_systems,
+            feature_systems: FeatureSystemsHashInput::from(feature_systems),
             phonology,
             morphology: MorphologyHashInput::from(morphology),
             lexicon: LexiconHashInput::from(lexicon),
+        }
+    }
+}
+
+/// `FeatureSystems` less catalog/gloss metadata so stamping catalog IDs never changes `grammarId`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FeatureSystemsHashInput<'a> {
+    phonological: FeatureSystemHashInput<'a>,
+    morphosyntactic: FeatureSystemHashInput<'a>,
+}
+
+impl<'a> From<&'a FeatureSystems> for FeatureSystemsHashInput<'a> {
+    fn from(fs: &'a FeatureSystems) -> Self {
+        let FeatureSystems {
+            phonological,
+            morphosyntactic,
+        } = fs;
+        FeatureSystemsHashInput {
+            phonological: FeatureSystemHashInput::from(phonological),
+            morphosyntactic: FeatureSystemHashInput::from(morphosyntactic),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FeatureSystemHashInput<'a> {
+    closed_features: Vec<ClosedFeatureHashInput<'a>>,
+    complex_features: Vec<ComplexFeatureHashInput<'a>>,
+}
+
+impl<'a> From<&'a FeatureSystem> for FeatureSystemHashInput<'a> {
+    fn from(fs: &'a FeatureSystem) -> Self {
+        let FeatureSystem {
+            closed_features,
+            complex_features,
+            feature_structure_types: _,
+        } = fs;
+        FeatureSystemHashInput {
+            closed_features: closed_features
+                .iter()
+                .map(ClosedFeatureHashInput::from)
+                .collect(),
+            complex_features: complex_features
+                .iter()
+                .map(ComplexFeatureHashInput::from)
+                .collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClosedFeatureHashInput<'a> {
+    guid: &'a str,
+    name: &'a str,
+    abbreviation: &'a str,
+    values: Vec<FeatureValueSymbolHashInput<'a>>,
+}
+
+impl<'a> From<&'a ClosedFeature> for ClosedFeatureHashInput<'a> {
+    fn from(f: &'a ClosedFeature) -> Self {
+        let ClosedFeature {
+            guid,
+            name,
+            abbreviation,
+            catalog_source_id: _,
+            gloss_abbreviation: _,
+            values,
+        } = f;
+        ClosedFeatureHashInput {
+            guid,
+            name,
+            abbreviation,
+            values: values
+                .iter()
+                .map(FeatureValueSymbolHashInput::from)
+                .collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FeatureValueSymbolHashInput<'a> {
+    guid: &'a str,
+    name: &'a str,
+    abbreviation: &'a str,
+}
+
+impl<'a> From<&'a FeatureValueSymbol> for FeatureValueSymbolHashInput<'a> {
+    fn from(v: &'a FeatureValueSymbol) -> Self {
+        let FeatureValueSymbol {
+            guid,
+            name,
+            abbreviation,
+            catalog_source_id: _,
+            gloss_abbreviation: _,
+        } = v;
+        FeatureValueSymbolHashInput {
+            guid,
+            name,
+            abbreviation,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ComplexFeatureHashInput<'a> {
+    guid: &'a str,
+    name: &'a str,
+    abbreviation: &'a str,
+    feature_type: &'a Option<Guid>,
+}
+
+impl<'a> From<&'a ComplexFeature> for ComplexFeatureHashInput<'a> {
+    fn from(f: &'a ComplexFeature) -> Self {
+        let ComplexFeature {
+            guid,
+            name,
+            abbreviation,
+            catalog_source_id: _,
+            gloss_abbreviation: _,
+            feature_type,
+        } = f;
+        ComplexFeatureHashInput {
+            guid,
+            name,
+            abbreviation,
+            feature_type,
         }
     }
 }

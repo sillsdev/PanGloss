@@ -605,8 +605,12 @@ mod tests {
                     guid: format!("{guid}-{v}"),
                     name: v.to_string(),
                     abbreviation: v.to_string(),
+                    catalog_source_id: None,
+                    gloss_abbreviation: String::new(),
                 })
                 .collect(),
+            catalog_source_id: None,
+            gloss_abbreviation: String::new(),
         }
     }
 

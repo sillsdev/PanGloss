@@ -52,13 +52,19 @@ pub fn gate_snapshot() -> Snapshot {
                 guid: MS_SINGULAR.into(),
                 name: "singular".into(),
                 abbreviation: "sg".into(),
+                catalog_source_id: None,
+                gloss_abbreviation: String::new(),
             },
             FeatureValueSymbol {
                 guid: MS_PLURAL.into(),
                 name: "plural".into(),
                 abbreviation: "pl".into(),
+                catalog_source_id: None,
+                gloss_abbreviation: String::new(),
             },
         ],
+        catalog_source_id: None,
+        gloss_abbreviation: String::new(),
     }];
     let pos = &mut source.morphology.parts_of_speech[0];
     pos.inflection_classes = vec![InflectionClass {
