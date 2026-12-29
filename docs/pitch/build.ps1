@@ -68,8 +68,11 @@ function Get-Bench {
     for ($i = 0; $i -lt $early.rows.Count; $i++) {
         $e = $early.rows[$i]; $t = $today.rows[$i]
         if ($e.grammar -ne $t.grammar) { throw 'bench-data.json: the two columns list different grammars' }
-        $cell = { param($r) if (-not $r.claim) { 'no claim' } elseif ($r.atLeast) { 'at least **{0}**' -f $r.factorText } else { '**{0}**' -f $r.factorText } }
-        $lines += "| $($e.grammar) | $(& $cell $e) | $(& $cell $t) |"
+        $cell = { param($r)
+            if (-not $r.claim) { return 'no claim' }
+            $(if ($r.atLeast) { 'at least ' }) + "**$($r.factorText)**" + $(if ($r.contested) { ' †' }) + $(if ($r.errored) { ' ‡' })
+        }
+        $lines += "| $($e.name) | $(& $cell $e) | $(& $cell $t) |"
     }
     $marks = @()
     if ($all | Where-Object { $_.contested }) { $marks += '† other load rose during that run' }

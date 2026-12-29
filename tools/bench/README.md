@@ -99,7 +99,7 @@ To refresh only the PanGloss side (a new PanGloss release against the stored Mac
 ### Current numbers
 
 <!-- bench:begin -->
-The current figures are in the main [README](../../README.md#performance), and their data in [`results/2026-12-28`](results/2026-12-28/README.md).
+The current figures are in the main [README](../../README.md#performance), and their data in [`results/2026-12-28`](results/2026-12-28).
 <!-- bench:end -->
 
 A published table states the machine (CPU, cores, RAM, OS; `results.md` prints it), both versions, the limit and cap, and whether any row was contested.
