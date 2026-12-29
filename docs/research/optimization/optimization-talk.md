@@ -55,7 +55,7 @@ How a parser that takes words apart was made faster, and how we check that no re
 
 <div class="scripts"><span>ne</span><span>mat</span><span>kisa</span><span>ka</span><span>si</span></div>
 
-###### Slides for the paper of the same name (draft) · PanGloss · December 2026
+###### John Lambert and John Maxwell<br>Slides for the paper of the same name (draft) · PanGloss · December 2026
 
 <!--
 The paper is optimization-paper.md in the same folder. It has the conditions, proof sketches, algorithms, sources and all figures quoted here.

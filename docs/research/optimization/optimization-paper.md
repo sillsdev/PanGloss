@@ -1,6 +1,8 @@
 # Five ways to search less: exact speedups for a parser that undoes rules
 
-*Draft for review. Authors, venue and the statement on the use of AI are open questions. Places marked `TODO(measure)` need a number that does not exist yet.*
+John Lambert and John Maxwell
+
+*Draft for review. The venue and the statement on the use of AI are open questions. Places marked `TODO(measure)` need a number that does not exist yet.*
 
 ## Abstract
 
