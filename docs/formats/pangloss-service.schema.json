@@ -12889,6 +12889,13 @@
     "TranslationAnswer": {
       "description": "The `translation` member of a `parse` answer.",
       "properties": {
+        "leftOut": {
+          "description": "Analyses that have no row, because another reading of the same stem says every piece.",
+          "items": {
+            "$ref": "#/definitions/TranslationLeftOut"
+          },
+          "type": "array"
+        },
         "readings": {
           "description": "Best first; readings with the same text are one row.",
           "items": {
@@ -12955,6 +12962,34 @@
       ],
       "type": "object"
     },
+    "TranslationLeftOut": {
+      "description": "An analysis without a row.",
+      "properties": {
+        "analysis": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "why": {
+          "$ref": "#/definitions/TranslationLeftOutReason"
+        }
+      },
+      "required": [
+        "analysis",
+        "why"
+      ],
+      "type": "object"
+    },
+    "TranslationLeftOutReason": {
+      "description": "Why an analysis has no row.",
+      "oneOf": [
+        {
+          "const": "literal",
+          "description": "Its reading is literal, and another reading of the same stem says every piece.",
+          "type": "string"
+        }
+      ]
+    },
     "TranslationMarks": {
       "description": "What one analysis of a row leaves in doubt or out.",
       "properties": {
@@ -12989,11 +13024,20 @@
     },
     "TranslationMissing": {
       "description": "Why a piece is missing from the text.",
-      "enum": [
-        "not-composed",
-        "no-gloss"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "not-composed",
+            "no-gloss"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "unknown-label",
+          "description": "Its gloss is a label that has no wording.",
+          "type": "string"
+        }
+      ]
     },
     "TranslationNotSaid": {
       "description": "A piece the text does not say.",
@@ -13079,6 +13123,11 @@
         {
           "const": "entry",
           "description": "A lexicon entry's sense.",
+          "type": "string"
+        },
+        {
+          "const": "composed",
+          "description": "An English phrase made from a sense and the labels of the other pieces.",
           "type": "string"
         },
         {

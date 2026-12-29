@@ -1743,13 +1743,17 @@ export type StopReason =
   | "classes_capped"
   | "stage";
 /**
+ * Why an analysis has no row.
+ */
+export type TranslationLeftOutReason = "literal";
+/**
  * Why a piece was left out on purpose.
  */
 export type TranslationDrop = "repeated";
 /**
  * Why a piece is missing from the text.
  */
-export type TranslationMissing = "not-composed" | "no-gloss";
+export type TranslationMissing = ("not-composed" | "no-gloss") | "unknown-label";
 /**
  * Why a reading's text is in doubt.
  */
@@ -1757,7 +1761,7 @@ export type TranslationDoubt = "literal" | "not-said" | "tie" | "affix-order" | 
 /**
  * Where a reading's text comes from.
  */
-export type TranslationSource = "entry" | "literal";
+export type TranslationSource = "entry" | "composed" | "literal";
 /**
  * Whether the word could be translated from this grammar and this parse.
  */
@@ -2887,6 +2891,10 @@ export interface ParseTiming {
  */
 export interface TranslationAnswer {
   /**
+   * Analyses that have no row, because another reading of the same stem says every piece.
+   */
+  leftOut?: TranslationLeftOut[];
+  /**
    * Best first; readings with the same text are one row.
    */
   readings: TranslationReading[];
@@ -2899,6 +2907,13 @@ export interface TranslationAnswer {
    * There were more rows than the limit of 32.
    */
   truncated: boolean;
+}
+/**
+ * An analysis without a row.
+ */
+export interface TranslationLeftOut {
+  analysis: number;
+  why: TranslationLeftOutReason;
 }
 /**
  * One row: a text, where it comes from and what it leaves open.

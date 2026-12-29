@@ -1025,7 +1025,7 @@
 </rt>
 <rt class="LexSense" guid="37764fe8-e9db-5990-b4a6-8cc1d8788532" ownerguid="f701e727-7e1f-5071-b1ee-5976ca7ef644">
 <Gloss>
-<AUni ws="en">3PL.A</AUni>
+<AUni ws="en">3PL.7</AUni>
 </Gloss>
 <MorphoSyntaxAnalysis>
 <objsur guid="4999288a-7027-5b3a-bd19-ef1b0847e71f" t="r" />
@@ -1099,7 +1099,7 @@
 </rt>
 <rt class="LexSense" guid="72e46609-f51e-5d81-95b0-e2e44b3533cb" ownerguid="35005e97-829f-5cce-8092-0caab08c0088">
 <Gloss>
-<AUni ws="en">3PL.B</AUni>
+<AUni ws="en">3PL.8</AUni>
 </Gloss>
 <MorphoSyntaxAnalysis>
 <objsur guid="d44639e7-a5e5-5492-9e13-470a4ef58989" t="r" />

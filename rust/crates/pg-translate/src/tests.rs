@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::word_forms::HeadKind;
 
 fn entry(id: &str, glosses: &[&str], complex_forms: &[&[&str]]) -> (String, LexEntry) {
     let senses = glosses
@@ -25,6 +26,7 @@ fn entry(id: &str, glosses: &[&str], complex_forms: &[&[&str]]) -> (String, LexE
         msas: vec![format!("m{id}")],
         senses,
         complex_forms,
+        heads: Vec::new(),
     };
     (id.to_string(), entry)
 }
@@ -73,6 +75,7 @@ fn word(written: &[&str]) -> Vec<Piece> {
                 },
                 place,
                 gloss: None,
+                root: None,
             }
         })
         .collect()
@@ -121,7 +124,11 @@ fn a_word_no_entry_covers_is_a_literal_reading() {
     let readings = read(&lexicon(vec![]), &["-past", "=hit", "+recp"]);
     assert_eq!(texts(&readings), ["PST-hit-RECP"]);
     assert_eq!(readings[0].source, Source::Literal);
-    assert_eq!(readings[0].uncertain, [Uncertain::Literal]);
+    assert_eq!(
+        readings[0].uncertain,
+        [Uncertain::Literal, Uncertain::NotSaid]
+    );
+    assert_eq!(unsaid(&readings[0]), [2]);
 }
 
 #[test]
@@ -256,7 +263,11 @@ fn affixes_on_both_sides_are_uncertain() {
     let readings = read(&lexicon, &["+caus", "=hit", "+recp"]);
     assert_eq!(
         readings[0].uncertain,
-        [Uncertain::Literal, Uncertain::AffixOrder]
+        [
+            Uncertain::Literal,
+            Uncertain::NotSaid,
+            Uncertain::AffixOrder
+        ]
     );
     let lexicon = self::lexicon(vec![entry("x", &["fight"], &[&["hit", "recp"]])]);
     let readings = read(&lexicon, &["+caus", "=hit", "+recp"]);
@@ -289,7 +300,9 @@ fn one_text_is_one_row_and_fewer_pieces_come_first() {
         word(&["=hit", "+recp"]),
         word(&["=cry", "-pl"]),
     ];
-    let readings = translate(&lexicon, &analyses).readings;
+    let translation = translate(&lexicon, &analyses);
+    assert!(translation.left_out.is_empty(), "cry is another stem");
+    let readings = translation.readings;
     assert_eq!(texts(&readings), ["fight", "cry-PL"]);
     assert_eq!(readings[0].analyses, [0, 1]);
     assert!(
@@ -321,7 +334,7 @@ fn a_literal_reading_says_a_doubled_affix_once_and_lists_the_repeat() {
     let readings = read(&lexicon(vec![]), &["=cry", "+caus", "+caus"]);
     assert_eq!(texts(&readings), ["cry-CAUS"]);
     assert_eq!(readings[0].dropped, [repeated(2)]);
-    assert_eq!(readings[0].uncertain, [Uncertain::Literal]);
+    assert_eq!(unsaid(&readings[0]), [1]);
 }
 
 #[test]
@@ -456,7 +469,11 @@ fn an_affix_between_stems_with_no_stated_position_matches_no_entry() {
     assert_eq!(texts(&readings), ["hit-CAUS-cry"]);
     assert_eq!(
         readings[0].uncertain,
-        [Uncertain::Literal, Uncertain::AffixOrder]
+        [
+            Uncertain::Literal,
+            Uncertain::NotSaid,
+            Uncertain::AffixOrder
+        ]
     );
 }
 
@@ -529,4 +546,110 @@ fn a_row_with_no_clean_analysis_carries_the_doubt_of_all() {
     assert_eq!(row.uncertain, [Uncertain::NotSaid, Uncertain::AffixOrder]);
     assert!(row.not_said.is_empty() && row.dropped.is_empty());
     assert_eq!(row.per_analysis.len(), 2);
+}
+
+/// An invented verb `see` and the affixes a phrase can be made with.
+fn verbs() -> Lexicon {
+    let mut see = entry("see", &["see"], &[]);
+    see.1.heads = vec![("msee".to_string(), HeadKind::Verb)];
+    let more = [("imp", "IMP"), ("obj", "1SG.OBJ")];
+    let mut entries = vec![see];
+    entries.extend(more.iter().map(|(id, gloss)| entry(id, &[gloss], &[])));
+    lexicon(entries)
+}
+
+#[test]
+fn a_phrase_with_a_value_left_over_is_the_literal_reading_and_names_its_piece() {
+    let readings = read(&verbs(), &["=see", "-imp", "-past"]);
+    assert_eq!(texts(&readings), ["see-IMP-PST"]);
+    assert_eq!(readings[0].source, Source::Literal);
+    assert_eq!(
+        readings[0].uncertain,
+        [Uncertain::Literal, Uncertain::NotSaid]
+    );
+    let not_said = readings[0].not_said.iter();
+    let why: Vec<(usize, Why)> = not_said.map(|n| (n.piece, n.why)).collect();
+    assert_eq!(why, [(2, Why::NotComposed)]);
+}
+
+#[test]
+fn a_refused_phrase_is_left_out_beside_a_whole_one() {
+    let analyses = [
+        word(&["=see", "-imp", "-past"]),
+        word(&["=see", "-past", "-obj"]),
+    ];
+    let translation = translate(&verbs(), &analyses);
+    // The second analysis says every piece, so the refused one is only the literal kind.
+    assert_eq!(translation.readings.len(), 1);
+    assert_eq!(translation.readings[0].analyses, [1]);
+    assert_eq!(translation.left_out.len(), 1);
+}
+
+/// `see` as a verb, and `plank` of another stem as a noun with a label that has no wording.
+fn two_stems() -> Lexicon {
+    let mut see = entry("see", &["see"], &[]);
+    see.1.heads = vec![("msee".to_string(), HeadKind::Verb)];
+    let mut plank = entry("plank", &["plank"], &[]);
+    plank.1.heads = vec![("mplank".to_string(), HeadKind::Noun)];
+    let mir = entry("mir", &["MIR"], &[]);
+    lexicon(vec![see, plank, mir, entry("obj", &["1SG.OBJ"], &[])])
+}
+
+#[test]
+fn a_literal_reading_of_another_stem_stays_after_the_complete_ones() {
+    // The literal reading has fewer pieces, so by rank alone it would come first.
+    let analyses = [word(&["=plank", "-mir"]), word(&["=see", "-past", "-obj"])];
+    let translation = translate(&two_stems(), &analyses);
+    assert!(translation.left_out.is_empty());
+    let readings = translation.readings;
+    assert_eq!(readings.len(), 2);
+    assert_eq!(readings[0].analyses, [1]);
+    assert_eq!(readings[1].source, Source::Literal);
+    assert_eq!(unsaid(&readings[1]), [1]);
+}
+
+#[test]
+fn a_literal_reading_of_the_same_stem_is_left_out() {
+    let analyses = [word(&["=see", "-mir"]), word(&["=see", "-past"])];
+    let translation = translate(&two_stems(), &analyses);
+    assert_eq!(translation.readings.len(), 1);
+    assert_eq!(translation.left_out.len(), 1);
+}
+
+#[test]
+fn a_compound_is_the_same_stem_only_with_every_stem_the_same() {
+    let analyses = [word(&["=see", "=plank", "-mir"]), word(&["=see", "-past"])];
+    let translation = translate(&two_stems(), &analyses);
+    assert_eq!(translation.readings.len(), 2);
+    assert!(translation.left_out.is_empty());
+}
+
+#[test]
+fn a_root_without_an_entry_is_never_the_stem_of_an_entry() {
+    let mut added = word(&["=see", "-past"]);
+    added[0].entry = String::new();
+    added[0].msa = String::new();
+    added[0].root = Some("see".to_string());
+    let translation = translate(&two_stems(), &[added, word(&["=see", "-past"])]);
+    assert_eq!(translation.readings.len(), 2);
+    assert!(translation.left_out.is_empty());
+}
+
+#[test]
+fn a_variant_whose_addition_is_no_label_beside_a_stop_is_in_doubt() {
+    let mut pieces = word(&["=see"]);
+    pieces[0].infl_type = Some("irregular".to_string());
+    pieces[0].gloss = Some("seen".to_string());
+    let readings = translate(&verbs(), &[pieces]).readings;
+    assert_eq!(texts(&readings), ["see"]);
+    assert_eq!(readings[0].uncertain, [Uncertain::IrregularForm]);
+}
+
+#[test]
+fn an_irregular_form_does_not_leave_out_a_literal_reading() {
+    let mut irregular = word(&["=see"]);
+    irregular[0].infl_type = Some("irregular".to_string());
+    let translation = translate(&verbs(), &[irregular, word(&["=see", "+caus"])]);
+    assert_eq!(translation.readings.len(), 2);
+    assert!(translation.left_out.is_empty());
 }

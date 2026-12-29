@@ -7,7 +7,7 @@ use pg_grammar::model::Grammar;
 use pg_parse::parse_morph::ParseMorphOccurrence;
 use pg_parse::{project_parse_analysis, project_parse_analysis_occurrences, WordAnalysis};
 use pg_snapshot::MorphType;
-use pg_translate::{Kind, Lexicon, Piece, Position, Unavailable};
+use pg_translate::{is_english, Kind, Lexicon, Piece, Position, Unavailable};
 use serde::Serialize;
 
 /// The most that word translation needs of one grammar, built on first use and kept with it.
@@ -65,6 +65,11 @@ impl Translator {
     ) -> Piece {
         // A guessed or supplied root has no entry of the project's, whatever its pattern names.
         let added = occurrence.guessed_string.is_some() || occurrence.supplied_entry.is_some();
+        let supplied = occurrence.supplied_entry.map(|id| format!("supplied:{id}"));
+        let guessed = occurrence
+            .guessed_string
+            .map(|text| format!("guessed:{text}"));
+        let root = supplied.or(guessed);
         let entry = occurrence.entry.filter(|_| !added).unwrap_or_default();
         let msa = occurrence.msa.filter(|_| !added).unwrap_or_default();
         // A variant's occurrence names the variant entry and the main entry's MSA.
@@ -84,6 +89,7 @@ impl Translator {
             position,
             place,
             gloss,
+            root,
         }
     }
 
@@ -103,11 +109,6 @@ impl Translator {
             .collect();
         pg_translate::translate(&self.lexicon, &analyses)
     }
-}
-
-fn is_english(tag: &str) -> bool {
-    let language = tag.split('-').next().unwrap_or(tag);
-    language.eq_ignore_ascii_case("en")
 }
 
 /// The gloss a root was supplied with at run time, when it has one.
@@ -163,6 +164,7 @@ pub enum TranslationStatus {
 /// The `translation` member of a `parse` answer.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct TranslationAnswer {
     pub status: TranslationStatus,
     /// Why there is no translation; present when `status` is `unavailable`.
@@ -170,6 +172,9 @@ pub struct TranslationAnswer {
     pub reason: Option<String>,
     /// Best first; readings with the same text are one row.
     pub readings: Vec<pg_translate::Reading>,
+    /// Analyses that have no row, because another reading of the same stem says every piece.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<pg_translate::LeftOut>,
     /// There were more rows than the limit of 32.
     pub truncated: bool,
 }
@@ -180,6 +185,7 @@ impl TranslationAnswer {
             status: TranslationStatus::Unavailable,
             reason: Some(why.reason().to_string()),
             readings: Vec::new(),
+            left_out: Vec::new(),
             truncated: false,
         }
     }
@@ -193,6 +199,7 @@ impl TranslationAnswer {
             },
             reason: None,
             readings: translation.readings,
+            left_out: translation.left_out,
             truncated: translation.truncated,
         }
     }

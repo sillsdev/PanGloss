@@ -1,7 +1,8 @@
 //! `pangloss parse --translate`, from the invented FieldWorks project to the printed meaning.
 
+use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 fn parse(word: &str, flags: &[&str]) -> Output {
     let project = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -33,7 +34,7 @@ fn translate_prints_each_reading_after_the_parse_output() {
         format!("{plain}translation:\tplank\tentry\ntranslation:\tbench\tentry\n")
     );
     assert!(stdout(&parse("zevropabem", &["--translate"]))
-        .ends_with("translation:\tfight\tentry\tuncertain: not-said\n"));
+        .ends_with("translation:\twe fought\tcomposed\n"));
 }
 
 #[test]
@@ -48,4 +49,43 @@ fn translate_does_not_go_with_a_trace() {
     let output = parse("klybeq", &["--translate", "--trace"]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("--translate"));
+}
+
+/// The compiled pack holds the word forms, so the phrase needs nothing but the pack.
+#[test]
+fn a_packed_project_says_the_irregular_past() {
+    let project = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../pg-fwdata/tests/data/word-translation.fwdata");
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let pack = dir.path().join("example.pgpack");
+    let packed = Command::new(env!("CARGO_BIN_EXE_pangloss"))
+        .arg("pack")
+        .arg(project)
+        .arg("--out")
+        .arg(&pack)
+        .output()
+        .expect("the command runs");
+    stdout(&packed);
+    let mut serve = Command::new(env!("CARGO_BIN_EXE_pangloss"))
+        .args(["serve", "--grammar"])
+        .arg(&pack)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("serve starts");
+    let request = concat!(
+        r#"{"id":"1","op":"parse","word":"zedwezim","#,
+        r#""analyses":true,"translation":true}"#,
+        "\n"
+    );
+    let mut stdin = serve.stdin.take().expect("a pipe");
+    stdin
+        .write_all(request.as_bytes())
+        .expect("the request is sent");
+    drop(stdin);
+    let printed = stdout(&serve.wait_with_output().expect("serve ends"));
+    assert!(
+        printed.contains(r#""text":"I sang","source":"composed""#),
+        "{printed}"
+    );
 }

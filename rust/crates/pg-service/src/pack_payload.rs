@@ -1115,6 +1115,7 @@ mod tests {
             parts_of_speech: BTreeMap::new(),
             entries,
             links_kept: false,
+            word_forms: None,
         });
 
         let encoded = encode_runtime_payload(&grammar).unwrap();

@@ -28,7 +28,7 @@ Given a word and its parses, PanGloss returns short English readings, best first
 - **What an entry links is covered, and is not said again.** This holds for inflectional affixes too: an entry for stem + plural prefix already means the plural.
 - **A tie is reported,** never settled by file order.
 
-**The order of affixes.** On one side of the stem, the nearer affix applies first; that is the written order and is safe. With derivational affixes on both sides, the parser numbers its rule applications, but it merges two derivations that differ only in that order and keeps one. So the number shows one possible order, not the only one. The translator uses it and marks the reading uncertain, unless one entry covers both sides or the project states the pair. No parser change is needed.
+**The order of affixes.** Derivational affixes are matched outward from the stem in written order: on one side, the nearer affix applies first. The parser's application number is not used, because the parser merges two derivations that differ only in that order and keeps one. With derivational affixes on both sides the reading is uncertain, unless one entry covers both sides.
 
 ## 3. From labels to meaning (step 3)
 
@@ -38,17 +38,34 @@ Each inflectional piece fills typed slots: who, whom, number, tense, aspect, moo
 2. the standard id that FieldWorks keeps on a feature value (`CatalogSourceId`), set when the feature comes from its built-in catalog;
 3. a shipped list of standard gloss labels (`PST`, `3PL`, `NEG`).
 
-**The label file** is a small versioned document (`pangloss.translation-labels`): label to slot value, the affix pairs of ADR 0034, and an English form where the usual one is wrong for this project. It is given at compile time, checked then, and stored in the lexicon catalog. It is for labels that no standard covers. A project that uses FieldWorks' catalog features needs none.
+**The label file** (#1868, not built yet) is a small versioned document (`pangloss.translation-labels`): label to slot value, the affix pairs of ADR 0034, and an English form where the usual one is wrong for this project. It is given at compile time, checked then, and stored in the lexicon catalog. It is for labels that no standard covers. A project that uses FieldWorks' catalog features needs none. Its rules, with invented labels:
+
+- A row says what it names: a part of a label or a whole label. A row for a project's feature value may follow in the same file. A whole-label row says all that the label means.
+- A row may hold only together with another part of the **same** label, or only for an affix before, or after, the stem. No condition is more general than these.
+- The file states the separators. With `.` as one, `ZOR.PLU` is the parts `ZOR` and `PLU`.
+- The shipped labels count as parts too. There is no cut between two digits.
+- Without a separator, a label is cut only where the file's parts cover it in exactly one way, and never inside a run of letters that the file does not name. `ZORPLU` is `ZOR` and `PLU` when the file names both and no other cut covers it; `ZORQ` is not `ZOR` and something.
+- It is unknown when two ways of cutting cover it, when a part is left over, or when two parts give one slot different values.
+- A label that the file gives more than one meaning gives one reading per meaning, in the order of the file, and the answer marks that the label was ambiguous. The limit per analysis holds, and `dropped` says what fell away.
+- A row for a whole label wins over its parts.
+- A noun-class number is "he", "she", "it" or "they" only as far as the file says so for that class.
+- What has no wording stays literal, with `notSaid`.
+- The answer names the words that stay literal because of an unknown label, and lists those labels with their counts.
 
 A piece that no source knows is **named in the result and never printed**, and the reading is uncertain. Two pieces that fill one slot with different values are a tie.
 
 ## 4. English (step 4)
 
 - **Three modules:** the meaning slots, the phrase patterns of a language (verb phrase, noun phrase, "who" phrase, comparison), and its word forms. Another output language replaces the last two. English is the only one built, and there is no trait or plug-in for more.
-- **Spelling rules are Rust code; irregular forms are data.** The data is a ready-made set, Wikidata's lexemes (CC0), with a small corrections file of our own. The table has a row (language, word, form, value) only where the rules give a wrong form, so table and rules are versioned together. On 1,757 test forms the rules alone get 352 wrong, and with Wikidata 14, before the corrections.
+- **Spelling rules are Rust code; irregular forms are data.** The data is a ready-made set, Wikidata's lexemes (CC0), with a small corrections file of our own. The table has a row (language, word, form, value) only where the rules give a wrong form, so table and rules are versioned together. Of 399 fresh forms the rules alone get 103 wrong, with Wikidata 21, and with our corrections 21. These words were drawn because they looked suspicious, so this is not the error rate of running text.
 - **The table stays in the compiler.** Compile looks up the project's glosses and stores in the lexicon catalog only the forms this project needs, about 300 to 350 for a large lexicon. Nothing is written into the FieldWorks project, and wasm does not carry the table. Compile and run time find the head word of a phrase gloss ("to run away") with the same function.
 - Helping verbs, pronouns and possessive endings stay in the crate. No jsRealB, no WordNet, no table of derived meanings.
-- **Two known limits.** A word added at run time has the rules only. A gloss does not say which meaning it has, so "lie" and "hang" get one form each (lay, hung); the project's label file can state another.
+- **Two known limits.** A word added at run time has the rules only. A gloss does not say which meaning it has, so "lie" and "hang" get one form each (lied, hung); the project's label file can state another.
+- **Every value is said or the phrase is not made.** A pattern takes the slots out one by one; anything left over gives the literal reading, with the pieces named. What English leaves unmarked counts as said: one of a number, the present, the perfective in the past, "you" in a command, and a gender on any person but "he", "she" or "it" (3PL.F, 2SG.F, 1SG.F). Two genders for one person are a tie.
+- **What the verb pattern says.** Statements in any tense, plain, perfect, progressive or (outside the future) habitual, and perfective in the past; conditionals with no tense or the past, plain, progressive or (without a tense) perfect; a plain subjunctive with no tense or the past; an imperative to "you" with no tense, aspect or voice; an infinitive with no tense, aspect or subject. Negation: a statement needs a subject, or a past or future tense, and is not habitual; a conditional or subjunctive needs a subject. Questions: statements with a subject, not negated or habitual. A passive takes no object and is not habitual, an imperative or an infinitive; a reflexive takes no object and needs a subject or the infinitive. A "be" gloss takes no passive.
+- **Nouns and adjectives.** A noun says number, one owner, one case and a bare possessive; an adjective says comparison.
+- **What the phrases say.** The pronoun for one person of unsaid gender is "he/she". What English cannot say stands in parentheses: "you (pl)", "we (incl.)", "we (excl.)", "we (two)". A verb without a subject label has no pronoun. A person on a noun is its owner ("my plank") unless it is written as the subject. A head word ending in "s" (but not "ss", "us" or "is") and "people", "men", "women", "children" count as plural already, unless the project's forms give a plural. A noun class is not said; it is read only as a number after a third person, or as a letter or number beside a number on a noun. A label part that no rule places makes the reading literal. An irregular form whose gloss adds no label after a full stop marks the reading uncertain.
+- **Known gaps.** The part of speech is known only from its English name or abbreviation. An object follows the head word ("put me to bed", "cause me trouble") unless the gloss ends in a preposition from a short list ("look at me"); "on", "in" and "over" count as prepositions there, so "turn on" gives "turn on it", not "turn it on". A "be" gloss takes an object only after a preposition. Labels that no standard has, among them a project's own person and class markers, wait for its label file (#1868).
 - **Input is the meaning, never the source word's order.**
 - A gloss is cleaned by general rules only ("to hit", "hit, strike", "(be) big"). The part of speech comes from the entry, not from guessing at the gloss.
 - When some piece cannot be expressed, the reading is the grouped literal form with hyphens, marked uncertain.
@@ -73,7 +90,9 @@ A piece that no source knows is **named in the result and never printed**, and t
 - `source`: `word-gloss`, `entry`, `composed`, `literal` or `name`.
 - Readings with the same text are one row. So a host shows "…" exactly when there is more than one row, and there is no separate field for it.
 - **Every piece is accounted for.** `notSaid` means something is missing: it marks the reading uncertain. `dropped` means a piece was left out on purpose, with the reason, such as an affix `repeated` directly after itself; that is not uncertain.
-- When some reading says every piece, the literal ones are not shown. Their analyses stand under `leftOut` with the reason.
+- When a reading says every piece, a literal reading of the same stem entry (in a compound, all stems the same) is not shown; its analysis stands under `leftOut` with the reason. A literal reading of another stem stays a row, after the others, with its `notSaid`: its analysis may be the right one. A supplied or guessed root is never the same stem as an entry.
+- `dropped` names each such piece as `{piece, why}`; `why` is its reason.
+- When the analyses of one row differ in what they leave in doubt or out, `perAnalysis` gives each analysis its own `uncertain`, `notSaid` and `dropped`.
 - `uncertain`, `notSaid`, `dropped` and `leftOut` are absent when empty. At most 32 rows; `truncated` says that there were more.
 - `analyses` and `senses` say where the text comes from; a host that wants to point at one reading uses them.
 
@@ -117,7 +136,7 @@ All new data goes inside `CatalogLexicon` and `CatalogEntry`: per entry its comp
 | Measure | Target |
 |---|---|
 | Option off | output bytes, work steps and loaded memory as before, except for the new catalog fields |
-| Option on, time | under 5% of the parse time over a word list |
+| Option on, time | measured, no target: +4 to +13 % of parse time over 2,000 words (runs on a busy machine); nothing with the option off |
 | Wasm | under 30 KB more, compressed, for the whole feature; measured in every slice. Whatever comes later (English word forms, names) must not add to the wasm without its own measured figure |
 | Memory | index size and peak reported for the largest project |
 
@@ -128,7 +147,7 @@ All new data goes inside `CatalogLexicon` and `CatalogEntry`: per entry its comp
 ## 9. Changes to the proposed decisions
 
 1. **ADR 0033, rule 1.** "A person glossed this word" becomes "a person glossed this analysis", and the other readings stay available (section 6).
-2. **ADR 0034, application order.** The parser's number is one possible order. Affixes on both sides of the stem therefore make a reading uncertain unless an entry or a stated pair settles it (section 2).
+2. **ADR 0034, application order.** The parser's number is not used. Affixes are matched in written order outward from the stem, and affixes on both sides make a reading uncertain unless an entry settles it (section 2).
 
 ## 10. Not chosen
 

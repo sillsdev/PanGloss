@@ -2,9 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use pg_grammar_model::catalog::{CatalogEntry, CatalogLexicon};
+use pg_grammar_model::catalog::{CatalogEntry, CatalogLexicon, CatalogPos};
 
 use crate::sorted::insert_new;
+use crate::word_forms::{Exceptions, HeadKind};
 
 /// Why a grammar cannot be translated from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +38,8 @@ pub(crate) struct LexEntry {
     pub senses: Vec<Sense>,
     /// Per complex-form link, its component ids in order; each names an entry or a sense.
     pub complex_forms: Vec<Vec<String>>,
+    /// The MSAs whose part of speech is one English inflects.
+    pub heads: Vec<(String, HeadKind)>,
 }
 
 /// A component link's target: a sense means its entry plus its MSA.
@@ -61,7 +64,29 @@ pub struct IndexSize {
     pub bytes: usize,
 }
 
-fn lex_entry(entry: &CatalogEntry, representative: &BTreeMap<String, String>) -> LexEntry {
+/// The kind of head word a part of speech makes, by the last word of its English name or its abbreviation.
+fn head_kind(pos: &CatalogPos) -> Option<HeadKind> {
+    let english = |map: &BTreeMap<String, String>| english(map).to_ascii_lowercase();
+    let name = english(&pos.name);
+    let kind = match name.rsplit(' ').next() {
+        Some("verb") => HeadKind::Verb,
+        Some("noun") => HeadKind::Noun,
+        Some("adjective") => HeadKind::Adjective,
+        _ => match english(&pos.abbr).as_str() {
+            "v" | "vt" | "vi" => HeadKind::Verb,
+            "n" | "nprop" => HeadKind::Noun,
+            "adj" => HeadKind::Adjective,
+            _ => return None,
+        },
+    };
+    Some(kind)
+}
+
+fn lex_entry(
+    entry: &CatalogEntry,
+    parts_of_speech: &BTreeMap<String, CatalogPos>,
+    representative: &BTreeMap<String, String>,
+) -> LexEntry {
     let merged = |msa: &String| representative.get(msa).unwrap_or(msa).clone();
     let senses = entry.senses.iter().map(|sense| Sense {
         id: sense.id.clone(),
@@ -76,16 +101,29 @@ fn lex_entry(entry: &CatalogEntry, representative: &BTreeMap<String, String>) ->
             .iter()
             .map(|link| link.components.clone())
             .collect(),
+        heads: entry
+            .msas
+            .iter()
+            .filter_map(|msa| {
+                let pos = parts_of_speech.get(msa.part_of_speech.as_ref()?)?;
+                Some((merged(&msa.id), head_kind(pos)?))
+            })
+            .collect(),
     }
+}
+
+/// Whether a writing system's tag is one of English.
+pub fn is_english(tag: &str) -> bool {
+    let language = tag.split('-').next().unwrap_or(tag);
+    language.eq_ignore_ascii_case("en")
 }
 
 /// The gloss in `en`, else in another English writing system, else none.
 fn english(gloss: &BTreeMap<String, String>) -> String {
-    let regional = || gloss.iter().find(|(ws, _)| ws.starts_with("en-"));
-    gloss
-        .get("en")
-        .or_else(|| regional().map(|(_, text)| text))
-        .cloned()
+    let exact = gloss.iter().find(|(ws, _)| ws.eq_ignore_ascii_case("en"));
+    exact
+        .or_else(|| gloss.iter().find(|(ws, _)| is_english(ws)))
+        .map(|(_, text)| text.clone())
         .unwrap_or_default()
 }
 
@@ -96,6 +134,7 @@ struct Held {
     senses: Vec<Sense>,
     /// The complex forms it is a component of, as indexes into `Lexicon::forms`.
     forms: Vec<usize>,
+    heads: Vec<(String, HeadKind)>,
 }
 
 /// Entries by id, and the complex forms each entry is a component of.
@@ -106,6 +145,7 @@ pub struct Lexicon {
     // A map of this type is one the catalog's reader has already built code for.
     msa_entry: BTreeMap<String, String>,
     pub(crate) forms: Vec<Form>,
+    exceptions: Exceptions,
 }
 
 impl Lexicon {
@@ -122,9 +162,14 @@ impl Lexicon {
         let entries = catalog
             .entries
             .iter()
-            .map(|(id, entry)| (id.clone(), lex_entry(entry, representative)))
+            .map(|(id, entry)| {
+                let entry = lex_entry(entry, &catalog.parts_of_speech, representative);
+                (id.clone(), entry)
+            })
             .collect();
-        Ok(Self::new(entries))
+        let mut lexicon = Self::new(entries);
+        lexicon.exceptions = Exceptions::from_catalog(catalog.word_forms.as_ref());
+        Ok(lexicon)
     }
 
     /// Entries in id order make the index, and so every result, the same on each run.
@@ -146,6 +191,7 @@ impl Lexicon {
                 id,
                 senses: entry.senses,
                 forms: Vec::new(),
+                heads: entry.heads,
             });
         }
         for (id, complex_forms) in links {
@@ -186,6 +232,17 @@ impl Lexicon {
             }
         }
         lexicon
+    }
+
+    /// The word forms that the catalog stores for its glosses.
+    pub fn exceptions(&self) -> &Exceptions {
+        &self.exceptions
+    }
+
+    /// The kind of head word `entry` is under `msa`.
+    pub(crate) fn head_kind(&self, entry: &str, msa: &str) -> Option<HeadKind> {
+        let heads = &self.held(entry)?.heads;
+        heads.iter().find(|(m, _)| m == msa).map(|&(_, kind)| kind)
     }
 
     fn place(&self, id: &str) -> Option<usize> {

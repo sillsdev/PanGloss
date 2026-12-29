@@ -77,3 +77,5 @@ mod translation;
 mod verdict;
 #[path = "../word_lists.rs"]
 mod word_lists;
+#[path = "../word_translation_project.rs"]
+mod word_translation_project;

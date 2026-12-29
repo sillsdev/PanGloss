@@ -70,6 +70,9 @@ mod tests;
 #[cfg(test)]
 mod variant_source_tests;
 mod warnings;
+// Left out of wasm, whose exports compile no project; `tools/wasm-package.sh` fails one that holds the table.
+#[cfg(not(target_family = "wasm"))]
+mod word_forms;
 
 pub use entry::{compile_project, descendant_closures, DescendantClosures};
 pub use environment::{

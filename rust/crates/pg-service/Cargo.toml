@@ -74,6 +74,7 @@ pg-grammar = { workspace = true, features = ["test-support"] }
 pg-lexicon = { workspace = true, features = ["test-hooks"] }
 # The moved trace-details tests read FieldWorks fixtures and the conformance suite.
 pg-fwdata.workspace = true
+pg-grammar-model.workspace = true
 pg-load = { workspace = true, features = ["fieldworks"] }
 pg-conformance-fixtures.workspace = true
 tempfile.workspace = true

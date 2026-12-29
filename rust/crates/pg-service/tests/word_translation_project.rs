@@ -5,8 +5,10 @@ use std::path::Path;
 
 use pg_grammar::compile::test_support::compile_grammar;
 use pg_grammar_model::catalog::{label_for_morph_type, CatalogLexicon, CatalogMsaKind};
-
-use super::*;
+use pg_translate::{
+    translate, word_forms, Kind, LeftOut, LeftOutReason, Lexicon, Piece, Position, Reading, Source,
+    Unavailable,
+};
 
 struct Example {
     catalog: CatalogLexicon,
@@ -56,6 +58,7 @@ impl Example {
                     },
                     place,
                     gloss: None,
+                    root: None,
                 }
             })
             .collect()
@@ -85,30 +88,38 @@ fn a_linked_entry_shows_its_senses_in_order() {
 }
 
 #[test]
-fn an_entry_keeps_the_pieces_around_it_as_not_said() {
+fn inflection_goes_around_the_entry_that_replaces_stem_and_affix() {
     let readings = Example::load().read(&["ze vrop ab em"]);
-    assert_eq!(texts(&readings), ["fight"]);
-    let places: Vec<usize> = readings[0].not_said.iter().map(|n| n.piece).collect();
-    assert_eq!(places, [0, 3]);
-    assert_eq!(readings[0].uncertain, [Uncertain::NotSaid]);
+    assert_eq!(texts(&readings), ["we fought"]);
+    assert_eq!(readings[0].source, Source::Composed);
+    assert!(readings[0].uncertain.is_empty() && readings[0].not_said.is_empty());
 }
 
 #[test]
-fn a_word_without_an_entry_is_literal_and_uncertain() {
+fn two_classes_with_one_english_text_are_one_row() {
+    let readings = Example::load().read(&["ze dwez ol", "ze dwez ol.1"]);
+    assert_eq!(texts(&readings), ["they sang"]);
+    assert_eq!(readings[0].analyses, [0, 1]);
+}
+
+#[test]
+fn a_literal_reading_is_left_out_beside_one_that_says_every_piece() {
     let example = Example::load();
-    for word in ["ze dwez im", "ze dwez im ix", "ze dwez ok ok im"] {
-        let readings = example.read(&[word]);
-        assert_eq!(readings.len(), 1, "{word}");
-        assert_eq!(readings[0].source, Source::Literal);
-        assert!(readings[0].uncertain.contains(&Uncertain::Literal));
-        assert!(readings[0].not_said.is_empty());
-    }
-    let doubled = example.read(&["ze dwez ok ok im"]);
-    assert_eq!(doubled[0].text.split('-').count(), 4);
-    let dropped: Vec<usize> = doubled[0].dropped.iter().map(|d| d.piece).collect();
-    assert_eq!(dropped, [3]);
-    let two_classes = example.read(&["ze dwez ol", "ze dwez ol.1"]);
-    assert_eq!(two_classes.len(), 2);
+    let analyses: Vec<Vec<Piece>> = ["ze dwez im", "ze dwez ok ok im"]
+        .iter()
+        .map(|a| example.word(a))
+        .collect();
+    let translation = translate(&example.lexicon, &analyses);
+    assert_eq!(texts(&translation.readings), ["I sang"]);
+    assert_eq!(
+        translation.left_out,
+        [LeftOut {
+            analysis: 1,
+            why: LeftOutReason::Literal
+        }]
+    );
+    let only_literal = example.read(&["ze dwez ok im", "ze dwez im ix"]);
+    assert_eq!(only_literal.len(), 2);
 }
 
 #[test]
@@ -118,4 +129,15 @@ fn a_catalog_without_links_is_unavailable() {
     assert_eq!(without(None), Err(Unavailable::NoCatalog));
     let old = CatalogLexicon::default();
     assert_eq!(without(Some(&old)), Err(Unavailable::NoLinks));
+}
+
+#[test]
+fn the_catalogs_word_forms_reach_the_lexicon() {
+    let example = Example::load();
+    let forms = example.lexicon.exceptions();
+    assert_eq!(forms.get("fight", word_forms::Form::Past), Some("fought"));
+    assert_eq!(
+        forms.get("sing", word_forms::Form::PastParticiple),
+        Some("sung")
+    );
 }
