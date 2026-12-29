@@ -366,6 +366,7 @@ fn binding_constraint_can_match(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn match_binding_environment(
     g: &Grammar,
     env: &EnvFst,
