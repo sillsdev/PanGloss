@@ -462,6 +462,7 @@ impl ServiceOp for ParseRequest {
         "morphOccurrences",
         "translation",
         "name",
+        "includeWfiGlosses",
         "verdict",
         "casePolicy",
         "language",
