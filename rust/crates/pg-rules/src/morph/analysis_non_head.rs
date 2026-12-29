@@ -212,6 +212,7 @@ pub(super) fn non_head_prefix_walk<'f>(
     node_of: &[usize],
     root_filter: Option<NonHeadRootFilter<'f>>,
     recorded: bool,
+    counted: bool,
     affixed_ctx: Option<affixed_non_head::Ctx<'_>>,
 ) -> Option<NonHeadPrefix<'f>> {
     let filter = root_filter?;
@@ -269,7 +270,13 @@ pub(super) fn non_head_prefix_walk<'f>(
     reach_over_stars(&mut ends, &word.shape, node_of);
     // A recorded parse names those drops, with its work suspended so it spends what an unrecorded one does.
     let report_ends = if recorded && !rule.non_head_prod_restrictions_mpr.is_empty() {
-        let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
+        let _free = pg_fst::work::active_budget().map(|budget| {
+            if counted {
+                budget.suspend_counted()
+            } else {
+                budget.suspend()
+            }
+        });
         eligible_prefix_ends_in(
             filter,
             active_slice,

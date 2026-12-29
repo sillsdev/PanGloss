@@ -66,6 +66,7 @@ pub(super) fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
         &node_of,
         root_filter,
         true,
+        false,
         Some(affixed_ctx),
     );
     let cc = cache.compound(mrid);
@@ -177,7 +178,7 @@ pub(super) fn ana_compound<const COLLECT_STATS: bool>(
     let table = crate::cache::owning_table_for_compounding_rule(g, rule).unwrap_or(TableId(0));
     let (segs, node_of) = segs_of(g, table, &word.shape, false);
     record_analysis_segs_of(mstats);
-    let walk = non_head_prefix_walk(g, word, rule, &node_of, root_filter, false, None);
+    let walk = non_head_prefix_walk(g, word, rule, &node_of, root_filter, false, false, None);
     let mut output = Vec::new();
     let mut reached: u32 = 0;
     for (i, sr) in rule.subrules.iter().enumerate() {
@@ -227,6 +228,7 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
     compound_memos: Option<&CompoundMemos>,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
+    let recorder = recorder.filter(|r| !r.is_saturated());
     let new_syn = ana_syn_fs(g, rule.head_required_syn_fs, rule.out_syn_fs, word, mstats);
     let Some(new_syn) = new_syn else {
         record_mrule_none_residual(mstats, word.shape.len() as u64);
@@ -256,7 +258,13 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
                 .collect();
         }
         // An observer must see the search itself, which the row has already paid for.
-        _repeat = pg_fst::work::active_budget().map(|budget| budget.suspend());
+        _repeat = pg_fst::work::active_budget().map(|budget| {
+            if recorder.is_some() {
+                budget.suspend_counted()
+            } else {
+                budget.suspend()
+            }
+        });
         memo = None;
     }
     let table = crate::cache::owning_table_for_mrule(g, mrid).unwrap_or(TableId(0));
@@ -267,13 +275,15 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
         mrid,
         memo: compound_memos.and_then(CompoundMemos::affixed),
     };
+    let wants_compound_stops = recorder.is_some_and(|r| r.wants_compound_stops());
     let walk = non_head_prefix_walk(
         g,
         word,
         rule,
         &node_of,
         root_filter,
-        recorder.is_some_and(|r| r.wants_compound_stops()),
+        wants_compound_stops,
+        wants_compound_stops,
         Some(affixed_ctx),
     );
     let cc = cache.compound(mrid);
@@ -460,7 +470,13 @@ pub(super) fn ana_compound_subrule(
         affixed_ctx,
     );
     {
-        let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
+        let _free = pg_fst::work::active_budget().map(|budget| {
+            if observe.is_some() {
+                budget.suspend_counted()
+            } else {
+                budget.suspend()
+            }
+        });
         let _ = ana_compound_subrule_pass(
             g,
             table,
@@ -743,7 +759,7 @@ fn record_masked_splits(
     ends: &[bool],
     observe: &CompoundObserver<'_>,
 ) {
-    let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
+    let _free = pg_fst::work::active_budget().map(|budget| budget.suspend_counted());
     let mut group = String::new();
     for result in Transduce::new(fst, segs).anchored(true, true).all_matches() {
         let Some((_, end)) =

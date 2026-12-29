@@ -283,6 +283,11 @@ impl<'a> Recorder<'a> {
 }
 
 impl Recorder<'_> {
+    fn is_saturated_inner(&self, capture: &Capture) -> bool {
+        self.target.is_none()
+            && (capture.kept >= self.paths || capture.kept_events >= self.events)
+    }
+
     fn retain(&self, witness: Witness<'_>, parent: Parent) {
         self.capture.borrow_mut().retain(
             self.identity,
@@ -302,11 +307,16 @@ fn word_parent(word: &Word) -> Parent {
 
 impl pg_rules::observations::Recorder for Recorder<'_> {
     fn wants_every_split(&self) -> bool {
-        true
+        self.target.is_some()
     }
 
     fn wants_compound_stops(&self) -> bool {
-        self.capture.borrow().compound_stops < COMPOUND_STOP_QUOTA
+        let capture = self.capture.borrow();
+        capture.compound_stops < COMPOUND_STOP_QUOTA && !self.is_saturated_inner(&capture)
+    }
+
+    fn is_saturated(&self) -> bool {
+        self.is_saturated_inner(&self.capture.borrow())
     }
 
     fn record(&self, decision: Decision<'_>) {
@@ -326,8 +336,11 @@ impl pg_rules::observations::Recorder for Recorder<'_> {
     }
 
     fn advance(&self, parent: Option<TraceHandle>) -> Option<TraceHandle> {
-        self.capture
-            .borrow_mut()
+        let mut capture = self.capture.borrow_mut();
+        if self.target.is_none() && capture.kept >= self.paths {
+            return None;
+        }
+        capture
             .lineage
             .advance(parent.map_or(Parent::Root, Parent::Path))
     }
@@ -458,4 +471,102 @@ pub(crate) fn unexplained_paths(evidence: &[u8]) -> Vec<u64> {
         })
         .filter_map(|path| path["pathId"].as_u64())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pg_rules::observations::Recorder as _;
+
+    fn test_metadata() -> pg_service::rich_trace::TraceMetadata {
+        pg_service::rich_trace::TraceMetadata {
+            grammar_hash: Some("0".repeat(64)),
+            grammar_hash_semantics: Some("test".into()),
+            source_kind: "xml".into(),
+            ..Default::default()
+        }
+    }
+
+    fn test_grammar() -> Grammar {
+        pg_grammar::load(include_str!(
+            "../../../pg-parse/tests/data/trace-compound-nonhead.xml"
+        ))
+        .expect("fixture grammar")
+    }
+
+    fn dummy_selector() -> TargetSelector {
+        serde_json::from_value(json!({
+            "rootIndex": 0,
+            "morphs": [{"kind": "unavailable"}]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn wants_every_split_follows_target_presence() {
+        let grammar = test_grammar();
+        let metadata = test_metadata();
+        let slots = SlotBindings::default();
+        let identity = Identity::new(&grammar, &metadata, &slots).unwrap();
+        let untargeted = Recorder::new(&identity, 0, 4, 8, 8, 16_384, None);
+        assert!(!untargeted.wants_every_split());
+        let selector = dummy_selector();
+        let targeted = Recorder::new(&identity, 0, 4, 8, 8, 16_384, Some(&selector));
+        assert!(targeted.wants_every_split());
+    }
+
+    #[test]
+    fn retain_short_circuits_post_saturation_without_setting_bytes_cut() {
+        let grammar = test_grammar();
+        let metadata = test_metadata();
+        let slots = SlotBindings::default();
+        let identity = Identity::new(&grammar, &metadata, &slots).unwrap();
+        // Byte cap holds one encoded witness comfortably, while a second would approach/exceed it.
+        let recorder = Recorder::new(&identity, 0, 1, 8, 1, 1024, None);
+        let decision = Decision::RootNotViable {
+            stratum: StratumId(0),
+        };
+        assert!(!recorder.is_saturated());
+        recorder.record(decision);
+        assert!(recorder.is_saturated());
+        assert!(!recorder.capture.borrow().tally.bytes_cut);
+        // Subsequent witnesses short-circuit before staging/byte checks and never flip bytes_cut.
+        for _ in 0..20 {
+            recorder.record(decision);
+        }
+        let capture = recorder.capture.borrow();
+        assert_eq!(capture.kept, 1);
+        assert_eq!(capture.tally.omitted_paths, 20);
+        assert_eq!(capture.tally.omitted_events, 20);
+        assert!(!capture.tally.bytes_cut);
+        assert!(capture.tally.paths_cut);
+        assert!(capture.tally.events_cut);
+        // Advance also stops allocating lineage nodes once kept >= paths for an untargeted row.
+        drop(capture);
+        assert!(recorder.advance(None).is_none());
+    }
+
+    #[test]
+    fn is_saturated_stays_false_while_reserved_slots_remain_or_targeted() {
+        let grammar = test_grammar();
+        let metadata = test_metadata();
+        let slots = SlotBindings::default();
+        let identity = Identity::new(&grammar, &metadata, &slots).unwrap();
+        let recorder = Recorder::new(&identity, 0, 8, 8, 8, 16_384, None);
+        let stop = Decision::RootNotViable {
+            stratum: StratumId(0),
+        };
+        // First fills the analysis stop slot; the rest leave the 2 non-analysis reserved slots open.
+        for _ in 0..8 {
+            recorder.record(stop);
+        }
+        assert!(recorder.capture.borrow().kept < 8);
+        assert!(!recorder.is_saturated());
+        // A targeted recorder never reports saturated so terminal/merge flags keep updating.
+        let selector = dummy_selector();
+        let targeted = Recorder::new(&identity, 0, 1, 8, 1, 16_384, Some(&selector));
+        targeted.record(stop);
+        assert_eq!(targeted.capture.borrow().kept, 1);
+        assert!(!targeted.is_saturated());
+    }
 }

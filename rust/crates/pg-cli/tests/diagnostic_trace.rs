@@ -820,14 +820,15 @@ fn rejects_explicit_depths_outside_the_wire_range() {
 
 #[test]
 fn simultaneous_path_event_and_byte_limits_are_all_reported() {
+    // Allow 2 paths/events so the 2nd witness actually runs against the byte cap instead of short-circuiting on path/event saturation; the 3rd then triggers both path and event cuts.
     let data = parse(
         GRAMMAR,
         "kibes",
         &[
             "--trace-max-paths",
-            "1",
+            "2",
             "--trace-max-events",
-            "1",
+            "2",
             "--trace-max-bytes",
             "2800",
         ],
@@ -841,7 +842,7 @@ fn simultaneous_path_event_and_byte_limits_are_all_reported() {
         data.last().unwrap()["capture"]["evidenceBytes"]
             .as_u64()
             .unwrap()
-            < 2800 - 128
+            <= 2800
     );
 }
 

@@ -65,7 +65,7 @@ pub(super) fn ana_affix_cached_traced<const COLLECT_STATS: bool>(
         return Vec::new();
     }
     // A trace reads every allomorph's events, so a stored row only sets the charge here.
-    let run = match consult(graph, mrid, prune_disagreeing_copies, &word.shape, true) {
+    let run = match consult(graph, mrid, prune_disagreeing_copies, &word.shape, true, false) {
         Consult::Run(run) => run,
         Consult::Stopped => {
             record_interrupted_mrule_attempt(mstats, 0);
@@ -866,8 +866,9 @@ pub(super) fn match_affix_cached<const COLLECT_STATS: bool>(
     dispatched: Option<Dispatched<'_>>,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
+    let recorder = recorder.filter(|r| !r.is_saturated());
     let observed = recorder.is_some() || mstats.is_some();
-    let run = match consult(graph, mrid, prune_disagreeing_copies, &word.shape, observed) {
+    let run = match consult(graph, mrid, prune_disagreeing_copies, &word.shape, observed, recorder.is_some()) {
         Consult::Replay(row) => {
             return row.words(word, |w, allomorph| {
                 w.syn_fs = new_syn.clone();

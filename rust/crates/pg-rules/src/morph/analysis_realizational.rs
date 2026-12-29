@@ -37,7 +37,7 @@ pub(super) fn ana_realizational_cached_traced<const COLLECT_STATS: bool>(
         record_mrule_none_residual(mstats, word.shape.len() as u64);
         return Vec::new();
     };
-    let run = match consult(graph, mrid, prune_disagreeing_copies, &word.shape, true) {
+    let run = match consult(graph, mrid, prune_disagreeing_copies, &word.shape, true, false) {
         Consult::Run(run) => run,
         Consult::Stopped => return Vec::new(),
         Consult::Replay(_) => unreachable!("an observed application re-runs the match"),
@@ -181,6 +181,7 @@ pub(super) fn ana_realizational_cached<const COLLECT_STATS: bool>(
         prune_disagreeing_copies,
         &word.shape,
         mstats.is_some(),
+        false,
     ) {
         Consult::Replay(row) => {
             return row.words(word, |w, _| w.real_fs = real_fs.clone());

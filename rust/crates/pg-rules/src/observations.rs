@@ -24,6 +24,11 @@ pub trait Recorder {
         false
     }
 
+    /// Whether the recorder can retain no more decision or merge events, so callers may skip observation-only replays and event recording.
+    fn is_saturated(&self) -> bool {
+        false
+    }
+
     fn record_at(&self, _word: &Word, decision: Decision<'_>) {
         self.record(decision);
     }
