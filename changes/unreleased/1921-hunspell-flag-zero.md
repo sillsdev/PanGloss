@@ -1,0 +1,1 @@
+- Hunspell dictionaries using `FLAG num` with numeric flag `0` (such as standard `tr_TR`) now load by remapping flag `0` to an unused flag before passing the dictionary to Spellbook (#1921)
