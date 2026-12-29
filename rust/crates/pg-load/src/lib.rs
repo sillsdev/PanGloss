@@ -12,8 +12,8 @@ mod refusal;
 mod source;
 
 pub use load::{
-    compile_snapshot, load, read_snapshot, read_snapshot_with_extras, CompileRecord, Loaded,
-    ReadSnapshot,
+    compile_snapshot, load, load_hc_xml, read_snapshot, read_snapshot_with_extras, CompileRecord,
+    Loaded, ReadSnapshot,
 };
 pub use options::{ImportDetail, LoadOptions};
 pub use refusal::{import_has_fatal_issues, LoadRefusal};

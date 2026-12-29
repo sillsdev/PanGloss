@@ -86,7 +86,7 @@ impl From<pg_grammar::compile::issues::ConversionError> for CompileRecord {
 pub fn load(source: Source<'_>, options: &LoadOptions) -> Result<Loaded, LoadRefusal> {
     let started = web_time::Instant::now();
     match source {
-        Source::HcXml(xml) => load_hc_xml(xml, started),
+        Source::HcXml(xml) => load_hc_xml(xml),
         Source::SnapshotJson(json) => {
             let snapshot = Snapshot::from_json(json).map_err(LoadRefusal::SnapshotJson)?;
             compile_owned(snapshot, Vec::new(), Extras::default(), options, started)
@@ -119,7 +119,12 @@ struct Extras {
     wordform_spellings: pg_fwdata::WordformSpellings,
 }
 
-fn load_hc_xml(xml: &str, started: web_time::Instant) -> Result<Loaded, LoadRefusal> {
+/// [`load`] of [`Source::HcXml`] alone. A host that only ever reads HermitCrab XML calls this, so that it does not link the snapshot compiler.
+pub fn load_hc_xml(xml: &str) -> Result<Loaded, LoadRefusal> {
+    load_hc_xml_since(xml, web_time::Instant::now())
+}
+
+fn load_hc_xml_since(xml: &str, started: web_time::Instant) -> Result<Loaded, LoadRefusal> {
     let grammar = pg_grammar::load(xml).map_err(|error| LoadRefusal::Compile {
         error,
         snapshot: None,
@@ -180,7 +185,7 @@ fn load_path(
         if kind == SourceKind::HcXml {
             let xml = fs::read_to_string(path)
                 .map_err(|error| LoadRefusal::Input(format!("read {shown}: {error}")))?;
-            return load_hc_xml(&xml, started);
+            return load_hc_xml_since(&xml, started);
         }
         let (snapshot, import_warnings, extras) = read_path(path, options.import)?;
         return compile_owned(snapshot, import_warnings, extras, options, started);
@@ -194,7 +199,7 @@ fn load_path(
         SourceKind::HcXml => {
             let xml = std::str::from_utf8(&bytes)
                 .map_err(|error| LoadRefusal::Input(format!("read {shown}: {error}")))?;
-            load_hc_xml(xml, started)?
+            load_hc_xml_since(xml, started)?
         }
         SourceKind::SnapshotJson => {
             let json = std::str::from_utf8(&bytes)

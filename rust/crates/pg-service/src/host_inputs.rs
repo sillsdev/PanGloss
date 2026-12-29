@@ -19,10 +19,7 @@ impl GrammarInput {
         config: EngineConfig,
         language_override: Option<String>,
     ) -> Result<Self, pg_load::LoadRefusal> {
-        let loaded = pg_load::load(
-            pg_load::Source::HcXml(xml),
-            &pg_load::LoadOptions::default(),
-        )?;
+        let loaded = pg_load::load_hc_xml(xml)?;
         let diagnostics: Vec<_> = loaded
             .diagnostics
             .iter()

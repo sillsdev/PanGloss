@@ -2,6 +2,7 @@
 //   node tools/wasm-size-budget.js check <file.wasm>   fail when brotli(file) > the budget or a growing build leaves < 0.5% headroom
 //   node tools/wasm-size-budget.js write <file.wasm>   store the current size plus the 2% margin as the new budget
 //   node tools/wasm-size-budget.js size  <file.wasm>   print raw and brotli sizes
+//   node tools/wasm-size-budget.js guard <file.wasm>   fail when a build that still has function names links the snapshot compiler (#1905)
 // The budget lives in tools/wasm-size-budget.json (override with WASM_SIZE_BUDGET_FILE). To raise it on purpose:
 // build the wasm the way tools/wasm-size-budget.sh does (docs/development/wasm-size-budget.md), run `write`, and state the reason for the growth in the PR description.
 const fs = require("fs");
@@ -11,6 +12,10 @@ const zlib = require("zlib");
 const BUDGET_FILE = process.env.WASM_SIZE_BUDGET_FILE || path.join(__dirname, "wasm-size-budget.json");
 const MARGIN = 0.02;
 const MIN_HEADROOM = 0.005;
+// Module paths as they appear inside mangled function names: the compiler's, and the XML loader every build links.
+const COMPILER_SYMBOL = "10pg_grammar7compile8pipeline";
+const LOADER_SYMBOL = "10pg_grammar4load";
+const COMPILER_SOURCE = path.join(__dirname, "..", "crates", "pg-grammar", "src", "compile", "pipeline.rs");
 
 function brotliSize(buf) {
   return zlib.brotliCompressSync(buf, {
@@ -23,11 +28,22 @@ function brotliSize(buf) {
 }
 
 const [mode, file] = process.argv.slice(2);
-if (!["check", "write", "size"].includes(mode) || !file) {
-  console.error("usage: wasm-size-budget.js check|write|size <file.wasm>");
+if (!["check", "write", "size", "guard"].includes(mode) || !file) {
+  console.error("usage: wasm-size-budget.js check|write|size|guard <file.wasm>");
   process.exit(2);
 }
 const raw = fs.readFileSync(file);
+function fail(message) {
+  console.error(`FAIL: ${message}`);
+  process.exit(1);
+}
+if (mode === "guard") {
+  if (!fs.existsSync(COMPILER_SOURCE)) fail(`${COMPILER_SOURCE} is gone, so the compiler guard looks for a module that no longer exists; update COMPILER_SYMBOL.`);
+  if (!raw.includes(LOADER_SYMBOL)) fail(`${file} has no function names (${LOADER_SYMBOL} is absent), so the compiler guard cannot see what it links.`);
+  if (raw.includes(COMPILER_SYMBOL)) fail(`${file} links the snapshot compiler (pg_grammar::compile::pipeline), which no browser call can reach (#1905). A host that reads HermitCrab XML calls pg_load::load_hc_xml, not pg_load::load.`);
+  console.log(`ok: ${file} does not link the snapshot compiler`);
+  process.exit(0);
+}
 const brotli = brotliSize(raw);
 console.log(`${file}: raw ${raw.length} bytes, brotli q11 ${brotli} bytes`);
 

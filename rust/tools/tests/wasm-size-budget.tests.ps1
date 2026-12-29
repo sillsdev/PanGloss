@@ -1,6 +1,6 @@
 <#
   .DESCRIPTION
-  Covers: rust/tools/wasm-size-budget.js (#1420), the 2% write margin and 0.5% minimum-headroom ratchet.
+  Covers: rust/tools/wasm-size-budget.js (#1420), the 2% write margin, the 0.5% minimum-headroom ratchet and the snapshot-compiler guard (#1905).
 #>
 . "$PSScriptRoot\_test-harness.ps1"
 
@@ -54,6 +54,23 @@ function Write-BudgetJson {
         measuredRawBytes    = $MeasuredRawBytes
     } | ConvertTo-Json
     [System.IO.File]::WriteAllText($Path, "$json`n")
+}
+
+Test-Case 'guard passes a named build without the compiler and fails one with it or without names' {
+    $fx = New-DummyWasm
+    $loader = '_RNvNtC_10pg_grammar4load4load'
+    $compiler = '_RNvNtNtC_10pg_grammar7compile8pipeline15compile_project'
+    $cases = @(
+        @{ Text = $loader; Exit = 0; Says = 'does not link the snapshot compiler' },
+        @{ Text = "$loader $compiler"; Exit = 1; Says = 'links the snapshot compiler' },
+        @{ Text = 'stripped'; Exit = 1; Says = 'has no function names' }
+    )
+    foreach ($case in $cases) {
+        [System.IO.File]::WriteAllText($fx.Wasm, $case.Text)
+        $r = Invoke-Budget -Mode 'guard' -WasmPath $fx.Wasm -BudgetPath $fx.Budget
+        Assert-Equal $case.Exit $r.Exit $r.All
+        Assert-True ($r.All.Contains($case.Says)) "expected '$($case.Says)': $($r.All)"
+    }
 }
 
 Test-Case 'write stores measured sizes and sets brotliBytes to ceil(brotli * 1.02)' {
