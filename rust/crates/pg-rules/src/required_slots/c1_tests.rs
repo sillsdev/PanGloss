@@ -92,11 +92,11 @@ fn masked_matches_unmasked_embeds_and_all_present_across_lengths_and_stars() {
             };
             walk.advance(true, rl, rr);
 
-            let (expected, _) =
+            let (expected, exp_work) =
                 with_unlimited_work(|| embeds(&allomorph, &segs, &walk, &constraints));
             let mut scratch = LookaheadScratch::new(segs.clone());
             assert!(scratch.index.is_some(), "len={len} should use masked index");
-            let (actual, _) = with_unlimited_work(|| {
+            let (actual, act_work) = with_unlimited_work(|| {
                 embeds_masked(
                     &allomorph,
                     scratch.index.as_mut().unwrap(),
@@ -105,6 +105,10 @@ fn masked_matches_unmasked_embeds_and_all_present_across_lengths_and_stars() {
                     &constraints,
                 )
             });
+            assert!(
+                act_work <= exp_work,
+                "masked embeds must never spend more work than unmasked: act={act_work} exp={exp_work} len={len}"
+            );
 
             match (expected, actual) {
                 (Some(None), Some(None)) => {}
@@ -223,8 +227,8 @@ fn narrow_early_stops_on_full_window_and_trailing_star() {
         with_unlimited_work(|| tables.cannot_unapply(slot_id, true, &mut scratch, &mut walk));
     assert!(!refused);
     assert_eq!((walk.lo(), walk.hi()), (-1, 3));
-    // Only ConstraintId(0) was scanned across the 3 segments.
-    assert_eq!(work, 3);
+    // Only ConstraintId(0) was tested, stopping at the first match (ord 0).
+    assert_eq!(work, 1);
     assert_eq!(scratch.index.as_ref().unwrap().mask_count(), 1);
 
     // Case 2: suffix allomorph matching trailing star yields suffix_start == segs.len() and stops early.
@@ -258,7 +262,7 @@ fn narrow_early_stops_on_full_window_and_trailing_star() {
         with_unlimited_work(|| tables2.cannot_unapply(slot_id, true, &mut scratch2, &mut walk2));
     assert!(!refused2);
     assert_eq!((walk2.lo(), walk2.hi()), (-1, 2));
-    assert_eq!(work2, 2);
+    assert_eq!(work2, 1);
     assert_eq!(scratch2.index.as_ref().unwrap().mask_count(), 1);
 }
 

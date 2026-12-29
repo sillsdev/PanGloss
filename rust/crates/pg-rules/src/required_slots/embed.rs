@@ -131,7 +131,8 @@ pub(super) struct SegIndex {
     star_mask: u64,
     non_opt_before: [u8; 64],
     non_opt_after: [u8; 64],
-    masks: FxHashMap<ConstraintId, u64>,
+    /// `(matched, known)` bitmasks per constraint id; bits in `known` are already evaluated and paid for.
+    masks: FxHashMap<ConstraintId, (u64, u64)>,
 }
 
 impl SegIndex {
@@ -139,6 +140,7 @@ impl SegIndex {
     pub(super) fn mask_count(&self) -> usize {
         self.masks.len()
     }
+
     fn build(segs: &[Segment]) -> Option<Self> {
         if segs.len() > 64 {
             return None;
@@ -176,26 +178,99 @@ impl SegIndex {
         (self.star_mask >> ord) & 1 != 0
     }
 
-    fn mask(
+    /// Lowest matching ordinal in `lo..hi`, lazily evaluating only unknown bits until the first match or `max_before` is exceeded.
+    fn first_match(
         &mut self,
         cid: ConstraintId,
+        lo: usize,
+        hi: usize,
+        max_before: Option<usize>,
         segs: &[Segment],
         constraints: &[Vec<u64>],
-    ) -> Option<u64> {
-        if let Some(&m) = self.masks.get(&cid) {
-            return Some(m);
+    ) -> Option<Option<usize>> {
+        let range = range_mask(lo, hi);
+        if range == 0 {
+            return Some(None);
         }
+        let (mut matched, mut known) = self.masks.get(&cid).copied().unwrap_or((0, 0));
+        let prev_known = known;
+        let mut remaining = range & !(known & !matched);
         let required = &constraints[cid.0 as usize];
-        let mut bits = 0u64;
-        for (ord, seg) in segs.iter().enumerate() {
-            if !unifiable(seg, required)? {
-                continue;
+        let mut found = None;
+        while remaining != 0 {
+            let ord = remaining.trailing_zeros() as usize;
+            if max_before.is_some_and(|limit| self.non_opt_before[ord] as usize > limit) {
+                break;
             }
-            bits |= 1u64 << ord;
+            let bit = 1u64 << ord;
+            let is_match = if known & bit != 0 {
+                true
+            } else {
+                // On budget exhaustion return `None` without persisting partial mask updates.
+                let ok = unifiable(&segs[ord], required)?;
+                known |= bit;
+                if ok {
+                    matched |= bit;
+                }
+                ok
+            };
+            if is_match {
+                found = Some(ord);
+                break;
+            }
+            remaining &= !bit;
         }
-        // Only store complete masks; work-budget exhaustion returns `None` above.
-        self.masks.insert(cid, bits);
-        Some(bits)
+        if known != prev_known {
+            self.masks.insert(cid, (matched, known));
+        }
+        Some(found)
+    }
+
+    /// Highest matching ordinal in `lo..hi`, lazily evaluating only unknown bits until the first match or `max_after` is exceeded.
+    fn last_match(
+        &mut self,
+        cid: ConstraintId,
+        lo: usize,
+        hi: usize,
+        max_after: usize,
+        segs: &[Segment],
+        constraints: &[Vec<u64>],
+    ) -> Option<Option<usize>> {
+        let range = range_mask(lo, hi);
+        if range == 0 {
+            return Some(None);
+        }
+        let (mut matched, mut known) = self.masks.get(&cid).copied().unwrap_or((0, 0));
+        let prev_known = known;
+        let mut remaining = range & !(known & !matched);
+        let required = &constraints[cid.0 as usize];
+        let mut found = None;
+        while remaining != 0 {
+            let ord = 63 - remaining.leading_zeros() as usize;
+            if self.non_opt_after[ord] as usize > max_after {
+                break;
+            }
+            let bit = 1u64 << ord;
+            let is_match = if known & bit != 0 {
+                true
+            } else {
+                let ok = unifiable(&segs[ord], required)?;
+                known |= bit;
+                if ok {
+                    matched |= bit;
+                }
+                ok
+            };
+            if is_match {
+                found = Some(ord);
+                break;
+            }
+            remaining &= !bit;
+        }
+        if known != prev_known {
+            self.masks.insert(cid, (matched, known));
+        }
+        Some(found)
     }
 }
 
@@ -264,20 +339,12 @@ pub(super) fn embeds_masked(
     let mut forward_end = -1;
     let mut next = 0;
     while next < front {
-        let range = range_mask(cursor, upper);
-        if range == 0 {
+        let max_before = (next < allomorph.pre).then(|| UNBOUNDED.min(walk.reach_left + next));
+        let Some(ord) =
+            index.first_match(sequence[next], cursor, upper, max_before, segs, constraints)?
+        else {
             return Some(None);
-        }
-        let available = index.mask(sequence[next], segs, constraints)? & range;
-        if available == 0 {
-            return Some(None);
-        }
-        let ord = available.trailing_zeros() as usize;
-        if next < allomorph.pre
-            && index.non_opt_before[ord] as usize > UNBOUNDED.min(walk.reach_left + next)
-        {
-            return Some(None);
-        }
+        };
         let star = index.is_star(ord);
         if next + 1 == allomorph.pre {
             prefix_end = ord as isize - isize::from(star);
@@ -299,19 +366,13 @@ pub(super) fn embeds_masked(
         let mut cursor_end = upper;
         let mut taken = 0;
         while taken < allomorph.post {
-            let range = range_mask(rev_lo, cursor_end);
-            if range == 0 {
-                return Some(None);
-            }
             let cid = sequence[sequence.len() - 1 - taken];
-            let available = index.mask(cid, segs, constraints)? & range;
-            if available == 0 {
+            let max_after = UNBOUNDED.min(walk.reach_right + taken);
+            let Some(ord) =
+                index.last_match(cid, rev_lo, cursor_end, max_after, segs, constraints)?
+            else {
                 return Some(None);
-            }
-            let ord = 63 - available.leading_zeros() as usize;
-            if index.non_opt_after[ord] as usize > UNBOUNDED.min(walk.reach_right + taken) {
-                return Some(None);
-            }
+            };
             let star = index.is_star(ord);
             suffix_start = ord as isize + isize::from(star);
             taken += 1;
@@ -332,7 +393,10 @@ pub(super) fn all_present_masked(
     constraints: &[Vec<u64>],
 ) -> Option<bool> {
     for &cid in &*allomorph.sequence {
-        if index.mask(cid, segs, constraints)? == 0 {
+        if index
+            .first_match(cid, 0, segs.len(), None, segs, constraints)?
+            .is_none()
+        {
             return Some(false);
         }
     }
