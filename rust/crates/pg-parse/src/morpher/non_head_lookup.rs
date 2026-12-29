@@ -1,88 +1,12 @@
-//! The lexicon as a compounding rule's non-head lookup: eligibility bits per requirement, the cached root search, and the first-member prefix walks.
+//! The lexicon as a compounding rule's non-head lookup: the cached root search and first-member prefix walks.
 
 use std::sync::Mutex;
 
 use pg_featstruct::FsId;
-use pg_grammar_model::model::{Grammar, LexEntryId, MRuleId, MprSet, StratumId};
+use pg_grammar_model::model::{MRuleId, MprSet, StratumId};
 use pg_rules::word::ResolvedRoot;
 
 use super::Morpher;
-use crate::root_trie::{EligibleNodes, KindNodes, RootAllomorphIndex};
-
-/// Eligibility bits for each (target stratum, requirement) pair a compounding rule in `>= target stratum` asks about; empty without compounding.
-pub(super) fn build_non_head_eligible(
-    g: &Grammar,
-    index: &RootAllomorphIndex,
-) -> std::collections::HashMap<(StratumId, FsId, MprSet), EligibleNodes> {
-    let mut out = std::collections::HashMap::new();
-    for (si, sd) in g.strata.iter().enumerate() {
-        let stratum = StratumId(si as u8);
-        for &mrid in &sd.mrules {
-            let pg_grammar_model::model::MorphRuleDef::Compounding(rule) =
-                &g.mrules[mrid.0 as usize]
-            else {
-                continue;
-            };
-            let required = rule.non_head_required_syn_fs;
-            let required_fs = g.fs_interner.get(required);
-            // The rule's own restriction, and none: the second is what a recorded parse asks for to name the splits the first drops.
-            let restrictions = [rule.non_head_prod_restrictions_mpr.clone(), MprSet::EMPTY];
-            for target in (0..=si).map(|j| StratumId(j as u8)) {
-                if target != stratum && g.strata[target.0 as usize].entries.is_empty() {
-                    continue;
-                }
-                for prod in &restrictions {
-                    if out.contains_key(&(target, required, prod.clone())) {
-                        continue;
-                    }
-                    let mut verdict: std::collections::HashMap<LexEntryId, bool> =
-                        std::collections::HashMap::new();
-                    let nodes = index.trie(target).eligible_nodes(&mut |le| {
-                        *verdict.entry(le).or_insert_with(|| {
-                            let entry = &g.entries[le.0 as usize];
-                            pg_featstruct::is_unifiable(
-                                required_fs,
-                                g.fs_interner.get(entry.syn_fs),
-                            ) && prod.compound_match(&entry.mpr)
-                        })
-                    });
-                    out.insert((target, required, prod.clone()), nodes);
-                }
-            }
-        }
-    }
-    out
-}
-
-/// The root kinds of every compounding rule that takes an affixed non-head, marked on its own and non-empty earlier strata's tries; empty when none does.
-pub(super) fn build_affixed_non_head_kinds(
-    g: &Grammar,
-    cache: &pg_rules::cache::RuleCache,
-    index: &RootAllomorphIndex,
-) -> std::collections::HashMap<(StratumId, MRuleId), KindNodes> {
-    let mut out = std::collections::HashMap::new();
-    for (si, sd) in g.strata.iter().enumerate() {
-        let stratum = StratumId(si as u8);
-        for &mrid in &sd.mrules {
-            let Some(kinds) = cache.affixed_non_head_roots(g, mrid, stratum) else {
-                continue;
-            };
-            let mut of_entry = std::collections::HashMap::new();
-            for target in (0..=si).map(|j| StratumId(j as u8)) {
-                if target != stratum && g.strata[target.0 as usize].entries.is_empty() {
-                    continue;
-                }
-                let nodes = index.trie(target).kind_nodes(&mut |le: LexEntryId| {
-                    *of_entry
-                        .entry(le)
-                        .or_insert_with(|| kinds.of(&g.entries[le.0 as usize]))
-                });
-                out.insert((target, mrid), nodes);
-            }
-        }
-    }
-    out
-}
 
 /// The lexicon as a compounding rule's non-head lookup: the root search with its per-word cache, and the prefix walk over the eligibility bits.
 pub(super) struct MorpherLookup<'m> {
@@ -120,10 +44,11 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
         if self.morpher.overlay.is_some() || pg_rules::branch_census::enabled() {
             return None;
         }
-        let eligible =
-            self.morpher
-                .non_head_eligible
-                .get(&(st, non_head_required, non_head_prod.clone()))?;
+        let eligible = self.morpher.root_annotations.non_head_eligible(
+            st,
+            non_head_required,
+            non_head_prod,
+        )?;
         self.morpher
             .root_index
             .eligible_prefix_ends(&self.morpher.g, st, shape, eligible)
@@ -141,7 +66,10 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
         if pg_rules::branch_census::enabled() {
             return None;
         }
-        let kinds = self.morpher.affixed_non_head_kinds.get(&(st, rule))?;
+        let kinds = self
+            .morpher
+            .root_annotations
+            .affixed_non_head_kinds(st, rule)?;
         let ends =
             self.morpher
                 .root_index
@@ -163,7 +91,8 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
         }
         let m = self.morpher;
         let overlay = m.overlay.as_deref();
-        m.head_gate
+        m.root_annotations
+            .head_gate
             .root_at_edge(&m.g, &m.root_index, overlay, st, rule, shape)
     }
 
@@ -174,13 +103,14 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
         if !self.gate_roots {
             return None;
         }
-        self.morpher.required_root_gate.rules(st)
+        self.morpher.root_annotations.required_root_gate.rules(st)
     }
 
     fn required_roots_present(&self, st: StratumId, shape: &pg_shape::Shape) -> u64 {
         let m = self.morpher;
         let overlay = m.overlay.as_deref();
-        m.required_root_gate
+        m.root_annotations
+            .required_root_gate
             .present(&m.g, &m.root_index, overlay, st, shape)
     }
 

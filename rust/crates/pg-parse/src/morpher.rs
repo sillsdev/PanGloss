@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pg_featstruct::{FeatId, FeatureStruct, FeatureValue, FsId};
+use pg_featstruct::{FeatId, FeatureStruct, FeatureValue};
 use pg_grammar_model::model::{
     AllomorphId, AllomorphOwner, Grammar, LexEntryId, MRuleId, MorphRuleDef, MorphemeId, MprSet,
     PatternNode, PhonRuleDef, StratumId,
@@ -30,9 +30,9 @@ use pg_rules::word_set::WordSet;
 use crate::alt_yield;
 use crate::guess;
 use crate::identity::AnalysisIdentity;
-use crate::root_trie::{collect_lexical_patterns, EligibleNodes, KindNodes, RootAllomorphIndex};
+use crate::root_trie::{collect_lexical_patterns, RootAllomorphIndex};
 use crate::{result_signature, surface, AnalysisProvenance, SuppliedRootOverlay, WordAnalysis};
-use non_head_lookup::{build_affixed_non_head_kinds, build_non_head_eligible, MorpherLookup};
+use non_head_lookup::MorpherLookup;
 use outcome::TracedSynthesisOutcome;
 use trace::{consume_parser_work, diagnostic_surface, record_cut};
 
@@ -54,10 +54,8 @@ pub struct Morpher {
     /// The output size from which the last-analysed stratum drops the alternatives of a word no root matches; `None` never does.
     early_root_check_from: Option<usize>,
     root_index: RootAllomorphIndex,
-    /// Per (stratum, compounding rule's non-head syntactic requirement and productivity restriction): the trie nodes where a root the rule could keep ends, at or below. Built with the tries; read only by the compound prefix walk.
-    non_head_eligible: std::collections::HashMap<(StratumId, FsId, MprSet), EligibleNodes>,
-    /// Per (stratum, compounding rule that takes an affixed non-head): the trie nodes by the kinds of root its unapplications can leave.
-    affixed_non_head_kinds: std::collections::HashMap<(StratumId, MRuleId), KindNodes>,
+    /// All four root-trie annotation tables built once under one shared byte budget.
+    root_annotations: Arc<root_annotations::RootAnnotations>,
     overlay: Option<Arc<SuppliedRootOverlay>>,
     /// Every `IsPattern` root allomorph across every stratum, in document order; read only by guess.
     lexical_patterns: Vec<(AllomorphId, LexEntryId)>,
@@ -78,10 +76,10 @@ pub struct Morpher {
     max_stem_count: u32,
     /// C# `Morpher.PruneDisagreeingCopies`; on by default, as in C#.
     prune_disagreeing_copies: bool,
-    /// `EngineSwitches::compound_head_gate`; empty when off.
-    head_gate: Arc<head_gate::HeadGate>,
-    /// `EngineSwitches::required_root_gate`; empty when off.
-    required_root_gate: Arc<required_root_gate::RequiredRootGate>,
+    /// `EngineSwitches::compound_head_gate`.
+    head_gate_enabled: bool,
+    /// `EngineSwitches::required_root_gate`.
+    required_root_gate_enabled: bool,
     /// `EngineSwitches::compound_rows`.
     compound_rows: bool,
     /// Machine `Morpher.RemoveRedundantDeletionUnapplications`; on by default, as in Machine's constructors.
@@ -121,26 +119,29 @@ impl Morpher {
     /// Build the parser: one root-allomorph trie per stratum (C# `Morpher` ctor, Morpher.cs:35-48).
     pub fn new(grammar: Arc<Grammar>, work_cap: usize) -> Self {
         let cache = Arc::new(RuleCache::build(&grammar));
-        let mut morpher = Self::with_rule_cache(grammar, work_cap, cache);
-        let table = head_gate::HeadGate::build(&morpher.g, &morpher.root_index);
-        let spent = table.bytes();
-        morpher.head_gate = Arc::new(table);
-        let table =
-            required_root_gate::RequiredRootGate::build(&morpher.g, &morpher.root_index, spent);
-        morpher.required_root_gate = Arc::new(table);
-        morpher
+        Self::with_rule_cache(grammar, work_cap, cache, None)
     }
 
-    /// [`new`](Self::new) over a rule cache already built from this same grammar, so a second parser over it pays no compile.
-    fn with_rule_cache(grammar: Arc<Grammar>, work_cap: usize, cache: Arc<RuleCache>) -> Self {
+    /// [`new`](Self::new) over a rule cache (and optional root annotations) already built from this same grammar, so a second parser over it pays no compile.
+    fn with_rule_cache(
+        grammar: Arc<Grammar>,
+        work_cap: usize,
+        cache: Arc<RuleCache>,
+        root_annotations: Option<Arc<root_annotations::RootAnnotations>>,
+    ) -> Self {
         let g: &Grammar = &grammar;
         let final_template_facts = g
             .final_template_prune_facts()
             .unwrap_or_else(|err| panic!("invalid Grammar for Morpher::new: {err}"));
         let partial_aware_reach = partial_aware_reach(g, &final_template_facts);
         let root_index = RootAllomorphIndex::build(g);
-        let non_head_eligible = build_non_head_eligible(g, &root_index);
-        let affixed_non_head_kinds = build_affixed_non_head_kinds(g, &cache, &root_index);
+        let root_annotations = root_annotations.unwrap_or_else(|| {
+            Arc::new(root_annotations::RootAnnotations::build(
+                g,
+                &cache,
+                &root_index,
+            ))
+        });
         Morpher {
             g: Arc::clone(&grammar),
             final_template_facts,
@@ -149,10 +150,9 @@ impl Morpher {
             partial_aware_reach,
             early_root_check_from: Some(EARLY_ROOT_CHECK_WORDS),
             root_index,
-            non_head_eligible,
-            affixed_non_head_kinds,
-            head_gate: Default::default(),
-            required_root_gate: Default::default(),
+            root_annotations,
+            head_gate_enabled: true,
+            required_root_gate_enabled: true,
             overlay: None,
             lexical_patterns: collect_lexical_patterns(g),
             work_cap,
@@ -183,8 +183,23 @@ impl Morpher {
     /// The switches of the checks left off for this grammar although some rule is gated on them, because their tables would pass the memory bound. A host says so to its user.
     pub fn unbuilt_checks(&self) -> Vec<&'static str> {
         [
-            (self.head_gate.past_bound, "compound_head_gate"),
-            (self.required_root_gate.past_bound, "required_root_gate"),
+            (
+                self.head_gate_enabled && self.root_annotations.head_gate.past_bound,
+                "compound_head_gate",
+            ),
+            (
+                self.required_root_gate_enabled
+                    && self.root_annotations.required_root_gate.past_bound,
+                "required_root_gate",
+            ),
+            (
+                self.root_annotations.non_head_eligible_past_bound,
+                "non_head_eligible",
+            ),
+            (
+                self.root_annotations.affixed_non_head_kinds_past_bound,
+                "affixed_non_head_kinds",
+            ),
         ]
         .into_iter()
         .filter_map(|(past, name)| past.then_some(name))
@@ -220,11 +235,12 @@ impl Morpher {
         work_cap: usize,
         overlay: Arc<SuppliedRootOverlay>,
     ) -> Self {
-        let mut morpher =
-            Self::with_rule_cache(Arc::clone(&base.g), work_cap, Arc::clone(&base.cache));
-        // The table holds only the grammar's roots, and the same grammar gives the same trie nodes.
-        morpher.head_gate = Arc::clone(&base.head_gate);
-        morpher.required_root_gate = Arc::clone(&base.required_root_gate);
+        let mut morpher = Self::with_rule_cache(
+            Arc::clone(&base.g),
+            work_cap,
+            Arc::clone(&base.cache),
+            Some(Arc::clone(&base.root_annotations)),
+        );
         morpher.overlay = Some(overlay);
         morpher
     }
@@ -285,6 +301,7 @@ pub mod options;
 pub mod outcome;
 mod parse;
 mod required_root_gate;
+mod root_annotations;
 mod trace;
 mod validity;
 mod wildcard_order;

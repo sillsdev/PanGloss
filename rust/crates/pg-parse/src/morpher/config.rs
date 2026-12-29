@@ -48,12 +48,8 @@ impl Morpher {
         }
         let switches = &config.switches;
         self.compound_rows = switches.compound_rows;
-        if !switches.compound_head_gate {
-            self.head_gate = Default::default();
-        }
-        if !switches.required_root_gate {
-            self.required_root_gate = Default::default();
-        }
+        self.head_gate_enabled = switches.compound_head_gate;
+        self.required_root_gate_enabled = switches.required_root_gate;
         self.prune_final_templates = switches.final_template_pruning;
         self.early_root_check_from = switches.early_root_check_from;
         self.prune_disagreeing_copies = switches.prune_disagreeing_copies;
