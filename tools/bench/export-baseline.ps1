@@ -52,6 +52,8 @@ foreach ($row in @($csv | Where-Object { $_.row -eq 'comparator' -and $_.engine 
             $f = $tsv[$i].Split("`t")   # word, parses, ms, status: the word is dropped here
             if ($f.Count -ne 4) { throw "${name}: hc-words.tsv line $($i + 1) does not have 4 fields (word, parses, ms, status)" }
             if ($f[3] -notin 'ok', 'errored', 'unfinished') { throw "${name}: hc-words.tsv line $($i + 1) has unknown status '$($f[3])'" }
+            $n = 0
+            if ($f[3] -eq 'ok' -and (-not [int]::TryParse($f[1], [ref]$n) -or $n -lt 0)) { throw "${name}: hc-words.tsv line $($i + 1) has non-integer parses '$($f[1])' for ok status" }
             [void]$body.Append("$i`t$($f[1])`t$($f[2])`t$($f[3])`n")
         }
         [IO.File]::WriteAllText($out, $body.ToString(), $utf8)

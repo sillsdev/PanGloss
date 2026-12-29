@@ -67,6 +67,10 @@ Test-Case 'Read-BaselineWords preserves ok 0-parse words and marks unfinished an
     $legacy = @(Read-BaselineWords $dir ([pscustomobject]@{ wordsAttempted = 2; file = '3.9.8/legacy.tsv' }))
     Assert-Equal 'ok' $legacy[0].Status; Assert-Equal 1 $legacy[0].Parses
     Assert-Equal 'ok' $legacy[1].Status; Assert-Equal 0 $legacy[1].Parses
+    Set-Content "$dir/3.9.8/bad.tsv" "index`tparses`tms`tstatus`n0`t1`t7`tbogus"
+    Assert-True ((Get-Failure { Read-BaselineWords $dir ([pscustomobject]@{ wordsAttempted = 1; file = '3.9.8/bad.tsv' }) }) -match 'invalid status')
+    Set-Content "$dir/3.9.8/empty.tsv" "index`tparses`tms`tstatus`n0`t1`t7`t"
+    Assert-True ((Get-Failure { Read-BaselineWords $dir ([pscustomobject]@{ wordsAttempted = 1; file = '3.9.8/empty.tsv' }) }) -match 'invalid status')
 }
 Test-Case 'the join leaves unfinished and errored C# words out of parse comparisons and never counts them as 0' {
     $dir = New-TestTempDir 'status-join'
@@ -97,6 +101,8 @@ Test-Case 'Get-FreshRefusal handles 4-column hc-words.tsv with errored rows and 
     Assert-Equal '' (Get-FreshRefusal $e $dir $row "$dir/hc.tsv")
     Set-Content "$dir/hc.tsv" "aa`t1`t9`tok`nbb`t0`t1`tok`ncc`t-`t3`terrored"
     Assert-True ((Get-FreshRefusal $e $dir $row "$dir/hc.tsv") -match 'other parse counts than the stored one on 2')
+    Set-Content "$dir/hc.tsv" "aa`t1`t9`tbogus`nbb`t-`t1`terrored`ncc`t0`t3`tok"
+    Assert-True ((Get-Failure { Get-FreshRefusal $e $dir $row "$dir/hc.tsv" }) -match 'invalid status')
 }
 Test-Case 'export-baseline writes 4-column status rows and refuses 3-column or unknown status files' {
     $dir = New-TestTempDir 'export-status'
@@ -118,6 +124,8 @@ Test-Case 'export-baseline writes 4-column status rows and refuses 3-column or u
     Assert-True ((Get-Failure { & $exporter -RunDir "$dir/run" -Grammars "$dir/grammars.json" -Date 2026-12-29 -Harness test -BaselineDir "$dir/bl" }) -match '4 fields')
     Set-Content "$dir/run/g/hc-words.tsv" "aa`t1`t2`tok`nbb`t-`t0`tbogus`ncc`t-`t4`terrored"
     Assert-True ((Get-Failure { & $exporter -RunDir "$dir/run" -Grammars "$dir/grammars.json" -Date 2026-12-29 -Harness test -BaselineDir "$dir/bl" }) -match "unknown status 'bogus'")
+    Set-Content "$dir/run/g/hc-words.tsv" "aa`t-`t2`tok`nbb`t-`t0`tunfinished`ncc`t-`t4`terrored"
+    Assert-True ((Get-Failure { & $exporter -RunDir "$dir/run" -Grammars "$dir/grammars.json" -Date 2026-12-29 -Harness test -BaselineDir "$dir/bl" }) -match "non-integer parses '-'")
 }
 Test-Case 'a fresh Machine row stands for the stored one only with the whole list and the same parse counts' {
     $dir = New-TestTempDir 'fresh'

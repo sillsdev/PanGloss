@@ -53,6 +53,14 @@ function Test-BaselineEntry {
     }
 }
 
+function ConvertFrom-MachineWordStatus([string[]]$Fields, [string]$Context) {
+    if ($Fields.Count -eq 3) { return 'ok' }
+    if ($Fields.Count -ne 4 -or $Fields[3] -notin 'ok', 'errored', 'unfinished') {
+        throw "$Context has invalid status or column count (expected 3 legacy columns or 4 columns with status ok, errored, or unfinished)."
+    }
+    $Fields[3]
+}
+
 function Read-BaselineWords {
     # The stored per-word rows: index, parses ($null when not ok), ms, status (legacy 3-column rows default to ok).
     param([Parameter(Mandatory)][string]$Dir, [Parameter(Mandatory)]$Entry)
@@ -62,7 +70,7 @@ function Read-BaselineWords {
     $lines = @([IO.File]::ReadAllLines($p) | Select-Object -Skip 1 | Where-Object { $_ })
     $rows = foreach ($l in $lines) {
         $f = $l.Split("`t")
-        $status = if ($f.Count -ge 4 -and $f[3]) { $f[3] } else { 'ok' }
+        $status = ConvertFrom-MachineWordStatus $f "Machine baseline file $p (index $($f[0]))"
         $parses = if ($status -ne 'ok') { $null } else { [int]$f[1] }
         [pscustomobject]@{ Index = [int]$f[0]; Parses = $parses; Ms = [int]$f[2]; Status = $status }
     }
@@ -115,7 +123,7 @@ function Get-FreshRefusal {
     if ($lines.Count -ne $total) { return 'the fresh HermitCrab run wrote no per-word result for the whole list' }
     $other = @($stored | Where-Object {
         $f = $lines[$_.Index].Split("`t")
-        $st = if ($f.Count -ge 4 -and $f[3]) { $f[3] } else { 'ok' }
+        $st = ConvertFrom-MachineWordStatus $f "Fresh HermitCrab file $HcWords (line $($_.Index + 1))"
         $p = if ($st -eq 'ok') { [int]$f[1] } else { $null }
         ($st -ne $_.Status) -or ($p -ne $_.Parses)
     }).Count
