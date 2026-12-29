@@ -7,7 +7,7 @@ use pg_parse::Morpher;
 /// Class `L` lists `p b k`, so `g` fits it and `n` does not.
 const GRAMMAR: &str = include_str!("data/class-union.xml");
 
-const EXPECTED: [(&str, usize); 10] = [
+const EXPECTED: [(&str, usize); 14] = [
     ("angon", 1),
     ("akgon", 0),
     ("anbon", 1),
@@ -18,9 +18,33 @@ const EXPECTED: [(&str, usize); 10] = [
     ("ango", 1),
     ("anba", 0),
     ("anbo", 1),
+    // `t` has a place no listed sound has, so the class refuses it.
+    ("akton", 1),
+    ("anton", 0),
+    ("anta", 1),
+    ("anto", 0),
 ];
 
+/// The fixture plus `t`, a coronal that no listed sound's place covers, and the roots `ton` and `ant`.
+fn with_refused_sound(xml: &str) -> String {
+    let segment = r#"<SegmentDefinition id="ct"><Representations><Representation>t</Representation></Representations><FeatureValue feature="voc" symbolValues="voc_m" /><FeatureValue feature="vd" symbolValues="vd_m" /><FeatureValue feature="pl" symbolValues="pl_cor" /></SegmentDefinition>"#;
+    let entries: String = ["ton", "ant"]
+        .iter()
+        .map(|root| {
+            format!(
+                r#"<LexicalEntry id="{root}" partOfSpeech="pv"><Allomorphs><Allomorph id="al{root}"><PhoneticShape>{root}</PhoneticShape></Allomorph></Allomorphs><MorphemeId>{root}</MorphemeId><Gloss>{root}</Gloss></LexicalEntry>"#
+            )
+        })
+        .collect();
+    xml.replace(
+        "</SegmentDefinitions>",
+        &format!("{segment}</SegmentDefinitions>"),
+    )
+    .replace("</LexicalEntries>", &format!("{entries}</LexicalEntries>"))
+}
+
 fn assert_counts(xml: &str) {
+    let xml = &with_refused_sound(xml);
     let grammar = Arc::new(pg_grammar::load(xml).expect("the fixture grammar loads"));
     let morpher = Morpher::new(grammar, usize::MAX);
     let got: Vec<(&str, usize)> = EXPECTED
