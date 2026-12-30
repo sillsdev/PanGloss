@@ -12,9 +12,10 @@
 use sha2::{Digest, Sha256};
 
 use super::{
-    check_foma_gzip_limits, check_gzip_stream_limits, check_section_limit, fingerprint_v2_hex,
-    limits_for_version, validate_health_schema, validate_manifest_schema, PackLimits, PgPackError,
-    ReadPack, CONTAINER_VERSION, DIGEST_LEN, GZIP_MAGIC, MAGIC, MAGIC_LEN, VERSION_LEN,
+    add_unpacked_checked, check_foma_gzip_limits, check_gzip_stream_limits, check_section_limit,
+    fingerprint_v2_hex, limits_for_version, validate_health_schema, validate_manifest_schema,
+    PackLimits, PgPackError, ReadPack, CONTAINER_VERSION, DIGEST_LEN, GZIP_MAGIC, MAGIC, MAGIC_LEN,
+    VERSION_LEN,
 };
 use crate::manifest::PackManifest;
 use crate::signature::{self, SignatureState};
@@ -605,6 +606,44 @@ pub(super) fn read_pack_v2(bytes: &[u8], limits: PackLimits) -> Result<ReadPack,
     let trng_slice = slices[TagSlot::Trng as usize];
     let mlm1_slice = slices[TagSlot::MorphLm as usize];
 
+    // Sum non-gzipped section sizes before digest/parse/decompression.
+    let foma_gzip_check = foma_bytes.starts_with(&GZIP_MAGIC)
+        && (limits.max_foma_uncompressed_bytes.is_some()
+            || limits.max_foma_compression_ratio.is_some()
+            || (cfg!(feature = "foma-gzip-check") && limits.max_total_unpacked_bytes.is_some()));
+    let mut total_unpacked: u64 = 0;
+    let mut add_raw = |len: usize| -> Result<(), PgPackError> {
+        total_unpacked =
+            add_unpacked_checked(total_unpacked, len as u64, limits.max_total_unpacked_bytes)?;
+        Ok(())
+    };
+    add_raw(mnft.bytes.len())?;
+    if runt.flags & SECTION_FLAG_GZIP == 0 {
+        add_raw(runt.bytes.len())?;
+    }
+    if !foma_gzip_check {
+        add_raw(foma_bytes.len())?;
+    }
+    if let Some(meta) = meta_slice {
+        if meta.flags & SECTION_FLAG_GZIP == 0 {
+            add_raw(meta.bytes.len())?;
+        }
+    }
+    if let Some(scrn) = scrn_slice {
+        if scrn.flags & SECTION_FLAG_GZIP == 0 {
+            add_raw(scrn.bytes.len())?;
+        }
+    }
+    if let Some(t0ac) = t0ac_slice {
+        add_raw(t0ac.bytes.len())?;
+    }
+    if let Some(trng) = trng_slice {
+        add_raw(trng.bytes.len())?;
+    }
+    if let Some(mlm1) = mlm1_slice {
+        add_raw(mlm1.bytes.len())?;
+    }
+
     // Structural-integrity digest over borrowed bytes before any heap allocation.
     let digest_bytes = &bytes[payload_end as usize..bytes.len()];
     let computed_digest = Sha256::digest(&bytes[0..payload_end as usize]);
@@ -670,10 +709,13 @@ pub(super) fn read_pack_v2(bytes: &[u8], limits: PackLimits) -> Result<ReadPack,
         }
     }
 
-    if (limits.max_foma_uncompressed_bytes.is_some() || limits.max_foma_compression_ratio.is_some())
-        && foma_bytes.starts_with(&GZIP_MAGIC)
-    {
-        check_foma_gzip_limits(foma_bytes, &limits)?;
+    if foma_gzip_check {
+        let foma_unpacked = check_foma_gzip_limits(foma_bytes, &limits, total_unpacked)?;
+        total_unpacked = add_unpacked_checked(
+            total_unpacked,
+            foma_unpacked,
+            limits.max_total_unpacked_bytes,
+        )?;
     }
     if runt.flags & SECTION_FLAG_GZIP != 0 {
         let section_max = limits
@@ -683,12 +725,19 @@ pub(super) fn read_pack_v2(bytes: &[u8], limits: PackLimits) -> Result<ReadPack,
         let max_uncompressed = limits
             .max_foma_uncompressed_bytes
             .map_or(section_max, |cap| cap.min(section_max));
-        check_gzip_stream_limits(
+        let runt_unpacked = check_gzip_stream_limits(
             "runtime payload",
             runt.bytes,
             Some(max_uncompressed),
             limits.max_foma_compression_ratio,
             limits.foma_ratio_floor_bytes,
+            total_unpacked,
+            limits.max_total_unpacked_bytes,
+        )?;
+        total_unpacked = add_unpacked_checked(
+            total_unpacked,
+            runt_unpacked,
+            limits.max_total_unpacked_bytes,
         )?;
     }
     if let Some(meta) = meta_slice {
@@ -700,12 +749,19 @@ pub(super) fn read_pack_v2(bytes: &[u8], limits: PackLimits) -> Result<ReadPack,
             let max_uncompressed = limits
                 .max_foma_uncompressed_bytes
                 .map_or(section_max, |cap| cap.min(section_max));
-            check_gzip_stream_limits(
+            let meta_unpacked = check_gzip_stream_limits(
                 "metadata payload",
                 meta.bytes,
                 Some(max_uncompressed),
                 limits.max_foma_compression_ratio,
                 limits.foma_ratio_floor_bytes,
+                total_unpacked,
+                limits.max_total_unpacked_bytes,
+            )?;
+            total_unpacked = add_unpacked_checked(
+                total_unpacked,
+                meta_unpacked,
+                limits.max_total_unpacked_bytes,
             )?;
         }
     }
@@ -718,12 +774,19 @@ pub(super) fn read_pack_v2(bytes: &[u8], limits: PackLimits) -> Result<ReadPack,
             let max_uncompressed = limits
                 .max_foma_uncompressed_bytes
                 .map_or(section_max, |cap| cap.min(section_max));
-            check_gzip_stream_limits(
+            let scrn_unpacked = check_gzip_stream_limits(
                 "screen payload",
                 scrn.bytes,
                 Some(max_uncompressed),
                 limits.max_foma_compression_ratio,
                 limits.foma_ratio_floor_bytes,
+                total_unpacked,
+                limits.max_total_unpacked_bytes,
+            )?;
+            total_unpacked = add_unpacked_checked(
+                total_unpacked,
+                scrn_unpacked,
+                limits.max_total_unpacked_bytes,
             )?;
         }
     }
@@ -742,5 +805,6 @@ pub(super) fn read_pack_v2(bytes: &[u8], limits: PackLimits) -> Result<ReadPack,
         training_payload: trng_slice.map(|s| s.bytes.to_vec()),
         morphlm_payload: mlm1_slice.map(|s| s.bytes.to_vec()),
         signature_state,
+        total_unpacked_bytes: total_unpacked,
     })
 }

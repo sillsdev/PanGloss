@@ -100,6 +100,8 @@ pub struct PackLimits {
     pub version: VersionLimits,
     /// Upper bound on any section's uncompressed size when gzip-compressed; `None` disables the cap.
     pub max_foma_uncompressed_bytes: Option<u64>,
+    /// Upper bound on the sum of unpacked byte sizes across all sections in a pack; `None` disables the cap.
+    pub max_total_unpacked_bytes: Option<u64>,
     /// Upper bound on `uncompressed / compressed` for any gzipped section at or above `foma_ratio_floor_bytes`.
     pub max_foma_compression_ratio: Option<u32>,
     /// Minimum decompressed byte count before `max_foma_compression_ratio` applies.
@@ -115,6 +117,7 @@ impl From<VersionLimits> for PackLimits {
         Self {
             version,
             max_foma_uncompressed_bytes: None,
+            max_total_unpacked_bytes: None,
             max_foma_compression_ratio: None,
             foma_ratio_floor_bytes: DEFAULT_FOMA_RATIO_FLOOR_BYTES,
             max_text_policy_bytes: DEFAULT_MAX_TEXT_POLICY_BYTES,
@@ -129,11 +132,12 @@ impl PackLimits {
         self.version
     }
 
-    /// Limits for trusted local v1 packs (`V1_LIMITS`, no gzip cap, signature optional).
+    /// Limits for trusted local v1 packs (`V1_LIMITS`, no gzip or unpacked-total cap, signature optional).
     pub const fn trusted_v1() -> Self {
         Self {
             version: V1_LIMITS,
             max_foma_uncompressed_bytes: None,
+            max_total_unpacked_bytes: None,
             max_foma_compression_ratio: None,
             foma_ratio_floor_bytes: DEFAULT_FOMA_RATIO_FLOOR_BYTES,
             max_text_policy_bytes: DEFAULT_MAX_TEXT_POLICY_BYTES,
@@ -141,11 +145,12 @@ impl PackLimits {
         }
     }
 
-    /// Limits for trusted local v2 packs (reads both v1 and v2; no gzip cap, signature optional).
+    /// Limits for trusted local v2 packs (reads both v1 and v2; no gzip or unpacked-total cap, signature optional).
     pub const fn trusted_v2() -> Self {
         Self {
             version: V2_LIMITS,
             max_foma_uncompressed_bytes: None,
+            max_total_unpacked_bytes: None,
             max_foma_compression_ratio: None,
             foma_ratio_floor_bytes: DEFAULT_FOMA_RATIO_FLOOR_BYTES,
             max_text_policy_bytes: DEFAULT_MAX_TEXT_POLICY_BYTES,
@@ -153,7 +158,7 @@ impl PackLimits {
         }
     }
 
-    /// Limits for untrusted `.pgpack` inputs on native hosts (`200 MiB` total, `128 MiB` screen, `64 MiB` meta, `2 MiB` tier0, `16 MiB` training, `16 MiB` morphlm, `256 MiB` uncompressed foma, `100:1` ratio above `1 MiB`).
+    /// Limits for untrusted `.pgpack` inputs on native hosts (`200 MiB` total, `384 MiB` total unpacked, `128 MiB` screen, `64 MiB` meta, `2 MiB` tier0, `16 MiB` training, `16 MiB` morphlm, `256 MiB` uncompressed foma, `100:1` ratio above `1 MiB`).
     pub const fn untrusted_native() -> Self {
         Self {
             version: VersionLimits {
@@ -168,6 +173,7 @@ impl PackLimits {
                 max_total_bytes: 200 * 1024 * 1024,
             },
             max_foma_uncompressed_bytes: Some(256 * 1024 * 1024),
+            max_total_unpacked_bytes: Some(384 * 1024 * 1024),
             max_foma_compression_ratio: Some(100),
             foma_ratio_floor_bytes: DEFAULT_FOMA_RATIO_FLOOR_BYTES,
             max_text_policy_bytes: DEFAULT_MAX_TEXT_POLICY_BYTES,
@@ -175,7 +181,7 @@ impl PackLimits {
         }
     }
 
-    /// Limits for untrusted `.pgpack` inputs in browser WASM (`64 MiB` total, `80 MiB` runtime, `48 MiB` foma, `36 MiB` meta, `48 MiB` screen, `2 MiB` tier0, `8 MiB` training, `8 MiB` morphlm; with `foma-gzip-check`, `80 MiB` for any unpacked section and a `100:1` ratio above `1 MiB`).
+    /// Limits for untrusted `.pgpack` inputs in browser WASM (`64 MiB` total, `128 MiB` total unpacked, `80 MiB` runtime, `48 MiB` foma, `36 MiB` meta, `48 MiB` screen, `2 MiB` tier0, `8 MiB` training, `8 MiB` morphlm; with `foma-gzip-check`, `80 MiB` for any unpacked section and a `100:1` ratio above `1 MiB`).
     ///
     /// Runtime and meta are about 1.5 times the published Cebuano pack, which unpacks to 53.6 MiB of runtime and 23.0 MiB of meta (#1822).
     pub const fn untrusted_wasm() -> Self {
@@ -202,6 +208,7 @@ impl PackLimits {
                 max_total_bytes: 64 * 1024 * 1024,
             },
             max_foma_uncompressed_bytes,
+            max_total_unpacked_bytes: Some(128 * 1024 * 1024),
             max_foma_compression_ratio,
             foma_ratio_floor_bytes: DEFAULT_FOMA_RATIO_FLOOR_BYTES,
             max_text_policy_bytes: DEFAULT_MAX_TEXT_POLICY_BYTES,
@@ -282,6 +289,8 @@ pub enum PgPackError {
     },
     #[error("declared total package length {declared} exceeds this container version's total limit of {limit} byte(s)")]
     TotalLengthExceedsLimit { declared: u64, limit: u64 },
+    #[error("total unpacked payload length {declared} exceeds limit of {limit} byte(s)")]
+    TotalUnpackedExceedsLimit { declared: u64, limit: u64 },
     #[error("declared section lengths overflow container-size arithmetic")]
     LengthOverflow,
     #[error("truncated package: declared sections need {needed} total byte(s) but only {available} byte(s) are present")]
@@ -520,6 +529,25 @@ pub struct ReadPack {
     /// signature state is returned inside a successful `ReadPack`, exactly like `Valid` and
     /// `Unsigned` are: signature state NEVER controls analysis.
     pub signature_state: SignatureState,
+    /// Sum of unpacked byte sizes across all sections in the pack.
+    pub total_unpacked_bytes: u64,
+}
+
+pub(crate) fn add_unpacked_checked(
+    total: u64,
+    add: u64,
+    max_total_unpacked: Option<u64>,
+) -> Result<u64, PgPackError> {
+    let next = total.checked_add(add).ok_or(PgPackError::LengthOverflow)?;
+    if let Some(limit) = max_total_unpacked {
+        if next > limit {
+            return Err(PgPackError::TotalUnpackedExceedsLimit {
+                declared: next,
+                limit,
+            });
+        }
+    }
+    Ok(next)
 }
 
 #[cfg(feature = "foma-gzip-check")]
@@ -529,11 +557,17 @@ pub(crate) fn check_gzip_stream_limits(
     max_uncompressed: Option<u64>,
     max_ratio: Option<u32>,
     ratio_floor: u64,
-) -> Result<(), PgPackError> {
+    total_so_far: u64,
+    max_total_unpacked: Option<u64>,
+) -> Result<u64, PgPackError> {
     use std::io::Read;
 
     let compressed = gz_bytes.len() as u64;
-    let take_limit = max_uncompressed.map_or(u64::MAX, |limit| limit.saturating_add(1));
+    let section_take = max_uncompressed.map_or(u64::MAX, |limit| limit.saturating_add(1));
+    let total_take = max_total_unpacked.map_or(u64::MAX, |limit| {
+        limit.saturating_sub(total_so_far).saturating_add(1)
+    });
+    let take_limit = section_take.min(total_take);
     let mut decoder = flate2::read::MultiGzDecoder::new(gz_bytes).take(take_limit);
     let mut buf = [0u8; 8192];
     let mut uncompressed: u64 = 0;
@@ -542,11 +576,24 @@ pub(crate) fn check_gzip_stream_limits(
         match decoder.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
-                uncompressed = uncompressed.saturating_add(n as u64);
+                uncompressed = uncompressed
+                    .checked_add(n as u64)
+                    .ok_or(PgPackError::LengthOverflow)?;
                 if let Some(limit) = max_uncompressed {
                     if uncompressed > limit {
                         return Err(PgPackError::UncompressedExceedsLimit {
                             section: what,
+                            limit,
+                        });
+                    }
+                }
+                if let Some(limit) = max_total_unpacked {
+                    let total = total_so_far
+                        .checked_add(uncompressed)
+                        .ok_or(PgPackError::LengthOverflow)?;
+                    if total > limit {
+                        return Err(PgPackError::TotalUnpackedExceedsLimit {
+                            declared: total,
                             limit,
                         });
                     }
@@ -574,7 +621,7 @@ pub(crate) fn check_gzip_stream_limits(
         }
     }
 
-    Ok(())
+    Ok(uncompressed)
 }
 
 #[cfg(not(feature = "foma-gzip-check"))]
@@ -584,17 +631,25 @@ pub(crate) fn check_gzip_stream_limits(
     _max_uncompressed: Option<u64>,
     _max_ratio: Option<u32>,
     _ratio_floor: u64,
-) -> Result<(), PgPackError> {
+    _total_so_far: u64,
+    _max_total_unpacked: Option<u64>,
+) -> Result<u64, PgPackError> {
     Err(PgPackError::GzipCheckUnavailable)
 }
 
-fn check_foma_gzip_limits(foma_bytes: &[u8], limits: &PackLimits) -> Result<(), PgPackError> {
+fn check_foma_gzip_limits(
+    foma_bytes: &[u8],
+    limits: &PackLimits,
+    total_so_far: u64,
+) -> Result<u64, PgPackError> {
     check_gzip_stream_limits(
         "foma payload",
         foma_bytes,
         limits.max_foma_uncompressed_bytes,
         limits.max_foma_compression_ratio,
         limits.foma_ratio_floor_bytes,
+        total_so_far,
+        limits.max_total_unpacked_bytes,
     )
 }
 
@@ -730,6 +785,26 @@ fn read_pack_v1(bytes: &[u8], limits: PackLimits) -> Result<ReadPack, PgPackErro
     pos += DIGEST_LEN;
     debug_assert_eq!(pos, bytes.len());
 
+    // Sum non-gzipped section sizes before digest/parse/decompression.
+    let foma_gzip_check = foma_bytes.starts_with(&GZIP_MAGIC)
+        && (limits.max_foma_uncompressed_bytes.is_some()
+            || limits.max_foma_compression_ratio.is_some()
+            || (cfg!(feature = "foma-gzip-check") && limits.max_total_unpacked_bytes.is_some()));
+    let mut total_unpacked =
+        add_unpacked_checked(0, manifest_len as u64, limits.max_total_unpacked_bytes)?;
+    total_unpacked = add_unpacked_checked(
+        total_unpacked,
+        runtime_len as u64,
+        limits.max_total_unpacked_bytes,
+    )?;
+    if !foma_gzip_check {
+        total_unpacked = add_unpacked_checked(
+            total_unpacked,
+            foma_len as u64,
+            limits.max_total_unpacked_bytes,
+        )?;
+    }
+
     // Structural-integrity digest over borrowed bytes before any heap allocation.
     let computed_digest = Sha256::digest(&bytes[0..bytes.len() - DIGEST_LEN]);
     if computed_digest.as_slice() != digest_bytes {
@@ -782,10 +857,13 @@ fn read_pack_v1(bytes: &[u8], limits: PackLimits) -> Result<ReadPack, PgPackErro
         }
     }
 
-    if (limits.max_foma_uncompressed_bytes.is_some() || limits.max_foma_compression_ratio.is_some())
-        && foma_bytes.starts_with(&GZIP_MAGIC)
-    {
-        check_foma_gzip_limits(foma_bytes, &limits)?;
+    if foma_gzip_check {
+        let foma_unpacked = check_foma_gzip_limits(foma_bytes, &limits, total_unpacked)?;
+        total_unpacked = add_unpacked_checked(
+            total_unpacked,
+            foma_unpacked,
+            limits.max_total_unpacked_bytes,
+        )?;
     }
 
     let runtime_payload = runtime_bytes.to_vec();
@@ -805,6 +883,7 @@ fn read_pack_v1(bytes: &[u8], limits: PackLimits) -> Result<ReadPack, PgPackErro
         training_payload: None,
         morphlm_payload: None,
         signature_state,
+        total_unpacked_bytes: total_unpacked,
     })
 }
 
