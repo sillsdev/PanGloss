@@ -741,6 +741,7 @@ mod tests {
                 screen_flags: 0,
                 tier0_payload: None,
                 training_payload: None,
+                morphlm_payload: None,
             },
         )
         .unwrap();
@@ -816,6 +817,7 @@ mod tests {
                 screen_flags: 0,
                 tier0_payload: None,
                 training_payload: None,
+                morphlm_payload: None,
             },
         )
         .unwrap();
@@ -1000,6 +1002,7 @@ mod tests {
                 screen_flags: 0,
                 tier0_payload: None,
                 training_payload: None,
+                morphlm_payload: None,
             },
         )
         .unwrap();
@@ -1191,6 +1194,7 @@ mod tests {
                     screen_flags: 0,
                     tier0_payload: None,
                     training_payload: None,
+                    morphlm_payload: None,
                 },
             )
             .unwrap();

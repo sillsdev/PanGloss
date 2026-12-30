@@ -819,6 +819,7 @@ fn attach_training_counts_preserves_signature_and_handles_edits_and_mismatch() {
             screen_flags: 0,
             tier0_payload: None,
             training_payload: None,
+            morphlm_payload: None,
         },
     )
     .unwrap();
