@@ -5,7 +5,8 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
 use pg_analyzer::rewrite::{is_turkic_locale, lowercase_for_locale, titlecase_for_locale};
-pub(crate) use pg_grammar::letter_edit::{is_mark, units};
+pub(crate) use pg_grammar::letter_edit::{is_mark, is_virama, units};
+use unicode_normalization::char::canonical_combining_class;
 use unicode_normalization::UnicodeNormalization;
 
 /// The most case and diacritic candidates one word gets.
@@ -153,7 +154,7 @@ impl Alphabet {
         Self::cased(None, entries, forms)
     }
 
-    /// The alphabet of `entries` plus the units the grammar's own forms use, lowercased by the casing of the grammar's language `locale`. A mark the grammar lists on its own (a pulli, a virama) is no letter, so a letter-plus-mark unit enters only when a lexicon or affix form shows it.
+    /// The alphabet of `entries` plus the units the grammar's own forms use, lowercased by the casing of the grammar's language `locale`. Virama/pulli marks (`ccc=9`) stay standalone edit units; other bare marks are skipped so a letter-plus-mark unit enters only when a lexicon or affix form shows it.
     pub(crate) fn cased<'a>(
         locale: Option<&str>,
         entries: impl IntoIterator<Item = &'a str>,
@@ -171,10 +172,11 @@ impl Alphabet {
             let lowered = lower_nfd(entry, casing);
             for unit in units(&lowered) {
                 let base = base_of(unit);
-                if is_mark(base)
+                let virama = is_virama(base);
+                if (is_mark(base) && !virama)
                     || base.is_whitespace()
                     || base.is_control()
-                    || (attested && !base.is_alphabetic())
+                    || (attested && !base.is_alphabetic() && !virama)
                 {
                     continue;
                 }
@@ -325,19 +327,38 @@ pub(crate) enum EditOp<'a> {
     Insert { unit: &'a str },
 }
 
+// Reorders only when an adjacent unit boundary has a lower non-zero ccc following a higher one.
+fn join_nfd(parts: &[&str]) -> String {
+    let joined = parts.concat();
+    let out_of_order = parts.windows(2).any(|w| {
+        let (Some(prev), Some(next)) = (w[0].chars().next_back(), w[1].chars().next()) else {
+            return false;
+        };
+        let (pc, nc) = (
+            canonical_combining_class(prev),
+            canonical_combining_class(next),
+        );
+        pc > 0 && nc > 0 && nc < pc
+    });
+    if out_of_order {
+        joined.nfd().collect()
+    } else {
+        joined
+    }
+}
+
 /// Calls `emit` with every word one edit from `row` and the edit that makes it: transpositions, deletions, substitutions, then insertions.
 pub(crate) fn edit1_with<'a>(
     row: &[&'a str],
     alphabet: &'a Alphabet,
     emit: &mut dyn FnMut(String, EditOp<'a>),
 ) {
-    let join = |parts: &[&str]| parts.concat();
     for i in 0..row.len().saturating_sub(1) {
         if row[i] != row[i + 1] {
             let mut swapped = row.to_vec();
             swapped.swap(i, i + 1);
             emit(
-                join(&swapped),
+                join_nfd(&swapped),
                 EditOp::Transpose {
                     first: row[i],
                     second: row[i + 1],
@@ -353,7 +374,7 @@ pub(crate) fn edit1_with<'a>(
                 .filter(|(j, _)| *j != i)
                 .map(|(_, u)| *u)
                 .collect();
-            emit(join(&kept), EditOp::Delete { unit: row[i] });
+            emit(join_nfd(&kept), EditOp::Delete { unit: row[i] });
         }
     }
     // The letters the grammar lists come first, so a longer alphabet never delays a candidate the shorter one made; the attested-only units follow.
@@ -368,7 +389,6 @@ fn substitute_and_insert<'a, I: Iterator<Item = (&'a String, bool)> + Clone>(
     pass: I,
     emit: &mut dyn FnMut(String, EditOp<'a>),
 ) {
-    let join = |parts: &[&str]| parts.concat();
     for i in 0..row.len() {
         let was = row[i];
         for (unit, attested) in pass.clone() {
@@ -380,7 +400,7 @@ fn substitute_and_insert<'a, I: Iterator<Item = (&'a String, bool)> + Clone>(
                 let mut changed = row.to_vec();
                 changed[i] = unit;
                 emit(
-                    join(&changed),
+                    join_nfd(&changed),
                     EditOp::Substitute {
                         from: row[i],
                         to: unit,
@@ -393,7 +413,7 @@ fn substitute_and_insert<'a, I: Iterator<Item = (&'a String, bool)> + Clone>(
         for (unit, _) in pass.clone() {
             let mut grown = row.to_vec();
             grown.insert(i, unit);
-            emit(join(&grown), EditOp::Insert { unit });
+            emit(join_nfd(&grown), EditOp::Insert { unit });
         }
     }
 }

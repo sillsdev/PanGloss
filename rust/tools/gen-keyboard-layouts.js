@@ -122,6 +122,8 @@ async function generate() {
   }
   for (const [tag, v] of Object.entries(cfg.languages))
     if (!layouts[v.layout]) throw new Error(`language ${tag} maps to unbundled layout ${v.layout}`);
+  for (const [script, v] of Object.entries(cfg.scripts ?? {}))
+    if (!layouts[v.layout]) throw new Error(`script ${script} maps to unbundled layout ${v.layout}`);
   if (!layouts[cfg.default]) throw new Error("default layout is not bundled");
   return `${JSON.stringify(
     {

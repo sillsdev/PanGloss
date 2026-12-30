@@ -46,6 +46,8 @@ struct RawLayout {
 struct Config {
     default: String,
     languages: BTreeMap<String, LanguageEntry>,
+    #[serde(default)]
+    scripts: BTreeMap<String, LanguageEntry>,
 }
 
 #[derive(Deserialize)]
@@ -155,7 +157,42 @@ fn canonical_tag(tag: &str) -> Option<String> {
     Some(parts.join("-"))
 }
 
-/// The layout `layouts.json` names for a BCP 47 tag in any case, longest prefix first; `None` for a malformed or unmapped tag.
+/// The layout `layouts.json` names for an ISO 15924 script code in any case (for example `Latn`).
+pub fn layout_for_script(script: &str) -> Option<LayoutChoice> {
+    if script.len() != 4 || !script.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let lower = script.to_ascii_lowercase();
+    let title = format!("{}{}", lower[..1].to_ascii_uppercase(), &lower[1..]);
+    let entry = data().config.scripts.get(&title)?;
+    Some(LayoutChoice {
+        id: entry.layout.clone(),
+        uncertain: entry.uncertain,
+    })
+}
+
+// Reads only the BCP 47 script position (RFC 5646), stopping before region, variant, extension, or private-use subtags.
+fn script_subtag<'a>(parts: &[&'a str]) -> Option<&'a str> {
+    if parts.first().is_none_or(|lang| lang.len() == 1) {
+        return None;
+    }
+    let mut i = 1;
+    let mut extlangs = 0;
+    while i < parts.len()
+        && extlangs < 3
+        && parts[i].len() == 3
+        && parts[i].chars().all(|c| c.is_ascii_alphabetic())
+    {
+        i += 1;
+        extlangs += 1;
+    }
+    parts
+        .get(i)
+        .copied()
+        .filter(|p| p.len() == 4 && p.chars().all(|c| c.is_ascii_alphabetic()))
+}
+
+/// The layout `layouts.json` names for a BCP 47 tag in any case, longest prefix first then script subtag fallback; `None` for a malformed or unmapped tag.
 pub fn layout_for_language(tag: &str) -> Option<LayoutChoice> {
     let canonical = canonical_tag(tag)?;
     let parts: Vec<&str> = canonical.split('-').collect();
@@ -167,7 +204,7 @@ pub fn layout_for_language(tag: &str) -> Option<LayoutChoice> {
             });
         }
     }
-    None
+    script_subtag(&parts).and_then(layout_for_script)
 }
 
 /// Every embedded layout as (id, CLDR name), sorted by id.

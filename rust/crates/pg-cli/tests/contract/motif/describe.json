@@ -2388,6 +2388,10 @@
                     "name": "Igbo"
                   },
                   {
+                    "id": "is-windows",
+                    "name": "Icelandic"
+                  },
+                  {
                     "id": "it-osx",
                     "name": "Italian"
                   },

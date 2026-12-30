@@ -155,6 +155,20 @@ fn no_field_means_us_qwerty_and_a_language_picks_its_layout() {
     assert_eq!(french["costTable"], table("fr-windows"));
     let guess = op(&session, json!({"language": "pt"}));
     assert_eq!(guess["uncertain"], true, "{guess}");
+    for tag in ["is", "isl"] {
+        let icelandic = op(&session, json!({"language": tag}));
+        assert_eq!(icelandic["layout"], "is-windows", "{tag}: {icelandic}");
+        assert_eq!(icelandic["chosenBy"], "language");
+        assert_eq!(icelandic["uncertain"], false);
+        assert_eq!(icelandic["costTable"], table("is-windows"));
+    }
+    for tag in ["sw", "swh", "ceb", "sr-Latn"] {
+        let latin = op(&session, json!({"language": tag}));
+        assert_eq!(latin["layout"], "en-windows", "{tag}: {latin}");
+        assert_eq!(latin["chosenBy"], "language");
+        assert_eq!(latin["uncertain"], true);
+        assert_eq!(latin["costTable"], table("en-windows"));
+    }
 }
 
 #[test]
@@ -163,6 +177,8 @@ fn an_unknown_layout_or_language_is_refused_naming_the_field() {
     for (fields, field) in [
         (json!({"layout": "qwertz-9000"}), "layout"),
         (json!({"language": "xx"}), "language"),
+        (json!({"language": "am"}), "language"),
+        (json!({"language": "sr-Cyrl"}), "language"),
         (json!({"language": "not a tag"}), "language"),
     ] {
         let answer = op(&session, fields.clone());

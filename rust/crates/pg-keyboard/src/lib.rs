@@ -18,7 +18,7 @@ mod table;
 
 pub use kmx::{decode_base64, read_kmx, KmxError, KmxKeyboard, KmxReport, MAX_KMX_BYTES};
 pub use layouts::{
-    default_layout_id, layout, layout_for_language, layout_ids, layout_list, Layer, Layout,
-    LayoutChoice,
+    default_layout_id, layout, layout_for_language, layout_for_script, layout_ids, layout_list,
+    Layer, Layout, LayoutChoice,
 };
 pub use table::{build_cost_table, key_grapheme, table_key, CostTable, DefaultCosts};

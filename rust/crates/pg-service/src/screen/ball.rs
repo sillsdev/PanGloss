@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use pg_cascade::screen::{ball_build, BallOutcome, ScreenReason, StringsStop};
+use unicode_normalization::char::canonical_combining_class;
 
 use super::outcome::Tokenized;
 use super::{Answerer, ScreenSession};
@@ -218,6 +219,27 @@ pub(crate) enum Ball {
     Stopped,
 }
 
+// A standalone virama (ccc=9) following a ccc>9 mark can reorder in NFD, which raw token balls do not model.
+fn has_virama_and_higher_mark(word: &str, alphabet: &Alphabet) -> bool {
+    let (mut virama, mut higher) = (false, false);
+    let mut scan = |s: &str| {
+        for c in s.chars() {
+            let ccc = canonical_combining_class(c);
+            if ccc == 9 {
+                virama = true;
+            } else if ccc > 9 {
+                higher = true;
+            }
+            if virama && higher {
+                return true;
+            }
+        }
+        false
+    };
+    readings(word, alphabet.casing()).iter().any(|r| scan(r))
+        || alphabet.unit_list().iter().any(|u| scan(u))
+}
+
 impl ScreenSession {
     /// The ball of `word` within `edits`; undecided, never a filter, when it cannot exclude losslessly.
     pub(crate) fn ball_filter(
@@ -228,6 +250,9 @@ impl ScreenSession {
         bounds: &Bounds,
         timeout: Duration,
     ) -> Ball {
+        if has_virama_and_higher_mark(word, alphabet) {
+            return Ball::Undecided(Undecided::Other);
+        }
         match self.survivors(word, edits, alphabet, bounds, timeout) {
             Survivors::Stopped => Ball::Stopped,
             Survivors::Undecided(code) if code == ScreenReason::TokenOutsideAlphabet.code() => {

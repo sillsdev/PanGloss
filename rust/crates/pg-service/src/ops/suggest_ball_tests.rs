@@ -983,3 +983,92 @@ fn tier0_and_edit1_hits_skip_edit2_mark_complete_and_populate_suggest_cache() {
         "open weights must enter edit-2: {open_e1}"
     );
 }
+
+#[test]
+fn virama_and_higher_ccc_mark_bypass_ball_for_nfd_parity() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>ViramaNfd</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="s0"><Representations><Representation>e</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s1"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s2"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s3"><Representations><Representation>&#x323;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s4"><Representations><Representation>&#x302;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s5"><Representations><Representation>&#xBCD;</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="linear" morphologicalRules="">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions></MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="e0" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="a0"><PhoneticShape>e&#xBCD;&#x323;&#x302;</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>M0</MorphemeId>
+          </LexicalEntry>
+        </LexicalEntries>
+        <MorphologicalRules></MorphologicalRules>
+        <PhonologicalRules></PhonologicalRules>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let session = Session::open_hc_xml(xml, EngineConfig::cli()).unwrap();
+    session.screen(&pg_cascade::Interrupt::never()).unwrap();
+    // Wire suggestions are NFC, where e + U+0BCD + U+0323 + U+0302 is U+1EC7 + U+0BCD.
+    let target = "\u{1ec7}\u{bcd}";
+    let table = unit_table();
+    for (word, edits, table_opt) in [
+        ("e\u{323}\u{302}k\u{bcd}", 1, None),
+        ("e\u{323}\u{302}kt\u{bcd}", 2, Some(&table)),
+    ] {
+        let cancel = CancelToken::new();
+        let bounds = crate::bounds::Bounds::unbounded(&cancel);
+        let req = request_with(word, edits, table_opt);
+        let ball = super::run_with(
+            &session,
+            &req,
+            &bounds,
+            true,
+            None,
+            &crate::suggest_weights::Weights::Shipped,
+        )
+        .unwrap();
+        let plain = super::run_with(
+            &session,
+            &req,
+            &bounds,
+            false,
+            None,
+            &crate::suggest_weights::Weights::Shipped,
+        )
+        .unwrap();
+        let ball_json = serde_json::to_value(&ball).unwrap();
+        let words: Vec<&str> = ball_json["results"][0]["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["word"].as_str().unwrap())
+            .collect();
+        assert!(
+            words.contains(&target),
+            "{word:?} missed {target:?}: {ball_json}"
+        );
+        let limits = ball_json["results"][0]["limits"].as_array().unwrap();
+        assert!(
+            limits.iter().any(|l| l == "ball_undecided"),
+            "expected ball_undecided fallback for {word:?}: {ball_json}"
+        );
+        assert_eq!(
+            without_ball_notes(&ball),
+            without_ball_notes(&plain),
+            "ball vs plain mismatch for {word:?}"
+        );
+    }
+}
