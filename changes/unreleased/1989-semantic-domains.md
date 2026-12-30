@@ -1,0 +1,1 @@
+- Export optional FieldWorks `CmSemanticDomain` metadata from `pg-fwdata` into `pg-snapshot` (`semanticDomains` and `senseSemanticDomains`), preserving hierarchy parents and per-writing-system abbreviations/names with zero JSON overhead when senses have no domains and no change to `grammar_hash` or `grammar_digest` (#1989).

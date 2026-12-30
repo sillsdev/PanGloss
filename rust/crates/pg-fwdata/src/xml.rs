@@ -227,6 +227,7 @@ pub(crate) const ALLOWED_CLASSES: &[&str] = &[
     // morphology
     "CmPossibilityList",
     "CmPossibility",
+    "CmSemanticDomain",
     "PartOfSpeech",
     "MoInflClass",
     "MoStemName",

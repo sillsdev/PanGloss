@@ -308,6 +308,21 @@ pub struct Sense {
     pub msa: Option<Guid>,
 }
 
+/// A FieldWorks `CmSemanticDomain` item referenced by a sense (or an ancestor of one).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SemanticDomain {
+    /// ← `CmSemanticDomain.Abbreviation`, one string per writing system (e.g. `"6.5.2"`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub abbreviation: Vec<WsForm>,
+    /// ← `CmSemanticDomain.Name`, one string per writing system (e.g. `"City"`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub name: Vec<WsForm>,
+    /// Owning parent `CmSemanticDomain` GUID in the possibility hierarchy, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Guid>,
+}
+
 /// FieldWorks' own classification of a `LexEntryRef`, from its `RefType` field (`krtVariant` 0, `krtComplexForm` 1).
 /// Independent of which type lists are populated, so a complex-form ref with no types is still `ComplexForm`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
