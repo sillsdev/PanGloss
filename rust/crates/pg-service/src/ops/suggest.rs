@@ -56,6 +56,8 @@ const STAGE2_UNBOUNDED_FALLBACK_MULT: usize = 4;
 const STAGE2_UNBOUNDED_FALLBACK_CAP: usize = 64;
 /// Most per-candidate screen rejections allowed in fallback mode before stopping with `work_limit`.
 const MAX_FALLBACK_SCREENED: u64 = 200_000;
+/// Most Tier-0 candidates inspected once at least one suggestion is already held and fewer than `max`.
+const TIER0_TAIL_CAP: usize = CHUNK;
 
 #[cfg(test)]
 pub(crate) fn alphabet_of(session: &Session) -> Alphabet {
@@ -491,7 +493,12 @@ impl<'a> Search<'a> {
 
     /// One tier of candidates in order. `false` means the search is over (a stop, or `max` suggestions found).
     fn run_tier<I: Iterator<Item = Candidate>>(&mut self, tier: I, later_tiers: bool) -> bool {
-        self.run_tier_inner(tier, later_tiers, false)
+        self.run_tier_inner(tier, later_tiers, false, None)
+    }
+
+    /// Runs Tier-0 with a bounded tail-fill cap when `1 <= found < max`, leaving later tiers free to run.
+    fn run_tier0<I: Iterator<Item = Candidate>>(&mut self, tier: I, later_tiers: bool) -> bool {
+        self.run_tier_inner(tier, later_tiers, false, Some(TIER0_TAIL_CAP))
     }
 
     /// Like `Self::run_tier`, skipping screening when `prescreened` candidates already survived `crate::screen::BallFilter`.
@@ -500,8 +507,9 @@ impl<'a> Search<'a> {
         tier: I,
         later_tiers: bool,
         prescreened: bool,
+        tail_cap: Option<usize>,
     ) -> bool {
-        self.run_tier_with_floors(tier, later_tiers, prescreened, None)
+        self.run_tier_with_floors(tier, later_tiers, prescreened, None, tail_cap)
     }
 
     /// Like `Self::run_tier_inner`, passing optional prior-sorted stage-2 remaining lower bounds.
@@ -511,6 +519,7 @@ impl<'a> Search<'a> {
         later_tiers: bool,
         prescreened: bool,
         remaining_floors: Option<&[u64]>,
+        tail_cap: Option<usize>,
     ) -> bool {
         let mut tier: Peekable<I> = tier.peekable();
         let mut seen_in_tier: usize = 0;
@@ -585,34 +594,20 @@ impl<'a> Search<'a> {
                     return false;
                 }
             }
+            if let Some(cap) = tail_cap {
+                if seen_in_tier >= cap
+                    && !self.found.is_empty()
+                    && self.found.len() < self.max
+                    && tier.peek().is_some()
+                {
+                    self.note("diacritic_variants_capped".to_string());
+                    if self.pool_cut.is_none() {
+                        self.pool_cut = Some(StopReason::WorkLimit);
+                    }
+                    return true;
+                }
+            }
         }
-    }
-
-    /// Verifies the O(L) structured d=2 fast-path without an edit-1 ball filter, recording emitted words in `seen`.
-    fn run_structured_d2(
-        &mut self,
-        word: &str,
-        alphabet: &Alphabet,
-        seen: &mut HashSet<String>,
-        costing: Option<&Costing>,
-        later_tiers: bool,
-    ) -> bool {
-        self.ball = None;
-        self.confusable_words.clear();
-        self.stage_now = 2;
-        let table = costing.map(|c| c.table.as_ref());
-        let max_cost = costing.and_then(|c| c.max_cost);
-        let cands = candidates::structured_d2(word, alphabet, seen, table, max_cost);
-        if cands.is_empty() {
-            return true;
-        }
-        if costing.is_some() {
-            self.made += cands.len() as u64;
-        }
-        for c in &cands {
-            seen.insert(c.word.clone());
-        }
-        self.run_tier(cands.into_iter(), later_tiers)
     }
 
     /// Verifies uncosted edit-2 ball survivors in deterministic prior-first NFD order without enumerating `Tier2`.
@@ -687,7 +682,7 @@ impl<'a> Search<'a> {
             edits: 2,
             cost: 2 * cost_table::UNIT,
         });
-        self.run_tier_with_floors(candidates, false, true, remaining_floors.as_deref())
+        self.run_tier_with_floors(candidates, false, true, remaining_floors.as_deref(), None)
     }
 
     /// Lower-bound score for each unverified tail of prior-sorted edit-2 survivors, tightened only by `max_prior_bonus` (never `max_penalty`).
@@ -735,6 +730,9 @@ mod costed;
 
 #[path = "suggest_root_ngram.rs"]
 pub(crate) mod root_ngram;
+
+#[path = "suggest_split.rs"]
+mod split;
 
 /// A request's cost table, compiled, and its `maxCost` in [`cost_table::UNIT`]s.
 struct Costing {
@@ -897,10 +895,13 @@ fn search_language(
     }
     let mut seen: HashSet<String> = tier0.iter().map(|c| c.word.clone()).collect();
     seen.insert(word.nfd().collect());
-    if !search.run_tier(tier0.into_iter(), max_edits >= 1)
+    if !search.run_tier0(tier0.into_iter(), max_edits >= 1)
         || max_edits == 0
         || search.done_before(1, true)
     {
+        return group(search, status);
+    }
+    if !search.run_word_split(&word, case_eval, &mut seen, costing) {
         return group(search, status);
     }
     // Edit 1 is the guaranteed tier: its ball gets half the time left, so one that overruns leaves edit 1 to the per-candidate screen with the rest.

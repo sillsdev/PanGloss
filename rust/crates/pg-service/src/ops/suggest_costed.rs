@@ -216,6 +216,33 @@ fn ball_costed_edit2(
 }
 
 impl Search<'_> {
+    /// Verifies the O(L) structured d=2 fast-path without an edit-1 ball filter, recording emitted words in `seen`.
+    pub(super) fn run_structured_d2(
+        &mut self,
+        word: &str,
+        alphabet: &Alphabet,
+        seen: &mut HashSet<String>,
+        costing: Option<&Costing>,
+        later_tiers: bool,
+    ) -> bool {
+        self.ball = None;
+        self.confusable_words.clear();
+        self.stage_now = 2;
+        let table = costing.map(|c| c.table.as_ref());
+        let max_cost = costing.and_then(|c| c.max_cost);
+        let cands = candidates::structured_d2(word, alphabet, seen, table, max_cost);
+        if cands.is_empty() {
+            return true;
+        }
+        if costing.is_some() {
+            self.made += cands.len() as u64;
+        }
+        for c in &cands {
+            seen.insert(c.word.clone());
+        }
+        self.run_tier(cands.into_iter(), later_tiers)
+    }
+
     /// The costed tiers after tier 0: edit-1 verified first, then ball-direct or lazy best-first edit-2 inside the time left. Returns `seen_d2` when structured d=2 ran so follow-up fallback skips re-verifying edit-1 and structured d=2 words.
     pub(super) fn run_costed(
         &mut self,
@@ -529,7 +556,7 @@ impl Search<'_> {
         }
         ball.edit2.sort_by(cmp);
         self.made = base_made + ball.edit2.len() as u64;
-        self.run_tier_inner(ball.edit2.into_iter(), false, true);
+        self.run_tier_inner(ball.edit2.into_iter(), false, true, None);
     }
 
     fn verify_promoted(
@@ -569,7 +596,7 @@ impl Search<'_> {
         }
         // Verify promoted edit-1 words without stopping mid-list on `may_stop`, then sort before any truncation.
         self.settle = Some(0);
-        let ok = self.run_tier_inner(promoted.into_iter(), true, prescreened);
+        let ok = self.run_tier_inner(promoted.into_iter(), true, prescreened, None);
         self.settle = None;
         if !ok {
             if self.policy.stages_strictly_ordered {
@@ -646,10 +673,16 @@ impl Search<'_> {
         if tier2.stopped {
             self.note("cost_generation_stopped".to_string());
         }
-        self.pool_cut = if tier2.work_stopped {
+        let tier2_cut = if tier2.work_stopped {
             Some(StopReason::WorkLimit)
         } else {
             pool_cut_reason(tier2.capped, tier2.stopped, self.bounds.is_cancelled())
+        };
+        // Preserve an earlier Tier-0 cap unless edit-2 stopped for cancellation or deadline.
+        self.pool_cut = match (tier2_cut, self.pool_cut) {
+            (Some(StopReason::Cancelled), _) | (Some(StopReason::Deadline), _) => tier2_cut,
+            (Some(cut), None) => Some(cut),
+            (_, prev) => prev,
         };
     }
 
@@ -687,8 +720,9 @@ impl Search<'_> {
                     s.cost_units = score.cost_units;
                 }
             }
-            self.scorer.sort_costed_edit1(&mut tail);
         }
+        // Always sort before truncating because word splits precede run_costed at edit-1 distance.
+        self.scorer.sort_costed_edit1(&mut tail);
         if !self.policy.stages_strictly_ordered {
             self.found.extend(tail);
             return false;
