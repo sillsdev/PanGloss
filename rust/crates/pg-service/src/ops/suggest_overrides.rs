@@ -13,8 +13,7 @@ use crate::verdict::{judge_marked_with_case_eval, judge_with_case_eval_bounded, 
 use crate::{Source, StopReason};
 
 impl Search<'_> {
-    /// Looks up and applies a Tier-0 `misspelled -> intended` override for the raw or script-swapped word.
-    /// Returns `false` when the search is over.
+    /// Applies a Tier-0 `misspelled -> intended` override for the raw or script-swapped word, returning `false` when the search is over.
     pub(super) fn try_override_tier(
         &mut self,
         (nfd_word, word, swapped): (&str, &str, bool),
