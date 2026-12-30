@@ -795,7 +795,7 @@ fn resolve_by_rule_id(
     Ok(ResolvedMorphemeOwner::MorphologicalRule(mrid))
 }
 
-/// Returns the unique affix-process rule compiled from a dual-compiled clitic `MoStemMsa` entry, if one exists.
+/// Returns the unique clitic affix-process rule compiled from a dual-compiled clitic `MoStemMsa` entry, if one exists.
 fn unique_clitic_mrule(
     grammar: &Grammar,
     entry: pg_grammar::model::LexEntryId,
@@ -804,7 +804,9 @@ fn unique_clitic_mrule(
 ) -> Option<MRuleId> {
     let entry_def = grammar.entries.get(entry.0 as usize)?;
     let entry_info = grammar.morphemes.get(entry_def.morpheme.0 as usize)?;
-    if entry_info.source_msa_class != Some(FwClass::MoStemMsa) {
+    if entry_info.source_msa_class != Some(FwClass::MoStemMsa)
+        || entry_info.source_infl_type_guid.is_some()
+    {
         return None;
     }
     let rep = grammar.representative_msa(msa_guid);
@@ -816,6 +818,9 @@ fn unique_clitic_mrule(
             let MorphRuleDef::AffixProcess(def) = rule else {
                 return None;
             };
+            if !grammar.affix_rule_is_clitic(def) {
+                return None;
+            }
             let info = grammar.morphemes.get(def.morpheme.0 as usize)?;
             let owner_ok = info
                 .owner
@@ -823,7 +828,8 @@ fn unique_clitic_mrule(
                 .is_some_and(|owner| owner.entry_guid == entry_guid);
             (owner_ok
                 && info.source_msa_guid.as_deref() == Some(rep)
-                && info.source_msa_class == Some(FwClass::MoStemMsa))
+                && info.source_msa_class == Some(FwClass::MoStemMsa)
+                && info.source_infl_type_guid.is_none())
             .then_some(MRuleId(index as u32))
         });
     let first = matches.next()?;
@@ -848,10 +854,10 @@ pub fn resolve_others(
                 })
                 .collect::<std::collections::HashMap<_, _>>()
         });
-    let has_compounding_rules = grammar
+    let has_authored_compounding_rules = grammar
         .mrules
         .iter()
-        .any(|rule| matches!(rule, MorphRuleDef::Compounding(_)));
+        .any(|rule| matches!(rule, MorphRuleDef::Compounding(c) if c.source_guid.is_some()));
     let mut filter = AllomorphFilter::default();
     let mut others = Vec::with_capacity(request.morphemes.len());
     for (index, item) in request.morphemes.iter().enumerate() {
@@ -878,10 +884,10 @@ pub fn resolve_others(
                 }
             }
             .map_err(|error| map_identity_error(error, item))?;
-            // Promote dual-compiled clitic `MoStemMsa` entries to their affix-process rule when no compounding rule exists.
+            // Promote dual-compiled clitic `MoStemMsa` entries to their clitic rule when no authored compounding rule exists.
             match resolved {
                 ResolvedMorphemeOwner::LexicalEntry(entry)
-                    if item.form_guid.is_none() && !has_compounding_rules =>
+                    if item.form_guid.is_none() && !has_authored_compounding_rules =>
                 {
                     match unique_clitic_mrule(grammar, entry, &item.entry_guid, &item.msa_guid) {
                         Some(mrid) => ResolvedMorphemeOwner::MorphologicalRule(mrid),
