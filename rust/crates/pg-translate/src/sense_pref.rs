@@ -5,15 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::readings::TranslateMode;
 
-/// Caller-supplied hints that steer sense ranking during translation.
-///
-/// Precedence for candidate senses is:
-/// 1. `sense_guid` when it matches a glossed sense id (ASCII case-insensitive, trimmed).
-/// 2. `sense_scores` highest finite score, descending (`NaN` and infinities are ignored).
-/// 3. Original lexicon sense order (deterministic tie-breaker).
-///
-/// Human-approved `WfiGloss` entries remain ahead of sense-based readings when
-/// `include_wfi_glosses` is enabled on `translate_word_with_options`.
+/// Sense ranking hints (`sense_guid` override > finite `sense_scores` > lexicon order; `WfiGloss` stays ahead when enabled).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SensePreference {
     /// Explicit sense GUID/id override to rank first when it matches an entry's sense.
@@ -39,12 +31,17 @@ impl SensePreference {
         }
     }
 
-    /// Returns `true` when neither an override nor any scores are provided.
+    /// Returns `true` when neither a non-blank override nor any finite non-blank score is set.
     pub fn is_empty(&self) -> bool {
-        self.sense_guid
+        let has_override = self
+            .sense_guid
             .as_deref()
-            .is_none_or(|g| g.trim().is_empty())
-            && self.sense_scores.is_empty()
+            .is_some_and(|g| !g.trim().is_empty());
+        let has_score = self
+            .sense_scores
+            .iter()
+            .any(|(k, v)| !k.trim().is_empty() && v.is_finite());
+        !has_override && !has_score
     }
 }
 
@@ -111,16 +108,29 @@ impl CompiledSensePref {
             .map(str::to_ascii_lowercase);
         let mut exact_scores = BTreeMap::new();
         let mut folded_scores = BTreeMap::new();
+        // Pass 1 inserts untrimmed keys so whitespace-padded keys never overwrite them on collision.
         for (key, &raw_score) in &pref.sense_scores {
-            let trimmed = key.trim();
-            if trimmed.is_empty() {
+            if key.is_empty() || key.trim() != key {
                 continue;
             }
             let Some(score) = SenseScore::new(raw_score) else {
                 continue;
             };
-            exact_scores.insert(trimmed.to_string(), score);
-            // Keep the first finite score in BTreeMap order on case-folded collisions for determinism.
+            exact_scores.insert(key.clone(), score);
+            folded_scores
+                .entry(key.to_ascii_lowercase())
+                .or_insert(score);
+        }
+        // Pass 2 fills in trimmed keys only where no untrimmed key already matched.
+        for (key, &raw_score) in &pref.sense_scores {
+            let trimmed = key.trim();
+            if trimmed.is_empty() || trimmed == key {
+                continue;
+            }
+            let Some(score) = SenseScore::new(raw_score) else {
+                continue;
+            };
+            exact_scores.entry(trimmed.to_string()).or_insert(score);
             folded_scores
                 .entry(trimmed.to_ascii_lowercase())
                 .or_insert(score);

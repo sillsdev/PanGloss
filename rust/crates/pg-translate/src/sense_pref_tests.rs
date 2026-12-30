@@ -100,7 +100,14 @@ fn default_options_match_legacy_entry_points() {
     );
     assert!(SensePreference::default().is_empty());
     assert!(SensePreference::with_sense_guid("   ").is_empty());
+    assert!(SensePreference::with_sense_scores([
+        ("   ".to_string(), 1.0),
+        ("s1".to_string(), f64::NAN),
+        ("s2".to_string(), f64::INFINITY),
+    ])
+    .is_empty());
     assert!(!SensePreference::with_sense_guid("abc").is_empty());
+    assert!(!SensePreference::with_sense_scores([("s1".to_string(), 0.0)]).is_empty());
 }
 
 #[test]
@@ -226,6 +233,44 @@ fn sense_scores_exact_key_beats_case_folded_unless_non_finite() {
     };
     let out = translate_with_options(&lexicon, &analyses, &opts);
     assert_eq!(texts(&out), ["finance", "riverbank", "slope"]);
+}
+
+#[test]
+fn untrimmed_keys_beat_whitespace_padded_collisions() {
+    let lexicon = bank_lexicon();
+    let analyses = vec![vec![stem("bank", 0)]];
+
+    // Exact untrimmed "sense2" (0.1) beats trailing-space "sense2 " (10.0) so sense3 (1.0) wins.
+    let exact_collision = BTreeMap::from([
+        ("550e8400-e29b-41d4-a716-446655440002".to_string(), 0.1),
+        ("550e8400-e29b-41d4-a716-446655440002 ".to_string(), 10.0),
+        ("550e8400-e29b-41d4-a716-446655440003".to_string(), 1.0),
+    ]);
+    let opts = TranslateOptions {
+        sense_preference: SensePreference::with_sense_scores(exact_collision),
+        ..Default::default()
+    };
+    let out = translate_with_options(&lexicon, &analyses, &opts);
+    assert_eq!(texts(&out), ["slope", "finance", "riverbank"]);
+
+    // Untrimmed lowercase key beats whitespace-padded uppercase key on a mixed-case sense id lookup.
+    let mixed_lexicon = Lexicon::new(vec![multi_sense_entry(
+        "item",
+        &[("Abc-1", "first"), ("Def-2", "second")],
+        &[],
+        Some(HeadKind::Noun),
+    )]);
+    let folded_collision = BTreeMap::from([
+        ("  ABC-1".to_string(), 99.0),
+        ("abc-1".to_string(), 0.1),
+        ("Def-2".to_string(), 1.0),
+    ]);
+    let opts = TranslateOptions {
+        sense_preference: SensePreference::with_sense_scores(folded_collision),
+        ..Default::default()
+    };
+    let out = translate_with_options(&mixed_lexicon, &[vec![stem("item", 0)]], &opts);
+    assert_eq!(texts(&out), ["second", "first"]);
 }
 
 #[test]

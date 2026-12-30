@@ -223,11 +223,7 @@ pub fn translate_word(
     translate_word_with_options(lexicon, word, analyses, &options, include_wfi_glosses)
 }
 
-/// Readings of one surface word with explicit options and optional `WfiGloss` merging.
-///
-/// Human-approved `WfiGloss` readings remain ahead of sense-based readings when
-/// `include_wfi_glosses` is `true`; pass `false` to let `options.sense_preference` rank bare
-/// readings first.
+/// Readings of one surface word with sense preferences; `WfiGloss` stays first when `include_wfi_glosses` is `true`.
 pub fn translate_word_with_options(
     lexicon: &Lexicon,
     word: &str,
