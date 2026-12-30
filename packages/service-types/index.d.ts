@@ -2527,6 +2527,18 @@ export type StemsReason = "already_parses";
  */
 export type StemsStatus = "choices" | "none" | "accepted";
 /**
+ * Value half of a resolved morphosyntactic feature on a stem MSA.
+ */
+export type LexiconEntryFeatureValue =
+  | {
+      kind: "closed";
+      value: LexiconEntryNamedRef;
+    }
+  | {
+      kind: "complex";
+      values: LexiconEntryFeature[];
+    };
+/**
  * Morphosyntactic analysis subclass kind.
  */
 export type LexiconEntryMsaKind = "stem" | "inflectional" | "derivational" | "affix";
@@ -5499,11 +5511,28 @@ export interface LexiconEntryMarkers {
  * One MSA of a returned entry.
  */
 export interface LexiconEntryMsa {
+  features?: LexiconEntryFeature[];
   fromPartOfSpeech?: string | null;
   id: string;
+  inflectionClass?: LexiconEntryNamedRef | null;
   kind: LexiconEntryMsaKind;
   partOfSpeech?: string | null;
   toPartOfSpeech?: string | null;
+}
+/**
+ * One resolved morphosyntactic feature assignment on a stem MSA.
+ */
+export interface LexiconEntryFeature {
+  feature: LexiconEntryNamedRef;
+  value: LexiconEntryFeatureValue;
+}
+/**
+ * Named reference with optional display name and abbreviation.
+ */
+export interface LexiconEntryNamedRef {
+  abbreviation?: string | null;
+  id: string;
+  name?: string | null;
 }
 /**
  * One sense of a returned entry.

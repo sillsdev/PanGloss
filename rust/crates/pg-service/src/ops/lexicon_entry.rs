@@ -4,10 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use pg_grammar::catalog::{
-    label_for_morph_type, markers_for_morph_type, CatalogEntry, CatalogMsaKind, CatalogPos,
+    label_for_morph_type, markers_for_morph_type, CatalogEntry, CatalogLabel, CatalogLexicon,
+    CatalogMsaKind, CatalogPos,
 };
 use pg_grammar::model::{Grammar, MorphRuleDef, MorphemeId};
-use pg_snapshot::MorphType;
+use pg_snapshot::{FeatureStructure, FeatureValueKind, MorphType};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
@@ -168,6 +169,36 @@ impl From<CatalogMsaKind> for LexiconEntryMsaKind {
     }
 }
 
+/// Named reference with optional display name and abbreviation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LexiconEntryNamedRef {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abbreviation: Option<String>,
+}
+
+/// Value half of a resolved morphosyntactic feature on a stem MSA.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum LexiconEntryFeatureValue {
+    Closed { value: LexiconEntryNamedRef },
+    Complex { values: Vec<LexiconEntryFeature> },
+}
+
+/// One resolved morphosyntactic feature assignment on a stem MSA.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LexiconEntryFeature {
+    pub feature: LexiconEntryNamedRef,
+    pub value: LexiconEntryFeatureValue,
+}
+
 /// One MSA of a returned entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -181,6 +212,10 @@ pub struct LexiconEntryMsa {
     pub from_part_of_speech: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_part_of_speech: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inflection_class: Option<LexiconEntryNamedRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<LexiconEntryFeature>,
 }
 
 /// One resolved lexicon entry.
@@ -266,11 +301,47 @@ fn filter_ws(map: &BTreeMap<String, String>, gloss_ws: Option<&str>) -> BTreeMap
         .collect()
 }
 
+fn named_ref(id: &str, labels: &BTreeMap<String, CatalogLabel>) -> LexiconEntryNamedRef {
+    let label = labels.get(id);
+    LexiconEntryNamedRef {
+        id: id.to_string(),
+        name: label
+            .map(|l| l.name.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        abbreviation: label
+            .map(|l| l.abbr.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+    }
+}
+
+fn resolve_feature_structure(
+    fs: &FeatureStructure,
+    catalog: &CatalogLexicon,
+) -> Vec<LexiconEntryFeature> {
+    fs.values
+        .iter()
+        .map(|fv| LexiconEntryFeature {
+            feature: named_ref(&fv.feature, &catalog.feature_defs),
+            value: match &fv.value {
+                FeatureValueKind::Closed { value } => LexiconEntryFeatureValue::Closed {
+                    value: named_ref(value, &catalog.feature_values),
+                },
+                FeatureValueKind::Complex { value } => LexiconEntryFeatureValue::Complex {
+                    values: resolve_feature_structure(value, catalog),
+                },
+            },
+        })
+        .collect()
+}
+
 fn item_from_catalog(
     entry_id: &str,
     entry: &CatalogEntry,
-    pos_map: &BTreeMap<String, CatalogPos>,
+    catalog: &CatalogLexicon,
 ) -> LexiconEntryItem {
+    let pos_map = &catalog.parts_of_speech;
     let citation_form = (!entry.citation_form.is_empty()).then(|| entry.citation_form.clone());
     let lexeme_form = entry.lexeme_form.clone();
     let headword = citation_form.clone().unwrap_or_else(|| lexeme_form.clone());
@@ -327,6 +398,15 @@ fn item_from_catalog(
             part_of_speech: m.part_of_speech.clone(),
             from_part_of_speech: m.from_part_of_speech.clone(),
             to_part_of_speech: m.to_part_of_speech.clone(),
+            inflection_class: m
+                .inflection_class
+                .as_deref()
+                .map(|id| named_ref(id, &catalog.inflection_classes)),
+            features: m
+                .feature_set
+                .and_then(|idx| catalog.feature_sets.get(idx as usize))
+                .map(|fs| resolve_feature_structure(fs, catalog))
+                .unwrap_or_default(),
         })
         .collect();
     LexiconEntryItem {
@@ -357,7 +437,7 @@ fn build_from_catalog(grammar: &Grammar) -> Option<LexiconEntryIndex> {
         for msa in &entry.msas {
             msas.entry(msa.id.to_ascii_lowercase()).or_insert(idx);
         }
-        items.push(item_from_catalog(entry_id, entry, &catalog.parts_of_speech));
+        items.push(item_from_catalog(entry_id, entry, catalog));
     }
     Some(LexiconEntryIndex {
         entries,
@@ -468,6 +548,8 @@ fn build_from_grammar(grammar: &Grammar) -> LexiconEntryIndex {
                 part_of_speech: None,
                 from_part_of_speech: None,
                 to_part_of_speech: None,
+                inflection_class: None,
+                features: Vec::new(),
             })
             .collect();
         let entry_senses: Vec<LexiconEntrySense> = info
@@ -586,6 +668,8 @@ fn build_from_grammar(grammar: &Grammar) -> LexiconEntryIndex {
                 part_of_speech: None,
                 from_part_of_speech: None,
                 to_part_of_speech: None,
+                inflection_class: None,
+                features: Vec::new(),
             })
             .collect();
         let entry_senses: Vec<LexiconEntrySense> = info

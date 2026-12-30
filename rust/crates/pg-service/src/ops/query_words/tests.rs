@@ -194,6 +194,8 @@ fn build_synthetic_multi_msa_grammar() -> Grammar {
                 from_part_of_speech: None,
                 to_part_of_speech: None,
                 sem_ops: None,
+                inflection_class: None,
+                feature_set: None,
             }],
             complex_form_links: Vec::new(),
             is_abstract: false,
@@ -220,6 +222,8 @@ fn build_synthetic_multi_msa_grammar() -> Grammar {
                 from_part_of_speech: None,
                 to_part_of_speech: None,
                 sem_ops: None,
+                inflection_class: None,
+                feature_set: None,
             }],
             complex_form_links: Vec::new(),
             is_abstract: false,
@@ -243,6 +247,10 @@ fn build_synthetic_multi_msa_grammar() -> Grammar {
         ir_schema_version: None,
         sem_compile_warnings: vec![],
         wfi_glosses: BTreeMap::new(),
+        inflection_classes: BTreeMap::new(),
+        feature_defs: BTreeMap::new(),
+        feature_values: BTreeMap::new(),
+        feature_sets: vec![],
     });
     g
 }
@@ -1025,6 +1033,8 @@ fn homophone_grammar() -> Grammar {
                     from_part_of_speech: None,
                     to_part_of_speech: None,
                     sem_ops: None,
+                    inflection_class: None,
+                    feature_set: None,
                 }],
                 complex_form_links: Vec::new(),
                 is_abstract: false,
@@ -1058,6 +1068,10 @@ fn homophone_grammar() -> Grammar {
         ir_schema_version: None,
         sem_compile_warnings: vec![],
         wfi_glosses: BTreeMap::new(),
+        inflection_classes: BTreeMap::new(),
+        feature_defs: BTreeMap::new(),
+        feature_values: BTreeMap::new(),
+        feature_sets: vec![],
     });
     g
 }

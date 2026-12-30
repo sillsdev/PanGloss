@@ -277,7 +277,7 @@ fn authored_morph_keeps_lexeme_headword_when_citation_is_absent() {
     let msa_id = entry.msas[0].guid().to_string();
     let snapshot = super::TraceSnapshot::from(snapshot);
     let morph = super::rich_morph(
-        &super::RichCtx::new(Some(&snapshot)),
+        &super::RichCtx::new(Some(&snapshot), None),
         &pg_parse::ParseMorph {
             form: Some(form_id.clone()),
             msa: Some(msa_id),
@@ -875,7 +875,7 @@ fn render_indexes_resolve_the_first_linear_match() {
         .join("../pg-fwdata/tests/data/fixture.fwdata");
     let (snapshot, _) = pg_fwdata::import_file(&path).unwrap();
     let snapshot = super::TraceSnapshot::from(snapshot);
-    let ctx = super::RichCtx::new(Some(&snapshot));
+    let ctx = super::RichCtx::new(Some(&snapshot), None);
     let entries = &snapshot.entries;
     let mut checked = 0;
     for allomorph in entries.iter().flat_map(|entry| &entry.allomorphs) {
@@ -948,7 +948,7 @@ fn render_indexes_keep_first_match_on_duplicates() {
     snapshot.lexicon.entries = vec![first, second, empty];
 
     let snapshot = super::TraceSnapshot::from(snapshot);
-    let ctx = super::RichCtx::new(Some(&snapshot));
+    let ctx = super::RichCtx::new(Some(&snapshot), None);
     let entries = &snapshot.entries;
     for allomorph in entries.iter().flat_map(|e| &e.allomorphs) {
         let (entry, found) = entries
@@ -1031,7 +1031,7 @@ fn single_slot_msa_falls_back_to_sole_slot_without_assignment() {
     let msa_id = affix.msas[0].guid().to_string();
     let trace_snapshot = super::TraceSnapshot::from(snapshot);
     let morph = super::rich_morph(
-        &super::RichCtx::new(Some(&trace_snapshot)),
+        &super::RichCtx::new(Some(&trace_snapshot), None),
         &pg_parse::ParseMorph {
             form: Some(form_id),
             msa: Some(msa_id),
@@ -1058,7 +1058,7 @@ fn multi_slot_msa_without_assignment_reports_null_slot_and_keeps_all_slots() {
     let msa_id = affix.msas[0].guid().to_string();
     let trace_snapshot = super::TraceSnapshot::from(snapshot);
     let morph = super::rich_morph(
-        &super::RichCtx::new(Some(&trace_snapshot)),
+        &super::RichCtx::new(Some(&trace_snapshot), None),
         &pg_parse::ParseMorph {
             form: Some(form_id),
             msa: Some(msa_id),

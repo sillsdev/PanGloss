@@ -1107,6 +1107,8 @@ mod tests {
                         from_part_of_speech: None,
                         to_part_of_speech: None,
                         sem_ops: None,
+                        inflection_class: None,
+                        feature_set: None,
                     }],
                     complex_form_links: Vec::new(),
                     is_abstract: false,
@@ -1124,6 +1126,10 @@ mod tests {
             ir_schema_version: None,
             sem_compile_warnings: vec![],
             wfi_glosses: BTreeMap::new(),
+            inflection_classes: BTreeMap::new(),
+            feature_defs: BTreeMap::new(),
+            feature_values: BTreeMap::new(),
+            feature_sets: vec![],
         });
 
         let encoded = encode_runtime_payload(&grammar).unwrap();

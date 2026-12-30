@@ -551,6 +551,8 @@ mod tests {
             from_part_of_speech: None,
             to_part_of_speech: None,
             sem_ops: None,
+            inflection_class: None,
+            feature_set: None,
         });
         let translator = Translator::of(&grammar).expect("the catalog kept links");
         assert_eq!(
