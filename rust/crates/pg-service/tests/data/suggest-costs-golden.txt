@@ -158,22 +158,22 @@ diacritic fim plain +counts: fom:edit:1@1.057971
 diacritic fim max1 +counts: fom:edit:1@1.057971
 diacritic fim top3 +counts: fom:edit:1@1.057971
 diacritic fim table +counts: fom:edit:1@0.557971
-diacritic vomm plain: 
-diacritic vomm plain +words: Vom:edit:1@0.0 vemm:edit:1@0.0
+diacritic vomm plain: fom:edit:2@103.0 vem:edit:2@103.0
+diacritic vomm plain +words: Vom:edit:1@0.0 vemm:edit:1@0.0 fom:edit:2@103.0 vem:edit:2@103.0
 diacritic vomm max1: 
 diacritic vomm max1 +words: Vom:edit:1@0.0 vemm:edit:1@0.0
-diacritic vomm top3: 
-diacritic vomm top3 +words: Vom:edit:1@0.0 vemm:edit:1@0.0
-diacritic vomm table: 
-diacritic vomm table +words: Vom:edit:1@0.0 vemm:edit:1@0.0
-diacritic vomm table-top4: 
-diacritic vomm table-top4 +words: Vom:edit:1@0.0 vemm:edit:1@0.0
+diacritic vomm top3: fom:edit:2@103.0 vem:edit:2@103.0
+diacritic vomm top3 +words: Vom:edit:1@0.0 vemm:edit:1@0.0 fom:edit:2@103.0
+diacritic vomm table: fom:edit:2@103.0 vem:edit:2@103.0
+diacritic vomm table +words: Vom:edit:1@0.0 vemm:edit:1@0.0 fom:edit:2@103.0 vem:edit:2@103.0
+diacritic vomm table-top4: fom:edit:2@103.0 vem:edit:2@103.0
+diacritic vomm table-top4 +words: Vom:edit:1@0.0 vemm:edit:1@0.0 fom:edit:2@103.0 vem:edit:2@103.0
 diacritic vomm table-maxcost: 
 diacritic vomm table-maxcost +words: Vom:edit:1@0.0 vemm:edit:1@0.0
-diacritic vomm plain +counts: 
+diacritic vomm plain +counts: vem:edit:2@103.037789 fom:edit:2@103.057971
 diacritic vomm max1 +counts: 
-diacritic vomm top3 +counts: 
-diacritic vomm table +counts: 
+diacritic vomm top3 +counts: vem:edit:2@103.037789 fom:edit:2@103.057971
+diacritic vomm table +counts: vem:edit:2@103.037789 fom:edit:2@103.057971
 diacritic zxd plain: zod:edit:1@1.0
 diacritic zxd plain +words: zod:edit:1@1.0
 diacritic zxd max1: zod:edit:1@1.0
@@ -270,19 +270,19 @@ wrong-script ta plain +counts: tay:edit:1@1.059581
 wrong-script ta max1 +counts: tay:edit:1@1.059581
 wrong-script ta top3 +counts: tay:edit:1@1.059581
 wrong-script ta table +counts: tay:edit:1@0.559581
-wrong-script t plain: 
-wrong-script t plain +words: 
+wrong-script t plain: tay:edit:2@103.0
+wrong-script t plain +words: tay:edit:2@103.0
 wrong-script t max1: 
 wrong-script t max1 +words: 
-wrong-script t top3: 
-wrong-script t top3 +words: 
-wrong-script t table: 
-wrong-script t table +words: 
-wrong-script t table-top4: 
-wrong-script t table-top4 +words: 
+wrong-script t top3: tay:edit:2@103.0
+wrong-script t top3 +words: tay:edit:2@103.0
+wrong-script t table: tay:edit:2@103.0
+wrong-script t table +words: tay:edit:2@103.0
+wrong-script t table-top4: tay:edit:2@103.0
+wrong-script t table-top4 +words: tay:edit:2@103.0
 wrong-script t table-maxcost: 
 wrong-script t table-maxcost +words: 
-wrong-script t plain +counts: 
+wrong-script t plain +counts: tay:edit:2@103.059581
 wrong-script t max1 +counts: 
-wrong-script t top3 +counts: 
-wrong-script t table +counts: 
+wrong-script t top3 +counts: tay:edit:2@103.059581
+wrong-script t table +counts: tay:edit:2@103.059581
