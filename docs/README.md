@@ -57,7 +57,8 @@ Index of PanGloss documentation, organized by reader. For machine-readable CLI a
 
 ## Research & benchmarks
 
-- [**Benchmark matrix**](benchmark-matrix.md) and [`benchmarks/`](benchmarks/) — corpus wall-clock timings vs SIL.Machine HermitCrab.
+- [**Parser benchmarks**](benchmarks/README.md) — auto-updated headline wall-clock timings vs. C# HermitCrab (`SIL.Machine`), plus earlier reports in [`benchmarks/`](benchmarks/).
+- [**Speller vs. Hunspell**](benchmarks/speller-vs-hunspell.md) — v0.58.0 6-grammar coverage, suggestion Top-1, false-accept rate, and caveats.
 - [**FST research index**](research/README.md) and [**technique index**](research/technique-index.md) — FST construction research and gotchas.
 - [**FST plans (`fst-plan/`)**](fst-plan/) and [**history (`history/`)**](history/) — FST strategy notes and port history.
 - [**PanGloss Publications**](https://github.com/sillsdev/PanGloss-Publications) — monograph, optimization paper and talk, and [**PanGloss in Brief**](https://github.com/sillsdev/PanGloss-Publications/tree/main/pitch) ([13-page overview PDF](https://github.com/sillsdev/PanGloss-Publications/blob/main/pitch/dist/PanGloss-in-Brief.pdf), [short script](https://github.com/sillsdev/PanGloss-Publications/blob/main/pitch/pitch-short.md)).

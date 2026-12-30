@@ -90,7 +90,7 @@ To replace the baseline after a new Machine run: `pwsh tools/bench/export-baseli
 pwsh tools/bench/update-numbers.ps1 -Results tools/bench/results/<date>
 ```
 
-`-Results` is a committed folder with each run's `results.csv` in a subfolder and a `headline.json` manifest: the date, harness tag, machine, limits, the caveat notes, `erroredNote` (the sentence after "Words that C# did not finish"), `notes` (the "What to keep in mind" text), `words` (each list's length), optional per-column `grammars` and `words`, optional `names` (grammar to display name), and for each Machine version (column) which run folder supplies each grammar. The script reads the manifest and the CSVs, decides every speed figure in `claim.ps1` (`Get-SpeedFigure`, from the parse-only rows: processor time spent parsing, one table per Machine version), and rewrites the block between the `bench:begin` and `bench:end` marker comments in the root `README.md` (in this file, a pointer to it), plus `headline.md` and `headline-data.json` in the folder and `-PitchData` when passed (the pitch deck's `pitch/bench-data.json` now lives in [PanGloss Publications](https://github.com/sillsdev/PanGloss-Publications/tree/main/pitch)). `-Check` fails instead of writing when anything is stale. A grammar without a valid pair, such as one from a run older than the parse-only row, prints "no claim" and the reason; rows where Machine errored on words or other load rose are marked.
+`-Results` is a committed folder with each run's `results.csv` in a subfolder and a `headline.json` manifest: the date, harness tag, machine, limits, the caveat notes, `erroredNote` (the sentence after "Words that C# did not finish"), `notes` (the "What to keep in mind" text), `words` (each list's length), optional per-column `grammars` and `words`, optional `names` (grammar to display name), and for each Machine version (column) which run folder supplies each grammar. The script reads the manifest and the CSVs, decides every speed figure in `claim.ps1` (`Get-SpeedFigure`, from the parse-only rows: processor time spent parsing, one table per Machine version), and rewrites the block between the `bench:begin` and `bench:end` marker comments in [`docs/benchmarks/README.md`](../../docs/benchmarks/README.md) (in this file, a pointer to it), plus `headline.md` and `headline-data.json` in the folder and `-PitchData` when passed (the pitch deck's `pitch/bench-data.json` now lives in [PanGloss Publications](https://github.com/sillsdev/PanGloss-Publications/tree/main/pitch)). `-Check` fails instead of writing when anything is stale. A grammar without a valid pair, such as one from a run older than the parse-only row, prints "no claim" and the reason; rows where Machine errored on words or other load rose are marked.
 
 To add a run: copy its `results.csv` into a new subfolder, point `headline.json` at it, run the script, commit.
 
@@ -99,7 +99,7 @@ To refresh only the PanGloss side (a new PanGloss release against the stored Mac
 ### Current numbers
 
 <!-- bench:begin -->
-The current figures are in the main [README](../../README.md#performance), and their data in [`results/2026-12-28`](results/2026-12-28).
+The current figures are in [`docs/benchmarks/README.md`](../../docs/benchmarks/README.md#current-results), and their data in [`results/2026-12-28`](results/2026-12-28).
 <!-- bench:end -->
 
 A published table states the machine (CPU, cores, RAM, OS; `results.md` prints it), both versions, the limit and cap, and whether any row was contested.
