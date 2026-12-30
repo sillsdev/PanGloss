@@ -1,1 +1,0 @@
-- `pg-service`: add `O(L)` space-joined word-split candidates (`u + " " + v`) for run-together words of 4+ base+mark clusters, cap Tier-0 diacritic tail-fill after the first chunk when `1 <= found < max` while reporting `complete: false` (`work_limit`, `diacritic_variants_capped`), and keep phonetic tiers 5/15 cleanly reserved (#2000)

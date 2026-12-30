@@ -1,1 +1,0 @@
-- Added `SensePreference`, `TranslateOptions`, `translate_with_options`, and `translate_word_with_options` to `pg-translate` so callers can pass an optional ASCII case-insensitive `sense_guid` override or finite per-sense `sense_scores` map for contextual sense ranking while keeping default behavior unchanged (#1990).

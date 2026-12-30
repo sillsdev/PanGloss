@@ -1,1 +1,0 @@
-- Leave `lexicon.entries[].citationForm` out of `Snapshot::grammar_digest()` when `morphology.parserParameters.strata` is absent or blank (keeping it when `Strata` is set), and bump `GRAMMAR_DIGEST_SEMANTICS` to `snapshot-grammar-sha256-v2` so citation-form edits no longer invalidate grammar digests for default-strata projects (#2019).
