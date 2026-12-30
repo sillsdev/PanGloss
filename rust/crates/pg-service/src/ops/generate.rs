@@ -618,13 +618,14 @@ pub(crate) fn run_slot(
 ) -> Result<GenerateAnswer, ErrorBody> {
     let morpher = session.grammar_morpher_of(slot_idx);
     // Supplied-root synthesis never reads the parse overlay, so reusing the grammar morpher avoids overlay build/lock and revision skew.
-    answer_with_lexicon(
+    answer_with_rules(
         session.grammar_of(slot_idx),
         morpher,
         &|| {
             let snapshot = session.lexicon_of(slot_idx).ok()?.snapshot();
             Some((std::sync::Arc::clone(morpher), snapshot))
         },
+        Some(&|| session.rule_identities_of(slot_idx)),
         request,
         None,
         bounds,
@@ -673,6 +674,27 @@ pub fn answer_with_lexicon(
     default_attested: Option<&AttestedSet>,
     bounds: &Bounds,
 ) -> Result<GenerateAnswer, ErrorBody> {
+    answer_with_rules(
+        grammar,
+        morpher,
+        supplied,
+        None,
+        request,
+        default_attested,
+        bounds,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn answer_with_rules<'a>(
+    grammar: &Grammar,
+    morpher: &Morpher,
+    supplied: &dyn Fn() -> SuppliedView,
+    rule_identities: Option<&dyn Fn() -> &'a crate::grammar_runtime::RuleIdentities>,
+    request: &GenerateRequest,
+    default_attested: Option<&AttestedSet>,
+    bounds: &Bounds,
+) -> Result<GenerateAnswer, ErrorBody> {
     refuse_analysis(request)?;
     let options = request.options(default_attested, bounds)?;
     let document = request
@@ -681,6 +703,12 @@ pub fn answer_with_lexicon(
         .ok_or_else(|| bad("\"request\" is required"))?;
     let bytes = serde_json::to_vec(document).map_err(|e| bad(e.to_string()))?;
     let validated = request::parse_request_json(&bytes).map_err(request_error)?;
+    let cached_rules = validated
+        .morphemes
+        .iter()
+        .any(|m| m.rule_id.is_some())
+        .then(|| rule_identities.map(|get| get()))
+        .flatten();
     if request::is_supplied_entry_id(&validated.root.entry_guid) {
         let Some((supplied_morpher, lexicon)) = supplied() else {
             return Err(bad(format!(
@@ -689,13 +717,21 @@ pub fn answer_with_lexicon(
             ))
             .with_field("reason", "supplied_root_unavailable"));
         };
-        return answer_supplied(grammar, &supplied_morpher, &lexicon, &validated, &options);
+        return answer_supplied(
+            grammar,
+            &supplied_morpher,
+            &lexicon,
+            &validated,
+            cached_rules,
+            &options,
+        );
     }
     let request::ResolvedRequest {
         root,
         others,
         filter,
-    } = request::resolve_request(grammar, &validated).map_err(request_error)?;
+    } = request::resolve_request_cached(grammar, &validated, cached_rules)
+        .map_err(request_error)?;
     let limits = TracedGenerateLimits {
         work_limit: options.max_work,
         timeout: options.timeout.or(morpher.word_timeout()),
@@ -723,6 +759,7 @@ fn answer_supplied(
     morpher: &Morpher,
     lexicon: &pg_lexicon::LexiconSnapshot,
     validated: &request::ValidatedGenerateRequest,
+    cached_rules: Option<&crate::grammar_runtime::RuleIdentities>,
     options: &Options,
 ) -> Result<GenerateAnswer, ErrorBody> {
     let id = &validated.root.entry_guid;
@@ -733,7 +770,8 @@ fn answer_supplied(
         ))
         .with_field("reason", "unknown_supplied_root"));
     }
-    let others = request::resolve_others(grammar, validated).map_err(request_error)?;
+    let others =
+        request::resolve_others_cached(grammar, validated, cached_rules).map_err(request_error)?;
     let mut merged = TracedGenerateOutcome {
         seeds: Vec::new(),
         stop_reason: None,

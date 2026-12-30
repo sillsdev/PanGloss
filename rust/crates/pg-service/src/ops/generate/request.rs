@@ -3,8 +3,8 @@
 use std::fs::File;
 use std::io::Read;
 
+use crate::grammar_runtime::RuleIdentities;
 use pg_grammar::model::{AllomorphId, Grammar, MRuleId, MorphRuleDef};
-use pg_grammar::trace_identity::TraceRuleIdentities;
 use pg_parse::morpher::{AllomorphFilter, GenMorpheme};
 use pg_parse::source_identity::{
     resolve_authored_morpheme, resolve_fw_entry_msa, ResolvedMorphemeOwner, SourceIdentityError,
@@ -661,6 +661,14 @@ pub fn resolve_request(
     grammar: &Grammar,
     request: &ValidatedGenerateRequest,
 ) -> Result<ResolvedRequest, GenerateRequestError> {
+    resolve_request_cached(grammar, request, None)
+}
+
+pub(crate) fn resolve_request_cached(
+    grammar: &Grammar,
+    request: &ValidatedGenerateRequest,
+    rule_identities: Option<&RuleIdentities>,
+) -> Result<ResolvedRequest, GenerateRequestError> {
     if is_supplied_entry_id(&request.root.entry_guid) {
         return Err(GenerateRequestError::SuppliedRootUnavailable {
             path: "root.entryGuid".into(),
@@ -708,7 +716,7 @@ pub fn resolve_request(
     let ResolvedOthers {
         others,
         filter: others_filter,
-    } = resolve_others(grammar, request)?;
+    } = resolve_others_cached(grammar, request, rule_identities)?;
     filter.others = others_filter.others;
     Ok(ResolvedRequest {
         root,
@@ -836,28 +844,59 @@ fn unique_clitic_mrule(
     matches.next().is_none().then_some(first)
 }
 
+/// Returns whether `entry` can satisfy any authored compounding rule's non-head syntactic and MPR gates.
+fn entry_matches_authored_compounding(
+    grammar: &Grammar,
+    entry: pg_grammar::model::LexEntryId,
+) -> bool {
+    let Some(entry_def) = grammar.entries.get(entry.0 as usize) else {
+        return false;
+    };
+    let entry_syn = grammar.fs_interner.get(entry_def.syn_fs);
+    grammar.mrules.iter().any(|rule| {
+        let MorphRuleDef::Compounding(c) = rule else {
+            return false;
+        };
+        if c.source_guid.is_none() {
+            return false;
+        }
+        // Derived or inflected non-heads can change features or MPRs before compounding.
+        if c.inflect_before_compounding || c.derive_before_compounding {
+            return true;
+        }
+        pg_featstruct::is_unifiable(
+            entry_syn,
+            grammar.fs_interner.get(c.non_head_required_syn_fs),
+        ) && c
+            .non_head_prod_restrictions_mpr
+            .compound_match(&entry_def.mpr)
+    })
+}
+
 /// The compiled owners of the request's morphemes after the root; the root, grammar entry or supplied, is resolved apart.
 pub fn resolve_others(
     grammar: &Grammar,
     request: &ValidatedGenerateRequest,
 ) -> Result<ResolvedOthers, GenerateRequestError> {
-    let rule_by_key = request
-        .morphemes
-        .iter()
-        .any(|m| m.rule_id.is_some())
-        .then(|| {
-            let identities = TraceRuleIdentities::build(grammar);
-            (0..grammar.mrules.len())
-                .map(|i| {
-                    let mrid = MRuleId(i as u32);
-                    (identities.morph_rule(mrid).key.clone(), mrid)
-                })
-                .collect::<std::collections::HashMap<_, _>>()
-        });
-    let has_authored_compounding_rules = grammar
-        .mrules
-        .iter()
-        .any(|rule| matches!(rule, MorphRuleDef::Compounding(c) if c.source_guid.is_some()));
+    resolve_others_cached(grammar, request, None)
+}
+
+pub(crate) fn resolve_others_cached(
+    grammar: &Grammar,
+    request: &ValidatedGenerateRequest,
+    rule_identities: Option<&RuleIdentities>,
+) -> Result<ResolvedOthers, GenerateRequestError> {
+    let owned_rules;
+    let rule_by_key = if request.morphemes.iter().any(|m| m.rule_id.is_some()) {
+        if let Some(cached) = rule_identities {
+            Some(&cached.key_to_rule)
+        } else {
+            owned_rules = RuleIdentities::build(grammar);
+            Some(&owned_rules.key_to_rule)
+        }
+    } else {
+        None
+    };
     let mut filter = AllomorphFilter::default();
     let mut others = Vec::with_capacity(request.morphemes.len());
     for (index, item) in request.morphemes.iter().enumerate() {
@@ -865,9 +904,7 @@ pub fn resolve_others(
         let owner = if let Some(rule_id) = item.rule_id.as_deref() {
             resolve_by_rule_id(
                 grammar,
-                rule_by_key
-                    .as_ref()
-                    .expect("built when any item has rule_id"),
+                rule_by_key.expect("built when any item has rule_id"),
                 &item_path,
                 item,
                 rule_id,
@@ -884,14 +921,14 @@ pub fn resolve_others(
                 }
             }
             .map_err(|error| map_identity_error(error, item))?;
-            // Promote dual-compiled clitic `MoStemMsa` entries to their clitic rule when no authored compounding rule exists.
+            // Promote dual-compiled clitic `MoStemMsa` entries to their clitic rule unless an authored compounding rule can take the entry as a non-head.
             match resolved {
-                ResolvedMorphemeOwner::LexicalEntry(entry)
-                    if item.form_guid.is_none() && !has_authored_compounding_rules =>
-                {
+                ResolvedMorphemeOwner::LexicalEntry(entry) if item.form_guid.is_none() => {
                     match unique_clitic_mrule(grammar, entry, &item.entry_guid, &item.msa_guid) {
-                        Some(mrid) => ResolvedMorphemeOwner::MorphologicalRule(mrid),
-                        None => resolved,
+                        Some(mrid) if !entry_matches_authored_compounding(grammar, entry) => {
+                            ResolvedMorphemeOwner::MorphologicalRule(mrid)
+                        }
+                        _ => resolved,
                     }
                 }
                 _ => resolved,

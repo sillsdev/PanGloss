@@ -367,3 +367,104 @@ fn generate_does_not_promote_ambiguous_non_clitic_or_infl_type_enclitic() {
         "{infl_reply}"
     );
 }
+
+#[test]
+fn generate_promotes_enclitic_when_authored_compounding_cannot_match_entry() {
+    let mut unrelated_pos = load_clitic_kin_grammar(false, true);
+    let other_pos_fs = unrelated_pos
+        .entries
+        .iter()
+        .find(|entry| {
+            entry.source_guid.as_deref() != Some(ENCLITIC_ENTRY)
+                && entry.source_guid.as_deref() != Some(ROOT_ENTRY)
+        })
+        .expect("non-kin entry in kat snapshot")
+        .syn_fs;
+    let kin_syn_fs = unrelated_pos
+        .entries
+        .iter()
+        .find(|entry| entry.source_guid.as_deref() == Some(ENCLITIC_ENTRY))
+        .expect("enclitic entry")
+        .syn_fs;
+    assert!(
+        !pg_featstruct::is_unifiable(
+            unrelated_pos.fs_interner.get(other_pos_fs),
+            unrelated_pos.fs_interner.get(kin_syn_fs),
+        ),
+        "expected unrelated POS feature struct"
+    );
+    for rule in &mut unrelated_pos.mrules {
+        if let MorphRuleDef::Compounding(c) = rule {
+            if c.source_guid.is_some() {
+                c.non_head_required_syn_fs = other_pos_fs;
+            }
+        }
+    }
+    let unrelated_pos = Arc::new(unrelated_pos);
+    let unrelated_reply = ask_generate(
+        &unrelated_pos,
+        json!({"entryGuid": ENCLITIC_ENTRY, "msaGuid": ENCLITIC_MSA}),
+    );
+    assert_enclitic_surface(&unrelated_reply, "unrelated-POS authored compounding");
+
+    let mut mpr_mismatch = load_clitic_kin_grammar(false, true);
+    let mut required_mpr = pg_grammar::model::MprSet::EMPTY;
+    required_mpr.insert(pg_grammar::model::MprId(0));
+    for rule in &mut mpr_mismatch.mrules {
+        if let MorphRuleDef::Compounding(c) = rule {
+            if c.source_guid.is_some() {
+                c.non_head_prod_restrictions_mpr = required_mpr.clone();
+            }
+        }
+    }
+    let mpr_mismatch = Arc::new(mpr_mismatch);
+    let mpr_reply = ask_generate(
+        &mpr_mismatch,
+        json!({"entryGuid": ENCLITIC_ENTRY, "msaGuid": ENCLITIC_MSA}),
+    );
+    assert_enclitic_surface(&mpr_reply, "MPR-mismatched authored compounding");
+
+    let mut inflect_before = load_clitic_kin_grammar(false, true);
+    for rule in &mut inflect_before.mrules {
+        if let MorphRuleDef::Compounding(c) = rule {
+            if c.source_guid.is_some() {
+                c.non_head_prod_restrictions_mpr = required_mpr.clone();
+                c.inflect_before_compounding = true;
+            }
+        }
+    }
+    let inflect_before = Arc::new(inflect_before);
+    let inflect_reply = ask_generate(
+        &inflect_before,
+        json!({"entryGuid": ENCLITIC_ENTRY, "msaGuid": ENCLITIC_MSA}),
+    );
+    assert_eq!(inflect_reply["type"], "result", "{inflect_reply}");
+    assert_eq!(
+        inflect_reply["seeds"][0]["allomorphs"][1]["role"], "nonHead",
+        "{inflect_reply}"
+    );
+}
+
+#[test]
+fn generate_rule_identities_cached_on_runtime() {
+    let grammar = Arc::new(load_clitic_kin_grammar(true, false));
+    let session = crate::Session::open(
+        Arc::clone(&grammar),
+        crate::GrammarSource {
+            semantic_hash: "cd".repeat(32),
+            writing_system_digest: None,
+        },
+        pg_parse::EngineConfig::cli().with_work_cap(DEFAULT_GENERATION_WORK_CAP),
+        crate::LoadReport::default(),
+    );
+    let first = session.rule_identities_of(0);
+    let second = session.rule_identities_of(0);
+    assert!(std::ptr::eq(first, second));
+    let expected = pg_grammar::trace_identity::TraceRuleIdentities::build(&grammar);
+    for i in 0..grammar.mrules.len() {
+        let mrid = MRuleId(i as u32);
+        let key = &expected.morph_rule(mrid).key;
+        assert_eq!(first.identities.morph_rule(mrid).key, *key);
+        assert_eq!(first.key_to_rule.get(key), Some(&mrid));
+    }
+}

@@ -1184,6 +1184,13 @@ impl Session {
             .get_or_init(|| StatsIdentityCatalog::new(&slot.grammar))
     }
 
+    pub(crate) fn rule_identities_of(
+        &self,
+        slot_idx: usize,
+    ) -> &crate::grammar_runtime::RuleIdentities {
+        self.grammars[slot_idx].rule_identities()
+    }
+
     pub(crate) fn feature_abbreviations_of(&self, slot_idx: usize) -> &FeatureAbbreviations {
         &self.grammars[slot_idx].feature_abbreviations
     }
