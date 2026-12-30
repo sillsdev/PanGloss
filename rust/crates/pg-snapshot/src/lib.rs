@@ -111,13 +111,6 @@ pub enum SnapshotError {
     UnsupportedVersion { found: u32 },
 }
 
-/// A complete PanGloss project snapshot: the versioned envelope plus every section described in
-/// `docs/fwdata-import-plan.md` §3 / `docs/snapshot-format.md`.
-///
-/// Field declaration order below is exactly the order `Snapshot::to_json` emits keys in
-/// (serde_json's struct default), and is deliberately envelope-first: `schema`/`schemaVersion` are the
-/// first two keys of every emitted document. `conversion_provenance` is last and is excluded from
-/// [`Snapshot::grammar_hash`]'s semantic projection — see that method's doc.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SnapshotEnvelope {
@@ -139,6 +132,13 @@ fn check_envelope(envelope: SnapshotEnvelope) -> Result<(), SnapshotError> {
     Ok(())
 }
 
+/// A complete PanGloss project snapshot: the versioned envelope plus every section described in
+/// `docs/fwdata-import-plan.md` §3 / `docs/snapshot-format.md`.
+///
+/// Field declaration order below is exactly the order `Snapshot::to_json` emits keys in
+/// (serde_json's struct default), and is deliberately envelope-first: `schema`/`schemaVersion` are the
+/// first two keys of every emitted document. `conversion_provenance` is last and is excluded from
+/// [`Snapshot::grammar_hash`]'s semantic projection — see that method's doc.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
