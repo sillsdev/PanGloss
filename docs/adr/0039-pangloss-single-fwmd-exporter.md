@@ -49,8 +49,10 @@ parse.
 
 5. **Determinism and validation.** Exported `.fw.md` documents are UTF-8, LF-terminated (`\n`),
    NFC-normalized, and sorted deterministically so identical project inputs produce byte-identical
-   outputs. `pg_fwmd::export::validate_fwmd_document` validates front matter, fenced field blocks,
-   link syntax, line endings, and control-character hygiene on exported documents.
+   outputs. `pg_fwmd::export::validate_fwmd_document` validates Guide and issue record `.fw.md`
+   documents (front matter `fwmd: 1`, `record`, and canonical `guid`, fenced field blocks,
+   object/`silfw://` link syntax, line endings, and control-character hygiene); this validator is
+   distinct from interlinear text `.fw.md` documents covered by [ADR 0037](0037-export-fwmd.md).
 
 ## Scope
 

@@ -1,6 +1,6 @@
 //! Pure deterministic `.fw.md` exporter, bidirectional link list builder, and structural validator for Grammar Guide sections and open issues.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
@@ -195,6 +195,9 @@ pub fn export_project(source: &ExportSource) -> ProjectExport {
         guide_docs.push(render_guide_section(section, source));
     }
 
+    let open_issue_guids: HashSet<String> =
+        issues.iter().map(|i| canonical_guid(&i.guid)).collect();
+
     let mut issue_docs = Vec::with_capacity(issues.len());
     for issue in issues {
         let from_guid = canonical_guid(&issue.guid);
@@ -208,13 +211,19 @@ pub fn export_project(source: &ExportSource) -> ProjectExport {
             ));
         } else if let Some(ref raw_parent) = issue.raw_parent {
             let to_guid = canonical_guid(raw_parent);
-            if !to_guid.is_empty() && !source.known_objects.contains_key(&to_guid) {
-                links.push(make_derived_link(
-                    &from_guid,
-                    &to_guid,
-                    "issue-parent",
-                    &source.known_objects,
-                ));
+            if !to_guid.is_empty() && !open_issue_guids.contains(&to_guid) {
+                let target_class = source.known_objects.get(&to_guid).cloned();
+                links.push(LinkEntry {
+                    from: from_guid.clone(),
+                    to: to_guid,
+                    kind: "issue-parent".to_string(),
+                    origin: LinkOrigin::Derived,
+                    text: None,
+                    tool: None,
+                    resolved: false,
+                    target_class,
+                    raw_url: None,
+                });
             }
         }
         collect_authored_links(
@@ -312,20 +321,20 @@ fn collect_authored_links(
 }
 
 fn render_guide_section(section: &GuideSection, source: &ExportSource) -> ExportedDoc {
-    let guid = canonical_guid(&section.guid);
+    let guid = safe_guid_token(&section.guid);
     let id = if section.abbreviation.trim().is_empty() {
         guid.clone()
     } else {
-        nfc(section.abbreviation.trim())
+        sanitize_prose(section.abbreviation.trim())
     };
     let record_path = format!("/lists/GDR/{id}");
     let parent = section
         .parent_guid
         .as_deref()
-        .map(canonical_guid)
+        .map(|p| sanitize_prose(&canonical_guid(p)))
         .unwrap_or_default();
-    let title = nfc(section.title.trim());
-    let description = nfc(section.description.trim());
+    let title = sanitize_prose(section.title.trim());
+    let description = sanitize_prose(section.description.trim());
     let discussion = render_paragraphs(&section.discussion, source);
 
     let mut out = String::new();
@@ -354,21 +363,21 @@ fn render_guide_section(section: &GuideSection, source: &ExportSource) -> Export
 }
 
 fn render_issue(issue: &IssueEntry, source: &ExportSource) -> ExportedDoc {
-    let guid = canonical_guid(&issue.guid);
+    let guid = safe_guid_token(&issue.guid);
     let num_part = if issue.raw_number.trim().is_empty() {
         guid.clone()
     } else {
-        nfc(issue.raw_number.trim())
+        sanitize_prose(issue.raw_number.trim())
     };
     let id = format!("BI-{num_part}");
     let record_path = format!("/issues/{id}");
     let parent = issue
         .parent_guid
         .as_deref()
-        .map(canonical_guid)
+        .map(|p| sanitize_prose(&canonical_guid(p)))
         .unwrap_or_default();
-    let title = nfc(issue.title.trim());
-    let status = nfc(issue.status.trim()).to_ascii_lowercase();
+    let title = sanitize_prose(issue.title.trim());
+    let status = sanitize_prose(issue.status.trim()).to_ascii_lowercase();
     let description = render_paragraphs(&issue.description, source);
     let discussion = render_paragraphs(&issue.discussion, source);
     let further_questions = render_paragraphs(&issue.further_questions, source);
@@ -395,7 +404,7 @@ fn render_issue(issue: &IssueEntry, source: &ExportSource) -> ExportedDoc {
     if !issue.data.is_empty() {
         let mut data_lines = Vec::with_capacity(issue.data.len());
         for (k, v) in &issue.data {
-            data_lines.push(format!("{}: {}", nfc(k), nfc(v)));
+            data_lines.push(format!("{}: {}", sanitize_prose(k), sanitize_prose(v)));
         }
         out.push('\n');
         write_field_block(&mut out, "data", &data_lines.join("\n"));
@@ -413,14 +422,26 @@ fn render_issue(issue: &IssueEntry, source: &ExportSource) -> ExportedDoc {
 }
 
 fn write_field_block(out: &mut String, name: &str, body: &str) {
-    out.push_str(&format!("::: {{field={name}}}\n"));
+    let fence = field_fence(body);
+    out.push_str(&format!("{fence} {{field={name}}}\n"));
     if !body.is_empty() {
         out.push_str(body);
         if !body.ends_with('\n') {
             out.push('\n');
         }
     }
-    out.push_str(":::\n");
+    out.push_str(&format!("{fence}\n"));
+}
+
+fn field_fence(body: &str) -> String {
+    let mut max_colons = 2usize;
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if trimmed.len() >= 3 && trimmed.bytes().all(|b| b == b':') {
+            max_colons = max_colons.max(trimmed.len());
+        }
+    }
+    ":".repeat(max_colons + 1)
 }
 
 fn render_paragraphs(paragraphs: &[RichParagraph], source: &ExportSource) -> String {
@@ -457,13 +478,13 @@ fn render_runs(runs: &[RichRun], source: &ExportSource) -> String {
             continue;
         }
         if let Some(ref link) = run.silfw_link {
-            let target = canonical_guid(&link.target_guid);
+            let target = safe_guid_token(&link.target_guid);
             let label = if text.is_empty() {
                 target.as_str()
             } else {
                 text.as_str()
             };
-            let escaped_url = escape_attr(&link.raw_url);
+            let escaped_url = sanitize_url_attr(&link.raw_url);
             out.push_str(&format!(
                 "[{label}](/objects/{target}){{url=\"{escaped_url}\"}}"
             ));
@@ -518,6 +539,23 @@ fn escape_attr(raw: &str) -> String {
     raw.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+fn sanitize_url_attr(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !matches!(c, '\r' | '\n') && !is_disallowed_control(*c))
+        .collect();
+    escape_attr(&cleaned)
+}
+
+fn safe_guid_token(raw: &str) -> String {
+    let g = canonical_guid(raw);
+    if is_safe_guid(&g) {
+        g
+    } else {
+        format!("invalid-{}", &sha256_hex(raw.as_bytes())[..16])
+    }
+}
+
 fn escape_leading_list_marker(text: &str) -> String {
     let digit_end = text.bytes().take_while(|b| b.is_ascii_digit()).count();
     if digit_end > 0 && text[digit_end..].starts_with(". ") {
@@ -551,7 +589,7 @@ fn nfc(raw: &str) -> String {
     raw.nfc().collect()
 }
 
-/// Validates a `.fw.md` document's line endings, control characters, YAML front matter, fenced field blocks, and object links.
+/// Validates Guide and issue record `.fw.md` documents (distinct from interlinear text `.fw.md` documents) for line endings, control characters, YAML front matter, fenced field blocks, and object links.
 pub fn validate_fwmd_document(markdown: &str) -> Vec<FwmdValidationError> {
     let mut errors = Vec::new();
     let push = |errors: &mut Vec<FwmdValidationError>, code: &str, line: usize, message: &str| {
@@ -672,10 +710,10 @@ fn validate_front_matter(front: &str, errors: &mut Vec<FwmdValidationError>) {
 }
 
 fn validate_body(body: &str, start_line: usize, errors: &mut Vec<FwmdValidationError>) {
-    let mut open_field: Option<(String, usize)> = None;
+    let mut open_field: Option<(String, usize, usize)> = None;
     for (idx, line) in body.lines().enumerate() {
         let line_no = start_line + idx;
-        if let Some(after) = line.strip_prefix("::: {field=") {
+        if let Some((fence_len, after)) = parse_field_open(line) {
             if open_field.is_some() {
                 errors.push(FwmdValidationError {
                     code: "nested-field".to_string(),
@@ -703,24 +741,48 @@ fn validate_body(body: &str, start_line: usize, errors: &mut Vec<FwmdValidationE
                     message: format!("invalid field name '{name}'"),
                 });
             }
-            open_field = Some((name.to_string(), line_no));
-        } else if line == ":::" {
-            if open_field.take().is_none() {
-                errors.push(FwmdValidationError {
-                    code: "stray-field-close".to_string(),
-                    line: line_no,
-                    message: "closing ':::' without matching field block".to_string(),
-                });
+            open_field = Some((name.to_string(), line_no, fence_len));
+        } else if let Some(close_len) = colon_fence_len(line) {
+            match open_field {
+                Some((_, _, expected_len)) if close_len >= expected_len => {
+                    open_field = None;
+                }
+                None => {
+                    errors.push(FwmdValidationError {
+                        code: "stray-field-close".to_string(),
+                        line: line_no,
+                        message: "closing ':::' without matching field block".to_string(),
+                    });
+                }
+                Some(_) => {}
             }
         }
         validate_links_in_line(line, line_no, errors);
     }
-    if let Some((name, opened_at)) = open_field {
+    if let Some((name, opened_at, _)) = open_field {
         errors.push(FwmdValidationError {
             code: "unclosed-field".to_string(),
             line: opened_at,
             message: format!("field block '{name}' is not closed"),
         });
+    }
+}
+
+fn parse_field_open(line: &str) -> Option<(usize, &str)> {
+    let fence_len = line.bytes().take_while(|&b| b == b':').count();
+    if fence_len < 3 {
+        return None;
+    }
+    line[fence_len..]
+        .strip_prefix(" {field=")
+        .map(|rest| (fence_len, rest))
+}
+
+fn colon_fence_len(line: &str) -> Option<usize> {
+    if line.len() >= 3 && line.bytes().all(|b| b == b':') {
+        Some(line.len())
+    } else {
+        None
     }
 }
 
@@ -746,7 +808,7 @@ fn validate_links_in_line(line: &str, line_no: usize, errors: &mut Vec<FwmdValid
         }
         let tail = &after[end + 1..];
         if let Some(url_tail) = tail.strip_prefix("{url=\"") {
-            let Some(quote_end) = url_tail.find("\"}") else {
+            let Some((url, consumed)) = parse_quoted_url_attr(url_tail) else {
                 errors.push(FwmdValidationError {
                     code: "unclosed-url-attr".to_string(),
                     line: line_no,
@@ -754,8 +816,11 @@ fn validate_links_in_line(line: &str, line_no: usize, errors: &mut Vec<FwmdValid
                 });
                 return;
             };
-            let url = &url_tail[..quote_end];
-            if url.to_ascii_lowercase().starts_with("silfw://") {
+            if url
+                .as_bytes()
+                .get(..8)
+                .is_some_and(|b| b.eq_ignore_ascii_case(b"silfw://"))
+            {
                 let decoded =
                     percent_decode_simple(url.split_once('?').map(|(_, q)| q).unwrap_or(""));
                 let has_guid = decoded
@@ -770,11 +835,33 @@ fn validate_links_in_line(line: &str, line_no: usize, errors: &mut Vec<FwmdValid
                     });
                 }
             }
-            rest = &url_tail[quote_end + 2..];
+            rest = &url_tail[consumed..];
         } else {
             rest = tail;
         }
     }
+}
+
+fn parse_quoted_url_attr(raw: &str) -> Option<(String, usize)> {
+    let mut unescaped = String::new();
+    let mut chars = raw.char_indices();
+    while let Some((idx, ch)) = chars.next() {
+        match ch {
+            '\\' => {
+                let (_, next_ch) = chars.next()?;
+                unescaped.push(next_ch);
+            }
+            '"' => {
+                let after_quote = idx + ch.len_utf8();
+                if raw[after_quote..].starts_with('}') {
+                    return Some((unescaped, after_quote + 1));
+                }
+                return None;
+            }
+            c => unescaped.push(c),
+        }
+    }
+    None
 }
 
 fn percent_decode_simple(raw: &str) -> String {
@@ -1038,5 +1125,123 @@ mod tests {
         let body_codes: Vec<&str> = body_errs.iter().map(|e| e.code.as_str()).collect();
         assert!(body_codes.contains(&"unclosed-field"));
         assert!(body_codes.contains(&"silfw-missing-guid"));
+    }
+
+    #[test]
+    fn non_issue_raw_parent_is_kept_and_reported_dangling() {
+        let mut known_objects = BTreeMap::new();
+        known_objects.insert(
+            "00000000-0000-4000-8000-000000000003".to_string(),
+            "PartOfSpeech".to_string(),
+        );
+        known_objects.insert(
+            "30000000-0000-4000-8000-000000000010".to_string(),
+            "RnGenericRec".to_string(),
+        );
+        let src = ExportSource {
+            project_name: Some("swh".to_string()),
+            default_analysis_ws: "en".to_string(),
+            default_vernacular_ws: None,
+            known_objects,
+            guide_records: Vec::new(),
+            open_issues: vec![IssueEntry {
+                guid: "30000000-0000-4000-8000-000000000010".to_string(),
+                number: Some(1),
+                raw_number: "1".to_string(),
+                title: "Bad parent class".to_string(),
+                status: "open".to_string(),
+                parent_guid: None,
+                raw_parent: Some("00000000-0000-4000-8000-000000000003".to_string()),
+                position: Some(1),
+                data: BTreeMap::new(),
+                description: Vec::new(),
+                discussion: Vec::new(),
+                further_questions: Vec::new(),
+            }],
+        };
+        let exported = export_project(&src);
+        assert!(exported.links.iter().any(|l| {
+            l.kind == "issue-parent"
+                && !l.resolved
+                && l.to == "00000000-0000-4000-8000-000000000003"
+                && l.target_class.as_deref() == Some("PartOfSpeech")
+        }));
+        assert!(exported.dangling_links.iter().any(|d| {
+            d.kind == "issue-parent" && d.to == "00000000-0000-4000-8000-000000000003"
+        }));
+    }
+
+    #[test]
+    fn export_sanitizes_inputs_fences_colons_and_handles_escaped_url_quotes() {
+        let mut data = BTreeMap::new();
+        data.insert("k\x07ey".to_string(), "val\r\nue\x00".to_string());
+        let src = ExportSource {
+            project_name: Some("swh".to_string()),
+            default_analysis_ws: "en".to_string(),
+            default_vernacular_ws: None,
+            known_objects: BTreeMap::new(),
+            guide_records: vec![GuideSection {
+                guid: "../bad guid!".to_string(),
+                abbreviation: "GDR-1".to_string(),
+                title: "Line\r\nTitle\x00".to_string(),
+                description: "Desc\r\n:::\nBody\x07".to_string(),
+                parent_guid: None,
+                position: 1,
+                discussion: vec![RichParagraph {
+                    style: "Normal".to_string(),
+                    default_ws: None,
+                    runs: vec![
+                        RichRun {
+                            text: ":::\n::::\n".to_string(),
+                            ws: Some("en".to_string()),
+                            bold: false,
+                            italic: false,
+                            named_style: None,
+                            silfw_link: None,
+                        },
+                        RichRun {
+                            text: "Escaped".to_string(),
+                            ws: Some("en".to_string()),
+                            bold: false,
+                            italic: false,
+                            named_style: None,
+                            silfw_link: Some(SilfwRef {
+                                raw_url: "silfw://localhost/link?tag=\"}\r\n&guid=00000000-0000-4000-8000-000000000003\x07".to_string(),
+                                target_guid: "00000000-0000-4000-8000-000000000003".to_string(),
+                                tool: None,
+                                database: None,
+                            }),
+                        },
+                    ],
+                }],
+            }],
+            open_issues: vec![IssueEntry {
+                guid: "30000000-0000-4000-8000-000000000010".to_string(),
+                number: Some(1),
+                raw_number: "1".to_string(),
+                title: "Issue\r\n\x08Title".to_string(),
+                status: "open".to_string(),
+                parent_guid: None,
+                raw_parent: None,
+                position: Some(1),
+                data,
+                description: Vec::new(),
+                discussion: Vec::new(),
+                further_questions: Vec::new(),
+            }],
+        };
+        let exported = export_project(&src);
+        assert!(exported.guide[0]
+            .markdown
+            .contains("::::: {field=discussion}"));
+        assert!(exported.guide[0].markdown.contains("tag=\\\"}"));
+        for doc in exported.guide.iter().chain(exported.issues.iter()) {
+            let errs = validate_fwmd_document(&doc.markdown);
+            assert!(errs.is_empty(), "{} failed validation: {errs:?}", doc.id);
+        }
+
+        let missing_guid_escaped = "---\nfwmd: 1\nrecord: \"/lists/GDR/GDR-1\"\nguid: 10000000-0000-4000-8000-000000000010\n---\n\n::: {field=discussion}\n[x](/objects/00000000-0000-4000-8000-000000000001){url=\"silfw://localhost/link?tag=\\\"}\"}\n:::\n";
+        let errs = validate_fwmd_document(missing_guid_escaped);
+        assert!(errs.iter().any(|e| e.code == "silfw-missing-guid"));
     }
 }
