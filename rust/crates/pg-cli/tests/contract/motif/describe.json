@@ -748,6 +748,10 @@
                   "takes_value": false
                 },
                 {
+                  "name": "--no-provenance",
+                  "takes_value": false
+                },
+                {
                   "name": "--diagnostics-out",
                   "takes_value": true
                 }

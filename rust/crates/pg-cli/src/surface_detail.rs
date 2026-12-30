@@ -182,7 +182,7 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
             at(by_name(flag)?, Level::Experimental)
         }
         ("import", "--out") => with_schema(by_name(flag)?, f::SNAPSHOT),
-        ("import", "--digest") => at(by_name(flag)?, Level::Experimental),
+        ("import", "--digest" | "--no-provenance") => at(by_name(flag)?, Level::Experimental),
         ("phonology-examples", "--out") => with_schema(by_name(flag)?, f::PHONOLOGY_EXAMPLES),
         ("export-fwmd", "--kind") => with_default(choice(&["texts"]), "texts"),
         ("export-fwmd", "--text") => repeated(TEXT),
@@ -310,7 +310,8 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--wide"
         | "--exclude-censored"
         | "--by-kind"
-        | "--digest" => NONE,
+        | "--digest"
+        | "--no-provenance" => NONE,
         "--trace-details" => with_schema(NONE, f::TRACE_DETAILS),
         "--guess"
         | "--always-enforce-final-templates"

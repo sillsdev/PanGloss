@@ -219,6 +219,12 @@ impl Snapshot {
         serde_json::to_string_pretty(self).expect("Snapshot serialization is infallible")
     }
 
+    /// Serialize to deterministic, pretty-printed JSON without `conversionProvenance`.
+    pub fn to_json_without_provenance(&self) -> String {
+        serde_json::to_string_pretty(&SnapshotWithoutProvenance::from(self))
+            .expect("Snapshot serialization is infallible")
+    }
+
     /// A stable hex digest (SHA-256) of this snapshot's semantic fields: the stats cache's
     /// grammar-change detector. Hashes every field except [`Snapshot::conversion_provenance`], so
     /// an import that changes only its diagnostics (a re-import with the same source graph, a
@@ -321,6 +327,54 @@ fn sha256_of_json(value: &impl Serialize) -> String {
         .collect()
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SnapshotWithoutProvenance<'a> {
+    schema: &'a str,
+    schema_version: u32,
+    project: &'a Project,
+    feature_systems: &'a FeatureSystems,
+    phonology: &'a Phonology,
+    morphology: &'a Morphology,
+    lexicon: &'a Lexicon,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    wfi_glosses: &'a BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    semantic_domains: &'a BTreeMap<Guid, SemanticDomain>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    sense_semantic_domains: &'a BTreeMap<Guid, Vec<Guid>>,
+}
+
+impl<'a> From<&'a Snapshot> for SnapshotWithoutProvenance<'a> {
+    fn from(snapshot: &'a Snapshot) -> Self {
+        let Snapshot {
+            schema,
+            schema_version,
+            project,
+            feature_systems,
+            phonology,
+            morphology,
+            lexicon,
+            wfi_glosses,
+            semantic_domains,
+            sense_semantic_domains,
+            conversion_provenance: _,
+        } = snapshot;
+        SnapshotWithoutProvenance {
+            schema: schema.as_str(),
+            schema_version: *schema_version,
+            project,
+            feature_systems,
+            phonology,
+            morphology,
+            lexicon,
+            wfi_glosses,
+            semantic_domains,
+            sense_semantic_domains,
+        }
+    }
+}
+
 /// `Snapshot`'s exhaustively-destructured semantic-field projection for [`Snapshot::grammar_hash`].
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -329,7 +383,7 @@ struct GrammarHashInput<'a> {
     schema_version: u32,
     project: ProjectHashInput<'a>,
     feature_systems: FeatureSystemsHashInput<'a>,
-    phonology: &'a Phonology,
+    phonology: PhonologyHashInput<'a>,
     morphology: MorphologyHashInput<'a>,
     lexicon: LexiconHashInput<'a>,
 }
@@ -354,7 +408,7 @@ impl<'a> From<&'a Snapshot> for GrammarHashInput<'a> {
             schema_version: *schema_version,
             project: ProjectHashInput::from(project),
             feature_systems: FeatureSystemsHashInput::from(feature_systems),
-            phonology,
+            phonology: PhonologyHashInput::from(phonology),
             morphology: MorphologyHashInput::from(morphology),
             lexicon: LexiconHashInput::from(lexicon),
         }
@@ -523,6 +577,44 @@ impl<'a> From<&'a Project> for ProjectHashInput<'a> {
     }
 }
 
+/// `Phonology` less its display-only `descriptions` map, serialized identically to `Phonology` before `descriptions` existed so existing grammar hashes hold.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PhonologyHashInput<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phoneme_set: &'a Option<Guid>,
+    phonemes: &'a [Phoneme],
+    boundary_markers: &'a [phonology::BoundaryMarker],
+    natural_classes: &'a [phonology::NaturalClass],
+    environments: &'a [phonology::Environment],
+    rules: &'a [phonology::PhonologicalRule],
+    feature_constraints: &'a [phonology::FeatureConstraint],
+}
+
+impl<'a> From<&'a Phonology> for PhonologyHashInput<'a> {
+    fn from(phonology: &'a Phonology) -> Self {
+        let Phonology {
+            phoneme_set,
+            phonemes,
+            boundary_markers,
+            natural_classes,
+            environments,
+            rules,
+            feature_constraints,
+            descriptions: _,
+        } = phonology;
+        PhonologyHashInput {
+            phoneme_set,
+            phonemes,
+            boundary_markers,
+            natural_classes,
+            environments,
+            rules,
+            feature_constraints,
+        }
+    }
+}
+
 /// `Morphology` less its display-only `descriptions` map, serialized identically to `Morphology` before `descriptions` existed so existing `grammarId` hashes hold.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -593,7 +685,7 @@ struct GrammarDigestInput<'a> {
     schema_version: u32,
     project: ProjectHashInput<'a>,
     feature_systems: FeatureSystemsHashInput<'a>,
-    phonology: &'a Phonology,
+    phonology: PhonologyHashInput<'a>,
     morphology: MorphologyHashInput<'a>,
     lexicon: LexiconDigestInput<'a>,
 }
@@ -624,7 +716,7 @@ impl<'a> From<&'a Snapshot> for GrammarDigestInput<'a> {
             schema_version: *schema_version,
             project: ProjectHashInput::from(project),
             feature_systems: FeatureSystemsHashInput::from(feature_systems),
-            phonology,
+            phonology: PhonologyHashInput::from(phonology),
             morphology: MorphologyHashInput::from(morphology),
             lexicon: LexiconDigestInput::from_lexicon(lexicon, include_citation_form),
         }

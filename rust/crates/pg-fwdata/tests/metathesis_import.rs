@@ -49,3 +49,32 @@ fn a_malformed_struc_change_skips_the_rule_with_a_warning() {
     assert!(rules.is_empty());
     assert_eq!(warnings, ["fwdata.missing-required-field"]);
 }
+
+#[test]
+fn metathesis_description_is_carried_only_when_rule_is_kept() {
+    let with_desc = PROJECT.replace(
+        "<Name>\n<AUni ws=\"en\">probe-metathesis</AUni>\n</Name>",
+        "<Description>\n<AStr ws=\"en\"><Run ws=\"en\">Swaps adjacent consonants</Run></AStr>\n</Description>\n<Name>\n<AUni ws=\"en\">probe-metathesis</AUni>\n</Name>",
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let kept_path = dir.path().join("kept.fwdata");
+    std::fs::write(&kept_path, &with_desc).unwrap();
+    let (kept, _) = pg_fwdata::import_file(&kept_path).unwrap();
+    assert_eq!(
+        kept.phonology
+            .descriptions
+            .get("0a16445c-e231-4957-9dbd-08af9c700ed8")
+            .map(String::as_str),
+        Some("Swaps adjacent consonants")
+    );
+
+    let skipped_path = dir.path().join("skipped.fwdata");
+    std::fs::write(
+        &skipped_path,
+        with_desc.replace(AUTHORED, "<Run ws=\"en\">0 2 -1</Run>"),
+    )
+    .unwrap();
+    let (skipped, _) = pg_fwdata::import_file(&skipped_path).unwrap();
+    assert!(skipped.phonology.rules.is_empty());
+    assert!(skipped.phonology.descriptions.is_empty());
+}

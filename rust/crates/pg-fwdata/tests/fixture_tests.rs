@@ -2415,3 +2415,50 @@ fn imported_inflect_before_compounding_reaches_the_compiled_rule() {
         .collect();
     assert_eq!(flags, [(true, false)]);
 }
+
+#[test]
+fn phonology_descriptions_extracted_for_phonemes_natural_classes_and_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let baseline = fixture_path();
+    let (base_snapshot, _) = pg_fwdata::import_file(&baseline).unwrap();
+    assert!(base_snapshot.phonology.descriptions.is_empty());
+
+    let mut source = std::fs::read_to_string(&baseline).unwrap();
+    source = source.replace(
+        "<Name>\n<AUni ws=\"fx\">t</AUni>\n</Name>",
+        "<Description>\n<AStr ws=\"en\"><Run ws=\"en\">  Voiceless alveolar stop  </Run></AStr>\n</Description>\n<Name>\n<AUni ws=\"fx\">t</AUni>\n</Name>",
+    );
+    source = source.replace(
+        "<Name>\n<AUni ws=\"fx\">d</AUni>\n</Name>",
+        "<Description>\n<AStr ws=\"en\"><Run ws=\"en\">   </Run></AStr>\n</Description>\n<Name>\n<AUni ws=\"fx\">d</AUni>\n</Name>",
+    );
+    source = source.replace(
+        "<Name>\n<AUni ws=\"en\">Vowels</AUni>\n</Name>",
+        "<Description>\n<AStr ws=\"en\"><Run ws=\"en\">Syllabic nuclei</Run></AStr>\n</Description>\n<Name>\n<AUni ws=\"en\">Vowels</AUni>\n</Name>",
+    );
+    source = source.replace(
+        "<Name>\n<AUni ws=\"en\">Voicing</AUni>\n</Name>",
+        "<Description>\n<AStr ws=\"en\"><Run ws=\"en\">Post-vocalic voicing</Run></AStr>\n</Description>\n<Name>\n<AUni ws=\"en\">Voicing</AUni>\n</Name>",
+    );
+    let path = dir.path().join("fixture.fwdata");
+    std::fs::write(&path, source).unwrap();
+
+    let (snapshot, _) = pg_fwdata::import_file(&path).unwrap();
+    let expected = std::collections::BTreeMap::from([
+        (
+            "00000000-0000-0000-0000-000000000012".to_string(),
+            "Voiceless alveolar stop".to_string(),
+        ),
+        (
+            "00000000-0000-0000-0000-000000000016".to_string(),
+            "Syllabic nuclei".to_string(),
+        ),
+        (
+            "00000000-0000-0000-0000-000000000018".to_string(),
+            "Post-vocalic voicing".to_string(),
+        ),
+    ]);
+    assert_eq!(snapshot.phonology.descriptions, expected);
+    assert_eq!(snapshot.grammar_digest(), base_snapshot.grammar_digest());
+    assert_eq!(snapshot.grammar_hash(), base_snapshot.grammar_hash());
+}

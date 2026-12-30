@@ -143,6 +143,7 @@ Each `FeatureValue`:
 | `environments` | `Environment[]` | `PhonologicalDataOA.EnvironmentsOS`, reached via the closure of every allomorph/rule that references one. |
 | `rules` | `PhonologicalRule[]` | `PhonologicalDataOA.PhonRulesOS`, in `OrderNumber` order, `Disabled` rules skipped (HCLoader.cs:302). |
 | `featureConstraints` | `FeatureConstraint[]` | `PhonologicalDataOA.FeatConstraints`. |
+| `descriptions` | `Record<guid, string>`, optional | Display-only `Description` text (best analysis alternative, trimmed, empty omitted) for phonemes (`PhPhoneme`), natural classes (`PhNaturalClass`), and active phonological rules (`PhRegularRule`, `PhMetathesisRule`), keyed by object GUID. Omitted when empty; excluded from `grammar_hash` and `grammar_digest`. |
 
 ### `Phoneme`
 
