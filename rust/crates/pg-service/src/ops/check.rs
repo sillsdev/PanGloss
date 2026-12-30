@@ -2,7 +2,7 @@
 //! rules: `docs/formats/serve-protocol.md`, "Op `check`". The verdict on a word is [`Session::check_word_bounded`];
 //! this module owns the request's shape, the dedupe, the language order and the case policy.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use pg_analyzer::intake::{CaseEval, PreparedToken};
 use serde::{Deserialize, Serialize};
@@ -302,6 +302,13 @@ pub struct CheckResult {
 pub struct CheckAnswer {
     /// Content stamp of every session input (`ready.inputsStamp`) that this reply actually used.
     pub inputs_stamp: String,
+    /// Per-grammar content stamps keyed by `grammarId`, matching `ready.grammars[].inputsStamp`.
+    #[serde(
+        rename = "grammarInputsStamps",
+        default,
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub grammar_inputs_stamps: BTreeMap<String, String>,
     /// One per check (or segmented word in `text` mode), in order.
     pub results: Vec<CheckResult>,
     /// The distinct wordforms the grammar was asked about; a word repeated in the request is asked once.
@@ -514,6 +521,33 @@ pub(super) fn flag_script(
     answer.encoding_defects = analysis.encoding_defects;
 }
 
+/// Computes the session-wide `inputsStamp` and per-grammar `grammarInputsStamps` from one snapshot.
+pub(crate) fn reply_inputs_stamps(
+    session: &Session,
+    bounds: &Bounds,
+    verdicts: &Verdicts<'_>,
+) -> (String, BTreeMap<String, String>) {
+    let lexicon_hashes: Vec<String> = (0..session.grammar_count())
+        .map(|i| match &verdicts.views[i] {
+            Some(view) => view.lexicon_hash.clone(),
+            None => session.lexicon_content_hash_of(i),
+        })
+        .collect();
+    let hash_refs: Vec<&str> = lexicon_hashes.iter().map(String::as_str).collect();
+    let marks = bounds.marks();
+    let policy_sha = bounds.text_policy().stamp_sha256.as_deref();
+    let inputs_stamp =
+        session.inputs_stamp_with_hashes(marks, &verdicts.lists, &hash_refs, policy_sha);
+    let grammar_inputs_stamps = (0..session.grammar_count())
+        .map(|i| {
+            let id = session.grammar_id_of(i).to_string();
+            let stamp = session.grammar_stamp(i, marks, &verdicts.lists, hash_refs[i], policy_sha);
+            (id, stamp)
+        })
+        .collect();
+    (inputs_stamp, grammar_inputs_stamps)
+}
+
 /// Answers one `check` request. Words are checked in request order; a cancel stops the run and the checks it did not
 /// reach are `skipped`. The request's work, time and memory bounds are per word, as everywhere.
 pub(crate) fn run(
@@ -572,19 +606,7 @@ pub(crate) fn run(
     if prepared.is_empty() && bounds.is_cancelled() {
         stop_reason = Some(StopReason::Cancelled);
     }
-    let lexicon_hashes: Vec<String> = (0..session.grammar_count())
-        .map(|i| match &verdicts.views[i] {
-            Some(view) => view.lexicon_hash.clone(),
-            None => session.lexicon_content_hash_of(i),
-        })
-        .collect();
-    let hash_refs: Vec<&str> = lexicon_hashes.iter().map(String::as_str).collect();
-    let inputs_stamp = session.inputs_stamp_with_hashes(
-        bounds.marks(),
-        &verdicts.lists,
-        &hash_refs,
-        bounds.text_policy().stamp_sha256.as_deref(),
-    );
+    let (inputs_stamp, grammar_inputs_stamps) = reply_inputs_stamps(session, bounds, &verdicts);
     let seen_count: usize = verdicts.seen.values().map(HashMap::len).sum();
     let extra_marked = marked
         .iter()
@@ -601,6 +623,7 @@ pub(crate) fn run(
         .count();
     Ok(CheckAnswer {
         inputs_stamp,
+        grammar_inputs_stamps,
         results,
         wordforms: seen_count + extra_marked,
         sentences,

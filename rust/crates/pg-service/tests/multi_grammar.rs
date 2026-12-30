@@ -643,3 +643,92 @@ fn multi_grammar_check_empty_without_languages_refuses_and_unbound_lists_all_lan
         err.message
     );
 }
+
+#[test]
+fn multi_grammar_check_and_classify_emit_per_grammar_inputs_stamps() {
+    let session = two_grammar_session();
+    let ready = session.ready();
+    let id_a = ready.grammars[0].grammar_id.clone();
+    let id_b = ready.grammars[1].grammar_id.clone();
+    let stamp_a0 = ready.grammars[0].inputs_stamp.clone();
+    let stamp_b0 = ready.grammars[1].inputs_stamp.clone();
+    let session_stamp0 = ready.inputs_stamp.clone();
+
+    let check0 = ask(
+        &session,
+        "check",
+        json!({"languages": ["ga", "gb"], "checks": [{"word": "paka"}]}),
+    );
+    assert_eq!(check0["type"], "result", "{check0}");
+    assert_eq!(check0["inputsStamp"], session_stamp0);
+    assert_eq!(
+        check0["grammarInputsStamps"],
+        json!({ id_a.clone(): stamp_a0.clone(), id_b.clone(): stamp_b0.clone() })
+    );
+
+    let classify0 = ask(
+        &session,
+        "classify",
+        json!({"languages": ["ga", "gb"], "words": ["paka"]}),
+    );
+    assert_eq!(classify0["type"], "result", "{classify0}");
+    assert_eq!(classify0["inputsStamp"], session_stamp0);
+    assert_eq!(
+        classify0["grammarInputsStamps"],
+        json!({ id_a.clone(): stamp_a0.clone(), id_b.clone(): stamp_b0.clone() })
+    );
+
+    let wl = ask(
+        &session,
+        "wordLists",
+        json!({
+            "document": "format = \"pangloss-word-lists/v2\"\nlanguage = \"ga\"\naccepted = [\"xyz\"]\nignored = []\n"
+        }),
+    );
+    assert_eq!(wl["type"], "result", "{wl}");
+    let session_stamp1 = wl["inputsStamp"].as_str().unwrap().to_string();
+    let stamp_a1 = wl["grammarStamp"].as_str().unwrap().to_string();
+    assert_ne!(session_stamp1, session_stamp0);
+    assert_ne!(stamp_a1, stamp_a0);
+
+    let check1 = ask(
+        &session,
+        "check",
+        json!({"languages": ["ga", "gb"], "checks": [{"word": "paka"}]}),
+    );
+    assert_eq!(check1["type"], "result", "{check1}");
+    assert_eq!(check1["inputsStamp"], session_stamp1);
+    assert_eq!(check1["grammarInputsStamps"][&id_a], stamp_a1);
+    assert_eq!(check1["grammarInputsStamps"][&id_b], stamp_b0);
+
+    let classify1 = ask(
+        &session,
+        "classify",
+        json!({"languages": ["ga", "gb"], "words": ["paka"]}),
+    );
+    assert_eq!(classify1["type"], "result", "{classify1}");
+    assert_eq!(classify1["inputsStamp"], session_stamp1);
+    assert_eq!(classify1["grammarInputsStamps"][&id_a], stamp_a1);
+    assert_eq!(classify1["grammarInputsStamps"][&id_b], stamp_b0);
+}
+
+#[test]
+fn single_grammar_check_and_classify_emit_grammar_inputs_stamps() {
+    let session = Session::open_multi(vec![grammar_input("aa", &["ga"], None)]).unwrap();
+    let ready = session.ready();
+    let id = ready.grammar_id.clone();
+    let stamp = ready.inputs_stamp.clone();
+
+    let check = ask(&session, "check", json!({"checks": [{"word": "paka"}]}));
+    assert_eq!(check["type"], "result", "{check}");
+    assert_eq!(check["inputsStamp"], stamp);
+    assert_eq!(
+        check["grammarInputsStamps"],
+        json!({ id.clone(): stamp.clone() })
+    );
+
+    let classify = ask(&session, "classify", json!({"words": ["paka"]}));
+    assert_eq!(classify["type"], "result", "{classify}");
+    assert_eq!(classify["inputsStamp"], stamp);
+    assert_eq!(classify["grammarInputsStamps"], json!({ id: stamp }));
+}

@@ -307,6 +307,13 @@ pub struct ClassifySummary {
 #[serde(rename_all = "camelCase")]
 pub struct ClassifyAnswer {
     pub inputs_stamp: String,
+    /// Per-grammar content stamps keyed by `grammarId`, matching `ready.grammars[].inputsStamp`.
+    #[serde(
+        rename = "grammarInputsStamps",
+        default,
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub grammar_inputs_stamps: BTreeMap<String, String>,
     pub complete: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<ClassifyStopReason>,
@@ -419,22 +426,12 @@ pub(crate) fn run(
         .include_summary
         .then(|| build_summary(&request.words, &results));
 
-    let lexicon_hashes: Vec<String> = (0..session.grammar_count())
-        .map(|i| match &verdicts.views[i] {
-            Some(view) => view.lexicon_hash.clone(),
-            None => session.lexicon_content_hash_of(i),
-        })
-        .collect();
-    let hash_refs: Vec<&str> = lexicon_hashes.iter().map(String::as_str).collect();
-    let inputs_stamp = session.inputs_stamp_with_hashes(
-        bounds.marks(),
-        &verdicts.lists,
-        &hash_refs,
-        bounds.text_policy().stamp_sha256.as_deref(),
-    );
+    let (inputs_stamp, grammar_inputs_stamps) =
+        super::check::reply_inputs_stamps(session, bounds, &verdicts);
 
     Ok(ClassifyAnswer {
         inputs_stamp,
+        grammar_inputs_stamps,
         complete,
         stop_reason,
         results,
