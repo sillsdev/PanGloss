@@ -24,6 +24,7 @@
 
 mod extract;
 mod fwbackup;
+pub mod guide;
 mod morphtype;
 mod node;
 mod parser_params;
