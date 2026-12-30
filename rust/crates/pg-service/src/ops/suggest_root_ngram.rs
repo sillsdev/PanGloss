@@ -7,13 +7,13 @@ use pg_grammar::chardef::{CharDefId, CharDefKind, CharDefTable};
 use pg_grammar::model::{
     AffixAllomorphDef, Grammar, MorphRuleDef, OutputAction, PartRef, SegmentedText, TableId,
 };
-use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
 use super::super::suggest_dictionary::classify;
 use super::{Costing, Search, Suggestion, SuggestionKind};
-use crate::candidates::{self, Candidate, EditOp, Kind};
+use crate::candidates::{self, Candidate, Kind};
 use crate::cost_table::{self, CostTable};
+use crate::edit_metric::{base_and_spans, base_letters, osa_distance_le, weighted_osa_units};
 use crate::session::Session;
 
 /// Sentinel marking the start of a padded root or query n-gram.
@@ -426,6 +426,7 @@ impl Search<'_> {
         }
 
         let mut held_nfc: HashSet<String> = self.found.iter().map(|s| s.word.clone()).collect();
+        let mut cost_rows: [Vec<u64>; 3] = Default::default();
         let prev_stage = self.stage_now;
         self.stage_now = 2;
         for (idx, (cand_word, kind, edits)) in candidates.iter().enumerate() {
@@ -439,7 +440,7 @@ impl Search<'_> {
             let edit_cost = match kind {
                 SuggestionKind::Edit | SuggestionKind::Script => costing.map_or_else(
                     || u64::from(*edits) * cost_table::UNIT,
-                    |c| weighted_edit_cost(word, cand_word, locale, &c.table),
+                    |c| weighted_edit_cost(word, cand_word, locale, &c.table, &mut cost_rows),
                 ),
                 SuggestionKind::Case | SuggestionKind::Diacritic => 0,
             };
@@ -580,30 +581,6 @@ fn collect_affix_margins(grammar: &Grammar) -> (Vec<ShapeEntry>, Vec<ShapeEntry>
     (to_entries(prefix_set), to_entries(suffix_set))
 }
 
-fn base_letters(lower_nfd: &str) -> Vec<char> {
-    lower_nfd
-        .chars()
-        .filter(|c| !is_combining_mark(*c) || crate::script::is_indic_mark(*c))
-        .collect()
-}
-
-fn base_and_spans(lower_nfd: &str) -> (Vec<char>, Vec<(usize, usize)>) {
-    let mut base = Vec::new();
-    let mut spans: Vec<(usize, usize)> = Vec::new();
-    for (idx, ch) in lower_nfd.char_indices() {
-        let end = idx + ch.len_utf8();
-        if is_combining_mark(ch) && !crate::script::is_indic_mark(ch) {
-            if let Some(last) = spans.last_mut() {
-                last.1 = end;
-            }
-            continue;
-        }
-        base.push(ch);
-        spans.push((idx, end));
-    }
-    (base, spans)
-}
-
 fn collect_grams(base: &[char], out: &mut HashSet<Gram>) {
     let len = base.len();
     if len == 0 {
@@ -626,96 +603,25 @@ fn collect_grams(base: &[char], out: &mut HashSet<Gram>) {
     }
 }
 
-/// Optimal-string-alignment distance bounded by `cap`, returning `None` if it exceeds `cap`.
-fn osa_distance_le(
-    a: &[char],
-    b: &[char],
-    cap: usize,
-    rows: &mut [Vec<usize>; 3],
-) -> Option<usize> {
-    if a.len().abs_diff(b.len()) > cap {
-        return None;
-    }
-    let [prev2, prev, cur] = rows;
-    prev.clear();
-    prev.extend(0..=b.len());
-    prev2.clear();
-    for i in 1..=a.len() {
-        cur.clear();
-        cur.push(i);
-        let mut row_min = i;
-        for j in 1..=b.len() {
-            let same = usize::from(a[i - 1] != b[j - 1]);
-            let mut best = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + same);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                best = best.min(prev2[j - 2] + 1);
-            }
-            if best < row_min {
-                row_min = best;
-            }
-            cur.push(best);
-        }
-        if row_min > cap {
-            return None;
-        }
-        std::mem::swap(prev2, prev);
-        std::mem::swap(prev, cur);
-    }
-    let d = prev[b.len()];
-    (d <= cap).then_some(d)
-}
-
 /// Minimum weighted OSA edit cost in cost-table units from `typed` to `cand`.
-fn weighted_edit_cost(typed: &str, cand: &str, locale: Option<&str>, table: &CostTable) -> u64 {
+fn weighted_edit_cost(
+    typed: &str,
+    cand: &str,
+    locale: Option<&str>,
+    table: &CostTable,
+    rows: &mut [Vec<u64>; 3],
+) -> u64 {
     let cand_lower = candidates::lower_nfd(cand, locale);
     let to = candidates::units(&cand_lower);
     let mut best = u64::MAX;
     for reading in candidates::readings(typed, locale) {
         let from = candidates::units(&reading);
-        let cost = weighted_osa_units(&from, &to, table);
+        let cost = weighted_osa_units(&from, &to, table, rows);
         if cost < best {
             best = cost;
         }
     }
     best
-}
-
-fn weighted_osa_units(from: &[&str], to: &[&str], table: &CostTable) -> u64 {
-    let m = from.len();
-    let n = to.len();
-    let mut prev2 = vec![0u64; n + 1];
-    let mut prev = vec![0u64; n + 1];
-    let mut cur = vec![0u64; n + 1];
-    for j in 1..=n {
-        prev[j] = prev[j - 1].saturating_add(table.cost(EditOp::Insert { unit: to[j - 1] }));
-    }
-    for i in 1..=m {
-        cur[0] = prev[0].saturating_add(table.cost(EditOp::Delete { unit: from[i - 1] }));
-        for j in 1..=n {
-            let del = prev[j].saturating_add(table.cost(EditOp::Delete { unit: from[i - 1] }));
-            let ins = cur[j - 1].saturating_add(table.cost(EditOp::Insert { unit: to[j - 1] }));
-            let sub = if from[i - 1] == to[j - 1] {
-                prev[j - 1]
-            } else {
-                prev[j - 1].saturating_add(table.cost(EditOp::Substitute {
-                    from: from[i - 1],
-                    to: to[j - 1],
-                }))
-            };
-            let mut cell = del.min(ins).min(sub);
-            if i > 1 && j > 1 && from[i - 1] == to[j - 2] && from[i - 2] == to[j - 1] {
-                let trans = prev2[j - 2].saturating_add(table.cost(EditOp::Transpose {
-                    first: from[i - 2],
-                    second: from[i - 1],
-                }));
-                cell = cell.min(trans);
-            }
-            cur[j] = cell;
-        }
-        std::mem::swap(&mut prev2, &mut prev);
-        std::mem::swap(&mut prev, &mut cur);
-    }
-    prev[n]
 }
 
 #[cfg(test)]
