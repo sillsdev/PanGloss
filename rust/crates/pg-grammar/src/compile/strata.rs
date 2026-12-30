@@ -115,27 +115,16 @@ pub(crate) fn create(
     let (mut clitics, mut compound, mut morphology, mut phonology, mut templates) =
         (None, None, None, None, None);
 
-    fn pick<'f>(forms: &'f [pg_snapshot::WsForm], vernacular: &[String]) -> Option<&'f str> {
-        let wanted = |f: &&pg_snapshot::WsForm| !f.form.is_empty();
-        vernacular
-            .iter()
-            .find_map(|w| forms.iter().filter(wanted).find(|f| &f.ws == w))
-            .or_else(|| forms.iter().find(wanted))
-            .map(|f| f.form.as_str())
-    }
     // The first lexicon entry of each GUID, as a linear scan would find it, built once.
     let mut by_guid =
         std::collections::HashMap::with_capacity(named.snapshot.lexicon.entries.len());
     for entry in &named.snapshot.lexicon.entries {
         by_guid.entry(&entry.guid).or_insert(entry);
     }
-    // `ILexEntry.ShortName`, the headword: citation form, else the lexeme form, in the first vernacular writing system that has one.
     let entry_name = |id: LexEntryId| {
         let guid = &named.entries[id.0 as usize].authored_id;
         let entry = by_guid.get(guid).copied()?;
-        let lexeme = entry.allomorphs.last().map_or(&[][..], |a| &a.forms[..]);
-        let ws = &named.snapshot.project.vernacular_writing_systems;
-        pick(&entry.citation_form, ws).or_else(|| pick(lexeme, ws))
+        super::snapshot_text::entry_short_name(entry, named.snapshot)
     };
     let prule_name = |id: PRuleId| match &named.prules[id.0 as usize] {
         PhonRuleDef::Rewrite(r) => r.name.as_deref(),
@@ -190,7 +179,9 @@ pub(crate) fn create(
                             .expect("target exists");
                         let (from, to) = pair(&mut strata, from, to);
                         let is = |n: Option<&str>| n == Some(rule.as_str());
-                        let entries = matching(&mut from.entries, |id| is(entry_name(id)));
+                        let entries = matching(&mut from.entries, |id| {
+                            entry_name(id).as_deref() == Some(rule.as_str())
+                        });
                         let mrules = matching(&mut from.mrules, |id| is(mrule_name(id)));
                         let prules = matching(&mut from.prules, |id| is(prule_name(id)));
                         let tmpls = matching(&mut from.templates, |id| is(template_name(id)));

@@ -498,7 +498,7 @@ pub(crate) fn build_affix_rule(
     acc.mrules
         .push(MorphRuleDef::AffixProcess(AffixProcessRuleDef {
             morpheme,
-            name: entry.citation_form.first().map(|f| f.form.clone()),
+            name: super::snapshot_text::entry_short_name(entry, ctx.snapshot),
             blockable: true,
             partial_reason,
             max_apps,
