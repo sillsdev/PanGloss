@@ -1,10 +1,12 @@
 //! `exportFwmd`: streams interlinear FieldWorks texts from the session's `.fwdata`/`.fwbackup` path on demand and emits deterministic `.fw.md` documents without retaining the XML DOM in memory.
 
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 
 use pg_fwmd::{export_texts_from_path, ExportOptions, ParsedMorph, ParsedWord, WordParser};
 use pg_grammar::model::Grammar;
-use pg_parse::{project_parse_analysis, Morpher, ParseOptions};
+use pg_parse::bounded::RunBounds;
+use pg_parse::{project_parse_analysis, Morpher, ParseOptions, ParseRun};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -162,11 +164,41 @@ pub struct MorpherWordParser<'a> {
     pub morpher: &'a Morpher,
     pub opts: &'a ParseOptions,
     pub grammar: &'a Grammar,
+    pub run_bounds: Option<RunBounds>,
+    /// Optional overall request deadline so `parseMissing` stops starting new words once expired.
+    pub deadline: Option<web_time::Instant>,
 }
 
 impl WordParser for MorpherWordParser<'_> {
     fn parse_word(&self, surface: &str) -> Option<ParsedWord> {
-        let outcome = self.morpher.parse_word_opts(surface, self.opts);
+        let budget = if let Some(rb) = &self.run_bounds {
+            if rb
+                .cancel
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Relaxed))
+            {
+                return None;
+            }
+            let mut effective = rb.clone();
+            if let Some(deadline) = self.deadline {
+                let remaining = deadline.saturating_duration_since(web_time::Instant::now());
+                if remaining.is_zero() {
+                    return None;
+                }
+                effective.timeout = Some(effective.timeout.map_or(remaining, |t| t.min(remaining)));
+            }
+            Some(self.morpher.bounded_word_budget(&effective))
+        } else {
+            None
+        };
+        let run = match budget.as_ref() {
+            Some(b) => ParseRun::default().budget(b),
+            None => ParseRun::default(),
+        };
+        let (outcome, _) = self.morpher.parse_word_run(surface, self.opts, &run);
+        if outcome.stop_reasons().any() {
+            return None;
+        }
         let first = outcome.structured.first()?;
         let projected = project_parse_analysis(first, self.grammar).ok()?;
         let morphs = projected
@@ -195,7 +227,7 @@ pub(crate) fn run_slot(
     session: &Session,
     slot_idx: usize,
     request: &ExportFwmdRequest,
-    _bounds: &Bounds,
+    bounds: &Bounds,
 ) -> Result<ExportFwmdAnswer, ErrorBody> {
     let runtime = &session.grammars[slot_idx];
     let Some(path) = &runtime.project_path else {
@@ -211,10 +243,16 @@ pub(crate) fn run_slot(
     };
     let parser_storage;
     let parser: Option<&dyn WordParser> = if options.parse_missing {
+        let rb = bounds.run_bounds();
+        let deadline = rb
+            .timeout
+            .and_then(|t| web_time::Instant::now().checked_add(t));
         parser_storage = MorpherWordParser {
             morpher: runtime.grammar_morpher(),
             opts: &runtime.opts,
             grammar: &runtime.grammar,
+            run_bounds: Some(rb),
+            deadline,
         };
         Some(&parser_storage)
     } else {

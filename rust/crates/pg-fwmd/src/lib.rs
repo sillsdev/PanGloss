@@ -1,8 +1,11 @@
 //! Exports FieldWorks interlinear texts from `.fwdata` and `.fwbackup` files into deterministic `.fw.md` documents using `{.gloss}` blocks.
 #![forbid(unsafe_code)]
 
+mod format;
 mod render;
 mod xml;
+
+pub use xml::is_safe_guid;
 
 use std::io::BufRead;
 use std::path::Path;

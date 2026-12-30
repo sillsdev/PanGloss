@@ -119,4 +119,30 @@ fn export_fwmd_refuses_single_file_for_multiple_texts_and_writes_dir_or_single()
     assert!(written.contains("# One"));
     assert!(written.contains("\\tx-qaa  kato"));
     assert!(written.contains("\\ap  none"));
+
+    // Unsafe path-traversal --text guid is refused as a usage error (exit 2).
+    let bad_guid = Command::new(BIN)
+        .args([
+            "export-fwmd",
+            project.to_str().unwrap(),
+            "--text",
+            "../../x",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(bad_guid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&bad_guid.stderr).contains("invalid --text guid"));
+
+    // Non-JSON mode warns on stderr for missing requested text GUIDs.
+    let warn_missing = Command::new(BIN)
+        .args([
+            "export-fwmd",
+            project.to_str().unwrap(),
+            "--text",
+            "99999999-0000-0000-0000-000000000009",
+        ])
+        .output()
+        .unwrap();
+    assert!(warn_missing.status.success());
+    assert!(String::from_utf8_lossy(&warn_missing.stderr).contains("warning: missing text"));
 }

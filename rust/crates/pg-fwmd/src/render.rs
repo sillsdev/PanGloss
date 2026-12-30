@@ -1,10 +1,12 @@
 //! Resolves FieldWorks interlinear text records into deterministic `.fw.md` documents and diagnostics.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use sha2::{Digest, Sha256};
-use unicode_normalization::UnicodeNormalization;
-
+use crate::format::{
+    align_word_morphs, is_unicode_punct, normalize_prose, normalize_token, sanitize_core,
+    segment_slice, sha256_hex, silfw_url, sort_and_dedup, split_morph_boundaries, split_ws,
+    write_gloss_block, yaml_quote, yaml_safe_bare, MorphCell, WordCell,
+};
 use crate::xml::{canonical_guid, preferred_form, Graph, Record};
 use crate::{ExportOptions, ExportResult, ExportedText, ParsedWord, StaleTarget, WordParser};
 
@@ -34,7 +36,7 @@ struct Lookups<'a> {
     analysis_to_wordform: HashMap<String, String>,
     allomorph_to_entry: HashMap<String, String>,
     msa_to_entry: HashMap<String, String>,
-    sense_to_entry: HashMap<String, String>,
+    sense_to_owner: HashMap<String, String>,
 }
 
 impl<'a> Lookups<'a> {
@@ -98,7 +100,7 @@ impl<'a> Lookups<'a> {
 
         let mut allomorph_to_entry = HashMap::new();
         let mut msa_to_entry = HashMap::new();
-        let mut sense_to_entry = HashMap::new();
+        let mut sense_to_owner = HashMap::new();
         for entry in graph.by_class("LexEntry") {
             if let Some(lex_form) = entry.node.objsur_one("LexemeForm") {
                 allomorph_to_entry.insert(lex_form, entry.guid.clone());
@@ -110,7 +112,20 @@ impl<'a> Lookups<'a> {
                 msa_to_entry.insert(msa, entry.guid.clone());
             }
             for sense in entry.node.objsur_list("Senses") {
-                sense_to_entry.insert(sense, entry.guid.clone());
+                sense_to_owner.insert(sense, entry.guid.clone());
+            }
+        }
+        // Record parent-sense edges so subsenses walk up to their owning LexEntry.
+        for sense in graph.by_class("LexSense") {
+            for sub in sense.node.objsur_list("Subsenses") {
+                sense_to_owner
+                    .entry(sub)
+                    .or_insert_with(|| sense.guid.clone());
+            }
+            if let Some(owner) = &sense.owner_guid {
+                sense_to_owner
+                    .entry(sense.guid.clone())
+                    .or_insert_with(|| owner.clone());
             }
         }
         // Fallback to ownerguid when an entry's owning collection list omits a child.
@@ -128,13 +143,6 @@ impl<'a> Lookups<'a> {
                     .or_insert_with(|| owner.clone());
             }
         }
-        for sense in graph.by_class("LexSense") {
-            if let Some(owner) = &sense.owner_guid {
-                sense_to_entry
-                    .entry(sense.guid.clone())
-                    .or_insert_with(|| owner.clone());
-            }
-        }
 
         Self {
             graph,
@@ -148,8 +156,52 @@ impl<'a> Lookups<'a> {
             analysis_to_wordform,
             allomorph_to_entry,
             msa_to_entry,
-            sense_to_entry,
+            sense_to_owner,
         }
+    }
+
+    fn entry_for_sense(&self, sense_guid: &str) -> Option<String> {
+        let mut current = sense_guid;
+        let mut visited = HashSet::new();
+        while visited.insert(current) {
+            let owner = self.sense_to_owner.get(current)?;
+            if let Some(rec) = self.graph.get(owner) {
+                if rec.class == "LexEntry" {
+                    return Some(rec.guid.clone());
+                }
+                if rec.class == "LexSense" {
+                    current = owner.as_str();
+                    continue;
+                }
+                return None;
+            }
+            return None;
+        }
+        None
+    }
+
+    fn find_sense_for_msa(&self, entry_guid: &str, msa_guid: &str) -> Option<&'a Record> {
+        let entry = self
+            .graph
+            .get(entry_guid)
+            .filter(|r| r.class == "LexEntry")?;
+        let mut queue: VecDeque<String> = entry.node.objsur_list("Senses").into();
+        let mut visited = HashSet::new();
+        while let Some(sg) = queue.pop_front() {
+            if !visited.insert(sg.clone()) {
+                continue;
+            }
+            let Some(sense) = self.graph.get(&sg).filter(|r| r.class == "LexSense") else {
+                continue;
+            };
+            if sense.node.objsur_one("MorphoSyntaxAnalysis").as_deref() == Some(msa_guid) {
+                return Some(sense);
+            }
+            for sub in sense.node.objsur_list("Subsenses") {
+                queue.push_back(sub);
+            }
+        }
+        None
     }
 
     fn approval_for(&self, analysis: &Record) -> &'static str {
@@ -181,7 +233,8 @@ impl<'a> Lookups<'a> {
             .filter(|r| POS_CLASSES.contains(&r.class))?;
         preferred_form(&rec.node, "Abbreviation", &self.anal_ws)
             .or_else(|| preferred_form(&rec.node, "Name", &self.anal_ws))
-            .map(|s| normalize_token(&s))
+            .map(|s| sanitize_core(&s))
+            .filter(|s| !s.is_empty())
     }
 
     fn msa_pos_guid(&self, msa: &Record) -> Option<String> {
@@ -210,31 +263,25 @@ impl<'a> Lookups<'a> {
         preferred_form(&lex_form.node, "Form", &self.vern_ws).map(|s| normalize_token(&s))
     }
 
-    fn decorate_morph_form(&self, form: &str, morph_rec: Option<&Record>) -> String {
-        let clean = normalize_token(form);
-        if clean.is_empty() {
-            return "?".to_string();
+    /// Splits outer `-`/`=` markers from `form`, falling back to `MoMorphType` when unmarked.
+    fn morph_parts(
+        &self,
+        form: &str,
+        morph_rec: Option<&Record>,
+    ) -> (Option<char>, Option<char>, String) {
+        let (mut leading, mut trailing, core) = split_morph_boundaries(form);
+        if leading.is_none() && trailing.is_none() {
+            if let Some(mt_guid) = morph_rec.and_then(|r| r.node.objsur_one("MorphType")) {
+                match affix_marker(&mt_guid, self.graph, &self.anal_ws) {
+                    AffixMarker::Prefix => trailing = Some('-'),
+                    AffixMarker::Suffix => leading = Some('-'),
+                    AffixMarker::Proclitic => trailing = Some('='),
+                    AffixMarker::Enclitic => leading = Some('='),
+                    AffixMarker::None => {}
+                }
+            }
         }
-        if clean.starts_with('-')
-            || clean.ends_with('-')
-            || clean.starts_with('=')
-            || clean.ends_with('=')
-        {
-            return clean;
-        }
-        let Some(rec) = morph_rec else {
-            return clean;
-        };
-        let Some(mt_guid) = rec.node.objsur_one("MorphType") else {
-            return clean;
-        };
-        match affix_marker(&mt_guid, self.graph, &self.anal_ws) {
-            AffixMarker::Prefix => format!("{clean}-"),
-            AffixMarker::Suffix => format!("-{clean}"),
-            AffixMarker::Proclitic => format!("{clean}="),
-            AffixMarker::Enclitic => format!("={clean}"),
-            AffixMarker::None => clean,
-        }
+        (leading, trailing, core)
     }
 
     fn wordform_text(&self, wf: &Record) -> Option<String> {
@@ -277,65 +324,6 @@ fn affix_marker(mt_guid: &str, graph: &Graph, anal_ws: &[String]) -> AffixMarker
         AffixMarker::Suffix
     } else {
         AffixMarker::None
-    }
-}
-
-struct MorphCell {
-    mb: String,
-    lc: String,
-    ge: String,
-    ps: String,
-    am: String,
-    ms: String,
-    sn: String,
-}
-
-struct WordCell {
-    tx: String,
-    morphs: Vec<MorphCell>,
-    wg: String,
-    wc: String,
-    ap: String,
-    wa: String,
-}
-
-impl WordCell {
-    fn punctuation(surface: String) -> Self {
-        Self {
-            tx: normalize_token(&surface),
-            morphs: vec![MorphCell {
-                mb: "*".to_string(),
-                lc: "*".to_string(),
-                ge: "*".to_string(),
-                ps: "*".to_string(),
-                am: "*".to_string(),
-                ms: "*".to_string(),
-                sn: "*".to_string(),
-            }],
-            wg: "*".to_string(),
-            wc: "*".to_string(),
-            ap: "*".to_string(),
-            wa: "*".to_string(),
-        }
-    }
-
-    fn unanalyzed(surface: String) -> Self {
-        Self {
-            tx: normalize_token(&surface),
-            morphs: vec![MorphCell {
-                mb: "?".to_string(),
-                lc: "?".to_string(),
-                ge: "?".to_string(),
-                ps: "?".to_string(),
-                am: "*".to_string(),
-                ms: "*".to_string(),
-                sn: "*".to_string(),
-            }],
-            wg: "?".to_string(),
-            wc: "?".to_string(),
-            ap: "none".to_string(),
-            wa: "*".to_string(),
-        }
     }
 }
 
@@ -440,6 +428,41 @@ fn ordered_texts(graph: &Graph, missing: &mut Vec<StaleTarget>) -> Vec<String> {
     order
 }
 
+fn resolve_typed_ref<'a>(
+    graph: &'a Graph,
+    guid: Option<&str>,
+    expected: &[&str],
+    kind: &str,
+    text_guid: &str,
+    context: &str,
+    stale: &mut Vec<StaleTarget>,
+) -> Option<&'a Record> {
+    let g = guid?;
+    match graph.get(g) {
+        Some(rec) if expected.contains(&rec.class) => Some(rec),
+        Some(rec) => {
+            stale.push(StaleTarget {
+                guid: g.to_string(),
+                kind: kind.to_string(),
+                reason: "wrongClass".to_string(),
+                text_guid: Some(text_guid.to_string()),
+                context: Some(format!("{context} referenced {}", rec.class)),
+            });
+            None
+        }
+        None => {
+            stale.push(StaleTarget {
+                guid: g.to_string(),
+                kind: kind.to_string(),
+                reason: "missing".to_string(),
+                text_guid: Some(text_guid.to_string()),
+                context: Some(context.to_string()),
+            });
+            None
+        }
+    }
+}
+
 fn export_one_text(
     text_rec: &Record,
     lookups: &Lookups<'_>,
@@ -448,34 +471,16 @@ fn export_one_text(
 ) -> ExportedText {
     let text_guid = text_rec.guid.clone();
     let mut stale = Vec::new();
-
-    let st_text =
-        text_rec
-            .node
-            .objsur_one("Contents")
-            .and_then(|guid| match lookups.graph.get(&guid) {
-                Some(rec) if rec.class == "StText" => Some(rec),
-                Some(rec) => {
-                    stale.push(StaleTarget {
-                        guid,
-                        kind: "stText".to_string(),
-                        reason: "wrongClass".to_string(),
-                        text_guid: Some(text_guid.clone()),
-                        context: Some(format!("Text.Contents referenced {}", rec.class)),
-                    });
-                    None
-                }
-                None => {
-                    stale.push(StaleTarget {
-                        guid,
-                        kind: "stText".to_string(),
-                        reason: "missing".to_string(),
-                        text_guid: Some(text_guid.clone()),
-                        context: Some("Text.Contents".to_string()),
-                    });
-                    None
-                }
-            });
+    let st_guid = text_rec.node.objsur_one("Contents");
+    let st_text = resolve_typed_ref(
+        lookups.graph,
+        st_guid.as_deref(),
+        &["StText"],
+        "stText",
+        &text_guid,
+        "Text.Contents",
+        &mut stale,
+    );
 
     let title = preferred_form(&text_rec.node, "Name", &lookups.anal_ws)
         .or_else(|| st_text.and_then(|st| preferred_form(&st.node, "Title", &lookups.anal_ws)))
@@ -503,60 +508,33 @@ fn export_one_text(
     );
     md.push_str(&format!("[Open in FieldWorks]({link})\n"));
 
-    let mut paragraphs = 0usize;
-    let mut segments = 0usize;
-    let mut words = 0usize;
-
+    let (mut paragraphs, mut segments, mut words) = (0usize, 0usize, 0usize);
     if let Some(st) = st_text {
         for para_guid in st.node.objsur_list("Paragraphs") {
-            let para = match lookups.graph.get(&para_guid) {
-                Some(rec) if rec.class == "StTxtPara" => rec,
-                Some(rec) => {
-                    stale.push(StaleTarget {
-                        guid: para_guid,
-                        kind: "paragraph".to_string(),
-                        reason: "wrongClass".to_string(),
-                        text_guid: Some(text_guid.clone()),
-                        context: Some(format!("StText.Paragraphs referenced {}", rec.class)),
-                    });
-                    continue;
-                }
-                None => {
-                    stale.push(StaleTarget {
-                        guid: para_guid,
-                        kind: "paragraph".to_string(),
-                        reason: "missing".to_string(),
-                        text_guid: Some(text_guid.clone()),
-                        context: Some("StText.Paragraphs".to_string()),
-                    });
-                    continue;
-                }
+            let Some(para) = resolve_typed_ref(
+                lookups.graph,
+                Some(&para_guid),
+                &["StTxtPara"],
+                "paragraph",
+                &text_guid,
+                "StText.Paragraphs",
+                &mut stale,
+            ) else {
+                continue;
             };
             paragraphs += 1;
             let para_text = para.node.str_text("Contents").unwrap_or_default();
             for seg_guid in para.node.objsur_list("Segments") {
-                let seg = match lookups.graph.get(&seg_guid) {
-                    Some(rec) if rec.class == "Segment" => rec,
-                    Some(rec) => {
-                        stale.push(StaleTarget {
-                            guid: seg_guid,
-                            kind: "segment".to_string(),
-                            reason: "wrongClass".to_string(),
-                            text_guid: Some(text_guid.clone()),
-                            context: Some(format!("StTxtPara.Segments referenced {}", rec.class)),
-                        });
-                        continue;
-                    }
-                    None => {
-                        stale.push(StaleTarget {
-                            guid: seg_guid,
-                            kind: "segment".to_string(),
-                            reason: "missing".to_string(),
-                            text_guid: Some(text_guid.clone()),
-                            context: Some("StTxtPara.Segments".to_string()),
-                        });
-                        continue;
-                    }
+                let Some(seg) = resolve_typed_ref(
+                    lookups.graph,
+                    Some(&seg_guid),
+                    &["Segment"],
+                    "segment",
+                    &text_guid,
+                    "StTxtPara.Segments",
+                    &mut stale,
+                ) else {
+                    continue;
                 };
                 let word_cells = resolve_segment_words(
                     seg,
@@ -617,29 +595,23 @@ fn resolve_notes(
 ) -> Option<String> {
     let mut parts = Vec::new();
     for note_guid in seg.node.objsur_list("Notes") {
-        match lookups.graph.get(&note_guid) {
-            Some(rec) if rec.class == "Note" => {
-                if let Some(content) = preferred_form(&rec.node, "Content", &lookups.anal_ws) {
-                    let clean = normalize_prose(&content);
-                    if !clean.is_empty() {
-                        parts.push(clean);
-                    }
-                }
+        let context = format!("Segment {} Notes", seg.guid);
+        let Some(rec) = resolve_typed_ref(
+            lookups.graph,
+            Some(&note_guid),
+            &["Note"],
+            "note",
+            text_guid,
+            &context,
+            stale,
+        ) else {
+            continue;
+        };
+        if let Some(content) = preferred_form(&rec.node, "Content", &lookups.anal_ws) {
+            let clean = normalize_prose(&content);
+            if !clean.is_empty() {
+                parts.push(clean);
             }
-            Some(rec) => stale.push(StaleTarget {
-                guid: note_guid,
-                kind: "note".to_string(),
-                reason: "wrongClass".to_string(),
-                text_guid: Some(text_guid.to_string()),
-                context: Some(format!("Segment.Notes referenced {}", rec.class)),
-            }),
-            None => stale.push(StaleTarget {
-                guid: note_guid,
-                kind: "note".to_string(),
-                reason: "missing".to_string(),
-                text_guid: Some(text_guid.to_string()),
-                context: Some(format!("Segment {} Notes", seg.guid)),
-            }),
         }
     }
     (!parts.is_empty()).then(|| parts.join("; "))
@@ -656,7 +628,7 @@ fn resolve_segment_words(
 ) -> Vec<WordCell> {
     let analysis_guids = seg.node.objsur_list("Analyses");
     if analysis_guids.is_empty() {
-        // Slice paragraph text when a segment has offsets but no stored analyses.
+        // Slice paragraph text using UTF-16 offsets when a segment lacks stored analyses.
         let slice = segment_slice(para_text, seg);
         let mut cells = Vec::new();
         for raw in slice.split_whitespace() {
@@ -734,15 +706,7 @@ fn resolve_segment_words(
                             .unwrap_or_else(|| "?".to_string());
                         cells.push(WordCell {
                             tx: "?".to_string(),
-                            morphs: vec![MorphCell {
-                                mb: "?".to_string(),
-                                lc: "?".to_string(),
-                                ge: "?".to_string(),
-                                ps: "?".to_string(),
-                                am: "*".to_string(),
-                                ms: "*".to_string(),
-                                sn: "*".to_string(),
-                            }],
+                            morphs: vec![MorphCell::unknown()],
                             wg,
                             wc: "?".to_string(),
                             ap: "unapproved".to_string(),
@@ -767,41 +731,6 @@ fn resolve_segment_words(
         }
     }
     cells
-}
-
-fn segment_slice<'a>(para_text: &'a str, seg: &Record) -> &'a str {
-    let (Some(begin), Some(end)) = (
-        seg.node.val_int("BeginOffset"),
-        seg.node.val_int("EndOffset"),
-    ) else {
-        return "";
-    };
-    if begin < 0 || end <= begin {
-        return "";
-    }
-    let chars: Vec<(usize, char)> = para_text.char_indices().collect();
-    let b = begin as usize;
-    let e = end as usize;
-    if b >= chars.len() {
-        return "";
-    }
-    let start_byte = chars[b].0;
-    let end_byte = chars.get(e).map_or(para_text.len(), |(idx, _)| *idx);
-    &para_text[start_byte..end_byte]
-}
-
-fn is_unicode_punct(c: char) -> bool {
-    matches!(
-        c,
-        '\u{2010}'..='\u{2027}'
-            | '\u{2030}'..='\u{205E}'
-            | '\u{00A1}'
-            | '\u{00AB}'
-            | '\u{00BB}'
-            | '\u{00BF}'
-            | '\u{3001}'..='\u{3003}'
-            | '\u{3008}'..='\u{3011}'
-    )
 }
 
 fn parse_or_unanalyzed(
@@ -845,72 +774,65 @@ fn word_from_parsed(surface: &str, parsed: ParsedWord, lookups: &Lookups<'_>) ->
         } else {
             am_rec.and_then(|r| preferred_form(&r.node, "Form", &lookups.vern_ws))
         };
-        let mb = raw_form
-            .map(|f| lookups.decorate_morph_form(&f, am_rec))
-            .unwrap_or_else(|| "?".to_string());
+        let (leading, trailing, mb) = raw_form
+            .map(|f| lookups.morph_parts(&f, am_rec))
+            .unwrap_or((None, None, "?".to_string()));
 
         let entry_guid = am_rec
-            .and_then(|r| lookups.allomorph_to_entry.get(&r.guid))
-            .or_else(|| msa_rec.and_then(|r| lookups.msa_to_entry.get(&r.guid)))
-            .or_else(|| sense_rec.and_then(|r| lookups.sense_to_entry.get(&r.guid)));
+            .and_then(|r| lookups.allomorph_to_entry.get(&r.guid).cloned())
+            .or_else(|| msa_rec.and_then(|r| lookups.msa_to_entry.get(&r.guid).cloned()))
+            .or_else(|| sense_rec.and_then(|r| lookups.entry_for_sense(&r.guid)));
 
         let lc = pm
             .lemma
             .filter(|s| !s.trim().is_empty())
             .map(|s| normalize_token(&s))
-            .or_else(|| entry_guid.and_then(|eg| lookups.entry_lemma(eg)))
+            .or_else(|| entry_guid.as_deref().and_then(|eg| lookups.entry_lemma(eg)))
             .unwrap_or_else(|| "?".to_string());
 
         let effective_sense = sense_rec.or_else(|| {
             let msa_g = msa_rec.map(|m| m.guid.as_str())?;
-            let entry_g = entry_guid?;
-            let entry = lookups.graph.get(entry_g)?;
-            entry
-                .node
-                .objsur_list("Senses")
-                .into_iter()
-                .filter_map(|sg| lookups.graph.get(&sg))
-                .find(|s| {
-                    s.class == "LexSense"
-                        && s.node.objsur_one("MorphoSyntaxAnalysis").as_deref() == Some(msa_g)
-                })
+            let entry_g = entry_guid.as_deref()?;
+            lookups.find_sense_for_msa(entry_g, msa_g)
         });
 
         let ge = pm
             .gloss
             .filter(|s| !s.trim().is_empty())
-            .map(|s| normalize_token(&s))
+            .map(|s| sanitize_core(&s))
             .or_else(|| {
                 effective_sense
                     .and_then(|s| preferred_form(&s.node, "Gloss", &lookups.anal_ws))
-                    .map(|s| normalize_token(&s))
+                    .map(|s| sanitize_core(&s))
             })
+            .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "?".to_string());
 
         let ps = pm
             .pos
             .filter(|s| !s.trim().is_empty())
-            .map(|s| normalize_token(&s))
+            .map(|s| sanitize_core(&s))
             .or_else(|| {
                 msa_rec
                     .and_then(|m| lookups.msa_pos_guid(m))
                     .and_then(|pg| lookups.pos_abbr(&pg))
             })
+            .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "?".to_string());
 
-        let am = am_rec.map_or_else(|| "*".to_string(), |r| r.guid.clone());
-        let ms = msa_rec.map_or_else(|| "*".to_string(), |r| r.guid.clone());
-        let sn = effective_sense.map_or_else(|| "*".to_string(), |r| r.guid.clone());
-        morphs.push(MorphCell {
+        morphs.push(MorphCell::new(
+            leading,
+            trailing,
             mb,
             lc,
             ge,
             ps,
-            am,
-            ms,
-            sn,
-        });
+            am_rec.map_or_else(|| "*".to_string(), |r| r.guid.clone()),
+            msa_rec.map_or_else(|| "*".to_string(), |r| r.guid.clone()),
+            effective_sense.map_or_else(|| "*".to_string(), |r| r.guid.clone()),
+        ));
     }
+    align_word_morphs(&mut morphs);
 
     let wg = parsed
         .word_gloss
@@ -970,27 +892,18 @@ fn resolve_analysis(
         .map(|s| normalize_token(&s))
         .unwrap_or_else(|| "?".to_string());
 
-    let wc = match analysis.node.objsur_one("Category") {
-        Some(pos_guid) => match lookups.pos_abbr(&pos_guid) {
-            Some(abbr) => abbr,
-            None => {
-                let reason = if lookups.graph.get(&pos_guid).is_some() {
-                    "wrongClass"
-                } else {
-                    "missing"
-                };
-                stale.push(StaleTarget {
-                    guid: pos_guid,
-                    kind: "pos".to_string(),
-                    reason: reason.to_string(),
-                    text_guid: Some(text_guid.to_string()),
-                    context: Some(format!("WfiAnalysis {} Category", analysis.guid)),
-                });
-                "?".to_string()
-            }
-        },
-        None => "?".to_string(),
-    };
+    let wc_guid = analysis.node.objsur_one("Category");
+    let wc = resolve_typed_ref(
+        lookups.graph,
+        wc_guid.as_deref(),
+        POS_CLASSES,
+        "pos",
+        text_guid,
+        &format!("WfiAnalysis {} Category", analysis.guid),
+        stale,
+    )
+    .and_then(|rec| lookups.pos_abbr(&rec.guid))
+    .unwrap_or_else(|| "?".to_string());
 
     let ap = lookups.approval_for(analysis).to_string();
     let wa = analysis.guid.clone();
@@ -998,131 +911,68 @@ fn resolve_analysis(
     let bundle_guids = analysis.node.objsur_list("MorphBundles");
     let mut morphs = Vec::with_capacity(bundle_guids.len().max(1));
     for bundle_guid in bundle_guids {
-        let bundle = match lookups.graph.get(&bundle_guid) {
-            Some(rec) if rec.class == "WfiMorphBundle" => rec,
-            Some(rec) => {
-                stale.push(StaleTarget {
-                    guid: bundle_guid,
-                    kind: "morphBundle".to_string(),
-                    reason: "wrongClass".to_string(),
-                    text_guid: Some(text_guid.to_string()),
-                    context: Some(format!("WfiAnalysis.MorphBundles referenced {}", rec.class)),
-                });
-                continue;
-            }
-            None => {
-                stale.push(StaleTarget {
-                    guid: bundle_guid,
-                    kind: "morphBundle".to_string(),
-                    reason: "missing".to_string(),
-                    text_guid: Some(text_guid.to_string()),
-                    context: Some(format!("WfiAnalysis {} MorphBundles", analysis.guid)),
-                });
-                continue;
-            }
+        let Some(bundle) = resolve_typed_ref(
+            lookups.graph,
+            Some(&bundle_guid),
+            &["WfiMorphBundle"],
+            "morphBundle",
+            text_guid,
+            &format!("WfiAnalysis {} MorphBundles", analysis.guid),
+            stale,
+        ) else {
+            continue;
         };
 
         let am_guid = bundle.node.objsur_one("Morph");
-        let am_rec = match am_guid.as_deref() {
-            Some(g) => match lookups.graph.get(g) {
-                Some(r) if MORPH_FORM_CLASSES.contains(&r.class) => Some(r),
-                Some(r) => {
-                    stale.push(StaleTarget {
-                        guid: g.to_string(),
-                        kind: "allomorph".to_string(),
-                        reason: "wrongClass".to_string(),
-                        text_guid: Some(text_guid.to_string()),
-                        context: Some(format!("WfiMorphBundle.Morph referenced {}", r.class)),
-                    });
-                    None
-                }
-                None => {
-                    stale.push(StaleTarget {
-                        guid: g.to_string(),
-                        kind: "allomorph".to_string(),
-                        reason: "missing".to_string(),
-                        text_guid: Some(text_guid.to_string()),
-                        context: Some(format!("WfiMorphBundle {} Morph", bundle.guid)),
-                    });
-                    None
-                }
-            },
-            None => None,
-        };
-
+        let am_rec = resolve_typed_ref(
+            lookups.graph,
+            am_guid.as_deref(),
+            MORPH_FORM_CLASSES,
+            "allomorph",
+            text_guid,
+            &format!("WfiMorphBundle {} Morph", bundle.guid),
+            stale,
+        );
         let ms_guid = bundle.node.objsur_one("Msa");
-        let msa_rec = match ms_guid.as_deref() {
-            Some(g) => match lookups.graph.get(g) {
-                Some(r) if MSA_CLASSES.contains(&r.class) => Some(r),
-                Some(r) => {
-                    stale.push(StaleTarget {
-                        guid: g.to_string(),
-                        kind: "msa".to_string(),
-                        reason: "wrongClass".to_string(),
-                        text_guid: Some(text_guid.to_string()),
-                        context: Some(format!("WfiMorphBundle.Msa referenced {}", r.class)),
-                    });
-                    None
-                }
-                None => {
-                    stale.push(StaleTarget {
-                        guid: g.to_string(),
-                        kind: "msa".to_string(),
-                        reason: "missing".to_string(),
-                        text_guid: Some(text_guid.to_string()),
-                        context: Some(format!("WfiMorphBundle {} Msa", bundle.guid)),
-                    });
-                    None
-                }
-            },
-            None => None,
-        };
-
+        let msa_rec = resolve_typed_ref(
+            lookups.graph,
+            ms_guid.as_deref(),
+            MSA_CLASSES,
+            "msa",
+            text_guid,
+            &format!("WfiMorphBundle {} Msa", bundle.guid),
+            stale,
+        );
         let sn_guid = bundle.node.objsur_one("Sense");
-        let sense_rec = match sn_guid.as_deref() {
-            Some(g) => match lookups.graph.get(g) {
-                Some(r) if r.class == "LexSense" => Some(r),
-                Some(r) => {
-                    stale.push(StaleTarget {
-                        guid: g.to_string(),
-                        kind: "sense".to_string(),
-                        reason: "wrongClass".to_string(),
-                        text_guid: Some(text_guid.to_string()),
-                        context: Some(format!("WfiMorphBundle.Sense referenced {}", r.class)),
-                    });
-                    None
-                }
-                None => {
-                    stale.push(StaleTarget {
-                        guid: g.to_string(),
-                        kind: "sense".to_string(),
-                        reason: "missing".to_string(),
-                        text_guid: Some(text_guid.to_string()),
-                        context: Some(format!("WfiMorphBundle {} Sense", bundle.guid)),
-                    });
-                    None
-                }
-            },
-            None => None,
-        };
+        let sense_rec = resolve_typed_ref(
+            lookups.graph,
+            sn_guid.as_deref(),
+            &["LexSense"],
+            "sense",
+            text_guid,
+            &format!("WfiMorphBundle {} Sense", bundle.guid),
+            stale,
+        );
 
         let raw_form = preferred_form(&bundle.node, "Form", &lookups.vern_ws)
             .or_else(|| am_rec.and_then(|r| preferred_form(&r.node, "Form", &lookups.vern_ws)));
-        let mb = raw_form
-            .map(|f| lookups.decorate_morph_form(&f, am_rec))
-            .unwrap_or_else(|| "?".to_string());
+        let (leading, trailing, mb) = raw_form
+            .map(|f| lookups.morph_parts(&f, am_rec))
+            .unwrap_or((None, None, "?".to_string()));
 
         let entry_guid = am_rec
-            .and_then(|r| lookups.allomorph_to_entry.get(&r.guid))
-            .or_else(|| msa_rec.and_then(|r| lookups.msa_to_entry.get(&r.guid)))
-            .or_else(|| sense_rec.and_then(|r| lookups.sense_to_entry.get(&r.guid)));
+            .and_then(|r| lookups.allomorph_to_entry.get(&r.guid).cloned())
+            .or_else(|| msa_rec.and_then(|r| lookups.msa_to_entry.get(&r.guid).cloned()))
+            .or_else(|| sense_rec.and_then(|r| lookups.entry_for_sense(&r.guid)));
         let lc = entry_guid
+            .as_deref()
             .and_then(|eg| lookups.entry_lemma(eg))
             .unwrap_or_else(|| "?".to_string());
 
         let ge = preferred_form(&bundle.node, "Gloss", &lookups.anal_ws)
             .or_else(|| sense_rec.and_then(|s| preferred_form(&s.node, "Gloss", &lookups.anal_ws)))
-            .map(|s| normalize_token(&s))
+            .map(|s| sanitize_core(&s))
+            .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "?".to_string());
 
         let ps = msa_rec
@@ -1130,31 +980,23 @@ fn resolve_analysis(
             .and_then(|pg| lookups.pos_abbr(&pg))
             .unwrap_or_else(|| "?".to_string());
 
-        let am = am_rec.map_or_else(|| "*".to_string(), |r| r.guid.clone());
-        let ms = msa_rec.map_or_else(|| "*".to_string(), |r| r.guid.clone());
-        let sn = sense_rec.map_or_else(|| "*".to_string(), |r| r.guid.clone());
-        morphs.push(MorphCell {
+        morphs.push(MorphCell::new(
+            leading,
+            trailing,
             mb,
             lc,
             ge,
             ps,
-            am,
-            ms,
-            sn,
-        });
+            am_rec.map_or_else(|| "*".to_string(), |r| r.guid.clone()),
+            msa_rec.map_or_else(|| "*".to_string(), |r| r.guid.clone()),
+            sense_rec.map_or_else(|| "*".to_string(), |r| r.guid.clone()),
+        ));
     }
 
     if morphs.is_empty() {
-        morphs.push(MorphCell {
-            mb: "?".to_string(),
-            lc: "?".to_string(),
-            ge: "?".to_string(),
-            ps: "?".to_string(),
-            am: "*".to_string(),
-            ms: "*".to_string(),
-            sn: "*".to_string(),
-        });
+        morphs.push(MorphCell::unknown());
     }
+    align_word_morphs(&mut morphs);
 
     WordCell {
         tx: wf_surface,
@@ -1164,176 +1006,4 @@ fn resolve_analysis(
         ap,
         wa,
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn write_gloss_block(
-    out: &mut String,
-    seg_guid: &str,
-    vern_ws: Option<&str>,
-    anal_ws: Option<&str>,
-    words: &[WordCell],
-    ft: Option<&str>,
-    lt: Option<&str>,
-    nt: Option<&str>,
-) {
-    let tx: Vec<&str> = words.iter().map(|w| w.tx.as_str()).collect();
-    let mb: Vec<&str> = words
-        .iter()
-        .flat_map(|w| w.morphs.iter().map(|m| m.mb.as_str()))
-        .collect();
-    let lc: Vec<&str> = words
-        .iter()
-        .flat_map(|w| w.morphs.iter().map(|m| m.lc.as_str()))
-        .collect();
-    let ge: Vec<&str> = words
-        .iter()
-        .flat_map(|w| w.morphs.iter().map(|m| m.ge.as_str()))
-        .collect();
-    let ps: Vec<&str> = words
-        .iter()
-        .flat_map(|w| w.morphs.iter().map(|m| m.ps.as_str()))
-        .collect();
-    let wg: Vec<&str> = words.iter().map(|w| w.wg.as_str()).collect();
-    let wc: Vec<&str> = words.iter().map(|w| w.wc.as_str()).collect();
-    let ap: Vec<&str> = words.iter().map(|w| w.ap.as_str()).collect();
-    let wa: Vec<&str> = words.iter().map(|w| w.wa.as_str()).collect();
-    let am: Vec<&str> = words
-        .iter()
-        .flat_map(|w| w.morphs.iter().map(|m| m.am.as_str()))
-        .collect();
-    let ms: Vec<&str> = words
-        .iter()
-        .flat_map(|w| w.morphs.iter().map(|m| m.ms.as_str()))
-        .collect();
-    let sn: Vec<&str> = words
-        .iter()
-        .flat_map(|w| w.morphs.iter().map(|m| m.sn.as_str()))
-        .collect();
-
-    // Row order follows Fieldworks-Linguistic-Markdown ADR 0004 (ID rows last).
-    out.push_str(&format!("```{{.gloss #seg-{seg_guid}}}\n"));
-    push_tier(out, "tx", vern_ws, &tx.join(" "));
-    push_tier(out, "mb", vern_ws, &mb.join(" "));
-    push_tier(out, "lc", vern_ws, &lc.join(" "));
-    push_tier(out, "ge", anal_ws, &ge.join(" "));
-    push_tier(out, "ps", anal_ws, &ps.join(" "));
-    push_tier(out, "wg", anal_ws, &wg.join(" "));
-    push_tier(out, "wc", anal_ws, &wc.join(" "));
-    push_tier(out, "ap", None, &ap.join(" "));
-    if let Some(ft) = ft {
-        push_tier(out, "ft", anal_ws, ft);
-    }
-    if let Some(lt) = lt {
-        push_tier(out, "lt", anal_ws, lt);
-    }
-    if let Some(nt) = nt {
-        push_tier(out, "nt", anal_ws, nt);
-    }
-    push_tier(out, "wa", None, &wa.join(" "));
-    push_tier(out, "am", None, &am.join(" "));
-    push_tier(out, "ms", None, &ms.join(" "));
-    push_tier(out, "sn", None, &sn.join(" "));
-    out.push_str("```\n");
-}
-
-fn push_tier(out: &mut String, marker: &str, ws: Option<&str>, value: &str) {
-    match ws.filter(|s| !s.is_empty()) {
-        Some(tag) => out.push_str(&format!("\\{marker}-{tag}  {value}\n")),
-        None => out.push_str(&format!("\\{marker}  {value}\n")),
-    }
-}
-
-fn normalize_token(raw: &str) -> String {
-    let nfc: String = raw.nfc().collect();
-    let parts: Vec<&str> = nfc.split_whitespace().collect();
-    if parts.is_empty() {
-        String::new()
-    } else {
-        parts.join(".")
-    }
-}
-
-fn normalize_prose(raw: &str) -> String {
-    let nfc: String = raw.nfc().collect();
-    nfc.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn split_ws(raw: String) -> Vec<String> {
-    raw.split_whitespace().map(str::to_string).collect()
-}
-
-fn yaml_quote(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-fn yaml_safe_bare(s: &str) -> String {
-    if s.chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
-        s.to_string()
-    } else {
-        yaml_quote(s)
-    }
-}
-
-fn silfw_url(project: Option<&str>, tool: &str, guid: &str) -> String {
-    let query = match project.filter(|p| !p.is_empty()) {
-        Some(name) => format!("database={name}&tool={tool}&guid={guid}&tag="),
-        None => format!("tool={tool}&guid={guid}&tag="),
-    };
-    format!("silfw://localhost/link?{}", encode_query(&query))
-}
-
-fn encode_query(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for byte in raw.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(byte as char);
-            }
-            b' ' => out.push('+'),
-            b => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-fn sort_and_dedup(targets: &mut Vec<StaleTarget>) {
-    targets.sort_by(|a, b| {
-        (
-            a.guid.as_str(),
-            a.kind.as_str(),
-            a.reason.as_str(),
-            a.text_guid.as_deref(),
-            a.context.as_deref(),
-        )
-            .cmp(&(
-                b.guid.as_str(),
-                b.kind.as_str(),
-                b.reason.as_str(),
-                b.text_guid.as_deref(),
-                b.context.as_deref(),
-            ))
-    });
-    targets.dedup();
 }

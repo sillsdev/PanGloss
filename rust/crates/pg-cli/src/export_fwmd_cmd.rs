@@ -29,12 +29,19 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             "unsupported --kind {kind:?}; supported kinds: texts"
         )));
     }
-    let text_guids = parsed
+    let text_guids: Vec<String> = parsed
         .flags()
         .iter()
         .filter(|g| g.name == "--text")
         .map(|g| g.arg().to_string())
         .collect();
+    for guid in &text_guids {
+        if !pg_fwmd::is_safe_guid(guid.trim()) {
+            return Err(crate::cli_args::usage(format!(
+                "invalid --text guid {guid:?}: expected ASCII letters, digits, and internal hyphens only"
+            )));
+        }
+    }
     Ok(Args {
         project: PathBuf::from(&parsed.positionals()[0]),
         kind,
@@ -98,6 +105,8 @@ pub(crate) fn run_export_fwmd(args: &[String]) -> ExitCode {
             morpher: &morpher,
             opts: &opts,
             grammar: &grammar,
+            run_bounds: None,
+            deadline: None,
         };
         export_texts_from_path(&parsed.project, &options, Some(&parser as &dyn WordParser))
     } else {
@@ -160,6 +169,16 @@ pub(crate) fn run_export_fwmd(args: &[String]) -> ExitCode {
                 );
             }
             for (idx, text) in result.texts.iter().enumerate() {
+                if !pg_fwmd::is_safe_guid(&text.guid) {
+                    return fail(
+                        parsed.json,
+                        crate::cli_error::BAD_REQUEST,
+                        &format!(
+                            "refusing to write unsafe text guid {:?} as a filename",
+                            text.guid
+                        ),
+                    );
+                }
                 let target = out.join(format!("{}.fw.md", text.guid));
                 if let Err(e) = std::fs::write(&target, text.markdown.as_bytes()) {
                     return fail(
@@ -200,17 +219,29 @@ pub(crate) fn run_export_fwmd(args: &[String]) -> ExitCode {
             "{}",
             serde_json::to_string_pretty(&doc).expect("JSON serializes")
         );
-    } else if parsed.out.is_none() {
-        for (idx, text) in result.texts.iter().enumerate() {
-            if idx > 0 {
-                println!();
-            }
-            print!("{}", text.markdown);
-        }
     } else {
-        for (text, path) in result.texts.iter().zip(written_paths.iter()) {
-            if let Some(p) = path {
-                println!("wrote {} ({} bytes)", p.display(), text.markdown.len());
+        for target in &result.missing_targets {
+            let ctx = target
+                .context
+                .as_deref()
+                .map_or(String::new(), |c| format!(": {c}"));
+            eprintln!(
+                "pangloss export-fwmd: warning: missing {} {} ({}){ctx}",
+                target.kind, target.guid, target.reason
+            );
+        }
+        if parsed.out.is_none() {
+            for (idx, text) in result.texts.iter().enumerate() {
+                if idx > 0 {
+                    println!();
+                }
+                print!("{}", text.markdown);
+            }
+        } else {
+            for (text, path) in result.texts.iter().zip(written_paths.iter()) {
+                if let Some(p) = path {
+                    println!("wrote {} ({} bytes)", p.display(), text.markdown.len());
+                }
             }
         }
     }

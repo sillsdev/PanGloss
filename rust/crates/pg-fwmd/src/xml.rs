@@ -187,6 +187,17 @@ pub(crate) fn canonical_guid(raw: &str) -> String {
     raw.trim().to_ascii_lowercase()
 }
 
+/// Returns true when `raw` is a safe path/identifier token (ASCII alphanumeric and internal hyphens only, no separators or whitespace).
+pub fn is_safe_guid(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    (1..=128).contains(&bytes.len())
+        && !bytes.starts_with(b"-")
+        && !bytes.ends_with(b"-")
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+}
+
 #[derive(Debug)]
 pub(crate) struct Record {
     pub(crate) class: &'static str,
@@ -249,10 +260,10 @@ fn parse_fwbackup(path: &Path) -> Result<(Graph, Option<String>), ExportError> {
         let entry = archive
             .by_index(i)
             .map_err(|e| ExportError::Backup(e.to_string()))?;
-        let name = entry.name().to_string();
-        if name.ends_with(".fwdata") && !name.contains('/') {
-            fwdata_name = Some(name);
-            break;
+        let raw_name = entry.name().to_string();
+        let normalized = raw_name.replace('\\', "/");
+        if !normalized.contains('/') && normalized.to_ascii_lowercase().ends_with(".fwdata") {
+            fwdata_name = Some(raw_name);
         }
     }
     let fwdata_name = fwdata_name.ok_or_else(|| {
@@ -290,7 +301,7 @@ fn rt_header(e: &BytesStart<'_>) -> Result<RtHeader, ExportError> {
                 .unescape_value()
                 .map_err(|err| ExportError::Xml(err.to_string()))?;
             let canon = canonical_guid(&v);
-            if !canon.is_empty() {
+            if is_safe_guid(&canon) {
                 guid = Some(canon);
             }
         } else if owner.is_none() && key == b"ownerguid" {
@@ -298,7 +309,7 @@ fn rt_header(e: &BytesStart<'_>) -> Result<RtHeader, ExportError> {
                 .unescape_value()
                 .map_err(|err| ExportError::Xml(err.to_string()))?;
             let canon = canonical_guid(&v);
-            if !canon.is_empty() {
+            if is_safe_guid(&canon) {
                 owner = Some(canon);
             }
         }
@@ -308,7 +319,8 @@ fn rt_header(e: &BytesStart<'_>) -> Result<RtHeader, ExportError> {
 
 pub(crate) fn parse_reader<R: BufRead>(reader: R) -> Result<Graph, ExportError> {
     let mut reader = Reader::from_reader(reader);
-    reader.config_mut().trim_text(true);
+    // Preserve leading and trailing spaces inside `<Run>` nodes so paragraph offsets stay aligned.
+    reader.config_mut().trim_text(false);
 
     let mut buf = Vec::new();
     let mut skip = Vec::new();
