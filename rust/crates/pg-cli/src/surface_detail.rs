@@ -154,6 +154,21 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("keyboard-cost-table", "--layout" | "--language" | "--kmx-id" | "--kmx-version") => TEXT,
         ("keyboard-cost-table", "--kmx" | "--kmx-report") => PATH,
         ("keyboard-cost-table", "--out") => with_schema(by_name(flag)?, f::COST_TABLE),
+        ("speller-bench", "--grammar" | "--corpus" | "--never-forms" | "--dictionary") => PATH,
+        ("speller-bench", "--output") => with_schema(PATH, f::SPELLER_BENCH),
+        (
+            "speller-bench",
+            "--lang" | "--corpus-id" | "--corpus-name" | "--corpus-licence" | "--corpus-url",
+        ) => TEXT,
+        ("speller-bench", "--corpus-relation") => {
+            with_default(choice(&["independent", "built", "consulted"]), "consulted")
+        }
+        ("speller-bench", "--seed") => with_default(INT, "42"),
+        ("speller-bench", "--max-candidates") => with_default(INT, "20000"),
+        ("speller-bench", "--sample-size") => with_default(INT, "200"),
+        ("speller-bench", "--suggest-budget-ms") => with_default(INT, "10000"),
+        ("speller-bench", "--max-edits") => with_default(INT, "2"),
+        ("speller-bench", "--top-k") => with_default(INT, "5"),
         ("batch", "--out") => with_schema(by_name(flag)?, f::BATCH_TSV),
         ("batch", "--stats-manifest") => with_schema(by_name(flag)?, f::STATS_MANIFEST),
         ("why-not", "--out") => with_schema(by_name(flag)?, f::WHY_NOT_ROWS),
@@ -333,7 +348,8 @@ pub(crate) fn command_level(command: &str) -> Option<Level> {
         | "pack"
         | "readings-histogram"
         | "rule-diagnostics"
-        | "screen" => Experimental,
+        | "screen"
+        | "speller-bench" => Experimental,
         _ => return None,
     })
 }
@@ -555,6 +571,12 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             OK_OR_FAIL,
             &["usage", "bad_request", "unknown_keyboard", "output_unwritable", "internal"],
             Some("pangloss keyboard-cost-table --language fr --out fr.costTable.json"),
+        ),
+        "speller-bench" => row(
+            &[f::SPELLER_BENCH],
+            OK_OR_FAIL,
+            &["usage", "grammar_load_failed", "bad_request", "output_unwritable", "internal"],
+            Some("pangloss speller-bench --grammar g.xml --corpus words.tsv --lang und --output bench.json"),
         ),
         "stats-cache" => row(&[], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         _ => row(&[], OK_OR_FAIL, &[], None),

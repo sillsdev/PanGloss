@@ -38,6 +38,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `cost-compare`, `readings-histogram` | compare batch TSVs | 0.13.0 | `pangloss.cost-compare` 1, `pangloss.readings-histogram` 1 | D | experimental |
 | `morpheme-stats` | count word shapes (stem class, root, affix sequence) of text files (#1338, #1389) | 0.44.0 | `pangloss.morpheme-stats` 2 ([morpheme-stats.md](morpheme-stats.md)); main output `--out <path>` | none yet (spelling ranking, #1337) | experimental |
 | `screen` | FST-only yes/no/undecided per wordform | 0.37.0 | `pangloss.screen` 2, `pangloss.screen-row` 2 ([screen.md](screen.md)); main output `--out <path>`; `--summary-out` | M | experimental |
+| `speller-bench` | deterministic grammar and built-in Hunspell coverage, FAR, seeded suggest, and Unicode fuzz benchmark (#1922) | unreleased | `pangloss.spellerBench` 1; output `--output <path>` | M, website | experimental |
 | `rule-diagnostics` | write a 4-column TSV of declined rule shapes (`rule`, `severity`, `shape`, `message`) for the conformance suite (PROTOCOL.md section 15) | 0.52.0 | `pangloss.rule-diagnostics-tsv` 1; positional `<output.tsv>` | D | experimental |
 | `--describe` | machine-readable surface (the `describe` subcommand was removed) | 0.3.0 | `pangloss.describe` 2 | M (capability gate) | stable |
 | `--version`, `-V` | version | 0.1.0 | text | M | stable |
@@ -77,6 +78,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | import-fieldworks-words | `--language`, `--dic`, `--dir`, `--out`, `--force`, `--json` | 0.43.1 | V (planned) | experimental |
 | export-spelling-marks | `--out`, `--language` | 0.40.0 | V | experimental |
 | keyboard-cost-table | `--layout`, `--language`, `--kmx`, `--kmx-id`, `--kmx-version`, `--kmx-report`, `--out`, `--json` | 0.44.0 | V | experimental |
+| speller-bench | `--grammar`, `--corpus`, `--never-forms`, `--dictionary`, `--lang`, `--seed`, `--max-candidates`, `--sample-size`, `--suggest-budget-ms`, `--max-edits`, `--top-k`, `--corpus-id`, `--corpus-name`, `--corpus-licence`, `--corpus-url`, `--corpus-relation`, `--output`, `--json` | unreleased | M, website | experimental |
 | facts | `--out`, `--context`, `--stats`, `--stats-manifest`, `--light`, `--json` | | M | stable |
 
 ### Grammar digest
@@ -173,6 +175,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | error document | `pangloss.error` | 1 | json | [error.md](error.md) |
 | describe | `pangloss.describe` | 2 | json | this file |
 | screen | `pangloss.screen`, rows `pangloss.screen-row` | 2, 2 | json, jsonl | [screen.md](screen.md) |
+| speller-bench | `pangloss.spellerBench` | 1 | json | |
 | pack | `pangloss.pack` | 1 | json | this file |
 
 ## Exit codes and error codes
@@ -194,6 +197,7 @@ Every command exits by the table in [error.md](error.md): 0 ran (honest non-answ
 | `morpheme-stats` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `output_unwritable`, `internal` |
 | `readings-histogram` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `internal` |
 | `screen` (native builds) | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `not_implemented`, `output_unwritable`, `internal`; the document is also written to `--summary-out` |
+| `speller-bench` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `output_unwritable`, `internal` |
 | `pack` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `output_unwritable`, `internal` |
 
 A `parse` stopped at a work cap, timeout or invalid word shape exits 0; its verdict is in the data (`--trace --json` document, serve response, batch status column) or, in plain text, the `parse incomplete` note on stderr.

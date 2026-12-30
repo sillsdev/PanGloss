@@ -1,0 +1,1 @@
+- Add deterministic `pangloss speller-bench` CLI subcommand and `speller_bench` module emitting aggregate-only `pangloss.spellerBench/1` JSON across coverage, false-accept rate, seeded suggest tiers (`tier0`, `d1_kbd`, `d1_rand`, `d2`, `rare_inflected_d1`), Unicode fuzz cases, and optional built-in Spellbook Hunspell incumbent comparison (#1922).
