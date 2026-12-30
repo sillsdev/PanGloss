@@ -559,6 +559,44 @@ fn rejects_unsafe_path_traversal_guids() {
 }
 
 #[test]
+fn rejects_windows_reserved_device_names_in_is_safe_guid() {
+    for reserved in [
+        "CON",
+        "con",
+        "PrN",
+        "AUX",
+        "nul",
+        "COM1",
+        "com9",
+        "LPT1",
+        "lpt9",
+        "con.txt",
+        "NUL.fw.md",
+    ] {
+        assert!(
+            !crate::is_safe_guid(reserved),
+            "{reserved} should be rejected"
+        );
+    }
+    for safe in ["console", "COM10", "LPT0", "con-1"] {
+        assert!(crate::is_safe_guid(safe), "{safe} should be allowed");
+    }
+}
+
+#[test]
+fn yaml_quote_escapes_control_chars_and_unicode_line_separators() {
+    assert_eq!(
+        crate::format::yaml_quote("a\tb\nc\rd\\e\"f"),
+        "\"a\\tb\\nc\\rd\\\\e\\\"f\""
+    );
+    assert_eq!(
+        crate::format::yaml_quote("\x00\x07\x1b\x1f\x7f\u{0085}\u{2028}\u{2029}"),
+        "\"\\u0000\\u0007\\u001b\\u001f\\u007f\\u0085\\u2028\\u2029\""
+    );
+    assert_eq!(crate::format::yaml_quote("plain text"), "\"plain text\"");
+}
+
+#[test]
 fn resolves_subsense_owner_chain_for_lemma_and_parser_fallback() {
     struct SubsenseParser;
     impl WordParser for SubsenseParser {
