@@ -503,4 +503,45 @@ mod screen {
         assert_eq!(answer["screen"], json!(ScreenState::Refused), "{answer}");
         assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
     }
+
+    #[test]
+    fn structured_d2_recovers_typos_when_screen_is_refused() {
+        let session = Session::open_hc_xml(
+            include_str!("../../tests/data/suggest-diacritic.xml"),
+            EngineConfig::cli(),
+        )
+        .unwrap();
+        let _ = session.screen(&Interrupt::never());
+        // `mof` (longswapchar), `omf` (movechar), and `fomom` (doubletwochars) are all d=2 from `fom`.
+        for typo in ["mof", "omf", "fomom"] {
+            let answer = ask(&session, json!({"word": typo, "maxEdits": 2}));
+            assert_eq!(answer["screen"], json!(ScreenState::Refused), "{answer}");
+            assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
+            let hits = answer["results"][0]["suggestions"].as_array().unwrap();
+            assert!(
+                hits.iter().any(|s| s["word"] == "fom" && s["edits"] == 2),
+                "{typo}: {answer}"
+            );
+        }
+        // Costed path with a refused screen also runs the structured d=2 fast-path.
+        let table = json!({
+            "schema": "pangloss.costTable",
+            "schemaVersion": 1,
+            "id": "d2-refused",
+            "version": "1",
+            "source": "user",
+            "defaultCosts": {"sub": 0.5, "ins": 1.0, "del": 1.0, "trans": 1.0}
+        });
+        let costed = ask(
+            &session,
+            json!({"word": "mof", "maxEdits": 2, "costTable": table}),
+        );
+        assert_eq!(costed["screen"], json!(ScreenState::Refused), "{costed}");
+        let hits = costed["results"][0]["suggestions"].as_array().unwrap();
+        assert!(
+            hits.iter()
+                .any(|s| s["word"] == "fom" && s["edits"] == 2 && s["cost"] == 102.0),
+            "{costed}"
+        );
+    }
 }

@@ -298,6 +298,16 @@ impl Search<'_> {
             return;
         }
         if !can_edit2 {
+            if self.requested_max_edits >= 2
+                && max_edits < 2
+                && costing.max_cost.is_none_or(|m| two_cheapest <= m)
+                && !self.done_before(2, true)
+                && !self.tier_confidence_stops_before_edit2()
+            {
+                let mut seen_d2 = seen.clone();
+                seen_d2.extend(edit1.one.keys().cloned());
+                self.run_structured_d2(word, alphabet, &mut seen_d2, Some(costing));
+            }
             return;
         }
         // Skip ball screen and edit-2 generation entirely when edit-1 already settled the answer.

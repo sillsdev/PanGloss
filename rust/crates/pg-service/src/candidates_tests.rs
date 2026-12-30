@@ -832,3 +832,55 @@ fn a_huge_lexicon_adds_only_its_most_frequent_attested_units() {
         "the most frequent unit survives even when it sorts last"
     );
 }
+
+#[test]
+fn structured_d2_covers_longswap_move_and_doubletwo() {
+    let a = alphabet(&["a", "b", "c", "d"]);
+    let seen = HashSet::from(["abcd".to_string()]);
+    let got: HashSet<String> = structured_d2("abcd", &a, &seen, None, None)
+        .into_iter()
+        .map(|c| {
+            assert_eq!(c.edits, 2);
+            assert_eq!(c.cost, 2 * crate::cost_table::UNIT);
+            c.word
+        })
+        .collect();
+    // longswapchar: gap 1 (`cbad`, `adcb`) and gap 2 (`dbca`).
+    assert!(got.contains("cbad"), "{got:?}");
+    assert!(got.contains("adcb"), "{got:?}");
+    assert!(got.contains("dbca"), "{got:?}");
+    // movechar: left and right by 2 and 3 positions.
+    assert!(got.contains("bcad"), "{got:?}");
+    assert!(got.contains("bcda"), "{got:?}");
+    assert!(got.contains("cabd"), "{got:?}");
+    assert!(got.contains("dabc"), "{got:?}");
+    // doubletwochars: doubling `ab` -> `abab` gives `abab` + `cd`.
+    assert!(got.contains("ababcd"), "{got:?}");
+    assert!(!got.contains("abcd"));
+
+    // doubletwochars: collapsing `abab` -> `ab`.
+    let collapsed = structured_d2("abab", &a, &HashSet::new(), None, None);
+    assert!(collapsed.iter().any(|c| c.word == "ab"), "{collapsed:?}");
+
+    // `seen` suppresses duplicates and `max_cost` prunes weighted candidates.
+    let mut skip = HashSet::from(["abab".to_string(), "ab".to_string()]);
+    let filtered = structured_d2("abab", &a, &skip, None, None);
+    assert!(!filtered.iter().any(|c| c.word == "ab"), "{filtered:?}");
+    skip.clear();
+    let table = crate::cost_table::CostTable::flat([
+        crate::cost_table::UNIT / 2,
+        crate::cost_table::UNIT,
+        crate::cost_table::UNIT / 4,
+        crate::cost_table::UNIT,
+    ]);
+    let cheap = structured_d2(
+        "abab",
+        &a,
+        &skip,
+        Some(&table),
+        Some(crate::cost_table::UNIT),
+    );
+    let ab = cheap.iter().find(|c| c.word == "ab").unwrap();
+    assert_eq!(ab.cost, crate::cost_table::UNIT / 2);
+    assert!(cheap.iter().all(|c| c.cost <= crate::cost_table::UNIT));
+}

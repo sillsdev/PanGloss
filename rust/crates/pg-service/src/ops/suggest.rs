@@ -113,6 +113,8 @@ struct Search<'a> {
     stage2_accepted: usize,
     /// The edits this group's search makes, for a snapshot's `maxEditsApplied`.
     max_edits: u64,
+    /// The edits the request asked for before any screen-less cap.
+    requested_max_edits: u64,
     use_ball: bool,
     /// The ball screen's survivors for the edit tier now running; `None` screens candidate by candidate.
     ball: Option<crate::screen::BallFilter>,
@@ -162,6 +164,7 @@ impl<'a> Search<'a> {
             stage_now: 0,
             stage2_accepted: 0,
             max_edits: 0,
+            requested_max_edits: 0,
             use_ball: screening.ball,
             ball: None,
             confusable_words: HashSet::new(),
@@ -531,6 +534,32 @@ impl<'a> Search<'a> {
         }
     }
 
+    /// Verifies the O(L) structured d=2 fast-path without an edit-1 ball filter, recording emitted words in `seen`.
+    fn run_structured_d2(
+        &mut self,
+        word: &str,
+        alphabet: &Alphabet,
+        seen: &mut HashSet<String>,
+        costing: Option<&Costing>,
+    ) -> bool {
+        self.ball = None;
+        self.confusable_words.clear();
+        self.stage_now = 2;
+        let table = costing.map(|c| c.table.as_ref());
+        let max_cost = costing.and_then(|c| c.max_cost);
+        let cands = candidates::structured_d2(word, alphabet, seen, table, max_cost);
+        if cands.is_empty() {
+            return true;
+        }
+        if costing.is_some() {
+            self.made += cands.len() as u64;
+        }
+        for c in &cands {
+            seen.insert(c.word.clone());
+        }
+        self.run_tier(cands.into_iter(), false)
+    }
+
     /// Verifies uncosted edit-2 ball survivors directly in deterministic NFD order without enumerating `Tier2`.
     fn run_ball_edit2(
         &mut self,
@@ -592,11 +621,11 @@ fn search_language(
 ) -> SuggestGroup {
     // The search runs on NFD; the word as sent is kept for the positions a wrong-script fix reports.
     let sent = sent_request.word.as_str();
-    let max_edits = sent_request.max_edits.unwrap_or(MAX_EDITS);
+    let requested_max_edits = sent_request.max_edits.unwrap_or(MAX_EDITS);
     let max_edits = if screening.state == ScreenState::Used {
-        max_edits
+        requested_max_edits
     } else {
-        max_edits.min(MAX_EDITS_WITHOUT_SCREEN)
+        requested_max_edits.min(MAX_EDITS_WITHOUT_SCREEN)
     };
     let request = &SuggestRequest {
         word: sent.nfd().collect(),
@@ -608,6 +637,7 @@ fn search_language(
     search.language.clone_from(&language);
     search.typed = sent;
     search.max_edits = max_edits;
+    search.requested_max_edits = requested_max_edits;
     search.work = request.max_candidates;
     search.publish();
     let group = |mut search: Search<'_>, status: SuggestStatus| {
@@ -746,17 +776,23 @@ fn search_language(
             cost: u64::from(edits) * cost_table::UNIT,
         }
     };
-    if !search.run_tier(edit1.iter().cloned().map(as_edit(1)), max_edits >= 2)
-        || max_edits == 1
+    if !search.run_tier(
+        edit1.iter().cloned().map(as_edit(1)),
+        requested_max_edits >= 2,
+    ) || requested_max_edits < 2
         || search.done_before(2, true)
         || search.tier_confidence_stops_before_edit2()
     {
         return group(search, status);
     }
+    if max_edits < 2 {
+        search.run_structured_d2(&word, alphabet, &mut seen, None);
+        return group(search, status);
+    }
     search.ball_screen(&word, alphabet, 2, search.edit_ball_limit());
     if let Some(filter) = search.ball.take() {
         search.run_ball_edit2(&filter, &seen);
-    } else if search.stop.is_none() {
+    } else if search.stop.is_none() && search.run_structured_d2(&word, alphabet, &mut seen, None) {
         search.run_tier(Tier2::new(&edit1, alphabet, seen).map(as_edit(2)), false);
     }
     group(search, status)

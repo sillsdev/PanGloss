@@ -216,6 +216,7 @@ fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search
         swaps: Vec::new(),
         stage: None,
         max_edits: 2,
+        requested_max_edits: 2,
         scorer,
         signals,
         policy: crate::ranking::CandidateScorer::suggest_policy(scorer, signals),
