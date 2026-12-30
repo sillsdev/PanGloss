@@ -147,9 +147,142 @@ jobs:
           echo "require_annotated_tag=$require_annotated_tag" >> "$GITHUB_OUTPUT"
           echo "resolved $source_sha for v$version${tag_name:+ ($tag_name)}"
 
+  # Runs first (outside `gates`) so a bad version or missing CI run costs seconds, and so the platform builds
+  # start immediately in parallel with `gates` (WordMaker parity + conformance) and the Windows check/gates.
+  preflight:
+    name: release preflight
+    needs: resolve
+    if: ${{ !inputs.assets_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          fetch-depth: 0
+      - name: Refuse a version that is not x.y.z
+        env:
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo '::error::version must be exactly x.y.z with numeric components'
+            exit 1
+          fi
+          echo "version $RELEASE_VERSION"
+      - name: Verify the changelog section
+        env:
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          if ! grep -Fxq -- "## $RELEASE_VERSION" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## $RELEASE_VERSION' section. Release notes are authored, not generated."
+            exit 1
+          fi
+      - name: Verify main ancestry, workspace version, and tag annotation
+        env:
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.source_sha }}
+          SOURCE_TAG: ${{ needs.resolve.outputs.tag_name }}
+          REQUIRE_ANNOTATED_TAG: ${{ needs.resolve.outputs.require_annotated_tag }}
+        run: |
+          set -euo pipefail
+          if ! git fetch --quiet origin refs/heads/main:refs/remotes/origin/main; then
+            echo '::error::could not fetch origin/main to verify release ancestry'
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main; then
+            echo "::error::release source $SOURCE_SHA is not reachable from origin/main"
+            exit 1
+          fi
+
+          current_version="$(awk '
+            /^\[workspace\.package\]/ { in_workspace=1; next }
+            /^\[/ { if (in_workspace) exit; in_workspace=0 }
+            in_workspace && /^version[[:space:]]*=/ { gsub(/["\r]/, "", $3); print $3; exit }
+          ' rust/Cargo.toml)"
+          if [[ "$current_version" != "$RELEASE_VERSION" ]]; then
+            echo "::error::workspace version is $current_version; expected $RELEASE_VERSION from the release ref"
+            exit 1
+          fi
+
+          if [[ "$REQUIRE_ANNOTATED_TAG" == true ]]; then
+            if [[ -z "$SOURCE_TAG" || "$SOURCE_TAG" != "v$RELEASE_VERSION" ]]; then
+              echo "::error::release tag must be v$RELEASE_VERSION"
+              exit 1
+            fi
+            if ! git fetch --quiet --no-tags origin "refs/tags/$SOURCE_TAG:refs/tags/$SOURCE_TAG"; then
+              echo "::error::could not fetch release tag $SOURCE_TAG from origin"
+              exit 1
+            fi
+            if [[ "$(git cat-file -t "refs/tags/$SOURCE_TAG")" != tag ]]; then
+              echo "::error::$SOURCE_TAG is not an annotated tag"
+              exit 1
+            fi
+            if ! tag_sha="$(git rev-parse "refs/tags/$SOURCE_TAG^{commit}")"; then
+              echo "::error::$SOURCE_TAG does not point to a commit"
+              exit 1
+            fi
+            if [[ "$tag_sha" != "$SOURCE_SHA" ]]; then
+              echo "::error::$SOURCE_TAG points to $tag_sha; expected $SOURCE_SHA"
+              exit 1
+            fi
+          fi
+      - name: Set up Rust for locked metadata verification
+        uses: ./.github/actions/rust-toolchain
+      - name: Refuse a stale or inconsistent Cargo.lock
+        working-directory: rust
+        run: |
+          if ! cargo metadata --locked --format-version 1 >/dev/null; then
+            echo '::error::Cargo.lock is inconsistent with the release workspace; refresh and commit it before tagging'
+            exit 1
+          fi
+      - name: Require a green Rust CI run on the release source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          # Release does not re-run lint, build + test or FST: the merge queue's run (`merge_group`) tested
+          # this exact commit, because the queue fast-forwards main to the commit it built. A `push` run is
+          # still accepted for a commit that reached main some other way. One lookup settles a tag cut after
+          # the queue finished; it polls only while that run is still going, or briefly while it is not yet visible.
+          absent=0
+          for attempt in $(seq 1 40); do
+            if ! runs="$(gh run list -R "${{ github.repository }}" --workflow rust-ci.yml --commit "$SOURCE_SHA" \
+              --limit 20 --json event,status,conclusion,url \
+              --jq '[.[] | select(.event == "merge_group" or .event == "push")]')"; then
+              echo "::error::could not query Rust CI for release source $SOURCE_SHA"
+              exit 1
+            fi
+            green="$(jq -r 'map(select(.status == "completed" and .conclusion == "success")) | .[0].url // empty' <<<"$runs")"
+            if [[ -n "$green" ]]; then
+              echo "Rust CI green for $SOURCE_SHA: $green"
+              exit 0
+            fi
+            pending="$(jq -r 'map(select(.status != "completed")) | .[0].url // empty' <<<"$runs")"
+            if [[ -n "$pending" ]]; then
+              echo "Rust CI for $SOURCE_SHA is still running; waiting ($pending)"
+            elif [[ "$(jq 'length' <<<"$runs")" != 0 ]]; then
+              echo "::error::Rust CI for $SOURCE_SHA did not succeed: $(jq -r 'map("\(.event) \(.conclusion) \(.url)") | join("; ")' <<<"$runs")"
+              exit 1
+            else
+              absent=$((absent + 1))
+              if [[ $absent -ge 6 ]]; then
+                echo "::error::no Rust CI run (merge queue or push) for $SOURCE_SHA; only a commit that passed the merge queue can be released"
+                exit 1
+              fi
+              echo "Rust CI run (merge queue or push) for $SOURCE_SHA is not visible yet; waiting"
+            fi
+            sleep 30
+          done
+          echo "::error::Rust CI for $SOURCE_SHA did not complete successfully within 20 minutes"
+          exit 1
+
   gates:
     name: gates
-    needs: resolve
+    needs: [resolve, preflight]
     if: ${{ !inputs.assets_only }}
     uses: ./.github/workflows/rust-gates.yml
     permissions:
@@ -159,10 +292,7 @@ jobs:
       include_release_gates: true
       # Rust CI's merge_group run already passed lint, build + test and FST on this commit; preflight checks that run.
       run_gates: false
-      version: ${{ needs.resolve.outputs.version }}
       source_sha: ${{ needs.resolve.outputs.source_sha }}
-      source_tag: ${{ needs.resolve.outputs.tag_name }}
-      require_annotated_tag: ${{ needs.resolve.outputs.require_annotated_tag == 'true' }}
       timeout_minutes: 120
 
   # The merge queue may skip its Windows job for a diff that cannot reach Windows-only code (rust-ci.yml), so a
@@ -175,7 +305,7 @@ jobs:
   # publish step downstream needs; nothing from the queue or the nightly run is ever published.
   windows-check:
     name: Windows gate on the queue run
-    needs: [resolve, gates]
+    needs: [resolve, preflight]
     if: ${{ !inputs.assets_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -220,11 +350,11 @@ jobs:
 
   build:
     name: ${{ matrix.asset }} (${{ matrix.target }})
-    needs: [resolve, gates, windows-check, windows]
-    # A skipped windows job (the queue already proved Windows) must not skip the build; a failed one does.
-    # Explicit, so fail-closed does not rest on failure() reading ancestor jobs: Windows must be proven or provably skipped.
-    # An assets_only rehearsal skips gates, windows-check and windows on purpose and builds anyway.
-    if: ${{ !failure() && !cancelled() && (inputs.assets_only || (needs.windows-check.result == 'success' && (needs.windows.result == 'success' || needs.windows.result == 'skipped'))) }}
+    needs: [resolve, preflight]
+    # Run platform builds in parallel with `gates` (WordMaker + conformance) and `windows-check`/`windows` once
+    # `preflight` succeeds; `publish` still requires all of them to pass.
+    # An assets_only rehearsal skips preflight, gates, windows-check and windows on purpose and builds anyway.
+    if: ${{ !failure() && !cancelled() && (inputs.assets_only || needs.preflight.result == 'success') }}
     strategy:
       fail-fast: false
       matrix:
@@ -249,7 +379,8 @@ jobs:
             binary: pangloss
             asset: pangloss-osx-arm64
             artifact: pangloss-osx-arm64
-          - runner: macos-15-intel
+          # Cross-compile x86_64-apple-darwin on Apple Silicon (`macos-15`): Intel macOS runners are ~2x slower.
+          - runner: macos-15
             target: x86_64-apple-darwin
             binary: pangloss
             asset: pangloss-osx-x64
@@ -329,8 +460,22 @@ jobs:
           smoke_binary="$RUNNER_TEMP/pangloss-smoke$suffix"
           cp "$source" "$smoke_binary"
 
+          # Cross-compiled x86_64-apple-darwin on arm64 macOS: verify architecture and run under Rosetta 2 (mirrors macos-smoke.yml).
+          run_cmd=("$smoke_binary")
+          if [[ "$TARGET" == x86_64-apple-darwin && "$(uname -m)" == arm64 ]]; then
+            archs="$(lipo -archs "$smoke_binary")"
+            if [[ "$archs" != x86_64 ]]; then
+              echo "::error::expected x86_64 Mach-O binary, got '$archs'"
+              exit 1
+            fi
+            if ! arch -x86_64 /usr/bin/true >/dev/null 2>&1; then
+              sudo softwareupdate --install-rosetta --agree-to-license
+            fi
+            run_cmd=(arch -x86_64 "$smoke_binary")
+          fi
+
           # Capture the whole output, then take the first line in the shell: piping into head closes the pipe early and pipefail turns the binary's SIGPIPE exit (141) into a step failure.
-          out="$("$smoke_binary" --version)"
+          out="$("${run_cmd[@]}" --version)"
           actual="${out%%$'\n'*}"
           expected="pangloss $RELEASE_VERSION"
           if [[ "$actual" != "$expected" ]]; then
@@ -338,7 +483,7 @@ jobs:
             exit 1
           fi
           if [[ "$out" == *+unknown* ]]; then echo '::error::this build carries no source digest'; exit 1; fi
-          parse="$("$smoke_binary" parse conformance-staging/edge-cases/adjacent-nullable-copies/grammar.xml ttp)"
+          parse="$("${run_cmd[@]}" parse conformance-staging/edge-cases/adjacent-nullable-copies/grammar.xml ttp)"
           if [[ "$parse" != $'ttp\tROOT+SUFFIX|ttp' ]]; then
             echo "::error::tiny parse gave '$parse'"
             exit 1
@@ -382,8 +527,8 @@ jobs:
 
   build-wasm:
     name: pangloss-wasm-web.tar.gz (wasm32-unknown-unknown, pack-gzip)
-    needs: [resolve, gates, windows-check, windows]
-    if: ${{ !failure() && !cancelled() && (inputs.assets_only || (needs.windows-check.result == 'success' && (needs.windows.result == 'success' || needs.windows.result == 'skipped'))) }}
+    needs: [resolve, preflight]
+    if: ${{ !failure() && !cancelled() && (inputs.assets_only || needs.preflight.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -430,10 +575,13 @@ jobs:
 
   publish:
     name: verify and publish release
-    needs: [resolve, gates, build, build-wasm]
-    # build and build-wasm are downstream of the possibly skipped windows job; without a status function GitHub
-    # propagates that skip to publish and the run reports success with nothing published.
-    if: ${{ !failure() && !cancelled() && needs.resolve.result == 'success' && (inputs.assets_only || needs.gates.result == 'success') && needs.build.result == 'success' && needs.build-wasm.result == 'success' }}
+    needs: [resolve, preflight, gates, windows-check, windows, build, build-wasm]
+    # Publish is strictly fail-closed: it requires preflight, release gates (WordMaker parity + conformance),
+    # the Windows check/gates (windows may be skipped only when windows-check proved the queue run passed both
+    # Windows callee jobs), and every platform/wasm build job to succeed.
+    # Because windows may be legitimately skipped, without a status function GitHub propagates that skip to
+    # publish and the run reports success with nothing published.
+    if: ${{ !failure() && !cancelled() && needs.resolve.result == 'success' && (inputs.assets_only || (needs.preflight.result == 'success' && needs.gates.result == 'success' && needs.windows-check.result == 'success' && (needs.windows.result == 'success' || (needs.windows.result == 'skipped' && needs.windows-check.outputs.needed == 'false')))) && needs.build.result == 'success' && needs.build-wasm.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
