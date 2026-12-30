@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tracked pre-commit hook (enabled via `git config core.hooksPath .githooks`, run by `rust/tools/setup.sh`).
 # 1. Formats staged Rust files (edition 2021) without touching unstaged hunks or child `mod` files.
-# 2. Regenerates service JSON schemas and/or TypeScript types when `pg-service` or contract files are staged.
+# 2. Runs the oversized-file line-count ratchet (`rust/tools/oversized-files.txt`, 1,500 product / 3,000 test caps).
+# 3. Regenerates service JSON schemas and/or TypeScript types when `pg-service` or contract files are staged.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
@@ -10,10 +11,17 @@ edition=2021
 rs_files=()
 need_schema=0
 need_ts=0
+need_oversized=0
 
 while IFS= read -r -d '' f; do
   case "$f" in
-    rust/*.rs) rs_files+=("$f") ;;
+    rust/*.rs)
+      rs_files+=("$f")
+      need_oversized=1
+      ;;
+    rust/tools/oversized-files.txt)
+      need_oversized=1
+      ;;
   esac
   case "$f" in
     rust/crates/pg-service/*) need_schema=1 ;;
@@ -23,14 +31,19 @@ while IFS= read -r -d '' f; do
   esac
 done < <(git diff --cached --name-only --no-renames -z --diff-filter=ACM)
 
-# Also catch deletions inside pg-service that may alter the generated schema.
+# Also catch deletions inside pg-service or rust/*.rs that affect generated schemas or the oversized allowlist.
 if [ "$need_schema" -eq 0 ]; then
   if [ -n "$(git diff --cached --name-only --no-renames --diff-filter=D -- rust/crates/pg-service)" ]; then
     need_schema=1
   fi
 fi
+if [ "$need_oversized" -eq 0 ]; then
+  if [ -n "$(git diff --cached --name-only --no-renames --diff-filter=D -- 'rust/*.rs' 'rust/tools/oversized-files.txt')" ]; then
+    need_oversized=1
+  fi
+fi
 
-if [ "${#rs_files[@]}" -eq 0 ] && [ "$need_schema" -eq 0 ] && [ "$need_ts" -eq 0 ]; then
+if [ "${#rs_files[@]}" -eq 0 ] && [ "$need_schema" -eq 0 ] && [ "$need_ts" -eq 0 ] && [ "$need_oversized" -eq 0 ]; then
   exit 0
 fi
 
@@ -72,6 +85,116 @@ if [ "${#rs_files[@]}" -gt 0 ]; then
         git add -- "$f"
       fi
     done
+  fi
+fi
+
+if [ "$need_oversized" -eq 1 ]; then
+  if command -v python3 >/dev/null 2>&1; then
+    if ! python3 - <<'PY'
+import re, subprocess, sys
+
+PRODUCT_LIMIT = 1500
+TEST_LIMIT = 3000
+LIST_PATH = "rust/tools/oversized-files.txt"
+FIX = "split it by concept (#975)"
+TEST_RE = re.compile(r"/(tests|benches|examples|test-support)/|(^|/)tests\.rs$|_tests?\.rs$", re.IGNORECASE)
+
+def limit_for(rel: str) -> int:
+    return TEST_LIMIT if TEST_RE.search(rel) else PRODUCT_LIMIT
+
+problems = []
+listed = {}
+allow = subprocess.run(["git", "show", f":{LIST_PATH}"], capture_output=True, check=False)
+if allow.returncode != 0:
+    print(f"oversized gate: {LIST_PATH} is missing from the index; restore it or unstage the deletion.", file=sys.stderr)
+    sys.exit(1)
+
+for raw in allow.stdout.decode("utf-8").splitlines():
+    line = raw.rstrip("\r")
+    if re.match(r"^\s*#", line) or not line.strip():
+        continue
+    cols = line.split("\t")
+    if len(cols) != 2 or not cols[1].isascii() or not cols[1].isdigit():
+        problems.append(f"oversized gate: malformed line in the allowlist (want path<TAB>max_lines): '{line}'")
+        continue
+    if cols[0] in listed:
+        problems.append(f"oversized gate: {cols[0]} is listed twice")
+        continue
+    listed[cols[0]] = int(cols[1])
+
+proc = subprocess.run(["git", "ls-files", "-z", "--stage", "--", "rust/*.rs"], capture_output=True, check=False)
+if proc.returncode != 0:
+    print("oversized gate: git ls-files failed; the gate counts staged blobs only.", file=sys.stderr)
+    sys.exit(1)
+
+entries = []
+for raw in proc.stdout.split(b"\0"):
+    if not raw:
+        continue
+    meta, rel_b = raw.split(b"\t", 1)
+    _mode, oid, stage = meta.decode("ascii").split(" ")
+    if stage != "0":
+        continue
+    entries.append((rel_b.decode("utf-8", errors="surrogateescape"), oid))
+
+counts = {}
+if entries:
+    stdin_data = "".join(f"{oid}\n" for _rel, oid in entries).encode("ascii")
+    cat = subprocess.run(["git", "cat-file", "--batch"], input=stdin_data, capture_output=True, check=False)
+    if cat.returncode != 0:
+        print("oversized gate: git cat-file --batch failed.", file=sys.stderr)
+        sys.exit(1)
+    buf = cat.stdout
+    pos = 0
+    for rel, oid in entries:
+        nl = buf.index(b"\n", pos)
+        parts = buf[pos:nl].decode("ascii").split(" ")
+        pos = nl + 1
+        if len(parts) != 3 or parts[1] != "blob":
+            problems.append(f"oversized gate: could not read staged blob for {rel} ({oid}).")
+            continue
+        size = int(parts[2])
+        data = buf[pos:pos + size]
+        pos += size + 1
+        limit = limit_for(rel)
+        n = data.count(b"\n")
+        if n > limit or rel in listed:
+            counts[rel] = n
+
+for rel in sorted(counts):
+    n = counts[rel]
+    limit = limit_for(rel)
+    if rel not in listed:
+        problems.append(f"oversized gate: {rel} has {n} lines, over the {limit} limit, and is not in {LIST_PATH}; {FIX}.")
+        continue
+    mx = listed[rel]
+    if n > mx:
+        problems.append(f"oversized gate: {rel} grew to {n} lines (recorded {mx}, limit {limit}); a listed file may not grow; {FIX}.")
+    elif n <= limit:
+        problems.append(f"oversized gate: {rel} is down to {n} lines, within the {limit} limit; remove its line from {LIST_PATH}.")
+    elif n < mx:
+        problems.append(f"oversized gate: {rel} shrank to {n} lines (recorded {mx}, limit {limit}); lower the recorded count to {n} in {LIST_PATH}.")
+
+for rel in sorted(listed):
+    if rel not in counts:
+        problems.append(f"oversized gate: {rel} is listed in {LIST_PATH} but does not exist; remove its line.")
+
+if problems:
+    for p in problems:
+        print(p, file=sys.stderr)
+    sys.exit(1)
+print(f"oversized gate: clean ({len(listed)} oversized files listed).")
+PY
+    then
+      failed=1
+    fi
+  elif command -v pwsh >/dev/null 2>&1; then
+    echo "pre-commit: warning: python3 not found; falling back to working-tree oversized-gate.ps1." >&2
+    if ! pwsh -NoProfile -File rust/tools/oversized-gate.ps1; then
+      failed=1
+    fi
+  else
+    echo "pre-commit: warning: neither python3 nor pwsh found; skipping oversized-file check." >&2
   fi
 fi
 

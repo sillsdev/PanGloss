@@ -199,6 +199,9 @@ if ($Mode -eq 'conformance-test') {
 }
 
 $inCi = [bool]$env:GITHUB_ACTIONS
+# Set by Invoke-PgUnderStileRun after outer pg.ps1 ran sccache probe, hooksPath, conformance sync, fresh-tree, rustfmt, hygiene, and oversized checks.
+$preflightDone = ($env:PANGLOSS_ADMITTED -eq '1') -and ($env:PANGLOSS_PREFLIGHT_DONE -eq '1')
+Remove-Item Env:PANGLOSS_PREFLIGHT_DONE -ErrorAction SilentlyContinue
 
 $repoRoot = Get-RepoRoot
 $rustRoot = Get-RustRoot
@@ -303,7 +306,7 @@ if (-not $sccacheBlocker) {
     }
     if ($usedSccache -and -not $sccacheBlocker) { $sccacheBlocker = Get-SccacheBlocker -TargetDir $targetDir -Health $sccacheHealth }
     # By effect, not message: the compile client cargo spawns must move the counter of the server on SCCACHE_SERVER_PORT.
-    if ($usedSccache -and -not $sccacheBlocker) {
+    if ($usedSccache -and -not $sccacheBlocker -and -not $preflightDone) {
         Push-Location $rustRoot
         try { $sccacheRoundTrip = Test-SccacheCompileRoundTrip -Probe { Invoke-SccacheCargoProbe -RustRoot $rustRoot -Priority $Priority } } finally { Pop-Location }
         if (-not $sccacheRoundTrip.Ok) { $sccacheBlocker = [PSCustomObject]@{ Code = $script:ExitCodeCacheUnavailable; Message = "sccache cannot serve compiles: $($sccacheRoundTrip.Detail)" } }
@@ -328,7 +331,7 @@ if ($usedSccache) { $env:CARGO_INCREMENTAL = '0' }
 # After the daemon is up: a daemon auto-started inside the namespace would pin its mount.
 $stableNsNote = 'off: mode keeps the real worktree path'
 if ($Mode -in $script:LocalModes -and -not $HygieneBootstrap -and -not $inCi -and $usedSccache) { $stableNsNote = Initialize-StableNamespace -RepoRoot $repoRoot }
-if (-not $inCi -and $Mode -notin @('doctor', 'gc') -and (Test-Path -LiteralPath (Join-Path $repoRoot '.githooks') -PathType Container)) {
+if (-not $preflightDone -and -not $inCi -and $Mode -notin @('doctor', 'gc') -and (Test-Path -LiteralPath (Join-Path $repoRoot '.githooks') -PathType Container)) {
     try {
         $null = & git -C $repoRoot config --get core.hooksPath 2>$null
         if ($LASTEXITCODE -eq 1) {
@@ -354,7 +357,7 @@ if ($Mode -eq 'corpus-test') {
 
 # Not computed for build/release/gc/run: those modes never reach conformance_fixtures_gate, so even a fast-path Test-Path is an avoidable tax.
 $conformanceCheck = $null
-if ($Mode -eq 'test' -or $Mode -eq 'corpus-test' -or $Mode -eq 'doctor' -or ($Mode -eq 'conformance-test' -and $Scope -ne 'local')) {
+if (-not $preflightDone -and ($Mode -eq 'test' -or $Mode -eq 'corpus-test' -or $Mode -eq 'doctor' -or ($Mode -eq 'conformance-test' -and $Scope -ne 'local'))) {
     # -Scope local reads conformance-staging/** only, so it does not need the suite at all.
     $conformanceCheck = Sync-ConformanceSuite -RepoRoot $repoRoot
 }
@@ -474,17 +477,19 @@ $profileLabel = switch ($Mode) {
     'build' { if ($DebugProfile) { 'dev' } else { 'release (fat LTO)' } }
     default { if ($DebugProfile) { 'dev' } else { 'release (fat LTO)' } }
 }
-Write-Preflight -Mode $Mode -Profile $profileLabel -RepoRoot $repoRoot -TargetDir $targetDir `
-    -SccacheHealth $sccacheHealth -FreeGB $freeGB -DiskCheck $diskCheck `
-    -MemoryCheck $memCheck -RunSlots $runSlots `
-    -CorpusState $corpusState -ConformanceCheck $conformanceCheck `
-    -MaxConcurrent $MaxConcurrent -Jobs $Jobs -JobsExplicit:$jobsExplicit `
-    -JobsBudget $jobsBudget -MemoryPerJobGB $perJobMemGB `
-    -TestThreads $(if ($Mode -in @('test', 'corpus-test', 'conformance-test')) { $TestThreads } else { 0 }) `
-    -TestThreadsBudget $testThreadsBudget -Priority $Priority
+if (-not $preflightDone) {
+    Write-Preflight -Mode $Mode -Profile $profileLabel -RepoRoot $repoRoot -TargetDir $targetDir `
+        -SccacheHealth $sccacheHealth -FreeGB $freeGB -DiskCheck $diskCheck `
+        -MemoryCheck $memCheck -RunSlots $runSlots `
+        -CorpusState $corpusState -ConformanceCheck $conformanceCheck `
+        -MaxConcurrent $MaxConcurrent -Jobs $Jobs -JobsExplicit:$jobsExplicit `
+        -JobsBudget $jobsBudget -MemoryPerJobGB $perJobMemGB `
+        -TestThreads $(if ($Mode -in @('test', 'corpus-test', 'conformance-test')) { $TestThreads } else { 0 }) `
+        -TestThreadsBudget $testThreadsBudget -Priority $Priority
 
-if ($Mode -in $script:LocalModes) {
-    Write-Host "stable-path namespace: $stableNsNote"
+    if ($Mode -in $script:LocalModes) {
+        Write-Host "stable-path namespace: $stableNsNote"
+    }
 }
 
 if (-not $diskCheck.Ok) {
@@ -518,26 +523,30 @@ if ($needsDotnet) {
     $null = Initialize-DotnetRoot
 }
 
-if ($Mode -in @('check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
-    Invoke-RustFmt -RustRoot $rustRoot
-}
-
-# Fatal in every compile mode: CI refuses the same tree. doctor reports it below; a stale native checker may bootstrap a nested build.
-if ($HygieneBootstrap) {
-    Write-Host '[pg] hygiene preflight omitted only while compiling the checker itself.'
-} elseif ($Mode -in @('check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
-    if (-not (Invoke-CommentHygieneReport -ToolRoot $PSScriptRoot)) {
-        Write-Host '[pg] refused BEFORE starting cargo: fix the comment-hygiene violations above (rules: .claude/skills/code-comments/SKILL.md; offenders: rust/tools/comment-hygiene.ps1 -List).' -ForegroundColor Red
-        exit $script:ExitCodeCommentHygiene
+if ($preflightDone) {
+    Write-Host '[pg] preflight: skipped (already done before stile run)'
+} else {
+    if ($Mode -in @('check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
+        Invoke-RustFmt -RustRoot $rustRoot
     }
-}
 
-# Fatal in every compile mode: CI's lint job runs the same line-count ratchet (#975). In-process and cheap, so no verdict cache.
-if (-not $HygieneBootstrap -and $Mode -in @('check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
-    & (Join-Path $PSScriptRoot 'oversized-gate.ps1') -RepoRoot $repoRoot
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host '[pg] refused BEFORE starting cargo: fix the oversized-file violations above (rust/tools/oversized-gate.ps1, allowlist rust/tools/oversized-files.txt).' -ForegroundColor Red
-        exit $script:ExitCodeOversizedFile
+    # Fatal in every compile mode: CI refuses the same tree. doctor reports it below; a stale native checker may bootstrap a nested build.
+    if ($HygieneBootstrap) {
+        Write-Host '[pg] hygiene preflight omitted only while compiling the checker itself.'
+    } elseif ($Mode -in @('check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
+        if (-not (Invoke-CommentHygieneReport -ToolRoot $PSScriptRoot)) {
+            Write-Host '[pg] refused BEFORE starting cargo: fix the comment-hygiene violations above (rules: .claude/skills/code-comments/SKILL.md; offenders: rust/tools/comment-hygiene.ps1 -List).' -ForegroundColor Red
+            exit $script:ExitCodeCommentHygiene
+        }
+    }
+
+    # Fatal in every compile mode: CI's lint job runs the same line-count ratchet (#975). In-process and cheap, so no verdict cache.
+    if (-not $HygieneBootstrap -and $Mode -in @('check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
+        & (Join-Path $PSScriptRoot 'oversized-gate.ps1') -RepoRoot $repoRoot
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host '[pg] refused BEFORE starting cargo: fix the oversized-file violations above (rust/tools/oversized-gate.ps1, allowlist rust/tools/oversized-files.txt).' -ForegroundColor Red
+            exit $script:ExitCodeOversizedFile
+        }
     }
 }
 
@@ -743,7 +752,7 @@ if ($driverCheckRequested) {
 
 # Fresh tree: the clippy and compile-only steps would compile nothing, so skip admission, the build slot and both steps.
 $freshTree = $false
-if ($IsLinux -and -not $inCi -and $Mode -in @('check', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
+if (-not $preflightDone -and $IsLinux -and -not $inCi -and $Mode -in @('check', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
     $probeCommands = if ($Mode -eq 'check') { @(,$cargoArgs; ,@(Get-CompileOnlyArgs -CargoArgs $guardArgs)) } elseif ($lintArgs) { @(,$lintArgs; ,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) } else { @(,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) }
     $freshTree = Test-FreshBuildTree -Commands $probeCommands -WorkingDirectory $rustRoot
     if ($freshTree) { $lintArgs = $null }
@@ -757,7 +766,7 @@ $script:CurrentPgMode = $Mode
 $script:CurrentPgClass = if ($NoSccache -and $Class -eq 'urgent') { 'normal' } else { $Class }
 # Heavy modes re-run themselves under `stile run` before taking a slot, after every refusal above so a refused run never waits.
 if (-not $freshTree -and ($Mode -in @('check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc', 'wasm-check') -or ($Mode -eq 'run' -and $Heavy))) {
-    $wrapped = Invoke-PgUnderStileRun -Bound $PSBoundParameters -Mode $Mode -Class $Class
+    $wrapped = Invoke-PgUnderStileRun -Bound $PSBoundParameters -Mode $Mode -Class $Class -PreflightDone
     if ($null -ne $wrapped) { exit $wrapped }
 }
 if ($freshTree) { $slotPool = 'run'; $slotLimit = $runSlots }
