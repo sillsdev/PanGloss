@@ -857,3 +857,100 @@ pub(crate) fn compile_free_insertion(
     };
     meter.regex(opts, &source)?.ok_or_else(unsupported)
 }
+
+/// Whether `rule` is a single-token, context-free rewrite rule still over `MAX_SUBRULES_BEFORE_WIDEN` after deduplication.
+pub(crate) fn is_oversized_context_free_rule(rule: &RewriteRuleDef) -> bool {
+    let simple = |nodes: &[PatternNode]| {
+        nodes
+            .iter()
+            .all(|node| matches!(node, PatternNode::CharDef(_) | PatternNode::Context(_)))
+    };
+    rule.lhs.nodes.len() == 1
+        && rule.subrules.len() > crate::cascade_intersect::phon::MAX_SUBRULES_BEFORE_WIDEN
+        && simple(&rule.lhs.nodes)
+        && rule
+            .subrules
+            .iter()
+            .all(|s| s.left_env.is_none() && s.right_env.is_none() && simple(&s.rhs.nodes))
+}
+
+/// Single optional cross-product `[? | [L .x. R]]*` over all focus and replacement alternatives; avoids parallel `,,` blow-up while keeping 100% recall.
+pub(crate) fn compile_context_free_optional(
+    meter: &Meter,
+    opts: &FomaOptions,
+    g: &Grammar,
+    bundles: &IntermediateBundles,
+    rule: &RewriteRuleDef,
+) -> Result<Fsm, PhonologyLoweringError> {
+    let unsupported = || PhonologyLoweringError::UnsupportedRewrite(rule.xml_id.clone());
+    let table = &g.char_tables[bundles.table.0 as usize];
+    let alphabet = SegAlphabet::new(table);
+    let mut lhs_rows = bundles
+        .node_members(g, &rule.lhs.nodes[0])
+        .ok_or_else(unsupported)?;
+    lhs_rows.sort_by_key(|id| id.0);
+    lhs_rows.dedup();
+    if lhs_rows.is_empty() {
+        return meter.regex(opts, "[?]*")?.ok_or_else(unsupported);
+    }
+    let mut has_empty = false;
+    let mut single_rows: Vec<CharDefId> = Vec::new();
+    let mut seq_alts: Vec<String> = Vec::new();
+    for subrule in &rule.subrules {
+        match subrule.rhs.nodes.as_slice() {
+            [] => has_empty = true,
+            [node] => single_rows.extend(bundles.node_members(g, node).ok_or_else(unsupported)?),
+            nodes => {
+                let mut parts = Vec::with_capacity(nodes.len());
+                let mut possible = true;
+                for node in nodes {
+                    let mut members = bundles.node_members(g, node).ok_or_else(unsupported)?;
+                    if members.is_empty() {
+                        possible = false;
+                        break;
+                    }
+                    members.sort_by_key(|id| id.0);
+                    members.dedup();
+                    let tokens: Vec<String> = members
+                        .iter()
+                        .map(|id| alphabet.token(*id).to_string())
+                        .collect();
+                    parts.push(if tokens.len() == 1 {
+                        tokens[0].clone()
+                    } else {
+                        format!("[{}]", tokens.join(" | "))
+                    });
+                }
+                if possible {
+                    seq_alts.push(format!("[{}]", parts.join(" ")));
+                }
+            }
+        }
+    }
+    single_rows.sort_by_key(|id| id.0);
+    single_rows.dedup();
+    seq_alts.sort();
+    seq_alts.dedup();
+    let mut rhs_alts: Vec<String> = Vec::new();
+    if has_empty {
+        rhs_alts.push("0".to_owned());
+    }
+    if !single_rows.is_empty() {
+        rhs_alts.extend(single_rows.iter().map(|id| alphabet.token(*id).to_string()));
+    }
+    rhs_alts.extend(seq_alts);
+    let source = if rhs_alts.is_empty() {
+        "[?]*".to_owned()
+    } else {
+        let lhs_tokens: Vec<String> = lhs_rows
+            .iter()
+            .map(|id| alphabet.token(*id).to_string())
+            .collect();
+        format!(
+            "[? | [[{}] .x. [{}]]]*",
+            lhs_tokens.join(" | "),
+            rhs_alts.join(" | ")
+        )
+    };
+    meter.regex(opts, &source)?.ok_or_else(unsupported)
+}

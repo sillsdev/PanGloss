@@ -28,7 +28,7 @@ use pg_grammar::model::{
 
 use super::refusal::{construct, BuildError, Refusal};
 use crate::cascade_parts::{CascadeParts, PrivateRow};
-use crate::lower::{is_block_rule, is_free_insertion_rule};
+use crate::lower::{is_block_rule, is_free_insertion_rule, is_oversized_context_free_rule};
 use crate::meter::Meter;
 use crate::replace::PhonologyLoweringError;
 
@@ -187,7 +187,8 @@ fn widen_for_size(g: &Grammar, r: &RewriteRuleDef) -> (RewriteRuleDef, bool) {
         // Reuses `compile_free_insertion`'s 1-state `[? | [0 .x. [rows]]]*` superset.
         w.mode = RewriteMode::Iterative;
     }
-    (w, has_env || mode_widened)
+    let cross_product_widened = is_oversized_context_free_rule(&w);
+    (w, has_env || mode_widened || cross_product_widened)
 }
 
 /// Whether the layer is built from the rule without its environments (iterative epenthesis, iterative deletion) that the rule has.
@@ -920,5 +921,74 @@ mod tests {
             assert!(yes);
             assert_eq!(widened, 0, "{n} subrules should not widen");
         }
+    }
+
+    #[test]
+    fn rung_b_non_empty_lhs_over_64_distinct_rhs_uses_one_state_optional_cross_product() {
+        let outputs: Vec<char> = ('b'..='z')
+            .chain('A'..='Z')
+            .chain('0'..='9')
+            .chain("αβγδεζηθκ".chars())
+            .collect();
+        assert_eq!(outputs.len(), 70);
+        let segs: String = std::iter::once('a')
+            .chain(outputs.iter().copied())
+            .chain(std::iter::once('ι'))
+            .enumerate()
+            .map(|(i, c)| {
+                format!(
+                    r#"<SegmentDefinition id="s{i}"><Representations><Representation>{c}</Representation></Representations></SegmentDefinition>"#
+                )
+            })
+            .collect();
+        let subrules: String = (0..outputs.len())
+            .map(|k| {
+                let id = k + 1;
+                format!(
+                    r#"<PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="s{id}" /></PhoneticSequence></PhoneticOutput></PhonologicalSubrule>"#
+                )
+            })
+            .collect();
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>WideRhs70</Name>
+<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+<CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>
+{segs}
+</SegmentDefinitions></CharacterDefinitionTable>
+<PhonologicalRuleDefinitions><PhonologicalRule id="pr" multipleApplicationOrder="simultaneous"><Name>r</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="s0" /></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules>{subrules}</PhonologicalSubrules></PhonologicalRule></PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="tbl" phonologicalRules="pr" morphologicalRuleOrder="unordered" morphologicalRules="" isActive="yes"><Name>Main</Name>
+<LexicalEntries><LexicalEntry id="le" partOfSpeech="posN"><Allomorphs><Allomorph id="al"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs><MorphemeId>A</MorphemeId><Gloss>a</Gloss></LexicalEntry></LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>"#
+        );
+        let g = pg_grammar::load(&xml).expect("grammar loads");
+        let PhonRuleDef::Rewrite(orig) = &g.prules[0] else {
+            panic!("expected rewrite rule");
+        };
+        let (widened_rule, did_widen) = widen_for_size(&g, orig);
+        assert!(did_widen);
+        assert!(is_oversized_context_free_rule(&widened_rule));
+
+        let mut meter = BuildMeter::default_limits();
+        let (layers, acct) = build_cascade(&g, false, &mut meter).expect("cascade builds");
+        assert_eq!(acct.widened_phonology, 1);
+        let phon_idx = layers.phonology[0].layer;
+        assert_eq!(layers.layers[phon_idx].state_count(), 1);
+        let reduced = layers.screen_layers(ReduceCaps::default());
+        let mut screen = Screen::new(&reduced.refs(), ScreenCaps::default());
+        let accepts = |word: &str, screen: &mut Screen| {
+            let chars: Vec<u32> = word
+                .chars()
+                .map(|c| *layers.char_ids.get(&c).expect("char in alphabet"))
+                .collect();
+            matches!(screen.screen(&chars), Screened::Yes)
+        };
+        assert!(accepts("a", &mut screen));
+        assert!(accepts("b", &mut screen));
+        assert!(accepts("θ", &mut screen));
+        assert!(!accepts("ι", &mut screen));
     }
 }
