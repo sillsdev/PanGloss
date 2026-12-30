@@ -1187,3 +1187,58 @@ fn wfi_gloss_lookup_matches_nfd_input_against_nfc_key() {
     assert_eq!(tr.readings[0].text, "accented gloss");
     assert_eq!(tr.readings[0].source, Source::WordGloss);
 }
+
+#[test]
+fn wfi_gloss_match_preserves_explain_uncertain_not_said_and_updates_ir_readings() {
+    let mut lex = lexicon(vec![entry("wood", &["plank"], &[]), entry("unk", &[], &[])]);
+    let analysis = vec![word(&["=wood", "-unk"])];
+    let base = translate_word(&lex, "klyb", &analysis, TranslateMode::Explain, false);
+    assert_eq!(base.readings.len(), 1);
+    let matched_text = base.readings[0].text.clone();
+    assert!(!base.readings[0].uncertain.is_empty());
+    assert!(!base.readings[0].not_said.is_empty());
+    assert!(base.readings[0].explain.is_some());
+
+    lex.set_wfi_glosses("klyb".into(), vec![matched_text.clone()]);
+    let merged = translate_word(&lex, "klyb", &analysis, TranslateMode::Explain, true);
+    assert_eq!(merged.readings.len(), 1);
+    assert_eq!(merged.readings[0].text, matched_text);
+    assert_eq!(merged.readings[0].source, Source::WordGloss);
+    assert_eq!(merged.readings[0].uncertain, base.readings[0].uncertain);
+    assert_eq!(merged.readings[0].not_said, base.readings[0].not_said);
+    assert_eq!(merged.readings[0].dropped, base.readings[0].dropped);
+    assert_eq!(merged.readings[0].explain, base.readings[0].explain);
+
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let ir_tr = translate_word(&lex, "klyb", &analysis, TranslateMode::Ir, true);
+        assert_eq!(ir_tr.ir_readings.len(), 2);
+        assert_eq!(ir_tr.ir_readings[0].reading_id, "r0");
+        assert_eq!(ir_tr.ir_readings[0].source, Source::WordGloss);
+        assert!(ir_tr.ir_readings[0].is_uncertain);
+        assert_eq!(ir_tr.ir_readings[1].reading_id, "r1");
+        assert_ne!(ir_tr.ir_readings[1].source, Source::WordGloss);
+
+        let empty_ir = translate_word(&lex, "klyb", &[], TranslateMode::Ir, true);
+        assert_eq!(empty_ir.ir_readings.len(), 1);
+        assert_eq!(empty_ir.ir_readings[0].reading_id, "r0");
+        assert_eq!(empty_ir.ir_readings[0].source, Source::WordGloss);
+        assert!(!empty_ir.ir_readings[0].is_uncertain);
+    }
+}
+
+#[test]
+fn covers_caps_exponential_tie_search_and_fails_conservatively() {
+    let mut entries = vec![entry("s", &["root"], &[]), entry("a", &["aff"], &[])];
+    for i in 0..300 {
+        entries.push(entry(&format!("cf{i}"), &["tied"], &[&["s", "a"]]));
+    }
+    let lex = lexicon(entries);
+    let pieces = word(&["=s", "-a"]);
+    let w = crate::matching::Word::new(&lex, &pieces);
+    let result = crate::matching::covers(&lex, &w);
+    assert_eq!(result.len(), 1);
+    assert!(result[0].entry.is_none());
+    assert!(result[0].covered.is_empty());
+    assert!(result[0].tie);
+}

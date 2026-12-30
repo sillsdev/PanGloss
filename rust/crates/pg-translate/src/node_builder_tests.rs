@@ -862,3 +862,108 @@ fn lexicon_pos_cat_proper_noun_and_transitions_from_catalog() {
         }
     );
 }
+
+#[test]
+fn prefix_inflection_scopes_outside_suffix_derivation_for_pl_sing_agent() {
+    // PL (prefix, Infl) - sing (stem) - AGENT (suffix, Deriv) -> Nominal(AgentNmlz(Clause(sing)), number: Plural).
+    let out = build_meaning_node(&NodeBuildInput {
+        head: head("sing"),
+        head_pos: PosCat::Verb,
+        pieces: vec![
+            piece(
+                0,
+                "pre-pl",
+                Kind::Inflectional,
+                Some(Position::Prefix),
+                vec![SemOp::LooseNumber {
+                    value: SemNumber::Plural,
+                }],
+            ),
+            piece(
+                2,
+                "suf-agent",
+                Kind::Derivational,
+                Some(Position::Suffix),
+                vec![SemOp::Deriv {
+                    value: SemDerivOp::AgentNmlz,
+                }],
+            ),
+        ],
+    });
+    assert!(out.conflicts.is_empty(), "{:?}", out.conflicts);
+    let MeaningNode::Nominal(nom) = out.node else {
+        panic!("expected outer Nominal, got {:?}", out.node);
+    };
+    assert_eq!(nom.number, Some(SemNumber::Plural));
+    let NomHead::Derived {
+        op: DerivationOp::AgentNmlz,
+        inner,
+        piece: 2,
+    } = *nom.head
+    else {
+        panic!("expected AgentNmlz derivation");
+    };
+    let MeaningNode::Clause(inner_clause) = *inner else {
+        panic!("expected inner Clause");
+    };
+    assert_eq!(inner_clause.loose_number, None);
+
+    // Outer PL (prefix, Infl) - inner CAUS (prefix, Deriv) - sing - AGENT (suffix, Deriv).
+    let nested = build_meaning_node(&NodeBuildInput {
+        head: head("sing"),
+        head_pos: PosCat::Verb,
+        pieces: vec![
+            piece(
+                0,
+                "pre-pl",
+                Kind::Inflectional,
+                Some(Position::Prefix),
+                vec![SemOp::LooseNumber {
+                    value: SemNumber::Plural,
+                }],
+            ),
+            piece(
+                1,
+                "pre-caus",
+                Kind::Derivational,
+                Some(Position::Prefix),
+                vec![SemOp::Deriv {
+                    value: SemDerivOp::Caus,
+                }],
+            ),
+            piece(
+                3,
+                "suf-agent",
+                Kind::Derivational,
+                Some(Position::Suffix),
+                vec![SemOp::Deriv {
+                    value: SemDerivOp::AgentNmlz,
+                }],
+            ),
+        ],
+    });
+    assert!(nested.conflicts.is_empty(), "{:?}", nested.conflicts);
+    let MeaningNode::Nominal(nom2) = nested.node else {
+        panic!("expected outer Nominal");
+    };
+    assert_eq!(nom2.number, Some(SemNumber::Plural));
+    let NomHead::Derived {
+        op: DerivationOp::AgentNmlz,
+        inner: inner2,
+        piece: 3,
+    } = *nom2.head
+    else {
+        panic!("expected AgentNmlz derivation");
+    };
+    let MeaningNode::Clause(inner_clause2) = *inner2 else {
+        panic!("expected inner Clause");
+    };
+    assert_eq!(inner_clause2.loose_number, None);
+    assert!(matches!(
+        *inner_clause2.pred,
+        Predicate::Valency {
+            op: ValencyOp::Causative,
+            ..
+        }
+    ));
+}

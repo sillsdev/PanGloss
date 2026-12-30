@@ -252,7 +252,47 @@ fn double_then(word: &str, ending: &str) -> String {
     out
 }
 
+fn apply_case(original: &str, inflected: String) -> String {
+    let mut alpha = original.bytes().filter(|b| b.is_ascii_alphabetic());
+    let all_upper = alpha.clone().count() > 1 && alpha.all(|b| b.is_ascii_uppercase());
+    if all_upper {
+        return inflected.to_ascii_uppercase();
+    }
+    let mut out = String::with_capacity(inflected.len());
+    let mut orig_chars = original.chars();
+    let mut inf_chars = inflected.chars();
+    let mut matching = true;
+    for ic in inf_chars.by_ref() {
+        if matching {
+            if let Some(oc) = orig_chars.next() {
+                if oc.eq_ignore_ascii_case(&ic) {
+                    out.push(oc);
+                    continue;
+                }
+            }
+            matching = false;
+        }
+        out.push(ic);
+    }
+    out
+}
+
 fn rule(word: &str, form: Form) -> String {
+    if !word.bytes().any(|b| b.is_ascii_uppercase()) {
+        return rule_lower(word, form);
+    }
+    let lower = word.to_ascii_lowercase();
+    let inflected = rule_lower(&lower, form);
+    if let Some(prefix) = ["more ", "most "]
+        .iter()
+        .find(|&&p| inflected.starts_with(p) && &inflected[p.len()..] == lower)
+    {
+        return format!("{prefix}{word}");
+    }
+    apply_case(word, inflected)
+}
+
+fn rule_lower(word: &str, form: Form) -> String {
     let bytes = word.as_bytes();
     let before_last = bytes.len().checked_sub(2).map(|at| bytes[at]);
     let after_consonant =

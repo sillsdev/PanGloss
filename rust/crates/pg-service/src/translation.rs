@@ -349,8 +349,9 @@ impl TranslationAnswer {
     }
 }
 
-/// When `name` is true and the word has no parse (`analyses_empty`), returns the surface form
-/// unchanged as a proper-name fallback reading (`#1879`).
+/// When `name` is true, the word has no parse (`analyses_empty`), and no reading (such as a
+/// human-approved `WfiGloss`) was already produced, returns the surface form unchanged as a
+/// proper-name fallback reading (`#1879`).
 ///
 /// Does not mask `Partial` (stopped) or `Unavailable` answers.
 #[cfg(feature = "translate")]
@@ -361,7 +362,11 @@ pub(crate) fn apply_name_fallback(
     analyses_empty: bool,
     mode: TranslationMode,
 ) -> TranslationAnswer {
-    if name && analyses_empty && answer.status == TranslationStatus::Ok {
+    if name
+        && analyses_empty
+        && answer.status == TranslationStatus::Ok
+        && answer.readings.is_empty()
+    {
         answer.readings = vec![pg_translate::name_fallback_reading(word)];
         #[cfg(not(target_family = "wasm"))]
         if mode == TranslationMode::Ir {
@@ -683,5 +688,61 @@ mod tests {
                 .readings
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn apply_name_fallback_preserves_existing_wfi_gloss_reading() {
+        let wfi = pg_translate::Reading {
+            text: "Approved Name".to_string(),
+            source: pg_translate::Source::WordGloss,
+            analyses: Vec::new(),
+            senses: Vec::new(),
+            uncertain: Vec::new(),
+            not_said: Vec::new(),
+            dropped: Vec::new(),
+            per_analysis: Vec::new(),
+            explain: None,
+        };
+        let answer = TranslationAnswer {
+            status: TranslationStatus::Ok,
+            reason: None,
+            ir_schema_version: None,
+            translation_revision: None,
+            readings: vec![wfi],
+            #[cfg(all(feature = "translate", not(target_family = "wasm")))]
+            ir_readings: vec![pg_translate::IrReading {
+                reading_id: "r0".to_string(),
+                source: pg_translate::Source::WordGloss,
+                analyses: Vec::new(),
+                is_uncertain: false,
+                n_unmapped_tags: 0,
+                n_slot_conflicts: 0,
+                complex_form_id: None,
+                pieces: Vec::new(),
+                meaning_node: None,
+                realization_tier: None,
+                concord_absorbed: Vec::new(),
+                build_conflicts: Vec::new(),
+            }],
+            left_out: Vec::new(),
+            truncated: false,
+        };
+
+        let kept =
+            apply_name_fallback(answer.clone(), "Kelnor", true, true, TranslationMode::Basic);
+        assert_eq!(kept.readings.len(), 1);
+        assert_eq!(kept.readings[0].text, "Approved Name");
+        assert_eq!(kept.readings[0].source, pg_translate::Source::WordGloss);
+
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let kept_ir = apply_name_fallback(answer, "Kelnor", true, true, TranslationMode::Ir);
+            assert_eq!(kept_ir.readings[0].source, pg_translate::Source::WordGloss);
+            assert_eq!(kept_ir.ir_readings.len(), 1);
+            assert_eq!(
+                kept_ir.ir_readings[0].source,
+                pg_translate::Source::WordGloss
+            );
+        }
     }
 }

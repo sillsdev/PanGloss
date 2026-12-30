@@ -138,3 +138,24 @@ fn a_catalog_gives_its_english_rows() {
     );
     assert_eq!(Exceptions::from_catalog(None), Exceptions::default());
 }
+
+#[test]
+fn rule_normalizes_mixed_case_and_preserves_capitalization() {
+    assert_eq!(rule("Stop", Form::Past), "Stopped");
+    assert_eq!(rule("Edit", Form::Past), "Edited");
+    assert_eq!(rule("Open", Form::Past), "Opened");
+    assert_eq!(rule("Quit", Form::Past), "Quitted");
+    assert_eq!(rule("Cry", Form::Past), "Cried");
+    assert_eq!(rule("Box", Form::Plural), "Boxes");
+    assert_eq!(rule("Make", Form::PresentParticiple), "Making");
+    assert_eq!(rule("Happy", Form::Comparative), "Happier");
+    assert_eq!(rule("Beautiful", Form::Comparative), "more Beautiful");
+
+    assert_eq!(rule("STOP", Form::Past), "STOPPED");
+    assert_eq!(rule("BOX", Form::Plural), "BOXES");
+    assert_eq!(rule("CRY", Form::Past), "CRIED");
+    assert_eq!(rule("HAPPY", Form::Comparative), "HAPPIER");
+    assert_eq!(rule("BEAUTIFUL", Form::Comparative), "more BEAUTIFUL");
+
+    assert_eq!(rule("iPad", Form::Plural), "iPads");
+}

@@ -1001,3 +1001,32 @@ fn honest_tier3_fallbacks_for_missing_and_incompatible_features() {
         RealizationTier::Tier3Fallback
     );
 }
+
+#[test]
+fn passive_causative_does_not_double_patient_pronoun() {
+    let mut c = clause("v_walk");
+    *c.pred = Predicate::Valency {
+        op: ValencyOp::Causative,
+        inner: Box::new(Predicate::Valency {
+            op: ValencyOp::Passive,
+            inner: Box::new(Predicate::Lex {
+                head: lex_head("v_walk"),
+            }),
+            piece: 2,
+        }),
+        piece: 1,
+    };
+    c.tam.tense = Some(SemTense::Past);
+    c.args.actor = Some(pron(SemPerson::First, Some(SemNumber::Singular), None));
+    c.args.patient = Some(pron(
+        SemPerson::Third,
+        Some(SemNumber::Singular),
+        Some(SemGender::Masculine),
+    ));
+    let with_agent = run(MeaningNode::Clause(c.clone())).text;
+    assert_eq!(with_agent, "he was caused to walk by me");
+
+    c.args.actor = None;
+    let agentless = run(MeaningNode::Clause(c)).text;
+    assert_eq!(agentless, "he was caused to walk");
+}

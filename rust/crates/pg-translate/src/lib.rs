@@ -22,6 +22,7 @@ mod realize_helpers;
 mod sem_op_map;
 mod sorted;
 pub mod word_forms;
+mod word_gloss;
 
 #[cfg(not(target_family = "wasm"))]
 pub use ir_export::{name_fallback_ir_reading, IrPiece, IrReading};

@@ -376,6 +376,9 @@ impl<'a> Word<'a> {
     }
 }
 
+/// Cap on state expansions in `covers` to prevent exponential blowup on dense/tied words.
+pub(crate) const MAX_COVER_STEPS: usize = 256;
+
 /// Every cover of the word; more than one only when entries tie.
 pub(crate) fn covers<'a>(lexicon: &'a Lexicon, word: &Word<'a>) -> Vec<Cover<'a>> {
     let start = Cover {
@@ -386,12 +389,27 @@ pub(crate) fn covers<'a>(lexicon: &'a Lexicon, word: &Word<'a>) -> Vec<Cover<'a>
         tie_entries: Vec::new(),
         spans_both_sides: false,
     };
+    let fallback = || {
+        vec![Cover {
+            entry: None,
+            covered: Vec::new(),
+            dropped: Vec::new(),
+            tie: true,
+            tie_entries: Vec::new(),
+            spans_both_sides: false,
+        }]
+    };
     let mut done = Vec::new();
     let mut open = vec![start];
     // The same cover reached by two routes is followed once.
     let mut seen = Vec::new();
+    let mut steps = 0usize;
     // Each step covers at least one more piece, so this ends.
     while let Some(mut cover) = open.pop() {
+        steps += 1;
+        if steps > MAX_COVER_STEPS {
+            return fallback();
+        }
         let stems: Vec<&str> = match cover.entry {
             Some(entry) => vec![entry],
             None => (0..word.pieces.len())
@@ -439,6 +457,9 @@ pub(crate) fn covers<'a>(lexicon: &'a Lexicon, word: &Word<'a>) -> Vec<Cover<'a>
                 insert_new(&mut covered, i);
             }
             if insert_new(&mut seen, (entry, covered.clone(), tie, spans)) {
+                if seen.len() > MAX_COVER_STEPS {
+                    return fallback();
+                }
                 open.push(Cover {
                     entry: Some(entry),
                     covered,

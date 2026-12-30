@@ -183,7 +183,24 @@ impl BuildState {
     }
 }
 
-/// Ordered inside-out sequence of pieces: prefixes right-to-left, then suffixes/unpositioned left-to-right.
+fn is_inner_deriv(piece: &NodePieceInput) -> bool {
+    if piece.is_circumfix_pair_secondary {
+        return false;
+    }
+    if piece.kind == Kind::Derivational {
+        return true;
+    }
+    piece.ops.iter().any(|&op| match op {
+        SemOp::Deriv { value } => !(value == SemDerivOp::Inf && piece.kind == Kind::Inflectional),
+        SemOp::ClauseLink {
+            value: SemClauseLink::Rel,
+        } => true,
+        _ => false,
+    })
+}
+
+/// Ordered inside-out sequence: prefixes right-to-left and suffixes/unpositioned left-to-right,
+/// interleaved so inner derivations apply before outer inflections on the opposite side.
 fn order_inside_out(pieces: &[NodePieceInput]) -> Vec<&NodePieceInput> {
     let mut prefixes: Vec<&NodePieceInput> = pieces
         .iter()
@@ -197,8 +214,27 @@ fn order_inside_out(pieces: &[NodePieceInput]) -> Vec<&NodePieceInput> {
         .collect();
     rest.sort_by_key(|a| a.place);
 
-    prefixes.extend(rest);
-    prefixes
+    let mut out = Vec::with_capacity(pieces.len());
+    let (mut pi, mut ri) = (0, 0);
+    while pi < prefixes.len() && ri < rest.len() {
+        let p_bound = prefixes[pi..].iter().any(|p| is_inner_deriv(p));
+        let r_bound = rest[ri..].iter().any(|p| is_inner_deriv(p));
+        let take_prefix = match (p_bound, r_bound) {
+            (true, false) => true,
+            (false, true) => false,
+            _ => pi <= ri,
+        };
+        if take_prefix {
+            out.push(prefixes[pi]);
+            pi += 1;
+        } else {
+            out.push(rest[ri]);
+            ri += 1;
+        }
+    }
+    out.extend_from_slice(&prefixes[pi..]);
+    out.extend_from_slice(&rest[ri..]);
+    out
 }
 
 pub(super) fn initial_node(head: LexHead, head_pos: PosCat) -> MeaningNode {
