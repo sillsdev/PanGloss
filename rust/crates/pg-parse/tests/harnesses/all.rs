@@ -167,6 +167,8 @@ pub(crate) mod required_root_gate;
 mod restricted_parse_gate;
 #[path = "../root_trie_gate.rs"]
 mod root_trie_gate;
+#[path = "../rule_reachability_gate.rs"]
+mod rule_reachability_gate;
 #[path = "../rules_fired.rs"]
 mod rules_fired;
 #[path = "../self_copy_rules.rs"]

@@ -234,6 +234,7 @@ impl Morpher {
             && self.cache.mpr_pair_gate_enabled() == switches.mpr_pair_gate
             && self.cache.allo_req_syn_prune_enabled() == switches.allo_req_syn_prune
             && self.cache.affixed_non_head_filter_enabled() == switches.affixed_non_head_filter
+            && self.cache.rule_reachability_enabled() == switches.rule_reachability
             && self.cache.site_filter() == switches.site_filter
     }
 

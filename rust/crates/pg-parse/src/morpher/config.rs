@@ -22,6 +22,7 @@ impl Morpher {
                 .with_mpr_pair_gate(switches.mpr_pair_gate)
                 .with_allo_req_syn_prune(switches.allo_req_syn_prune)
                 .with_affixed_non_head_filter(switches.affixed_non_head_filter)
+                .with_rule_reachability(switches.rule_reachability)
                 .with_site_filter(switches.site_filter),
         );
         morpher

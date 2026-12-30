@@ -191,6 +191,7 @@ impl Morpher {
             gate_roots: gate_common
                 && self.required_root_gate_enabled
                 && !recorder.is_some_and(|recorder| recorder.wants_required_mpr_observations()),
+            guess_roots_active: opts.guess_root && self.guess_sources_present(),
         };
         let filter: NonHeadRootFilter = &lookup;
         // One set per analysed stratum, in the order the strata ran.

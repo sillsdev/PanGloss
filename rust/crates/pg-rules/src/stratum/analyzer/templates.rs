@@ -275,6 +275,17 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
                 }
                 continue;
             }
+            if self.slot_fully_dead(slot) {
+                if self.trace_mode.recorder().is_some() && !self.over_budget() {
+                    let _outs = self.apply_slot_batch(slot, w);
+                }
+                let optional = slot_optional(slot);
+                self.observe_shared_slot(&trie.nodes[child], walk, w, optional);
+                if optional {
+                    self.walk_slot_trie(trie, child, w, walk, fired, false, scratch);
+                }
+                continue;
+            }
             if !pg_fst::work::consume() {
                 self.cut(w);
                 break;
@@ -490,7 +501,22 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
             );
         }
         let dispatch = self.dispatch_shape(in_word);
+        let dead_dispatch = (self.trace_mode.recorder().is_some()
+            && rules.iter().any(|&rid| self.is_rule_dead(rid)))
+        .then(|| self.dispatch_shape(in_word));
         for &rid in &rules {
+            if self.is_rule_dead(rid) {
+                if self.trace_mode.recorder().is_some() && !self.over_budget() {
+                    let _free = pg_fst::work::active_budget().map(|b| b.suspend_counted());
+                    let _outs = self.apply_one_mrule(
+                        rid,
+                        in_word,
+                        RuleInvocationRole::TemplateSlot,
+                        dead_dispatch.as_ref().and_then(Option::as_ref),
+                    );
+                }
+                continue;
+            }
             for w in self.apply_one_mrule(
                 rid,
                 in_word,

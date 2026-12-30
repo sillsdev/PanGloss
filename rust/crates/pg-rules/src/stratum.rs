@@ -149,6 +149,11 @@ pub trait NonHeadLookup {
     fn has_extra_roots_in(&self, _stratum: StratumId) -> bool {
         false
     }
+
+    /// Whether supplied overlay roots or root guessing may introduce categories outside `Grammar::entries`.
+    fn has_external_roots(&self) -> bool {
+        false
+    }
 }
 
 /// `inner`'s answers with the parse's rule selector attached.
@@ -237,6 +242,10 @@ impl NonHeadLookup for SelectedLookup<'_> {
 
     fn has_extra_roots_in(&self, stratum: StratumId) -> bool {
         self.inner.has_extra_roots_in(stratum)
+    }
+
+    fn has_external_roots(&self) -> bool {
+        self.inner.has_external_roots()
     }
 }
 

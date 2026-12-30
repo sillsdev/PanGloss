@@ -70,6 +70,7 @@ mod optional_runs;
 #[cfg(test)]
 mod recorded_skip_tests;
 pub mod required_root_gate;
+pub(crate) mod rule_reachability;
 #[cfg(test)]
 mod shape_mark_tests;
 pub mod split_memo;

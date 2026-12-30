@@ -77,6 +77,24 @@ impl WordSink<'_> {
     }
 }
 
+/// Ascending rule positions visited by a cascade: either all `0..n` or a filtered slice.
+enum LivePositions<'a> {
+    All(std::ops::Range<usize>),
+    Filtered(std::iter::Copied<std::slice::Iter<'a, usize>>),
+}
+
+impl Iterator for LivePositions<'_> {
+    type Item = usize;
+
+    #[inline]
+    fn next(&mut self) -> Option<usize> {
+        match self {
+            LivePositions::All(range) => range.next(),
+            LivePositions::Filtered(iter) => iter.next(),
+        }
+    }
+}
+
 /// The stratum orchestrator. Borrows the caller's `WordBudget` rather than owning its own work counter.
 pub(super) struct StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
     g: &'g Grammar,
@@ -126,6 +144,10 @@ pub(super) struct StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
     required_roots: std::cell::OnceCell<u64>,
     /// Trail length on entry to this stratum so trail scans cover only rules undone in this stratum.
     entry_trail_len: Cell<usize>,
+    /// Rules proven dead on this stratum's post-phonology input shape.
+    dead_rules: std::cell::OnceCell<crate::morph::rule_reachability::DeadRules>,
+    /// Ascending indices into `reversed_mrules` that are not dead, set only when some rule is dead.
+    live_mrule_positions: std::cell::OnceCell<Vec<usize>>,
 }
 
 impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
@@ -182,6 +204,8 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             unapplied_phonology: std::cell::OnceCell::new(),
             required_roots: std::cell::OnceCell::new(),
             entry_trail_len: Cell::new(0),
+            dead_rules: std::cell::OnceCell::new(),
+            live_mrule_positions: std::cell::OnceCell::new(),
         }
     }
 
@@ -201,6 +225,20 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 .admitted_mrules
                 .as_ref()
                 .is_some_and(|a| !slot.rules.iter().any(|id| a[id.0 as usize]))
+    }
+
+    #[inline]
+    fn is_rule_dead(&self, id: MRuleId) -> bool {
+        self.dead_rules.get().is_some_and(|d| d.is_dead(id))
+    }
+
+    /// True when every rule of a non-empty `slot` is excluded or proven dead for this word.
+    fn slot_fully_dead(&self, slot: &SlotDef) -> bool {
+        !slot.rules.is_empty()
+            && !slot
+                .rules
+                .iter()
+                .any(|&id| self.rule_admitted(RuleRef::MRule(id)) && !self.is_rule_dead(id))
     }
 
     fn cooc_allomorph_index(&self) -> Option<&crate::exclude_anywhere::ExcludeAnywhereIndex> {
@@ -699,7 +737,28 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
 
     /// The mrule cascade over the reversed rule list: permutation for `Linear`, combination for `Unordered`, deduped by full word key.
     fn run_mrule_cascade(&self, input: &Word) -> crate::cascade::CascadeOutput<Word> {
-        let prepare = |w: &Word, _: usize, _: Option<&[bool]>| self.dispatch_shape(w);
+        let dead = self.dead_rules.get().filter(|d| !d.is_empty());
+        let live_pos = self.live_mrule_positions.get().map(Vec::as_slice);
+        let prepare = |w: &Word, rule_index: usize, applied: Option<&[bool]>| {
+            if let (Some(_), Some(dead)) = (self.trace_mode.recorder(), dead) {
+                if !self.over_budget() {
+                    let _free = pg_fst::work::active_budget().map(|b| b.suspend_counted());
+                    let dead_dispatch = self.dispatch_shape(w);
+                    for (i, &id) in self.reversed_mrules.iter().enumerate().skip(rule_index) {
+                        if dead.is_dead(id) && applied.is_none_or(|a| !a[i]) {
+                            // Discard outputs: a syn/mpr-dead rule can still emit unreachable hypotheses in analysis.
+                            let _outs = self.apply_one_mrule(
+                                id,
+                                w,
+                                RuleInvocationRole::Ordinary,
+                                dead_dispatch.as_ref(),
+                            );
+                        }
+                    }
+                }
+            }
+            self.dispatch_shape(w)
+        };
         let apply_rule = |i: usize, w: &Word, dispatch: &Option<DispatchShape<'_>>| {
             self.apply_one_mrule(
                 self.reversed_mrules[i],
@@ -725,12 +784,16 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                     .filter(|ex| ex.has_allomorph_rules()),
             });
         let n = self.reversed_mrules.len();
+        let positions = |_: &Word| match live_pos {
+            Some(pos) => LivePositions::Filtered(pos.iter().copied()),
+            None => LivePositions::All(0..n),
+        };
         let out = match self.order {
             MorphRuleOrder::Linear => {
-                casc.permutation_prepared(n, input.clone(), &prepare, &apply_rule, &key)
+                casc.permutation_at(n, input.clone(), &positions, &prepare, &apply_rule, &key)
             }
             MorphRuleOrder::Unordered => {
-                casc.combination_prepared(n, input.clone(), &prepare, &apply_rule, &key)
+                casc.combination_at(n, input.clone(), &positions, &prepare, &apply_rule, &key)
             }
         };
         if frontier_profile::enabled() {
@@ -924,6 +987,26 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 .any(|r| r.mode == crate::morph::required_root_gate::RequiredRootMode::PreUnapply)
         }) {
             let _ = self.unapplied_phonology.set(input.shape.clone());
+        }
+        if !self.trace_mode.is_tree() && !self.over_budget() {
+            if let Some(cache) = self.cache {
+                let allow_syn_mpr = self
+                    .non_head_root_filter
+                    .is_none_or(|lookup| !lookup.has_external_roots());
+                let dead = cache.dead_rules(self.g, self.stratum_id, &input.shape, allow_syn_mpr);
+                if !dead.is_empty() {
+                    let live: Vec<usize> = self
+                        .reversed_mrules
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, &id)| (!dead.is_dead(id)).then_some(i))
+                        .collect();
+                    if live.len() < self.reversed_mrules.len() {
+                        let _ = self.live_mrule_positions.set(live);
+                    }
+                    let _ = self.dead_rules.set(dead);
+                }
+            }
         }
 
         // The first end-event, for `input` itself, placed before any nested template/mrule event since C#'s lazy evaluation reaches it first there and this port is eager.

@@ -123,11 +123,19 @@ fn the_prefilter_keeps_every_analysis_and_trace_and_saves_matcher_work() {
 #[test]
 fn the_index_skips_rules_and_uses_each_intermediate_form() {
     let g = std::sync::Arc::new(grammar());
-    let on = Morpher::new(g.clone(), usize::MAX);
+    let on = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            edge_index: true,
+            rule_reachability: false,
+            ..Default::default()
+        })
+        .build(g.clone());
     let off = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
             edge_index: false,
+            rule_reachability: false,
             ..Default::default()
         })
         .build(g.clone());
@@ -262,11 +270,19 @@ fn an_affix_the_index_cannot_decide_is_refused_at_dispatch() {
             <MorphologicalOutput><InsertSegments><PhoneticShape>u+</PhoneticShape></InsertSegments><CopyFromInput index="2" /></MorphologicalOutput></MorphologicalSubrule>
         </MorphologicalSubrules></MorphologicalRule>"#;
     let g = std::sync::Arc::new(build_grammar("", "", rules, "either", ""));
-    let on = Morpher::new(g.clone(), usize::MAX);
+    let on = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            edge_index: true,
+            rule_reachability: false,
+            ..Default::default()
+        })
+        .build(g.clone());
     let off = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
             edge_index: false,
+            rule_reachability: false,
             ..Default::default()
         })
         .build(g.clone());
@@ -413,6 +429,7 @@ fn refusal_agrees(
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
                 edge_index,
+                rule_reachability: false,
                 ..Default::default()
             })
             .build(g.clone())
