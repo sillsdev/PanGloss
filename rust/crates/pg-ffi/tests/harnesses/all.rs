@@ -7,6 +7,8 @@ mod header_abi;
 mod json_api;
 #[path = "../service_transcripts.rs"]
 mod service_transcripts;
+#[path = "../translation.rs"]
+mod translation;
 
 #[path = "../grammar_load_panic_boundary.rs"]
 mod grammar_load_panic_boundary;

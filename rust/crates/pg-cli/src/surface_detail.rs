@@ -116,18 +116,18 @@ pub(crate) fn flag_detail(command: &str, flag: &str) -> Option<FlagDetail> {
 
 fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
     let d = match (command, flag) {
-        ("batch" | "serve" | "parse" | "analyze-text", "--word-mem-cap-mib") => {
+        ("batch" | "serve" | "parse" | "analyze-text" | "translate-diff", "--word-mem-cap-mib") => {
             with_default(INT_OR_UNBOUNDED, "100")
         }
-        ("batch" | "serve" | "parse" | "analyze-text", "--work-cap") => {
+        ("batch" | "serve" | "parse" | "analyze-text" | "translate-diff", "--work-cap") => {
             with_default(INT_OR_UNBOUNDED, "5000000000")
         }
         ("batch", "--stats") => NONE,
-        ("parse" | "batch", "--name") => at(NONE, Level::Experimental),
-        ("parse" | "batch", "--translate") => {
+        ("parse" | "batch" | "translate-diff", "--name") => at(NONE, Level::Experimental),
+        ("parse" | "batch" | "translate-diff", "--translate") => {
             at(optional(choice(&["explain", "ir"])), Level::Experimental)
         }
-        ("parse" | "batch" | "pack" | "serve", "--include-wfi-glosses") => {
+        ("parse" | "batch" | "pack" | "serve" | "translate-diff", "--include-wfi-glosses") => {
             at(NONE, Level::Experimental)
         }
         ("batch", "--max-words") => at(with_default(TEXT, "all"), Level::Experimental),
@@ -201,6 +201,7 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("morpheme-stats", "--out") => with_schema(by_name(flag)?, f::MORPHEME_STATS),
         ("readings-histogram", "--json") => with_schema(by_name(flag)?, f::READINGS_HISTOGRAM),
         ("cost-compare", "--json") => with_schema(by_name(flag)?, f::COST_COMPARE),
+        ("translate-diff", "--json") => with_schema(by_name(flag)?, f::TRANSLATE_DIFF),
         ("screen", "--out") => with_schema(by_name(flag)?, f::SCREEN_ROWS),
         ("screen", "--summary-out") => with_schema(by_name(flag)?, f::SCREEN),
         _ => return None,
@@ -349,7 +350,8 @@ pub(crate) fn command_level(command: &str) -> Option<Level> {
         | "readings-histogram"
         | "rule-diagnostics"
         | "screen"
-        | "speller-bench" => Experimental,
+        | "speller-bench"
+        | "translate-diff" => Experimental,
         _ => return None,
     })
 }
@@ -555,6 +557,18 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             None,
         ),
         "cost-compare" => row(&[f::COST_COMPARE], OK_FAIL_PREREQUISITE, &["usage", "missing_prerequisite", "internal"], None),
+        "translate-diff" => row(
+            &[f::TRANSLATE_DIFF],
+            OK_OR_FAIL,
+            &[
+                "usage",
+                "grammar_load_failed",
+                "bad_request",
+                "output_unwritable",
+                "internal",
+            ],
+            Some("pangloss translate-diff before.pgpack after.pgpack words.txt --json"),
+        ),
         "morpheme-stats" => row(&[f::MORPHEME_STATS, f::DIAGNOSTICS], OK_OR_FAIL, &["usage", "grammar_load_failed", "bad_request", "output_unwritable", "internal"], Some("pangloss morpheme-stats grammar.xml text.txt --out stats.json")),
         "readings-histogram" => row(&[f::READINGS_HISTOGRAM, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         "analyze-text" => row(&[f::TEXT_ANALYSIS, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),

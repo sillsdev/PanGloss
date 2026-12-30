@@ -103,6 +103,7 @@ mod rule_diagnostics_cmd;
 mod test_scratch;
 #[cfg(test)]
 mod test_support;
+mod translate_diff_cmd;
 mod without;
 mod worker;
 use output_paths::{

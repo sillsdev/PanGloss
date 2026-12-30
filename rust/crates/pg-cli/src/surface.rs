@@ -77,6 +77,9 @@ fn dispatch_keyboard_cost_table(args: &[String]) -> ExitCode {
 fn dispatch_cost_compare(args: &[String]) -> ExitCode {
     dispatch("cost-compare", args, crate::cost_compare::run_cost_compare)
 }
+fn dispatch_translate_diff(args: &[String]) -> ExitCode {
+    dispatch("translate-diff", args, crate::translate_diff_cmd::run)
+}
 fn dispatch_speller_bench(args: &[String]) -> ExitCode {
     dispatch(
         "speller-bench",
@@ -1062,6 +1065,14 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         positionals: &["before.tsv", "after.tsv"],
         flags: COST_COMPARE_FLAGS,
         handler: dispatch_cost_compare,
+    },
+    CommandSpec {
+        name: "translate-diff",
+        summary: "Compare word translations between two grammars or packs over a word list and report changed, gained, and lost words.",
+        hidden: false,
+        positionals: &["before", "after", "words.txt"],
+        flags: crate::translate_diff_cmd::FLAGS,
+        handler: dispatch_translate_diff,
     },
     CommandSpec {
         name: "morpheme-stats",

@@ -407,6 +407,49 @@
             {
               "flags": [
                 {
+                  "name": "--out",
+                  "takes_value": true
+                },
+                {
+                  "name": "--json",
+                  "takes_value": false
+                },
+                {
+                  "name": "--translate",
+                  "takes_value": true
+                },
+                {
+                  "name": "--name",
+                  "takes_value": false
+                },
+                {
+                  "name": "--include-wfi-glosses",
+                  "takes_value": false
+                },
+                {
+                  "name": "--work-cap",
+                  "takes_value": true
+                },
+                {
+                  "name": "--word-mem-cap-mib",
+                  "takes_value": true
+                },
+                {
+                  "name": "--word-timeout-ms",
+                  "takes_value": true
+                }
+              ],
+              "hidden": false,
+              "name": "translate-diff",
+              "positionals": [
+                "before",
+                "after",
+                "words.txt"
+              ]
+            },
+            {
+              "flags": [
+                {
                   "name": "--json",
                   "takes_value": false
                 },

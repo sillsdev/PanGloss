@@ -13,5 +13,7 @@ mod session_limits;
 mod session_packs;
 #[path = "../session_transcripts.rs"]
 mod session_transcripts;
+#[path = "../translation.rs"]
+mod translation;
 #[path = "../wasm_excludes_compiler.rs"]
 mod wasm_excludes_compiler;

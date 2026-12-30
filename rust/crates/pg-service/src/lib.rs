@@ -100,6 +100,7 @@ mod toml_doc;
 mod toml_patch;
 pub mod trace_render;
 pub mod translation;
+pub mod translation_diff;
 pub mod verdict;
 mod verdict_cache;
 mod verdict_invalidation;

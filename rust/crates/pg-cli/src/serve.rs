@@ -235,7 +235,7 @@ fn fatal(code: &str, message: &str) -> ExitCode {
     ExitCode::from(crate::cli_error::CliError::new(code, message).exit_status())
 }
 
-fn is_pgpack_path(path: &str) -> bool {
+pub(crate) fn is_pgpack_path(path: &str) -> bool {
     if std::path::Path::new(path)
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("pgpack"))
@@ -255,7 +255,7 @@ fn is_pgpack_path(path: &str) -> bool {
     file.read_exact(&mut magic).is_ok() && magic == pg_pack::MAGIC
 }
 
-fn read_bounded_pack_file(path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+pub(crate) fn read_bounded_pack_file(path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
     let stat = std::fs::metadata(path).map_err(|e| format!("cannot read {path}: {e}"))?;
     if !stat.is_file() {
         return Err(format!("cannot read {path}: it is not a regular file"));

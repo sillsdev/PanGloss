@@ -110,6 +110,8 @@ mod stderr_lines_have_codes;
 
 #[path = "../translate_cli.rs"]
 mod translate_cli;
+#[path = "../translate_diff_cli.rs"]
+mod translate_diff_cli;
 #[path = "../underdefined_measurement_integrity_gate.rs"]
 mod underdefined_measurement_integrity_gate;
 

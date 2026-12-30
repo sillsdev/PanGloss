@@ -3,6 +3,7 @@
 //! It knows the lexicon and its own [`Piece`]s, not the parser and not a session.
 
 mod derive_realize;
+pub mod diff;
 pub mod gloss;
 #[cfg(not(target_family = "wasm"))]
 mod ir_export;
@@ -21,6 +22,10 @@ mod sorted;
 pub mod word_forms;
 mod word_gloss;
 
+pub use diff::{
+    classify_readings, classify_translation, diff_translations, ChangeKind, DiffSummary,
+    TranslationDiffReport, WordChange,
+};
 #[cfg(not(target_family = "wasm"))]
 pub use ir_export::{name_fallback_ir_reading, IrPiece, IrReading};
 pub use lexicon::{analysis_signature, is_english, IndexSize, Lexicon, Unavailable};

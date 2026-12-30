@@ -36,6 +36,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `why-not` | first failing constraint | 0.28.0 | `pangloss.whynot` 2, `pangloss.whynot-rows` 1 ([why-not.md](why-not.md)) | M | stable |
 | `analyze-text` | segment text, Language Pack evidence (`--dictionary`, `--max-suggestion-chars`) | 0.17.0 | `pangloss.text-analysis` 3 (`docs/text-analysis-format.md`) | none | experimental |
 | `cost-compare`, `readings-histogram` | compare batch TSVs | 0.13.0 | `pangloss.cost-compare` 1, `pangloss.readings-histogram` 1 | D | experimental |
+| `translate-diff` | compare word translations between two grammars or packs over a word list | unreleased | `pangloss.translate-diff` 1; output `--out <path>` | D | experimental |
 | `morpheme-stats` | count word shapes (stem class, root, affix sequence) of text files (#1338, #1389) | 0.44.0 | `pangloss.morpheme-stats` 2 ([morpheme-stats.md](morpheme-stats.md)); main output `--out <path>` | none yet (spelling ranking, #1337) | experimental |
 | `screen` | FST-only yes/no/undecided per wordform | 0.37.0 | `pangloss.screen` 2, `pangloss.screen-row` 2 ([screen.md](screen.md)); main output `--out <path>`; `--summary-out` | M | experimental |
 | `speller-bench` | deterministic grammar and built-in Hunspell coverage, FAR, seeded suggest, and Unicode fuzz benchmark (#1922) | unreleased | `pangloss.spellerBench` 1; output `--output <path>` | M, website | experimental |
@@ -169,6 +170,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | text analysis | `pangloss.text-analysis` | 3 | json | `docs/text-analysis-format.md` |
 | phonology examples | `pangloss.phonology-examples` | 3 | json | |
 | cost-compare | `pangloss.cost-compare` | 1 | json | |
+| translate-diff | `pangloss.translate-diff` | 1 | json | |
 | readings-histogram | `pangloss.readings-histogram` | 1 | json | |
 | morpheme stats | `pangloss.morpheme-stats` | 2 | json | [morpheme-stats.md](morpheme-stats.md) |
 | rule-diagnostics TSV | `pangloss.rule-diagnostics-tsv` | 1 | tsv | conformance `PROTOCOL.md` section 15 |
@@ -194,6 +196,7 @@ Every command exits by the table in [error.md](error.md): 0 ran (honest non-answ
 | `export-fwmd` | 0, 1, 2 | `usage`, `bad_request`, `grammar_load_failed`, `output_unwritable` |
 | `export-hc-xml` | 0, 1, 2 | `usage`, `bad_request`, plus its typed refusal codes (`snapshot_unreadable`, `affix_process_unsupported`, ...; see `--describe`) |
 | `cost-compare` | 0, 1, 2, 3 | `usage`, `missing_prerequisite`, `internal` |
+| `translate-diff` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `output_unwritable`, `internal` |
 | `morpheme-stats` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `output_unwritable`, `internal` |
 | `readings-histogram` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `internal` |
 | `screen` (native builds) | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `not_implemented`, `output_unwritable`, `internal`; the document is also written to `--summary-out` |
