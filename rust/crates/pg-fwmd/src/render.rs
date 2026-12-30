@@ -347,7 +347,6 @@ pub(crate) fn export_graph(
                 .text_guids
                 .iter()
                 .map(|g| canonical_guid(g))
-                .filter(|g| !g.is_empty())
                 .collect(),
         )
     };
@@ -850,6 +849,7 @@ fn word_from_parsed(surface: &str, parsed: ParsedWord, lookups: &Lookups<'_>) ->
         .unwrap_or_else(|| "?".to_string());
     let wa = parsed
         .analysis_guid
+        .map(|g| canonical_guid(&g))
         .filter(|g| {
             lookups
                 .graph

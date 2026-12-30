@@ -1,4 +1,3 @@
-#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! `pangloss export-fwmd <project.fwdata|.fwbackup> [--kind texts] [--text <guid>]... [--parse-missing] [--out <dir|file>] [--json]`.
 
 use std::path::{Path, PathBuf};
@@ -107,6 +106,7 @@ pub(crate) fn run_export_fwmd(args: &[String]) -> ExitCode {
             grammar: &grammar,
             run_bounds: None,
             deadline: None,
+            stop_reason: std::cell::Cell::new(None),
         };
         export_texts_from_path(&parsed.project, &options, Some(&parser as &dyn WordParser))
     } else {
@@ -229,10 +229,10 @@ pub(crate) fn run_export_fwmd(args: &[String]) -> ExitCode {
                 .context
                 .as_deref()
                 .map_or(String::new(), |c| format!(": {c}"));
-            eprintln!(
+            crate::grammar_health::echo_note(&format!(
                 "pangloss export-fwmd: warning: missing {} {} ({}){in_text}{ctx}",
                 target.kind, target.guid, target.reason
-            );
+            ));
         }
         if parsed.out.is_none() {
             for (idx, text) in result.texts.iter().enumerate() {

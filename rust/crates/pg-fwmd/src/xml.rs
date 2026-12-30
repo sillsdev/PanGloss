@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
 use quick_xml::events::{BytesStart, Event};
@@ -23,7 +23,6 @@ const ALLOWED_CLASSES: &[&str] = &[
     "WfiMorphBundle",
     "PunctuationForm",
     "CmAgent",
-    "CmAgentEvaluation",
     "LexEntry",
     "MoStemAllomorph",
     "MoAffixAllomorph",
@@ -251,6 +250,23 @@ pub(crate) fn parse_path(path: &Path) -> Result<(Graph, Option<String>), ExportE
     }
 }
 
+const MAX_FWDATA_BYTES: u64 = 512 * 1024 * 1024;
+
+pub(crate) fn parse_limited_fwdata<R: Read>(
+    entry: R,
+    entry_name: &str,
+    max_bytes: u64,
+) -> Result<Graph, ExportError> {
+    let mut limited = entry.take(max_bytes.saturating_add(1));
+    let result = parse_reader(BufReader::new(&mut limited));
+    if limited.limit() == 0 {
+        return Err(ExportError::Backup(format!(
+            "{entry_name}: uncompressed size exceeds {max_bytes} bytes"
+        )));
+    }
+    result
+}
+
 fn parse_fwbackup(path: &Path) -> Result<(Graph, Option<String>), ExportError> {
     let file = File::open(path).map_err(ExportError::Io)?;
     let mut archive = zip::ZipArchive::new(file)
@@ -276,7 +292,12 @@ fn parse_fwbackup(path: &Path) -> Result<(Graph, Option<String>), ExportError> {
     let entry = archive
         .by_name(&fwdata_name)
         .map_err(|e| ExportError::Backup(e.to_string()))?;
-    let graph = parse_reader(BufReader::new(entry))?;
+    if entry.size() > MAX_FWDATA_BYTES {
+        return Err(ExportError::Backup(format!(
+            "{fwdata_name}: uncompressed size exceeds {MAX_FWDATA_BYTES} bytes"
+        )));
+    }
+    let graph = parse_limited_fwdata(entry, &fwdata_name, MAX_FWDATA_BYTES)?;
     Ok((graph, project_name))
 }
 

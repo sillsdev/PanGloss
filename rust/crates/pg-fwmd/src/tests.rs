@@ -679,6 +679,26 @@ fn fwbackup_matches_uppercase_extension_and_last_top_level_entry() {
 }
 
 #[test]
+fn fwbackup_entry_cap_rejects_oversized_xml() {
+    let xml = br#"<languageproject><rt class="LangProject" guid="00000000-0000-0000-0000-000000000001" /></languageproject>"#;
+    let exact = crate::xml::parse_limited_fwdata(
+        Cursor::new(xml.as_slice()),
+        "exact.fwdata",
+        xml.len() as u64,
+    );
+    assert!(exact.is_ok());
+
+    let err = crate::xml::parse_limited_fwdata(
+        Cursor::new(xml.as_slice()),
+        "too-big.fwdata",
+        (xml.len() - 1) as u64,
+    )
+    .expect_err("oversized entry must fail");
+    assert!(matches!(err, crate::ExportError::Backup(_)), "{err}");
+    assert!(err.to_string().contains("too-big.fwdata"), "{err}");
+}
+
+#[test]
 fn sanitizes_hyphenated_and_word_edge_affix_citation_forms_and_skips_blank_punct() {
     let xml = format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
