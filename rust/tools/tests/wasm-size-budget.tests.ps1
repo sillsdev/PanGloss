@@ -66,9 +66,15 @@ Test-Case 'guard passes a named build without the compiler and fails one with it
     $fx = New-DummyWasm
     $loader = '_RNvNtC_10pg_grammar4load4load'
     $compiler = '_RNvNtNtC_10pg_grammar7compile8pipeline15compile_project'
+    $movedLexicon = '_RNvNtNtC_10pg_grammar7compile7lexicon7compile'
+    $movedEntry = '_RNvNtNtC_10pg_grammar7compile5entry15compile_project'
+    $movedSnapshot = '_RNvNtC_7pg_load4load16compile_snapshot'
     $cases = @(
         @{ Text = $loader; Exit = 0; Says = 'does not link the snapshot compiler' },
         @{ Text = "$loader $compiler"; Exit = 1; Says = 'links the snapshot compiler' },
+        @{ Text = "$loader $movedLexicon"; Exit = 1; Says = 'pg_grammar::compile::lexicon' },
+        @{ Text = "$loader $movedEntry"; Exit = 1; Says = 'pg_grammar::compile::entry::compile_project' },
+        @{ Text = "$loader $movedSnapshot"; Exit = 1; Says = 'pg_load::load::compile_snapshot' },
         @{ Text = 'stripped'; Exit = 1; Says = 'has no function names' }
     )
     foreach ($case in $cases) {

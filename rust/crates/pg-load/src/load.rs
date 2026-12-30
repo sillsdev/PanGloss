@@ -126,7 +126,7 @@ struct Extras {
     wfi_glosses: BTreeMap<String, Vec<String>>,
 }
 
-/// [`load`] of [`Source::HcXml`] alone. A host that only ever reads HermitCrab XML calls this, so that it does not link the snapshot compiler.
+/// `load` of `Source::HcXml` alone. A host that only ever reads HermitCrab XML calls this, so that it does not link the snapshot compiler.
 pub fn load_hc_xml(xml: &str) -> Result<Loaded, LoadRefusal> {
     load_hc_xml_since(xml, web_time::Instant::now())
 }

@@ -157,7 +157,9 @@ Test-Case 'the required browser job builds the shipped wasm once, smokes it and 
     Assert-DoesNotMatch $wasmJob 'pg\.ps1|-DebugProfile|--wasm-js-smoke' 'no second build of the browser package'
     Assert-DoesNotMatch $wasmJob '(?im)^\s*continue-on-error:\s*true\s*$' 'the required job must not convert failures into success'
     $budget = [IO.File]::ReadAllText((Join-Path $repoRoot 'rust/tools/wasm-size-budget.sh'))
-    Assert-Matches $budget 'wasm-package\.sh[\s\S]*f4-wasm-smoke\.js[\s\S]*wasm-size-budget\.js' 'one package is built, smoked and sized'
+    Assert-Matches $budget 'wasm-package\.sh[\s\S]*wasm-size-budget\.js\s+guard\b[\s\S]*f4-wasm-smoke\.js[\s\S]*wasm-size-budget\.js' 'one package is built, guarded, smoked and sized'
+    $release = [IO.File]::ReadAllText((Join-Path $repoRoot '.github/workflows/release.yml'))
+    Assert-Matches $release 'wasm-package\.sh[\s\S]*wasm-size-budget\.js\s+guard\b[\s\S]*f4-wasm-smoke\.js' 'the release pack-gzip wasm build is guarded before smoke and publish'
     $smoke = [IO.File]::ReadAllText((Join-Path $repoRoot 'rust/tools/f4-wasm-smoke.js'))
     Assert-Matches $smoke '(?m)^  checkGeneratedWasmApi\(ROOT, PKG_DIR\);' 'the generated API is checked on whichever package is smoked'
 }

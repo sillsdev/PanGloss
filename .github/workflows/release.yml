@@ -561,6 +561,7 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/wasm-release"
           bash tools/wasm-package.sh "$out"
+          node tools/wasm-size-budget.js guard "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/pg_wasm.wasm"
           PANGLOSS_WASM_PACKAGE_DIR="$out/node" node tools/f4-wasm-smoke.js
           dist="$RUNNER_TEMP/release-assets"
           mkdir -p "$dist"
