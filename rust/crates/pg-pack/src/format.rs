@@ -514,7 +514,7 @@ pub struct ReadPack {
     pub screen_flags: u32,
     pub tier0_payload: Option<Vec<u8>>,
     pub training_payload: Option<Vec<u8>>,
-    pub morphlm_bytes: Option<Vec<u8>>,
+    pub morphlm_payload: Option<Vec<u8>>,
     /// See `crate::signature::SignatureState`'s own doc: reported for the caller's information
     /// only. **Never used by this function to decide whether to return `Ok`** -- an `Invalid`
     /// signature state is returned inside a successful `ReadPack`, exactly like `Valid` and
@@ -803,7 +803,7 @@ fn read_pack_v1(bytes: &[u8], limits: PackLimits) -> Result<ReadPack, PgPackErro
         screen_flags: 0,
         tier0_payload: None,
         training_payload: None,
-        morphlm_bytes: None,
+        morphlm_payload: None,
         signature_state,
     })
 }

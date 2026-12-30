@@ -387,7 +387,7 @@ fn replace_unsigned_section_v2(
 
     let read = read_pack_v2(pack_bytes, limits)?;
     let (training_payload, morphlm_payload) = match replacement {
-        UnsignedSection::Training(training) => (training, read.morphlm_bytes.as_deref()),
+        UnsignedSection::Training(training) => (training, read.morphlm_payload.as_deref()),
         UnsignedSection::MorphLm(morphlm) => (read.training_payload.as_deref(), morphlm),
     };
     write_pack_v2_with_limits(
@@ -490,7 +490,7 @@ pub(super) fn read_pack_v2(bytes: &[u8], limits: PackLimits) -> Result<ReadPack,
     let payload_end = available - (DIGEST_LEN as u64);
 
     // Zero-alloc directory walk: track seen tags with a bitmask and store slices in a fixed array.
-    let mut seen_mask: u8 = 0;
+    let mut seen_mask: u16 = 0;
     let mut expected_offset = header_end_usize as u64;
     let mut slices: [Option<SectionSlice<'_>>; 8] = [None; 8];
 
@@ -502,7 +502,7 @@ pub(super) fn read_pack_v2(bytes: &[u8], limits: PackLimits) -> Result<ReadPack,
         let len = u64::from_le_bytes(bytes[entry_pos + 16..entry_pos + 24].try_into().unwrap());
 
         let slot = tag_slot(tag).ok_or(PgPackError::UnknownSectionTag { tag })?;
-        let bit = 1u8 << (slot as u8);
+        let bit = 1u16 << (slot as u8);
         if seen_mask & bit != 0 {
             return Err(PgPackError::DuplicateSectionTag { tag });
         }
@@ -740,7 +740,7 @@ pub(super) fn read_pack_v2(bytes: &[u8], limits: PackLimits) -> Result<ReadPack,
         screen_flags: scrn_slice.map_or(0, |s| s.flags),
         tier0_payload: t0ac_slice.map(|s| s.bytes.to_vec()),
         training_payload: trng_slice.map(|s| s.bytes.to_vec()),
-        morphlm_bytes: mlm1_slice.map(|s| s.bytes.to_vec()),
+        morphlm_payload: mlm1_slice.map(|s| s.bytes.to_vec()),
         signature_state,
     })
 }

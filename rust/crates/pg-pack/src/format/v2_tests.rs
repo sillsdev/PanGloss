@@ -769,10 +769,10 @@ fn v2_mlm1_round_trips_and_stays_outside_signature_and_fingerprint() {
     .unwrap();
     let limits = PackLimits::untrusted_native().with_require_valid_signature(true);
 
-    // Packs without MLM1 read identically with morphlm_bytes: None.
+    // Packs without MLM1 read identically with morphlm_payload: None.
     let read_orig = read_pack_with_limits(&original, limits).unwrap();
     assert_eq!(read_orig.signature_state, SignatureState::Valid);
-    assert_eq!(read_orig.morphlm_bytes, None);
+    assert_eq!(read_orig.morphlm_payload, None);
 
     // Direct write with MLM1 round-trips byte-for-byte with valid signature.
     let mlm_a = b"MLM1\x01\x00\x00\x00weights-a";
@@ -798,14 +798,14 @@ fn v2_mlm1_round_trips_and_stays_outside_signature_and_fingerprint() {
         read_written.manifest.package_fingerprint,
         manifest.package_fingerprint
     );
-    assert_eq!(read_written.morphlm_bytes.as_deref(), Some(&mlm_a[..]));
+    assert_eq!(read_written.morphlm_payload.as_deref(), Some(&mlm_a[..]));
 
     // Attach, mutate/replace, and strip MLM1 via replace_morphlm_section_v2.
     let with_mlm = replace_morphlm_section_v2(&original, Some(mlm_a), limits).unwrap();
     assert_eq!(with_mlm, written_a);
     let read_a = read_pack_with_limits(&with_mlm, limits).unwrap();
     assert_eq!(read_a.signature_state, SignatureState::Valid);
-    assert_eq!(read_a.morphlm_bytes.as_deref(), Some(&mlm_a[..]));
+    assert_eq!(read_a.morphlm_payload.as_deref(), Some(&mlm_a[..]));
 
     let mlm_b = b"MLM1\x01\x00\x00\x00weights-b-mutated";
     let replaced = replace_morphlm_section_v2(&with_mlm, Some(mlm_b), limits).unwrap();
@@ -815,21 +815,40 @@ fn v2_mlm1_round_trips_and_stays_outside_signature_and_fingerprint() {
         read_b.manifest.package_fingerprint,
         manifest.package_fingerprint
     );
-    assert_eq!(read_b.morphlm_bytes.as_deref(), Some(&mlm_b[..]));
+    assert_eq!(read_b.morphlm_payload.as_deref(), Some(&mlm_b[..]));
 
-    // Coexistence: replacing TRNG preserves MLM1, and replacing MLM1 preserves TRNG.
+    // Coexistence: replacing or removing either unsigned section preserves the other.
     let trng = br#"{"counts":1}"#;
     let with_both = replace_training_section_v2(&replaced, Some(trng), limits).unwrap();
     let read_both = read_pack_with_limits(&with_both, limits).unwrap();
     assert_eq!(read_both.signature_state, SignatureState::Valid);
     assert_eq!(read_both.training_payload.as_deref(), Some(&trng[..]));
-    assert_eq!(read_both.morphlm_bytes.as_deref(), Some(&mlm_b[..]));
+    assert_eq!(read_both.morphlm_payload.as_deref(), Some(&mlm_b[..]));
+
+    let replaced_mlm_with_trng =
+        replace_morphlm_section_v2(&with_both, Some(mlm_a), limits).unwrap();
+    let read_mlm_a_with_trng = read_pack_with_limits(&replaced_mlm_with_trng, limits).unwrap();
+    assert_eq!(read_mlm_a_with_trng.signature_state, SignatureState::Valid);
+    assert_eq!(
+        read_mlm_a_with_trng.training_payload.as_deref(),
+        Some(&trng[..])
+    );
+    assert_eq!(
+        read_mlm_a_with_trng.morphlm_payload.as_deref(),
+        Some(&mlm_a[..])
+    );
+
+    let stripped_trng = replace_training_section_v2(&with_both, None, limits).unwrap();
+    let read_mlm_only = read_pack_with_limits(&stripped_trng, limits).unwrap();
+    assert_eq!(read_mlm_only.signature_state, SignatureState::Valid);
+    assert_eq!(read_mlm_only.training_payload, None);
+    assert_eq!(read_mlm_only.morphlm_payload.as_deref(), Some(&mlm_b[..]));
 
     let stripped_mlm = replace_morphlm_section_v2(&with_both, None, limits).unwrap();
     let read_trng_only = read_pack_with_limits(&stripped_mlm, limits).unwrap();
     assert_eq!(read_trng_only.signature_state, SignatureState::Valid);
     assert_eq!(read_trng_only.training_payload.as_deref(), Some(&trng[..]));
-    assert_eq!(read_trng_only.morphlm_bytes, None);
+    assert_eq!(read_trng_only.morphlm_payload, None);
 
     let removed = replace_morphlm_section_v2(&replaced, None, limits).unwrap();
     assert_eq!(removed, original);
