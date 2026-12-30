@@ -839,17 +839,24 @@ fn a_rule_finds_a_root_supplied_to_an_earlier_stratum() {
     reads(&on, &off, &[("solami", 2)]);
 }
 
-struct Explains(bool);
+struct Explains {
+    every_split: bool,
+    mpr_observations: bool,
+}
 
 impl Recorder for Explains {
     fn record(&self, _decision: Decision<'_>) {}
 
     fn wants_every_split(&self) -> bool {
-        self.0
+        self.every_split
+    }
+
+    fn wants_required_mpr_observations(&self) -> bool {
+        self.mpr_observations
     }
 }
 
-/// A trace and any recorder turn the check off so diagnostic traces observe lookup failures.
+/// A trace and a recorder asking for every split or lookup MPR observations turn the check off; other recorders keep it on.
 #[test]
 fn a_trace_and_an_explaining_recorder_turn_the_check_off() {
     let (on, off) = pair(load(&Shape::default()));
@@ -860,15 +867,23 @@ fn a_trace_and_an_explaining_recorder_turn_the_check_off() {
         (out.0.work_steps, trace_nodes(&sink))
     };
     assert_eq!(traced(&on), traced(&off));
-    let recorded = |m: &Morpher, explains| {
-        let recorder = Explains(explains);
+    let recorded = |m: &Morpher, every_split, mpr_observations| {
+        let recorder = Explains {
+            every_split,
+            mpr_observations,
+        };
         let run = ParseRun::default().observer(&recorder);
         m.parse_word_run("takumi", &ParseOptions::default(), &run)
             .0
             .work_steps
     };
-    assert_eq!(recorded(&on, true), recorded(&off, true));
-    assert_eq!(recorded(&on, false), recorded(&off, false));
+    assert_eq!(recorded(&on, true, false), recorded(&off, true, false));
+    assert_eq!(recorded(&on, false, true), recorded(&off, false, true));
+    assert_eq!(
+        recorded(&on, false, false),
+        on.parse_word("takumi").work_steps
+    );
+    assert!(recorded(&on, false, false) < recorded(&off, false, false));
 }
 
 /// Compound rules that give the feature or change their head, and realizational rules that give it, turn the check off for that feature.

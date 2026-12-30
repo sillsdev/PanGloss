@@ -187,8 +187,10 @@ impl Morpher {
             search_cache: &search_cache,
             // A trace and a recorder that explains failures see every split, and guessed roots are in no table. Other recorders and partials keep the gate, so they cost what an ordinary parse does.
             gate_heads: gate_common && self.head_gate_enabled,
-            // Partials keep the gate like `gate_heads` so work steps match; any recorder disables it so diagnostic traces observe lookup MPR failures.
-            gate_roots: gate_common && self.required_root_gate_enabled && recorder.is_none(),
+            // Partials and ordinary observers keep the gate like `gate_heads`, so work steps match; recorders that observe lookup MPR failures disable it.
+            gate_roots: gate_common
+                && self.required_root_gate_enabled
+                && !recorder.is_some_and(|recorder| recorder.wants_required_mpr_observations()),
         };
         let filter: NonHeadRootFilter = &lookup;
         // One set per analysed stratum, in the order the strata ran.

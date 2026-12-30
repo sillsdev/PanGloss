@@ -309,6 +309,10 @@ impl pg_rules::observations::Recorder for Recorder<'_> {
         self.target.is_some()
     }
 
+    fn wants_required_mpr_observations(&self) -> bool {
+        true
+    }
+
     fn wants_compound_stops(&self) -> bool {
         let capture = self.capture.borrow();
         capture.compound_stops < COMPOUND_STOP_QUOTA && !self.is_saturated_inner(&capture)
