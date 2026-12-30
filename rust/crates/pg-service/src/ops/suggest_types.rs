@@ -84,7 +84,7 @@ pub struct SuggestRequest {
     /// Most edits from the word, 0 to 2; absent is 2. 0 is case and diacritic variants only.
     #[serde(default)]
     pub max_edits: Option<u64>,
-    /// Total wall clock for the whole request in milliseconds, 1 to 10000; absent is 1000.
+    /// Total wall clock for the whole request in milliseconds, 1 to 10000; 0 disables the wall-clock deadline (bounded by `maxCandidates` and `maxEdits`); absent is 1000.
     #[serde(default)]
     pub timeout_ms: Option<u64>,
     /// A `pangloss.costTable/1` document (`docs/formats/cost-table.md`). With it, a grammar group's edit candidates are tried edit-1 first and then edit-2, cheapest first inside each; the default weights add 101 to an edit-2 score, so the table never lifts an edit-2 word above an edit-1 word. A dictionary group ignores it. Absent means every edit costs 1.0. Every suggestion carries `cost` either way.
@@ -135,7 +135,7 @@ impl OpRequest for SuggestRequest {
         };
         in_range("maxSuggestions", self.max_suggestions, 1, MAX_SUGGESTIONS)?;
         in_range("maxEdits", self.max_edits, 0, MAX_EDITS)?;
-        in_range("timeoutMs", self.timeout_ms, 1, MAX_TIMEOUT_MS)?;
+        in_range("timeoutMs", self.timeout_ms, 0, MAX_TIMEOUT_MS)?;
         in_range("maxCandidates", self.max_candidates, 1, MAX_CANDIDATES)?;
         if let Some(table) = &self.cost_table {
             table.validate()?;
@@ -154,7 +154,14 @@ impl OpRequest for SuggestRequest {
         }
         if let Some(first) = self.first_answer_ms {
             let timeout = self.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
-            if first < 1 || first >= timeout {
+            if timeout == 0 {
+                if !(1..MAX_TIMEOUT_MS).contains(&first) {
+                    return Err(format!(
+                        "\"firstAnswerMs\" must be an integer from 1 to {}",
+                        MAX_TIMEOUT_MS - 1
+                    ));
+                }
+            } else if first < 1 || first >= timeout {
                 return Err(format!(
                     "\"firstAnswerMs\" must be an integer from 1 to one less than \"timeoutMs\" ({timeout})"
                 ));

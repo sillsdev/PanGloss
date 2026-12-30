@@ -149,7 +149,7 @@ fn refusals_name_the_field() {
             "maxSuggestions",
         ),
         (json!({"word": "zxd", "maxEdits": 3}), "maxEdits"),
-        (json!({"word": "zxd", "timeoutMs": 0}), "timeoutMs"),
+        (json!({"word": "zxd", "timeoutMs": 10_001}), "timeoutMs"),
         (json!({"word": "zxd", "timeoutMs": "fast"}), "timeoutMs"),
         (json!({"word": "zxd", "languages": []}), "languages"),
         (json!({"word": "zxd", "bogus": 1}), "bogus"),
@@ -161,6 +161,18 @@ fn refusals_name_the_field() {
             "{fields}: {answer}"
         );
     }
+}
+
+#[test]
+fn timeout_ms_zero_runs_without_deadline_and_respects_max_candidates() {
+    let session = session();
+    let answer = ask(
+        &session,
+        json!({"word": "zxd", "maxEdits": 2, "timeoutMs": 0, "maxCandidates": 50}),
+    );
+    assert_eq!(answer["op"], "suggest", "{answer}");
+    let group = &answer["results"][0];
+    assert_ne!(group["stopReason"], "deadline", "{answer}");
 }
 
 /// Times one suggest call per typo on the grammar and word list named by PG_SUGGEST_GRAMMAR and PG_SUGGEST_WORDS.

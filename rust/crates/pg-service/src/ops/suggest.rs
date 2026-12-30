@@ -38,6 +38,15 @@ pub use super::suggest_types::{
     MAX_MAX_COST, MAX_SUGGESTIONS, MAX_TIMEOUT_MS, MAX_WORD_CHARS,
 };
 
+/// Maps `timeoutMs` to a `Duration`; `0` means no wall-clock deadline (`Duration::MAX`).
+pub(super) fn timeout_duration(timeout_ms: Option<u64>) -> Duration {
+    match timeout_ms {
+        Some(0) => Duration::MAX,
+        Some(ms) => Duration::from_millis(ms),
+        None => Duration::from_millis(DEFAULT_TIMEOUT_MS),
+    }
+}
+
 /// Candidates screened and then verified as one batch.
 const CHUNK: usize = 64;
 /// Most edits a search makes without the screen.
@@ -233,7 +242,16 @@ impl<'a> Search<'a> {
     }
 
     fn remaining(&self) -> Duration {
-        self.timeout.saturating_sub(self.started.elapsed())
+        if self.timeout == Duration::MAX {
+            Duration::MAX
+        } else {
+            self.timeout.saturating_sub(self.started.elapsed())
+        }
+    }
+
+    /// Wall-clock deadline when a finite timeout is active, or `None` when unlimited (`timeoutMs: 0`).
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        self.started.checked_add(self.timeout)
     }
 
     /// Budget for an edit-tier ball screen: half the remaining time when a deadline is active, or unbounded when no deadline is set.
@@ -1080,7 +1098,7 @@ pub(crate) fn run_grammar_with_scorer(
     scorer: &dyn CandidateScorer,
 ) -> Result<SuggestGroup, ErrorBody> {
     let started = Instant::now();
-    let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
+    let timeout = timeout_duration(request.timeout_ms);
     let costing = match &request.cost_table {
         Some(wire) => Some(Costing {
             table: session
@@ -1179,7 +1197,7 @@ fn run_pooled_with_doc(
         weights,
     } = ctx;
     let started = Instant::now();
-    let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
+    let timeout = timeout_duration(request.timeout_ms);
     let order: Vec<Option<&str>> = match &request.languages {
         None => vec![None],
         Some(set) => set.iter().map(|tag| Some(tag.as_str())).collect(),
