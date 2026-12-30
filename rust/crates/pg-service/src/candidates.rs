@@ -511,6 +511,61 @@ pub(crate) fn costed_edit1(
     }
 }
 
+/// Confusable rewrite candidates produced by applying each pair in `table.confusables()` on unit boundaries.
+pub(crate) struct ConfusableCandidates {
+    /// Unique NFD rewrite words mapped to their lowest pair cost within `max_cost`.
+    pub(crate) costs: HashMap<String, u64>,
+    /// Rewrite applications performed before deduplication.
+    pub(crate) generated: u64,
+}
+
+/// Applies every `table.confusables()` rewrite at each matching unit boundary of `word`, keeping the cheapest cost per unique word.
+pub(crate) fn confusable_candidates(
+    word: &str,
+    alphabet: &Alphabet,
+    seen: &HashSet<String>,
+    table: &crate::cost_table::CostTable,
+    max_cost: Option<u64>,
+) -> ConfusableCandidates {
+    let mut costs: HashMap<String, u64> = HashMap::new();
+    let mut generated = 0u64;
+    let rules = table.confusables();
+    if rules.is_empty() {
+        return ConfusableCandidates { costs, generated };
+    }
+    let over = |cost: u64| max_cost.is_some_and(|m| cost > m);
+    for reading in readings(word, alphabet.casing) {
+        let row = units(&reading);
+        for rule in rules {
+            let from_len = rule.from.len();
+            if from_len == 0 || from_len > row.len() || over(rule.cost) {
+                continue;
+            }
+            let to_units = units(&rule.to);
+            for i in 0..=row.len() - from_len {
+                if row[i..i + from_len]
+                    .iter()
+                    .zip(&rule.from)
+                    .all(|(a, b)| *a == b.as_str())
+                {
+                    let mut out: Vec<&str> =
+                        Vec::with_capacity(row.len() - from_len + to_units.len());
+                    out.extend_from_slice(&row[..i]);
+                    out.extend_from_slice(&to_units);
+                    out.extend_from_slice(&row[i + from_len..]);
+                    let candidate = join_nfd(&out);
+                    generated += 1;
+                    if !seen.contains(&candidate) {
+                        let best = costs.entry(candidate).or_insert(rule.cost);
+                        *best = (*best).min(rule.cost);
+                    }
+                }
+            }
+        }
+    }
+    ConfusableCandidates { costs, generated }
+}
+
 /// Lazy best-first edit-2 candidates with costs, emitted in exact `(cost, word)` order.
 pub(crate) struct CostedTier2<'a> {
     alphabet: &'a Alphabet,

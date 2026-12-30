@@ -219,9 +219,65 @@ impl Search<'_> {
         if self.stop_now() {
             return;
         }
-        let edit1 =
+        let mut edit1 =
             candidates::costed_edit1(word, alphabet, seen, &costing.table, costing.max_cost);
-        self.made += edit1.generated;
+        let conf = candidates::confusable_candidates(
+            word,
+            alphabet,
+            seen,
+            &costing.table,
+            costing.max_cost,
+        );
+        self.made += edit1.generated + conf.generated;
+        self.confusable_words.clear();
+        if !conf.costs.is_empty() {
+            let mut changed = false;
+            let mut lowered_existing = false;
+            for (w, c) in conf.costs {
+                match edit1.one.get_mut(&w) {
+                    Some(existing) => {
+                        if c < *existing {
+                            let was_over = costing.max_cost.is_some_and(|m| *existing > m);
+                            *existing = c;
+                            lowered_existing = true;
+                            changed = true;
+                            if was_over {
+                                edit1.candidates.push(Candidate {
+                                    word: w,
+                                    kind: Kind::Edit,
+                                    edits: 1,
+                                    cost: c,
+                                });
+                            }
+                        }
+                    }
+                    None => {
+                        edit1.one.insert(w.clone(), c);
+                        self.confusable_words.insert(w.clone());
+                        edit1.candidates.push(Candidate {
+                            word: w,
+                            kind: Kind::Edit,
+                            edits: 1,
+                            cost: c,
+                        });
+                        changed = true;
+                    }
+                }
+            }
+            if lowered_existing {
+                for cand in &mut edit1.candidates {
+                    if let Some(&c) = edit1.one.get(&cand.word) {
+                        cand.cost = cand.cost.min(c);
+                    }
+                }
+            }
+            if changed {
+                edit1.max_one_cost = edit1.one.values().copied().max().unwrap_or(0);
+                edit1
+                    .candidates
+                    .sort_by(|a, b| (a.cost, &a.word).cmp(&(b.cost, &b.word)));
+            }
+        }
         let base_made = self.made;
         let cheapest = costing.table.cheapest_edit();
         let two_cheapest = 2u64.saturating_mul(cheapest);
@@ -234,6 +290,7 @@ impl Search<'_> {
         self.settle = may_lower_edit1.then_some(two_cheapest);
         self.stage_now = 1;
         let went_on = self.run_tier(edit1.candidates.iter().cloned(), can_edit2);
+        self.confusable_words.clear();
         self.settle = None;
         if !went_on {
             self.scorer.sort_suggest(&mut self.found);

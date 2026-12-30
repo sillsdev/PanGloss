@@ -116,6 +116,8 @@ struct Search<'a> {
     use_ball: bool,
     /// The ball screen's survivors for the edit tier now running; `None` screens candidate by candidate.
     ball: Option<crate::screen::BallFilter>,
+    /// Confusable rewrite words whose raw edit distance may exceed the active edit-1 ball filter.
+    confusable_words: HashSet<String>,
     /// Separate cap on screened-out misses in fallback mode so `maxCandidates` is never starved by misses.
     fallback_screen_cap: u64,
 }
@@ -162,6 +164,7 @@ impl<'a> Search<'a> {
             max_edits: 0,
             use_ball: screening.ball,
             ball: None,
+            confusable_words: HashSet::new(),
             fallback_screen_cap: MAX_FALLBACK_SCREENED,
         }
     }
@@ -299,12 +302,54 @@ impl<'a> Search<'a> {
     /// The candidates of an edit tier the ball excludes, by position; `None` without a ball.
     fn ball_rejects(&self, chunk: &[Candidate]) -> Option<Vec<bool>> {
         let ball = self.ball.as_ref()?;
-        super::suggest_screen::ball_excludes_words(
-            self.session,
-            self.slot_idx,
-            ball,
-            chunk.iter().map(|c| c.word.as_str()),
-        )
+        if self.confusable_words.is_empty() {
+            return super::suggest_screen::ball_excludes_words(
+                self.session,
+                self.slot_idx,
+                ball,
+                chunk.iter().map(|c| c.word.as_str()),
+            );
+        }
+        // Confusable rewrites may exceed the edit-1 ball radius, so screen them individually.
+        let mut rejected = vec![false; chunk.len()];
+        let mut normal_idx: Vec<usize> = Vec::new();
+        let mut normal_words: Vec<&str> = Vec::new();
+        let mut conf_idx: Vec<usize> = Vec::new();
+        let mut conf_words: Vec<&str> = Vec::new();
+        for (at, candidate) in chunk.iter().enumerate() {
+            if self.confusable_words.contains(&candidate.word) {
+                conf_idx.push(at);
+                conf_words.push(candidate.word.as_str());
+            } else {
+                normal_idx.push(at);
+                normal_words.push(candidate.word.as_str());
+            }
+        }
+        if !normal_words.is_empty() {
+            let res = super::suggest_screen::ball_excludes_words(
+                self.session,
+                self.slot_idx,
+                ball,
+                normal_words.into_iter(),
+            )?;
+            for (at, is_rej) in normal_idx.into_iter().zip(res) {
+                rejected[at] = is_rej;
+            }
+        }
+        if !conf_words.is_empty() {
+            let res = super::suggest_screen::screen_rejects_words(
+                self.session,
+                self.slot_idx,
+                self.bounds,
+                conf_words.into_iter(),
+                conf_idx.len(),
+                || self.bounds.is_cancelled() || self.remaining().is_zero(),
+            );
+            for (at, is_rej) in conf_idx.into_iter().zip(res) {
+                rejected[at] = is_rej;
+            }
+        }
+        Some(rejected)
     }
 
     /// The candidates the screen proves unparsable, by position. Anything it cannot say, or does not reach, stays in.

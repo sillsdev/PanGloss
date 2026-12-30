@@ -169,6 +169,7 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
         stage2_accepted: 0,
         use_ball: false,
         ball: None,
+        confusable_words: std::collections::HashSet::new(),
         fallback_screen_cap: super::MAX_FALLBACK_SCREENED,
     };
     // The wall clock runs out as the second batch is read; the first batch is the 64 cheapest.
@@ -280,6 +281,7 @@ fn search<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a
         stage2_accepted: 0,
         use_ball: false,
         ball: None,
+        confusable_words: std::collections::HashSet::new(),
         fallback_screen_cap: super::MAX_FALLBACK_SCREENED,
     }
 }
@@ -885,6 +887,123 @@ fn unordered_weights_preserve_completeness_and_do_not_drop_cheaper_edit1() {
     );
     assert_eq!(
         reply["results"][0]["suggestions"][0]["cost"], 1.0,
+        "{reply}"
+    );
+}
+
+#[test]
+fn confusable_pair_recovers_d2_digraph_and_outranks_generic_edits() {
+    use crate::{CallCtx, Request};
+    use serde_json::{json, Value};
+
+    let session = session();
+    let table = json!({
+        "schema": "pangloss.costTable",
+        "schemaVersion": 1,
+        "id": "rep",
+        "version": "1",
+        "source": "user",
+        "confusables": [
+            {"from": "ph", "to": "f", "cost": 0.3},
+            {"from": "v", "to": "f", "cost": 0.25}
+        ]
+    });
+    // `phom` is raw edit distance 2 from `fom`, yet `ph -> f` offers it at cost 0.3.
+    let digraph: Value = serde_json::to_value(crate::handle(
+        &session,
+        Request::from_value(json!({
+            "id": "rep1",
+            "op": "suggest",
+            "word": "phom",
+            "maxEdits": 1,
+            "costTable": table,
+        }))
+        .unwrap(),
+        &CallCtx {
+            cancel: &CancelToken::new(),
+            marks: None,
+        },
+    ))
+    .unwrap();
+    let hits = digraph["results"][0]["suggestions"].as_array().unwrap();
+    assert_eq!(hits[0]["word"], "fom", "{digraph}");
+    assert_eq!(hits[0]["cost"], 0.3, "{digraph}");
+    assert_eq!(hits[0]["edits"], 1, "{digraph}");
+
+    // `vom` is edit-1 from both `vem` (cost 1.0) and `fom` (confusable cost 0.25).
+    let ranked: Value = serde_json::to_value(crate::handle(
+        &session,
+        Request::from_value(json!({
+            "id": "rep2",
+            "op": "suggest",
+            "word": "vom",
+            "maxEdits": 2,
+            "costTable": table,
+        }))
+        .unwrap(),
+        &CallCtx {
+            cancel: &CancelToken::new(),
+            marks: None,
+        },
+    ))
+    .unwrap();
+    let ranked_hits = ranked["results"][0]["suggestions"].as_array().unwrap();
+    assert_eq!(ranked_hits[0]["word"], "fom", "{ranked}");
+    assert_eq!(ranked_hits[0]["cost"], 0.25, "{ranked}");
+    assert!(
+        ranked_hits.iter().position(|s| s["word"] == "fom").unwrap()
+            < ranked_hits.iter().position(|s| s["word"] == "vem").unwrap(),
+        "{ranked}"
+    );
+}
+
+#[test]
+fn confusable_pair_survives_edit1_ball_screen() {
+    use crate::{CallCtx, Request};
+    use serde_json::{json, Value};
+
+    let session = Session::open_hc_xml(
+        include_str!("../../tests/data/screen-guess-roots-grammar.xml"),
+        EngineConfig::cli().with_guess(Some(true)),
+    )
+    .unwrap();
+    session.screen(&pg_cascade::Interrupt::never()).unwrap();
+    // `ttat` uses only alphabet letters and is raw distance 2 from `kat` (`tt -> k`), so the edit-1 ball alone would exclude it.
+    let table = json!({
+        "schema": "pangloss.costTable",
+        "schemaVersion": 1,
+        "id": "rep-ball",
+        "version": "1",
+        "source": "user",
+        "confusables": [
+            {"from": "tt", "to": "k", "cost": 0.35}
+        ]
+    });
+    let reply: Value = serde_json::to_value(crate::handle(
+        &session,
+        Request::from_value(json!({
+            "id": "rep-ball",
+            "op": "suggest",
+            "word": "ttat",
+            "maxEdits": 2,
+            "costTable": table,
+        }))
+        .unwrap(),
+        &CallCtx {
+            cancel: &CancelToken::new(),
+            marks: None,
+        },
+    ))
+    .unwrap();
+    assert_eq!(reply["screen"], "used", "{reply}");
+    let hits = reply["results"][0]["suggestions"].as_array().unwrap();
+    assert_eq!(hits[0]["word"], "kat", "{reply}");
+    assert_eq!(hits[0]["cost"], 0.35, "{reply}");
+    assert_eq!(hits[0]["edits"], 1, "{reply}");
+    // `kat` must not appear a second time as an edit-2 suggestion.
+    assert_eq!(
+        hits.iter().filter(|s| s["word"] == "kat").count(),
+        1,
         "{reply}"
     );
 }

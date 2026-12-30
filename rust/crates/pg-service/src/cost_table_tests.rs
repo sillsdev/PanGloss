@@ -337,3 +337,46 @@ fn pg_keyboard_and_candidates_agree_on_one_unit() {
         assert_eq!(kb, want, "pg-keyboard on {sample:?}");
     }
 }
+
+#[test]
+fn confusables_parse_validate_and_default_when_omitted() {
+    let minimal = wire(doc(json!({}))).unwrap();
+    assert!(minimal.confusables.is_empty());
+    let serialized = serde_json::to_value(&minimal).unwrap();
+    assert!(serialized.get("confusables").is_none());
+
+    let with_pairs = wire(doc(json!({
+        "confusables": [
+            {"from": "ph", "to": "f", "cost": 0.3},
+            {"from": "c", "to": "k", "cost": 0.4}
+        ]
+    })))
+    .unwrap();
+    let compiled = with_pairs.compiled().unwrap();
+    assert_eq!(compiled.confusables().len(), 2);
+    assert_eq!(compiled.confusables()[0].from, ["p", "h"]);
+    assert_eq!(compiled.confusables()[0].to, "f");
+    assert_eq!(compiled.confusables()[0].cost, UNIT * 3 / 10);
+
+    assert!(
+        refusal(json!({"confusables": [{"from": "", "to": "f", "cost": 0.3}]}))
+            .contains("costTable.confusables[0].from")
+    );
+    assert!(
+        refusal(json!({"confusables": [{"from": "ph", "to": "ph", "cost": 0.3}]}))
+            .contains("costTable.confusables[0]")
+    );
+    assert!(
+        refusal(json!({"confusables": [{"from": "PH", "to": "f", "cost": 0.3}]}))
+            .contains("lowercase")
+    );
+    assert!(
+        refusal(json!({"confusables": [{"from": "ph", "to": "f", "cost": -0.5}]}))
+            .contains("costTable.confusables[0].cost")
+    );
+    assert!(wire(doc(
+        json!({"confusables": [{"from": "ph", "to": "f", "cost": 0.3, "extra": 1}]})
+    ))
+    .unwrap_err()
+    .contains("extra"));
+}
