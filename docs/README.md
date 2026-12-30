@@ -16,7 +16,7 @@ Index of PanGloss documentation, organized by reader. For machine-readable CLI a
 
 - [**CLI reference**](cli.md) — `parse`, `batch`, `generate`, `why-not`, `grammar-health`, `screen`, and `--describe`.
 - [**Word-level free translation**](word-translation.md) — offline English word translation from FieldWorks lexicons and feature catalogs (`--translate`, `MeaningNode`, `CatalogSourceId` checklist).
-- [**Grammar inputs**](grammar-inputs.md) — `.fwdata` direct import, `pg-snapshot` `.json`, and legacy HermitCrab `.xml` inputs.
+- [**Grammar inputs**](grammar-inputs.md) — `.fwdata` and `.fwbackup` direct import, `pg-snapshot` `.json`, and legacy HermitCrab `.xml` inputs.
 - [**Grammar diagnostics**](grammar-diagnostics.md) and [**reference**](grammar-diagnostics-reference.md) — `grammar-health`, stored-analysis comparison, and per-code notes in [`diagnostics/`](diagnostics/).
 - [**Grammar facts format**](grammar-facts-format.md) — `facts` SQLite database (`pangloss-grammar-facts` v10).
 - [**Optimize a grammar with stats**](optimize-grammar-with-stats.md) — identifying slow or dead rules from batch stats.
@@ -57,7 +57,8 @@ Index of PanGloss documentation, organized by reader. For machine-readable CLI a
 
 ## Research & benchmarks
 
-- [**Benchmark matrix**](benchmark-matrix.md) and [`benchmarks/`](benchmarks/) — corpus wall-clock timings vs SIL.Machine HermitCrab.
+- [**Parser benchmarks**](benchmarks/README.md) — auto-updated headline wall-clock timings vs. C# HermitCrab (`SIL.Machine`), plus earlier reports in [`benchmarks/`](benchmarks/).
+- [**Speller vs. Hunspell**](benchmarks/speller-vs-hunspell.md) — v0.58.0 6-grammar coverage, suggestion Top-1, false-accept rate, and caveats.
 - [**FST research index**](research/README.md) and [**technique index**](research/technique-index.md) — FST construction research and gotchas.
 - [**FST plans (`fst-plan/`)**](fst-plan/) and [**history (`history/`)**](history/) — FST strategy notes and port history.
 - [**PanGloss Publications**](https://github.com/sillsdev/PanGloss-Publications) — monograph, optimization paper and talk, and [**PanGloss in Brief**](https://github.com/sillsdev/PanGloss-Publications/tree/main/pitch) ([13-page overview PDF](https://github.com/sillsdev/PanGloss-Publications/blob/main/pitch/dist/PanGloss-in-Brief.pdf), [short script](https://github.com/sillsdev/PanGloss-Publications/blob/main/pitch/pitch-short.md)).

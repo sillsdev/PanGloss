@@ -87,15 +87,16 @@ Test-Case 'the committed 2026-12-19 folder still reads' {
 Test-Case 'update-numbers writes nothing when a target has no markers' {
     $tmp = Join-Path ([IO.Path]::GetTempPath()) "bench-un-$([guid]::NewGuid().ToString('N'))"
     try {
+        New-Item -ItemType Directory -Path "$tmp\docs\benchmarks" | Out-Null
         New-Item -ItemType Directory -Path "$tmp\tools\bench" | Out-Null
         $results = New-Folder 'markers' @((Row @{}), (Po @{}))
-        Set-Content "$tmp\README.md" "intro`n<!-- bench:begin -->`nold`n<!-- bench:end -->`n"
+        Set-Content "$tmp\docs\benchmarks\README.md" "intro`n<!-- bench:begin -->`nold`n<!-- bench:end -->`n"
         Set-Content "$tmp\tools\bench\README.md" 'no markers here'
-        $before = (Get-FileHash "$tmp\README.md").Hash
+        $before = (Get-FileHash "$tmp\docs\benchmarks\README.md").Hash
         $message = ''
         try { & (Join-Path $PSScriptRoot 'update-numbers.ps1') -Results $results -Root $tmp } catch { $message = $_.Exception.Message }
         Assert-True ($message -match 'bench:begin') $message
-        Assert-Equal $before (Get-FileHash "$tmp\README.md").Hash
+        Assert-Equal $before (Get-FileHash "$tmp\docs\benchmarks\README.md").Hash
         Assert-False (Test-Path "$results/headline.md")
     } finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
 }

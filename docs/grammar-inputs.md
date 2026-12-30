@@ -1,19 +1,24 @@
 # Grammar inputs
 
-PanGloss accepts a grammar in three forms, dispatched by file extension everywhere a grammar path
+PanGloss accepts a grammar in four forms, dispatched by file extension everywhere a grammar path
 is taken.
 
 | Extension | What it is |
 |---|---|
 | `.fwdata` | A FieldWorks project file, imported directly, with no FieldWorks-side export step |
+| `.fwbackup` | A FieldWorks backup archive (zip) containing the `.fwdata` project and its `WritingSystemStore/*.ldml` files, imported directly with no FieldWorks-side export step |
 | `.json` | A `pg-snapshot` project snapshot (PanGloss's own versioned JSON format) |
 | `.xml` | Legacy HermitCrab XML export (being sunset; kept for the existing test corpus) |
 
-## Direct FieldWorks import (`.fwdata`)
+## Direct FieldWorks import (`.fwdata`, `.fwbackup`)
 
 ```
-.fwdata ──pg-fwdata──► Snapshot (pg-snapshot JSON) ──pg_grammar::compile_project──► Grammar
+.fwbackup ──(unzip .fwdata + *.ldml)──┐
+                                      ├─► pg-fwdata ──► Snapshot (pg-snapshot JSON) ──pg_grammar::compile_project──► Grammar
+.fwdata ──────────────────────────────┘
 ```
+
+- For a `.fwbackup` archive, PanGloss reads the `.fwdata` entry and bundled `WritingSystemStore/*.ldml` files (including exemplar characters) in memory. For a bare `.fwdata`, it reads `WritingSystemStore/*.ldml` beside the project file when present.
 
 - `pg-fwdata` streams the `.fwdata` XML into an engine-agnostic `Snapshot`. Real projects run tens
   of MB, so there is no whole-file DOM. The importer is tolerant by design: dangling references,
