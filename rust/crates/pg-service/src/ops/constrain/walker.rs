@@ -1,6 +1,6 @@
 //! Morphosyntactic and template state walker backing `constrain` (`phonologyChecked: false`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use pg_featstruct::{
     is_unifiable, priority_union, subsumes, unify, FeatId, FeatureStruct, FeatureValue, FsId,
@@ -19,6 +19,7 @@ use crate::ops::templates::{affix_kind, clean_text, constraint, PosEntry};
 use crate::StopReason;
 
 const MAX_ACTIVE_STATES: usize = 256;
+const PENDING_TEMPLATE_PREFIX_MAX_STATES: usize = 64;
 
 pub(super) type SlotRef = (usize, usize);
 pub(super) type RulePlacement = (MRuleId, Option<SlotPlacement>);
@@ -918,27 +919,320 @@ pub(super) fn step_rule(
     }
 }
 
-/// Validates a prefix-only surface chain against templates whose non-prefix slots precede prefix slots, leaving `active_template` at the first non-prefix slot.
+/// Apply `seq` step by step across `initial`, returning `Ok(None)` when any step produces no successors.
+pub(super) fn run_sequence(
+    idx: &GrammarIndex<'_>,
+    initial: &[WalkState],
+    seq: &[MRuleId],
+    include_derivation: bool,
+    include_compounding: bool,
+    bounds: &Bounds,
+    work: &mut usize,
+) -> Result<Option<Vec<WalkState>>, StopReason> {
+    let mut states = initial.to_vec();
+    for &mrid in seq {
+        match step_rule(
+            idx,
+            &states,
+            mrid,
+            include_derivation,
+            include_compounding,
+            bounds,
+            work,
+        )? {
+            Some(next) => states = next,
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(states))
+}
+
+pub(super) struct PendingTemplateStates {
+    pub(super) states: Vec<WalkState>,
+    pub(super) capped: bool,
+}
+
+fn template_prefixes_match_structurally(
+    tmpl: &pg_grammar::model::AffixTemplateDef,
+    first_prefix_slot: usize,
+    prefixes_rev: &[MRuleId],
+) -> bool {
+    let mut cursors: Vec<usize> = vec![first_prefix_slot];
+    for &mrid in prefixes_rev {
+        let mut next_cursors = Vec::new();
+        for cursor in cursors {
+            for (slot_idx, slot) in tmpl.slots.iter().enumerate().skip(cursor) {
+                if slot.zone != TemplateSlotZone::Prefix {
+                    break;
+                }
+                if slot.rules.contains(&mrid) && !next_cursors.contains(&(slot_idx + 1)) {
+                    next_cursors.push(slot_idx + 1);
+                }
+                if !slot.optional {
+                    break;
+                }
+            }
+        }
+        if next_cursors.is_empty() {
+            return false;
+        }
+        cursors = next_cursors;
+    }
+    true
+}
+
+fn prefix_slots_are_reachable_without_more_suffixes(
+    tmpl: &pg_grammar::model::AffixTemplateDef,
+    from_slot: usize,
+    first_prefix_slot: usize,
+) -> bool {
+    tmpl.slots[from_slot..first_prefix_slot]
+        .iter()
+        .all(|s| s.zone == TemplateSlotZone::Prefix || s.optional)
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(super) fn run_surface_prefix_before_template_suffix(
+fn template_prefixes_apply(
+    idx: &GrammarIndex<'_>,
+    state: &WalkState,
+    t_idx: usize,
+    first_prefix_slot: usize,
+    prefixes_rev: &[MRuleId],
+    include_derivation: bool,
+    include_compounding: bool,
+    bounds: &Bounds,
+    work: &mut usize,
+) -> Result<(bool, bool), StopReason> {
+    let tmpl = &idx.grammar.templates[t_idx];
+    let mut cur: Vec<(WalkState, usize)> = vec![(state.clone(), first_prefix_slot)];
+    let mut capped = false;
+    for &mrid in prefixes_rev {
+        let mut next_cur = Vec::new();
+        let mut seen: HashSet<(WalkState, usize)> = HashSet::new();
+        for (cur_st, cursor) in &cur {
+            *work += 1;
+            if let Some(reason) = bounds.stop_now(*work) {
+                return Err(reason);
+            }
+            for (slot_idx, slot) in tmpl.slots.iter().enumerate().skip(*cursor) {
+                if slot.zone != TemplateSlotZone::Prefix {
+                    break;
+                }
+                if slot.rules.contains(&mrid) {
+                    let sp = SlotPlacement {
+                        template_idx: t_idx,
+                        slot_idx,
+                        zone: slot.zone,
+                    };
+                    for t in apply_rule_to_state(
+                        idx,
+                        cur_st,
+                        mrid,
+                        Some(&sp),
+                        include_derivation,
+                        include_compounding,
+                    ) {
+                        let key = (t.next_state, slot_idx + 1);
+                        if seen.contains(&key) {
+                            continue;
+                        }
+                        if next_cur.len() >= PENDING_TEMPLATE_PREFIX_MAX_STATES {
+                            capped = true;
+                            break;
+                        }
+                        seen.insert(key.clone());
+                        next_cur.push(key);
+                    }
+                }
+                if capped || !slot.optional {
+                    break;
+                }
+            }
+            if capped {
+                break;
+            }
+        }
+        if next_cur.is_empty() {
+            return Ok((false, capped));
+        }
+        cur = next_cur;
+    }
+    Ok((true, capped))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn template_can_enable_prefixes(
+    idx: &GrammarIndex<'_>,
+    state: &WalkState,
+    t_idx: usize,
+    start_slot: usize,
+    first_prefix_slot: usize,
+    prefixes_rev: &[MRuleId],
+    include_derivation: bool,
+    include_compounding: bool,
+    bounds: &Bounds,
+    work: &mut usize,
+) -> Result<(bool, bool), StopReason> {
+    let tmpl = &idx.grammar.templates[t_idx];
+    if !template_prefixes_match_structurally(tmpl, first_prefix_slot, prefixes_rev) {
+        return Ok((false, false));
+    }
+    let mut capped = false;
+    // Fast path only when no mandatory non-prefix slot stands between `start_slot` and `first_prefix_slot`.
+    if prefix_slots_are_reachable_without_more_suffixes(tmpl, start_slot, first_prefix_slot) {
+        let (matched, apply_capped) = template_prefixes_apply(
+            idx,
+            state,
+            t_idx,
+            first_prefix_slot,
+            prefixes_rev,
+            include_derivation,
+            include_compounding,
+            bounds,
+            work,
+        )?;
+        capped |= apply_capped;
+        if matched {
+            return Ok((true, capped));
+        }
+        if apply_capped {
+            return Ok((true, true));
+        }
+    }
+
+    // Fallback: traverse pending non-prefix slots inside this template before checking `prefixes_rev`.
+    let mut visited: HashSet<WalkState> = HashSet::new();
+    let mut queue: VecDeque<(WalkState, usize)> = VecDeque::new();
+    visited.insert(state.clone());
+    queue.push_back((state.clone(), start_slot));
+    while let Some((cur, cur_slot)) = queue.pop_front() {
+        if cur_slot >= first_prefix_slot {
+            continue;
+        }
+        for slot_idx in cur_slot..first_prefix_slot {
+            let slot = &tmpl.slots[slot_idx];
+            if slot.zone == TemplateSlotZone::Prefix {
+                break;
+            }
+            let sp = SlotPlacement {
+                template_idx: t_idx,
+                slot_idx,
+                zone: slot.zone,
+            };
+            for &mrid in &slot.rules {
+                *work += 1;
+                if let Some(reason) = bounds.stop_now(*work) {
+                    return Err(reason);
+                }
+                for t in apply_rule_to_state(
+                    idx,
+                    &cur,
+                    mrid,
+                    Some(&sp),
+                    include_derivation,
+                    include_compounding,
+                ) {
+                    if prefix_slots_are_reachable_without_more_suffixes(
+                        tmpl,
+                        slot_idx + 1,
+                        first_prefix_slot,
+                    ) {
+                        let (matched, apply_capped) = template_prefixes_apply(
+                            idx,
+                            &t.next_state,
+                            t_idx,
+                            first_prefix_slot,
+                            prefixes_rev,
+                            include_derivation,
+                            include_compounding,
+                            bounds,
+                            work,
+                        )?;
+                        capped |= apply_capped;
+                        if matched {
+                            return Ok((true, capped));
+                        }
+                        if apply_capped {
+                            return Ok((true, true));
+                        }
+                    }
+                    if visited.contains(&t.next_state) {
+                        continue;
+                    }
+                    if visited.len() >= PENDING_TEMPLATE_PREFIX_MAX_STATES {
+                        return Ok((true, true));
+                    }
+                    visited.insert(t.next_state.clone());
+                    queue.push_back((t.next_state, slot_idx + 1));
+                }
+            }
+            if !slot.optional {
+                break;
+            }
+        }
+    }
+    Ok((false, capped))
+}
+
+/// Returns pre-prefix template states whose remaining non-prefix slots precede `prefixes_rev` (works both before entering and inside a template's suffix zone).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_surface_prefix_before_template_suffix_with_cap(
     idx: &GrammarIndex<'_>,
     initial: &[WalkState],
     prefixes_rev: &[MRuleId],
     include_derivation: bool,
     include_compounding: bool,
-    require_mandatory_before: bool,
     bounds: &Bounds,
     work: &mut usize,
-) -> Result<Option<Vec<WalkState>>, StopReason> {
+) -> Result<PendingTemplateStates, StopReason> {
     let g = idx.grammar;
     let mut final_states = Vec::new();
+    let mut capped = false;
 
     for init in initial {
         for st in stratum_entries(g, init) {
-            if st.active_template.is_some()
-                || st.root_partial
-                || st.is_last_applied_rule_final.is_some()
-            {
+            if let Some(at) = &st.active_template {
+                let t_idx = at.template_idx;
+                let Some(tmpl) = g.templates.get(t_idx) else {
+                    continue;
+                };
+                let Some(first_prefix_slot) = tmpl
+                    .slots
+                    .iter()
+                    .position(|s| s.zone == TemplateSlotZone::Prefix)
+                else {
+                    continue;
+                };
+                if at.next_slot >= first_prefix_slot {
+                    continue;
+                }
+                let has_non_prefix = tmpl.slots[at.next_slot..first_prefix_slot]
+                    .iter()
+                    .any(|s| s.zone != TemplateSlotZone::Prefix);
+                if !has_non_prefix {
+                    continue;
+                }
+                let (ok, hit_cap) = template_can_enable_prefixes(
+                    idx,
+                    &st,
+                    t_idx,
+                    at.next_slot,
+                    first_prefix_slot,
+                    prefixes_rev,
+                    include_derivation,
+                    include_compounding,
+                    bounds,
+                    work,
+                )?;
+                if hit_cap {
+                    capped = true;
+                }
+                if ok {
+                    final_states.push(st);
+                }
+                continue;
+            }
+            if st.root_partial || st.is_last_applied_rule_final.is_some() {
                 continue;
             }
             let Some(sd) = g.strata.get(st.stratum) else {
@@ -956,104 +1250,46 @@ pub(super) fn run_surface_prefix_before_template_suffix(
                 else {
                     continue;
                 };
-                let has_non_prefix_before = if require_mandatory_before {
-                    tmpl.slots[..first_prefix_slot]
-                        .iter()
-                        .any(|s| s.zone != TemplateSlotZone::Prefix && !s.optional)
-                } else {
-                    tmpl.slots[..first_prefix_slot]
-                        .iter()
-                        .any(|s| s.zone != TemplateSlotZone::Prefix)
-                };
-                if !has_non_prefix_before {
+                let Some(first_pending_slot) = tmpl.slots[..first_prefix_slot]
+                    .iter()
+                    .position(|s| s.zone != TemplateSlotZone::Prefix)
+                else {
                     continue;
-                }
+                };
                 if !is_unifiable(&st.syn_fs, g.fs_interner.get(tmpl.required_syn_fs)) {
                     continue;
                 }
-                let first_pending_slot = tmpl
-                    .slots
-                    .iter()
-                    .position(|s| s.zone != TemplateSlotZone::Prefix)
-                    .unwrap_or(0);
-
-                // Track `(state, next_prefix_slot_index)` while matching `prefixes_rev` innermost-to-outermost.
-                let mut cur: Vec<(WalkState, usize)> = vec![(st.clone(), first_prefix_slot)];
-                for &mrid in prefixes_rev {
-                    let mut next_cur = Vec::new();
-                    for (cur_st, cursor) in &cur {
-                        *work += 1;
-                        if let Some(reason) = bounds.stop_now(*work) {
-                            return Err(reason);
-                        }
-                        for (slot_idx, slot) in tmpl.slots.iter().enumerate().skip(*cursor) {
-                            if slot.zone != TemplateSlotZone::Prefix {
-                                break;
-                            }
-                            if slot.rules.contains(&mrid) {
-                                let sp = SlotPlacement {
-                                    template_idx: t_idx,
-                                    slot_idx,
-                                    zone: slot.zone,
-                                };
-                                for mut t in apply_rule_to_state(
-                                    idx,
-                                    cur_st,
-                                    mrid,
-                                    Some(&sp),
-                                    include_derivation,
-                                    include_compounding,
-                                ) {
-                                    t.next_state.active_template = Some(ActiveTemplate {
-                                        template_idx: t_idx,
-                                        next_slot: first_pending_slot,
-                                    });
-                                    next_cur.push((t.next_state, slot_idx + 1));
-                                }
-                            }
-                            if !slot.optional {
-                                break;
-                            }
-                        }
-                    }
-                    cur = next_cur;
-                    if cur.is_empty() {
-                        break;
-                    }
+                let mut pre_state = st.clone();
+                pre_state.active_template = Some(ActiveTemplate {
+                    template_idx: t_idx,
+                    next_slot: first_pending_slot,
+                });
+                let (ok, hit_cap) = template_can_enable_prefixes(
+                    idx,
+                    &pre_state,
+                    t_idx,
+                    first_pending_slot,
+                    first_prefix_slot,
+                    prefixes_rev,
+                    include_derivation,
+                    include_compounding,
+                    bounds,
+                    work,
+                )?;
+                if hit_cap {
+                    capped = true;
                 }
-                final_states.extend(cur.into_iter().map(|(s, _)| s));
+                if ok {
+                    final_states.push(pre_state);
+                }
             }
         }
     }
 
-    let final_states = dedup_states(final_states);
-    if final_states.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(final_states))
-    }
-}
-
-/// Validates a prefix-only surface chain against templates whose required suffix slot precedes prefix slots, leaving `active_template` at the first suffix slot.
-pub(super) fn run_surface_prefix_before_required_suffix(
-    idx: &GrammarIndex<'_>,
-    initial: &[WalkState],
-    prefixes_rev: &[MRuleId],
-    include_derivation: bool,
-    include_compounding: bool,
-    bounds: &Bounds,
-    work: &mut usize,
-) -> Result<Option<Vec<WalkState>>, StopReason> {
-    run_surface_prefix_before_template_suffix(
-        idx,
-        initial,
-        prefixes_rev,
-        include_derivation,
-        include_compounding,
-        true,
-        bounds,
-        work,
-    )
+    Ok(PendingTemplateStates {
+        states: dedup_states(final_states),
+        capped,
+    })
 }
 
 pub(super) struct NextTransitions {

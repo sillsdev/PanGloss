@@ -17,6 +17,8 @@ mod classification;
 mod classify;
 #[path = "../constrain.rs"]
 mod constrain;
+#[path = "../constrain_surface_suffix.rs"]
+mod constrain_surface_suffix;
 #[path = "../dependency_graph.rs"]
 mod dependency_graph;
 #[path = "../dictionaries.rs"]

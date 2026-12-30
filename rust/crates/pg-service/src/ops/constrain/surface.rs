@@ -268,8 +268,10 @@ pub(super) fn compatible_stem_classes_for_prefixes(
             bounds,
             work,
         ) {
-            Ok(Some(_)) => (true, false),
-            Ok(None) => match pending_suffix_derivations_for_prefixes(
+            Ok(accept) if !accept.accepted.is_empty() || !accept.pending.is_empty() => {
+                (true, accept.capped)
+            }
+            Ok(accept) => match pending_suffix_derivations_for_prefixes(
                 idx,
                 std::slice::from_ref(&state),
                 prefixes_rev,
@@ -280,7 +282,7 @@ pub(super) fn compatible_stem_classes_for_prefixes(
                 work,
             ) {
                 Ok(pending) if pending.capped && pending.rules.is_empty() => (true, true),
-                Ok(pending) => (!pending.rules.is_empty(), false),
+                Ok(pending) => (!pending.rules.is_empty(), accept.capped || pending.capped),
                 Err(reason) => return Ok(Err(reason)),
             },
             Err(reason) => return Ok(Err(reason)),
