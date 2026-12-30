@@ -192,7 +192,7 @@ Every command exits by the table in [error.md](error.md): 0 ran (honest non-answ
 | `export-spelling-marks` | 0, 1, 2 | `usage`, `bad_request`, `snapshot_unreadable`, `output_unwritable` |
 | `import-fieldworks-words` | 0, 1, 2 | `usage`, `bad_request`, `dictionary_not_found`, `dictionary_unreadable`, `dictionary_malformed`, `output_unwritable` |
 | `keyboard-cost-table` | 0, 1, 2 | `usage`, `bad_request`, `unknown_keyboard`, `output_unwritable`, `internal` |
-| `export-fwmd` | 0, 1, 2 | `usage`, `bad_request`, `grammar_load_failed`, `output_unwritable` |
+| `export-fwmd` | 0, 1, 2 | `usage`, `bad_request`, `grammar_load_failed`, `output_unwritable`, `internal` |
 | `export-hc-xml` | 0, 1, 2 | `usage`, `bad_request`, plus its typed refusal codes (`snapshot_unreadable`, `affix_process_unsupported`, ...; see `--describe`) |
 | `cost-compare` | 0, 1, 2, 3 | `usage`, `missing_prerequisite`, `internal` |
 | `morpheme-stats` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `output_unwritable`, `internal` |

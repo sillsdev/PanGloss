@@ -238,9 +238,15 @@ pub(crate) fn run(project: &Path, kind: &str, out: Option<&Path>, json: bool) ->
     let source = convert_to_export_source(&parsed);
     let mut exported = export::export_project(&source);
     merge_guide_child_dangling(&parsed, &mut exported);
-    if let Err(msg) = validate_docs(&exported.guide).and_then(|()| validate_docs(&exported.issues))
-    {
-        return fail(json, "internal", &msg);
+    let validation = match kind {
+        "guide" => validate_docs(&exported.guide),
+        "issues" => validate_docs(&exported.issues),
+        "links" => Ok(()),
+        "project" => validate_docs(&exported.guide).and_then(|()| validate_docs(&exported.issues)),
+        _ => Ok(()),
+    };
+    if let Err(msg) = validation {
+        return fail(json, crate::cli_error::INTERNAL, &msg);
     }
     let findings = &parsed.findings;
 

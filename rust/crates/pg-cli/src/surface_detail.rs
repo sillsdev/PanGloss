@@ -479,6 +479,7 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
                 "bad_request",
                 "grammar_load_failed",
                 "output_unwritable",
+                "internal",
             ],
             Some("pangloss export-fwmd project.fwdata --out texts/ --json"),
         ),
