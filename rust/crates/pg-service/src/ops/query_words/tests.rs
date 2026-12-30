@@ -1374,6 +1374,8 @@ fn prepared_query_cache_invalidates_on_table_limit_change() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn query_words_screen_phase_stops_on_bounds_interrupt() {
+    use crate::screen::PREPARED_BUILDS;
+
     let session = session_of(homophone_grammar());
     let _ = session
         .screen_for_words(0, 1, &pg_cascade::Interrupt::never())
@@ -1402,9 +1404,15 @@ fn query_words_screen_phase_stops_on_bounds_interrupt() {
     let ceilings = crate::envelope::Limits::default();
     let bounds = crate::bounds::Bounds::new(Some(&requested), &ceilings, None, &cancel)
         .expect("bounds build");
+    PREPARED_BUILDS.with(|c| c.set(0));
     let (stop, _) = crate::bounds::with_deadline_passed(|| {
         super::run_native_screen(&session, 0, None, &targets, &mut items, &mut stats, &bounds)
     })
     .expect("screen phase succeeds");
     assert_eq!(stop, Some(crate::StopReason::Deadline));
+    assert_eq!(
+        PREPARED_BUILDS.with(|c| c.get()),
+        0,
+        "bounds.interrupt() must stop PreparedQuery::build before finishing"
+    );
 }
