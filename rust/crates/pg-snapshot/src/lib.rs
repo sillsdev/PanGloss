@@ -228,10 +228,11 @@ impl Snapshot {
         sha256_of_json(&GrammarHashInput::from(self))
     }
 
-    /// The identity of the grammar this snapshot holds, as `sha256:<hex>` under [`GRAMMAR_DIGEST_SEMANTICS`]:
-    /// [`Snapshot::grammar_hash`] without `project.name`, so copies of one project under other file names share it.
+    /// The identity of the grammar this snapshot holds, as `sha256:<hex>` under `GRAMMAR_DIGEST_SEMANTICS`:
+    /// `Snapshot::grammar_hash` without `project.name`, and without `lexicon.entries[].citation_form`
+    /// when `morphology.parser_parameters.strata` is unset or blank.
     pub fn grammar_digest(&self) -> String {
-        let mut input = GrammarHashInput::from(self);
+        let mut input = GrammarDigestInput::from(self);
         input.project.name = None;
         format!("sha256:{}", sha256_of_json(&input))
     }
@@ -300,8 +301,8 @@ impl Snapshot {
     }
 }
 
-/// Names what [`Snapshot::grammar_digest`] covers; change it whenever equal grammars could stop giving equal digests.
-pub const GRAMMAR_DIGEST_SEMANTICS: &str = "snapshot-grammar-sha256-v1";
+/// Names what `Snapshot::grammar_digest` covers; change it whenever equal grammars could stop giving equal digests.
+pub const GRAMMAR_DIGEST_SEMANTICS: &str = "snapshot-grammar-sha256-v2";
 
 /// SHA-256 of `value` as pretty JSON, streamed into the hasher so no second copy of the document is built.
 fn sha256_of_json(value: &impl Serialize) -> String {
@@ -580,6 +581,121 @@ impl<'a> From<&'a Lexicon> for LexiconHashInput<'a> {
         LexiconHashInput {
             entries,
             msa_equality,
+        }
+    }
+}
+
+/// `Snapshot` projection for `Snapshot::grammar_digest` that leaves out `citation_form` unless `Strata` is set.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GrammarDigestInput<'a> {
+    schema: &'a str,
+    schema_version: u32,
+    project: ProjectHashInput<'a>,
+    feature_systems: FeatureSystemsHashInput<'a>,
+    phonology: &'a Phonology,
+    morphology: MorphologyHashInput<'a>,
+    lexicon: LexiconDigestInput<'a>,
+}
+
+impl<'a> From<&'a Snapshot> for GrammarDigestInput<'a> {
+    fn from(snapshot: &'a Snapshot) -> Self {
+        let Snapshot {
+            schema,
+            schema_version,
+            project,
+            feature_systems,
+            phonology,
+            morphology,
+            lexicon,
+            wfi_glosses: _,
+            semantic_domains: _,
+            sense_semantic_domains: _,
+            conversion_provenance: _,
+        } = snapshot;
+        // Named `Strata` lookups match entry headwords and affix-rule names from `citation_form`.
+        let include_citation_form = morphology
+            .parser_parameters
+            .strata
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+        GrammarDigestInput {
+            schema: schema.as_str(),
+            schema_version: *schema_version,
+            project: ProjectHashInput::from(project),
+            feature_systems: FeatureSystemsHashInput::from(feature_systems),
+            phonology,
+            morphology: MorphologyHashInput::from(morphology),
+            lexicon: LexiconDigestInput::from_lexicon(lexicon, include_citation_form),
+        }
+    }
+}
+
+/// `Lexicon` projection for `Snapshot::grammar_digest`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LexiconDigestInput<'a> {
+    entries: Vec<LexEntryDigestInput<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    msa_equality: &'a Option<Vec<lexicon::EqualMsas>>,
+}
+
+impl<'a> LexiconDigestInput<'a> {
+    fn from_lexicon(lexicon: &'a Lexicon, include_citation_form: bool) -> Self {
+        let Lexicon {
+            entries,
+            msa_equality,
+            homograph_numbers: _,
+            missing_lexeme_forms: _,
+        } = lexicon;
+        LexiconDigestInput {
+            entries: entries
+                .iter()
+                .map(|entry| LexEntryDigestInput::from_entry(entry, include_citation_form))
+                .collect(),
+            msa_equality,
+        }
+    }
+}
+
+/// `LexEntry` projection omitting `citation_form` when `include_citation_form` is false.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LexEntryDigestInput<'a> {
+    guid: &'a str,
+    #[serde(skip_serializing_if = "<[WsForm]>::is_empty")]
+    citation_form: &'a [WsForm],
+    lexeme_morph_type: morphology::MorphType,
+    allomorphs: &'a [lexicon::Allomorph],
+    msas: &'a [lexicon::Msa],
+    senses: &'a [lexicon::Sense],
+    #[serde(skip_serializing_if = "<[lexicon::EntryRef]>::is_empty")]
+    entry_refs: &'a [lexicon::EntryRef],
+}
+
+impl<'a> LexEntryDigestInput<'a> {
+    fn from_entry(entry: &'a lexicon::LexEntry, include_citation_form: bool) -> Self {
+        let lexicon::LexEntry {
+            guid,
+            citation_form,
+            lexeme_morph_type,
+            allomorphs,
+            msas,
+            senses,
+            entry_refs,
+        } = entry;
+        LexEntryDigestInput {
+            guid,
+            citation_form: if include_citation_form {
+                citation_form.as_slice()
+            } else {
+                &[]
+            },
+            lexeme_morph_type: *lexeme_morph_type,
+            allomorphs,
+            msas,
+            senses,
+            entry_refs,
         }
     }
 }

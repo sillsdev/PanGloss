@@ -371,6 +371,52 @@ fn grammar_hash_ignores_feature_catalog_source_id_gloss_abbr_and_types() {
 }
 
 #[test]
+fn grammar_digest_ignores_citation_form_without_strata() {
+    assert_eq!(GRAMMAR_DIGEST_SEMANTICS, "snapshot-grammar-sha256-v2");
+    for strata in [None, Some("   ".to_string())] {
+        let mut snap_a = sample_snapshot();
+        snap_a.morphology.parser_parameters.strata = strata;
+        let mut snap_b = snap_a.clone();
+        snap_b.lexicon.entries[0].citation_form = vec![ws("sen", "different")];
+        assert_eq!(
+            snap_a.grammar_digest(),
+            snap_b.grammar_digest(),
+            "citation form must not move grammar_digest when strata is unset/blank"
+        );
+        assert_ne!(
+            snap_a.grammar_hash(),
+            snap_b.grammar_hash(),
+            "grammar_hash still covers citation_form"
+        );
+
+        let mut snap_c = snap_a.clone();
+        snap_c.lexicon.entries[0].citation_form.clear();
+        assert_eq!(snap_a.grammar_digest(), snap_c.grammar_digest());
+    }
+}
+
+#[test]
+fn grammar_digest_includes_citation_form_with_strata() {
+    let mut snap_a = sample_snapshot();
+    snap_a.morphology.parser_parameters.strata = Some("Morphology,Phonology".to_string());
+    let mut snap_b = snap_a.clone();
+    snap_b.lexicon.entries[0].citation_form = vec![ws("sen", "different")];
+    assert_ne!(
+        snap_a.grammar_digest(),
+        snap_b.grammar_digest(),
+        "citation form must move grammar_digest when strata is set"
+    );
+
+    let mut hash_input = GrammarHashInput::from(&snap_a);
+    hash_input.project.name = None;
+    assert_eq!(
+        snap_a.grammar_digest(),
+        format!("sha256:{}", sha256_of_json(&hash_input)),
+        "with strata set, grammar_digest matches grammar_hash without project.name"
+    );
+}
+
+#[test]
 fn grammar_hash_is_a_64_char_hex_digest() {
     let snap = sample_snapshot();
     let hash = snap.grammar_hash();

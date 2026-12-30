@@ -10,6 +10,7 @@ The immutable SQLite projection built from this format is specified in
 [`grammar-facts-format.md`](grammar-facts-format.md). It retains the exact Snapshot source digest
 separately from `Snapshot::grammar_hash()` and the compiler-bound model fingerprint.
 `Snapshot::grammar_digest()`, which `import --digest` prints, is `grammar_hash()` without `project.name`
+and without `lexicon.entries[].citationForm` when `morphology.parserParameters.strata` is absent or blank
 ([INTERFACES.md](formats/INTERFACES.md#grammar-digest)).
 
 - **Envelope.** Every document is `{ "schema": "pangloss.snapshot", "schemaVersion": 4, ... }`.
