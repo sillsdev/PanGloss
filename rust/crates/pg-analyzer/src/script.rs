@@ -250,12 +250,18 @@ pub fn scripts_from_bcp47(tag: &str) -> Vec<Script> {
     let Some(lang) = parts.next() else {
         return Vec::new();
     };
-    if lang.len() == 1 {
+    if lang.len() <= 1 {
         return Vec::new();
     }
+    let allow_extlang =
+        (2..=3).contains(&lang.len()) && lang.bytes().all(|b| b.is_ascii_alphabetic());
     let mut extlangs = 0;
     let Some(sub) = parts.find(|p| {
-        if extlangs < 3 && p.len() == 3 && p.bytes().all(|b| b.is_ascii_alphabetic()) {
+        if allow_extlang
+            && extlangs < 3
+            && p.len() == 3
+            && p.bytes().all(|b| b.is_ascii_alphabetic())
+        {
             extlangs += 1;
             false
         } else {

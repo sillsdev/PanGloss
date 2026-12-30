@@ -302,6 +302,8 @@ fn bcp47_script_subtags_expand_composite_and_ignore_unknown_or_private() {
         "de-1996-Latn",
         "en-x-latn",
         "x-Latn",
+        "-Latn",
+        "hawaa-aaa-Latn",
         "zh-aaa-bbb-ccc-ddd-Hant",
         "xx-Zyyy",
         "xx-Zzzz",
