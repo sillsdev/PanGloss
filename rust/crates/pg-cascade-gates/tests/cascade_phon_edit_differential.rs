@@ -132,6 +132,40 @@ fn stratum_lists(xml: &str) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// The value of `attr="..."` within one XML slice, starting from its first occurrence.
+fn attr_value<'a>(xml: &'a str, attr: &str) -> Option<&'a str> {
+    let needle = format!("{attr}=\"");
+    let start = xml.find(&needle)? + needle.len();
+    let end = start + xml[start..].find('"')?;
+    Some(&xml[start..end])
+}
+
+/// The variable-feature ids declared on the rule in `block`.
+fn declared_vars(block: &str) -> BTreeSet<&str> {
+    block
+        .match_indices("<VariableFeature")
+        .filter_map(|(i, _)| {
+            let after = i + "<VariableFeature".len();
+            let next = block.as_bytes().get(after)?;
+            if !matches!(next, b' ' | b'\t' | b'\r' | b'\n') {
+                return None;
+            }
+            let end = after + block[after..].find('>')?;
+            attr_value(&block[after..end], "id")
+        })
+        .collect()
+}
+
+/// Whether every `variableFeature` referenced by `output` is declared in `declared`.
+fn output_vars_in_scope(output: &str, declared: &BTreeSet<&str>) -> bool {
+    output.match_indices("variableFeature=\"").all(|(i, m)| {
+        let start = i + m.len();
+        output[start..]
+            .find('"')
+            .is_some_and(|len| declared.contains(&output[start..start + len]))
+    })
+}
+
 /// Every edit of the rule that this grammar document can take.
 fn edits(xml: &str, id: &str) -> Vec<(EditKind, String)> {
     let mut out = Vec::new();
@@ -170,10 +204,15 @@ fn edits(xml: &str, id: &str) -> Vec<(EditKind, String)> {
         }
     }
     let own_text = own.map(|(a, b)| &block[a..b]);
+    let declared = declared_vars(block);
     let other = xml.match_indices("<PhoneticOutput>").find_map(|(i, _)| {
         let j = i + xml[i..].find(OUTPUT_CLOSE)? + OUTPUT_CLOSE.len();
         let text = &xml[i..j];
-        (!(s..e).contains(&i) && Some(text) != own_text && text != EMPTY_OUTPUT).then_some(text)
+        (!(s..e).contains(&i)
+            && Some(text) != own_text
+            && text != EMPTY_OUTPUT
+            && output_vars_in_scope(text, &declared))
+        .then_some(text)
     });
     if let Some(other) = other {
         let mut edited = block.to_owned();
@@ -783,4 +822,27 @@ fn a_skip_track_missing_from_both_runs_is_caught() {
         true,
     );
     assert!(!t.misses().is_empty(), "no miss: {t:?}");
+}
+
+#[test]
+fn rhs_other_skips_outputs_with_out_of_scope_alpha_variables() {
+    let xml = r#"<HermitCrabInput><Language><PhonologicalRuleDefinitions>
+<PhonologicalRule id="rAlpha"><VariableFeatures><VariableFeature id="varPlace" name="α" phonologicalFeature="fPlace"/></VariableFeatures><PhoneticInput><PhoneticSequence><Segment segment="a"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="nc"><AlphaVariables><AlphaVariable variableFeature="varPlace" polarity="plus"/></AlphaVariables></SimpleContext></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+<PhonologicalRule id="rPlain"><PhoneticInput><PhoneticSequence><Segment segment="b"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="c"/></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+<PhonologicalRule id="rTarget"><PhoneticInput><PhoneticSequence><Segment segment="d"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="e"/></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+</PhonologicalRuleDefinitions><Strata><Stratum phonologicalRules="rAlpha rPlain rTarget"/></Strata></Language></HermitCrabInput>"#;
+    let rhs_other = edits(xml, "rTarget")
+        .into_iter()
+        .find_map(|(k, doc)| (k == EditKind::RhsOther).then_some(doc))
+        .expect("expected RhsOther edit from rPlain");
+    assert!(rhs_other.contains(
+        "<PhonologicalRule id=\"rTarget\"><PhoneticInput><PhoneticSequence><Segment segment=\"d\"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment=\"c\"/></PhoneticSequence></PhoneticOutput>"
+    ));
+    let only_alpha = xml.replace(
+        "<PhonologicalRule id=\"rPlain\"><PhoneticInput><PhoneticSequence><Segment segment=\"b\"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment=\"c\"/></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>\n",
+        "",
+    );
+    assert!(edits(&only_alpha, "rTarget")
+        .into_iter()
+        .all(|(k, _)| k != EditKind::RhsOther));
 }
