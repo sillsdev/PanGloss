@@ -388,11 +388,11 @@ pub fn uppercase_for_locale(text: &str, locale: Option<&str>) -> String {
     dotted.to_uppercase()
 }
 
-/// `text` with its first letter, marks and all, uppercased.
+/// `text` with its first letter, marks and all (except combining iota subscript U+0345, which would uppercase to capital iota), uppercased.
 pub fn titlecase_for_locale(text: &str, locale: Option<&str>) -> String {
     let after_first = text.chars().next().map_or(0, char::len_utf8);
     let end = text[after_first..]
-        .find(|c| !is_attached(c))
+        .find(|c| !is_attached(c) || c == '\u{0345}')
         .map_or(text.len(), |at| after_first + at);
     uppercase_for_locale(&text[..end], locale) + &text[end..]
 }
@@ -481,6 +481,22 @@ mod casing_tests {
         assert_eq!(
             nfd(&uppercase_for_locale("resmi\u{302}", Some("tr"))),
             nfd("RESM\u{ce}")
+        );
+    }
+
+    #[test]
+    fn titlecase_keeps_combining_greek_iota_subscript() {
+        assert_eq!(
+            titlecase_for_locale("\u{03b1}\u{0345}", None),
+            "\u{0391}\u{0345}"
+        );
+        assert_eq!(
+            titlecase_for_locale("\u{03b1}\u{0301}\u{0345}", None),
+            "\u{0391}\u{0301}\u{0345}"
+        );
+        assert_eq!(
+            titlecase_for_locale("\u{03b1}\u{0345}\u{03b4}\u{03b7}\u{03c2}", None),
+            "\u{0391}\u{0345}\u{03b4}\u{03b7}\u{03c2}"
         );
     }
 }

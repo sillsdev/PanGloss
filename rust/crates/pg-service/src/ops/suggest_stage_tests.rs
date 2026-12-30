@@ -499,3 +499,81 @@ fn first_answer_ms_must_leave_room_before_the_deadline() {
         assert_eq!(last["code"], "bad_request");
     }
 }
+
+#[test]
+fn key_of_takes_casing_from_the_queried_grammar_not_slot_zero() {
+    use crate::{GrammarInput, GrammarSource, LoadReport};
+
+    let input = |tag: &str| GrammarInput {
+        grammar: Arc::new(pg_grammar::load(GRAMMAR).expect("fixture grammar loads")),
+        source: GrammarSource {
+            semantic_hash: tag.repeat(16),
+            writing_system_digest: None,
+        },
+        config: EngineConfig::cli(),
+        report: LoadReport {
+            metadata: crate::rich_trace::TraceMetadata {
+                vernacular_writing_systems: vec![tag.to_string()],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        language_override: None,
+    };
+    let session = Session::open_multi(vec![input("en"), input("tr")]).unwrap();
+    let weights = crate::suggest_weights::Weights::Shipped;
+    let key_for = |langs: Option<Vec<&str>>| {
+        let token = CancelToken::new();
+        let policy = session.overlay.text_policy();
+        let bounds = Bounds::unbounded(&token).with_text_policy(policy);
+        let request: SuggestRequest = serde_json::from_value(json!({
+            "word": "kem",
+            "languages": langs,
+        }))
+        .unwrap();
+        key_of(&session, &request, &bounds, 0, Vec::new(), &weights)
+    };
+
+    assert_eq!(key_for(None).casing, None);
+    assert_eq!(key_for(Some(vec!["en"])).casing, None);
+    assert_eq!(key_for(Some(vec!["tr"])).casing.as_deref(), Some("tr"));
+    assert_eq!(
+        key_for(Some(vec!["en", "tr"])).casing.as_deref(),
+        Some(",tr")
+    );
+
+    let set_policy = |body: &str| {
+        let req = Request::from_value(json!({
+            "op": "textPolicy",
+            "id": "p",
+            "document": format!("format = \"pangloss-text-policy/v1\"\n{body}"),
+        }))
+        .unwrap();
+        let token = CancelToken::new();
+        let res = crate::handle(
+            &session,
+            req,
+            &CallCtx {
+                cancel: &token,
+                marks: None,
+            },
+        );
+        assert_eq!(
+            serde_json::to_value(res).unwrap()["type"],
+            "result",
+            "textPolicy {body}"
+        );
+    };
+
+    set_policy("language = \"en\"");
+    assert_eq!(key_for(Some(vec!["tr"])).casing, None);
+    assert_eq!(key_for(Some(vec!["en", "tr"])).casing, None);
+
+    set_policy("[normalization]\ncase_locale = \"tr\"");
+    assert_eq!(key_for(Some(vec!["en"])).casing.as_deref(), Some("tr"));
+    assert_eq!(key_for(Some(vec!["tr"])).casing.as_deref(), Some("tr"));
+    assert_eq!(
+        key_for(Some(vec!["en", "tr"])).casing.as_deref(),
+        Some("tr,tr")
+    );
+}
