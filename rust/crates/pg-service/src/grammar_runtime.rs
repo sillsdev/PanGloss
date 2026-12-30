@@ -44,6 +44,7 @@ pub(crate) struct GrammarRuntime {
     pub(crate) lexicon_entry_index: OnceLock<crate::ops::lexicon_entry::LexiconEntryIndex>,
     pub(crate) predict_prefix_index: OnceLock<crate::ops::predict::EdgePrefixIndex>,
     pub(crate) constrain_cache: OnceLock<crate::ops::constrain::ConstrainGrammarCache>,
+    pub(crate) parsable_class_catalog: OnceLock<Result<pg_lexicon::ClassCatalog, String>>,
     pub(crate) grammar_id_parts: GrammarIdParts,
     pub(crate) grammar_id: String,
     pub(crate) config_hash: String,
@@ -122,6 +123,7 @@ impl GrammarRuntime {
             lexicon_entry_index: OnceLock::new(),
             predict_prefix_index: OnceLock::new(),
             constrain_cache: OnceLock::new(),
+            parsable_class_catalog: OnceLock::new(),
             grammar_id,
             grammar_id_parts,
             config_hash,
@@ -155,6 +157,14 @@ impl GrammarRuntime {
     pub(crate) fn constrain_cache(&self) -> &crate::ops::constrain::ConstrainGrammarCache {
         self.constrain_cache
             .get_or_init(|| crate::ops::constrain::ConstrainGrammarCache::build(&self.grammar))
+    }
+
+    /// Cached [`pg_lexicon::ClassCatalog::of_parsable_roots`] for this grammar, built on first use.
+    pub(crate) fn parsable_class_catalog(&self) -> Result<&pg_lexicon::ClassCatalog, &str> {
+        self.parsable_class_catalog
+            .get_or_init(|| pg_lexicon::ClassCatalog::of_parsable_roots(&self.grammar))
+            .as_ref()
+            .map_err(String::as_str)
     }
 
     /// Returns the warm compiled [`CostTable`] for `wire`, compiling and caching it on first use.

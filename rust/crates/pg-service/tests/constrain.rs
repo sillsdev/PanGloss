@@ -2010,6 +2010,53 @@ fn constrain_batch_matches_single_calls_and_enforces_limit() {
 }
 
 #[test]
+fn constrain_batch_shares_max_work_across_items() {
+    let session = session_of(&build_snapshot(false, false));
+    let root_ans = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "includeDerivation": true,
+            "includeCompounding": false,
+        }),
+    );
+    let subj_rule = rule_id_for(&root_ans, "entry-subj-ni");
+    let step_req = json!({
+        "root": { "entryGuid": "entry-verb-1" },
+        "morphemes": [{ "ruleId": subj_rule }],
+        "includeDerivation": true,
+        "includeCompounding": false,
+    });
+
+    // A single request succeeds within maxWork: 2.
+    let mut single_req = step_req.clone();
+    single_req["maxWork"] = json!(2);
+    let single = ask(&session, single_req);
+    assert_eq!(single["type"], "result", "{single}");
+    assert_eq!(single["complete"], true, "{single}");
+    assert!(single.get("stopReason").is_none(), "{single}");
+
+    // Five identical 1-step requests share maxWork: 2 across the batch, so the third stops.
+    let batch = ask_op(
+        &session,
+        "constrainBatch",
+        json!({
+            "maxWork": 2,
+            "requests": [step_req, step_req, step_req, step_req, step_req],
+        }),
+    );
+    assert_eq!(batch["type"], "result", "{batch}");
+    assert_eq!(batch["complete"], false, "{batch}");
+    assert_eq!(batch["stopReason"], "work_limit", "{batch}");
+    let results = batch["results"].as_array().expect("results array");
+    assert_eq!(results.len(), 3, "{batch}");
+    assert_eq!(results[0]["complete"], true);
+    assert_eq!(results[1]["complete"], true);
+    assert_eq!(results[2]["complete"], false);
+    assert_eq!(results[2]["stopReason"], "work_limit");
+}
+
+#[test]
 fn compound_entries_report_non_head_pos_and_side() {
     let left_head = session_of(&build_snapshot(false, false));
     let ans_left = ask(

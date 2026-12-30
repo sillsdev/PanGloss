@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use pg_grammar::featsys::FlatIndex;
 use pg_grammar::model::{Grammar, NatClassId, NaturalClassKind};
-use pg_lexicon::{ClassCatalog, SignatureId};
+use pg_lexicon::SignatureId;
 use pg_rules::pattern_text::class_token;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -182,11 +182,14 @@ impl Meter<'_> {
 
 /// The classes of parsable roots that `stored` (the `stemClasses` rows) does not list.
 fn root_only_classes(
+    session: &Session,
+    slot_idx: usize,
     g: &Grammar,
     stored: Option<&[StemClassEntry]>,
     meter: &mut Meter<'_>,
 ) -> Result<Vec<StemClassEntry>, ErrorBody> {
-    let catalog = ClassCatalog::of_parsable_roots(g)
+    let catalog = session.grammars[slot_idx]
+        .parsable_class_catalog()
         .map_err(|message| ErrorBody::new(ErrorCode::Internal, message))?;
     let stored: HashSet<&SignatureId> = stored
         .unwrap_or_default()
@@ -279,7 +282,13 @@ pub(crate) fn run_slot(
     });
 
     let root_classes = if request.include_root_classes {
-        Some(root_only_classes(g, stem_classes.as_deref(), &mut meter)?)
+        Some(root_only_classes(
+            session,
+            slot_idx,
+            g,
+            stem_classes.as_deref(),
+            &mut meter,
+        )?)
     } else {
         None
     };

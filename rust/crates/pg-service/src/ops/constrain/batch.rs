@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use crate::bounds::Bounds;
 use crate::envelope::{AnswerBody, ErrorBody, OpRequest};
 use crate::ops::constrain::types::{ConstrainAnswer, ConstrainRequest};
-use crate::ops::constrain::{bad_request, run_slot_with_cache};
+use crate::ops::constrain::{bad_request, run_slot_with_work};
 use crate::ops::ServiceOp;
 use crate::session::Session;
 use crate::StopReason;
@@ -102,7 +102,12 @@ impl ServiceOp for ConstrainBatchRequest {
 
         let mut results = Vec::with_capacity(self.requests.len());
         let mut stop_reason = None;
+        let mut work = 0usize;
         for (i, req) in self.requests.iter().enumerate() {
+            if let Some(reason) = bounds.stop_now(work) {
+                stop_reason = Some(reason);
+                break;
+            }
             if req.language.is_some() || req.grammar_id.is_some() {
                 let item_slot =
                     session.resolve_grammar(req.language.as_deref(), req.grammar_id.as_deref())?;
@@ -113,7 +118,7 @@ impl ServiceOp for ConstrainBatchRequest {
                     ));
                 }
             }
-            let answer = run_slot_with_cache(session, slot, cache, req, bounds)?;
+            let answer = run_slot_with_work(session, slot, cache, req, bounds, &mut work)?;
             if let Some(reason) = answer.stop_reason {
                 stop_reason = Some(reason);
                 results.push(answer);

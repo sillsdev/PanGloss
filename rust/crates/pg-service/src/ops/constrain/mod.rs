@@ -10,7 +10,7 @@ mod types;
 mod walker;
 
 use pg_grammar::model::{Grammar, MRuleId};
-use pg_lexicon::{identity_class_id, ClassCatalog, SignatureId, ValidationState};
+use pg_lexicon::{identity_class_id, SignatureId, ValidationState};
 use pg_parse::source_identity::{resolve_fw_entry_msa, stem_msas_of_entry, SourceIdentityError};
 use pg_snapshot::FwClass;
 
@@ -416,7 +416,8 @@ fn resolve_stem_class(
         None
     };
     if resolved_owned.is_none() {
-        let catalog = ClassCatalog::of_parsable_roots(g)
+        let catalog = session.grammars[slot_idx]
+            .parsable_class_catalog()
             .map_err(|e| ErrorBody::new(ErrorCode::Internal, e))?;
         resolved_owned = catalog.resolved(sig_id).cloned();
     }
@@ -517,6 +518,19 @@ pub(crate) fn run_slot_with_cache(
     request: &ConstrainRequest,
     bounds: &Bounds,
 ) -> Result<ConstrainAnswer, ErrorBody> {
+    let mut work = 0usize;
+    run_slot_with_work(session, slot_idx, cache, request, bounds, &mut work)
+}
+
+/// Answers one `constrain` request against an explicit grammar cache using a caller-owned work counter.
+pub(crate) fn run_slot_with_work(
+    session: &Session,
+    slot_idx: usize,
+    cache: &ConstrainGrammarCache,
+    request: &ConstrainRequest,
+    bounds: &Bounds,
+    work: &mut usize,
+) -> Result<ConstrainAnswer, ErrorBody> {
     let g = session.grammar_of(slot_idx);
     let seed = resolve_seed_states(session, slot_idx, request)?;
     let idx = GrammarIndex::new(g, cache);
@@ -526,14 +540,12 @@ pub(crate) fn run_slot_with_cache(
         rule_ids.push(resolve_morpheme_ref(&idx, i, mref)?);
     }
 
-    let mut work = 0usize;
-
     // Surface mode without a root/stemClass: walk legal prefix chains outermost-to-innermost.
     let Some((initial_states, stem_class)) = seed else {
         let mut p_states = vec![PrefixState::initial()];
         for &mrid in &rule_ids {
-            work += 1;
-            if let Some(reason) = bounds.stop_now(work) {
+            *work += 1;
+            if let Some(reason) = bounds.stop_now(*work) {
                 return Ok(stopped_answer(None, reason));
             }
             if !idx.rule_is_prefix(mrid) {
@@ -569,7 +581,7 @@ pub(crate) fn run_slot_with_cache(
                     &next.next_states,
                     request.include_derivation,
                     bounds,
-                    &mut work,
+                    work,
                 ) {
                     Ok(ok) => ok,
                     Err(reason) => return Ok(stopped_answer(None, reason)),
@@ -598,16 +610,17 @@ pub(crate) fn run_slot_with_cache(
         };
         let (compatible_stem_classes, compat_capped) = if step.can_take_root {
             let prefixes_rev: Vec<MRuleId> = rule_ids.iter().rev().copied().collect();
-            let catalog = ClassCatalog::of_parsable_roots(g)
+            let catalog = session.grammars[slot_idx]
+                .parsable_class_catalog()
                 .map_err(|e| ErrorBody::new(ErrorCode::Internal, e))?;
             match compatible_stem_classes_for_prefixes(
                 &idx,
-                &catalog,
+                catalog,
                 &prefixes_rev,
                 request.include_derivation,
                 request.include_compounding,
                 bounds,
-                &mut work,
+                work,
             )? {
                 Ok(res) => (Some(res.classes), res.capped),
                 Err(reason) => return Ok(stopped_answer(None, reason)),
@@ -643,7 +656,7 @@ pub(crate) fn run_slot_with_cache(
                 request.include_derivation,
                 request.include_compounding,
                 bounds,
-                &mut work,
+                work,
             ),
             false,
         ),
@@ -671,7 +684,7 @@ pub(crate) fn run_slot_with_cache(
                 request.include_derivation,
                 request.include_compounding,
                 bounds,
-                &mut work,
+                work,
             );
             let mut final_res = match res {
                 Ok(None) if has_suffix && !prefixes_rev.is_empty() => {
@@ -685,7 +698,7 @@ pub(crate) fn run_slot_with_cache(
                         request.include_derivation,
                         request.include_compounding,
                         bounds,
-                        &mut work,
+                        work,
                     )
                 }
                 Ok(None) if !has_suffix && !prefixes_rev.is_empty() => {
@@ -696,7 +709,7 @@ pub(crate) fn run_slot_with_cache(
                         request.include_derivation,
                         request.include_compounding,
                         bounds,
-                        &mut work,
+                        work,
                     )
                 }
                 Ok(Some(mut accepted)) if !has_suffix && !prefixes_rev.is_empty() => {
@@ -707,7 +720,7 @@ pub(crate) fn run_slot_with_cache(
                         request.include_derivation,
                         request.include_compounding,
                         bounds,
-                        &mut work,
+                        work,
                     ) {
                         Ok(Some(extra)) => {
                             accepted.extend(extra);
@@ -728,7 +741,7 @@ pub(crate) fn run_slot_with_cache(
                     request.include_derivation,
                     request.include_compounding,
                     bounds,
-                    &mut work,
+                    work,
                 );
                 let pending_tpl = match after_trailing {
                     Ok(Some(t_states)) => run_surface_prefix_before_template_suffix(
@@ -739,7 +752,7 @@ pub(crate) fn run_slot_with_cache(
                         request.include_compounding,
                         false,
                         bounds,
-                        &mut work,
+                        work,
                     ),
                     Ok(None) => Ok(None),
                     Err(reason) => Err(reason),
@@ -764,7 +777,7 @@ pub(crate) fn run_slot_with_cache(
                     request.include_compounding,
                     request.prune_dead_ends,
                     bounds,
-                    &mut work,
+                    work,
                 ) {
                     Ok(pending) => {
                         pending_capped = pending.capped;
@@ -821,7 +834,7 @@ pub(crate) fn run_slot_with_cache(
             request.include_compounding,
             surface_post_root_only,
             bounds,
-            &mut work,
+            work,
         ) {
             Ok(out) => out,
             Err(reason) => return Ok(stopped_answer(stem_class, reason)),
@@ -1214,5 +1227,32 @@ mod tests {
             res.capped,
             "exceeding PENDING_DERIV_MAX_STATES must set capped = true"
         );
+    }
+
+    #[test]
+    fn parsable_class_catalog_is_cached_and_matches_fresh_build() {
+        let grammar = std::sync::Arc::new(load_kat_grammar());
+        let session = Session::open(
+            std::sync::Arc::clone(&grammar),
+            crate::GrammarSource {
+                semantic_hash: "ef".repeat(32),
+                writing_system_digest: None,
+            },
+            pg_parse::EngineConfig::cli(),
+            crate::LoadReport::default(),
+        );
+        let first = session.grammars[0]
+            .parsable_class_catalog()
+            .expect("cached catalog");
+        let second = session.grammars[0]
+            .parsable_class_catalog()
+            .expect("cached catalog again");
+        assert!(
+            std::ptr::eq(first, second),
+            "parsable_class_catalog must return the cached instance"
+        );
+        let fresh = pg_lexicon::ClassCatalog::of_parsable_roots(&grammar).expect("fresh catalog");
+        assert_eq!(first.signatures(), fresh.signatures());
+        assert_eq!(first.resolved_all(), fresh.resolved_all());
     }
 }
