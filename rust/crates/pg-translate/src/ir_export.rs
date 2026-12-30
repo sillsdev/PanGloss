@@ -289,7 +289,7 @@ pub(crate) fn prepend_word_gloss_ir_readings(
             complex_form_id: None,
             pieces: Vec::new(),
             meaning_node: None,
-            realization_tier: Some(RealizationTier::Tier1Direct),
+            realization_tier: None,
             concord_absorbed: Vec::new(),
             build_conflicts: Vec::new(),
         });

@@ -967,3 +967,95 @@ fn prefix_inflection_scopes_outside_suffix_derivation_for_pl_sing_agent() {
         }
     ));
 }
+
+#[test]
+fn same_side_inner_inflections_stay_contiguous_before_prefix_derivation() {
+    // NMLZ (0) - 1SG (1) - PST (2) - sing (stem) - AGENT (4): PST and 1SG must both stay inside NMLZ.
+    let out = build_meaning_node(&NodeBuildInput {
+        head: head("sing"),
+        head_pos: PosCat::Verb,
+        pieces: vec![
+            piece(
+                0,
+                "pre-nmlz",
+                Kind::Derivational,
+                Some(Position::Prefix),
+                vec![SemOp::Deriv {
+                    value: SemDerivOp::Nmlz,
+                }],
+            ),
+            piece(
+                1,
+                "pre-1sg",
+                Kind::Inflectional,
+                Some(Position::Prefix),
+                vec![
+                    SemOp::Person {
+                        role: SemRole::Who,
+                        value: SemPerson::First,
+                    },
+                    SemOp::Number {
+                        role: SemRole::Who,
+                        value: SemNumber::Singular,
+                    },
+                ],
+            ),
+            piece(
+                2,
+                "pre-pst",
+                Kind::Inflectional,
+                Some(Position::Prefix),
+                vec![SemOp::Tense {
+                    value: SemTense::Past,
+                }],
+            ),
+            piece(
+                4,
+                "suf-agent",
+                Kind::Derivational,
+                Some(Position::Suffix),
+                vec![SemOp::Deriv {
+                    value: SemDerivOp::AgentNmlz,
+                }],
+            ),
+        ],
+    });
+    assert!(
+        !out.conflicts
+            .iter()
+            .any(|c| c.piece_a == 1 || c.piece_b == Some(1)),
+        "1SG must not split onto outer Nominal: {:?}",
+        out.conflicts
+    );
+    let MeaningNode::Nominal(outer) = out.node else {
+        panic!("expected outer Nominal, got {:?}", out.node);
+    };
+    let NomHead::Derived {
+        op: DerivationOp::AgentNmlz,
+        inner: nmlz_node,
+        piece: 4,
+    } = *outer.head
+    else {
+        panic!("expected outer AgentNmlz");
+    };
+    let MeaningNode::Nominal(nmlz) = *nmlz_node else {
+        panic!("expected inner Nmlz Nominal");
+    };
+    let NomHead::Derived {
+        op: DerivationOp::Nmlz,
+        inner: clause_node,
+        piece: 0,
+    } = *nmlz.head
+    else {
+        panic!("expected inner Nmlz");
+    };
+    let MeaningNode::Clause(inner_clause) = *clause_node else {
+        panic!("expected inner Clause");
+    };
+    assert_eq!(inner_clause.tam.tense, Some(SemTense::Past));
+    assert!(matches!(
+        inner_clause.args.actor,
+        Some(ArgSlot::Pron(ref p))
+            if p.person == Some(SemPerson::First) && p.number == Some(SemNumber::Singular)
+    ));
+}

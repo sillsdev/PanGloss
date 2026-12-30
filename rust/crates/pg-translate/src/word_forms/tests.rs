@@ -156,6 +156,7 @@ fn rule_normalizes_mixed_case_and_preserves_capitalization() {
     assert_eq!(rule("CRY", Form::Past), "CRIED");
     assert_eq!(rule("HAPPY", Form::Comparative), "HAPPIER");
     assert_eq!(rule("BEAUTIFUL", Form::Comparative), "more BEAUTIFUL");
+    assert_eq!(rule("CAFÉ", Form::Plural), "CAFÉS");
 
     assert_eq!(rule("iPad", Form::Plural), "iPads");
 }

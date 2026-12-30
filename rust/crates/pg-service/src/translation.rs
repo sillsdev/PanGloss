@@ -351,7 +351,7 @@ impl TranslationAnswer {
 
 /// When `name` is true, the word has no parse (`analyses_empty`), and no reading (such as a
 /// human-approved `WfiGloss`) was already produced, returns the surface form unchanged as a
-/// proper-name fallback reading (`#1879`).
+/// proper-name fallback reading.
 ///
 /// Does not mask `Partial` (stopped) or `Unavailable` answers.
 #[cfg(feature = "translate")]

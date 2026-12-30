@@ -199,8 +199,7 @@ fn is_inner_deriv(piece: &NodePieceInput) -> bool {
     })
 }
 
-/// Ordered inside-out sequence: prefixes right-to-left and suffixes/unpositioned left-to-right,
-/// interleaved so inner derivations apply before outer inflections on the opposite side.
+/// Orders prefixes right-to-left and suffixes/unpositioned left-to-right, keeping same-side non-derivation runs contiguous.
 fn order_inside_out(pieces: &[NodePieceInput]) -> Vec<&NodePieceInput> {
     let mut prefixes: Vec<&NodePieceInput> = pieces
         .iter()
@@ -217,19 +216,31 @@ fn order_inside_out(pieces: &[NodePieceInput]) -> Vec<&NodePieceInput> {
     let mut out = Vec::with_capacity(pieces.len());
     let (mut pi, mut ri) = (0, 0);
     while pi < prefixes.len() && ri < rest.len() {
-        let p_bound = prefixes[pi..].iter().any(|p| is_inner_deriv(p));
-        let r_bound = rest[ri..].iter().any(|p| is_inner_deriv(p));
-        let take_prefix = match (p_bound, r_bound) {
-            (true, false) => true,
-            (false, true) => false,
-            _ => pi <= ri,
-        };
-        if take_prefix {
-            out.push(prefixes[pi]);
-            pi += 1;
-        } else {
-            out.push(rest[ri]);
-            ri += 1;
+        let p_next = prefixes[pi..].iter().position(|p| is_inner_deriv(p));
+        let r_next = rest[ri..].iter().position(|p| is_inner_deriv(p));
+        match (p_next, r_next) {
+            (Some(pd), None) => {
+                out.extend_from_slice(&prefixes[pi..=pi + pd]);
+                pi += pd + 1;
+            }
+            (None, Some(rd)) => {
+                out.extend_from_slice(&rest[ri..=ri + rd]);
+                ri += rd + 1;
+            }
+            (Some(pd), Some(rd)) => {
+                if pd > 0 || rd == 0 {
+                    out.extend_from_slice(&prefixes[pi..=pi + pd]);
+                    pi += pd + 1;
+                } else {
+                    out.extend_from_slice(&rest[ri..=ri + rd]);
+                    ri += rd + 1;
+                }
+            }
+            (None, None) => {
+                out.extend_from_slice(&prefixes[pi..]);
+                out.extend_from_slice(&rest[ri..]);
+                return out;
+            }
         }
     }
     out.extend_from_slice(&prefixes[pi..]);

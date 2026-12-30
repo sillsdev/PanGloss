@@ -253,10 +253,10 @@ fn double_then(word: &str, ending: &str) -> String {
 }
 
 fn apply_case(original: &str, inflected: String) -> String {
-    let mut alpha = original.bytes().filter(|b| b.is_ascii_alphabetic());
-    let all_upper = alpha.clone().count() > 1 && alpha.all(|b| b.is_ascii_uppercase());
+    let mut alpha = original.chars().filter(|c| c.is_alphabetic());
+    let all_upper = alpha.clone().count() > 1 && alpha.all(|c| c.is_uppercase());
     if all_upper {
-        return inflected.to_ascii_uppercase();
+        return inflected.to_uppercase();
     }
     let mut out = String::with_capacity(inflected.len());
     let mut orig_chars = original.chars();
