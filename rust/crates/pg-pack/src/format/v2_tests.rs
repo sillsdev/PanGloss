@@ -957,3 +957,151 @@ fn v2_mlm1_enforces_limits_v1_rejection_and_disallows_gzip() {
         })
     );
 }
+
+#[test]
+fn total_unpacked_limit_defaults_and_overflow_safety() {
+    let wasm = PackLimits::untrusted_wasm();
+    assert_eq!(wasm.max_total_unpacked_bytes, Some(128 * 1024 * 1024));
+    assert!(
+        wasm.max_total_unpacked_bytes.unwrap()
+            < wasm.version.max_runtime_payload_bytes
+                + wasm.version.max_meta_bytes
+                + wasm.version.max_screen_bytes
+    );
+    assert_eq!(
+        PackLimits::untrusted_native().max_total_unpacked_bytes,
+        Some(384 * 1024 * 1024)
+    );
+    assert_eq!(PackLimits::trusted_v1().max_total_unpacked_bytes, None);
+    assert_eq!(PackLimits::trusted_v2().max_total_unpacked_bytes, None);
+
+    assert_eq!(
+        add_unpacked_checked(u64::MAX - 5, 10, Some(u64::MAX)),
+        Err(PgPackError::LengthOverflow)
+    );
+    assert_eq!(
+        add_unpacked_checked(u64::MAX - 5, 10, None),
+        Err(PgPackError::LengthOverflow)
+    );
+    assert_eq!(
+        add_unpacked_checked(100, 50, Some(149)),
+        Err(PgPackError::TotalUnpackedExceedsLimit {
+            declared: 150,
+            limit: 149,
+        })
+    );
+}
+
+#[test]
+fn v2_uncompressed_total_unpacked_rejected_before_digest() {
+    let runtime = vec![b'r'; 200];
+    let meta = vec![b'm'; 200];
+    let screen = vec![b's'; 200];
+    let manifest_bytes = v2_manifest(&runtime, b"", Some(&meta), Some(&screen), None)
+        .to_canonical_json()
+        .into_bytes();
+    let mut pack = raw_v2(&[
+        (TAG_MNFT, 0, None, &manifest_bytes),
+        (TAG_RUNT, 0, None, &runtime),
+        (TAG_META, 0, None, &meta),
+        (TAG_SCRN, 0, None, &screen),
+    ]);
+    // Corrupt the digest so rejection proves the limit fires before digest verification.
+    let last = pack.len() - 1;
+    pack[last] ^= 0xff;
+
+    let sum = (manifest_bytes.len() + runtime.len() + meta.len() + screen.len()) as u64;
+    let mut limits = PackLimits::trusted_v2();
+    limits.version.max_runtime_payload_bytes = 500;
+    limits.version.max_meta_bytes = 500;
+    limits.version.max_screen_bytes = 500;
+    limits.max_total_unpacked_bytes = Some(sum - 1);
+
+    assert_eq!(
+        read_pack_with_limits(&pack, limits),
+        Err(PgPackError::TotalUnpackedExceedsLimit {
+            declared: sum,
+            limit: sum - 1,
+        })
+    );
+
+    // v1 enforces the same pre-digest total unpacked check.
+    let v1_runtime = vec![b'r'; 300];
+    let v1_foma = vec![b'f'; 300];
+    let v1_manifest = PackManifest {
+        package_fingerprint: fingerprint_hex(&v1_runtime, &v1_foma),
+        ..v2_manifest(&v1_runtime, &v1_foma, None, None, None)
+    };
+    let mut v1_pack = write_pack_v1(&v1_manifest, &v1_runtime, &v1_foma).unwrap();
+    let v1_last = v1_pack.len() - 1;
+    v1_pack[v1_last] ^= 0xff;
+    let v1_sum = (v1_manifest.to_canonical_json().len() + v1_runtime.len() + v1_foma.len()) as u64;
+    limits.max_total_unpacked_bytes = Some(v1_sum - 1);
+    assert_eq!(
+        read_pack_with_limits(&v1_pack, limits),
+        Err(PgPackError::TotalUnpackedExceedsLimit {
+            declared: v1_sum,
+            limit: v1_sum - 1,
+        })
+    );
+}
+
+#[cfg(feature = "foma-gzip-check")]
+#[test]
+fn v2_gzip_total_unpacked_rejects_sum_over_limit_when_sections_fit() {
+    use std::io::Write;
+    let gzip = |data: &[u8]| {
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        enc.write_all(data).unwrap();
+        enc.finish().unwrap()
+    };
+    let raw_runtime = vec![b'a'; 32 * 1024];
+    let raw_meta = vec![b'b'; 32 * 1024];
+    let raw_screen = vec![b'c'; 32 * 1024];
+    let gz_runtime = gzip(&raw_runtime);
+    let gz_meta = gzip(&raw_meta);
+    let gz_screen = gzip(&raw_screen);
+
+    let manifest = v2_manifest(&gz_runtime, b"", Some(&gz_meta), Some(&gz_screen), None);
+    let manifest_len = manifest.to_canonical_json().len() as u64;
+    let pack = write_pack_v2(
+        &manifest,
+        &PackV2Sections {
+            runtime_payload: &gz_runtime,
+            runtime_flags: SECTION_FLAG_GZIP,
+            foma_payload: b"",
+            meta_payload: Some(&gz_meta),
+            meta_flags: SECTION_FLAG_GZIP,
+            screen_payload: Some(&gz_screen),
+            screen_flags: SECTION_FLAG_GZIP,
+            tier0_payload: None,
+            training_payload: None,
+            morphlm_payload: None,
+        },
+    )
+    .unwrap();
+    let expected_unpacked =
+        manifest_len + (raw_runtime.len() + raw_meta.len() + raw_screen.len()) as u64;
+
+    let mut limits = PackLimits::untrusted_wasm();
+    limits.version.max_runtime_payload_bytes = 40 * 1024;
+    limits.version.max_meta_bytes = 40 * 1024;
+    limits.version.max_screen_bytes = 40 * 1024;
+    limits.max_foma_uncompressed_bytes = Some(40 * 1024);
+    limits.max_foma_compression_ratio = None;
+    limits.max_total_unpacked_bytes = Some(expected_unpacked);
+
+    let read = read_pack_with_limits(&pack, limits).expect("exact boundary must pass");
+    assert_eq!(read.total_unpacked_bytes, expected_unpacked);
+
+    limits.max_total_unpacked_bytes = Some(expected_unpacked - 1);
+    let err = read_pack_with_limits(&pack, limits).expect_err("one byte over must fail");
+    assert!(
+        matches!(
+            err,
+            PgPackError::TotalUnpackedExceedsLimit { limit, .. }
+                if limit == expected_unpacked - 1
+        ),
+        "unexpected error: {err:?}"
+    );
+}

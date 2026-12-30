@@ -36,6 +36,8 @@ pub const MAX_SESSION_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
 /// The most input bytes one session takes in all: pack files, XML grammars, dictionary text, sources and text policy.
 /// A host that passes more gets `session_limit_exceeded` and not an out-of-memory abort, which would lose the whole module.
 pub const MAX_SESSION_INPUT_BYTES: usize = 128 * 1024 * 1024;
+/// The most unpacked bytes across all `.pgpack` files in one session.
+pub const MAX_SESSION_UNPACKED_BYTES: u64 = 256 * 1024 * 1024;
 
 /// How the builder sizes every grammar's engine.
 #[derive(Clone, Copy)]
@@ -68,9 +70,11 @@ pub struct PanGlossSessionBuilder {
     stats: Option<DocumentStatsLimits>,
     /// Bytes of every pack, grammar and dictionary input taken so far, against [`MAX_SESSION_INPUT_BYTES`].
     input_bytes: usize,
+    /// Cumulative unpacked bytes of `.pgpack` sections loaded so far, against [`MAX_SESSION_UNPACKED_BYTES`].
+    unpacked_bytes: u64,
 }
 
-fn limit_error(what: &str, bytes: usize, limit: usize) -> StructuredError {
+fn limit_error(what: &str, bytes: u64, limit: u64) -> StructuredError {
     StructuredError {
         code: "session_limit_exceeded".into(),
         message: format!("{what}: {bytes} bytes or items exceed the session limit of {limit}"),
@@ -93,9 +97,28 @@ impl PanGlossSessionBuilder {
     fn charge(&mut self, what: &str, bytes: usize) -> Result<(), StructuredError> {
         let total = self.input_bytes.saturating_add(bytes);
         if total > MAX_SESSION_INPUT_BYTES {
-            return Err(limit_error(what, total, MAX_SESSION_INPUT_BYTES));
+            return Err(limit_error(
+                what,
+                total as u64,
+                MAX_SESSION_INPUT_BYTES as u64,
+            ));
         }
         self.input_bytes = total;
+        Ok(())
+    }
+
+    /// Counts `bytes` of unpacked `.pgpack` sections toward `max_session_unpacked`.
+    fn charge_unpacked(
+        &mut self,
+        what: &str,
+        bytes: u64,
+        max_session_unpacked: u64,
+    ) -> Result<(), StructuredError> {
+        let total = self.unpacked_bytes.saturating_add(bytes);
+        if total > max_session_unpacked {
+            return Err(limit_error(what, total, max_session_unpacked));
+        }
+        self.unpacked_bytes = total;
         Ok(())
     }
 
@@ -103,8 +126,8 @@ impl PanGlossSessionBuilder {
         if self.pending.len() >= MAX_SESSION_GRAMMARS {
             return Err(limit_error(
                 what,
-                self.pending.len() + 1,
-                MAX_SESSION_GRAMMARS,
+                (self.pending.len() + 1) as u64,
+                MAX_SESSION_GRAMMARS as u64,
             ));
         }
         Ok(())
@@ -123,16 +146,51 @@ impl PanGlossSessionBuilder {
 
     /// Adds a `.pgpack` (a whole file's bytes), validated under `PackLimits::untrusted_wasm()` and the runtime-feature containment of ADR 0004. `language_override` binds the grammar to one language tag instead of its vernacular writing systems, as `serve --grammar <language>=<pack>` does.
     pub fn pack(
+        self,
+        bytes: &[u8],
+        language_override: Option<String>,
+    ) -> Result<Self, StructuredError> {
+        self.pack_with_budget(
+            bytes,
+            language_override,
+            pg_pack::PackLimits::untrusted_wasm(),
+            MAX_SESSION_UNPACKED_BYTES,
+        )
+    }
+
+    fn pack_with_budget(
         mut self,
         bytes: &[u8],
         language_override: Option<String>,
+        mut limits: pg_pack::PackLimits,
+        max_session_unpacked: u64,
     ) -> Result<Self, StructuredError> {
         self.check_grammar_slot("addPack: grammars")?;
         self.charge("addPack", bytes.len())?;
         let started = web_time::Instant::now();
-        let limits = pg_pack::PackLimits::untrusted_wasm();
-        let read = pg_pack::read_pack_with_limits(bytes, limits)
-            .map_err(|e| structured_error("pack_container_invalid", e.to_string()))?;
+        // Tighten the per-pack cap to the remaining session budget so validation stops before unpacking past it.
+        let remaining = max_session_unpacked.saturating_sub(self.unpacked_bytes);
+        let session_tighter = limits
+            .max_total_unpacked_bytes
+            .is_none_or(|cap| remaining < cap);
+        if session_tighter {
+            limits.max_total_unpacked_bytes = Some(remaining);
+        }
+        let read = pg_pack::read_pack_with_limits(bytes, limits).map_err(|e| match e {
+            pg_pack::PgPackError::TotalUnpackedExceedsLimit { declared, .. } if session_tighter => {
+                limit_error(
+                    "addPack: unpacked",
+                    self.unpacked_bytes.saturating_add(declared),
+                    max_session_unpacked,
+                )
+            }
+            other => structured_error("pack_container_invalid", other.to_string()),
+        })?;
+        self.charge_unpacked(
+            "addPack: unpacked",
+            read.total_unpacked_bytes,
+            max_session_unpacked,
+        )?;
         let bundle = pg_service::decode_pack_bundle(&read, &limits).map_err(payload_error)?;
         self.pending.push(Pending::Pack {
             bundle: Box::new(bundle),
@@ -152,8 +210,8 @@ impl PanGlossSessionBuilder {
         if xml.len() > MAX_GRAMMAR_XML_BYTES {
             return Err(limit_error(
                 "addGrammarXml: document",
-                xml.len(),
-                MAX_GRAMMAR_XML_BYTES,
+                xml.len() as u64,
+                MAX_GRAMMAR_XML_BYTES as u64,
             ));
         }
         self.charge("addGrammarXml", xml.len())?;
@@ -176,8 +234,8 @@ impl PanGlossSessionBuilder {
         if self.dictionaries.len() >= MAX_SESSION_DICTIONARIES {
             return Err(limit_error(
                 "addDictionary: dictionaries",
-                self.dictionaries.len() + 1,
-                MAX_SESSION_DICTIONARIES,
+                (self.dictionaries.len() + 1) as u64,
+                MAX_SESSION_DICTIONARIES as u64,
             ));
         }
         let bytes =
@@ -185,8 +243,8 @@ impl PanGlossSessionBuilder {
         if bytes > MAX_DICTIONARY_BYTES {
             return Err(limit_error(
                 "addDictionary: documents",
-                bytes,
-                MAX_DICTIONARY_BYTES,
+                bytes as u64,
+                MAX_DICTIONARY_BYTES as u64,
             ));
         }
         self.charge("addDictionary", bytes)?;
@@ -215,7 +273,11 @@ impl PanGlossSessionBuilder {
             ("withTextPolicy", policy_bytes),
         ] {
             if bytes > MAX_SESSION_DOCUMENT_BYTES {
-                return Err(limit_error(what, bytes, MAX_SESSION_DOCUMENT_BYTES));
+                return Err(limit_error(
+                    what,
+                    bytes as u64,
+                    MAX_SESSION_DOCUMENT_BYTES as u64,
+                ));
             }
         }
         let documents = self.sources_json.len() + policy_bytes;
@@ -321,10 +383,11 @@ impl PanGlossSessionBuilder {
             limits: Limits::Browser,
             stats: None,
             input_bytes: 0,
+            unpacked_bytes: 0,
         }
     }
 
-    /// Adds a `.pgpack` file's bytes, as `pangloss serve --grammar [<language>=]<file.pgpack>` loads one: validated under the browser's untrusted-pack limits (64 MiB in all, 48 MiB of screen layers, bounded decode) and the pack's required runtime features against this build's. An optional `languageOverride` binds the grammar to that language tag. A pack with a `SCRN` section screens from it; one without falls back to parse-and-filter, and neither fails the load. Compressed (`--compress`) sections need a build with `pack-gzip`; without it the pack is refused (`pack_container_invalid`).
+    /// Adds a `.pgpack` file's bytes, as `pangloss serve --grammar [<language>=]<file.pgpack>` loads one: validated under the browser's untrusted-pack limits (64 MiB compressed in all, 128 MiB unpacked, 48 MiB of screen layers, bounded decode; 256 MiB unpacked per session) and the pack's required runtime features against this build's. An optional `languageOverride` binds the grammar to that language tag. A pack with a `SCRN` section screens from it; one without falls back to parse-and-filter, and neither fails the load. Compressed (`--compress`) sections need a build with `pack-gzip`; without it the pack is refused (`pack_container_invalid`).
     #[wasm_bindgen(js_name = addPack)]
     pub fn add_pack(
         self,
@@ -469,5 +532,68 @@ impl PanGlossSession {
     /// The spelling marks this session answers with, which ride every call.
     pub fn marks(&self) -> &SpellingMarks {
         &self.marks
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn fixture(name: &str) -> Vec<u8> {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/fixtures/wasm-session")
+            .join(name);
+        std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    }
+
+    #[test]
+    fn session_unpacked_limit_caps_cumulative_packs_before_unpacking() {
+        assert_eq!(MAX_SESSION_UNPACKED_BYTES, 256 * 1024 * 1024);
+        assert!(MAX_SESSION_UNPACKED_BYTES >= MAX_SESSION_INPUT_BYTES as u64);
+
+        let pack = fixture("screen.pgpack");
+        let limits = pg_pack::PackLimits::untrusted_wasm();
+        let unpacked = pg_pack::read_pack_with_limits(&pack, limits)
+            .unwrap()
+            .total_unpacked_bytes;
+
+        // Exact boundary for two packs passes.
+        let exact = PanGlossSessionBuilder::new()
+            .pack_with_budget(&pack, Some("aa".into()), limits, unpacked * 2)
+            .unwrap()
+            .pack_with_budget(&pack, Some("bb".into()), limits, unpacked * 2);
+        assert!(exact.is_ok());
+
+        // One byte tighter refuses the second pack with session_limit_exceeded.
+        let budget = unpacked * 2 - 1;
+        let err = PanGlossSessionBuilder::new()
+            .pack_with_budget(&pack, Some("aa".into()), limits, budget)
+            .unwrap()
+            .pack_with_budget(&pack, Some("bb".into()), limits, budget)
+            .err()
+            .expect("second pack must exceed session unpacked budget");
+        assert_eq!(err.code, "session_limit_exceeded");
+        assert_eq!(err.details["limit"], serde_json::json!(budget));
+        assert!(err.details["got"].as_u64().unwrap() > budget);
+    }
+
+    #[test]
+    fn session_unpacked_limit_counts_gzipped_pack_unpacked_size() {
+        let compressed = fixture("screen-compressed.pgpack");
+        let limits = pg_pack::PackLimits::untrusted_wasm();
+        let unpacked = pg_pack::read_pack_with_limits(&compressed, limits)
+            .unwrap()
+            .total_unpacked_bytes;
+        assert!(unpacked > compressed.len() as u64);
+
+        // Budget fits compressed wire bytes but not unpacked payload bytes.
+        let budget = compressed.len() as u64;
+        let err = PanGlossSessionBuilder::new()
+            .pack_with_budget(&compressed, Some("aa".into()), limits, budget)
+            .err()
+            .expect("compressed pack must be refused against unpacked session budget");
+        assert_eq!(err.code, "session_limit_exceeded");
+        assert_eq!(err.details["limit"], serde_json::json!(budget));
     }
 }
