@@ -6,7 +6,7 @@ use pg_grammar_model::chardef::CharDefKind;
 use pg_grammar_model::model::{
     Grammar, MRuleId, MorphRuleDef, OutputAction, PartRef, Pattern, PatternNode, StratumId, TableId,
 };
-use pg_shape::{CdSet, EffectiveCdSet, NodeKind, Shape, NO_CHAR_DEF};
+use pg_shape::{CdSet, NodeKind, Shape, NO_CHAR_DEF};
 use rustc_hash::FxHashSet;
 
 use crate::bridge::{id_lane_width, push_id_lane, StrRepMatcher};
@@ -332,10 +332,8 @@ fn collect_rebuilt(
         *rebuilt_any = true;
         return;
     };
+    let strrep = StrRepMatcher::new(g, char_table);
     let id_width = id_lane_width(g, table);
-    let wide_strrep = id_width
-        .is_none()
-        .then(|| StrRepMatcher::identity(g, char_table));
     for node in nodes {
         match node {
             PatternNode::Context(ctx) => {
@@ -345,14 +343,16 @@ fn collect_rebuilt(
                 }
                 let mut lanes = to_fst(g, &ctx_lanes(g, table, ctx));
                 let cd_set = ctx_cd_set(g, table, ctx);
-                if let Some(w) = id_width {
-                    if let CdSet::Members(bits) = &cd_set {
-                        if let Some(mask) = bits.as_u64() {
-                            push_id_lane(&mut lanes, w, mask);
+                if let Some(strrep) = strrep {
+                    if let Some(w) = id_width {
+                        if let CdSet::Members(bits) = &cd_set {
+                            if let Some(mask) = bits.as_u64() {
+                                push_id_lane(&mut lanes, w, mask);
+                            }
                         }
+                    } else {
+                        strrep.input(&mut lanes, NO_CHAR_DEF, &cd_set);
                     }
-                } else if let Some(strrep) = wide_strrep {
-                    strrep.input(&mut lanes, NO_CHAR_DEF, &cd_set);
                 }
                 rebuilt.push(lanes);
             }
@@ -363,10 +363,12 @@ fn collect_rebuilt(
                 }
                 if char_table.get(*cd).kind() == CharDefKind::Segment {
                     let mut lanes = to_fst(g, &cd_lanes(g, table, cd.0));
-                    if let Some(w) = id_width {
-                        push_id_lane(&mut lanes, w, 1u64 << cd.0);
-                    } else if let Some(strrep) = wide_strrep {
-                        strrep.input(&mut lanes, cd.0, &CdSet::Unrestricted);
+                    if let Some(strrep) = strrep {
+                        if let Some(w) = id_width {
+                            push_id_lane(&mut lanes, w, 1u64 << cd.0);
+                        } else {
+                            strrep.input(&mut lanes, cd.0, &CdSet::Unrestricted);
+                        }
                     }
                     rebuilt.push(lanes);
                 }
@@ -391,10 +393,8 @@ fn collect_inserted_runs(
     rhs: &[OutputAction],
 ) -> Option<Vec<Vec<Vec<u64>>>> {
     let char_table = g.char_tables.get(sd_table.0 as usize)?;
+    let strrep = StrRepMatcher::new(g, char_table);
     let id_width = id_lane_width(g, sd_table);
-    let wide_strrep = id_width
-        .is_none()
-        .then(|| StrRepMatcher::identity(g, char_table));
     let mut runs = Vec::new();
     for action in rhs {
         let OutputAction::InsertSegments { table, shape } = action else {
@@ -404,35 +404,21 @@ fn collect_inserted_runs(
             return None;
         }
         let mut run = Vec::new();
-        for (idx, kind, _, _) in shape.shape.interior() {
+        for (idx, kind, char_def, _) in shape.shape.interior() {
             if kind != NodeKind::Segment {
                 continue;
             }
             let flags = shape.shape.flags(idx);
-            if flags.is_optional() || flags.is_iterative() {
+            if flags.is_optional() || flags.is_iterative() || char_def == NO_CHAR_DEF {
                 return None;
             }
-            let mut lanes = shape.shape.node_lanes(idx).to_vec();
-            if let Some(w) = id_width {
-                let bits = match shape.shape.node_cd_set(idx) {
-                    EffectiveCdSet::Singleton(cd) => Some(1u64 << cd),
-                    EffectiveCdSet::Members(b) => b.as_u64(),
-                    EffectiveCdSet::Unrestricted => None,
-                };
-                if let Some(bits) = bits {
-                    push_id_lane(&mut lanes, w, bits);
-                }
-            } else if let Some(strrep) = wide_strrep {
-                match shape.shape.node_cd_set(idx) {
-                    EffectiveCdSet::Singleton(cd) => {
-                        strrep.input(&mut lanes, cd, &CdSet::Unrestricted);
-                    }
-                    EffectiveCdSet::Members(bits) => {
-                        strrep.input(&mut lanes, NO_CHAR_DEF, &CdSet::Members(bits.clone()));
-                    }
-                    EffectiveCdSet::Unrestricted => {
-                        strrep.input(&mut lanes, NO_CHAR_DEF, &CdSet::Unrestricted);
-                    }
+            let mut lanes = to_fst(g, &cd_lanes(g, sd_table, char_def));
+            // Constrain segment identity only in featureless grammars, matching analysis_affix.
+            if let Some(strrep) = strrep {
+                if let Some(w) = id_width {
+                    push_id_lane(&mut lanes, w, 1u64 << char_def);
+                } else {
+                    strrep.constrain(&mut lanes, char_def);
                 }
             }
             run.push(lanes);

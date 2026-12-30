@@ -843,3 +843,73 @@ fn owed_partial_linear_order_prunes_dead_final_templates() {
     );
     assert_partials_match(&Morpher::new(g, usize::MAX), &words);
 }
+
+#[test]
+fn owed_partial_featured_grammar_unifies_by_features_not_identity() {
+    // In a featured grammar, `q` shares `p`'s feature bundle (`fLab=+`), so `mqtr` satisfies partial `InsertSegments(p)` while `mxtr` (`fLab=-`) does not.
+    let xml = format!(
+        r#"<HermitCrabInput><Language><Name>FeaturedOwedPartial</Name>
+      <PartsOfSpeech><PartOfSpeech id="pos"><Name>p</Name></PartOfSpeech></PartsOfSpeech>
+      <PhonologicalFeatureSystem><SymbolicFeature id="fLab"><Name>lab</Name><Symbols><Symbol id="fLabP">+</Symbol><Symbol id="fLabM">-</Symbol></Symbols></SymbolicFeature></PhonologicalFeatureSystem>
+      <CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions>
+        <SegmentDefinition id="cm"><Representations><Representation>m</Representation></Representations><FeatureValue feature="fLab" symbolValues="fLabM" /></SegmentDefinition>
+        <SegmentDefinition id="cp"><Representations><Representation>p</Representation></Representations><FeatureValue feature="fLab" symbolValues="fLabP" /></SegmentDefinition>
+        <SegmentDefinition id="cq"><Representations><Representation>q</Representation></Representations><FeatureValue feature="fLab" symbolValues="fLabP" /></SegmentDefinition>
+        <SegmentDefinition id="cr"><Representations><Representation>r</Representation></Representations><FeatureValue feature="fLab" symbolValues="fLabM" /></SegmentDefinition>
+        <SegmentDefinition id="ct"><Representations><Representation>t</Representation></Representations><FeatureValue feature="fLab" symbolValues="fLabM" /></SegmentDefinition>
+        <SegmentDefinition id="cx"><Representations><Representation>x</Representation></Representations><FeatureValue feature="fLab" symbolValues="fLabM" /></SegmentDefinition>
+      </SegmentDefinitions></CharacterDefinitionTable>
+      <NaturalClasses><FeatureNaturalClass id="nc"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+      <Strata><Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="mrO mrP">
+        <Name>S</Name><MorphologicalRuleDefinitions>{t_rule}{o_rule}{p_rule}</MorphologicalRuleDefinitions>
+        <AffixTemplates><AffixTemplate id="tpl" final="true"><Name>Tpl</Name><Slot morphologicalRules="mrT" /></AffixTemplate></AffixTemplates>
+        <LexicalEntries><LexicalEntry id="e" partOfSpeech="pos"><MorphemeId>E</MorphemeId><Allomorphs><Allomorph id="a"><PhoneticShape>m</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries>
+      </Stratum></Strata></Language></HermitCrabInput>"#,
+        t_rule = pos_rule("mrT", "t", "pos", "pos"),
+        o_rule = pos_rule("mrO", "r", "pos", "pos"),
+        p_rule = pos_rule("mrP", "p", "pos", "pos"),
+    );
+    let mut g = pg_grammar::load(&xml).expect("featured owed partial grammar loads");
+    if let MorphRuleDef::AffixProcess(def) = &mut g.mrules[2] {
+        def.partial_reason = Some(PartialMorphemeReason::InflectionalAffixWithoutTemplateSlot);
+    }
+    let lookahead = pg_rules::partial_lookahead::PartialRuleLookAhead::build(&g);
+    assert!(
+        !g.phon_features.is_empty(),
+        "test grammar must be featured so identity lanes are omitted"
+    );
+    let table = &g.char_tables[g.strata[0].table.0 as usize];
+    let feat_width = pg_grammar_model::membership::width(&g.phon_features) as u32;
+    let with_lanes = |word: &str| {
+        let bare = pg_grammar_model::segment::segment(table, word).expect("segment");
+        let mut sb = pg_shape::ShapeBuilder::with_features(feat_width);
+        for (_, kind, cd, _) in bare.interior() {
+            assert_eq!(kind, pg_shape::NodeKind::Segment);
+            sb.push_segment_with_lanes(
+                cd,
+                &table
+                    .get(pg_grammar_model::chardef::CharDefId(cd))
+                    .matching_lanes(),
+            );
+        }
+        sb.finish()
+    };
+    let mqtr = with_lanes("mqtr");
+    let mxtr = with_lanes("mxtr");
+    assert!(
+        lookahead.may_unapply(&g, StratumId(0), &mqtr),
+        "unifying alternate segment q must satisfy featured InsertSegments(p)"
+    );
+    assert!(
+        !lookahead.may_unapply(&g, StratumId(0), &mxtr),
+        "disjoint feature segment x must not satisfy InsertSegments(p)"
+    );
+    let g = std::sync::Arc::new(g);
+    let on = parse_words(&g, true, &["mqtr", "mxtr"]);
+    let off = parse_words(&g, false, &["mqtr", "mxtr"]);
+    assert_eq!(on.analyses, off.analyses);
+    assert!(!on.analyses[0].is_empty(), "mqtr must remain parseable");
+    assert!(on.analyses[1].is_empty());
+    assert!(on.skipped > 0, "mxtr is still pruned");
+    assert_partials_match(&Morpher::new(g, usize::MAX), &["mqtr", "mxtr"]);
+}

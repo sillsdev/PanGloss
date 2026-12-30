@@ -466,9 +466,10 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
         if let Some(outcomes) = &mut slot_outcomes {
             outcomes.sort_by_key(|outcome| outcome.slot_index);
         }
-        self.end_unapply_template(tid, in_word, true, slot_outcomes.as_deref());
+        let emit = unchanged.unwrap_or(in_word);
+        self.end_unapply_template(tid, emit, true, slot_outcomes.as_deref());
         self.shadow_completed(&fired);
-        out.insert(unchanged.unwrap_or(in_word), self.trace_mode.recorder());
+        out.insert(emit, self.trace_mode.recorder());
     }
 
     /// One slot's non-disjunctive `RuleBatch`: the deduped union of its alternative rules' outputs.
