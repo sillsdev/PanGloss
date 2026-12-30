@@ -1,12 +1,12 @@
 //! The words a person vouches for as suggestions: their accepted list and the FieldWorks `correct` marks. A bounded scan of those words, with no grammar call, so the screen cannot drop one. Rank and cap: serve-protocol.md, "Op `wordLists`".
 
-use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
 use super::suggest::{Suggestion, SuggestionKind};
 use super::suggest_dictionary::classify;
 use crate::bounds::Bounds;
 use crate::candidates;
+use crate::edit_metric::{base_into, osa_distance_le};
 use crate::ranking::{CandidateOrigin, CandidateScorer, SignalStore, SuggestFeatures};
 use crate::verdict::casing_locale;
 use crate::Source;
@@ -32,43 +32,8 @@ fn key(s: &Suggestion) -> (u8, u8) {
     (rank(s.kind), s.edits)
 }
 
-/// The base letters (plus Indic vowel signs/viramas) of a word in lowercase NFD, into `out`: what `edits` counts over.
-fn base_into(out: &mut Vec<char>, word: &str, casing: Option<&str>) {
-    let base = |c: &char| !is_combining_mark(*c) || crate::script::is_indic_mark(*c);
-    out.clear();
-    match casing {
-        Some(_) => out.extend(candidates::lower_nfd(word, casing).chars().filter(base)),
-        None => out.extend(word.nfd().flat_map(char::to_lowercase).filter(base)),
-    }
-}
-
-/// Whether the optimal-string-alignment distance of `a` and `b` is at most `cap`; leaves as soon as every cell of a row is over it. `rows` is scratch space the caller reuses.
 fn within(a: &[char], b: &[char], cap: usize, rows: &mut [Vec<usize>; 3]) -> bool {
-    if a.len().abs_diff(b.len()) > cap {
-        return false;
-    }
-    let [prev2, prev, cur] = rows;
-    prev.clear();
-    prev.extend(0..=b.len());
-    prev2.clear();
-    for i in 1..=a.len() {
-        cur.clear();
-        cur.push(i);
-        for j in 1..=b.len() {
-            let same = usize::from(a[i - 1] != b[j - 1]);
-            let mut best = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + same);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                best = best.min(prev2[j - 2] + 1);
-            }
-            cur.push(best);
-        }
-        if cur.iter().all(|d| *d > cap) {
-            return false;
-        }
-        std::mem::swap(prev2, prev);
-        std::mem::swap(prev, cur);
-    }
-    prev[b.len()] <= cap
+    osa_distance_le(a, b, cap, rows).is_some()
 }
 
 /// The vouched words within `max_edits` of NFD `word`, best first: by (kind, edits, word). A word vouched for by both a FieldWorks mark and the list says `fieldworks`. The scan stops at the request's cancel and after `SCAN_WORDS` words; the `bool` says it was cut.

@@ -247,29 +247,43 @@ const COMPOSITE_SCRIPTS: &[(&str, &[Script])] = &[
 /// Real Unicode scripts named by an explicit BCP 47 4-letter script subtag in `tag`, if any.
 pub fn scripts_from_bcp47(tag: &str) -> Vec<Script> {
     let mut parts = tag.split('-');
-    if parts.next().is_none() {
+    let Some(lang) = parts.next() else {
+        return Vec::new();
+    };
+    if lang.len() <= 1 {
         return Vec::new();
     }
-    for sub in parts {
-        if sub.len() == 1 {
-            break;
+    let allow_extlang =
+        (2..=3).contains(&lang.len()) && lang.bytes().all(|b| b.is_ascii_alphabetic());
+    let mut extlangs = 0;
+    let Some(sub) = parts.find(|p| {
+        if allow_extlang
+            && extlangs < 3
+            && p.len() == 3
+            && p.bytes().all(|b| b.is_ascii_alphabetic())
+        {
+            extlangs += 1;
+            false
+        } else {
+            true
         }
-        if sub.len() == 4 && sub.bytes().all(|b| b.is_ascii_alphabetic()) {
-            let b = sub.as_bytes();
-            let norm = [
-                b[0].to_ascii_uppercase(),
-                b[1].to_ascii_lowercase(),
-                b[2].to_ascii_lowercase(),
-                b[3].to_ascii_lowercase(),
-            ];
-            let code = std::str::from_utf8(&norm).expect("ASCII letters");
-            if let Some((_, expanded)) = COMPOSITE_SCRIPTS.iter().find(|(k, _)| *k == code) {
-                return expanded.to_vec();
-            }
-            if let Some(script) = Script::from_short_name(code).filter(|s| is_real(*s)) {
-                return vec![script];
-            }
-            return Vec::new();
+    }) else {
+        return Vec::new();
+    };
+    if sub.len() == 4 && sub.bytes().all(|b| b.is_ascii_alphabetic()) {
+        let b = sub.as_bytes();
+        let norm = [
+            b[0].to_ascii_uppercase(),
+            b[1].to_ascii_lowercase(),
+            b[2].to_ascii_lowercase(),
+            b[3].to_ascii_lowercase(),
+        ];
+        let code = std::str::from_utf8(&norm).expect("ASCII letters");
+        if let Some((_, expanded)) = COMPOSITE_SCRIPTS.iter().find(|(k, _)| *k == code) {
+            return expanded.to_vec();
+        }
+        if let Some(script) = Script::from_short_name(code).filter(|s| is_real(*s)) {
+            return vec![script];
         }
     }
     Vec::new()

@@ -292,11 +292,19 @@ fn bcp47_script_subtags_expand_composite_and_ignore_unknown_or_private() {
         [Script::Hiragana, Script::Katakana]
     );
     assert_eq!(scripts_from_bcp47("ko-Kore"), [Script::Hangul, Script::Han]);
-    // Bare language, region-only, private-use, and non-real script codes return empty.
+    // Bare language, region-only, private-use, non-real, and post-region/variant codes return empty.
     for tag in [
         "en",
         "en-US",
+        "en-US-Latn",
+        "es-419-Latn",
+        "sl-rozaj-Latn",
+        "de-1996-Latn",
         "en-x-latn",
+        "x-Latn",
+        "-Latn",
+        "hawaa-aaa-Latn",
+        "zh-aaa-bbb-ccc-ddd-Hant",
         "xx-Zyyy",
         "xx-Zzzz",
         "xx-Qaaa",
@@ -304,6 +312,7 @@ fn bcp47_script_subtags_expand_composite_and_ignore_unknown_or_private() {
     ] {
         assert!(scripts_from_bcp47(tag).is_empty(), "{tag}");
     }
+    assert_eq!(scripts_from_bcp47("zh-aaa-bbb-ccc-Hant"), [Script::Han]);
 }
 
 #[test]

@@ -328,7 +328,7 @@ pub(crate) enum EditOp<'a> {
 }
 
 // Reorders only when an adjacent unit boundary has a lower non-zero ccc following a higher one.
-fn join_nfd(parts: &[&str]) -> String {
+pub(crate) fn join_nfd(parts: &[&str]) -> String {
     let joined = parts.concat();
     let out_of_order = parts.windows(2).any(|w| {
         let (Some(prev), Some(next)) = (w[0].chars().next_back(), w[1].chars().next()) else {

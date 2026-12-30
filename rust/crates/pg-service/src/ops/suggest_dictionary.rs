@@ -2,7 +2,6 @@
 
 use pg_analyzer::intake::CaseEval;
 use pg_analyzer::DictionaryPack;
-use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
 use std::collections::HashSet;
@@ -18,6 +17,7 @@ use super::suggest_words;
 use crate::bounds::Bounds;
 use crate::candidates;
 use crate::cost_table::UNIT;
+use crate::edit_metric::{base_letters, osa_distance};
 use crate::envelope::{ErrorBody, ErrorCode};
 use crate::ranking::{CandidateScorer, SignalStore};
 use crate::verdict::{casing_locale, judge_dictionary_with_case_eval, judge_marked_with_case_eval};
@@ -30,38 +30,6 @@ pub(super) struct Found {
     pub(super) candidates_tried: u64,
     /// `maxSuggestions` was reached with candidates left.
     pub(super) more_after_full: bool,
-}
-
-/// A lowercase NFD word with its non-Indic combining marks removed: what `edits` counts over.
-fn base_letters(lower: &str) -> Vec<char> {
-    lower
-        .chars()
-        .filter(|c| !is_combining_mark(*c) || crate::script::is_indic_mark(*c))
-        .collect()
-}
-
-/// Optimal-string-alignment distance (restricted Damerau-Levenshtein: an adjacent transposition counts one, no letter is edited twice) between two letter strings.
-fn distance(a: &[char], b: &[char]) -> usize {
-    let mut rows = vec![vec![0usize; b.len() + 1]; a.len() + 1];
-    for (i, row) in rows.iter_mut().enumerate() {
-        row[0] = i;
-    }
-    for (j, cell) in rows[0].iter_mut().enumerate() {
-        *cell = j;
-    }
-    for i in 1..=a.len() {
-        for j in 1..=b.len() {
-            let same = usize::from(a[i - 1] != b[j - 1]);
-            let mut best = (rows[i - 1][j] + 1)
-                .min(rows[i][j - 1] + 1)
-                .min(rows[i - 1][j - 1] + same);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                best = best.min(rows[i - 2][j - 2] + 1);
-            }
-            rows[i][j] = best;
-        }
-    }
-    rows[a.len()][b.len()]
 }
 
 /// A candidate's kind and edits: `case` or `diacritic` cost 0, anything else is an `edit` over base letters. Both are read with `casing`, and `word` as the nearest of its readings.
@@ -77,7 +45,7 @@ pub(super) fn classify(
         .map(|reading| {
             let from = base_letters(reading);
             if from != to {
-                (SuggestionKind::Edit, distance(&from, &to))
+                (SuggestionKind::Edit, osa_distance(&from, &to))
             } else if *reading == lower {
                 (SuggestionKind::Case, 0)
             } else {

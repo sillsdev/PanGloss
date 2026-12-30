@@ -65,6 +65,7 @@ mod integration;
 pub mod bounds;
 mod candidates;
 pub mod cost_table;
+mod edit_metric;
 pub mod envelope;
 pub mod feature_abbr;
 pub mod fieldworks_dic;
