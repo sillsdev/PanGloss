@@ -289,10 +289,7 @@ fn skip_rt_body<R: BufRead>(
     Ok(())
 }
 
-/// Receives streaming `<rt>` record events during `.fwdata` parsing so a second consumer can avoid re-reading the XML.
-///
-/// `attrs` passed to `start_elem` and `empty_elem` are filtered to `KEPT_ATTRIBUTES` (`val`, `guid`, `ws`).
-/// `begin_rt` receives `guid: None` when the attribute is absent or empty; `end_rt` is called once for every `begin_rt` that returned `true` (including self-closing `<rt .../>`) and never when it returned `false`.
+/// Streams `<rt>` events during `.fwdata` parsing (`attrs` filtered to `val`/`guid`/`ws`; `guid` is `None` when absent/empty; `end_rt` pairs with every `begin_rt` returning `true`, including self-closing `<rt .../>`).
 pub trait FwdataRtObserver {
     /// Starts an `<rt>` record; returns `true` when its child elements and text should be forwarded.
     fn begin_rt(&mut self, class: &str, guid: Option<&str>, owner_guid: Option<&str>) -> bool;
