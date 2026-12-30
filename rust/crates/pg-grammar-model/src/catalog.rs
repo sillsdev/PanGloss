@@ -57,7 +57,7 @@ pub enum CatalogMsaKind {
     Affix,
 }
 
-/// Display-only name and abbreviation stored in [`CatalogLexicon`] lookup tables.
+/// Display-only name and abbreviation stored in `CatalogLexicon` lookup tables.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogLabel {
