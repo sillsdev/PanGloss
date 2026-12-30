@@ -1,9 +1,11 @@
 //! Immutable compiled-grammar runtime state held per grammar slot inside a [`crate::Session`].
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use pg_grammar::model::Grammar;
+use pg_grammar::model::{Grammar, MRuleId};
 use pg_grammar::stats_identity::StatsIdentityCatalog;
+use pg_grammar::trace_identity::TraceRuleIdentities;
 use pg_parse::{EngineConfig, Morpher, ParseOptions};
 use serde_json::Value;
 
@@ -18,6 +20,28 @@ use crate::session_slot::{
     compute_bound_languages, compute_slot_inputs_stamp, compute_static_inputs_hash, hash_config,
     ConfigIdentity, Segmentation,
 };
+
+/// Lazily built morphological-rule trace identities and `ruleId` lookup map for one loaded grammar.
+pub(crate) struct RuleIdentities {
+    pub(crate) identities: TraceRuleIdentities,
+    pub(crate) key_to_rule: HashMap<String, MRuleId>,
+}
+
+impl RuleIdentities {
+    pub(crate) fn build(grammar: &Grammar) -> Self {
+        let identities = TraceRuleIdentities::build(grammar);
+        let key_to_rule = (0..grammar.mrules.len())
+            .map(|i| {
+                let mrid = MRuleId(i as u32);
+                (identities.morph_rule(mrid).key.clone(), mrid)
+            })
+            .collect();
+        Self {
+            identities,
+            key_to_rule,
+        }
+    }
+}
 
 /// Immutable (plus lazily compiled) runtime artifacts for one loaded grammar; mutable state lives in [`crate::workspace_overlay::WorkspaceOverlay`].
 pub(crate) struct GrammarRuntime {
@@ -36,6 +60,7 @@ pub(crate) struct GrammarRuntime {
     pub(crate) root_ngrams: crate::ops::suggest::root_ngram::BaseRootNgrams,
     pub(crate) alphabet: OnceLock<crate::candidates::Alphabet>,
     pub(crate) identities: OnceLock<StatsIdentityCatalog>,
+    pub(crate) rule_identities: OnceLock<RuleIdentities>,
     pub(crate) translator:
         OnceLock<Result<crate::translation::Translator, pg_translate::Unavailable>>,
     pub(crate) feature_abbreviations: FeatureAbbreviations,
@@ -114,6 +139,7 @@ impl GrammarRuntime {
             root_ngrams: crate::ops::suggest::root_ngram::BaseRootNgrams::default(),
             alphabet: OnceLock::new(),
             identities: OnceLock::new(),
+            rule_identities: OnceLock::new(),
             translator: OnceLock::new(),
             feature_abbreviations,
             lexicon_search_rows: OnceLock::new(),
@@ -162,6 +188,11 @@ impl GrammarRuntime {
             .get_or_init(|| pg_lexicon::ClassCatalog::of_parsable_roots(&self.grammar))
             .as_ref()
             .map_err(String::as_str)
+    }
+
+    pub(crate) fn rule_identities(&self) -> &RuleIdentities {
+        self.rule_identities
+            .get_or_init(|| RuleIdentities::build(&self.grammar))
     }
 
     /// Returns the warm compiled [`CostTable`] for `wire`, compiling and caching it on first use.

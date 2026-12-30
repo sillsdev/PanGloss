@@ -589,7 +589,7 @@ fn compute_slot(
         b.build()
     });
 
-    let identities = TraceRuleIdentities::build(grammar);
+    let identities = &session.rule_identities_of(slot_idx).identities;
     let mut templates = Vec::new();
     for tmpl in &grammar.templates {
         if let Some(ref fs) = pos_fs {
@@ -600,12 +600,8 @@ fn compute_slot(
         }
         let mut slots = Vec::with_capacity(tmpl.slots.len());
         for slot in &tmpl.slots {
-            let affixes = slot_affixes(
-                grammar,
-                &slot.rules,
-                &identities,
-                request.include_derivation,
-            )?;
+            let affixes =
+                slot_affixes(grammar, &slot.rules, identities, request.include_derivation)?;
             slots.push(SlotEntry {
                 guid: slot.source_guid.clone(),
                 name: slot.name.clone().unwrap_or_default(),
@@ -623,7 +619,7 @@ fn compute_slot(
     }
 
     let (strata, affix_rules, compound_rules) = if request.include_derivation {
-        let layers = derivation_layers(grammar, &identities)?;
+        let layers = derivation_layers(grammar, identities)?;
         (Some(layers.0), Some(layers.1), Some(layers.2))
     } else {
         (None, None, None)
