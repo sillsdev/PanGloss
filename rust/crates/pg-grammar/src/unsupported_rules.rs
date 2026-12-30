@@ -3,12 +3,12 @@
 //! A shape is one `UnsupportedShape` in `SHAPES`, under its own [`ImportWarningCode`]. The check reads the compiled [`Grammar`] and changes nothing in it.
 
 use crate::chardef::{CharDef, CharDefId, CharDefKind, CharDefTable};
-use crate::featsys::{FlatIndex, PhonFeatureSystem, TYPE_SEGMENT_BITS};
+use crate::featsys::{FlatIndex, PhonFeatureSystem};
 use crate::model::{
     AlphaVar, Grammar, NaturalClassKind, PatternNode, PhonRuleDef, RewriteMode, RewriteRuleDef,
     RewriteSubruleDef, VarId,
 };
-use pg_shape::NodeKind;
+use pg_shape::{CdSet, NodeKind};
 use pg_snapshot::{canonical_guid, FwClass, FwObjectRef, ImportWarningCode, Warning};
 use std::collections::BTreeSet;
 
@@ -96,10 +96,13 @@ fn change_many_overlap(
     if after.len() < 2 {
         return false;
     }
-    if can_overlap(&after, table, &grammar.phon_features) {
-        return true;
-    }
-    rule.mode == RewriteMode::Simultaneous && can_overlap(&before, table, &grammar.phon_features)
+    can_overlap(
+        &before,
+        &after,
+        rule.mode == RewriteMode::Simultaneous,
+        table,
+        &grammar.phon_features,
+    )
 }
 
 fn merge_overlap(
@@ -108,13 +111,18 @@ fn merge_overlap(
     rule: &RewriteRuleDef,
     part: &RewriteSubruleDef,
 ) -> bool {
-    if rule.mode != RewriteMode::Simultaneous
-        || to_slots(grammar, table, &part.rhs.nodes).len() != 1
-    {
+    if rule.mode != RewriteMode::Simultaneous {
+        return false;
+    }
+    let after = to_slots(grammar, table, &part.rhs.nodes);
+    if after.len() != 1 {
         return false;
     }
     let before = to_slots(grammar, table, &rule.lhs.nodes);
-    can_overlap(&before, table, &grammar.phon_features)
+    if before.len() < 2 {
+        return false;
+    }
+    can_overlap(&before, &after, true, table, &grammar.phon_features)
 }
 
 fn set_bit(words: &mut [u64], id: u32) {
@@ -149,7 +157,6 @@ fn seg_feat_bits(def: &CharDef, feat: FlatIndex) -> u64 {
 
 fn to_slots(grammar: &Grammar, table: &CharDefTable, nodes: &[PatternNode]) -> Vec<Slot> {
     let words = table.len().div_ceil(64);
-    let type_flat = grammar.phon_features.type_flat();
     let mut slots = Vec::new();
     for node in nodes {
         match node {
@@ -167,34 +174,36 @@ fn to_slots(grammar: &Grammar, table: &CharDefTable, nodes: &[PatternNode]) -> V
             PatternNode::Context(ctx) => {
                 let mut members = vec![0u64; words];
                 if let Some(nc) = grammar.natural_classes.get(ctx.nat_class.0 as usize) {
-                    match &nc.kind {
-                        NaturalClassKind::Segments(ids) => {
-                            for &cd in ids {
-                                if (cd.0 as usize) < table.len()
-                                    && table.get(cd).kind() == CharDefKind::Segment
-                                {
-                                    set_bit(&mut members, cd.0);
-                                }
-                            }
+                    let cd_set = match &nc.kind {
+                        NaturalClassKind::Segments(_) => {
+                            crate::segment::nat_class_cd_set_with_constraints(table, nc, &[])
                         }
                         NaturalClassKind::Feature(constraints)
                         | NaturalClassKind::SharedFeatures {
                             pairs: constraints, ..
                         } => {
+                            // Alpha variables override the class's constraint on the same feature.
+                            let effective: Vec<_> = constraints
+                                .iter()
+                                .copied()
+                                .filter(|&(flat, _)| {
+                                    !ctx.vars.iter().any(|alpha| alpha.feature == flat)
+                                })
+                                .collect();
+                            crate::segment::nat_class_cd_set_with_constraints(table, nc, &effective)
+                        }
+                    };
+                    match cd_set {
+                        CdSet::Unrestricted => {
                             for (cd, def) in table.iter() {
-                                if def.kind() != CharDefKind::Segment {
-                                    continue;
+                                if def.kind() == CharDefKind::Segment {
+                                    set_bit(&mut members, cd.0);
                                 }
-                                let matches = constraints.iter().all(|&(flat, allowed)| {
-                                    if allowed.0 == 0 {
-                                        return true;
-                                    }
-                                    if flat == type_flat {
-                                        return TYPE_SEGMENT_BITS & allowed.0 != 0;
-                                    }
-                                    seg_feat_bits(def, flat) & allowed.0 != 0
-                                });
-                                if matches {
+                            }
+                        }
+                        CdSet::Members(bits) => {
+                            for (cd, def) in table.iter() {
+                                if def.kind() == CharDefKind::Segment && bits.contains(cd.0) {
                                     set_bit(&mut members, cd.0);
                                 }
                             }
@@ -256,23 +265,80 @@ fn slot_ok(
     true
 }
 
-/// Whether `slots` (len >= 2) can overlap itself for some shift `1 <= k < m` across independent alpha bindings.
-fn can_overlap(slots: &[Slot], table: &CharDefTable, phon_features: &PhonFeatureSystem) -> bool {
+fn shifts_for(slots: &[Slot]) -> Vec<usize> {
     let m = slots.len();
     if m < 2 {
-        return false;
+        return Vec::new();
     }
-    let shifts: Vec<usize> = (1..m)
+    (1..m)
         .filter(|&k| {
             (0..m - k).all(|i| bitset_intersects(&slots[i].members, &slots[i + k].members))
         })
-        .collect();
-    if shifts.is_empty() {
+        .collect()
+}
+
+fn eval_binding(
+    slots: &[Slot],
+    words: usize,
+    table: &CharDefTable,
+    vars: &[(VarId, FlatIndex)],
+    binding: &[u32],
+) -> Option<Vec<u64>> {
+    let mut tuple = vec![0u64; slots.len() * words];
+    for (si, slot) in slots.iter().enumerate() {
+        let base = si * words;
+        let mut non_empty = false;
+        for seg_id in iter_ones(&slot.members) {
+            if slot_ok(table.get(CharDefId(seg_id)), &slot.alphas, vars, binding) {
+                tuple[base + (seg_id as usize / 64)] |= 1u64 << (seg_id % 64);
+                non_empty = true;
+            }
+        }
+        if !non_empty {
+            return None;
+        }
+    }
+    Some(tuple)
+}
+
+fn tuple_overlaps(valid: &BTreeSet<Vec<u64>>, len: usize, words: usize, shifts: &[usize]) -> bool {
+    for &k in shifts {
+        for b1 in valid {
+            for b2 in valid {
+                let overlaps = (0..len - k).all(|i| {
+                    let s2 = &b2[i * words..(i + 1) * words];
+                    let s1 = &b1[(i + k) * words..(i + k + 1) * words];
+                    bitset_intersects(s2, s1)
+                });
+                if overlaps {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Whether `after` (or `before` when `simultaneous`) can overlap itself under a joint alpha binding across both sides.
+fn can_overlap(
+    before: &[Slot],
+    after: &[Slot],
+    simultaneous: bool,
+    table: &CharDefTable,
+    phon_features: &PhonFeatureSystem,
+) -> bool {
+    let after_shifts = shifts_for(after);
+    let before_shifts = if simultaneous {
+        shifts_for(before)
+    } else {
+        Vec::new()
+    };
+    if after_shifts.is_empty() && before_shifts.is_empty() {
         return false;
     }
 
     let mut vars: Vec<(VarId, FlatIndex)> = Vec::new();
-    for slot in slots {
+    for slot in before.iter().chain(after.iter()) {
         for alpha in &slot.alphas {
             if !vars.iter().any(|&(v, _)| v == alpha.var) {
                 vars.push((alpha.var, alpha.feature));
@@ -280,7 +346,10 @@ fn can_overlap(slots: &[Slot], table: &CharDefTable, phon_features: &PhonFeature
         }
     }
     if vars.is_empty() {
-        return true;
+        return before
+            .iter()
+            .chain(after.iter())
+            .all(|slot| slot.members.iter().any(|&word| word != 0));
     }
 
     let mut domains: Vec<Vec<u32>> = Vec::with_capacity(vars.len());
@@ -289,19 +358,17 @@ fn can_overlap(slots: &[Slot], table: &CharDefTable, phon_features: &PhonFeature
         if sym_count == 0 {
             return true;
         }
-        let mut candidates = 0u64;
-        for slot in slots {
+        let mut candidates = phon_features.mask(feat);
+        for slot in before.iter().chain(after.iter()) {
             for alpha in &slot.alphas {
-                if alpha.var != var {
+                if alpha.var != var || !alpha.plus {
                     continue;
                 }
-                if !alpha.plus {
-                    candidates |= phon_features.mask(feat);
-                } else {
-                    for seg_id in iter_ones(&slot.members) {
-                        candidates |= seg_feat_bits(table.get(CharDefId(seg_id)), alpha.feature);
-                    }
+                let mut allowed = 0u64;
+                for seg_id in iter_ones(&slot.members) {
+                    allowed |= seg_feat_bits(table.get(CharDefId(seg_id)), alpha.feature);
                 }
+                candidates &= allowed;
             }
         }
         let domain: Vec<u32> = (0..sym_count)
@@ -322,31 +389,24 @@ fn can_overlap(slots: &[Slot], table: &CharDefTable, phon_features: &PhonFeature
     }
 
     let words = table.len().div_ceil(64);
-    let mut valid: BTreeSet<Vec<u64>> = BTreeSet::new();
+    let mut valid_after: BTreeSet<Vec<u64>> = BTreeSet::new();
+    let mut valid_before: BTreeSet<Vec<u64>> = BTreeSet::new();
     let mut binding = vec![0u32; vars.len()];
     let mut combo = vec![0usize; vars.len()];
     loop {
         for (vi, &ci) in combo.iter().enumerate() {
             binding[vi] = domains[vi][ci];
         }
-        let mut tuple = vec![0u64; m * words];
-        let mut all_non_empty = true;
-        for (si, slot) in slots.iter().enumerate() {
-            let base = si * words;
-            let mut non_empty = false;
-            for seg_id in iter_ones(&slot.members) {
-                if slot_ok(table.get(CharDefId(seg_id)), &slot.alphas, &vars, &binding) {
-                    tuple[base + (seg_id as usize / 64)] |= 1u64 << (seg_id % 64);
-                    non_empty = true;
-                }
+        if let (Some(b_tuple), Some(a_tuple)) = (
+            eval_binding(before, words, table, &vars, &binding),
+            eval_binding(after, words, table, &vars, &binding),
+        ) {
+            if !after_shifts.is_empty() {
+                valid_after.insert(a_tuple);
             }
-            if !non_empty {
-                all_non_empty = false;
-                break;
+            if !before_shifts.is_empty() {
+                valid_before.insert(b_tuple);
             }
-        }
-        if all_non_empty {
-            valid.insert(tuple);
         }
         let mut pos = combo.len();
         let mut done = false;
@@ -366,21 +426,8 @@ fn can_overlap(slots: &[Slot], table: &CharDefTable, phon_features: &PhonFeature
         }
     }
 
-    for k in shifts {
-        for b1 in &valid {
-            for b2 in &valid {
-                let overlaps = (0..m - k).all(|i| {
-                    let s2 = &b2[i * words..(i + 1) * words];
-                    let s1 = &b1[(i + k) * words..(i + k + 1) * words];
-                    bitset_intersects(s2, s1)
-                });
-                if overlaps {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+    tuple_overlaps(&valid_after, after.len(), words, &after_shifts)
+        || tuple_overlaps(&valid_before, before.len(), words, &before_shifts)
 }
 
 /// The largest number of sounds `nodes` can stand for; boundaries are not sounds, and an unbounded repeat saturates.
@@ -412,7 +459,7 @@ pub fn unsupported_shape_ids() -> impl Iterator<Item = &'static str> {
     SHAPES.iter().map(|shape| shape.id)
 }
 
-/// One finding per matching subrule over active stratum rules; callers that report once per rule (such as `rule-diagnostics` / `compare_declined.py`) must deduplicate by `rule_id`.
+/// One finding per matching subrule over active stratum rules; callers that report once per rule shape (such as `rule-diagnostics`) must deduplicate by `(rule_id, shape)`.
 pub fn unsupported_rule_findings(grammar: &Grammar) -> Vec<UnsupportedRuleFinding> {
     let mut findings = Vec::new();
     let mut seen = BTreeSet::new();

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-/// Writes one 4-column TSV line (`rule`, `severity`, `shape`, `message`) per declined rule, deduplicated by `rule_id`, and an empty file when none apply.
+/// Writes one 4-column TSV line (`rule`, `severity`, `shape`, `message`) per declined `(rule_id, shape)`, and an empty file when none apply.
 pub(crate) fn run_rule_diagnostics(args: &[String]) -> Result<(), String> {
     let parsed = crate::cli_args::parse("rule-diagnostics", args)?;
     let [grammar_path, output_path] = parsed.positionals() else {
@@ -22,11 +22,11 @@ pub(crate) fn run_rule_diagnostics(args: &[String]) -> Result<(), String> {
 
 fn format_findings(
     out: &mut String,
-    seen: &mut BTreeSet<String>,
+    seen: &mut BTreeSet<(String, &'static str)>,
     findings: Vec<pg_grammar::unsupported_rules::UnsupportedRuleFinding>,
 ) {
     for finding in findings {
-        if !seen.insert(finding.rule_id.clone()) {
+        if !seen.insert((finding.rule_id.clone(), finding.shape)) {
             continue;
         }
         let rule_id = finding.rule_id.replace(['\t', '\r', '\n'], " ");
@@ -42,7 +42,7 @@ mod tests {
     use pg_snapshot::{ImportWarningCode, Warning};
 
     #[test]
-    fn deduplicates_by_rule_id_and_sanitizes_message_whitespace() {
+    fn deduplicates_by_rule_id_and_shape_and_sanitizes_message_whitespace() {
         let finding = |rule_id: &str, shape: &'static str, msg: &str| UnsupportedRuleFinding {
             rule_id: rule_id.to_string(),
             shape,
@@ -77,6 +77,38 @@ mod tests {
         assert_eq!(cols2[0], "pr Two ");
         assert_eq!(cols2[1], "warning");
         assert_eq!(cols2[2], "change-many-overlap");
+    }
+
+    #[test]
+    fn reports_all_distinct_shapes_for_one_rule() {
+        let finding = |rule_id: &str, shape: &'static str, msg: &str| UnsupportedRuleFinding {
+            rule_id: rule_id.to_string(),
+            shape,
+            warning: Warning::new(ImportWarningCode::UnsupportedSelfOverlappingMerge, msg),
+        };
+        let mut seen = BTreeSet::new();
+        let mut out = String::new();
+        format_findings(
+            &mut out,
+            &mut seen,
+            vec![
+                finding(
+                    "prMulti",
+                    "change-many-overlap",
+                    &format!("first {REQUEST_URL}"),
+                ),
+                finding("prMulti", "merge-overlap", &format!("second {REQUEST_URL}")),
+                finding("prMulti", "merge-overlap", &format!("dup {REQUEST_URL}")),
+            ],
+        );
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 2);
+        let cols1: Vec<&str> = lines[0].split('\t').collect();
+        let cols2: Vec<&str> = lines[1].split('\t').collect();
+        assert_eq!(cols1[0], "prMulti");
+        assert_eq!(cols1[2], "change-many-overlap");
+        assert_eq!(cols2[0], "prMulti");
+        assert_eq!(cols2[2], "merge-overlap");
     }
 
     #[test]

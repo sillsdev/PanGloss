@@ -448,24 +448,24 @@ fn change_many_overlap_natural_classes_and_alpha_variables() {
         1
     );
 
-    // [+cons][+cons] > [lab][alv]: disjoint output classes, iterative -> NOT flagged.
+    // `[+cons][+cons] > [+voice][-voice]`: disjoint output classes across all segments (every segment specifies `fVoice`).
     let disjoint = overlap_rule(
         "r2",
-        "Lab alv",
+        "Voice voiceless",
         "iterative",
         "",
         &[ctx("ncCons"), ctx("ncCons")].concat(),
-        &[&[ctx("ncLab"), ctx("ncAlv")].concat()],
+        &[&[ctx("ncVoice"), ctx("ncVoiceless")].concat()],
     );
     // Input overlaps itself, so iterative is NOT flagged, simultaneous IS flagged.
     assert!(overlap_fixture(features, segments, classes, &disjoint, "r2").is_empty());
     let disjoint_sim = overlap_rule(
         "r3",
-        "Lab alv sim",
+        "Voice voiceless sim",
         "simultaneous",
         "",
         &[ctx("ncCons"), ctx("ncCons")].concat(),
-        &[&[ctx("ncLab"), ctx("ncAlv")].concat()],
+        &[&[ctx("ncVoice"), ctx("ncVoiceless")].concat()],
     );
     assert_eq!(
         overlap_fixture(features, segments, classes, &disjoint_sim, "r3").len(),
@@ -506,10 +506,10 @@ fn change_many_overlap_natural_classes_and_alpha_variables() {
     );
     assert!(overlap_fixture(features, segments, classes, &missing_feat, "r5").is_empty());
 
-    // No alpha binding satisfies both `[+voice, αvoice]` and `[+voice, -αvoice]`.
-    let impossible_alpha = overlap_rule(
+    // Alpha overrides `fVoice` on `ncVoice`, so `[+voice, αvoice][+voice, -αvoice]` matches `(v+, v-)` and `(v-, v+)`, overlapping at shift k=1.
+    let override_alpha = overlap_rule(
         "r6",
-        "Impossible alpha",
+        "Override alpha",
         "iterative",
         vars,
         &[ctx("ncCons"), ctx("ncCons")].concat(),
@@ -519,7 +519,10 @@ fn change_many_overlap_natural_classes_and_alpha_variables() {
         ]
         .concat()],
     );
-    assert!(overlap_fixture(features, segments, classes, &impossible_alpha, "r6").is_empty());
+    assert_eq!(
+        overlap_fixture(features, segments, classes, &override_alpha, "r6").len(),
+        1
+    );
 
     // Distinct applications bind α independently: (v+, v-) overlaps (v-, v+) at shift k=1.
     let cross_alpha = overlap_rule(
@@ -538,6 +541,311 @@ fn change_many_overlap_natural_classes_and_alpha_variables() {
         overlap_fixture(features, segments, classes, &cross_alpha, "r7").len(),
         1
     );
+}
+
+#[test]
+fn alpha_override_and_joint_input_output_binding() {
+    let features = r#"
+<SymbolicFeature id="fVoi"><Name>voi</Name><Symbols><Symbol id="vP"><Name>+</Name></Symbol><Symbol id="vM"><Name>-</Name></Symbol></Symbols></SymbolicFeature>
+<SymbolicFeature id="fLab"><Name>lab</Name><Symbols><Symbol id="lP"><Name>+</Name></Symbol><Symbol id="lM"><Name>-</Name></Symbol></Symbols></SymbolicFeature>"#;
+    let segments = r#"
+<SegmentDefinition id="sp"><Representations><Representation>P</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vM"/><FeatureValue feature="fLab" symbolValues="lP"/></SegmentDefinition>
+<SegmentDefinition id="sb"><Representations><Representation>B</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vP"/><FeatureValue feature="fLab" symbolValues="lM"/></SegmentDefinition>
+<SegmentDefinition id="st"><Representations><Representation>T</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vM"/><FeatureValue feature="fLab" symbolValues="lM"/></SegmentDefinition>
+<SegmentDefinition id="sd"><Representations><Representation>D</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vP"/><FeatureValue feature="fLab" symbolValues="lP"/></SegmentDefinition>"#;
+    let classes = r#"
+<SegmentNaturalClass id="ncLabP"><Name>labP</Name><Segment segment="sp"/></SegmentNaturalClass>
+<SegmentNaturalClass id="ncPT"><Name>pt</Name><Segment segment="sp"/><Segment segment="st"/></SegmentNaturalClass>
+<SegmentNaturalClass id="ncPB"><Name>pb</Name><Segment segment="sp"/><Segment segment="sb"/></SegmentNaturalClass>"#;
+    let ctx = |nc: &str| format!("<SimpleContext naturalClass=\"{nc}\"/>");
+    let ctx_alpha = |nc: &str, var: &str, pol: &str| {
+        format!("<SimpleContext naturalClass=\"{nc}\"><AlphaVariables><AlphaVariable variableFeature=\"{var}\" polarity=\"{pol}\"/></AlphaVariables></SimpleContext>")
+    };
+    let vf = r#"<VariableFeature id="vV" name="A" phonologicalFeature="fVoi"/>
+<VariableFeature id="vL" name="B" phonologicalFeature="fLab"/>"#;
+
+    // `ncPT` shares `-voi`; alpha on `fVoi` overrides it so `sb` and `sd` also match, giving overlap.
+    let override_listed = overlap_rule(
+        "r1",
+        "Override listed",
+        "iterative",
+        vf,
+        &[ctx("ncPB"), ctx("ncPB")].concat(),
+        &[&[
+            ctx_alpha("ncPT", "vV", "plus"),
+            ctx_alpha("ncPT", "vV", "minus"),
+        ]
+        .concat()],
+    );
+    assert_eq!(
+        overlap_fixture(features, segments, classes, &override_listed, "r1").len(),
+        1
+    );
+
+    // Input keeps `fLab=+` when `α` overrides `fVoi` on `ncLabP`, pinning `α=-` so output `{sp,sd} {sb,st}` cannot overlap.
+    let pinned_classes = r#"
+<SegmentNaturalClass id="ncLabOnly"><Name>labOnly</Name><Segment segment="sp"/></SegmentNaturalClass>
+<SegmentNaturalClass id="ncPair"><Name>pair</Name><Segment segment="sp"/><Segment segment="sb"/></SegmentNaturalClass>"#;
+    let pinned_segs = r#"
+<SegmentDefinition id="sp"><Representations><Representation>P</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vM"/><FeatureValue feature="fLab" symbolValues="lP"/></SegmentDefinition>
+<SegmentDefinition id="sb"><Representations><Representation>B</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vP"/><FeatureValue feature="fLab" symbolValues="lM"/></SegmentDefinition>"#;
+    let joint_change = overlap_rule(
+        "r2",
+        "Joint change",
+        "iterative",
+        vf,
+        &[ctx_alpha("ncLabOnly", "vV", "plus"), ctx("ncPair")].concat(),
+        &[&[
+            ctx_alpha("ncPair", "vV", "plus"),
+            ctx_alpha("ncPair", "vV", "minus"),
+        ]
+        .concat()],
+    );
+    assert!(overlap_fixture(features, pinned_segs, pinned_classes, &joint_change, "r2").is_empty());
+
+    // Output alpha pins `α=-` so simultaneous merge input `[ncPair, αvoi][ncPair, -αvoi]` is forced to `(sp, sb)` and cannot overlap.
+    let joint_merge = overlap_rule(
+        "r3",
+        "Joint merge",
+        "simultaneous",
+        vf,
+        &[
+            ctx_alpha("ncPair", "vV", "plus"),
+            ctx_alpha("ncPair", "vV", "minus"),
+        ]
+        .concat(),
+        &[&ctx_alpha("ncLabOnly", "vV", "plus")],
+    );
+    assert!(overlap_fixture(features, pinned_segs, pinned_classes, &joint_merge, "r3").is_empty());
+}
+
+#[test]
+fn listed_natural_classes_with_features_use_shared_features() {
+    let features = r#"
+<SymbolicFeature id="fVoi"><Name>voi</Name><Symbols><Symbol id="vP"><Name>+</Name></Symbol><Symbol id="vM"><Name>-</Name></Symbol></Symbols></SymbolicFeature>
+<SymbolicFeature id="fPlace"><Name>place</Name><Symbols><Symbol id="lab"><Name>L</Name></Symbol><Symbol id="cor"><Name>C</Name></Symbol></Symbols></SymbolicFeature>"#;
+    let segments = r#"
+<SegmentDefinition id="a"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="b"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="sp"><Representations><Representation>P</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vM"/><FeatureValue feature="fPlace" symbolValues="lab"/></SegmentDefinition>
+<SegmentDefinition id="sb"><Representations><Representation>B</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vP"/><FeatureValue feature="fPlace" symbolValues="lab"/></SegmentDefinition>
+<SegmentDefinition id="st"><Representations><Representation>T</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vM"/><FeatureValue feature="fPlace" symbolValues="cor"/></SegmentDefinition>
+<SegmentDefinition id="sd"><Representations><Representation>D</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vP"/><FeatureValue feature="fPlace" symbolValues="cor"/></SegmentDefinition>"#;
+    let classes = r#"
+<SegmentNaturalClass id="ncPD"><Name>pd</Name><Segment segment="sp"/><Segment segment="sd"/></SegmentNaturalClass>
+<SegmentNaturalClass id="ncT"><Name>t</Name><Segment segment="st"/></SegmentNaturalClass>
+<SegmentNaturalClass id="ncLab"><Name>lab</Name><Segment segment="sp"/><Segment segment="sb"/></SegmentNaturalClass>"#;
+    let ctx = |nc: &str| format!("<SimpleContext naturalClass=\"{nc}\"/>");
+    let ab = [seg_node("a"), seg_node("b")].concat();
+
+    // Shared features of {sp (-voi, lab), sd (+voi, cor)} are empty, so `ncPD` matches `st` too.
+    let change = overlap_rule(
+        "r1",
+        "PD T",
+        "iterative",
+        "",
+        &ab,
+        &[&[ctx("ncPD"), ctx("ncT")].concat()],
+    );
+    let found = overlap_fixture(features, segments, classes, &change, "r1");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].shape, "change-many-overlap");
+
+    let merge = overlap_rule(
+        "r2",
+        "Merge PD T",
+        "simultaneous",
+        "",
+        &[ctx("ncPD"), ctx("ncT")].concat(),
+        &[&seg_node("sd")],
+    );
+    let found = overlap_fixture(features, segments, classes, &merge, "r2");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].shape, "merge-overlap");
+
+    // Defaulted lanes match any `SharedFeatures` constraint, so featureless `a` and `b` match both `ncLab` and `ncT`.
+    let featureless_overlap_merge = overlap_rule(
+        "r3",
+        "Merge Lab T with featureless",
+        "simultaneous",
+        "",
+        &[ctx("ncLab"), ctx("ncT")].concat(),
+        &[&seg_node("sd")],
+    );
+    let found = overlap_fixture(
+        features,
+        segments,
+        classes,
+        &featureless_overlap_merge,
+        "r3",
+    );
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].shape, "merge-overlap");
+
+    // When every segment specifies `fPlace`, `ncLab` (`place=L`) and `ncT` (`voi=-, place=C`) are disjoint.
+    let all_featured_segs = r#"
+<SegmentDefinition id="sp"><Representations><Representation>P</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vM"/><FeatureValue feature="fPlace" symbolValues="lab"/></SegmentDefinition>
+<SegmentDefinition id="sb"><Representations><Representation>B</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vP"/><FeatureValue feature="fPlace" symbolValues="lab"/></SegmentDefinition>
+<SegmentDefinition id="st"><Representations><Representation>T</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vM"/><FeatureValue feature="fPlace" symbolValues="cor"/></SegmentDefinition>
+<SegmentDefinition id="sd"><Representations><Representation>D</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vP"/><FeatureValue feature="fPlace" symbolValues="cor"/></SegmentDefinition>"#;
+    assert!(overlap_fixture(
+        features,
+        all_featured_segs,
+        classes,
+        &featureless_overlap_merge,
+        "r3",
+    )
+    .is_empty());
+
+    // A single featureless sound matches a `SharedFeatures` class while a specified non-matching sound does not.
+    let one_featureless_segs = r#"
+<SegmentDefinition id="a"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="sp"><Representations><Representation>P</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vM"/><FeatureValue feature="fPlace" symbolValues="lab"/></SegmentDefinition>
+<SegmentDefinition id="sb"><Representations><Representation>B</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vP"/><FeatureValue feature="fPlace" symbolValues="lab"/></SegmentDefinition>
+<SegmentDefinition id="st"><Representations><Representation>T</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vM"/><FeatureValue feature="fPlace" symbolValues="cor"/></SegmentDefinition>
+<SegmentDefinition id="sd"><Representations><Representation>D</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vP"/><FeatureValue feature="fPlace" symbolValues="cor"/></SegmentDefinition>"#;
+    let featureless_matches_shared = overlap_rule(
+        "r5",
+        "Featureless matches SharedFeatures",
+        "simultaneous",
+        "",
+        &[ctx("ncLab"), seg_node("a")].concat(),
+        &[&seg_node("sd")],
+    );
+    assert_eq!(
+        overlap_fixture(
+            features,
+            one_featureless_segs,
+            classes,
+            &featureless_matches_shared,
+            "r5",
+        )
+        .len(),
+        1
+    );
+    let specified_nonmatch = overlap_rule(
+        "r6",
+        "Specified non-matching",
+        "simultaneous",
+        "",
+        &[ctx("ncLab"), seg_node("st")].concat(),
+        &[&seg_node("sd")],
+    );
+    assert!(overlap_fixture(
+        features,
+        one_featureless_segs,
+        classes,
+        &specified_nonmatch,
+        "r6",
+    )
+    .is_empty());
+
+    // With an active feature system, featureless segments share empty features and still overlap.
+    let featureless_segs = basic_segments();
+    let featureless_classes = r#"
+<SegmentNaturalClass id="ncAE"><Name>ae</Name><Segment segment="a"/><Segment segment="e"/></SegmentNaturalClass>
+<SegmentNaturalClass id="ncBP"><Name>bp</Name><Segment segment="b"/><Segment segment="p"/></SegmentNaturalClass>"#;
+    let one_feat = r#"<SymbolicFeature id="fVoi"><Name>voi</Name><Symbols><Symbol id="vP"><Name>+</Name></Symbol></Symbols></SymbolicFeature>"#;
+    let featureless_change = overlap_rule(
+        "r4",
+        "Featureless with system",
+        "iterative",
+        "",
+        &ab,
+        &[&[ctx("ncAE"), ctx("ncBP")].concat()],
+    );
+    assert_eq!(
+        overlap_fixture(
+            one_feat,
+            &featureless_segs,
+            featureless_classes,
+            &featureless_change,
+            "r4"
+        )
+        .len(),
+        1
+    );
+
+    // An inactive feature is not loaded, so listed classes match only their listed members.
+    let inactive_feat = one_feat.replace(r#"id="fVoi""#, r#"id="fVoi" isActive="no""#);
+    assert!(overlap_fixture(
+        &inactive_feat,
+        &featureless_segs,
+        featureless_classes,
+        &featureless_change,
+        "r4",
+    )
+    .is_empty());
+}
+
+#[test]
+fn listed_natural_classes_without_features_match_only_members() {
+    let segs = basic_segments();
+    let classes = r#"
+<SegmentNaturalClass id="ncAE"><Name>ae</Name><Segment segment="a"/><Segment segment="e"/></SegmentNaturalClass>
+<SegmentNaturalClass id="ncEI"><Name>ei</Name><Segment segment="e"/><Segment segment="i"/></SegmentNaturalClass>
+<SegmentNaturalClass id="ncBP"><Name>bp</Name><Segment segment="b"/><Segment segment="p"/></SegmentNaturalClass>"#;
+    let ctx = |nc: &str| format!("<SimpleContext naturalClass=\"{nc}\"/>");
+    let ab = [seg_node("a"), seg_node("b")].concat();
+
+    let disjoint_change = overlap_rule(
+        "r1",
+        "Disjoint",
+        "iterative",
+        "",
+        &ab,
+        &[&[ctx("ncAE"), ctx("ncBP")].concat()],
+    );
+    assert!(overlap_fixture("", &segs, classes, &disjoint_change, "r1").is_empty());
+
+    let shared_change = overlap_rule(
+        "r2",
+        "Shared e",
+        "iterative",
+        "",
+        &ab,
+        &[&[ctx("ncAE"), ctx("ncEI")].concat()],
+    );
+    assert_eq!(
+        overlap_fixture("", &segs, classes, &shared_change, "r2").len(),
+        1
+    );
+
+    let disjoint_merge = overlap_rule(
+        "r3",
+        "Disjoint merge",
+        "simultaneous",
+        "",
+        &[ctx("ncAE"), ctx("ncBP")].concat(),
+        &[&seg_node("d")],
+    );
+    assert!(overlap_fixture("", &segs, classes, &disjoint_merge, "r3").is_empty());
+
+    let shared_merge = overlap_rule(
+        "r4",
+        "Shared merge",
+        "simultaneous",
+        "",
+        &[ctx("ncAE"), ctx("ncEI")].concat(),
+        &[&seg_node("d")],
+    );
+    assert_eq!(
+        overlap_fixture("", &segs, classes, &shared_merge, "r4").len(),
+        1
+    );
+
+    // Without alpha variables, an empty slot on either side still cannot match any rule application.
+    let empty_class =
+        r#"<SegmentNaturalClass id="ncEmpty"><Name>empty</Name></SegmentNaturalClass>"#;
+    let empty_input = overlap_rule(
+        "r5",
+        "Empty input slot",
+        "iterative",
+        "",
+        &[ctx("ncEmpty"), seg_node("a")].concat(),
+        &[&[seg_node("d"), seg_node("d")].concat()],
+    );
+    assert!(overlap_fixture("", &segs, empty_class, &empty_input, "r5").is_empty());
 }
 
 #[test]
@@ -602,4 +910,99 @@ fn merge_overlap_reads_natural_classes() {
     assert_eq!(shapes([ctx("ncVowel"), ctx("ncVowel")].concat()), 1);
     assert_eq!(shapes([ctx("ncVowel"), seg_node("i")].concat()), 1);
     assert_eq!(shapes([ctx("ncVowel"), ctx("ncStop")].concat()), 0);
+}
+
+#[test]
+fn merge_overlap_covers_alpha_boundary_class_output_and_subrules() {
+    let features = r#"
+<SymbolicFeature id="fVoi"><Name>voi</Name><Symbols><Symbol id="vP"><Name>+</Name></Symbol><Symbol id="vM"><Name>-</Name></Symbol></Symbols></SymbolicFeature>"#;
+    let segs = r#"
+<SegmentDefinition id="a"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="b"><Representations><Representation>b</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vP"/></SegmentDefinition>
+<SegmentDefinition id="p"><Representations><Representation>p</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vM"/></SegmentDefinition>
+<SegmentDefinition id="d"><Representations><Representation>d</Representation></Representations><FeatureValue feature="fVoi" symbolValues="vP"/></SegmentDefinition>"#;
+    let classes = r#"
+<SegmentNaturalClass id="ncStop"><Name>Stop</Name><Segment segment="b"/><Segment segment="p"/></SegmentNaturalClass>"#;
+    let ctx = |nc: &str| format!("<SimpleContext naturalClass=\"{nc}\"/>");
+    let ctx_alpha = |nc: &str, var: &str, pol: &str| {
+        format!("<SimpleContext naturalClass=\"{nc}\"><AlphaVariables><AlphaVariable variableFeature=\"{var}\" polarity=\"{pol}\"/></AlphaVariables></SimpleContext>")
+    };
+    let vf = r#"<VariableFeature id="vV" name="A" phonologicalFeature="fVoi"/>"#;
+
+    // Alpha variable in input: (v+, v-) overlaps (v-, v+) at shift k=1.
+    let alpha_merge = overlap_rule(
+        "r1",
+        "Alpha merge",
+        "simultaneous",
+        vf,
+        &[
+            ctx_alpha("ncStop", "vV", "plus"),
+            ctx_alpha("ncStop", "vV", "minus"),
+        ]
+        .concat(),
+        &[&seg_node("d")],
+    );
+    let found = overlap_fixture(features, segs, classes, &alpha_merge, "r1");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].shape, "merge-overlap");
+
+    // Boundary markers do not count as sounds in either input or output.
+    let bdry_in_out = overlap_rule(
+        "r2",
+        "Boundary merge",
+        "simultaneous",
+        "",
+        &[&seg_node("a"), PLUS, &seg_node("a")].concat(),
+        &[&[PLUS, &seg_node("d")].concat()],
+    );
+    let found = overlap_fixture("", &basic_segments(), "", &bdry_in_out, "r2");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].shape, "merge-overlap");
+
+    let one_sound_with_bdry = overlap_rule(
+        "r3",
+        "Single sound boundary",
+        "simultaneous",
+        "",
+        &[&seg_node("a"), PLUS].concat(),
+        &[&seg_node("d")],
+    );
+    assert!(overlap_fixture("", &basic_segments(), "", &one_sound_with_bdry, "r3").is_empty());
+
+    // Natural class as single-sound output.
+    let class_out = overlap_rule(
+        "r4",
+        "Class output",
+        "simultaneous",
+        "",
+        &[seg_node("a"), seg_node("a")].concat(),
+        &[&ctx("ncStop")],
+    );
+    let found = overlap_fixture("", &basic_segments(), classes, &class_out, "r4");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].shape, "merge-overlap");
+
+    // Multiple subrules produce distinct shapes and name each subrule.
+    let multi = overlap_rule(
+        "r5",
+        "Multi merge",
+        "simultaneous",
+        "",
+        &[seg_node("a"), seg_node("a")].concat(),
+        &[&[seg_node("d"), seg_node("b")].concat(), &seg_node("d")],
+    );
+    let found = overlap_fixture("", &basic_segments(), "", &multi, "r5");
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].shape, "change-many-overlap");
+    assert!(
+        found[0].warning.message.contains("subrule 1 of 2"),
+        "{}",
+        found[0].warning.message
+    );
+    assert_eq!(found[1].shape, "merge-overlap");
+    assert!(
+        found[1].warning.message.contains("subrule 2 of 2"),
+        "{}",
+        found[1].warning.message
+    );
 }
