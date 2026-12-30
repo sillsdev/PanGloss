@@ -254,15 +254,13 @@ fn single_grammar_and_session_builders_return_structured_errors() {
         Some(4095 * 1024 * 1024)
     );
     let cap_err = word_mem_cap_bytes_with_max(4096, u32::MAX as usize)
-        .err()
-        .expect("4096 MiB must overflow a 32-bit address space");
+        .expect_err("4096 MiB must overflow a 32-bit address space");
     assert_eq!(cap_err.code, "bad_request");
     assert!(cap_err
         .message
         .contains("word memory cap exceeds address space"));
     let max_err = word_mem_cap_bytes_with_max(u32::MAX, u32::MAX as usize)
-        .err()
-        .expect("u32::MAX MiB must overflow a 32-bit address space");
+        .expect_err("u32::MAX MiB must overflow a 32-bit address space");
     assert_eq!(max_err.code, "bad_request");
     assert!(max_err
         .message
