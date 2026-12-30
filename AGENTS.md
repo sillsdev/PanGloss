@@ -38,7 +38,7 @@ PanGloss is a Rust reimplementation of HermitCrab, the morphological parser in `
 
 ## Velocity
 
-- **Before handoff:** Run per-crate `cargo clippy -p <crate> --all-targets -- -D warnings` (catches test-target lints in ~20s before full-workspace `pg.ps1 -Mode check`).
+- **Before handoff:** Run `pwsh -NoProfile -File rust/tools/pg.ps1 -Mode check -Package <crate>` to catch test-target lints before a full-workspace check.
 - **Train PRs on hot files:** Combine small sibling edits to the same hot file (`grammar_runtime.rs`, `cost_table.rs`, `ops/suggest.rs`) into one train PR rather than parallel PRs that force rebase churn.
 - **Urgent fetches:** Use `stile run --class urgent` for zero-CPU `git fetch` so fetches do not queue behind heavy builds.
 
