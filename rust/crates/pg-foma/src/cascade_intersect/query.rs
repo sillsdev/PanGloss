@@ -18,6 +18,7 @@ use pg_cascade::PhonologyLayer;
 use pg_cascade::{MarkSpec, Tag};
 use pg_grammar::model::{Grammar, MorphRuleDef, PhonRuleDef};
 use pg_snapshot::FwClass;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::head_class::HeadClasses;
 
@@ -396,6 +397,257 @@ fn root_marks(g: &Grammar, id: &str) -> (Vec<u32>, Vec<u32>) {
     (out, rules)
 }
 
+/// Pre-indexed lookup tables for repeated `root` resolution within one query spec.
+struct RootIndex<'a> {
+    entries_by_key: FxHashMap<&'a str, Vec<u32>>,
+    stem_msas_by_owner: FxHashMap<&'a str, Vec<&'a str>>,
+    sense_msas_by_entry: FxHashMap<&'a str, Vec<&'a str>>,
+    stem_entries_by_msa: FxHashMap<&'a str, Vec<u32>>,
+    rules_by_owner: FxHashMap<&'a str, Vec<u32>>,
+    stem_rules_by_msa: FxHashMap<&'a str, Vec<u32>>,
+}
+
+impl<'a> RootIndex<'a> {
+    fn build(g: &'a Grammar) -> Self {
+        let mut entries_by_key: FxHashMap<&'a str, Vec<u32>> = FxHashMap::default();
+        let mut stem_entries_by_msa: FxHashMap<&'a str, Vec<u32>> = FxHashMap::default();
+        for (i, e) in g.entries.iter().enumerate() {
+            let ei = i as u32;
+            entries_by_key.entry(entry_key(e)).or_default().push(ei);
+            let m = e.morpheme.0;
+            if is_stem(g, m) {
+                if let Some(msa) = g.morphemes[m as usize].source_msa_guid.as_deref() {
+                    stem_entries_by_msa.entry(msa).or_default().push(ei);
+                }
+            }
+        }
+        let mut stem_msas_by_owner: FxHashMap<&'a str, Vec<&'a str>> = FxHashMap::default();
+        for (m, info) in g.morphemes.iter().enumerate() {
+            let m = m as u32;
+            if is_stem(g, m) && !is_variant_copy(g, m) {
+                if let (Some(owner), Some(msa)) =
+                    (info.owner.as_ref(), info.source_msa_guid.as_deref())
+                {
+                    stem_msas_by_owner
+                        .entry(owner.entry_guid.as_str())
+                        .or_default()
+                        .push(msa);
+                }
+            }
+        }
+        let mut sense_msas_by_entry: FxHashMap<&'a str, Vec<&'a str>> = FxHashMap::default();
+        for (entry, msa) in g.sense_msas.values() {
+            let slot = sense_msas_by_entry.entry(entry.as_str()).or_default();
+            slot.push(msa.as_str());
+            slot.push(g.representative_msa(msa.as_str()));
+        }
+        let mut rules_by_owner: FxHashMap<&'a str, Vec<u32>> = FxHashMap::default();
+        let mut stem_rules_by_msa: FxHashMap<&'a str, Vec<u32>> = FxHashMap::default();
+        for (i, r) in g.mrules.iter().enumerate() {
+            let Some(m) = r.morpheme() else { continue };
+            let ri = i as u32;
+            let info = &g.morphemes[m.0 as usize];
+            if let Some(owner) = info.owner.as_ref() {
+                rules_by_owner
+                    .entry(owner.entry_guid.as_str())
+                    .or_default()
+                    .push(ri);
+            }
+            if is_stem(g, m.0) {
+                if let Some(msa) = info.source_msa_guid.as_deref() {
+                    stem_rules_by_msa.entry(msa).or_default().push(ri);
+                }
+            }
+        }
+        Self {
+            entries_by_key,
+            stem_msas_by_owner,
+            sense_msas_by_entry,
+            stem_entries_by_msa,
+            rules_by_owner,
+            stem_rules_by_msa,
+        }
+    }
+
+    fn marks(&self, g: &'a Grammar, id: &str) -> (Vec<u32>, Vec<u32>) {
+        let mut out: Vec<u32> = self.entries_by_key.get(id).cloned().unwrap_or_default();
+        let direct_len = out.len();
+        let mut msas: Vec<&'a str> = Vec::new();
+        for &i in &out {
+            let m = g.entries[i as usize].morpheme.0;
+            if is_stem(g, m) && !is_variant_copy(g, m) {
+                if let Some(msa) = g.morphemes[m as usize].source_msa_guid.as_deref() {
+                    msas.push(msa);
+                }
+            }
+        }
+        if let Some(owned) = self.stem_msas_by_owner.get(id) {
+            msas.extend(owned.iter().copied());
+        }
+        if let Some(senses) = self.sense_msas_by_entry.get(id) {
+            msas.extend(senses.iter().copied());
+        }
+        msas.sort_unstable();
+        msas.dedup();
+        if !msas.is_empty() {
+            let direct_set: Option<FxHashSet<u32>> =
+                (direct_len > 8).then(|| out[..direct_len].iter().copied().collect());
+            let mut copies: Vec<u32> = Vec::new();
+            for &msa in &msas {
+                if let Some(es) = self.stem_entries_by_msa.get(msa) {
+                    for &ei in es {
+                        let seen = match &direct_set {
+                            Some(set) => set.contains(&ei),
+                            None => out[..direct_len].contains(&ei),
+                        };
+                        if !seen {
+                            copies.push(ei);
+                        }
+                    }
+                }
+            }
+            copies.sort_unstable();
+            copies.dedup();
+            out.extend(copies);
+        }
+        let mut rules: Vec<u32> = self.rules_by_owner.get(id).cloned().unwrap_or_default();
+        for &msa in &msas {
+            if let Some(rs) = self.stem_rules_by_msa.get(msa) {
+                rules.extend(rs.iter().copied());
+            }
+        }
+        rules.sort_unstable();
+        rules.dedup();
+        (out, rules)
+    }
+}
+
+/// Pre-indexed lookup tables for repeated `affix` resolution within one query spec.
+struct AffixIndex<'a> {
+    by_rep_msa: FxHashMap<&'a str, Vec<u32>>,
+    by_infl_type: FxHashMap<&'a str, Vec<u32>>,
+    by_xml_key: FxHashMap<&'a str, Vec<u32>>,
+    entries_by_morpheme: FxHashMap<u32, Vec<u32>>,
+    rules_by_morpheme: FxHashMap<u32, Vec<u32>>,
+}
+
+impl<'a> AffixIndex<'a> {
+    fn build(g: &'a Grammar) -> Self {
+        let mut rules_by_morpheme: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+        for (i, r) in g.mrules.iter().enumerate() {
+            if let Some(m) = r.morpheme() {
+                rules_by_morpheme.entry(m.0).or_default().push(i as u32);
+            }
+        }
+        let mut entries_by_morpheme: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+        for (i, e) in g.entries.iter().enumerate() {
+            entries_by_morpheme
+                .entry(e.morpheme.0)
+                .or_default()
+                .push(i as u32);
+        }
+        let mut by_rep_msa: FxHashMap<&'a str, Vec<u32>> = FxHashMap::default();
+        let mut by_infl_type: FxHashMap<&'a str, Vec<u32>> = FxHashMap::default();
+        let mut by_xml_key: FxHashMap<&'a str, Vec<u32>> = FxHashMap::default();
+        for (m, info) in g.morphemes.iter().enumerate() {
+            let m = m as u32;
+            if !is_stem(g, m) {
+                if let Some(s) = info.source_msa_guid.as_deref() {
+                    by_rep_msa
+                        .entry(g.representative_msa(s))
+                        .or_default()
+                        .push(m);
+                }
+            }
+            if let Some(t) = info.source_infl_type_guid.as_deref() {
+                by_infl_type.entry(t).or_default().push(m);
+            }
+            if !has_source_guid(g, m) && rules_by_morpheme.contains_key(&m) {
+                by_xml_key.entry(info.xml_key.as_str()).or_default().push(m);
+            }
+        }
+        Self {
+            by_rep_msa,
+            by_infl_type,
+            by_xml_key,
+            entries_by_morpheme,
+            rules_by_morpheme,
+        }
+    }
+
+    fn marks(&self, g: &'a Grammar, id: &str) -> (Vec<u32>, Vec<u32>) {
+        let rep = g.representative_msa(id);
+        let mut ms: Vec<u32> = Vec::new();
+        if let Some(v) = self.by_rep_msa.get(rep) {
+            ms.extend(v.iter().copied());
+        }
+        if let Some(v) = self.by_infl_type.get(id) {
+            ms.extend(v.iter().copied());
+        }
+        if let Some(v) = self.by_xml_key.get(id) {
+            ms.extend(v.iter().copied());
+        }
+        ms.sort_unstable();
+        ms.dedup();
+        let mut entries: Vec<u32> = Vec::new();
+        let mut rules: Vec<u32> = Vec::new();
+        for m in ms {
+            if let Some(rs) = self.rules_by_morpheme.get(&m) {
+                rules.extend(rs.iter().copied());
+            }
+            if let Some(es) = self.entries_by_morpheme.get(&m) {
+                entries.extend(es.iter().copied());
+            }
+        }
+        rules.sort_unstable();
+        rules.dedup();
+        entries.sort_unstable();
+        entries.dedup();
+        (entries, rules)
+    }
+}
+
+/// Pre-indexed lookup tables for repeated supplied-root checks within one query spec.
+struct SuppliedIndex<'a> {
+    by_id: FxHashMap<&'a str, &'a SuppliedQueryEntry>,
+    overrides_by_official: FxHashMap<String, Vec<Tag>>,
+}
+
+impl<'a> SuppliedIndex<'a> {
+    fn build(supplied: &'a [SuppliedQueryEntry]) -> Self {
+        let mut by_id: FxHashMap<&'a str, &'a SuppliedQueryEntry> = FxHashMap::default();
+        let mut overrides_by_official: FxHashMap<String, Vec<Tag>> = FxHashMap::default();
+        for entry in supplied {
+            by_id.entry(entry.id.as_str()).or_insert(entry);
+            if let SuppliedQueryState::Active {
+                tag,
+                overrides_official_id: Some(off),
+                ..
+            } = &entry.state
+            {
+                overrides_by_official
+                    .entry(off.to_ascii_lowercase())
+                    .or_default()
+                    .push(*tag);
+            }
+        }
+        Self {
+            by_id,
+            overrides_by_official,
+        }
+    }
+
+    fn override_tags(&self, official_id: &str, fault: ResolveFault) -> Vec<Tag> {
+        if fault == ResolveFault::DropOverrideTag || self.overrides_by_official.is_empty() {
+            return Vec::new();
+        }
+        self.overrides_by_official
+            .get(&official_id.to_ascii_lowercase())
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
 /// Morphemes an affix id names: by MSA GUID, by inflection-type GUID, or by authored key.
 fn affix_morphemes(g: &Grammar, id: &str) -> Vec<u32> {
     let rep = g.representative_msa(id);
@@ -764,12 +1016,21 @@ fn resolve_inner(
     let mut members = Vec::new();
     let mut expands = Expands::default();
     let mut roots_marked: Vec<u32> = Vec::new();
+    let mut roots_seen: FxHashSet<u32> = FxHashSet::default();
     let mut supplied_roots_marked: Vec<Tag> = Vec::new();
+    let mut supplied_roots_seen: FxHashSet<Tag> = FxHashSet::default();
     let mut rules_marked: Vec<u32> = Vec::new();
+    let mut rules_seen: FxHashSet<u32> = FxHashSet::default();
     let mut phon_marked: Vec<u32> = Vec::new();
+    let mut phon_seen: FxHashSet<u32> = FxHashSet::default();
     // set when an absent compound rule displaces or is displaced by the synthesised defaults
     let mut defaults_marked = false;
     let active_supplied = has_active_supplied(supplied);
+    let bulk_roots = spec.objects.iter().filter(|o| o.kind == KIND_ROOT).count() > 1;
+    let bulk_affixes = spec.objects.iter().filter(|o| o.kind == KIND_AFFIX).count() > 1;
+    let root_index: std::cell::OnceCell<RootIndex<'_>> = std::cell::OnceCell::new();
+    let affix_index: std::cell::OnceCell<AffixIndex<'_>> = std::cell::OnceCell::new();
+    let supplied_index: std::cell::OnceCell<SuppliedIndex<'_>> = std::cell::OnceCell::new();
     for object in &spec.objects {
         let kind = object.kind.as_str();
         let id = object.id.as_deref();
@@ -813,15 +1074,41 @@ fn resolve_inner(
                 }
             }
             (KIND_ROOT, Some(id)) => {
-                if let Some(sup) = supplied.iter().find(|e| e.id == id) {
+                let sup = if bulk_roots && !supplied.is_empty() {
+                    supplied_index
+                        .get_or_init(|| SuppliedIndex::build(supplied))
+                        .by_id
+                        .get(id)
+                        .copied()
+                } else {
+                    supplied.iter().find(|e| e.id == id)
+                };
+                let marks_for = |target_id: &str| {
+                    if bulk_roots {
+                        root_index
+                            .get_or_init(|| RootIndex::build(g))
+                            .marks(g, target_id)
+                    } else {
+                        root_marks(g, target_id)
+                    }
+                };
+                let overrides_for = |official_id: &str| {
+                    if bulk_roots && !supplied.is_empty() {
+                        supplied_index
+                            .get_or_init(|| SuppliedIndex::build(supplied))
+                            .override_tags(official_id, fault)
+                    } else {
+                        supplied_override_tags(supplied, official_id, fault)
+                    }
+                };
+                if let Some(sup) = sup {
                     match &sup.state {
                         SuppliedQueryState::Active { tag, .. } => {
                             supplied_tags.push(*tag);
                         }
                         SuppliedQueryState::Superseded { official_entry_id } => {
-                            (entries, rules) = root_marks(g, official_entry_id);
-                            supplied_tags =
-                                supplied_override_tags(supplied, official_entry_id, fault);
+                            (entries, rules) = marks_for(official_entry_id);
+                            supplied_tags = overrides_for(official_entry_id);
                         }
                         SuppliedQueryState::Inactive => {
                             members.push(report(object, MemberStatus::Absent, None, 0));
@@ -829,20 +1116,26 @@ fn resolve_inner(
                         }
                     }
                 } else {
-                    (entries, rules) = root_marks(g, id);
-                    supplied_tags = supplied_override_tags(supplied, id, fault);
+                    (entries, rules) = marks_for(id);
+                    supplied_tags = overrides_for(id);
                 }
             }
             (KIND_AFFIX, Some(id)) => {
-                let ms = affix_morphemes(g, id);
-                for (i, r) in g.mrules.iter().enumerate() {
-                    if r.morpheme().is_some_and(|m| ms.contains(&m.0)) {
-                        rules.push(i as u32);
+                if bulk_affixes {
+                    (entries, rules) = affix_index
+                        .get_or_init(|| AffixIndex::build(g))
+                        .marks(g, id);
+                } else {
+                    let ms = affix_morphemes(g, id);
+                    for (i, r) in g.mrules.iter().enumerate() {
+                        if r.morpheme().is_some_and(|m| ms.contains(&m.0)) {
+                            rules.push(i as u32);
+                        }
                     }
-                }
-                for (i, e) in g.entries.iter().enumerate() {
-                    if ms.contains(&e.morpheme.0) {
-                        entries.push(i as u32);
+                    for (i, e) in g.entries.iter().enumerate() {
+                        if ms.contains(&e.morpheme.0) {
+                            entries.push(i as u32);
+                        }
                     }
                 }
             }
@@ -919,7 +1212,7 @@ fn resolve_inner(
                             if matches!(r, MorphRuleDef::Compounding(c) if is_default_compounding(c))
                             {
                                 mark.tags.insert(Tag::rule(i as u32));
-                                if !rules_marked.contains(&(i as u32)) {
+                                if rules_seen.insert(i as u32) {
                                     rules_marked.push(i as u32);
                                 }
                                 defaults_marked = true;
@@ -936,19 +1229,19 @@ fn resolve_inner(
         for &i in &entries {
             mark.tags.insert(Tag::root(i));
             mark.tags.insert(Tag::nonhead(i));
-            if !roots_marked.contains(&i) {
+            if roots_seen.insert(i) {
                 roots_marked.push(i);
             }
         }
         for &tag in &supplied_tags {
             mark.tags.insert(tag);
-            if !supplied_roots_marked.contains(&tag) {
+            if supplied_roots_seen.insert(tag) {
                 supplied_roots_marked.push(tag);
             }
         }
         for &i in &rules {
             mark.tags.insert(Tag::rule(i));
-            if !rules_marked.contains(&i) {
+            if rules_seen.insert(i) {
                 rules_marked.push(i);
             }
         }
@@ -964,7 +1257,7 @@ fn resolve_inner(
                 undecided = Some(PHONOLOGY_DELETED_MATERIAL);
             }
             mark.changed_layers.extend(layers_of);
-            if !phon_marked.contains(&i) {
+            if phon_seen.insert(i) {
                 phon_marked.push(i);
             }
         }
