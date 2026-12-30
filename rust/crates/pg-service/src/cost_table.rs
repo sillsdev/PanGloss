@@ -211,6 +211,8 @@ pub(crate) struct CostTable {
     default_ins: u64,
     default_del: u64,
     default_trans: u64,
+    cheapest_edit: u64,
+    content_hash: Option<[u8; 32]>,
     /// Every unit the table names, numbered, so a lookup hashes two small integers and allocates nothing.
     ids: HashMap<String, u32>,
     sub: HashMap<(u32, u32), u64>,
@@ -223,16 +225,13 @@ pub(crate) struct CostTable {
 impl CostTableWire {
     /// Checks every field; the error names the first one at fault.
     pub fn validate(&self) -> Result<(), String> {
-        self.compiled().map(drop)
+        self.compile().map(drop)
     }
 
-    /// The compiled table from the process-wide cache; a table already seen is not compiled again, so validation and the search share one compile.
+    /// Compiles the table directly for unit tests without a process-wide cache.
+    #[cfg(test)]
     pub(crate) fn compiled(&self) -> Result<std::sync::Arc<CostTable>, String> {
-        static CACHE: std::sync::Mutex<CostTables> = std::sync::Mutex::new(CostTables::new());
-        CACHE
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(self)
+        self.compile().map(std::sync::Arc::new)
     }
 
     fn compile(&self) -> Result<CostTable, String> {
@@ -269,11 +268,20 @@ impl CostTableWire {
             )
         };
         let defaults = &self.default_costs;
+        let default_sub = default("sub", defaults.sub, 1.0)?;
+        let default_ins = default("ins", defaults.ins, 1.0)?;
+        let default_del = default("del", defaults.del, 1.0)?;
+        let default_trans = default("trans", defaults.trans, 0.8)?;
         let mut table = CostTable {
-            default_sub: default("sub", defaults.sub, 1.0)?,
-            default_ins: default("ins", defaults.ins, 1.0)?,
-            default_del: default("del", defaults.del, 1.0)?,
-            default_trans: default("trans", defaults.trans, 0.8)?,
+            default_sub,
+            default_ins,
+            default_del,
+            default_trans,
+            cheapest_edit: default_sub
+                .min(default_ins)
+                .min(default_del)
+                .min(default_trans),
+            content_hash: None,
             ids: HashMap::new(),
             sub: HashMap::new(),
             ins: HashMap::new(),
@@ -288,6 +296,7 @@ impl CostTableWire {
                 let b = grapheme(&path(), key)?;
                 let cost = check_cost(path, *value)?;
                 let pair = (table.id_of(&a), table.id_of(&b));
+                table.cheapest_edit = table.cheapest_edit.min(cost);
                 table.sub.insert(pair, cost);
             }
         }
@@ -297,6 +306,7 @@ impl CostTableWire {
                 let unit = grapheme(&path(), key)?;
                 let cost = check_cost(path, *value)?;
                 let id = table.id_of(&unit);
+                table.cheapest_edit = table.cheapest_edit.min(cost);
                 if name == "ins" {
                     &mut table.ins
                 } else {
@@ -312,6 +322,7 @@ impl CostTableWire {
                 let b = grapheme(&path(), key)?;
                 let cost = check_cost(path, *value)?;
                 let pair = (table.id_of(&a), table.id_of(&b));
+                table.cheapest_edit = table.cheapest_edit.min(cost);
                 table.trans.insert(pair, cost);
             }
         }
@@ -384,8 +395,30 @@ impl CostTableWire {
 
     /// The SHA-256 of the table's canonical JSON: the same content in any key order is one hash.
     pub(crate) fn content_hash(&self) -> [u8; 32] {
-        let bytes = serde_json::to_vec(self).expect("a cost table serializes");
-        Sha256::digest(bytes).into()
+        struct DigestWriter(Sha256);
+        impl std::io::Write for DigestWriter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.update(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut writer = DigestWriter(Sha256::new());
+        serde_json::to_writer(&mut writer, self).expect("a cost table serializes");
+        writer.0.finalize().into()
+    }
+
+    /// Lowercase hex encoding of [`Self::content_hash`] for string cache keys.
+    pub(crate) fn content_hash_hex(&self) -> String {
+        use std::fmt::Write;
+        let hash = self.content_hash();
+        let mut out = String::with_capacity(hash.len() * 2);
+        for b in hash {
+            write!(&mut out, "{b:02x}").expect("writing to a String cannot fail");
+        }
+        out
     }
 }
 
@@ -397,6 +430,8 @@ impl CostTable {
             default_ins: ins,
             default_del: del,
             default_trans: trans,
+            cheapest_edit: sub.min(ins).min(del).min(trans),
+            content_hash: None,
             ids: HashMap::new(),
             sub: HashMap::new(),
             ins: HashMap::new(),
@@ -404,6 +439,11 @@ impl CostTable {
             trans: HashMap::new(),
             confusables: Vec::new(),
         }
+    }
+
+    /// The canonical JSON SHA-256 recorded when compiled through [`CostTables`], if any.
+    pub(crate) fn content_hash(&self) -> Option<[u8; 32]> {
+        self.content_hash
     }
 
     pub(crate) fn confusables(&self) -> &[CompiledConfusable] {
@@ -442,20 +482,7 @@ impl CostTable {
 
     /// The cheapest one edit can cost, in [`UNIT`]s: no two edits cost less than twice this.
     pub(crate) fn cheapest_edit(&self) -> u64 {
-        [&self.sub, &self.trans]
-            .into_iter()
-            .flat_map(|m| m.values())
-            .chain(self.ins.values())
-            .chain(self.del.values())
-            .chain([
-                &self.default_sub,
-                &self.default_ins,
-                &self.default_del,
-                &self.default_trans,
-            ])
-            .copied()
-            .min()
-            .unwrap_or(0)
+        self.cheapest_edit
     }
 
     /// The cost `max_cost` names, in [`UNIT`]s.
@@ -484,7 +511,9 @@ impl CostTables {
         if let Some((_, table)) = self.kept.iter().find(|(h, _)| *h == hash) {
             return Ok(table.clone());
         }
-        let table = std::sync::Arc::new(wire.compile()?);
+        let mut compiled = wire.compile()?;
+        compiled.content_hash = Some(hash);
+        let table = std::sync::Arc::new(compiled);
         if self.kept.len() >= KEPT_TABLES {
             self.kept.remove(0);
         }

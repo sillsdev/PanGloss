@@ -36,6 +36,12 @@ fn within(a: &[char], b: &[char], cap: usize, rows: &mut [Vec<usize>; 3]) -> boo
     osa_distance_le(a, b, cap, rows).is_some()
 }
 
+fn within_length_window(theirs_len: usize, wanted: &[Vec<char>], max_edits: u64) -> bool {
+    wanted
+        .iter()
+        .any(|letters| theirs_len.abs_diff(letters.len()) as u64 <= max_edits)
+}
+
 /// The vouched words within `max_edits` of NFD `word`, best first: by (kind, edits, word). A word vouched for by both a FieldWorks mark and the list says `fieldworks`. The scan stops at the request's cancel and after `SCAN_WORDS` words; the `bool` says it was cut.
 pub(super) fn scan(
     bounds: &Bounds,
@@ -84,7 +90,7 @@ pub(super) fn scan_until(
         }
         // Most of a long list is out of reach: decide that on reused buffers, before any allocation. A word outside the length window uses none of the budget.
         base_into(&mut theirs, form, casing);
-        if theirs.len().abs_diff(wanted[0].len()) as u64 > max_edits {
+        if !within_length_window(theirs.len(), &wanted, max_edits) {
             continue;
         }
         if looked_at >= SCAN_WORDS {
@@ -437,5 +443,16 @@ mod tests {
             assert_eq!(found[0].kind, SuggestionKind::Edit);
             assert_eq!(found[0].edits, 1);
         }
+    }
+
+    #[test]
+    fn length_window_checks_every_reading_length_not_only_the_first() {
+        let wanted = vec![vec!['a'; 2], vec!['b'; 8]];
+        assert!(within_length_window(1, &wanted, 1));
+        assert!(within_length_window(3, &wanted, 1));
+        assert!(within_length_window(7, &wanted, 1));
+        assert!(within_length_window(9, &wanted, 1));
+        assert!(!within_length_window(5, &wanted, 1));
+        assert!(!within_length_window(10, &wanted, 1));
     }
 }

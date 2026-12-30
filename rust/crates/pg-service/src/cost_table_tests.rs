@@ -461,3 +461,59 @@ fn lexicon_search_and_predict_reject_non_empty_confusables() {
         .unwrap_err()
         .contains("costTable.confusables"));
 }
+
+#[test]
+fn cheapest_edit_matches_flat_defaults_and_every_edit_map_without_confusables() {
+    let flat = CostTable::flat([UNIT * 2, UNIT * 3, UNIT, UNIT * 4]);
+    assert_eq!(flat.cheapest_edit(), UNIT);
+    assert_eq!(flat.content_hash(), None);
+
+    let defaults_only = wire(doc(json!({}))).unwrap().compiled().unwrap();
+    assert_eq!(defaults_only.cheapest_edit(), UNIT * 8 / 10);
+
+    let custom_defaults = wire(doc(json!({
+        "defaultCosts": {"sub": 0.9, "ins": 0.7, "del": 0.6, "trans": 0.5}
+    })))
+    .unwrap()
+    .compiled()
+    .unwrap();
+    assert_eq!(custom_defaults.cheapest_edit(), UNIT * 5 / 10);
+
+    for (extra, expected) in [
+        (json!({"sub": {"a": {"b": 0.25}}}), UNIT * 25 / 100),
+        (json!({"ins": {"a": 0.2}}), UNIT * 20 / 100),
+        (json!({"del": {"a": 0.15}}), UNIT * 15 / 100),
+        (json!({"trans": {"a": {"b": 0.1}}}), UNIT * 10 / 100),
+        // Confusables do not lower cheapest_edit (single-edit lower bound).
+        (
+            json!({"confusables": [{"from": "ph", "to": "f", "cost": 0.05}]}),
+            UNIT * 8 / 10,
+        ),
+    ] {
+        let table = wire(doc(extra)).unwrap().compiled().unwrap();
+        assert_eq!(table.cheapest_edit(), expected);
+    }
+}
+
+#[test]
+fn streaming_content_hash_matches_vec_digest_and_is_recorded_by_cost_tables() {
+    let sample = wire(doc(json!({
+        "ins": {"e": 0.5, "a": 0.4},
+        "sub": {"a": {"b": 0.3}},
+        "del": {"z": 0.7},
+        "trans": {"t": {"h": 0.2}}
+    })))
+    .unwrap();
+    let expected: [u8; 32] = Sha256::digest(serde_json::to_vec(&sample).unwrap()).into();
+    assert_eq!(sample.content_hash(), expected);
+    let expected_hex: String = expected.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(sample.content_hash_hex(), expected_hex);
+
+    let mut tables = CostTables::default();
+    let compiled = tables.get(&sample).unwrap();
+    assert_eq!(compiled.content_hash(), Some(expected));
+    // Re-fetching returns the cached Arc with the same stored hash.
+    let cached = tables.get(&sample).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&compiled, &cached));
+    assert_eq!(cached.content_hash(), Some(expected));
+}

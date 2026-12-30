@@ -68,15 +68,15 @@ fn demote_word_breaks<T>(mut items: Vec<T>, text: impl Fn(&T) -> &str) -> Vec<T>
     items
 }
 
-/// The pack's corrections for `word` (NFC), within `cap` edits, word breaks last, at most `max` of them, or `None` when the pack cannot take a word of that length.
-pub(super) fn search(
-    pack: &DictionaryPack,
+/// Ranks raw dictionary candidates within `cap`, removes rejected ones, then caps at `max`.
+fn rank_and_filter(
+    raw: impl IntoIterator<Item = String>,
     word: &str,
     cap: u64,
     max: usize,
     casing: Option<&str>,
-) -> Option<Found> {
-    let raw = pack.suggest_words(word, super::suggest::MAX_WORD_CHARS)?;
+    reject: impl Fn(&str) -> bool,
+) -> Found {
     let mut seen = std::collections::HashSet::new();
     let mut kept: Vec<Suggestion> = Vec::new();
     for candidate in raw {
@@ -107,13 +107,27 @@ pub(super) fn search(
     }
     let tried = kept.len() as u64;
     let mut ranked = demote_word_breaks(kept, |s| s.word.as_str());
+    ranked.retain(|s| !reject(&s.word));
     let more_after_full = ranked.len() > max;
     ranked.truncate(max);
-    Some(Found {
+    Found {
         suggestions: ranked,
         candidates_tried: tried,
         more_after_full,
-    })
+    }
+}
+
+/// The pack's corrections for `word` (NFC), within `cap` edits, word breaks last, excluding `reject`, at most `max` of them, or `None` when the pack cannot take a word of that length.
+pub(super) fn search(
+    pack: &DictionaryPack,
+    word: &str,
+    cap: u64,
+    max: usize,
+    casing: Option<&str>,
+    reject: impl Fn(&str) -> bool,
+) -> Option<Found> {
+    let raw = pack.suggest_words(word, super::suggest::MAX_WORD_CHARS)?;
+    Some(rank_and_filter(raw, word, cap, max, casing, reject))
 }
 
 /// One dictionary language's answer: the pack's suggestions, filtered and ranked by `suggest_dictionary`.
@@ -189,7 +203,9 @@ pub(super) fn search_dictionary(
     if stop.is_some() {
         return Ok(group(SuggestStatus::None, Vec::new(), stop, Vec::new(), 0));
     }
-    let Some(found) = search(pack, &word, cap, max, casing) else {
+    let Some(mut found) = search(pack, &word, cap, max, casing, |candidate| {
+        super::check::never_offered(bounds, Some(&language), candidate)
+    }) else {
         return Err(ErrorBody::new(
             ErrorCode::Internal,
             format!(
@@ -204,11 +220,6 @@ pub(super) fn search_dictionary(
     } else {
         found.more_after_full.then_some(StopReason::MaxSuggestions)
     };
-    // A wordform a person marked incorrect or ignored is never a correction.
-    let mut found = found;
-    found
-        .suggestions
-        .retain(|s| !super::check::never_offered(bounds, Some(&language), &s.word));
     let signals = SignalStore::empty()
         .with_word_lists(Some(bounds.lists()))
         .with_spelling_marks(Some(bounds.marks()));
@@ -313,5 +324,30 @@ mod tests {
             classify("cafe", "caf\u{e9}", None),
             (SuggestionKind::Diacritic, 0)
         );
+    }
+
+    #[test]
+    fn never_offered_entries_are_filtered_before_truncating_to_max() {
+        let raw = vec![
+            "cat".to_string(),
+            "cot".to_string(),
+            "cut".to_string(),
+            "bet".to_string(),
+        ];
+        // Rejecting the top two entries still yields max (2) suggestions and no false truncation.
+        let found = rank_and_filter(raw.clone(), "cet", 1, 2, None, |w| {
+            matches!(w, "cat" | "cot")
+        });
+        let words: Vec<&str> = found.suggestions.iter().map(|s| s.word.as_str()).collect();
+        assert_eq!(words, ["cut", "bet"]);
+        assert_eq!(found.candidates_tried, 4);
+        assert!(!found.more_after_full);
+
+        // When more than max remain after rejection, more_after_full stays true.
+        let found = rank_and_filter(raw, "cet", 1, 2, None, |w| w == "cat");
+        let words: Vec<&str> = found.suggestions.iter().map(|s| s.word.as_str()).collect();
+        assert_eq!(words, ["cot", "cut"]);
+        assert_eq!(found.candidates_tried, 4);
+        assert!(found.more_after_full);
     }
 }
