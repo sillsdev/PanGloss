@@ -555,7 +555,7 @@ pub(crate) fn confusable_candidates(
             }
             for i in 0..=row.len() - from_len {
                 checks += 1;
-                if checks % 64 == 0 && stop() {
+                if checks.is_multiple_of(64) && stop() {
                     return ConfusableCandidates {
                         costs,
                         generated,
