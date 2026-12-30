@@ -223,9 +223,28 @@ pub(crate) struct CostTable {
 }
 
 impl CostTableWire {
-    /// Checks every field; the error names the first one at fault.
+    /// Checks every field without allocating compiled maps; the error names the first one at fault.
     pub fn validate(&self) -> Result<(), String> {
-        self.compile().map(drop)
+        self.validate_header()?;
+        for (intended, typed) in &self.sub {
+            for (key, value) in typed {
+                check_cost(|| format!("costTable.sub.{intended}.{key}"), *value)?;
+            }
+        }
+        for (name, from) in [("ins", &self.ins), ("del", &self.del)] {
+            for (key, value) in from {
+                check_cost(|| format!("costTable.{name}.{key}"), *value)?;
+            }
+        }
+        for (first, seconds) in &self.trans {
+            for (key, value) in seconds {
+                check_cost(|| format!("costTable.trans.{first}.{key}"), *value)?;
+            }
+        }
+        for (i, pair) in self.confusables.iter().enumerate() {
+            check_cost(|| format!("costTable.confusables[{i}].cost"), pair.cost)?;
+        }
+        Ok(())
     }
 
     /// Compiles the table directly for unit tests without a process-wide cache.
@@ -234,7 +253,8 @@ impl CostTableWire {
         self.compile().map(std::sync::Arc::new)
     }
 
-    fn compile(&self) -> Result<CostTable, String> {
+    /// Validates header fields, entry cap, keys, and default costs, returning `[sub, ins, del, trans]`.
+    fn validate_header(&self) -> Result<[u64; 4], String> {
         if self.schema != SCHEMA {
             return Err(format!(
                 "\"costTable.schema\" must be \"{SCHEMA}\", not {:?}",
@@ -268,10 +288,16 @@ impl CostTableWire {
             )
         };
         let defaults = &self.default_costs;
-        let default_sub = default("sub", defaults.sub, 1.0)?;
-        let default_ins = default("ins", defaults.ins, 1.0)?;
-        let default_del = default("del", defaults.del, 1.0)?;
-        let default_trans = default("trans", defaults.trans, 0.8)?;
+        Ok([
+            default("sub", defaults.sub, 1.0)?,
+            default("ins", defaults.ins, 1.0)?,
+            default("del", defaults.del, 1.0)?,
+            default("trans", defaults.trans, 0.8)?,
+        ])
+    }
+
+    fn compile(&self) -> Result<CostTable, String> {
+        let [default_sub, default_ins, default_del, default_trans] = self.validate_header()?;
         let mut table = CostTable {
             default_sub,
             default_ins,
@@ -410,7 +436,7 @@ impl CostTableWire {
         writer.0.finalize().into()
     }
 
-    /// Lowercase hex encoding of [`Self::content_hash`] for string cache keys.
+    /// Lowercase hex encoding of `content_hash` for string cache keys.
     pub(crate) fn content_hash_hex(&self) -> String {
         use std::fmt::Write;
         let hash = self.content_hash();
@@ -441,7 +467,7 @@ impl CostTable {
         }
     }
 
-    /// The canonical JSON SHA-256 recorded when compiled through [`CostTables`], if any.
+    /// The canonical JSON SHA-256 recorded when compiled through `CostTables`, if any.
     pub(crate) fn content_hash(&self) -> Option<[u8; 32]> {
         self.content_hash
     }

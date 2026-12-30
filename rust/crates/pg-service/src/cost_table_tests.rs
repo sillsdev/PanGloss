@@ -517,3 +517,28 @@ fn streaming_content_hash_matches_vec_digest_and_is_recorded_by_cost_tables() {
     assert!(std::sync::Arc::ptr_eq(&compiled, &cached));
     assert_eq!(cached.content_hash(), Some(expected));
 }
+
+#[test]
+fn validate_matches_compile_errors_and_order_without_building_maps() {
+    for extra in [
+        json!({"schema": "other"}),
+        json!({"schemaVersion": 2}),
+        json!({"id": ""}),
+        json!({"version": ""}),
+        json!({"source": "qwerty"}),
+        json!({"ins": {"AB": 0.5}, "del": {"c": -1.0}}),
+        json!({"defaultCosts": {"sub": -1.0, "ins": -2.0}}),
+        json!({"sub": {"a": {"b": -1.0}}, "ins": {"a": -2.0}}),
+        json!({"ins": {"a": -1.0}, "del": {"a": -2.0}}),
+        json!({"del": {"a": -1.0}, "trans": {"a": {"b": -2.0}}}),
+        json!({"trans": {"a": {"b": -1.0}}, "confusables": [{"from": "ph", "to": "f", "cost": -2.0}]}),
+        json!({"confusables": [{"from": "ph", "to": "f", "cost": 101.0}]}),
+    ] {
+        let parsed = wire(doc(extra)).unwrap();
+        assert_eq!(
+            parsed.validate(),
+            parsed.compile().map(drop),
+            "validate and compile must agree on error message and order"
+        );
+    }
+}
