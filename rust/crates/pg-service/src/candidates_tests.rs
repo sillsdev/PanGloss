@@ -943,3 +943,28 @@ fn confusable_candidates_handle_overlaps_mark_boundaries_and_bounds() {
     assert!(stopped.stopped && !stopped.work_stopped);
     assert_eq!(stop_calls, 1);
 }
+
+#[test]
+fn tier0_capitalizes_greek_iota_subscript_without_expanding_to_capital_iota() {
+    let a = alphabet(&["\u{03b1}", "\u{03b4}", "\u{03b7}", "\u{03c2}"]);
+    for (input, want) in [
+        ("\u{03b1}\u{0345}", "\u{0391}\u{0345}"),
+        ("\u{1fb3}", "\u{0391}\u{0345}"),
+        ("\u{03b1}\u{0301}\u{0345}", "\u{0391}\u{0301}\u{0345}"),
+        (
+            "\u{1fb3}\u{03b4}\u{03b7}\u{03c2}",
+            "\u{0391}\u{0345}\u{03b4}\u{03b7}\u{03c2}",
+        ),
+    ] {
+        let (c, _) = tier0(input, &a);
+        let got = words(&c);
+        assert!(
+            got.contains(&want),
+            "input {input:?}: missing {want:?} in {got:?}"
+        );
+        assert!(
+            !got.iter().any(|w| w.starts_with("\u{0391}\u{0399}")),
+            "input {input:?}: unexpected capital iota expansion in {got:?}"
+        );
+    }
+}

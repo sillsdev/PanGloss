@@ -1194,3 +1194,122 @@ fn a_spent_max_work_still_settles_the_first_word() {
     }
     panic!("{done} of {} words settled", words.len());
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn prepared_query_cache_hits_on_repeated_chunks_and_invalidates_on_query_grammar_and_stems() {
+    use crate::screen::{PREPARED_BUILDS, PREPARED_HITS};
+
+    let reset_counters = || {
+        PREPARED_BUILDS.with(|c| c.set(0));
+        PREPARED_HITS.with(|c| c.set(0));
+    };
+    let counts = || {
+        (
+            PREPARED_BUILDS.with(|c| c.get()),
+            PREPARED_HITS.with(|c| c.get()),
+        )
+    };
+
+    // Single grammar: first chunk builds, second chunk with new words hits.
+    let session = session_of(homophone_grammar());
+    reset_counters();
+    let q_av = morph_query("AV");
+    let first = call_ok(&session, qw_req(q_av.clone(), &["ttt"]));
+    assert_eq!(counts(), (1, 0), "first chunk builds once: {first}");
+    let second = call_ok(&session, qw_req(q_av.clone(), &["kat", "tak"]));
+    assert_eq!(counts(), (1, 1), "second chunk reuses cache: {second}");
+    assert_eq!(second["rows"][0]["answer"], "used", "{second}");
+    assert_eq!(second["rows"][1]["answer"], "not-used", "{second}");
+
+    // Query change invalidates cache.
+    let q_class = morph_query("root.class:v");
+    let third = call_ok(&session, qw_req(q_class.clone(), &["ttt"]));
+    assert_eq!(counts(), (2, 1), "changed query rebuilds: {third}");
+
+    // Added stems change invalidates cache via lexicon revision.
+    let lex = session.lexicon().unwrap();
+    let mut doc = lex.export_document();
+    doc.gloss_language = Some("en".into());
+    lex.import_document(doc).expect("enable gloss language");
+    let rev0 = lex.snapshot().revision().clone();
+    let sig_id = lex.catalog().signatures()[0].id.clone();
+    lex.add(AddRequest {
+        stem: "tat".into(),
+        gloss: "newstem".into(),
+        signatures: vec![sig_id],
+        expected_revision: Some(rev0),
+    })
+    .expect("add supplied root");
+    let fourth = call_ok(&session, qw_req(q_class, &["ttt"]));
+    assert_eq!(counts(), (3, 1), "added stem rebuilds: {fourth}");
+
+    // Multi-grammar session: each grammar slot owns its own cache entry.
+    let input = |tag: &str| crate::GrammarInput {
+        grammar: Arc::new(homophone_grammar()),
+        source: crate::GrammarSource {
+            semantic_hash: tag.repeat(16),
+            writing_system_digest: None,
+        },
+        config: pg_parse::EngineConfig::cli(),
+        report: crate::LoadReport {
+            metadata: crate::rich_trace::TraceMetadata {
+                vernacular_writing_systems: vec![tag.to_string()],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        language_override: None,
+    };
+    let multi = Session::open_multi(vec![input("qaa"), input("qab")]).unwrap();
+    reset_counters();
+    let mut r0 = qw_req(morph_query("AV"), &["kat"]);
+    r0["language"] = json!("qaa");
+    let _ = call_ok(&multi, r0);
+    assert_eq!(counts(), (1, 0), "slot 0 builds");
+    let mut r1 = qw_req(morph_query("AV"), &["kat"]);
+    r1["language"] = json!("qab");
+    let _ = call_ok(&multi, r1);
+    assert_eq!(counts(), (2, 0), "slot 1 builds separately");
+    let mut r0_again = qw_req(morph_query("AV"), &["ttt"]);
+    r0_again["language"] = json!("qaa");
+    let _ = call_ok(&multi, r0_again);
+    assert_eq!(counts(), (2, 1), "slot 0 hits after slot 1 ran");
+
+    // set_cache_profile clears PreparedQueryCache on every slot.
+    multi
+        .overlay
+        .set_cache_profile(crate::ResourceProfile::LowMemory);
+    assert!(multi.overlay.query_cache_of(0).lock().unwrap().is_none());
+    assert!(multi.overlay.query_cache_of(1).lock().unwrap().is_none());
+    let mut r0_after_clear = qw_req(morph_query("AV"), &["tak"]);
+    r0_after_clear["language"] = json!("qaa");
+    let _ = call_ok(&multi, r0_after_clear);
+    assert_eq!(counts(), (3, 1), "set_cache_profile clears prepared cache");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn prepared_query_cache_skips_retention_when_over_table_byte_cap() {
+    use crate::screen::{PREPARED_BUILDS, PREPARED_HITS, PREPARED_SKIPPED_CAP};
+
+    let session = session_of(homophone_grammar());
+    let (screen, _) = session
+        .screen_for_words(0, 1, &pg_cascade::Interrupt::never())
+        .expect("screen builds");
+    screen.set_query_table_bytes_for_test(1);
+    PREPARED_BUILDS.with(|c| c.set(0));
+    PREPARED_HITS.with(|c| c.set(0));
+    PREPARED_SKIPPED_CAP.with(|c| c.set(0));
+
+    let q_av = morph_query("AV");
+    let first = call_ok(&session, qw_req(q_av.clone(), &["kat"]));
+    assert_eq!(first["rows"][0]["answer"], "used", "{first}");
+    let second = call_ok(&session, qw_req(q_av, &["tak"]));
+    assert_eq!(second["rows"][0]["answer"], "not-used", "{second}");
+
+    assert_eq!(PREPARED_BUILDS.with(|c| c.get()), 2);
+    assert_eq!(PREPARED_HITS.with(|c| c.get()), 0);
+    assert_eq!(PREPARED_SKIPPED_CAP.with(|c| c.get()), 2);
+    assert!(session.overlay.query_cache_of(0).lock().unwrap().is_none());
+}

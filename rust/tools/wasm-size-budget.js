@@ -14,10 +14,19 @@ const MARGIN = 0.02;
 const MIN_HEADROOM = 0.005;
 const WARN_HEADROOM_BYTES = 25600;
 const WARN_GROWTH_BYTES = 10240;
-// Module paths as they appear inside mangled function names: the compiler's, and the XML loader every build links.
-const COMPILER_SYMBOL = "10pg_grammar7compile8pipeline";
+// Module paths as they appear inside mangled function names: the compiler's entry and core modules, and the XML loader every build links.
+const COMPILER_CHECKS = [
+  { symbol: "10pg_grammar7compile8pipeline", label: "pg_grammar::compile::pipeline" },
+  { symbol: "10pg_grammar7compile5entry15compile_project", label: "pg_grammar::compile::entry::compile_project" },
+  { symbol: "10pg_grammar7compile7lexicon", label: "pg_grammar::compile::lexicon" },
+  { symbol: "10pg_grammar7compile7affixes", label: "pg_grammar::compile::affixes" },
+  { symbol: "10pg_grammar7compile5rules", label: "pg_grammar::compile::rules" },
+  { symbol: "10pg_grammar7compile9templates", label: "pg_grammar::compile::templates" },
+  { symbol: "15compile_project", label: "compile_project" },
+  { symbol: "7pg_load4load16compile_snapshot", label: "pg_load::load::compile_snapshot" },
+];
 const LOADER_SYMBOL = "10pg_grammar4load";
-const COMPILER_SOURCE = path.join(__dirname, "..", "crates", "pg-grammar", "src", "compile", "pipeline.rs");
+const COMPILER_DIR = path.join(__dirname, "..", "crates", "pg-grammar", "src", "compile");
 
 function brotliSize(buf) {
   return zlib.brotliCompressSync(buf, {
@@ -47,9 +56,11 @@ function warn(message) {
   }
 }
 if (mode === "guard") {
-  if (!fs.existsSync(COMPILER_SOURCE)) fail(`${COMPILER_SOURCE} is gone, so the compiler guard looks for a module that no longer exists; update COMPILER_SYMBOL.`);
+  if (!fs.existsSync(COMPILER_DIR)) fail(`${COMPILER_DIR} is gone, so the compiler guard looks for a directory that no longer exists; update COMPILER_CHECKS.`);
   if (!raw.includes(LOADER_SYMBOL)) fail(`${file} has no function names (${LOADER_SYMBOL} is absent), so the compiler guard cannot see what it links.`);
-  if (raw.includes(COMPILER_SYMBOL)) fail(`${file} links the snapshot compiler (pg_grammar::compile::pipeline), which no browser call can reach (#1905). A host that reads HermitCrab XML calls pg_load::load_hc_xml, not pg_load::load.`);
+  for (const { symbol, label } of COMPILER_CHECKS) {
+    if (raw.includes(symbol)) fail(`${file} links the snapshot compiler (${label}), which no browser call can reach (#1905). A host that reads HermitCrab XML calls pg_load::load_hc_xml, not pg_load::load.`);
+  }
   console.log(`ok: ${file} does not link the snapshot compiler`);
   process.exit(0);
 }

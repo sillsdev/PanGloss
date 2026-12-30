@@ -256,6 +256,24 @@ impl Search<'_> {
     }
 }
 
+fn casing_key(session: &Session, request: &SuggestRequest, bounds: &Bounds) -> Option<String> {
+    let policy = bounds.text_policy();
+    let Some(languages) = &request.languages else {
+        return crate::verdict::casing_locale(policy, session.check_language()).map(str::to_string);
+    };
+    // Resolve each queried language to the spelling source casing uses, not slot 0.
+    let mut locales: Vec<&str> = Vec::with_capacity(languages.len());
+    for tag in languages {
+        let language = session.spelling_source(tag).map(|(own, _)| own);
+        locales.push(crate::verdict::casing_locale(policy, language).unwrap_or(""));
+    }
+    if locales.iter().all(|l| l.is_empty()) {
+        None
+    } else {
+        Some(locales.join(","))
+    }
+}
+
 /// The cache key of `request`: spelling marks are keyed by their documents' hashes, a cost table by its id and version, the weights by their identity.
 pub(super) fn key_of(
     session: &Session,
@@ -299,8 +317,7 @@ pub(super) fn key_of(
             .map(|entry| format!("{}:{}", entry.language, entry.source_sha256))
             .chain(bounds.lists().identities())
             .collect(),
-        casing: crate::verdict::casing_locale(bounds.text_policy(), session.check_language())
-            .map(str::to_string),
+        casing: casing_key(session, request, bounds),
     }
 }
 

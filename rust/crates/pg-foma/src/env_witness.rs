@@ -144,6 +144,42 @@ impl WitnessIndex {
         !self.lenient
     }
 
+    /// Conservative heap byte estimate for cache retention caps.
+    pub fn estimated_bytes(&self) -> usize {
+        let forms: usize = self
+            .forms
+            .iter()
+            .map(|row| {
+                row.capacity()
+                    .saturating_mul(std::mem::size_of::<Vec<char>>())
+                    .saturating_add(
+                        row.iter()
+                            .map(|f| f.capacity().saturating_mul(std::mem::size_of::<char>()))
+                            .sum::<usize>(),
+                    )
+            })
+            .sum();
+        let boundary: usize = self
+            .boundary_forms
+            .iter()
+            .map(|f| f.capacity().saturating_mul(std::mem::size_of::<char>()))
+            .sum();
+        self.closure
+            .estimated_bytes()
+            .saturating_add(
+                self.forms
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<Vec<Vec<char>>>()),
+            )
+            .saturating_add(
+                self.boundary_forms
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<Vec<char>>()),
+            )
+            .saturating_add(forms)
+            .saturating_add(boundary)
+    }
+
     fn atom(&self, members: &[CharDefId]) -> Step {
         let mut by_first: HashMap<char, Vec<Vec<char>>> = HashMap::new();
         let mut empty = self.lenient;

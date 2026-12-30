@@ -388,12 +388,27 @@ pub fn uppercase_for_locale(text: &str, locale: Option<&str>) -> String {
     dotted.to_uppercase()
 }
 
-/// `text` with its first letter, marks and all, uppercased.
+/// `text` with its first letter, marks and all (except combining iota subscript U+0345, which would uppercase to capital iota), uppercased.
 pub fn titlecase_for_locale(text: &str, locale: Option<&str>) -> String {
-    let after_first = text.chars().next().map_or(0, char::len_utf8);
+    let mut chars = text.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let after_first = first.len_utf8();
     let end = text[after_first..]
-        .find(|c| !is_attached(c))
+        .find(|c| !is_attached(c) || c == '\u{0345}')
         .map_or(text.len(), |at| after_first + at);
+    // Decompose a leading char carrying U+0345 (e.g. U+1FB3) so to_uppercase keeps the combining iota subscript.
+    let decomp: String = first.nfd().collect();
+    if let Some(iota_at) = decomp.find('\u{0345}') {
+        let mut head = String::with_capacity(iota_at + (end - after_first));
+        head.push_str(&decomp[..iota_at]);
+        head.push_str(&text[after_first..end]);
+        let mut out = uppercase_for_locale(&head, locale);
+        out.push_str(&decomp[iota_at..]);
+        out.push_str(&text[end..]);
+        return out;
+    }
     uppercase_for_locale(&text[..end], locale) + &text[end..]
 }
 
@@ -482,5 +497,42 @@ mod casing_tests {
             nfd(&uppercase_for_locale("resmi\u{302}", Some("tr"))),
             nfd("RESM\u{ce}")
         );
+    }
+
+    #[test]
+    fn titlecase_keeps_combining_greek_iota_subscript() {
+        assert_eq!(
+            titlecase_for_locale("\u{03b1}\u{0345}", None),
+            "\u{0391}\u{0345}"
+        );
+        assert_eq!(
+            titlecase_for_locale("\u{03b1}\u{0301}\u{0345}", None),
+            "\u{0391}\u{0301}\u{0345}"
+        );
+        assert_eq!(
+            titlecase_for_locale("\u{03b1}\u{0345}\u{03b4}\u{03b7}\u{03c2}", None),
+            "\u{0391}\u{0345}\u{03b4}\u{03b7}\u{03c2}"
+        );
+        // Precomposed lowercase Greek iota-subscript chars keep combining U+0345 instead of emitting U+0399.
+        assert_eq!(titlecase_for_locale("\u{1fb3}", None), "\u{0391}\u{0345}");
+        assert_eq!(
+            titlecase_for_locale("\u{1f80}", None),
+            "\u{0391}\u{0313}\u{0345}"
+        );
+        assert_eq!(
+            titlecase_for_locale("\u{1fb3}\u{03b4}\u{03b7}\u{03c2}", None),
+            "\u{0391}\u{0345}\u{03b4}\u{03b7}\u{03c2}"
+        );
+        let precomposed: Vec<char> = ('\u{1f80}'..='\u{1ff7}')
+            .filter(|&c| c.nfd().any(|m| m == '\u{0345}') && c.is_lowercase())
+            .collect();
+        assert_eq!(precomposed.len(), 36, "{precomposed:?}");
+        for ch in precomposed {
+            let titled = titlecase_for_locale(&ch.to_string(), None);
+            assert!(
+                titled.contains('\u{0345}') && !titled.contains('\u{0399}'),
+                "{ch:?} titled to {titled:?}"
+            );
+        }
     }
 }

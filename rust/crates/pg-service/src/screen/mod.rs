@@ -69,8 +69,10 @@ pub use outcome::Verdict;
 pub(crate) use outcome::ANSWERED;
 #[cfg(not(target_arch = "wasm32"))]
 pub use query_file::{parse_queries_text, parse_queries_value, QUERIES_SCHEMA, QUERIES_VERSION};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use query_run::PreparedQueryCache;
 #[cfg(test)]
-pub(crate) use query_run::QUERY_RUNS;
+pub(crate) use query_run::{PREPARED_BUILDS, PREPARED_HITS, PREPARED_SKIPPED_CAP, QUERY_RUNS};
 pub use run::{ScreenRow, ScreenRun, Tally, Word};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use run_cased::CasedWord;
@@ -257,6 +259,13 @@ struct BuiltScreen {
 }
 
 impl ScreenSession {
+    /// Sets the `QuerySet` table-byte budget for this screen session.
+    #[cfg(test)]
+    pub(crate) fn set_query_table_bytes_for_test(&self, bytes: usize) {
+        self.query_table_bytes
+            .store(bytes, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Constructs a live screen directly from precompiled `layers` (for example decoded from a `.pgpack` `SCRN` section) without `pg-foma`.
     pub fn from_layers(grammar: Arc<Grammar>, layers: CascadeLayers) -> Self {
         match Self::from_layers_inner(
