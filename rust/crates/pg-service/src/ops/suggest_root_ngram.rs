@@ -2,11 +2,15 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
 
+use pg_analyzer::rewrite::is_turkic_locale;
 use pg_grammar::chardef::{CharDefId, CharDefKind, CharDefTable};
 use pg_grammar::model::{
-    AffixAllomorphDef, Grammar, MorphRuleDef, OutputAction, PartRef, SegmentedText, TableId,
+    AffixAllomorphDef, Grammar, LexEntryDef, MorphRuleDef, OutputAction, PartRef, SegmentedText,
+    TableId,
 };
+use pg_parse::RootAuthority;
 use unicode_normalization::UnicodeNormalization;
 
 use super::super::suggest_dictionary::classify;
@@ -15,6 +19,7 @@ use crate::candidates::{self, Candidate, Kind};
 use crate::cost_table::{self, CostTable};
 use crate::edit_metric::{base_and_spans, base_letters, osa_distance_le, weighted_osa_units};
 use crate::session::Session;
+use crate::StopReason;
 
 /// Sentinel marking the start of a padded root or query n-gram.
 const PAD_START: char = '\u{1}';
@@ -49,6 +54,143 @@ struct ShapeEntry {
     base: Vec<char>,
 }
 
+/// Identifies a root in either the immutable base index or the overlay delta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum RootRef {
+    Base(usize),
+    Overlay(usize),
+}
+
+/// Result of bounded fallback candidate generation.
+#[derive(Debug)]
+struct GenerateResult {
+    candidates: Vec<(String, SuggestionKind, u8)>,
+    capped: bool,
+    stopped: bool,
+}
+
+/// Casing-keyed immutable base root n-gram indices (`None` vs `"tr"`).
+#[derive(Debug, Default)]
+pub(crate) struct BaseRootNgrams {
+    default: OnceLock<RootNgramIndex>,
+    turkic: OnceLock<RootNgramIndex>,
+}
+
+impl BaseRootNgrams {
+    /// Returns the cached immutable base index for `locale`'s casing rule, building it on first use.
+    pub(crate) fn get_or_build(&self, grammar: &Grammar, locale: Option<&str>) -> &RootNgramIndex {
+        if is_turkic_locale(locale) {
+            self.turkic
+                .get_or_init(|| RootNgramIndex::build(grammar, Some("tr")))
+        } else {
+            self.default
+                .get_or_init(|| RootNgramIndex::build(grammar, None))
+        }
+    }
+}
+
+/// Revision-keyed delta of active supplied roots and fully suppressed base roots.
+#[derive(Debug, Default)]
+pub(crate) struct OverlayRootNgrams {
+    roots: Vec<ShapeEntry>,
+    postings: HashMap<Gram, Vec<u32>>,
+    suppressed_base_ids: HashSet<usize>,
+}
+
+impl OverlayRootNgrams {
+    /// Builds the overlay delta of supplied roots not in `base` and base roots wholly suppressed by overrides.
+    pub(crate) fn build(
+        grammar: &Grammar,
+        base: &RootNgramIndex,
+        snapshot: &pg_lexicon::LexiconSnapshot,
+        locale: Option<&str>,
+    ) -> Option<Self> {
+        let overlay = snapshot.overlay();
+        if overlay.is_empty() {
+            return None;
+        }
+        let casing = is_turkic_locale(locale).then_some("tr");
+        let mut supplied_set: BTreeSet<String> = BTreeSet::new();
+        let mut has_overrides = false;
+        for root in snapshot.active_roots().values() {
+            if matches!(root.authority, RootAuthority::SuppliedOverride { .. }) {
+                has_overrides = true;
+            }
+            let norm = candidates::lower_nfd(&root.lexical_spelling, casing);
+            if !norm.is_empty() && !has_sentinel(&norm) {
+                supplied_set.insert(norm);
+            }
+        }
+        let mut suppressed_base_ids: HashSet<usize> = HashSet::new();
+        if has_overrides {
+            let mut maybe_suppressed: HashSet<String> = HashSet::new();
+            let mut still_live: HashSet<String> = HashSet::new();
+            for_each_root_nfd(grammar, casing, |entry, norm| {
+                if overlay.suppresses(&entry.authored_id) {
+                    maybe_suppressed.insert(norm);
+                } else {
+                    still_live.insert(norm);
+                }
+            });
+            for norm in maybe_suppressed {
+                if still_live.contains(&norm) || supplied_set.contains(&norm) {
+                    continue;
+                }
+                if let Ok(base_id) = base
+                    .roots
+                    .binary_search_by(|r| r.nfd.as_str().cmp(norm.as_str()))
+                {
+                    suppressed_base_ids.insert(base_id);
+                }
+            }
+        }
+        let mut roots: Vec<ShapeEntry> = Vec::new();
+        let mut postings: HashMap<Gram, Vec<u32>> = HashMap::new();
+        for nfd in supplied_set {
+            if base
+                .roots
+                .binary_search_by(|r| r.nfd.as_str().cmp(nfd.as_str()))
+                .is_ok()
+            {
+                continue;
+            }
+            let base_chars = base_letters(&nfd);
+            if base_chars.is_empty() {
+                continue;
+            }
+            let Ok(local_id) = u32::try_from(roots.len()) else {
+                break;
+            };
+            let mut grams = HashSet::new();
+            collect_grams(&base_chars, &mut grams);
+            for gram in grams {
+                postings.entry(gram).or_default().push(local_id);
+            }
+            roots.push(ShapeEntry {
+                nfd,
+                base: base_chars,
+            });
+        }
+        for list in postings.values_mut() {
+            list.shrink_to_fit();
+        }
+        postings.shrink_to_fit();
+        if roots.is_empty() && suppressed_base_ids.is_empty() {
+            return None;
+        }
+        Some(Self {
+            roots,
+            postings,
+            suppressed_base_ids,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_base_suppressed(&self, base_id: usize) -> bool {
+        self.suppressed_base_ids.contains(&base_id)
+    }
+}
+
 /// Immutable per-grammar character n-gram index over finite root/stem allomorphs.
 #[derive(Debug, Default)]
 pub(crate) struct RootNgramIndex {
@@ -56,44 +198,18 @@ pub(crate) struct RootNgramIndex {
     postings: HashMap<Gram, Vec<u32>>,
     prefixes: Vec<ShapeEntry>,
     suffixes: Vec<ShapeEntry>,
+    prefixes_capped: bool,
+    suffixes_capped: bool,
 }
 
 impl RootNgramIndex {
-    /// Builds the index strictly from the grammar's own finite root/stem allomorphs and affix shapes.
-    pub(crate) fn build(grammar: &Grammar) -> Self {
-        let mut entry_table: Vec<Option<TableId>> = vec![None; grammar.entries.len()];
-        for stratum in &grammar.strata {
-            for &entry_id in &stratum.entries {
-                if let Some(slot) = entry_table.get_mut(entry_id.0 as usize) {
-                    slot.get_or_insert(stratum.table);
-                }
-            }
-        }
-        let fallback_table = grammar.char_tables.first();
-
+    /// Builds the index strictly from the grammar's own finite root/stem allomorphs and affix shapes using `locale`'s casing rule.
+    pub(crate) fn build(grammar: &Grammar, locale: Option<&str>) -> Self {
+        let casing = is_turkic_locale(locale).then_some("tr");
         let mut root_set: BTreeSet<String> = BTreeSet::new();
-        for (idx, entry) in grammar.entries.iter().enumerate() {
-            if !entry.is_root_morph() {
-                continue;
-            }
-            let table = entry_table
-                .get(idx)
-                .copied()
-                .flatten()
-                .and_then(|id| grammar.char_tables.get(id.0 as usize))
-                .or(fallback_table);
-            for allo in &entry.allomorphs {
-                if allo.is_pattern {
-                    continue;
-                }
-                if let Some(raw) = literal_shape_text(&allo.shape, table) {
-                    let norm = candidates::lower_nfd(&raw, None);
-                    if !norm.is_empty() && !has_sentinel(&norm) {
-                        root_set.insert(norm);
-                    }
-                }
-            }
-        }
+        for_each_root_nfd(grammar, casing, |_, norm| {
+            root_set.insert(norm);
+        });
 
         let mut roots = Vec::with_capacity(root_set.len());
         let mut postings: HashMap<Gram, Vec<u32>> = HashMap::new();
@@ -117,12 +233,15 @@ impl RootNgramIndex {
         }
         postings.shrink_to_fit();
 
-        let (prefixes, suffixes) = collect_affix_margins(grammar);
+        let (prefixes, suffixes, prefixes_capped, suffixes_capped) =
+            collect_affix_margins(grammar, casing);
         Self {
             roots,
             postings,
             prefixes,
             suffixes,
+            prefixes_capped,
+            suffixes_capped,
         }
     }
 
@@ -136,93 +255,165 @@ impl RootNgramIndex {
         self.roots.iter().any(|r| r.nfd == nfd)
     }
 
-    /// Returns the deterministic top-K root indices ranked by IDF-weighted 3-gram/2-gram overlap.
-    fn top_roots(&self, q_base: &[char], max_edits: usize, limit: usize) -> Vec<usize> {
-        if self.roots.is_empty() || q_base.is_empty() || limit == 0 {
-            return Vec::new();
+    fn root_entry<'a>(
+        &'a self,
+        overlay: Option<&'a OverlayRootNgrams>,
+        root_ref: RootRef,
+    ) -> &'a ShapeEntry {
+        match root_ref {
+            RootRef::Base(id) => &self.roots[id],
+            RootRef::Overlay(id) => &overlay.expect("overlay root requires overlay").roots[id],
+        }
+    }
+
+    fn active_root_count(&self, overlay: Option<&OverlayRootNgrams>) -> usize {
+        let suppressed = overlay.map_or(0, |o| o.suppressed_base_ids.len());
+        let added = overlay.map_or(0, |o| o.roots.len());
+        self.roots
+            .len()
+            .saturating_sub(suppressed)
+            .saturating_add(added)
+    }
+
+    /// Returns the deterministic top-K active root refs ranked by IDF-weighted 3-gram/2-gram overlap, and whether a cap dropped roots or postings.
+    fn top_roots(
+        &self,
+        overlay: Option<&OverlayRootNgrams>,
+        q_base: &[char],
+        max_edits: usize,
+        limit: usize,
+    ) -> (Vec<RootRef>, bool) {
+        let active_count = self.active_root_count(overlay);
+        if active_count == 0 || q_base.is_empty() || limit == 0 {
+            return (Vec::new(), false);
         }
         let max_root_len = q_base.len().saturating_add(max_edits);
         let mut q_grams = HashSet::new();
         collect_grams(q_base, &mut q_grams);
 
-        let mut scores: HashMap<u32, u32> = HashMap::new();
+        let mut scores: HashMap<RootRef, u32> = HashMap::new();
+        let mut capped = false;
         for gram in q_grams {
-            let Some(list) = self.postings.get(&gram) else {
+            let base_list = self.postings.get(&gram);
+            let ov_list = overlay.and_then(|o| o.postings.get(&gram));
+            let total_len = base_list.map_or(0, Vec::len) + ov_list.map_or(0, Vec::len);
+            if total_len == 0 {
                 continue;
-            };
+            }
             let (cap, mult) = match gram {
                 Gram::Tri(_, _, _) => (MAX_TRIGRAM_POSTINGS, 3u32),
                 Gram::Bi(_, _) => (MAX_BIGRAM_POSTINGS, 1u32),
             };
-            if list.len() > cap {
+            if total_len > cap {
+                capped = true;
                 continue;
             }
-            let df = list.len() as u32;
+            let df = total_len as u32;
             let weight = (IDF_NUMERATOR / (df + 1)).max(1).saturating_mul(mult);
-            for &root_id in list {
-                let root_len = self.roots[root_id as usize].base.len();
-                if root_len > max_root_len {
+            for &root_id in base_list.into_iter().flatten() {
+                let id = root_id as usize;
+                if overlay.is_some_and(|o| o.suppressed_base_ids.contains(&id)) {
                     continue;
                 }
-                *scores.entry(root_id).or_insert(0) += weight;
+                if self.roots[id].base.len() <= max_root_len {
+                    *scores.entry(RootRef::Base(id)).or_insert(0) += weight;
+                }
             }
-        }
-
-        let mut ranked: Vec<(u32, usize)> = scores
-            .into_iter()
-            .map(|(id, score)| (score, id as usize))
-            .collect();
-        ranked.sort_by_key(|&(score, id)| {
-            (
-                Reverse(score),
-                self.roots[id].base.len().abs_diff(q_base.len()),
-                id,
-            )
-        });
-        ranked.truncate(limit);
-
-        let mut out: Vec<usize> = ranked.into_iter().map(|(_, id)| id).collect();
-        // For tiny grammars, include remaining eligible roots so short d=2 typos with zero shared grams still recover.
-        if self.roots.len() <= limit && out.len() < self.roots.len() {
-            let mut present = vec![false; self.roots.len()];
-            for &id in &out {
-                present[id] = true;
-            }
-            for (id, root) in self.roots.iter().enumerate() {
-                if !present[id] && root.base.len() <= max_root_len {
-                    out.push(id);
+            if let Some(ov) = overlay {
+                for &ov_id in ov_list.into_iter().flatten() {
+                    let id = ov_id as usize;
+                    if ov.roots[id].base.len() <= max_root_len {
+                        *scores.entry(RootRef::Overlay(id)).or_insert(0) += weight;
+                    }
                 }
             }
         }
-        out
+
+        let mut ranked: Vec<(u32, RootRef)> = scores
+            .into_iter()
+            .map(|(root_ref, score)| (score, root_ref))
+            .collect();
+        ranked.sort_by(|&(score_a, ref_a), &(score_b, ref_b)| {
+            let entry_a = self.root_entry(overlay, ref_a);
+            let entry_b = self.root_entry(overlay, ref_b);
+            (
+                Reverse(score_a),
+                entry_a.base.len().abs_diff(q_base.len()),
+                entry_a.nfd.as_str(),
+            )
+                .cmp(&(
+                    Reverse(score_b),
+                    entry_b.base.len().abs_diff(q_base.len()),
+                    entry_b.nfd.as_str(),
+                ))
+        });
+        if ranked.len() > limit {
+            capped = true;
+            ranked.truncate(limit);
+        }
+
+        let mut out: Vec<RootRef> = ranked.into_iter().map(|(_, r)| r).collect();
+        // For tiny grammars, include remaining eligible active roots so short d=2 typos with zero shared grams still recover.
+        if active_count <= limit && out.len() < active_count {
+            let mut present: HashSet<RootRef> = out.iter().copied().collect();
+            for (id, root) in self.roots.iter().enumerate() {
+                if overlay.is_some_and(|o| o.suppressed_base_ids.contains(&id)) {
+                    continue;
+                }
+                let r = RootRef::Base(id);
+                if !present.contains(&r) && root.base.len() <= max_root_len {
+                    present.insert(r);
+                    out.push(r);
+                }
+            }
+            if let Some(ov) = overlay {
+                for (id, root) in ov.roots.iter().enumerate() {
+                    let r = RootRef::Overlay(id);
+                    if !present.contains(&r) && root.base.len() <= max_root_len {
+                        present.insert(r);
+                        out.push(r);
+                    }
+                }
+            }
+        }
+        (out, capped)
     }
 
-    /// Generates bounded, deduplicated candidate spellings for `typed_nfd` within `max_edits`.
+    /// Generates bounded, deduplicated candidate spellings across all `candidates::readings` of `typed_nfd` within `max_edits`.
+    #[allow(clippy::too_many_arguments)]
     fn generate_candidates(
         &self,
+        overlay: Option<&OverlayRootNgrams>,
         typed_nfd: &str,
         locale: Option<&str>,
         max_edits: usize,
         seen: &HashSet<String>,
         max_candidates: usize,
-    ) -> Vec<(String, SuggestionKind, u8)> {
-        if self.roots.is_empty() || max_edits == 0 || max_candidates == 0 {
-            return Vec::new();
+        stop_now: &dyn Fn() -> bool,
+    ) -> GenerateResult {
+        if stop_now() {
+            return GenerateResult {
+                candidates: Vec::new(),
+                capped: false,
+                stopped: true,
+            };
         }
-        let word_lower = candidates::lower_nfd(typed_nfd, locale);
-        let (q_base, q_spans) = base_and_spans(&word_lower);
-        if q_base.is_empty() {
-            return Vec::new();
+        if self.active_root_count(overlay) == 0 || max_edits == 0 || max_candidates == 0 {
+            return GenerateResult {
+                candidates: Vec::new(),
+                capped: false,
+                stopped: false,
+            };
         }
-        let top = self.top_roots(&q_base, max_edits, MAX_TOP_ROOTS);
-        if top.is_empty() {
-            return Vec::new();
-        }
-
+        let readings = candidates::readings(typed_nfd, locale);
+        let readings_ref = &readings;
         // Priority key: (distance, tier, root_rank, start_offset).
         let mut best: HashMap<String, (u8, u8, usize, usize)> = HashMap::new();
+        let mut best_capped = false;
+        let mut capped = false;
+        let mut stopped = false;
         let mut consider = |cand: String, key: (u8, u8, usize, usize)| {
-            if cand.is_empty() || cand == word_lower || seen.contains(&cand) {
+            if cand.is_empty() || readings_ref.iter().any(|r| r == &cand) || seen.contains(&cand) {
                 return false;
             }
             if let Some(prev) = best.get_mut(&cand) {
@@ -241,139 +432,194 @@ impl RootNgramIndex {
                 best.insert(cand, key);
                 return true;
             }
+            best_capped = true;
             false
         };
 
         let mut rows: [Vec<usize>; 3] = [Vec::new(), Vec::new(), Vec::new()];
-        let q_len = q_base.len();
+        'readings: for reading in &readings {
+            if stop_now() {
+                stopped = true;
+                break 'readings;
+            }
+            let (q_base, q_spans) = base_and_spans(reading);
+            if q_base.is_empty() {
+                continue;
+            }
+            let (top, top_capped) = self.top_roots(overlay, &q_base, max_edits, MAX_TOP_ROOTS);
+            capped |= top_capped;
+            if top.is_empty() {
+                continue;
+            }
+            let q_len = q_base.len();
 
-        // Pass A: bare root matches across all top roots first.
-        for (root_rank, &root_id) in top.iter().enumerate() {
-            let root = &self.roots[root_id];
-            if root.base.len() > q_len.saturating_add(max_edits) {
-                continue;
-            }
-            if let Some(d) = osa_distance_le(&q_base, &root.base, max_edits, &mut rows) {
-                consider(root.nfd.clone(), (d as u8, 0, root_rank, 0));
-            }
-        }
-
-        // Pass B: surface prefix/suffix splices across all top roots before Pass C runs.
-        let mut pass_c_spans: Vec<(usize, usize, usize, usize, usize)> = Vec::new();
-        for (root_rank, &root_id) in top.iter().enumerate() {
-            let root = &self.roots[root_id];
-            let r_len = root.base.len();
-            if r_len > q_len.saturating_add(max_edits) {
-                continue;
-            }
-            let min_span = r_len.saturating_sub(max_edits).max(1);
-            let max_span = r_len.saturating_add(max_edits).min(q_len);
-            if min_span > max_span {
-                continue;
-            }
-            for span_len in min_span..=max_span {
-                for s in 0..=q_len.saturating_sub(span_len) {
-                    let e = s + span_len;
-                    if s == 0 && e == q_len {
-                        continue;
-                    }
-                    let Some(d_root) =
-                        osa_distance_le(&q_base[s..e], &root.base, max_edits, &mut rows)
-                    else {
-                        continue;
-                    };
-                    let pre_end = q_spans[s].0;
-                    let suf_start = q_spans[e - 1].1;
-                    let prefix = &word_lower[..pre_end];
-                    let suffix = &word_lower[suf_start..];
-                    let mut cand =
-                        String::with_capacity(prefix.len() + root.nfd.len() + suffix.len());
-                    cand.push_str(prefix);
-                    cand.push_str(&root.nfd);
-                    cand.push_str(suffix);
-                    consider(cand, (d_root as u8, 1, root_rank, s));
-                    if d_root < max_edits {
-                        pass_c_spans.push((d_root, root_rank, root_id, s, e));
-                    }
+            // Pass A: bare root matches across all top roots first.
+            for (root_rank, &root_ref) in top.iter().enumerate() {
+                if stop_now() {
+                    stopped = true;
+                    break 'readings;
+                }
+                let root = self.root_entry(overlay, root_ref);
+                if root.base.len() > q_len.saturating_add(max_edits) {
+                    continue;
+                }
+                if let Some(d) = osa_distance_le(&q_base, &root.base, max_edits, &mut rows) {
+                    consider(root.nfd.clone(), (d as u8, 0, root_rank, 0));
                 }
             }
-        }
 
-        // Pass C: affix-margin stripping and re-attachment, lower root distance first and capped per root.
-        pass_c_spans.sort_unstable();
-        let mut per_root_c: HashMap<usize, usize> = HashMap::new();
-        for (d_root, root_rank, root_id, s, e) in pass_c_spans {
-            let count = per_root_c.entry(root_id).or_insert(0);
-            if *count >= PER_ROOT_PASS_C_CAP {
-                continue;
-            }
-            let root = &self.roots[root_id];
-            let rem = max_edits - d_root;
-            let pre_end = q_spans[s].0;
-            let suf_start = q_spans[e - 1].1;
-            let prefix = &word_lower[..pre_end];
-            let suffix = &word_lower[suf_start..];
-            let pre_len = s;
-            let suf_len = q_len - e;
-            if pre_len > 0 && pre_len <= rem {
-                let mut stripped = String::with_capacity(root.nfd.len() + suffix.len());
-                stripped.push_str(&root.nfd);
-                stripped.push_str(suffix);
-                if consider(stripped, ((d_root + pre_len) as u8, 2, root_rank, s)) {
-                    *count += 1;
+            // Pass B: surface prefix/suffix splices across all top roots before Pass C runs.
+            let mut pass_c_spans: Vec<(usize, usize, RootRef, usize, usize)> = Vec::new();
+            let mut span_checks = 0u64;
+            for (root_rank, &root_ref) in top.iter().enumerate() {
+                if stop_now() {
+                    stopped = true;
+                    break 'readings;
                 }
-            }
-            if *count >= PER_ROOT_PASS_C_CAP {
-                continue;
-            }
-            if suf_len > 0 && suf_len <= rem {
-                let mut stripped = String::with_capacity(prefix.len() + root.nfd.len());
-                stripped.push_str(prefix);
-                stripped.push_str(&root.nfd);
-                if consider(stripped, ((d_root + suf_len) as u8, 2, root_rank, s)) {
-                    *count += 1;
+                let root = self.root_entry(overlay, root_ref);
+                let r_len = root.base.len();
+                if r_len > q_len.saturating_add(max_edits) {
+                    continue;
                 }
-            }
-            if pre_len > 0 && *count < PER_ROOT_PASS_C_CAP {
-                for p in &self.prefixes {
-                    if *count >= PER_ROOT_PASS_C_CAP {
-                        break;
-                    }
-                    if let Some(d_pre) = osa_distance_le(&q_base[..s], &p.base, rem, &mut rows) {
-                        if d_pre == 0 {
+                let min_span = r_len.saturating_sub(max_edits).max(1);
+                let max_span = r_len.saturating_add(max_edits).min(q_len);
+                if min_span > max_span {
+                    continue;
+                }
+                for span_len in min_span..=max_span {
+                    for s in 0..=q_len.saturating_sub(span_len) {
+                        if span_checks.is_multiple_of(64) && stop_now() {
+                            stopped = true;
+                            break 'readings;
+                        }
+                        span_checks += 1;
+                        let e = s + span_len;
+                        if s == 0 && e == q_len {
                             continue;
                         }
-                        let mut reattached =
-                            String::with_capacity(p.nfd.len() + root.nfd.len() + suffix.len());
-                        reattached.push_str(&p.nfd);
-                        reattached.push_str(&root.nfd);
-                        reattached.push_str(suffix);
-                        if consider(reattached, ((d_root + d_pre) as u8, 2, root_rank, s)) {
-                            *count += 1;
-                        }
-                    }
-                }
-            }
-            if suf_len > 0 && *count < PER_ROOT_PASS_C_CAP {
-                for sf in &self.suffixes {
-                    if *count >= PER_ROOT_PASS_C_CAP {
-                        break;
-                    }
-                    if let Some(d_suf) = osa_distance_le(&q_base[e..], &sf.base, rem, &mut rows) {
-                        if d_suf == 0 {
+                        let Some(d_root) =
+                            osa_distance_le(&q_base[s..e], &root.base, max_edits, &mut rows)
+                        else {
                             continue;
-                        }
-                        let mut reattached =
-                            String::with_capacity(prefix.len() + root.nfd.len() + sf.nfd.len());
-                        reattached.push_str(prefix);
-                        reattached.push_str(&root.nfd);
-                        reattached.push_str(&sf.nfd);
-                        if consider(reattached, ((d_root + d_suf) as u8, 2, root_rank, s)) {
-                            *count += 1;
+                        };
+                        let pre_end = q_spans[s].0;
+                        let suf_start = q_spans[e - 1].1;
+                        let prefix = &reading[..pre_end];
+                        let suffix = &reading[suf_start..];
+                        let cand = candidates::join_nfd(&[prefix, &root.nfd, suffix]);
+                        consider(cand, (d_root as u8, 1, root_rank, s));
+                        if d_root < max_edits {
+                            pass_c_spans.push((d_root, root_rank, root_ref, s, e));
                         }
                     }
                 }
             }
+
+            // Pass C: affix-margin stripping and re-attachment, lower root distance first and capped per root.
+            pass_c_spans.sort_unstable();
+            let mut per_root_c: HashMap<RootRef, usize> = HashMap::new();
+            let mut affix_checks = 0u64;
+            for (d_root, root_rank, root_ref, s, e) in pass_c_spans {
+                if stop_now() {
+                    stopped = true;
+                    break 'readings;
+                }
+                let count = per_root_c.entry(root_ref).or_insert(0);
+                if *count >= PER_ROOT_PASS_C_CAP {
+                    capped = true;
+                    continue;
+                }
+                let root = self.root_entry(overlay, root_ref);
+                let rem = max_edits - d_root;
+                let pre_end = q_spans[s].0;
+                let suf_start = q_spans[e - 1].1;
+                let prefix = &reading[..pre_end];
+                let suffix = &reading[suf_start..];
+                let pre_len = s;
+                let suf_len = q_len - e;
+                if pre_len > 0 && pre_len <= rem {
+                    let stripped = candidates::join_nfd(&[&root.nfd, suffix]);
+                    if consider(stripped, ((d_root + pre_len) as u8, 2, root_rank, s)) {
+                        *count += 1;
+                    }
+                }
+                if *count >= PER_ROOT_PASS_C_CAP {
+                    if (suf_len > 0 && suf_len <= rem)
+                        || (pre_len > 0 && !self.prefixes.is_empty())
+                        || (suf_len > 0 && !self.suffixes.is_empty())
+                    {
+                        capped = true;
+                    }
+                    continue;
+                }
+                if suf_len > 0 && suf_len <= rem {
+                    let stripped = candidates::join_nfd(&[prefix, &root.nfd]);
+                    if consider(stripped, ((d_root + suf_len) as u8, 2, root_rank, s)) {
+                        *count += 1;
+                    }
+                }
+                if pre_len > 0 && !self.prefixes.is_empty() {
+                    if self.prefixes_capped {
+                        capped = true;
+                    }
+                    for p in &self.prefixes {
+                        if affix_checks.is_multiple_of(16) && stop_now() {
+                            stopped = true;
+                            break 'readings;
+                        }
+                        affix_checks += 1;
+                        if *count >= PER_ROOT_PASS_C_CAP {
+                            capped = true;
+                            break;
+                        }
+                        if let Some(d_pre) = osa_distance_le(&q_base[..s], &p.base, rem, &mut rows)
+                        {
+                            if d_pre == 0 {
+                                continue;
+                            }
+                            let reattached = candidates::join_nfd(&[&p.nfd, &root.nfd, suffix]);
+                            if consider(reattached, ((d_root + d_pre) as u8, 2, root_rank, s)) {
+                                *count += 1;
+                            }
+                        }
+                    }
+                }
+                if suf_len > 0 && !self.suffixes.is_empty() {
+                    if self.suffixes_capped {
+                        capped = true;
+                    }
+                    for sf in &self.suffixes {
+                        if affix_checks.is_multiple_of(16) && stop_now() {
+                            stopped = true;
+                            break 'readings;
+                        }
+                        affix_checks += 1;
+                        if *count >= PER_ROOT_PASS_C_CAP {
+                            capped = true;
+                            break;
+                        }
+                        if let Some(d_suf) = osa_distance_le(&q_base[e..], &sf.base, rem, &mut rows)
+                        {
+                            if d_suf == 0 {
+                                continue;
+                            }
+                            let reattached = candidates::join_nfd(&[prefix, &root.nfd, &sf.nfd]);
+                            if consider(reattached, ((d_root + d_suf) as u8, 2, root_rank, s)) {
+                                *count += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        drop(consider);
+        capped |= best_capped;
+        if stopped {
+            return GenerateResult {
+                candidates: Vec::new(),
+                capped,
+                stopped: true,
+            };
         }
 
         let mut scored: Vec<(u8, u8, usize, usize, String, SuggestionKind)> = best
@@ -387,19 +633,43 @@ impl RootNgramIndex {
             })
             .collect();
         scored.sort_by(|a, b| (a.0, a.1, a.2, a.3, &a.4).cmp(&(b.0, b.1, b.2, b.3, &b.4)));
-        scored.truncate(max_candidates);
-        scored
+        if scored.len() > max_candidates {
+            capped = true;
+            scored.truncate(max_candidates);
+        }
+        let candidates = scored
             .into_iter()
             .map(|(edits, _, _, _, cand, kind)| (cand, kind, edits))
-            .collect()
+            .collect();
+        GenerateResult {
+            candidates,
+            capped,
+            stopped: false,
+        }
     }
 }
 
-/// Returns the cached immutable root n-gram index for `slot_idx`, building it on first use.
-pub(crate) fn index_of(session: &Session, slot_idx: usize) -> &RootNgramIndex {
+/// Returns the cached immutable root n-gram index for `slot_idx` and `locale`, building it on first use.
+pub(crate) fn index_of<'a>(
+    session: &'a Session,
+    slot_idx: usize,
+    locale: Option<&str>,
+) -> &'a RootNgramIndex {
     let slot = &session.grammars[slot_idx];
-    slot.root_ngrams
-        .get_or_init(|| RootNgramIndex::build(&slot.grammar))
+    slot.root_ngrams.get_or_build(&slot.grammar, locale)
+}
+
+/// Returns the cached revision-keyed overlay delta for `slot_idx` and `locale`, if any.
+pub(crate) fn overlay_of(
+    session: &Session,
+    slot_idx: usize,
+    base: &RootNgramIndex,
+    locale: Option<&str>,
+) -> Option<Arc<OverlayRootNgrams>> {
+    let slot = &session.grammars[slot_idx];
+    session
+        .overlay
+        .overlay_root_ngrams_of(slot_idx, slot, base, locale)
 }
 
 impl Search<'_> {
@@ -418,10 +688,39 @@ impl Search<'_> {
             return;
         }
         let max_edits = usize::try_from(requested_max_edits).unwrap_or(2);
-        let index = index_of(self.session, self.slot_idx);
-        let candidates =
-            index.generate_candidates(word, locale, max_edits, seen, MAX_FALLBACK_CANDIDATES);
-        if candidates.is_empty() {
+        let index = index_of(self.session, self.slot_idx, locale);
+        let overlay = overlay_of(self.session, self.slot_idx, index, locale);
+        let bounds = self.bounds;
+        let started = self.started;
+        let timeout = self.timeout;
+        let work_reached = self.work.is_some_and(|w| self.tried >= w);
+        let stop = || work_reached || bounds.is_cancelled() || started.elapsed() >= timeout;
+        let gen = index.generate_candidates(
+            overlay.as_deref(),
+            word,
+            locale,
+            max_edits,
+            seen,
+            MAX_FALLBACK_CANDIDATES,
+            &stop,
+        );
+        if gen.capped {
+            self.note("root_ngram_capped".to_string());
+            if self.pool_cut.is_none() {
+                self.pool_cut = Some(StopReason::WorkLimit);
+            }
+        }
+        if gen.stopped {
+            if self.bounds.is_cancelled() {
+                self.stop = Some(StopReason::Cancelled);
+            } else if self.remaining().is_zero() {
+                self.stop = Some(StopReason::Deadline);
+            } else {
+                self.stop = Some(StopReason::WorkLimit);
+            }
+            return;
+        }
+        if gen.candidates.is_empty() {
             return;
         }
 
@@ -429,7 +728,7 @@ impl Search<'_> {
         let mut cost_rows: [Vec<u64>; 3] = Default::default();
         let prev_stage = self.stage_now;
         self.stage_now = 2;
-        for (idx, (cand_word, kind, edits)) in candidates.iter().enumerate() {
+        for (idx, (cand_word, kind, edits)) in gen.candidates.iter().enumerate() {
             if self.stop_now() {
                 break;
             }
@@ -481,7 +780,7 @@ impl Search<'_> {
             }
             self.publish();
             if self.may_stop(self.stage_now) {
-                if idx + 1 < candidates.len() {
+                if idx + 1 < gen.candidates.len() {
                     self.more_after_full = true;
                 }
                 break;
@@ -524,9 +823,52 @@ fn literal_shape_text(segmented: &SegmentedText, table: Option<&CharDefTable>) -
     Some(out)
 }
 
-fn collect_affix_margins(grammar: &Grammar) -> (Vec<ShapeEntry>, Vec<ShapeEntry>) {
+fn for_each_root_nfd(
+    grammar: &Grammar,
+    casing: Option<&str>,
+    mut f: impl FnMut(&LexEntryDef, String),
+) {
+    let mut entry_table: Vec<Option<TableId>> = vec![None; grammar.entries.len()];
+    for stratum in &grammar.strata {
+        for &entry_id in &stratum.entries {
+            if let Some(slot) = entry_table.get_mut(entry_id.0 as usize) {
+                slot.get_or_insert(stratum.table);
+            }
+        }
+    }
+    let fallback_table = grammar.char_tables.first();
+    for (idx, entry) in grammar.entries.iter().enumerate() {
+        if !entry.is_root_morph() {
+            continue;
+        }
+        let table = entry_table
+            .get(idx)
+            .copied()
+            .flatten()
+            .and_then(|id| grammar.char_tables.get(id.0 as usize))
+            .or(fallback_table);
+        for allo in &entry.allomorphs {
+            if allo.is_pattern {
+                continue;
+            }
+            if let Some(raw) = literal_shape_text(&allo.shape, table) {
+                let norm = candidates::lower_nfd(&raw, casing);
+                if !norm.is_empty() && !has_sentinel(&norm) {
+                    f(entry, norm);
+                }
+            }
+        }
+    }
+}
+
+fn collect_affix_margins(
+    grammar: &Grammar,
+    casing: Option<&str>,
+) -> (Vec<ShapeEntry>, Vec<ShapeEntry>, bool, bool) {
     let mut prefix_set: BTreeSet<String> = BTreeSet::new();
     let mut suffix_set: BTreeSet<String> = BTreeSet::new();
+    let mut prefixes_capped = false;
+    let mut suffixes_capped = false;
     let mut collect_allomorphs = |allomorphs: &[AffixAllomorphDef]| {
         for sub in allomorphs {
             let Some(first_copy) = sub
@@ -551,14 +893,22 @@ fn collect_affix_margins(grammar: &Grammar) -> (Vec<ShapeEntry>, Vec<ShapeEntry>
                 let Some(raw) = literal_shape_text(shape, char_table) else {
                     continue;
                 };
-                let norm = candidates::lower_nfd(&raw, None);
+                let norm = candidates::lower_nfd(&raw, casing);
                 if norm.is_empty() || has_sentinel(&norm) {
                     continue;
                 }
-                if pos < first_copy && prefix_set.len() < MAX_AFFIX_MARGINS {
-                    prefix_set.insert(norm);
-                } else if pos > last_copy && suffix_set.len() < MAX_AFFIX_MARGINS {
-                    suffix_set.insert(norm);
+                if pos < first_copy {
+                    if prefix_set.len() < MAX_AFFIX_MARGINS {
+                        prefix_set.insert(norm);
+                    } else if !prefix_set.contains(&norm) {
+                        prefixes_capped = true;
+                    }
+                } else if pos > last_copy {
+                    if suffix_set.len() < MAX_AFFIX_MARGINS {
+                        suffix_set.insert(norm);
+                    } else if !suffix_set.contains(&norm) {
+                        suffixes_capped = true;
+                    }
                 }
             }
         }
@@ -578,7 +928,12 @@ fn collect_affix_margins(grammar: &Grammar) -> (Vec<ShapeEntry>, Vec<ShapeEntry>
             })
             .collect()
     };
-    (to_entries(prefix_set), to_entries(suffix_set))
+    (
+        to_entries(prefix_set),
+        to_entries(suffix_set),
+        prefixes_capped,
+        suffixes_capped,
+    )
 }
 
 fn collect_grams(base: &[char], out: &mut HashSet<Gram>) {

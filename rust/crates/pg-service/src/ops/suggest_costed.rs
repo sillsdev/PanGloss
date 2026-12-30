@@ -207,21 +207,19 @@ fn ball_costed_edit2(
     }
     out.promoted
         .sort_by(|a, b| (a.cost, &a.word).cmp(&(b.cost, &b.word)));
-    out.edit2
-        .sort_by(|a, b| (a.cost, &a.word).cmp(&(b.cost, &b.word)));
     out
 }
 
 impl Search<'_> {
-    /// The costed tiers after tier 0: edit-1 verified first, then ball-direct or lazy best-first edit-2 inside the time left.
+    /// The costed tiers after tier 0: edit-1 verified first, then ball-direct or lazy best-first edit-2 inside the time left. Returns `seen_d2` when structured d=2 ran so follow-up fallback skips re-verifying edit-1 and structured d=2 words.
     pub(super) fn run_costed(
         &mut self,
         (word, alphabet, seen): (&str, &Alphabet, &HashSet<String>),
         (costing, max_edits): (&Costing, u64),
         generation_cut: &mut dyn FnMut(u64) -> bool,
-    ) {
+    ) -> Option<HashSet<String>> {
         if self.stop_now() {
-            return;
+            return None;
         }
         let mut edit1 =
             candidates::costed_edit1(word, alphabet, seen, &costing.table, costing.max_cost);
@@ -249,7 +247,7 @@ impl Search<'_> {
             } else {
                 StopReason::Deadline
             });
-            return;
+            return None;
         }
         self.confusable_words.clear();
         if !conf.costs.is_empty() {
@@ -334,7 +332,7 @@ impl Search<'_> {
         if !went_on {
             self.scorer.sort_suggest(&mut self.found);
             self.found.truncate(self.max);
-            return;
+            return None;
         }
         if !can_edit2 {
             if will_structured_d2
@@ -344,19 +342,20 @@ impl Search<'_> {
                 let mut seen_d2 = seen.clone();
                 seen_d2.extend(edit1.one.keys().cloned());
                 self.run_structured_d2(word, alphabet, &mut seen_d2, Some(costing), false);
+                return Some(seen_d2);
             }
-            return;
+            return None;
         }
         // Skip ball screen and edit-2 generation entirely when edit-1 already settled the answer.
         if !may_lower_edit1
             && (self.done_before(2, true) || self.tier_confidence_stops_before_edit2())
         {
-            return;
+            return None;
         }
 
         self.ball_screen(word, alphabet, 2, self.edit_ball_limit());
         if self.stop.is_some() {
-            return;
+            return None;
         }
         if let Some(filter) = self.ball.take() {
             self.run_costed_ball(
@@ -368,7 +367,7 @@ impl Search<'_> {
                 base_made,
                 may_lower_edit1,
             );
-            return;
+            return None;
         }
 
         let (bounds, deadline, verified) = (self.bounds, self.deadline(), self.verified);
@@ -404,7 +403,7 @@ impl Search<'_> {
         if !self.verify_promoted(promoted, &tier2.lowered, false, |w| tier2.one_cost(w)) {
             self.made = base_made + tier2.generated;
             self.note_tier2(&tier2);
-            return;
+            return None;
         }
 
         // Unless the weights keep the stages in order, a two-edit word may still rank among the first `max`, so edit-2 runs even with `max` edit-1 words in hand.
@@ -423,11 +422,12 @@ impl Search<'_> {
         {
             self.made = base_made + tier2.generated;
             self.note_tier2(&tier2);
-            return;
+            return None;
         }
         self.run_tier(tier2.by_ref(), false);
         self.made = base_made + tier2.generated;
         self.note_tier2(&tier2);
+        None
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -490,11 +490,16 @@ impl Search<'_> {
         {
             return;
         }
+        let cmp = |a: &Candidate, b: &Candidate| (a.cost, &a.word).cmp(&(b.cost, &b.word));
         if ball.edit2.len() > costing.pool_cap {
+            if costing.pool_cap > 0 {
+                ball.edit2.select_nth_unstable_by(costing.pool_cap - 1, cmp);
+            }
             ball.edit2.truncate(costing.pool_cap);
             self.note("cost_candidates_capped".to_string());
             self.pool_cut = Some(StopReason::WorkLimit);
         }
+        ball.edit2.sort_by(cmp);
         self.made = base_made + ball.edit2.len() as u64;
         self.run_tier_inner(ball.edit2.into_iter(), false, true);
     }

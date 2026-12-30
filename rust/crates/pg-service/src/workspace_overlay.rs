@@ -11,12 +11,19 @@ use crate::session::ParseView;
 
 /// Cached `SuppliedTop` keyed by `(lexicon_revision, universe)`; inner `None` caches fallback.
 type CachedSuppliedTop = Option<(Revision, u32, Option<Arc<crate::screen::SuppliedTop>>)>;
+/// Cached `OverlayRootNgrams` keyed by `(lexicon_revision, is_turkic)`; inner `None` caches no delta.
+type CachedOverlayRootNgrams = Option<(
+    Revision,
+    bool,
+    Option<Arc<crate::ops::suggest::root_ngram::OverlayRootNgrams>>,
+)>;
 
 /// Mutable overlay state scoped to one grammar slot (lexicon overlay and training counts).
 #[derive(Default)]
 pub(crate) struct SlotOverlay {
     lexicon: OnceLock<Result<SuppliedLexiconRuntime, StructuredError>>,
     supplied_top: Mutex<CachedSuppliedTop>,
+    overlay_root_ngrams: Mutex<CachedOverlayRootNgrams>,
     #[cfg(not(target_arch = "wasm32"))]
     query_cache: Mutex<Option<crate::screen::PreparedQueryCache>>,
     training: RwLock<Option<Arc<crate::morpheme_stats::Training>>>,
@@ -116,6 +123,35 @@ impl SlotOverlay {
                 crate::screen::SuppliedOverlay::Fallback
             }
         }
+    }
+
+    fn overlay_root_ngrams(
+        &self,
+        runtime: &GrammarRuntime,
+        base: &crate::ops::suggest::root_ngram::RootNgramIndex,
+        locale: Option<&str>,
+    ) -> Option<Arc<crate::ops::suggest::root_ngram::OverlayRootNgrams>> {
+        let snapshot = self.lexicon_snapshot()?;
+        let turkic = pg_analyzer::rewrite::is_turkic_locale(locale);
+        let rev = snapshot.revision();
+        let mut cache = self
+            .overlay_root_ngrams
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((cached_rev, cached_turkic, entry)) = cache.as_ref() {
+            if cached_rev == rev && *cached_turkic == turkic {
+                return entry.clone();
+            }
+        }
+        let built = crate::ops::suggest::root_ngram::OverlayRootNgrams::build(
+            &runtime.grammar,
+            base,
+            &snapshot,
+            turkic.then_some("tr"),
+        )
+        .map(Arc::new);
+        *cache = Some((rev.clone(), turkic, built.clone()));
+        built
     }
 
     fn parse_view(&self, runtime: &GrammarRuntime) -> ParseView {
@@ -356,6 +392,16 @@ impl WorkspaceOverlay {
         snapshot: Option<&pg_lexicon::LexiconSnapshot>,
     ) -> crate::screen::SuppliedOverlay {
         self.slots[slot_idx].supplied_overlay(grammar, universe, snapshot)
+    }
+
+    pub(crate) fn overlay_root_ngrams_of(
+        &self,
+        slot_idx: usize,
+        runtime: &GrammarRuntime,
+        base: &crate::ops::suggest::root_ngram::RootNgramIndex,
+        locale: Option<&str>,
+    ) -> Option<Arc<crate::ops::suggest::root_ngram::OverlayRootNgrams>> {
+        self.slots[slot_idx].overlay_root_ngrams(runtime, base, locale)
     }
 
     pub(crate) fn parse_view_of(&self, slot_idx: usize, runtime: &GrammarRuntime) -> ParseView {
