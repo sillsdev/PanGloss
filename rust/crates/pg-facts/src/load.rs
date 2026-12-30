@@ -5,8 +5,6 @@ use pg_snapshot::{
     InventoryKind, LoadDecision, LoadDisposition, LoadPipelineStage, LoadReasonCode, Snapshot,
 };
 use rusqlite::{params, Transaction};
-use serde::Serialize;
-use serde_json::Value;
 
 use crate::light::Profile;
 use crate::FactsError;
@@ -75,39 +73,30 @@ pub(crate) fn insert_inventory_and_issues(
         )?;
     }
     // Non-grammar occurrences stay in source_class_count; only grammar objects get a row here.
-    let grammar_sources: Vec<_> = provenance
-        .source_objects
-        .iter()
-        .filter(|source_object| source_object.inventory_kind.is_some())
-        .collect();
-    let write_source_objects = !profile.omits_table("source_object");
-    for source_object in grammar_sources.iter().filter(|_| write_source_objects) {
-        let source_key = subject_key(&source_object.key())?.1;
-        let inventory_kind = source_object
-            .inventory_kind
-            .map(|kind| {
-                let value = serde_json::to_value(kind)
-                    .map_err(|error| FactsError::Serialization(error.to_string()))?;
-                value.as_str().map(str::to_owned).ok_or_else(|| {
-                    FactsError::Serialization("inventory kind did not serialize as text".into())
-                })
-            })
-            .transpose()?;
-        crate::sql::execute(
-            tx,
-            "INSERT INTO source_object(source_key, source_ordinal, class_name, raw_guid, canonical_guid, inventory_kind, handled, retained, duplicate) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
-                source_key,
-                source_object.ordinal as i64,
-                source_object.class_name,
-                source_object.raw_guid,
-                source_object.canonical_guid,
-                inventory_kind,
-                if source_object.handled { 1_i64 } else { 0_i64 },
-                if source_object.retained { 1_i64 } else { 0_i64 },
-                if source_object.duplicate { 1_i64 } else { 0_i64 }
-            ],
-        )?;
+    if !profile.omits_table("source_object") {
+        for source_object in provenance
+            .source_objects
+            .iter()
+            .filter(|source_object| source_object.inventory_kind.is_some())
+        {
+            let source_key = subject_key(&source_object.key())?.1;
+            let inventory_kind = source_object.inventory_kind.map(kind_name);
+            crate::sql::execute(
+                tx,
+                "INSERT INTO source_object(source_key, source_ordinal, class_name, raw_guid, canonical_guid, inventory_kind, handled, retained, duplicate) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    source_key,
+                    source_object.ordinal as i64,
+                    source_object.class_name,
+                    source_object.raw_guid,
+                    source_object.canonical_guid,
+                    inventory_kind,
+                    if source_object.handled { 1_i64 } else { 0_i64 },
+                    if source_object.retained { 1_i64 } else { 0_i64 },
+                    if source_object.duplicate { 1_i64 } else { 0_i64 }
+                ],
+            )?;
+        }
     }
 
     if !profile.omits_table("conversion_item") {
@@ -252,8 +241,6 @@ fn insert_issues<'a>(
     issues: impl IntoIterator<Item = (&'static str, &'a ConversionIssue)>,
     index_keys: bool,
 ) -> Result<IssueKeyIndex, FactsError> {
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
     struct IssueIdentity<'a> {
         stage: &'static str,
         code: &'a str,
@@ -291,11 +278,15 @@ fn insert_issues<'a>(
                     .and_then(|source| pg_snapshot::canonical_guid(&source.id)),
                 message: &issue.message,
             };
-            let canonical = pg_assess::canonicalize(
-                &serde_json::to_value(&identity)
-                    .map_err(|error| FactsError::Serialization(error.to_string()))?,
-            )
-            .map_err(|error| FactsError::Serialization(error.to_string()))?;
+            let canonical = issue_identity_jcs(
+                identity.code,
+                identity.fatal,
+                identity.issue_class,
+                identity.message,
+                identity.source_guid.as_deref(),
+                identity.source_kind.as_deref(),
+                identity.stage,
+            );
             Ok((canonical, identity))
         })
         .collect::<Result<Vec<_>, FactsError>>()?;
@@ -332,6 +323,41 @@ fn insert_issues<'a>(
         }
     }
     Ok(issue_keys)
+}
+
+fn issue_identity_jcs(
+    code: &str,
+    fatal: bool,
+    issue_class: &str,
+    message: &str,
+    source_guid: Option<&str>,
+    source_kind: Option<&str>,
+    stage: &str,
+) -> String {
+    let mut out =
+        String::with_capacity(96 + code.len() + issue_class.len() + message.len() + stage.len());
+    out.push_str("{\"code\":");
+    pg_assess::jcs::write_canonical_string(code, &mut out);
+    out.push_str(",\"fatal\":");
+    out.push_str(if fatal { "true" } else { "false" });
+    out.push_str(",\"issueClass\":");
+    pg_assess::jcs::write_canonical_string(issue_class, &mut out);
+    out.push_str(",\"message\":");
+    pg_assess::jcs::write_canonical_string(message, &mut out);
+    out.push_str(",\"sourceGuid\":");
+    match source_guid {
+        Some(guid) => pg_assess::jcs::write_canonical_string(guid, &mut out),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"sourceKind\":");
+    match source_kind {
+        Some(kind) => pg_assess::jcs::write_canonical_string(kind, &mut out),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"stage\":");
+    pg_assess::jcs::write_canonical_string(stage, &mut out);
+    out.push('}');
+    out
 }
 
 fn issue_class(class: pg_snapshot::IssueClass) -> &'static str {
@@ -697,68 +723,92 @@ fn kind_name(kind: InventoryKind) -> &'static str {
 pub(crate) fn subject_key(
     key: &InventoryKey,
 ) -> Result<(String, String, Option<String>), FactsError> {
-    let normalized = normalize_key(key)?;
-    let value = serde_json::to_value(&normalized)
-        .map_err(|error| FactsError::Serialization(error.to_string()))?;
-    let kind = value
-        .get("kind")
-        .and_then(Value::as_str)
-        .ok_or_else(|| FactsError::Serialization("inventory key has no kind".into()))?
-        .to_string();
-    let subject_guid = match &normalized.identity {
-        InventoryIdentity::Object { guid } => Some(guid.clone()),
-        InventoryIdentity::SourceOccurrence { canonical_guid, .. } => canonical_guid.clone(),
-        _ => None,
-    };
-    let subject_key = pg_assess::canonicalize(&value)
-        .map_err(|error| FactsError::Serialization(error.to_string()))?;
-    Ok((kind, subject_key, subject_guid))
-}
-
-fn normalize_key(key: &InventoryKey) -> Result<InventoryKey, FactsError> {
-    let identity = match &key.identity {
-        InventoryIdentity::Object { guid } => InventoryIdentity::Object {
-            guid: normalize_guid(guid)?,
-        },
+    let kind = kind_name(key.kind);
+    let mut out = String::with_capacity(96 + kind.len());
+    out.push_str("{\"identity\":");
+    let subject_guid = match &key.identity {
+        InventoryIdentity::Object { guid } => {
+            let guid = normalize_guid(guid)?;
+            out.push_str("{\"guid\":");
+            pg_assess::jcs::write_canonical_string(&guid, &mut out);
+            out.push_str(",\"kind\":\"object\"}");
+            Some(guid)
+        }
         InventoryIdentity::Attachment {
             owner_guid,
             target_guid,
             role,
-        } => InventoryIdentity::Attachment {
-            owner_guid: normalize_guid(owner_guid)?,
-            target_guid: normalize_guid(target_guid)?,
-            role: role.clone(),
-        },
+        } => {
+            let owner_guid = normalize_guid(owner_guid)?;
+            let target_guid = normalize_guid(target_guid)?;
+            out.push_str("{\"kind\":\"attachment\",\"owner_guid\":");
+            pg_assess::jcs::write_canonical_string(&owner_guid, &mut out);
+            out.push_str(",\"role\":");
+            pg_assess::jcs::write_canonical_string(role, &mut out);
+            out.push_str(",\"target_guid\":");
+            pg_assess::jcs::write_canonical_string(&target_guid, &mut out);
+            out.push('}');
+            None
+        }
         InventoryIdentity::Expansion {
             owner_guid,
             member_guids,
             role,
-        } => InventoryIdentity::Expansion {
-            owner_guid: normalize_guid(owner_guid)?,
-            member_guids: member_guids
-                .iter()
-                .map(|guid| normalize_guid(guid))
-                .collect::<Result<Vec<_>, _>>()?,
-            role: role.clone(),
-        },
-        InventoryIdentity::Synthetic { key } => InventoryIdentity::Synthetic { key: key.clone() },
-        InventoryIdentity::Setting { name } => InventoryIdentity::Setting { name: name.clone() },
+        } => {
+            let owner_guid = normalize_guid(owner_guid)?;
+            out.push_str("{\"kind\":\"expansion\",\"member_guids\":[");
+            for (index, member) in member_guids.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                let member = normalize_guid(member)?;
+                pg_assess::jcs::write_canonical_string(&member, &mut out);
+            }
+            out.push_str("],\"owner_guid\":");
+            pg_assess::jcs::write_canonical_string(&owner_guid, &mut out);
+            out.push_str(",\"role\":");
+            pg_assess::jcs::write_canonical_string(role, &mut out);
+            out.push('}');
+            None
+        }
+        InventoryIdentity::Synthetic { key } => {
+            out.push_str("{\"key\":");
+            pg_assess::jcs::write_canonical_string(key, &mut out);
+            out.push_str(",\"kind\":\"synthetic\"}");
+            None
+        }
+        InventoryIdentity::Setting { name } => {
+            out.push_str("{\"kind\":\"setting\",\"name\":");
+            pg_assess::jcs::write_canonical_string(name, &mut out);
+            out.push('}');
+            None
+        }
         InventoryIdentity::SourceOccurrence {
             ordinal,
             class_name,
             raw_guid,
             canonical_guid,
-        } => InventoryIdentity::SourceOccurrence {
-            ordinal: *ordinal,
-            class_name: class_name.clone(),
-            raw_guid: raw_guid.clone(),
-            canonical_guid: canonical_guid.as_deref().map(normalize_guid).transpose()?,
-        },
+        } => {
+            let canonical_guid = canonical_guid.as_deref().map(normalize_guid).transpose()?;
+            out.push_str("{\"canonical_guid\":");
+            match canonical_guid.as_deref() {
+                Some(guid) => pg_assess::jcs::write_canonical_string(guid, &mut out),
+                None => out.push_str("null"),
+            }
+            out.push_str(",\"class_name\":");
+            pg_assess::jcs::write_canonical_string(class_name, &mut out);
+            out.push_str(",\"kind\":\"sourceOccurrence\",\"ordinal\":");
+            pg_assess::jcs::write_canonical_u64(*ordinal, &mut out);
+            out.push_str(",\"raw_guid\":");
+            pg_assess::jcs::write_canonical_string(raw_guid, &mut out);
+            out.push('}');
+            canonical_guid
+        }
     };
-    Ok(InventoryKey {
-        kind: key.kind,
-        identity,
-    })
+    out.push_str(",\"kind\":");
+    pg_assess::jcs::write_canonical_string(kind, &mut out);
+    out.push('}');
+    Ok((kind.to_string(), out, subject_guid))
 }
 
 fn normalize_guid(value: &str) -> Result<String, FactsError> {
@@ -807,6 +857,190 @@ mod tests {
             let serialized = serde_json::to_value(kind).unwrap();
             assert_eq!(serialized.as_str(), Some(kind_name(kind)));
             assert!((kind as usize) < 64);
+        }
+    }
+
+    #[test]
+    fn direct_subject_key_jcs_matches_serde_canonicalize_for_every_identity() {
+        let g1 = "D7F71344-6E6E-4E5B-8E2A-0A1B2C3D4E5F";
+        let g2 = "11111111-2222-3333-4444-555555555555";
+        let g3 = "ABCDEF01-2345-6789-ABCD-EF0123456789";
+        let cases = [
+            (
+                InventoryKey::object(InventoryKind::Allomorph, g1),
+                InventoryKey::object(InventoryKind::Allomorph, g1.to_ascii_lowercase()),
+            ),
+            (
+                InventoryKey::attachment(
+                    InventoryKind::Environment,
+                    g1,
+                    g2,
+                    "role\"\\\n\t\u{01}\u{1f}ñ\u{10000}",
+                ),
+                InventoryKey::attachment(
+                    InventoryKind::Environment,
+                    g1.to_ascii_lowercase(),
+                    g2.to_ascii_lowercase(),
+                    "role\"\\\n\t\u{01}\u{1f}ñ\u{10000}",
+                ),
+            ),
+            (
+                InventoryKey::expansion(
+                    InventoryKind::NaturalClass,
+                    g1,
+                    vec![g2.to_string(), g3.to_string()],
+                    "members",
+                ),
+                InventoryKey::expansion(
+                    InventoryKind::NaturalClass,
+                    g1.to_ascii_lowercase(),
+                    vec![g2.to_ascii_lowercase(), g3.to_ascii_lowercase()],
+                    "members",
+                ),
+            ),
+            (
+                InventoryKey::expansion(InventoryKind::NaturalClass, g1, vec![], "empty"),
+                InventoryKey::expansion(
+                    InventoryKind::NaturalClass,
+                    g1.to_ascii_lowercase(),
+                    vec![],
+                    "empty",
+                ),
+            ),
+            (
+                InventoryKey {
+                    kind: InventoryKind::AffixProcess,
+                    identity: InventoryIdentity::Synthetic {
+                        key: "syn:\u{08}\u{0c}\r".into(),
+                    },
+                },
+                InventoryKey {
+                    kind: InventoryKind::AffixProcess,
+                    identity: InventoryIdentity::Synthetic {
+                        key: "syn:\u{08}\u{0c}\r".into(),
+                    },
+                },
+            ),
+            (
+                InventoryKey {
+                    kind: InventoryKind::ParserSetting,
+                    identity: InventoryIdentity::Setting {
+                        name: "delims".into(),
+                    },
+                },
+                InventoryKey {
+                    kind: InventoryKind::ParserSetting,
+                    identity: InventoryIdentity::Setting {
+                        name: "delims".into(),
+                    },
+                },
+            ),
+            (
+                InventoryKey {
+                    kind: InventoryKind::SourceObject,
+                    identity: InventoryIdentity::SourceOccurrence {
+                        ordinal: u64::MAX,
+                        class_name: "LexEntry".into(),
+                        raw_guid: g1.to_string(),
+                        canonical_guid: Some(g1.to_string()),
+                    },
+                },
+                InventoryKey {
+                    kind: InventoryKind::SourceObject,
+                    identity: InventoryIdentity::SourceOccurrence {
+                        ordinal: u64::MAX,
+                        class_name: "LexEntry".into(),
+                        raw_guid: g1.to_string(),
+                        canonical_guid: Some(g1.to_ascii_lowercase()),
+                    },
+                },
+            ),
+            (
+                InventoryKey {
+                    kind: InventoryKind::SourceObject,
+                    identity: InventoryIdentity::SourceOccurrence {
+                        ordinal: 0,
+                        class_name: "LexEntry".into(),
+                        raw_guid: "not-a-guid".into(),
+                        canonical_guid: None,
+                    },
+                },
+                InventoryKey {
+                    kind: InventoryKind::SourceObject,
+                    identity: InventoryIdentity::SourceOccurrence {
+                        ordinal: 0,
+                        class_name: "LexEntry".into(),
+                        raw_guid: "not-a-guid".into(),
+                        canonical_guid: None,
+                    },
+                },
+            ),
+        ];
+
+        for (raw, normalized) in cases {
+            let value = serde_json::to_value(&normalized).unwrap();
+            let expected_kind = value
+                .get("kind")
+                .and_then(serde_json::Value::as_str)
+                .unwrap();
+            let expected_jcs = pg_assess::canonicalize(&value).unwrap();
+            let (actual_kind, actual_jcs, actual_guid) = subject_key(&raw).unwrap();
+            assert_eq!(actual_kind, expected_kind);
+            assert_eq!(actual_jcs, expected_jcs);
+            let expected_guid = match &normalized.identity {
+                InventoryIdentity::Object { guid } => Some(guid.clone()),
+                InventoryIdentity::SourceOccurrence { canonical_guid, .. } => {
+                    canonical_guid.clone()
+                }
+                _ => None,
+            };
+            assert_eq!(actual_guid, expected_guid);
+        }
+    }
+
+    #[test]
+    fn direct_issue_identity_jcs_matches_serde_canonicalize() {
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ExpectedIssue<'a> {
+            stage: &'static str,
+            code: &'a str,
+            issue_class: &'static str,
+            fatal: bool,
+            source_kind: Option<&'static str>,
+            source_guid: Option<&'a str>,
+            message: &'a str,
+        }
+
+        let cases = [
+            (
+                "import",
+                "bad_ref",
+                "invalidSource",
+                true,
+                Some("allomorph"),
+                Some("00000000-0000-0000-0000-000000000001"),
+                "msg \"quoted\" \\ \n\u{07} ñ\u{10000}",
+            ),
+            ("compile", "warn", "ambiguousSource", false, None, None, ""),
+        ];
+        for (stage, code, class, fatal, source_kind, source_guid, message) in cases {
+            let expected = pg_assess::canonicalize(
+                &serde_json::to_value(ExpectedIssue {
+                    stage,
+                    code,
+                    issue_class: class,
+                    fatal,
+                    source_kind,
+                    source_guid,
+                    message,
+                })
+                .unwrap(),
+            )
+            .unwrap();
+            let actual =
+                issue_identity_jcs(code, fatal, class, message, source_guid, source_kind, stage);
+            assert_eq!(actual, expected);
         }
     }
 }

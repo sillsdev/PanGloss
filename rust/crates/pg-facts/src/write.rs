@@ -203,10 +203,9 @@ where
         .map_err(|error| FactsError::InvalidSnapshot(error.to_string()))?;
     let strict = pg_assess::jcs::parse_strict_json(source)
         .map_err(|error| FactsError::InvalidSnapshot(error.to_string()))?;
-    // The strict parse is the only one the fingerprint needs; its error surfaces where it always did.
     let fingerprint = pg_assess::snapshot_value_fingerprint(&strict, producer.compiler_version);
-    drop(strict);
-    let snapshot = Snapshot::from_json(source).map_err(|error| match error {
+    // Reuse the strict JSON tree so the Snapshot is not parsed from text again.
+    let snapshot = Snapshot::from_value(strict).map_err(|error| match error {
         pg_snapshot::SnapshotError::UnsupportedVersion { found } => {
             FactsError::UnsupportedSnapshotVersion(found)
         }
@@ -536,12 +535,14 @@ where
 }
 
 fn configure_database(connection: &Connection) -> Result<(), FactsError> {
+    // Fresh temp DB published via sync_all + atomic rename; synchronous=OFF drops DB fsyncs and journal_mode=MEMORY avoids journal file I/O.
     let pragmas = format!(
         concat!(
             "PRAGMA page_size=4096;\n",
             "PRAGMA encoding='UTF-8';\n",
-            "PRAGMA journal_mode=DELETE;\n",
-            "PRAGMA synchronous=FULL;\n",
+            "PRAGMA journal_mode=MEMORY;\n",
+            "PRAGMA synchronous=OFF;\n",
+            "PRAGMA temp_store=MEMORY;\n",
             "PRAGMA foreign_keys=ON;\n",
             "PRAGMA ignore_check_constraints=ON;\n",
             "PRAGMA application_id={};\n",
@@ -939,5 +940,105 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result.model_fingerprint, expected);
+    }
+
+    #[test]
+    fn published_database_opens_read_only_cleanly_and_leaves_no_sidecars() {
+        let source = fixture_source();
+        let temporary = tempdir().unwrap();
+        let output = temporary.path().join("facts.sqlite");
+
+        write_facts_inner(
+            &source,
+            CONTEXT,
+            &output,
+            PRODUCER,
+            FactsOptions::default(),
+            |_| {},
+        )
+        .unwrap();
+
+        assert_eq!(names_in(temporary.path()), ["facts.sqlite"]);
+        let reader = Connection::open_with_flags(
+            &output,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .unwrap();
+        let integrity: String = reader
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
+        let mut fk_stmt = reader.prepare("PRAGMA foreign_key_check").unwrap();
+        let mut fk_rows = fk_stmt.query([]).unwrap();
+        assert!(fk_rows.next().unwrap().is_none());
+        let complete: i64 = reader
+            .query_row(
+                "SELECT complete FROM artifact_meta WHERE singleton=1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(complete, 1);
+        let journal_mode: String = reader
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal_mode, "delete");
+    }
+
+    #[test]
+    fn memory_journal_produces_bytes_identical_to_delete_full() {
+        let source = fixture_source();
+        let temporary = tempdir().unwrap();
+        let fast_path = temporary.path().join("fast.sqlite");
+        let strict_path = temporary.path().join("strict.sqlite");
+
+        write_facts_inner(
+            &source,
+            CONTEXT,
+            &fast_path,
+            PRODUCER,
+            FactsOptions::default(),
+            |_| {},
+        )
+        .unwrap();
+        write_facts_inner(
+            &source,
+            CONTEXT,
+            &strict_path,
+            PRODUCER,
+            FactsOptions::default(),
+            |connection| {
+                connection
+                    .execute_batch(
+                        "PRAGMA journal_mode=DELETE;\nPRAGMA synchronous=FULL;\nPRAGMA temp_store=DEFAULT;",
+                    )
+                    .unwrap();
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            std::fs::read(&fast_path).unwrap(),
+            std::fs::read(&strict_path).unwrap()
+        );
+    }
+
+    #[test]
+    fn snapshot_from_value_matches_from_json_error_variants() {
+        let bad_schema = serde_json::json!({"schema": "other", "schemaVersion": 4});
+        assert!(matches!(
+            Snapshot::from_value(bad_schema),
+            Err(pg_snapshot::SnapshotError::UnknownFormat { found }) if found == "other"
+        ));
+        let bad_version = serde_json::json!({"schema": pg_snapshot::SCHEMA, "schemaVersion": 999});
+        assert!(matches!(
+            Snapshot::from_value(bad_version),
+            Err(pg_snapshot::SnapshotError::UnsupportedVersion { found: 999 })
+        ));
+        let missing_version = serde_json::json!({"schema": "other"});
+        assert!(matches!(
+            Snapshot::from_value(missing_version),
+            Err(pg_snapshot::SnapshotError::Json(_))
+        ));
     }
 }
