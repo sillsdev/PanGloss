@@ -542,3 +542,82 @@ fn validate_matches_compile_errors_and_order_without_building_maps() {
         );
     }
 }
+
+#[test]
+fn obeys_triangle_inequality_checks_defaults_overrides_and_confusables() {
+    assert!(CostTable::flat([UNIT, UNIT, UNIT, UNIT]).obeys_triangle_inequality());
+    assert!(CostTable::flat([0, 0, 0, 0]).obeys_triangle_inequality());
+    assert!(
+        CostTable::flat([UNIT, UNIT * 6 / 10, UNIT * 6 / 10, UNIT * 8 / 10])
+            .obeys_triangle_inequality()
+    );
+    assert!(
+        !CostTable::flat([UNIT, UNIT * 3 / 10, UNIT * 3 / 10, UNIT]).obeys_triangle_inequality()
+    );
+
+    // Default minimal table (1.0, 1.0, 1.0, 0.8) and en-US keyboard table (adjacent 0.5, indel 0.6, trans 0.8, default 1.0) are metric.
+    assert!(wire(doc(json!({})))
+        .unwrap()
+        .compiled()
+        .unwrap()
+        .obeys_triangle_inequality());
+    let kb_wire = wire(
+        serde_json::to_value(pg_keyboard::build_cost_table(
+            &pg_keyboard::layout("en-US")
+                .or_else(|| pg_keyboard::layout(pg_keyboard::default_layout_id()))
+                .expect("layout"),
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(kb_wire.compiled().unwrap().obeys_triangle_inequality());
+
+    // Explicit override at exactly half the default still obeys triangle inequality; anything lower fails.
+    assert!(wire(doc(json!({"sub": {"a": {"b": 0.5}}})))
+        .unwrap()
+        .compiled()
+        .unwrap()
+        .obeys_triangle_inequality());
+    assert!(!wire(doc(json!({"sub": {"a": {"b": 0.49}}})))
+        .unwrap()
+        .compiled()
+        .unwrap()
+        .obeys_triangle_inequality());
+    // Keyboard table with adjacent 0.25 vs distant 1.0 fails.
+    assert!(!wire(doc(json!({"sub": {"e": {"w": 0.25, "r": 0.25}}})))
+        .unwrap()
+        .compiled()
+        .unwrap()
+        .obeys_triangle_inequality());
+    // Cheap del + ins < sub fails.
+    assert!(!wire(doc(
+        json!({"defaultCosts": {"sub": 1.0, "ins": 0.3, "del": 0.3, "trans": 1.0}})
+    ))
+    .unwrap()
+    .compiled()
+    .unwrap()
+    .obeys_triangle_inequality());
+    // Cheap sub + sub < expensive trans override fails.
+    assert!(!wire(doc(
+        json!({"sub": {"a": {"b": 0.5}}, "trans": {"a": {"b": 1.5}}})
+    ))
+    .unwrap()
+    .compiled()
+    .unwrap()
+    .obeys_triangle_inequality());
+    // Cheap trans + trans < sub fails.
+    assert!(!wire(doc(json!({"trans": {"a": {"b": 0.4}}})))
+        .unwrap()
+        .compiled()
+        .unwrap()
+        .obeys_triangle_inequality());
+    // Non-empty confusables always return false even when numeric edit costs are uniform.
+    assert!(!wire(doc(json!({
+        "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0},
+        "confusables": [{"from": "ph", "to": "f", "cost": 1.0}]
+    })))
+    .unwrap()
+    .compiled()
+    .unwrap()
+    .obeys_triangle_inequality());
+}

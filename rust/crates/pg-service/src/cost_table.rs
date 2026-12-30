@@ -220,6 +220,7 @@ pub(crate) struct CostTable {
     del: HashMap<u32, u64>,
     trans: HashMap<(u32, u32), u64>,
     confusables: Vec<CompiledConfusable>,
+    obeys_triangle_inequality: bool,
 }
 
 impl CostTableWire {
@@ -314,6 +315,7 @@ impl CostTableWire {
             del: HashMap::new(),
             trans: HashMap::new(),
             confusables: Vec::new(),
+            obeys_triangle_inequality: false,
         };
         for (intended, typed) in &self.sub {
             let a = grapheme("costTable.sub", intended)?;
@@ -368,6 +370,7 @@ impl CostTableWire {
                 .confusables
                 .push(CompiledConfusable { from, to, cost });
         }
+        table.obeys_triangle_inequality = table.compute_obeys_triangle_inequality();
         Ok(table)
     }
 
@@ -451,7 +454,7 @@ impl CostTableWire {
 impl CostTable {
     /// A table that lists nothing: every substitution, extra letter, missing letter and swap costs the given number of [`UNIT`]s.
     pub(crate) fn flat([sub, ins, del, trans]: [u64; 4]) -> Self {
-        Self {
+        let mut table = Self {
             default_sub: sub,
             default_ins: ins,
             default_del: del,
@@ -464,7 +467,10 @@ impl CostTable {
             del: HashMap::new(),
             trans: HashMap::new(),
             confusables: Vec::new(),
-        }
+            obeys_triangle_inequality: false,
+        };
+        table.obeys_triangle_inequality = table.compute_obeys_triangle_inequality();
+        table
     }
 
     /// The canonical JSON SHA-256 recorded when compiled through `CostTables`, if any.
@@ -474,6 +480,38 @@ impl CostTable {
 
     pub(crate) fn confusables(&self) -> &[CompiledConfusable] {
         &self.confusables
+    }
+
+    /// The cheapest confusable rewrite cost, in [`UNIT`]s, when the table lists any.
+    pub(crate) fn min_confusable(&self) -> Option<u64> {
+        self.confusables.iter().map(|c| c.cost).min()
+    }
+
+    /// True when the table guarantees no 2-edit sequence or confusable rewrite can undercut any 1-edit operation.
+    pub(crate) fn obeys_triangle_inequality(&self) -> bool {
+        self.obeys_triangle_inequality
+    }
+
+    /// True when no confusables exist and twice the cheapest single edit is at least the costliest single edit.
+    fn compute_obeys_triangle_inequality(&self) -> bool {
+        if !self.confusables.is_empty() {
+            return false;
+        }
+        let max_cost = [&self.sub, &self.trans]
+            .into_iter()
+            .flat_map(|m| m.values())
+            .chain(self.ins.values())
+            .chain(self.del.values())
+            .chain([
+                &self.default_sub,
+                &self.default_ins,
+                &self.default_del,
+                &self.default_trans,
+            ])
+            .copied()
+            .max()
+            .unwrap_or(0);
+        2u64.saturating_mul(self.cheapest_edit) >= max_cost
     }
 
     /// The number of `unit`, assigning the next one when the table has not seen it.
