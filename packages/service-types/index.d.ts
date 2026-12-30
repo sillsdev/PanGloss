@@ -4926,7 +4926,7 @@ export interface Suggestion {
   edits: number;
   kind: SuggestionKind;
   /**
-   * Who vouches for the word when a person does: `wordlist` (their accepted list) or `fieldworks` (a FieldWorks `correct` mark). Absent for a word the grammar or the dictionary found.
+   * Who vouches for the word when a person does: `wordlist` (their accepted list or a Tier-0 `[overrides]` entry, including grammar/dictionary targets emitted by an override) or `fieldworks` (a FieldWorks `correct` mark). Absent for a word the grammar or the dictionary found on its own.
    */
   source?: Source | null;
   /**

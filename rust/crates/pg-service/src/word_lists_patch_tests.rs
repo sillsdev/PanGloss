@@ -432,3 +432,33 @@ fn patch_handles_accept_without_suggest_and_preserves_overrides() {
         Some("the")
     );
 }
+
+#[test]
+fn patch_inserts_accept_without_suggest_before_non_canonical_overrides_headers() {
+    for header in [
+        "[overrides] # trailing comment",
+        "[ overrides ]",
+        "[\"overrides\"]",
+    ] {
+        let doc = format!(
+            "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = []\nignored = []\n\n{header}\n\"teh\" = \"the\"\n"
+        );
+        let out = patch_word_lists(
+            Some(&doc),
+            None,
+            &[add(WordListName::AcceptWithoutSuggest, &["quiet"])],
+        )
+        .unwrap_or_else(|e| panic!("failed for header {header:?}: {e:?}"));
+        assert!(out.document_changed, "{header}");
+        assert_eq!(out.document.accept_without_suggest, ["quiet"], "{header}");
+        assert_eq!(
+            out.document.overrides.get("teh").map(String::as_str),
+            Some("the"),
+            "{header}"
+        );
+        assert!(out.text.contains(header), "{header}: {}", out.text);
+        let arr_at = out.text.find("accept_without_suggest = [").unwrap();
+        let hdr_at = out.text.find(header).unwrap();
+        assert!(arr_at < hdr_at, "{header}: {}", out.text);
+    }
+}

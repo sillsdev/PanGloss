@@ -458,131 +458,6 @@ impl<'a> Search<'a> {
         Some(Some((word_nfc, score)))
     }
 
-    /// Checks a Tier-0 `misspelled -> intended` override: skips self-maps and `never_offered` forms, accepts vouched or `check`-valid forms, and records at cost 0.
-    fn override_tier(
-        &mut self,
-        intended_nfd: &str,
-        case_eval: CaseEval<'_>,
-        seen: &mut HashSet<String>,
-        has_later_tiers: impl FnOnce() -> bool,
-    ) -> bool {
-        if self.stop_now() {
-            return false;
-        }
-        let intended_nfc: String = intended_nfd.nfc().collect();
-        let typed_nfc: String = self.typed.nfc().collect();
-        if intended_nfc == typed_nfc
-            || super::check::never_offered(self.bounds, self.language.as_deref(), intended_nfd)
-        {
-            return true;
-        }
-        let decided = judge_marked_with_case_eval(
-            self.bounds.marks(),
-            self.bounds.lists(),
-            self.language.as_deref(),
-            &mut HashSet::new(),
-            intended_nfd,
-            case_eval,
-        );
-        let source = if let Some(judged) = decided {
-            if judged.status != Status::Accepted {
-                return true;
-            }
-            judged.by.unwrap_or(Source::Wordlist)
-        } else {
-            let bounds = self.bounds.within(self.remaining());
-            let mut verdicts = Verdicts::new(self.session, &bounds);
-            let judged = judge_with_case_eval_bounded(
-                &mut verdicts,
-                self.slot_idx,
-                intended_nfd,
-                case_eval,
-                &bounds,
-            );
-            let checked = verdicts
-                .seen
-                .values()
-                .map(std::collections::HashMap::len)
-                .sum::<usize>() as u64;
-            self.verified += checked.max(1);
-            if verdicts.cancelled {
-                self.stop = Some(StopReason::Cancelled);
-                return false;
-            }
-            if judged.status != Status::Accepted {
-                if judged.limits.iter().any(|l| l == "timed_out") && self.remaining().is_zero() {
-                    self.stop = Some(StopReason::Deadline);
-                    return false;
-                }
-                for limit in judged.limits {
-                    if limit != "invalid_shape" {
-                        self.note(limit);
-                    }
-                }
-                return true;
-            }
-            Source::Wordlist
-        };
-        let (kind, edits) =
-            suggest_dictionary::classify(&typed_nfc, &intended_nfc, case_eval.locale);
-        let edits = edits.min(usize::from(u8::MAX)) as u8;
-        seen.insert(intended_nfd.to_string());
-        self.tried += 1;
-        self.found.push(Suggestion {
-            word: intended_nfc,
-            kind,
-            edits,
-            changes: Vec::new(),
-            source: Some(source),
-            cost_units: 0,
-            base_cost_units: 0,
-            penalty_units: 0,
-            search_index: 0,
-            from_grammar: false,
-            from_override: true,
-        });
-        self.publish();
-        if self.may_stop(0) {
-            self.more_after_full = has_later_tiers();
-            return false;
-        }
-        true
-    }
-
-    /// The script tier: the word with its wrong-script letters swapped, first when the grammar accepts it. `false` means the search is over.
-    fn script_tier(&mut self, mapped: &str) -> bool {
-        let candidate = Candidate {
-            word: mapped.to_string(),
-            kind: Kind::Edit,
-            edits: 0,
-            cost: 0,
-        };
-        let Some(accepted) = self.verify(&candidate, SuggestionKind::Script, 0) else {
-            return false;
-        };
-        self.tried += 1;
-        if let Some((word_nfc, score)) = accepted {
-            self.found.push(Suggestion {
-                word: word_nfc,
-                kind: SuggestionKind::Script,
-                edits: 0,
-                changes: self.swaps.clone(),
-                source: None,
-                cost_units: score.cost_units,
-                base_cost_units: score.base_cost_units,
-                penalty_units: score.penalty_units,
-                search_index: 0,
-                from_grammar: true,
-                from_override: false,
-            });
-            if self.may_stop(0) {
-                self.more_after_full = true;
-                return false;
-            }
-        }
-        true
-    }
-
     /// One tier of candidates in order. `false` means the search is over (a stop, or `max` suggestions found).
     fn run_tier<I: Iterator<Item = Candidate>>(&mut self, tier: I, later_tiers: bool) -> bool {
         self.run_tier_inner(tier, later_tiers, false, None)
@@ -815,6 +690,9 @@ impl<'a> Search<'a> {
     }
 }
 
+#[path = "suggest_overrides.rs"]
+mod overrides;
+
 #[path = "suggest_capitals.rs"]
 mod capitals;
 
@@ -978,25 +856,10 @@ fn search_language(
     let alphabet = alphabet.as_ref();
     let mut seen: HashSet<String> = HashSet::new();
     seen.insert(word.nfd().collect());
-    if let Some(intended_nfd) = bounds
-        .lists()
-        .override_of(language.as_deref(), &nfd_word, case_eval.locale)
-        .or_else(|| {
-            swapped
-                .then(|| {
-                    bounds
-                        .lists()
-                        .override_of(language.as_deref(), &word, case_eval.locale)
-                })
-                .flatten()
-        })
-        .map(str::to_string)
-    {
-        if !search.override_tier(&intended_nfd, case_eval, &mut seen, || {
-            swapped || max_edits >= 1 || !candidates::tier0(&word, alphabet).0.is_empty()
-        }) {
-            return group(search, status);
-        }
+    if !search.try_override_tier((&nfd_word, &word, swapped), case_eval, &mut seen, || {
+        swapped || max_edits >= 1 || !candidates::tier0(&word, alphabet).0.is_empty()
+    }) {
+        return group(search, status);
     }
     if swapped {
         search.swaps = analysis.changes;

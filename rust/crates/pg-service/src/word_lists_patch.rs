@@ -159,16 +159,12 @@ fn apply_logical_edits(
     Ok((accepted, ignored, no_suggest))
 }
 
-fn find_table_header_start(body: &str, table: &str) -> Option<usize> {
-    let header = format!("[{table}]");
-    let mut offset = 0usize;
-    for line in body.split_inclusive('\n') {
-        if line.trim() == header {
-            return Some(offset);
-        }
-        offset += line.len();
-    }
-    None
+fn find_table_header_start(parsed: &ParsedToml, body: &str, table: &str) -> Option<usize> {
+    let header = parsed
+        .tables
+        .iter()
+        .find(|t| !t.is_array_table && t.path.len() == 1 && t.path[0] == table)?;
+    Some(body[..header.open].rfind('\n').map_or(0, |i| i + 1))
 }
 
 /// Applies `edits` to an optional word-lists TOML document, creating a fresh canonical document for `language` when `input` is absent or blank and preserving comments/layout/CRLF/BOM otherwise.
@@ -296,7 +292,7 @@ pub(crate) fn patch_word_lists(
                 }
                 block.push(']');
                 block.push_str(eol);
-                let (at, text) = match find_table_header_start(body, "overrides") {
+                let (at, text) = match find_table_header_start(&parsed, body, "overrides") {
                     Some(header_at) => (header_at, format!("{block}{eol}")),
                     None if body.ends_with('\n') => (body.len(), block),
                     None => (body.len(), format!("{eol}{block}")),

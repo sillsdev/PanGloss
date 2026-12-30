@@ -1059,3 +1059,61 @@ fn override_matching_respects_turkic_case_folding_and_fieldworks_incorrect() {
         "{dotless}"
     );
 }
+
+#[test]
+fn override_matching_script_swapped_word_does_not_duplicate_in_script_tier() {
+    let session = session();
+    let cyrillic_tanu = "t\u{0430}nu";
+    // Baseline: wrong-script query without override emits `tanu` once from `script_tier`.
+    let base = ask(&session, "suggest", json!({"word": cyrillic_tanu}));
+    assert_eq!(
+        base["results"][0]["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["word"] == "tanu")
+            .count(),
+        1,
+        "{base}"
+    );
+
+    // Override mapping the raw wrong-script form to `tanu` emits `tanu` only once (not twice).
+    let raw_doc = pg_service::WordListsDocument::from_lists("xx", [], [])
+        .unwrap()
+        .with_overrides([(cyrillic_tanu, "tanu")])
+        .unwrap();
+    load_doc(&session, &raw_doc);
+    let raw_reply = ask(
+        &session,
+        "suggest",
+        json!({"word": cyrillic_tanu, "maxSuggestions": 2}),
+    );
+    let raw_words = suggested_words(&raw_reply);
+    assert_eq!(raw_words[0], "tanu", "{raw_reply}");
+    assert_eq!(
+        raw_words.iter().filter(|w| w.as_str() == "tanu").count(),
+        1,
+        "{raw_reply}"
+    );
+
+    // Override mapping the swapped form `tanu` to `tanu` also emits `tanu` only once.
+    let swapped_doc = pg_service::WordListsDocument::from_lists("xx", [], [])
+        .unwrap()
+        .with_overrides([("tanu", "tanu")])
+        .unwrap();
+    load_doc(&session, &swapped_doc);
+    let swapped_reply = ask(
+        &session,
+        "suggest",
+        json!({"word": cyrillic_tanu, "maxSuggestions": 2}),
+    );
+    let swapped_words = suggested_words(&swapped_reply);
+    assert_eq!(
+        swapped_words
+            .iter()
+            .filter(|w| w.as_str() == "tanu")
+            .count(),
+        1,
+        "{swapped_reply}"
+    );
+}
