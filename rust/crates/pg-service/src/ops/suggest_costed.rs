@@ -720,8 +720,9 @@ impl Search<'_> {
                     s.cost_units = score.cost_units;
                 }
             }
-            self.scorer.sort_costed_edit1(&mut tail);
         }
+        // Always sort before truncating because word splits precede run_costed at edit-1 distance.
+        self.scorer.sort_costed_edit1(&mut tail);
         if !self.policy.stages_strictly_ordered {
             self.found.extend(tail);
             return false;

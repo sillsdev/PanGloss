@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use pg_analyzer::intake::CaseEval;
 use unicode_normalization::UnicodeNormalization;
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::{Costing, ScreenState, Search, Suggestion, SuggestionKind};
 use crate::candidates::{self, EditOp};
@@ -16,24 +17,9 @@ use crate::StopReason;
 /// Minimum unit length before testing word splits.
 pub(super) const MIN_SPLIT_UNITS: usize = 4;
 
-/// Splits an NFD string into base+mark clusters, keeping virama marks attached so splits never start with a combining mark.
+/// Splits an NFD string into extended grapheme clusters so splits never break combining marks, viramas, or Indic spacing vowel signs.
 pub(super) fn split_units(nfd: &str) -> Vec<&str> {
-    let mut out: Vec<&str> = Vec::new();
-    let mut start = 0usize;
-    let mut end = 0usize;
-    for unit in candidates::units(nfd) {
-        let starts_with_mark = unit.chars().next().is_some_and(candidates::is_mark);
-        if starts_with_mark && !out.is_empty() {
-            end += unit.len();
-            out.pop();
-            out.push(&nfd[start..end]);
-        } else {
-            start = end;
-            end += unit.len();
-            out.push(&nfd[start..end]);
-        }
-    }
-    out
+    nfd.graphemes(true).collect()
 }
 
 /// Returns the `L - 1` non-empty `(left, right)` splits of NFD text when it has at least `MIN_SPLIT_UNITS` clusters.
@@ -60,6 +46,9 @@ impl Search<'_> {
         seen: &mut HashSet<String>,
         costing: Option<&Costing>,
     ) -> bool {
+        if self.stop_now() {
+            return false;
+        }
         let raw_cost = match costing {
             Some(c) => c.table.cost(EditOp::Insert { unit: " " }),
             None => cost_table::UNIT,
@@ -178,6 +167,11 @@ impl Search<'_> {
                 if verdict.status == Status::Accepted {
                     valid[idx] = true;
                 } else {
+                    for reason in verdict.limits() {
+                        if reason != pg_analyzer::LimitReason::InvalidShape {
+                            self.note(super::limit_code(reason));
+                        }
+                    }
                     alive[idx] = false;
                     needed.fill(false);
                     for &(u, v) in &pairs {

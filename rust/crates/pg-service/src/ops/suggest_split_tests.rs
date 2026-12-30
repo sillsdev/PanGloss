@@ -105,6 +105,33 @@ fn split_units_and_pairs_preserve_combining_marks_and_viramas() {
             .next()
             .is_some_and(|c| !crate::candidates::is_mark(c))
     }));
+
+    // Indic spacing vowel signs (Mc, ccc=0) stay attached to their consonant grapheme.
+    let tamil_matra = "\u{b95}\u{bbf}\u{b9f}\u{bbe}";
+    assert_eq!(
+        split_units(tamil_matra),
+        ["\u{b95}\u{bbf}", "\u{b9f}\u{bbe}"]
+    );
+    assert!(split_pairs(tamil_matra).is_empty());
+
+    let deva_matra = "\u{915}\u{93f}\u{924}\u{93e}";
+    assert_eq!(
+        split_units(deva_matra),
+        ["\u{915}\u{93f}", "\u{924}\u{93e}"]
+    );
+    assert!(split_pairs(deva_matra).is_empty());
+
+    let deva_four = "\u{915}\u{93f}\u{924}\u{93e}\u{92c}\u{917}\u{93e}";
+    assert_eq!(
+        split_units(deva_four),
+        [
+            "\u{915}\u{93f}",
+            "\u{924}\u{93e}",
+            "\u{92c}",
+            "\u{917}\u{93e}"
+        ]
+    );
+    assert_eq!(split_pairs(deva_four).len(), 3);
 }
 
 #[test]
@@ -275,4 +302,52 @@ fn tier0_tail_fill_caps_when_partial_hits_exist_and_marks_incomplete() {
         words(&with_split).contains(&"\u{e1}bcde fghij"),
         "expected word-split hit after tier0 tail cap: {with_split}"
     );
+}
+
+#[test]
+fn word_split_does_not_evict_cheaper_edit1_when_settle_runs_with_empty_lowered() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>SettleSplitTest</Name>
+    <PartsOfSpeech><PartOfSpeech id="n"><Name>Noun</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="table1">
+      <Name>Orthography</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="sa"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="se"><Representations><Representation>e</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="si"><Representations><Representation>i</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sk"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sm"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="so"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="st"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="su"><Representations><Representation>u</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses></NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="table1">
+        <Name>main</Name>
+        <LexicalEntries>
+          <LexicalEntry id="le1" partOfSpeech="n"><Allomorphs><Allomorph id="a1"><PhoneticShape>kat</PhoneticShape></Allomorph></Allomorphs><Gloss>kat</Gloss></LexicalEntry>
+          <LexicalEntry id="le2" partOfSpeech="n"><Allomorphs><Allomorph id="a2"><PhoneticShape>kom</PhoneticShape></Allomorph></Allomorphs><Gloss>kom</Gloss></LexicalEntry>
+          <LexicalEntry id="le3" partOfSpeech="n"><Allomorphs><Allomorph id="a3"><PhoneticShape>katkim</PhoneticShape></Allomorph></Allomorphs><Gloss>katkim</Gloss></LexicalEntry>
+          <LexicalEntry id="le4" partOfSpeech="n"><Allomorphs><Allomorph id="a4"><PhoneticShape>katkum</PhoneticShape></Allomorph></Allomorphs><Gloss>katkum</Gloss></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let s = Session::open_hc_xml(xml, EngineConfig::cli()).unwrap();
+    s.screen(&pg_cascade::Interrupt::never()).unwrap();
+    let table = json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "t", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0},
+        "sub": {"i": {"o": 0.9}, "u": {"o": 0.95}, "e": {"a": 0.4}}
+    });
+    let ans = ask(
+        &s,
+        json!({"word": "katkom", "maxEdits": 2, "maxSuggestions": 2, "costTable": table}),
+    );
+    assert_eq!(words(&ans), ["katkim", "katkum"], "{ans}");
 }
