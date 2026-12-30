@@ -4444,7 +4444,7 @@ export interface SuggestGroup {
    */
   language?: string | null;
   /**
-   * What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (edit-2 generation ran out of the time left once edit-1 was verified, was cancelled, or made `maxCandidates` unique edit candidates); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (an edit-1 or edit-2 ball overran its share of the time) or `ball_undecided`.
+   * What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap), `cost_generation_stopped` (edit-2 generation ran out of the time left once edit-1 was verified, was cancelled, or made `maxCandidates` unique edit candidates), and `root_ngram_capped` (the bounded root n-gram fallback hit a posting, top-root, affix-margin, Pass C, generation, or candidate cap); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (an edit-1 or edit-2 ball overran its share of the time) or `ball_undecided`.
    */
   limits?: string[];
   /**
@@ -4465,7 +4465,7 @@ export interface SuggestGroup {
   source: Source;
   status: SuggestStatus;
   /**
-   * Why the search stopped early: `deadline`, `cancelled`, `max_suggestions`, or `work_limit` (the request's `maxCandidates` candidates were tried or made, or a `costTable` request's candidate pool reached its cap, `cost_candidates_capped`). A pool whose generation ran out of time (`cost_generation_stopped`) says `deadline`, or `cancelled` after a cancel.
+   * Why the search stopped early: `deadline`, `cancelled`, `max_suggestions`, or `work_limit` (the request's `maxCandidates` candidates were tried or made, a `costTable` request's candidate pool reached its cap, `cost_candidates_capped`, or the root n-gram fallback hit a cap, `root_ngram_capped`). A pool whose generation ran out of time (`cost_generation_stopped`) says `deadline`, or `cancelled` after a cancel.
    */
   stopReason?: StopReason | null;
   /**

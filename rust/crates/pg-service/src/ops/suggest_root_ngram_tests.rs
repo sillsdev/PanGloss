@@ -727,9 +727,14 @@ fn stop_now_halts_generate_candidates_in_pass_c() {
     let gen = index.generate_candidates(None, "zzketa", None, 2, &HashSet::new(), 16, &|| {
         let n = checks.get() + 1;
         checks.set(n);
-        n >= 4
+        n >= 8
     });
     assert!(gen.stopped, "expected stop_now to halt generation: {gen:?}");
+    assert!(
+        checks.get() >= 8,
+        "expected stop_now to reach Pass C affix loop (got {} checks)",
+        checks.get()
+    );
     assert!(gen.candidates.is_empty(), "{gen:?}");
 }
 
@@ -789,16 +794,57 @@ fn seen_d2_prevents_redundant_reverification_on_costed_and_uncosted_paths() {
         "expected structured_d2 doubletwochars candidate in seen_d2"
     );
 
-    // Passing `seen_d2` containing `wqzxvk` must skip re-verifying it (and verify fewer candidates).
+    // Uncosted path: `tier1` + `run_structured_d2` populate `seen_u` with edit-1 and `wqzxvk`.
+    let mut search_uncosted = Search::new(
+        &session,
+        0,
+        &bounds,
+        super::super::Screening {
+            stage: None,
+            state: ScreenState::TooCostly,
+            ball: true,
+            scorer: &scorer,
+            signals: &signals,
+        },
+        web_time::Instant::now(),
+        web_time::Duration::from_secs(5),
+        5,
+    );
+    search_uncosted.requested_max_edits = 2;
+    search_uncosted.max_edits = 1;
+    let mut seen_u = HashSet::new();
+    seen_u.insert("zqwxvk".to_string());
+    let _edit1_u = crate::candidates::tier1("zqwxvk", alphabet, &mut seen_u);
+    search_uncosted.run_structured_d2("zqwxvk", alphabet, &mut seen_u, None, false);
+    assert!(
+        seen_u.contains("wqzxvk"),
+        "expected uncosted structured_d2 to record wqzxvk in seen"
+    );
+    search_uncosted.found.clear();
+
+    // Passing `seen_u` / `seen_d2` with all generated words present must produce zero new verifications.
     let base_idx = index_of(&session, 0, None);
     let gen_without =
         base_idx.generate_candidates(None, "zqwxvk", None, 2, &seen_d2, 16, &|| false);
     assert!(gen_without.candidates.iter().any(|(w, _, _)| w == "wqzxvk"));
-    let mut seen_with_root = seen_d2.clone();
-    seen_with_root.insert("wqzxvk".to_string());
+    let mut seen_with_all = seen_d2.clone();
+    for (w, _, _) in &gen_without.candidates {
+        seen_with_all.insert(w.clone());
+    }
     let gen_with =
-        base_idx.generate_candidates(None, "zqwxvk", None, 2, &seen_with_root, 16, &|| false);
-    assert!(!gen_with.candidates.iter().any(|(w, _, _)| w == "wqzxvk"));
+        base_idx.generate_candidates(None, "zqwxvk", None, 2, &seen_with_all, 16, &|| false);
+    assert!(gen_with.candidates.is_empty(), "{gen_with:?}");
+
+    let before_uncosted_verified = search_uncosted.verified;
+    let mut seen_u_all = seen_u.clone();
+    for (w, _, _) in &gen_without.candidates {
+        seen_u_all.insert(w.clone());
+    }
+    search_uncosted.maybe_run_root_ngram(("zqwxvk", None, &seen_u_all), 2, None);
+    assert_eq!(
+        search_uncosted.verified, before_uncosted_verified,
+        "uncosted root_ngram must not re-verify candidates already in seen"
+    );
 
     let mut search_without = Search::new(
         &session,
@@ -822,9 +868,15 @@ fn seen_d2_prevents_redundant_reverification_on_costed_and_uncosted_paths() {
         search_without.found.iter().any(|s| s.word == "wqzxvk"),
         "expected wqzxvk to be verified and found when absent from seen_d2"
     );
+    assert!(search_without.verified > 0);
 
+    let before_verified = search.verified;
     let before_found = search.found.len();
-    search.maybe_run_root_ngram(("zqwxvk", None, &seen_with_root), 2, Some(&costing));
+    search.maybe_run_root_ngram(("zqwxvk", None, &seen_with_all), 2, Some(&costing));
+    assert_eq!(
+        search.verified, before_verified,
+        "costed root_ngram must not re-verify candidates already in seen_d2"
+    );
     assert!(
         !search.found[before_found..]
             .iter()
