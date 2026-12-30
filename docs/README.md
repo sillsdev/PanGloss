@@ -61,4 +61,4 @@ Index of PanGloss documentation, organized by reader. For machine-readable CLI a
 - [**Speller vs. Hunspell**](benchmarks/speller-vs-hunspell.md) — v0.58.0 6-grammar coverage, suggestion Top-1, false-accept rate, and caveats.
 - [**FST research index**](research/README.md) and [**technique index**](research/technique-index.md) — FST construction research and gotchas.
 - [**FST plans (`fst-plan/`)**](fst-plan/) and [**history (`history/`)**](history/) — FST strategy notes and port history.
-- [**PanGloss Publications**](https://github.com/sillsdev/PanGloss-Publications) — monograph, optimization paper and talk, and [**PanGloss in Brief**](https://github.com/sillsdev/PanGloss-Publications/tree/main/pitch) ([13-page overview PDF](https://github.com/sillsdev/PanGloss-Publications/blob/main/pitch/dist/PanGloss-in-Brief.pdf), [short script](https://github.com/sillsdev/PanGloss-Publications/blob/main/pitch/pitch-short.md)).
+- [**PanGloss in Brief**](pitch/README.md) — [13-page overview PDF](pitch/dist/PanGloss-in-Brief.pdf) and [short script](pitch/pitch-short.md).
