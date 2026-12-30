@@ -1072,3 +1072,133 @@ fn virama_and_higher_ccc_mark_bypass_ball_for_nfd_parity() {
         );
     }
 }
+
+#[test]
+fn edits1_plain_word_uses_ball_even_when_alphabet_has_virama_and_higher_mark() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>ViramaMixed</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="s0"><Representations><Representation>e</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s1"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s2"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s3"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s4"><Representations><Representation>&#x323;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s5"><Representations><Representation>&#x302;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s6"><Representations><Representation>&#xBCD;</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="linear" morphologicalRules="">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions></MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="e0" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="a0"><PhoneticShape>e&#xBCD;&#x323;&#x302;</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>M0</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="e1" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="a1"><PhoneticShape>kat</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>M1</MorphemeId>
+          </LexicalEntry>
+        </LexicalEntries>
+        <MorphologicalRules></MorphologicalRules>
+        <PhonologicalRules></PhonologicalRules>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let session = Session::open_hc_xml(xml, EngineConfig::cli()).unwrap();
+    session.screen(&pg_cascade::Interrupt::never()).unwrap();
+    let table = unit_table();
+    let run = |word: &str, edits: u64, table_opt: Option<&serde_json::Value>| {
+        let cancel = CancelToken::new();
+        let bounds = crate::bounds::Bounds::unbounded(&cancel);
+        let req = request_with(word, edits, table_opt);
+        let ball = super::run_with(
+            &session,
+            &req,
+            &bounds,
+            true,
+            None,
+            &crate::suggest_weights::Weights::Shipped,
+        )
+        .unwrap();
+        let plain = super::run_with(
+            &session,
+            &req,
+            &bounds,
+            false,
+            None,
+            &crate::suggest_weights::Weights::Shipped,
+        )
+        .unwrap();
+        assert_eq!(without_ball_notes(&ball), without_ball_notes(&plain));
+        serde_json::to_value(&ball).unwrap()
+    };
+
+    // Edit-1 on a plain word cannot place an alphabet virama after an alphabet ccc>9 mark.
+    let plain_e1 = run("kak", 1, None);
+    let limits_e1 = plain_e1["results"][0]
+        .get("limits")
+        .and_then(|v| v.as_array());
+    assert!(
+        limits_e1.is_none_or(|a| !a.iter().any(|l| l == "ball_undecided")),
+        "edit-1 plain word should use ball: {plain_e1}"
+    );
+    let words_e1: Vec<&str> = plain_e1["results"][0]["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["word"].as_str().unwrap())
+        .collect();
+    assert!(words_e1.contains(&"kat"), "{plain_e1}");
+
+    // Edit-2 on a plain word with no edit-1 hit enters edit-2 and must still bypass the ball.
+    let plain_e2 = run("kkk", 2, Some(&table));
+    assert!(
+        plain_e2["results"][0]
+            .get("limits")
+            .and_then(|v| v.as_array())
+            .is_some_and(|a| a.iter().any(|l| l == "ball_undecided")),
+        "edit-2 plain word must bypass ball: {plain_e2}"
+    );
+    let words_e2: Vec<&str> = plain_e2["results"][0]["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["word"].as_str().unwrap())
+        .collect();
+    assert!(words_e2.contains(&"kat"), "{plain_e2}");
+
+    // Edit-1 with one mark class in the word and the other in the alphabet must still bypass.
+    let higher_e1 = run("e\u{323}\u{302}", 1, None);
+    assert!(
+        higher_e1["results"][0]
+            .get("limits")
+            .and_then(|v| v.as_array())
+            .is_some_and(|a| a.iter().any(|l| l == "ball_undecided")),
+        "higher mark word with virama in alphabet must bypass: {higher_e1}"
+    );
+    let higher_words: Vec<&str> = higher_e1["results"][0]["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["word"].as_str().unwrap())
+        .collect();
+    assert!(higher_words.contains(&"\u{1ec7}\u{bcd}"), "{higher_e1}");
+
+    let virama_e1 = run("e\u{bcd}", 1, None);
+    assert!(
+        virama_e1["results"][0]
+            .get("limits")
+            .and_then(|v| v.as_array())
+            .is_some_and(|a| a.iter().any(|l| l == "ball_undecided")),
+        "virama word with higher mark in alphabet must bypass: {virama_e1}"
+    );
+}
