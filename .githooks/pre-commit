@@ -38,7 +38,7 @@ if [ "$need_schema" -eq 0 ]; then
   fi
 fi
 if [ "$need_oversized" -eq 0 ]; then
-  if [ -n "$(git diff --cached --name-only --no-renames --diff-filter=D -- 'rust/*.rs')" ]; then
+  if [ -n "$(git diff --cached --name-only --no-renames --diff-filter=D -- 'rust/*.rs' 'rust/tools/oversized-files.txt')" ]; then
     need_oversized=1
   fi
 fi
@@ -89,56 +89,77 @@ if [ "${#rs_files[@]}" -gt 0 ]; then
 fi
 
 if [ "$need_oversized" -eq 1 ]; then
-  if command -v pwsh >/dev/null 2>&1; then
-    if ! pwsh -NoProfile -File rust/tools/oversized-gate.ps1; then
-      failed=1
-    fi
-  elif command -v python3 >/dev/null 2>&1; then
+  if command -v python3 >/dev/null 2>&1; then
     if ! python3 - <<'PY'
-import os, re, subprocess, sys
+import re, subprocess, sys
 
 PRODUCT_LIMIT = 1500
 TEST_LIMIT = 3000
 LIST_PATH = "rust/tools/oversized-files.txt"
 FIX = "split it by concept (#975)"
-TEST_RE = re.compile(r"/(tests|benches|examples|test-support)/|(^|/)tests\.rs$|_tests?\.rs$")
+TEST_RE = re.compile(r"/(tests|benches|examples|test-support)/|(^|/)tests\.rs$|_tests?\.rs$", re.IGNORECASE)
 
 def limit_for(rel: str) -> int:
     return TEST_LIMIT if TEST_RE.search(rel) else PRODUCT_LIMIT
 
 problems = []
 listed = {}
-with open(LIST_PATH, "r", encoding="utf-8") as fh:
-    for raw in fh:
-        line = raw.rstrip("\r\n")
-        if re.match(r"^\s*#", line) or not line.strip():
-            continue
-        cols = line.split("\t")
-        if len(cols) != 2 or not cols[1].isascii() or not cols[1].isdigit():
-            problems.append(f"oversized gate: malformed line in the allowlist (want path<TAB>max_lines): '{line}'")
-            continue
-        if cols[0] in listed:
-            problems.append(f"oversized gate: {cols[0]} is listed twice")
-            continue
-        listed[cols[0]] = int(cols[1])
-
-proc = subprocess.run(["git", "ls-files", "-z", "--", "rust/*.rs"], capture_output=True, check=False)
-if proc.returncode != 0:
-    print("oversized gate: git ls-files failed; the gate counts tracked files only.", file=sys.stderr)
+allow = subprocess.run(["git", "show", f":{LIST_PATH}"], capture_output=True, check=False)
+if allow.returncode != 0:
+    print(f"oversized gate: {LIST_PATH} is missing from the index; restore it or unstage the deletion.", file=sys.stderr)
     sys.exit(1)
 
-counts = {}
+for raw in allow.stdout.decode("utf-8").splitlines():
+    line = raw.rstrip("\r")
+    if re.match(r"^\s*#", line) or not line.strip():
+        continue
+    cols = line.split("\t")
+    if len(cols) != 2 or not cols[1].isascii() or not cols[1].isdigit():
+        problems.append(f"oversized gate: malformed line in the allowlist (want path<TAB>max_lines): '{line}'")
+        continue
+    if cols[0] in listed:
+        problems.append(f"oversized gate: {cols[0]} is listed twice")
+        continue
+    listed[cols[0]] = int(cols[1])
+
+proc = subprocess.run(["git", "ls-files", "-z", "--stage", "--", "rust/*.rs"], capture_output=True, check=False)
+if proc.returncode != 0:
+    print("oversized gate: git ls-files failed; the gate counts staged blobs only.", file=sys.stderr)
+    sys.exit(1)
+
+entries = []
 for raw in proc.stdout.split(b"\0"):
     if not raw:
         continue
-    rel = raw.decode("utf-8", errors="surrogateescape")
-    if not os.path.isfile(rel):
+    meta, rel_b = raw.split(b"\t", 1)
+    _mode, oid, stage = meta.decode("ascii").split(" ")
+    if stage != "0":
         continue
-    limit = limit_for(rel)
-    with open(rel, "rb") as fh:
-        n = fh.read().count(b"\n")
-    if n > limit or rel in listed:
-        counts[rel] = n
+    entries.append((rel_b.decode("utf-8", errors="surrogateescape"), oid))
+
+counts = {}
+if entries:
+    stdin_data = "".join(f"{oid}\n" for _rel, oid in entries).encode("ascii")
+    cat = subprocess.run(["git", "cat-file", "--batch"], input=stdin_data, capture_output=True, check=False)
+    if cat.returncode != 0:
+        print("oversized gate: git cat-file --batch failed.", file=sys.stderr)
+        sys.exit(1)
+    buf = cat.stdout
+    pos = 0
+    for rel, oid in entries:
+        nl = buf.index(b"\n", pos)
+        parts = buf[pos:nl].decode("ascii").split(" ")
+        pos = nl + 1
+        if len(parts) != 3 or parts[1] != "blob":
+            problems.append(f"oversized gate: could not read staged blob for {rel} ({oid}).")
+            continue
+        size = int(parts[2])
+        data = buf[pos:pos + size]
+        pos += size + 1
+        limit = limit_for(rel)
+        n = data.count(b"\n")
+        if n > limit or rel in listed:
+            counts[rel] = n
 
 for rel in sorted(counts):
     n = counts[rel]
@@ -167,8 +188,13 @@ PY
     then
       failed=1
     fi
+  elif command -v pwsh >/dev/null 2>&1; then
+    echo "pre-commit: warning: python3 not found; falling back to working-tree oversized-gate.ps1." >&2
+    if ! pwsh -NoProfile -File rust/tools/oversized-gate.ps1; then
+      failed=1
+    fi
   else
-    echo "pre-commit: warning: neither pwsh nor python3 found; skipping oversized-file check." >&2
+    echo "pre-commit: warning: neither python3 nor pwsh found; skipping oversized-file check." >&2
   fi
 fi
 
