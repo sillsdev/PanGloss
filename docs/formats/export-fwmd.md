@@ -1,17 +1,22 @@
 # `export-fwmd` and `exportFwmd`
 
-Exports FieldWorks interlinear texts from `.fwdata` or `.fwbackup` projects as deterministic UTF-8 LF `.fw.md` documents using `{.gloss}` blocks (see [ADR 0037](../adr/0037-export-fwmd.md)).
+Exports FieldWorks interlinear texts, Grammar Guide sections, open Motif issues, and bidirectional link lists from `.fwdata` or `.fwbackup` projects as deterministic UTF-8 LF `.fw.md` documents (see [ADR 0037](../adr/0037-export-fwmd.md) and [ADR 0039](../adr/0039-pangloss-single-fwmd-exporter.md)).
 
 ## CLI
 
 ```text
-pangloss export-fwmd <project.fwdata|.fwbackup> [--kind texts] [--text <guid>]... [--parse-missing] [--out <dir|file>] [--json]
+pangloss export-fwmd <project.fwdata|.fwbackup> [--kind texts|guide|issues|links|project] [--text <guid>]... [--parse-missing] [--out <dir|file>] [--json]
 ```
 
-- `--kind texts`: export kind (`texts` is the only kind in Slice 1).
-- `--text <guid>`: repeatable canonical or raw FieldWorks `Text` GUID filter.
-- `--parse-missing`: parse unanalyzed words with the loaded grammar and mark them `\ap parser`.
-- `--out <dir|file>`: writes `<guid>.fw.md` per text when given a directory, or a single file when exporting one text. Refuses a single file path when exporting multiple texts (or zero texts).
+- `--kind texts|guide|issues|links|project`: export kind (default `texts`).
+  - `texts`: exports interlinear texts (`<out>/<guid>.fw.md`, or a single file when exporting one text).
+  - `guide`: exports Grammar Guide sections (`<out>/<guid>.fw.md`, or a single file when exporting one section).
+  - `issues`: exports open Motif issues (`<out>/<guid>.fw.md`, or a single file when exporting one issue).
+  - `links`: exports the deduplicated bidirectional link list (`<out>/links.json`, or `<out>` when given a file path; stdout when `--out` is omitted).
+  - `project`: exports Guide sections (`<out>/guide/<guid>.fw.md`), open issues (`<out>/issues/<guid>.fw.md`), and the link list (`<out>/links.json`). Requires a directory for `--out`.
+- `--text <guid>`: repeatable canonical or raw FieldWorks `Text` GUID filter (`--kind texts` only; refused with other kinds).
+- `--parse-missing`: parse unanalyzed words with the loaded grammar and mark them `\ap parser` (`--kind texts` only; refused with other kinds).
+- `--out <dir|file>`: writes `<guid>.fw.md` per document when given a directory, or a single file when exporting one document. Refuses a single file path when exporting multiple documents (or zero documents), and refuses a file path for `--kind project`.
 - `--json`: prints one `pangloss.export-fwmd` v1 document on stdout:
 
 ```json
@@ -35,6 +40,10 @@ pangloss export-fwmd <project.fwdata|.fwbackup> [--kind texts] [--text <guid>]..
   "missingTargets": []
 }
 ```
+
+For `--kind guide`, `issues`, `links`, and `project`, the `pangloss.export-fwmd` v1 document carries `kind`, the matching document array(s) (`guide`, `issues`), `links`, `danglingLinks`, and `findings`. Every link entry records `from`, `to`, `kind`, `origin` (`"authored"` for embedded `silfw://` links, `"derived"` for structural relationships such as `guide-parent`, `guide-child`, and `issue-parent`), `resolved`, and optional `text`, `tool`, `targetClass`, and `rawUrl`. Dangling links are never dropped or turned into hard errors; they stay in `links` and `danglingLinks` and emit warnings on stderr in non-JSON mode.
+
+`links.json` written by `--kind links` and `--kind project` uses the same `pangloss.export-fwmd` v1 shape (`kind: "links"`, `links`, `danglingLinks`, `findings`) without filesystem paths so repeated exports are byte-identical across output directories.
 
 ## Serve op
 

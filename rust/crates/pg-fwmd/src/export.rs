@@ -1245,3 +1245,7 @@ mod tests {
         assert!(errs.iter().any(|e| e.code == "silfw-missing-guid"));
     }
 }
+
+#[cfg(test)]
+#[path = "export_tests.rs"]
+mod export_tests;

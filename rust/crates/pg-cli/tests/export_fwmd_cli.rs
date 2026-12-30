@@ -337,3 +337,298 @@ fn export_fwmd_parse_missing_preserves_compile_error_json() {
     assert_eq!(doc["detail"]["schema"], "pangloss.compile-error");
     assert_eq!(doc["detail"]["status"], "compile_error");
 }
+
+fn guide_and_issues_fwdata() -> &'static str {
+    r#"<?xml version="1.0" encoding="utf-8"?>
+<languageproject version="7000072">
+  <rt class="LangProject" guid="00000000-0000-4000-8000-000000000050">
+    <CurAnalysisWss><Uni>en</Uni></CurAnalysisWss>
+    <CurVernWss><Uni>qaa</Uni></CurVernWss>
+  </rt>
+  <rt class="PartOfSpeech" guid="00000000-0000-4000-8000-000000000003">
+    <Name><AUni ws="en">Verb</AUni></Name>
+  </rt>
+  <rt class="CmPossibilityList" guid="10000000-0000-4000-8000-000000000001">
+    <Name><AUni ws="en">Grammar Guide</AUni></Name>
+    <Possibilities>
+      <objsur guid="10000000-0000-4000-8000-000000000010" t="o" />
+    </Possibilities>
+  </rt>
+  <rt class="CmPossibility" guid="10000000-0000-4000-8000-000000000010">
+    <Abbreviation><AUni ws="en">GDR-1</AUni></Abbreviation>
+    <Name><AUni ws="en">1. Orthography</AUni></Name>
+    <Description><AUni ws="en">Alphabet notes</AUni></Description>
+    <Discussion><objsur guid="20000000-0000-4000-8000-000000000001" t="o" /></Discussion>
+    <SubPossibilities>
+      <objsur guid="10000000-0000-4000-8000-000000000011" t="o" />
+      <objsur guid="10000000-0000-4000-8000-000000000099" t="o" />
+    </SubPossibilities>
+  </rt>
+  <rt class="CmPossibility" guid="10000000-0000-4000-8000-000000000011">
+    <Abbreviation><AUni ws="en">GDR-2</AUni></Abbreviation>
+    <Name><AUni ws="en">Digraphs</AUni></Name>
+  </rt>
+  <rt class="StText" guid="20000000-0000-4000-8000-000000000001">
+    <Paragraphs>
+      <objsur guid="20000000-0000-4000-8000-000000000002" t="o" />
+    </Paragraphs>
+  </rt>
+  <rt class="StTxtPara" guid="20000000-0000-4000-8000-000000000002">
+    <StyleRules><Prop namedStyle="Normal" /></StyleRules>
+    <Contents>
+      <Str>
+        <Run ws="en">See </Run>
+        <Run ws="en" externalLink="silfw://localhost/link?database%3ddemo%26tool%3dlexiconEdit%26guid%3d00000000-0000-4000-8000-000000000003%26tag%3d">Verb</Run>
+        <Run ws="en"> and </Run>
+        <Run ws="en" externalLink="silfw://localhost/link?database=demo&amp;tool=lexiconEdit&amp;guid=99999999-9999-4000-8000-999999999999">Missing</Run>
+      </Str>
+    </Contents>
+  </rt>
+  <rt class="RnResearchNbk" guid="30000000-0000-4000-8000-000000000001">
+    <Records>
+      <objsur guid="30000000-0000-4000-8000-000000000010" t="o" />
+      <objsur guid="30000000-0000-4000-8000-000000000011" t="o" />
+      <objsur guid="30000000-0000-4000-8000-000000000012" t="o" />
+    </Records>
+  </rt>
+  <rt class="RnGenericRec" guid="30000000-0000-4000-8000-000000000010">
+    <Title><Str><Run ws="en">Root epic</Run></Str></Title>
+    <Custom name="MotifIssueNumber"><Str><Run ws="en">1</Run></Str></Custom>
+    <Custom name="MotifIssueStatus"><Str><Run ws="en">open</Run></Str></Custom>
+    <Custom name="MotifIssueParent"><Str><Run ws="en">88888888-8888-4000-8000-888888888888</Run></Str></Custom>
+    <Custom name="MotifIssuePos"><Str><Run ws="en">10</Run></Str></Custom>
+  </rt>
+  <rt class="RnGenericRec" guid="30000000-0000-4000-8000-000000000011">
+    <Title><Str><Run ws="en">Closed task</Run></Str></Title>
+    <Custom name="MotifIssueNumber"><Str><Run ws="en">2</Run></Str></Custom>
+    <Custom name="MotifIssueStatus"><Str><Run ws="en">done</Run></Str></Custom>
+  </rt>
+  <rt class="RnGenericRec" guid="30000000-0000-4000-8000-000000000012">
+    <Title><Str><Run ws="en">Open child</Run></Str></Title>
+    <Description><objsur guid="20000000-0000-4000-8000-000000000001" t="o" /></Description>
+    <Custom name="MotifIssueNumber"><Str><Run ws="en">3</Run></Str></Custom>
+    <Custom name="MotifIssueStatus"><Str><Run ws="en">open</Run></Str></Custom>
+    <Custom name="MotifIssueParent"><Str><Run ws="en">{30000000-0000-4000-8000-000000000010}</Run></Str></Custom>
+    <Custom name="MotifIssuePos"><Str><Run ws="en">20</Run></Str></Custom>
+  </rt>
+</languageproject>"#
+}
+
+#[test]
+fn export_fwmd_project_guide_issues_links_deterministic_and_reports_dangling() {
+    use std::io::Write;
+
+    let dir = tempfile::tempdir().unwrap();
+    let fwdata = dir.path().join("demo.fwdata");
+    std::fs::write(&fwdata, guide_and_issues_fwdata()).unwrap();
+
+    let fwbackup = dir.path().join("demo.fwbackup");
+    {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&fwbackup).unwrap());
+        zip.start_file("demo.fwdata", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(guide_and_issues_fwdata().as_bytes()).unwrap();
+        zip.finish().unwrap();
+    }
+
+    let out_a = dir.path().join("out-a");
+    let out_b = dir.path().join("out-b");
+    let run_project = |project: &std::path::Path, out: &std::path::Path| -> Value {
+        let res = Command::new(BIN)
+            .args([
+                "export-fwmd",
+                project.to_str().unwrap(),
+                "--kind",
+                "project",
+                "--out",
+                out.to_str().unwrap(),
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert!(res.status.success(), "{res:?}");
+        serde_json::from_slice(&res.stdout).unwrap()
+    };
+
+    let doc_a = run_project(&fwdata, &out_a);
+    let doc_b = run_project(&fwbackup, &out_b);
+    assert_eq!(doc_a["schema"], "pangloss.export-fwmd");
+    assert_eq!(doc_a["schemaVersion"], 1);
+    assert_eq!(doc_a["kind"], "project");
+    assert_eq!(doc_a["guide"].as_array().unwrap().len(), 2);
+    assert_eq!(doc_a["issues"].as_array().unwrap().len(), 2);
+    assert_eq!(doc_a["links"], doc_b["links"]);
+    assert_eq!(doc_a["danglingLinks"], doc_b["danglingLinks"]);
+
+    // Every exported file across guide, issues, and links.json matches byte for byte.
+    let expected_files = [
+        "guide/10000000-0000-4000-8000-000000000010.fw.md",
+        "guide/10000000-0000-4000-8000-000000000011.fw.md",
+        "issues/30000000-0000-4000-8000-000000000010.fw.md",
+        "issues/30000000-0000-4000-8000-000000000012.fw.md",
+        "links.json",
+    ];
+    for rel in expected_files {
+        let bytes_a = std::fs::read(out_a.join(rel)).unwrap();
+        let bytes_b = std::fs::read(out_b.join(rel)).unwrap();
+        assert_eq!(bytes_a, bytes_b, "{rel} differed between exports");
+        if rel.ends_with(".fw.md") {
+            let md = String::from_utf8(bytes_a).unwrap();
+            let errs = pg_fwmd::export::validate_fwmd_document(&md);
+            assert!(errs.is_empty(), "{rel} failed validation: {errs:?}");
+        }
+    }
+    assert!(!out_a
+        .join("issues/30000000-0000-4000-8000-000000000011.fw.md")
+        .exists());
+
+    // links.json includes both authored and derived links plus all dangling targets.
+    let raw_links = std::fs::read_to_string(out_a.join("links.json")).unwrap();
+    let links_doc: Value = serde_json::from_str(&raw_links).unwrap();
+    assert_eq!(links_doc["schema"], "pangloss.export-fwmd");
+    assert_eq!(links_doc["schemaVersion"], 1);
+    assert_eq!(links_doc["kind"], "links");
+    let typed_links: Vec<pg_fwmd::export::LinkEntry> =
+        serde_json::from_value(links_doc["links"].clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(&typed_links).unwrap(),
+        links_doc["links"]
+    );
+    let links = links_doc["links"].as_array().unwrap();
+    assert!(links.iter().any(|l| {
+        l["kind"] == "silfw"
+            && l["origin"] == "authored"
+            && l["resolved"] == true
+            && l["to"] == "00000000-0000-4000-8000-000000000003"
+    }));
+    let dangling = links_doc["danglingLinks"].as_array().unwrap();
+    assert!(dangling.iter().any(|l| {
+        l["kind"] == "silfw"
+            && l["origin"] == "authored"
+            && l["to"] == "99999999-9999-4000-8000-999999999999"
+    }));
+    assert!(dangling.iter().any(|l| {
+        l["kind"] == "guide-child"
+            && l["origin"] == "derived"
+            && l["to"] == "10000000-0000-4000-8000-000000000099"
+    }));
+    assert!(dangling.iter().any(|l| {
+        l["kind"] == "issue-parent"
+            && l["origin"] == "derived"
+            && l["to"] == "88888888-8888-4000-8000-888888888888"
+    }));
+
+    // --kind links to a file matches links.json byte for byte.
+    let links_file = dir.path().join("only-links.json");
+    let only_links = Command::new(BIN)
+        .args([
+            "export-fwmd",
+            fwdata.to_str().unwrap(),
+            "--kind",
+            "links",
+            "--out",
+            links_file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(only_links.status.success(), "{only_links:?}");
+    assert_eq!(
+        std::fs::read(&links_file).unwrap(),
+        std::fs::read(out_a.join("links.json")).unwrap()
+    );
+    assert!(String::from_utf8_lossy(&only_links.stderr).contains("warning: dangling"));
+
+    // --kind guide and --kind issues write matching markdown documents.
+    let guide_stdout = Command::new(BIN)
+        .args(["export-fwmd", fwdata.to_str().unwrap(), "--kind", "guide"])
+        .output()
+        .unwrap();
+    assert!(guide_stdout.status.success());
+    let guide_text = String::from_utf8(guide_stdout.stdout).unwrap();
+    assert!(guide_text.contains("GDR-1"));
+    assert!(guide_text.contains("GDR-2"));
+
+    let issues_stdout = Command::new(BIN)
+        .args(["export-fwmd", fwdata.to_str().unwrap(), "--kind", "issues"])
+        .output()
+        .unwrap();
+    assert!(issues_stdout.status.success());
+    let issues_text = String::from_utf8(issues_stdout.stdout).unwrap();
+    assert!(issues_text.contains("BI-1"));
+    assert!(issues_text.contains("BI-3"));
+    assert!(!issues_text.contains("BI-2"));
+}
+
+#[test]
+fn export_fwmd_refuses_incompatible_flags_and_single_file_for_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let fwdata = dir.path().join("demo.fwdata");
+    std::fs::write(&fwdata, guide_and_issues_fwdata()).unwrap();
+
+    let text_with_guide = Command::new(BIN)
+        .args([
+            "export-fwmd",
+            fwdata.to_str().unwrap(),
+            "--kind",
+            "guide",
+            "--text",
+            "10000000-0000-4000-8000-000000000010",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(text_with_guide.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&text_with_guide.stderr)
+        .contains("--text applies only to --kind texts"));
+
+    let parse_missing_with_issues = Command::new(BIN)
+        .args([
+            "export-fwmd",
+            fwdata.to_str().unwrap(),
+            "--kind",
+            "issues",
+            "--parse-missing",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(parse_missing_with_issues.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&parse_missing_with_issues.stderr)
+        .contains("--parse-missing applies only to --kind texts"));
+
+    let project_file = dir.path().join("bundle.fw.md");
+    let refused_project_file = Command::new(BIN)
+        .args([
+            "export-fwmd",
+            fwdata.to_str().unwrap(),
+            "--kind",
+            "project",
+            "--out",
+            project_file.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(refused_project_file.status.code(), Some(1));
+    let err_doc: Value = serde_json::from_slice(&refused_project_file.stdout).unwrap();
+    assert_eq!(err_doc["code"], "bad_request");
+
+    let guide_file = dir.path().join("guide.fw.md");
+    let refused_guide_file = Command::new(BIN)
+        .args([
+            "export-fwmd",
+            fwdata.to_str().unwrap(),
+            "--kind",
+            "guide",
+            "--out",
+            guide_file.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(refused_guide_file.status.code(), Some(1));
+    let guide_err: Value = serde_json::from_slice(&refused_guide_file.stdout).unwrap();
+    assert_eq!(guide_err["code"], "bad_request");
+    assert!(guide_err["message"]
+        .as_str()
+        .unwrap()
+        .contains("cannot write 2 guide documents"));
+}

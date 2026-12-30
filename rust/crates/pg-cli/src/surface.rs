@@ -717,19 +717,19 @@ const EXPORT_FWMD_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--kind",
         takes_value: true,
-        summary: "export kind: texts (default texts)",
+        summary: "export kind: texts, guide, issues, links, or project (default texts)",
     },
     FlagSpec {
         name: "--text",
         takes_value: true,
-        summary: "FieldWorks Text GUID to export (repeatable; default exports every text)",
+        summary: "FieldWorks Text GUID to export (repeatable; default exports every text; --kind texts only)",
     },
     FlagSpec {
         name: "--parse-missing",
         takes_value: false,
-        summary: "parse unanalyzed words with the loaded grammar and mark them \\ap parser",
+        summary: "parse unanalyzed words with the loaded grammar and mark them \\ap parser (--kind texts only)",
     },
-    out("write one text to a file path, or multiple texts to a directory (<guid>.fw.md); refuses a single file when exporting multiple texts"),
+    out("write exported documents to a directory or a single matching file; --kind project requires a directory"),
     FlagSpec {
         name: "--json",
         takes_value: false,
@@ -1145,7 +1145,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "export-fwmd",
-        summary: "Export FieldWorks interlinear texts from a .fwdata or .fwbackup project as deterministic .fw.md files.",
+        summary: "Export FieldWorks interlinear texts, Grammar Guide sections, open issues, and link lists from a .fwdata or .fwbackup project as deterministic .fw.md files.",
         hidden: false,
         positionals: &["project.fwdata"],
         flags: EXPORT_FWMD_FLAGS,
