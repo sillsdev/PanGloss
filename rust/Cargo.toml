@@ -38,6 +38,7 @@ members = [
     "crates/pg-xample-oracle",
     "crates/pg-repo-guards",
     "crates/pg-test-features",
+    "crates/pg-train",
     "crates/pg-translate",
 ]
 # Keep the native runtime as the workspace's default build; compiler research crates remain explicit.
@@ -75,6 +76,7 @@ default-members = [
     "crates/pg-xample-oracle",
     "crates/pg-repo-guards",
     "crates/pg-test-features",
+    "crates/pg-train",
     "crates/pg-translate",
 ]
 
