@@ -27,6 +27,8 @@ pub struct ParseOptions {
     pub morph_spans: bool,
     /// Record each rule synthesis applies so `Morpher::parse_word_run` can name them per reading, in firing order.
     pub rules_fired: bool,
+    /// When true and guessing runs, drop any candidate guessed root whose case-sensitive NFD surface form matches a non-pattern, non-suppressed grammar root allomorph or an overlay-supplied root (compared by each concrete segment's first NFD representation with boundaries omitted, or authored text when abstract), recording each refusal in `ParseOutcome::refused_listed_stem_guesses`. Off by default for HermitCrab parity.
+    pub refuse_listed_stem_guesses: bool,
 }
 
 /// The opt-in per-reading reports of `Morpher::parse_word_run`; a report not asked for is an empty vector, and one asked for is parallel to `ParseOutcome::structured`.
@@ -68,6 +70,11 @@ impl ParseOptions {
         if guess_only {
             self.guess_root = true;
         }
+        self
+    }
+
+    pub fn with_refuse_listed_stem_guesses(mut self, refuse: bool) -> Self {
+        self.refuse_listed_stem_guesses = refuse;
         self
     }
 }

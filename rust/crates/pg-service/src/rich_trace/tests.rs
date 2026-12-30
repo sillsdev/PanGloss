@@ -26,6 +26,7 @@ fn envelope_keeps_tree_result_and_unmeasured_timing_explicit() {
         candidates_generated: 1,
         cost: None,
         wildcard: pg_parse::WildcardReport::default(),
+        refused_listed_stem_guesses: Vec::new(),
     };
     let rows = vec![
         StatsRow {
@@ -183,6 +184,7 @@ fn v2_retains_analysis_when_projection_is_unavailable() {
         candidates_generated: 1,
         cost: None,
         wildcard: pg_parse::WildcardReport::default(),
+        refused_listed_stem_guesses: Vec::new(),
     };
     let value: serde_json::Value = serde_json::from_str(
         &render_envelope_v2(
@@ -1220,6 +1222,7 @@ fn ambiguous_multi_slot_sink_fallback_reports_null_instead_of_first() {
         candidates_generated: outcome.candidates_generated,
         cost: outcome.cost,
         wildcard: outcome.wildcard,
+        refused_listed_stem_guesses: Vec::new(),
     };
     let per_reading = vec![fired_first, fired_second];
     let with_rules: serde_json::Value = serde_json::from_str(

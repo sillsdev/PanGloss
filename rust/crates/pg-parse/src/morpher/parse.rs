@@ -1,7 +1,9 @@
 //! The parse entry points and the search they drive: segment, analyze, look up, synthesize, filter.
 
 use super::options::{ParseOptions, ParseRun, ReadingReports, RunSink, Settle, SettleRank};
-use super::outcome::{empty_outcome, ParseOutcome, WildcardReport};
+use super::outcome::{
+    empty_outcome, GuessRefusalReason, ParseOutcome, RefusedListedStemGuess, WildcardReport,
+};
 use super::trace::{consume_parser_work, record_cut, record_stratum_cut};
 use super::wildcard_order::{FloorOnly, Pair};
 use super::*;
@@ -504,6 +506,7 @@ impl Morpher {
 
         // Guess branch: only on a total miss of the normal path, only when the caller opted in, and only when a lexical pattern exists to guess from (without one C#'s `LexicalGuess` yields nothing); reuses `results.values()` with no re-analysis.
         let mut wildcard_report = WildcardReport::default();
+        let mut refused_listed_stem_guesses: Vec<RefusedListedStemGuess> = Vec::new();
         let (ordered_matches, guessed): (Vec<Word>, bool) = if opts.guess_root
             && matches.is_empty()
             && self.guess_sources_present()
@@ -561,6 +564,7 @@ impl Morpher {
             let mut pending: std::collections::VecDeque<(usize, Word)> = Default::default();
             let mut current_key: Option<(String, String)>;
             'words: loop {
+                let mut wildcard_step: Option<bool> = None;
                 let (aw_i, synthesis_word) = if let Some((aw_i, word)) = pending.pop_front() {
                     current_key = None;
                     (aw_i, word)
@@ -684,11 +688,7 @@ impl Morpher {
                     let Some(word) = guess.lane_next(top.lane) else {
                         continue;
                     };
-                    if guess.last_hidden {
-                        hidden_tried += 1;
-                    } else {
-                        wildcard_tried += 1;
-                    }
+                    wildcard_step = Some(guess.last_hidden);
                     current_key = guess.last.clone();
                     if let Some(score) = guess.lane_head(top.lane, rank, all[top.aw].0) {
                         debug_assert!(score >= top.score, "classes must not lower a lane's score");
@@ -717,6 +717,45 @@ impl Morpher {
                 };
                 let aw = &all[aw_i].1;
                 let floor = all[aw_i].0;
+                if opts.refuse_listed_stem_guesses {
+                    use unicode_normalization::UnicodeNormalization;
+
+                    let guess_text = match synthesis_word.root_runtime() {
+                        Some(RuntimeRoot::Guessed(root)) => root.text.as_str(),
+                        Some(RuntimeRoot::Supplied(root)) => root.lexical_spelling.as_str(),
+                        None => "",
+                    };
+                    let listed = self.matching_listed_stem(
+                        &synthesis_word.shape,
+                        synthesis_word.stratum,
+                        guess_text,
+                    );
+                    if pg_fst::work::stopped() {
+                        record_cut(recorder, budget, &synthesis_word);
+                        break 'words;
+                    }
+                    if let Some(matched) = listed {
+                        if !refused_listed_stem_guesses
+                            .iter()
+                            .any(|r| r.guess.nfd().eq(guess_text.nfd()) && r.matched == matched)
+                        {
+                            refused_listed_stem_guesses.push(RefusedListedStemGuess {
+                                guess: guess_text.to_owned(),
+                                matched,
+                                stratum: aw.stratum,
+                                reason: GuessRefusalReason::MatchesListedStem,
+                            });
+                        }
+                        continue 'words;
+                    }
+                }
+                if let Some(hidden) = wildcard_step {
+                    if hidden {
+                        hidden_tried += 1;
+                    } else {
+                        wildcard_tried += 1;
+                    }
+                }
                 if !consume_parser_work(
                     stats,
                     ParserWork::CandidateExpansion,
@@ -873,6 +912,7 @@ impl Morpher {
             candidates_generated,
             cost: None,
             wildcard: wildcard_report,
+            refused_listed_stem_guesses,
         };
         (outcome, reports)
     }

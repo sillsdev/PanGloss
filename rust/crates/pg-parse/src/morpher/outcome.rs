@@ -85,6 +85,43 @@ pub struct ParseOutcome {
     pub cost: Option<pg_cost::Counts>,
     /// What the wildcard guess did; all zero unless the morpher carries wildcard roots and the guess branch ran.
     pub wildcard: WildcardReport,
+    /// Guessed roots dropped because their NFD surface form equals a non-pattern listed stem allomorph (`ParseOptions::refuse_listed_stem_guesses`). Empty when the option is off or no guess matched.
+    pub refused_listed_stem_guesses: Vec<RefusedListedStemGuess>,
+}
+
+/// Why the parser refused a candidate guessed root before synthesis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuessRefusalReason {
+    /// The guess's NFD surface form equals a non-pattern listed stem allomorph's surface form (case-sensitive).
+    MatchesListedStem,
+}
+
+/// Which listed root matched a refused guess.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MatchedListedStem {
+    /// A non-pattern allomorph from the compiled grammar.
+    Grammar {
+        allomorph: AllomorphId,
+        entry: LexEntryId,
+    },
+    /// A root added or overridden by the active `SuppliedRootOverlay`.
+    Supplied {
+        entry_id: String,
+        realization_id: String,
+    },
+}
+
+/// One candidate guessed root refused before synthesis under `ParseOptions::refuse_listed_stem_guesses`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedListedStemGuess {
+    /// Rendered stem text of the refused guess.
+    pub guess: String,
+    /// The listed stem whose surface form matched.
+    pub matched: MatchedListedStem,
+    /// Stratum of the analysis word where the guess was attempted.
+    pub stratum: StratumId,
+    /// Reason the guess was refused.
+    pub reason: GuessRefusalReason,
 }
 
 /// What a parse's wildcard guess tried and left.
@@ -144,6 +181,7 @@ pub(super) fn empty_outcome(invalid_shape: bool) -> ParseOutcome {
         candidates_generated: 0,
         cost: None,
         wildcard: WildcardReport::default(),
+        refused_listed_stem_guesses: Vec::new(),
     }
 }
 

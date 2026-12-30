@@ -420,6 +420,106 @@ impl Morpher {
         }
         None
     }
+    /// First non-pattern, non-suppressed grammar or overlay-supplied root whose concrete segment first-rep NFD form (or authored text when abstract) equals `guess_text` in case-sensitive NFD.
+    pub(super) fn matching_listed_stem(
+        &self,
+        guess_shape: &pg_shape::Shape,
+        guess_stratum: StratumId,
+        guess_text: &str,
+    ) -> Option<crate::MatchedListedStem> {
+        use unicode_normalization::UnicodeNormalization;
+
+        let g = self.g.as_ref();
+        let guess_table = g.strata[guess_stratum.0 as usize].table;
+        let guess_nfd: String = guess_text.nfd().collect();
+        for s in 0..g.strata.len() {
+            let stratum = StratumId(s as u8);
+            let table_id = g.strata[s].table;
+            let table = &g.char_tables[table_id.0 as usize];
+            let resegmented;
+            let query_shape = if table_id == guess_table {
+                guess_shape
+            } else {
+                let Ok(shape) = segment_with_features(g, table, guess_text) else {
+                    continue;
+                };
+                resegmented = shape;
+                &resegmented
+            };
+            let query_canonical = shape_first_reps_nfd(table, query_shape);
+            if let Some(overlay) = self.overlay.as_deref() {
+                for root in overlay.search(g, stratum, query_shape) {
+                    let root_canonical = segment_with_features(g, table, &root.lexical_spelling)
+                        .ok()
+                        .and_then(|shape| shape_first_reps_nfd(table, &shape));
+                    let matched = match (query_canonical.as_deref(), root_canonical.as_deref()) {
+                        (Some(q), Some(r)) => q == r,
+                        _ => root.lexical_spelling.nfd().eq(guess_nfd.chars()),
+                    };
+                    if matched {
+                        return Some(crate::MatchedListedStem::Supplied {
+                            entry_id: root.entry_id,
+                            realization_id: root.realization_id,
+                        });
+                    }
+                }
+            }
+            for (allo_id, entry_id) in self.root_index.search(g, stratum, query_shape) {
+                let entry = &g.entries[entry_id.0 as usize];
+                if !entry.is_root_morph() {
+                    continue;
+                }
+                if self
+                    .overlay
+                    .as_deref()
+                    .is_some_and(|overlay| overlay.suppresses(&entry.authored_id))
+                {
+                    continue;
+                }
+                let Some(allo) = entry.allomorphs.iter().find(|a| a.id == allo_id) else {
+                    continue;
+                };
+                if allo.is_pattern {
+                    continue;
+                }
+                let allo_canonical = shape_first_reps_nfd(table, &allo.shape.shape);
+                let matched = match (query_canonical.as_deref(), allo_canonical.as_deref()) {
+                    (Some(q), Some(a)) => q == a,
+                    _ => allo.shape.text.nfd().eq(guess_nfd.chars()),
+                };
+                if matched {
+                    return Some(crate::MatchedListedStem::Grammar {
+                        allomorph: allo_id,
+                        entry: entry_id,
+                    });
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Renders concrete `Segment` nodes via each char-def's own first NFD representation, bypassing feature unification so featureless stored shapes never collapse.
+fn shape_first_reps_nfd(
+    table: &pg_grammar_model::chardef::CharDefTable,
+    shape: &pg_shape::Shape,
+) -> Option<String> {
+    let mut out = String::new();
+    for i in 0..shape.len() {
+        if shape.kind(i) != pg_shape::NodeKind::Segment {
+            continue;
+        }
+        let cd = shape.char_def(i);
+        if cd == pg_shape::NO_CHAR_DEF || (cd as usize) >= table.len() {
+            return None;
+        }
+        let first = table
+            .get(pg_grammar_model::chardef::CharDefId(cd))
+            .representations_nfd()
+            .first()?;
+        out.push_str(first);
+    }
+    Some(out)
 }
 
 #[cfg(test)]
