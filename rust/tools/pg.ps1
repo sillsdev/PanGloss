@@ -198,8 +198,9 @@ if ($Mode -eq 'conformance-test') {
 }
 
 $inCi = [bool]$env:GITHUB_ACTIONS
-# Set by Invoke-PgUnderStileRun after the outer pg.ps1 ran preflight, rustfmt, hygiene, and oversized checks.
+# Set by Invoke-PgUnderStileRun after outer pg.ps1 ran sccache probe, hooksPath, conformance sync, fresh-tree, rustfmt, hygiene, and oversized checks.
 $preflightDone = ($env:PANGLOSS_ADMITTED -eq '1') -and ($env:PANGLOSS_PREFLIGHT_DONE -eq '1')
+Remove-Item Env:PANGLOSS_PREFLIGHT_DONE -ErrorAction SilentlyContinue
 
 $repoRoot = Get-RepoRoot
 $rustRoot = Get-RustRoot

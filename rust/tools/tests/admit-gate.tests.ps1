@@ -31,7 +31,7 @@ Test-Case 'a heavy run is wrapped in stile run with the class and returns stile 
     Assert-True (-not $env:PANGLOSS_PREFLIGHT_DONE) 'preflight marker is not set unless requested'
 }
 
-Test-Case 'PreflightDone passes PANGLOSS_PREFLIGHT_DONE=1 to the re-run and restores caller state' {
+Test-Case 'PreflightDone passes PANGLOSS_PREFLIGHT_DONE=1 to the re-run and omitting it clears inherited state' {
     $env:PANGLOSS_ADMITTED = $null; $env:PANGLOSS_SKIP_ADMIT = $null; $env:PANGLOSS_PREFLIGHT_DONE = $null
     $seen = [System.Collections.Generic.List[string]]::new()
     $runner = { param($StileArgs) $seen.Add("$env:PANGLOSS_ADMITTED/$env:PANGLOSS_PREFLIGHT_DONE"); 0 }.GetNewClosure()
@@ -40,11 +40,19 @@ Test-Case 'PreflightDone passes PANGLOSS_PREFLIGHT_DONE=1 to the re-run and rest
     Assert-Equal '1/1' $seen[0] 'both admission and preflight markers reach the re-run'
     Assert-True (-not $env:PANGLOSS_ADMITTED) 'admission marker restored'
     Assert-True (-not $env:PANGLOSS_PREFLIGHT_DONE) 'preflight marker restored'
+
+    $env:PANGLOSS_PREFLIGHT_DONE = '1'
+    $code2 = & { Invoke-PgUnderStileRun -Bound @{ Mode = 'check' } -Mode check -ScriptPath '/x/pg.ps1' -Runner $runner } 6>&1 | Where-Object { $_ -is [int] }
+    Assert-Equal 0 $code2
+    Assert-Equal '1/' $seen[1] 'omitting -PreflightDone clears inherited preflight marker for the re-run'
+    Assert-Equal '1' $env:PANGLOSS_PREFLIGHT_DONE 'caller preflight marker restored'
+    $env:PANGLOSS_PREFLIGHT_DONE = $null
 }
 
-Test-Case 'pg.ps1 skips duplicate preflight only when already admitted with PANGLOSS_PREFLIGHT_DONE' {
+Test-Case 'pg.ps1 skips duplicate preflight only when already admitted and clears PANGLOSS_PREFLIGHT_DONE' {
     $pg = Get-Content -Raw "$PSScriptRoot\..\pg.ps1"
     Assert-True ($pg -match "\`$preflightDone = \(\`$env:PANGLOSS_ADMITTED -eq '1'\) -and \(\`$env:PANGLOSS_PREFLIGHT_DONE -eq '1'\)") 'requires both markers'
+    Assert-True ($pg -match 'Remove-Item Env:PANGLOSS_PREFLIGHT_DONE -ErrorAction SilentlyContinue') 'clears marker so nested pg.ps1 calls do not inherit it'
     Assert-True ($pg -match 'Invoke-PgUnderStileRun -Bound \$PSBoundParameters -Mode \$Mode -Class \$Class -PreflightDone') 'pg.ps1 passes -PreflightDone'
 }
 

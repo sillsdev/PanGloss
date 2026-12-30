@@ -2382,7 +2382,7 @@ function Invoke-PgUnderStileRun {
     $prevAdmitted = $env:PANGLOSS_ADMITTED
     $prevPreflight = $env:PANGLOSS_PREFLIGHT_DONE
     $env:PANGLOSS_ADMITTED = '1'
-    if ($PreflightDone) { $env:PANGLOSS_PREFLIGHT_DONE = '1' }
+    if ($PreflightDone) { $env:PANGLOSS_PREFLIGHT_DONE = '1' } else { $env:PANGLOSS_PREFLIGHT_DONE = $null }
     # Pass the child's output on; `$code = & stile ...` swallowed it (#1346). The one [int] the runner emits is the exit code.
     $code = 1
     try {
