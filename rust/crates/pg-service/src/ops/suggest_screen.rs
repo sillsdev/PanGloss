@@ -36,14 +36,14 @@ const MAX_SCREEN_TABLE_STATES: usize = 8_192;
 /// Maximum compiled layers before `screen_state_of` returns `TooCostly`.
 const MAX_SCREEN_LAYERS: usize = 128;
 
-/// Deterministic compiled-screen cost check against fixed byte, state, and layer bounds (#1847, #2002).
+/// Deterministic compiled-screen cost check against fixed byte, state, and layer bounds.
 fn cost_exceeds_bounds(cost: CompiledScreenCost, max_table_bytes: u64) -> bool {
     cost.table_bytes > max_table_bytes
         || cost.max_table_states > MAX_SCREEN_TABLE_STATES
         || cost.layers > MAX_SCREEN_LAYERS
 }
 
-/// Returns `true` when the built reduced screen exceeds the deterministic search cost gate, so `suggest`/`classify` leave it off (#1847, #2002).
+/// Returns `true` when the built reduced screen exceeds the deterministic search cost gate, so `suggest`/`classify` leave it off.
 pub(super) fn costs_more_than_it_saves(screen: &crate::screen::ScreenSession) -> bool {
     #[cfg(test)]
     let max_table_bytes = screen
