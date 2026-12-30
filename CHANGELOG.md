@@ -5,6 +5,22 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.61.0
+
+Released 2026-12-30.
+
+- `suggest`: derive the cache key's casing locale from the queried grammar/spelling source rather than always slot 0, and preserve Greek combining iota subscript (`U+0345`) when titlecasing the first letter instead of uppercasing it to capital iota (#1880)
+- Browser wasm compiler guard: expand `wasm-size-budget.js guard` beyond `compile/pipeline.rs` to cover compiler entry/module symbols and `pg_load::load::compile_snapshot`, run the guard on `release.yml`'s `pack-gzip` bundle, assert both guards in `linux-containment-ci.tests.ps1`, replace the two intra-doc links in `pg-load/src/load.rs` with backticks, and update `docs/development/wasm-size-budget.md` to reflect that `release.yml` publishes `pangloss-wasm-web.tar.gz` (#1909)
+- `queryWords`: cache the last built prepared query screen (`PreparedQueryCache` with forkable `QuerySet`s and `WitnessIndex`) per grammar slot, keyed by screen identity, lexicon revision, added-stems flag, universe, and query specs, so repeated chunked `queryWords` calls reuse it without rebuilding (#1883)
+- Shared two-generation bounded optional memo cache (`OptionalGenCache`) in `pg-fst::work::memo` with glibc-chunk table accounting, `WorkBudget::try_charge_optional` tracking, rollover telemetry (`MemoTable`, `MemoOverflow`), and `memo_cap_bytes` config (default 1 MiB per table).
+- `ParseOutcome` now exposes `memo_capped` and `memo_overflow` when any optional memo table rolls over or refuses a charge, without changing parse results.
+- Migrated `RootAnswers` (previously 4 MiB, un-evicted) and `RootSearchCache` (previously unbudgeted against `WorkBudget`) onto `OptionalGenCache`.
+- Support optional multi-character `confusables` rewrite pairs on `CostTable` and rank matching rewrites ahead of generic edits in `suggest` (#1942); `lexiconSearch` and `predict` reject non-empty `confusables` with `bad_request`.
+- Add an O(L) structured d=2 fast-path (`longswapchar`, `movechar`, `doubletwochars`) in `suggest` when `maxEdits >= 2` and the screen is unavailable or the edit-2 ball hits a cap or time slice (#1946).
+- `suggest` now adds a cached grammar-native character n-gram root fallback (with affix-margin stripping/re-attachment and surface prefix/suffix splicing, every candidate verified through HermitCrab) when `maxEdits >= 2`, screening prevents exhaustive edit-2 (e.g. `screen: "tooCostly"` or `"refused"`), and earlier tiers found no suggestion, without changing `maxEditsApplied` or adding external wordlists (#1946).
+- `constrain`: add optional `pruneDeadEnds` (bounded co-accessibility lookahead, depth 8 / 128 states), deterministic 16-char lowercase hex FNV-1a 64-bit `stateHash` (omitted when `valid: false` or stopped), compound `nonHeadPos`/`nonHeadSide` (`"left" | "right"`), `boundRoot` for `stemClass` selectors (rejected with `root` or without `stemClass`), no-root `surface` `compatibleStemClasses` when `canTakeRoot: true`, and incremental `surface` support for suffix-derivation + outer-prefix words (#1964)
+- `constrainBatch`: add read-only serve-only op evaluating up to 1,000 `constrain` requests against a single borrowed grammar slot (`bad_request` reason `too_many_requests` above the cap) (#1964)
+
 ## 0.60.0
 
 Released 2026-12-30.
