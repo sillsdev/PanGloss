@@ -1,0 +1,1 @@
+- Speed up `facts` and `grammar-health --facts-out` SQLite export by writing fresh temp databases with in-memory journaling and `synchronous=OFF` before atomic sync/rename, parsing Snapshot JSON once, and emitting canonical JCS keys directly without intermediate `serde_json::Value` trees (output bytes unchanged).

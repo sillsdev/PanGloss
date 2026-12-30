@@ -131,6 +131,16 @@ pub fn canonicalize(value: &Value) -> Result<String, JcsError> {
     Ok(out)
 }
 
+/// Write `s` as a JSON string literal using RFC 8785 escaping rules.
+pub fn write_canonical_string(s: &str, out: &mut String) {
+    write_string(s, out);
+}
+
+/// Write `value` as canonical decimal digits using RFC 8785 integer formatting.
+pub fn write_canonical_u64(value: u64, out: &mut String) {
+    write_u64(value, out);
+}
+
 pub(crate) trait CanonicalSink {
     fn push_str(&mut self, text: &str);
 
@@ -156,9 +166,9 @@ pub(crate) fn write_value(value: &Value, out: &mut impl CanonicalSink) -> Result
         Value::Bool(false) => out.push_str("false"),
         Value::Number(n) => {
             if let Some(i) = n.as_i64() {
-                out.push_str(&i.to_string());
+                write_i64(i, out);
             } else if let Some(u) = n.as_u64() {
-                out.push_str(&u.to_string());
+                write_u64(u, out);
             } else {
                 return Err(JcsError::FloatNotPermitted(n.to_string()));
             }
@@ -180,25 +190,74 @@ pub(crate) fn write_value(value: &Value, out: &mut impl CanonicalSink) -> Result
 }
 
 fn write_object(map: &Map<String, Value>, out: &mut impl CanonicalSink) -> Result<(), JcsError> {
-    // RFC 8785 §3.2.3 sorts keys by UTF-16 code units, not Rust's byte-wise UTF-8 order.
-    let mut keys: Vec<&String> = map.keys().collect();
-    keys.sort_by(|a, b| utf16_cmp(a, b));
-
     out.push('{');
-    for (i, key) in keys.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
+    if keys_already_utf16_sorted(map) {
+        for (i, (key, value)) in map.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            write_string(key, out);
+            out.push(':');
+            write_value(value, out)?;
         }
-        write_string(key, out);
-        out.push(':');
-        write_value(&map[*key], out)?;
+    } else {
+        // RFC 8785 §3.2.3 sorts keys by UTF-16 code units, not Rust's byte-wise UTF-8 order.
+        let mut keys: Vec<&String> = map.keys().collect();
+        keys.sort_by(|a, b| utf16_cmp(a, b));
+        for (i, key) in keys.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            write_string(key, out);
+            out.push(':');
+            write_value(&map[*key], out)?;
+        }
     }
     out.push('}');
     Ok(())
 }
 
+fn keys_already_utf16_sorted(map: &Map<String, Value>) -> bool {
+    let mut prev: Option<&str> = None;
+    for key in map.keys() {
+        if let Some(prev_key) = prev {
+            if utf16_cmp(prev_key, key).is_gt() {
+                return false;
+            }
+        }
+        prev = Some(key.as_str());
+    }
+    true
+}
+
 fn utf16_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        return a.cmp(b);
+    }
     a.encode_utf16().cmp(b.encode_utf16())
+}
+
+fn write_u64(mut value: u64, out: &mut impl CanonicalSink) {
+    let mut buf = [0u8; 20];
+    let mut index = buf.len();
+    loop {
+        index -= 1;
+        buf[index] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    out.push_str(std::str::from_utf8(&buf[index..]).expect("ASCII digits are UTF-8"));
+}
+
+fn write_i64(value: i64, out: &mut impl CanonicalSink) {
+    if value < 0 {
+        out.push('-');
+        write_u64(value.unsigned_abs(), out);
+    } else {
+        write_u64(value as u64, out);
+    }
 }
 
 pub(crate) fn write_string(s: &str, out: &mut impl CanonicalSink) {
@@ -219,8 +278,17 @@ fn write_string_contents(s: &str, out: &mut impl CanonicalSink) {
             b'\r' => "\\r",
             b'\t' => "\\t",
             0..0x20 => {
+                const HEX: &[u8; 16] = b"0123456789abcdef";
+                let escaped = [
+                    b'\\',
+                    b'u',
+                    b'0',
+                    b'0',
+                    HEX[(b >> 4) as usize],
+                    HEX[(b & 0x0f) as usize],
+                ];
                 out.push_str(&s[start..i]);
-                out.push_str(&format!("\\u{b:04x}"));
+                out.push_str(std::str::from_utf8(&escaped).expect("ASCII escape is UTF-8"));
                 start = i + 1;
                 continue;
             }
