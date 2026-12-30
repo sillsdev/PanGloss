@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use unicode_normalization::UnicodeNormalization;
 
+use super::canonical_guid_or_lower;
 use crate::xml::RawGraph;
 
 /// Extracts human-approved `WfiGloss` forms keyed by wordform surface form, deduped in `(wordform_guid, Analyses, Meanings)` order.
@@ -18,7 +19,7 @@ pub(crate) fn extract(
     }
 
     let mut wordforms: Vec<_> = graph.by_class("WfiWordform").collect();
-    wordforms.sort_by_key(|left| canonical_guid(&left.guid));
+    wordforms.sort_by_key(|left| canonical_guid_or_lower(&left.guid));
 
     let mut result: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for wordform in wordforms {
@@ -40,7 +41,9 @@ pub(crate) fn extract(
                 .objsur_list("Evaluations")
                 .iter()
                 .filter(|eval_guid| !eval_guid.trim().is_empty())
-                .any(|eval_guid| human_approved_evals.contains(&canonical_guid(eval_guid)));
+                .any(|eval_guid| {
+                    human_approved_evals.contains(&canonical_guid_or_lower(eval_guid))
+                });
             if !approved {
                 continue;
             }
@@ -77,7 +80,7 @@ fn collect_human_approved_evals(graph: &RawGraph) -> HashSet<String> {
         }
         for eval_guid in agent.node.objsur_list("Approves") {
             if !eval_guid.trim().is_empty() {
-                evals.insert(canonical_guid(&eval_guid));
+                evals.insert(canonical_guid_or_lower(&eval_guid));
             }
         }
     }
@@ -144,10 +147,6 @@ fn preferred_non_empty(
     }
 
     None
-}
-
-fn canonical_guid(guid: &str) -> String {
-    pg_snapshot::canonical_guid(guid).unwrap_or_else(|| guid.to_ascii_lowercase())
 }
 
 #[cfg(test)]

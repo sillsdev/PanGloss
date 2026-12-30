@@ -30,6 +30,8 @@ mod parser_params;
 mod writing_system;
 mod xml;
 
+pub use xml::FwdataRtObserver;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -129,23 +131,35 @@ pub struct StoredAnalysisMorph {
 /// For a direct `.fwdata` import, the input file stem becomes `project.name`; for a `.fwbackup`
 /// import, the embedded top-level `.fwdata` entry stem becomes `project.name`.
 pub fn import_file(path: &Path) -> Result<(Snapshot, ImportReport), ImportError> {
-    import_file_with(path, false)
+    import_file_with(path, false, None)
 }
 
 /// As [`import_file`], but the snapshot's provenance keeps its census, source objects and issues and omits the import-stage inventory sets and load decisions, which only the facts export reads. Compiling a grammar needs nothing more, and skipping them cuts the import's peak heap by about a fifth on a large project.
 pub fn import_file_lean(path: &Path) -> Result<(Snapshot, ImportReport), ImportError> {
-    import_file_with(path, true)
+    import_file_with(path, true, None)
 }
 
-fn import_file_with(path: &Path, lean: bool) -> Result<(Snapshot, ImportReport), ImportError> {
+/// As `import_file_lean`, while streaming `<rt>` record events to `observer` so a single pass can serve another consumer.
+pub fn import_file_lean_observing(
+    path: &Path,
+    observer: &mut dyn FwdataRtObserver,
+) -> Result<(Snapshot, ImportReport), ImportError> {
+    import_file_with(path, true, Some(observer))
+}
+
+fn import_file_with(
+    path: &Path,
+    lean: bool,
+    observer: Option<&mut dyn FwdataRtObserver>,
+) -> Result<(Snapshot, ImportReport), ImportError> {
     if path
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("fwbackup"))
     {
-        return fwbackup::import_fwbackup(path, lean);
+        return fwbackup::import_fwbackup_with_observer(path, lean, observer);
     }
-    let graph = xml::parse_fwdata(path)?;
+    let graph = xml::parse_fwdata_with_observer(path, observer)?;
     let filename_stem = file_stem(path);
     let (mut snapshot, mut warnings) = if lean {
         extract::extract_lean(&graph, &filename_stem)?

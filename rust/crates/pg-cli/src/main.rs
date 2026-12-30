@@ -495,13 +495,7 @@ pub(crate) fn load_grammar_capturing_with(
             {
                 capture.record_import(snapshot);
             }
-            let failure = Box::new(compile_failure::CompileFailure::new(
-                path,
-                error,
-                snapshot.as_deref(),
-            ));
-            diagnostics_out::record_items(&failure.diagnostics);
-            return Err(compile_failure::GrammarLoadError::Compile(failure));
+            return Err(map_compile_refusal(path, error, snapshot.as_deref()));
         }
         Err(other) => return Err(other.to_string().into()),
     };
@@ -605,6 +599,38 @@ fn trace_metadata_of(
             ),
         ),
     }
+}
+
+fn map_compile_refusal(
+    path: &str,
+    error: pg_grammar::GrammarError,
+    snapshot: Option<&pg_snapshot::Snapshot>,
+) -> compile_failure::GrammarLoadError {
+    let failure = Box::new(compile_failure::CompileFailure::new(path, error, snapshot));
+    diagnostics_out::record_items(&failure.diagnostics);
+    compile_failure::GrammarLoadError::Compile(failure)
+}
+
+pub(crate) fn compile_observed_fwdata(
+    path: &str,
+    snapshot: pg_snapshot::Snapshot,
+    warnings: Vec<pg_snapshot::Warning>,
+) -> Result<Arc<Grammar>, String> {
+    let options = pg_load::LoadOptions {
+        detail: CompileDetail::GrammarOnly,
+        import: pg_load::ImportDetail::Lean,
+        ..Default::default()
+    };
+    let loaded = match pg_load::compile_snapshot(&snapshot, warnings, &options) {
+        Ok(loaded) => loaded,
+        Err(pg_load::LoadRefusal::Compile { error, .. }) => {
+            return Err(map_compile_refusal(path, error, Some(&snapshot)).into_command_error());
+        }
+        Err(other) => return Err(crate::cli_error::grammar_load_failed(other.to_string())),
+    };
+    diagnostics_out::record_load(&loaded.diagnostics);
+    grammar_health::echo_substrate_report(&loaded.substrate);
+    Ok(loaded.grammar)
 }
 
 pub(crate) fn load_grammar(

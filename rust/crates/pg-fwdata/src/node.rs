@@ -112,14 +112,7 @@ impl Node {
 
     /// Tolerant boolean parse of a `val="..."` attribute: FieldWorks data mixes `"True"`/`"False"` and lowercase `"true"`, so both cases plus `"1"`/`"0"` are accepted.
     pub fn val_bool(&self, tag: &str) -> Option<bool> {
-        let raw = self.child(tag)?.attr("val")?;
-        match raw {
-            "1" => Some(true),
-            "0" => Some(false),
-            _ if raw.eq_ignore_ascii_case("true") => Some(true),
-            _ if raw.eq_ignore_ascii_case("false") => Some(false),
-            _ => None,
-        }
+        parse_fw_bool(self.child(tag)?.attr("val")?)
     }
 
     pub fn val_int(&self, tag: &str) -> Option<i64> {
@@ -180,14 +173,17 @@ impl Node {
 
     /// Parses this node's text as a FieldWorks boolean value (`true`/`false`, case-insensitive, or `1`/`0`).
     pub fn bool_text(&self) -> Option<bool> {
-        let raw = self.text.trim();
-        match raw {
-            "1" => Some(true),
-            "0" => Some(false),
-            _ if raw.eq_ignore_ascii_case("true") => Some(true),
-            _ if raw.eq_ignore_ascii_case("false") => Some(false),
-            _ => None,
-        }
+        parse_fw_bool(self.text.trim())
+    }
+}
+
+fn parse_fw_bool(raw: &str) -> Option<bool> {
+    match raw {
+        "1" => Some(true),
+        "0" => Some(false),
+        _ if raw.eq_ignore_ascii_case("true") => Some(true),
+        _ if raw.eq_ignore_ascii_case("false") => Some(false),
+        _ => None,
     }
 }
 

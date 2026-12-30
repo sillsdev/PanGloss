@@ -1,3 +1,4 @@
+use super::{best_alt_opt, canonical_guid_or_lower};
 use crate::xml::{RawGraph, Record};
 use crate::{StoredAnalysis, StoredAnalysisMorph};
 
@@ -35,9 +36,9 @@ pub(crate) fn extract(
                 issue.get_or_insert_with(|| "wordform has no usable Form".to_string());
             }
             analyses.push(StoredAnalysis {
-                wordform_guid: canonical_guid(&wordform.guid),
+                wordform_guid: canonical_guid_or_lower(&wordform.guid),
                 wordform: form.clone(),
-                analysis_guid: canonical_guid(&analysis_guid),
+                analysis_guid: canonical_guid_or_lower(&analysis_guid),
                 morphs,
                 issue,
             });
@@ -107,9 +108,9 @@ fn extract_morphs(
             })
         });
         morphs.push(StoredAnalysisMorph {
-            allomorph_guid: allomorph_guid.map(|guid| canonical_guid(&guid)),
-            msa_guid: msa_guid.map(|guid| canonical_guid(&guid)),
-            inflection_type_guid: inflection_type_guid.map(|guid| canonical_guid(&guid)),
+            allomorph_guid: allomorph_guid.map(|guid| canonical_guid_or_lower(&guid)),
+            msa_guid: msa_guid.map(|guid| canonical_guid_or_lower(&guid)),
+            inflection_type_guid: inflection_type_guid.map(|guid| canonical_guid_or_lower(&guid)),
             form,
         });
     }
@@ -121,18 +122,5 @@ fn preferred_form(
     field: &str,
     preferred_writing_systems: &[String],
 ) -> Option<String> {
-    let forms = node.ws_forms(field);
-    preferred_writing_systems
-        .iter()
-        .find_map(|writing_system| {
-            forms
-                .iter()
-                .find(|form| form.ws == *writing_system)
-                .map(|form| form.form.clone())
-        })
-        .or_else(|| forms.first().map(|form| form.form.clone()))
-}
-
-fn canonical_guid(guid: &str) -> String {
-    pg_snapshot::canonical_guid(guid).unwrap_or_else(|| guid.to_ascii_lowercase())
+    best_alt_opt(&node.ws_forms(field), preferred_writing_systems)
 }

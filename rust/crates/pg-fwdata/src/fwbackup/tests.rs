@@ -135,3 +135,101 @@ fn read_backup_rejects_oversized_fwdata_and_ldml_zip_entries() {
         "{err}"
     );
 }
+
+#[test]
+fn top_level_fwdata_matches_case_insensitively_and_rejects_backslash_nested() {
+    assert!(is_top_level_fwdata("demo.fwdata"));
+    assert!(is_top_level_fwdata("DEMO.FWDATA"));
+    assert!(!is_top_level_fwdata("sub/demo.fwdata"));
+    assert!(!is_top_level_fwdata("sub\\demo.FWDATA"));
+}
+
+#[test]
+fn import_file_lean_observing_streams_skipped_pruned_and_raw_whitespace_with_identical_snapshot() {
+    use std::io::Write;
+
+    #[derive(Default)]
+    struct Recorder {
+        records: Vec<(String, Option<String>, Option<String>)>,
+        events: Vec<String>,
+    }
+
+    impl crate::FwdataRtObserver for Recorder {
+        fn begin_rt(&mut self, class: &str, guid: Option<&str>, owner_guid: Option<&str>) -> bool {
+            self.records.push((
+                class.to_string(),
+                guid.map(str::to_string),
+                owner_guid.map(str::to_string),
+            ));
+            matches!(class, "LexEntry" | "StTxtPara")
+        }
+
+        fn start_elem(&mut self, tag: &str, _attrs: &[(&str, &str)]) {
+            self.events.push(format!("<{tag}>"));
+        }
+
+        fn empty_elem(&mut self, tag: &str, _attrs: &[(&str, &str)]) {
+            self.events.push(format!("<{tag}/>"));
+        }
+
+        fn text(&mut self, text: &str) {
+            self.events.push(format!("TEXT:{text:?}"));
+        }
+
+        fn end_elem(&mut self) {
+            self.events.push("</elem>".to_string());
+        }
+
+        fn end_rt(&mut self) {
+            self.events.push("</rt>".to_string());
+        }
+    }
+
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<languageproject version="7000072">
+  <rt class="LangProject" guid="00000000-0000-0000-0000-000000000001">
+    <CurVernWss><Uni>qaa</Uni></CurVernWss>
+    <CurAnalysisWss><Uni>en</Uni></CurAnalysisWss>
+  </rt>
+  <rt class="LexEntry" guid="21000000-0000-0000-0000-000000000001">
+    <CitationForm><AUni ws="qaa">kato</AUni></CitationForm>
+    <Comment><AStr ws="en"><Run ws="en">note</Run></AStr></Comment>
+  </rt>
+  <rt class="StTxtPara" guid="81000000-0000-0000-0000-000000000001" ownerguid="80000000-0000-0000-0000-000000000001">
+    <Contents><Str><Run ws="qaa">  kato  </Run></Str></Contents>
+  </rt>
+</languageproject>
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let fwdata_path = dir.path().join("demo.fwdata");
+    std::fs::write(&fwdata_path, xml).unwrap();
+
+    let (base_snap, base_report) = crate::import_file_lean(&fwdata_path).unwrap();
+    let mut recorder = Recorder::default();
+    let (obs_snap, obs_report) =
+        crate::import_file_lean_observing(&fwdata_path, &mut recorder).unwrap();
+
+    assert_eq!(base_snap.grammar_hash(), obs_snap.grammar_hash());
+    assert_eq!(base_report.warnings, obs_report.warnings);
+    assert!(recorder.records.iter().any(|(c, _, o)| {
+        c == "StTxtPara" && o.as_deref() == Some("80000000-0000-0000-0000-000000000001")
+    }));
+    assert!(recorder.events.iter().any(|e| e == "<Comment>"));
+    assert!(recorder.events.iter().any(|e| e == "TEXT:\"note\""));
+    assert!(recorder.events.iter().any(|e| e == "TEXT:\"  kato  \""));
+
+    let zip_path = dir.path().join("demo.fwbackup");
+    {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        zip.start_file("DEMO.FWDATA", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(xml.as_bytes()).unwrap();
+        zip.finish().unwrap();
+    }
+    let (zip_base_snap, _) = crate::import_file_lean(&zip_path).unwrap();
+    let mut zip_recorder = Recorder::default();
+    let (zip_snap, _) = crate::import_file_lean_observing(&zip_path, &mut zip_recorder).unwrap();
+    assert_eq!(zip_snap.project.name, "DEMO");
+    assert_eq!(zip_snap.grammar_hash(), zip_base_snap.grammar_hash());
+    assert!(zip_recorder.events.iter().any(|e| e == "TEXT:\"  kato  \""));
+}

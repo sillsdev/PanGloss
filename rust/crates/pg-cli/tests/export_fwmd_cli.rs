@@ -146,3 +146,194 @@ fn export_fwmd_refuses_single_file_for_multiple_texts_and_writes_dir_or_single()
     assert!(warn_missing.status.success());
     assert!(String::from_utf8_lossy(&warn_missing.stderr).contains("warning: missing text"));
 }
+
+#[test]
+fn export_fwmd_parse_missing_single_pass_matches_fwdata_and_fwbackup() {
+    use std::io::Write;
+
+    let xml = include_str!("../../pg-fwdata/tests/data/word-translation.fwdata").replace(
+        "</languageproject>",
+        r#"
+  <rt class="Text" guid="10000000-0000-0000-0000-000000000001">
+    <Name><AUni ws="en">SinglePass</AUni></Name>
+    <Contents><objsur guid="80000000-0000-0000-0000-000000000001" t="o" /></Contents>
+  </rt>
+  <rt class="StText" guid="80000000-0000-0000-0000-000000000001">
+    <Paragraphs><objsur guid="81000000-0000-0000-0000-000000000001" t="o" /></Paragraphs>
+  </rt>
+  <rt class="StTxtPara" guid="81000000-0000-0000-0000-000000000001">
+    <Contents><Str><Run ws="qaa-x-demo">  klyb  </Run></Str></Contents>
+    <Segments><objsur guid="82000000-0000-0000-0000-000000000001" t="o" /></Segments>
+  </rt>
+  <rt class="Segment" guid="82000000-0000-0000-0000-000000000001">
+    <BeginOffset val="2" />
+    <EndOffset val="6" />
+  </rt>
+</languageproject>"#,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let fwdata = dir.path().join("demo.fwdata");
+    std::fs::write(&fwdata, &xml).unwrap();
+    let fwbackup = dir.path().join("demo.fwbackup");
+    {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&fwbackup).unwrap());
+        zip.start_file("demo.fwdata", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(xml.as_bytes()).unwrap();
+        zip.finish().unwrap();
+    }
+
+    let run = |path: &std::path::Path| -> Value {
+        let out = Command::new(BIN)
+            .args([
+                "export-fwmd",
+                path.to_str().unwrap(),
+                "--parse-missing",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+
+    let from_fwdata = run(&fwdata);
+    let from_fwbackup = run(&fwbackup);
+    assert_eq!(from_fwdata, from_fwbackup);
+    let md = from_fwdata["texts"][0]["markdown"].as_str().unwrap();
+    assert!(md.contains("\\tx-qaa-x-demo  klyb"), "{md}");
+    assert!(md.contains("\\ap  parser"), "{md}");
+    assert!(
+        md.contains("\\am  c28be5c4-114a-546c-96c7-12f25d01730e"),
+        "{md}"
+    );
+    assert!(
+        md.contains("database%3ddemo%26tool%3dinterlinearEdit"),
+        "{md}"
+    );
+}
+
+#[test]
+fn observing_single_pass_matches_two_pass_and_preserves_escaped_and_nbsp_whitespace() {
+    struct Sink(pg_fwmd::GraphBuilder);
+
+    impl pg_fwdata::FwdataRtObserver for Sink {
+        fn begin_rt(&mut self, class: &str, guid: Option<&str>, owner_guid: Option<&str>) -> bool {
+            self.0.begin_rt(class, guid, owner_guid)
+        }
+        fn start_elem(&mut self, tag: &str, attrs: &[(&str, &str)]) {
+            self.0.start_elem(tag, attrs);
+        }
+        fn empty_elem(&mut self, tag: &str, attrs: &[(&str, &str)]) {
+            self.0.empty_elem(tag, attrs);
+        }
+        fn text(&mut self, text: &str) {
+            self.0.text(text);
+        }
+        fn end_elem(&mut self) {
+            self.0.end_elem();
+        }
+        fn end_rt(&mut self) {
+            self.0.end_rt();
+        }
+    }
+
+    let xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
+<languageproject version=\"7000072\">\n\
+  <rt class=\"LangProject\" guid=\"00000000-0000-0000-0000-000000000001\">\n\
+    <CurVernWss><Uni>qaa</Uni></CurVernWss>\n\
+    <CurAnalysisWss><Uni>en</Uni></CurAnalysisWss>\n\
+    <Texts><objsur guid=\"10000000-0000-0000-0000-000000000001\" t=\"o\" /></Texts>\n\
+  </rt>\n\
+  <rt class=\"LexEntry\" guid=\"21000000-0000-0000-0000-000000000001\">\n\
+    <CitationForm><AUni ws=\"qaa\">  &#x20;esc&#x09;  </AUni></CitationForm>\n\
+    <MorphoSyntaxAnalyses><objsur guid=\"40000000-0000-0000-0000-000000000001\" t=\"o\" /></MorphoSyntaxAnalyses>\n\
+    <Senses><objsur guid=\"50000000-0000-0000-0000-000000000001\" t=\"o\" /></Senses>\n\
+  </rt>\n\
+  <rt class=\"LexEntry\" guid=\"21000000-0000-0000-0000-000000000002\">\n\
+    <CitationForm><AUni ws=\"qaa\">\u{00A0}nbsp\u{00A0}</AUni></CitationForm>\n\
+    <MorphoSyntaxAnalyses><objsur guid=\"40000000-0000-0000-0000-000000000002\" t=\"o\" /></MorphoSyntaxAnalyses>\n\
+    <Senses><objsur guid=\"50000000-0000-0000-0000-000000000002\" t=\"o\" /></Senses>\n\
+  </rt>\n\
+  <rt class=\"MoStemMsa\" guid=\"40000000-0000-0000-0000-000000000001\" ownerguid=\"21000000-0000-0000-0000-000000000001\" />\n\
+  <rt class=\"MoStemMsa\" guid=\"40000000-0000-0000-0000-000000000002\" ownerguid=\"21000000-0000-0000-0000-000000000002\" />\n\
+  <rt class=\"LexSense\" guid=\"50000000-0000-0000-0000-000000000001\" ownerguid=\"21000000-0000-0000-0000-000000000001\">\n\
+    <Gloss><AUni ws=\"en\">&#x20;one&#x20;</AUni></Gloss>\n\
+  </rt>\n\
+  <rt class=\"LexSense\" guid=\"50000000-0000-0000-0000-000000000002\" ownerguid=\"21000000-0000-0000-0000-000000000002\">\n\
+    <Gloss><AUni ws=\"en\">\u{00A0}two\u{00A0}</AUni></Gloss>\n\
+  </rt>\n\
+  <rt class=\"Text\" guid=\"10000000-0000-0000-0000-000000000001\">\n\
+    <Name><AUni ws=\"en\">WsParity</AUni></Name>\n\
+    <Contents><objsur guid=\"80000000-0000-0000-0000-000000000001\" t=\"o\" /></Contents>\n\
+  </rt>\n\
+  <rt class=\"StText\" guid=\"80000000-0000-0000-0000-000000000001\">\n\
+    <Paragraphs><objsur guid=\"81000000-0000-0000-0000-000000000001\" t=\"o\" /></Paragraphs>\n\
+  </rt>\n\
+  <rt class=\"StTxtPara\" guid=\"81000000-0000-0000-0000-000000000001\">\n\
+    <Contents><Str><Run ws=\"qaa\">  kato  </Run></Str></Contents>\n\
+    <Segments><objsur guid=\"82000000-0000-0000-0000-000000000001\" t=\"o\" /></Segments>\n\
+  </rt>\n\
+  <rt class=\"Segment\" guid=\"82000000-0000-0000-0000-000000000001\">\n\
+    <BeginOffset val=\"2\" />\n\
+    <EndOffset val=\"6\" />\n\
+  </rt>\n\
+</languageproject>\n";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("parity.fwdata");
+    std::fs::write(&path, xml).unwrap();
+
+    let (base_snap, base_report) = pg_fwdata::import_file_lean(&path).unwrap();
+    let mut sink = Sink(pg_fwmd::GraphBuilder::new());
+    let (obs_snap, obs_report) = pg_fwdata::import_file_lean_observing(&path, &mut sink).unwrap();
+
+    assert_eq!(base_snap.grammar_hash(), obs_snap.grammar_hash());
+    assert_eq!(base_report.warnings, obs_report.warnings);
+    let sense_glosses = |snap: &pg_snapshot::Snapshot| -> Vec<String> {
+        snap.lexicon
+            .entries
+            .iter()
+            .flat_map(|e| e.senses.iter())
+            .flat_map(|s| s.gloss.iter())
+            .map(|f| f.form.clone())
+            .collect()
+    };
+    assert_eq!(
+        sense_glosses(&base_snap),
+        vec![" one ", "\u{00A0}two\u{00A0}"]
+    );
+    assert_eq!(sense_glosses(&obs_snap), sense_glosses(&base_snap));
+
+    let opts = pg_fwmd::ExportOptions::default();
+    let two_pass = pg_fwmd::export_texts_from_path(&path, &opts, None).unwrap();
+    let single_pass =
+        pg_fwmd::export_texts_from_builder(sink.0, &opts, Some(obs_snap.project.name), None)
+            .unwrap();
+    assert_eq!(single_pass, two_pass);
+}
+
+#[test]
+fn export_fwmd_parse_missing_preserves_compile_error_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("loss.fwdata");
+    std::fs::write(
+        &path,
+        include_str!("../../pg-fwdata/tests/data/fixture.fwdata"),
+    )
+    .unwrap();
+    let out = Command::new(BIN)
+        .args([
+            "export-fwmd",
+            path.to_str().unwrap(),
+            "--parse-missing",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["schema"], "pangloss.error");
+    assert_eq!(doc["code"], "grammar_load_failed");
+    assert_eq!(doc["detail"]["schema"], "pangloss.compile-error");
+    assert_eq!(doc["detail"]["status"], "compile_error");
+}

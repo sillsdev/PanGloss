@@ -5,7 +5,7 @@ mod format;
 mod render;
 mod xml;
 
-pub use xml::is_safe_guid;
+pub use xml::{is_safe_guid, GraphBuilder};
 
 use std::io::BufRead;
 use std::path::Path;
@@ -121,6 +121,17 @@ pub fn export_texts_from_reader<R: BufRead>(
 ) -> Result<ExportResult, ExportError> {
     let graph = xml::parse_reader(reader)?;
     Ok(render::export_graph(&graph, options, None, parser))
+}
+
+/// Exports interlinear texts from an incrementally populated `GraphBuilder`.
+pub fn export_texts_from_builder(
+    builder: GraphBuilder,
+    options: &ExportOptions,
+    project_name: Option<String>,
+    parser: Option<&dyn WordParser>,
+) -> Result<ExportResult, ExportError> {
+    let graph = builder.into_graph()?;
+    Ok(render::export_graph(&graph, options, project_name, parser))
 }
 
 #[cfg(test)]
