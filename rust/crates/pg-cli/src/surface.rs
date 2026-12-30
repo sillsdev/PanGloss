@@ -121,6 +121,9 @@ fn dispatch_import_fieldworks_words(args: &[String]) -> ExitCode {
     )
 }
 
+fn dispatch_export_fwmd(args: &[String]) -> ExitCode {
+    crate::export_fwmd_cmd::run_export_fwmd(args)
+}
 fn dispatch_export_hc_xml(args: &[String]) -> ExitCode {
     crate::export_hc_xml_cmd::run_export_hc_xml(args)
 }
@@ -675,6 +678,30 @@ const PHONOLOGY_EXAMPLES_FLAGS: &[FlagSpec] = &[
     crate::diagnostics_out::FLAG,
 ];
 
+const EXPORT_FWMD_FLAGS: &[FlagSpec] = &[
+    FlagSpec {
+        name: "--kind",
+        takes_value: true,
+        summary: "export kind: texts (default texts)",
+    },
+    FlagSpec {
+        name: "--text",
+        takes_value: true,
+        summary: "FieldWorks Text GUID to export (repeatable; default exports every text)",
+    },
+    FlagSpec {
+        name: "--parse-missing",
+        takes_value: false,
+        summary: "parse unanalyzed words with the loaded grammar and mark them \\ap parser",
+    },
+    out("write one text to a file path, or multiple texts to a directory (<guid>.fw.md); refuses a single file when exporting multiple texts"),
+    FlagSpec {
+        name: "--json",
+        takes_value: false,
+        summary: "write one pangloss.export-fwmd result object to stdout",
+    },
+];
+
 const EXPORT_HC_XML_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--out",
@@ -1064,6 +1091,14 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         positionals: &["grammar"],
         flags: pack_cmd::PACK_FLAGS,
         handler: dispatch_pack,
+    },
+    CommandSpec {
+        name: "export-fwmd",
+        summary: "Export FieldWorks interlinear texts from a .fwdata or .fwbackup project as deterministic .fw.md files.",
+        hidden: false,
+        positionals: &["project.fwdata"],
+        flags: EXPORT_FWMD_FLAGS,
+        handler: dispatch_export_fwmd,
     },
     CommandSpec {
         name: "export-hc-xml",

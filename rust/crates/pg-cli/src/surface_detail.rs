@@ -165,6 +165,10 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("import", "--out") => with_schema(by_name(flag)?, f::SNAPSHOT),
         ("import", "--digest") => at(by_name(flag)?, Level::Experimental),
         ("phonology-examples", "--out") => with_schema(by_name(flag)?, f::PHONOLOGY_EXAMPLES),
+        ("export-fwmd", "--kind") => with_default(choice(&["texts"]), "texts"),
+        ("export-fwmd", "--text") => repeated(TEXT),
+        ("export-fwmd", "--parse-missing") => NONE,
+        ("export-fwmd", "--json") => with_schema(by_name(flag)?, f::EXPORT_FWMD),
         ("export-hc-xml", "--json") => with_schema(by_name(flag)?, f::EXPORT_HC_XML),
         ("export-spelling-marks", "--out") => with_schema(by_name(flag)?, f::SPELLING_MARKS),
         ("import-fieldworks-words", "--out") => with_schema(by_name(flag)?, f::WORD_LISTS),
@@ -314,7 +318,9 @@ pub(crate) fn command_level(command: &str) -> Option<Level> {
     Some(match command {
         "batch" | "parse" | "serve" | "import" | "facts" | "grammar-health" | "stats"
         | "stats-cache" | "phonology-examples" | "generate" | "why-not" => Stable,
-        "export-hc-xml" | "export-spelling-marks" | "import-fieldworks-words" => Experimental,
+        "export-fwmd" | "export-hc-xml" | "export-spelling-marks" | "import-fieldworks-words" => {
+            Experimental
+        }
         "analyze-text"
         | "cost-compare"
         | "keyboard-cost-table"
@@ -440,6 +446,17 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             OK_OR_FAIL,
             &["usage", "grammar_load_failed", "bad_request", "output_unwritable", "internal"],
             Some("pangloss pack grammar.xml --out lang.pgpack"),
+        ),
+        "export-fwmd" => row(
+            &[f::EXPORT_FWMD],
+            OK_OR_FAIL,
+            &[
+                "usage",
+                "bad_request",
+                "grammar_load_failed",
+                "output_unwritable",
+            ],
+            Some("pangloss export-fwmd project.fwdata --out texts/ --json"),
         ),
         "export-hc-xml" => CommandDetail {
             engine_error_codes: pg_grammar::HC_XML_REFUSAL_CODES,

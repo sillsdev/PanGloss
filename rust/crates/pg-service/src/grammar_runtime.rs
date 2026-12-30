@@ -48,6 +48,8 @@ pub(crate) struct GrammarRuntime {
     pub(crate) segmentation: Segmentation,
     pub(crate) bound_languages: Vec<String>,
     pub(crate) screens: Arc<crate::screen::builds::ScreenBuilds>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) project_path: Option<std::path::PathBuf>,
 }
 
 impl GrammarRuntime {
@@ -122,6 +124,8 @@ impl GrammarRuntime {
             segmentation,
             bound_languages,
             screens,
+            #[cfg(not(target_arch = "wasm32"))]
+            project_path: None,
         }
     }
 

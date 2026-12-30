@@ -1354,6 +1354,50 @@ export type Request =
     }
   | {
       /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`.
+       */
+      grammarId?: string | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Export kind; only `"texts"` is supported (default when omitted).
+       */
+      kind?: string | null;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.
+       */
+      language?: string | null;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "exportFwmd";
+      /**
+       * When true, parse unanalyzed words with the session's loaded parser and mark them `\ap parser`.
+       */
+      parseMissing?: boolean | null;
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Optional FieldWorks `Text` GUID filter; when absent or empty, every text is exported.
+       */
+      textGuids?: string[] | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
        * Case and text-policy mode; absent defaults to `"exact"` with no text policy.
        */
       casePolicy?: CasePolicy | null;
@@ -1715,6 +1759,9 @@ export type Answer1 =
     })
   | (ScreenAnswer & {
       op: "screen";
+    })
+  | (ExportFwmdAnswer & {
+      op: "exportFwmd";
     })
   | (QueryWordsAnswer & {
       op: "queryWords";
@@ -5579,6 +5626,36 @@ export interface ScreenCounters {
   preimages: number;
   steps: number;
   tableBytes: number;
+}
+/**
+ * Response for `exportFwmd`.
+ */
+export interface ExportFwmdAnswer {
+  missingTargets: StaleTargetWire[];
+  texts: ExportedTextWire[];
+}
+/**
+ * One dangling, wrong-class, or orphaned GUID reference encountered while exporting `.fw.md`.
+ */
+export interface StaleTargetWire {
+  context?: string | null;
+  guid: string;
+  kind: string;
+  reason: string;
+  textGuid?: string | null;
+}
+/**
+ * One exported interlinear text document and its summary counts.
+ */
+export interface ExportedTextWire {
+  guid: string;
+  markdown: string;
+  paragraphs: number;
+  segments: number;
+  sha256: string;
+  staleTargets: StaleTargetWire[];
+  title: string;
+  words: number;
 }
 /**
  * The answer to `queryWords`.

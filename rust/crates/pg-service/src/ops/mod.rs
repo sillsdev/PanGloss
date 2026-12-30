@@ -7,6 +7,8 @@ pub mod classify;
 pub mod constrain;
 pub mod document_stats;
 pub mod effects;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod export_fwmd;
 pub mod generate;
 pub mod inventory;
 #[cfg(feature = "keyboard")]

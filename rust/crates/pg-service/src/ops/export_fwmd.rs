@@ -1,0 +1,341 @@
+//! `exportFwmd`: streams interlinear FieldWorks texts from the session's `.fwdata`/`.fwbackup` path on demand and emits deterministic `.fw.md` documents without retaining the XML DOM in memory.
+
+use std::path::PathBuf;
+
+use pg_fwmd::{export_texts_from_path, ExportOptions, ParsedMorph, ParsedWord, WordParser};
+use pg_grammar::model::Grammar;
+use pg_parse::{project_parse_analysis, Morpher, ParseOptions};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::bounds::Bounds;
+use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
+use crate::ops::ServiceOp;
+use crate::session::Session;
+
+const VERSION: u32 = 1;
+
+impl Session {
+    /// Records the `.fwdata` or `.fwbackup` path backing a grammar slot so `exportFwmd` can stream texts on demand.
+    pub fn with_project_path(mut self, slot: usize, path: PathBuf) -> Self {
+        if let Some(grammar) = self.grammars.get_mut(slot) {
+            grammar.project_path = Some(path);
+        }
+        self
+    }
+}
+
+impl ServiceOp for ExportFwmdRequest {
+    const NAME: &'static str = "exportFwmd";
+    const PANIC_MESSAGE: &'static str = "exportFwmd panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] =
+        &["kind", "textGuids", "parseMissing", "language", "grammarId"];
+    const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        let slot = session.resolve_grammar(self.language.as_deref(), self.grammar_id.as_deref())?;
+        run_slot(session, slot, &self, bounds).map(|body| (slot, AnswerBody::ExportFwmd(body)))
+    }
+}
+
+/// Request for `exportFwmd`: exports interlinear texts from the session's FieldWorks project path.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ExportFwmdRequest {
+    /// Export kind; only `"texts"` is supported (default when omitted).
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Optional FieldWorks `Text` GUID filter; when absent or empty, every text is exported.
+    #[serde(default)]
+    pub text_guids: Option<Vec<String>>,
+    /// When true, parse unanalyzed words with the session's loaded parser and mark them `\ap parser`.
+    #[serde(default)]
+    pub parse_missing: Option<bool>,
+    /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`.
+    #[serde(default)]
+    pub grammar_id: Option<String>,
+}
+
+impl OpRequest for ExportFwmdRequest {
+    fn validate(&self) -> Result<(), String> {
+        if let Some(kind) = &self.kind {
+            if kind != "texts" {
+                return Err(format!(
+                    "unsupported exportFwmd kind {kind:?}; supported kinds: \"texts\""
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One dangling, wrong-class, or orphaned GUID reference encountered while exporting `.fw.md`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct StaleTargetWire {
+    pub guid: String,
+    pub kind: String,
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_guid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+}
+
+impl From<pg_fwmd::StaleTarget> for StaleTargetWire {
+    fn from(t: pg_fwmd::StaleTarget) -> Self {
+        Self {
+            guid: t.guid,
+            kind: t.kind,
+            reason: t.reason,
+            text_guid: t.text_guid,
+            context: t.context,
+        }
+    }
+}
+
+/// One exported interlinear text document and its summary counts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ExportedTextWire {
+    pub guid: String,
+    pub title: String,
+    pub markdown: String,
+    pub sha256: String,
+    pub paragraphs: usize,
+    pub segments: usize,
+    pub words: usize,
+    pub stale_targets: Vec<StaleTargetWire>,
+}
+
+impl From<pg_fwmd::ExportedText> for ExportedTextWire {
+    fn from(t: pg_fwmd::ExportedText) -> Self {
+        Self {
+            guid: t.guid,
+            title: t.title,
+            markdown: t.markdown,
+            sha256: t.sha256,
+            paragraphs: t.paragraphs,
+            segments: t.segments,
+            words: t.words,
+            stale_targets: t.stale_targets.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Response for `exportFwmd`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ExportFwmdAnswer {
+    pub texts: Vec<ExportedTextWire>,
+    pub missing_targets: Vec<StaleTargetWire>,
+}
+
+/// The `interfaces.serveOps.exportFwmd` capability object.
+pub fn describe() -> Value {
+    json!({
+        "version": VERSION,
+        "readOnly": true,
+        "request": ExportFwmdRequest::REQUEST_FIELDS,
+        "kinds": ["texts"],
+        "errors": ExportFwmdRequest::ERROR_CODES,
+    })
+}
+
+/// Adapter exposing a compiled `pg-parse` morpher as a `pg_fwmd::WordParser`.
+pub struct MorpherWordParser<'a> {
+    pub morpher: &'a Morpher,
+    pub opts: &'a ParseOptions,
+    pub grammar: &'a Grammar,
+}
+
+impl WordParser for MorpherWordParser<'_> {
+    fn parse_word(&self, surface: &str) -> Option<ParsedWord> {
+        let outcome = self.morpher.parse_word_opts(surface, self.opts);
+        let first = outcome.structured.first()?;
+        let projected = project_parse_analysis(first, self.grammar).ok()?;
+        let morphs = projected
+            .morphs
+            .into_iter()
+            .map(|m| ParsedMorph {
+                form: m.guessed_string.unwrap_or_default(),
+                lemma: None,
+                gloss: None,
+                pos: None,
+                allomorph_guid: m.form,
+                msa_guid: m.msa,
+                sense_guid: None,
+            })
+            .collect();
+        Some(ParsedWord {
+            morphs,
+            word_gloss: None,
+            word_pos: None,
+            analysis_guid: None,
+        })
+    }
+}
+
+pub(crate) fn run_slot(
+    session: &Session,
+    slot_idx: usize,
+    request: &ExportFwmdRequest,
+    _bounds: &Bounds,
+) -> Result<ExportFwmdAnswer, ErrorBody> {
+    let runtime = &session.grammars[slot_idx];
+    let Some(path) = &runtime.project_path else {
+        return Err(ErrorBody::new(
+            ErrorCode::BadRequest,
+            "exportFwmd requires a session loaded from a FieldWorks .fwdata or .fwbackup project",
+        ));
+    };
+    let options = ExportOptions {
+        text_guids: request.text_guids.clone().unwrap_or_default(),
+        parse_missing: request.parse_missing.unwrap_or(false),
+        project_name: runtime.report.metadata.project_name.clone(),
+    };
+    let parser_storage;
+    let parser: Option<&dyn WordParser> = if options.parse_missing {
+        parser_storage = MorpherWordParser {
+            morpher: runtime.grammar_morpher(),
+            opts: &runtime.opts,
+            grammar: &runtime.grammar,
+        };
+        Some(&parser_storage)
+    } else {
+        None
+    };
+    let exported = export_texts_from_path(path, &options, parser)
+        .map_err(|e| ErrorBody::new(ErrorCode::BadRequest, e.to_string()))?;
+    Ok(ExportFwmdAnswer {
+        texts: exported.texts.into_iter().map(Into::into).collect(),
+        missing_targets: exported
+            .missing_targets
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use pg_parse::EngineConfig;
+    use serde_json::json;
+
+    use crate::{CallCtx, CancelToken, GrammarSource, LoadReport, Request, Session};
+
+    const ROOTS: &str = include_str!("../../tests/data/screen-guess-roots-grammar.xml");
+
+    fn ask(session: &Session, fields: serde_json::Value) -> serde_json::Value {
+        let mut line = fields;
+        line["id"] = json!("fwmd-1");
+        line["op"] = json!("exportFwmd");
+        let response = match Request::from_value(line) {
+            Ok(req) => crate::handle(
+                session,
+                req,
+                &CallCtx {
+                    cancel: &CancelToken::new(),
+                    marks: None,
+                },
+            ),
+            Err(err) => *err,
+        };
+        serde_json::to_value(response).unwrap()
+    }
+
+    fn base_session() -> Session {
+        let grammar = Arc::new(pg_grammar::load(ROOTS).expect("fixture grammar loads"));
+        Session::open(
+            grammar,
+            GrammarSource {
+                semantic_hash: "ab".repeat(32),
+                writing_system_digest: None,
+            },
+            EngineConfig::cli(),
+            LoadReport::default(),
+        )
+    }
+
+    #[test]
+    fn refuses_session_without_fieldworks_project_path() {
+        let session = base_session();
+        let reply = ask(&session, json!({}));
+        assert_eq!(reply["type"], "error");
+        assert_eq!(reply["code"], "bad_request");
+        assert!(reply["message"].as_str().unwrap().contains(".fwdata"));
+    }
+
+    #[test]
+    fn refuses_unsupported_kind() {
+        let session = base_session();
+        let reply = ask(&session, json!({ "kind": "guide" }));
+        assert_eq!(reply["type"], "error");
+        assert_eq!(reply["code"], "bad_request");
+        assert!(reply["message"].as_str().unwrap().contains("texts"));
+    }
+
+    #[test]
+    fn exports_texts_on_demand_from_project_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("demo.fwdata");
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<languageproject version="7000072">
+  <rt class="LangProject" guid="00000000-0000-0000-0000-000000000001">
+    <CurVernWss><Uni>qaa</Uni></CurVernWss>
+    <CurAnalysisWss><Uni>en</Uni></CurAnalysisWss>
+    <Texts><objsur guid="10000000-0000-0000-0000-000000000001" t="o" /></Texts>
+  </rt>
+  <rt class="WfiWordform" guid="70000000-0000-0000-0000-000000000001">
+    <Form><AUni ws="qaa">kato</AUni></Form>
+  </rt>
+  <rt class="Text" guid="10000000-0000-0000-0000-000000000001">
+    <Name><AUni ws="en">Sample</AUni></Name>
+    <Contents><objsur guid="80000000-0000-0000-0000-000000000001" t="o" /></Contents>
+  </rt>
+  <rt class="StText" guid="80000000-0000-0000-0000-000000000001">
+    <Paragraphs><objsur guid="81000000-0000-0000-0000-000000000001" t="o" /></Paragraphs>
+  </rt>
+  <rt class="StTxtPara" guid="81000000-0000-0000-0000-000000000001">
+    <Contents><Str><Run ws="qaa">kato</Run></Str></Contents>
+    <Segments><objsur guid="82000000-0000-0000-0000-000000000001" t="o" /></Segments>
+  </rt>
+  <rt class="Segment" guid="82000000-0000-0000-0000-000000000001">
+    <Analyses><objsur guid="70000000-0000-0000-0000-000000000001" t="r" /></Analyses>
+  </rt>
+</languageproject>
+"#;
+        std::fs::write(&path, xml).unwrap();
+        let session = base_session().with_project_path(0, path);
+        let reply = ask(&session, json!({ "kind": "texts", "parseMissing": true }));
+        assert_eq!(reply["type"], "result", "{reply}");
+        assert_eq!(reply["op"], "exportFwmd");
+        let texts = reply["texts"].as_array().unwrap();
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0]["title"], "Sample");
+        assert_eq!(texts[0]["words"], 1);
+        assert!(texts[0]["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("\\tx-qaa  kato"));
+        assert!(texts[0]["sha256"].as_str().unwrap().len() == 64);
+        assert!(reply["missingTargets"].as_array().unwrap().is_empty());
+    }
+}

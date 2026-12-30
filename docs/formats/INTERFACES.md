@@ -25,6 +25,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `pack` | build a `.pgpack` container v2 language pack from a grammar or FieldWorks project (#138) | 0.48.0 (container v2) | `pangloss.pack` 1 (`--json`); output `--out <path>` | V (planned) | experimental |
 | `export-spelling-marks` | FieldWorks project to a `pangloss-spelling-marks/v1` document of its correct and incorrect wordforms | 0.40.0 | `pangloss-spelling-marks` 1 ([spelling-marks.md](spelling-marks.md)) | V (via serve) | experimental |
 | `import-fieldworks-words` | FieldWorks added-word `.dic` to the accepted words of a `pangloss-word-lists/v2` document | 0.43.1 | `pangloss-word-lists` 2 ([word-lists.md](word-lists.md)) | V (planned) | experimental |
+| `export-fwmd` | FieldWorks `.fwdata`/`.fwbackup` interlinear texts to deterministic `.fw.md` `{.gloss}` documents | unreleased | `pangloss.export-fwmd` 1 ([export-fwmd.md](export-fwmd.md)) | D, L | experimental |
 | `export-hc-xml` | snapshot to the HC XML the C# loader reads; refuses what XML cannot say | 0.35.7 | `pangloss.export-hc-xml` 1 ([export-hc-xml.md](export-hc-xml.md)) | D, L | experimental |
 | `facts` | snapshot to facts.sqlite | 0.7.0 | `pangloss.facts-result` 1; facts.sqlite 10, context 1, `pangloss.batch-stats-manifest` 3 | M | stable |
 | `grammar-health` | health report JSON | 0.3.0 | `pangloss.grammar-health` 6; output `--out <path>` | M (CLI) | stable |
@@ -71,6 +72,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | morpheme-stats | `--out`, `--threads`, `--work-cap`, `--word-mem-cap-mib`, `--word-timeout-ms` | 0.44.0 | none yet (#1337) | experimental |
 | readings-histogram | `--grammar`, `--limit` | 0.36.0 | Motif caller planned (#396) | experimental |
 | diagnostics out (`batch`, `parse`, `generate`, `why-not`, `import`, `analyze-text`, `phonology-examples`, `readings-histogram`, FST commands) | `--diagnostics-out` | 0.37.0 | none (no caller yet) | experimental |
+| export-fwmd | `--kind`, `--text`, `--parse-missing`, `--out`, `--json` | unreleased | D, L | experimental |
 | export-hc-xml | `--out`, `--json` | 0.35.7 | D, L | experimental |
 | import-fieldworks-words | `--language`, `--dic`, `--dir`, `--out`, `--force`, `--json` | 0.43.1 | V (planned) | experimental |
 | export-spelling-marks | `--out`, `--language` | 0.40.0 | V | experimental |
@@ -120,6 +122,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `textPolicy` (`mode`: `"get"` \| `"set"` \| `"clear"` \| `"validate"` \| `"patch"`, `document` or `path`, a `pangloss-text-policy/v1` TOML document <= 256 KiB; manages Layer 3 workspace override over Layer 1 default and Layer 2 `PackManifest.text_policy`, returning `policy`, `provenance`, `sourceSha256`, `hasPgpackBaseline`, `hasWorkspaceOverride`, `changed`, and `inputsStamp`; `mode: "validate"` checks and merges without mutating state and returns `ok`, `errors` (`{message, line?, column?, key?}[]` collecting multiple errors when TOML parses), and `effectivePolicy` when `ok: true` (0.54.0, #1533); `mode: "patch"` applies atomic read-only `edits` (`setNonWordRule`, `setAllCapsMinLen`, `listAdd`/`listRemove`/`listReplace`/`listReset`, `equivalenceAdd`/`equivalenceUpdate`/`equivalenceRemove`/`equivalenceReset`), accepts `language` to create fresh docs when `document`/`path` is omitted or blank, works on non-session languages without mutating session state or `inputsStamp`, preserves comments/layout/CRLF/BOM across standard/dotted/inline/quoted-key/`[[...]]` forms, and returns `patchedDocument` (or `removed: true` when bare with no comments) and `documentChanged` after `TextPolicyDelta::from_text` round-trip verification (0.54.0, #1746); wires `[non_word_rules]` (`source: "policy"`, `ruleId`), `[normalization].equivalences`, locale-aware `case_policy`, and `[segmentation].joiners` into `check` and `segment`; positioned TOML refusals carry 1-based `line` and Unicode-scalar `column` (#1586); 0.48.0, #1460, #1461; answered by `pg-service`) | 0.48.0 | none (`serve --text-policy <path>` startup twin) | V (planned) | experimental |
 | `morphemeStats` (`document` or `path`, a `pangloss.morpheme-stats` 2 document, or `clear`; holds training counts that `suggest` folds into `cost`; refusal `reason` `inventory_digest`, `row`, `document`, `too_large`, `unreadable`; 0.44.0, #1341; answered by `pg-service`) | 0.44.0 | none | V (planned) | experimental |
 | `documentStats` (`documentId`, `edits`/`replace`/`close`/`include`/`maxChecks`; live per-document word-shape counts under tunable `DocumentStatsLimits`; refusal `reason` `document_drift`, `documents_full`, `document_unknown`, `too_large`, `bad_combination`, `no_inventory`; 0.45.0, #1339; answered by `pg-service`) | 0.45.0 | none (serve-only; `morpheme-stats` offline twin) | V (planned) | experimental |
+| `exportFwmd` (read-only on-demand `.fwdata`/`.fwbackup` interlinear text export via `pg-fwmd`, native-only; `kind?: "texts"`, `textGuids?`, `parseMissing?`, `language?`, `grammarId?`; returns `{texts, missingTargets}`; refuses non-FieldWorks sessions with `bad_request`; unreleased, #1877; answered by `pg-service`) | unreleased | `export-fwmd` | D, L | experimental |
 | `keyboardCostTable` (`layout`, `language` or `kmx` with `keyboardId` and `keyboardVersion` (a compiled Keyman keyboard, base64, at most 512 KiB; deadkeys and sequences skipped), at most one, none is US QWERTY; answers a `pangloss.costTable/1` for `suggest`'s `costTable`, with `layout`, `layoutName`, `chosenBy`, `uncertain` and, for `kmx`, a `kmx` recovery report; error code `unknown_keyboard`; the layouts are listed in `--describe`; CLI twin `pangloss keyboard-cost-table`; not in the browser wasm; 0.44.0, #1052; answered by `pg-service` with the `keyboard` feature, on in `pangloss`) | 0.44.0 | `keyboard-cost-table` | V (keyboard-aware suggest) | experimental |
 | `shutdown` | 0.3.1 | n/a | none; keep | stable |
 
@@ -151,6 +154,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | stats manifest | `pangloss.batch-stats-manifest` | 3 | json | [stats-cache.md](stats-cache.md) |
 | facts | `pangloss-grammar-facts` | 10 | sqlite | `docs/grammar-facts-format.md` |
 | facts result | `pangloss.facts-result` | 1 | json | `docs/grammar-facts-format.md` |
+| export-fwmd | `pangloss.export-fwmd` | 1 | json | [export-fwmd.md](export-fwmd.md) |
 | export-hc-xml | `pangloss.export-hc-xml` | 1 | json | [export-hc-xml.md](export-hc-xml.md) |
 | export-spelling-marks | `pangloss-spelling-marks` | 1 | json | [spelling-marks.md](spelling-marks.md) |
 | keyboard-cost-table | `pangloss.costTable` | 1 | json | [cost-table.md](cost-table.md) |
@@ -183,6 +187,7 @@ Every command exits by the table in [error.md](error.md): 0 ran (honest non-answ
 | `export-spelling-marks` | 0, 1, 2 | `usage`, `bad_request`, `snapshot_unreadable`, `output_unwritable` |
 | `import-fieldworks-words` | 0, 1, 2 | `usage`, `bad_request`, `dictionary_not_found`, `dictionary_unreadable`, `dictionary_malformed`, `output_unwritable` |
 | `keyboard-cost-table` | 0, 1, 2 | `usage`, `bad_request`, `unknown_keyboard`, `output_unwritable`, `internal` |
+| `export-fwmd` | 0, 1, 2 | `usage`, `bad_request`, `grammar_load_failed`, `output_unwritable` |
 | `export-hc-xml` | 0, 1, 2 | `usage`, `bad_request`, plus its typed refusal codes (`snapshot_unreadable`, `affix_process_unsupported`, ...; see `--describe`) |
 | `cost-compare` | 0, 1, 2, 3 | `usage`, `missing_prerequisite`, `internal` |
 | `morpheme-stats` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `output_unwritable`, `internal` |

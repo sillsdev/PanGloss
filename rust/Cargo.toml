@@ -26,6 +26,7 @@ members = [
     "crates/pg-analyzer",
     "crates/pg-snapshot",
     "crates/pg-fwdata",
+    "crates/pg-fwmd",
     "crates/pg-load",
     "crates/pg-conformance-fixtures",
     "crates/pg-grammar-gen",
@@ -62,6 +63,7 @@ default-members = [
     "crates/pg-analyzer",
     "crates/pg-snapshot",
     "crates/pg-fwdata",
+    "crates/pg-fwmd",
     "crates/pg-load",
     "crates/pg-conformance-fixtures",
     "crates/pg-grammar-gen",
@@ -194,6 +196,7 @@ pg-service = { path = "crates/pg-service", default-features = false }
 pg-lexicon = { path = "crates/pg-lexicon" }
 pg-snapshot = { path = "crates/pg-snapshot" }
 pg-fwdata = { path = "crates/pg-fwdata" }
+pg-fwmd = { path = "crates/pg-fwmd" }
 # One source-to-Grammar entry (#972): sniff, import, validate, compile, in ADR 0008 warning order.
 pg-load = { path = "crates/pg-load", default-features = false }
 pg-assess = { path = "crates/pg-assess" }
