@@ -1787,3 +1787,574 @@ fn compact_false_preserves_full_fields_and_compact_true_omits_heavy_fields() {
         assert!(item.get("kind").is_some());
     }
 }
+
+#[test]
+fn prune_dead_ends_drops_unreachable_rules_and_terminates_on_cycle() {
+    let snapshot = build_snapshot(false, false);
+    let (mut grammar, _) = compile_grammar(&snapshot).expect("snapshot compiles");
+
+    // Mark the derivational rule with an unsatisfiable obligatory feature so it can never reach canEnd: true.
+    let deriv_idx = grammar
+        .mrules
+        .iter()
+        .position(|r| {
+            r.morpheme().is_some_and(|m| {
+                grammar.morphemes[m.0 as usize]
+                    .owner
+                    .as_ref()
+                    .is_some_and(|o| o.entry_guid == "entry-deriv-er")
+            })
+        })
+        .expect("deriv rule");
+    if let MorphRuleDef::AffixProcess(def) = &mut grammar.mrules[deriv_idx] {
+        def.obligatory_features.push(pg_featstruct::FeatId(99));
+    }
+
+    let session = session_of_grammar(Arc::new(grammar));
+    let unpruned = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "includeDerivation": true,
+            "includeCompounding": false,
+        }),
+    );
+    assert_eq!(unpruned["valid"], true);
+    assert!(
+        has_entry(&unpruned, "entry-deriv-er"),
+        "default pruneDeadEnds=false must keep dead-end rule: {unpruned}"
+    );
+
+    let pruned = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "includeDerivation": true,
+            "includeCompounding": false,
+            "pruneDeadEnds": true,
+        }),
+    );
+    assert_eq!(pruned["valid"], true);
+    assert!(
+        !has_entry(&pruned, "entry-deriv-er"),
+        "pruneDeadEnds=true must drop dead-end rule: {pruned}"
+    );
+    assert!(
+        has_entry(&pruned, "entry-subj-ni"),
+        "valid template rule must survive pruning: {pruned}"
+    );
+    assert!(
+        has_entry(&pruned, "entry-suf-o"),
+        "valid optional suffix must survive pruning: {pruned}"
+    );
+
+    // Cyclic dead-end derivation (unlimited max_apps, self-looping POS, impossible obligatory feature) must terminate and be pruned.
+    let (mut cyclic_grammar, _) = compile_grammar(&snapshot).expect("snapshot compiles");
+    if let MorphRuleDef::AffixProcess(def) = &mut cyclic_grammar.mrules[deriv_idx] {
+        def.max_apps = u16::MAX;
+        def.required_syn_fs = pg_featstruct::FsId(0);
+        def.out_syn_fs = pg_featstruct::FsId(0);
+        def.obligatory_features.push(pg_featstruct::FeatId(99));
+    }
+    let cyclic_session = session_of_grammar(Arc::new(cyclic_grammar));
+    let cyclic_pruned = ask(
+        &cyclic_session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "includeDerivation": true,
+            "includeCompounding": false,
+            "pruneDeadEnds": true,
+        }),
+    );
+    assert_eq!(cyclic_pruned["valid"], true);
+    assert_eq!(cyclic_pruned["complete"], true);
+    assert!(
+        !has_entry(&cyclic_pruned, "entry-deriv-er"),
+        "cyclic dead-end rule must be pruned within bounded lookahead: {cyclic_pruned}"
+    );
+}
+
+#[test]
+fn state_hash_is_deterministic_hex_and_omitted_when_invalid() {
+    let session = session_of(&build_snapshot(false, false));
+
+    let full = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "includeDerivation": true,
+            "includeCompounding": false,
+        }),
+    );
+    let compact = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "includeDerivation": true,
+            "includeCompounding": false,
+            "compact": true,
+            "pruneDeadEnds": true,
+        }),
+    );
+    let h1 = full["stateHash"].as_str().expect("stateHash present");
+    let h2 = compact["stateHash"].as_str().expect("stateHash present");
+    assert_eq!(h1.len(), 16, "expected 16-char hex hash: {h1}");
+    assert!(
+        h1.chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+        "expected lowercase hex hash: {h1}"
+    );
+    assert_eq!(
+        h1, h2,
+        "stateHash must depend only on walk states, not compact/pruneDeadEnds"
+    );
+
+    let suf_id = rule_id_for(&full, "entry-suf-o");
+    let next = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "morphemes": [{ "ruleId": suf_id }],
+            "includeDerivation": true,
+            "includeCompounding": false,
+        }),
+    );
+    let h_next = next["stateHash"].as_str().expect("next stateHash");
+    assert_ne!(h1, h_next, "advancing state must change stateHash");
+
+    let invalid = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "morphemes": [{ "ruleId": suf_id }, { "ruleId": suf_id }],
+            "includeDerivation": false,
+            "includeCompounding": false,
+        }),
+    );
+    assert_eq!(invalid["valid"], false);
+    assert!(
+        invalid.get("stateHash").is_none(),
+        "invalid answer must omit stateHash: {invalid}"
+    );
+
+    let surface_no_root = ask(
+        &session,
+        json!({
+            "order": "surface",
+            "includeDerivation": false,
+            "includeCompounding": false,
+        }),
+    );
+    let h_surface = surface_no_root["stateHash"]
+        .as_str()
+        .expect("no-root surface stateHash");
+    assert_eq!(h_surface.len(), 16);
+    assert_ne!(h_surface, h1);
+}
+
+#[test]
+fn constrain_batch_matches_single_calls_and_enforces_limit() {
+    let session = session_of(&build_snapshot(false, false));
+
+    let empty = ask_op(&session, "constrainBatch", json!({ "requests": [] }));
+    assert_eq!(empty["type"], "result");
+    assert_eq!(empty["complete"], true);
+    assert_eq!(empty["results"], json!([]));
+
+    let r1 = json!({
+        "root": { "entryGuid": "entry-verb-1" },
+        "includeDerivation": true,
+        "includeCompounding": true,
+    });
+    let r2 = json!({
+        "order": "surface",
+        "includeDerivation": false,
+        "includeCompounding": false,
+    });
+    let r3 = json!({
+        "root": { "entryGuid": "entry-noun-1" },
+        "compact": true,
+    });
+
+    let batch = ask_op(
+        &session,
+        "constrainBatch",
+        json!({ "requests": [r1.clone(), r2.clone(), r3.clone()] }),
+    );
+    assert_eq!(batch["type"], "result", "{batch}");
+    assert_eq!(batch["complete"], true);
+    assert!(batch.get("stopReason").is_none());
+    let results = batch["results"].as_array().expect("results array");
+    assert_eq!(results.len(), 3);
+
+    for (i, req) in [r1, r2, r3].into_iter().enumerate() {
+        let single = ask(&session, req);
+        assert_eq!(results[i]["valid"], single["valid"]);
+        assert_eq!(results[i]["canEnd"], single["canEnd"]);
+        assert_eq!(results[i]["stateHash"], single["stateHash"]);
+        assert_eq!(results[i]["nextSlots"], single["nextSlots"]);
+        assert_eq!(results[i]["nextMorphemes"], single["nextMorphemes"]);
+        assert_eq!(
+            results[i]["compatibleStemClasses"],
+            single["compatibleStemClasses"]
+        );
+    }
+
+    let too_many: Vec<Value> = (0..1001)
+        .map(|_| json!({ "order": "surface", "includeDerivation": false }))
+        .collect();
+    let refused = ask_op(&session, "constrainBatch", json!({ "requests": too_many }));
+    assert_eq!(refused["type"], "error");
+    assert_eq!(refused["code"], "bad_request");
+    assert_eq!(refused["reason"], "too_many_requests");
+}
+
+#[test]
+fn compound_entries_report_non_head_pos_and_side() {
+    let left_head = session_of(&build_snapshot(false, false));
+    let ans_left = ask(
+        &left_head,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "includeDerivation": false,
+            "includeCompounding": true,
+        }),
+    );
+    let cmp_left = ans_left["nextMorphemes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["kind"] == "compound")
+        .expect("compound entry");
+    assert_eq!(cmp_left["nonHeadPos"]["abbreviation"], "n", "{cmp_left}");
+    assert_eq!(cmp_left["nonHeadSide"], "right", "{cmp_left}");
+
+    for affix in ans_left["nextMorphemes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["kind"] == "affix")
+    {
+        assert!(affix.get("nonHeadPos").is_none(), "{affix}");
+        assert!(affix.get("nonHeadSide").is_none(), "{affix}");
+    }
+
+    // Flip compound rule to head_last = true (non-head on the left).
+    let mut right_snap = build_snapshot(false, false);
+    if let CompoundRule::Endocentric { head_last, .. } =
+        &mut right_snap.morphology.compound_rules[0]
+    {
+        *head_last = true;
+    }
+    let right_head = session_of(&right_snap);
+    let ans_right = ask(
+        &right_head,
+        json!({
+            "root": { "entryGuid": "entry-noun-1" },
+            "includeDerivation": false,
+            "includeCompounding": true,
+        }),
+    );
+    let cmp_right = ans_right["nextMorphemes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["kind"] == "compound")
+        .expect("right-headed compound entry");
+    assert_eq!(cmp_right["nonHeadPos"]["abbreviation"], "v", "{cmp_right}");
+    assert_eq!(cmp_right["nonHeadSide"], "left", "{cmp_right}");
+}
+
+#[test]
+fn bound_root_on_stem_class_matches_official_bound_root_and_rejects_conflicts() {
+    let snapshot = build_snapshot(false, false);
+    let (mut grammar, _) = compile_grammar(&snapshot).expect("snapshot compiles");
+    let noun_idx = grammar
+        .entries
+        .iter()
+        .position(|e| e.source_guid.as_deref() == Some("entry-noun-1"))
+        .expect("noun entry");
+    grammar.entries[noun_idx].allomorphs[0].is_bound = true;
+    let noun_sig = identity_class_id(&grammar, &grammar.entries[noun_idx])
+        .expect("noun stem class")
+        .as_str()
+        .to_string();
+    let session = session_of_grammar(Arc::new(grammar));
+
+    let official_bound = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-noun-1" },
+            "includeDerivation": false,
+            "includeCompounding": false,
+        }),
+    );
+    let class_bound = ask(
+        &session,
+        json!({
+            "stemClass": noun_sig,
+            "boundRoot": true,
+            "includeDerivation": false,
+            "includeCompounding": false,
+        }),
+    );
+    let class_free = ask(
+        &session,
+        json!({
+            "stemClass": noun_sig,
+            "boundRoot": false,
+            "includeDerivation": false,
+            "includeCompounding": false,
+        }),
+    );
+    assert_eq!(official_bound["canEnd"], false);
+    assert_eq!(class_bound["canEnd"], false);
+    assert_eq!(class_free["canEnd"], true);
+
+    let num_id = rule_id_for(&class_bound, "entry-num-s");
+    let affixed = ask(
+        &session,
+        json!({
+            "stemClass": noun_sig,
+            "boundRoot": true,
+            "morphemes": [{ "ruleId": num_id }],
+            "includeDerivation": false,
+            "includeCompounding": false,
+        }),
+    );
+    assert_eq!(affixed["valid"], true);
+    assert_eq!(affixed["canEnd"], true);
+
+    let with_root = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-noun-1" },
+            "boundRoot": true,
+        }),
+    );
+    assert_eq!(with_root["type"], "error");
+    assert_eq!(with_root["reason"], "conflicting_selector");
+
+    let no_class = ask(
+        &session,
+        json!({
+            "order": "surface",
+            "boundRoot": true,
+        }),
+    );
+    assert_eq!(no_class["type"], "error");
+    assert_eq!(no_class["reason"], "conflicting_selector");
+}
+
+#[test]
+fn surface_compatible_stem_classes_and_suffix_derivation_outer_prefix() {
+    let mut snapshot = build_snapshot(false, false);
+    let slot_noun_def = AffixSlot {
+        guid: "slot-noun-def".into(),
+        name: "Definite".into(),
+        optional: true,
+    };
+    let noun_pos = snapshot
+        .morphology
+        .parts_of_speech
+        .iter_mut()
+        .find(|p| p.guid == "pos-noun")
+        .expect("pos-noun");
+    noun_pos.affix_slots.push(slot_noun_def.clone());
+    // Require noun suffix `-s` so we verify pending suffix slots stay visible behind outer prefix `def-`.
+    noun_pos
+        .affix_slots
+        .iter_mut()
+        .find(|s| s.guid == "slot-num")
+        .unwrap()
+        .optional = false;
+    noun_pos.affix_templates[0]
+        .prefix_slots
+        .push(slot_noun_def.guid.clone());
+
+    snapshot.lexicon.entries.push(LexEntry {
+        guid: "entry-def-ka".into(),
+        citation_form: vec![ws("en", "ka-")],
+        lexeme_morph_type: MorphType::Prefix,
+        allomorphs: vec![simple_allo("all-def-ka", MorphType::Prefix, "ka")],
+        msas: vec![Msa::Inflectional {
+            guid: "msa-def-ka".into(),
+            part_of_speech: Some("pos-noun".into()),
+            slots: vec![slot_noun_def.guid],
+            features: None,
+            exception_features: Vec::new(),
+        }],
+        senses: vec![simple_sense("sense-def-ka", "DEF", "msa-def-ka")],
+        entry_refs: Vec::new(),
+    });
+
+    let (grammar, _) = compile_grammar(&snapshot).expect("snapshot compiles");
+    let verb_sig = identity_class_id(
+        &grammar,
+        grammar
+            .entries
+            .iter()
+            .find(|e| e.source_guid.as_deref() == Some("entry-verb-1"))
+            .unwrap(),
+    )
+    .unwrap()
+    .as_str()
+    .to_string();
+    let noun_sig = identity_class_id(
+        &grammar,
+        grammar
+            .entries
+            .iter()
+            .find(|e| e.source_guid.as_deref() == Some("entry-noun-1"))
+            .unwrap(),
+    )
+    .unwrap()
+    .as_str()
+    .to_string();
+    let session = session_of_grammar(Arc::new(grammar));
+
+    // Empty surface prefix: compatibleStemClasses includes both verb and noun.
+    let initial = ask(
+        &session,
+        json!({
+            "order": "surface",
+            "includeDerivation": true,
+            "includeCompounding": false,
+        }),
+    );
+    assert_eq!(initial["canTakeRoot"], true);
+    let init_classes: Vec<&str> = initial["compatibleStemClasses"]
+        .as_array()
+        .expect("compatibleStemClasses")
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(init_classes.contains(&verb_sig.as_str()), "{initial}");
+    assert!(init_classes.contains(&noun_sig.as_str()), "{initial}");
+
+    let def_id = rule_id_for(&initial, "entry-def-ka");
+    let subj_id = rule_id_for(&initial, "entry-subj-ni");
+
+    // Verb-only prefix `ni-` excludes noun class.
+    let after_subj = ask(
+        &session,
+        json!({
+            "order": "surface",
+            "morphemes": [{ "ruleId": subj_id }],
+            "includeDerivation": true,
+            "includeCompounding": false,
+        }),
+    );
+    let subj_classes: Vec<&str> = after_subj["compatibleStemClasses"]
+        .as_array()
+        .expect("compatibleStemClasses")
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(subj_classes.contains(&verb_sig.as_str()), "{after_subj}");
+    assert!(!subj_classes.contains(&noun_sig.as_str()), "{after_subj}");
+
+    // Noun outer prefix `ka-` includes noun always, and includes verb ONLY when includeDerivation=true (via -er).
+    let after_def_no_deriv = ask(
+        &session,
+        json!({
+            "order": "surface",
+            "morphemes": [{ "ruleId": def_id }],
+            "includeDerivation": false,
+            "includeCompounding": false,
+        }),
+    );
+    let def_no_deriv_classes: Vec<&str> = after_def_no_deriv["compatibleStemClasses"]
+        .as_array()
+        .expect("compatibleStemClasses")
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(def_no_deriv_classes.contains(&noun_sig.as_str()));
+    assert!(!def_no_deriv_classes.contains(&verb_sig.as_str()));
+
+    let after_def_with_deriv = ask(
+        &session,
+        json!({
+            "order": "surface",
+            "morphemes": [{ "ruleId": def_id }],
+            "includeDerivation": true,
+            "includeCompounding": false,
+        }),
+    );
+    let def_with_deriv_classes: Vec<&str> = after_def_with_deriv["compatibleStemClasses"]
+        .as_array()
+        .expect("compatibleStemClasses")
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(def_with_deriv_classes.contains(&noun_sig.as_str()));
+    assert!(
+        def_with_deriv_classes.contains(&verb_sig.as_str()),
+        "verb must be compatible with noun prefix via V->N suffix derivation: {after_def_with_deriv}"
+    );
+
+    // Rooted surface walk: verb + outer noun prefix `ka-` waits for `-er` derivation when includeDerivation=true.
+    let verb_ka_no_deriv = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "order": "surface",
+            "morphemes": [{ "ruleId": def_id }],
+            "includeDerivation": false,
+            "includeCompounding": false,
+        }),
+    );
+    assert_eq!(verb_ka_no_deriv["valid"], false);
+
+    let verb_ka = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "order": "surface",
+            "morphemes": [{ "ruleId": def_id }],
+            "includeDerivation": true,
+            "includeCompounding": false,
+        }),
+    );
+    assert_eq!(verb_ka["valid"], true, "{verb_ka}");
+    assert_eq!(verb_ka["canEnd"], false, "{verb_ka}");
+    assert!(
+        has_entry(&verb_ka, "entry-deriv-er"),
+        "pending outer prefix must offer V->N deriv suffix: {verb_ka}"
+    );
+    let deriv_id = rule_id_for(&verb_ka, "entry-deriv-er");
+
+    // Supplying `[ka-, -er]` still requires noun suffix `-s` and keeps it visible in nextMorphemes.
+    let verb_ka_er = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "order": "surface",
+            "morphemes": [{ "ruleId": def_id }, { "ruleId": deriv_id }],
+            "includeDerivation": true,
+            "includeCompounding": false,
+        }),
+    );
+    assert_eq!(verb_ka_er["valid"], true, "{verb_ka_er}");
+    assert_eq!(verb_ka_er["canEnd"], false, "{verb_ka_er}");
+    assert!(
+        has_entry(&verb_ka_er, "entry-num-s"),
+        "required noun suffix must remain pending after [ka-, -er]: {verb_ka_er}"
+    );
+    let num_id = rule_id_for(&verb_ka_er, "entry-num-s");
+
+    // Completing `[ka-, -er, -s]` yields valid: true, canEnd: true.
+    let verb_ka_er_s = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "order": "surface",
+            "morphemes": [{ "ruleId": def_id }, { "ruleId": deriv_id }, { "ruleId": num_id }],
+            "includeDerivation": true,
+            "includeCompounding": false,
+        }),
+    );
+    assert_eq!(verb_ka_er_s["valid"], true, "{verb_ka_er_s}");
+    assert_eq!(verb_ka_er_s["canEnd"], true, "{verb_ka_er_s}");
+}

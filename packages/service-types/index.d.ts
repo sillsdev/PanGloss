@@ -671,6 +671,10 @@ export type Request =
     }
   | {
       /**
+       * Treat a `stemClass` selector as a bound root (matches official bound allomorphs; rejected with `root` or without `stemClass`).
+       */
+      boundRoot?: boolean;
+      /**
        * Omit `forms`, `gloss`, `features`, and `senseGuid` from `nextMorphemes[]` and skip computing them (default `false`).
        */
       compact?: boolean;
@@ -712,6 +716,10 @@ export type Request =
        */
       order?: ConstrainOrder & string;
       /**
+       * Filter out next-morpheme transitions that cannot reach a terminal state within the bounded lookahead budget (default `false`).
+       */
+      pruneDeadEnds?: boolean;
+      /**
        * Starting official entry or active `pgl_...` supplied root. Exclusive with `stemClass`.
        */
       root?: ConstrainRootRef | null;
@@ -724,6 +732,42 @@ export type Request =
        * Abstract stem class signature (`sig_...`). Exclusive with `root`.
        */
       stemClass?: string | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`.
+       */
+      grammarId?: string | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.
+       */
+      language?: string | null;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "constrainBatch";
+      /**
+       * Queries to evaluate in order (at most 1,000).
+       */
+      requests: ConstrainRequest[];
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
       /**
        * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
        */
@@ -1681,6 +1725,9 @@ export type Answer1 =
   | (ConstrainAnswer & {
       op: "constrain";
     })
+  | (ConstrainBatchAnswer & {
+      op: "constrainBatch";
+    })
   | (StemsBody & {
       op: "stems";
     })
@@ -2142,6 +2189,10 @@ export type SlotZone = "prefix" | "suffix" | "unspecified";
  * Kind of continuation rule emitted by `constrain`.
  */
 export type ConstrainMorphemeKind = "affix" | "compound";
+/**
+ * Which side of a compound rule holds the non-head constituent.
+ */
+export type CompoundNonHeadSide = "left" | "right";
 /**
  * The answer to `stems`: a proposals batch, or the one preview.
  */
@@ -2808,6 +2859,55 @@ export interface ConstrainRootRef {
    * Active runtime-supplied root entry id (`pgl_...`). Exclusive with `entryGuid` and `msaGuid`.
    */
   suppliedEntry?: string | null;
+}
+/**
+ * A `constrain` request: query morphosyntactically legal next slots and rules from a starting root or class and optional partial morpheme sequence.
+ */
+export interface ConstrainRequest {
+  /**
+   * Treat a `stemClass` selector as a bound root (matches official bound allomorphs; rejected with `root` or without `stemClass`).
+   */
+  boundRoot?: boolean;
+  /**
+   * Omit `forms`, `gloss`, `features`, and `senseGuid` from `nextMorphemes[]` and skip computing them (default `false`).
+   */
+  compact?: boolean;
+  /**
+   * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+   */
+  grammarId?: string | null;
+  /**
+   * Include compounding rules (default `true`).
+   */
+  includeCompounding?: boolean;
+  /**
+   * Include derivational and non-template affix rules (default `true`).
+   */
+  includeDerivation?: boolean;
+  /**
+   * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+   */
+  language?: string | null;
+  /**
+   * Partial morpheme sequence already chosen, interpreted in `order`.
+   */
+  morphemes?: ConstrainMorphemeRef[];
+  /**
+   * Order in which `morphemes` are supplied (`"firing"` default, or `"surface"`).
+   */
+  order?: ConstrainOrder & string;
+  /**
+   * Filter out next-morpheme transitions that cannot reach a terminal state within the bounded lookahead budget (default `false`).
+   */
+  pruneDeadEnds?: boolean;
+  /**
+   * Starting official entry or active `pgl_...` supplied root. Exclusive with `stemClass`.
+   */
+  root?: ConstrainRootRef | null;
+  /**
+   * Abstract stem class signature (`sig_...`). Exclusive with `root`.
+   */
+  stemClass?: string | null;
 }
 export interface LexiconDocument {
   entries: SuppliedEntry[];
@@ -4610,6 +4710,10 @@ export interface ConstrainAnswer {
    * Present in `surface` mode before a root or `stemClass` is fixed; `true` when a stem may follow the prefix chain.
    */
   canTakeRoot?: boolean | null;
+  /**
+   * Present in `surface` mode when no root/`stemClass` is fixed and `canTakeRoot` is `true`: sorted `sig_...` classes compatible with the prefix chain.
+   */
+  compatibleStemClasses?: string[] | null;
   complete: boolean;
   currentPos?: PosEntry | null;
   nextMorphemes: ConstrainMorphemeEntry[];
@@ -4618,6 +4722,10 @@ export interface ConstrainAnswer {
    * Always `false`: `constrain` checks morphosyntactic and template legality without running phonology.
    */
   phonologyChecked: boolean;
+  /**
+   * Deterministic 16-char lowercase hex FNV-1a 64-bit hash over the canonicalized state set; present when `valid` is `true` and complete.
+   */
+  stateHash?: string | null;
   stemClass?: string | null;
   stopReason?: StopReason | null;
   /**
@@ -4645,6 +4753,14 @@ export interface ConstrainMorphemeEntry {
   kind: ConstrainMorphemeKind;
   msaClass?: string | null;
   msaGuid?: string | null;
+  /**
+   * Required part of speech for a compound rule's non-head constituent, when declared.
+   */
+  nonHeadPos?: PosEntry | null;
+  /**
+   * Side of a compound rule holding the non-head constituent (`"left"` or `"right"`), when unambiguous.
+   */
+  nonHeadSide?: CompoundNonHeadSide | null;
   outPos?: PosEntry | null;
   ruleId: string;
   senseGuid?: string | null;
@@ -4666,6 +4782,14 @@ export interface ConstrainSlotEntry {
   optional: boolean;
   templateGuid?: string | null;
   zone: SlotZone;
+}
+/**
+ * The answer to `constrainBatch`.
+ */
+export interface ConstrainBatchAnswer {
+  complete: boolean;
+  results: ConstrainAnswer[];
+  stopReason?: StopReason | null;
 }
 /**
  * The answer to proposals: one result per word asked, in input order.

@@ -436,6 +436,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/ConstrainBatchAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "constrainBatch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/StemsBody"
             }
           ],
@@ -2048,6 +2065,14 @@
       ],
       "type": "object"
     },
+    "CompoundNonHeadSide": {
+      "description": "Which side of a compound rule holds the non-head constituent.",
+      "enum": [
+        "left",
+        "right"
+      ],
+      "type": "string"
+    },
     "CompoundRuleEntry": {
       "description": "One compounding rule.",
       "properties": {
@@ -2152,6 +2177,16 @@
             "null"
           ]
         },
+        "compatibleStemClasses": {
+          "description": "Present in `surface` mode when no root/`stemClass` is fixed and `canTakeRoot` is `true`: sorted `sig_...` classes compatible with the prefix chain.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "complete": {
           "type": "boolean"
         },
@@ -2181,6 +2216,13 @@
           "description": "Always `false`: `constrain` checks morphosyntactic and template legality without running phonology.",
           "type": "boolean"
         },
+        "stateHash": {
+          "description": "Deterministic 16-char lowercase hex FNV-1a 64-bit hash over the canonicalized state set; present when `valid` is `true` and complete.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "stemClass": {
           "type": [
             "string",
@@ -2208,6 +2250,35 @@
         "canEnd",
         "nextSlots",
         "nextMorphemes",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "ConstrainBatchAnswer": {
+      "description": "The answer to `constrainBatch`.",
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "results": {
+          "items": {
+            "$ref": "#/definitions/ConstrainAnswer"
+          },
+          "type": "array"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "results",
         "complete"
       ],
       "type": "object"
@@ -2262,6 +2333,28 @@
             "string",
             "null"
           ]
+        },
+        "nonHeadPos": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PosEntry"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Required part of speech for a compound rule's non-head constituent, when declared."
+        },
+        "nonHeadSide": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CompoundNonHeadSide"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Side of a compound rule holding the non-head constituent (`\"left\"` or `\"right\"`), when unambiguous."
         },
         "outPos": {
           "anyOf": [
@@ -2370,6 +2463,91 @@
           "type": "string"
         }
       ]
+    },
+    "ConstrainRequest": {
+      "additionalProperties": false,
+      "description": "A `constrain` request: query morphosyntactically legal next slots and rules from a starting root or class and optional partial morpheme sequence.",
+      "properties": {
+        "boundRoot": {
+          "default": false,
+          "description": "Treat a `stemClass` selector as a bound root (matches official bound allomorphs; rejected with `root` or without `stemClass`).",
+          "type": "boolean"
+        },
+        "compact": {
+          "default": false,
+          "description": "Omit `forms`, `gloss`, `features`, and `senseGuid` from `nextMorphemes[]` and skip computing them (default `false`).",
+          "type": "boolean"
+        },
+        "grammarId": {
+          "default": null,
+          "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "includeCompounding": {
+          "default": true,
+          "description": "Include compounding rules (default `true`).",
+          "type": "boolean"
+        },
+        "includeDerivation": {
+          "default": true,
+          "description": "Include derivational and non-template affix rules (default `true`).",
+          "type": "boolean"
+        },
+        "language": {
+          "default": null,
+          "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "morphemes": {
+          "default": [],
+          "description": "Partial morpheme sequence already chosen, interpreted in `order`.",
+          "items": {
+            "$ref": "#/definitions/ConstrainMorphemeRef"
+          },
+          "type": "array"
+        },
+        "order": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ConstrainOrder"
+            }
+          ],
+          "default": "firing",
+          "description": "Order in which `morphemes` are supplied (`\"firing\"` default, or `\"surface\"`)."
+        },
+        "pruneDeadEnds": {
+          "default": false,
+          "description": "Filter out next-morpheme transitions that cannot reach a terminal state within the bounded lookahead budget (default `false`).",
+          "type": "boolean"
+        },
+        "root": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ConstrainRootRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Starting official entry or active `pgl_...` supplied root. Exclusive with `stemClass`."
+        },
+        "stemClass": {
+          "default": null,
+          "description": "Abstract stem class signature (`sig_...`). Exclusive with `root`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     },
     "ConstrainRootRef": {
       "additionalProperties": false,
@@ -9093,6 +9271,11 @@
           "additionalProperties": false,
           "description": "A `constrain` request: query morphosyntactically legal next slots and rules from a starting root or class and optional partial morpheme sequence.",
           "properties": {
+            "boundRoot": {
+              "default": false,
+              "description": "Treat a `stemClass` selector as a bound root (matches official bound allomorphs; rejected with `root` or without `stemClass`).",
+              "type": "boolean"
+            },
             "compact": {
               "default": false,
               "description": "Omit `forms`, `gloss`, `features`, and `senseGuid` from `nextMorphemes[]` and skip computing them (default `false`).",
@@ -9167,6 +9350,11 @@
               "default": "firing",
               "description": "Order in which `morphemes` are supplied (`\"firing\"` default, or `\"surface\"`)."
             },
+            "pruneDeadEnds": {
+              "default": false,
+              "description": "Filter out next-morpheme transitions that cannot reach a terminal state within the bounded lookahead budget (default `false`).",
+              "type": "boolean"
+            },
             "root": {
               "anyOf": [
                 {
@@ -9208,6 +9396,85 @@
           },
           "required": [
             "op",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `constrainBatch` request: evaluate up to 1,000 `constrain` queries against one grammar slot.",
+          "properties": {
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "constrainBatch",
+              "type": "string"
+            },
+            "requests": {
+              "description": "Queries to evaluate in order (at most 1,000).",
+              "items": {
+                "$ref": "#/definitions/ConstrainRequest"
+              },
+              "type": "array"
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "requests",
             "id"
           ],
           "type": "object"

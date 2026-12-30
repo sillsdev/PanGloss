@@ -1,7 +1,10 @@
 //! `constrain`: read-only morphosyntactic and template legality oracle for constrained decoding (`#1545`).
 //! Wire shape: `docs/formats/serve-protocol.md`.
 
+mod batch;
 mod emit;
+mod lookahead;
+mod state_hash;
 mod surface;
 mod types;
 mod walker;
@@ -17,17 +20,23 @@ use crate::ops::ServiceOp;
 use crate::session::Session;
 use crate::StopReason;
 
+pub use batch::{ConstrainBatchAnswer, ConstrainBatchRequest, MAX_CONSTRAIN_BATCH_REQUESTS};
 use emit::{build_morpheme_entries, build_slot_entries};
-use surface::{collect_surface_prefix_step, PrefixState};
+use lookahead::{
+    pending_suffix_derivations_for_prefixes, prefix_can_reach_root,
+    prune_transitions_by_reachability,
+};
+use state_hash::{hash_prefix_states, hash_walk_states, hash_walk_states_with_pending};
+use surface::{collect_surface_prefix_step, compatible_stem_classes_for_prefixes, PrefixState};
 pub use types::{
-    describe, ConstrainAnswer, ConstrainMorphemeEntry, ConstrainMorphemeKind, ConstrainMorphemeRef,
-    ConstrainOrder, ConstrainRequest, ConstrainRootRef, ConstrainSlotEntry,
+    describe, CompoundNonHeadSide, ConstrainAnswer, ConstrainMorphemeEntry, ConstrainMorphemeKind,
+    ConstrainMorphemeRef, ConstrainOrder, ConstrainRequest, ConstrainRootRef, ConstrainSlotEntry,
 };
 use types::{ERROR_CODES, REQUEST_FIELDS};
 pub(crate) use walker::ConstrainGrammarCache;
 use walker::{
     collect_next_for_states, current_pos, dedup_states, run_surface_prefix_before_required_suffix,
-    step_rule, GrammarIndex, WalkState,
+    run_surface_prefix_before_template_suffix, step_rule, GrammarIndex, WalkState,
 };
 
 impl ServiceOp for ConstrainRequest {
@@ -50,7 +59,7 @@ impl ServiceOp for ConstrainRequest {
     }
 }
 
-fn bad_request(reason: &'static str, msg: impl Into<String>) -> ErrorBody {
+pub(super) fn bad_request(reason: &'static str, msg: impl Into<String>) -> ErrorBody {
     ErrorBody::new(ErrorCode::BadRequest, msg).with_field("reason", reason)
 }
 
@@ -173,6 +182,18 @@ fn resolve_seed_states(
             "send at most one of \"root\" and \"stemClass\", not both",
         ));
     }
+    if request.bound_root && request.root.is_some() {
+        return Err(bad_request(
+            "conflicting_selector",
+            "\"boundRoot\" cannot be combined with \"root\"",
+        ));
+    }
+    if request.bound_root && request.stem_class.is_none() {
+        return Err(bad_request(
+            "conflicting_selector",
+            "\"boundRoot\" requires \"stemClass\"",
+        ));
+    }
 
     if let Some(root) = &request.root {
         let has_entry = root.entry_guid.is_some();
@@ -224,7 +245,7 @@ fn resolve_seed_states(
                 format!("unknown stemClass {sig_str:?}"),
             )
         })?;
-        return resolve_stem_class(session, slot_idx, &sig_id).map(Some);
+        return resolve_stem_class(session, slot_idx, &sig_id, request.bound_root).map(Some);
     }
 
     if request.order == ConstrainOrder::Firing {
@@ -386,15 +407,19 @@ fn resolve_stem_class(
     session: &Session,
     slot_idx: usize,
     sig_id: &SignatureId,
+    bound_root: bool,
 ) -> Result<SeedStates, ErrorBody> {
     let g = session.grammar_of(slot_idx);
-    let resolved_owned = if let Ok(lexicon) = session.lexicon_of(slot_idx) {
+    let mut resolved_owned = if let Ok(lexicon) = session.lexicon_of(slot_idx) {
         lexicon.catalog().resolved(sig_id).cloned()
     } else {
-        let catalog =
-            ClassCatalog::from_grammar(g).map_err(|e| ErrorBody::new(ErrorCode::Internal, e))?;
-        catalog.resolved(sig_id).cloned()
+        None
     };
+    if resolved_owned.is_none() {
+        let catalog = ClassCatalog::of_parsable_roots(g)
+            .map_err(|e| ErrorBody::new(ErrorCode::Internal, e))?;
+        resolved_owned = catalog.resolved(sig_id).cloned();
+    }
     let Some(resolved) = resolved_owned else {
         return Err(bad_request(
             "unknown_stem_class",
@@ -407,7 +432,8 @@ fn resolve_stem_class(
         resolved.mpr,
         None,
         false,
-    );
+    )
+    .with_root_bound(bound_root);
     Ok((vec![state], Some(sig_id.as_str().to_string())))
 }
 
@@ -417,6 +443,8 @@ fn invalid_answer(stem_class: Option<String>) -> ConstrainAnswer {
         valid: false,
         can_end: false,
         can_take_root: None,
+        compatible_stem_classes: None,
+        state_hash: None,
         current_pos: None,
         stem_class,
         next_slots: Vec::new(),
@@ -432,6 +460,8 @@ fn stopped_answer(stem_class: Option<String>, reason: StopReason) -> ConstrainAn
         valid: true,
         can_end: false,
         can_take_root: None,
+        compatible_stem_classes: None,
+        state_hash: None,
         current_pos: None,
         stem_class,
         next_slots: Vec::new(),
@@ -501,7 +531,7 @@ pub(crate) fn run_slot_with_cache(
     // Surface mode without a root/stemClass: walk legal prefix chains outermost-to-innermost.
     let Some((initial_states, stem_class)) = seed else {
         let mut p_states = vec![PrefixState::initial()];
-        for mrid in rule_ids {
+        for &mrid in &rule_ids {
             work += 1;
             if let Some(reason) = bounds.stop_now(work) {
                 return Ok(stopped_answer(None, reason));
@@ -521,20 +551,88 @@ pub(crate) fn run_slot_with_cache(
             p_states = step.next_states;
         }
         let step = collect_surface_prefix_step(&idx, &p_states, request.include_derivation, None);
+        let (slots, rules) = if request.prune_dead_ends {
+            let mut live_rules: std::collections::HashSet<u32> = std::collections::HashSet::new();
+            let mut seen: std::collections::HashSet<u32> = std::collections::HashSet::new();
+            for &(mrid, _) in &step.rules {
+                if !seen.insert(mrid.0) {
+                    continue;
+                }
+                let next = collect_surface_prefix_step(
+                    &idx,
+                    &p_states,
+                    request.include_derivation,
+                    Some(mrid),
+                );
+                let live = match prefix_can_reach_root(
+                    &idx,
+                    &next.next_states,
+                    request.include_derivation,
+                    bounds,
+                    &mut work,
+                ) {
+                    Ok(ok) => ok,
+                    Err(reason) => return Ok(stopped_answer(None, reason)),
+                };
+                if live {
+                    live_rules.insert(mrid.0);
+                }
+            }
+            let kept_rules: Vec<_> = step
+                .rules
+                .into_iter()
+                .filter(|(mrid, _)| live_rules.contains(&mrid.0))
+                .collect();
+            let live_slots: std::collections::HashSet<_> = kept_rules
+                .iter()
+                .filter_map(|(_, sp)| sp.as_ref().map(|p| (p.template_idx, p.slot_idx)))
+                .collect();
+            let kept_slots: Vec<_> = step
+                .slots
+                .into_iter()
+                .filter(|sr| live_slots.contains(sr))
+                .collect();
+            (kept_slots, kept_rules)
+        } else {
+            (step.slots, step.rules)
+        };
+        let compatible_stem_classes = if step.can_take_root {
+            let prefixes_rev: Vec<MRuleId> = rule_ids.iter().rev().copied().collect();
+            let catalog = ClassCatalog::of_parsable_roots(g)
+                .map_err(|e| ErrorBody::new(ErrorCode::Internal, e))?;
+            match compatible_stem_classes_for_prefixes(
+                &idx,
+                &catalog,
+                &prefixes_rev,
+                request.include_derivation,
+                request.include_compounding,
+                bounds,
+                &mut work,
+            )? {
+                Ok(classes) => Some(classes),
+                Err(reason) => return Ok(stopped_answer(None, reason)),
+            }
+        } else {
+            None
+        };
         return Ok(ConstrainAnswer {
             phonology_checked: false,
             valid: true,
             can_end: false,
             can_take_root: Some(step.can_take_root),
+            compatible_stem_classes,
+            state_hash: Some(hash_prefix_states(&p_states)),
             current_pos: None,
             stem_class: None,
-            next_slots: build_slot_entries(g, &step.slots),
-            next_morphemes: build_morpheme_entries(&idx, &step.rules, request.compact)?,
+            next_slots: build_slot_entries(g, &slots),
+            next_morphemes: build_morpheme_entries(&idx, &rules, request.compact)?,
             complete: true,
             stop_reason: None,
         });
     };
 
+    let mut pending_deriv_rules = Vec::new();
+    let mut pending_prefixes_rev: Option<Vec<MRuleId>> = None;
     let (states_result, surface_post_root_only) = match request.order {
         ConstrainOrder::Firing => (
             run_sequence(
@@ -561,7 +659,7 @@ pub(crate) fn run_slot_with_cache(
             let prefixes_rev: Vec<MRuleId> =
                 rule_ids[..lead_prefixes].iter().rev().copied().collect();
             let has_suffix = !trailing.is_empty();
-            // Compiled template slots are `[suffix_slots..., prefix_slots.rev()...]`; try suffixes-then-prefixes first, falling back to prefixes-then-suffixes for inner-stratum derivational prefixes.
+            // Compiled template slots are `[suffix_slots..., prefix_slots.rev()...]`; try suffixes-then-prefixes first, falling back to prefixes-then-suffixes and template-suffix-pending states.
             let mut primary = Vec::with_capacity(rule_ids.len());
             primary.extend_from_slice(trailing);
             primary.extend_from_slice(&prefixes_rev);
@@ -574,7 +672,7 @@ pub(crate) fn run_slot_with_cache(
                 bounds,
                 &mut work,
             );
-            let final_res = match res {
+            let mut final_res = match res {
                 Ok(None) if has_suffix && !prefixes_rev.is_empty() => {
                     let mut alt = Vec::with_capacity(rule_ids.len());
                     alt.extend_from_slice(&prefixes_rev);
@@ -620,32 +718,133 @@ pub(crate) fn run_slot_with_cache(
                 }
                 other => other,
             };
+            // After trailing suffixes (e.g. a derivational suffix), keep template suffix slots pending behind outer prefixes.
+            if has_suffix && !prefixes_rev.is_empty() {
+                let after_trailing = run_sequence(
+                    &idx,
+                    &initial_states,
+                    trailing,
+                    request.include_derivation,
+                    request.include_compounding,
+                    bounds,
+                    &mut work,
+                );
+                let pending_tpl = match after_trailing {
+                    Ok(Some(t_states)) => run_surface_prefix_before_template_suffix(
+                        &idx,
+                        &t_states,
+                        &prefixes_rev,
+                        request.include_derivation,
+                        request.include_compounding,
+                        false,
+                        bounds,
+                        &mut work,
+                    ),
+                    Ok(None) => Ok(None),
+                    Err(reason) => Err(reason),
+                };
+                final_res = match (final_res, pending_tpl) {
+                    (_, Err(reason)) | (Err(reason), _) => Err(reason),
+                    (Ok(None), Ok(Some(extra))) => Ok(Some(extra)),
+                    (Ok(Some(mut accepted)), Ok(Some(extra))) => {
+                        accepted.extend(extra);
+                        Ok(Some(dedup_states(accepted)))
+                    }
+                    (cur, Ok(None)) => cur,
+                };
+            }
+            // Before a suffix derivation is supplied, outer prefixes remain valid when a suffix-derivation chain enables them.
+            if !has_suffix && !prefixes_rev.is_empty() && request.include_derivation {
+                match pending_suffix_derivations_for_prefixes(
+                    &idx,
+                    &initial_states,
+                    &prefixes_rev,
+                    request.include_derivation,
+                    request.include_compounding,
+                    request.prune_dead_ends,
+                    bounds,
+                    &mut work,
+                ) {
+                    Ok(rules) if !rules.is_empty() => {
+                        pending_deriv_rules = rules;
+                        pending_prefixes_rev = Some(prefixes_rev);
+                    }
+                    Ok(_) => {}
+                    Err(reason) => final_res = Err(reason),
+                }
+            }
             (final_res, has_suffix)
         }
     };
 
     let states = match states_result {
         Ok(Some(next)) => next,
-        Ok(None) => return Ok(invalid_answer(stem_class)),
+        Ok(None) => {
+            if let Some(pending_pfx) = pending_prefixes_rev.as_deref() {
+                return Ok(ConstrainAnswer {
+                    phonology_checked: false,
+                    valid: true,
+                    can_end: false,
+                    can_take_root: None,
+                    compatible_stem_classes: None,
+                    state_hash: Some(hash_walk_states_with_pending(&initial_states, pending_pfx)),
+                    current_pos: current_pos(g, &initial_states)?,
+                    stem_class,
+                    next_slots: Vec::new(),
+                    next_morphemes: build_morpheme_entries(
+                        &idx,
+                        &pending_deriv_rules,
+                        request.compact,
+                    )?,
+                    complete: true,
+                    stop_reason: None,
+                });
+            }
+            return Ok(invalid_answer(stem_class));
+        }
         Err(reason) => return Ok(stopped_answer(stem_class, reason)),
     };
 
-    let next = collect_next_for_states(
-        &idx,
-        &states,
-        request.include_derivation,
-        request.include_compounding,
-        surface_post_root_only,
-    );
+    let (slots, mut rules, can_end) = if request.prune_dead_ends {
+        match prune_transitions_by_reachability(
+            &idx,
+            &states,
+            request.include_derivation,
+            request.include_compounding,
+            surface_post_root_only,
+            bounds,
+            &mut work,
+        ) {
+            Ok(out) => out,
+            Err(reason) => return Ok(stopped_answer(stem_class, reason)),
+        }
+    } else {
+        let next = collect_next_for_states(
+            &idx,
+            &states,
+            request.include_derivation,
+            request.include_compounding,
+            surface_post_root_only,
+        );
+        (next.slots, next.rules, next.can_end)
+    };
+    let state_hash = if let Some(pending_pfx) = pending_prefixes_rev.as_deref() {
+        rules.extend(pending_deriv_rules);
+        hash_walk_states_with_pending(&states, pending_pfx)
+    } else {
+        hash_walk_states(&states)
+    };
     Ok(ConstrainAnswer {
         phonology_checked: false,
         valid: true,
-        can_end: next.can_end,
+        can_end,
         can_take_root: None,
+        compatible_stem_classes: None,
+        state_hash: Some(state_hash),
         current_pos: current_pos(g, &states)?,
         stem_class,
-        next_slots: build_slot_entries(g, &next.slots),
-        next_morphemes: build_morpheme_entries(&idx, &next.rules, request.compact)?,
+        next_slots: build_slot_entries(g, &slots),
+        next_morphemes: build_morpheme_entries(&idx, &rules, request.compact)?,
         complete: true,
         stop_reason: None,
     })
