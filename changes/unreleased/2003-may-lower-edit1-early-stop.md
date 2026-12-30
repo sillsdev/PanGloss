@@ -1,1 +1,1 @@
-- Skip `ball_screen(2)` and edit-2 settling on costed `suggest` queries when edit-1 already settled the answer under `obeys_triangle_inequality` tables or when no held edit-1 hits can reorder and no edit-1 candidate exceeds `maxCost` (#2003)
+- Skip `ball_screen(2)` and edit-2 settling on costed `suggest` queries when edit-1 already settled the answer under `obeys_triangle_inequality` tables or when no held edit-1 hit exceeds the two-step cost floor (including `min_confusable`) and no edit-1 candidate exceeds `maxCost` (#2003)

@@ -205,7 +205,7 @@ fn ball_agrees_on_each_fallback(table: Option<&Value>) {
             let hits = &ball.results[0].suggestions;
             let entered_edit2 = edits == 2
                 && (hits.iter().all(|s| s.edits >= 2)
-                    || (table.is_some() && hits.iter().filter(|s| s.edits == 1).count() > 1));
+                    || (table.is_some() && hits.iter().any(|s| s.edits == 1)));
             if word == "qat" || entered_edit2 {
                 // An off-alphabet word at any edit; at two edits when edit-2 actually runs, the untaped alphabet letter `z`.
                 assert!(

@@ -316,7 +316,12 @@ impl Search<'_> {
         }
         let base_made = self.made;
         let cheapest = costing.table.cheapest_edit();
-        let two_cheapest = 2u64.saturating_mul(cheapest);
+        // At most one confusable runs (in step 1), while step 2 always applies a table edit.
+        let min_step1 = costing
+            .table
+            .min_confusable()
+            .map_or(cheapest, |c| cheapest.min(c));
+        let two_cheapest = min_step1.saturating_add(cheapest);
         let can_edit2 = max_edits >= 2
             && !edit1.parents.is_empty()
             && costing.max_cost.is_none_or(|m| two_cheapest <= m);
@@ -354,17 +359,13 @@ impl Search<'_> {
             return None;
         }
         let has_over_budget_edit1 = costing.max_cost.is_some_and(|m| edit1.max_one_cost > m);
-        let edit1_found = self.found.iter().filter(|s| s.edits == 1).count();
         let max_found_raw = if may_lower_edit1 {
             self.max_edit1_raw(|w| edit1.one.get(w).copied())
         } else {
             None
         };
-        let may_reorder = may_lower_edit1
-            && max_found_raw.is_some_and(|r| r > two_cheapest)
-            && (edit1_found > 1
-                || (self.found.len() > edit1_found && !self.policy.stages_strictly_ordered));
-        let needs_edit1_settle = may_lower_edit1 && (has_over_budget_edit1 || may_reorder);
+        let needs_edit1_settle = may_lower_edit1
+            && (has_over_budget_edit1 || max_found_raw.is_some_and(|r| r > two_cheapest));
         // Skip ball screen and edit-2 generation entirely when edit-1 already settled the answer.
         if !needs_edit1_settle
             && (self.done_before(2, true) || self.tier_confidence_stops_before_edit2())

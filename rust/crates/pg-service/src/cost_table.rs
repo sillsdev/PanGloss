@@ -482,6 +482,11 @@ impl CostTable {
         &self.confusables
     }
 
+    /// The cheapest confusable rewrite cost, in [`UNIT`]s, when the table lists any.
+    pub(crate) fn min_confusable(&self) -> Option<u64> {
+        self.confusables.iter().map(|c| c.cost).min()
+    }
+
     /// True when the table guarantees no 2-edit sequence or confusable rewrite can undercut any 1-edit operation.
     pub(crate) fn obeys_triangle_inequality(&self) -> bool {
         self.obeys_triangle_inequality

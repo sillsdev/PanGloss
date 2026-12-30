@@ -1068,7 +1068,7 @@ fn keyboard_costed_query_settled_in_edit1_skips_ball_screen2_and_edit2() {
         "sub": {"m": {"b": 0.25}, "e": {"o": 0.25}, "f": {"v": 0.25}}
     }));
 
-    // Single edit-1 hit `vem` with default `edit2_offset = 101.0`: settled, must skip `ball_screen(2)`.
+    // Single edit-1 hit `vem` costing 0.25 <= two_cheapest (0.5): cannot be lowered, must skip `ball_screen(2)`.
     super::costed::EDIT2_ENTRIES.with(|c| c.set(0));
     let mut single = search(&session, &bounds, 10);
     let seen_veb = std::collections::HashSet::from(["veb".to_string()]);
@@ -1088,7 +1088,7 @@ fn keyboard_costed_query_settled_in_edit1_skips_ball_screen2_and_edit2() {
     assert_eq!(
         super::costed::EDIT2_ENTRIES.with(|c| c.get()),
         0,
-        "settled single edit-1 hit must skip ball_screen(2) and edit-2"
+        "settled single edit-1 hit at or below two_cheapest must skip ball_screen(2) and edit-2"
     );
 
     // Two edit-1 hits `vem` and `fom`, both costing 0.25 <= two_cheapest (0.5): cannot swap, must skip `ball_screen(2)`.
@@ -1216,5 +1216,58 @@ fn non_metric_table_still_settles_when_rank_can_swap_or_edit2_competes() {
                 .unwrap(),
         "{:?}",
         competing.found
+    );
+}
+
+#[test]
+fn single_edit1_hit_and_confusable_two_step_still_lower_cost_under_non_metric_table() {
+    let session = session();
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let alphabet = super::alphabet_of(&session);
+
+    // Single edit-1 hit `vem` for `veb` (sub=1.0) must still be lowered to 0.2 via delete+insert (0.1 + 0.1).
+    let cheap_indel = costing_of(serde_json::json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "indel-01", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 0.1, "del": 0.1, "trans": 1.0}
+    }));
+    super::costed::EDIT2_ENTRIES.with(|c| c.set(0));
+    let mut single = search(&session, &bounds, 10);
+    let seen_veb = std::collections::HashSet::from(["veb".to_string()]);
+    single.run_costed(
+        ("veb", &alphabet, &seen_veb),
+        (&cheap_indel, 2),
+        &mut |_| false,
+    );
+    assert_eq!(super::costed::EDIT2_ENTRIES.with(|c| c.get()), 1);
+    assert_eq!(
+        single
+            .found
+            .iter()
+            .map(|s| (s.word.as_str(), s.edits, s.cost_units))
+            .collect::<Vec<_>>(),
+        [("vem", 1, 200_000)]
+    );
+
+    // Confusable `v -> b` (0.1) + `sub(f, b)` (1.0) = 1.1 < 2 * cheapest_edit (2.0) must lower `fom` (1.5 -> 1.1) ahead of `vem` (1.2).
+    let conf_table = costing_of(serde_json::json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "conf-lower", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 1.5, "ins": 1.5, "del": 1.5, "trans": 1.5},
+        "sub": {"f": {"b": 1.0}, "e": {"o": 1.2}},
+        "confusables": [{"from": "v", "to": "b", "cost": 0.1}]
+    }));
+    super::costed::EDIT2_ENTRIES.with(|c| c.set(0));
+    let mut conf = search(&session, &bounds, 10);
+    let seen_vom = std::collections::HashSet::from(["vom".to_string()]);
+    conf.run_costed(("vom", &alphabet, &seen_vom), (&conf_table, 2), &mut |_| {
+        false
+    });
+    assert_eq!(super::costed::EDIT2_ENTRIES.with(|c| c.get()), 1);
+    assert_eq!(
+        conf.found
+            .iter()
+            .map(|s| (s.word.as_str(), s.edits, s.cost_units))
+            .collect::<Vec<_>>(),
+        [("fom", 1, 1_100_000), ("vem", 1, 1_200_000)]
     );
 }
