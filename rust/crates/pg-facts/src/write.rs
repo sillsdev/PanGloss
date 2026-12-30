@@ -205,7 +205,15 @@ where
         .map_err(|error| FactsError::InvalidSnapshot(error.to_string()))?;
     let fingerprint = pg_assess::snapshot_value_fingerprint(&strict, producer.compiler_version);
     // Reuse the strict JSON tree so the Snapshot is not parsed from text again.
-    let snapshot = snapshot_from_value(strict)?;
+    let snapshot = Snapshot::from_value(strict).map_err(|error| match error {
+        pg_snapshot::SnapshotError::UnsupportedVersion { found } => {
+            FactsError::UnsupportedSnapshotVersion(found)
+        }
+        pg_snapshot::SnapshotError::UnknownFormat { found } => {
+            FactsError::UnsupportedFactsSource(found)
+        }
+        pg_snapshot::SnapshotError::Json(error) => FactsError::InvalidSnapshot(error.to_string()),
+    })?;
     snapshot
         .conversion_provenance
         .validate()
@@ -526,28 +534,8 @@ where
     })
 }
 
-fn snapshot_from_value(value: serde_json::Value) -> Result<Snapshot, FactsError> {
-    if let Some(object) = value.as_object() {
-        if let (Some(schema), Some(version)) = (
-            object.get("schema").and_then(serde_json::Value::as_str),
-            object
-                .get("schemaVersion")
-                .and_then(serde_json::Value::as_u64)
-                .and_then(|v| u32::try_from(v).ok()),
-        ) {
-            if schema != pg_snapshot::SCHEMA {
-                return Err(FactsError::UnsupportedFactsSource(schema.to_string()));
-            }
-            if version != pg_snapshot::SCHEMA_VERSION {
-                return Err(FactsError::UnsupportedSnapshotVersion(version));
-            }
-        }
-    }
-    serde_json::from_value(value).map_err(|error| FactsError::InvalidSnapshot(error.to_string()))
-}
-
 fn configure_database(connection: &Connection) -> Result<(), FactsError> {
-    // Fresh temp DB published via sync_all + atomic rename; in-memory journal keeps rollback without per-write fsyncs.
+    // Fresh temp DB published via sync_all + atomic rename; synchronous=OFF drops DB fsyncs and journal_mode=MEMORY avoids journal file I/O.
     let pragmas = format!(
         concat!(
             "PRAGMA page_size=4096;\n",
@@ -980,10 +968,9 @@ mod tests {
             .query_row("PRAGMA integrity_check", [], |row| row.get(0))
             .unwrap();
         assert_eq!(integrity, "ok");
-        let fk_row: Option<i64> = reader
-            .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))
-            .ok();
-        assert_eq!(fk_row, None);
+        let mut fk_stmt = reader.prepare("PRAGMA foreign_key_check").unwrap();
+        let mut fk_rows = fk_stmt.query([]).unwrap();
+        assert!(fk_rows.next().unwrap().is_none());
         let complete: i64 = reader
             .query_row(
                 "SELECT complete FROM artifact_meta WHERE singleton=1",
@@ -1022,7 +1009,9 @@ mod tests {
             FactsOptions::default(),
             |connection| {
                 connection
-                    .execute_batch("PRAGMA journal_mode=DELETE;\nPRAGMA synchronous=FULL;")
+                    .execute_batch(
+                        "PRAGMA journal_mode=DELETE;\nPRAGMA synchronous=FULL;\nPRAGMA temp_store=DEFAULT;",
+                    )
                     .unwrap();
             },
         )
@@ -1038,18 +1027,18 @@ mod tests {
     fn snapshot_from_value_matches_from_json_error_variants() {
         let bad_schema = serde_json::json!({"schema": "other", "schemaVersion": 4});
         assert!(matches!(
-            super::snapshot_from_value(bad_schema),
-            Err(FactsError::UnsupportedFactsSource(found)) if found == "other"
+            Snapshot::from_value(bad_schema),
+            Err(pg_snapshot::SnapshotError::UnknownFormat { found }) if found == "other"
         ));
         let bad_version = serde_json::json!({"schema": pg_snapshot::SCHEMA, "schemaVersion": 999});
         assert!(matches!(
-            super::snapshot_from_value(bad_version),
-            Err(FactsError::UnsupportedSnapshotVersion(999))
+            Snapshot::from_value(bad_version),
+            Err(pg_snapshot::SnapshotError::UnsupportedVersion { found: 999 })
         ));
         let missing_version = serde_json::json!({"schema": "other"});
         assert!(matches!(
-            super::snapshot_from_value(missing_version),
-            Err(FactsError::InvalidSnapshot(_))
+            Snapshot::from_value(missing_version),
+            Err(pg_snapshot::SnapshotError::Json(_))
         ));
     }
 }

@@ -118,6 +118,27 @@ pub enum SnapshotError {
 /// (serde_json's struct default), and is deliberately envelope-first: `schema`/`schemaVersion` are the
 /// first two keys of every emitted document. `conversion_provenance` is last and is excluded from
 /// [`Snapshot::grammar_hash`]'s semantic projection — see that method's doc.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SnapshotEnvelope {
+    schema: String,
+    schema_version: u32,
+}
+
+fn check_envelope(envelope: SnapshotEnvelope) -> Result<(), SnapshotError> {
+    if envelope.schema != SCHEMA {
+        return Err(SnapshotError::UnknownFormat {
+            found: envelope.schema,
+        });
+    }
+    if envelope.schema_version != SCHEMA_VERSION {
+        return Err(SnapshotError::UnsupportedVersion {
+            found: envelope.schema_version,
+        });
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
@@ -163,24 +184,17 @@ impl Snapshot {
     /// Parse a snapshot from JSON text, rejecting any document whose envelope doesn't match
     /// this crate's `SCHEMA`/`SCHEMA_VERSION`.
     pub fn from_json(json: &str) -> Result<Self, SnapshotError> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Envelope {
-            schema: String,
-            schema_version: u32,
-        }
-        let envelope: Envelope = serde_json::from_str(json)?;
-        if envelope.schema != SCHEMA {
-            return Err(SnapshotError::UnknownFormat {
-                found: envelope.schema,
-            });
-        }
-        if envelope.schema_version != SCHEMA_VERSION {
-            return Err(SnapshotError::UnsupportedVersion {
-                found: envelope.schema_version,
-            });
-        }
+        let envelope: SnapshotEnvelope = serde_json::from_str(json)?;
+        check_envelope(envelope)?;
         Ok(serde_json::from_str(json)?)
+    }
+
+    /// Parse a snapshot from an already-parsed JSON value, rejecting any document whose envelope
+    /// doesn't match this crate's `SCHEMA`/`SCHEMA_VERSION`.
+    pub fn from_value(value: serde_json::Value) -> Result<Self, SnapshotError> {
+        let envelope = SnapshotEnvelope::deserialize(&value)?;
+        check_envelope(envelope)?;
+        Ok(serde_json::from_value(value)?)
     }
 
     /// Serialize to deterministic, pretty-printed JSON (see the module doc's "Determinism"
