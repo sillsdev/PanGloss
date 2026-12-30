@@ -912,12 +912,13 @@ fn search_language(
                 false
             });
         if max_edits == 1 {
-            let fallback_seen = seen_d2.as_ref().unwrap_or(&seen);
-            search.maybe_run_root_ngram(
-                (&word, case_eval.locale, fallback_seen),
-                requested_max_edits,
-                Some(costing),
-            );
+            if let Some(fallback_seen) = seen_d2.as_ref() {
+                search.maybe_run_root_ngram(
+                    (&word, case_eval.locale, fallback_seen),
+                    requested_max_edits,
+                    Some(costing),
+                );
+            }
         }
         return group(search, status);
     }

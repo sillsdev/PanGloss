@@ -673,18 +673,14 @@ pub(crate) fn overlay_of(
 }
 
 impl Search<'_> {
-    /// Runs the bounded root n-gram fallback when screening capped exhaustive edit-2 with no hits.
+    /// Runs the bounded root n-gram fallback when screening capped exhaustive edit-2 before filling `max`.
     pub(super) fn maybe_run_root_ngram(
         &mut self,
         (word, locale, seen): (&str, Option<&str>, &HashSet<String>),
         requested_max_edits: u64,
         costing: Option<&Costing>,
     ) {
-        if requested_max_edits < 2 || !self.found.is_empty() || self.stop_now() {
-            return;
-        }
-        // Preserve strict `maxCost` soundness when a cost table sets a hard ceiling.
-        if costing.is_some_and(|c| c.max_cost.is_some()) {
+        if requested_max_edits < 2 || self.found.len() >= self.max || self.stop_now() {
             return;
         }
         let max_edits = usize::try_from(requested_max_edits).unwrap_or(2);
@@ -743,6 +739,12 @@ impl Search<'_> {
                 ),
                 SuggestionKind::Case | SuggestionKind::Diacritic => 0,
             };
+            if costing
+                .and_then(|c| c.max_cost)
+                .is_some_and(|m| edit_cost > m)
+            {
+                continue;
+            }
             let cand = Candidate {
                 word: cand_word.clone(),
                 kind: match kind {

@@ -1271,3 +1271,169 @@ fn single_edit1_hit_and_confusable_two_step_still_lower_cost_under_non_metric_ta
         [("fom", 1, 1_100_000), ("vem", 1, 1_200_000)]
     );
 }
+
+#[test]
+fn costed_ball_limited_runs_structured_d2_ahead_of_costed_tier2() {
+    let session = session();
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let alphabet = super::alphabet_of(&session);
+    // Flat 0.5 table obeys the triangle inequality: `mof` -> `fom` (longswapchar) costs 1.0 (1_000_000).
+    let flat_table = costing_of(serde_json::json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "flat-05", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 0.5, "ins": 0.5, "del": 0.5, "trans": 0.5}
+    }));
+    let seen = std::collections::HashSet::from(["mof".to_string()]);
+    let edit1 = candidates::costed_edit1(
+        "mof",
+        &alphabet,
+        &seen,
+        &flat_table.table,
+        flat_table.max_cost,
+    );
+    let two_cheapest = flat_table
+        .table
+        .cheapest_edit()
+        .saturating_add(flat_table.table.cheapest_edit());
+
+    // Under a tight candidate budget, `ball_limited = false` hits CostedTier2's work limit without finding `fom`.
+    let mut brute = search(&session, &bounds, 5);
+    brute.ball_limited = false;
+    brute.work = Some(10);
+    let edit1_brute = candidates::costed_edit1(
+        "mof",
+        &alphabet,
+        &seen,
+        &flat_table.table,
+        flat_table.max_cost,
+    );
+    brute.run_costed_fallback_edit2(
+        ("mof", &alphabet, &seen),
+        edit1_brute,
+        &flat_table,
+        0,
+        false,
+        two_cheapest,
+        &mut |_| false,
+    );
+    assert!(
+        !brute.found.iter().any(|s| s.word == "fom"),
+        "brute-force CostedTier2 should miss fom under tight work cap: {:?}",
+        brute.found
+    );
+
+    // With `ball_limited = true`, structured d=2 runs first and finds `fom` with its exact costed score.
+    let mut limited = search(&session, &bounds, 5);
+    limited.ball_limited = true;
+    limited.work = Some(10);
+    let seen_d2 = limited.run_costed_fallback_edit2(
+        ("mof", &alphabet, &seen),
+        edit1,
+        &flat_table,
+        0,
+        false,
+        two_cheapest,
+        &mut |_| false,
+    );
+    assert!(
+        seen_d2.as_ref().is_some_and(|s| s.contains("fom")),
+        "expected structured d=2 seen set to record fom: {seen_d2:?}"
+    );
+    let fom = limited
+        .found
+        .iter()
+        .find(|s| s.word == "fom")
+        .expect("ball_limited must find structured d=2 candidate fom");
+    assert_eq!(fom.edits, 2);
+    assert_eq!(fom.base_cost_units, 102_000_000);
+
+    // When `max_cost` is below `fom`'s structured d=2 cost, `fom` must be filtered out.
+    let capped_table = Costing {
+        table: flat_table.table.clone(),
+        max_cost: Some(900_000),
+        pool_cap: flat_table.pool_cap,
+    };
+    let edit1_capped = candidates::costed_edit1(
+        "mof",
+        &alphabet,
+        &seen,
+        &capped_table.table,
+        capped_table.max_cost,
+    );
+    let mut filtered = search(&session, &bounds, 5);
+    filtered.ball_limited = true;
+    filtered.run_costed_fallback_edit2(
+        ("mof", &alphabet, &seen),
+        edit1_capped,
+        &capped_table,
+        0,
+        false,
+        two_cheapest,
+        &mut |_| false,
+    );
+    assert!(
+        !filtered.found.iter().any(|s| s.word == "fom"),
+        "max_cost must exclude fom: {:?}",
+        filtered.found
+    );
+
+    // When `max == 1`, stopping after structured d=2 leaves `more_after_full = true` because CostedTier2 follows.
+    let edit1_one = candidates::costed_edit1(
+        "mof",
+        &alphabet,
+        &seen,
+        &flat_table.table,
+        flat_table.max_cost,
+    );
+    let mut one_slot = search(&session, &bounds, 1);
+    one_slot.ball_limited = true;
+    one_slot.run_costed_fallback_edit2(
+        ("mof", &alphabet, &seen),
+        edit1_one,
+        &flat_table,
+        0,
+        false,
+        two_cheapest,
+        &mut |_| false,
+    );
+    assert_eq!(one_slot.found.len(), 1);
+    assert_eq!(one_slot.found[0].word, "fom");
+    assert!(
+        one_slot.more_after_full,
+        "stopping in structured d=2 with CostedTier2 remaining must mark incomplete"
+    );
+
+    // Non-metric table (`may_lower_edit1 = true`) with `ball_limited = true` still runs structured d=2 ahead of CostedTier2.
+    let cheap_indel = costing_of(serde_json::json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "indel-bl", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 0.1, "del": 0.1, "trans": 1.0}
+    }));
+    let edit1_nm = candidates::costed_edit1(
+        "mof",
+        &alphabet,
+        &seen,
+        &cheap_indel.table,
+        cheap_indel.max_cost,
+    );
+    let mut nm = search(&session, &bounds, 5);
+    nm.ball_limited = true;
+    nm.work = Some(10);
+    let nm_seen = nm.run_costed_fallback_edit2(
+        ("mof", &alphabet, &seen),
+        edit1_nm,
+        &cheap_indel,
+        0,
+        true,
+        200_000,
+        &mut |_| false,
+    );
+    assert!(
+        nm_seen.as_ref().is_some_and(|s| s.contains("fom")),
+        "non-metric ball_limited must run structured d=2: {nm_seen:?}"
+    );
+    assert!(
+        nm.found.iter().any(|s| s.word == "fom" && s.edits == 2),
+        "non-metric ball_limited must find fom: {:?}",
+        nm.found
+    );
+}

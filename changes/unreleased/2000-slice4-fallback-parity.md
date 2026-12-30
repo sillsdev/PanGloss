@@ -1,0 +1,1 @@
+- `suggest` fallback ladder parity: run `structured_d2` ahead of brute-force `CostedTier2` on costed `ball_limited` queries, and relax `maybe_run_root_ngram` to fill remaining slots while `found.len() < max` and filter costed candidates individually against `maxCost` (#2000)

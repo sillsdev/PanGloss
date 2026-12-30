@@ -913,3 +913,152 @@ fn hard_caps_mark_root_ngram_result_capped_and_incomplete() {
         "max_candidates truncation must mark capped: {gen_max:?}"
     );
 }
+
+#[test]
+fn maybe_run_root_ngram_fills_remaining_slots_when_below_max_and_skips_at_max() {
+    let session = open_too_costly(&["kitabu", "kixaba", "kixama", "kizavu"]);
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let scorer = crate::ranking::WeightedLinearScorer::new(std::sync::Arc::clone(
+        crate::suggest_weights::SuggestWeights::default_weights(),
+    ));
+    let signals = crate::ranking::SignalStore::empty();
+    let make_search = |max: usize| {
+        let mut s = Search::new(
+            &session,
+            0,
+            &bounds,
+            super::super::Screening {
+                stage: None,
+                state: ScreenState::TooCostly,
+                ball: true,
+                scorer: &scorer,
+                signals: &signals,
+            },
+            web_time::Instant::now(),
+            web_time::Duration::from_secs(5),
+            max,
+        );
+        s.requested_max_edits = 2;
+        s.max_edits = 1;
+        s.found.push(Suggestion {
+            word: "kitabu".to_string(),
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            changes: Vec::new(),
+            source: None,
+            cost_units: 1_000_000,
+            base_cost_units: 1_000_000,
+            penalty_units: 0,
+            search_index: 0,
+            from_grammar: true,
+        });
+        s
+    };
+    let seen = HashSet::from(["kixapu".to_string()]);
+
+    // When `found.len() == 1 < max == 3`, fallback fills remaining slots without duplicating held words.
+    let mut partial = make_search(3);
+    partial.maybe_run_root_ngram(("kixapu", None, &seen), 2, None);
+    assert!(
+        partial.verified > 0,
+        "fallback must run when found.len() < max"
+    );
+    assert_eq!(
+        partial.found.len(),
+        3,
+        "expected fallback to fill to max=3: {:?}",
+        partial.found
+    );
+    let words: Vec<&str> = partial.found.iter().map(|s| s.word.as_str()).collect();
+    let unique: HashSet<&str> = words.iter().copied().collect();
+    assert_eq!(words.len(), unique.len(), "no duplicates: {words:?}");
+    assert_eq!(words[0], "kitabu");
+    assert!(
+        partial.more_after_full,
+        "filling max with remaining candidates must set more_after_full"
+    );
+
+    // When `found.len() >= max`, fallback must bail out without verifying anything.
+    let mut full = make_search(1);
+    full.maybe_run_root_ngram(("kixapu", None, &seen), 2, None);
+    assert_eq!(
+        full.verified, 0,
+        "fallback must skip when found.len() >= max"
+    );
+    assert_eq!(full.found.len(), 1);
+}
+
+#[test]
+fn maybe_run_root_ngram_filters_costed_candidates_by_max_cost() {
+    let session = open_too_costly(&["kitabu", "kizavu", "samaki"]);
+    // For typed `kixapu`: `kitabu` costs 0.2 + 0.3 = 0.5, while `kizavu` costs 1.0 + 1.0 = 2.0.
+    let table = json!({
+        "schema": "pangloss.costTable",
+        "schemaVersion": 1,
+        "id": "rn-max-cost",
+        "version": "1",
+        "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0},
+        "sub": {"t": {"x": 0.2}, "b": {"p": 0.3}}
+    });
+
+    let mid = ask(
+        &session,
+        json!({"word": "kixapu", "maxEdits": 2, "costTable": table, "maxCost": 0.6}),
+    );
+    assert_eq!(mid["screen"], "tooCostly", "{mid}");
+    let mid_words = suggested_words(&mid);
+    assert!(mid_words.iter().any(|w| w == "kitabu"), "{mid}");
+    assert!(!mid_words.iter().any(|w| w == "kizavu"), "{mid}");
+
+    let low = ask(
+        &session,
+        json!({"word": "kixapu", "maxEdits": 2, "costTable": table, "maxCost": 0.4}),
+    );
+    assert_eq!(low["results"][0]["status"], "none", "{low}");
+    assert!(suggested_words(&low).is_empty(), "{low}");
+
+    let high = ask(
+        &session,
+        json!({"word": "kixapu", "maxEdits": 2, "costTable": table, "maxCost": 2.0}),
+    );
+    let high_words = suggested_words(&high);
+    assert!(high_words.iter().any(|w| w == "kitabu"), "{high}");
+    assert!(high_words.iter().any(|w| w == "kizavu"), "{high}");
+
+    // Over-budget candidates are filtered out before calling HermitCrab verify.
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let scorer = crate::ranking::WeightedLinearScorer::new(std::sync::Arc::clone(
+        crate::suggest_weights::SuggestWeights::default_weights(),
+    ));
+    let signals = crate::ranking::SignalStore::empty();
+    let cost_wire: crate::cost_table::CostTableWire = serde_json::from_value(table).unwrap();
+    let costing = Costing {
+        table: session.cost_table_of(0, &cost_wire).unwrap(),
+        max_cost: Some(400_000),
+        pool_cap: crate::candidates::MAX_COSTED_CANDIDATES,
+    };
+    let mut search = Search::new(
+        &session,
+        0,
+        &bounds,
+        super::super::Screening {
+            stage: None,
+            state: ScreenState::TooCostly,
+            ball: true,
+            scorer: &scorer,
+            signals: &signals,
+        },
+        web_time::Instant::now(),
+        web_time::Duration::from_secs(5),
+        5,
+    );
+    search.requested_max_edits = 2;
+    search.max_edits = 1;
+    let seen = HashSet::from(["kixapu".to_string()]);
+    search.maybe_run_root_ngram(("kixapu", None, &seen), 2, Some(&costing));
+    assert_eq!(search.verified, 0, "over-budget candidates must not verify");
+    assert!(search.found.is_empty());
+}

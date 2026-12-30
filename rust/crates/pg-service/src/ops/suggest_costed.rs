@@ -419,6 +419,75 @@ impl Search<'_> {
             return None;
         }
 
+        self.run_costed_fallback_edit2(
+            (word, alphabet, seen),
+            edit1,
+            costing,
+            base_made,
+            may_lower_edit1,
+            two_cheapest,
+            generation_cut,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn run_costed_fallback_edit2(
+        &mut self,
+        (word, alphabet, seen): (&str, &Alphabet, &HashSet<String>),
+        edit1: candidates::CostedEdit1,
+        costing: &Costing,
+        base_made: u64,
+        may_lower_edit1: bool,
+        two_cheapest: u64,
+        generation_cut: &mut dyn FnMut(u64) -> bool,
+    ) -> Option<HashSet<String>> {
+        if self.ball_limited && !may_lower_edit1 {
+            // Settle edit-1 and run structured d=2 before constructing CostedTier2 when the ball was limited.
+            let full = self.settle_edit1(&edit1.candidates, &HashMap::new(), true, Vec::new);
+            if (full && self.policy.stages_strictly_ordered)
+                || self.done_before(2, true)
+                || self.tier_confidence_stops_before_edit2()
+            {
+                return None;
+            }
+            let mut seen_d2 = seen.clone();
+            seen_d2.extend(edit1.one.keys().cloned());
+            if !self.run_structured_d2(word, alphabet, &mut seen_d2, Some(costing), true) {
+                return Some(seen_d2);
+            }
+            let tier2_base_made = self.made;
+            let (bounds, deadline, verified) = (self.bounds, self.deadline(), self.verified);
+            let mut stop = || {
+                bounds.is_cancelled()
+                    || deadline.is_some_and(|d| Instant::now() >= d)
+                    || generation_cut(verified)
+            };
+            let mut tier2 = candidates::CostedTier2::new(
+                alphabet,
+                &costing.table,
+                &seen_d2,
+                edit1.one,
+                edit1.parents,
+                costing.max_cost,
+                costing.pool_cap,
+                self.work,
+                &mut stop,
+            );
+            if tier2.peek_has_next() {
+                self.run_tier(tier2.by_ref(), false);
+            }
+            self.made = tier2_base_made + tier2.generated;
+            self.note_tier2(&tier2);
+            return Some(seen_d2);
+        }
+
+        let mut structured_seen = if self.ball_limited {
+            let mut s = seen.clone();
+            s.extend(edit1.one.keys().cloned());
+            Some(s)
+        } else {
+            None
+        };
         let (bounds, deadline, verified) = (self.bounds, self.deadline(), self.verified);
         let mut stop = || {
             bounds.is_cancelled()
@@ -473,8 +542,23 @@ impl Search<'_> {
         if (full && self.policy.stages_strictly_ordered)
             || self.done_before(2, true)
             || self.tier_confidence_stops_before_edit2()
-            || !tier2.peek_has_next()
         {
+            self.made = base_made + tier2.generated;
+            self.note_tier2(&tier2);
+            return None;
+        }
+        if let Some(seen_d2) = structured_seen.as_mut() {
+            let prev_made = self.made;
+            let went_on = self.run_structured_d2(word, alphabet, seen_d2, Some(costing), has_next);
+            let structured_made = self.made.saturating_sub(prev_made);
+            if went_on && has_next {
+                self.run_tier(tier2.by_ref().filter(|c| !seen_d2.contains(&c.word)), false);
+            }
+            self.made = base_made + structured_made + tier2.generated;
+            self.note_tier2(&tier2);
+            return structured_seen;
+        }
+        if !has_next {
             self.made = base_made + tier2.generated;
             self.note_tier2(&tier2);
             return None;
