@@ -257,6 +257,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--morpher-settings",
+                  "takes_value": true
+                },
+                {
                   "name": "--diagnostics-out",
                   "takes_value": true
                 }
