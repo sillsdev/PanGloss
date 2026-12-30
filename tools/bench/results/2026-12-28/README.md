@@ -1,6 +1,6 @@
 # Parsing only, night of 28 December 2026
 
-The data behind the tables in the main [README](../../../../README.md#performance): PanGloss v0.57.0 (released Linux binary) against the C# HermitCrab 3.9.8 and 3.8.1, with 8 processor cores for each.
+The data behind the tables in [`docs/benchmarks/README.md`](../../../../docs/benchmarks/README.md#current-results): PanGloss v0.57.0 (released Linux binary) against the C# HermitCrab 3.9.8 and 3.8.1, with 8 processor cores for each.
 
 - `headline.json` names the folder behind every cell; `headline-data.json` and `headline.md` are made from it by [`update-numbers.ps1`](../../update-numbers.ps1).
 - `stored-*`: C# from the stored baseline of 14 December 2026, PanGloss from this night. `fresh-*` and `public-*`: both from this night.

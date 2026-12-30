@@ -16,7 +16,7 @@ Index of PanGloss documentation, organized by reader. For machine-readable CLI a
 
 - [**CLI reference**](cli.md) — `parse`, `batch`, `generate`, `why-not`, `grammar-health`, `screen`, and `--describe`.
 - [**Word-level free translation**](word-translation.md) — offline English word translation from FieldWorks lexicons and feature catalogs (`--translate`, `MeaningNode`, `CatalogSourceId` checklist).
-- [**Grammar inputs**](grammar-inputs.md) — `.fwdata` direct import, `pg-snapshot` `.json`, and legacy HermitCrab `.xml` inputs.
+- [**Grammar inputs**](grammar-inputs.md) — `.fwdata` and `.fwbackup` direct import, `pg-snapshot` `.json`, and legacy HermitCrab `.xml` inputs.
 - [**Grammar diagnostics**](grammar-diagnostics.md) and [**reference**](grammar-diagnostics-reference.md) — `grammar-health`, stored-analysis comparison, and per-code notes in [`diagnostics/`](diagnostics/).
 - [**Grammar facts format**](grammar-facts-format.md) — `facts` SQLite database (`pangloss-grammar-facts` v10).
 - [**Optimize a grammar with stats**](optimize-grammar-with-stats.md) — identifying slow or dead rules from batch stats.

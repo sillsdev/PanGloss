@@ -9,19 +9,21 @@ Summary of the v0.58.0 6-grammar comparison between PanGloss and Hunspell (`spel
 | Coverage — Tamil | **96.9%** type / **98.9%** token | 61.9% type / 68.8% token | +35.0 points type coverage |
 | Coverage — Swahili | **99.0%** type / **99.7%** token | 89.8% type / 96.1% token | +9.2 points type coverage |
 | Coverage — Icelandic 3-stem compounds | **100%** | 25% | Generative compounding vs. fixed word list |
-| Suggestions — `rare_inflected_d1` Top-1 | **27% to 77%** | 0% | Swahili 73%, Icelandic 77%, Tamil 27%, Cebuano 38%; Hunspell lacks the inflected form |
-| False-accept rate (FAR) on impossible forms | **0.0%** | 0.51% to 2.10% | North Sámi caveat below |
+| Suggestions — `rare_inflected_d1` Top-1 | **27% to 77%** | 0% (`swh`/`tam`/`isl`) | Swahili 73%, Icelandic 77%, Tamil 27%, Cebuano 38%; `ceb` had no Hunspell row in `#1947` |
+| False-accept rate (FAR) on impossible forms | **0.0%** | 0.51% to 2.10% (`swh`/`tam`/`isl`) | North Sámi caveat below; `ceb` had no Hunspell row in `#1947` |
 
 The full 6-grammar matrix and per-metric breakdown are tracked in [issue #1947](https://github.com/sillsdev/PanGloss/issues/1947).
 
 ## Honest caveats
 
-- **Distance-2 latency:** Hunspell is currently faster on two-edit (`distance-2`) suggestions. Closing that latency and edit-2 gap is active work tracked in [issue #1947](https://github.com/sillsdev/PanGloss/issues/1947).
+- **Latency across `tier0`/`d1`/`d2`:** On v0.58.0, Hunspell was faster across `tier0`/`d1`/`d2` (26–118 ms vs. 589–2,009 ms, with PanGloss at `0.0%` `complete%`). Closing that latency gap is active work tracked in [issue #1947](https://github.com/sillsdev/PanGloss/issues/1947).
+- **Distance-2 (`d2`) recall:** On v0.58.0, Hunspell was higher on `d2` recall (18–35% vs. 0–3% on `swh`/`tam`/`tur`/`ceb`, and 17% on `isl`).
+- **Missing Hunspell row for Cebuano:** `ceb` had no Hunspell row in `#1947`, so the Hunspell `rare_inflected_d1` (0%) and FAR (0.51% to 2.10%) comparisons above come from `swh`, `tam`, and `isl`.
 - **North Sámi `tooCostly`:** On North Sámi, the screen left 2,500 of 4,080 impossible ("never") forms incomplete due to cost limits (`tooCostly`; see [`docs/formats/serve-protocol.md`](../formats/serve-protocol.md) for how `screen: "tooCostly"` caps edits at 1).
 
 ## Subsequent fixes on `main` (post-v0.58.0)
 
-Wave 1 and Wave 2 fixes from [#1947](https://github.com/sillsdev/PanGloss/issues/1947) have landed on `main` after v0.59.0 (not yet re-measured in the v0.58.0 table above):
+Selected Wave 1 and Wave 2 fixes (`#1942`–`#1945`) from [#1947](https://github.com/sillsdev/PanGloss/issues/1947) have landed on `main` after v0.59.0 (not yet re-measured in the v0.58.0 table above):
 
 - **Edit-2 lookup and candidate budget** ([`#1943`](https://github.com/sillsdev/PanGloss/issues/1943), [`#1945`](https://github.com/sillsdev/PanGloss/issues/1945)): direct `BallFilter` edit-2 lookup and candidate budget (commit `23b4fd8db`, PR [`#1957`](https://github.com/sillsdev/PanGloss/pull/1957)).
 - **Script and keyboard ranking** ([`#1942`](https://github.com/sillsdev/PanGloss/issues/1942), [`#1944`](https://github.com/sillsdev/PanGloss/issues/1944)): Indic virama edit unit and Icelandic CLDR + Latin QWERTY fallback (commit `68db596d8`, PR [`#1970`](https://github.com/sillsdev/PanGloss/pull/1970)).

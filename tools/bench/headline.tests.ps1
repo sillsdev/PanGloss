@@ -1,4 +1,4 @@
-﻿# Self-test of the published table (headline.ps1) and of update-numbers.ps1.
+# Self-test of the published table (headline.ps1) and of update-numbers.ps1.
 # Run: pwsh -NoProfile -File tools/bench/headline.tests.ps1
 . (Join-Path $PSScriptRoot '..\..\rust\tools\tests\_test-harness.ps1')
 . (Join-Path $PSScriptRoot 'headline.ps1')
