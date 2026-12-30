@@ -886,7 +886,7 @@ impl SuppliedLexiconRuntime {
             if crate::validate_shape(&self.grammar, &entry.stem).is_err() {
                 diagnostics.push("invalidShape".to_string());
             }
-            let mut rebound_any = false;
+            let mut pending_rebinds = Vec::new();
             let mut resolved_sigs = Vec::with_capacity(entry.signatures.len());
             for signature in &entry.signatures {
                 if self.catalog.resolved(signature).is_some() {
@@ -898,13 +898,12 @@ impl SuppliedLexiconRuntime {
                     .map(|old_sig| self.catalog.successor_candidates(old_sig))
                     .unwrap_or_default();
                 if let [successor] = candidates.as_slice() {
-                    rebound_stems.push(ReboundStem {
+                    pending_rebinds.push(ReboundStem {
                         id: entry.id.clone(),
                         old_signature: signature.clone(),
                         new_signature: successor.id.clone(),
                     });
                     resolved_sigs.push(successor.id.clone());
-                    rebound_any = true;
                 } else {
                     diagnostics.push(format!("missingSignature:{}", signature.as_str()));
                     unresolved_signatures.push(UnresolvedSignature {
@@ -914,11 +913,6 @@ impl SuppliedLexiconRuntime {
                     });
                     resolved_sigs.push(signature.clone());
                 }
-            }
-            if rebound_any {
-                resolved_sigs.sort();
-                resolved_sigs.dedup();
-                entry.signatures = resolved_sigs;
             }
             let promoted_official = entry.id.to_dotnet_guid_string().ok().and_then(|guid| {
                 self.grammar
@@ -931,13 +925,21 @@ impl SuppliedLexiconRuntime {
             if let (true, Some(official_entry_id), false) =
                 (diagnostics.is_empty(), promoted_official, is_override)
             {
+                // Leave original signatures and mappings intact so a superseded entry stays round-trippable without reporting a rebind.
                 entry.state = ValidationState::Superseded { official_entry_id };
                 superseded_entries.push(entry.id.clone());
                 for signature in &entry.signatures {
-                    let resolved = self.catalog.resolved(signature).expect("checked above");
-                    mappings.insert(signature.clone(), resolved.signature.clone());
+                    if let Some(resolved) = self.catalog.resolved(signature) {
+                        mappings.insert(signature.clone(), resolved.signature.clone());
+                    }
                 }
             } else if diagnostics.is_empty() {
+                if !pending_rebinds.is_empty() {
+                    resolved_sigs.sort();
+                    resolved_sigs.dedup();
+                    entry.signatures = resolved_sigs;
+                    rebound_stems.extend(pending_rebinds);
+                }
                 entry.state = ValidationState::Active;
                 let stem_form = crate::signature::nfc(&entry.stem);
                 let own_guid = entry.id.to_dotnet_guid_string().ok();

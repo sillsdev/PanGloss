@@ -1029,3 +1029,71 @@ fn report_vectors_are_sorted_deterministically_regardless_of_input_order() {
             < report_a.unresolved_signatures[0].candidates[1]
     );
 }
+
+#[test]
+fn inactive_and_superseded_entries_do_not_rebind_or_drop_signature_mappings() {
+    let pos = r#"<PartOfSpeech id="posN"><Name>Noun</Name></PartOfSpeech>"#;
+    let mpr = r#"<MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="ic1">Class 1</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeature id="ic2">Class 2</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeatureGroup features="ic1 ic2"><Name>inflClasses</Name></MorphologicalPhonologicalRuleFeatureGroup></MorphologicalPhonologicalRuleFeatures>"#;
+    let head = r#"<HeadFeatures><SymbolicFeature id="gen"><Name>Gender</Name><Symbols><Symbol id="m">masc</Symbol><Symbol id="f">fem</Symbol></Symbols></SymbolicFeature></HeadFeatures>"#;
+    let old_entries = r#"<LexicalEntry id="o1" partOfSpeech="posN" ruleFeatures="ic1"><Allomorphs><Allomorph id="ao1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry><LexicalEntry id="o2" partOfSpeech="posN" ruleFeatures="ic2"><Allomorphs><Allomorph id="ao2"><PhoneticShape>c</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#;
+    let promoted = EntryId::from_bytes([3; 16]);
+    let promoted_guid = promoted.to_dotnet_guid_string().unwrap();
+    let new_entries = format!(
+        r#"<LexicalEntry id="{promoted_guid}" partOfSpeech="posN" ruleFeatures="ic1"><Allomorphs><Allomorph id="ao1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs><AssignedHeadFeatures><FeatureValue feature="gen" symbolValues="m" /></AssignedHeadFeatures></LexicalEntry><LexicalEntry id="o2" partOfSpeech="posN" ruleFeatures="ic2"><Allomorphs><Allomorph id="ao2"><PhoneticShape>b</PhoneticShape></Allomorph></Allomorphs><AssignedHeadFeatures><FeatureValue feature="gen" symbolValues="m" /></AssignedHeadFeatures></LexicalEntry><LexicalEntry id="o3" partOfSpeech="posN" ruleFeatures="ic2"><Allomorphs><Allomorph id="ao3"><PhoneticShape>c</PhoneticShape></Allomorph></Allomorphs><AssignedHeadFeatures><FeatureValue feature="gen" symbolValues="f" /></AssignedHeadFeatures></LexicalEntry>"#
+    );
+
+    let old_rt = runtime(&grammar_xml(pos, mpr, head, old_entries, ""));
+    let ic1_old = old_rt
+        .catalog()
+        .signatures()
+        .iter()
+        .find(|s| s.mpr.iter().any(|m| m.id == "ic1"))
+        .unwrap()
+        .clone();
+    let ic2_old = old_rt
+        .catalog()
+        .signatures()
+        .iter()
+        .find(|s| s.mpr.iter().any(|m| m.id == "ic2"))
+        .unwrap()
+        .clone();
+
+    let mut partial = entry_with([1; 16], ic1_old.id.clone(), "b");
+    partial.signatures.push(ic2_old.id.clone());
+    let bad_shape = entry_with([2; 16], ic1_old.id.clone(), "z");
+    let superseded = entry_with([3; 16], ic1_old.id.clone(), "b");
+
+    let doc = LexiconDocument {
+        schema_version: LEXICON_SCHEMA_VERSION,
+        grammar_name: "RuntimeTest".into(),
+        source_grammar_fingerprint: old_rt.source_fingerprint().into(),
+        gloss_language: None,
+        signatures: vec![ic1_old.clone(), ic2_old.clone()],
+        entries: vec![partial, bad_shape, superseded],
+    };
+
+    let new_rt = runtime(&grammar_xml(pos, mpr, head, &new_entries, ""));
+    let report = new_rt.import_document(doc).unwrap();
+    assert!(report.rebound_stems.is_empty());
+    assert_eq!(
+        report.inactive_entries,
+        vec![EntryId::from_bytes([1; 16]), EntryId::from_bytes([2; 16])]
+    );
+    assert_eq!(report.superseded_entries, vec![promoted]);
+    assert_eq!(report.unresolved_signatures.len(), 1);
+    assert_eq!(report.unresolved_signatures[0].old_signature, ic2_old.id);
+
+    let exported = new_rt.export_document();
+    let mut expected_sigs = vec![ic1_old, ic2_old];
+    expected_sigs.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut actual_sigs = exported.signatures.clone();
+    actual_sigs.sort_by(|a, b| a.id.cmp(&b.id));
+    assert_eq!(actual_sigs, expected_sigs);
+
+    // Re-importing the exported document must succeed without missing_signature_mapping errors.
+    let reimport = new_rt.import_document(exported).unwrap();
+    assert!(!reimport.changed);
+    assert!(reimport.rebound_stems.is_empty());
+    assert_eq!(reimport.inactive_entries, report.inactive_entries);
+    assert_eq!(reimport.superseded_entries, report.superseded_entries);
+}
