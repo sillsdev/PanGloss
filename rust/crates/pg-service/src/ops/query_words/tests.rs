@@ -1275,4 +1275,41 @@ fn prepared_query_cache_hits_on_repeated_chunks_and_invalidates_on_query_grammar
     r0_again["language"] = json!("qaa");
     let _ = call_ok(&multi, r0_again);
     assert_eq!(counts(), (2, 1), "slot 0 hits after slot 1 ran");
+
+    // set_cache_profile clears PreparedQueryCache on every slot.
+    multi
+        .overlay
+        .set_cache_profile(crate::ResourceProfile::LowMemory);
+    assert!(multi.overlay.query_cache_of(0).lock().unwrap().is_none());
+    assert!(multi.overlay.query_cache_of(1).lock().unwrap().is_none());
+    let mut r0_after_clear = qw_req(morph_query("AV"), &["tak"]);
+    r0_after_clear["language"] = json!("qaa");
+    let _ = call_ok(&multi, r0_after_clear);
+    assert_eq!(counts(), (3, 1), "set_cache_profile clears prepared cache");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn prepared_query_cache_skips_retention_when_over_table_byte_cap() {
+    use crate::screen::{PREPARED_BUILDS, PREPARED_HITS, PREPARED_SKIPPED_CAP};
+
+    let session = session_of(homophone_grammar());
+    let (screen, _) = session
+        .screen_for_words(0, 1, &pg_cascade::Interrupt::never())
+        .expect("screen builds");
+    screen.set_query_table_bytes_for_test(1);
+    PREPARED_BUILDS.with(|c| c.set(0));
+    PREPARED_HITS.with(|c| c.set(0));
+    PREPARED_SKIPPED_CAP.with(|c| c.set(0));
+
+    let q_av = morph_query("AV");
+    let first = call_ok(&session, qw_req(q_av.clone(), &["kat"]));
+    assert_eq!(first["rows"][0]["answer"], "used", "{first}");
+    let second = call_ok(&session, qw_req(q_av, &["tak"]));
+    assert_eq!(second["rows"][0]["answer"], "not-used", "{second}");
+
+    assert_eq!(PREPARED_BUILDS.with(|c| c.get()), 2);
+    assert_eq!(PREPARED_HITS.with(|c| c.get()), 0);
+    assert_eq!(PREPARED_SKIPPED_CAP.with(|c| c.get()), 2);
+    assert!(session.overlay.query_cache_of(0).lock().unwrap().is_none());
 }

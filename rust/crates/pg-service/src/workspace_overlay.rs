@@ -275,6 +275,13 @@ impl WorkspaceOverlay {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .set_limits(profile.trace_details_cache_limits());
+        #[cfg(not(target_arch = "wasm32"))]
+        for slot in &self.slots {
+            *slot
+                .query_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        }
     }
 
     pub(crate) fn set_document_stats_limits(

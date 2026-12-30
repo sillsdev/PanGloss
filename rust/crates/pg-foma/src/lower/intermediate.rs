@@ -801,6 +801,35 @@ impl JointClosure {
         self.bundles.evidence.attested_rows
     }
 
+    /// Conservative heap byte estimate for cache retention caps.
+    pub fn estimated_bytes(&self) -> usize {
+        let rows = self
+            .bundles
+            .rows
+            .capacity()
+            .saturating_mul(std::mem::size_of::<(CharDefId, Vec<u64>)>())
+            .saturating_add(
+                self.bundles
+                    .rows
+                    .iter()
+                    .map(|(_, v)| v.capacity().saturating_mul(std::mem::size_of::<u64>()))
+                    .sum::<usize>(),
+            );
+        let interned = self
+            .bundles
+            .interned
+            .capacity()
+            .saturating_mul(std::mem::size_of::<(Vec<u64>, CharDefId)>().saturating_add(16));
+        let blocks = self
+            .bundles
+            .blocks
+            .capacity()
+            .saturating_mul(std::mem::size_of::<(String, BlockPlan)>().saturating_add(32));
+        self.bundles
+            .charge
+            .max(rows.saturating_add(interned).saturating_add(blocks))
+    }
+
     /// The tokens a `CharDef` or `Context` node matches across the closure; `None` for any other node.
     pub fn node_members(&self, g: &Grammar, node: &PatternNode) -> Option<Vec<CharDefId>> {
         self.bundles.node_members(g, node)
