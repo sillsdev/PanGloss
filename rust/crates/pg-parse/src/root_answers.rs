@@ -1,23 +1,16 @@
 //! One word's answers to "does any root match this shape?" for its last-analysed stratum, held until the word ends.
 
-use pg_fst::work::WorkBudget;
+use pg_fst::work::{MemoTable, OptionalGenCache, WorkBudget};
 use pg_grammar_model::model::StratumId;
 use pg_shape::Shape;
-use rustc_hash::FxHashMap;
-
-/// The table stops taking answers at this many bytes, counting each shape as if the table alone held it; a shape it does not hold is checked afresh.
-const LIMIT: usize = 4 * 1024 * 1024;
 
 /// The search steps all of one word's checks may spend between them; past it a check says yes without searching, the safe answer.
 pub(crate) const STEP_LIMIT: usize = 16 * 1024 * 1024;
 
-/// The answers one parse has had for one stratum, by full shape.
+/// The answers one parse has had for one stratum, by full shape, in a two-generation bounded cache.
 pub(crate) struct RootAnswers {
     stratum: StratumId,
-    table: FxHashMap<Shape, bool>,
-    bytes: usize,
-    /// The word's memory meter, which holds `bytes` as optional state.
-    memory: Option<WorkBudget>,
+    cache: OptionalGenCache<Shape, bool>,
     /// Search steps the checks of this word may still spend.
     steps_left: usize,
 }
@@ -26,9 +19,7 @@ impl RootAnswers {
     pub(crate) fn new(stratum: StratumId, memory: Option<WorkBudget>) -> Self {
         Self {
             stratum,
-            table: FxHashMap::default(),
-            bytes: 0,
-            memory,
+            cache: OptionalGenCache::with_budget(MemoTable::RootAnswers, memory),
             steps_left: STEP_LIMIT,
         }
     }
@@ -45,42 +36,30 @@ impl RootAnswers {
         if stratum != self.stratum {
             return None;
         }
-        self.table.get(shape).copied()
+        self.cache.get(shape).copied()
     }
 
     pub(crate) fn insert(&mut self, stratum: StratumId, shape: &Shape, has_root: bool) {
-        // Twice the entry allows for the table's spare buckets.
-        let entry_bytes = shape
-            .heap_bytes_upper_bound()
-            .saturating_add(2 * (std::mem::size_of::<(Shape, bool)>() + 1));
-        if stratum != self.stratum || self.bytes.saturating_add(entry_bytes) > LIMIT {
+        if stratum != self.stratum || self.cache.contains_key(shape) {
             return;
         }
-        if self.table.contains_key(shape) {
-            return;
-        }
-        // A refused charge leaves the table as it is and the shape to be searched again.
-        if let Some(memory) = &self.memory {
-            if !memory.try_charge_optional(entry_bytes) {
-                return;
-            }
-        }
-        self.table.insert(shape.clone(), has_root);
-        self.bytes += entry_bytes;
+        let entry_bytes = shape.heap_bytes();
+        self.cache.insert(shape.clone(), has_root, entry_bytes);
     }
 
-    /// The bytes the held answers are counted as; never above the limit.
     #[cfg(test)]
     pub(crate) fn bytes(&self) -> usize {
-        self.bytes
+        self.cache.bytes()
     }
-}
 
-impl Drop for RootAnswers {
-    fn drop(&mut self) {
-        if let Some(memory) = &self.memory {
-            memory.release_optional(self.bytes);
-        }
+    #[cfg(test)]
+    pub(crate) fn cap(&self) -> usize {
+        self.cache.cap()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rollovers(&self) -> usize {
+        self.cache.rollovers()
     }
 }
 
@@ -107,37 +86,53 @@ mod tests {
     }
 
     #[test]
-    fn the_table_stops_taking_answers_at_its_limit_and_keeps_those_it_has() {
-        let mut answers = RootAnswers::new(StratumId(0), None);
-        let mut held = 0;
-        for cd in 0..1_000_000 {
-            let before = answers.bytes();
+    fn the_table_rolls_over_at_its_limit_instead_of_freezing_and_flags_overflow() {
+        let budget = WorkBudget::new(usize::MAX).with_memo_cap(Some(8 * 1024));
+        let mut answers = RootAnswers::new(StratumId(0), Some(budget.clone()));
+        let mut first_rollover = None;
+        let mut last = 0u32;
+        for cd in 0u32..5_000 {
+            let before = answers.rollovers();
             answers.insert(StratumId(0), &shape(cd), cd % 2 == 0);
-            if answers.bytes() == before {
-                break;
+            assert!(answers.bytes() <= answers.cap());
+            if answers.rollovers() > before {
+                if first_rollover.is_none() {
+                    first_rollover = Some(cd);
+                } else {
+                    last = cd;
+                    break;
+                }
             }
-            held += 1;
         }
-        assert!(held > 200, "only {held} answers fitted");
-        assert!(answers.bytes() <= LIMIT);
-        assert_eq!(answers.get(StratumId(0), &shape(held)), None);
-        assert_eq!(answers.get(StratumId(0), &shape(0)), Some(true));
-        assert_eq!(answers.get(StratumId(0), &shape(1)), Some(false));
+        assert!(first_rollover.is_some(), "expected two-generation rollover");
+        assert!(budget.memo_capped());
+        assert!(budget.memo_overflow().has(MemoTable::RootAnswers));
+        // Second rollover evicted the earliest generation while keeping the newest answer.
+        assert_eq!(answers.get(StratumId(0), &shape(0)), None);
+        assert_eq!(
+            answers.get(StratumId(0), &shape(last)),
+            Some(last.is_multiple_of(2))
+        );
+        drop(answers);
+        assert_eq!(budget.optional_bytes(), 0);
     }
 
     #[test]
-    fn a_refused_memory_charge_stops_the_table_taking_answers() {
+    fn a_refused_memory_charge_leaves_the_search_running_and_flags_memo_capped() {
         let budget = WorkBudget::new(usize::MAX).with_word_cap(Some(1));
         let mut answers = RootAnswers::new(StratumId(0), Some(budget.clone()));
         answers.insert(StratumId(0), &shape(1), true);
         assert_eq!(answers.get(StratumId(0), &shape(1)), None);
         assert!(!budget.word_capped());
+        assert!(budget.memo_capped());
+        assert!(budget.memo_overflow().has(MemoTable::RootAnswers));
         let roomy = WorkBudget::new(usize::MAX).with_word_cap(Some(1 << 20));
         let mut answers = RootAnswers::new(StratumId(0), Some(roomy.clone()));
         answers.insert(StratumId(0), &shape(1), true);
         assert_eq!(answers.get(StratumId(0), &shape(1)), Some(true));
         assert!(roomy.word_headroom().is_some());
         drop(answers);
+        assert_eq!(roomy.optional_bytes(), 0);
         // The charge is returned: a fresh table can take the same bytes again.
         let mut again = RootAnswers::new(StratumId(0), Some(roomy));
         again.insert(StratumId(0), &shape(1), true);

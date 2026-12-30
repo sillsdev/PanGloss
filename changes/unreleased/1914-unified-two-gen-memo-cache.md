@@ -1,0 +1,3 @@
+- Shared two-generation bounded optional memo cache (`OptionalGenCache`) in `pg-fst::work::memo` with glibc-chunk table accounting, `WorkBudget::try_charge_optional` tracking, rollover telemetry (`MemoTable`, `MemoOverflow`), and `memo_cap_bytes` config (default 1 MiB per table).
+- `ParseOutcome` now exposes `memo_capped` and `memo_overflow` when any optional memo table rolls over or refuses a charge, without changing parse results.
+- Migrated `RootAnswers` (previously 4 MiB, un-evicted) and `RootSearchCache` (previously unbudgeted against `WorkBudget`) onto `OptionalGenCache`.

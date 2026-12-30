@@ -80,3 +80,35 @@ fn the_early_root_check_stops_at_the_words_deadline_and_keeps_nothing() {
     assert!(morpher.has_root(&word, None, &answers));
     assert_eq!(answers.borrow().get(StratumId(0), &word.shape), None);
 }
+
+#[test]
+fn root_answers_overflow_propagates_to_parse_outcome_memo_capped() {
+    let grammar = std::sync::Arc::new(
+        pg_grammar::load(include_str!("../parse/root_cache_test_grammar.xml")).unwrap(),
+    );
+    let morpher = crate::EngineConfig::cli()
+        .with_memo_cap_bytes(Some(128))
+        .build(grammar);
+    let budget = morpher.word_budget();
+    {
+        let _scope = budget.enter();
+        let answers = std::cell::RefCell::new(crate::root_answers::RootAnswers::new(
+            StratumId(0),
+            pg_fst::work::active_budget(),
+        ));
+        assert!(!morpher.has_root(&unrooted_word(), None, &answers));
+    }
+    assert!(budget.memo_capped());
+    assert!(budget
+        .memo_overflow()
+        .has(pg_fst::work::MemoTable::RootAnswers));
+    let (outcome, _) = morpher.parse_word_run(
+        "zudzit",
+        &crate::ParseOptions::default(),
+        &crate::ParseRun::default().budget(&budget),
+    );
+    assert!(outcome.memo_capped);
+    assert!(outcome
+        .memo_overflow
+        .has(pg_fst::work::MemoTable::RootAnswers));
+}

@@ -1130,6 +1130,8 @@ fn verdict_preserving_outcome(
         capped: outcome.capped,
         capture_capped: outcome.capture_capped,
         word_mem_capped: outcome.word_mem_capped,
+        memo_capped: outcome.memo_capped,
+        memo_overflow: outcome.memo_overflow,
         invalid_shape: outcome.invalid_shape,
         invalid_shape_position: outcome.invalid_shape_position,
         work_steps: outcome.work_steps,

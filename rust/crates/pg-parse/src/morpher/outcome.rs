@@ -61,6 +61,10 @@ pub struct ParseOutcome {
     pub capture_capped: bool,
     /// The per-word parser-state memory ceiling stopped the search.
     pub word_mem_capped: bool,
+    /// Whether any optional per-word memo table rolled over or had a charge refused; parse results are unchanged.
+    pub memo_capped: bool,
+    /// Which optional memo tables overflowed and the peak optional bytes charged during this parse.
+    pub memo_overflow: pg_fst::work::MemoOverflow,
     /// The surface word did not segment (C# `InvalidShapeException` → batch status `SKIPPED`).
     pub invalid_shape: bool,
     /// NFD character index where segmentation stopped; `None` unless `invalid_shape` is true.
@@ -130,6 +134,8 @@ pub(super) fn empty_outcome(invalid_shape: bool) -> ParseOutcome {
         capped: false,
         capture_capped: false,
         word_mem_capped: false,
+        memo_capped: false,
+        memo_overflow: pg_fst::work::MemoOverflow::default(),
         invalid_shape,
         invalid_shape_position: None,
         work_steps: 0,

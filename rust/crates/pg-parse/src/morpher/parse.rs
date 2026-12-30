@@ -33,6 +33,7 @@ impl Morpher {
             .with_timeout(self.word_timeout)
             .with_retained_cap(self.capture_cap)
             .with_word_cap(self.word_mem_cap)
+            .with_memo_cap(self.memo_cap_bytes)
     }
 
     /// The one full parse entry: `Self::parse_word_opts` plus the hooks in `run`, with the per-reading reports `opts` asks for (each parallel to `structured`); every trace call here must be guarded by `trace.is_tracing()`, since `NoopSink` panics otherwise.
@@ -110,6 +111,8 @@ impl Morpher {
                 outcome.capped = budget.capped();
                 outcome.capture_capped = budget.capture_capped();
                 outcome.word_mem_capped = budget.word_capped();
+                outcome.memo_capped = budget.memo_capped();
+                outcome.memo_overflow = budget.memo_overflow();
                 outcome.timed_out = budget.timed_out();
                 outcome.work_steps = budget.work_steps();
                 return (outcome, ReadingReports::default());
@@ -137,6 +140,8 @@ impl Morpher {
                     outcome.capped = budget.capped();
                     outcome.capture_capped = budget.capture_capped();
                     outcome.word_mem_capped = budget.word_capped();
+                    outcome.memo_capped = budget.memo_capped();
+                    outcome.memo_overflow = budget.memo_overflow();
                     outcome.timed_out = budget.timed_out();
                     outcome.work_steps = budget.work_steps();
                     return (outcome, ReadingReports::default());
@@ -146,7 +151,9 @@ impl Morpher {
         input.set_collect_partials(opts.partials != 0);
         input.set_track_spans(opts.morph_spans);
         input.set_track_rules(opts.rules_fired);
-        let search_cache = Mutex::new(crate::root_search_cache::RootSearchCache::new(n));
+        let search_cache = Mutex::new(crate::root_search_cache::RootSearchCache::new(
+            pg_fst::work::active_budget(),
+        ));
 
         // `input.trace` carries the handle through every clone, so gates below find their ancestor via `w.trace`.
         let root = if tree_tracing {
@@ -843,6 +850,8 @@ impl Morpher {
             capped: budget.capped() || budget.depth_capped(),
             capture_capped: budget.capture_capped(),
             word_mem_capped: budget.word_capped(),
+            memo_capped: budget.memo_capped(),
+            memo_overflow: budget.memo_overflow(),
             invalid_shape: false,
             invalid_shape_position: None,
             work_steps: budget.work_steps(),

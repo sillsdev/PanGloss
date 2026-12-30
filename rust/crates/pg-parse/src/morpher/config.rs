@@ -35,6 +35,7 @@ impl Morpher {
     fn configure_without_cache(mut self, config: &EngineConfig) -> Self {
         self.generation_cap = config.generation_cap;
         self.word_mem_cap = config.word_mem_cap;
+        self.memo_cap_bytes = config.memo_cap_bytes;
         self.word_timeout = config.word_timeout;
         self.capture_cap = config.capture_cap;
         if let Some(enforce) = config.always_enforce_final_templates {

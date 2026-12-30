@@ -16,51 +16,44 @@ pub(crate) fn test_last_hits() -> usize {
     TEST_LAST_HITS.with(std::cell::Cell::get)
 }
 
+use pg_fst::work::{chunk, Equivalent, MemoTable, OptionalGenCache, WorkBudget};
 use pg_grammar_model::model::{AllomorphId, LexEntryId, StratumId};
 use pg_shape::Shape;
-use rustc_hash::FxHashMap;
 
-const LIMIT: usize = 1024 * 1024;
-const SLOTS: usize = 128;
 type ResultPair = (AllomorphId, LexEntryId);
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct CacheKey(StratumId, Shape);
+
+#[derive(Hash)]
+struct LookupKey<'a>(StratumId, &'a Shape);
+
+impl Equivalent<CacheKey> for LookupKey<'_> {
+    fn equivalent(&self, key: &CacheKey) -> bool {
+        self.0 == key.0 && self.1 == &key.1
+    }
+}
 
 struct Entry {
     results: Box<[ResultPair]>,
     charge: usize,
-    bytes: usize,
 }
 
-type Table = FxHashMap<Shape, Entry>;
-
 pub(crate) struct RootSearchCache {
-    tables: Vec<Option<Table>>,
-    bytes: usize,
-    peak: usize,
+    cache: OptionalGenCache<CacheKey, Entry>,
     hits: usize,
 }
 
 impl RootSearchCache {
-    pub(crate) fn new(strata: usize) -> Self {
-        let tables: Vec<Option<Table>> = (0..strata.min(usize::from(u8::MAX) + 1))
-            .map(|_| None)
-            .collect();
-        let bytes = tables.capacity() * std::mem::size_of::<Option<Table>>() * 2
-            + std::mem::size_of::<Self>()
-            + 4096;
+    pub(crate) fn new(memory: Option<WorkBudget>) -> Self {
         Self {
-            tables,
-            bytes,
-            peak: bytes,
+            cache: OptionalGenCache::with_budget(MemoTable::RootSearchCache, memory),
             hits: 0,
         }
     }
 
     pub(crate) fn get(&mut self, stratum: StratumId, shape: &Shape) -> Option<Vec<ResultPair>> {
-        let entry = self
-            .tables
-            .get_mut(stratum.0 as usize)?
-            .as_mut()?
-            .get_mut(shape)?;
+        let entry = self.cache.get(&LookupKey(stratum, shape))?;
         for _ in 0..entry.charge {
             if !pg_fst::work::consume() {
                 return Some(Vec::new());
@@ -86,55 +79,19 @@ impl RootSearchCache {
         if search_work <= charge || pg_fst::work::stopped() || pg_fst::work::suspended() {
             return;
         }
-        let entry_bytes = shape.heap_bytes_upper_bound().saturating_add(
+        let entry_bytes = shape.heap_bytes().saturating_add(chunk(
             results
                 .len()
-                .saturating_mul(std::mem::size_of::<ResultPair>())
-                .saturating_mul(2)
-                .saturating_add(4096),
-        );
-        let idx = stratum.0 as usize;
-        if self.tables[idx].is_none() {
-            // Allow for bucket rounding, control bytes and allocator overhead.
-            let table_bytes =
-                SLOTS * 4 * (pg_shape::INLINE_COLUMNS_BYTES + std::mem::size_of::<Entry>() + 1)
-                    + 4096;
-            if self
-                .bytes
-                .saturating_add(table_bytes)
-                .saturating_add(entry_bytes)
-                > LIMIT
-            {
-                return;
-            }
-            self.tables[idx] = Some(Table::with_capacity_and_hasher(SLOTS, Default::default()));
-            self.bytes += table_bytes;
-        }
-        let full = self.tables[idx].as_ref().unwrap().len() == SLOTS;
-        if full || self.bytes.saturating_add(entry_bytes) > LIMIT {
-            // Clearing frees only this stratum's entries; if that leaves no room they stay.
-            let held: usize = self.tables[idx]
-                .as_ref()
-                .unwrap()
-                .values()
-                .map(|entry| entry.bytes)
-                .sum();
-            if self.bytes - held + entry_bytes > LIMIT {
-                return;
-            }
-            self.tables[idx].as_mut().unwrap().clear();
-            self.bytes -= held;
-        }
-        self.tables[idx].as_mut().unwrap().insert(
-            shape.clone(),
+                .saturating_mul(std::mem::size_of::<ResultPair>()),
+        ));
+        self.cache.insert(
+            CacheKey(stratum, shape.clone()),
             Entry {
                 results: results.into(),
                 charge,
-                bytes: entry_bytes,
             },
+            entry_bytes,
         );
-        self.bytes += entry_bytes;
-        self.peak = self.peak.max(self.bytes);
     }
 
     pub(crate) fn finish(&self) {
@@ -156,49 +113,55 @@ mod tests {
 
     #[test]
     fn hits_preserve_order_and_are_charged_per_word() {
-        let mut cache = RootSearchCache::new(2);
+        let mut cache = RootSearchCache::new(None);
         let s = shape(5);
         let raw = vec![
             (AllomorphId(7), LexEntryId(8)),
             (AllomorphId(1), LexEntryId(3)),
         ];
-        let budget = pg_fst::work::WorkBudget::new(100);
+        let budget = WorkBudget::new(100);
         let _scope = budget.enter();
         cache.insert(StratumId(0), &s, &raw, 50);
         assert!(cache.get(StratumId(1), &s).is_none());
         assert_eq!(cache.get(StratumId(0), &s), Some(raw));
         assert!(budget.used() > 0);
-        assert!(RootSearchCache::new(2).get(StratumId(0), &s).is_none());
+        assert!(RootSearchCache::new(None).get(StratumId(0), &s).is_none());
     }
 
     #[test]
-    fn evicts_and_rejects_oversized_entries_within_cap() {
-        let mut cache = RootSearchCache::new(1);
-        for i in 0..1000 {
+    fn rolls_over_and_rejects_oversized_entries_within_cap() {
+        let budget = WorkBudget::new(usize::MAX).with_memo_cap(Some(8 * 1024));
+        let mut cache = RootSearchCache::new(Some(budget.clone()));
+        for i in 0..2000 {
             cache.insert(
                 StratumId(0),
                 &shape(i),
                 &[(AllomorphId(i), LexEntryId(i))],
                 100,
             );
-            assert!(cache.bytes <= LIMIT);
-            assert!(cache.peak <= LIMIT);
+            assert!(cache.cache.bytes() <= 8 * 1024);
+            assert_eq!(budget.optional_bytes(), cache.cache.bytes());
         }
+        assert!(budget.memo_capped());
+        assert!(budget.memo_overflow().has(MemoTable::RootSearchCache));
         assert!(cache.get(StratumId(0), &shape(0)).is_none());
         assert_eq!(
-            cache.get(StratumId(0), &shape(999)),
-            Some(vec![(AllomorphId(999), LexEntryId(999))])
+            cache.get(StratumId(0), &shape(1999)),
+            Some(vec![(AllomorphId(1999), LexEntryId(1999))])
         );
-        let huge = vec![(AllomorphId(0), LexEntryId(0)); LIMIT];
-        cache.insert(StratumId(0), &shape(1001), &huge, usize::MAX);
-        assert!(cache.get(StratumId(0), &shape(1001)).is_none());
-        assert!(cache.peak <= LIMIT);
+        let huge = vec![(AllomorphId(0), LexEntryId(0)); 1024 * 1024];
+        cache.insert(StratumId(0), &shape(2001), &huge, usize::MAX);
+        assert!(cache.get(StratumId(0), &shape(2001)).is_none());
+        assert!(cache.cache.bytes() <= 8 * 1024);
+        assert!(budget.optional_peak() <= 8 * 1024);
+        drop(cache);
+        assert_eq!(budget.optional_bytes(), 0);
     }
 
     #[test]
     fn stopped_search_is_not_cached() {
-        let mut cache = RootSearchCache::new(1);
-        let budget = pg_fst::work::WorkBudget::new(1);
+        let mut cache = RootSearchCache::new(None);
+        let budget = WorkBudget::new(1);
         let _scope = budget.enter();
         assert!(pg_fst::work::consume());
         cache.insert(StratumId(0), &shape(1), &[], 100);
@@ -206,32 +169,54 @@ mod tests {
     }
 
     #[test]
-    fn oversized_stratum_count_cannot_exceed_the_cache_cap() {
-        let cache = RootSearchCache::new(usize::MAX);
-        assert_eq!(cache.tables.len(), 256);
-        assert!(cache.peak <= LIMIT);
+    fn high_stratum_id_fits_within_the_shared_cache_cap() {
+        let budget = WorkBudget::new(usize::MAX);
+        let mut cache = RootSearchCache::new(Some(budget.clone()));
+        let s = shape(3);
+        let raw = vec![(AllomorphId(1), LexEntryId(2))];
+        cache.insert(StratumId(u8::MAX), &s, &raw, 100);
+        assert_eq!(cache.get(StratumId(u8::MAX), &s), Some(raw));
+        assert!(cache.cache.bytes() <= pg_fst::work::DEFAULT_MEMO_CAP_BYTES);
+        drop(cache);
+        assert_eq!(budget.optional_bytes(), 0);
     }
 
     #[test]
     fn an_entry_that_cannot_fit_leaves_the_held_entries() {
-        let mut cache = RootSearchCache::new(2);
+        let mut cache = RootSearchCache::new(None);
         cache.insert(
             StratumId(0),
             &shape(1),
             &[(AllomorphId(1), LexEntryId(1))],
             100,
         );
-        // Larger than the whole cap even with this stratum's table empty.
-        let huge = vec![(AllomorphId(0), LexEntryId(0)); LIMIT];
+        // Larger than one generation even when empty.
+        let huge = vec![(AllomorphId(0), LexEntryId(0)); pg_fst::work::DEFAULT_MEMO_CAP_BYTES];
         cache.insert(StratumId(0), &shape(2), &huge, usize::MAX);
         assert!(cache.get(StratumId(0), &shape(1)).is_some());
-        // Another stratum holds most of the cap; clearing this stratum's table cannot make room.
-        let big = vec![(AllomorphId(0), LexEntryId(0)); LIMIT / 30];
-        cache.insert(StratumId(1), &shape(3), &big, usize::MAX);
-        assert!(cache.get(StratumId(1), &shape(3)).is_some());
-        cache.insert(StratumId(0), &shape(4), &big, usize::MAX);
-        assert!(cache.get(StratumId(0), &shape(4)).is_none());
-        assert!(cache.get(StratumId(0), &shape(1)).is_some());
-        assert!(cache.bytes <= LIMIT);
+        assert!(cache.get(StratumId(0), &shape(2)).is_none());
+        assert!(cache.cache.bytes() <= pg_fst::work::DEFAULT_MEMO_CAP_BYTES);
+    }
+
+    #[test]
+    fn parse_outcome_surfaces_memo_capped_under_tight_memo_cap() {
+        let grammar = std::sync::Arc::new(
+            pg_grammar::load(include_str!("morpher/parse/root_cache_test_grammar.xml")).unwrap(),
+        );
+        let base = crate::EngineConfig::cli()
+            .with_memo_cap_bytes(Some(pg_fst::work::DEFAULT_MEMO_CAP_BYTES))
+            .build(grammar.clone());
+        let tight = crate::EngineConfig::cli()
+            .with_memo_cap_bytes(Some(128))
+            .build(grammar);
+        let wide_out = base.parse_word("zudzit");
+        let tight_out = tight.parse_word("zudzit");
+        assert!(!wide_out.memo_capped);
+        assert!(tight_out.memo_capped);
+        assert!(tight_out.memo_overflow.has(MemoTable::RootSearchCache));
+        assert_eq!(
+            crate::result_multiset(&tight_out.analyses),
+            crate::result_multiset(&wide_out.analyses)
+        );
     }
 }

@@ -493,6 +493,27 @@ impl WordBudget {
         self
     }
 
+    /// Per-table byte ceiling for optional two-generation memo caches.
+    pub fn with_memo_cap(mut self, cap: Option<usize>) -> Self {
+        self.work = self.work.with_memo_cap(cap);
+        self
+    }
+
+    /// The configured per-table byte ceiling for optional memo caches.
+    pub fn memo_cap(&self) -> Option<usize> {
+        self.work.memo_cap()
+    }
+
+    /// Overflow telemetry across optional memo tables for this word.
+    pub fn memo_overflow(&self) -> pg_fst::work::MemoOverflow {
+        self.work.memo_overflow()
+    }
+
+    /// Whether any optional memo table rolled over or refused a charge for this word.
+    pub fn memo_capped(&self) -> bool {
+        self.work.memo_capped()
+    }
+
     /// Whether the parser-state ceiling stopped this word.
     pub fn word_capped(&self) -> bool {
         self.work.word_capped()

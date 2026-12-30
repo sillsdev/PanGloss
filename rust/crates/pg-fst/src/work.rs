@@ -7,7 +7,12 @@ use std::sync::Arc;
 use web_time::{Duration, Instant};
 
 pub mod external_cancel;
+pub mod memo;
 pub use external_cancel::{external_cancel_tripped, with_external_cancel};
+pub use memo::{
+    buckets_of, chunk, grown_buckets, table_bytes, Equivalent, MemoOverflow, MemoTable,
+    OptionalGenCache, DEFAULT_MEMO_CAP_BYTES,
+};
 
 /// Shared cap state; clones spend the same allowance and observe the same stop reason.
 #[derive(Clone)]
@@ -33,6 +38,12 @@ struct State {
     word_capped: Cell<bool>,
     /// Bytes optional state holds that the search's own charges may overrun.
     word_optional: Cell<usize>,
+    /// Peak bytes held by optional state during this budget's lifetime.
+    word_optional_peak: Cell<usize>,
+    /// Per-table byte cap for optional two-generation memo caches (`None` = use default 1 MiB).
+    memo_cap: Cell<Option<usize>>,
+    /// Bitmask of optional memo tables that rolled over or refused a charge.
+    memo_overflow_tables: Cell<u8>,
     /// Units a reservation adds to `used`: one, or zero while work is suspended.
     step: Cell<usize>,
     /// Reservations made while work was suspended: they spend nothing, and they poll the deadline and cancel flag on this count, which keeps moving where `used` does not.
@@ -96,6 +107,9 @@ impl WorkBudget {
             word_retained: Cell::new(0),
             word_capped: Cell::new(false),
             word_optional: Cell::new(0),
+            word_optional_peak: Cell::new(0),
+            memo_cap: Cell::new(Some(DEFAULT_MEMO_CAP_BYTES)),
+            memo_overflow_tables: Cell::new(0),
             step: Cell::new(1),
             suspended_units: Cell::new(0),
             counting: Cell::new(false),
@@ -146,8 +160,53 @@ impl WorkBudget {
         if self.0.word_capped.get() || self.0.word_cap.get().is_some_and(|cap| total > cap) {
             return false;
         }
-        self.0.word_optional.set(self.0.word_optional.get() + bytes);
+        let next_optional = self.0.word_optional.get().saturating_add(bytes);
+        self.0.word_optional.set(next_optional);
+        if next_optional > self.0.word_optional_peak.get() {
+            self.0.word_optional_peak.set(next_optional);
+        }
         true
+    }
+
+    /// Set the per-table byte cap for optional two-generation memo caches.
+    pub fn with_memo_cap(self, cap: Option<usize>) -> Self {
+        self.0.memo_cap.set(cap);
+        self
+    }
+
+    /// The configured per-table byte cap for optional memo caches, if set.
+    pub fn memo_cap(&self) -> Option<usize> {
+        self.0.memo_cap.get()
+    }
+
+    /// Records that `table` rolled over or had an optional charge refused.
+    pub fn record_memo_overflow(&self, table: MemoTable) {
+        self.0
+            .memo_overflow_tables
+            .set(self.0.memo_overflow_tables.get() | table.bit());
+    }
+
+    /// Overflow telemetry across all optional memo tables on this budget.
+    pub fn memo_overflow(&self) -> MemoOverflow {
+        MemoOverflow {
+            tables: self.0.memo_overflow_tables.get(),
+            peak_optional_bytes: self.0.word_optional_peak.get(),
+        }
+    }
+
+    /// Whether any optional memo table rolled over or had a charge refused.
+    pub fn memo_capped(&self) -> bool {
+        self.0.memo_overflow_tables.get() != 0
+    }
+
+    /// Optional bytes currently charged on this budget.
+    pub fn optional_bytes(&self) -> usize {
+        self.0.word_optional.get()
+    }
+
+    /// Peak optional bytes charged on this budget.
+    pub fn optional_peak(&self) -> usize {
+        self.0.word_optional_peak.get()
     }
 
     /// Return bytes reserved with `try_charge_optional`.
@@ -159,6 +218,23 @@ impl WorkBudget {
                 .checked_sub(bytes)
                 .expect("optional memory released more bytes than were reserved"),
         );
+    }
+
+    /// Whether `bytes` fits within `word_cap` after releasing up to `reclaimable` optional bytes.
+    pub(crate) fn can_charge_optional(&self, bytes: usize, reclaimable: usize) -> bool {
+        if self.0.word_capped.get() {
+            return false;
+        }
+        let Some(cap) = self.0.word_cap.get() else {
+            return true;
+        };
+        let held = self.0.word_optional.get().saturating_sub(reclaimable);
+        self.0
+            .word_retained
+            .get()
+            .saturating_add(held)
+            .saturating_add(bytes)
+            <= cap
     }
 
     /// Ceiling bytes the search's own retained state leaves free (`None` when unmetered).

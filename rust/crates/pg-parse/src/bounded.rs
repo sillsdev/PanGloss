@@ -26,6 +26,7 @@ impl Morpher {
             .with_timeout(bounds.timeout.or(self.word_timeout))
             .with_retained_cap(self.capture_cap)
             .with_word_cap(bounds.word_mem_cap.or(self.word_mem_cap))
+            .with_memo_cap(self.memo_cap_bytes)
             .with_cancel(bounds.cancel.clone())
     }
 }
