@@ -1,6 +1,6 @@
 <#
   .DESCRIPTION
-  Covers: rust/tools/wasm-size-budget.js (#1420), the 2% write margin, the 0.5% minimum-headroom ratchet and the snapshot-compiler guard (#1905).
+  Covers: rust/tools/wasm-size-budget.js (#1420), the 20% write margin, the 0.5% minimum-headroom ratchet and the snapshot-compiler guard (#1905).
 #>
 . "$PSScriptRoot\_test-harness.ps1"
 
@@ -85,14 +85,14 @@ Test-Case 'guard passes a named build without the compiler and fails one with it
     }
 }
 
-Test-Case 'write stores measured sizes and sets brotliBytes to ceil(brotli * 1.02)' {
+Test-Case 'write stores measured sizes and sets brotliBytes to ceil(brotli * 1.20)' {
     $fx = New-DummyWasm
     $r = Invoke-Budget -Mode 'write' -WasmPath $fx.Wasm -BudgetPath $fx.Budget
     Assert-Equal 0 $r.Exit $r.All
     $b = Get-Content -LiteralPath $fx.Budget -Raw | ConvertFrom-Json
     Assert-Equal 4096 $b.measuredRawBytes
     Assert-True ($b.measuredBrotliBytes -gt 1000) "expected realistic brotli size, got $($b.measuredBrotliBytes)"
-    $expectedBudget = [int][math]::Ceiling($b.measuredBrotliBytes * 1.02)
+    $expectedBudget = [int][math]::Ceiling($b.measuredBrotliBytes * 1.20)
     Assert-Equal $expectedBudget $b.brotliBytes
 }
 
