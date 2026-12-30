@@ -1,10 +1,9 @@
 //! CLI wrapper for `pangloss speller-bench`, delegating execution to `pg_cli::speller_bench`.
 
 use pg_cli::speller_bench::{
-    run_speller_bench, CorpusMeta, SpellerBenchConfig, DEFAULT_MAX_CANDIDATES, DEFAULT_MAX_EDITS,
-    DEFAULT_SAMPLE_SIZE, DEFAULT_SEED, DEFAULT_SUGGEST_BUDGET_MS, DEFAULT_TOP_K,
+    run_speller_bench, CorpusMeta, SpellerBenchConfig, SpellerBenchError, DEFAULT_MAX_CANDIDATES,
+    DEFAULT_MAX_EDITS, DEFAULT_SAMPLE_SIZE, DEFAULT_SEED, DEFAULT_SUGGEST_BUDGET_MS, DEFAULT_TOP_K,
 };
-use pg_service::ops::suggest::{MAX_CANDIDATES, MAX_EDITS, MAX_SUGGESTIONS, MAX_TIMEOUT_MS};
 
 use crate::surface::FlagSpec;
 
@@ -113,25 +112,12 @@ fn default_corpus_meta(corpus_path: &str) -> (String, String) {
     (id, name)
 }
 
-fn parse_bounded_u64(
-    flag: &str,
-    value: Option<&str>,
-    default: u64,
-    min: u64,
-    max: u64,
-) -> Result<u64, String> {
+fn parse_u64_flag(flag: &str, value: Option<&str>, default: u64) -> Result<u64, String> {
     let Some(raw) = value else {
         return Ok(default);
     };
-    let parsed = raw
-        .parse::<u64>()
-        .map_err(|_| crate::cli_error::usage(format!("{flag} expects an integer, got `{raw}`")))?;
-    if parsed < min || parsed > max {
-        return Err(crate::cli_error::usage(format!(
-            "{flag} must be between {min} and {max}, got {parsed}"
-        )));
-    }
-    Ok(parsed)
+    raw.parse::<u64>()
+        .map_err(|_| crate::cli_error::usage(format!("{flag} expects an integer, got `{raw}`")))
 }
 
 fn parse_args(args: &[String]) -> Result<(SpellerBenchConfig, Option<String>), String> {
@@ -145,51 +131,32 @@ fn parse_args(args: &[String]) -> Result<(SpellerBenchConfig, Option<String>), S
         .ok_or_else(|| crate::cli_args::usage("--corpus is required"))?
         .to_string();
     let lang = parsed.value("--lang").unwrap_or("und").to_string();
-    let seed = parse_bounded_u64("--seed", parsed.value("--seed"), DEFAULT_SEED, 0, u64::MAX)?;
-    let max_candidates = parse_bounded_u64(
+    let seed = parse_u64_flag("--seed", parsed.value("--seed"), DEFAULT_SEED)?;
+    let max_candidates = parse_u64_flag(
         "--max-candidates",
         parsed.value("--max-candidates"),
         DEFAULT_MAX_CANDIDATES,
-        1,
-        MAX_CANDIDATES,
     )?;
-    let sample_size = parse_bounded_u64(
+    let sample_size = parse_u64_flag(
         "--sample-size",
         parsed.value("--sample-size"),
         DEFAULT_SAMPLE_SIZE as u64,
-        1,
-        100_000,
     )? as usize;
-    let suggest_budget_ms = parse_bounded_u64(
+    let suggest_budget_ms = parse_u64_flag(
         "--suggest-budget-ms",
         parsed.value("--suggest-budget-ms"),
         DEFAULT_SUGGEST_BUDGET_MS,
-        0,
-        MAX_TIMEOUT_MS,
     )?;
-    let max_edits = parse_bounded_u64(
+    let max_edits = parse_u64_flag(
         "--max-edits",
         parsed.value("--max-edits"),
         DEFAULT_MAX_EDITS,
-        0,
-        MAX_EDITS,
     )?;
-    let top_k = parse_bounded_u64(
-        "--top-k",
-        parsed.value("--top-k"),
-        DEFAULT_TOP_K as u64,
-        1,
-        MAX_SUGGESTIONS,
-    )? as usize;
+    let top_k = parse_u64_flag("--top-k", parsed.value("--top-k"), DEFAULT_TOP_K as u64)? as usize;
     let relation = parsed
         .value("--corpus-relation")
         .unwrap_or("consulted")
         .to_string();
-    if !matches!(relation.as_str(), "independent" | "built" | "consulted") {
-        return Err(crate::cli_error::usage(format!(
-            "--corpus-relation must be independent, built, or consulted, got `{relation}`"
-        )));
-    }
     let (default_id, default_name) = default_corpus_meta(&corpus_path);
     let config = SpellerBenchConfig {
         grammar_path,
@@ -221,10 +188,20 @@ fn parse_args(args: &[String]) -> Result<(SpellerBenchConfig, Option<String>), S
     Ok((config, parsed.value("--output").map(str::to_owned)))
 }
 
+fn map_bench_error(err: SpellerBenchError) -> String {
+    match err {
+        SpellerBenchError::BadRequest(msg) => crate::cli_error::bad_request(msg),
+        SpellerBenchError::GrammarLoadFailed(msg) => crate::cli_error::grammar_load_failed(msg),
+        SpellerBenchError::Internal(msg) => {
+            crate::cli_error::typed(crate::cli_error::INTERNAL, msg)
+        }
+    }
+}
+
 /// CLI entrypoint for `pangloss speller-bench`.
 pub(crate) fn run_speller_bench_cli(args: &[String]) -> Result<(), String> {
     let (config, output_path) = parse_args(args)?;
-    let report = run_speller_bench(&config)?;
+    let report = run_speller_bench(&config).map_err(map_bench_error)?;
     let json =
         serde_json::to_string_pretty(&report).map_err(|e| format!("serialize report: {e}"))?;
     match &output_path {

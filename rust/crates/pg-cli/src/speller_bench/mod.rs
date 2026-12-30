@@ -16,7 +16,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use pg_service::cost_table::CostTableWire;
 use pg_service::ops::check::{CheckItem, CheckRequest};
 use pg_service::ops::keyboard::{answer as keyboard_answer, KeyboardCostTableRequest};
-use pg_service::ops::suggest::{SuggestRequest, MAX_EDITS, MAX_WORD_CHARS};
+use pg_service::ops::suggest::{
+    SuggestRequest, MAX_CANDIDATES, MAX_EDITS, MAX_SUGGESTIONS, MAX_TIMEOUT_MS, MAX_WORD_CHARS,
+};
 use pg_service::{
     AnswerBody, CallCtx, CancelToken, GrammarInput, GrammarSource, LoadReport, Op, Request,
     Response, Session, Status,
@@ -29,7 +31,7 @@ pub use dictionary::IncumbentMeta;
 pub use fuzz::FuzzReport;
 
 /// Schema discriminator emitted in `schema`.
-pub const SCHEMA: &str = "pangloss.spellerBench/1";
+pub const SCHEMA: &str = "pangloss.spellerBench";
 /// Integer schema version emitted in `schemaVersion`.
 pub const SCHEMA_VERSION: u32 = 1;
 /// Default PRNG seed for deterministic typo generation.
@@ -44,6 +46,59 @@ pub const DEFAULT_TOP_K: usize = 5;
 pub const DEFAULT_MAX_EDITS: u64 = MAX_EDITS;
 /// Default wall-clock budget per `suggest` call; `0` disables the deadline so candidate caps govern.
 pub const DEFAULT_SUGGEST_BUDGET_MS: u64 = 0;
+
+/// Typed error returned by [`run_speller_bench`] so CLI callers map exact exit/error codes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpellerBenchError {
+    BadRequest(String),
+    GrammarLoadFailed(String),
+    Internal(String),
+}
+
+impl std::fmt::Display for SpellerBenchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BadRequest(msg) | Self::GrammarLoadFailed(msg) | Self::Internal(msg) => {
+                f.write_str(msg)
+            }
+        }
+    }
+}
+
+impl std::error::Error for SpellerBenchError {}
+
+/// Validates `SpellerBenchConfig` bounds identically for library and CLI callers.
+pub fn validate_config(config: &SpellerBenchConfig) -> Result<(), SpellerBenchError> {
+    let check = |name: &str, value: u64, min: u64, max: u64| {
+        if value < min || value > max {
+            Err(SpellerBenchError::BadRequest(format!(
+                "{name} must be between {min} and {max}, got {value}"
+            )))
+        } else {
+            Ok(())
+        }
+    };
+    check("maxCandidates", config.max_candidates, 1, MAX_CANDIDATES)?;
+    check("sampleSize", config.sample_size as u64, 1, 100_000)?;
+    check(
+        "suggestBudgetMs",
+        config.suggest_budget_ms,
+        0,
+        MAX_TIMEOUT_MS,
+    )?;
+    check("maxEdits", config.max_edits, 0, MAX_EDITS)?;
+    check("topK", config.top_k as u64, 1, MAX_SUGGESTIONS)?;
+    if !matches!(
+        config.corpus.relation.as_str(),
+        "independent" | "built" | "consulted"
+    ) {
+        return Err(SpellerBenchError::BadRequest(format!(
+            "corpus.relation must be independent, built, or consulted, got `{}`",
+            config.corpus.relation
+        )));
+    }
+    Ok(())
+}
 
 /// Validated configuration for one deterministic benchmark run.
 #[derive(Debug, Clone)]
@@ -330,7 +385,10 @@ fn open_grammar_session(path: &str, grammar_sha: &str) -> Result<Session, String
     .map_err(|e| e.message)
 }
 
-fn check_grammar_words(session: &Session, words: &[String]) -> Result<Vec<Status>, String> {
+fn check_grammar_words(
+    session: &Session,
+    words: &[String],
+) -> Result<Vec<(Status, Vec<String>)>, String> {
     if words.is_empty() {
         return Ok(Vec::new());
     }
@@ -371,7 +429,7 @@ fn check_grammar_words(session: &Session, words: &[String]) -> Result<Vec<Status
         match pg_service::handle(session, req, &ctx) {
             Response::Result(ans) => {
                 if let AnswerBody::Check(body) = ans.body {
-                    out.extend(body.results.into_iter().map(|r| r.status));
+                    out.extend(body.results.into_iter().map(|r| (r.status, r.limits)));
                 } else {
                     return Err("unexpected answer body for check".to_string());
                 }
@@ -605,25 +663,35 @@ fn load_cost_table(lang: &str) -> Option<(CostTableWire, String)> {
 }
 
 /// Runs the full deterministic benchmark and returns the `pangloss.spellerBench/1` report.
-pub fn run_speller_bench(config: &SpellerBenchConfig) -> Result<SpellerBenchReport, String> {
-    let corpus_text = std::fs::read_to_string(&config.corpus_path)
-        .map_err(|e| format!("read corpus {}: {e}", config.corpus_path))?;
-    let corpus = load_corpus(&corpus_text)?;
+pub fn run_speller_bench(
+    config: &SpellerBenchConfig,
+) -> Result<SpellerBenchReport, SpellerBenchError> {
+    validate_config(config)?;
+    let corpus_text = std::fs::read_to_string(&config.corpus_path).map_err(|e| {
+        SpellerBenchError::BadRequest(format!("read corpus {}: {e}", config.corpus_path))
+    })?;
+    let corpus = load_corpus(&corpus_text).map_err(SpellerBenchError::BadRequest)?;
     let never_forms = match &config.never_forms_path {
         Some(path) => {
-            let text = std::fs::read_to_string(path)
-                .map_err(|e| format!("read never-forms {path}: {e}"))?;
+            let text = std::fs::read_to_string(path).map_err(|e| {
+                SpellerBenchError::BadRequest(format!("read never-forms {path}: {e}"))
+            })?;
             load_never_forms(&text)
         }
         None => Vec::new(),
     };
     let incumbent = match &config.dictionary_path {
-        Some(path) => Some(dictionary::load_incumbent(&config.lang, path)?),
+        Some(path) => Some(
+            dictionary::load_incumbent(&config.lang, path)
+                .map_err(SpellerBenchError::BadRequest)?,
+        ),
         None => None,
     };
 
-    let grammar_sha = read_grammar_sha(&config.grammar_path)?;
-    let session = open_grammar_session(&config.grammar_path, &grammar_sha)?;
+    let grammar_sha =
+        read_grammar_sha(&config.grammar_path).map_err(SpellerBenchError::GrammarLoadFailed)?;
+    let session = open_grammar_session(&config.grammar_path, &grammar_sha)
+        .map_err(SpellerBenchError::GrammarLoadFailed)?;
     // Build the screen synchronously so `screenStates` and suggest accuracy do not race warmup.
     session.build_screens();
     let ready = session.ready();
@@ -634,11 +702,15 @@ pub fn run_speller_bench(config: &SpellerBenchConfig) -> Result<SpellerBenchRepo
     let adj = corrupt::keyboard_adjacency(cost_table.as_ref());
 
     let corpus_words: Vec<String> = corpus.iter().map(|(w, _)| w.clone()).collect();
-    let grammar_cov_statuses = check_grammar_words(&session, &corpus_words)?;
+    let grammar_cov_rows =
+        check_grammar_words(&session, &corpus_words).map_err(SpellerBenchError::Internal)?;
+    let grammar_cov_statuses: Vec<Status> = grammar_cov_rows.iter().map(|(s, _)| *s).collect();
     let grammar_coverage = coverage_from_statuses(&corpus, &grammar_cov_statuses);
     let grammar_far = match config.never_forms_path.as_ref() {
         Some(_) => {
-            let statuses = check_grammar_words(&session, &never_forms)?;
+            let rows =
+                check_grammar_words(&session, &never_forms).map_err(SpellerBenchError::Internal)?;
+            let statuses: Vec<Status> = rows.iter().map(|(s, _)| *s).collect();
             Some(far_from_statuses(never_forms.len(), &statuses))
         }
         None => None,
@@ -676,18 +748,22 @@ pub fn run_speller_bench(config: &SpellerBenchConfig) -> Result<SpellerBenchRepo
             screen_states_set.insert(s);
         }
         Ok((suggestions, complete))
-    })?;
+    })
+    .map_err(SpellerBenchError::Internal)?;
 
     let grammar_fuzz = fuzz::run_fuzz(|word| {
         if word.is_empty() || word.chars().any(char::is_whitespace) {
             return Ok((false, false));
         }
-        let statuses = check_grammar_words(&session, &[word.to_string()]).map_err(|_| ())?;
-        let status = statuses.first().copied().unwrap_or(Status::Incomplete);
-        let timed_out = status == Status::Incomplete && word.chars().count() > MAX_WORD_CHARS;
-        Ok((status == Status::Accepted, timed_out))
+        let rows = check_grammar_words(&session, &[word.to_string()]).map_err(|_| ())?;
+        let Some((status, limits)) = rows.first() else {
+            return Ok((false, false));
+        };
+        let timed_out = limits.iter().any(|l| l == "timed_out");
+        Ok((*status == Status::Accepted, timed_out))
     });
 
+    let casing = (!config.lang.eq_ignore_ascii_case("und")).then_some(config.lang.as_str());
     let incumbent_results = match incumbent.as_ref() {
         Some(inc) => {
             let cov_statuses: Vec<Status> = corpus_words
@@ -715,9 +791,11 @@ pub fn run_speller_bench(config: &SpellerBenchConfig) -> Result<SpellerBenchRepo
                 far_from_statuses(never_forms.len(), &statuses)
             });
             let suggest = evaluate_suggest_tiers(&tiers, |typo| {
-                let (suggestions, complete, _) = dictionary::suggest(&inc.pack, typo, config.top_k);
+                let (suggestions, complete, _) =
+                    dictionary::suggest(&inc.pack, typo, config.max_edits, config.top_k, casing);
                 Ok((suggestions, complete))
-            })?;
+            })
+            .map_err(SpellerBenchError::Internal)?;
             let fuzz_report = fuzz::run_fuzz(|word| {
                 let accepted = dictionary::accepts(&inc.pack, word);
                 Ok((accepted, false))
@@ -832,10 +910,53 @@ mod tests {
         assert_eq!(r1["schema"], SCHEMA);
         assert_eq!(r1["schemaVersion"], SCHEMA_VERSION);
         assert_eq!(r1["suggestBudgetMs"], 0);
+        assert_eq!(r1["grammar"]["fuzz"]["timeouts"], 0);
         assert_eq!(r1["grammar"]["coverage"]["typePct"], 100.0);
         assert_eq!(r1["grammar"]["coverage"]["tokenPct"], 100.0);
         assert_eq!(r1["grammar"]["far"]["total"], 3);
         assert_eq!(r1["grammar"]["far"]["accepted"], 1);
+    }
+
+    #[test]
+    fn validate_config_rejects_out_of_range_library_inputs() {
+        let mut cfg = SpellerBenchConfig {
+            grammar_path: "g.xml".to_string(),
+            corpus_path: "c.txt".to_string(),
+            never_forms_path: None,
+            dictionary_path: None,
+            lang: "und".to_string(),
+            seed: 42,
+            max_candidates: 1,
+            sample_size: 1,
+            suggest_budget_ms: 0,
+            max_edits: 2,
+            top_k: 5,
+            corpus: CorpusMeta {
+                id: "c".to_string(),
+                name: "c".to_string(),
+                licence: "unknown".to_string(),
+                url: None,
+                relation: "consulted".to_string(),
+            },
+        };
+        assert!(validate_config(&cfg).is_ok());
+        cfg.max_edits = 3;
+        assert!(matches!(
+            validate_config(&cfg),
+            Err(SpellerBenchError::BadRequest(_))
+        ));
+        cfg.max_edits = 2;
+        cfg.top_k = 0;
+        assert!(matches!(
+            validate_config(&cfg),
+            Err(SpellerBenchError::BadRequest(_))
+        ));
+        cfg.top_k = 5;
+        cfg.corpus.relation = "invalid".to_string();
+        assert!(matches!(
+            validate_config(&cfg),
+            Err(SpellerBenchError::BadRequest(_))
+        ));
     }
 
     fn strip_wall_clock_fields(value: &mut serde_json::Value) {

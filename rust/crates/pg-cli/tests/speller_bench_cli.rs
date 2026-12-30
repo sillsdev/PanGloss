@@ -111,9 +111,10 @@ fn speller_bench_cli_is_deterministic_and_compares_hunspell_incumbent() {
     let mut doc2: Value = serde_json::from_str(&raw_file).expect("file JSON");
 
     // Verify required top-level camelCase schema and provenance fields.
-    assert_eq!(doc1["schema"], "pangloss.spellerBench/1");
+    assert_eq!(doc1["schema"], "pangloss.spellerBench");
     assert_eq!(doc1["schemaVersion"], 1);
     assert_eq!(doc1["suggestBudgetMs"], 0);
+    assert_eq!(doc1["grammar"]["fuzz"]["timeouts"], 0);
     for key in [
         "lang",
         "seed",

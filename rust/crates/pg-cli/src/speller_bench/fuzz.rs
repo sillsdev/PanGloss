@@ -83,14 +83,14 @@ pub(crate) const FUZZ_CASES: &[FuzzCase] = &[
         word: "!@#$%^&*()_+-=[]{}|;:',.<>?/",
         allow_accept: false,
     },
-    // NFD vs NFC café forms (never-form for synthetic grammars, guarded as edge cases).
+    // NFD vs NFC equivalence cases may be legitimately accepted by grammars/dictionaries that contain the word.
     FuzzCase {
         word: "cafe\u{0301}",
-        allow_accept: false,
+        allow_accept: true,
     },
     FuzzCase {
         word: "caf\u{00E9}",
-        allow_accept: false,
+        allow_accept: true,
     },
 ];
 

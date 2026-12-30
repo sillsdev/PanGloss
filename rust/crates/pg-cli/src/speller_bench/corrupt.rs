@@ -27,7 +27,7 @@ impl Rng {
 
     pub(crate) fn gen_range(&mut self, upper: usize) -> usize {
         debug_assert!(upper > 0);
-        (self.next_u64() as usize) % upper
+        (self.next_u64() % (upper as u64)) as usize
     }
 }
 

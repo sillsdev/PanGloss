@@ -135,11 +135,13 @@ pub(crate) fn accepts(pack: &DictionaryPack, word: &str) -> bool {
         .is_some()
 }
 
-/// Returns up to `top_k` NFC-deduplicated suggestions with word-break candidates demoted last.
+/// Returns up to `top_k` NFC-deduplicated suggestions within `max_edits` with word-break candidates demoted last.
 pub(crate) fn suggest(
     pack: &DictionaryPack,
     word: &str,
+    max_edits: u64,
     top_k: usize,
+    casing: Option<&str>,
 ) -> (Vec<String>, bool, bool) {
     let nfc: String = word.nfc().collect();
     if nfc.is_empty() || nfc.chars().count() > pg_service::ops::suggest::MAX_WORD_CHARS {
@@ -148,11 +150,15 @@ pub(crate) fn suggest(
     let Some(raw) = pack.suggest_words(&nfc, pg_service::ops::suggest::MAX_WORD_CHARS) else {
         return (Vec::new(), false, false);
     };
+    let cap = max_edits.min(pack.max_edit_distance() as u64);
     let mut seen = HashSet::new();
     let mut kept = Vec::new();
     for candidate in raw {
         let candidate: String = candidate.nfc().collect();
-        if candidate == nfc || !seen.insert(candidate.clone()) {
+        if candidate == nfc
+            || !seen.insert(candidate.clone())
+            || !pg_service::ops::suggest_dictionary::within_edit_cap(&nfc, &candidate, cap, casing)
+        {
             continue;
         }
         kept.push(candidate);
