@@ -5428,12 +5428,24 @@ export interface LexiconAnswer {
    * Content stamp of every session input (`ready.inputsStamp`) after this replacement.
    */
   inputsStamp: string;
+  /**
+   * Active supplied entries sharing a normalized form with an official entry under a different id.
+   */
+  likelyDuplicates?: LikelyDuplicate[];
+  /**
+   * Missing class signatures automatically rebound to their unique successor class.
+   */
+  reboundStems?: ReboundStem[];
   revision: string;
   supersededEntries: string[];
   /**
    * True when `inactive` lists fewer entries than `inactiveEntries` has.
    */
   truncated?: boolean;
+  /**
+   * Missing class signatures kept inactive alongside their matching successor candidates.
+   */
+  unresolvedSignatures?: UnresolvedSignature[];
 }
 /**
  * An entry the document carries that the grammar cannot use: it stays in the lexicon and adds no root.
@@ -5445,6 +5457,30 @@ export interface InactiveEntry {
   diagnostics: string[];
   id: string;
   stem: string;
+}
+/**
+ * An active supplied entry whose normalized form matches one or more official grammar entries under a different id.
+ */
+export interface LikelyDuplicate {
+  form: string;
+  id: string;
+  officialEntryIds: string[];
+}
+/**
+ * A supplied entry's missing class signature moved automatically to its unique successor class.
+ */
+export interface ReboundStem {
+  id: string;
+  newSignature: string;
+  oldSignature: string;
+}
+/**
+ * A missing class signature on an inactive entry and any classes in the updated grammar sharing its POS and inflection class.
+ */
+export interface UnresolvedSignature {
+  candidates: string[];
+  id: string;
+  oldSignature: string;
 }
 /**
  * The answer to `lexiconEntry`.

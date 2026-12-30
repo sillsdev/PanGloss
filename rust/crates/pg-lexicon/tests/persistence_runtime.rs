@@ -647,3 +647,385 @@ fn class_info_sample_roots_follow_the_lexicon_revision_and_hold_within_one() {
         "a form shows once"
     );
 }
+
+fn grammar_xml(
+    pos_defs: &str,
+    mpr_defs: &str,
+    head_features: &str,
+    entries_xml: &str,
+    extra_segments: &str,
+) -> String {
+    format!(
+        r#"<HermitCrabInput><Language><Name>RuntimeTest</Name><PartsOfSpeech>{pos_defs}</PartsOfSpeech>{mpr_defs}{head_features}<CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions><SegmentDefinition id="a"><Representations><Representation>a</Representation></Representations></SegmentDefinition><SegmentDefinition id="b"><Representations><Representation>b</Representation></Representations></SegmentDefinition><SegmentDefinition id="c"><Representations><Representation>c</Representation></Representations></SegmentDefinition>{extra_segments}</SegmentDefinitions></CharacterDefinitionTable><Strata><Stratum characterDefinitionTable="t"><Name>S</Name><LexicalEntries>{entries_xml}</LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#
+    )
+}
+
+fn entry_with(id: [u8; 16], signature: SignatureId, stem: &str) -> SuppliedEntry {
+    let date = LexicalDate::parse("2026-07-22 12:00:00.123").unwrap();
+    SuppliedEntry {
+        id: EntryId::from_bytes(id),
+        stem: stem.into(),
+        gloss: String::new(),
+        signatures: vec![signature],
+        date_created: date.clone(),
+        date_modified: date,
+        authority: EntryAuthority::Supplied,
+        state: ValidationState::Active,
+    }
+}
+
+#[test]
+fn reconciliation_report_omits_empty_new_fields_and_deserializes_legacy_json() {
+    let rt = runtime(XML);
+    let report = rt.import_document(document(&rt, "b")).unwrap();
+    assert!(report.rebound_stems.is_empty());
+    assert!(report.unresolved_signatures.is_empty());
+    assert!(report.likely_duplicates.is_empty());
+    let json = serde_json::to_value(&report).unwrap();
+    let obj = json.as_object().unwrap();
+    assert!(!obj.contains_key("reboundStems"));
+    assert!(!obj.contains_key("unresolvedSignatures"));
+    assert!(!obj.contains_key("likelyDuplicates"));
+    let round_trip: ReconciliationReport = serde_json::from_value(json).unwrap();
+    assert_eq!(round_trip, report);
+}
+
+#[test]
+fn unique_successor_rebinds_stem_when_feature_changes_class_hash() {
+    let pos = r#"<PartOfSpeech id="posN"><Name>Noun</Name></PartOfSpeech>"#;
+    let mpr = r#"<MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="ic1">Class 1</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeature id="rf1">Rule 1</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeatureGroup features="ic1"><Name>inflClasses</Name></MorphologicalPhonologicalRuleFeatureGroup></MorphologicalPhonologicalRuleFeatures>"#;
+    let head = r#"<HeadFeatures><SymbolicFeature id="gen"><Name>Gender</Name><Symbols><Symbol id="m">masc</Symbol><Symbol id="f">fem</Symbol></Symbols></SymbolicFeature></HeadFeatures>"#;
+    let old_entries = r#"<LexicalEntry id="o1" partOfSpeech="posN" ruleFeatures="ic1"><Allomorphs><Allomorph id="ao1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#;
+    let new_entries = r#"<LexicalEntry id="o1" partOfSpeech="posN" ruleFeatures="ic1 rf1"><Allomorphs><Allomorph id="ao1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs><AssignedHeadFeatures><FeatureValue feature="gen" symbolValues="m" /></AssignedHeadFeatures></LexicalEntry>"#;
+
+    let old_xml = grammar_xml(pos, mpr, head, old_entries, "");
+    let new_xml = grammar_xml(pos, mpr, head, new_entries, "");
+    let old_rt = runtime(&old_xml);
+    let old_sig = old_rt.catalog().signatures()[0].clone();
+    let doc = LexiconDocument {
+        schema_version: LEXICON_SCHEMA_VERSION,
+        grammar_name: "RuntimeTest".into(),
+        source_grammar_fingerprint: old_rt.source_fingerprint().into(),
+        gloss_language: None,
+        signatures: vec![old_sig.clone()],
+        entries: vec![entry_with([7; 16], old_sig.id.clone(), "b")],
+    };
+
+    let new_rt = runtime(&new_xml);
+    let new_sig = new_rt.catalog().signatures()[0].clone();
+    assert_ne!(old_sig.id, new_sig.id);
+
+    let report = new_rt.import_document(doc).unwrap();
+    assert!(!report.exact_match);
+    assert!(report.compatible_migration);
+    assert!(report.changed);
+    assert!(report.inactive_entries.is_empty());
+    assert!(report.unresolved_signatures.is_empty());
+    assert_eq!(
+        report.rebound_stems,
+        vec![ReboundStem {
+            id: EntryId::from_bytes([7; 16]),
+            old_signature: old_sig.id.clone(),
+            new_signature: new_sig.id.clone(),
+        }]
+    );
+    let exported = new_rt.export_document();
+    assert_eq!(exported.entries[0].state, ValidationState::Active);
+    assert_eq!(exported.entries[0].signatures, vec![new_sig.id.clone()]);
+    assert_eq!(exported.signatures, vec![new_sig]);
+    assert!(!new_rt.parse_word("b").structured.is_empty());
+
+    let reimport = new_rt.import_document(exported).unwrap();
+    assert!(!reimport.changed);
+    assert!(reimport.rebound_stems.is_empty());
+}
+
+#[test]
+fn unique_successor_matches_when_both_classes_have_no_inflection_class() {
+    let pos = r#"<PartOfSpeech id="posN"><Name>Noun</Name></PartOfSpeech>"#;
+    let head = r#"<HeadFeatures><SymbolicFeature id="gen"><Name>Gender</Name><Symbols><Symbol id="m">masc</Symbol></Symbols></SymbolicFeature></HeadFeatures>"#;
+    let old_entries = r#"<LexicalEntry id="o1" partOfSpeech="posN"><Allomorphs><Allomorph id="ao1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#;
+    let new_entries = r#"<LexicalEntry id="o1" partOfSpeech="posN"><Allomorphs><Allomorph id="ao1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs><AssignedHeadFeatures><FeatureValue feature="gen" symbolValues="m" /></AssignedHeadFeatures></LexicalEntry>"#;
+    let old_rt = runtime(&grammar_xml(pos, "", head, old_entries, ""));
+    let old_sig = old_rt.catalog().signatures()[0].clone();
+    let doc = LexiconDocument {
+        schema_version: LEXICON_SCHEMA_VERSION,
+        grammar_name: "RuntimeTest".into(),
+        source_grammar_fingerprint: old_rt.source_fingerprint().into(),
+        gloss_language: None,
+        signatures: vec![old_sig.clone()],
+        entries: vec![entry_with([5; 16], old_sig.id.clone(), "b")],
+    };
+    let new_rt = runtime(&grammar_xml(pos, "", head, new_entries, ""));
+    let new_sig = new_rt.catalog().signatures()[0].clone();
+    let report = new_rt.import_document(doc).unwrap();
+    assert!(report.inactive_entries.is_empty());
+    assert_eq!(report.rebound_stems.len(), 1);
+    assert_eq!(report.rebound_stems[0].new_signature, new_sig.id);
+}
+
+#[test]
+fn multiple_successor_candidates_leave_stem_inactive_and_list_all_sorted() {
+    let pos = r#"<PartOfSpeech id="posN"><Name>Noun</Name></PartOfSpeech>"#;
+    let mpr = r#"<MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="ic1">Class 1</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeatureGroup features="ic1"><Name>inflClasses</Name></MorphologicalPhonologicalRuleFeatureGroup></MorphologicalPhonologicalRuleFeatures>"#;
+    let head = r#"<HeadFeatures><SymbolicFeature id="gen"><Name>Gender</Name><Symbols><Symbol id="m">masc</Symbol><Symbol id="f">fem</Symbol></Symbols></SymbolicFeature></HeadFeatures>"#;
+    let old_entries = r#"<LexicalEntry id="o1" partOfSpeech="posN" ruleFeatures="ic1"><Allomorphs><Allomorph id="ao1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#;
+    let new_entries = r#"<LexicalEntry id="o1" partOfSpeech="posN" ruleFeatures="ic1"><Allomorphs><Allomorph id="ao1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs><AssignedHeadFeatures><FeatureValue feature="gen" symbolValues="m" /></AssignedHeadFeatures></LexicalEntry><LexicalEntry id="o2" partOfSpeech="posN" ruleFeatures="ic1"><Allomorphs><Allomorph id="ao2"><PhoneticShape>c</PhoneticShape></Allomorph></Allomorphs><AssignedHeadFeatures><FeatureValue feature="gen" symbolValues="f" /></AssignedHeadFeatures></LexicalEntry>"#;
+
+    let old_rt = runtime(&grammar_xml(pos, mpr, head, old_entries, ""));
+    let old_sig = old_rt.catalog().signatures()[0].clone();
+    let doc = LexiconDocument {
+        schema_version: LEXICON_SCHEMA_VERSION,
+        grammar_name: "RuntimeTest".into(),
+        source_grammar_fingerprint: old_rt.source_fingerprint().into(),
+        gloss_language: None,
+        signatures: vec![old_sig.clone()],
+        entries: vec![entry_with([7; 16], old_sig.id.clone(), "b")],
+    };
+
+    let new_rt = runtime(&grammar_xml(pos, mpr, head, new_entries, ""));
+    let mut expected_candidates: Vec<SignatureId> = new_rt
+        .catalog()
+        .signatures()
+        .iter()
+        .map(|s| s.id.clone())
+        .collect();
+    expected_candidates.sort();
+    assert_eq!(expected_candidates.len(), 2);
+
+    let report = new_rt.import_document(doc).unwrap();
+    assert!(!report.compatible_migration);
+    assert!(report.rebound_stems.is_empty());
+    assert_eq!(report.inactive_entries, vec![EntryId::from_bytes([7; 16])]);
+    assert_eq!(
+        report.unresolved_signatures,
+        vec![UnresolvedSignature {
+            id: EntryId::from_bytes([7; 16]),
+            old_signature: old_sig.id.clone(),
+            candidates: expected_candidates,
+        }]
+    );
+    let exported = new_rt.export_document();
+    assert!(matches!(
+        exported.entries[0].state,
+        ValidationState::Inactive { .. }
+    ));
+    assert_eq!(exported.signatures, vec![old_sig]);
+    assert!(new_rt.parse_word("b").structured.is_empty());
+}
+
+#[test]
+fn zero_successor_candidates_when_pos_removed_or_inflection_class_changed_or_removed() {
+    let pos = r#"<PartOfSpeech id="posN"><Name>Noun</Name></PartOfSpeech>"#;
+    let mpr_both = r#"<MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="ic1">Class 1</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeature id="ic2">Class 2</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeatureGroup features="ic1 ic2"><Name>inflClasses</Name></MorphologicalPhonologicalRuleFeatureGroup></MorphologicalPhonologicalRuleFeatures>"#;
+    let old_entries = r#"<LexicalEntry id="o1" partOfSpeech="posN" ruleFeatures="ic1"><Allomorphs><Allomorph id="ao1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#;
+    let old_rt = runtime(&grammar_xml(pos, mpr_both, "", old_entries, ""));
+    let old_sig = old_rt.catalog().signatures()[0].clone();
+    let id = EntryId::from_bytes([7; 16]);
+    let doc = LexiconDocument {
+        schema_version: LEXICON_SCHEMA_VERSION,
+        grammar_name: "RuntimeTest".into(),
+        source_grammar_fingerprint: old_rt.source_fingerprint().into(),
+        gloss_language: None,
+        signatures: vec![old_sig.clone()],
+        entries: vec![entry_with([7; 16], old_sig.id.clone(), "b")],
+    };
+
+    // Inflection class changed while both classes remain defined in inflClasses.
+    let changed_ic_entries = r#"<LexicalEntry id="o1" partOfSpeech="posN" ruleFeatures="ic2"><Allomorphs><Allomorph id="ao1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#;
+    let changed_ic_rt = runtime(&grammar_xml(pos, mpr_both, "", changed_ic_entries, ""));
+    let report = changed_ic_rt.import_document(doc.clone()).unwrap();
+    assert_eq!(report.inactive_entries, vec![id.clone()]);
+    assert!(report.rebound_stems.is_empty());
+    assert_eq!(
+        report.unresolved_signatures,
+        vec![UnresolvedSignature {
+            id: id.clone(),
+            old_signature: old_sig.id.clone(),
+            candidates: vec![],
+        }]
+    );
+
+    // Inflection class removed completely while an unclassed noun remains: must not match unclassed noun.
+    let mpr_only_ic2 = r#"<MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="ic2">Class 2</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeatureGroup features="ic2"><Name>inflClasses</Name></MorphologicalPhonologicalRuleFeatureGroup></MorphologicalPhonologicalRuleFeatures>"#;
+    let unclassed_entries = r#"<LexicalEntry id="o1" partOfSpeech="posN"><Allomorphs><Allomorph id="ao1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#;
+    let removed_ic_rt = runtime(&grammar_xml(pos, mpr_only_ic2, "", unclassed_entries, ""));
+    let report = removed_ic_rt.import_document(doc.clone()).unwrap();
+    assert_eq!(report.inactive_entries, vec![id.clone()]);
+    assert!(report.rebound_stems.is_empty());
+    assert_eq!(report.unresolved_signatures[0].candidates, vec![]);
+
+    // POS removed completely.
+    let other_pos = r#"<PartOfSpeech id="posV"><Name>Verb</Name></PartOfSpeech>"#;
+    let verb_entries = r#"<LexicalEntry id="o1" partOfSpeech="posV" ruleFeatures="ic1"><Allomorphs><Allomorph id="ao1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#;
+    let removed_pos_rt = runtime(&grammar_xml(other_pos, mpr_both, "", verb_entries, ""));
+    let report = removed_pos_rt.import_document(doc).unwrap();
+    assert_eq!(report.inactive_entries, vec![id]);
+    assert!(report.rebound_stems.is_empty());
+    assert_eq!(report.unresolved_signatures[0].candidates, vec![]);
+}
+
+#[test]
+fn likely_duplicate_reports_matching_form_without_superseding_and_handles_nfc_nfd() {
+    let pos = r#"<PartOfSpeech id="posN"><Name>Noun</Name></PartOfSpeech>"#;
+    let extra_seg = "<SegmentDefinition id=\"e_acute\"><Representations><Representation>\u{00e9}</Representation></Representations></SegmentDefinition>";
+    let promoted_id = EntryId::from_bytes([10; 16]);
+    let promoted_guid = promoted_id.to_dotnet_guid_string().unwrap();
+    let entries_xml = format!(
+        r#"<LexicalEntry id="off-b" partOfSpeech="posN"><Allomorphs><Allomorph id="ab1"><PhoneticShape>a</PhoneticShape></Allomorph><Allomorph id="ab2"><PhoneticShape>b</PhoneticShape></Allomorph></Allomorphs></LexicalEntry><LexicalEntry id="off-a" partOfSpeech="posN"><Allomorphs><Allomorph id="aa1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry><LexicalEntry id="off-e" partOfSpeech="posN"><Allomorphs><Allomorph id="ae1"><PhoneticShape>e&#x0301;</PhoneticShape></Allomorph></Allomorphs></LexicalEntry><LexicalEntry id="{promoted_guid}" partOfSpeech="posN"><Allomorphs><Allomorph id="ap1"><PhoneticShape>c</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#
+    );
+    let override_id = EntryId::from_dotnet_guid_string("11111111-1111-1111-1111-111111111111")
+        .unwrap()
+        .to_dotnet_guid_string()
+        .unwrap();
+    let entries_with_override = format!(
+        r#"{entries_xml}<LexicalEntry id="{override_id}" partOfSpeech="posN"><Allomorphs><Allomorph id="ao1"><PhoneticShape>ab</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#
+    );
+    let rt = runtime(&grammar_xml(pos, "", "", &entries_with_override, extra_seg));
+    let sig = rt.catalog().signatures()[0].clone();
+    let mut override_entry = entry_with([0x11; 16], sig.id.clone(), "ab");
+    override_entry.authority = EntryAuthority::SuppliedOverride {
+        official_entry_id: override_id,
+        note: None,
+    };
+
+    // Pass entries out of order to prove report ordering is deterministic.
+    let doc = LexiconDocument {
+        schema_version: LEXICON_SCHEMA_VERSION,
+        grammar_name: "RuntimeTest".into(),
+        source_grammar_fingerprint: rt.source_fingerprint().into(),
+        gloss_language: None,
+        signatures: vec![sig.clone()],
+        entries: vec![
+            override_entry,
+            entry_with([10; 16], sig.id.clone(), "c"),
+            entry_with([9; 16], sig.id.clone(), "\u{00e9}"),
+            entry_with([8; 16], sig.id.clone(), "b"),
+            entry_with([7; 16], sig.id.clone(), "a"),
+        ],
+    };
+
+    let report = rt.import_document(doc).unwrap();
+    assert_eq!(report.superseded_entries, vec![promoted_id]);
+    assert_eq!(
+        report.likely_duplicates,
+        vec![
+            LikelyDuplicate {
+                id: EntryId::from_bytes([7; 16]),
+                form: "a".into(),
+                official_entry_ids: vec!["off-a".into(), "off-b".into()],
+            },
+            LikelyDuplicate {
+                id: EntryId::from_bytes([8; 16]),
+                form: "b".into(),
+                official_entry_ids: vec!["off-b".into()],
+            },
+            LikelyDuplicate {
+                id: EntryId::from_bytes([9; 16]),
+                form: "\u{00e9}".into(),
+                official_entry_ids: vec!["off-e".into()],
+            },
+        ]
+    );
+    let snapshot = rt.snapshot();
+    for raw_id in [[7; 16], [8; 16], [9; 16], [0x11; 16]] {
+        let entry = snapshot
+            .entries()
+            .iter()
+            .find(|e| e.id == EntryId::from_bytes(raw_id))
+            .unwrap();
+        assert_eq!(entry.state, ValidationState::Active);
+    }
+    assert!(!rt.parse_word("b").structured.is_empty());
+}
+
+#[test]
+fn duplicate_signature_after_rebind_deduplicates_cleanly() {
+    let pos = r#"<PartOfSpeech id="posN"><Name>Noun</Name></PartOfSpeech>"#;
+    let head = r#"<HeadFeatures><SymbolicFeature id="gen"><Name>Gender</Name><Symbols><Symbol id="m">masc</Symbol></Symbols></SymbolicFeature></HeadFeatures>"#;
+    let old_entries = r#"<LexicalEntry id="o1" partOfSpeech="posN"><Allomorphs><Allomorph id="ao1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#;
+    let new_entries = r#"<LexicalEntry id="o1" partOfSpeech="posN"><Allomorphs><Allomorph id="ao1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs><AssignedHeadFeatures><FeatureValue feature="gen" symbolValues="m" /></AssignedHeadFeatures></LexicalEntry>"#;
+    let old_rt = runtime(&grammar_xml(pos, "", head, old_entries, ""));
+    let old_sig = old_rt.catalog().signatures()[0].clone();
+    let new_rt = runtime(&grammar_xml(pos, "", head, new_entries, ""));
+    let new_sig = new_rt.catalog().signatures()[0].clone();
+    let mut entry = entry_with([7; 16], old_sig.id.clone(), "b");
+    entry.signatures.push(new_sig.id.clone());
+    let doc = LexiconDocument {
+        schema_version: LEXICON_SCHEMA_VERSION,
+        grammar_name: "RuntimeTest".into(),
+        source_grammar_fingerprint: old_rt.source_fingerprint().into(),
+        gloss_language: None,
+        signatures: vec![old_sig.clone(), new_sig.clone()],
+        entries: vec![entry],
+    };
+    let report = new_rt.import_document(doc).unwrap();
+    assert_eq!(
+        report.rebound_stems,
+        vec![ReboundStem {
+            id: EntryId::from_bytes([7; 16]),
+            old_signature: old_sig.id,
+            new_signature: new_sig.id.clone(),
+        }]
+    );
+    let exported = new_rt.export_document();
+    assert_eq!(exported.entries[0].signatures, vec![new_sig.id]);
+}
+
+#[test]
+fn report_vectors_are_sorted_deterministically_regardless_of_input_order() {
+    let pos = r#"<PartOfSpeech id="posN"><Name>Noun</Name></PartOfSpeech>"#;
+    let mpr = r#"<MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="ic1">Class 1</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeature id="ic2">Class 2</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeatureGroup features="ic1 ic2"><Name>inflClasses</Name></MorphologicalPhonologicalRuleFeatureGroup></MorphologicalPhonologicalRuleFeatures>"#;
+    let head = r#"<HeadFeatures><SymbolicFeature id="gen"><Name>Gender</Name><Symbols><Symbol id="m">masc</Symbol><Symbol id="f">fem</Symbol></Symbols></SymbolicFeature></HeadFeatures>"#;
+    let old_entries = r#"<LexicalEntry id="o1" partOfSpeech="posN" ruleFeatures="ic1"><Allomorphs><Allomorph id="ao1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry><LexicalEntry id="o2" partOfSpeech="posN" ruleFeatures="ic2"><Allomorphs><Allomorph id="ao2"><PhoneticShape>c</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#;
+    let new_entries = r#"<LexicalEntry id="o1" partOfSpeech="posN" ruleFeatures="ic1"><Allomorphs><Allomorph id="ao1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs><AssignedHeadFeatures><FeatureValue feature="gen" symbolValues="m" /></AssignedHeadFeatures></LexicalEntry><LexicalEntry id="o2" partOfSpeech="posN" ruleFeatures="ic2"><Allomorphs><Allomorph id="ao2"><PhoneticShape>b</PhoneticShape></Allomorph></Allomorphs><AssignedHeadFeatures><FeatureValue feature="gen" symbolValues="m" /></AssignedHeadFeatures></LexicalEntry><LexicalEntry id="o3" partOfSpeech="posN" ruleFeatures="ic2"><Allomorphs><Allomorph id="ao3"><PhoneticShape>c</PhoneticShape></Allomorph></Allomorphs><AssignedHeadFeatures><FeatureValue feature="gen" symbolValues="f" /></AssignedHeadFeatures></LexicalEntry>"#;
+
+    let old_rt = runtime(&grammar_xml(pos, mpr, head, old_entries, ""));
+    let ic1_old = old_rt
+        .catalog()
+        .signatures()
+        .iter()
+        .find(|s| s.mpr.iter().any(|m| m.id == "ic1"))
+        .unwrap()
+        .clone();
+    let ic2_old = old_rt
+        .catalog()
+        .signatures()
+        .iter()
+        .find(|s| s.mpr.iter().any(|m| m.id == "ic2"))
+        .unwrap()
+        .clone();
+
+    let entries_a = vec![
+        entry_with([4; 16], ic2_old.id.clone(), "b"),
+        entry_with([2; 16], ic2_old.id.clone(), "b"),
+        entry_with([3; 16], ic1_old.id.clone(), "b"),
+        entry_with([1; 16], ic1_old.id.clone(), "b"),
+    ];
+    let mut entries_b = entries_a.clone();
+    entries_b.reverse();
+
+    let doc_a = LexiconDocument {
+        schema_version: LEXICON_SCHEMA_VERSION,
+        grammar_name: "RuntimeTest".into(),
+        source_grammar_fingerprint: old_rt.source_fingerprint().into(),
+        gloss_language: None,
+        signatures: vec![ic1_old.clone(), ic2_old.clone()],
+        entries: entries_a,
+    };
+    let mut doc_b = doc_a.clone();
+    doc_b.entries = entries_b;
+
+    let new_xml = grammar_xml(pos, mpr, head, new_entries, "");
+    let report_a = runtime(&new_xml).import_document(doc_a).unwrap();
+    let report_b = runtime(&new_xml).import_document(doc_b).unwrap();
+    assert_eq!(report_a, report_b);
+    assert_eq!(report_a.rebound_stems.len(), 2);
+    assert!(report_a.rebound_stems[0].id < report_a.rebound_stems[1].id);
+    assert_eq!(report_a.unresolved_signatures.len(), 2);
+    assert!(report_a.unresolved_signatures[0].id < report_a.unresolved_signatures[1].id);
+    assert!(
+        report_a.unresolved_signatures[0].candidates[0]
+            < report_a.unresolved_signatures[0].candidates[1]
+    );
+}

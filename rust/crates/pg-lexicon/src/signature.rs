@@ -148,6 +148,10 @@ pub struct ClassCatalog {
     /// The info of each signature with the grammar's own sample roots only, aligned with `signatures`.
     infos: Vec<ClassInfo>,
     resolved_by_id: HashMap<SignatureId, usize>,
+    /// Authored IDs of the grammar's `inflClasses` MPR group members.
+    inflection_classes: std::collections::BTreeSet<String>,
+    /// Authored IDs of all MPR features defined in the grammar.
+    known_mpr_ids: std::collections::BTreeSet<String>,
 }
 
 #[derive(Serialize)]
@@ -247,6 +251,11 @@ impl ClassCatalog {
             resolved.into_iter().zip(roots).collect();
         paired.sort_by(|a, b| a.0.signature.id.cmp(&b.0.signature.id));
         let inflection_classes = inflection_class_ids(grammar);
+        let known_mpr_ids = grammar
+            .mpr_features
+            .iter()
+            .map(|def| def.xml_id.clone())
+            .collect();
         let infos = paired
             .iter()
             .map(|(r, sample)| {
@@ -265,6 +274,8 @@ impl ClassCatalog {
             resolved,
             infos,
             resolved_by_id,
+            inflection_classes,
+            known_mpr_ids,
         })
     }
 
@@ -329,6 +340,49 @@ impl ClassCatalog {
             .find(|signature| signature.canonical_encoding == encoding)
     }
 
+    /// Signatures in this catalog matching `old`'s part-of-speech ID and inflection-class IDs, in signature ID order.
+    /// Returns empty when `old` references an MPR ID absent from this grammar, because it may have been an inflection class.
+    pub fn successor_candidates(&self, old: &ClassSignature) -> Vec<&ClassSignature> {
+        let Some(old_infl) = self.known_inflection_classes(old) else {
+            return Vec::new();
+        };
+        let old_pos = old.pos.as_ref().map(|p| p.id.as_str());
+        self.signatures
+            .iter()
+            .filter(|candidate| {
+                candidate.pos.as_ref().map(|p| p.id.as_str()) == old_pos
+                    && self.signature_inflection_classes(candidate) == old_infl
+            })
+            .collect()
+    }
+
+    fn signature_inflection_classes<'a>(&self, signature: &'a ClassSignature) -> Vec<&'a str> {
+        let mut infl: Vec<&'a str> = signature
+            .mpr
+            .iter()
+            .filter(|m| self.inflection_classes.contains(&m.id))
+            .map(|m| m.id.as_str())
+            .collect();
+        infl.sort_unstable();
+        infl.dedup();
+        infl
+    }
+
+    fn known_inflection_classes<'a>(&self, signature: &'a ClassSignature) -> Option<Vec<&'a str>> {
+        let mut infl = Vec::new();
+        for m in &signature.mpr {
+            if self.inflection_classes.contains(&m.id) {
+                infl.push(m.id.as_str());
+            } else if !self.known_mpr_ids.contains(&m.id) {
+                // An MPR ID absent from the new grammar may have been an inflection class, so it cannot safely match.
+                return None;
+            }
+        }
+        infl.sort_unstable();
+        infl.dedup();
+        Some(infl)
+    }
+
     pub fn len(&self) -> usize {
         self.signatures.len()
     }
@@ -351,7 +405,7 @@ impl ClassCatalog {
     }
 }
 
-fn nfc(text: &str) -> String {
+pub(crate) fn nfc(text: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     text.nfc().collect()
 }
