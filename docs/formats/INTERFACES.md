@@ -86,10 +86,10 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 `pangloss import <project.fwdata|fwbackup|snapshot.json> --digest` writes no snapshot and prints one stdout line (#1617):
 
 ```json
-{"grammarDigest":"sha256:<hex>","grammarDigestSemantics":"snapshot-grammar-sha256-v1","complete":true}
+{"grammarDigest":"sha256:<hex>","grammarDigestSemantics":"snapshot-grammar-sha256-v2","complete":true}
 ```
 
-- The digest covers the snapshot's `schema`, `schemaVersion`, `project`, `featureSystems`, `phonology`, `morphology` and `lexicon`. It leaves out exactly four things: `project.name` (copies under other file names share a digest), `project.writingSystems` (each listed writing system's text direction and default font, which only style display), `morphology.descriptions` (display text for parts of speech and features) and `conversionProvenance` (how the import went). A project and the snapshot `import` writes from it give the same value. It is not `grammarHash` or serve's `grammarId`, which cover the name.
+- The digest covers the snapshot's `schema`, `schemaVersion`, `project`, `featureSystems`, `phonology`, `morphology` and `lexicon`. It leaves out `project.name` (copies under other file names share a digest), `project.writingSystems` (each listed writing system's text direction and default font, which only style display), `morphology.descriptions` (display text for parts of speech and features), `lexicon.entries[].citationForm` when `morphology.parserParameters.strata` is absent or blank (kept when `Strata` is set because named strata lookups match headwords and affix-rule names from citation forms), `lexicon.homographNumbers`, `lexicon.missingLexemeForms`, `wfiGlosses`, `semanticDomains`, `senseSemanticDomains`, and `conversionProvenance` (how the import went). A project and the snapshot `import` writes from it give the same value. It is not `grammarHash` or serve's `grammarId`, which still cover `project.name` and `citationForm`.
 - Compare two digests only when `grammarDigestSemantics` matches.
 - The digest identifies the grammar, not the parser: it does not cover the PanGloss version or its grammar compiler, so key a stored result on the parser too.
 - A bare `.fwdata` is read with the `WritingSystemStore/*.ldml` files beside it, which supply the exemplar characters: a copy without that folder can give another digest. A `.fwbackup` carries its own.

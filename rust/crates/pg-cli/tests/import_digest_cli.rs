@@ -277,3 +277,101 @@ fn batch_analyses_reports_the_digest_of_the_grammar_it_loaded() {
     assert!(tsv.contains("NOTPARSED"), "{tsv}");
     assert_eq!(digest_lines(&limited), vec![digest_of(dir, &project)]);
 }
+
+#[test]
+fn citation_form_edit_without_strata_keeps_digest_and_parse_results() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let project = project(dir, "project.fwdata");
+    let mut snapshot = written_snapshot(dir, &project);
+    let tag = snapshot.project.vernacular_writing_systems[0].clone();
+    // Use phonemes defined by the fixture so "ad" parses via the voicing rule (at -> ad).
+    snapshot.lexicon.entries[0].allomorphs[0].forms[0].form = "at".to_string();
+
+    assert_eq!(
+        snapshot.morphology.parser_parameters.strata.as_deref(),
+        Some(""),
+        "fixture project has an empty <Strata /> element"
+    );
+    let mut with_strata = snapshot.clone();
+    with_strata.morphology.parser_parameters.strata = Some("Morphology,Phonology".to_string());
+    let mut with_strata_edited = with_strata.clone();
+    with_strata_edited.lexicon.entries[0].citation_form = vec![pg_snapshot::WsForm {
+        ws: tag.clone(),
+        form: "renamed-headword".to_string(),
+    }];
+    std::fs::write(dir.join("strata_before.json"), with_strata.to_json()).unwrap();
+    std::fs::write(dir.join("strata_after.json"), with_strata_edited.to_json()).unwrap();
+    assert_ne!(
+        digest_of(dir, "strata_before.json"),
+        digest_of(dir, "strata_after.json"),
+        "with Strata set, editing citation_form must change grammarDigest"
+    );
+
+    std::fs::write(dir.join("before.json"), snapshot.to_json()).unwrap();
+    snapshot.lexicon.entries[0].citation_form = vec![pg_snapshot::WsForm {
+        ws: tag,
+        form: "renamed-headword".to_string(),
+    }];
+    std::fs::write(dir.join("after.json"), snapshot.to_json()).unwrap();
+
+    let digest_before = digest_of(dir, "before.json");
+    let digest_after = digest_of(dir, "after.json");
+    assert_eq!(digest_before, digest_after);
+    assert_eq!(
+        digest_before["grammarDigestSemantics"],
+        "snapshot-grammar-sha256-v2"
+    );
+
+    std::fs::write(dir.join("words.txt"), "ad\n").unwrap();
+    for (name, grammar) in [("before", "before.json"), ("after", "after.json")] {
+        let out_tsv = format!("{name}.tsv");
+        let out_jsonl = format!("{name}.jsonl");
+        let output = run(
+            dir,
+            &[
+                "batch",
+                grammar,
+                "words.txt",
+                "--out",
+                &out_tsv,
+                "--analyses",
+                &out_jsonl,
+            ],
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(digest_lines(&output), vec![digest_before.clone()]);
+    }
+    let stable_cols = |path: &Path| -> Vec<Vec<String>> {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                line.split('\t')
+                    .enumerate()
+                    .filter(|(idx, _)| *idx != 2)
+                    .map(|(_, col)| col.to_string())
+                    .collect()
+            })
+            .collect()
+    };
+    let before_rows = stable_cols(&dir.join("before.tsv"));
+    let after_rows = stable_cols(&dir.join("after.tsv"));
+    assert_eq!(before_rows, after_rows);
+    assert_eq!(before_rows[0][3], "|ad", "expected parsed analysis for ad");
+    let stable_jsonl = |path: &Path| -> Vec<Value> {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let mut row: Value = serde_json::from_str(line).unwrap();
+                row.as_object_mut().unwrap().remove("elapsedMs");
+                row
+            })
+            .collect()
+    };
+    let before_jsonl = stable_jsonl(&dir.join("before.jsonl"));
+    let after_jsonl = stable_jsonl(&dir.join("after.jsonl"));
+    assert!(!before_jsonl[0]["analyses"].as_array().unwrap().is_empty());
+    assert_eq!(before_jsonl, after_jsonl);
+}
