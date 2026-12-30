@@ -47,7 +47,7 @@ pub const DEFAULT_MAX_EDITS: u64 = MAX_EDITS;
 /// Default wall-clock budget per `suggest` call; `0` disables the deadline so candidate caps govern.
 pub const DEFAULT_SUGGEST_BUDGET_MS: u64 = 0;
 
-/// Typed error returned by [`run_speller_bench`] so CLI callers map exact exit/error codes.
+/// Typed error returned by `run_speller_bench` so CLI callers map exact exit/error codes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpellerBenchError {
     BadRequest(String),

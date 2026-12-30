@@ -40,19 +40,7 @@ pub(crate) fn is_indic_mark(ch: char) -> bool {
         return false;
     }
     let cp = ch as u32;
-    matches!(
-        cp,
-        0x0900..=0x097F
-            | 0x0980..=0x09FF
-            | 0x0A00..=0x0A7F
-            | 0x0A80..=0x0AFF
-            | 0x0B00..=0x0B7F
-            | 0x0B80..=0x0BFF
-            | 0x0C00..=0x0C7F
-            | 0x0C80..=0x0CFF
-            | 0x0D00..=0x0D7F
-            | 0x0D80..=0x0DFF
-    )
+    matches!(cp, 0x0900..=0x0DFF)
 }
 
 /// Builds a deterministic single-char adjacency map from a `CostTableWire`, falling back to QWERTY.
