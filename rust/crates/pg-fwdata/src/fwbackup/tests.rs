@@ -89,7 +89,7 @@ fn read_backup_rejects_oversized_fwdata_and_ldml_zip_entries() {
         .unwrap();
         zip.finish().unwrap();
     }
-    let err = read_backup_with_limits(&fw_zip, 32, MAX_LDML_BYTES)
+    let err = read_backup_with_limits(&fw_zip, 32, MAX_LDML_BYTES, MAX_LDML_TOTAL_BYTES)
         .expect_err("oversized embedded fwdata must fail");
     assert!(matches!(err, ImportError::Backup(_)), "{err}");
     assert!(err.to_string().contains("demo.fwdata"), "{err}");
@@ -106,8 +106,32 @@ fn read_backup_rejects_oversized_fwdata_and_ldml_zip_entries() {
         .unwrap();
         zip.finish().unwrap();
     }
-    let err = read_backup_with_limits(&ldml_zip, MAX_FWDATA_BYTES, 32)
+    let err = read_backup_with_limits(&ldml_zip, MAX_FWDATA_BYTES, 32, MAX_LDML_TOTAL_BYTES)
         .expect_err("oversized embedded ldml must fail");
     assert!(matches!(err, ImportError::Backup(_)), "{err}");
     assert!(err.to_string().contains("en.ldml"), "{err}");
+
+    let total_ldml_zip = dir.path().join("many-ldml.fwbackup");
+    {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&total_ldml_zip).unwrap());
+        zip.start_file("WritingSystemStore/en.ldml", opts).unwrap();
+        zip.write_all(b"<ldml/>").unwrap();
+        zip.start_file("WritingSystemStore/fr.ldml", opts).unwrap();
+        zip.write_all(b"<ldml/>").unwrap();
+        zip.start_file("demo.fwdata", opts).unwrap();
+        zip.write_all(
+            br#"<languageproject><rt class="LangProject" guid="00000000-0000-0000-0000-000000000001" /></languageproject>"#,
+        )
+        .unwrap();
+        zip.finish().unwrap();
+    }
+    assert!(read_backup_with_limits(&total_ldml_zip, MAX_FWDATA_BYTES, 7, 14).is_ok());
+    let err = read_backup_with_limits(&total_ldml_zip, MAX_FWDATA_BYTES, 7, 13)
+        .expect_err("cumulative oversized ldml entries must fail");
+    assert!(matches!(err, ImportError::Backup(_)), "{err}");
+    assert!(err.to_string().contains("fr.ldml"), "{err}");
+    assert!(
+        err.to_string().contains("total LDML uncompressed size"),
+        "{err}"
+    );
 }

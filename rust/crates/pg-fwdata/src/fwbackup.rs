@@ -16,8 +16,10 @@ type BackupContents = (xml::RawGraph, String, Vec<(String, String)>);
 const MAX_FWDATA_BYTES: u64 = 512 * 1024 * 1024;
 /// Uncompressed LDML entry ceiling to keep crafted backups from exhausting memory.
 const MAX_LDML_BYTES: u64 = 16 * 1024 * 1024;
+/// Cumulative uncompressed ceiling across all `WritingSystemStore/*.ldml` entries in one backup.
+const MAX_LDML_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Reads a bounded UTF-8 zip entry, rejecting declared or streamed payloads larger than `max_bytes`.
+/// Reads a bounded UTF-8 zip entry, rejecting payloads whose streamed bytes exceed `max_bytes` (callers check `entry.size()` before reading).
 pub(crate) fn read_limited_string<R: Read>(
     entry: R,
     entry_name: &str,
@@ -54,13 +56,14 @@ pub(crate) fn parse_limited_fwdata<R: Read>(
 
 /// Reads the embedded `.fwdata` graph plus exemplar LDML, shared by `import_fwbackup`/`import_fwbackup_measured`.
 fn read_backup(path: &Path) -> Result<BackupContents, ImportError> {
-    read_backup_with_limits(path, MAX_FWDATA_BYTES, MAX_LDML_BYTES)
+    read_backup_with_limits(path, MAX_FWDATA_BYTES, MAX_LDML_BYTES, MAX_LDML_TOTAL_BYTES)
 }
 
 fn read_backup_with_limits(
     path: &Path,
     max_fwdata_bytes: u64,
     max_ldml_bytes: u64,
+    max_ldml_total_bytes: u64,
 ) -> Result<BackupContents, ImportError> {
     let file = std::fs::File::open(path).map_err(ImportError::Io)?;
     let mut archive = zip::ZipArchive::new(file)
@@ -68,6 +71,7 @@ fn read_backup_with_limits(
 
     let mut fwdata_entry: Option<(usize, String)> = None;
     let mut ldml: Vec<(String, String)> = Vec::new();
+    let mut ldml_total_bytes: u64 = 0;
     for i in 0..archive.len() {
         let entry = archive
             .by_index(i)
@@ -85,7 +89,15 @@ fn read_backup_with_limits(
                     "{name}: uncompressed size exceeds {max_ldml_bytes} bytes"
                 )));
             }
-            let text = read_limited_string(entry, &name, max_ldml_bytes)?;
+            let remaining = max_ldml_total_bytes.saturating_sub(ldml_total_bytes);
+            if entry.size() > remaining {
+                return Err(ImportError::Backup(format!(
+                    "{name}: total LDML uncompressed size exceeds {max_ldml_total_bytes} bytes"
+                )));
+            }
+            let entry_cap = max_ldml_bytes.min(remaining);
+            let text = read_limited_string(entry, &name, entry_cap)?;
+            ldml_total_bytes = ldml_total_bytes.saturating_add(text.len() as u64);
             ldml.push((tag.to_string(), text));
         }
     }
