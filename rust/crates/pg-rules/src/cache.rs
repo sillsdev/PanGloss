@@ -37,6 +37,7 @@ use crate::morph::analysis_affix::AnalysisLhs;
 use crate::morph::analysis_compound::CompoundCache;
 use crate::morph::edge_index::EdgeIndex;
 
+use crate::partial_lookahead::PartialRuleLookAhead;
 use crate::required_slots::RequiredSlotTables;
 use crate::rewrite;
 use crate::rewrite::env::EnvFst;
@@ -195,6 +196,8 @@ pub struct RuleCache {
     templates: RequiredSlotTables,
     /// Indexed by `StratumId.0`; each stratum's reversed template slot trie.
     slot_tries: Vec<SlotTrie>,
+    /// Shape-based look-ahead for owed synthesis-partial rules.
+    partial_lookahead: PartialRuleLookAhead,
     /// Whole-grammar summary built once right after `allomorphs` are compiled.
     facts: crate::grammar_facts::GrammarFacts,
     /// Skip an analysis allomorph whose mandatory pattern edge cannot unify with the word's mandatory edge segment. Pure speed; on by default.
@@ -293,6 +296,7 @@ impl RuleCache {
             .iter()
             .map(|s| SlotTrie::build(g, &s.templates))
             .collect();
+        let partial_lookahead = PartialRuleLookAhead::build(g);
         let mut cache = RuleCache {
             prules,
             deletion_tails,
@@ -300,6 +304,7 @@ impl RuleCache {
             compounds,
             templates: RequiredSlotTables::default(),
             slot_tries,
+            partial_lookahead,
             facts,
             edge_prefilter: true,
             edge_index: EdgeIndex::default(),
@@ -345,6 +350,11 @@ impl RuleCache {
 
     pub(crate) fn slot_trie(&self, stratum: pg_grammar_model::model::StratumId) -> &SlotTrie {
         &self.slot_tries[stratum.0 as usize]
+    }
+
+    /// Shape-based look-ahead for owed synthesis-partial rules.
+    pub fn partial_lookahead(&self) -> &PartialRuleLookAhead {
+        &self.partial_lookahead
     }
 
     /// Turns the analysis edge-segment prefilter on or off; it never changes an analysis.

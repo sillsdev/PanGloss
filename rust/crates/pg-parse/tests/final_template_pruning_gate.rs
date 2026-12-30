@@ -377,11 +377,13 @@ fn a_partial_rule_a_part_of_speech_change_makes_reachable_is_not_refused() {
     ));
     let on = parse_all(&g, true);
     let off = parse_all(&g, false);
+    assert_eq!(on.analyses, off.analyses);
+    // With `p` present so shape look-ahead allows it, `mrC` makes `b` reachable and keeps the refusal off.
+    let with_p = parse_words(&g, true, &["mqpto"]);
     assert_eq!(
-        on.skipped, 0,
+        with_p.skipped, 0,
         "mrC makes a from b, so a partial rule on b is reachable"
     );
-    assert_eq!(on.analyses, off.analyses);
 }
 
 /// With a partial rule no word can reach, `pos_grammar`'s final template is refused after `mrO`; each test here removes one condition that keeps that refusal from applying.
@@ -391,6 +393,16 @@ fn assert_unrefined(g: Grammar, why: &str) {
     let off = parse_all(&g, false);
     assert_eq!(on.skipped, 0, "{why}");
     assert_eq!(on.analyses, off.analyses);
+}
+
+/// Verify `refine` stays off when `p` is present in the shape, and full-sweep parses stay unchanged when shape look-ahead prunes words without `p`.
+fn assert_unrefined_with_p(g: Grammar, probe: &str, why: &str) {
+    let g = std::sync::Arc::new(g);
+    let on = parse_all(&g, true);
+    let off = parse_all(&g, false);
+    assert_eq!(on.analyses, off.analyses);
+    let with_p = parse_words(&g, true, &[probe]);
+    assert_eq!(with_p.skipped, 0, "{why}");
 }
 
 #[test]
@@ -411,7 +423,11 @@ fn an_ordered_stratum_is_not_refined() {
 fn a_partial_lexical_entry_is_not_refined() {
     let mut g = pos_grammar(&[("mrP", "p", "b", "b")], &["mrP"]);
     g.entries[0].partial_reason = Some(PartialMorphemeReason::StemWithoutCategory);
-    assert_unrefined(g, "a partial entry can start a word at any part of speech");
+    assert_unrefined_with_p(
+        g,
+        "mpto",
+        "a partial entry can start a word at any part of speech",
+    );
 }
 
 #[test]
@@ -435,8 +451,9 @@ fn a_compounding_rule_that_reaches_a_partial_rule_makes_its_part_of_speech_reach
     // a compound of a `b` head makes an `a` word, and a partial rule works on `b`.
     let g = pos_grammar_with(&[("mrP", "p", "b", "b")], &["mrP"], true);
     assert_eq!(reach(&g), 0b0011);
-    assert_unrefined(
+    assert_unrefined_with_p(
         g,
+        "mprto",
         "an `a` word can be a compound of a `b` head, so the partial rule is reachable",
     );
 }
@@ -529,4 +546,300 @@ fn a_refining_upper_stratum_does_not_arm_the_lower_stratum_on_entry() {
     let words = tag_words();
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     assert!(parse_words(&g, true, &words).skipped_in[1] > 0);
+}
+
+/// One stratum with a partial rule (suffix `pq`), a final template (suffix `t`), and an ordinary rule (suffix `r`), all on the same POS so `partial_pos_reach` alone cannot prune.
+fn owed_partial_grammar(extra_rules: &str, extra_listed: &str, partial_names: &[&str]) -> Grammar {
+    let xml = format!(
+        r#"<HermitCrabInput><Language><Name>OwedPartial</Name>
+      <PartsOfSpeech><PartOfSpeech id="p"><Name>p</Name></PartOfSpeech></PartsOfSpeech>
+      <CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions>
+        <SegmentDefinition id="cm"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cp"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cq"><Representations><Representation>q</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cr"><Representations><Representation>r</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="ct"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cx"><Representations><Representation>x</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions></CharacterDefinitionTable>
+      <NaturalClasses><SegmentNaturalClass id="nc"><Name>Any</Name><Segment segment="cm" /><Segment segment="cp" /><Segment segment="cq" /><Segment segment="cr" /><Segment segment="ct" /><Segment segment="cx" /></SegmentNaturalClass></NaturalClasses>
+      <Strata><Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="mrO mrP {extra_listed}">
+        <Name>S</Name><MorphologicalRuleDefinitions>
+          {t_rule}{o_rule}{p_rule}{extra_rules}
+        </MorphologicalRuleDefinitions>
+        <AffixTemplates><AffixTemplate id="tpl" final="true"><Name>Tpl</Name><Slot morphologicalRules="mrT" /></AffixTemplate></AffixTemplates>
+        <LexicalEntries><LexicalEntry id="e" partOfSpeech="p"><MorphemeId>E</MorphemeId><Allomorphs><Allomorph id="a"><PhoneticShape>m</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries>
+      </Stratum></Strata></Language></HermitCrabInput>"#,
+        t_rule = rule("mrT", "t"),
+        o_rule = rule("mrO", "r"),
+        p_rule = rule("mrP", "pq"),
+    );
+    let mut g = pg_grammar::load(&xml).expect("owed partial grammar loads");
+    for def in &mut g.mrules {
+        if let MorphRuleDef::AffixProcess(def) = def {
+            if def
+                .name
+                .as_deref()
+                .is_some_and(|n| partial_names.contains(&n))
+            {
+                def.partial_reason =
+                    Some(PartialMorphemeReason::InflectionalAffixWithoutTemplateSlot);
+            }
+        }
+    }
+    g
+}
+
+fn assert_partials_match(morpher: &Morpher, words: &[&str]) {
+    for &word in words {
+        let off = morpher.parse_word_opts(word, &ParseOptions::default());
+        let on = morpher.parse_word_opts(word, &ParseOptions::default().with_partials(3));
+        assert_eq!(off.analyses, on.analyses, "{word}");
+        assert_eq!(off.structured, on.structured, "{word}");
+        assert_eq!(off.work_steps, on.work_steps, "{word}");
+    }
+}
+
+#[test]
+fn owed_impossible_partial_prunes_dead_branches_and_saves_work() {
+    let g = std::sync::Arc::new(owed_partial_grammar("", "", &["mrP"]));
+    let on = parse_words(&g, true, &["mtr", "mpqtr"]);
+    let off = parse_words(&g, false, &["mtr", "mpqtr"]);
+    assert_eq!(on.analyses, off.analyses);
+    assert!(on.analyses[0].is_empty(), "mtr lacks partial suffix pq");
+    assert!(
+        !on.analyses[1].is_empty(),
+        "mpqtr satisfies partial suffix pq"
+    );
+    assert!(
+        on.skipped > 0,
+        "final template after ordinary rule is refused when pq is absent"
+    );
+    assert!(
+        on.work < off.work,
+        "pruning impossible partial saves work: on {}, off {}",
+        on.work,
+        off.work
+    );
+    assert_partials_match(&Morpher::new(g, usize::MAX), &["mtr", "mpqtr", "mptr"]);
+}
+
+#[test]
+fn owed_partial_non_contiguous_infix_keeps_satisfiable_analysis() {
+    // An infix inserts `x` between two copied parts, so partial material `pq` can be split as `pxq`.
+    let infix = r#"<MorphologicalRule id="mrInfix" requiredPartsOfSpeech="p" outputPartOfSpeech="p"><Name>mrInfix</Name>
+        <MorphologicalSubrules><MorphologicalSubrule><MorphologicalInput>
+          <PhoneticSequence id="left"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc" /></OptionalSegmentSequence></PhoneticSequence>
+          <PhoneticSequence id="right"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc" /></OptionalSegmentSequence></PhoneticSequence>
+        </MorphologicalInput><MorphologicalOutput>
+          <CopyFromInput index="left" /><InsertSegments><PhoneticShape>x</PhoneticShape></InsertSegments><CopyFromInput index="right" />
+        </MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>"#;
+    let g = std::sync::Arc::new(owed_partial_grammar(infix, "mrInfix", &["mrP"]));
+    let on = parse_words(&g, true, &["mpxqtr", "mtr"]);
+    let off = parse_words(&g, false, &["mpxqtr", "mtr"]);
+    assert_eq!(on.analyses, off.analyses);
+    assert!(
+        !on.analyses[0].is_empty(),
+        "split partial material must not be falsely pruned"
+    );
+    assert!(on.analyses[1].is_empty());
+    assert!(on.skipped > 0, "mtr still lacks both p and q");
+    assert_partials_match(&Morpher::new(g, usize::MAX), &["mpxqtr", "mtr"]);
+}
+
+#[test]
+fn owed_partial_across_strata_prunes_deep_stratum_when_missing() {
+    // Stratum 0 (Deep) owns unrestricted partial `mrP0` (suffix `p`); Stratum 1 (Shallow) owns final template `tpl1` (suffix `s`) and ordinary `mrO1` (suffix `q`).
+    let xml = format!(
+        r#"<HermitCrabInput><Language><Name>TwoStrataOwed</Name>
+      <PartsOfSpeech><PartOfSpeech id="a"><Name>a</Name></PartOfSpeech></PartsOfSpeech>
+      <CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions>
+        <SegmentDefinition id="cm"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cp"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cq"><Representations><Representation>q</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cs"><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions></CharacterDefinitionTable>
+      <NaturalClasses><SegmentNaturalClass id="nc"><Name>Any</Name><Segment segment="cm" /><Segment segment="cp" /><Segment segment="cq" /><Segment segment="cs" /></SegmentNaturalClass></NaturalClasses>
+      <Strata>
+        <Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="mrP0">
+          <Name>Deep</Name><MorphologicalRuleDefinitions>{p0}</MorphologicalRuleDefinitions>
+          <AffixTemplates />
+          <LexicalEntries><LexicalEntry id="e" partOfSpeech="a"><MorphemeId>E</MorphemeId><Allomorphs><Allomorph id="x"><PhoneticShape>m</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries>
+        </Stratum>
+        <Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="mrO1">
+          <Name>Shallow</Name><MorphologicalRuleDefinitions>{t1}{o1}</MorphologicalRuleDefinitions>
+          <AffixTemplates><AffixTemplate id="tpl1" final="true"><Name>Tpl1</Name><Slot morphologicalRules="mrT1" /></AffixTemplate></AffixTemplates>
+        </Stratum>
+      </Strata></Language></HermitCrabInput>"#,
+        p0 = pos_rule("mrP0", "p", "", ""),
+        t1 = pos_rule("mrT1", "s", "a", "a"),
+        o1 = pos_rule("mrO1", "q", "a", "a"),
+    );
+    let mut g = pg_grammar::load(&xml).expect("two strata owed grammar loads");
+    if let MorphRuleDef::AffixProcess(def) = &mut g.mrules[0] {
+        def.partial_reason = Some(PartialMorphemeReason::InflectionalAffixWithoutTemplateSlot);
+    }
+    let g = std::sync::Arc::new(g);
+    let words = ["msq", "mpsq"];
+    let on = parse_words(&g, true, &words);
+    let off = parse_words(&g, false, &words);
+    assert_eq!(on.analyses, off.analyses);
+    assert!(on.analyses[0].is_empty(), "msq lacks deep partial p");
+    assert!(
+        !on.analyses[1].is_empty(),
+        "mpsq satisfies deep partial p across strata"
+    );
+    assert!(
+        on.work < off.work,
+        "deep stratum prunes owed impossible partial: on {}, off {}",
+        on.work,
+        off.work
+    );
+    assert_partials_match(&Morpher::new(g, usize::MAX), &words);
+}
+
+#[test]
+fn owed_partial_shared_slot_preserves_non_final_template_outputs() {
+    let xml = format!(
+        r#"<HermitCrabInput><Language><Name>SharedSlotOwed</Name>
+      <PartsOfSpeech><PartOfSpeech id="p"><Name>p</Name></PartOfSpeech></PartsOfSpeech>
+      <CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions>
+        <SegmentDefinition id="cm"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cp"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cr"><Representations><Representation>r</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="ct"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions></CharacterDefinitionTable>
+      <NaturalClasses><SegmentNaturalClass id="nc"><Name>Any</Name><Segment segment="cm" /><Segment segment="cp" /><Segment segment="cr" /><Segment segment="ct" /></SegmentNaturalClass></NaturalClasses>
+      <Strata><Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="mrO mrP">
+        <Name>S</Name><MorphologicalRuleDefinitions>{}{}{}</MorphologicalRuleDefinitions>
+        <AffixTemplates>
+          <AffixTemplate id="tplF" final="true"><Name>TplF</Name><Slot morphologicalRules="mrT" /></AffixTemplate>
+          <AffixTemplate id="tplN" final="false"><Name>TplN</Name><Slot morphologicalRules="mrT" /></AffixTemplate>
+        </AffixTemplates>
+        <LexicalEntries><LexicalEntry id="e" partOfSpeech="p"><MorphemeId>E</MorphemeId><Allomorphs><Allomorph id="a"><PhoneticShape>m</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries>
+      </Stratum>
+      <Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="">
+        <Name>Outer</Name><MorphologicalRuleDefinitions /><AffixTemplates /><LexicalEntries />
+      </Stratum></Strata></Language></HermitCrabInput>"#,
+        rule("mrT", "t"),
+        rule("mrO", "r"),
+        rule("mrP", "p"),
+    );
+    let mut g = pg_grammar::load(&xml).expect("shared slot grammar loads");
+    if let MorphRuleDef::AffixProcess(def) = &mut g.mrules[2] {
+        def.partial_reason = Some(PartialMorphemeReason::InflectionalAffixWithoutTemplateSlot);
+    }
+    let cache = pg_rules::cache::RuleCache::build(&g);
+    let budget = pg_rules::stratum::WordBudget::new(usize::MAX);
+    let values = pg_rules::shared_values::SharedValues::default();
+    let policy = pg_rules::stratum::FinalTemplateAnalysisPolicy {
+        owe_partial: true,
+        ..Default::default()
+    };
+    let table = g.strata[0].table;
+    let shape = pg_grammar_model::segment::segment(&g.char_tables[table.0 as usize], "mppt")
+        .expect("segment shape builds");
+    let mut input = pg_rules::word::Word::new(shape, StratumId(0));
+    input.syn_fs = g.fs_interner.get(g.entries[0].syn_fs).clone();
+    input.flags.final_template_state = pg_rules::word::FinalTemplateState::NonTemplate;
+    let res = pg_rules::stratum::analyze_last_stratum(
+        &g,
+        StratumId(0),
+        input,
+        &pg_rules::stratum::AnalyzerConfig::default(),
+        None,
+        None,
+        Some(&cache),
+        &budget,
+        &values,
+        None,
+        policy,
+        None,
+        &pg_rules::trace::NoopSink,
+        pg_rules::trace::TraceHandle::DUMMY,
+        None,
+    );
+    let seed_shape = res.words.word(0).shape.clone();
+    let owing = res
+        .words
+        .words()
+        .filter(|w| w.flags.needs_partial())
+        .count();
+    let non_owing = res
+        .words
+        .words()
+        .filter(|w| !w.flags.needs_partial() && w.shape != seed_shape)
+        .count();
+    assert!(
+        owing > 0,
+        "final template sharing the slot marks owing output"
+    );
+    assert!(
+        non_owing > 0,
+        "non-final template sharing the slot keeps non-owing output"
+    );
+}
+
+#[test]
+fn owed_partial_clitic_only_still_prunes_final_templates() {
+    let mut g = owed_partial_grammar("", "", &["mrP"]);
+    if let MorphRuleDef::AffixProcess(def) = &mut g.mrules[2] {
+        def.is_clitic_rule = Some(true);
+    }
+    let g = std::sync::Arc::new(g);
+    let on = parse_words(&g, true, &["mtr", "mpqtr"]);
+    let off = parse_words(&g, false, &["mtr", "mpqtr"]);
+    assert_eq!(on.analyses, off.analyses);
+    assert!(
+        on.skipped > 0,
+        "a clitic-only partial rule never pays final-template debt"
+    );
+}
+
+#[test]
+fn owed_partial_linear_order_prunes_dead_final_templates() {
+    // Deep stratum is Linear and owns partial `mrP0` (suffix `p`); Shallow owns final template `tpl1` (`s`) and ordinary `mrO1` (`q`).
+    let xml = format!(
+        r#"<HermitCrabInput><Language><Name>TwoStrataLinearOwed</Name>
+      <PartsOfSpeech><PartOfSpeech id="a"><Name>a</Name></PartOfSpeech></PartsOfSpeech>
+      <CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions>
+        <SegmentDefinition id="cm"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cp"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cq"><Representations><Representation>q</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cs"><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions></CharacterDefinitionTable>
+      <NaturalClasses><SegmentNaturalClass id="nc"><Name>Any</Name><Segment segment="cm" /><Segment segment="cp" /><Segment segment="cq" /><Segment segment="cs" /></SegmentNaturalClass></NaturalClasses>
+      <Strata>
+        <Stratum characterDefinitionTable="t" morphologicalRuleOrder="linear" morphologicalRules="mrP0">
+          <Name>Deep</Name><MorphologicalRuleDefinitions>{p0}</MorphologicalRuleDefinitions>
+          <AffixTemplates />
+          <LexicalEntries><LexicalEntry id="e" partOfSpeech="a"><MorphemeId>E</MorphemeId><Allomorphs><Allomorph id="x"><PhoneticShape>m</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries>
+        </Stratum>
+        <Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="mrO1">
+          <Name>Shallow</Name><MorphologicalRuleDefinitions>{t1}{o1}</MorphologicalRuleDefinitions>
+          <AffixTemplates><AffixTemplate id="tpl1" final="true"><Name>Tpl1</Name><Slot morphologicalRules="mrT1" /></AffixTemplate></AffixTemplates>
+        </Stratum>
+      </Strata></Language></HermitCrabInput>"#,
+        p0 = pos_rule("mrP0", "p", "", ""),
+        t1 = pos_rule("mrT1", "s", "a", "a"),
+        o1 = pos_rule("mrO1", "q", "a", "a"),
+    );
+    let mut g = pg_grammar::load(&xml).expect("linear owed grammar loads");
+    if let MorphRuleDef::AffixProcess(def) = &mut g.mrules[0] {
+        def.partial_reason = Some(PartialMorphemeReason::InflectionalAffixWithoutTemplateSlot);
+    }
+    let g = std::sync::Arc::new(g);
+    let words = ["msq", "mpsq"];
+    let on = parse_words(&g, true, &words);
+    let off = parse_words(&g, false, &words);
+    assert_eq!(on.analyses, off.analyses);
+    assert!(on.analyses[0].is_empty());
+    assert!(!on.analyses[1].is_empty());
+    assert!(
+        on.work < off.work,
+        "linear deep stratum prunes owed impossible partial: on {}, off {}",
+        on.work,
+        off.work
+    );
+    assert_partials_match(&Morpher::new(g, usize::MAX), &words);
 }

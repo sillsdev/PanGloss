@@ -20,6 +20,30 @@ pub(super) fn analysis_state_after_mrule(
 }
 
 impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
+    pub(super) fn partial_lookahead(&self) -> &crate::partial_lookahead::PartialRuleLookAhead {
+        match self.cache {
+            Some(cache) => cache.partial_lookahead(),
+            None => self
+                .fallback_partial_lookahead
+                .get_or_init(|| crate::partial_lookahead::PartialRuleLookAhead::build(self.g)),
+        }
+    }
+
+    /// True when `input` owes a partial rule that neither this stratum nor any synthesis-earlier stratum can unapply.
+    pub(super) fn owes_impossible_partial(&self, input: &Word) -> bool {
+        input.flags.needs_partial()
+            && !self
+                .partial_lookahead()
+                .may_unapply(self.g, self.stratum_id, &input.shape)
+    }
+
+    /// True when a final template follows a non-template rule under `owe_partial`.
+    pub(super) fn is_after_non_template(&self, tid: TemplateId, input: &Word) -> bool {
+        self.policy.owe_partial
+            && self.g.templates[tid.0 as usize].is_final
+            && input.flags.final_template_state == crate::word::FinalTemplateState::NonTemplate
+    }
+
     /// under `refine`, no partial rule of the stratum can still be undone from this word, so it is not partial when the rule after a final template runs in synthesis.
     pub(super) fn refine_applies(&self, input: &Word) -> bool {
         if !self.policy.refine {
@@ -68,7 +92,13 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
             return false;
         }
         // In mixed strata, reject final templates before required-FS admission and slot walking.
-        if (self.policy.enforce || self.refine_applies(input))
+        let owed_impossible = self.policy.owe_partial
+            && input.flags.final_template_state == crate::word::FinalTemplateState::NonTemplate
+            && tmpl.is_final
+            && !self
+                .partial_lookahead()
+                .may_unapply(self.g, self.stratum_id, &input.shape);
+        if (self.policy.enforce || self.refine_applies(input) || owed_impossible)
             && input.flags.final_template_state == crate::word::FinalTemplateState::NonTemplate
             && tmpl.is_final
         {

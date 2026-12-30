@@ -83,6 +83,7 @@ impl TrailAlternative {
             && *obligatory == canonical.obligatory
             && w.collect_partials() == canonical.collect_partials()
             && flags.is_partial() == canonical.flags.is_partial()
+            && flags.needs_partial() == canonical.flags.needs_partial()
             && flags.is_last_applied_rule_final == canonical.flags.is_last_applied_rule_final
             && flags.final_template_state == fields.final_template_state
             && same_source(source, &canonical.source)

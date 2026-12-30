@@ -52,6 +52,7 @@ fn matches_agrees_with_key_equality() {
     push(&|v| v.mrule_app_index = 7);
     push(&|v| v.flags.is_last_applied_rule_final = Some(true));
     push(&|v| v.flags.final_template_state = FinalTemplateState::NonTemplate);
+    push(&|v| v.flags.set_needs_partial(true));
     push(&|v| v.set_root_runtime_id(Some("r".to_owned())));
     push(&|v| v.trail.push(None, None));
     push(&|v| v.trail = Trail::from_slots([(Some(MRuleId(3)), Some(AllomorphId(2)))]));

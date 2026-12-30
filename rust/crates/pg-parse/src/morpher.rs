@@ -51,6 +51,8 @@ pub struct Morpher {
     prune_final_templates: bool,
     /// Per stratum: the part-of-speech reach of its partial rules (`pg_rules::stratum::partial_rule_pos_reach`) when the partial-aware final-template refusal applies there, else `None`. Built once with the parser and read only under `prune_final_templates`.
     partial_aware_reach: Vec<Option<u64>>,
+    /// True when the grammar has a final template, a partial rule, and disjoint slot/ordinary rule sets.
+    can_owe_partial: bool,
     /// The output size from which the last-analysed stratum drops the alternatives of a word no root matches; `None` never does.
     early_root_check_from: Option<usize>,
     root_index: RootAllomorphIndex,
@@ -139,6 +141,9 @@ impl Morpher {
             .final_template_prune_facts()
             .unwrap_or_else(|err| panic!("invalid Grammar for Morpher::new: {err}"));
         let partial_aware_reach = partial_aware_reach(g, &final_template_facts);
+        let can_owe_partial = final_template_facts.slot_rules_disjoint_from_mrules()
+            && final_template_facts.partial_rule_count() > 0
+            && g.templates.iter().any(|t| t.is_final);
         let root_index = RootAllomorphIndex::build(g);
         let root_annotations = root_annotations.unwrap_or_else(|| {
             Arc::new(root_annotations::RootAnnotations::build(
@@ -153,6 +158,7 @@ impl Morpher {
             always_enforce_final_templates: g.always_enforce_final_templates,
             prune_final_templates: true,
             partial_aware_reach,
+            can_owe_partial,
             early_root_check_from: Some(EARLY_ROOT_CHECK_WORDS),
             root_index,
             root_annotations,

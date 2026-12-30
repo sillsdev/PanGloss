@@ -25,6 +25,7 @@ pub struct WordKey {
     mrule_app_index: i32,
     is_last_applied_rule_final: Option<bool>,
     final_template_state: FinalTemplateState,
+    needs_partial: bool,
 }
 
 // C layout keeps defined fields at bytes 8..16, see MorphRecord.
@@ -45,6 +46,7 @@ pub(crate) struct KeyFields<'a> {
     pub trail: &'a Trail,
     pub mrule_app_index: i32,
     pub final_template_state: FinalTemplateState,
+    pub needs_partial: bool,
     /// The word every other key field is read from.
     pub rest: &'a Word,
 }
@@ -56,6 +58,7 @@ impl<'a> KeyFields<'a> {
             trail: &w.trail,
             mrule_app_index: w.mrule_app_index,
             final_template_state: w.flags.final_template_state,
+            needs_partial: w.flags.needs_partial(),
             rest: w,
         }
     }
@@ -77,6 +80,7 @@ impl WordKey {
             && self.mrule_app_index == f.mrule_app_index
             && self.is_last_applied_rule_final == w.flags.is_last_applied_rule_final
             && self.final_template_state == f.final_template_state
+            && self.needs_partial == f.needs_partial
             && self.root_realization.as_deref() == w.root_runtime_id()
             && self.applied_realizational_rules == w.applied_realizational_rules()
             && self.morphs.len() == w.morphs.len()
@@ -126,6 +130,7 @@ impl WordKey {
             mrule_app_index: f.mrule_app_index,
             is_last_applied_rule_final: w.flags.is_last_applied_rule_final,
             final_template_state: f.final_template_state,
+            needs_partial: f.needs_partial,
         }
     }
 }

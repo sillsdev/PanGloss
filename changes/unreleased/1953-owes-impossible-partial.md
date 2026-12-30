@@ -1,0 +1,1 @@
+- Analysis now tracks `needs_partial` when a final template unapplies after a non-template rule in a partial-rule grammar and prunes paths whose shape or remaining strata cannot unapply any synthesis-partial rule (`PartialRuleLookAhead`), skipping dead branches, lookup, and root guessing (#1953).

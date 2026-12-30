@@ -329,6 +329,8 @@ pub struct FinalTemplateAnalysisPolicy {
     pub partial_pos_reach: u64,
     /// The stratum above refines, so a template state it left behind is cleared on entry; without the refinement it would never have been set.
     pub clear_entry_state: bool,
+    /// Track `needs_partial` when a final template follows a non-template rule in a partial-rule grammar and prune states that owe an impossible partial rule.
+    pub owe_partial: bool,
 }
 
 /// The part-of-speech symbols (bits of `SynFeatureSystem::pos`, all bits for "any") from which analysis can still undo a partial rule of stratum `s`: a partial rule's gate is `priority_union(required, out)`, and only a rule whose output names a part of speech changes the word's (to its required one, or to none), so the closure over those moves bounds every path. Other syntactic features, MPR gates and narrowing are ignored, which only widens the set.

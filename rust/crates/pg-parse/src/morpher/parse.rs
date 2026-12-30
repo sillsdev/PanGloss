@@ -250,12 +250,19 @@ impl Morpher {
                 let partial_aware =
                     self.prune_final_templates && !self.always_enforce_final_templates;
                 let reach_of = |s: usize| self.partial_aware_reach[s].filter(|_| partial_aware);
+                let owe_partial_of = |s: usize| {
+                    partial_aware
+                        && self.can_owe_partial
+                        && !self.final_template_facts.default_prune_enabled()[s]
+                };
                 let policy = FinalTemplateAnalysisPolicy {
                     enforce,
                     all_templates_final: self.final_template_facts.all_templates_final()[s],
                     refine: reach_of(s).is_some(),
                     partial_pos_reach: reach_of(s).unwrap_or(0),
-                    clear_entry_state: s + 1 < n && reach_of(s + 1).is_some(),
+                    clear_entry_state: s + 1 < n
+                        && (reach_of(s + 1).is_some() || owe_partial_of(s + 1)),
+                    owe_partial: owe_partial_of(s),
                 };
                 let res = pg_rules::stratum::analyze_last_stratum(
                     g,
@@ -320,6 +327,9 @@ impl Morpher {
         let mut matches: WordSet = WordSet::default();
         if !opts.guess_only {
             for aw in results.iter().flat_map(Canonicals::words) {
+                if aw.flags.needs_partial() {
+                    continue;
+                }
                 let aw = &aw;
                 if opts.partials != 0 {
                     self.prepare_partial_seed(aw, &aw.trail);
@@ -506,6 +516,7 @@ impl Morpher {
             let mut all: Vec<(usize, Word)> = results
                 .iter()
                 .flat_map(Canonicals::words)
+                .filter(|w| !w.flags.needs_partial())
                 .map(|w| {
                     (
                         if wildcards.is_some() {

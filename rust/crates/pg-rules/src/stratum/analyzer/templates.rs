@@ -20,12 +20,18 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
             self.cut(input);
             return;
         }
-        if sink.done() {
+        if sink.done() || self.owes_impossible_partial(input) {
             return;
         }
         let _depth = frontier_profile::enabled().then(frontier_profile::DepthGuard::enter);
         // Reject an all-final battery before any template work.
-        if (self.policy.enforce || self.refine_applies(input))
+        let owed_impossible = self.policy.owe_partial
+            && input.flags.final_template_state == crate::word::FinalTemplateState::NonTemplate
+            && self.policy.all_templates_final
+            && !self
+                .partial_lookahead()
+                .may_unapply(self.g, self.stratum_id, &input.shape);
+        if (self.policy.enforce || self.refine_applies(input) || owed_impossible)
             && input.flags.final_template_state == crate::word::FinalTemplateState::NonTemplate
             && self.policy.all_templates_final
         {
@@ -69,14 +75,16 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
         match self.order {
             MorphRuleOrder::Linear => {
                 self.apply_mrules(t, &mut *sink);
-                if changed {
+                if changed && !self.owes_impossible_partial(t) {
                     sink.push(t.clone());
                 }
             }
             MorphRuleOrder::Unordered => {
                 if changed {
                     self.apply_mrules(t, &mut *sink);
-                    sink.push(t.clone());
+                    if !self.owes_impossible_partial(t) {
+                        sink.push(t.clone());
+                    }
                 }
             }
         }
@@ -90,8 +98,13 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
         if let Some(stats) = self.stats {
             stats.record_template_battery(self.stratum_id, crate::stats::Direction::Analysis);
         }
-        // Tracing keeps the per-template walk, whose begin/end events and slot outcomes are per template.
-        let per_template: Vec<BatterySet<'i>> = if self.trace_mode.is_tree() {
+        // Tracing and final-template debt marking keep the per-template walk so shared slots never conflate owing and non-owing outputs.
+        let may_owe = self
+            .stratum
+            .templates
+            .iter()
+            .any(|&tid| self.is_after_non_template(tid, input));
+        let per_template: Vec<BatterySet<'i>> = if self.trace_mode.is_tree() || may_owe {
             let outputs: Vec<_> = self
                 .stratum
                 .templates
@@ -162,8 +175,30 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
             self.end_unapply_template(tid, input, false, None);
             return BatterySet::new(input);
         }
-        // Descend from the last slot.
-        self.template_unapply_slots(tid, input, last_slot, &mut out, slot_outcomes, fired);
+        // Descend from the last slot; a final template after a non-template rule marks outputs that applied at least one slot.
+        if self.is_after_non_template(tid, input) && !input.flags.needs_partial() {
+            let mut owing = input.clone();
+            owing.flags.set_needs_partial(true);
+            self.template_unapply_slots(
+                tid,
+                &owing,
+                last_slot,
+                &mut out,
+                slot_outcomes,
+                fired,
+                Some(input),
+            );
+        } else {
+            self.template_unapply_slots(
+                tid,
+                input,
+                last_slot,
+                &mut out,
+                slot_outcomes,
+                fired,
+                None,
+            );
+        }
         out
     }
 
@@ -342,6 +377,7 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
     }
 
     /// From `index` down, unapply each slot's rule batch and recurse into earlier slots; a non-optional slot forces a return, since its material had to be consumed here.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn template_unapply_slots(
         &self,
         tid: TemplateId,
@@ -350,6 +386,7 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
         out: &mut BatterySet<'_>,
         mut slot_outcomes: Option<Vec<TemplateSlotOutcome>>,
         fired: Vec<usize>,
+        unchanged: Option<&Word>,
     ) {
         if self.over_budget() {
             self.cut(in_word);
@@ -382,7 +419,7 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
                     self.end_unapply_template(tid, &ow, false, None);
                     continue;
                 }
-                self.template_unapply_slots(tid, &ow, i - 1, out, applied_outcomes, ow_fired);
+                self.template_unapply_slots(tid, &ow, i - 1, out, applied_outcomes, ow_fired, None);
             }
             if !slot_optional(slot) {
                 // This level's `in_word` could not get past a non-optional slot.
@@ -431,7 +468,7 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
         }
         self.end_unapply_template(tid, in_word, true, slot_outcomes.as_deref());
         self.shadow_completed(&fired);
-        out.insert(in_word, self.trace_mode.recorder());
+        out.insert(unchanged.unwrap_or(in_word), self.trace_mode.recorder());
     }
 
     /// One slot's non-disjunctive `RuleBatch`: the deduped union of its alternative rules' outputs.
