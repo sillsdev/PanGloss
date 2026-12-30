@@ -1038,3 +1038,85 @@ fn a_supplied_root_admitted_only_by_its_part_of_speech_can_be_the_left_member() 
     assert!(!want.is_empty());
     assert_eq!(readings(&on.parse_word("bazudu")), want);
 }
+
+#[test]
+fn head_gate_refusals_report_why_the_gate_stays_off() {
+    use pg_rules::morph::compound_head_gate::HeadGateRefusal;
+    let refusals_of = |g: Grammar| {
+        let m = config(true).build(Arc::new(g));
+        m.head_gate_refusals().to_vec()
+    };
+    assert!(refusals_of(gated_grammar()).is_empty());
+
+    let prefix_rules = affix("P", "a", "", "") + &head_last("C", "");
+    let prefix_g = load(&lang(
+        CHARS,
+        vec![Stratum::new("S")
+            .rules("mP mC", &prefix_rules)
+            .entries(&(entry("BA", "ba") + &head("DU", "du")))],
+    ));
+    assert!(matches!(
+        refusals_of(prefix_g).as_slice(),
+        &[(StratumId(0), _, HeadGateRefusal::AffixPrependsToHead(_))]
+    ));
+
+    let feat_rules = outputs_h(suffix("S", "s")) + &head_last("C", "");
+    let feat_g = load(&lang(
+        CHARS,
+        vec![Stratum::new("S")
+            .rules("mS mC", &feat_rules)
+            .entries(&(entry("BA", "ba") + &head("DU", "du")))],
+    ));
+    assert!(matches!(
+        refusals_of(feat_g).as_slice(),
+        &[(StratumId(0), _, HeadGateRefusal::RuleGivesHeadFeature(_))]
+    ));
+
+    let trunc = format!(
+        r#"<CompoundingRule id="mI"><Name>I</Name><CompoundingSubrules><CompoundingSubrule><HeadMorphologicalInput><PhoneticSequence id="h0">{ANY}</PhoneticSequence><PhoneticSequence id="h1">{}</PhoneticSequence></HeadMorphologicalInput><NonHeadMorphologicalInput><PhoneticSequence id="n0">{ANY}</PhoneticSequence></NonHeadMorphologicalInput><MorphologicalOutput><CopyFromInput index="h0" /><CopyFromInput index="n0" /></MorphologicalOutput></CompoundingSubrule></CompoundingSubrules></CompoundingRule>"#,
+        lit("p")
+    );
+    let trunc_g = load(&lang(
+        CHARS,
+        vec![Stratum::new("S")
+            .rules("mI mC", &(trunc + &head_last("C", "")))
+            .entries(&(entry("BA", "ba") + &head("DUP", "dup")))],
+    ));
+    assert!(matches!(
+        refusals_of(trunc_g).as_slice(),
+        &[(StratumId(0), _, HeadGateRefusal::CompoundChangesHead(_))]
+    ));
+
+    let unrestricted_g = load(&lang(
+        CHARS,
+        vec![Stratum::new("S")
+            .order("unordered")
+            .rules("mD mC", &(head_last("C", "") + &head_last("D", "")))
+            .entries(&(entry("BA", "ba") + &head("DU", "du")))],
+    ));
+    let unrestricted_refusals = refusals_of(unrestricted_g);
+    assert_eq!(unrestricted_refusals.len(), 2);
+    assert!(unrestricted_refusals.iter().all(|r| matches!(
+        r,
+        (
+            StratumId(0),
+            _,
+            HeadGateRefusal::HeadLastUnrestrictedNonHead(_)
+        )
+    )));
+
+    let mut phon_lang = lang(
+        CHARS,
+        vec![
+            Stratum::new("Early")
+                .prules("pH")
+                .entries(&(entry("BA", "ba") + &head("DUHA", "duha"))),
+            Stratum::new("Late").rules("mC", &head_last("C", "")),
+        ],
+    );
+    phon_lang.prules = delete_h();
+    assert!(matches!(
+        refusals_of(load(&phon_lang)).as_slice(),
+        &[(StratumId(1), _, HeadGateRefusal::NonPlainStratumBelow)]
+    ));
+}

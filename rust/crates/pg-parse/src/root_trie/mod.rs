@@ -398,6 +398,17 @@ impl RootAllomorphIndex {
         self.tries[stratum.0 as usize].eligible_prefix_ends(grammar, shape, eligible)
     }
 
+    /// Whether any prefix of `shape` matches an eligible root in `stratum`'s trie, stopping at the first match.
+    pub fn has_eligible_prefix(
+        &self,
+        grammar: &Grammar,
+        stratum: StratumId,
+        shape: &Shape,
+        eligible: &EligibleNodes,
+    ) -> Option<bool> {
+        self.tries[stratum.0 as usize].has_eligible_prefix(grammar, shape, eligible)
+    }
+
     /// The `wanted` kinds of roots of `stratum` starting at any segment of `shape`; see `RootAllomorphTrie::kinds_present`.
     pub fn kinds_present(
         &self,

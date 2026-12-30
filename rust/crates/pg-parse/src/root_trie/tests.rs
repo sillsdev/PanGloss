@@ -551,6 +551,10 @@ fn prefix_ends_agree_with_searching_each_prefix() {
             let ends = trie
                 .eligible_prefix_ends_segs(q, None, None, None, &eligible)
                 .expect("no work cap in a unit test");
+            let got = trie
+                .has_eligible_prefix_segs(q, None, None, None, &eligible)
+                .expect("no work cap in a unit test");
+            assert_eq!(got, ends.contains(&true), "set {set:?} query {q:?}");
             assert_eq!(ends.len(), q.len() + 1);
             for k in 0..=q.len() {
                 let hits = trie.search_segs_opt(&q[..k], None);
@@ -559,6 +563,64 @@ fn prefix_ends_agree_with_searching_each_prefix() {
             }
         }
     }
+}
+
+#[test]
+fn has_eligible_prefix_stops_at_first_matching_root() {
+    let mut trie = RootAllomorphTrie {
+        nodes: vec![TrieNode::default()],
+        table: TableId(0),
+        feat_width: 1,
+        featureless: false,
+        allomorph_count: 0,
+    };
+    let seg = |cd: u32, lane: u64| (cd, vec![lane], false);
+    let path = |len: usize| {
+        (0..len)
+            .map(|i| (10 + i as u32, vec![1u64]))
+            .collect::<Vec<_>>()
+    };
+    trie.add_path(&concrete(&path(1)), AllomorphId(0), LexEntryId(0));
+    trie.add_path(&concrete(&path(5)), AllomorphId(1), LexEntryId(1));
+    let query: Vec<_> = (0..5).map(|i| seg(10 + i as u32, 1)).collect();
+    let eligible = trie.eligible_nodes(&mut |le| le.0 == 0);
+    let full_budget = pg_fst::work::WorkBudget::new(1_000);
+    let full_used = {
+        let _scope = full_budget.enter();
+        let ends = trie
+            .eligible_prefix_ends_segs(&query, None, None, None, &eligible)
+            .expect("full walk completes");
+        assert!(ends.contains(&true));
+        full_budget.used()
+    };
+    let early_budget = pg_fst::work::WorkBudget::new(1_000);
+    let early_used = {
+        let _scope = early_budget.enter();
+        assert_eq!(
+            trie.has_eligible_prefix_segs(&query, None, None, None, &eligible),
+            Some(true)
+        );
+        early_budget.used()
+    };
+    assert!(
+        early_used < full_used,
+        "early stop used {early_used}, full walk used {full_used}"
+    );
+    // Only the long root is eligible, so neither walk can stop early.
+    let eligible_late = trie.eligible_nodes(&mut |le| le.0 == 1);
+    let late_budget = pg_fst::work::WorkBudget::new(1_000);
+    let late_used = {
+        let _scope = late_budget.enter();
+        assert_eq!(
+            trie.has_eligible_prefix_segs(&query, None, None, None, &eligible_late),
+            Some(true)
+        );
+        late_budget.used()
+    };
+    assert!(
+        early_used < late_used,
+        "early {early_used}, late {late_used}"
+    );
 }
 
 #[test]

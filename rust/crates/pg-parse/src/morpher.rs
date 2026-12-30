@@ -280,6 +280,17 @@ impl Morpher {
         self.cache.deletion_tail_report()
     }
 
+    /// Compounding rules with head productivity restrictions for which `compound_head_gate` stays off, and why.
+    pub fn head_gate_refusals(
+        &self,
+    ) -> &[(
+        StratumId,
+        MRuleId,
+        pg_rules::morph::compound_head_gate::HeadGateRefusal,
+    )] {
+        &self.root_annotations.head_gate.refusals
+    }
+
     /// Whether undoing a deletion may rely on the grammar's own roots and affixes for where the segment can stand. The filter works on the stars that leaving out redundant undoings gives, so it needs that switch too.
     pub(crate) fn deletion_tails_hold(&self) -> bool {
         self.deletion_tails

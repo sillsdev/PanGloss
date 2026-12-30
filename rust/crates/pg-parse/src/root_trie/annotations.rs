@@ -89,6 +89,87 @@ impl RootAllomorphTrie {
         )
     }
 
+    /// Whether any prefix of `shape` reaches a node marked `ELIGIBLE_HERE`, stopping at the first match (`None` if budget ran out).
+    pub fn has_eligible_prefix(
+        &self,
+        grammar: &Grammar,
+        shape: &Shape,
+        eligible: &EligibleNodes,
+    ) -> Option<bool> {
+        let bits0 = eligible.bits[0];
+        if bits0 & ELIGIBLE_HERE != 0 {
+            return Some(true);
+        }
+        if bits0 & ELIGIBLE_BELOW == 0 {
+            return Some(false);
+        }
+        let table_ref = &grammar.char_tables[self.table.0 as usize];
+        let segs = shape_search_segments(shape, table_ref, self.feat_width);
+        let idents = self.query_identities(shape);
+        let iterative = shape_iterative_flags(shape);
+        self.has_eligible_prefix_segs(
+            &segs,
+            table_ref.unif_closure_rows(),
+            idents.as_deref(),
+            Some(&iterative),
+            eligible,
+        )
+    }
+
+    pub(super) fn has_eligible_prefix_segs(
+        &self,
+        segs: &[(u32, Vec<u64>, bool)],
+        closure: Option<&[CdBits]>,
+        idents: Option<&[Option<CdBits>]>,
+        iterative: Option<&[bool]>,
+        eligible: &EligibleNodes,
+    ) -> Option<bool> {
+        let bits0 = eligible.bits[0];
+        if bits0 & ELIGIBLE_HERE != 0 {
+            return Some(true);
+        }
+        if bits0 & ELIGIBLE_BELOW == 0 {
+            return Some(false);
+        }
+        let mut active: Vec<usize> = vec![0];
+        for (qi, (cd, lanes, optional)) in segs.iter().enumerate() {
+            let ident = idents.and_then(|ids| ids[qi].as_ref());
+            let iter = iterative.is_some_and(|it| it[qi]);
+            let mut found = false;
+            let res = self.step_segment(
+                &active,
+                *cd,
+                lanes,
+                *optional,
+                StepOptions {
+                    closure,
+                    ident,
+                    iterative: iter,
+                    keep_root_on_opt: true,
+                    count_refusals: false,
+                    charge_entry: true,
+                },
+                &mut |n| {
+                    let bits = eligible.bits[n];
+                    if bits & ELIGIBLE_HERE != 0 {
+                        found = true;
+                        return false;
+                    }
+                    bits & ELIGIBLE_BELOW != 0
+                },
+            );
+            if found {
+                return Some(true);
+            }
+            let (next, _) = res?;
+            if next.is_empty() {
+                return Some(false);
+            }
+            active = next;
+        }
+        Some(false)
+    }
+
     /// Marks every node with the kinds of root `kinds` gives the entries that accept there and below.
     pub fn kind_nodes(&self, kinds: &mut dyn FnMut(LexEntryId) -> u64) -> KindNodes {
         let mut pool: Vec<(u64, u64)> = Vec::new();
