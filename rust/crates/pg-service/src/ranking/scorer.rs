@@ -218,10 +218,16 @@ pub trait CandidateScorer: Send + Sync {
         UNIT
     }
 
-    /// Prior hint for an unverified surface form in `UNIT`s (higher ranks earlier; `0.0` when absent).
+    /// Prior hint for an NFC unverified surface form in `UNIT`s (higher ranks earlier; `0.0` when absent).
     fn surface_prior_hint(&self, word: &str, signals: &SignalStore<'_>) -> f64 {
         let _ = (word, signals);
         0.0
+    }
+
+    /// Sound upper bound in `UNIT`s on the bonus shift represented by `surface_prior_hint` (`f64::INFINITY` when unbounded).
+    fn max_prior_bonus(&self, signals: &SignalStore<'_>) -> f64 {
+        let _ = signals;
+        f64::INFINITY
     }
 
     /// Sound upper bound in `UNIT`s on the score delta between best bonus and worst penalty for active dynamic priors (`f64::INFINITY` when unbounded).

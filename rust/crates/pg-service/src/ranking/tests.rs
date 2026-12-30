@@ -1343,6 +1343,7 @@ fn surface_prior_hint_and_max_frequency_swing_defaults_and_weighted_linear() {
     };
     let empty = SignalStore::empty();
     assert_eq!(custom.surface_prior_hint("fom", &empty), 0.0);
+    assert!(custom.max_prior_bonus(&empty).is_infinite());
     assert!(custom.max_frequency_swing(&empty).is_infinite());
 
     // Default scorer with empty signals has zero hint and zero swing.
@@ -1352,6 +1353,7 @@ fn surface_prior_hint_and_max_frequency_swing_defaults_and_weighted_linear() {
     let no_trng =
         WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&no_trng_toml).unwrap()));
     assert_eq!(no_trng.surface_prior_hint("fom", &empty), 0.0);
+    assert_eq!(no_trng.max_prior_bonus(&empty), 0.0);
     assert_eq!(no_trng.max_frequency_swing(&empty), 0.0);
 
     // With surface word counts and no TRNG, hint is monotone (and NFD-safe) and swing matches max bonus.

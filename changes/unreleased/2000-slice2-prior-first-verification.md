@@ -1,1 +1,1 @@
-- Prioritize `BallFilter` edit-2 verification by surface prior hints and vouched status, and bound dynamic stage-2 early stop using `CandidateScorer::max_frequency_swing` instead of unconditional 4x oversampling (#2000).
+- Prioritize `BallFilter` edit-2 verification by vouched status and NFC surface prior hints, and bound dynamic stage-2 early stop using `CandidateScorer::max_prior_bonus` / `max_frequency_swing` with a safe fallback for unbounded or non-finite priors (#2000).

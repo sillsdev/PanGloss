@@ -243,8 +243,12 @@ impl CandidateScorer for WeightedLinearScorer {
         }
     }
 
+    fn max_prior_bonus(&self, signals: &SignalStore<'_>) -> f64 {
+        self.max_surface_word_bonus(signals) as f64
+    }
+
     fn max_frequency_swing(&self, signals: &SignalStore<'_>) -> f64 {
-        let max_bonus = self.max_surface_word_bonus(signals) as f64;
+        let max_bonus = self.max_prior_bonus(signals);
         if self.weights.counts_weigh() && signals.has_word_shape_counts() {
             let Some(max_cost) = signals.max_cost_units() else {
                 return f64::INFINITY;
