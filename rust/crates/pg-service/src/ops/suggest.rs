@@ -794,12 +794,14 @@ fn search_language(
     // Edit 1 is the guaranteed tier: its ball gets half the time left, so one that overruns leaves edit 1 to the per-candidate screen with the rest.
     search.ball_screen(&word, alphabet, 1, search.edit_ball_limit());
     if let Some(costing) = costing {
-        search.run_costed((&word, alphabet, &seen), (costing, max_edits), &mut |_| {
-            false
-        });
+        let seen_d2 =
+            search.run_costed((&word, alphabet, &seen), (costing, max_edits), &mut |_| {
+                false
+            });
         if max_edits == 1 {
+            let fallback_seen = seen_d2.as_ref().unwrap_or(&seen);
             search.maybe_run_root_ngram(
-                (&word, case_eval.locale, &seen),
+                (&word, case_eval.locale, fallback_seen),
                 requested_max_edits,
                 Some(costing),
             );

@@ -158,8 +158,8 @@ fn base_and_spans_preserves_combining_marks_in_byte_offsets() {
 #[test]
 fn index_is_cached_once_per_slot_and_excludes_patterns_and_non_roots() {
     let session = open_too_costly(&["kitabu", "samaki", "baraka"]);
-    let first = index_of(&session, 0);
-    let second = index_of(&session, 0);
+    let first = index_of(&session, 0, None);
+    let second = index_of(&session, 0, None);
     assert!(std::ptr::eq(first, second), "index must be cached per slot");
     assert_eq!(first.root_count(), 3);
     assert!(first.contains_root("kitabu"));
@@ -175,7 +175,7 @@ fn index_is_cached_once_per_slot_and_excludes_patterns_and_non_roots() {
         serde_json::from_value(serde_json::to_value(session.grammar_of(0)).unwrap()).unwrap();
     grammar.entries[0].lexeme_morph_type = Some(pg_snapshot::morphology::MorphType::Prefix);
     grammar.entries[1].allomorphs[0].is_pattern = true;
-    let built = RootNgramIndex::build(&grammar);
+    let built = RootNgramIndex::build(&grammar, None);
     assert_eq!(built.root_count(), 1);
     assert!(!built.contains_root("kitabu"));
     assert!(!built.contains_root("samaki"));
@@ -268,18 +268,28 @@ fn large_too_costly_grammar_recovers_d2_via_ngram_ranking() {
         .map(|i| {
             let a = (b'a' + ((i / 26) % 26) as u8) as char;
             let b = (b'a' + (i % 26) as u8) as char;
-            format!("d{a}{b}op{b}")
+            format!("ma{a}{b}op{b}")
         })
         .collect();
     roots.push("malimani".to_string());
     let refs: Vec<&str> = roots.iter().map(String::as_str).collect();
     let session = open_too_costly(&refs);
-    assert!(index_of(&session, 0).root_count() > MAX_TOP_ROOTS);
+    assert!(index_of(&session, 0, None).root_count() > MAX_TOP_ROOTS);
 
     let answer = ask(&session, json!({"word": "malixaxi", "maxEdits": 2}));
     assert_eq!(answer["screen"], "tooCostly", "{answer}");
     assert!(
         suggested_words(&answer).iter().any(|w| w == "malimani"),
+        "{answer}"
+    );
+    assert_eq!(answer["results"][0]["complete"], false, "{answer}");
+    assert_eq!(answer["results"][0]["stopReason"], "work_limit", "{answer}");
+    assert!(
+        answer["results"][0]["limits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "root_ngram_capped"),
         "{answer}"
     );
     // Repeated query is deterministic.
@@ -362,7 +372,7 @@ fn refused_screen_grammar_suffix_with_boundary_is_stripped_cleanly() {
     let pattern = include_str!("../../tests/data/screen-guess-pattern-grammar.xml");
     let session =
         Session::open_hc_xml(pattern, EngineConfig::cli().with_guess(Some(true))).unwrap();
-    let index = index_of(&session, 0);
+    let index = index_of(&session, 0, None);
     assert_eq!(index.root_count(), 1);
     assert!(index.contains_root("ga"));
     assert_eq!(index.suffixes.len(), 1);
@@ -426,9 +436,491 @@ fn wide_affix_pass_c_does_not_starve_later_root_bare_match() {
     for g in grams2 {
         index.postings.entry(g).or_default().push(1);
     }
-    let cands = index.generate_candidates("zxketa", None, 2, &std::collections::HashSet::new(), 16);
+    let gen = index.generate_candidates(
+        None,
+        "zxketa",
+        None,
+        2,
+        &std::collections::HashSet::new(),
+        16,
+        &|| false,
+    );
     assert!(
-        cands.iter().any(|(w, _, _)| w == "abketa"),
-        "later root bare match starved by Pass C: {cands:?}"
+        gen.candidates.iter().any(|(w, _, _)| w == "abketa"),
+        "later root bare match starved by Pass C: {gen:?}"
+    );
+    assert!(gen.capped, "Pass C cap should mark capped: {gen:?}");
+}
+
+fn supplied_entry(
+    byte: u8,
+    stem: &str,
+    gloss: &str,
+    sig: pg_lexicon::SignatureId,
+    authority: pg_lexicon::EntryAuthority,
+) -> pg_lexicon::SuppliedEntry {
+    let date = pg_lexicon::LexicalDate::parse("2026-01-01 00:00:00.000").unwrap();
+    pg_lexicon::SuppliedEntry {
+        id: pg_lexicon::EntryId::from_bytes([byte; 16]),
+        stem: stem.to_string(),
+        gloss: gloss.to_string(),
+        signatures: vec![sig],
+        date_created: date.clone(),
+        date_modified: date,
+        authority,
+        state: pg_lexicon::ValidationState::Active,
+    }
+}
+
+#[test]
+fn supplied_root_is_recovered_and_suppressed_root_is_excluded() {
+    let official_id = "00000000-0000-0000-0000-000000000000";
+    let xml = xml_too_costly_inflected(&["kitabu", "samaki"], 65)
+        .replace(r#"id="le0""#, &format!(r#"id="{official_id}""#));
+    let session = Session::open_hc_xml(&xml, EngineConfig::cli().with_guess(Some(false)))
+        .expect("too-costly fixture opens");
+    session
+        .screen_of(0, &pg_cascade::Interrupt::never())
+        .expect("screen builds");
+    assert_eq!(
+        crate::ops::suggest_screen::screen_state_of(&session, 0),
+        ScreenState::TooCostly
+    );
+    let lexicon = session.lexicon().unwrap();
+    let sig = lexicon.catalog().signatures()[0].id.clone();
+
+    // Add a supplied root `kalemu` and override official `kitabu` with `baraka`.
+    let mut doc = lexicon.export_document();
+    doc.gloss_language = Some("en".to_string());
+    doc.signatures = lexicon.catalog().signatures().to_vec();
+    doc.entries.push(supplied_entry(
+        1,
+        "kalemu",
+        "pen",
+        sig.clone(),
+        pg_lexicon::EntryAuthority::Supplied,
+    ));
+    doc.entries.push(supplied_entry(
+        0,
+        "baraka",
+        "blessing",
+        sig,
+        pg_lexicon::EntryAuthority::SuppliedOverride {
+            official_entry_id: official_id.to_string(),
+            note: None,
+        },
+    ));
+    lexicon.import_document(doc).unwrap();
+
+    let base = index_of(&session, 0, None);
+    let overlay = overlay_of(&session, 0, base, None).expect("overlay delta exists");
+    let kitabu_id = base
+        .roots
+        .iter()
+        .position(|r| r.nfd == "kitabu")
+        .expect("kitabu in base");
+    assert!(overlay.is_base_suppressed(kitabu_id));
+
+    // Suppressed root must not be generated even when queried directly.
+    let gen = base.generate_candidates(
+        Some(&overlay),
+        "kixapu",
+        None,
+        2,
+        &HashSet::new(),
+        16,
+        &|| false,
+    );
+    assert!(
+        !gen.candidates.iter().any(|(w, _, _)| w == "kitabu"),
+        "suppressed root returned: {gen:?}"
+    );
+    assert!(
+        !suggested_words(&ask(&session, json!({"word": "kixapu", "maxEdits": 2})))
+            .iter()
+            .any(|w| w == "kitabu")
+    );
+
+    // Newly supplied root and override replacement both recover at d=2.
+    let supplied_hit = ask(&session, json!({"word": "kaxemu", "maxEdits": 2}));
+    assert!(
+        suggested_words(&supplied_hit).iter().any(|w| w == "kalemu"),
+        "{supplied_hit}"
+    );
+    let override_hit = ask(&session, json!({"word": "baxaxa", "maxEdits": 2}));
+    assert!(
+        suggested_words(&override_hit).iter().any(|w| w == "baraka"),
+        "{override_hit}"
+    );
+}
+
+#[test]
+fn homograph_root_stays_live_when_only_one_official_entry_is_overridden() {
+    let official_id = "00000000-0000-0000-0000-000000000000";
+    let xml = xml_too_costly_inflected(&["kitabu", "kitabu", "samaki"], 65)
+        .replace(r#"id="le0""#, &format!(r#"id="{official_id}""#));
+    let session = Session::open_hc_xml(&xml, EngineConfig::cli().with_guess(Some(false)))
+        .expect("too-costly fixture opens");
+    session
+        .screen_of(0, &pg_cascade::Interrupt::never())
+        .expect("screen builds");
+    assert_eq!(
+        crate::ops::suggest_screen::screen_state_of(&session, 0),
+        ScreenState::TooCostly
+    );
+    let lexicon = session.lexicon().unwrap();
+    let sig = lexicon.catalog().signatures()[0].id.clone();
+
+    let mut doc = lexicon.export_document();
+    doc.gloss_language = Some("en".to_string());
+    doc.signatures = lexicon.catalog().signatures().to_vec();
+    doc.entries.push(supplied_entry(
+        0,
+        "baraka",
+        "override",
+        sig,
+        pg_lexicon::EntryAuthority::SuppliedOverride {
+            official_entry_id: official_id.to_string(),
+            note: None,
+        },
+    ));
+    lexicon.import_document(doc).unwrap();
+
+    let base = index_of(&session, 0, None);
+    let overlay = overlay_of(&session, 0, base, None).expect("overlay delta exists");
+    let kitabu_id = base
+        .roots
+        .iter()
+        .position(|r| r.nfd == "kitabu")
+        .expect("kitabu in base");
+    assert!(
+        !overlay.is_base_suppressed(kitabu_id),
+        "live homograph must remain unsuppressed"
+    );
+}
+
+#[test]
+fn turkic_locale_uses_casing_keyed_index_and_both_i_readings() {
+    let xml = xml_too_costly_inflected(&["kItabu", "samakI"], 65).replace(
+        r#"<SegmentDefinition id="s_I"><Representations><Representation>I</Representation></Representations></SegmentDefinition>"#,
+        concat!(
+            r#"<SegmentDefinition id="s_I"><Representations><Representation>I</Representation></Representations></SegmentDefinition>"#,
+            r#"<SegmentDefinition id="s_dotless"><Representations><Representation>ı</Representation></Representations></SegmentDefinition>"#,
+        ),
+    );
+    let session = Session::open_hc_xml(&xml, EngineConfig::cli().with_guess(Some(false)))
+        .expect("turkic fixture opens");
+    let default_idx = index_of(&session, 0, None);
+    let turkic_idx = index_of(&session, 0, Some("tr"));
+    assert!(!std::ptr::eq(default_idx, turkic_idx));
+    assert!(default_idx.contains_root("kitabu"));
+    assert!(turkic_idx.contains_root("k\u{0131}tabu"));
+    assert!(turkic_idx.contains_root("samak\u{0131}"));
+
+    // Querying with plain ASCII `I` under Turkish/Azerbaijani checks both `ı` and `i` readings.
+    let gen_tr =
+        turkic_idx.generate_candidates(None, "KIXAPU", Some("tr"), 2, &HashSet::new(), 16, &|| {
+            false
+        });
+    assert!(
+        gen_tr
+            .candidates
+            .iter()
+            .any(|(w, _, _)| w == "k\u{0131}tabu"),
+        "expected dotless-i reading match: {gen_tr:?}"
+    );
+    let gen_az = default_idx.generate_candidates(
+        None,
+        "KIXAPU",
+        Some("az"),
+        2,
+        &HashSet::new(),
+        16,
+        &|| false,
+    );
+    assert!(
+        gen_az.candidates.iter().any(|(w, _, _)| w == "kitabu"),
+        "expected dotted-i reading match: {gen_az:?}"
+    );
+}
+
+#[test]
+fn join_nfd_reorders_combining_marks_across_splice_boundaries() {
+    let mut index = RootNgramIndex::default();
+    index.roots.push(ShapeEntry {
+        nfd: "\u{0323}keta".to_string(),
+        base: "keta".chars().collect(),
+    });
+    index.roots.push(ShapeEntry {
+        nfd: "malo\u{0302}".to_string(),
+        base: "malo".chars().collect(),
+    });
+    for (id, root) in index.roots.iter().enumerate() {
+        let mut grams = HashSet::new();
+        collect_grams(&root.base, &mut grams);
+        for g in grams {
+            index.postings.entry(g).or_default().push(id as u32);
+        }
+    }
+    index.prefixes.push(ShapeEntry {
+        nfd: "pa\u{0302}".to_string(),
+        base: "pa".chars().collect(),
+    });
+    index.suffixes.push(ShapeEntry {
+        nfd: "\u{0323}z".to_string(),
+        base: "z".chars().collect(),
+    });
+
+    // Pass B prefix + root boundary (`a\u{0302}` + `\u{0323}keta` -> `a\u{0323}\u{0302}keta`).
+    let pass_b = index.generate_candidates(
+        None,
+        "pa\u{0302}kexa",
+        None,
+        2,
+        &HashSet::new(),
+        16,
+        &|| false,
+    );
+    let spliced_b = pass_b
+        .candidates
+        .iter()
+        .find(|(w, _, _)| w.ends_with("keta"))
+        .map(|(w, _, _)| w.as_str())
+        .expect("spliced Pass B candidate");
+    let expected_b: String = spliced_b.nfd().collect();
+    assert_eq!(spliced_b, expected_b, "Pass B output must be NFD-canonical");
+    assert!(spliced_b.contains("a\u{0323}\u{0302}"), "{spliced_b:?}");
+
+    // Pass C root + suffix boundary (`malo\u{0302}` + `\u{0323}z` -> `malo\u{0323}\u{0302}z`).
+    let pass_c = index.generate_candidates(None, "malox", None, 2, &HashSet::new(), 32, &|| false);
+    let spliced_c = pass_c
+        .candidates
+        .iter()
+        .find(|(w, _, _)| w.starts_with("malo") && w.ends_with('z'))
+        .map(|(w, _, _)| w.as_str())
+        .expect("spliced Pass C candidate");
+    let expected_c: String = spliced_c.nfd().collect();
+    assert_eq!(spliced_c, expected_c, "Pass C output must be NFD-canonical");
+    assert!(spliced_c.contains("o\u{0323}\u{0302}z"), "{spliced_c:?}");
+}
+
+#[test]
+fn stop_now_halts_generate_candidates_in_pass_c() {
+    let mut index = RootNgramIndex::default();
+    index.roots.push(ShapeEntry {
+        nfd: "keta".to_string(),
+        base: "keta".chars().collect(),
+    });
+    let mut grams = HashSet::new();
+    collect_grams(&index.roots[0].base, &mut grams);
+    for g in grams {
+        index.postings.entry(g).or_default().push(0);
+    }
+    for i in 0..100usize {
+        let pre = format!("p{i}");
+        index.prefixes.push(ShapeEntry {
+            base: pre.chars().collect(),
+            nfd: pre,
+        });
+    }
+    let checks = std::cell::Cell::new(0usize);
+    let gen = index.generate_candidates(None, "zzketa", None, 2, &HashSet::new(), 16, &|| {
+        let n = checks.get() + 1;
+        checks.set(n);
+        n >= 8
+    });
+    assert!(gen.stopped, "expected stop_now to halt generation: {gen:?}");
+    assert!(
+        checks.get() >= 8,
+        "expected stop_now to reach Pass C affix loop (got {} checks)",
+        checks.get()
+    );
+    assert!(gen.candidates.is_empty(), "{gen:?}");
+}
+
+#[test]
+fn seen_d2_prevents_redundant_reverification_on_costed_and_uncosted_paths() {
+    let session = open_too_costly(&["wqzxvk"]);
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let weights = crate::suggest_weights::Weights::Shipped;
+    let scorer = crate::ranking::WeightedLinearScorer::new(std::sync::Arc::clone(
+        weights.for_language(None),
+    ));
+    let signals = crate::ranking::SignalStore::empty();
+    let table = json!({
+        "schema": "pangloss.costTable",
+        "schemaVersion": 1,
+        "id": "flat",
+        "version": "1",
+        "source": "user"
+    });
+    let cost_wire: crate::cost_table::CostTableWire = serde_json::from_value(table).unwrap();
+    let costing = Costing {
+        table: session.cost_table_of(0, &cost_wire).unwrap(),
+        max_cost: None,
+        pool_cap: crate::candidates::MAX_COSTED_CANDIDATES,
+    };
+    let mut search = Search::new(
+        &session,
+        0,
+        &bounds,
+        super::super::Screening {
+            stage: None,
+            state: ScreenState::TooCostly,
+            ball: true,
+            scorer: &scorer,
+            signals: &signals,
+        },
+        web_time::Instant::now(),
+        web_time::Duration::from_secs(5),
+        5,
+    );
+    search.requested_max_edits = 2;
+    search.max_edits = 1;
+    let alphabet = session.alphabet_of(0);
+    let mut seen = HashSet::new();
+    seen.insert("bbbbbb".to_string());
+    // Verify `run_costed` returns `seen_d2` holding both edit-1 and structured_d2 candidates.
+    let seen_d2 = search
+        .run_costed(("bbbbbb", alphabet, &seen), (&costing, 1), &mut |_| false)
+        .expect("costed max_edits=1 should return seen_d2");
+    assert!(
+        seen_d2.contains("bbbbba") || seen_d2.contains("abbbbb"),
+        "expected edit-1 candidate in seen_d2"
+    );
+    assert!(
+        seen_d2.contains("bbbbbbbb"),
+        "expected structured_d2 doubletwochars candidate in seen_d2"
+    );
+
+    // Uncosted path: `tier1` + `run_structured_d2` populate `seen_u` with edit-1 and `wqzxvk`.
+    let mut search_uncosted = Search::new(
+        &session,
+        0,
+        &bounds,
+        super::super::Screening {
+            stage: None,
+            state: ScreenState::TooCostly,
+            ball: true,
+            scorer: &scorer,
+            signals: &signals,
+        },
+        web_time::Instant::now(),
+        web_time::Duration::from_secs(5),
+        5,
+    );
+    search_uncosted.requested_max_edits = 2;
+    search_uncosted.max_edits = 1;
+    let mut seen_u = HashSet::new();
+    seen_u.insert("zqwxvk".to_string());
+    let _edit1_u = crate::candidates::tier1("zqwxvk", alphabet, &mut seen_u);
+    search_uncosted.run_structured_d2("zqwxvk", alphabet, &mut seen_u, None, false);
+    assert!(
+        seen_u.contains("wqzxvk"),
+        "expected uncosted structured_d2 to record wqzxvk in seen"
+    );
+    search_uncosted.found.clear();
+
+    // Passing `seen_u` / `seen_d2` with all generated words present must produce zero new verifications.
+    let base_idx = index_of(&session, 0, None);
+    let gen_without =
+        base_idx.generate_candidates(None, "zqwxvk", None, 2, &seen_d2, 16, &|| false);
+    assert!(gen_without.candidates.iter().any(|(w, _, _)| w == "wqzxvk"));
+    let mut seen_with_all = seen_d2.clone();
+    for (w, _, _) in &gen_without.candidates {
+        seen_with_all.insert(w.clone());
+    }
+    let gen_with =
+        base_idx.generate_candidates(None, "zqwxvk", None, 2, &seen_with_all, 16, &|| false);
+    assert!(gen_with.candidates.is_empty(), "{gen_with:?}");
+
+    let before_uncosted_verified = search_uncosted.verified;
+    let mut seen_u_all = seen_u.clone();
+    for (w, _, _) in &gen_without.candidates {
+        seen_u_all.insert(w.clone());
+    }
+    search_uncosted.maybe_run_root_ngram(("zqwxvk", None, &seen_u_all), 2, None);
+    assert_eq!(
+        search_uncosted.verified, before_uncosted_verified,
+        "uncosted root_ngram must not re-verify candidates already in seen"
+    );
+
+    let mut search_without = Search::new(
+        &session,
+        0,
+        &bounds,
+        super::super::Screening {
+            stage: None,
+            state: ScreenState::TooCostly,
+            ball: true,
+            scorer: &scorer,
+            signals: &signals,
+        },
+        web_time::Instant::now(),
+        web_time::Duration::from_secs(5),
+        5,
+    );
+    search_without.requested_max_edits = 2;
+    search_without.max_edits = 1;
+    search_without.maybe_run_root_ngram(("zqwxvk", None, &seen_d2), 2, Some(&costing));
+    assert!(
+        search_without.found.iter().any(|s| s.word == "wqzxvk"),
+        "expected wqzxvk to be verified and found when absent from seen_d2"
+    );
+    assert!(search_without.verified > 0);
+
+    let before_verified = search.verified;
+    let before_found = search.found.len();
+    search.maybe_run_root_ngram(("zqwxvk", None, &seen_with_all), 2, Some(&costing));
+    assert_eq!(
+        search.verified, before_verified,
+        "costed root_ngram must not re-verify candidates already in seen_d2"
+    );
+    assert!(
+        !search.found[before_found..]
+            .iter()
+            .any(|s| s.word == "wqzxvk"),
+        "expected wqzxvk to be skipped when already in seen_d2"
+    );
+}
+
+#[test]
+fn hard_caps_mark_root_ngram_result_capped_and_incomplete() {
+    // 1. Postings cap.
+    let mut posted = RootNgramIndex::default();
+    posted.roots.push(ShapeEntry {
+        nfd: "keta".to_string(),
+        base: "keta".chars().collect(),
+    });
+    let mut grams = HashSet::new();
+    collect_grams(&posted.roots[0].base, &mut grams);
+    for g in grams {
+        posted
+            .postings
+            .entry(g)
+            .or_default()
+            .resize(MAX_TRIGRAM_POSTINGS + 1, 0);
+    }
+    let gen = posted.generate_candidates(None, "keta", None, 2, &HashSet::new(), 16, &|| false);
+    assert!(gen.capped, "postings cap must mark capped: {gen:?}");
+
+    // 2. MAX_FALLBACK_CANDIDATES / max_candidates cap.
+    let mut many = RootNgramIndex::default();
+    for i in 0..8usize {
+        let word = format!("kex{}", (b'a' + i as u8) as char);
+        let base: Vec<char> = word.chars().collect();
+        let mut gset = HashSet::new();
+        collect_grams(&base, &mut gset);
+        for g in gset {
+            many.postings.entry(g).or_default().push(i as u32);
+        }
+        many.roots.push(ShapeEntry { nfd: word, base });
+    }
+    let gen_max = many.generate_candidates(None, "kexa", None, 2, &HashSet::new(), 2, &|| false);
+    assert_eq!(gen_max.candidates.len(), 2);
+    assert!(
+        gen_max.capped,
+        "max_candidates truncation must mark capped: {gen_max:?}"
     );
 }
