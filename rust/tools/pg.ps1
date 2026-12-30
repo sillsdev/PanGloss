@@ -16,7 +16,8 @@
     corpus-test       test, but refuses on a missing corpus file and fails when zero corpus cases ran.
     conformance-test  the conformance program only. -Scope local (conformance-staging/**) or all (plus conformance/**)
                       is required (exit 20): the two green results are different claims. With -Scope all and no
-                      narrowing flags, also runs rust/tools/run-conformance.sh (divergence-count check) when the
+                      narrowing flags, also runs rust/tools/run-conformance.sh (reads conformance/status.yaml
+                      plus local exceptions) when the
                       machine submodule, bash and python3 are available (warns loudly otherwise).
     wasm-check        builds, smokes and size-checks the shipped browser wasm (rust/tools/wasm-size-budget.sh check).
     release           fat-LTO build, then copies the binaries to dist/v<version>/ with .sha256 files (exit 28 if none).
@@ -923,7 +924,7 @@ try {
                                 if ($null -eq $prevPanglossBin) { Remove-Item Env:PANGLOSS_BIN -ErrorAction SilentlyContinue } else { $env:PANGLOSS_BIN = $prevPanglossBin }
                             }
                         } elseif ($code -eq 0 -and $driverCheckRequested) {
-                            Write-Host "[pg] WARNING: C# conformance driver divergence check (rust/tools/run-conformance.sh / known-conformance-divergences.txt) NOT run; missing: $($driverCheckMissing -join ', ')." -ForegroundColor Yellow
+                            Write-Host "[pg] WARNING: C# conformance driver check (rust/tools/run-conformance.sh / conformance/status.yaml) NOT run; missing: $($driverCheckMissing -join ', ')." -ForegroundColor Yellow
                         }
                     }
                 }

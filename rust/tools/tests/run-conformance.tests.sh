@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Tests rust/tools/run-conformance.sh's known-divergence count checking without building PanGloss or
-# running the real C# driver: copies run-conformance.sh into a temporary repo layout with a stub
-# dotnet, stub pangloss, stub conformance suite, and custom known-conformance-divergences.txt.
+# Tests rust/tools/run-conformance.sh's divergence checking (status.yaml reference-defect rows,
+# fixture expect_crash: true metadata, and local known-conformance-divergences.txt exceptions)
+# without building PanGloss or running the real C# driver: copies run-conformance.sh into a
+# temporary repo layout with a stub dotnet, stub pangloss, and stub conformance suite.
 set -euo pipefail
 
 script_src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/run-conformance.sh"
@@ -49,8 +50,14 @@ run_case() {
   local known="$4"
   local output="$5"
   local want_substr="${6:-}"
+  local status_yaml="${7:-}"
 
   printf '%s\n' "$known" > "$repo/rust/tools/known-conformance-divergences.txt"
+  if [ -n "$status_yaml" ]; then
+    printf '%s\n' "$status_yaml" > "$repo/conformance/status.yaml"
+  else
+    rm -f "$repo/conformance/status.yaml"
+  fi
   printf '%s\n' "$output" > "$tmp/driver.out"
 
   set +e
@@ -152,6 +159,135 @@ run_case \
   2 1 \
   $'edge-cases/a 02\n' \
   $'[FAIL] edge-cases/a (4ms) 2/4 word(s) mismatched: x'
+
+# status.yaml reference-defect derivation
+sample_status="$(cat <<'YAML'
+exceptions:
+  - case: edge-cases/rd
+    word: "w1"
+    kind: reference-defect
+    ref: "sillsdev/machine#1"
+    reason: "bug"
+    intended: "A|w1"
+  - case: edge-cases/rd
+    word: "w2"
+    kind: reference-defect
+    ref: "sillsdev/machine#1"
+    reason: "Won't fix: https://github.com/sillsdev/machine/issues/1#issuecomment-1"
+    intended: "no parse"
+  - case: edge-cases/rd
+    word: "w3"
+    variant: del-reapps-one
+    kind: reference-defect
+    ref: "sillsdev/machine#2"
+    reason: "variant"
+    intended: "B|w3"
+  - case: edge-cases/pending
+    kind: pending-upstream
+    ref: "sillsdev/machine#3"
+    reason: "not a reference-defect"
+YAML
+)"
+
+run_case \
+  "status.yaml exact count passes without known file entry" \
+  0 1 \
+  $'# empty\n' \
+  $'[FAIL] edge-cases/rd (4ms) 2/5 word(s) mismatched: w1: bad; w2: bad' \
+  "" \
+  "$sample_status"
+
+run_case \
+  "status.yaml lower count (Won't fix or pending row) passes" \
+  0 1 \
+  $'# empty\n' \
+  $'[FAIL] edge-cases/rd (4ms) 1/5 word(s) mismatched: w1: bad' \
+  "" \
+  "$sample_status"
+
+run_case \
+  "status.yaml passing run is allowed without stale error" \
+  0 0 \
+  $'# empty\n' \
+  $'[PASS] edge-cases/rd (4ms) ' \
+  "" \
+  "$sample_status"
+
+run_case \
+  "status.yaml higher count fails as regression" \
+  1 1 \
+  $'# empty\n' \
+  $'[FAIL] edge-cases/rd (4ms) 3/5 word(s) mismatched: w1; w2; w3' \
+  "status.yaml has only 2 reference-defect row(s)" \
+  "$sample_status"
+
+run_case \
+  "status.yaml variant row passes independently of base run" \
+  0 1 \
+  $'# empty\n' \
+  $'[FAIL] edge-cases/rd [variant del-reapps-one] (4ms) 1/2 word(s) mismatched: w3' \
+  "" \
+  "$sample_status"
+
+run_case \
+  "status.yaml variant overflow fails as regression" \
+  1 1 \
+  $'# empty\n' \
+  $'[FAIL] edge-cases/rd [variant del-reapps-one] (4ms) 2/2 word(s) mismatched: w3; w4' \
+  "status.yaml has only 1 reference-defect row(s)" \
+  "$sample_status"
+
+run_case \
+  "status.yaml pending-upstream row does not excuse failures" \
+  1 1 \
+  $'# empty\n' \
+  $'[FAIL] edge-cases/pending (4ms) 1/2 word(s) mismatched: x' \
+  "UNEXPECTED failure" \
+  "$sample_status"
+
+run_case \
+  "status.yaml reference-defect does not excuse crash reason" \
+  1 1 \
+  $'# empty\n' \
+  $'[FAIL] edge-cases/rd (4ms) expected crash, engine produced output' \
+  "UNEXPECTED expect_crash" \
+  "$sample_status"
+
+# expect_crash: true fixture metadata
+mkdir -p "$repo/conformance/edge-cases/meta-crash" "$repo/conformance/edge-cases/no-crash"
+cat > "$repo/conformance/edge-cases/meta-crash/words.yaml" <<'YAML'
+language: MetaCrash
+expect_crash: true
+words:
+  - word: bubu
+    expect_fail: true
+YAML
+cat > "$repo/conformance/edge-cases/no-crash/words.yaml" <<'YAML'
+language: NoCrash
+words:
+  - word: bubu
+    expect_fail: true
+YAML
+
+run_case \
+  "expect_crash metadata passes without known file entry" \
+  0 1 \
+  $'# empty\n' \
+  $'[FAIL] edge-cases/meta-crash (8ms) expected crash, engine produced output'
+
+run_case \
+  "expect_crash metadata does not excuse word mismatch" \
+  1 1 \
+  $'# empty\n' \
+  $'[FAIL] edge-cases/meta-crash (8ms) 1/2 word(s) mismatched: bubu: bad' \
+  "UNEXPECTED failure"
+
+run_case \
+  "expect_crash without metadata or known entry fails" \
+  1 1 \
+  $'# empty\n' \
+  $'[FAIL] edge-cases/no-crash (8ms) expected crash, engine produced output' \
+  "UNEXPECTED expect_crash"
 
 echo "run-conformance tests: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

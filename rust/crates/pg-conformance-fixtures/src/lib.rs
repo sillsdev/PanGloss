@@ -799,8 +799,8 @@ pub struct PanglossExpectation {
     pub note: String,
 }
 
-/// `rust/tools/oracle-conformance-known-divergences.json`, which holds both the C# self-check
-/// baseline (`divergences`) and PanGloss's own recorded disagreements (`pangloss_expectations`).
+/// `rust/tools/oracle-conformance-known-divergences.json` (PanGloss-local exceptions only;
+/// suite `reference-defect` rows come directly from `conformance/status.yaml`).
 pub fn known_divergences_path() -> PathBuf {
     repo_root().join("rust/tools/oracle-conformance-known-divergences.json")
 }
