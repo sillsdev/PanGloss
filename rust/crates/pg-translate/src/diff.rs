@@ -149,11 +149,17 @@ mod tests {
         let b = reading("board", Source::Entry);
         assert_eq!(classify_readings(&[], &[]), ChangeKind::Unchanged);
         assert_eq!(
-            classify_readings(&[a.clone()], &[a.clone()]),
+            classify_readings(std::slice::from_ref(&a), std::slice::from_ref(&a)),
             ChangeKind::Unchanged
         );
-        assert_eq!(classify_readings(&[], &[a.clone()]), ChangeKind::Gained);
-        assert_eq!(classify_readings(&[a.clone()], &[]), ChangeKind::Lost);
+        assert_eq!(
+            classify_readings(&[], std::slice::from_ref(&a)),
+            ChangeKind::Gained
+        );
+        assert_eq!(
+            classify_readings(std::slice::from_ref(&a), &[]),
+            ChangeKind::Lost
+        );
         assert_eq!(classify_readings(&[a], &[b]), ChangeKind::Changed);
     }
 
