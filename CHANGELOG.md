@@ -5,6 +5,32 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.60.0
+
+Released 2026-12-30.
+
+### Parse results may change
+
+- `generate`: resolve dual-compiled clitic `MoStemMsa` entries in `morphemes[]` (when `ruleId` and `formGuid` are omitted) to their unique clitic affix-process rule (`role: "rule"`) when the grammar has no authored compounding rules (ignoring synthesized default compounding rules and inflectional-type variants), keeping `msa_not_owned_by_entry`, enclitic-as-root, `formGuid`, and authored compounding `NonHead` behavior unchanged (#1928)
+
+### Changes
+
+- Added interlinear FieldWorks text `.fw.md` export via the native-only `pg-fwmd` crate, the `pangloss export-fwmd` CLI subcommand (`pangloss.export-fwmd` v1), and the `exportFwmd` `pg-service` op (#1877).
+  - Streams `.fwdata` and `.fwbackup` projects on demand without keeping the XML DOM on `Session` or adding `pg-fwmd` to `pg-wasm`.
+  - Emits deterministic LF `.fw.md` with `{.gloss}` row order `tx mb lc ge ps wg wc ap ft lt nt wa am ms sn`, optional `--parse-missing` / `parseMissing`, and structured `staleTargets` / `missingTargets` diagnostics.
+- `pangloss batch --analyses` now accepts experimental `--translate[=explain|ir]`, `--name`, and `--include-wfi-glosses`, emitting the `TranslationAnswer` shape under each parsed row's `translation` member (omitted on screened and `notParsed` rows), forwarding `--lexicon` `glossLanguage`, and validating occurrence projection so reading indices stay aligned (#1932).
+- Re-enable the `pg-service/translate` feature in `pg-wasm`, restoring `parse` with `translation` in browser WebAssembly builds (#1933).
+- `parse --trace-details` (and `serve parse` with `traceDetails`) now reports the template slot actually filled by a multi-slot affix in both `morph.slot` and `msa.slot`, falling back to the sole slot for single-slot MSAs and `null` when multiple slots could apply with no unambiguous template slot assignment; `msa.slots` still lists every declared slot (#1939).
+- Add CLDR release-42 Icelandic (`is-windows`) keyboard layout (`is`, `isl`) and script-level Latin QWERTY (`Latn` -> `en-windows`, uncertain) fallback for `sw`, `swh`, `ceb`, `id`, `ms`, `fil`, and other Latin-script tags lacking a language-specific CLDR layout (#1942).
+- `suggest` now iterates `BallFilter::words` directly at edit-2 in both uncosted and costed searches instead of enumerating blind `Tier2`/`CostedTier2` strings, and computes exact weighted 2-edit costs and edit-1 lowerings via a delete-1 index over `edit1.parents` (#1943).
+- `suggest` no longer charges screened-out misses against `maxCandidates` (`candidatesTried`); fallback per-candidate screening enforces its own bounded screen cap so HermitCrab verification is not starved by misses (#1943).
+- `suggest` now skips edit-2 cleanly when accepted script, tier0, or edit-1 hits are guaranteed to outrank every edit-2 candidate under the active weights, marking the answer `complete: true` so `SuggestCache` keeps it instead of burning the deadline on filler (#1945).
+- Treat Indic virama/pulli marks (`ccc=9`) as standalone edit units in `letter_edit::units` and `suggest`'s alphabet so pulli edits are single keystrokes matching CLDR keyboard cost tables and Tamil's edit alphabet avoids compound consonant+pulli bloat (#1944).
+- `pangloss batch` accepts `--morpher-settings <path>` to apply PROTOCOL.md section 8 `morpher.json` settings (keeping the 5-column adapter TSV contract), and `rust/tools/run-conformance.sh` declares the `morpher-settings` capability using `{morpher}` (#1961).
+- `constrain`: cache the immutable rule/slot/sense index once per grammar slot (`OnceLock<ConstrainGrammarCache>`) and add optional `compact: true` to omit `forms`, `gloss`, `features`, and `senseGuid` from `nextMorphemes[]` without computing them (#1963)
+- `generate`: accept optional `ruleId` on `morphemes[]` matching `constrain`'s `nextMorphemes[].ruleId` (disambiguating multi-rule MSAs; cross-checked against `entryGuid`/`msaGuid`/`msaClass` when both are sent, with `bad_request` reasons `unknown_rule` and `rule_identity_mismatch`) and document that `constrain(order="firing")` is inner-to-outer while `generate` expects `reversed(firing)` (#1965)
+- Speed up `facts` and `grammar-health --facts-out` SQLite export by writing fresh temp databases with in-memory journaling and `synchronous=OFF` before atomic sync/rename, parsing Snapshot JSON once, and emitting canonical JCS keys directly without intermediate `serde_json::Value` trees (output bytes unchanged).
+
 ## 0.59.0
 
 Released 2026-12-29.

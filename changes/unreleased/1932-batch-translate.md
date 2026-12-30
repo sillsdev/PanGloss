@@ -1,1 +1,0 @@
-- `pangloss batch --analyses` now accepts experimental `--translate[=explain|ir]`, `--name`, and `--include-wfi-glosses`, emitting the `TranslationAnswer` shape under each parsed row's `translation` member (omitted on screened and `notParsed` rows), forwarding `--lexicon` `glossLanguage`, and validating occurrence projection so reading indices stay aligned (#1932).

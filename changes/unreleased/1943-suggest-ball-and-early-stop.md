@@ -1,3 +1,0 @@
-- `suggest` now iterates `BallFilter::words` directly at edit-2 in both uncosted and costed searches instead of enumerating blind `Tier2`/`CostedTier2` strings, and computes exact weighted 2-edit costs and edit-1 lowerings via a delete-1 index over `edit1.parents` (#1943).
-- `suggest` no longer charges screened-out misses against `maxCandidates` (`candidatesTried`); fallback per-candidate screening enforces its own bounded screen cap so HermitCrab verification is not starved by misses (#1943).
-- `suggest` now skips edit-2 cleanly when accepted script, tier0, or edit-1 hits are guaranteed to outrank every edit-2 candidate under the active weights, marking the answer `complete: true` so `SuggestCache` keeps it instead of burning the deadline on filler (#1945).
