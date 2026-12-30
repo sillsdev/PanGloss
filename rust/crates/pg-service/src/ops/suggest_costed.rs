@@ -662,7 +662,7 @@ impl Search<'_> {
             if let Some(kth_raw) = self
                 .found
                 .get(self.max - 1)
-                .filter(|s| s.from_grammar && s.edits == 1)
+                .filter(|s| !s.from_override && s.edits == 1)
                 .and_then(|s| one_cost(&s.word.nfd().collect::<String>()))
             {
                 let keep = promoted.partition_point(|c| c.cost <= kth_raw);
@@ -700,7 +700,7 @@ impl Search<'_> {
     fn max_edit1_raw(&self, one_cost: impl Fn(&str) -> Option<u64>) -> Option<u64> {
         self.found
             .iter()
-            .filter(|s| s.from_grammar && s.edits == 1)
+            .filter(|s| !s.from_override && s.edits == 1)
             .filter_map(|s| {
                 let nfd: String = s.word.nfd().collect();
                 one_cost(&nfd)
@@ -715,7 +715,7 @@ impl Search<'_> {
         let Some(start) = self
             .found
             .iter()
-            .position(|s| s.from_grammar && s.edits == 1)
+            .position(|s| !s.from_override && s.edits == 1)
         else {
             return;
         };
@@ -749,7 +749,7 @@ impl Search<'_> {
         let Some(start) = self
             .found
             .iter()
-            .position(|s| s.from_grammar && s.edits == 1)
+            .position(|s| !s.from_override && s.edits == 1)
         else {
             return;
         };
@@ -789,7 +789,7 @@ impl Search<'_> {
         let Some(start) = self
             .found
             .iter()
-            .position(|s| s.from_grammar && s.edits == 1)
+            .position(|s| !s.from_override && s.edits == 1)
         else {
             return false;
         };
