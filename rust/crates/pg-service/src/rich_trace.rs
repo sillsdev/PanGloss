@@ -17,7 +17,9 @@ use pg_rules::trace::{
     TraceType, TreeTraceSink,
 };
 
+mod catalog;
 mod slots;
+use catalog::{CatalogTraceIndex, MorphDisplay};
 use pg_rules::word::{RuntimeRoot, Word};
 use pg_snapshot::{
     AffixSlot, FeatureStructure, InflectionClass, Msa, PartOfSpeech, Snapshot, WsForm,
@@ -574,6 +576,7 @@ fn features_json(features: Option<&pg_snapshot::FeatureStructure>) -> Value {
 /// Per-render guid indexes (first match wins) and a rich_morph memo.
 struct RichCtx<'a> {
     snapshot: Option<&'a TraceSnapshot>,
+    catalog: Option<CatalogTraceIndex<'a>>,
     allomorph_by_guid: std::collections::HashMap<&'a str, (&'a TraceEntry, &'a TraceAllomorph)>,
     msa_by_guid: std::collections::HashMap<&'a str, &'a TraceMsa>,
     sense_by_msa: std::collections::HashMap<&'a str, &'a TraceSense>,
@@ -589,9 +592,17 @@ type MemoKey = (
 );
 
 impl<'a> RichCtx<'a> {
-    fn new(snapshot: Option<&'a TraceSnapshot>) -> Self {
+    fn new(
+        snapshot: Option<&'a TraceSnapshot>,
+        lexicon_catalog: Option<&'a pg_grammar::catalog::CatalogLexicon>,
+    ) -> Self {
         let mut ctx = Self {
             snapshot,
+            catalog: snapshot
+                .is_none()
+                .then_some(lexicon_catalog)
+                .flatten()
+                .map(CatalogTraceIndex::new),
             allomorph_by_guid: Default::default(),
             msa_by_guid: Default::default(),
             sense_by_msa: Default::default(),
@@ -739,59 +750,51 @@ fn msa_fields(
 }
 fn rich_morph(ctx: &RichCtx<'_>, morph: &pg_parse::ParseMorph, filled_slot: Option<&str>) -> Value {
     let snapshot = ctx.snapshot;
-    let mut entry_id: Option<String> = None;
-    let mut form_value = Value::Null;
-    let mut headword = Value::Null;
-    let mut gloss = Value::Null;
-    let mut msa_value = Value::Null;
-    let mut slot_value = Value::Null;
-    let mut features_value = json!({ "status": "unavailable" });
-    let mut infl_value = Value::Null;
-
+    let mut out = MorphDisplay::default();
     if let (Some(snapshot), Some(form_id)) = (snapshot, morph.form.as_deref()) {
-        {
-            if let Some(&(entry, allomorph)) = ctx.allomorph_by_guid.get(form_id) {
-                entry_id = Some(entry.guid.clone());
-                form_value = first_ws(&allomorph.forms, Some(&allomorph.guid));
-                headword = if entry.citation_form.is_empty() {
-                    entry.allomorphs.last().map_or(Value::Null, |lexeme| {
-                        first_ws(&lexeme.forms, Some(&lexeme.guid))
-                    })
-                } else {
-                    first_ws(&entry.citation_form, Some(&entry.guid))
-                };
-                if let Some(msa_id) = morph.msa.as_deref() {
-                    if let Some(sense) = entry
-                        .senses
-                        .iter()
-                        .find(|sense| sense.msa.as_deref() == Some(msa_id))
-                    {
-                        gloss = first_ws(&sense.gloss, Some(&sense.guid));
-                    }
+        if let Some(&(entry, allomorph)) = ctx.allomorph_by_guid.get(form_id) {
+            out.entry_id = Some(entry.guid.clone());
+            out.form = first_ws(&allomorph.forms, Some(&allomorph.guid));
+            out.headword = if entry.citation_form.is_empty() {
+                entry.allomorphs.last().map_or(Value::Null, |lexeme| {
+                    first_ws(&lexeme.forms, Some(&lexeme.guid))
+                })
+            } else {
+                first_ws(&entry.citation_form, Some(&entry.guid))
+            };
+            if let Some(msa_id) = morph.msa.as_deref() {
+                if let Some(sense) = entry
+                    .senses
+                    .iter()
+                    .find(|sense| sense.msa.as_deref() == Some(msa_id))
+                {
+                    out.gloss = first_ws(&sense.gloss, Some(&sense.guid));
                 }
             }
         }
         let msa = msa_fields(ctx, snapshot, morph.msa.as_deref(), filled_slot);
         if let Some(object) = msa.as_object() {
-            slot_value = object.get("slot").cloned().unwrap_or(Value::Null);
-            features_value = object.get("features").cloned().unwrap_or(features_value);
-            infl_value = object
+            out.slot = object.get("slot").cloned().unwrap_or(Value::Null);
+            out.features = object.get("features").cloned().unwrap_or(out.features);
+            out.inflection_class = object
                 .get("inflectionClass")
                 .cloned()
                 .unwrap_or(Value::Null);
         }
-        msa_value = msa;
-        if gloss.is_null() {
+        out.msa = msa;
+        if out.gloss.is_null() {
             if let Some(msa_id) = morph.msa.as_deref() {
                 if let Some(sense) = ctx.sense_by_msa.get(msa_id) {
-                    gloss = first_ws(&sense.gloss, Some(&sense.guid));
+                    out.gloss = first_ws(&sense.gloss, Some(&sense.guid));
                 }
             }
         }
+    } else if let Some(catalog) = &ctx.catalog {
+        catalog.fill_morph(morph, &mut out);
     }
 
-    let quality = if entry_id.is_some() || morph.msa.is_some() {
-        if snapshot.is_some() {
+    let quality = if out.entry_id.is_some() || morph.msa.is_some() {
+        if snapshot.is_some() || ctx.catalog.is_some() {
             "authored"
         } else {
             "grammar-local"
@@ -804,18 +807,18 @@ fn rich_morph(ctx: &RichCtx<'_>, morph: &pg_parse::ParseMorph, filled_slot: Opti
     let mut value = json!({
         "identity": {
             "formId": morph.form,
-            "entryId": entry_id,
+            "entryId": out.entry_id,
             "msaId": morph.msa,
             "inflTypeId": morph.infl_type,
             "quality": quality,
         },
-        "form": form_value,
-        "headword": headword,
-        "gloss": gloss,
-        "msa": msa_value,
-        "slot": slot_value,
-        "features": features_value,
-        "inflectionClass": infl_value,
+        "form": out.form,
+        "headword": out.headword,
+        "gloss": out.gloss,
+        "msa": out.msa,
+        "slot": out.slot,
+        "features": out.features,
+        "inflectionClass": out.inflection_class,
         "guessedString": morph.guessed_string,
     });
     for (key, id) in [
@@ -1442,7 +1445,7 @@ pub fn render_with_details(
     morph_occurrences: bool,
     rules_fired: Option<&[Vec<FiredRule>]>,
 ) -> Result<String, String> {
-    let ctx = RichCtx::new(metadata.snapshot.as_ref());
+    let ctx = RichCtx::new(metadata.snapshot.as_ref(), grammar.lexicon_catalog.as_ref());
     let mut trace = match root {
         Some(root) => serde_json::from_str::<Value>(
             &crate::trace_render::render_json_node_shallow(grammar, sink, root),

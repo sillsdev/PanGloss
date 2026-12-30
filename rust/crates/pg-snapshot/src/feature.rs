@@ -140,14 +140,14 @@ pub struct ComplexFeature {
 ///
 /// Order is the LCM `FeatureSpecsOC` declaration order; it carries no semantic weight (feature
 /// structures are unordered mathematically) but is preserved for deterministic output.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FeatureStructure {
     pub values: Vec<FeatureValue>,
 }
 
 /// One (feature → value) pair inside a `FeatureStructure`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FeatureValue {
     /// The feature this value is for — a `ClosedFeature` or `ComplexFeature` guid, resolved
@@ -161,7 +161,7 @@ pub struct FeatureValue {
 /// The value half of a `FeatureValue`: either a value symbol of a closed feature, or a nested
 /// feature structure (when the feature is complex). ← `IFsClosedValue.ValueRA` /
 /// `IFsComplexValue.ValueOA` (HCLoader.cs:2507-2526).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum FeatureValueKind {
     /// ← `IFsClosedValue.ValueRA`: the guid of a `FeatureValueSymbol` belonging to the referenced feature.

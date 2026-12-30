@@ -87,6 +87,8 @@ fn register_pos(lex: &mut Lexicon, msa: &str, pos: PosCat) {
         from_part_of_speech: None,
         to_part_of_speech: None,
         sem_ops: None,
+        inflection_class: None,
+        feature_set: None,
     }];
     lex.populate_pos_metadata(&parts, &msas, &BTreeMap::new());
 }
@@ -127,6 +129,8 @@ fn register_transition(lex: &mut Lexicon, msa: &str, from: PosCat, to: PosCat) {
         from_part_of_speech: Some(fid),
         to_part_of_speech: Some(tid),
         sem_ops: None,
+        inflection_class: None,
+        feature_set: None,
     }];
     lex.populate_pos_metadata(&parts, &msas, &BTreeMap::new());
     assert_eq!(

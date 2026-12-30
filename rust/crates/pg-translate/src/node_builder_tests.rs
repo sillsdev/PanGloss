@@ -767,6 +767,8 @@ fn lexicon_pos_cat_proper_noun_and_transitions_from_catalog() {
             from_part_of_speech: None,
             to_part_of_speech: None,
             sem_ops: None,
+            inflection_class: None,
+            feature_set: None,
         },
         CatalogMsa {
             id: "m-pn-2".into(),
@@ -775,6 +777,8 @@ fn lexicon_pos_cat_proper_noun_and_transitions_from_catalog() {
             from_part_of_speech: None,
             to_part_of_speech: None,
             sem_ops: None,
+            inflection_class: None,
+            feature_set: None,
         },
         CatalogMsa {
             id: "m-pn-3".into(),
@@ -783,6 +787,8 @@ fn lexicon_pos_cat_proper_noun_and_transitions_from_catalog() {
             from_part_of_speech: None,
             to_part_of_speech: None,
             sem_ops: None,
+            inflection_class: None,
+            feature_set: None,
         },
         CatalogMsa {
             id: "m-deriv".into(),
@@ -791,6 +797,8 @@ fn lexicon_pos_cat_proper_noun_and_transitions_from_catalog() {
             from_part_of_speech: Some("pos-v".into()),
             to_part_of_speech: Some("pos-n".into()),
             sem_ops: None,
+            inflection_class: None,
+            feature_set: None,
         },
     ];
     let mut lex = Lexicon::default();

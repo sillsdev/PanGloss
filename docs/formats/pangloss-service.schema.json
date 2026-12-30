@@ -4951,6 +4951,62 @@
       ],
       "type": "object"
     },
+    "LexiconEntryFeature": {
+      "description": "One resolved morphosyntactic feature assignment on a stem MSA.",
+      "properties": {
+        "feature": {
+          "$ref": "#/definitions/LexiconEntryNamedRef"
+        },
+        "value": {
+          "$ref": "#/definitions/LexiconEntryFeatureValue"
+        }
+      },
+      "required": [
+        "feature",
+        "value"
+      ],
+      "type": "object"
+    },
+    "LexiconEntryFeatureValue": {
+      "description": "Value half of a resolved morphosyntactic feature on a stem MSA.",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "closed",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/LexiconEntryNamedRef"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "complex",
+              "type": "string"
+            },
+            "values": {
+              "items": {
+                "$ref": "#/definitions/LexiconEntryFeature"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "values"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "LexiconEntryItem": {
       "description": "One resolved lexicon entry.",
       "properties": {
@@ -5043,6 +5099,12 @@
     "LexiconEntryMsa": {
       "description": "One MSA of a returned entry.",
       "properties": {
+        "features": {
+          "items": {
+            "$ref": "#/definitions/LexiconEntryFeature"
+          },
+          "type": "array"
+        },
         "fromPartOfSpeech": {
           "type": [
             "string",
@@ -5051,6 +5113,16 @@
         },
         "id": {
           "type": "string"
+        },
+        "inflectionClass": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LexiconEntryNamedRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "kind": {
           "$ref": "#/definitions/LexiconEntryMsaKind"
@@ -5083,6 +5155,30 @@
         "affix"
       ],
       "type": "string"
+    },
+    "LexiconEntryNamedRef": {
+      "description": "Named reference with optional display name and abbreviation.",
+      "properties": {
+        "abbreviation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
     },
     "LexiconEntrySense": {
       "description": "One sense of a returned entry.",

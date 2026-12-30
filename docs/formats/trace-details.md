@@ -34,6 +34,19 @@ to inspect one parse offline without reopening the project:
   has null source ids, `quality: "synthetic"` and, in `identity` only, `suppliedEntry` (and
   `overridesEntry` for an override of a FieldWorks entry), as in "Supplied roots" of
   `parse-analysis-format.md`.
+- **`.pgpack` sessions.** A pack carries no `TraceSnapshot`; when `META` includes `lexiconCatalog`,
+  the renderer populates `identity.entryId`, `identity.quality` (`"authored"`), `form`, `headword`,
+  `gloss`, `msa.id`, `msa.kind` (`"stem"`, `"inflectional"`, `"derivational"`, or `"unclassified"`
+  for `CatalogMsaKind::Affix`), `msa.category`, derivational `msa.fromCategory` / `msa.toCategory`,
+  and—for stem MSAs—`inflectionClass` (`{id, name, abbreviation}`, or `{id, quality: "source-id-only"}`
+  when the label is absent) and `features` (`{status: "captured", source: FeatureStructure}` from
+  deduplicated `META` feature sets). `slot`, `msa.slot`, `msa.slots` (`[]`), `msa.attachesTo`
+  (empty arrays), affix `features` (`{status: "unavailable"}`), and derivational
+  `fromInflectionClass` / `toInflectionClass` / `fromFeatures` / `toFeatures` remain unset from a
+  pack. Older packs without `lexiconCatalog` return `quality: "grammar-local"` with `null` display
+  fields and `features: {status: "unavailable"}`; older packs whose `lexiconCatalog` predates stem
+  inflection-class/feature tables keep stem `inflectionClass: null` and
+  `features: {status: "unavailable"}`.
 - Each trace node retains the v1 `type`, `source`, `subrule`, shape, failure reason, and children,
   then adds `sourceIdentity`, `outcome`, `attemptedMorphs`, and `failureContext`. `attemptedMorphs`
   are snapshots of that node's own input/output `Word.morphs`; they are not joined to a result

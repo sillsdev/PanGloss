@@ -515,6 +515,10 @@ mod tests {
             ir_schema_version: None,
             sem_compile_warnings: vec![],
             wfi_glosses: BTreeMap::new(),
+            inflection_classes: BTreeMap::new(),
+            feature_defs: BTreeMap::new(),
+            feature_values: BTreeMap::new(),
+            feature_sets: vec![],
         });
         assert_eq!(
             expand_pos_class_ids(&grammar, "cat\u{00e9}gorie"),

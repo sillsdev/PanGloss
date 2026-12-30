@@ -517,6 +517,99 @@ fn lexeme_allomorph<'a>(
     entry.allomorphs.last().filter(|_| !missing)
 }
 
+fn trim_nfc_str(s: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    s.trim().nfc().collect()
+}
+
+fn collect_infl_class_labels(
+    nodes: &[pg_snapshot::morphology::InflectionClass],
+    out: &mut BTreeMap<String, crate::catalog::CatalogLabel>,
+) {
+    for ic in nodes {
+        out.insert(
+            ic.guid.clone(),
+            crate::catalog::CatalogLabel {
+                name: trim_nfc_str(&ic.name),
+                abbr: trim_nfc_str(&ic.abbreviation),
+            },
+        );
+        collect_infl_class_labels(&ic.children, out);
+    }
+}
+
+fn collect_pos_infl_labels(
+    nodes: &[pg_snapshot::PartOfSpeech],
+    out: &mut BTreeMap<String, crate::catalog::CatalogLabel>,
+) {
+    for pos in nodes {
+        collect_infl_class_labels(&pos.inflection_classes, out);
+        collect_pos_infl_labels(&pos.children, out);
+    }
+}
+
+fn collect_ms_feature_labels(
+    fs: &pg_snapshot::feature::FeatureSystem,
+    defs: &mut BTreeMap<String, crate::catalog::CatalogLabel>,
+    values: &mut BTreeMap<String, crate::catalog::CatalogLabel>,
+) {
+    for cf in &fs.closed_features {
+        defs.insert(
+            cf.guid.clone(),
+            crate::catalog::CatalogLabel {
+                name: trim_nfc_str(&cf.name),
+                abbr: trim_nfc_str(&cf.abbreviation),
+            },
+        );
+        for v in &cf.values {
+            values.insert(
+                v.guid.clone(),
+                crate::catalog::CatalogLabel {
+                    name: trim_nfc_str(&v.name),
+                    abbr: trim_nfc_str(&v.abbreviation),
+                },
+            );
+        }
+    }
+    for cf in &fs.complex_features {
+        defs.insert(
+            cf.guid.clone(),
+            crate::catalog::CatalogLabel {
+                name: trim_nfc_str(&cf.name),
+                abbr: trim_nfc_str(&cf.abbreviation),
+            },
+        );
+    }
+}
+
+fn record_feature_structure_labels(
+    fs: &pg_snapshot::FeatureStructure,
+    all_defs: &BTreeMap<String, crate::catalog::CatalogLabel>,
+    all_values: &BTreeMap<String, crate::catalog::CatalogLabel>,
+    out_defs: &mut BTreeMap<String, crate::catalog::CatalogLabel>,
+    out_values: &mut BTreeMap<String, crate::catalog::CatalogLabel>,
+) {
+    for fv in &fs.values {
+        if let Some(label) = all_defs.get(&fv.feature) {
+            out_defs
+                .entry(fv.feature.clone())
+                .or_insert_with(|| label.clone());
+        }
+        match &fv.value {
+            pg_snapshot::FeatureValueKind::Closed { value } => {
+                if let Some(label) = all_values.get(value) {
+                    out_values
+                        .entry(value.clone())
+                        .or_insert_with(|| label.clone());
+                }
+            }
+            pg_snapshot::FeatureValueKind::Complex { value } => {
+                record_feature_structure_labels(value, all_defs, all_values, out_defs, out_values);
+            }
+        }
+    }
+}
+
 fn build_lexicon_catalog(
     snapshot: &Snapshot,
     default_analysis_ws: Option<&str>,
@@ -524,7 +617,8 @@ fn build_lexicon_catalog(
     include_wfi_glosses: bool,
 ) -> crate::catalog::CatalogLexicon {
     use crate::catalog::{
-        CatalogAllomorph, CatalogEntry, CatalogLexicon, CatalogMsa, CatalogMsaKind, CatalogSense,
+        CatalogAllomorph, CatalogEntry, CatalogLabel, CatalogLexicon, CatalogMsa, CatalogMsaKind,
+        CatalogSense,
     };
     use pg_snapshot::Msa;
 
@@ -535,6 +629,22 @@ fn build_lexicon_catalog(
         pos_ws,
         &mut parts_of_speech,
     );
+    let mut all_infl_classes: BTreeMap<String, CatalogLabel> = BTreeMap::new();
+    collect_pos_infl_labels(&snapshot.morphology.parts_of_speech, &mut all_infl_classes);
+    let mut all_feature_defs: BTreeMap<String, CatalogLabel> = BTreeMap::new();
+    let mut all_feature_values: BTreeMap<String, CatalogLabel> = BTreeMap::new();
+    collect_ms_feature_labels(
+        &snapshot.feature_systems.morphosyntactic,
+        &mut all_feature_defs,
+        &mut all_feature_values,
+    );
+    // Keep only labels and deduplicated feature structures referenced by stem MSAs.
+    let mut inflection_classes: BTreeMap<String, CatalogLabel> = BTreeMap::new();
+    let mut feature_defs: BTreeMap<String, CatalogLabel> = BTreeMap::new();
+    let mut feature_values: BTreeMap<String, CatalogLabel> = BTreeMap::new();
+    let mut feature_sets: Vec<pg_snapshot::FeatureStructure> = Vec::new();
+    let mut feature_set_ids: hashbrown::HashMap<pg_snapshot::FeatureStructure, u32> =
+        hashbrown::HashMap::new();
 
     let mut entries = BTreeMap::new();
     for entry in &snapshot.lexicon.entries {
@@ -575,15 +685,49 @@ fn build_lexicon_catalog(
                 Msa::Stem {
                     guid,
                     part_of_speech,
+                    inflection_class,
+                    features,
                     ..
-                } => CatalogMsa {
-                    id: guid.clone(),
-                    kind: CatalogMsaKind::Stem,
-                    part_of_speech: part_of_speech.clone(),
-                    from_part_of_speech: None,
-                    to_part_of_speech: None,
-                    sem_ops: None,
-                },
+                } => {
+                    if let Some(ic_guid) = inflection_class.as_deref() {
+                        if let Some(label) = all_infl_classes.get(ic_guid) {
+                            inflection_classes
+                                .entry(ic_guid.to_string())
+                                .or_insert_with(|| label.clone());
+                        }
+                    }
+                    let feature_set =
+                        features
+                            .as_ref()
+                            .filter(|fs| !fs.values.is_empty())
+                            .map(|fs| {
+                                if let Some(&idx) = feature_set_ids.get(fs) {
+                                    return idx;
+                                }
+                                record_feature_structure_labels(
+                                    fs,
+                                    &all_feature_defs,
+                                    &all_feature_values,
+                                    &mut feature_defs,
+                                    &mut feature_values,
+                                );
+                                let idx = u32::try_from(feature_sets.len())
+                                    .expect("feature_sets index fits in u32");
+                                feature_sets.push(fs.clone());
+                                feature_set_ids.insert(fs.clone(), idx);
+                                idx
+                            });
+                    CatalogMsa {
+                        id: guid.clone(),
+                        kind: CatalogMsaKind::Stem,
+                        part_of_speech: part_of_speech.clone(),
+                        from_part_of_speech: None,
+                        to_part_of_speech: None,
+                        sem_ops: None,
+                        inflection_class: inflection_class.clone(),
+                        feature_set,
+                    }
+                }
                 Msa::Inflectional {
                     guid,
                     part_of_speech,
@@ -595,6 +739,8 @@ fn build_lexicon_catalog(
                     from_part_of_speech: None,
                     to_part_of_speech: None,
                     sem_ops: None,
+                    inflection_class: None,
+                    feature_set: None,
                 },
                 Msa::Derivational {
                     guid,
@@ -608,6 +754,8 @@ fn build_lexicon_catalog(
                     from_part_of_speech: from_part_of_speech.clone(),
                     to_part_of_speech: to_part_of_speech.clone(),
                     sem_ops: None,
+                    inflection_class: None,
+                    feature_set: None,
                 },
                 Msa::Unclassified {
                     guid,
@@ -619,6 +767,8 @@ fn build_lexicon_catalog(
                     from_part_of_speech: None,
                     to_part_of_speech: None,
                     sem_ops: None,
+                    inflection_class: None,
+                    feature_set: None,
                 },
             })
             .collect();
@@ -667,6 +817,10 @@ fn build_lexicon_catalog(
         ir_schema_version: None,
         sem_compile_warnings: Vec::new(),
         wfi_glosses,
+        inflection_classes,
+        feature_defs,
+        feature_values,
+        feature_sets,
     };
     #[cfg(not(target_family = "wasm"))]
     super::sem_ops::compile_catalog_semantics(snapshot, &mut catalog, default_analysis_ws);

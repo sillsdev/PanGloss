@@ -57,6 +57,16 @@ pub enum CatalogMsaKind {
     Affix,
 }
 
+/// Display-only name and abbreviation stored in `CatalogLexicon` lookup tables.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogLabel {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub abbr: String,
+}
+
 /// Display-only MSA metadata stored in [`CatalogEntry`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,6 +82,12 @@ pub struct CatalogMsa {
     /// Compiled `SemOp` bundle for affix MSAs; absent in packs compiled before Slice 3.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sem_ops: Option<CompiledMsaSemantics>,
+    /// Explicit `MoStemMsa.InflectionClassRA` GUID, resolved via `CatalogLexicon::inflection_classes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inflection_class: Option<String>,
+    /// Index into `CatalogLexicon::feature_sets` for stem `MoStemMsa.MsFeaturesOA`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature_set: Option<u32>,
 }
 
 /// One complex-form link of an entry, by FieldWorks' `RefType`.
@@ -140,6 +156,18 @@ pub struct CatalogLexicon {
     /// Never hashed into `grammarId`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub wfi_glosses: BTreeMap<String, Vec<String>>,
+    /// Referenced inflection class display labels keyed by `MoInflClass.Guid`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub inflection_classes: BTreeMap<String, CatalogLabel>,
+    /// Referenced morphosyntactic feature display labels keyed by feature definition GUID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub feature_defs: BTreeMap<String, CatalogLabel>,
+    /// Referenced morphosyntactic feature symbol display labels keyed by value symbol GUID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub feature_values: BTreeMap<String, CatalogLabel>,
+    /// Deduplicated stem feature structures referenced by `CatalogMsa::feature_set`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub feature_sets: Vec<pg_snapshot::FeatureStructure>,
 }
 
 /// Small deterministic 64-bit FNV-1a hasher with length-prefixed framing.
