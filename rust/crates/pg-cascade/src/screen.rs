@@ -241,6 +241,17 @@ pub struct ScreenStats {
     pub undecided: u64,
 }
 
+/// Deterministic size metrics of a compiled screen's reduced layer tables.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CompiledScreenCost {
+    /// Total layers in the compiled stack.
+    pub layers: usize,
+    /// Distinct reduced table bytes across all layers.
+    pub table_bytes: u64,
+    /// Maximum state count in any single reduced table.
+    pub max_table_states: usize,
+}
+
 /// A test turns one of these on to prove the comparison with the product can go red.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -954,6 +965,20 @@ impl Screen {
 
     pub fn stats(&self) -> ScreenStats {
         self.stats
+    }
+
+    /// Returns deterministic size metrics for this compiled screen's reduced tables.
+    pub fn compiled_cost(&self) -> CompiledScreenCost {
+        CompiledScreenCost {
+            layers: self.ids.len(),
+            table_bytes: self.stats.table_bytes,
+            max_table_states: self
+                .tables
+                .iter()
+                .map(|t| t.finals.len())
+                .max()
+                .unwrap_or(0),
+        }
     }
 
     /// Adds bytes of `Arc<Table>` allocations not yet in `seen` (keyed by `Arc::as_ptr` address).

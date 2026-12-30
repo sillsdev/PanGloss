@@ -103,9 +103,11 @@ fn open_too_costly(roots: &[&str]) -> Session {
     let xml = xml_too_costly_inflected(roots, 65);
     let session = Session::open_hc_xml(&xml, EngineConfig::cli().with_guess(Some(false)))
         .expect("too-costly fixture opens");
-    session
+    let screen = session
         .screen_of(0, &pg_cascade::Interrupt::never())
         .expect("screen builds");
+    // Trigger the compiled-screen cost gate deterministically now that >64 redundant subrules widen cleanly.
+    screen.set_search_table_bytes_limit_for_test(1);
     assert_eq!(
         crate::ops::suggest_screen::screen_state_of(&session, 0),
         ScreenState::TooCostly
