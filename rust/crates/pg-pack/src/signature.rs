@@ -138,8 +138,9 @@ pub fn domain_separated_signed_bytes(
 ///
 /// Covers the domain tag, container version, unsigned canonical manifest JSON, `RUNT` (with
 /// directory `flags`), `FOMA`, and any present `META`, `SCRN` (each with directory `flags`), and
-/// `T0AC` sections — deliberately **excluding** `TRNG` so training-text counts can be attached or
-/// recounted without invalidating the publisher signature.
+/// `T0AC` sections — deliberately **excluding** `TRNG` and `MLM1` so training-text counts and
+/// Morph-LM weights can be attached, replaced, or stripped without invalidating the publisher
+/// signature.
 #[allow(clippy::too_many_arguments)]
 pub fn domain_separated_signed_bytes_v2(
     container_version: u32,

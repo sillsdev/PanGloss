@@ -961,6 +961,7 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
             screen_flags,
             tier0_payload: tier0_payload.as_deref(),
             training_payload: training_payload.as_deref(),
+            morphlm_payload: None,
         },
     )
     .map_err(|e| cli_error::bad_request(format!("cannot write .pgpack: {e}")))?;

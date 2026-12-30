@@ -97,6 +97,7 @@ fn v2_round_trip_all_sections_and_trng_outside_signature_and_fingerprint() {
             screen_flags: 0,
             tier0_payload: Some(&tier0),
             training_payload: Some(trng_a),
+            morphlm_payload: None,
         },
     )
     .unwrap();
@@ -112,6 +113,7 @@ fn v2_round_trip_all_sections_and_trng_outside_signature_and_fingerprint() {
             screen_flags: 0,
             tier0_payload: Some(&tier0),
             training_payload: Some(trng_b),
+            morphlm_payload: None,
         },
     )
     .unwrap();
@@ -226,6 +228,7 @@ fn v2_pack_limits_match_buckets_lead_sign_off() {
     assert_eq!(native.max_meta_bytes, 64 * 1024 * 1024);
     assert_eq!(native.max_tier0_bytes, 2 * 1024 * 1024);
     assert_eq!(native.max_training_bytes, 16 * 1024 * 1024);
+    assert_eq!(native.max_morphlm_bytes, 16 * 1024 * 1024);
     assert_eq!(native.max_screen_bytes, 128 * 1024 * 1024);
     assert_eq!(native.max_total_bytes, 200 * 1024 * 1024);
 
@@ -234,6 +237,7 @@ fn v2_pack_limits_match_buckets_lead_sign_off() {
     assert_eq!(wasm.max_meta_bytes, 36 * 1024 * 1024);
     assert_eq!(wasm.max_tier0_bytes, 2 * 1024 * 1024);
     assert_eq!(wasm.max_training_bytes, 8 * 1024 * 1024);
+    assert_eq!(wasm.max_morphlm_bytes, 8 * 1024 * 1024);
     assert_eq!(wasm.max_screen_bytes, 48 * 1024 * 1024);
     assert_eq!(wasm.max_total_bytes, 64 * 1024 * 1024);
     assert_eq!(
@@ -285,6 +289,7 @@ fn v2_rejects_gzip_flag_on_non_compressible_sections() {
         (TAG_FOMA, b"f".as_slice()),
         (TAG_T0AC, b"a\n".as_slice()),
         (TAG_TRNG, b"{}".as_slice()),
+        (TAG_MLM1, b"MLM1".as_slice()),
     ] {
         let mut entries = vec![(
             TAG_MNFT,
@@ -398,6 +403,7 @@ fn v2_compressed_runt_and_scrn_clamp_to_section_limit_and_ratio_cap() {
             screen_flags: 0,
             tier0_payload: None,
             training_payload: None,
+            morphlm_payload: None,
         },
     )
     .unwrap();
@@ -423,6 +429,7 @@ fn v2_compressed_runt_and_scrn_clamp_to_section_limit_and_ratio_cap() {
             screen_flags: SECTION_FLAG_GZIP,
             tier0_payload: None,
             training_payload: None,
+            morphlm_payload: None,
         },
     )
     .unwrap();
@@ -521,6 +528,7 @@ fn replace_training_section_v2_preserves_signature_and_fingerprint() {
             screen_flags: 0,
             tier0_payload: None,
             training_payload: None,
+            morphlm_payload: None,
         },
     )
     .unwrap();
@@ -689,6 +697,7 @@ fn v2_gzip_refusals_name_the_section_that_failed() {
                 screen_flags: flags(screen.is_some()),
                 tier0_payload: None,
                 training_payload: None,
+                morphlm_payload: None,
             },
         )
         .unwrap();
@@ -719,5 +728,232 @@ fn v2_gzip_refusals_name_the_section_that_failed() {
     assert!(
         message.starts_with("runtime payload gzip compression ratio ("),
         "{message}"
+    );
+}
+
+#[test]
+fn v2_mlm1_round_trips_and_stays_outside_signature_and_fingerprint() {
+    let runtime = b"runtime-payload";
+    let meta = b"{\"meta\":1}";
+    let mut manifest = v2_manifest(runtime, b"", Some(meta), None, None);
+    let unsigned = manifest.to_canonical_json();
+    let msg = signature::domain_separated_signed_bytes_v2(
+        2,
+        unsigned.as_bytes(),
+        runtime,
+        0,
+        b"",
+        Some(meta),
+        0,
+        None,
+        0,
+        None,
+    );
+    manifest.signature = Some(signature::sign(&[17u8; 32], &msg, Some("mlm1-k".into())));
+
+    let original = write_pack_v2(
+        &manifest,
+        &PackV2Sections {
+            runtime_payload: runtime,
+            runtime_flags: 0,
+            foma_payload: b"",
+            meta_payload: Some(meta),
+            meta_flags: 0,
+            screen_payload: None,
+            screen_flags: 0,
+            tier0_payload: None,
+            training_payload: None,
+            morphlm_payload: None,
+        },
+    )
+    .unwrap();
+    let limits = PackLimits::untrusted_native().with_require_valid_signature(true);
+
+    // Packs without MLM1 read identically with morphlm_payload: None.
+    let read_orig = read_pack_with_limits(&original, limits).unwrap();
+    assert_eq!(read_orig.signature_state, SignatureState::Valid);
+    assert_eq!(read_orig.morphlm_payload, None);
+
+    // Direct write with MLM1 round-trips byte-for-byte with valid signature.
+    let mlm_a = b"MLM1\x01\x00\x00\x00weights-a";
+    let written_a = write_pack_v2(
+        &manifest,
+        &PackV2Sections {
+            runtime_payload: runtime,
+            runtime_flags: 0,
+            foma_payload: b"",
+            meta_payload: Some(meta),
+            meta_flags: 0,
+            screen_payload: None,
+            screen_flags: 0,
+            tier0_payload: None,
+            training_payload: None,
+            morphlm_payload: Some(mlm_a),
+        },
+    )
+    .unwrap();
+    let read_written = read_pack_with_limits(&written_a, limits).unwrap();
+    assert_eq!(read_written.signature_state, SignatureState::Valid);
+    assert_eq!(
+        read_written.manifest.package_fingerprint,
+        manifest.package_fingerprint
+    );
+    assert_eq!(read_written.morphlm_payload.as_deref(), Some(&mlm_a[..]));
+
+    // Attach, mutate/replace, and strip MLM1 via replace_morphlm_section_v2.
+    let with_mlm = replace_morphlm_section_v2(&original, Some(mlm_a), limits).unwrap();
+    assert_eq!(with_mlm, written_a);
+    let read_a = read_pack_with_limits(&with_mlm, limits).unwrap();
+    assert_eq!(read_a.signature_state, SignatureState::Valid);
+    assert_eq!(read_a.morphlm_payload.as_deref(), Some(&mlm_a[..]));
+
+    let mlm_b = b"MLM1\x01\x00\x00\x00weights-b-mutated";
+    let replaced = replace_morphlm_section_v2(&with_mlm, Some(mlm_b), limits).unwrap();
+    let read_b = read_pack_with_limits(&replaced, limits).unwrap();
+    assert_eq!(read_b.signature_state, SignatureState::Valid);
+    assert_eq!(
+        read_b.manifest.package_fingerprint,
+        manifest.package_fingerprint
+    );
+    assert_eq!(read_b.morphlm_payload.as_deref(), Some(&mlm_b[..]));
+
+    // Coexistence: replacing or removing either unsigned section preserves the other.
+    let trng = br#"{"counts":1}"#;
+    let with_both = replace_training_section_v2(&replaced, Some(trng), limits).unwrap();
+    let read_both = read_pack_with_limits(&with_both, limits).unwrap();
+    assert_eq!(read_both.signature_state, SignatureState::Valid);
+    assert_eq!(read_both.training_payload.as_deref(), Some(&trng[..]));
+    assert_eq!(read_both.morphlm_payload.as_deref(), Some(&mlm_b[..]));
+
+    let replaced_mlm_with_trng =
+        replace_morphlm_section_v2(&with_both, Some(mlm_a), limits).unwrap();
+    let read_mlm_a_with_trng = read_pack_with_limits(&replaced_mlm_with_trng, limits).unwrap();
+    assert_eq!(read_mlm_a_with_trng.signature_state, SignatureState::Valid);
+    assert_eq!(
+        read_mlm_a_with_trng.training_payload.as_deref(),
+        Some(&trng[..])
+    );
+    assert_eq!(
+        read_mlm_a_with_trng.morphlm_payload.as_deref(),
+        Some(&mlm_a[..])
+    );
+
+    let stripped_trng = replace_training_section_v2(&with_both, None, limits).unwrap();
+    let read_mlm_only = read_pack_with_limits(&stripped_trng, limits).unwrap();
+    assert_eq!(read_mlm_only.signature_state, SignatureState::Valid);
+    assert_eq!(read_mlm_only.training_payload, None);
+    assert_eq!(read_mlm_only.morphlm_payload.as_deref(), Some(&mlm_b[..]));
+
+    let stripped_mlm = replace_morphlm_section_v2(&with_both, None, limits).unwrap();
+    let read_trng_only = read_pack_with_limits(&stripped_mlm, limits).unwrap();
+    assert_eq!(read_trng_only.signature_state, SignatureState::Valid);
+    assert_eq!(read_trng_only.training_payload.as_deref(), Some(&trng[..]));
+    assert_eq!(read_trng_only.morphlm_payload, None);
+
+    let removed = replace_morphlm_section_v2(&replaced, None, limits).unwrap();
+    assert_eq!(removed, original);
+    assert_eq!(
+        read_pack_with_limits(&removed, limits)
+            .unwrap()
+            .signature_state,
+        SignatureState::Valid
+    );
+}
+
+#[test]
+fn v2_mlm1_enforces_limits_v1_rejection_and_disallows_gzip() {
+    let manifest = v2_manifest(b"r", b"", None, None, None);
+    let manifest_bytes = manifest.to_canonical_json().into_bytes();
+
+    // Declared MLM1 exceeding 16 MiB native and 8 MiB WASM caps is rejected zero-alloc before SHA-256.
+    let craft_mlm1_len = |declared: u64| {
+        let count = 3u32;
+        let header_end = (V2_HEADER_PREFIX_LEN + (count as usize) * SECTION_DIR_ENTRY_LEN) as u64;
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&MAGIC);
+        buf.extend_from_slice(&2u32.to_le_bytes());
+        buf.extend_from_slice(&count.to_le_bytes());
+
+        let mnft_off = header_end;
+        let runt_off = mnft_off + manifest_bytes.len() as u64;
+        let mlm1_off = runt_off + 1;
+        for (tag, off, len) in [
+            (TAG_MNFT, mnft_off, manifest_bytes.len() as u64),
+            (TAG_RUNT, runt_off, 1u64),
+            (TAG_MLM1, mlm1_off, declared),
+        ] {
+            buf.extend_from_slice(&tag);
+            buf.extend_from_slice(&0u32.to_le_bytes());
+            buf.extend_from_slice(&off.to_le_bytes());
+            buf.extend_from_slice(&len.to_le_bytes());
+        }
+        buf.extend_from_slice(&manifest_bytes);
+        buf.extend_from_slice(b"r");
+        buf.extend_from_slice(&[0u8; 32]);
+        buf
+    };
+
+    let native_limit = PackLimits::untrusted_native().version.max_morphlm_bytes;
+    assert_eq!(native_limit, 16 * 1024 * 1024);
+    assert_eq!(
+        read_pack_with_limits(
+            &craft_mlm1_len(native_limit + 1),
+            PackLimits::untrusted_native()
+        ),
+        Err(PgPackError::LengthExceedsLimit {
+            what: "morphlm payload",
+            declared: native_limit + 1,
+            limit: native_limit,
+        })
+    );
+
+    let wasm_limit = PackLimits::untrusted_wasm().version.max_morphlm_bytes;
+    assert_eq!(wasm_limit, 8 * 1024 * 1024);
+    assert_eq!(
+        read_pack_with_limits(
+            &craft_mlm1_len(wasm_limit + 1),
+            PackLimits::untrusted_wasm()
+        ),
+        Err(PgPackError::LengthExceedsLimit {
+            what: "morphlm payload",
+            declared: wasm_limit + 1,
+            limit: wasm_limit,
+        })
+    );
+
+    // Reject oversized MLM1 and v1 container on replace_morphlm_section_v2.
+    let original = write_pack_v2(&manifest, &PackV2Sections::minimal(b"r", b"")).unwrap();
+    let too_big = vec![0u8; native_limit as usize + 1];
+    assert_eq!(
+        replace_morphlm_section_v2(&original, Some(&too_big), PackLimits::untrusted_native()),
+        Err(PgPackError::LengthExceedsLimit {
+            what: "morphlm payload",
+            declared: native_limit + 1,
+            limit: native_limit,
+        })
+    );
+
+    let v1_manifest = PackManifest {
+        package_fingerprint: fingerprint_hex(b"r", b""),
+        ..manifest
+    };
+    let v1_bytes = write_pack_v1(&v1_manifest, b"r", b"").unwrap();
+    assert_eq!(
+        replace_morphlm_section_v2(&v1_bytes, Some(b"MLM1"), PackLimits::untrusted_native()),
+        Err(PgPackError::UnsupportedVersion { found: 1 })
+    );
+
+    // Gzip flag on MLM1 is rejected before allocation.
+    let gzip_mlm1 = raw_v2(&[
+        (TAG_MNFT, 0, None, &manifest_bytes),
+        (TAG_RUNT, 0, None, b"r"),
+        (TAG_MLM1, SECTION_FLAG_GZIP, None, b"MLM1"),
+    ]);
+    assert_eq!(
+        read_pack_with_limits(&gzip_mlm1, PackLimits::untrusted_native()),
+        Err(PgPackError::SectionFlagsNotAllowed {
+            tag: TAG_MLM1,
+            flags: SECTION_FLAG_GZIP,
+        })
     );
 }
