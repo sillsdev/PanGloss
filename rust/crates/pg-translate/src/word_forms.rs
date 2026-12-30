@@ -285,7 +285,7 @@ fn rule(word: &str, form: Form) -> String {
     let inflected = rule_lower(&lower, form);
     if let Some(prefix) = ["more ", "most "]
         .iter()
-        .find(|&&p| inflected.starts_with(p) && &inflected[p.len()..] == lower)
+        .find(|&&p| inflected.starts_with(p) && inflected[p.len()..] == lower)
     {
         return format!("{prefix}{word}");
     }
