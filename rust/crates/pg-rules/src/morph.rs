@@ -573,7 +573,8 @@ fn analyze_cached_mode(
                     prune_disagreeing_copies,
                     None,
                     graph,
-                    is_non_head
+                    is_non_head,
+                    false
                 )
             )
         }
@@ -632,6 +633,7 @@ pub(crate) fn analyze_cached_with_root_filter(
                     prune_disagreeing_copies,
                     None,
                     graph,
+                    false,
                     false
                 )
             )
@@ -701,7 +703,7 @@ pub(crate) fn analyze_with_root_filter_stats(
 
 // Traced analysis: thin event-emitting shells around the untraced matchers, reimplementing no logic; for `Compounding`, the `Pattern` reason also covers "matched but `resolve_non_head_roots` found no lexicon entry", the closest existing bucket.
 
-/// `analyze_cached`'s traced sibling, sharing this section's fast-path and reason-mapping contract.
+/// `analyze_cached`'s traced sibling, sharing this section's fast-path and reason-mapping contract. Non-tree `AffixProcess` callers must have already run `exclude_anywhere::reject_rule`.
 // Bundling these would hide that the list is its untraced sibling's, plus a sink and a parent handle.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn analyze_cached_traced(
@@ -717,6 +719,7 @@ pub(crate) fn analyze_cached_traced(
     graph: Option<&ShapeGraph>,
 ) -> Vec<Word> {
     let mode = trace.mode();
+    // `analyzer.rs` already ran `exclude_anywhere::reject_rule` for non-tree invocations before calling here.
     if let (Some(recorder), MorphRuleDef::AffixProcess(def)) = (mode.recorder(), rule) {
         return with_mrule_stats!(
             mstats,
@@ -730,11 +733,30 @@ pub(crate) fn analyze_cached_traced(
                 prune_disagreeing_copies,
                 Some(recorder),
                 graph,
-                false
+                false,
+                true
             )
         );
     }
     if !mode.is_tree() {
+        if let MorphRuleDef::AffixProcess(def) = rule {
+            return with_mrule_stats!(
+                mstats,
+                ana_affix_cached(
+                    g,
+                    mrid,
+                    word,
+                    def,
+                    cache,
+                    mstats,
+                    prune_disagreeing_copies,
+                    None,
+                    graph,
+                    false,
+                    true
+                )
+            );
+        }
         return analyze_cached(
             g,
             mrid,
@@ -977,6 +999,23 @@ pub(crate) fn seed_from_entry(g: &Grammar, le: LexEntryId, real_fs: FeatureStruc
     w.real_fs = real_fs;
     w.morphs = vec![MorphRecord::new(allo.id, entry.morpheme, 0)];
     w
+}
+
+#[cfg(test)]
+pub(crate) fn match_affix_for_test(
+    g: &Grammar,
+    mrid: MRuleId,
+    word: &Word,
+    rule: &AffixProcessRuleDef,
+    cache: &crate::cache::RuleCache,
+    recorder: Option<&dyn Recorder>,
+) -> Vec<Word> {
+    let Some(new_syn) = admit_affix_cached::<false>(g, mrid, word, rule, cache, None, false) else {
+        return Vec::new();
+    };
+    match_affix_cached::<false>(
+        g, mrid, word, rule, cache, None, true, recorder, None, new_syn, None,
+    )
 }
 
 // Feature / lane helpers.

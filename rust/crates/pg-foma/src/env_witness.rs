@@ -78,6 +78,54 @@ pub struct CompiledEnv {
     right: Option<Vec<Step>>,
 }
 
+impl Step {
+    fn estimated_bytes(&self) -> usize {
+        match self {
+            Self::Atom { by_first, .. } => {
+                let entries: usize = by_first
+                    .values()
+                    .map(|forms| {
+                        forms
+                            .capacity()
+                            .saturating_mul(std::mem::size_of::<Vec<char>>())
+                            .saturating_add(
+                                forms
+                                    .iter()
+                                    .map(|f| {
+                                        f.capacity().saturating_mul(std::mem::size_of::<char>())
+                                    })
+                                    .sum::<usize>(),
+                            )
+                    })
+                    .sum();
+                by_first
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<(char, Vec<Vec<char>>)>())
+                    .saturating_add(entries)
+            }
+            Self::Repeat { body, .. } => steps_estimated_bytes(body),
+            Self::AnchorLeft | Self::AnchorRight => 0,
+        }
+    }
+}
+
+fn steps_estimated_bytes(steps: &[Step]) -> usize {
+    steps
+        .len()
+        .saturating_mul(std::mem::size_of::<Step>())
+        .saturating_add(steps.iter().map(Step::estimated_bytes).sum::<usize>())
+}
+
+impl CompiledEnv {
+    /// Conservative heap byte estimate for cache retention caps.
+    pub fn estimated_bytes(&self) -> usize {
+        self.left
+            .as_deref()
+            .map_or(0, steps_estimated_bytes)
+            .saturating_add(self.right.as_deref().map_or(0, steps_estimated_bytes))
+    }
+}
+
 /// The closure rows and their spellings of one grammar.
 pub struct WitnessIndex {
     closure: JointClosure,

@@ -10,12 +10,14 @@ use pg_grammar_model::model::{
     AffixProcessRuleDef, AllomorphCoOccurrenceRuleDef, AllomorphId, AllomorphOwner,
     CoOccurrenceAdjacency, Grammar, MorphemeCoOccurrenceRuleDef, MorphemeId,
 };
+use smallvec::SmallVec;
 
 use crate::trail::Trail;
 
 #[cfg(test)]
 thread_local! {
     static TEST_DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static REJECT_RULE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Disable early `Exclude + Anywhere` pruning on this thread so tests can compare on vs off.
@@ -145,6 +147,31 @@ impl ExcludeAnywhereIndex {
         self.mentioned_allomorphs.contains(id.0)
     }
 
+    fn collect_trail_morphemes(
+        &self,
+        g: &Grammar,
+        trail: &Trail,
+        out: &mut SmallVec<[MorphemeId; 8]>,
+    ) {
+        for (rule, _) in trail.slots_rev() {
+            if let Some(m) = rule.and_then(|id| g.mrules.get(id.0 as usize)?.morpheme()) {
+                if self.mentions_morpheme(m) {
+                    out.push(m);
+                }
+            }
+        }
+    }
+
+    fn collect_trail_allomorphs(&self, trail: &Trail, out: &mut SmallVec<[AllomorphId; 8]>) {
+        for (_, allo) in trail.slots_rev() {
+            if let Some(a) = allo {
+                if self.mentions_allomorph(a) {
+                    out.push(a);
+                }
+            }
+        }
+    }
+
     /// Returns the owning morpheme if combining `new_morpheme` with `trail` violates any morpheme-level `Exclude + Anywhere` rule.
     pub fn morpheme_violated(
         &self,
@@ -155,17 +182,11 @@ impl ExcludeAnywhereIndex {
         if disabled() || !self.has_morpheme_rules() {
             return None;
         }
-        let mut present = Vec::new();
+        let mut present: SmallVec<[MorphemeId; 8]> = SmallVec::new();
         if self.mentions_morpheme(new_morpheme) {
             present.push(new_morpheme);
         }
-        for (rule, _) in trail.slots_rev() {
-            if let Some(m) = rule.and_then(|id| g.mrules.get(id.0 as usize)?.morpheme()) {
-                if self.mentions_morpheme(m) {
-                    present.push(m);
-                }
-            }
-        }
+        self.collect_trail_morphemes(g, trail, &mut present);
         first_violating_morpheme(g, &present)
     }
 
@@ -179,17 +200,11 @@ impl ExcludeAnywhereIndex {
         if disabled() || !self.has_allomorph_rules() {
             return None;
         }
-        let mut present = Vec::new();
+        let mut present: SmallVec<[AllomorphId; 8]> = SmallVec::new();
         if self.mentions_allomorph(new_allomorph) {
             present.push(new_allomorph);
         }
-        for (_, allo) in trail.slots_rev() {
-            if let Some(a) = allo {
-                if self.mentions_allomorph(a) {
-                    present.push(a);
-                }
-            }
-        }
+        self.collect_trail_allomorphs(trail, &mut present);
         first_violating_allomorph(g, &present)
     }
 
@@ -219,9 +234,19 @@ impl ExcludeAnywhereIndex {
             return Some(allo.flatten());
         }
         if self.has_allomorph_rules() && !rule.allomorphs.is_empty() {
+            // Reserve slot 0 so each mentioned candidate is checked before trail owners, matching `allomorph_violated`.
+            let mut present: SmallVec<[AllomorphId; 8]> = SmallVec::new();
+            present.push(AllomorphId(0));
+            self.collect_trail_allomorphs(trail, &mut present);
+            let trail_owner = first_violating_allomorph(g, &present[1..]);
             let mut first_owner = None;
             for allo in &rule.allomorphs {
-                let owner = self.allomorph_violated(g, trail, allo.id)?;
+                let owner = if self.mentions_allomorph(allo.id) {
+                    present[0] = allo.id;
+                    first_violating_allomorph(g, &present)?
+                } else {
+                    trail_owner?
+                };
                 first_owner.get_or_insert(owner);
             }
             return Some(first_owner);
@@ -246,9 +271,22 @@ impl ExcludeAnywhereIndex {
         {
             return false;
         }
-        rule.allomorphs
-            .iter()
-            .any(|allo| self.allomorph_violated(g, trail, allo.id).is_some())
+        let mut present: SmallVec<[AllomorphId; 8]> = SmallVec::new();
+        self.collect_trail_allomorphs(trail, &mut present);
+        if first_violating_allomorph(g, &present).is_some() {
+            return true;
+        }
+        for allo in &rule.allomorphs {
+            if self.mentions_allomorph(allo.id) {
+                present.push(allo.id);
+                let violated = first_violating_allomorph(g, &present).is_some();
+                present.pop();
+                if violated {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Drops replayed words whose matched allomorph violates an allomorph-level `Exclude + Anywhere` rule with `trail`.
@@ -258,9 +296,20 @@ impl ExcludeAnywhereIndex {
         trail: &Trail,
         words: &mut Vec<crate::word::Word>,
     ) {
-        words.retain(|w| {
-            w.analysis_allomorph
-                .is_none_or(|a| self.allomorph_violated(g, trail, a).is_none())
+        if disabled() || !self.has_allomorph_rules() {
+            return;
+        }
+        let mut present: SmallVec<[AllomorphId; 8]> = SmallVec::new();
+        present.push(AllomorphId(0));
+        self.collect_trail_allomorphs(trail, &mut present);
+        let trail_violated = first_violating_allomorph(g, &present[1..]).is_some();
+        words.retain(|w| match w.analysis_allomorph {
+            Some(a) if self.mentions_allomorph(a) => {
+                present[0] = a;
+                first_violating_allomorph(g, &present).is_none()
+            }
+            Some(_) => !trail_violated,
+            None => true,
         });
     }
 
@@ -300,41 +349,35 @@ impl ExcludeAnywhereIndex {
             return None;
         }
         if self.has_allomorph_rules() {
-            let mut present = Vec::new();
+            let mut present: SmallVec<[AllomorphId; 8]> = SmallVec::new();
             if self.mentions_allomorph(root_allomorph) {
                 present.push(root_allomorph);
             }
-            for (_, allo) in trail.slots_rev() {
-                if let Some(a) = allo {
-                    if self.mentions_allomorph(a) {
-                        present.push(a);
-                    }
-                }
-            }
+            self.collect_trail_allomorphs(trail, &mut present);
             if let Some(owner) = first_violating_allomorph(g, &present) {
                 return Some(LookupExclusion::Allomorph(owner));
             }
         }
         if self.has_morpheme_rules() {
-            let mut present: Vec<(MorphemeId, Option<AllomorphId>)> = Vec::new();
+            let mut present: SmallVec<[(MorphemeId, Option<AllomorphId>); 8]> = SmallVec::new();
+            let mut ids: SmallVec<[MorphemeId; 8]> = SmallVec::new();
             if self.mentions_morpheme(root_morpheme) {
                 present.push((root_morpheme, Some(root_allomorph)));
+                ids.push(root_morpheme);
             }
             for (rule, allo) in trail.slots_rev() {
                 if let Some(m) = rule.and_then(|id| g.mrules.get(id.0 as usize)?.morpheme()) {
                     if self.mentions_morpheme(m) {
                         present.push((m, allo));
+                        ids.push(m);
                     }
                 }
             }
-            if !present.is_empty() {
-                let ids: Vec<MorphemeId> = present.iter().map(|&(m, _)| m).collect();
-                if let Some(owner) = first_violating_morpheme(g, &ids) {
-                    let owner_allo = present
-                        .iter()
-                        .find_map(|&(m, a)| (m == owner).then_some(a).flatten());
-                    return Some(LookupExclusion::Morpheme(owner, owner_allo));
-                }
+            if let Some(owner) = first_violating_morpheme(g, &ids) {
+                let owner_allo = present
+                    .iter()
+                    .find_map(|&(m, a)| (m == owner).then_some(a).flatten());
+                return Some(LookupExclusion::Morpheme(owner, owner_allo));
             }
         }
         None
@@ -349,6 +392,8 @@ pub(crate) fn reject_rule(
     rule: &AffixProcessRuleDef,
     recorder: Option<&dyn crate::observations::Recorder>,
 ) -> bool {
+    #[cfg(test)]
+    REJECT_RULE_CALLS.with(|c| c.set(c.get() + 1));
     let Some(allomorph) = cache.exclude_anywhere_rule_exclusion(g, word.stratum, &word.trail, rule)
     else {
         return false;
@@ -434,7 +479,7 @@ fn contains_multiset<T: Copy + PartialEq>(others: &[T], list: &[T]) -> bool {
         [only] => list.contains(only),
         _ if others.len() > list.len() => false,
         _ => {
-            let mut rest = others.to_vec();
+            let mut rest: SmallVec<[T; 8]> = SmallVec::from_slice(others);
             for &cur in list {
                 if let Some(pos) = rest.iter().position(|&o| o == cur) {
                     rest.swap_remove(pos);
@@ -799,5 +844,106 @@ mod tests {
             ex.lookup_violated(&g, &two_d2, root, root_m),
             Some(LookupExclusion::Allomorph(d2))
         );
+    }
+
+    #[test]
+    fn analyze_cached_traced_does_not_double_check_exclude_anywhere() {
+        let excl = r#"<MorphemeCoOccurrenceRules><MorphemeCoOccurrenceRule type="exclude" primaryMorpheme="mrD" otherMorphemes="mrT" adjacency="anywhere" /></MorphemeCoOccurrenceRules>"#;
+        let g = build_grammar(excl, "linear", "", "mrD mrT");
+        let cache = RuleCache::build(&g);
+        let d = mrule_id(&g, "mrD");
+        let t = mrule_id(&g, "mrT");
+        let shape = pg_grammar_model::segment::segment(&g.char_tables[0], "midt").unwrap();
+        let mut word = Word::new(shape, StratumId(0));
+        word.trail.push(Some(t), None);
+
+        REJECT_RULE_CALLS.with(|c| c.set(0));
+        let _ = crate::morph::analyze_cached_traced(
+            &g,
+            d,
+            &word,
+            &g.mrules[d.0 as usize],
+            &cache,
+            None,
+            &NoopSink,
+            TraceHandle::DUMMY,
+            true,
+            None,
+        );
+        assert_eq!(
+            REJECT_RULE_CALLS.with(|c| c.get()),
+            0,
+            "analyze_cached_traced relies on analyzer.rs having already called reject_rule"
+        );
+
+        REJECT_RULE_CALLS.with(|c| c.set(0));
+        let _ = analyze_cached(
+            &g,
+            d,
+            &word,
+            &g.mrules[d.0 as usize],
+            &cache,
+            None,
+            true,
+            None,
+        );
+        assert_eq!(
+            REJECT_RULE_CALLS.with(|c| c.get()),
+            1,
+            "direct analyze_cached callers still run reject_rule once"
+        );
+    }
+
+    #[test]
+    fn match_affix_cached_skips_recording_when_recorder_is_saturated() {
+        use std::cell::Cell;
+
+        struct SaturatedRecorder {
+            recorded: Cell<usize>,
+            skipped_replays: Cell<usize>,
+        }
+
+        impl crate::observations::Recorder for SaturatedRecorder {
+            fn is_saturated(&self) -> bool {
+                true
+            }
+            fn note_skipped_replay(&self) {
+                self.skipped_replays.set(self.skipped_replays.get() + 1);
+            }
+            fn record(&self, _decision: crate::observations::Decision<'_>) {
+                self.recorded.set(self.recorded.get() + 1);
+            }
+            fn record_at(&self, _word: &Word, _decision: crate::observations::Decision<'_>) {
+                self.recorded.set(self.recorded.get() + 1);
+            }
+            fn record_terminal(&self, _word: &Word, _decision: crate::observations::Decision<'_>) {
+                self.recorded.set(self.recorded.get() + 1);
+            }
+        }
+
+        let excl = r#"<AllomorphCoOccurrenceRules><AllomorphCoOccurrenceRule type="exclude" primaryAllomorph="mrT1" otherAllomorphs="mrD1" adjacency="anywhere" /></AllomorphCoOccurrenceRules>"#;
+        let g = build_grammar(excl, "linear", "", "mrD mrT");
+        let cache = RuleCache::build(&g);
+        let d = mrule_id(&g, "mrD");
+        let t = mrule_id(&g, "mrT");
+        let d2 = allo_id(&g, d, 1);
+        let t1 = allo_id(&g, t, 0);
+        let shape = pg_grammar_model::segment::segment(&g.char_tables[0], "mid").unwrap();
+        let mut word = Word::new(shape, StratumId(0));
+        word.trail.push(Some(t), Some(t1));
+
+        let recorder = SaturatedRecorder {
+            recorded: Cell::new(0),
+            skipped_replays: Cell::new(0),
+        };
+        let pg_grammar_model::model::MorphRuleDef::AffixProcess(def) = &g.mrules[d.0 as usize]
+        else {
+            panic!("expected affix rule");
+        };
+        let out = crate::morph::match_affix_for_test(&g, d, &word, def, &cache, Some(&recorder));
+        let ids: Vec<_> = out.iter().filter_map(|w| w.analysis_allomorph).collect();
+        assert_eq!(ids, vec![d2]);
+        assert_eq!(recorder.recorded.get(), 0);
+        assert_eq!(recorder.skipped_replays.get(), 1);
     }
 }

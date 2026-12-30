@@ -24,7 +24,7 @@ use super::outcome::{Tokenized, NOT_ASKED, SUPPLIED_ROOTS};
 #[cfg(not(target_arch = "wasm32"))]
 use super::query_run::{
     affected, run_queries_cached, run_queries_with_extra, stopped_runs, Cell, Cells,
-    PreparedQueryCache, PreparedQueryKey, QueryRun, Reasons, MAX_CELL_BYTES,
+    PreparedQueryKey, PreparedQuerySlot, QueryRun, Reasons, MAX_CELL_BYTES,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use super::query_summary::summary_json;
@@ -350,10 +350,7 @@ impl ScreenSession {
         supplied_entries: &[SuppliedQueryEntry],
         threads: usize,
         mem_bytes: Option<u64>,
-        cache: (
-            &pg_lexicon::Revision,
-            &std::sync::Mutex<Option<PreparedQueryCache>>,
-        ),
+        cache: (&pg_lexicon::Revision, &std::sync::Mutex<PreparedQuerySlot>),
         interrupt: &Interrupt,
         stop: impl FnMut(u64) -> bool,
         emit: impl FnMut(ScreenRow) -> Result<(), String>,
@@ -384,10 +381,7 @@ impl ScreenSession {
         supplied_entries: &[SuppliedQueryEntry],
         threads: usize,
         mem_bytes: Option<u64>,
-        cache: Option<(
-            &pg_lexicon::Revision,
-            &std::sync::Mutex<Option<PreparedQueryCache>>,
-        )>,
+        cache: Option<(&pg_lexicon::Revision, &std::sync::Mutex<PreparedQuerySlot>)>,
         interrupt: &Interrupt,
         mut stop: impl FnMut(u64) -> bool,
         mut emit: impl FnMut(ScreenRow) -> Result<(), String>,

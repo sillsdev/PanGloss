@@ -11,7 +11,7 @@ use pg_cascade::{
 };
 use pg_foma::cascade_intersect::head_class;
 use pg_foma::cascade_intersect::query::{MemberStatus, QuerySpec, ResolvedQuery};
-use pg_foma::env_witness::WitnessIndex;
+use pg_foma::env_witness::{CompiledEnv, WitnessIndex};
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
 use web_time::Instant;
@@ -193,6 +193,8 @@ thread_local! {
     pub(crate) static PREPARED_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Times this thread declined to retain a `PreparedQuery` because it exceeded the byte cap.
     pub(crate) static PREPARED_SKIPPED_CAP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Times this thread compiled `env_gate` environments for a `PreparedQuery`.
+    pub(crate) static ENV_GATE_COMPILES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Hard retained-byte cap for one grammar slot's `PreparedQueryCache` (1 MiB standing policy).
@@ -207,17 +209,43 @@ pub(crate) struct PreparedQueryKey {
     pub(crate) specs: Vec<QuerySpec>,
 }
 
+/// Mutex-guarded slot holding a grammar's cached `PreparedQueryCache` and an invalidation generation counter.
+#[derive(Default)]
+pub(crate) struct PreparedQuerySlot {
+    generation: u64,
+    entry: Option<PreparedQueryCache>,
+}
+
+impl PreparedQuerySlot {
+    /// Clears any cached prepared query and bumps the generation so in-flight builds cannot resurrect stale entries.
+    pub(crate) fn clear(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.entry = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entry.is_none()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+}
+
 /// Cached prepared query artifact scoped to one grammar slot's `ScreenSession`.
 pub(crate) struct PreparedQueryCache {
     grammar: Weak<Grammar>,
     analyzer: Option<Weak<pg_cascade::CascadeLayers>>,
+    table_limit: u64,
     key: PreparedQueryKey,
     prepared: PreparedQuery,
 }
 
 impl PreparedQueryCache {
-    fn matches(&self, screen: &ScreenSession, key: &PreparedQueryKey) -> bool {
-        if self.key != *key {
+    fn matches(&self, screen: &ScreenSession, key: &PreparedQueryKey, table_limit: u64) -> bool {
+        if self.table_limit != table_limit || self.key != *key {
             return false;
         }
         let same_grammar = self
@@ -238,6 +266,7 @@ struct PreparedQuery {
     spec_name: String,
     resolved: Arc<ResolvedQuery>,
     witness: Option<Arc<Result<WitnessIndex, String>>>,
+    compiled_envs: Option<Arc<Vec<CompiledEnv>>>,
     restricted_set: Option<QuerySet>,
     /// Full-stack `QuerySet` batches paired with their `pass_kinds` indices, bounded by `query_table_bytes`.
     full_sets: Vec<(Vec<usize>, QuerySet)>,
@@ -252,7 +281,7 @@ impl PreparedQuery {
         self.pass_kinds.iter().any(|k| matches!(k, Pass::Env))
     }
 
-    /// Conservative retained heap bytes across `QuerySet` tables and any cached `WitnessIndex`.
+    /// Conservative retained heap bytes across `QuerySet` tables, `WitnessIndex`, and compiled `env_gate` envs.
     fn retained_bytes(&self) -> u64 {
         let restricted = self
             .restricted_set
@@ -268,7 +297,15 @@ impl PreparedQuery {
             .as_deref()
             .and_then(|res| res.as_ref().ok())
             .map_or(0, |w| w.estimated_bytes() as u64);
-        restricted.saturating_add(full).saturating_add(witness)
+        let compiled_envs: u64 = self.compiled_envs.as_deref().map_or(0, |envs| {
+            envs.iter()
+                .map(|env| env.estimated_bytes() as u64)
+                .fold(0u64, u64::saturating_add)
+        });
+        restricted
+            .saturating_add(full)
+            .saturating_add(witness)
+            .saturating_add(compiled_envs)
     }
 
     /// Clones lightweight handles and forks `QuerySet`s so callers run unlocked.
@@ -277,6 +314,7 @@ impl PreparedQuery {
             spec_name: self.spec_name.clone(),
             resolved: Arc::clone(&self.resolved),
             witness: self.witness.as_ref().map(Arc::clone),
+            compiled_envs: self.compiled_envs.as_ref().map(Arc::clone),
             restricted_set: self.restricted_set.as_ref().map(QuerySet::fork),
             full_sets: self
                 .full_sets
@@ -333,6 +371,7 @@ impl PreparedQuery {
                     spec_name: spec.name.clone(),
                     resolved: Arc::new(query),
                     witness: None,
+                    compiled_envs: None,
                     restricted_set: None,
                     full_sets: Vec::new(),
                     pass_kinds: Vec::new(),
@@ -352,7 +391,14 @@ impl PreparedQuery {
             .env_gate
             .as_ref()
             .map(|_| Arc::new(WitnessIndex::build(grammar)));
-        let gate_result = eval_env_gate(grammar, &query, witness.as_deref(), words, tokenized);
+        let compiled_envs = compile_env_gate(grammar, &query, witness.as_deref());
+        let gate_result = eval_env_gate(
+            &query,
+            witness.as_deref(),
+            compiled_envs.as_deref().map(Vec::as_slice),
+            words,
+            tokenized,
+        );
         let restricted = query
             .head
             .as_ref()
@@ -417,6 +463,7 @@ impl PreparedQuery {
                 spec_name: spec.name.clone(),
                 resolved: Arc::new(query),
                 witness,
+                compiled_envs,
                 restricted_set,
                 full_sets,
                 pass_kinds,
@@ -579,11 +626,33 @@ impl PreparedQuery {
 
 type EnvGateResult = (Option<Value>, BitSet, Option<BitSet>);
 
-/// Evaluates `env_gate` over `tokenized`, returning `(env_gate_json, gate_needs, env_needs)`.
-fn eval_env_gate(
+fn compile_env_gate(
     grammar: &Grammar,
     query: &ResolvedQuery,
     witness: Option<&Result<WitnessIndex, String>>,
+) -> Option<Arc<Vec<CompiledEnv>>> {
+    let gate = query.env_gate.as_ref()?;
+    let Some(Ok(index)) = witness else {
+        return None;
+    };
+    if !index.informative() {
+        return None;
+    }
+    #[cfg(test)]
+    ENV_GATE_COMPILES.with(|c| c.set(c.get() + 1));
+    Some(Arc::new(
+        gate.envs
+            .iter()
+            .map(|e| index.compile(grammar, e))
+            .collect(),
+    ))
+}
+
+/// Evaluates `env_gate` over `tokenized` using precompiled environments, returning `(env_gate_json, gate_needs, env_needs)`.
+fn eval_env_gate(
+    query: &ResolvedQuery,
+    witness: Option<&Result<WitnessIndex, String>>,
+    compiled_envs: Option<&[CompiledEnv]>,
     words: &[Word],
     tokenized: &[Option<Tokenized>],
 ) -> EnvGateResult {
@@ -592,11 +661,7 @@ fn eval_env_gate(
     if let Some(gate) = &query.env_gate {
         match witness {
             Some(Ok(index)) if index.informative() => {
-                let compiled: Vec<_> = gate
-                    .envs
-                    .iter()
-                    .map(|e| index.compile(grammar, e))
-                    .collect();
+                let compiled = compiled_envs.expect("compiled envs built for informative witness");
                 let mut answered = 0u64;
                 for (i, t) in tokenized.iter().enumerate() {
                     if let Some(Tokenized::Tokens(_)) = t {
@@ -711,7 +776,7 @@ fn record_set_stats(
 pub(super) fn run_queries_cached(
     screen: &ScreenSession,
     key: &PreparedQueryKey,
-    cache: &Mutex<Option<PreparedQueryCache>>,
+    cache: &Mutex<PreparedQuerySlot>,
     resolve: impl Fn(&QuerySpec) -> ResolvedQuery,
     extra_top: Option<&pg_cascade::NfaLayer>,
     words: &[Word],
@@ -742,20 +807,23 @@ pub(super) fn run_queries_cached(
         .query_table_bytes
         .load(std::sync::atomic::Ordering::Relaxed) as u64;
     let retain_limit = MAX_PREPARED_QUERY_BYTES.min(table_limit);
-    let cached_hit = {
+    let (start_gen, cached_hit) = {
         let guard = cache
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard
-            .as_ref()
-            .and_then(|entry| entry.matches(screen, key).then(|| entry.prepared.fork(0.0)))
+        let hit = guard.entry.as_ref().and_then(|entry| {
+            entry
+                .matches(screen, key, table_limit)
+                .then(|| entry.prepared.fork(0.0))
+        });
+        (guard.generation, hit)
     };
     let (prepared, gate_result) = if let Some(forked) = cached_hit {
         // Run `eval_env_gate` outside the cache lock and reuse its result in `PreparedQuery::run`.
         let gate_result = eval_env_gate(
-            &screen.grammar,
             &forked.resolved,
             forked.witness.as_deref(),
+            forked.compiled_envs.as_deref().map(Vec::as_slice),
             words,
             &tokenized,
         );
@@ -790,11 +858,14 @@ pub(super) fn run_queries_cached(
             let mut guard = cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if built.retained_bytes() <= retain_limit {
+            if guard.generation != start_gen {
+                (built, built_gate)
+            } else if built.retained_bytes() <= retain_limit {
                 let run_copy = built.fork(built.build_seconds);
-                *guard = Some(PreparedQueryCache {
+                guard.entry = Some(PreparedQueryCache {
                     grammar: Arc::downgrade(&screen.grammar),
                     analyzer: screen.analyzer.as_ref().map(Arc::downgrade),
+                    table_limit,
                     key: key.clone(),
                     prepared: built,
                 });
@@ -802,7 +873,7 @@ pub(super) fn run_queries_cached(
             } else {
                 #[cfg(test)]
                 PREPARED_SKIPPED_CAP.with(|c| c.set(c.get() + 1));
-                *guard = None;
+                guard.entry = None;
                 (built, built_gate)
             }
         }

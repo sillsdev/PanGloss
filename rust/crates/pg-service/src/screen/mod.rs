@@ -70,9 +70,11 @@ pub(crate) use outcome::ANSWERED;
 #[cfg(not(target_arch = "wasm32"))]
 pub use query_file::{parse_queries_text, parse_queries_value, QUERIES_SCHEMA, QUERIES_VERSION};
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use query_run::PreparedQueryCache;
+pub(crate) use query_run::PreparedQuerySlot;
 #[cfg(test)]
-pub(crate) use query_run::{PREPARED_BUILDS, PREPARED_HITS, PREPARED_SKIPPED_CAP, QUERY_RUNS};
+pub(crate) use query_run::{
+    ENV_GATE_COMPILES, PREPARED_BUILDS, PREPARED_HITS, PREPARED_SKIPPED_CAP, QUERY_RUNS,
+};
 pub use run::{ScreenRow, ScreenRun, Tally, Word};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use run_cased::CasedWord;

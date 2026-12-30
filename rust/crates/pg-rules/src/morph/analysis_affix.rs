@@ -836,8 +836,9 @@ pub(super) fn ana_affix_cached<const COLLECT_STATS: bool>(
     recorder: Option<&dyn Recorder>,
     graph: Option<&ShapeGraph>,
     is_non_head: bool,
+    exclude_checked: bool,
 ) -> Vec<Word> {
-    if crate::exclude_anywhere::reject_rule(cache, g, word, rule, recorder) {
+    if !exclude_checked && crate::exclude_anywhere::reject_rule(cache, g, word, rule, recorder) {
         record_mrule_none_residual(mstats, word.shape.len() as u64);
         return Vec::new();
     }
@@ -924,7 +925,10 @@ pub(super) fn match_affix_cached<const COLLECT_STATS: bool>(
     let mut output = Vec::new();
     let mut reached: u32 = 0;
     for (i, allo) in rule.allomorphs.iter().enumerate() {
-        if ex.is_some_and(|e| e.skip_allomorph(g, word, allo.id, recorder)) {
+        if ex.is_some_and(|e| e.skip_allomorph(g, word, allo.id, active_recorder)) {
+            if let Some(r) = recorder.filter(|_| saturated) {
+                r.note_skipped_replay();
+            }
             continue;
         }
         if !pg_fst::work::consume() {
