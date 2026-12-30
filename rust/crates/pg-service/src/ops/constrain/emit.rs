@@ -2,12 +2,15 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use pg_grammar::model::{Grammar, MRuleId, MorphRuleDef};
+use pg_grammar::model::{
+    CompoundingRuleDef, CompoundingSubruleDef, Grammar, MRuleId, MorphRuleDef, OutputAction,
+    PartRef,
+};
 use pg_lexicon::CanonicalFeature;
 
 use crate::envelope::ErrorBody;
 use crate::ops::constrain::types::{
-    ConstrainMorphemeEntry, ConstrainMorphemeKind, ConstrainSlotEntry,
+    CompoundNonHeadSide, ConstrainMorphemeEntry, ConstrainMorphemeKind, ConstrainSlotEntry,
 };
 use crate::ops::constrain::walker::{GrammarIndex, RulePlacement, SlotPlacement, SlotRef};
 use crate::ops::templates::{
@@ -46,6 +49,53 @@ pub(super) fn build_slot_entries(grammar: &Grammar, slots: &[SlotRef]) -> Vec<Co
             .then_with(|| a.name.cmp(&b.name))
     });
     out
+}
+
+fn subrule_non_head_side(sr: &CompoundingSubruleDef) -> Option<CompoundNonHeadSide> {
+    let mut first: Option<CompoundNonHeadSide> = None;
+    let mut saw_second = false;
+    let mut saw_head = false;
+    let mut saw_non_head = false;
+    for action in &sr.rhs {
+        let part = match action {
+            OutputAction::Copy(p) | OutputAction::Modify(p, _) => *p,
+            OutputAction::InsertSegments { .. } | OutputAction::InsertContext(_) => continue,
+        };
+        match part {
+            PartRef::Head(_) => {
+                saw_head = true;
+                match first {
+                    None => first = Some(CompoundNonHeadSide::Right),
+                    Some(CompoundNonHeadSide::Left) => saw_second = true,
+                    Some(CompoundNonHeadSide::Right) if saw_second => return None,
+                    Some(CompoundNonHeadSide::Right) => {}
+                }
+            }
+            PartRef::NonHead(_) => {
+                saw_non_head = true;
+                match first {
+                    None => first = Some(CompoundNonHeadSide::Left),
+                    Some(CompoundNonHeadSide::Right) => saw_second = true,
+                    Some(CompoundNonHeadSide::Left) if saw_second => return None,
+                    Some(CompoundNonHeadSide::Left) => {}
+                }
+            }
+            PartRef::Input(_) => return None,
+        }
+    }
+    if saw_head && saw_non_head {
+        first
+    } else {
+        None
+    }
+}
+
+fn compound_non_head_side(def: &CompoundingRuleDef) -> Option<CompoundNonHeadSide> {
+    let (first, rest) = def.subrules.split_first()?;
+    let side = subrule_non_head_side(first)?;
+    rest.iter()
+        .all(|sr| subrule_non_head_side(sr) == Some(side))
+        .then_some(side)
 }
 
 pub(super) fn build_morpheme_entries(
@@ -94,6 +144,11 @@ pub(super) fn build_morpheme_entries(
                     .pos
                     .into_iter()
                     .next();
+                let non_head_pos = constraint(g, g.fs_interner.get(d.non_head_required_syn_fs))?
+                    .pos
+                    .into_iter()
+                    .next();
+                let non_head_side = compound_non_head_side(d);
                 out.push(ConstrainMorphemeEntry {
                     kind: ConstrainMorphemeKind::Compound,
                     rule_id,
@@ -114,6 +169,8 @@ pub(super) fn build_morpheme_entries(
                     features: (!compact).then(Vec::new),
                     stratum,
                     out_pos,
+                    non_head_pos,
+                    non_head_side,
                 });
             }
             MorphRuleDef::AffixProcess(d) => {
@@ -168,6 +225,8 @@ pub(super) fn build_morpheme_entries(
                     features,
                     stratum,
                     out_pos,
+                    non_head_pos: None,
+                    non_head_side: None,
                 });
             }
             MorphRuleDef::Realizational(d) => {
@@ -218,6 +277,8 @@ pub(super) fn build_morpheme_entries(
                     features,
                     stratum,
                     out_pos: None,
+                    non_head_pos: None,
+                    non_head_side: None,
                 });
             }
         }

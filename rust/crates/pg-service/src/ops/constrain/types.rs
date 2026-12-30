@@ -13,11 +13,13 @@ pub(super) const VERSION: u32 = 1;
 pub(super) const REQUEST_FIELDS: &[&str] = &[
     "root",
     "stemClass",
+    "boundRoot",
     "morphemes",
     "order",
     "includeDerivation",
     "includeCompounding",
     "compact",
+    "pruneDeadEnds",
     "language",
     "grammarId",
     "maxWork",
@@ -97,6 +99,9 @@ pub struct ConstrainRequest {
     /// Abstract stem class signature (`sig_...`). Exclusive with `root`.
     #[serde(default)]
     pub stem_class: Option<String>,
+    /// Treat a `stemClass` selector as a bound root (matches official bound allomorphs; rejected with `root` or without `stemClass`).
+    #[serde(default)]
+    pub bound_root: bool,
     /// Partial morpheme sequence already chosen, interpreted in `order`.
     #[serde(default)]
     pub morphemes: Vec<ConstrainMorphemeRef>,
@@ -112,6 +117,9 @@ pub struct ConstrainRequest {
     /// Omit `forms`, `gloss`, `features`, and `senseGuid` from `nextMorphemes[]` and skip computing them (default `false`).
     #[serde(default)]
     pub compact: bool,
+    /// Filter out next-morpheme transitions that cannot reach a terminal state within the bounded lookahead budget (default `false`).
+    #[serde(default)]
+    pub prune_dead_ends: bool,
     /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
     #[serde(default)]
     pub language: Option<String>,
@@ -125,11 +133,13 @@ impl Default for ConstrainRequest {
         Self {
             root: None,
             stem_class: None,
+            bound_root: false,
             morphemes: Vec::new(),
             order: ConstrainOrder::Firing,
             include_derivation: true,
             include_compounding: true,
             compact: false,
+            prune_dead_ends: false,
             language: None,
             grammar_id: None,
         }
@@ -149,6 +159,15 @@ impl OpRequest for ConstrainRequest {
 pub enum ConstrainMorphemeKind {
     Affix,
     Compound,
+}
+
+/// Which side of a compound rule holds the non-head constituent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum CompoundNonHeadSide {
+    Left,
+    Right,
 }
 
 /// One reachable template slot at the current state.
@@ -202,6 +221,12 @@ pub struct ConstrainMorphemeEntry {
     pub stratum: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub out_pos: Option<PosEntry>,
+    /// Required part of speech for a compound rule's non-head constituent, when declared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub non_head_pos: Option<PosEntry>,
+    /// Side of a compound rule holding the non-head constituent (`"left"` or `"right"`), when unambiguous.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub non_head_side: Option<CompoundNonHeadSide>,
 }
 
 /// The answer to `constrain`.
@@ -218,6 +243,12 @@ pub struct ConstrainAnswer {
     /// Present in `surface` mode before a root or `stemClass` is fixed; `true` when a stem may follow the prefix chain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub can_take_root: Option<bool>,
+    /// Present in `surface` mode when no root/`stemClass` is fixed and `canTakeRoot` is `true`: sorted `sig_...` classes compatible with the prefix chain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compatible_stem_classes: Option<Vec<String>>,
+    /// Deterministic 16-char lowercase hex FNV-1a 64-bit hash over the canonicalized state set; present when `valid` is `true` and complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_pos: Option<PosEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -244,6 +275,8 @@ pub fn describe() -> Value {
             "valid",
             "canEnd",
             "canTakeRoot",
+            "compatibleStemClasses",
+            "stateHash",
             "currentPos",
             "stemClass",
             "nextSlots",
@@ -254,6 +287,7 @@ pub fn describe() -> Value {
         "slotFields": ["guid", "name", "zone", "optional", "templateGuid"],
         "slotZones": ["prefix", "suffix", "unspecified"],
         "morphemeKinds": ["affix", "compound"],
+        "compoundNonHeadSides": ["left", "right"],
         "morphemeFields": [
             "kind",
             "ruleId",
@@ -270,6 +304,8 @@ pub fn describe() -> Value {
             "features",
             "stratum",
             "outPos",
+            "nonHeadPos",
+            "nonHeadSide",
         ],
         "sides": ["prefix", "suffix", "infix", "circumfix", "affix"],
         "stopReasons": StopReason::codes(&[StopReason::WorkLimit, StopReason::Deadline, StopReason::Cancelled]),

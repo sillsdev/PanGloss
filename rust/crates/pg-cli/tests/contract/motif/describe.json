@@ -1755,12 +1755,18 @@
                   "valid",
                   "canEnd",
                   "canTakeRoot",
+                  "compatibleStemClasses",
+                  "stateHash",
                   "currentPos",
                   "stemClass",
                   "nextSlots",
                   "nextMorphemes",
                   "complete",
                   "stopReason"
+                ],
+                "compoundNonHeadSides": [
+                  "left",
+                  "right"
                 ],
                 "errors": [
                   "bad_request",
@@ -1781,7 +1787,9 @@
                   "gloss",
                   "features",
                   "stratum",
-                  "outPos"
+                  "outPos",
+                  "nonHeadPos",
+                  "nonHeadSide"
                 ],
                 "morphemeKinds": [
                   "affix",
@@ -1805,11 +1813,13 @@
                 "request": [
                   "root",
                   "stemClass",
+                  "boundRoot",
                   "morphemes",
                   "order",
                   "includeDerivation",
                   "includeCompounding",
                   "compact",
+                  "pruneDeadEnds",
                   "language",
                   "grammarId",
                   "maxWork",
@@ -1836,6 +1846,45 @@
                   "suffix",
                   "unspecified"
                 ],
+                "stopReasons": [
+                  "work_limit",
+                  "deadline",
+                  "cancelled"
+                ],
+                "version": 1
+              },
+              "constrainBatch": {
+                "answer": [
+                  "results",
+                  "complete",
+                  "stopReason"
+                ],
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "maxRequests": 1000,
+                "readOnly": true,
+                "reasons": [
+                  "too_many_requests",
+                  "conflicting_selector",
+                  "missing_selector",
+                  "unknown_entry",
+                  "unknown_msa",
+                  "unknown_supplied_root",
+                  "unknown_stem_class",
+                  "unknown_morpheme",
+                  "invalid_sequence"
+                ],
+                "request": [
+                  "requests",
+                  "language",
+                  "grammarId",
+                  "maxWork",
+                  "wordTimeoutMs",
+                  "maxMemMib"
+                ],
+                "serveOnly": true,
                 "stopReasons": [
                   "work_limit",
                   "deadline",

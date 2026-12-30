@@ -209,7 +209,7 @@ impl<'a> GrammarIndex<'a> {
         info.source_infl_type_guid.is_some() && info.source_msa_guid.is_none()
     }
 
-    fn is_derivational_or_non_template(&self, mrid: MRuleId) -> bool {
+    pub(super) fn is_derivational_or_non_template(&self, mrid: MRuleId) -> bool {
         let Some(def) = self.grammar.mrules.get(mrid.0 as usize) else {
             return false;
         };
@@ -246,9 +246,9 @@ impl<'a> GrammarIndex<'a> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct ActiveTemplate {
-    template_idx: usize,
-    next_slot: usize,
+pub(super) struct ActiveTemplate {
+    pub(super) template_idx: usize,
+    pub(super) next_slot: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -258,17 +258,17 @@ pub(super) struct WalkState {
     pub(super) mpr: MprSet,
     pub(super) stem_name: Option<StemNameId>,
     pub(super) root_partial: bool,
-    word_partial: bool,
-    root_is_bound: bool,
-    is_last_applied_rule_final: Option<bool>,
-    active_template: Option<ActiveTemplate>,
-    obligatory_features: Vec<FeatId>,
-    required_allomorph_fs: Vec<FsId>,
+    pub(super) word_partial: bool,
+    pub(super) root_is_bound: bool,
+    pub(super) is_last_applied_rule_final: Option<bool>,
+    pub(super) active_template: Option<ActiveTemplate>,
+    pub(super) obligatory_features: Vec<FeatId>,
+    pub(super) required_allomorph_fs: Vec<FsId>,
     /// Applied morphemes (prefix morphemes prepended in surface order, non-prefixes appended).
-    applied_morphemes: Vec<(MorphemeId, bool)>,
-    rule_counts: Vec<(u32, u16)>,
-    stratum_linear_cursor: Option<usize>,
-    has_compounded: bool,
+    pub(super) applied_morphemes: Vec<(MorphemeId, bool)>,
+    pub(super) rule_counts: Vec<(u32, u16)>,
+    pub(super) stratum_linear_cursor: Option<usize>,
+    pub(super) has_compounded: bool,
     pub(super) has_root: bool,
 }
 
@@ -450,7 +450,7 @@ pub(super) fn state_can_end(grammar: &Grammar, state: &WalkState) -> bool {
     if !state.has_root {
         return false;
     }
-    if state.root_is_bound && !state.has_compounded && state.applied_morphemes.len() <= 1 {
+    if state.root_is_bound && !state.has_compounded && state.rule_counts.is_empty() {
         return false;
     }
     if let Some(at) = &state.active_template {
@@ -504,7 +504,7 @@ fn close_active_template(grammar: &Grammar, state: &WalkState) -> Option<WalkSta
 }
 
 /// Closes any satisfiable active template and yields reachable states at `state.stratum` and outer strata.
-fn stratum_entries(grammar: &Grammar, state: &WalkState) -> Vec<WalkState> {
+pub(super) fn stratum_entries(grammar: &Grammar, state: &WalkState) -> Vec<WalkState> {
     let mut base = Vec::new();
     base.push(state.clone());
     if let Some(closed) = close_active_template(grammar, state) {
@@ -556,13 +556,13 @@ pub(super) fn dedup_states(states: Vec<WalkState>) -> Vec<WalkState> {
 }
 
 #[derive(Clone, Debug)]
-struct CandidateTransition {
-    mrid: MRuleId,
-    slot_placement: Option<SlotPlacement>,
-    next_state: WalkState,
+pub(super) struct CandidateTransition {
+    pub(super) mrid: MRuleId,
+    pub(super) slot_placement: Option<SlotPlacement>,
+    pub(super) next_state: WalkState,
 }
 
-fn apply_rule_to_state(
+pub(super) fn apply_rule_to_state(
     idx: &GrammarIndex<'_>,
     state: &WalkState,
     mrid: MRuleId,
@@ -772,7 +772,7 @@ fn apply_rule_to_state(
 }
 
 /// Enumerate every legal single-step rule transition from `state` (within `state.stratum` and reachable outer strata).
-fn legal_transitions(
+pub(super) fn legal_transitions(
     idx: &GrammarIndex<'_>,
     state: &WalkState,
     include_derivation: bool,
@@ -921,13 +921,15 @@ pub(super) fn step_rule(
     }
 }
 
-/// Validates a prefix-only surface chain against templates whose required suffix slot precedes prefix slots, leaving `active_template` at the first suffix slot.
-pub(super) fn run_surface_prefix_before_required_suffix(
+/// Validates a prefix-only surface chain against templates whose non-prefix slots precede prefix slots, leaving `active_template` at the first non-prefix slot.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_surface_prefix_before_template_suffix(
     idx: &GrammarIndex<'_>,
     initial: &[WalkState],
     prefixes_rev: &[MRuleId],
     include_derivation: bool,
     include_compounding: bool,
+    require_mandatory_before: bool,
     bounds: &Bounds,
     work: &mut usize,
 ) -> Result<Option<Vec<WalkState>>, StopReason> {
@@ -957,10 +959,16 @@ pub(super) fn run_surface_prefix_before_required_suffix(
                 else {
                     continue;
                 };
-                let has_req_non_prefix_before = tmpl.slots[..first_prefix_slot]
-                    .iter()
-                    .any(|s| s.zone != TemplateSlotZone::Prefix && !s.optional);
-                if !has_req_non_prefix_before {
+                let has_non_prefix_before = if require_mandatory_before {
+                    tmpl.slots[..first_prefix_slot]
+                        .iter()
+                        .any(|s| s.zone != TemplateSlotZone::Prefix && !s.optional)
+                } else {
+                    tmpl.slots[..first_prefix_slot]
+                        .iter()
+                        .any(|s| s.zone != TemplateSlotZone::Prefix)
+                };
+                if !has_non_prefix_before {
                     continue;
                 }
                 if !is_unifiable(&st.syn_fs, g.fs_interner.get(tmpl.required_syn_fs)) {
@@ -1027,6 +1035,28 @@ pub(super) fn run_surface_prefix_before_required_suffix(
     } else {
         Ok(Some(final_states))
     }
+}
+
+/// Validates a prefix-only surface chain against templates whose required suffix slot precedes prefix slots, leaving `active_template` at the first suffix slot.
+pub(super) fn run_surface_prefix_before_required_suffix(
+    idx: &GrammarIndex<'_>,
+    initial: &[WalkState],
+    prefixes_rev: &[MRuleId],
+    include_derivation: bool,
+    include_compounding: bool,
+    bounds: &Bounds,
+    work: &mut usize,
+) -> Result<Option<Vec<WalkState>>, StopReason> {
+    run_surface_prefix_before_template_suffix(
+        idx,
+        initial,
+        prefixes_rev,
+        include_derivation,
+        include_compounding,
+        true,
+        bounds,
+        work,
+    )
 }
 
 pub(super) struct NextTransitions {

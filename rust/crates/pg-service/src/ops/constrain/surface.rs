@@ -2,14 +2,22 @@
 
 use pg_grammar::model::{Grammar, MRuleId, MorphemeId, TemplateSlotZone};
 
-use crate::ops::constrain::walker::{
-    has_anywhere_exclude_conflict, GrammarIndex, RulePlacement, SlotPlacement, SlotRef,
+use crate::bounds::Bounds;
+use crate::envelope::ErrorBody;
+use crate::ops::constrain::lookahead::{
+    pending_suffix_derivations_for_prefixes, prefixes_accept_on_states,
 };
+use crate::ops::constrain::walker::{
+    has_anywhere_exclude_conflict, GrammarIndex, RulePlacement, SlotPlacement, SlotRef, WalkState,
+};
+use crate::StopReason;
+use pg_lexicon::ClassCatalog;
 
+#[derive(Clone)]
 pub(super) struct PrefixState {
-    active_template: Option<(usize, usize)>,
-    used_counts: Vec<(u32, u16)>,
-    applied_morphemes: Vec<MorphemeId>,
+    pub(super) active_template: Option<(usize, usize)>,
+    pub(super) used_counts: Vec<(u32, u16)>,
+    pub(super) applied_morphemes: Vec<MorphemeId>,
 }
 
 impl PrefixState {
@@ -218,4 +226,62 @@ pub(super) fn collect_surface_prefix_step(
         rules: rules_out,
         can_take_root,
     }
+}
+
+/// Returns sorted `sig_...` stem classes compatible with a surface prefix chain (including pending suffix derivations when enabled).
+pub(super) fn compatible_stem_classes_for_prefixes(
+    idx: &GrammarIndex<'_>,
+    catalog: &ClassCatalog,
+    prefixes_rev: &[MRuleId],
+    include_derivation: bool,
+    include_compounding: bool,
+    bounds: &Bounds,
+    work: &mut usize,
+) -> Result<Result<Vec<String>, StopReason>, ErrorBody> {
+    let g = idx.grammar;
+    let mut classes = Vec::new();
+    for resolved in catalog.resolved_all() {
+        if prefixes_rev.is_empty() {
+            classes.push(resolved.signature.id.as_str().to_string());
+            continue;
+        }
+        let state = WalkState::from_root(
+            resolved.stratum.0 as usize,
+            g.fs_interner.get(resolved.syn_fs).clone(),
+            resolved.mpr.clone(),
+            None,
+            false,
+        );
+        let accepted = match prefixes_accept_on_states(
+            idx,
+            std::slice::from_ref(&state),
+            prefixes_rev,
+            include_derivation,
+            include_compounding,
+            bounds,
+            work,
+        ) {
+            Ok(Some(_)) => true,
+            Ok(None) => match pending_suffix_derivations_for_prefixes(
+                idx,
+                std::slice::from_ref(&state),
+                prefixes_rev,
+                include_derivation,
+                include_compounding,
+                false,
+                bounds,
+                work,
+            ) {
+                Ok(pending) => !pending.is_empty(),
+                Err(reason) => return Ok(Err(reason)),
+            },
+            Err(reason) => return Ok(Err(reason)),
+        };
+        if accepted {
+            classes.push(resolved.signature.id.as_str().to_string());
+        }
+    }
+    classes.sort_unstable();
+    classes.dedup();
+    Ok(Ok(classes))
 }
