@@ -224,6 +224,42 @@ impl CandidateScorer for WeightedLinearScorer {
         self.weights.cheapest_flat_edit()
     }
 
+    fn surface_prior_hint(&self, word: &str, signals: &SignalStore<'_>) -> f64 {
+        let attested_count = if self.uses_attested_word_counts() {
+            signals.attested_word_count(word)
+        } else {
+            0
+        };
+        let doc_count = if self.uses_doc_word_counts() {
+            signals.doc_word_count(word)
+        } else {
+            0
+        };
+        let bonus = self.raw_surface_word_bonus(attested_count, doc_count);
+        if !bonus.is_finite() || bonus <= 0.0 {
+            0.0
+        } else {
+            (bonus * UNIT as f64).min(f64::from(u32::MAX))
+        }
+    }
+
+    fn max_frequency_swing(&self, signals: &SignalStore<'_>) -> f64 {
+        let max_bonus = self.max_surface_word_bonus(signals) as f64;
+        if self.weights.counts_weigh() && signals.has_word_shape_counts() {
+            let Some(max_cost) = signals.max_cost_units() else {
+                return f64::INFINITY;
+            };
+            let max_penalty = self
+                .weights
+                .ceiling(SuggestionKind::Edit, 0, max_cost, false)
+                .saturating_sub(self.weights.score(SuggestionKind::Edit, 0, 0, false))
+                as f64;
+            max_bonus + max_penalty
+        } else {
+            max_bonus
+        }
+    }
+
     fn suggest_policy(&self, signals: &SignalStore<'_>) -> SuggestSearchPolicy {
         let has_dynamic_signals = (self.weights.counts_weigh() && signals.has_word_shape_counts())
             || (self.uses_attested_word_counts() && signals.has_attested_word_counts())

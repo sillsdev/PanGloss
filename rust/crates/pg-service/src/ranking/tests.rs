@@ -1334,3 +1334,79 @@ fn suggest_signals_enables_turkish_surface_folding_for_turkish_sessions() {
         en_score.cost_units
     );
 }
+
+#[test]
+fn surface_prior_hint_and_max_frequency_swing_defaults_and_weighted_linear() {
+    // Custom scorer inheriting trait defaults reports zero hint and unbounded swing.
+    let custom = DocumentBoostedScorer {
+        preferred_word_for_context: "fom",
+    };
+    let empty = SignalStore::empty();
+    assert_eq!(custom.surface_prior_hint("fom", &empty), 0.0);
+    assert!(custom.max_frequency_swing(&empty).is_infinite());
+
+    // Default scorer with empty signals has zero hint and zero swing.
+    let no_trng_toml = DEFAULT_TOML
+        .replace("units_per_nat = 0.033", "units_per_nat = 0.0")
+        .replace("doc_word_weight = 0.032", "doc_word_weight = 1.0");
+    let no_trng =
+        WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&no_trng_toml).unwrap()));
+    assert_eq!(no_trng.surface_prior_hint("fom", &empty), 0.0);
+    assert_eq!(no_trng.max_frequency_swing(&empty), 0.0);
+
+    // With surface word counts and no TRNG, hint is monotone (and NFD-safe) and swing matches max bonus.
+    let doc_words = SurfaceWordCounts::from_entries([("café", 100u32), ("rare", 1u32)]);
+    let doc_signals = SignalStore::empty().with_doc_word_counts(Some(&doc_words));
+    let hint_high = no_trng.surface_prior_hint("café", &doc_signals);
+    let hint_high_nfd = no_trng.surface_prior_hint("cafe\u{301}", &doc_signals);
+    let hint_low = no_trng.surface_prior_hint("rare", &doc_signals);
+    let hint_zero = no_trng.surface_prior_hint("unseen", &doc_signals);
+    assert_eq!(hint_high, hint_high_nfd);
+    assert!(hint_high > hint_low && hint_low > hint_zero && hint_zero == 0.0);
+
+    let swing = no_trng.max_frequency_swing(&doc_signals);
+    assert!(swing.is_finite());
+    assert_eq!(swing, no_trng.max_surface_word_bonus(&doc_signals) as f64);
+    let score_unseen = no_trng.score_suggest(
+        &SuggestFeatures {
+            word: "unseen",
+            kind: SuggestionKind::Edit,
+            edits: 2,
+            raw_edit_cost_units: 2 * UNIT,
+            script_swapped: false,
+            origin: CandidateOrigin::Grammar,
+            readings: &[],
+        },
+        &doc_signals,
+    );
+    let score_high = no_trng.score_suggest(
+        &SuggestFeatures {
+            word: "café",
+            kind: SuggestionKind::Edit,
+            edits: 2,
+            raw_edit_cost_units: 2 * UNIT,
+            script_swapped: false,
+            origin: CandidateOrigin::Grammar,
+            readings: &[],
+        },
+        &doc_signals,
+    );
+    assert!((score_unseen.cost_units - score_high.cost_units) as f64 <= swing);
+
+    // With TRNG active, swing is unbounded without maxCost and bounded when maxCost is set.
+    let session =
+        Session::open_hc_xml(DIACRITIC_XML, EngineConfig::cli().with_work_cap(5_000_000)).unwrap();
+    let stats = count_texts(&session, [b"fom fom vem".as_slice()], 1).unwrap();
+    let training = Training::load(&session, &stats).unwrap();
+    let with_trng = WeightedLinearScorer::default_scorer();
+    let trng_unbounded = SignalStore::empty()
+        .with_training(Some(&training))
+        .with_doc_word_counts(Some(&doc_words));
+    assert!(with_trng.max_frequency_swing(&trng_unbounded).is_infinite());
+
+    let max_cost = 2 * UNIT;
+    let trng_bounded = trng_unbounded.with_max_cost_units(Some(max_cost));
+    let bounded_swing = with_trng.max_frequency_swing(&trng_bounded);
+    let expected = with_trng.max_surface_word_bonus(&trng_bounded) as f64 + max_cost as f64;
+    assert_eq!(bounded_swing, expected);
+}

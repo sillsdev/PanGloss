@@ -1204,3 +1204,246 @@ fn edits1_plain_word_uses_ball_even_when_alphabet_has_virama_and_higher_mark() {
         "virama word with higher mark in alphabet must bypass: {virama_e1}"
     );
 }
+
+/// Four equal-length roots (`aap`, `bbp`, `ccp`, `zzp`) all exactly edit-2 from `xxp` with no edit-1 hits.
+fn four_edit2_roots_session() -> Session {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>FourEdit2</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="sa"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sb"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sc"><Representations><Representation>c</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sp"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sx"><Representations><Representation>x</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sz"><Representations><Representation>z</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <Strata>
+      <Stratum characterDefinitionTable="t">
+        <Name>Main</Name>
+        <LexicalEntries>
+          <LexicalEntry id="eA" partOfSpeech="posN"><Allomorphs><Allomorph id="aA"><PhoneticShape>aap</PhoneticShape></Allomorph></Allomorphs><MorphemeId>A</MorphemeId></LexicalEntry>
+          <LexicalEntry id="eB" partOfSpeech="posN"><Allomorphs><Allomorph id="aB"><PhoneticShape>bbp</PhoneticShape></Allomorph></Allomorphs><MorphemeId>B</MorphemeId></LexicalEntry>
+          <LexicalEntry id="eC" partOfSpeech="posN"><Allomorphs><Allomorph id="aC"><PhoneticShape>ccp</PhoneticShape></Allomorph></Allomorphs><MorphemeId>C</MorphemeId></LexicalEntry>
+          <LexicalEntry id="eZ" partOfSpeech="posN"><Allomorphs><Allomorph id="aZ"><PhoneticShape>zzp</PhoneticShape></Allomorph></Allomorphs><MorphemeId>Z</MorphemeId></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let session = Session::open_hc_xml(xml, EngineConfig::cli()).unwrap();
+    session.screen(&pg_cascade::Interrupt::never()).unwrap();
+    session
+}
+
+fn edit2_ball_for_xxp(session: &Session) -> crate::screen::BallFilter {
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let alphabet = session.alphabet_of(0).read_with(None);
+    let screen = session.screen(&pg_cascade::Interrupt::never()).unwrap();
+    let crate::screen::Ball::Filter(filter) = screen.ball_filter(
+        "xxp",
+        2,
+        alphabet.as_ref(),
+        &bounds,
+        web_time::Duration::from_secs(5),
+    ) else {
+        panic!("expected a ball filter for xxp");
+    };
+    filter
+}
+
+fn weights_doc_only(
+    doc_word_weight: f64,
+) -> std::sync::Arc<crate::suggest_weights::SuggestWeights> {
+    let text = format!(
+        "format = \"pangloss-suggest-weights/v1\"\n\
+         language = \"default\"\n\
+         [edit]\nsub = 1.0\nins = 1.0\ndel = 1.0\ntrans = 1.0\n\
+         [variant]\ncase = 0.0\ndiacritic = 0.0\nscript = 0.0\n\
+         [tier]\nedit1_offset = 0.0\nedit2_offset = 101.0\n\
+         [wordlist]\nvouched_cost_scale = 0.0\n\
+         [frequency]\nunits_per_nat = 0.0\ndocument_weight = 0.0\nattested_word_weight = 0.0\ndoc_word_weight = {doc_word_weight}\n\
+         [keyboard]\nscale = 1.0\n"
+    );
+    std::sync::Arc::new(crate::suggest_weights::SuggestWeights::from_text(&text).unwrap())
+}
+
+fn run_ball_edit2_with(
+    session: &Session,
+    filter: &crate::screen::BallFilter,
+    scorer: &dyn crate::ranking::CandidateScorer,
+    signals: &crate::ranking::SignalStore<'_>,
+    max: usize,
+    work: Option<u64>,
+) -> (usize, usize, Vec<String>) {
+    let seen = std::collections::HashSet::new();
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let mut search = super::Search::new(
+        session,
+        0,
+        &bounds,
+        super::Screening {
+            stage: None,
+            state: ScreenState::Used,
+            ball: true,
+            scorer,
+            signals,
+        },
+        web_time::Instant::now(),
+        web_time::Duration::from_secs(10),
+        max,
+    );
+    search.stage_now = 2;
+    search.work = work;
+    search.run_ball_edit2(filter, &seen);
+    let words = search.found.into_iter().map(|s| s.word).collect();
+    (search.stage2_accepted, search.verified as usize, words)
+}
+
+#[test]
+fn ball_edit2_verifies_prior_first_under_tight_cap_and_breaks_ties_deterministically() {
+    let session = four_edit2_roots_session();
+    let filter = edit2_ball_for_xxp(&session);
+    let scorer = crate::ranking::WeightedLinearScorer::new(weights_doc_only(1.0));
+
+    // High doc count promotes alphabetically last `zzp` ahead of `aap`.
+    let doc_high =
+        crate::ranking::SurfaceWordCounts::from_entries([("zzp", 500u32), ("ccp", 5u32)]);
+    let signals = crate::ranking::SignalStore::empty().with_doc_word_counts(Some(&doc_high));
+    let (_, verified, words) =
+        run_ball_edit2_with(&session, &filter, &scorer, &signals, 1, Some(1));
+    assert_eq!((verified, words.as_slice()), (1, &["zzp".to_string()][..]));
+
+    // Equal doc counts tie-break deterministically in NFD order (`bbp` before `ccp`).
+    let doc_tie = crate::ranking::SurfaceWordCounts::from_entries([("ccp", 50u32), ("bbp", 50u32)]);
+    let signals_tie = crate::ranking::SignalStore::empty().with_doc_word_counts(Some(&doc_tie));
+    let (_, verified, words) =
+        run_ball_edit2_with(&session, &filter, &scorer, &signals_tie, 1, Some(1));
+    assert_eq!((verified, words.as_slice()), (1, &["bbp".to_string()][..]));
+
+    // Vouched word (`zzp`) is verified ahead of unvouched alphabetically earlier `aap`.
+    let wl = crate::word_lists::WordListsDocument::from_lists("und", ["zzp"], []).unwrap();
+    let held = crate::held_word_lists::HeldWordLists::default().with("und", true, &wl);
+    let signals_vouched = crate::ranking::SignalStore::empty().with_word_lists(Some(&held));
+    let (_, verified, words) =
+        run_ball_edit2_with(&session, &filter, &scorer, &signals_vouched, 1, Some(1));
+    assert_eq!((verified, words.as_slice()), (1, &["zzp".to_string()][..]));
+}
+
+#[test]
+fn ball_edit2_stops_soundly_using_max_frequency_swing_without_4x_oversampling() {
+    use crate::cost_table::UNIT;
+    use crate::ranking::{
+        CachedSuggestFeatures, CandidateScorer, SignalStore, StemScorer, SuggestFeatures,
+        SuggestScore, SuggestSearchPolicy,
+    };
+
+    let session = four_edit2_roots_session();
+    let filter = edit2_ball_for_xxp(&session);
+
+    // WeightedLinearScorer with doc_word_counts only stops after 1 hit instead of 4x oversampling.
+    let scorer = crate::ranking::WeightedLinearScorer::new(weights_doc_only(1.0));
+    let doc = crate::ranking::SurfaceWordCounts::from_entries([("zzp", 500u32)]);
+    let signals = SignalStore::empty().with_doc_word_counts(Some(&doc));
+    let (accepted, verified, words) =
+        run_ball_edit2_with(&session, &filter, &scorer, &signals, 1, None);
+    assert_eq!((accepted, verified), (1, 1));
+    assert_eq!(words, ["zzp"]);
+
+    // Custom scorer: zzp (hint 600, score +400) runs first; ccp (hint 500, score +200) must still run before stopping ahead of aap/bbp (hint 0, floor +500).
+    struct SwingScorer {
+        swing: f64,
+    }
+    impl CandidateScorer for SwingScorer {
+        fn weights_used(&self) -> super::SuggestWeightsUsed {
+            super::SuggestWeightsUsed {
+                language: "swing-test".to_string(),
+                sha: "0".repeat(64),
+            }
+        }
+        fn uses_word_shape_signals(&self) -> bool {
+            false
+        }
+        fn surface_prior_hint(&self, word: &str, _signals: &SignalStore<'_>) -> f64 {
+            match word {
+                "zzp" => 600.0,
+                "ccp" => 500.0,
+                _ => 0.0,
+            }
+        }
+        fn max_frequency_swing(&self, _signals: &SignalStore<'_>) -> f64 {
+            self.swing
+        }
+        fn suggest_policy(&self, _signals: &SignalStore<'_>) -> SuggestSearchPolicy {
+            SuggestSearchPolicy {
+                stages_strictly_ordered: false,
+                has_dynamic_signals: true,
+                stage_floors: [0, UNIT, 103 * UNIT],
+            }
+        }
+        fn score_suggest(
+            &self,
+            features: &SuggestFeatures<'_>,
+            _signals: &SignalStore<'_>,
+        ) -> SuggestScore {
+            let cost = match features.word {
+                "zzp" => 103 * UNIT + 400,
+                "ccp" => 103 * UNIT + 200,
+                _ => 103 * UNIT + 500,
+            };
+            SuggestScore {
+                cost_units: cost,
+                base_cost_units: 103 * UNIT,
+                penalty_units: 0,
+            }
+        }
+        fn rescore_suggest_with_penalty(
+            &self,
+            features: &SuggestFeatures<'_>,
+            penalty_units: u64,
+            signals: &SignalStore<'_>,
+        ) -> SuggestScore {
+            let mut s = self.score_suggest(features, signals);
+            s.penalty_units = penalty_units;
+            s
+        }
+        fn rerank_cached_suggest(
+            &self,
+            cached: &CachedSuggestFeatures<'_>,
+            _signals: &SignalStore<'_>,
+        ) -> SuggestScore {
+            SuggestScore {
+                cost_units: cached.base_cost_units,
+                base_cost_units: cached.base_cost_units,
+                penalty_units: 0,
+            }
+        }
+        fn prepare_stems<'a>(&'a self, _signals: &'a SignalStore<'a>) -> Box<dyn StemScorer + 'a> {
+            unreachable!()
+        }
+    }
+
+    let empty = SignalStore::empty();
+    let finite = SwingScorer { swing: 500.0 };
+    let (accepted, verified, words) =
+        run_ball_edit2_with(&session, &filter, &finite, &empty, 1, None);
+    assert_eq!((accepted, verified), (2, 2));
+    assert!(
+        words.iter().any(|w| w == "ccp"),
+        "must not miss ccp: {words:?}"
+    );
+
+    // Unbounded swing falls back to the bounded 4x cap instead of stopping at remaining_floor.
+    let infinite = SwingScorer {
+        swing: f64::INFINITY,
+    };
+    let (accepted, _, _) = run_ball_edit2_with(&session, &filter, &infinite, &empty, 1, None);
+    assert_eq!(accepted, 4);
+}
