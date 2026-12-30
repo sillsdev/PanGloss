@@ -697,3 +697,76 @@ fn mixed_env_split_with_magg_head_split_skip_track_multithread_and_interrupt() {
     }
     assert!(saw_stopped, "expected at least one stopped run");
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn prepared_query_cache_handles_env_split_some_to_none_and_none_to_some() {
+    use std::sync::Mutex;
+
+    use super::query_run::{
+        run_queries_cached, Cell, PreparedQueryKey, Reasons, MAX_CELL_BYTES, PREPARED_BUILDS,
+        PREPARED_HITS,
+    };
+    use pg_foma::cascade_intersect::query::resolve_with_supplied;
+
+    let snap = build_snapshot(|_| {});
+    let grammar = compile(&snap);
+    let session = ScreenSession::build(Arc::clone(&grammar));
+    let phonology = session
+        .analyzer
+        .as_ref()
+        .map_or(&[][..], |a| a.phonology.as_slice());
+    let mixed = spec(
+        "mixed",
+        &[("environment", ENV_Q, true), ("root", STEM_SATA, true)],
+    );
+    let key = PreparedQueryKey {
+        lexicon_revision: pg_lexicon::Revision::initial(),
+        added_stems: false,
+        universe: session.universe(),
+        specs: vec![mixed],
+    };
+    let run_one = |cache: &Mutex<Option<super::PreparedQueryCache>>, word: &str| {
+        let mut reasons = Reasons::default();
+        let list = words(&[word]);
+        let (runs, stopped) = run_queries_cached(
+            &session,
+            &key,
+            cache,
+            |s| resolve_with_supplied(&session.grammar, phonology, s, &[]),
+            None,
+            &list,
+            &[false],
+            &mut reasons,
+            MAX_CELL_BYTES,
+            &pg_cascade::Interrupt::never(),
+        );
+        assert!(stopped.is_none());
+        runs[0].cell_code(0, &reasons, false).0
+    };
+
+    // Transition 1: env_needs = Some -> None (must hit cache and mask Pass::Env without panicking).
+    let cache = Mutex::new(None);
+    PREPARED_BUILDS.with(|c| c.set(0));
+    PREPARED_HITS.with(|c| c.set(0));
+    assert_eq!(run_one(&cache, "kumatakk"), Cell::Maybe);
+    assert_eq!(PREPARED_BUILDS.with(|c| c.get()), 1);
+    assert_eq!(PREPARED_HITS.with(|c| c.get()), 0);
+    assert_eq!(run_one(&cache, "kumatam"), Cell::No);
+    assert_eq!(PREPARED_BUILDS.with(|c| c.get()), 1);
+    assert_eq!(PREPARED_HITS.with(|c| c.get()), 1);
+
+    // Transition 2: env_needs = None -> Some (must rebuild to add Pass::Env, then hit).
+    let cache2 = Mutex::new(None);
+    PREPARED_BUILDS.with(|c| c.set(0));
+    PREPARED_HITS.with(|c| c.set(0));
+    assert_eq!(run_one(&cache2, "kumatam"), Cell::No);
+    assert_eq!(PREPARED_BUILDS.with(|c| c.get()), 1);
+    assert_eq!(PREPARED_HITS.with(|c| c.get()), 0);
+    assert_eq!(run_one(&cache2, "kumatakk"), Cell::Maybe);
+    assert_eq!(PREPARED_BUILDS.with(|c| c.get()), 2);
+    assert_eq!(PREPARED_HITS.with(|c| c.get()), 0);
+    assert_eq!(run_one(&cache2, "kumatakk"), Cell::Maybe);
+    assert_eq!(PREPARED_BUILDS.with(|c| c.get()), 2);
+    assert_eq!(PREPARED_HITS.with(|c| c.get()), 1);
+}

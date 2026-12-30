@@ -291,6 +291,7 @@ impl PreparedQuery {
     }
 
     /// Builds one reusable prepared query; `Err` returns the interrupt stop without caching.
+    #[allow(clippy::too_many_arguments)]
     fn build(
         session: &ScreenSession,
         spec: &QuerySpec,
@@ -300,7 +301,7 @@ impl PreparedQuery {
         tokenized: &[Option<Tokenized>],
         table_limit: u64,
         interrupt: &Interrupt,
-    ) -> Result<Self, InterruptReason> {
+    ) -> Result<(Self, EnvGateResult), InterruptReason> {
         let started = Instant::now();
         if let Some(reason) = interrupt.why() {
             return Err(reason);
@@ -326,17 +327,21 @@ impl PreparedQuery {
                 .map(|code| (None, Cell::Undecided, Some(code.to_string())))
         };
         if uniform.is_some() {
-            return Ok(Self {
-                spec_name: spec.name.clone(),
-                resolved: Arc::new(query),
-                witness: None,
-                restricted_set: None,
-                full_sets: Vec::new(),
-                pass_kinds: Vec::new(),
-                was_restricted: false,
-                uniform,
-                build_seconds: 0.0,
-            });
+            let empty_gate = (None, BitSet::filled(tokenized.len(), true), None);
+            return Ok((
+                Self {
+                    spec_name: spec.name.clone(),
+                    resolved: Arc::new(query),
+                    witness: None,
+                    restricted_set: None,
+                    full_sets: Vec::new(),
+                    pass_kinds: Vec::new(),
+                    was_restricted: false,
+                    uniform,
+                    build_seconds: 0.0,
+                },
+                empty_gate,
+            ));
         }
         let analyzer = session
             .analyzer
@@ -347,9 +352,7 @@ impl PreparedQuery {
             .env_gate
             .as_ref()
             .map(|_| Arc::new(WitnessIndex::build(grammar)));
-        // Evaluate `env_gate` on this chunk before building `Pass::Env`, matching `run_queries_with_extra`.
-        let (_, _, env_needs) =
-            eval_env_gate(grammar, &query, witness.as_deref(), words, tokenized);
+        let gate_result = eval_env_gate(grammar, &query, witness.as_deref(), words, tokenized);
         let restricted = query
             .head
             .as_ref()
@@ -364,7 +367,7 @@ impl PreparedQuery {
             }
             _ => vec![Pass::Whole],
         };
-        if env_needs.is_some() {
+        if gate_result.2.is_some() {
             pass_kinds.push(Pass::Env);
         }
         let restricted_set = if let Some(layers) = restricted.as_ref() {
@@ -409,26 +412,29 @@ impl PreparedQuery {
                 full_sets.push((batch_indices, base.build_set(batch_members)));
             }
         }
-        Ok(Self {
-            spec_name: spec.name.clone(),
-            resolved: Arc::new(query),
-            witness,
-            restricted_set,
-            full_sets,
-            pass_kinds,
-            was_restricted: restricted.is_some(),
-            uniform: None,
-            build_seconds: started.elapsed().as_secs_f64(),
-        })
+        Ok((
+            Self {
+                spec_name: spec.name.clone(),
+                resolved: Arc::new(query),
+                witness,
+                restricted_set,
+                full_sets,
+                pass_kinds,
+                was_restricted: restricted.is_some(),
+                uniform: None,
+                build_seconds: started.elapsed().as_secs_f64(),
+            },
+            gate_result,
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
     fn run(
         mut self,
-        session: &ScreenSession,
         spec: &QuerySpec,
         words: &[Word],
         tokenized: &[Option<Tokenized>],
+        gate_result: EnvGateResult,
         plain_no: &[bool],
         reasons: &mut Reasons,
         max_cell_bytes: u64,
@@ -472,13 +478,7 @@ impl PreparedQuery {
                 _ => None,
             })
             .collect();
-        let (env_gate, gate_needs, env_needs) = eval_env_gate(
-            &session.grammar,
-            &self.resolved,
-            self.witness.as_deref(),
-            words,
-            tokenized,
-        );
+        let (env_gate, gate_needs, env_needs) = gate_result;
         let is_env_split = self.resolved.env_split.is_some();
         if !is_env_split && !gate_needs.any() {
             let answers = tokenized
@@ -527,46 +527,37 @@ impl PreparedQuery {
         let mut stopped = None;
         let run_started = Instant::now();
         if let Some(set) = self.restricted_set.as_mut() {
-            let pass_needs = [&passes[0].1.needs];
-            if let Err(reason) = run_set_serial(
-                set,
-                &pass_needs,
-                &[0],
-                &mut state,
-                &word_tokens,
-                plain_no,
-                interrupt,
-            ) {
+            let active = [(0usize, 0usize, &passes[0].1.needs)];
+            if let Err(reason) =
+                run_set_serial(set, &active, &mut state, &word_tokens, plain_no, interrupt)
+            {
                 stopped = Some(reason);
             } else {
-                record_set_stats(set, &[0], self.build_seconds, &mut state);
+                record_set_stats(set, &[(0, 0)], self.build_seconds, &mut state);
             }
         }
         if stopped.is_none() {
             for (batch_indices, set) in &mut self.full_sets {
-                let active: Vec<usize> = batch_indices
+                let active: Vec<(usize, usize, &BitSet)> = batch_indices
                     .iter()
-                    .copied()
-                    .filter(|&idx| idx < passes.len())
+                    .enumerate()
+                    .filter_map(|(member_idx, &pass_idx)| {
+                        let pass = passes.get(pass_idx)?;
+                        Some((member_idx, pass_idx, &pass.1.needs))
+                    })
                     .collect();
                 if active.is_empty() {
                     continue;
                 }
-                let batch_needs: Vec<&BitSet> =
-                    active.iter().map(|&idx| &passes[idx].1.needs).collect();
-                if let Err(reason) = run_set_serial(
-                    set,
-                    &batch_needs,
-                    &active,
-                    &mut state,
-                    &word_tokens,
-                    plain_no,
-                    interrupt,
-                ) {
+                if let Err(reason) =
+                    run_set_serial(set, &active, &mut state, &word_tokens, plain_no, interrupt)
+                {
                     stopped = Some(reason);
                     break;
                 }
-                record_set_stats(set, &active, self.build_seconds, &mut state);
+                let stat_pairs: Vec<(usize, usize)> =
+                    active.iter().map(|&(m, p, _)| (m, p)).collect();
+                record_set_stats(set, &stat_pairs, self.build_seconds, &mut state);
             }
         }
         state.run_seconds = run_started.elapsed().as_secs_f64();
@@ -586,6 +577,8 @@ impl PreparedQuery {
     }
 }
 
+type EnvGateResult = (Option<Value>, BitSet, Option<BitSet>);
+
 /// Evaluates `env_gate` over `tokenized`, returning `(env_gate_json, gate_needs, env_needs)`.
 fn eval_env_gate(
     grammar: &Grammar,
@@ -593,7 +586,7 @@ fn eval_env_gate(
     witness: Option<&Result<WitnessIndex, String>>,
     words: &[Word],
     tokenized: &[Option<Tokenized>],
-) -> (Option<Value>, BitSet, Option<BitSet>) {
+) -> EnvGateResult {
     let mut env_gate = None;
     let mut gate_needs = BitSet::filled(tokenized.len(), true);
     if let Some(gate) = &query.env_gate {
@@ -649,14 +642,14 @@ fn eval_env_gate(
 
 fn run_set_serial(
     set: &mut QuerySet,
-    needs: &[&BitSet],
-    pass_indices: &[usize],
+    active: &[(usize, usize, &BitSet)],
     state: &mut QueryState,
     word_tokens: &[Option<&[u32]>],
     plain_no: &[bool],
     interrupt: &Interrupt,
 ) -> Result<(), InterruptReason> {
-    let mut wanted = vec![false; needs.len()];
+    // Size to `set.len()` so skipped members (e.g. `Pass::Env` when eliminated) stay masked `false`.
+    let mut wanted = vec![false; set.len()];
     for (i, tokens) in word_tokens.iter().enumerate() {
         if i % 64 == 0 {
             if let Some(reason) = interrupt.why() {
@@ -665,17 +658,20 @@ fn run_set_serial(
         }
         let Some(tokens) = tokens else { continue };
         let mut any = false;
-        for (w, n) in wanted.iter_mut().zip(needs) {
-            *w = n.get(i);
-            any |= *w;
+        for &(member_idx, _, needs) in active {
+            let want = needs.get(i);
+            wanted[member_idx] = want;
+            any |= want;
         }
         if !any {
             continue;
         }
         let skip_no = plain_no.get(i).copied().unwrap_or(false);
         let answers = set.answer_masked(tokens, |m| wanted[m], skip_no);
-        for (&pass_idx, answer) in pass_indices.iter().zip(answers) {
-            let Some(a) = answer else { continue };
+        for &(member_idx, pass_idx, _) in active {
+            let Some(a) = answers[member_idx] else {
+                continue;
+            };
             state.pass_counts[pass_idx][match a {
                 QueryAnswer::Maybe => 0,
                 QueryAnswer::No => 1,
@@ -692,13 +688,13 @@ fn run_set_serial(
 
 fn record_set_stats(
     set: &QuerySet,
-    pass_indices: &[usize],
+    active: &[(usize, usize)],
     build_seconds: f64,
     state: &mut QueryState,
 ) {
     let total = state.pass_counts.len().max(1) as f64;
-    for (m, &pass_idx) in pass_indices.iter().enumerate() {
-        let member = set.member(m);
+    for &(member_idx, pass_idx) in active {
+        let member = set.member(member_idx);
         let stats = member.stats();
         state.pass_refusals[pass_idx] = member.refusal();
         state.carriers += member.carriers();
@@ -746,35 +742,37 @@ pub(super) fn run_queries_cached(
         .query_table_bytes
         .load(std::sync::atomic::Ordering::Relaxed) as u64;
     let retain_limit = MAX_PREPARED_QUERY_BYTES.min(table_limit);
-    let hit = {
+    let cached_hit = {
         let guard = cache
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.as_ref().and_then(|entry| {
-            if !entry.matches(screen, key) {
-                return None;
-            }
-            let (_, _, env_needs) = eval_env_gate(
-                &screen.grammar,
-                &entry.prepared.resolved,
-                entry.prepared.witness.as_deref(),
-                words,
-                &tokenized,
-            );
-            if env_needs.is_some() && !entry.prepared.has_env_pass() {
-                return None;
-            }
-            Some(entry.prepared.fork(0.0))
-        })
+        guard
+            .as_ref()
+            .and_then(|entry| entry.matches(screen, key).then(|| entry.prepared.fork(0.0)))
     };
-    let prepared = match hit {
-        Some(forked) => {
+    let (prepared, gate_result) = if let Some(forked) = cached_hit {
+        // Run `eval_env_gate` outside the cache lock and reuse its result in `PreparedQuery::run`.
+        let gate_result = eval_env_gate(
+            &screen.grammar,
+            &forked.resolved,
+            forked.witness.as_deref(),
+            words,
+            &tokenized,
+        );
+        if gate_result.2.is_some() && !forked.has_env_pass() {
+            (None, None)
+        } else {
             #[cfg(test)]
             PREPARED_HITS.with(|c| c.set(c.get() + 1));
-            forked
+            (Some(forked), Some(gate_result))
         }
-        None => {
-            let built = match PreparedQuery::build(
+    } else {
+        (None, None)
+    };
+    let (prepared, gate_result) = match (prepared, gate_result) {
+        (Some(p), Some(g)) => (p, g),
+        _ => {
+            let (built, built_gate) = match PreparedQuery::build(
                 screen,
                 &key.specs[0],
                 resolve,
@@ -784,7 +782,7 @@ pub(super) fn run_queries_cached(
                 table_limit,
                 interrupt,
             ) {
-                Ok(p) => p,
+                Ok(pair) => pair,
                 Err(reason) => return (stopped_runs(&key.specs, reason, reasons), Some(reason)),
             };
             #[cfg(test)]
@@ -800,20 +798,20 @@ pub(super) fn run_queries_cached(
                     key: key.clone(),
                     prepared: built,
                 });
-                run_copy
+                (run_copy, built_gate)
             } else {
                 #[cfg(test)]
                 PREPARED_SKIPPED_CAP.with(|c| c.set(c.get() + 1));
                 *guard = None;
-                built
+                (built, built_gate)
             }
         }
     };
     let (run, stopped) = prepared.run(
-        screen,
         &key.specs[0],
         words,
         &tokenized,
+        gate_result,
         plain_no,
         reasons,
         max_cell_bytes,
