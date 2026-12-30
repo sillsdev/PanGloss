@@ -226,11 +226,16 @@ pub struct CompoundMemos {
 }
 
 impl CompoundMemos {
-    /// Creates a fresh pair of per-parse compounding memos; `compound_rows` gates `SplitMemo`.
+    /// Creates a fresh pair of per-parse compounding memos attached to the active budget; `compound_rows` gates `SplitMemo`.
     pub fn new(compound_rows: bool) -> Self {
+        Self::with_budget(compound_rows, pg_fst::work::active_budget())
+    }
+
+    /// Creates a fresh pair of per-parse compounding memos attached to `memory`; `compound_rows` gates `SplitMemo`.
+    pub fn with_budget(compound_rows: bool, memory: Option<pg_fst::work::WorkBudget>) -> Self {
         Self {
-            affixed: Default::default(),
-            splits: Default::default(),
+            affixed: crate::morph::affixed_memo::AffixedMemo::new(memory.clone()),
+            splits: crate::morph::split_memo::SplitMemo::new(memory),
             compound_rows,
         }
     }
@@ -493,13 +498,13 @@ impl WordBudget {
         self
     }
 
-    /// Per-table byte ceiling for optional two-generation memo caches.
+    /// Aggregate byte ceiling for optional two-generation memo caches.
     pub fn with_memo_cap(mut self, cap: Option<usize>) -> Self {
         self.work = self.work.with_memo_cap(cap);
         self
     }
 
-    /// The configured per-table byte ceiling for optional memo caches.
+    /// The configured aggregate byte ceiling for optional memo caches.
     pub fn memo_cap(&self) -> Option<usize> {
         self.work.memo_cap()
     }

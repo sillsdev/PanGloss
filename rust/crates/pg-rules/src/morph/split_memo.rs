@@ -22,15 +22,12 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use pg_fst::work::{chunk, MemoTable, OptionalGenCache, WorkBudget};
 use pg_grammar_model::model::{MRuleId, StratumId};
 use pg_shape::Shape;
-use rustc_hash::FxHashMap;
 
 use crate::word::bytes::estimate_word_bytes;
 use crate::word::Word;
-
-/// The rows kept stop growing at this many bytes; a split that is not kept is searched again.
-const LIMIT: usize = 1024 * 1024;
 
 type Key = (MRuleId, StratumId, Shape);
 
@@ -46,34 +43,42 @@ pub fn reuses() -> u64 {
     REUSES.with(Cell::get)
 }
 
-/// One parse's rows.
-#[derive(Default)]
-pub struct SplitMemo(RefCell<Rows>);
+/// One parse's rows in a shared two-generation bounded cache.
+pub struct SplitMemo(RefCell<OptionalGenCache<Key, Rc<[Split]>>>);
 
-#[derive(Default)]
-struct Rows {
-    rows: FxHashMap<Key, Rc<[Split]>>,
-    bytes: usize,
+impl Default for SplitMemo {
+    fn default() -> Self {
+        Self::new(None)
+    }
 }
 
 /// The bytes one row holds, its shapes counted as if held here alone.
 fn row_bytes(shape: &Shape, row: &[Split]) -> usize {
-    // Three entries cover the table's spare buckets and the old table while it grows.
-    let entry = 3 * (std::mem::size_of::<(Key, Rc<[Split]>)>() + 1);
-    let slice = 32 + std::mem::size_of_val(row);
+    let slice = chunk(std::mem::size_of_val(row));
     row.iter().fold(
-        entry + slice + shape.heap_bytes(),
+        slice.saturating_add(shape.heap_bytes()),
         |bytes, (head, member)| {
-            bytes + head.heap_bytes() + member.shape.heap_bytes() + estimate_word_bytes(member)
+            bytes
+                .saturating_add(head.heap_bytes())
+                .saturating_add(member.shape.heap_bytes())
+                .saturating_add(estimate_word_bytes(member))
         },
     )
 }
 
 impl SplitMemo {
+    /// Creates a compound-row memo backed by `memory`'s optional memo pool cap.
+    pub fn new(memory: Option<WorkBudget>) -> Self {
+        Self(RefCell::new(OptionalGenCache::with_budget(
+            MemoTable::SplitMemo,
+            memory,
+        )))
+    }
+
     /// The row of `word`'s shape under `rule`, charged to the word; `Some(None)` when the work budget ran out paying for it.
     pub(super) fn get(&self, rule: MRuleId, word: &Word) -> Option<Option<Rc<[Split]>>> {
         let key = (rule, word.stratum, word.shape.clone());
-        let row = Rc::clone(self.0.borrow().rows.get(&key)?);
+        let row = Rc::clone(self.0.borrow().get(&key)?);
         REUSES.with(|c| c.set(c.get() + 1));
         let paid = (0..=row.len()).all(|_| pg_fst::work::consume());
         Some(paid.then_some(row))
@@ -90,13 +95,13 @@ impl SplitMemo {
             .filter_map(|w| Some((w.shape.clone(), w.non_heads().last()?.clone())))
             .collect();
         debug_assert_eq!(row.len(), found.len(), "a split has a first member");
-        let mut rows = self.0.borrow_mut();
-        let bytes = rows.bytes + row_bytes(&word.shape, &row);
-        if bytes <= LIMIT {
-            rows.bytes = bytes;
-            rows.rows
-                .insert((rule, word.stratum, word.shape.clone()), row);
+        let entry_bytes = row_bytes(&word.shape, &row);
+        let key = (rule, word.stratum, word.shape.clone());
+        let mut cache = self.0.borrow_mut();
+        if cache.contains_key(&key) {
+            return;
         }
+        cache.insert(key, row, entry_bytes);
     }
 }
 
@@ -159,24 +164,56 @@ mod tests {
     }
 
     #[test]
-    fn rows_stop_growing_at_the_limit() {
-        let memo = SplitMemo::default();
-        for n in 0..10_000 {
+    fn rows_roll_over_within_budget_and_release_on_drop() {
+        let budget = WorkBudget::new(usize::MAX).with_memo_cap(Some(32 * 1024));
+        let memo = SplitMemo::new(Some(budget.clone()));
+        let mut first_rollover = None;
+        let mut last = 0u32;
+        for n in 0..1_000 {
             let head = word(n);
             let mut split = head.clone();
             split.non_head_unapplied(word(n));
+            let before = memo.0.borrow().rollovers();
             memo.keep(MRuleId(0), &head, std::slice::from_ref(&split));
+            let cache = memo.0.borrow();
+            assert!(cache.bytes() <= 8 * 1024, "{}", cache.bytes());
+            assert_eq!(budget.memo_optional_bytes(), cache.bytes());
+            assert_eq!(budget.optional_bytes(), cache.bytes());
+            if cache.rollovers() > before {
+                if first_rollover.is_none() {
+                    first_rollover = Some(n);
+                } else {
+                    last = n;
+                    break;
+                }
+            }
         }
-        let rows = memo.0.borrow();
-        assert!(rows.bytes <= LIMIT, "{}", rows.bytes);
-        assert!(
-            !rows.rows.is_empty() && rows.rows.len() < 10_000,
-            "{}",
-            rows.rows.len()
-        );
-        drop(rows);
-        assert!(memo.get(MRuleId(0), &word(0)).is_some());
-        assert!(memo.get(MRuleId(1), &word(0)).is_none());
-        assert!(memo.get(MRuleId(0), &word(9_999)).is_none());
+        assert!(first_rollover.is_some(), "expected two-generation rollover");
+        assert!(budget.memo_capped());
+        assert!(budget.memo_overflow().has(MemoTable::SplitMemo));
+        assert!(memo.get(MRuleId(0), &word(0)).is_none());
+        assert!(memo.get(MRuleId(1), &word(last)).is_none());
+        assert!(memo.get(MRuleId(0), &word(last)).is_some());
+        drop(memo);
+        assert_eq!(budget.memo_optional_bytes(), 0);
+        assert_eq!(budget.optional_bytes(), 0);
+    }
+
+    #[test]
+    fn refused_charge_sets_memo_capped_without_latching_word_capped() {
+        let budget = WorkBudget::new(usize::MAX)
+            .with_word_cap(Some(1))
+            .with_memo_cap(Some(8 * 1024));
+        let memo = SplitMemo::new(Some(budget.clone()));
+        let head = word(1);
+        let mut split = head.clone();
+        split.non_head_unapplied(word(1));
+        memo.keep(MRuleId(0), &head, std::slice::from_ref(&split));
+        assert!(memo.get(MRuleId(0), &head).is_none());
+        assert!(!budget.word_capped());
+        assert!(budget.memo_capped());
+        assert!(budget.memo_overflow().has(MemoTable::SplitMemo));
+        assert_eq!(budget.memo_optional_bytes(), 0);
+        assert_eq!(budget.optional_bytes(), 0);
     }
 }

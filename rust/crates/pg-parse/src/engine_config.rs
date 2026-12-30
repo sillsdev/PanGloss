@@ -96,7 +96,7 @@ pub struct EngineConfig {
     pub generation_cap: usize,
     /// Retained parser-state ceiling per word in bytes; `None` is unbounded.
     pub word_mem_cap: Option<usize>,
-    /// Per-table byte ceiling for optional two-generation memo caches; `None` uses the 1 MiB default.
+    /// Aggregate byte ceiling across optional two-generation memo caches (split equally per table); `None` uses the 1 MiB default.
     pub memo_cap_bytes: Option<usize>,
     /// Wall-clock ceiling per word; `None` is off.
     pub word_timeout: Option<Duration>,
