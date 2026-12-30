@@ -932,6 +932,12 @@ fn confusable_candidates_handle_overlaps_mark_boundaries_and_bounds() {
     let capped = confusable_candidates("phph", &a, &seen, &table, None, Some(1), &mut || false);
     assert!(capped.stopped && capped.work_stopped);
     assert_eq!(capped.costs.len(), 1);
-    let stopped = confusable_candidates("phph", &a, &seen, &table, None, None, &mut || true);
+    let mut stop_calls = 0usize;
+    let long = "ph".repeat(40);
+    let stopped = confusable_candidates(&long, &a, &seen, &table, None, None, &mut || {
+        stop_calls += 1;
+        true
+    });
     assert!(stopped.stopped && !stopped.work_stopped);
+    assert_eq!(stop_calls, 1);
 }

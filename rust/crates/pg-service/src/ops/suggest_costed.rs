@@ -223,10 +223,6 @@ impl Search<'_> {
             candidates::costed_edit1(word, alphabet, seen, &costing.table, costing.max_cost);
         let (bounds, deadline, verified) =
             (self.bounds, self.started + self.timeout, self.verified);
-        let max_unique_conf = self
-            .work
-            .map(|w| w.min(usize::MAX as u64) as usize)
-            .map_or(costing.pool_cap, |w| w.min(costing.pool_cap));
         let mut stop_conf =
             || bounds.is_cancelled() || Instant::now() >= deadline || generation_cut(verified);
         let conf = candidates::confusable_candidates(
@@ -235,7 +231,7 @@ impl Search<'_> {
             seen,
             &costing.table,
             costing.max_cost,
-            Some(max_unique_conf),
+            Some(costing.pool_cap),
             &mut stop_conf,
         );
         self.made += edit1.generated + conf.generated;

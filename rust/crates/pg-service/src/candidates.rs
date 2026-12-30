@@ -535,6 +535,7 @@ pub(crate) fn confusable_candidates(
 ) -> ConfusableCandidates {
     let mut costs: HashMap<String, u64> = HashMap::new();
     let mut generated = 0u64;
+    let mut checks = 0u64;
     let rules = table.confusables();
     if rules.is_empty() {
         return ConfusableCandidates {
@@ -553,7 +554,8 @@ pub(crate) fn confusable_candidates(
                 continue;
             }
             for i in 0..=row.len() - from_len {
-                if generated % 64 == 0 && stop() {
+                checks += 1;
+                if checks % 64 == 0 && stop() {
                     return ConfusableCandidates {
                         costs,
                         generated,
