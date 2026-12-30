@@ -9,7 +9,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
 
 fn strip_wall_clock_fields(value: &mut Value) {
     if let Some(obj) = value.as_object_mut() {
-        for key in ["timestamp", "latency_p50_ms", "latency_p95_ms", "max_ms"] {
+        for key in ["timestamp", "latencyP50Ms", "latencyP95Ms", "maxMs"] {
             obj.remove(key);
         }
         for v in obj.values_mut() {
@@ -110,35 +110,37 @@ fn speller_bench_cli_is_deterministic_and_compares_hunspell_incumbent() {
     let mut doc1: Value = serde_json::from_str(&raw_stdout).expect("stdout JSON");
     let mut doc2: Value = serde_json::from_str(&raw_file).expect("file JSON");
 
-    // Verify required top-level schema and provenance fields.
+    // Verify required top-level camelCase schema and provenance fields.
     assert_eq!(doc1["schema"], "pangloss.spellerBench/1");
-    assert_eq!(doc1["schema_version"], "pangloss.spellerBench/1");
+    assert_eq!(doc1["schemaVersion"], 1);
+    assert_eq!(doc1["suggestBudgetMs"], 0);
     for key in [
         "lang",
         "seed",
-        "max_candidates",
-        "max_edits",
-        "top_k",
-        "suggest_budget_ms",
+        "maxCandidates",
+        "maxEdits",
+        "topK",
+        "suggestBudgetMs",
+        "sampleSize",
         "timestamp",
-        "pangloss_version",
-        "grammar_sha",
-        "grammar_id",
-        "config_hash",
-        "inputs_stamp",
-        "cost_table_id",
-        "warmup_screen",
-        "screen_states",
+        "panglossVersion",
+        "grammarSha",
+        "grammarId",
+        "configHash",
+        "inputsStamp",
+        "costTableId",
+        "warmupScreen",
+        "screenStates",
         "corpus",
         "incumbent",
         "grammar",
-        "incumbent_results",
+        "incumbentResults",
     ] {
         assert!(doc1.get(key).is_some(), "missing top-level key `{key}`");
     }
 
     // Verify all 5 stable suggest tier keys exist for both grammar and incumbent.
-    for section in ["grammar", "incumbent_results"] {
+    for section in ["grammar", "incumbentResults"] {
         for tier in ["tier0", "d1_kbd", "d1_rand", "d2", "rare_inflected_d1"] {
             assert!(
                 doc1[section]["suggest"].get(tier).is_some(),
@@ -150,10 +152,10 @@ fn speller_bench_cli_is_deterministic_and_compares_hunspell_incumbent() {
     }
 
     // Verify incumbent accepts only 2 of 6 corpus types while grammar accepts all 6.
-    assert_eq!(doc1["grammar"]["coverage"]["types_accepted"], 6);
-    assert_eq!(doc1["incumbent_results"]["coverage"]["types_accepted"], 2);
+    assert_eq!(doc1["grammar"]["coverage"]["typesAccepted"], 6);
+    assert_eq!(doc1["incumbentResults"]["coverage"]["typesAccepted"], 2);
     assert_eq!(doc1["grammar"]["far"]["accepted"], 1);
-    assert_eq!(doc1["incumbent_results"]["far"]["accepted"], 1);
+    assert_eq!(doc1["incumbentResults"]["far"]["accepted"], 1);
 
     // Ensure no local directory paths leak into public metadata or corpus fields.
     assert!(!doc1["incumbent"]["name"].as_str().unwrap().contains('/'));
@@ -193,6 +195,7 @@ fn speller_bench_help_lists_flags() {
         "--seed",
         "--max-candidates",
         "--sample-size",
+        "--suggest-budget-ms",
         "--output",
     ] {
         assert!(text.contains(flag), "help missing {flag}: {text}");

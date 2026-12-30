@@ -81,7 +81,7 @@ fn dispatch_speller_bench(args: &[String]) -> ExitCode {
     dispatch(
         "speller-bench",
         args,
-        crate::speller_bench::run_speller_bench,
+        crate::speller_bench_cmd::run_speller_bench_cli,
     )
 }
 fn dispatch_morpheme_stats(args: &[String]) -> ExitCode {
@@ -1052,7 +1052,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         summary: "Run deterministic coverage, false-accept, seeded suggest, and Unicode fuzz benchmarks against a grammar and optional Hunspell dictionary, emitting pangloss.spellerBench/1 JSON.",
         hidden: false,
         positionals: &[],
-        flags: crate::speller_bench::FLAGS,
+        flags: crate::speller_bench_cmd::FLAGS,
         handler: dispatch_speller_bench,
     },
     CommandSpec {

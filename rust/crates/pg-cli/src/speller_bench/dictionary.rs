@@ -10,13 +10,14 @@ use unicode_normalization::UnicodeNormalization;
 
 /// Public-safe incumbent metadata with no local filesystem paths.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct IncumbentMeta {
-    pub(crate) kind: String,
-    pub(crate) name: String,
-    pub(crate) version: String,
-    pub(crate) licence: String,
-    pub(crate) source_url: Option<String>,
-    pub(crate) source_sha256: String,
+#[serde(rename_all = "camelCase")]
+pub struct IncumbentMeta {
+    pub kind: String,
+    pub name: String,
+    pub version: String,
+    pub licence: String,
+    pub source_url: Option<String>,
+    pub source_sha256: String,
 }
 
 /// Optional `.pgdict.json` sidecar read for incumbent metadata when present beside `.aff`/`.dic`.

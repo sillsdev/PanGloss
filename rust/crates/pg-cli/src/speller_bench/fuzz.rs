@@ -10,12 +10,13 @@ pub(crate) struct FuzzCase {
 
 /// Summary metrics for the Unicode edge-case fuzz suite.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct FuzzReport {
-    pub(crate) cases: usize,
-    pub(crate) crashes: u64,
-    pub(crate) timeouts: u64,
-    pub(crate) unexpected_accepts: u64,
-    pub(crate) max_ms: f64,
+#[serde(rename_all = "camelCase")]
+pub struct FuzzReport {
+    pub cases: usize,
+    pub crashes: u64,
+    pub timeouts: u64,
+    pub unexpected_accepts: u64,
+    pub max_ms: f64,
 }
 
 /// Fixed Unicode edge-case corpus covering empty, combining marks, ZWJ/ZWNJ, RTL/mixed scripts, overlong strings, punctuation/digits, and NFD vs NFC.

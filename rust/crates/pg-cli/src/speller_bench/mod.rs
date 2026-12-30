@@ -1,4 +1,4 @@
-//! Deterministic `pangloss speller-bench` runner emitting `pangloss.spellerBench/1` JSON.
+//! Deterministic speller benchmark engine emitting `pangloss.spellerBench/1` JSON.
 //!
 //! Benchmarks a PanGloss grammar and optional built-in Spellbook Hunspell incumbent across
 //! coverage, false-accept rate, seeded suggest tiers, and Unicode fuzz cases. Output is
@@ -16,9 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use pg_service::cost_table::CostTableWire;
 use pg_service::ops::check::{CheckItem, CheckRequest};
 use pg_service::ops::keyboard::{answer as keyboard_answer, KeyboardCostTableRequest};
-use pg_service::ops::suggest::{
-    SuggestRequest, MAX_CANDIDATES, MAX_EDITS, MAX_SUGGESTIONS, MAX_TIMEOUT_MS, MAX_WORD_CHARS,
-};
+use pg_service::ops::suggest::{SuggestRequest, MAX_EDITS, MAX_WORD_CHARS};
 use pg_service::{
     AnswerBody, CallCtx, CancelToken, GrammarInput, GrammarSource, LoadReport, Op, Request,
     Response, Session, Status,
@@ -27,214 +25,132 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::surface::FlagSpec;
+pub use dictionary::IncumbentMeta;
+pub use fuzz::FuzzReport;
 
-/// Schema discriminator emitted in both `schema` and `schema_version`.
-pub(crate) const SCHEMA_ID: &str = "pangloss.spellerBench/1";
+/// Schema discriminator emitted in `schema`.
+pub const SCHEMA: &str = "pangloss.spellerBench/1";
+/// Integer schema version emitted in `schemaVersion`.
+pub const SCHEMA_VERSION: u32 = 1;
 /// Default PRNG seed for deterministic typo generation.
-pub(crate) const DEFAULT_SEED: u64 = 42;
+pub const DEFAULT_SEED: u64 = 42;
 /// Default candidate cap for deterministic `suggest` runs.
-pub(crate) const DEFAULT_MAX_CANDIDATES: u64 = 20_000;
+pub const DEFAULT_MAX_CANDIDATES: u64 = 20_000;
 /// Default target count per suggest tier.
-pub(crate) const DEFAULT_SAMPLE_SIZE: usize = 200;
+pub const DEFAULT_SAMPLE_SIZE: usize = 200;
 /// Default top-k cutoff reported for suggest recall.
-pub(crate) const DEFAULT_TOP_K: usize = 5;
+pub const DEFAULT_TOP_K: usize = 5;
 /// Default max edits passed to `suggest`.
-pub(crate) const DEFAULT_MAX_EDITS: u64 = MAX_EDITS;
-/// Default wall-clock budget per `suggest` call so candidate caps dominate.
-pub(crate) const DEFAULT_SUGGEST_BUDGET_MS: u64 = MAX_TIMEOUT_MS;
+pub const DEFAULT_MAX_EDITS: u64 = MAX_EDITS;
+/// Default wall-clock budget per `suggest` call; `0` disables the deadline so candidate caps govern.
+pub const DEFAULT_SUGGEST_BUDGET_MS: u64 = 0;
 
-/// CLI flags accepted by `pangloss speller-bench`.
-pub(crate) const FLAGS: &[FlagSpec] = &[
-    FlagSpec {
-        name: "--grammar",
-        takes_value: true,
-        summary: "grammar file (.xml, .json, .fwdata, .fwbackup, or .pgpack) to benchmark",
-    },
-    FlagSpec {
-        name: "--corpus",
-        takes_value: true,
-        summary: "corpus file (word per line, word<TAB>count TSV, or JSON word->count object)",
-    },
-    FlagSpec {
-        name: "--never-forms",
-        takes_value: true,
-        summary: "optional never-forms file (one word per line or TSV) for false-accept rate",
-    },
-    FlagSpec {
-        name: "--dictionary",
-        takes_value: true,
-        summary: "optional Hunspell dictionary (<prefix>, .aff, or .dic) for Spellbook incumbent comparison",
-    },
-    FlagSpec {
-        name: "--lang",
-        takes_value: true,
-        summary: "BCP 47 language tag (default: und); selects CLDR keyboard layout when available",
-    },
-    FlagSpec {
-        name: "--seed",
-        takes_value: true,
-        summary: "deterministic PRNG seed for suggest perturbations (default: 42)",
-    },
-    FlagSpec {
-        name: "--max-candidates",
-        takes_value: true,
-        summary: "candidate cap per suggest request (default: 20000)",
-    },
-    FlagSpec {
-        name: "--sample-size",
-        takes_value: true,
-        summary: "maximum targets evaluated per suggest tier (default: 200)",
-    },
-    FlagSpec {
-        name: "--suggest-budget-ms",
-        takes_value: true,
-        summary: "wall-clock timeoutMs per suggest request, 1..=10000 (default: 10000)",
-    },
-    FlagSpec {
-        name: "--max-edits",
-        takes_value: true,
-        summary: "maximum edit distance for suggest, 0..=2 (default: 2)",
-    },
-    FlagSpec {
-        name: "--top-k",
-        takes_value: true,
-        summary: "maximum suggestions inspected per target, 1..=50 (default: 5)",
-    },
-    FlagSpec {
-        name: "--corpus-id",
-        takes_value: true,
-        summary: "public-safe corpus identifier (default: basename stem of --corpus)",
-    },
-    FlagSpec {
-        name: "--corpus-name",
-        takes_value: true,
-        summary: "public-safe corpus display name (default: basename of --corpus)",
-    },
-    FlagSpec {
-        name: "--corpus-licence",
-        takes_value: true,
-        summary: "public-safe corpus licence label (default: unknown)",
-    },
-    FlagSpec {
-        name: "--corpus-url",
-        takes_value: true,
-        summary: "optional public URL for the corpus",
-    },
-    FlagSpec {
-        name: "--corpus-relation",
-        takes_value: true,
-        summary: "corpus relation to grammar: independent, built, or consulted (default: consulted)",
-    },
-    FlagSpec {
-        name: "--output",
-        takes_value: true,
-        summary: "write the pangloss.spellerBench/1 JSON report to this path (default: stdout)",
-    },
-    crate::cli_error::FAILURE_JSON_FLAG,
-];
-
-/// Validated configuration for one `speller-bench` run.
+/// Validated configuration for one deterministic benchmark run.
 #[derive(Debug, Clone)]
-pub(crate) struct BenchConfig {
-    pub(crate) grammar_path: String,
-    pub(crate) corpus_path: String,
-    pub(crate) never_forms_path: Option<String>,
-    pub(crate) dictionary_path: Option<String>,
-    pub(crate) lang: String,
-    pub(crate) seed: u64,
-    pub(crate) max_candidates: u64,
-    pub(crate) sample_size: usize,
-    pub(crate) suggest_budget_ms: u64,
-    pub(crate) max_edits: u64,
-    pub(crate) top_k: usize,
-    pub(crate) corpus: CorpusMeta,
-    pub(crate) output_path: Option<String>,
+pub struct SpellerBenchConfig {
+    pub grammar_path: String,
+    pub corpus_path: String,
+    pub never_forms_path: Option<String>,
+    pub dictionary_path: Option<String>,
+    pub lang: String,
+    pub seed: u64,
+    pub max_candidates: u64,
+    pub sample_size: usize,
+    pub suggest_budget_ms: u64,
+    pub max_edits: u64,
+    pub top_k: usize,
+    pub corpus: CorpusMeta,
 }
 
 /// Public-safe corpus provenance metadata (contains no local filesystem paths).
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct CorpusMeta {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    pub(crate) licence: String,
-    pub(crate) url: Option<String>,
-    pub(crate) relation: String,
+#[serde(rename_all = "camelCase")]
+pub struct CorpusMeta {
+    pub id: String,
+    pub name: String,
+    pub licence: String,
+    pub url: Option<String>,
+    pub relation: String,
 }
 
 /// Coverage suite aggregate metrics.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct CoverageReport {
-    pub(crate) types_total: usize,
-    pub(crate) tokens_total: u64,
-    pub(crate) types_accepted: usize,
-    pub(crate) tokens_accepted: u64,
-    pub(crate) type_pct: f64,
-    pub(crate) token_pct: f64,
-    pub(crate) incomplete_count: u64,
-    pub(crate) status_breakdown: BTreeMap<String, u64>,
+#[serde(rename_all = "camelCase")]
+pub struct CoverageReport {
+    pub types_total: usize,
+    pub tokens_total: u64,
+    pub types_accepted: usize,
+    pub tokens_accepted: u64,
+    pub type_pct: f64,
+    pub token_pct: f64,
+    pub incomplete_count: u64,
+    pub status_breakdown: BTreeMap<String, u64>,
 }
 
 /// False-accept rate aggregate metrics on never-forms.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct FarReport {
-    pub(crate) total: usize,
-    pub(crate) accepted: usize,
-    pub(crate) accepted_pct: f64,
-    pub(crate) incomplete_count: u64,
-    pub(crate) status_breakdown: BTreeMap<String, u64>,
+#[serde(rename_all = "camelCase")]
+pub struct FarReport {
+    pub total: usize,
+    pub accepted: usize,
+    pub accepted_pct: f64,
+    pub incomplete_count: u64,
+    pub status_breakdown: BTreeMap<String, u64>,
 }
 
 /// Aggregate accuracy and latency metrics for one suggest perturbation tier.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct SuggestTierReport {
-    pub(crate) count: usize,
-    pub(crate) top1: usize,
-    pub(crate) top3: usize,
-    pub(crate) top5: usize,
-    pub(crate) top1_pct: Option<f64>,
-    pub(crate) top3_pct: Option<f64>,
-    pub(crate) top5_pct: Option<f64>,
-    pub(crate) complete_count: usize,
-    pub(crate) complete_pct: Option<f64>,
-    pub(crate) latency_p50_ms: f64,
-    pub(crate) latency_p95_ms: f64,
+#[serde(rename_all = "camelCase")]
+pub struct SuggestTierReport {
+    pub count: usize,
+    pub top1: usize,
+    pub top3: usize,
+    pub top5: usize,
+    pub top1_pct: Option<f64>,
+    pub top3_pct: Option<f64>,
+    pub top5_pct: Option<f64>,
+    pub complete_count: usize,
+    pub complete_pct: Option<f64>,
+    pub latency_p50_ms: f64,
+    pub latency_p95_ms: f64,
 }
 
 /// Full benchmark metrics for one speller engine (grammar or incumbent dictionary).
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct EngineReport {
-    pub(crate) coverage: CoverageReport,
-    pub(crate) far: Option<FarReport>,
-    pub(crate) suggest: BTreeMap<String, SuggestTierReport>,
-    pub(crate) fuzz: fuzz::FuzzReport,
+#[serde(rename_all = "camelCase")]
+pub struct EngineReport {
+    pub coverage: CoverageReport,
+    pub far: Option<FarReport>,
+    pub suggest: BTreeMap<String, SuggestTierReport>,
+    pub fuzz: FuzzReport,
 }
 
 /// Top-level `pangloss.spellerBench/1` JSON report.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct BenchReport {
-    pub(crate) schema: String,
-    pub(crate) schema_version: String,
-    pub(crate) lang: String,
-    pub(crate) seed: u64,
-    pub(crate) max_candidates: u64,
-    pub(crate) max_edits: u64,
-    pub(crate) top_k: usize,
-    pub(crate) suggest_budget_ms: u64,
-    pub(crate) sample_size: usize,
-    pub(crate) timestamp: String,
-    pub(crate) pangloss_version: String,
-    pub(crate) grammar_sha: String,
-    pub(crate) grammar_id: String,
-    pub(crate) config_hash: String,
-    pub(crate) inputs_stamp: String,
-    pub(crate) cost_table_id: Option<String>,
-    pub(crate) warmup_screen: bool,
-    pub(crate) screen_states: Vec<String>,
-    pub(crate) corpus: CorpusMeta,
-    pub(crate) incumbent: Option<dictionary::IncumbentMeta>,
-    pub(crate) grammar: EngineReport,
-    pub(crate) incumbent_results: Option<EngineReport>,
+#[serde(rename_all = "camelCase")]
+pub struct SpellerBenchReport {
+    pub schema: String,
+    pub schema_version: u32,
+    pub lang: String,
+    pub seed: u64,
+    pub max_candidates: u64,
+    pub max_edits: u64,
+    pub top_k: usize,
+    pub suggest_budget_ms: u64,
+    pub sample_size: usize,
+    pub timestamp: String,
+    pub pangloss_version: String,
+    pub grammar_sha: String,
+    pub grammar_id: String,
+    pub config_hash: String,
+    pub inputs_stamp: String,
+    pub cost_table_id: Option<String>,
+    pub warmup_screen: bool,
+    pub screen_states: Vec<String>,
+    pub corpus: CorpusMeta,
+    pub incumbent: Option<IncumbentMeta>,
+    pub grammar: EngineReport,
+    pub incumbent_results: Option<EngineReport>,
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -297,7 +213,7 @@ fn utc_timestamp_iso8601() -> String {
 }
 
 /// Loads a corpus as NFC-normalized `(word, count)` pairs sorted canonically by `(-count, word)`.
-pub(crate) fn load_corpus(text: &str) -> Result<Vec<(String, u64)>, String> {
+pub fn load_corpus(text: &str) -> Result<Vec<(String, u64)>, String> {
     let trimmed = text.trim();
     let mut counts: BTreeMap<String, u64> = BTreeMap::new();
     if trimmed.starts_with('{') {
@@ -336,7 +252,7 @@ pub(crate) fn load_corpus(text: &str) -> Result<Vec<(String, u64)>, String> {
 }
 
 /// Loads never-forms as deduplicated, canonically sorted NFC strings.
-pub(crate) fn load_never_forms(text: &str) -> Vec<String> {
+pub fn load_never_forms(text: &str) -> Vec<String> {
     let mut set = BTreeSet::new();
     for raw_line in text.lines() {
         let line = raw_line.trim();
@@ -361,7 +277,7 @@ fn read_grammar_sha(path: &str) -> Result<String, String> {
     Err(format!("grammar path is not a readable file: {path}"))
 }
 
-fn open_grammar_session(path: &str) -> Result<Session, String> {
+fn open_grammar_session(path: &str, grammar_sha: &str) -> Result<Session, String> {
     let config = pg_parse::EngineConfig::cli();
     let lower = path.to_ascii_lowercase();
     if lower.ends_with(".pgpack") {
@@ -386,17 +302,22 @@ fn open_grammar_session(path: &str) -> Result<Session, String> {
         return pg_service::attach_pack_bundle_to_session(session, 0, &bundle)
             .map_err(|e| format!("cannot apply pack extras: {e}"));
     }
-    let loaded = crate::serve::load_grammar_for_serve(path)?;
+    let loaded = pg_load::load(
+        pg_load::Source::Path(Path::new(path)),
+        &pg_load::LoadOptions::default(),
+    )
+    .map_err(|e| e.to_string())?;
+    let diagnostics: Vec<_> = loaded
+        .diagnostics
+        .iter()
+        .map(pg_grammar::grammar_health::diagnostic::GrammarHealthDiagnostic::from_import_warning)
+        .collect();
     let source = GrammarSource {
-        semantic_hash: loaded.metadata.grammar_hash.clone().unwrap_or_default(),
-        writing_system_digest: loaded.metadata.writing_system_digest.clone(),
+        semantic_hash: grammar_sha.to_string(),
+        writing_system_digest: None,
     };
     let report = LoadReport {
-        diagnostics: serde_json::to_value(crate::grammar_health::load_diagnostics(
-            &loaded.warnings,
-        ))
-        .expect("diagnostics serialize"),
-        metadata: loaded.metadata,
+        diagnostics: serde_json::to_value(diagnostics).expect("diagnostics serialize"),
         ..LoadReport::default()
     };
     Session::open_multi(vec![GrammarInput {
@@ -467,7 +388,7 @@ fn check_grammar_words(session: &Session, words: &[String]) -> Result<Vec<Status
 fn suggest_grammar_word(
     session: &Session,
     word: &str,
-    config: &BenchConfig,
+    config: &SpellerBenchConfig,
     cost_table: Option<&CostTableWire>,
 ) -> Result<(Vec<String>, bool, bool, Option<String>), String> {
     let token = CancelToken::new();
@@ -684,7 +605,7 @@ fn load_cost_table(lang: &str) -> Option<(CostTableWire, String)> {
 }
 
 /// Runs the full deterministic benchmark and returns the `pangloss.spellerBench/1` report.
-pub(crate) fn run_bench(config: &BenchConfig) -> Result<BenchReport, String> {
+pub fn run_speller_bench(config: &SpellerBenchConfig) -> Result<SpellerBenchReport, String> {
     let corpus_text = std::fs::read_to_string(&config.corpus_path)
         .map_err(|e| format!("read corpus {}: {e}", config.corpus_path))?;
     let corpus = load_corpus(&corpus_text)?;
@@ -702,8 +623,8 @@ pub(crate) fn run_bench(config: &BenchConfig) -> Result<BenchReport, String> {
     };
 
     let grammar_sha = read_grammar_sha(&config.grammar_path)?;
-    let session = open_grammar_session(&config.grammar_path)?;
-    // Build the screen synchronously so `screen_states` and suggest accuracy do not race warmup.
+    let session = open_grammar_session(&config.grammar_path, &grammar_sha)?;
+    // Build the screen synchronously so `screenStates` and suggest accuracy do not race warmup.
     session.build_screens();
     let ready = session.ready();
     let (cost_table, cost_table_id) = match load_cost_table(&config.lang) {
@@ -715,12 +636,11 @@ pub(crate) fn run_bench(config: &BenchConfig) -> Result<BenchReport, String> {
     let corpus_words: Vec<String> = corpus.iter().map(|(w, _)| w.clone()).collect();
     let grammar_cov_statuses = check_grammar_words(&session, &corpus_words)?;
     let grammar_coverage = coverage_from_statuses(&corpus, &grammar_cov_statuses);
-    let grammar_far = config.never_forms_path.as_ref().map(|_| {
-        check_grammar_words(&session, &never_forms)
-            .map(|statuses| far_from_statuses(never_forms.len(), &statuses))
-    });
-    let grammar_far = match grammar_far {
-        Some(res) => Some(res?),
+    let grammar_far = match config.never_forms_path.as_ref() {
+        Some(_) => {
+            let statuses = check_grammar_words(&session, &never_forms)?;
+            Some(far_from_statuses(never_forms.len(), &statuses))
+        }
         None => None,
     };
 
@@ -768,9 +688,8 @@ pub(crate) fn run_bench(config: &BenchConfig) -> Result<BenchReport, String> {
         Ok((status == Status::Accepted, timed_out))
     });
 
-    let incumbent_results = incumbent
-        .as_ref()
-        .map(|inc| -> Result<EngineReport, String> {
+    let incumbent_results = match incumbent.as_ref() {
+        Some(inc) => {
             let cov_statuses: Vec<Status> = corpus_words
                 .iter()
                 .map(|w| {
@@ -803,22 +722,19 @@ pub(crate) fn run_bench(config: &BenchConfig) -> Result<BenchReport, String> {
                 let accepted = dictionary::accepts(&inc.pack, word);
                 Ok((accepted, false))
             });
-            Ok(EngineReport {
+            Some(EngineReport {
                 coverage,
                 far,
                 suggest,
                 fuzz: fuzz_report,
             })
-        });
-    let incumbent_results = match incumbent_results {
-        Some(res) => Some(res?),
+        }
         None => None,
     };
 
-    let screen_states = screen_states_set.into_iter().collect();
-    Ok(BenchReport {
-        schema: SCHEMA_ID.to_string(),
-        schema_version: SCHEMA_ID.to_string(),
+    Ok(SpellerBenchReport {
+        schema: SCHEMA.to_string(),
+        schema_version: SCHEMA_VERSION,
         lang: config.lang.clone(),
         seed: config.seed,
         max_candidates: config.max_candidates,
@@ -834,7 +750,7 @@ pub(crate) fn run_bench(config: &BenchConfig) -> Result<BenchReport, String> {
         inputs_stamp: ready.inputs_stamp,
         cost_table_id,
         warmup_screen: true,
-        screen_states,
+        screen_states: screen_states_set.into_iter().collect(),
         corpus: config.corpus.clone(),
         incumbent: incumbent.map(|i| i.meta),
         grammar: EngineReport {
@@ -845,146 +761,6 @@ pub(crate) fn run_bench(config: &BenchConfig) -> Result<BenchReport, String> {
         },
         incumbent_results,
     })
-}
-
-fn default_corpus_meta(corpus_path: &str) -> (String, String) {
-    let path = Path::new(corpus_path);
-    let name = path
-        .file_name()
-        .map(|s| s.to_string_lossy().into_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "corpus".to_string());
-    let id = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| name.clone());
-    (id, name)
-}
-
-fn parse_bounded_u64(
-    flag: &str,
-    value: Option<&str>,
-    default: u64,
-    min: u64,
-    max: u64,
-) -> Result<u64, String> {
-    let Some(raw) = value else {
-        return Ok(default);
-    };
-    let parsed = raw
-        .parse::<u64>()
-        .map_err(|_| crate::cli_error::usage(format!("{flag} expects an integer, got `{raw}`")))?;
-    if parsed < min || parsed > max {
-        return Err(crate::cli_error::usage(format!(
-            "{flag} must be between {min} and {max}, got {parsed}"
-        )));
-    }
-    Ok(parsed)
-}
-
-fn parse_args(args: &[String]) -> Result<BenchConfig, String> {
-    let parsed = crate::cli_args::parse("speller-bench", args)?;
-    let grammar_path = parsed
-        .value("--grammar")
-        .ok_or_else(|| crate::cli_args::usage("--grammar is required"))?
-        .to_string();
-    let corpus_path = parsed
-        .value("--corpus")
-        .ok_or_else(|| crate::cli_args::usage("--corpus is required"))?
-        .to_string();
-    let lang = parsed.value("--lang").unwrap_or("und").to_string();
-    let seed = parse_bounded_u64("--seed", parsed.value("--seed"), DEFAULT_SEED, 0, u64::MAX)?;
-    let max_candidates = parse_bounded_u64(
-        "--max-candidates",
-        parsed.value("--max-candidates"),
-        DEFAULT_MAX_CANDIDATES,
-        1,
-        MAX_CANDIDATES,
-    )?;
-    let sample_size = parse_bounded_u64(
-        "--sample-size",
-        parsed.value("--sample-size"),
-        DEFAULT_SAMPLE_SIZE as u64,
-        1,
-        100_000,
-    )? as usize;
-    let suggest_budget_ms = parse_bounded_u64(
-        "--suggest-budget-ms",
-        parsed.value("--suggest-budget-ms"),
-        DEFAULT_SUGGEST_BUDGET_MS,
-        1,
-        MAX_TIMEOUT_MS,
-    )?;
-    let max_edits = parse_bounded_u64(
-        "--max-edits",
-        parsed.value("--max-edits"),
-        DEFAULT_MAX_EDITS,
-        0,
-        MAX_EDITS,
-    )?;
-    let top_k = parse_bounded_u64(
-        "--top-k",
-        parsed.value("--top-k"),
-        DEFAULT_TOP_K as u64,
-        1,
-        MAX_SUGGESTIONS,
-    )? as usize;
-    let relation = parsed
-        .value("--corpus-relation")
-        .unwrap_or("consulted")
-        .to_string();
-    if !matches!(relation.as_str(), "independent" | "built" | "consulted") {
-        return Err(crate::cli_error::usage(format!(
-            "--corpus-relation must be independent, built, or consulted, got `{relation}`"
-        )));
-    }
-    let (default_id, default_name) = default_corpus_meta(&corpus_path);
-    Ok(BenchConfig {
-        grammar_path,
-        corpus_path,
-        never_forms_path: parsed.value("--never-forms").map(str::to_owned),
-        dictionary_path: parsed.value("--dictionary").map(str::to_owned),
-        lang,
-        seed,
-        max_candidates,
-        sample_size,
-        suggest_budget_ms,
-        max_edits,
-        top_k,
-        corpus: CorpusMeta {
-            id: parsed
-                .value("--corpus-id")
-                .map_or(default_id, str::to_owned),
-            name: parsed
-                .value("--corpus-name")
-                .map_or(default_name, str::to_owned),
-            licence: parsed
-                .value("--corpus-licence")
-                .unwrap_or("unknown")
-                .to_string(),
-            url: parsed.value("--corpus-url").map(str::to_owned),
-            relation,
-        },
-        output_path: parsed.value("--output").map(str::to_owned),
-    })
-}
-
-/// CLI entrypoint for `pangloss speller-bench`.
-pub(crate) fn run_speller_bench(args: &[String]) -> Result<(), String> {
-    let config = parse_args(args)?;
-    let report = run_bench(&config)?;
-    let json =
-        serde_json::to_string_pretty(&report).map_err(|e| format!("serialize report: {e}"))?;
-    match &config.output_path {
-        Some(path) => std::fs::write(path, format!("{json}\n")).map_err(|e| {
-            crate::cli_error::typed("output_unwritable", format!("write {path}: {e}"))
-        }),
-        None => {
-            println!("{json}");
-            Ok(())
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1028,7 +804,7 @@ mod tests {
             .join("tests/data/speller_measure_fixture_types.txt");
         let never_path = dir.path().join("never.txt");
         std::fs::write(&never_path, "zzz\nqqq\nkat\n").expect("write never forms");
-        let cfg = BenchConfig {
+        let cfg = SpellerBenchConfig {
             grammar_path: grammar_path.display().to_string(),
             corpus_path: corpus_path.display().to_string(),
             never_forms_path: Some(never_path.display().to_string()),
@@ -1037,7 +813,7 @@ mod tests {
             seed: 42,
             max_candidates: 20_000,
             sample_size: 10,
-            suggest_budget_ms: 10_000,
+            suggest_budget_ms: 0,
             max_edits: 2,
             top_k: 5,
             corpus: CorpusMeta {
@@ -1047,24 +823,24 @@ mod tests {
                 url: None,
                 relation: "consulted".to_string(),
             },
-            output_path: None,
         };
-        let mut r1 = serde_json::to_value(run_bench(&cfg).expect("run 1")).unwrap();
-        let mut r2 = serde_json::to_value(run_bench(&cfg).expect("run 2")).unwrap();
+        let mut r1 = serde_json::to_value(run_speller_bench(&cfg).expect("run 1")).unwrap();
+        let mut r2 = serde_json::to_value(run_speller_bench(&cfg).expect("run 2")).unwrap();
         strip_wall_clock_fields(&mut r1);
         strip_wall_clock_fields(&mut r2);
         assert_eq!(r1, r2);
-        assert_eq!(r1["schema"], SCHEMA_ID);
-        assert_eq!(r1["schema_version"], SCHEMA_ID);
-        assert_eq!(r1["grammar"]["coverage"]["type_pct"], 100.0);
-        assert_eq!(r1["grammar"]["coverage"]["token_pct"], 100.0);
+        assert_eq!(r1["schema"], SCHEMA);
+        assert_eq!(r1["schemaVersion"], SCHEMA_VERSION);
+        assert_eq!(r1["suggestBudgetMs"], 0);
+        assert_eq!(r1["grammar"]["coverage"]["typePct"], 100.0);
+        assert_eq!(r1["grammar"]["coverage"]["tokenPct"], 100.0);
         assert_eq!(r1["grammar"]["far"]["total"], 3);
         assert_eq!(r1["grammar"]["far"]["accepted"], 1);
     }
 
     fn strip_wall_clock_fields(value: &mut serde_json::Value) {
         if let Some(obj) = value.as_object_mut() {
-            for key in ["timestamp", "latency_p50_ms", "latency_p95_ms", "max_ms"] {
+            for key in ["timestamp", "latencyP50Ms", "latencyP95Ms", "maxMs"] {
                 obj.remove(key);
             }
             for v in obj.values_mut() {
