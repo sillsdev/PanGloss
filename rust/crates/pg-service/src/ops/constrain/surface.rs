@@ -13,7 +13,7 @@ use crate::ops::constrain::walker::{
 use crate::StopReason;
 use pg_lexicon::ClassCatalog;
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct PrefixState {
     pub(super) active_template: Option<(usize, usize)>,
     pub(super) used_counts: Vec<(u32, u16)>,
@@ -36,11 +36,12 @@ impl PrefixState {
             .unwrap_or(0)
     }
 
-    fn inc_count(&mut self, mrid: MRuleId) {
+    pub(super) fn inc_count(&mut self, mrid: MRuleId) {
         if let Some((_, c)) = self.used_counts.iter_mut().find(|(id, _)| *id == mrid.0) {
             *c = c.saturating_add(1);
         } else {
             self.used_counts.push((mrid.0, 1));
+            self.used_counts.sort_unstable_by_key(|&(id, _)| id);
         }
     }
 }
@@ -228,6 +229,11 @@ pub(super) fn collect_surface_prefix_step(
     }
 }
 
+pub(super) struct CompatibleStemClasses {
+    pub(super) classes: Vec<String>,
+    pub(super) capped: bool,
+}
+
 /// Returns sorted `sig_...` stem classes compatible with a surface prefix chain (including pending suffix derivations when enabled).
 pub(super) fn compatible_stem_classes_for_prefixes(
     idx: &GrammarIndex<'_>,
@@ -237,9 +243,10 @@ pub(super) fn compatible_stem_classes_for_prefixes(
     include_compounding: bool,
     bounds: &Bounds,
     work: &mut usize,
-) -> Result<Result<Vec<String>, StopReason>, ErrorBody> {
+) -> Result<Result<CompatibleStemClasses, StopReason>, ErrorBody> {
     let g = idx.grammar;
     let mut classes = Vec::new();
+    let mut capped = false;
     for resolved in catalog.resolved_all() {
         if prefixes_rev.is_empty() {
             classes.push(resolved.signature.id.as_str().to_string());
@@ -252,7 +259,7 @@ pub(super) fn compatible_stem_classes_for_prefixes(
             None,
             false,
         );
-        let accepted = match prefixes_accept_on_states(
+        let (accepted, class_capped) = match prefixes_accept_on_states(
             idx,
             std::slice::from_ref(&state),
             prefixes_rev,
@@ -261,7 +268,7 @@ pub(super) fn compatible_stem_classes_for_prefixes(
             bounds,
             work,
         ) {
-            Ok(Some(_)) => true,
+            Ok(Some(_)) => (true, false),
             Ok(None) => match pending_suffix_derivations_for_prefixes(
                 idx,
                 std::slice::from_ref(&state),
@@ -272,16 +279,20 @@ pub(super) fn compatible_stem_classes_for_prefixes(
                 bounds,
                 work,
             ) {
-                Ok(pending) => !pending.is_empty(),
+                Ok(pending) if pending.capped && pending.rules.is_empty() => (true, true),
+                Ok(pending) => (!pending.rules.is_empty(), false),
                 Err(reason) => return Ok(Err(reason)),
             },
             Err(reason) => return Ok(Err(reason)),
         };
+        if class_capped {
+            capped = true;
+        }
         if accepted {
             classes.push(resolved.signature.id.as_str().to_string());
         }
     }
     classes.sort_unstable();
     classes.dedup();
-    Ok(Ok(classes))
+    Ok(Ok(CompatibleStemClasses { classes, capped }))
 }

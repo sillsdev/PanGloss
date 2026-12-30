@@ -2358,3 +2358,145 @@ fn surface_compatible_stem_classes_and_suffix_derivation_outer_prefix() {
     assert_eq!(verb_ka_er_s["valid"], true, "{verb_ka_er_s}");
     assert_eq!(verb_ka_er_s["canEnd"], true, "{verb_ka_er_s}");
 }
+
+#[test]
+fn pending_suffix_derivations_cap_fails_open_with_incomplete_answer() {
+    let mut snapshot = build_snapshot(false, false);
+    let slot_noun_def = AffixSlot {
+        guid: "slot-noun-def".into(),
+        name: "Definite".into(),
+        optional: true,
+    };
+    let noun_pos = snapshot
+        .morphology
+        .parts_of_speech
+        .iter_mut()
+        .find(|p| p.guid == "pos-noun")
+        .expect("pos-noun");
+    noun_pos.affix_slots.push(slot_noun_def.clone());
+    noun_pos.affix_templates[0]
+        .prefix_slots
+        .push(slot_noun_def.guid.clone());
+
+    snapshot.lexicon.entries.push(LexEntry {
+        guid: "entry-def-ka".into(),
+        citation_form: vec![ws("en", "ka-")],
+        lexeme_morph_type: MorphType::Prefix,
+        allomorphs: vec![simple_allo("all-def-ka", MorphType::Prefix, "ka")],
+        msas: vec![Msa::Inflectional {
+            guid: "msa-def-ka".into(),
+            part_of_speech: Some("pos-noun".into()),
+            slots: vec![slot_noun_def.guid],
+            features: None,
+            exception_features: Vec::new(),
+        }],
+        senses: vec![simple_sense("sense-def-ka", "DEF", "msa-def-ka")],
+        entry_refs: Vec::new(),
+    });
+
+    // Remove V->N derivation so none of the first 64 explored states enable the noun prefix.
+    snapshot
+        .lexicon
+        .entries
+        .retain(|e| e.guid != "entry-deriv-er");
+
+    // Add 70 distinct V -> V derivational suffixes to exceed the 64-state pending search cap.
+    for i in 0..70 {
+        let entry_guid = format!("entry-v-deriv-{i}");
+        let msa_guid = format!("msa-v-deriv-{i}");
+        let form = format!("d{i}");
+        snapshot.lexicon.entries.push(LexEntry {
+            guid: entry_guid,
+            citation_form: vec![ws("en", &format!("-{form}"))],
+            lexeme_morph_type: MorphType::Suffix,
+            allomorphs: vec![simple_allo(
+                &format!("all-v-deriv-{i}"),
+                MorphType::Suffix,
+                &form,
+            )],
+            msas: vec![Msa::Derivational {
+                guid: msa_guid.clone(),
+                from_part_of_speech: Some("pos-verb".into()),
+                to_part_of_speech: Some("pos-verb".into()),
+                from_features: None,
+                to_features: None,
+                from_inflection_class: None,
+                to_inflection_class: None,
+                from_exception_features: Vec::new(),
+                to_exception_features: Vec::new(),
+                from_stem_name: None,
+            }],
+            senses: vec![simple_sense(
+                &format!("sense-v-deriv-{i}"),
+                "DERIV",
+                &msa_guid,
+            )],
+            entry_refs: Vec::new(),
+        });
+    }
+
+    let (grammar, _) = compile_grammar(&snapshot).expect("snapshot compiles");
+    let verb_sig = identity_class_id(
+        &grammar,
+        grammar
+            .entries
+            .iter()
+            .find(|e| e.source_guid.as_deref() == Some("entry-verb-1"))
+            .unwrap(),
+    )
+    .unwrap()
+    .as_str()
+    .to_string();
+    let session = session_of_grammar(Arc::new(grammar));
+
+    let initial = ask(
+        &session,
+        json!({
+            "order": "surface",
+            "includeDerivation": true,
+            "includeCompounding": false,
+        }),
+    );
+    let def_id = rule_id_for(&initial, "entry-def-ka");
+
+    // Rooted surface walk must fail open (never valid: false, complete: true) when capped.
+    let verb_ka = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "order": "surface",
+            "morphemes": [{ "ruleId": def_id }],
+            "includeDerivation": true,
+            "includeCompounding": false,
+        }),
+    );
+    assert_eq!(verb_ka["valid"], true, "{verb_ka}");
+    assert_eq!(verb_ka["complete"], false, "{verb_ka}");
+    assert_eq!(verb_ka["stopReason"], "work_limit", "{verb_ka}");
+    assert!(verb_ka.get("stateHash").is_none(), "{verb_ka}");
+
+    // No-root surface walk must keep the unproved verb stem class and mark incomplete.
+    let after_def = ask(
+        &session,
+        json!({
+            "order": "surface",
+            "morphemes": [{ "ruleId": def_id }],
+            "includeDerivation": true,
+            "includeCompounding": false,
+        }),
+    );
+    assert_eq!(after_def["valid"], true, "{after_def}");
+    assert_eq!(after_def["complete"], false, "{after_def}");
+    assert_eq!(after_def["stopReason"], "work_limit", "{after_def}");
+    assert!(after_def.get("stateHash").is_none(), "{after_def}");
+    let classes: Vec<&str> = after_def["compatibleStemClasses"]
+        .as_array()
+        .expect("compatibleStemClasses")
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(
+        classes.contains(&verb_sig.as_str()),
+        "capped class must be conservatively retained: {after_def}"
+    );
+}
