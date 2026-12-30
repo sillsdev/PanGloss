@@ -118,6 +118,8 @@ struct Search<'a> {
     use_ball: bool,
     /// The ball screen's survivors for the edit tier now running; `None` screens candidate by candidate.
     ball: Option<crate::screen::BallFilter>,
+    /// True when the last `ball_screen` call hit a cap or its own time slice and fell back.
+    ball_limited: bool,
     /// Confusable rewrite words whose raw edit distance may exceed the active edit-1 ball filter.
     confusable_words: HashSet<String>,
     /// Separate cap on screened-out misses in fallback mode so `maxCandidates` is never starved by misses.
@@ -167,6 +169,7 @@ impl<'a> Search<'a> {
             requested_max_edits: 0,
             use_ball: screening.ball,
             ball: None,
+            ball_limited: false,
             confusable_words: HashSet::new(),
             fallback_screen_cap: MAX_FALLBACK_SCREENED,
         }
@@ -270,8 +273,9 @@ impl<'a> Search<'a> {
 
     /// Runs the ball screen, for at most `limit`, ahead of the edit tier that follows. A cancel or the request's own deadline latches the stop; a ball that overran only its `limit`, or cannot decide, leaves the tier on the per-candidate screen.
     fn ball_screen(&mut self, word: &str, alphabet: &Alphabet, edits: u8, limit: Duration) {
-        use crate::screen::Ball;
+        use crate::screen::{Ball, Undecided};
         self.ball = None;
+        self.ball_limited = false;
         if !self.use_ball || self.screen != ScreenState::Used || self.stop_now() {
             return;
         }
@@ -289,13 +293,19 @@ impl<'a> Search<'a> {
         };
         match outcome {
             Ball::Filter(filter) => self.ball = Some(filter),
-            Ball::Undecided(why) => self.note(why.limit_code().to_string()),
+            Ball::Undecided(why) => {
+                if matches!(why, Undecided::Capped) {
+                    self.ball_limited = true;
+                }
+                self.note(why.limit_code().to_string());
+            }
             Ball::Stopped => {
                 if self.bounds.is_cancelled() {
                     self.stop = Some(StopReason::Cancelled);
                 } else if self.remaining().is_zero() {
                     self.stop = Some(StopReason::Deadline);
                 } else {
+                    self.ball_limited = true;
                     self.note("ball_stopped".to_string());
                 }
             }
@@ -541,6 +551,7 @@ impl<'a> Search<'a> {
         alphabet: &Alphabet,
         seen: &mut HashSet<String>,
         costing: Option<&Costing>,
+        later_tiers: bool,
     ) -> bool {
         self.ball = None;
         self.confusable_words.clear();
@@ -557,7 +568,7 @@ impl<'a> Search<'a> {
         for c in &cands {
             seen.insert(c.word.clone());
         }
-        self.run_tier(cands.into_iter(), false)
+        self.run_tier(cands.into_iter(), later_tiers)
     }
 
     /// Verifies uncosted edit-2 ball survivors directly in deterministic NFD order without enumerating `Tier2`.
@@ -786,13 +797,18 @@ fn search_language(
         return group(search, status);
     }
     if max_edits < 2 {
-        search.run_structured_d2(&word, alphabet, &mut seen, None);
+        search.run_structured_d2(&word, alphabet, &mut seen, None, false);
         return group(search, status);
     }
     search.ball_screen(&word, alphabet, 2, search.edit_ball_limit());
     if let Some(filter) = search.ball.take() {
         search.run_ball_edit2(&filter, &seen);
-    } else if search.stop.is_none() && search.run_structured_d2(&word, alphabet, &mut seen, None) {
+    } else if search.stop.is_none() {
+        // Run structured d=2 ahead of Tier2 only when ball_screen(2) hit a cap or time slice, keeping uncosted parity tests exact.
+        if search.ball_limited && !search.run_structured_d2(&word, alphabet, &mut seen, None, true)
+        {
+            return group(search, status);
+        }
         search.run_tier(Tier2::new(&edit1, alphabet, seen).map(as_edit(2)), false);
     }
     group(search, status)

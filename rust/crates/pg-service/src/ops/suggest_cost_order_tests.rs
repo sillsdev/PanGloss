@@ -170,6 +170,7 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
         stage2_accepted: 0,
         use_ball: false,
         ball: None,
+        ball_limited: false,
         confusable_words: std::collections::HashSet::new(),
         fallback_screen_cap: super::MAX_FALLBACK_SCREENED,
     };
@@ -283,6 +284,7 @@ fn search<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a
         stage2_accepted: 0,
         use_ball: false,
         ball: None,
+        ball_limited: false,
         confusable_words: std::collections::HashSet::new(),
         fallback_screen_cap: super::MAX_FALLBACK_SCREENED,
     }
@@ -1008,4 +1010,47 @@ fn confusable_pair_survives_edit1_ball_screen() {
         1,
         "{reply}"
     );
+}
+
+#[test]
+fn confusable_lowering_raw_edit1_updates_edit2_parent_cost() {
+    let session = session();
+    // `vob` -> `vom` is raw edit-1 (`b -> m`, default 1.0 > max_cost 0.5); confusable `b -> m` at 0.2 promotes it into `edit1.parents` so `vem` and `fom` are reached at 0.3.
+    let wire: CostTableWire = serde_json::from_value(serde_json::json!({
+        "schema": "pangloss.costTable",
+        "schemaVersion": 1,
+        "id": "parent-sync",
+        "version": "1",
+        "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0},
+        "sub": {"f": {"v": 0.1}, "e": {"o": 0.1}},
+        "confusables": [{"from": "b", "to": "m", "cost": 0.2}]
+    }))
+    .unwrap();
+    let costing = Costing {
+        table: wire.compiled().unwrap(),
+        max_cost: Some(crate::cost_table::CostTable::units_of(0.5)),
+        pool_cap: candidates::MAX_COSTED_CANDIDATES,
+    };
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let mut search = search(&session, &bounds, 50);
+    let alphabet = super::alphabet_of(&session);
+    let seen = std::collections::HashSet::from(["vob".to_string()]);
+    search.run_costed(("vob", &alphabet, &seen), (&costing, 2), &mut |_| false);
+    let want_cost = 101 * crate::cost_table::UNIT + 3 * crate::cost_table::UNIT / 10;
+    for target in ["fom", "vem"] {
+        let hit = search
+            .found
+            .iter()
+            .find(|s| s.word == target)
+            .unwrap_or_else(|| {
+                panic!(
+                    "expected {target} via promoted parent vom: {:?}",
+                    search.found
+                )
+            });
+        assert_eq!(hit.edits, 2);
+        assert_eq!(hit.cost_units, want_cost);
+    }
 }

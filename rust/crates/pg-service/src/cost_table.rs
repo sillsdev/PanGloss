@@ -109,12 +109,17 @@ fn check_cost(path: impl Fn() -> String, value: f64) -> Result<u64, String> {
     Ok((value * UNIT as f64).round() as u64)
 }
 
-/// A non-empty lowercase NFC substring of at most `MAX_CONFUSABLE_CHARS` chars, returned in NFD.
+/// A non-empty lowercase NFC substring of at most `MAX_CONFUSABLE_CHARS` chars without whitespace, control, or bare combining marks, returned in NFD.
 fn confusable_text(path: &str, value: &str) -> Result<String, String> {
     let chars = value.chars().count();
     if chars == 0 || chars > MAX_CONFUSABLE_CHARS {
         return Err(format!(
             "\"{path}\" must be 1 to {MAX_CONFUSABLE_CHARS} characters"
+        ));
+    }
+    if value.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!(
+            "\"{path}\" value {value:?} must not contain whitespace or control characters"
         ));
     }
     let nfc: String = value.nfc().collect();
@@ -130,7 +135,17 @@ fn confusable_text(path: &str, value: &str) -> Result<String, String> {
             "\"{path}\" value {value:?} must be lowercase NFC text"
         ));
     }
-    Ok(value.nfd().collect())
+    let nfd: String = value.nfd().collect();
+    if candidates::units(&nfd).iter().any(|u| {
+        u.chars()
+            .next()
+            .is_some_and(|c| candidates::is_mark(c) && !candidates::is_virama(c))
+    }) {
+        return Err(format!(
+            "\"{path}\" value {value:?} must not contain bare combining marks"
+        ));
+    }
+    Ok(nfd)
 }
 
 /// The key as NFD, when it is one NFC lowercase grapheme.
@@ -181,11 +196,11 @@ fn source(value: &str) -> Result<(), String> {
     }
 }
 
-/// A validated confusable rewrite rule stored in NFD units for matching.
+/// A validated confusable rewrite rule stored as NFD unit slices for matching.
 #[derive(Debug)]
 pub(crate) struct CompiledConfusable {
     pub(crate) from: Vec<String>,
-    pub(crate) to: String,
+    pub(crate) to: Vec<String>,
     pub(crate) cost: u64,
 }
 
@@ -301,25 +316,20 @@ impl CostTableWire {
             }
         }
         for (i, pair) in self.confusables.iter().enumerate() {
-            let from_nfd =
-                confusable_text(&format!("costTable.confusables[{i}].from"), &pair.from)?;
-            let to_nfd = confusable_text(&format!("costTable.confusables[{i}].to"), &pair.to)?;
-            if pair.from == pair.to {
-                return Err(format!(
-                    "\"costTable.confusables[{i}]\" must rewrite to a different string, not {:?}",
-                    pair.from
-                ));
-            }
+            let from_nfd: String = pair.from.nfd().collect();
+            let to_nfd: String = pair.to.nfd().collect();
             let cost = check_cost(|| format!("costTable.confusables[{i}].cost"), pair.cost)?;
             let from = candidates::units(&from_nfd)
                 .into_iter()
                 .map(str::to_string)
                 .collect();
-            table.confusables.push(CompiledConfusable {
-                from,
-                to: to_nfd,
-                cost,
-            });
+            let to = candidates::units(&to_nfd)
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+            table
+                .confusables
+                .push(CompiledConfusable { from, to, cost });
         }
         Ok(table)
     }
@@ -347,6 +357,21 @@ impl CostTableWire {
             check("costTable.trans".to_string(), first);
             for key in seconds.keys() {
                 check(format!("costTable.trans.{first}.{key}"), key);
+            }
+        }
+        for (i, pair) in self.confusables.iter().enumerate() {
+            if let Err(e) = confusable_text(&format!("costTable.confusables[{i}].from"), &pair.from)
+            {
+                bad.push(e);
+            }
+            if let Err(e) = confusable_text(&format!("costTable.confusables[{i}].to"), &pair.to) {
+                bad.push(e);
+            }
+            if pair.from == pair.to {
+                bad.push(format!(
+                    "\"costTable.confusables[{i}]\" must rewrite to a different string, not {:?}",
+                    pair.from
+                ));
             }
         }
         bad.dedup();

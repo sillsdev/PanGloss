@@ -883,4 +883,55 @@ fn structured_d2_covers_longswap_move_and_doubletwo() {
     let ab = cheap.iter().find(|c| c.word == "ab").unwrap();
     assert_eq!(ab.cost, crate::cost_table::UNIT / 2);
     assert!(cheap.iter().all(|c| c.cost <= crate::cost_table::UNIT));
+
+    // Short words produce no panics and only valid doubletwochars output for len 2.
+    assert!(structured_d2("", &a, &HashSet::new(), None, None).is_empty());
+    assert!(structured_d2("a", &a, &HashSet::new(), None, None).is_empty());
+    let two: Vec<String> = structured_d2("ab", &a, &HashSet::new(), None, None)
+        .into_iter()
+        .map(|c| c.word)
+        .collect();
+    assert_eq!(two, ["abab"]);
+}
+
+#[test]
+fn confusable_candidates_handle_overlaps_mark_boundaries_and_bounds() {
+    use crate::cost_table::CostTableWire;
+    let a = alphabet(&["a", "b", "e", "f", "h", "p"]);
+    let wire: CostTableWire = serde_json::from_value(serde_json::json!({
+        "schema": "pangloss.costTable",
+        "schemaVersion": 1,
+        "id": "rep-edge",
+        "version": "1",
+        "source": "user",
+        "confusables": [
+            {"from": "ph", "to": "f", "cost": 0.3},
+            {"from": "aa", "to": "b", "cost": 0.4},
+            {"from": "a", "to": "e", "cost": 0.2}
+        ]
+    }))
+    .unwrap();
+    let table = wire.compiled().unwrap();
+    let seen = HashSet::new();
+
+    // Overlapping `aa` matches in `aaa` produce both `ba` and `ab`.
+    let overlaps = confusable_candidates("aaa", &a, &seen, &table, None, None, &mut || false);
+    assert!(overlaps.costs.contains_key("ba"), "{:?}", overlaps.costs);
+    assert!(overlaps.costs.contains_key("ab"), "{:?}", overlaps.costs);
+    assert!(!overlaps.stopped);
+
+    // Combining mark stays attached to `a`, so `a -> e` must not rewrite `a\u{301}`.
+    let marked = confusable_candidates("a\u{301}b", &a, &seen, &table, None, None, &mut || false);
+    assert!(
+        !marked.costs.contains_key("e\u{301}b"),
+        "{:?}",
+        marked.costs
+    );
+
+    // `max_unique` and `stop` bound confusable generation cleanly.
+    let capped = confusable_candidates("phph", &a, &seen, &table, None, Some(1), &mut || false);
+    assert!(capped.stopped && capped.work_stopped);
+    assert_eq!(capped.costs.len(), 1);
+    let stopped = confusable_candidates("phph", &a, &seen, &table, None, None, &mut || true);
+    assert!(stopped.stopped && !stopped.work_stopped);
 }

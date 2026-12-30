@@ -224,6 +224,7 @@ fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search
         stage2_accepted: 0,
         use_ball: false,
         ball: None,
+        ball_limited: false,
         confusable_words: std::collections::HashSet::new(),
         fallback_screen_cap: super::super::MAX_FALLBACK_SCREENED,
     }

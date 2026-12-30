@@ -221,18 +221,39 @@ impl Search<'_> {
         }
         let mut edit1 =
             candidates::costed_edit1(word, alphabet, seen, &costing.table, costing.max_cost);
+        let (bounds, deadline, verified) =
+            (self.bounds, self.started + self.timeout, self.verified);
+        let max_unique_conf = self
+            .work
+            .map(|w| w.min(usize::MAX as u64) as usize)
+            .map_or(costing.pool_cap, |w| w.min(costing.pool_cap));
+        let mut stop_conf =
+            || bounds.is_cancelled() || Instant::now() >= deadline || generation_cut(verified);
         let conf = candidates::confusable_candidates(
             word,
             alphabet,
             seen,
             &costing.table,
             costing.max_cost,
+            Some(max_unique_conf),
+            &mut stop_conf,
         );
         self.made += edit1.generated + conf.generated;
+        if conf.stopped {
+            self.stop = Some(if conf.work_stopped {
+                StopReason::WorkLimit
+            } else if self.bounds.is_cancelled() {
+                StopReason::Cancelled
+            } else {
+                StopReason::Deadline
+            });
+            return;
+        }
         self.confusable_words.clear();
         if !conf.costs.is_empty() {
             let mut changed = false;
             let mut lowered_existing = false;
+            let mut newly_in_budget: Vec<(String, u64)> = Vec::new();
             for (w, c) in conf.costs {
                 match edit1.one.get_mut(&w) {
                     Some(existing) => {
@@ -242,6 +263,7 @@ impl Search<'_> {
                             lowered_existing = true;
                             changed = true;
                             if was_over {
+                                newly_in_budget.push((w.clone(), c));
                                 edit1.candidates.push(Candidate {
                                     word: w,
                                     kind: Kind::Edit,
@@ -270,6 +292,15 @@ impl Search<'_> {
                         cand.cost = cand.cost.min(c);
                     }
                 }
+                for (parent, pc) in &mut edit1.parents {
+                    if let Some(&c) = edit1.one.get(parent.as_str()) {
+                        *pc = (*pc).min(c);
+                    }
+                }
+                edit1.parents.extend(newly_in_budget);
+                edit1
+                    .parents
+                    .sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
             }
             if changed {
                 edit1.max_one_cost = edit1.one.values().copied().max().unwrap_or(0);
@@ -285,11 +316,17 @@ impl Search<'_> {
             && !edit1.parents.is_empty()
             && costing.max_cost.is_none_or(|m| two_cheapest <= m);
 
+        let will_structured_d2 = self.requested_max_edits >= 2
+            && max_edits < 2
+            && costing.max_cost.is_none_or(|m| two_cheapest <= m);
         // A two-edit path can lower an edit-1 word's cost only when an edit-1 candidate costs more than twice the cheapest edit.
         let may_lower_edit1 = can_edit2 && edit1.max_one_cost > two_cheapest;
         self.settle = may_lower_edit1.then_some(two_cheapest);
         self.stage_now = 1;
-        let went_on = self.run_tier(edit1.candidates.iter().cloned(), can_edit2);
+        let went_on = self.run_tier(
+            edit1.candidates.iter().cloned(),
+            can_edit2 || will_structured_d2,
+        );
         self.confusable_words.clear();
         self.settle = None;
         if !went_on {
@@ -298,15 +335,13 @@ impl Search<'_> {
             return;
         }
         if !can_edit2 {
-            if self.requested_max_edits >= 2
-                && max_edits < 2
-                && costing.max_cost.is_none_or(|m| two_cheapest <= m)
+            if will_structured_d2
                 && !self.done_before(2, true)
                 && !self.tier_confidence_stops_before_edit2()
             {
                 let mut seen_d2 = seen.clone();
                 seen_d2.extend(edit1.one.keys().cloned());
-                self.run_structured_d2(word, alphabet, &mut seen_d2, Some(costing));
+                self.run_structured_d2(word, alphabet, &mut seen_d2, Some(costing), false);
             }
             return;
         }

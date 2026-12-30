@@ -2698,6 +2698,10 @@ export interface ClassifySimilarityOptions {
  */
 export interface CostTableWire {
   /**
+   * Optional multi-character confusable rewrite rules (`from` typed to `to` intended).
+   */
+  confusables?: ConfusablePair[];
+  /**
    * Costs for edits the lists below do not name.
    */
   defaultCosts?: DefaultCosts;
@@ -2749,6 +2753,23 @@ export interface CostTableWire {
    * The producer's version of this table; at most 128 characters.
    */
   version: string;
+}
+/**
+ * A multi-character confusable rewrite rule (`from` typed, `to` intended) and its edit cost.
+ */
+export interface ConfusablePair {
+  /**
+   * Rewrite cost from 0 to 100.
+   */
+  cost: number;
+  /**
+   * Typed substring to match on grapheme boundaries (1 to 16 chars, NFC, lowercase).
+   */
+  from: string;
+  /**
+   * Intended replacement substring (1 to 16 chars, NFC, lowercase).
+   */
+  to: string;
 }
 /**
  * The cost of an operation no entry lists; absent members are 1.0 (`trans` 0.8).

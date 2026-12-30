@@ -225,6 +225,9 @@ impl OpRequest for PredictRequest {
         }
         if let Some(table) = &self.cost_table {
             table.validate()?;
+            if !table.confusables.is_empty() {
+                return Err("\"costTable.confusables\" is not supported by predict".to_string());
+            }
         }
         Ok(())
     }
