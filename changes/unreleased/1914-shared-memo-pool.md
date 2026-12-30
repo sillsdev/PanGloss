@@ -1,1 +1,0 @@
-- Enforce a shared aggregate optional-memo pool cap on `WorkBudget` (partitioned equally across the four `OptionalGenCache` tables so siblings never starve or deadlock), report memo-only peak bytes in `memo_overflow()`, and migrate `AffixedMemo` and `SplitMemo` onto `OptionalGenCache` with `memo_capped` overflow signaling and byte release on drop (#1914, #1985).

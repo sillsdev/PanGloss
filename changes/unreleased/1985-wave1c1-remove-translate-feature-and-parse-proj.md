@@ -1,3 +1,0 @@
-- Removed the `translate` Cargo feature so `pg-translate` is always enabled in `pg-service`, `pg-cli`, `pg-ffi`, and `pg-wasm` (clearing the `cost_bounds` warning, #1926).
-- Eliminated redundant analysis/occurrence projections on translated `parse` requests by adding `pg_parse::project_parse_analysis_with_occurrences` and reusing its projected occurrences in `translation_of` (1x per analysis instead of 4x), and in `BatchTranslator::translate` (1x instead of 2x).
-- Included entry and allomorph `morph_type` in `CatalogLexicon::compute_translation_revision` so changing affix placement invalidates cached translations.

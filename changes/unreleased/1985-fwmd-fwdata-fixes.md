@@ -1,5 +1,0 @@
-- Harden `.fwbackup` import and `.fw.md` export (`pg-fwdata`, `pg-fwmd`, `exportFwmd`) (#1985):
-  - Cap uncompressed `.fwdata` (512 MiB) and LDML (16 MiB) entries when reading `.fwbackup` archives and reopen the matched `.fwdata` entry by index.
-  - Preserve repeated morpheme occurrences when `exportFwmd`'s `parseMissing` projects parsed words.
-  - Reject Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`) in `pg_fwmd::is_safe_guid`.
-  - Escape tabs, ASCII/C1 control characters, and Unicode line separators (`U+2028`, `U+2029`) in `.fw.md` YAML front-matter strings.

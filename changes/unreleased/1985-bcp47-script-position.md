@@ -1,1 +1,0 @@
-- `scripts_from_bcp47`: inspect only the RFC 5646 script subtag position (after the primary language and up to three 3-letter extlangs), returning empty instead of reading a 4-letter subtag after a region, variant, or `x-` private-use prefix (#1985)

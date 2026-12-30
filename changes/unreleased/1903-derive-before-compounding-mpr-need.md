@@ -1,1 +1,0 @@
-- `deriveBeforeCompounding` now tracks the first member's required MPR features (`non_head_prod_restrictions_mpr`) backward through rule outputs and `Overwrite` groups in `Chains` and `readings_of`, pruning stems that cannot satisfy the restriction after non-producing or overwriting derivational rules while preserving exact results for `blockable` family entries (#1903).
