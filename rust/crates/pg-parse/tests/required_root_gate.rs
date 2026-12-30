@@ -198,6 +198,30 @@ pub(crate) fn many_sets_grammar() -> Grammar {
     })
 }
 
+/// The default grammar with every root already carrying `m0`, so gating `z0` can never refuse a root.
+pub(crate) fn all_roots_match_grammar() -> Grammar {
+    let base = xml(&Shape::default());
+    let doc = base
+        .replace(
+            r#"id="regular" partOfSpeech="v" >"#,
+            r#"id="regular" partOfSpeech="v" ruleFeatures="m0">"#,
+        )
+        .replace(
+            r#"id="other" partOfSpeech="v" >"#,
+            r#"id="other" partOfSpeech="v" ruleFeatures="m0">"#,
+        );
+    assert_ne!(doc, base, "xml transform did not match");
+    assert!(
+        doc.contains(r#"id="regular" partOfSpeech="v" ruleFeatures="m0">"#),
+        "regular entry was not updated"
+    );
+    assert!(
+        doc.contains(r#"id="other" partOfSpeech="v" ruleFeatures="m0">"#),
+        "other entry was not updated"
+    );
+    pg_grammar::load(&doc).unwrap_or_else(|e| panic!("fixture: {e}\n{doc}"))
+}
+
 fn config(gate: bool) -> EngineConfig {
     EngineConfig::cli().with_switches(EngineSwitches {
         required_root_gate: gate,
@@ -309,24 +333,461 @@ fn the_root_is_matched_in_the_word_as_phonology_leaves_it() {
 }
 
 #[test]
-fn phonology_in_an_earlier_stratum_and_a_lexical_family_stop_the_check() {
+fn phonology_in_an_earlier_stratum_stops_the_check() {
     let early = Shape {
         early_phonology: true,
         ..Shape::default()
     };
+    let g = load(&early);
+    assert_eq!(gated(&g), 0);
+    let (on, off) = pair(g);
+    reads(&on, &off, &[("kurmi", 1), ("pilomi", 1)]);
+}
+
+#[test]
+fn a_lexical_family_keeps_gating_and_unions_sibling_bits() {
     let family = Shape {
         family: true,
         ..Shape::default()
     };
-    for (shape, words) in [
-        (early, [("kurmi", 1), ("pilomi", 1)]),
-        (family, [("pilomi", 1), ("lumetami", 1)]),
-    ] {
-        let g = load(&shape);
-        assert_eq!(gated(&g), 0);
-        let (on, off) = pair(g);
-        reads(&on, &off, &words);
-    }
+    let g = load(&family);
+    assert_eq!(gated(&g), 1);
+    let (on, off) = pair(g);
+    reads(&on, &off, &[("pilomi", 1), ("lumetami", 1)]);
+
+    // A family entry without `m0` inherits the `m0` bit from its same-stratum sibling `sika`.
+    let with_sib = xml(&family).replace(
+        "</LexicalEntries>",
+        &format!(
+            "{}</LexicalEntries>",
+            entry("sib", "sika", r#"ruleFeatures="m0" family="f""#)
+        ),
+    );
+    let g = pg_grammar::load(&with_sib).expect("family sibling fixture");
+    assert_eq!(gated(&g), 1);
+    let (on, off) = pair(g);
+    // Because rules are blockable by default, `lume` and `sika` mutually block each other.
+    reads(&on, &off, &[("pilomi", 1), ("lumetami", 0), ("sikami", 0)]);
+
+    let _on = pg_rules::branch_census::scoped(true);
+    pg_rules::branch_census::reset();
+    let _ = on.parse_word("lumemi");
+    assert_eq!(
+        pg_rules::branch_census::snapshot().gate_required_root_refusals,
+        0,
+        "family entry must inherit sibling m0 bit"
+    );
+    pg_rules::branch_census::reset();
+    let _ = on.parse_word("takumi");
+    assert!(
+        pg_rules::branch_census::snapshot().gate_required_root_refusals > 0,
+        "non-family entry without m0 must still be refused"
+    );
+    pg_rules::branch_census::reset();
+}
+
+fn gate_rules_of(g: &Grammar) -> Vec<pg_rules::morph::required_root_gate::RequiredRootRule> {
+    let cache = pg_rules::cache::RuleCache::build(g);
+    (0..g.strata.len())
+        .flat_map(|s| required_root_rules(g, cache.facts(), StratumId(s as u8)))
+        .collect()
+}
+
+fn rule_id_by_xml(g: &Grammar, xml_id: &str) -> pg_grammar_model::model::MRuleId {
+    g.mrules
+        .iter()
+        .position(|r| match r {
+            pg_grammar_model::model::MorphRuleDef::AffixProcess(d) => {
+                d.name.as_deref() == Some(xml_id)
+            }
+            pg_grammar_model::model::MorphRuleDef::Compounding(d) => d.xml_id == xml_id,
+            pg_grammar_model::model::MorphRuleDef::Realizational(d) => {
+                d.name.as_deref() == Some(xml_id)
+            }
+        })
+        .map(|i| pg_grammar_model::model::MRuleId(i as u32))
+        .unwrap_or_else(|| panic!("missing rule {xml_id}"))
+}
+
+fn pos_bit(g: &Grammar, sym: &str) -> u64 {
+    let pg_grammar_model::model::SynFeatureKind::Symbolic { symbols, .. } =
+        &g.syn_features.features[g.syn_features.pos.0 as usize].kind
+    else {
+        panic!("pos feature must be symbolic");
+    };
+    let idx = symbols
+        .iter()
+        .position(|(id, _)| id == sym)
+        .unwrap_or_else(|| panic!("missing pos {sym}"));
+    1u64 << idx
+}
+
+struct ModifyRule<'a> {
+    id: &'a str,
+    from_class: &'a str,
+    to_seg: &'a str,
+    req_pos: &'a str,
+    out_pos: &'a str,
+    input_attrs: &'a str,
+    output_attrs: &'a str,
+    max_apps: u32,
+}
+
+fn modify_suffix_rule(spec: ModifyRule<'_>) -> String {
+    let ModifyRule {
+        id,
+        from_class,
+        to_seg,
+        req_pos,
+        out_pos,
+        input_attrs,
+        output_attrs,
+        max_apps,
+    } = spec;
+    let out_pos_attr = if out_pos.is_empty() {
+        String::new()
+    } else {
+        format!(r#" outputPartOfSpeech="{out_pos}""#)
+    };
+    let mult = if max_apps > 1 {
+        format!(r#" multipleApplication="{max_apps}""#)
+    } else {
+        String::new()
+    };
+    format!(
+        r#"<MorphologicalRule id="{id}" requiredPartsOfSpeech="{req_pos}"{out_pos_attr}{mult}><Name>{id}</Name><MorphologicalSubrules><MorphologicalSubrule id="{id}_a"><MorphologicalInput{input_attrs}>{}<PhoneticSequence id="{id}_c">{}</PhoneticSequence></MorphologicalInput><MorphologicalOutput{output_attrs}><CopyFromInput index="{id}_s"/><ModifyFromInput index="{id}_c">{}</ModifyFromInput></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><Gloss>{id}</Gloss></MorphologicalRule>"#,
+        any_run(&format!("{id}_s")),
+        ctx(from_class),
+        ctx(to_seg),
+    )
+}
+
+#[test]
+fn non_null_copy_suffix_rule_is_gated_pre_unapply() {
+    use pg_rules::morph::required_root_gate::RequiredRootMode;
+    let pa = affix("pa", "+pa", false, r#" requiredMPRFeatures="m0""#, "");
+    let doc = xml(&Shape::default())
+        .replace(
+            r#"morphologicalRules="el on ma cr""#,
+            r#"morphologicalRules="el on ma pa cr""#,
+        )
+        .replace(
+            "</MorphologicalRuleDefinitions>",
+            &format!("{pa}</MorphologicalRuleDefinitions>"),
+        );
+    let g = pg_grammar::load(&doc).expect("non-null fixture");
+    let pa_id = rule_id_by_xml(&g, "pa");
+    let pa_rule = gate_rules_of(&g)
+        .into_iter()
+        .find(|r| r.rule == pa_id)
+        .expect("pa should be gated");
+    assert_eq!(pa_rule.mode, RequiredRootMode::PreUnapply);
+    let (on, off) = pair(g);
+    reads(
+        &on,
+        &off,
+        &[("pilopami", 1), ("takupami", 0), ("pilomi", 1)],
+    );
+    let (w_on, w_off) = (
+        on.parse_word("takupami").work_steps,
+        off.parse_word("takupami").work_steps,
+    );
+    assert!(w_on < w_off, "{w_on} on, {w_off} off");
+}
+
+#[test]
+fn stem_changing_rule_is_gated_post_unapply_and_keeps_unrelated_rules_gated() {
+    use pg_rules::morph::required_root_gate::RequiredRootMode;
+    // Two POS (`v` and `n`): stem-changing `ks` (v -> v, requires `mk`) must not disable `zn` (n -> n, requires `mn`).
+    let ks = modify_suffix_rule(ModifyRule {
+        id: "ks",
+        from_class: "velar",
+        to_seg: "sibil",
+        req_pos: "v",
+        out_pos: "",
+        input_attrs: r#" requiredMPRFeatures="mk""#,
+        output_attrs: "",
+        max_apps: 1,
+    });
+    let zn = format!(
+        r#"<MorphologicalRule id="zn" requiredPartsOfSpeech="n"><Name>zn</Name><MorphologicalSubrules><MorphologicalSubrule id="zn_a"><MorphologicalInput requiredMPRFeatures="mn">{}</MorphologicalInput><MorphologicalOutput><CopyFromInput index="zn_s"/>{}</MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><Gloss>zn</Gloss></MorphologicalRule>"#,
+        any_run("zn_s"),
+        insert("+^0"),
+    );
+    let doc = xml(&Shape::default())
+        .replace(
+            r#"<PartOfSpeech id="v"><Name>v</Name></PartOfSpeech>"#,
+            r#"<PartOfSpeech id="v"><Name>v</Name></PartOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech>"#,
+        )
+        .replace(
+            r#"<MorphologicalPhonologicalRuleFeature id="m1">T1</MorphologicalPhonologicalRuleFeature>"#,
+            r#"<MorphologicalPhonologicalRuleFeature id="m1">T1</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeature id="mk">K</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeature id="mn">N</MorphologicalPhonologicalRuleFeature>"#,
+        )
+        .replace(
+            r#"<SegmentNaturalClass id="cons">"#,
+            r#"<SegmentNaturalClass id="velar"><Name>K</Name><Segment segment="c_k"/></SegmentNaturalClass><SegmentNaturalClass id="sibil"><Name>S</Name><Segment segment="c_s"/></SegmentNaturalClass><SegmentNaturalClass id="cons">"#,
+        )
+        .replace(
+            r#"morphologicalRules="el on ma cr""#,
+            r#"morphologicalRules="el on ma ks zn cr""#,
+        )
+        .replace(
+            "</MorphologicalRuleDefinitions>",
+            &format!("{ks}{zn}</MorphologicalRuleDefinitions>"),
+        )
+        .replace(
+            "</LexicalEntries>",
+            &format!(
+                "{}{}{}{}</LexicalEntries>",
+                entry("marked_k", "paka", r#"ruleFeatures="mk""#),
+                entry("marked_k_stem", "pak", r#"ruleFeatures="mk""#),
+                entry("plain_k_stem", "tak", ""),
+                r#"<LexicalEntry id="noun_plain" partOfSpeech="n"><Allomorphs><Allomorph id="np_a"><PhoneticShape>bota</PhoneticShape></Allomorph></Allomorphs><Gloss>np</Gloss></LexicalEntry>"#,
+            ),
+        );
+    let g = pg_grammar::load(&doc).expect("stem-change fixture");
+    let rules = gate_rules_of(&g);
+    let ks_id = rule_id_by_xml(&g, "ks");
+    let zn_id = rule_id_by_xml(&g, "zn");
+    let ks_rule = rules
+        .iter()
+        .find(|r| r.rule == ks_id)
+        .expect("ks should be gated post-unapply");
+    assert_eq!(ks_rule.mode, RequiredRootMode::PostUnapply);
+    assert_eq!(ks_rule.min_apps, 1);
+    let zn_rule = rules
+        .iter()
+        .find(|r| r.rule == zn_id)
+        .expect("zn on noun POS must remain gated despite v->v ks");
+    assert_eq!(zn_rule.mode, RequiredRootMode::PreUnapply);
+    assert!(!zn_rule.check_trail_shape);
+
+    // Same-POS `z0` (v -> v) is NOT gated because `ks` (v -> v) could run below `z0`.
+    let z0_id = rule_id_by_xml(&g, "z0");
+    assert!(
+        rules.iter().all(|r| r.rule != z0_id),
+        "z0 on v must stay ungated when ks can alter a v stem below it"
+    );
+
+    let (on, off) = pair(g);
+    // `pak` lacks `m0`/`m1`, so it fills obligatory slot `s0` with `ta` (`pak` + `ks` + `ta` + `mi` = `pastami`).
+    reads(
+        &on,
+        &off,
+        &[("pastami", 1), ("tastami", 0), ("pilomi", 1), ("takumi", 0)],
+    );
+    let (w_on, w_off) = (
+        on.parse_word("tastami").work_steps,
+        off.parse_word("tastami").work_steps,
+    );
+    assert!(w_on < w_off, "tastami: {w_on} on, {w_off} off");
+}
+
+#[test]
+fn pos_reach_prunes_verb_rule_on_noun_root_and_opens_with_n_to_v() {
+    let base_doc = xml(&Shape::default())
+        .replace(
+            r#"<PartOfSpeech id="v"><Name>v</Name></PartOfSpeech>"#,
+            r#"<PartOfSpeech id="v"><Name>v</Name></PartOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech>"#,
+        )
+        .replace(
+            r#"<LexicalEntries>"#,
+            r#"<LexicalEntries><LexicalEntry id="noun_m0" partOfSpeech="n" ruleFeatures="m0"><Allomorphs><Allomorph id="nm0_a"><PhoneticShape>noma</PhoneticShape></Allomorph></Allomorphs><Gloss>nm0</Gloss></LexicalEntry>"#,
+        );
+    // Without an N->V rule, `noma` (noun with `m0`) cannot feed verb-only `z0`.
+    let g_closed = pg_grammar::load(&base_doc).expect("closed pos fixture");
+    let z0_closed = gate_rules_of(&g_closed)
+        .into_iter()
+        .find(|r| r.rule == rule_id_by_xml(&g_closed, "z0"))
+        .expect("z0 gated");
+    let v_bit = pos_bit(&g_closed, "v");
+    let n_bit = pos_bit(&g_closed, "n");
+    assert_eq!(z0_closed.pos_reach, v_bit);
+    let (on, off) = pair(g_closed);
+    reads(
+        &on,
+        &off,
+        &[("nomami", 0), ("nomatakumi", 0), ("pilomi", 1)],
+    );
+    let _on = pg_rules::branch_census::scoped(true);
+    pg_rules::branch_census::reset();
+    let _ = on.parse_word("nomami");
+    assert!(
+        pg_rules::branch_census::snapshot().gate_required_root_refusals > 0,
+        "noun root with m0 must not satisfy verb-only z0"
+    );
+    pg_rules::branch_census::reset();
+
+    // Adding an N->V derivation rule expands `pos_reach` to include `n` and preserves the reading.
+    let nv = format!(
+        r#"<MorphologicalRule id="nv" requiredPartsOfSpeech="n" outputPartOfSpeech="v"><Name>nv</Name><MorphologicalSubrules><MorphologicalSubrule id="nv_a"><MorphologicalInput>{}</MorphologicalInput><MorphologicalOutput><CopyFromInput index="nv_s"/>{}</MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><Gloss>nv</Gloss></MorphologicalRule>"#,
+        any_run("nv_s"),
+        insert("+ra"),
+    );
+    let open_doc = base_doc
+        .replace(
+            r#"morphologicalRules="el on ma cr""#,
+            r#"morphologicalRules="el on ma nv cr""#,
+        )
+        .replace(
+            "</MorphologicalRuleDefinitions>",
+            &format!("{nv}</MorphologicalRuleDefinitions>"),
+        );
+    let g_open = pg_grammar::load(&open_doc).expect("open pos fixture");
+    let z0_open = gate_rules_of(&g_open)
+        .into_iter()
+        .find(|r| r.rule == rule_id_by_xml(&g_open, "z0"))
+        .expect("z0 gated");
+    assert_eq!(z0_open.pos_reach, v_bit | n_bit);
+    let (on, off) = pair(g_open);
+    reads(&on, &off, &[("nomarami", 1), ("nomami", 0), ("pilomi", 1)]);
+}
+
+#[test]
+fn opaque_rule_above_pre_unapply_checks_trail_shape() {
+    use pg_rules::morph::required_root_gate::RequiredRootMode;
+    // `vn` (v -> n, changes k -> s) can run ABOVE `z0` (v -> v) in analysis, never below it.
+    let vn = modify_suffix_rule(ModifyRule {
+        id: "vn",
+        from_class: "velar",
+        to_seg: "sibil",
+        req_pos: "v",
+        out_pos: "n",
+        input_attrs: "",
+        output_attrs: "",
+        max_apps: 1,
+    });
+    let doc = xml(&Shape::default())
+        .replace(
+            r#"<PartOfSpeech id="v"><Name>v</Name></PartOfSpeech>"#,
+            r#"<PartOfSpeech id="v"><Name>v</Name></PartOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech>"#,
+        )
+        .replace(
+            r#"<SegmentNaturalClass id="cons">"#,
+            r#"<SegmentNaturalClass id="velar"><Name>K</Name><Segment segment="c_k"/></SegmentNaturalClass><SegmentNaturalClass id="sibil"><Name>S</Name><Segment segment="c_s"/></SegmentNaturalClass><SegmentNaturalClass id="cons">"#,
+        )
+        .replace(
+            r#"morphologicalRules="el on ma cr""#,
+            r#"morphologicalRules="el on ma vn cr""#,
+        )
+        .replace(
+            "</MorphologicalRuleDefinitions>",
+            &format!("{vn}</MorphologicalRuleDefinitions>"),
+        )
+        .replace(
+            r#"<AffixTemplate requiredPartsOfSpeech="v">"#,
+            r#"<AffixTemplate requiredPartsOfSpeech="n">"#,
+        )
+        .replace(
+            r#"<MorphologicalRule id="mi" requiredPartsOfSpeech="v">"#,
+            r#"<MorphologicalRule id="mi" requiredPartsOfSpeech="v n">"#,
+        )
+        .replace(
+            r#"<Slot optional="false" morphologicalRules="ta z0 z1">"#,
+            r#"<Slot optional="true" morphologicalRules="ta z1">"#,
+        )
+        .replace(
+            r#"morphologicalRules="el on ma vn cr""#,
+            r#"morphologicalRules="el on ma vn z0 cr""#,
+        )
+        .replace(
+            "</LexicalEntries>",
+            &format!(
+                "{}</LexicalEntries>",
+                entry("v_k", "pak", r#"ruleFeatures="m0""#),
+            ),
+        );
+    let g = pg_grammar::load(&doc).expect("trail shape fixture");
+    let z0_rule = gate_rules_of(&g)
+        .into_iter()
+        .find(|r| r.rule == rule_id_by_xml(&g, "z0"))
+        .expect("z0 should stay gated");
+    assert_eq!(z0_rule.mode, RequiredRootMode::PreUnapply);
+    assert!(
+        z0_rule.check_trail_shape,
+        "vn runs above z0 so trail shape must be checked"
+    );
+    let (on, off) = pair(g);
+    // Surface `pasmi` unapplies `mi`, then `vn` (`pas` -> `pak`), giving `pak+vn+mi` and `pak+z0+vn+mi`.
+    reads(&on, &off, &[("pasmi", 2)]);
+}
+
+#[test]
+fn given_rule_with_unreachable_pos_does_not_disable_gate() {
+    let ng = format!(
+        r#"<MorphologicalRule id="ng" requiredPartsOfSpeech="n"><Name>ng</Name><MorphologicalSubrules><MorphologicalSubrule id="ng_a"><MorphologicalInput>{}</MorphologicalInput><MorphologicalOutput MPRFeatures="m0"><CopyFromInput index="ng_s"/>{}</MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><Gloss>ng</Gloss></MorphologicalRule>"#,
+        any_run("ng_s"),
+        insert("+ng"),
+    );
+    let doc = xml(&Shape::default())
+        .replace(
+            r#"<PartOfSpeech id="v"><Name>v</Name></PartOfSpeech>"#,
+            r#"<PartOfSpeech id="v"><Name>v</Name></PartOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech>"#,
+        )
+        .replace(
+            r#"morphologicalRules="el on ma cr""#,
+            r#"morphologicalRules="el on ma ng cr""#,
+        )
+        .replace(
+            "</MorphologicalRuleDefinitions>",
+            &format!("{ng}</MorphologicalRuleDefinitions>"),
+        );
+    let g = pg_grammar::load(&doc).expect("unreachable given fixture");
+    assert!(gate_rules_of(&g)
+        .iter()
+        .any(|r| r.rule == rule_id_by_xml(&g, "z0")));
+    let (on, off) = pair(g);
+    reads(&on, &off, &[("pilomi", 1), ("takumi", 0)]);
+    assert!(on.parse_word("takumi").work_steps < off.parse_word("takumi").work_steps);
+}
+
+#[test]
+fn post_unapply_max_apps_two_stays_sound() {
+    use pg_rules::morph::required_root_gate::RequiredRootMode;
+    let ks = modify_suffix_rule(ModifyRule {
+        id: "ks",
+        from_class: "velar",
+        to_seg: "sibil",
+        req_pos: "v",
+        out_pos: "",
+        input_attrs: r#" requiredMPRFeatures="mk""#,
+        output_attrs: r#" MPRFeatures="mk""#,
+        max_apps: 2,
+    });
+    let doc = xml(&Shape::default())
+        .replace(
+            r#"<MorphologicalPhonologicalRuleFeature id="m1">T1</MorphologicalPhonologicalRuleFeature>"#,
+            r#"<MorphologicalPhonologicalRuleFeature id="m1">T1</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeature id="mk">K</MorphologicalPhonologicalRuleFeature>"#,
+        )
+        .replace(
+            r#"<SegmentNaturalClass id="cons">"#,
+            r#"<SegmentNaturalClass id="velar"><Name>K</Name><Segment segment="c_k"/></SegmentNaturalClass><SegmentNaturalClass id="sibil"><Name>S</Name><Segment segment="c_s"/></SegmentNaturalClass><SegmentNaturalClass id="cons">"#,
+        )
+        .replace(
+            r#"morphologicalRules="el on ma cr""#,
+            r#"morphologicalRules="el on ma ks cr""#,
+        )
+        .replace(
+            "</MorphologicalRuleDefinitions>",
+            &format!("{ks}</MorphologicalRuleDefinitions>"),
+        )
+        .replace(
+            "</LexicalEntries>",
+            &format!(
+                "{}{}</LexicalEntries>",
+                entry("marked_k_stem", "pak", r#"ruleFeatures="mk""#),
+                entry("plain_k_stem", "tak", ""),
+            ),
+        );
+    let g = pg_grammar::load(&doc).expect("max_apps=2 fixture");
+    let ks_rule = gate_rules_of(&g)
+        .into_iter()
+        .find(|r| r.rule == rule_id_by_xml(&g, "ks"))
+        .expect("ks should be gated");
+    assert_eq!(ks_rule.mode, RequiredRootMode::PostUnapply);
+    assert_eq!(ks_rule.min_apps, 2);
+    let (on, off) = pair(g);
+    reads(&on, &off, &[("pastami", 1), ("tastami", 0), ("pilomi", 1)]);
 }
 
 const LATE: Shape = Shape {
@@ -378,17 +839,24 @@ fn a_rule_finds_a_root_supplied_to_an_earlier_stratum() {
     reads(&on, &off, &[("solami", 2)]);
 }
 
-struct Explains(bool);
+struct Explains {
+    every_split: bool,
+    mpr_observations: bool,
+}
 
 impl Recorder for Explains {
     fn record(&self, _decision: Decision<'_>) {}
 
     fn wants_every_split(&self) -> bool {
-        self.0
+        self.every_split
+    }
+
+    fn wants_required_mpr_observations(&self) -> bool {
+        self.mpr_observations
     }
 }
 
-/// A trace and a recorder that explains failures see every affix tried.
+/// A trace and a recorder asking for every split or lookup MPR observations turn the check off; other recorders keep it on.
 #[test]
 fn a_trace_and_an_explaining_recorder_turn_the_check_off() {
     let (on, off) = pair(load(&Shape::default()));
@@ -399,16 +867,23 @@ fn a_trace_and_an_explaining_recorder_turn_the_check_off() {
         (out.0.work_steps, trace_nodes(&sink))
     };
     assert_eq!(traced(&on), traced(&off));
-    let recorded = |m: &Morpher, explains| {
-        let recorder = Explains(explains);
+    let recorded = |m: &Morpher, every_split, mpr_observations| {
+        let recorder = Explains {
+            every_split,
+            mpr_observations,
+        };
         let run = ParseRun::default().observer(&recorder);
         m.parse_word_run("takumi", &ParseOptions::default(), &run)
             .0
             .work_steps
     };
-    assert_eq!(recorded(&on, true), recorded(&off, true));
-    assert_eq!(recorded(&on, false), on.parse_word("takumi").work_steps);
-    assert!(recorded(&on, false) < recorded(&off, false));
+    assert_eq!(recorded(&on, true, false), recorded(&off, true, false));
+    assert_eq!(recorded(&on, false, true), recorded(&off, false, true));
+    assert_eq!(
+        recorded(&on, false, false),
+        on.parse_word("takumi").work_steps
+    );
+    assert!(recorded(&on, false, false) < recorded(&off, false, false));
 }
 
 /// Compound rules that give the feature or change their head, and realizational rules that give it, turn the check off for that feature.
@@ -480,9 +955,9 @@ fn trace_nodes(sink: &TreeTraceSink) -> usize {
     walk(sink, sink.root().expect("a traced parse has a root"))
 }
 
-/// Guessed roots are in no table, and a partial reading needs no root for a missing affix.
+/// Guessed roots are in no table; partials keep the gate active like `gate_heads` so work steps match.
 #[test]
-fn a_parse_that_guesses_or_asks_for_partials_costs_what_it_does_unchecked() {
+fn a_parse_that_guesses_disables_gate_and_partials_match_plain() {
     let xml = xml(&Shape::default()).replace(
         "<LexicalEntries>",
         &format!(
@@ -505,12 +980,15 @@ fn a_parse_that_guesses_or_asks_for_partials_costs_what_it_does_unchecked() {
         off.parse_word("takumi").work_steps,
     );
     assert!(checked < unchecked, "{checked} on, {unchecked} off");
-    for opts in [guess, partials] {
-        let (on, off) = (
-            on.parse_word_opts("takumi", &opts),
-            off.parse_word_opts("takumi", &opts),
-        );
-        assert_eq!(readings(&on), readings(&off));
-        assert_eq!(on.work_steps, off.work_steps);
-    }
+    let (guess_on, guess_off) = (
+        on.parse_word_opts("takumi", &guess),
+        off.parse_word_opts("takumi", &guess),
+    );
+    assert_eq!(readings(&guess_on), readings(&guess_off));
+    assert_eq!(guess_on.work_steps, guess_off.work_steps);
+    let part_on = on.parse_word_opts("takumi", &partials);
+    let part_off = off.parse_word_opts("takumi", &partials);
+    assert_eq!(readings(&part_on), readings(&part_off));
+    assert_eq!(part_on.work_steps, checked);
+    assert_eq!(part_off.work_steps, unchecked);
 }

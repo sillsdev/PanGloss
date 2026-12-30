@@ -143,7 +143,12 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
     fn required_root_rules(
         &self,
         st: StratumId,
-    ) -> Option<&std::collections::HashMap<MRuleId, u64>> {
+    ) -> Option<
+        &std::collections::HashMap<
+            MRuleId,
+            pg_rules::morph::required_root_gate::RequiredRootGateRule,
+        >,
+    > {
         if !self.gate_roots {
             return None;
         }
@@ -156,6 +161,34 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
         m.root_annotations
             .required_root_gate
             .present(&m.g, &m.root_index, overlay, st, shape)
+    }
+
+    fn required_roots_present_for(
+        &self,
+        st: StratumId,
+        shape: &pg_shape::Shape,
+        wanted: u64,
+    ) -> u64 {
+        let m = self.morpher;
+        let overlay = m.overlay.as_deref();
+        m.root_annotations.required_root_gate.present_for(
+            &m.g,
+            &m.root_index,
+            overlay,
+            st,
+            shape,
+            wanted,
+        )
+    }
+
+    fn is_opaque_rule_in_stratum(&self, st: StratumId, id: MRuleId) -> bool {
+        if !self.gate_roots {
+            return false;
+        }
+        self.morpher
+            .root_annotations
+            .required_root_gate
+            .is_opaque_rule(st, id)
     }
 
     fn head_split_dropped(

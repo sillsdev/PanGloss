@@ -1,0 +1,3 @@
+- Generalized `RequiredRootGate` to prune copy and stem-changing derivational affixes per rule with POS-aware reachability and family-sibling unioning (#1899)
+  - Supports both `PreUnapply` checks on `copies_whole_input` rules (including segment-inserting affixes) and `PostUnapply` checks on stem-changing rules (such as `ModifyFromInput`), checking `o.shape` in `StratumAnalyzer` after unapplication so `ShapeGraph` stays pure.
+  - Replaces whole-stratum `affix_keeps`/`given` bailouts with per-rule POS reachability (`pos_reach` backward closure and `max_apps` handling), checks `w.shape` when an opaque rule can run above a `PreUnapply` rule, and replaces the whole-stratum `family_below` bailout with same-or-earlier-stratum family-sibling bit unioning.

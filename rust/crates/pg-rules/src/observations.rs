@@ -24,6 +24,11 @@ pub trait Recorder {
         false
     }
 
+    /// Whether the recorder observes lookup MPR failures that `required_root_gate` would prune before lookup.
+    fn wants_required_mpr_observations(&self) -> bool {
+        false
+    }
+
     /// Whether the recorder can retain no more decision or merge events, so callers may skip observation-only replays.
     fn is_saturated(&self) -> bool {
         false
