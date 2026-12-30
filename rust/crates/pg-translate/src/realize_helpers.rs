@@ -102,7 +102,7 @@ pub(crate) fn pronoun(spec: &PersonSpec, case: PronCase) -> &'static str {
         _ => match spec.gender {
             Some(SemGender::Masculine) => ["he", "him", "his", "himself"],
             Some(SemGender::Feminine) => ["she", "her", "her", "herself"],
-            Some(SemGender::Neuter) => ["it", "it", "its", "itself"],
+            Some(SemGender::Neuter | SemGender::Inanimate) => ["it", "it", "its", "itself"],
             _ => ["he/she", "him/her", "his/her", "himself/herself"],
         },
     };

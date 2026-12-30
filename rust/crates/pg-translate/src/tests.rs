@@ -1228,6 +1228,236 @@ fn wfi_gloss_match_preserves_explain_uncertain_not_said_and_updates_ir_readings(
 }
 
 #[test]
+fn wfi_gloss_homographs_with_different_analyses_do_not_collide() {
+    let mut lex = lexicon(vec![
+        entry("bank_n", &["river bank"], &[]),
+        entry("bank_v", &["to tilt"], &[]),
+    ]);
+    let analysis_n = word(&["=bank_n"]);
+    let analysis_v = word(&["=bank_v"]);
+    let sig_n = analysis_signature(&lex, &analysis_n);
+    let sig_v = analysis_signature(&lex, &analysis_v);
+    assert_ne!(sig_n, sig_v);
+
+    lex.set_wfi_glosses_for_analysis("bank".into(), sig_n, vec!["shore".into()]);
+    lex.set_wfi_glosses_for_analysis("bank".into(), sig_v, vec!["lean over".into()]);
+
+    let tr = translate_word(
+        &lex,
+        "bank",
+        &[analysis_n.clone(), analysis_v.clone()],
+        TranslateMode::Basic,
+        true,
+    );
+    assert_eq!(tr.readings.len(), 4);
+    assert_eq!(tr.readings[0].text, "shore");
+    assert_eq!(tr.readings[0].source, Source::WordGloss);
+    assert_eq!(tr.readings[0].analyses, vec![0]);
+    assert_eq!(tr.readings[1].text, "lean over");
+    assert_eq!(tr.readings[1].source, Source::WordGloss);
+    assert_eq!(tr.readings[1].analyses, vec![1]);
+    assert_eq!(tr.readings[2].text, "river bank");
+    assert_eq!(tr.readings[2].source, Source::Entry);
+    assert_eq!(tr.readings[2].analyses, vec![0]);
+    assert_eq!(tr.readings[3].text, "tilt");
+    assert_eq!(tr.readings[3].source, Source::Entry);
+    assert_eq!(tr.readings[3].analyses, vec![1]);
+
+    // Gloss keyed to only one analysis must leave the other analysis on its own reading.
+    let mut partial = lexicon(vec![
+        entry("bank_n", &["river bank"], &[]),
+        entry("bank_v", &["to tilt"], &[]),
+    ]);
+    let sig_n_only = analysis_signature(&partial, &analysis_n);
+    partial.set_wfi_glosses_for_analysis("bank".into(), sig_n_only, vec!["shore".into()]);
+    let tr_partial = translate_word(
+        &partial,
+        "bank",
+        &[analysis_n.clone(), analysis_v.clone()],
+        TranslateMode::Basic,
+        true,
+    );
+    assert_eq!(tr_partial.readings[0].text, "shore");
+    assert_eq!(tr_partial.readings[0].source, Source::WordGloss);
+    assert_eq!(tr_partial.readings[0].analyses, vec![0]);
+    assert_eq!(tr_partial.readings[1].text, "river bank");
+    assert_eq!(tr_partial.readings[1].source, Source::Entry);
+    assert_eq!(tr_partial.readings[1].analyses, vec![0]);
+    assert_eq!(tr_partial.readings[2].text, "tilt");
+    assert_eq!(tr_partial.readings[2].source, Source::Entry);
+    assert_eq!(tr_partial.readings[2].analyses, vec![1]);
+
+    // NFD surface lookup matches the NFC per-analysis key without leaking to other analyses.
+    let mut accented = lexicon(vec![entry("e1", &["one"], &[]), entry("e2", &["two"], &[])]);
+    let a1 = word(&["=e1"]);
+    let a2 = word(&["=e2"]);
+    let sig1 = analysis_signature(&accented, &a1);
+    accented.set_wfi_glosses_for_analysis("klyb\u{00e9}q".into(), sig1, vec!["first only".into()]);
+    let tr_nfd = translate_word(
+        &accented,
+        "klybe\u{0301}q",
+        &[a1, a2],
+        TranslateMode::Basic,
+        true,
+    );
+    assert_eq!(tr_nfd.readings[0].text, "first only");
+    assert_eq!(tr_nfd.readings[0].analyses, vec![0]);
+    assert_eq!(tr_nfd.readings[1].text, "one");
+    assert_eq!(tr_nfd.readings[1].analyses, vec![0]);
+    assert_eq!(tr_nfd.readings[2].text, "two");
+    assert_eq!(tr_nfd.readings[2].analyses, vec![1]);
+
+    // When a per-analysis gloss matches a text shared by two homographs, split instead of stealing analysis 1.
+    let mut shared = lexicon(vec![entry("s1", &["bat"], &[]), entry("s2", &["bat"], &[])]);
+    let sa1 = word(&["=s1"]);
+    let sa2 = word(&["=s2"]);
+    let ssig1 = analysis_signature(&shared, &sa1);
+    shared.set_wfi_glosses_for_analysis("bat".into(), ssig1, vec!["bat".into()]);
+    let tr_split = translate_word(&shared, "bat", &[sa1, sa2], TranslateMode::Basic, true);
+    assert_eq!(tr_split.readings.len(), 2);
+    assert_eq!(tr_split.readings[0].source, Source::WordGloss);
+    assert_eq!(tr_split.readings[0].analyses, vec![0]);
+    assert_eq!(tr_split.readings[0].senses, vec!["ss1"]);
+    assert_eq!(tr_split.readings[1].source, Source::Entry);
+    assert_eq!(tr_split.readings[1].analyses, vec![1]);
+    assert_eq!(tr_split.readings[1].senses, vec!["ss2"]);
+}
+
+#[test]
+fn analysis_signature_normalizes_root_to_nfc_and_distinguishes_infl_type_none_vs_empty() {
+    let lex = lexicon(vec![entry("e1", &["one"], &[])]);
+    let mut nfc = word(&["=e1"]);
+    nfc[0].root = Some("klyb\u{00e9}".into());
+    let mut nfd = word(&["=e1"]);
+    nfd[0].root = Some("klybe\u{0301}".into());
+    assert_eq!(
+        analysis_signature(&lex, &nfc),
+        analysis_signature(&lex, &nfd)
+    );
+
+    let none_infl = word(&["=e1"]);
+    let mut empty_infl = word(&["=e1"]);
+    empty_infl[0].infl_type = Some(String::new());
+    assert_ne!(
+        analysis_signature(&lex, &none_infl),
+        analysis_signature(&lex, &empty_infl)
+    );
+}
+
+#[test]
+fn mood_mismatch_literal_fallback_includes_interrogative_and_incompatible_person() {
+    use pg_grammar_model::sem_op::{CompiledMsaSemantics, SemMood, SemOp, SemOpSource};
+    let mut entries: Vec<(String, LexEntry)> = [
+        ("see", "see", Some(HeadKind::Verb)),
+        ("imp", "IMP", None),
+        ("sg1", "1SG", None),
+        ("interr", "Q", None),
+        ("past", "PST", None),
+    ]
+    .into_iter()
+    .map(|(id, gloss, hk)| {
+        let mut e = entry(id, &[gloss], &[]);
+        if let Some(k) = hk {
+            e.1.heads = vec![(format!("m{id}"), k)];
+        }
+        e
+    })
+    .collect();
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut lex_local = Lexicon::new(entries);
+    lex_local.set_msa_sem_ops(
+        "minterr".into(),
+        CompiledMsaSemantics {
+            alternatives: vec![vec![SemOp::Mood {
+                value: SemMood::Interrogative,
+            }]],
+            source: SemOpSource::FwCatalogId,
+            ambiguous: false,
+            unmapped_reason: None,
+        },
+    );
+    let q_res = read(&lex_local, &["=see", "-imp", "-interr"]);
+    assert_eq!(q_res[0].source, Source::Literal);
+    assert_eq!(unsaid(&q_res[0]), [2]);
+
+    let p_res = read(&lex_local, &["=see", "-imp", "-sg1", "-past"]);
+    assert_eq!(p_res[0].source, Source::Literal);
+    assert_eq!(unsaid(&p_res[0]), [2, 3]);
+}
+
+#[test]
+fn build_explain_reports_failed_irregular_stem_variant_and_unsupported_derivational_piece() {
+    let mut pieces = word(&["=see"]);
+    pieces[0].infl_type = Some("irregular".to_string());
+    pieces[0].gloss = Some("see.XYZZY".to_string());
+    let tr = translate_with_mode(&verbs(), &[pieces], TranslateMode::Explain);
+    let exp = tr.readings[0].explain.as_ref().expect("explain");
+    assert_eq!(exp.pieces[0].outcome, PieceOutcome::NotSaid);
+    assert_eq!(exp.pieces[0].error_reason, Some(ErrorReason::UnmappedTag));
+
+    use pg_grammar_model::sem_op::{CompiledMsaSemantics, SemOp, SemOpSource, SemPerson, SemRole};
+    let d = entry("bad", &["BAD"], &[]);
+    let mut see = entry("see", &["see"], &[]);
+    see.1.heads = vec![("msee".into(), HeadKind::Verb)];
+    let mut lex = Lexicon::new(vec![d, see]);
+    lex.set_msa_sem_ops(
+        "mbad".into(),
+        CompiledMsaSemantics {
+            alternatives: vec![vec![SemOp::Person {
+                role: SemRole::Erg,
+                value: SemPerson::First,
+            }]],
+            source: SemOpSource::FwCatalogId,
+            ambiguous: false,
+            unmapped_reason: None,
+        },
+    );
+    let dtr = translate_with_mode(&lex, &[word(&["=see", "+bad"])], TranslateMode::Explain);
+    let dexp = dtr.readings[0].explain.as_ref().expect("explain");
+    let aff = dexp.pieces.iter().find(|p| p.piece == 1).expect("affix");
+    assert_eq!(aff.outcome, PieceOutcome::NotSaid);
+    assert_eq!(aff.error_reason, Some(ErrorReason::UnsupportedDerivation));
+}
+
+#[test]
+fn split_shared_reading_preserves_metadata_and_partitions_senses() {
+    let mut lex = lexicon(vec![
+        entry("s1", &["bat"], &[]),
+        entry("s2", &["bat"], &[]),
+        entry("unk", &[], &[]),
+    ]);
+    let a1 = word(&["=s1", "-unk"]);
+    let a2 = word(&["=s2"]);
+    let sig1 = analysis_signature(&lex, &a1);
+    lex.set_wfi_glosses_for_analysis("bat".into(), sig1, vec!["bat-? ".trim().into()]);
+    let tr = translate_word(
+        &lex,
+        "bat",
+        &[a1.clone(), a2.clone()],
+        TranslateMode::Explain,
+        true,
+    );
+    assert_eq!(tr.readings[0].source, Source::WordGloss);
+    assert_eq!(tr.readings[0].analyses, vec![0]);
+    assert_eq!(tr.readings[0].senses, vec!["ss1"]);
+    assert!(!tr.readings[0].uncertain.is_empty());
+    assert!(tr.readings[0].explain.is_some());
+
+    // Direct split of a shared Literal reading with differing per_analysis marks.
+    let mut lex2 = lexicon(vec![entry("x1", &["bat"], &[]), entry("x2", &["bat"], &[])]);
+    let b1 = word(&["=x1"]);
+    let b2 = word(&["=x2"]);
+    let bsig1 = analysis_signature(&lex2, &b1);
+    lex2.set_wfi_glosses_for_analysis("bat".into(), bsig1, vec!["bat".into()]);
+    let tr2 = translate_word(&lex2, "bat", &[b1, b2], TranslateMode::Explain, true);
+    assert_eq!(tr2.readings[0].source, Source::WordGloss);
+    assert_eq!(tr2.readings[0].senses, vec!["sx1"]);
+    assert!(tr2.readings[0].explain.is_some());
+    assert_eq!(tr2.readings[1].source, Source::Entry);
+    assert_eq!(tr2.readings[1].senses, vec!["sx2"]);
+}
+
+#[test]
 fn covers_caps_exponential_tie_search_and_fails_conservatively() {
     let mut entries = vec![entry("s", &["root"], &[]), entry("a", &["aff"], &[])];
     for i in 0..300 {

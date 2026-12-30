@@ -738,6 +738,14 @@ fn record_person_op(
                         );
                         return;
                     }
+                    state.push_conflict(
+                        ConflictKind::AmbiguousRole,
+                        prev_piece,
+                        prev_msa,
+                        Some((piece, msa)),
+                        "multiple unspecified-role persons in the same piece",
+                    );
+                    return;
                 }
                 target.bare_piece = Some((piece, msa.to_string()));
             }
@@ -1455,5 +1463,3 @@ fn apply_segment(
 
     node
 }
-
-pub(crate) use crate::node_builder_legacy::meaning_to_node;

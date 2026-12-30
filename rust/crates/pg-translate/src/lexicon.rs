@@ -1,6 +1,7 @@
 //! The part of a lexicon that word translation reads, with the index from a component to its complex forms.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use pg_grammar_model::catalog::{CatalogEntry, CatalogLexicon, CatalogMsa, CatalogPos};
 use pg_grammar_model::sem_op::CompiledMsaSemantics;
@@ -9,6 +10,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::meaning_node::{MsaPosTransition, PosCat};
 use crate::sorted::insert_new;
 use crate::word_forms::{Exceptions, HeadKind};
+use crate::{Kind, Piece};
 
 /// Why a grammar cannot be translated from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +70,7 @@ pub struct IndexSize {
 }
 
 /// Normalizes a `CatalogPos` into `PosCat`, preferring `catalog_source_id` then English name/abbr.
-fn pos_cat_of(pos: &CatalogPos) -> PosCat {
+pub(crate) fn pos_cat_of(pos: &CatalogPos) -> PosCat {
     if let Some(cat) = pos.catalog_source_id.as_deref() {
         match cat {
             "ProperNoun" => return PosCat::ProperNoun,
@@ -80,12 +82,22 @@ fn pos_cat_of(pos: &CatalogPos) -> PosCat {
             _ => {}
         }
     }
-    if crate::names::is_proper_noun_pos(pos) {
-        return PosCat::ProperNoun;
-    }
     let en = |map: &BTreeMap<String, String>| english(map).trim().to_ascii_lowercase();
     let name = en(&pos.name);
     let abbr = en(&pos.abbr);
+    if pos.name.iter().any(|(ws, value)| {
+        is_english(ws) && {
+            let lowered = value.trim().to_ascii_lowercase();
+            lowered.ends_with("proper noun") || lowered == "prop" || lowered == "proper"
+        }
+    }) || pos.abbr.iter().any(|(ws, value)| {
+        is_english(ws) && {
+            let lowered = value.trim().to_ascii_lowercase();
+            matches!(lowered.as_str(), "nprop" | "prop" | "pn")
+        }
+    }) {
+        return PosCat::ProperNoun;
+    }
     match name.rsplit(' ').next() {
         Some("verb") => return PosCat::Verb,
         Some("noun") => return PosCat::Noun,
@@ -180,7 +192,8 @@ pub struct Lexicon {
     msa_sem_ops: BTreeMap<String, CompiledMsaSemantics>,
     msa_pos_cats: BTreeMap<String, PosCat>,
     msa_pos_transitions: BTreeMap<String, MsaPosTransition>,
-    wfi_glosses: BTreeMap<String, Vec<String>>,
+    /// Keyed by `(surface_nfc, analysis_signature)`; `None` holds legacy surface-only fallback entries.
+    wfi_glosses: BTreeMap<(String, Option<String>), Vec<String>>,
     exceptions: Exceptions,
 }
 
@@ -219,10 +232,10 @@ impl Lexicon {
         for entry in catalog.entries.values() {
             lexicon.populate_pos_metadata(&catalog.parts_of_speech, &entry.msas, representative);
         }
-        let mut wfi_glosses: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut wfi_glosses: BTreeMap<(String, Option<String>), Vec<String>> = BTreeMap::new();
         for (word, glosses) in &catalog.wfi_glosses {
             let key: String = word.nfc().collect();
-            let bucket = wfi_glosses.entry(key).or_default();
+            let bucket = wfi_glosses.entry((key, None)).or_default();
             for gloss in glosses {
                 if !bucket.contains(gloss) {
                     bucket.push(gloss.clone());
@@ -301,20 +314,36 @@ impl Lexicon {
         &self.exceptions
     }
 
-    /// Human-approved `WfiGloss` alternatives for a surface wordform (NFC-normalized lookup), in deterministic order.
+    /// Human-approved surface-only fallback `WfiGloss` alternatives (NFC-normalized lookup), in deterministic order.
     pub fn wfi_glosses(&self, word: &str) -> &[String] {
-        if let Some(glosses) = self.wfi_glosses.get(word) {
-            return glosses.as_slice();
-        }
-        let nfc: String = word.nfc().collect();
-        self.wfi_glosses.get(&nfc).map_or(&[], Vec::as_slice)
+        let key = (word.nfc().collect(), None);
+        self.wfi_glosses.get(&key).map_or(&[], Vec::as_slice)
     }
 
-    /// Inserts human-approved `WfiGloss` entries for unit tests that build a `Lexicon` without a catalog.
+    /// Human-approved `WfiGloss` alternatives bound to one `(surface_nfc, analysis_signature)` pair.
+    pub fn wfi_glosses_for_analysis(&self, word: &str, analysis_signature: &str) -> &[String] {
+        let key = (word.nfc().collect(), Some(analysis_signature.to_string()));
+        self.wfi_glosses.get(&key).map_or(&[], Vec::as_slice)
+    }
+
+    /// Inserts surface-only fallback `WfiGloss` entries for unit tests that build a `Lexicon` without a catalog.
     #[cfg(test)]
     pub(crate) fn set_wfi_glosses(&mut self, word: String, glosses: Vec<String>) {
         let key: String = word.nfc().collect();
-        self.wfi_glosses.insert(key, glosses);
+        self.wfi_glosses.insert((key, None), glosses);
+    }
+
+    /// Inserts per-analysis `WfiGloss` entries for unit tests verifying homograph isolation.
+    #[cfg(test)]
+    pub(crate) fn set_wfi_glosses_for_analysis(
+        &mut self,
+        word: String,
+        analysis_signature: String,
+        glosses: Vec<String>,
+    ) {
+        let key: String = word.nfc().collect();
+        self.wfi_glosses
+            .insert((key, Some(analysis_signature)), glosses);
     }
 
     /// The kind of head word `entry` is under `msa`.
@@ -450,4 +479,39 @@ impl Lexicon {
                 + listed * std::mem::size_of::<usize>(),
         }
     }
+}
+
+/// Canonical, collision-free signature of one analysis's written-order morpheme sequence.
+pub fn analysis_signature(lexicon: &Lexicon, pieces: &[Piece]) -> String {
+    let mut ordered: Vec<&Piece> = pieces.iter().collect();
+    ordered.sort_by_key(|p| p.place);
+    let mut out = String::new();
+    for piece in ordered {
+        let kind = match piece.kind {
+            Kind::Stem => "s",
+            Kind::Derivational => "d",
+            Kind::Inflectional => "i",
+            Kind::Unclassified => "u",
+        };
+        let nfc_root: Option<String> = piece.root.as_deref().map(|r| r.nfc().collect());
+        let (owner_tag, owner_val) = match nfc_root.as_deref() {
+            Some(root) => ("r", root),
+            None => ("e", lexicon.entry_of(&piece.entry, &piece.msa)),
+        };
+        let (infl_present, infl_val) = match piece.infl_type.as_deref() {
+            Some(infl) => (1u8, infl),
+            None => (0u8, ""),
+        };
+        let _ = write!(
+            out,
+            "{kind}:{owner_tag}{}:{}:{}:{}:{infl_present}:{}:{}|",
+            owner_val.len(),
+            owner_val,
+            piece.msa.len(),
+            piece.msa,
+            infl_val.len(),
+            infl_val,
+        );
+    }
+    out
 }

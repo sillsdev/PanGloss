@@ -1,6 +1,6 @@
 //! Single-affix derivational realization rules (`#1869`).
 
-use pg_grammar_model::sem_op::{SemGender, SemNumber, SemPerson, SemTense};
+use pg_grammar_model::sem_op::{SemNumber, SemPerson, SemTense};
 
 use crate::gloss;
 use crate::meaning_node::{
@@ -8,6 +8,7 @@ use crate::meaning_node::{
     NomHead, NominalNode, PosCat, Predicate, RealizationTier, RealizeResult, UnconsumedOp, WrapOp,
 };
 use crate::names;
+use crate::realize_helpers::{be_form, is_plural_num, pronoun, PronCase};
 use crate::word_forms::{inflect, Exceptions, Form, HeadKind};
 
 /// Maximum stacked category-changing derivational depth supported in Slice 4.
@@ -419,31 +420,17 @@ fn passive_aux(clause: Option<&ClauseNode>) -> &'static str {
     let Some(c) = clause else {
         return "be";
     };
+    let actor = match &c.args.actor {
+        Some(ArgSlot::Pron(p)) => Some(p),
+        _ => None,
+    };
     if is_past_tense(Some(c)) {
-        return if is_plural_actor(Some(c)) {
-            "were"
-        } else {
-            "was"
-        };
+        return be_form(Some(Form::Past), actor);
     }
-    match &c.args.actor {
-        Some(ArgSlot::Pron(p)) => match p.person {
-            Some(SemPerson::First)
-                if matches!(p.number, Some(SemNumber::Plural | SemNumber::Dual)) =>
-            {
-                "are"
-            }
-            Some(SemPerson::First) => "am",
-            Some(SemPerson::Second) => "are",
-            Some(SemPerson::Third)
-                if matches!(p.number, Some(SemNumber::Plural | SemNumber::Dual)) =>
-            {
-                "are"
-            }
-            Some(SemPerson::Third | SemPerson::Impersonal) => "is",
-            _ => "be",
-        },
-        _ => "be",
+    match actor.and_then(|p| p.person) {
+        Some(SemPerson::Impersonal) => "is",
+        Some(_) => be_form(None, actor),
+        None => "be",
     }
 }
 
@@ -451,42 +438,32 @@ fn reflexive_pronoun(clause: Option<&ClauseNode>) -> &'static str {
     let Some(ArgSlot::Pron(spec)) = clause.and_then(|c| c.args.actor.as_ref()) else {
         return "oneself";
     };
-    let plural = matches!(spec.number, Some(SemNumber::Plural | SemNumber::Dual));
-    match spec.person {
-        Some(SemPerson::First) if plural => "ourselves",
-        Some(SemPerson::First) => "myself",
-        Some(SemPerson::Second) if plural => "yourselves",
-        Some(SemPerson::Second) => "yourself",
-        Some(SemPerson::Third) if plural => "themselves",
-        Some(SemPerson::Third) => match spec.gender {
-            Some(SemGender::Masculine) => "himself",
-            Some(SemGender::Feminine) => "herself",
-            Some(SemGender::Neuter | SemGender::Inanimate) => "itself",
-            _ => "oneself",
-        },
-        _ => "oneself",
+    let ungendered_third_sg = spec.person == Some(SemPerson::Third)
+        && !is_plural_num(spec.number)
+        && !matches!(
+            spec.gender,
+            Some(
+                pg_grammar_model::sem_op::SemGender::Masculine
+                    | pg_grammar_model::sem_op::SemGender::Feminine
+                    | pg_grammar_model::sem_op::SemGender::Neuter
+                    | pg_grammar_model::sem_op::SemGender::Inanimate
+            )
+        );
+    if spec.person.is_none() || ungendered_third_sg {
+        return "oneself";
     }
+    pronoun(spec, PronCase::Reflexive)
 }
 
 fn object_pronoun(slot: &ArgSlot) -> Option<&'static str> {
     let ArgSlot::Pron(spec) = slot else {
         return None;
     };
-    let plural = matches!(spec.number, Some(SemNumber::Plural | SemNumber::Dual));
-    Some(match spec.person? {
-        SemPerson::First if plural => "us",
-        SemPerson::First => "me",
-        SemPerson::Second => "you",
-        SemPerson::Third if plural => "them",
-        SemPerson::Third => match spec.gender {
-            Some(SemGender::Masculine) => "him",
-            Some(SemGender::Feminine) => "her",
-            Some(SemGender::Neuter | SemGender::Inanimate) => "it",
-            _ => "him/her",
-        },
-        SemPerson::Impersonal => "someone",
-        SemPerson::ThirdProx | SemPerson::ThirdObv => return None,
-    })
+    match spec.person? {
+        SemPerson::Impersonal => Some("someone"),
+        SemPerson::ThirdProx | SemPerson::ThirdObv => None,
+        _ => Some(pronoun(spec, PronCase::Object)),
+    }
 }
 
 fn result_direct(text: String) -> RealizeResult {
@@ -532,6 +509,8 @@ fn result_fallback(
 
 #[cfg(test)]
 mod tests {
+    use pg_grammar_model::sem_op::SemGender;
+
     use super::*;
     use crate::meaning_node::{Arguments, ModHead, ModifierNode, PersonSpec, Pivot, TamPol};
 
@@ -672,6 +651,18 @@ mod tests {
         assert_eq!(
             realize_derivation(DerivationOp::Refl, &c_no_pat, "glon", PosCat::Verb, &l, &ex).text,
             "glon oneself"
+        );
+        let mut r_anim = verb_node("e3");
+        if let MeaningNode::Clause(c) = &mut r_anim {
+            c.args.actor = Some(pron(
+                SemPerson::Third,
+                Some(SemNumber::Singular),
+                Some(SemGender::Animate),
+            ));
+        }
+        assert_eq!(
+            realize_derivation(DerivationOp::Refl, &r_anim, "glon", PosCat::Verb, &l, &ex).text,
+            "glons oneself"
         );
 
         // Pass

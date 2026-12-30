@@ -1,35 +1,23 @@
 //! Proper-noun detection, gloss cleaning, realization, and fallback reading (`#1879`).
 
+#[cfg(test)]
 use pg_grammar_model::catalog::CatalogPos;
-use pg_grammar_model::sem_op::{SemCase, SemGender, SemNumber, SemPerson};
+use pg_grammar_model::sem_op::{SemCase, SemNumber, SemPerson};
 
-use crate::lexicon::is_english;
+#[cfg(test)]
+use crate::meaning_node::PosCat;
 use crate::meaning_node::{
     AnnotationNote, ArgSlot, ConcordNote, NominalNode, PersonSpec, RealizationTier, RealizeResult,
     UnconsumedOp,
 };
 use crate::readings::{Reading, Source};
+use crate::realize_helpers::{pronoun, PronCase};
 use crate::word_forms::Exceptions;
 
 /// Returns true when `pos` identifies a proper noun via `CatalogSourceId` or English name/abbr.
+#[cfg(test)]
 pub(crate) fn is_proper_noun_pos(pos: &CatalogPos) -> bool {
-    if pos.catalog_source_id.as_deref() == Some("ProperNoun") {
-        return true;
-    }
-    if pos.name.iter().any(|(ws, value)| {
-        is_english(ws) && {
-            let lowered = value.trim().to_ascii_lowercase();
-            lowered.ends_with("proper noun") || lowered == "prop" || lowered == "proper"
-        }
-    }) {
-        return true;
-    }
-    pos.abbr.iter().any(|(ws, value)| {
-        is_english(ws) && {
-            let lowered = value.trim().to_ascii_lowercase();
-            matches!(lowered.as_str(), "nprop" | "prop" | "pn")
-        }
-    })
+    crate::lexicon::pos_cat_of(pos) == PosCat::ProperNoun
 }
 
 /// Strips parenthetical/bracketed remarks and alternate glosses while keeping capitalization.
@@ -289,21 +277,10 @@ fn bump_tier(current: &mut RealizationTier, next: RealizationTier) {
 }
 
 fn possessive_determiner(spec: &PersonSpec) -> Option<&'static str> {
-    let plural = matches!(spec.number, Some(SemNumber::Plural | SemNumber::Dual));
-    Some(match spec.person? {
-        SemPerson::First if plural => "our",
-        SemPerson::First => "my",
-        SemPerson::Second => "your",
-        SemPerson::Third if plural => "their",
-        SemPerson::Third => match spec.gender {
-            Some(SemGender::Masculine) => "his",
-            Some(SemGender::Feminine) => "her",
-            Some(SemGender::Neuter | SemGender::Inanimate) => "its",
-            _ => "his/her",
-        },
-        SemPerson::Impersonal => "one's",
-        SemPerson::ThirdProx | SemPerson::ThirdObv => return None,
-    })
+    if matches!(spec.person?, SemPerson::ThirdProx | SemPerson::ThirdObv) {
+        return None;
+    }
+    Some(pronoun(spec, PronCase::Possessor))
 }
 
 #[cfg(test)]

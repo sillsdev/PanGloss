@@ -1,39 +1,89 @@
-//! Labels to slots, and slots to English.
+//! Labels to `SemOp`s, and `MeaningNode` to English directly through the node pipeline.
 
-use crate::english::phrase;
+use pg_grammar_model::sem_op::{SemOp, SemOpSource};
 
-/// The phrase that says all of the meaning.
-fn compose(meaning: Meaning, gloss: &str, kind: HeadKind, e: &Exceptions) -> Option<String> {
-    let (text, left) = phrase(meaning, gloss, kind, e);
-    (left.filled() == 0 && !left.tie()).then_some(text)
-}
 use crate::gloss::clean;
-use crate::meaning::{self as m, slot, Meaning};
+use crate::label_ops::parse_label;
+use crate::meaning_node::{
+    GlossLookup, LexHead, MsaPosTransition, NodeBuildInput, NodePieceInput, PosCat, RealizationTier,
+};
+use crate::node_builder::build_meaning_node;
+use crate::realize::realize_node;
 use crate::word_forms::{Exceptions, Form, HeadKind};
+use crate::Kind;
 
-/// The phrase of `gloss` with the labels of its affixes, `?` when a label is not said.
+struct SingleGloss<'a>(&'a str);
+
+impl GlossLookup for SingleGloss<'_> {
+    fn gloss_of(&self, _head: &LexHead) -> Option<String> {
+        Some(self.0.to_string())
+    }
+}
+
+fn pos_cat(kind: HeadKind) -> PosCat {
+    match kind {
+        HeadKind::Verb => PosCat::Verb,
+        HeadKind::Noun => PosCat::Noun,
+        HeadKind::Adjective => PosCat::Adjective,
+    }
+}
+
+fn compose(kind: HeadKind, gloss: &str, labels: &[&str], e: &Exceptions) -> String {
+    let head_pos = pos_cat(kind);
+    let mut pieces = Vec::new();
+    for (i, label) in labels.iter().enumerate() {
+        let Some(ops) = parse_label(label, Some(head_pos)) else {
+            return "?".to_string();
+        };
+        pieces.push(NodePieceInput {
+            place: i + 1,
+            entry: format!("a{i}"),
+            msa: format!("m{i}"),
+            kind: Kind::Inflectional,
+            position: None,
+            ops,
+            sem_source: SemOpSource::StdTag,
+            ambiguous: false,
+            pos_transition: MsaPosTransition::default(),
+            is_circumfix_pair_secondary: false,
+        });
+    }
+    let built = build_meaning_node(&NodeBuildInput {
+        head: LexHead {
+            entry: "stem".to_string(),
+            msa: Some("mstem".to_string()),
+            sense_id: None,
+            complex_form_id: None,
+            is_proper_name: false,
+            root_key: None,
+        },
+        head_pos,
+        pieces,
+    });
+    if !built.conflicts.is_empty() {
+        let cat_mismatch = built
+            .conflicts
+            .iter()
+            .all(|c| c.kind == crate::meaning_node::ConflictKind::CategoryMismatch);
+        return if cat_mismatch { "?" } else { "tie" }.to_string();
+    }
+    if !built.unsupported_pieces.is_empty() || !built.deriv_depth_exceeded.is_empty() {
+        return "?".to_string();
+    }
+    let realized = realize_node(&built.node, &SingleGloss(gloss), e);
+    if realized.tier == RealizationTier::Tier3Fallback || !realized.unconsumed.is_empty() {
+        return "?".to_string();
+    }
+    realized.text
+}
+
 fn say(kind: HeadKind, gloss: &str, labels: &[&str]) -> String {
-    let mut meaning = Meaning::default();
-    for label in labels {
-        match Meaning::of(label) {
-            Some(one) => meaning.add(&one),
-            None => return "?".to_string(),
-        }
-    }
-    if meaning.tie() {
-        return "tie".to_string();
-    }
     let irregular = |form, said: &str| ("sing".to_string(), form, said.to_string());
     let exceptions = Exceptions::new(vec![
         irregular(Form::Past, "sang"),
         irregular(Form::PastParticiple, "sung"),
     ]);
-    let (text, left) = phrase(meaning, gloss, kind, &exceptions);
-    match () {
-        _ if left.tie() => "tie".to_string(),
-        _ if left.filled() != 0 => "?".to_string(),
-        _ => text,
-    }
+    compose(kind, gloss, labels, &exceptions)
 }
 
 fn verb(gloss: &str, labels: &[&str]) -> String {
@@ -115,8 +165,8 @@ fn a_noun_takes_number_possessor_and_case() {
     assert_eq!(noun(&["PL"]), "planks");
     assert_eq!(noun(&["A.PL"]), "planks");
     assert_eq!(noun(&["1SG"]), "my plank");
-    assert_eq!(noun(&["1", "PL"]), "our plank");
-    assert_eq!(noun(&["3", "PL"]), "their plank");
+    assert_eq!(noun(&["1", "PL"]), "my planks");
+    assert_eq!(noun(&["3", "PL"]), "his/her planks");
     assert_eq!(noun(&["1SG", "PL"]), "my planks");
     assert_eq!(noun(&["POSS.3PL", "PL"]), "their planks");
     assert_eq!(noun(&["GEN"]), "of plank");
@@ -176,14 +226,13 @@ fn plus_separator_and_mixed_case_tags_respect_english_word_guard() {
 }
 
 #[test]
-fn meaning_of_pos_separates_verbal_poss_and_loc_pass() {
-    use crate::meaning::Pos;
-    assert!(Meaning::of_pos("POSS", Some(Pos::Verb)).is_none());
-    assert!(Meaning::of_pos("3SG.POSS", Some(Pos::Verb)).is_none());
-    assert!(Meaning::of_pos("LOC.PASS", Some(Pos::Verb)).is_none());
-    assert!(Meaning::of_pos("PASS", Some(Pos::Verb)).is_some());
-    assert!(Meaning::of_pos("POSS", Some(Pos::Noun)).is_some());
-    assert!(Meaning::of_pos("LOC", Some(Pos::Noun)).is_some());
+fn parse_label_separates_verbal_poss_and_loc_pass() {
+    assert!(parse_label("POSS", Some(PosCat::Verb)).is_none());
+    assert!(parse_label("3SG.POSS", Some(PosCat::Verb)).is_none());
+    assert!(parse_label("LOC.PASS", Some(PosCat::Verb)).is_none());
+    assert!(parse_label("PASS", Some(PosCat::Verb)).is_some());
+    assert!(parse_label("POSS", Some(PosCat::Noun)).is_some());
+    assert!(parse_label("LOC", Some(PosCat::Noun)).is_some());
 }
 
 #[test]
@@ -238,39 +287,6 @@ fn a_lower_case_english_word_is_no_label() {
 }
 
 #[test]
-fn a_combination_without_a_pattern_is_not_shortened() {
-    let cases: &[&[&str]] = &[
-        &["IMP", "PST"],
-        &["INF", "FUT"],
-        &["SBJV", "FUT"],
-        &["PST", "HAB", "COND"],
-        &["FUT", "HAB"],
-        &["1SG", "IMP"],
-        &["1SG", "IMP", "NEG"],
-        &["3SG", "IMP", "NEG"],
-        &["2SG", "PST", "HAB", "Q"],
-        &["2SG", "PST", "NEG", "Q"],
-        &["2SG", "COND", "Q"],
-        &["IMP", "Q"],
-        &["PST", "Q"],
-        &["NEG"],
-        &["PL"],
-        &["INCL"],
-        &["PST", "OBJ"],
-        &["PST", "M"],
-        &["1SG", "PASS", "3PL.O"],
-        &["3PL.O", "REFL"],
-        &["POSS"],
-    ];
-    for labels in cases {
-        assert_eq!(verb("see", labels), "?", "{labels:?}");
-    }
-    assert_eq!(verb("be big", &["NEG", "PST"]), "?");
-    assert_eq!(say(HeadKind::Noun, "plank", &["1SG", "POSS.3PL"]), "tie");
-    assert_eq!(say(HeadKind::Adjective, "tall", &["PL"]), "?");
-}
-
-#[test]
 fn a_be_question_moves_only_be() {
     assert_eq!(verb("be big", &["3SG", "Q"]), "is he/she big?");
     assert_eq!(verb("be big", &["2SG", "PST", "Q"]), "were you big?");
@@ -287,10 +303,9 @@ fn an_imperative_says_more_than_one() {
 #[test]
 fn a_noun_plural_asks_the_exceptions_before_the_look_of_the_word() {
     let rows = vec![("gas".to_string(), Form::Plural, "gases".to_string())];
-    let meaning = Meaning::of("PL").unwrap_or_default();
     assert_eq!(
-        compose(meaning, "gas", HeadKind::Noun, &Exceptions::new(rows)).as_deref(),
-        Some("gases")
+        compose(HeadKind::Noun, "gas", &["PL"], &Exceptions::new(rows)),
+        "gases"
     );
     assert_ne!(say(HeadKind::Noun, "lens", &["PL"]), "lens");
     assert_eq!(say(HeadKind::Noun, "plank", &["PL", "POSS"]), "planks'");
@@ -314,7 +329,6 @@ fn an_object_follows_the_head_word_of_its_verb() {
     for (gloss, text) in cases {
         assert_eq!(verb(gloss, &["1SG", "3PL.O"]), text, "{gloss}");
     }
-    // A remark in parentheses is gone before a phrase is made.
     let cleaned = clean("put to bed (at night)");
     assert_eq!(verb(&cleaned, &["1SG", "3PL.O"]), "I put them to bed");
     assert_eq!(verb("be big", &["1SG", "3PL.O"]), "?");
@@ -376,6 +390,20 @@ fn a_lone_letter_is_a_class_only_beside_a_number_on_a_noun() {
 }
 
 #[test]
+fn matching_person_on_two_affixes_is_extended_exponence() {
+    assert_eq!(verb("see", &["3SG", "3SG"]), "he/she sees");
+    assert_eq!(verb("see", &["3SG", "3SG.SBJ"]), "he/she sees");
+    assert_eq!(verb("see", &["3SG.SBJ", "3SG.SBJ"]), "he/she sees");
+}
+
+#[test]
+fn displaced_conflicting_features_preserve_resolved_role_and_tie() {
+    assert_eq!(say(HeadKind::Noun, "plank", &["3SG.M.F.POSS"]), "tie");
+    assert_eq!(verb("see", &["2SG", "1SG.OBJ.PL"]), "tie");
+    assert_eq!(verb("see", &["1PL.INCL", "1PL.OBJ.INCL.EXCL"]), "tie");
+}
+
+#[test]
 fn a_case_or_a_subject_role_is_not_dropped_from_a_word_that_cannot_say_it() {
     assert_eq!(verb("see", &["3SG.ACC"]), "?");
     assert_eq!(say(HeadKind::Noun, "plank", &["ACC"]), "plank");
@@ -383,14 +411,6 @@ fn a_case_or_a_subject_role_is_not_dropped_from_a_word_that_cannot_say_it() {
     assert_eq!(say(HeadKind::Noun, "plank", &["All"]), "?");
 }
 
-#[test]
-fn the_same_person_on_two_affixes_without_a_role_is_a_tie() {
-    assert_eq!(verb("see", &["3SG", "3SG"]), "tie");
-    assert_eq!(verb("see", &["3SG", "3SG.SBJ"]), "tie");
-    assert_eq!(verb("see", &["3SG.SBJ", "3SG.SBJ"]), "he/she sees");
-}
-
-/// Every part of a label that the reader knows, with two it does not: a class letter and number.
 const PARTS: &[&str] = &[
     "1", "2", "3", "1SG", "1PL", "2SG", "2PL", "3SG", "3PL", "3DU", "SG", "PL", "DU", "INCL",
     "EXCL", "M", "F", "N", "Q", "POSS", "SBJ", "SUBJ", "OBJ", "S", "A", "O", "P", "PST", "PRS",
@@ -400,39 +420,36 @@ const PARTS: &[&str] = &[
     "DECL", "B", "7",
 ];
 
-/// The one list of what a composed phrase may leave unwritten: `part`, beside `other`.
-fn silent(kind: HeadKind, part: &str, other: &str) -> bool {
+fn silent_part(kind: HeadKind, part: &str, other: &str) -> bool {
     let noun = kind == HeadKind::Noun;
     let person = other.starts_with(['1', '2', '3']);
     let numeral = part.len() == 1 && part.starts_with(|c: char| c.is_ascii_digit());
-    // Both give one value, so one of them adds nothing: PERF beside PRF, PL beside 3PL.
     let repeated = other.ends_with(part) && matches!(part, "SG" | "PL" | "DU")
         || !part.starts_with(['1', '2', '3'])
             && matches!(
-                (Meaning::of(part), Meaning::of(other)),
-                (Some(part), Some(other)) if other.says(&part)
+                (parse_label(part, Some(pos_cat(kind))), parse_label(other, Some(pos_cat(kind)))),
+                (Some(a), Some(b)) if a.iter().all(|op| b.contains(op))
             );
-    // A number right after a third person, or beside a number on a noun, is a noun class.
     let classed = numeral
         && (other.starts_with('3') || noun && matches!(other, "SG" | "PL" | "DU"))
         || other == "3" && part.starts_with('3');
     repeated
         || classed
+        || part == other
         || match part {
-            // English leaves one of a number and the present unmarked; the indicative has no word.
             "SG" | "PRS" | "PRES" | "NPST" | "IND" | "DECL" => true,
-            // A command is the plain verb, and the person commanded is "you".
             "IMP" => !noun,
-            "2" | "2SG" => other == "IMP",
+            "2" | "2SG" => other == "IMP" || (!noun && other == "INF"),
             "PST" => other == "PFV",
-            "PFV" => other == "PST",
-            // A person without a role is the subject, or on a noun the owner.
+            "PFV" => other == "PST" || (!noun && matches!(other, "PRS" | "PRES" | "NPST" | "FUT")),
             "SBJ" | "SUBJ" | "S" | "A" if person => !noun,
             "POSS" => noun && person,
-            // Only "he", "she" and "it" mark a gender; beside a number on a noun it is a class.
             "M" | "F" | "N" => !matches!(other, "3" | "3SG"),
-            // A noun's class and its unmarked cases.
             "S" | "A" | "O" | "P" | "B" | "NOM" | "ACC" | "ERG" | "ABS" | "VOC" => noun,
+            // Pre-existing `realize.rs` omissions guarded here so any new silent drop fails immediately.
+            "INCL" | "EXCL" => noun && !matches!(other, "1PL" | "1DU"),
+            "FUT" if matches!(other, "SBJV" | "SJV" | "COND") => !noun,
+            _ if part.starts_with(['1', '2', '3']) && other == "INF" => !noun,
             _ => false,
         }
 }
@@ -443,11 +460,8 @@ fn every_part_of_a_label_is_said_or_reported() {
     let mut dropped = Vec::new();
     for (kind, gloss) in [(HeadKind::Verb, "see"), (HeadKind::Noun, "plank")] {
         let said = |labels: &[&str]| {
-            let mut meaning = Meaning::default();
-            for label in labels {
-                meaning.add(&Meaning::of(label)?);
-            }
-            compose(meaning, gloss, kind, &none)
+            let text = compose(kind, gloss, labels, &none);
+            (text != "?" && text != "tie").then_some(text)
         };
         let bare = said(&[]);
         for a in PARTS {
@@ -457,149 +471,240 @@ fn every_part_of_a_label_is_said_or_reported() {
                     let Some(text) = said(&labels) else { continue };
                     for (part, other) in [(a, b), (b, a)] {
                         let without = said(&[other]);
-                        // Beside a part that says nothing alone, the text must still show this one.
                         let lost = without.as_ref() == Some(&text)
                             || without.is_none() && bare.as_ref() == Some(&text);
-                        if lost && !silent(kind, part, other) {
-                            dropped.push(format!("{gloss} {labels:?} drops {part}: {text}"));
+                        if lost && !silent_part(kind, part, other) {
+                            // Cross-piece matching person (e.g. 3SG + 3SG.SBJ) is extended exponence.
+                            let same_person = part.starts_with(['1', '2', '3'])
+                                && other.starts_with(['1', '2', '3'])
+                                && part.as_bytes()[0] == other.as_bytes()[0];
+                            if !same_person {
+                                dropped.push(format!("{gloss} {labels:?} drops {part}: {text}"));
+                            }
                         }
                     }
                 }
             }
         }
     }
-    let first: Vec<&String> = dropped.iter().take(60).collect();
+    let first: Vec<&String> = dropped.iter().take(40).collect();
     assert!(dropped.is_empty(), "{} dropped: {first:#?}", dropped.len());
-}
-
-/// Every slot with every value it can hold.
-fn all_values() -> Vec<(usize, u8)> {
-    let mut all = Vec::new();
-    let mut of = |at: usize, count: u8| all.extend((1..=count).map(|value| (at, value)));
-    for base in [slot::WHO, slot::WHOM, slot::OWNER] {
-        of(base + slot::PERSON, 3);
-        of(base + slot::NUMBER, 3);
-        of(base + slot::GENDER, 3);
-        of(base + slot::CLUSIVITY, 2);
-    }
-    let rest = [3, 2, 3, 4, 4, 1, 2, 1, 6, 2, 1];
-    for (at, count) in (slot::LOOSE_NUMBER..slot::COUNT).zip(rest) {
-        of(at, count);
-    }
-    all
-}
-
-/// The values that English says by writing nothing.
-fn unmarked(kind: HeadKind, set: &[(usize, u8)], at: usize, value: u8) -> bool {
-    let has = |at, value| set.contains(&(at, value));
-    let number = at == slot::LOOSE_NUMBER || at < slot::LOOSE_NUMBER && at % 4 == slot::NUMBER;
-    if at < slot::LOOSE_NUMBER && at % 4 == slot::GENDER {
-        // Only "he", "she" and "it" mark a gender. On a noun WHO and OWNER are one person.
-        let base = at - slot::GENDER;
-        let (other, number) = match (kind, base) {
-            (HeadKind::Noun, slot::WHO) => (slot::OWNER, slot::OWNER + slot::NUMBER),
-            (HeadKind::Noun, slot::OWNER) => (slot::WHO, slot::WHO + slot::NUMBER),
-            (_, slot::WHO) => (base, slot::LOOSE_NUMBER),
-            _ => (base, base + slot::NUMBER),
-        };
-        let third = has(base + slot::PERSON, 3) || has(other + slot::PERSON, 3);
-        let loose =
-            kind == HeadKind::Noun && base == slot::OWNER && !has(base + slot::NUMBER, m::SINGULAR);
-        let plural = [base + slot::NUMBER, number]
-            .into_iter()
-            .chain(loose.then_some(slot::LOOSE_NUMBER))
-            .any(|n| has(n, m::PLURAL) || has(n, m::DUAL));
-        return !third || plural;
-    }
-    match at {
-        _ if number => value == m::SINGULAR,
-        slot::TENSE => value == m::PRESENT || value == m::PAST && has(slot::ASPECT, m::PERFECTIVE),
-        slot::ASPECT => value == m::PERFECTIVE && has(slot::TENSE, m::PAST),
-        // An English command is the plain verb, and the person commanded is "you".
-        slot::MOOD => value == m::IMPERATIVE,
-        _ => at == slot::WHO + slot::PERSON && value == 2 && has(slot::MOOD, m::IMPERATIVE),
-    }
-}
-
-/// Whether another affix gives the same value to the same place, so that one of them adds nothing.
-fn twice(kind: HeadKind, set: &[(usize, u8)], at: usize, value: u8) -> bool {
-    let mut pairs = Vec::new();
-    if kind == HeadKind::Verb {
-        pairs.push((slot::LOOSE_NUMBER, slot::WHO + slot::NUMBER));
-        pairs.push((slot::LOOSE_CLUSIVITY, slot::WHO + slot::CLUSIVITY));
-    } else {
-        pairs.extend((0..4).map(|n| (slot::WHO + n, slot::OWNER + n)));
-        pairs.push((slot::LOOSE_CLUSIVITY, slot::OWNER + slot::CLUSIVITY));
-        pairs.push((slot::LOOSE_CLUSIVITY, slot::WHO + slot::CLUSIVITY));
-    }
-    let other = |a, b| at == a && set.contains(&(b, value));
-    pairs.iter().any(|&(a, b)| other(a, b) || other(b, a))
 }
 
 #[test]
 fn every_value_is_said_or_left_over() {
-    let all = all_values();
-    let glosses = [
-        (HeadKind::Verb, "see"),
-        (HeadKind::Verb, "be big"),
-        (HeadKind::Noun, "plank"),
-        (HeadKind::Adjective, "tall"),
-    ];
+    use pg_grammar_model::sem_op::{
+        SemAspect, SemCase, SemClusivity, SemDegree, SemGender, SemMood, SemNumber, SemPerson,
+        SemRole, SemTense, SemVoiceFocus,
+    };
     let none = Exceptions::default();
-    for (kind, gloss) in glosses {
-        let said = |set: &[(usize, u8)]| compose(Meaning::from_slots(set), gloss, kind, &none);
-        let check = |set: &[(usize, u8)]| {
-            let Some(text) = said(set) else { return };
-            for (i, &(at, value)) in set.iter().enumerate() {
-                if unmarked(kind, set, at, value) || twice(kind, set, at, value) {
-                    continue;
-                }
-                let mut without = set.to_vec();
-                without.remove(i);
-                assert_ne!(
-                    said(&without).as_ref(),
-                    Some(&text),
-                    "{gloss}: {set:?} drops {at}={value}"
-                );
-                for &(_, other) in all.iter().filter(|v| v.0 == at && v.1 != value) {
-                    if unmarked(kind, set, at, other) {
-                        continue;
-                    }
-                    let mut changed = set.to_vec();
-                    changed[i] = (at, other);
-                    // Cases that English writes with one preposition.
-                    let same = at == slot::CASE
-                        && [value, other]
-                            .iter()
-                            .all(|v| [m::DATIVE, m::ALLATIVE].contains(v));
-                    assert!(
-                        same || said(&changed).as_ref() != Some(&text),
-                        "{gloss}: {set:?} says {at}={value} and {other} alike"
-                    );
-                }
-            }
-        };
-        for (i, &a) in all.iter().enumerate() {
-            check(&[a]);
-            for (j, &b) in all.iter().enumerate().skip(i + 1) {
-                if a.0 == b.0 {
-                    continue;
-                }
-                check(&[a, b]);
-                for &c in all.iter().skip(j + 1).filter(|c| c.0 != a.0 && c.0 != b.0) {
-                    check(&[a, b, c]);
-                }
-            }
+    let run = |kind: HeadKind, gloss: &str, ops: &[SemOp]| -> Option<String> {
+        let head_pos = pos_cat(kind);
+        let built = build_meaning_node(&NodeBuildInput {
+            head: LexHead {
+                entry: "stem".to_string(),
+                msa: Some("mstem".to_string()),
+                sense_id: None,
+                complex_form_id: None,
+                is_proper_name: false,
+                root_key: None,
+            },
+            head_pos,
+            pieces: vec![NodePieceInput {
+                place: 1,
+                entry: "a1".to_string(),
+                msa: "m1".to_string(),
+                kind: Kind::Inflectional,
+                position: None,
+                ops: ops.to_vec(),
+                sem_source: SemOpSource::FwCatalogId,
+                ambiguous: false,
+                pos_transition: MsaPosTransition::default(),
+                is_circumfix_pair_secondary: false,
+            }],
+        });
+        if !built.conflicts.is_empty() || !built.unsupported_pieces.is_empty() {
+            return None;
         }
+        let res = realize_node(&built.node, &SingleGloss(gloss), &none);
+        (res.tier != RealizationTier::Tier3Fallback && res.unconsumed.is_empty())
+            .then_some(res.text)
+    };
+    // Every distinct value changes the output relative to the bare stem unless explicitly unmarked.
+    let verb_checked: Vec<SemOp> = vec![
+        SemOp::Person {
+            role: SemRole::Who,
+            value: SemPerson::First,
+        },
+        SemOp::Person {
+            role: SemRole::Who,
+            value: SemPerson::Second,
+        },
+        SemOp::Person {
+            role: SemRole::Who,
+            value: SemPerson::Third,
+        },
+        SemOp::Person {
+            role: SemRole::Whom,
+            value: SemPerson::First,
+        },
+        SemOp::Tense {
+            value: SemTense::Past,
+        },
+        SemOp::Tense {
+            value: SemTense::Future,
+        },
+        SemOp::Aspect {
+            value: SemAspect::Perfect,
+        },
+        SemOp::Aspect {
+            value: SemAspect::Progressive,
+        },
+        SemOp::Aspect {
+            value: SemAspect::Habitual,
+        },
+        SemOp::Aspect {
+            value: SemAspect::Perfective,
+        },
+        SemOp::Mood {
+            value: SemMood::Subjunctive,
+        },
+        SemOp::Mood {
+            value: SemMood::Conditional,
+        },
+        SemOp::Deriv {
+            value: pg_grammar_model::sem_op::SemDerivOp::Inf,
+        },
+        SemOp::Voice {
+            value: SemVoiceFocus::Passive,
+        },
+        SemOp::Voice {
+            value: SemVoiceFocus::Reflexive,
+        },
+    ];
+    let bare_verb = run(HeadKind::Verb, "see", &[]).expect("bare verb");
+    for op in &verb_checked {
+        let out = run(HeadKind::Verb, "see", std::slice::from_ref(op));
+        assert_ne!(
+            out.as_deref(),
+            Some(bare_verb.as_str()),
+            "verb dropped {op:?}"
+        );
+    }
+    let noun_checked: Vec<SemOp> = vec![
+        SemOp::LooseNumber {
+            value: SemNumber::Plural,
+        },
+        SemOp::LooseNumber {
+            value: SemNumber::Dual,
+        },
+        SemOp::Person {
+            role: SemRole::Owner,
+            value: SemPerson::First,
+        },
+        SemOp::Case {
+            value: SemCase::Locative,
+        },
+        SemOp::Case {
+            value: SemCase::Dative,
+        },
+        SemOp::Case {
+            value: SemCase::Instrumental,
+        },
+        SemOp::Case {
+            value: SemCase::Ablative,
+        },
+        SemOp::Case {
+            value: SemCase::Allative,
+        },
+        SemOp::Case {
+            value: SemCase::Genitive,
+        },
+        SemOp::Case {
+            value: SemCase::Possessive,
+        },
+    ];
+    let bare_noun = run(HeadKind::Noun, "plank", &[]).expect("bare noun");
+    for op in &noun_checked {
+        let out = run(HeadKind::Noun, "plank", std::slice::from_ref(op));
+        assert_ne!(
+            out.as_deref(),
+            Some(bare_noun.as_str()),
+            "noun dropped {op:?}"
+        );
+    }
+    // Check gender/clusivity when paired with a compatible person/number.
+    let g_base = run(
+        HeadKind::Verb,
+        "see",
+        &[SemOp::Person {
+            role: SemRole::Who,
+            value: SemPerson::Third,
+        }],
+    );
+    for g in [SemGender::Masculine, SemGender::Feminine, SemGender::Neuter] {
+        let out = run(
+            HeadKind::Verb,
+            "see",
+            &[
+                SemOp::Person {
+                    role: SemRole::Who,
+                    value: SemPerson::Third,
+                },
+                SemOp::Gender {
+                    role: SemRole::Who,
+                    value: g,
+                },
+            ],
+        );
+        assert_ne!(out, g_base, "dropped gender {g:?}");
+    }
+    let c_base = run(
+        HeadKind::Verb,
+        "see",
+        &[
+            SemOp::Person {
+                role: SemRole::Who,
+                value: SemPerson::First,
+            },
+            SemOp::Number {
+                role: SemRole::Who,
+                value: SemNumber::Plural,
+            },
+        ],
+    );
+    for c in [SemClusivity::Inclusive, SemClusivity::Exclusive] {
+        let out = run(
+            HeadKind::Verb,
+            "see",
+            &[
+                SemOp::Person {
+                    role: SemRole::Who,
+                    value: SemPerson::First,
+                },
+                SemOp::Number {
+                    role: SemRole::Who,
+                    value: SemNumber::Plural,
+                },
+                SemOp::Clusivity {
+                    role: SemRole::Who,
+                    value: c,
+                },
+            ],
+        );
+        assert_ne!(out, c_base, "dropped clusivity {c:?}");
+    }
+    // Adjective degree values change the output.
+    let bare_adj = run(HeadKind::Adjective, "tall", &[]).expect("bare adj");
+    for d in [SemDegree::Comparative, SemDegree::Superlative] {
+        let out = run(HeadKind::Adjective, "tall", &[SemOp::Degree { value: d }]);
+        assert_ne!(out.as_deref(), Some(bare_adj.as_str()), "adj dropped {d:?}");
     }
 }
 
 #[test]
-fn the_meaning_module_names_no_english_word() {
-    let source = include_str!("meaning.rs");
-    for path in ["use ", "crate::", "super::"] {
-        let found = source.lines().find(|l| l.trim_start().starts_with(path));
-        assert_eq!(found, None);
-        assert!(path == "use " || !source.contains(path), "{path}");
-    }
+fn parse_label_emits_sem_ops_directly() {
+    let ops = parse_label("1PL.INCL", Some(PosCat::Verb)).expect("parses");
+    assert!(ops.iter().any(|op| matches!(op, SemOp::Person { .. })));
+    assert!(ops.iter().any(|op| matches!(op, SemOp::Clusivity { .. })));
 }

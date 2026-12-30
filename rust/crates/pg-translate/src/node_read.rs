@@ -1,9 +1,11 @@
-//! End-to-end `MeaningNode` realization path used by `readings::read`.
+//! Single `MeaningNode` realization path used for every translation in `readings::read`.
 
-use pg_grammar_model::sem_op::SemOpSource;
+use pg_grammar_model::sem_op::{SemOpSource, SemWarningCode};
 
+use crate::gloss;
 #[cfg(not(target_family = "wasm"))]
 use crate::ir_export::{ir_piece_from_lexicon, kind_str, IrPiece, IrWay};
+use crate::label_ops::parse_label;
 use crate::lexicon::{Lexicon, Sense};
 use crate::matching::{Cover, Word};
 use crate::meaning_node::{
@@ -11,8 +13,9 @@ use crate::meaning_node::{
 };
 use crate::node_builder::build_meaning_node;
 use crate::readings::{
-    sem_source_str, DropReason, ErrorReason, ExplainPiece, ExplainTie, NotSaid, PieceOutcome,
-    ReadingExplain, Source, TieKind, TranslateMode, Uncertain, Why,
+    added_labels, sem_source_str, senses_of, warning_to_error, DropReason, ErrorReason,
+    ExplainPiece, ExplainTie, NotSaid, PieceOutcome, ReadingExplain, Source, TieKind,
+    TranslateMode, Uncertain, Why,
 };
 use crate::realize::realize_node;
 use crate::sorted::insert_new;
@@ -58,64 +61,14 @@ pub(crate) fn has_node_ops(lexicon: &Lexicon, piece: &Piece) -> bool {
     has_sem || has_shift
 }
 
-/// Returns true when `word` under `cover` should flow through `build_meaning_node` -> `realize_node`.
-pub(crate) fn can_use_node_pipeline(
-    lexicon: &Lexicon,
-    word: &Word,
-    cover: &Cover,
-    head_pos: Option<PosCat>,
-) -> bool {
-    let Some(pos) = head_pos else {
-        return false;
-    };
-    if pos == PosCat::Other {
-        return false;
-    }
-    let repeats: Vec<usize> = word.repeats().collect();
-    let secondaries = word.circumfix_secondaries();
-    let mut saw_affix = false;
-    for (i, piece) in word.pieces.iter().enumerate() {
-        if cover.covered.contains(&i) || repeats.contains(&i) {
-            continue;
-        }
-        if piece.kind == Kind::Stem {
-            if piece.infl_type.is_some() {
-                // Irregular stem variants with added labels stay on `meaning_to_node` -> `realize_node`.
-                return false;
-            }
-            if cover.entry.is_some() {
-                return false;
-            }
-            continue;
-        }
-        if piece.gloss.is_some() {
-            // Runtime-supplied gloss overrides stay on the legacy `Meaning` path.
-            return false;
-        }
-        if secondaries.contains(&i) {
-            saw_affix = true;
-            continue;
-        }
-        match piece.kind {
-            Kind::Inflectional => {
-                if !lexicon.msa_sem_ops(&piece.msa).is_some_and(|s| {
-                    s.source != SemOpSource::Unmapped && !s.alternatives.is_empty()
-                }) {
-                    return false;
-                }
-                saw_affix = true;
-            }
-            Kind::Derivational => {
-                if !has_node_ops(lexicon, piece) {
-                    return false;
-                }
-                saw_affix = true;
-            }
-            Kind::Unclassified => return false,
-            Kind::Stem => unreachable!(),
-        }
-    }
-    pos == PosCat::ProperNoun || saw_affix
+#[derive(Clone)]
+struct PreMissing {
+    place: usize,
+    why: Why,
+    error_reason: ErrorReason,
+    sem_source: Option<SemOpSource>,
+    note: Option<String>,
+    marker: Option<String>,
 }
 
 pub(crate) struct NodeReadOutcome {
@@ -126,6 +79,8 @@ pub(crate) struct NodeReadOutcome {
     pub explain: Option<ReadingExplain>,
     #[cfg(not(target_family = "wasm"))]
     pub ir: Option<IrWay>,
+    /// When set, `readings::read` delegates formatting to the hyphenated literal renderer with these unsaid pieces.
+    pub literal_fallback: Option<Vec<NotSaid>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -136,51 +91,374 @@ pub(crate) fn read_via_node(
     head_entry: &str,
     head_msa: Option<&str>,
     head_sense: &Sense,
-    head_pos: PosCat,
+    head_pos: Option<PosCat>,
     base_doubts: &[Uncertain],
     mode: TranslateMode,
 ) -> Vec<NodeReadOutcome> {
     let repeats: Vec<usize> = word.repeats().collect();
     let secondaries = word.circumfix_secondaries();
     let stem_piece = word.pieces.iter().find(|p| p.kind == Kind::Stem);
+    let effective_pos = head_pos.unwrap_or(PosCat::Other);
+    let known_pos = head_pos.filter(|&p| p != PosCat::Other);
 
     let mut per_piece_choices: Vec<Vec<NodePieceInput>> = Vec::new();
+    let mut pre_missing: Vec<PreMissing> = Vec::new();
     let mut any_ambiguous = false;
-    let mut active_indices: Vec<usize> = Vec::new();
+    let mut saw_non_stem = false;
+    let mut saw_unaffixed_only = true;
+    #[cfg(not(target_family = "wasm"))]
+    let mut n_unmapped_tags = 0usize;
 
     for (i, piece) in word.pieces.iter().enumerate() {
-        if cover.covered.contains(&i) || repeats.contains(&i) || piece.kind == Kind::Stem {
+        if cover.covered.contains(&i) || repeats.contains(&i) {
             continue;
         }
-        active_indices.push(i);
-        let is_secondary = secondaries.contains(&i);
-        let sem = lexicon.msa_sem_ops(&piece.msa);
-        let sem_source = sem.map_or(SemOpSource::Unmapped, |s| s.source);
-        let pos_transition = lexicon.msa_pos_transition(&piece.msa);
-        let ambiguous = sem.is_some_and(|s| s.ambiguous || s.alternatives.len() > 1);
-        if ambiguous {
-            any_ambiguous = true;
+        if piece.kind == Kind::Stem {
+            if piece.infl_type.is_some() {
+                let main_sense = senses_of(lexicon, piece).first().copied();
+                if let Some(labels) = added_labels(piece, main_sense) {
+                    saw_non_stem = true;
+                    saw_unaffixed_only = false;
+                    match known_pos.and_then(|pos| parse_label(labels, Some(pos))) {
+                        Some(ops) => per_piece_choices.push(vec![NodePieceInput {
+                            place: piece.place,
+                            entry: piece.entry.clone(),
+                            msa: piece.msa.clone(),
+                            kind: Kind::Inflectional,
+                            position: piece.position,
+                            ops,
+                            sem_source: SemOpSource::StdTag,
+                            ambiguous: false,
+                            pos_transition: Default::default(),
+                            is_circumfix_pair_secondary: false,
+                        }]),
+                        None => {
+                            let (why, err) = if known_pos.is_none() {
+                                (Why::NotComposed, ErrorReason::UnsupportedDerivation)
+                            } else {
+                                #[cfg(not(target_family = "wasm"))]
+                                {
+                                    n_unmapped_tags += 1;
+                                }
+                                (Why::UnknownLabel, ErrorReason::UnmappedTag)
+                            };
+                            pre_missing.push(PreMissing {
+                                place: piece.place,
+                                why,
+                                error_reason: err,
+                                sem_source: None,
+                                note: Some(labels.to_string()),
+                                marker: Some(labels.to_string()),
+                            });
+                        }
+                    }
+                }
+            } else if cover.entry.is_some() {
+                saw_non_stem = true;
+                saw_unaffixed_only = false;
+                pre_missing.push(PreMissing {
+                    place: piece.place,
+                    why: Why::NotComposed,
+                    error_reason: ErrorReason::UnsupportedDerivation,
+                    sem_source: None,
+                    note: Some("unlinked compound stem".to_string()),
+                    marker: None,
+                });
+            }
+            continue;
         }
-        let alts: Vec<Vec<_>> = match sem {
-            Some(s) if !s.alternatives.is_empty() && !is_secondary => s.alternatives.clone(),
-            _ => vec![Vec::new()],
-        };
-        let choices = alts
-            .into_iter()
-            .map(|ops| NodePieceInput {
+
+        saw_non_stem = true;
+        saw_unaffixed_only = false;
+        let is_secondary = secondaries.contains(&i);
+        if is_secondary {
+            per_piece_choices.push(vec![NodePieceInput {
                 place: piece.place,
                 entry: piece.entry.clone(),
                 msa: piece.msa.clone(),
                 kind: piece.kind,
                 position: piece.position,
-                ops,
-                sem_source,
-                ambiguous,
-                pos_transition,
-                is_circumfix_pair_secondary: is_secondary,
+                ops: Vec::new(),
+                sem_source: lexicon
+                    .msa_sem_ops(&piece.msa)
+                    .map_or(SemOpSource::Unmapped, |s| s.source),
+                ambiguous: false,
+                pos_transition: lexicon.msa_pos_transition(&piece.msa),
+                is_circumfix_pair_secondary: true,
+            }]);
+            continue;
+        }
+
+        match piece.kind {
+            Kind::Unclassified => {
+                pre_missing.push(PreMissing {
+                    place: piece.place,
+                    why: Why::NotComposed,
+                    error_reason: ErrorReason::UnsupportedDerivation,
+                    sem_source: lexicon.msa_sem_ops(&piece.msa).map(|s| s.source),
+                    note: None,
+                    marker: None,
+                });
+            }
+            Kind::Derivational => {
+                let sem = lexicon.msa_sem_ops(&piece.msa);
+                let pos_transition = lexicon.msa_pos_transition(&piece.msa);
+                if let Some(s) = sem.filter(|s| {
+                    s.source != SemOpSource::Unmapped
+                        && !s.alternatives.is_empty()
+                        && known_pos.is_some()
+                }) {
+                    let ambiguous = s.ambiguous || s.alternatives.len() > 1;
+                    any_ambiguous |= ambiguous;
+                    let choices = s
+                        .alternatives
+                        .iter()
+                        .cloned()
+                        .map(|ops| NodePieceInput {
+                            place: piece.place,
+                            entry: piece.entry.clone(),
+                            msa: piece.msa.clone(),
+                            kind: piece.kind,
+                            position: piece.position,
+                            ops,
+                            sem_source: s.source,
+                            ambiguous,
+                            pos_transition,
+                            is_circumfix_pair_secondary: false,
+                        })
+                        .collect();
+                    per_piece_choices.push(choices);
+                } else if pos_transition.to.is_some() && known_pos.is_some() {
+                    per_piece_choices.push(vec![NodePieceInput {
+                        place: piece.place,
+                        entry: piece.entry.clone(),
+                        msa: piece.msa.clone(),
+                        kind: piece.kind,
+                        position: piece.position,
+                        ops: Vec::new(),
+                        sem_source: sem.map_or(SemOpSource::Unmapped, |s| s.source),
+                        ambiguous: false,
+                        pos_transition,
+                        is_circumfix_pair_secondary: false,
+                    }]);
+                } else {
+                    pre_missing.push(PreMissing {
+                        place: piece.place,
+                        why: Why::NotComposed,
+                        error_reason: ErrorReason::UnsupportedDerivation,
+                        sem_source: sem.map(|s| s.source),
+                        note: None,
+                        marker: None,
+                    });
+                }
+            }
+            Kind::Inflectional => {
+                if piece.gloss.is_none() {
+                    if let Some(sem) = lexicon.msa_sem_ops(&piece.msa) {
+                        if sem.source == SemOpSource::Unmapped || sem.alternatives.is_empty() {
+                            let why = if sem.unmapped_reason == Some(SemWarningCode::MissingFwGloss)
+                            {
+                                Why::NoGloss
+                            } else {
+                                Why::UnknownLabel
+                            };
+                            #[cfg(not(target_family = "wasm"))]
+                            {
+                                n_unmapped_tags += 1;
+                            }
+                            let marker = senses_of(lexicon, piece)
+                                .first()
+                                .map(|s| s.gloss.clone())
+                                .filter(|g| !g.is_empty());
+                            pre_missing.push(PreMissing {
+                                place: piece.place,
+                                why,
+                                error_reason: warning_to_error(sem.unmapped_reason),
+                                sem_source: Some(sem.source),
+                                note: None,
+                                marker,
+                            });
+                            continue;
+                        }
+                        if known_pos.is_none() {
+                            pre_missing.push(PreMissing {
+                                place: piece.place,
+                                why: Why::NotComposed,
+                                error_reason: ErrorReason::UnsupportedDerivation,
+                                sem_source: Some(sem.source),
+                                note: None,
+                                marker: None,
+                            });
+                            continue;
+                        }
+                        let ambiguous = sem.ambiguous || sem.alternatives.len() > 1;
+                        any_ambiguous |= ambiguous;
+                        let pos_transition = lexicon.msa_pos_transition(&piece.msa);
+                        let choices = sem
+                            .alternatives
+                            .iter()
+                            .cloned()
+                            .map(|ops| NodePieceInput {
+                                place: piece.place,
+                                entry: piece.entry.clone(),
+                                msa: piece.msa.clone(),
+                                kind: piece.kind,
+                                position: piece.position,
+                                ops,
+                                sem_source: sem.source,
+                                ambiguous,
+                                pos_transition,
+                                is_circumfix_pair_secondary: false,
+                            })
+                            .collect();
+                        per_piece_choices.push(choices);
+                        continue;
+                    }
+                }
+                let label = piece
+                    .gloss
+                    .as_deref()
+                    .or_else(|| senses_of(lexicon, piece).first().map(|s| s.gloss.as_str()));
+                let Some(label) = label else {
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        n_unmapped_tags += 1;
+                    }
+                    pre_missing.push(PreMissing {
+                        place: piece.place,
+                        why: Why::NoGloss,
+                        error_reason: ErrorReason::MissingFwGloss,
+                        sem_source: None,
+                        note: None,
+                        marker: None,
+                    });
+                    continue;
+                };
+                match known_pos.and_then(|pos| parse_label(label, Some(pos))) {
+                    Some(ops) => per_piece_choices.push(vec![NodePieceInput {
+                        place: piece.place,
+                        entry: piece.entry.clone(),
+                        msa: piece.msa.clone(),
+                        kind: piece.kind,
+                        position: piece.position,
+                        ops,
+                        sem_source: SemOpSource::StdTag,
+                        ambiguous: false,
+                        pos_transition: Default::default(),
+                        is_circumfix_pair_secondary: false,
+                    }]),
+                    None => {
+                        let (why, err, src) = if known_pos.is_none() {
+                            (Why::NotComposed, ErrorReason::UnsupportedDerivation, None)
+                        } else {
+                            #[cfg(not(target_family = "wasm"))]
+                            {
+                                n_unmapped_tags += 1;
+                            }
+                            (
+                                Why::UnknownLabel,
+                                ErrorReason::UnmappedTag,
+                                Some(SemOpSource::Unmapped),
+                            )
+                        };
+                        pre_missing.push(PreMissing {
+                            place: piece.place,
+                            why,
+                            error_reason: err,
+                            sem_source: src,
+                            note: Some(label.to_string()),
+                            marker: Some(label.to_string()),
+                        });
+                    }
+                }
+            }
+            Kind::Stem => unreachable!(),
+        }
+    }
+
+    // Plain entry or POS-less complex-form cover: keep Entry source and list uncovered pieces without literal markers.
+    if (saw_unaffixed_only || known_pos.is_none()) && effective_pos != PosCat::ProperNoun {
+        let cleaned = gloss::clean(&head_sense.gloss);
+        let text = if cleaned.is_empty() {
+            head_sense.gloss.clone()
+        } else {
+            cleaned
+        };
+        let not_said: Vec<NotSaid> = pre_missing
+            .iter()
+            .map(|pm| NotSaid {
+                piece: pm.place,
+                why: pm.why,
             })
             .collect();
-        per_piece_choices.push(choices);
+        let mut doubts = base_doubts.to_vec();
+        if !not_said.is_empty() {
+            insert_new(&mut doubts, Uncertain::NotSaid);
+        }
+        let want_explain = mode == TranslateMode::Explain;
+        #[cfg(not(target_family = "wasm"))]
+        let want_ir = mode == TranslateMode::Ir;
+        let explain = want_explain.then(|| {
+            build_explain(
+                lexicon,
+                word,
+                cover,
+                &repeats,
+                &[],
+                &pre_missing,
+                &[],
+                &[],
+                &not_said,
+                &[],
+                &[],
+            )
+        });
+        #[cfg(not(target_family = "wasm"))]
+        let ir = want_ir.then(|| {
+            let head = LexHead {
+                entry: head_entry.to_string(),
+                msa: head_msa.map(str::to_string),
+                sense_id: Some(head_sense.id.clone()),
+                complex_form_id: cover.entry.map(str::to_string),
+                is_proper_name: false,
+                root_key: stem_piece.and_then(|p| p.root.clone()),
+            };
+            let built = build_meaning_node(&NodeBuildInput {
+                head,
+                head_pos: effective_pos,
+                pieces: Vec::new(),
+            });
+            let ir_pieces = word
+                .pieces
+                .iter()
+                .map(|p| ir_piece_from_lexicon(lexicon, p))
+                .collect();
+            let tier = if not_said.is_empty() {
+                RealizationTier::Tier1Direct
+            } else {
+                RealizationTier::Tier3Fallback
+            };
+            IrWay {
+                n_unmapped_tags,
+                n_slot_conflicts: 0,
+                complex_form_id: cover.entry.map(str::to_string),
+                pieces: ir_pieces,
+                meaning_node: Some(built.node),
+                realization_tier: Some(tier),
+                concord_absorbed: built.concord_absorbed,
+                build_conflicts: built.conflicts,
+            }
+        });
+        return vec![NodeReadOutcome {
+            text,
+            source: Source::Entry,
+            uncertain: doubts,
+            not_said,
+            explain,
+            #[cfg(not(target_family = "wasm"))]
+            ir,
+            literal_fallback: None,
+        }];
     }
 
     // Cartesian expansion capped at `MAX_AMBIGUOUS_COMBOS`.
@@ -200,7 +478,6 @@ pub(crate) fn read_via_node(
         combos = next;
     }
 
-    let has_non_stem = !active_indices.is_empty();
     let lookup = LexiconGlossLookup {
         lexicon,
         head_entry,
@@ -211,7 +488,7 @@ pub(crate) fn read_via_node(
         msa: head_msa.map(str::to_string),
         sense_id: Some(head_sense.id.clone()),
         complex_form_id: cover.entry.map(str::to_string),
-        is_proper_name: head_pos == PosCat::ProperNoun,
+        is_proper_name: effective_pos == PosCat::ProperNoun,
         root_key: stem_piece.and_then(|p| p.root.clone()),
     };
 
@@ -219,11 +496,11 @@ pub(crate) fn read_via_node(
     #[cfg(not(target_family = "wasm"))]
     let want_ir = mode == TranslateMode::Ir;
 
-    let mut outcomes = Vec::with_capacity(combos.len());
+    let mut evaluated: Vec<(bool, NodeReadOutcome)> = Vec::with_capacity(combos.len());
     for node_pieces in combos {
         let built = build_meaning_node(&NodeBuildInput {
             head: head.clone(),
-            head_pos,
+            head_pos: effective_pos,
             pieces: node_pieces.clone(),
         });
         let realized = realize_node(&built.node, &lookup, lexicon.exceptions());
@@ -235,6 +512,7 @@ pub(crate) fn read_via_node(
         if !built.conflicts.is_empty()
             || !built.unsupported_pieces.is_empty()
             || !built.deriv_depth_exceeded.is_empty()
+            || !pre_missing.is_empty()
         {
             tier = RealizationTier::Tier3Fallback;
         } else if tier < RealizationTier::Tier2Transparent && !all_concord.is_empty() {
@@ -242,6 +520,15 @@ pub(crate) fn read_via_node(
         }
 
         let mut not_said: Vec<NotSaid> = Vec::new();
+        for pm in &pre_missing {
+            insert_new(
+                &mut not_said,
+                NotSaid {
+                    piece: pm.place,
+                    why: pm.why,
+                },
+            );
+        }
         for &(place, _) in &built.unsupported_pieces {
             insert_new(
                 &mut not_said,
@@ -275,25 +562,76 @@ pub(crate) fn read_via_node(
             }
         }
         // Preserve unattributed Tier 3 fallbacks so `notSaid` and `explain` never go silently empty.
+        let mut literal_fallback: Option<Vec<NotSaid>> = None;
         if !fallback_reasons.is_empty() && not_said.is_empty() {
-            if !node_pieces.is_empty() {
-                for np in &node_pieces {
+            let mood = match &built.node {
+                crate::meaning_node::MeaningNode::Clause(c)
+                    if built.conflicts.is_empty() && pre_missing.is_empty() =>
+                {
+                    c.tam.mood
+                }
+                _ => None,
+            };
+            let is_mood_mismatch = matches!(
+                mood,
+                Some(
+                    crate::meaning_node::CoreMood::Imperative
+                        | crate::meaning_node::CoreMood::Infinitive
+                )
+            );
+            if is_mood_mismatch {
+                let incompat: Vec<NotSaid> = node_pieces
+                    .iter()
+                    .filter(|np| {
+                        np.ops.iter().any(|op| {
+                            matches!(
+                                op,
+                                pg_grammar_model::sem_op::SemOp::Tense { .. }
+                                    | pg_grammar_model::sem_op::SemOp::Aspect { .. }
+                                    | pg_grammar_model::sem_op::SemOp::Question
+                                    | pg_grammar_model::sem_op::SemOp::Mood {
+                                        value: pg_grammar_model::sem_op::SemMood::Interrogative
+                                    }
+                            ) || matches!(
+                                op,
+                                pg_grammar_model::sem_op::SemOp::Person { value, .. }
+                                    if !(mood == Some(crate::meaning_node::CoreMood::Imperative)
+                                        && *value == pg_grammar_model::sem_op::SemPerson::Second)
+                            )
+                        })
+                    })
+                    .map(|np| NotSaid {
+                        piece: np.place,
+                        why: Why::NotComposed,
+                    })
+                    .collect();
+                for &ns in &incompat {
+                    insert_new(&mut not_said, ns);
+                }
+                if !incompat.is_empty() {
+                    literal_fallback = Some(incompat);
+                }
+            }
+            if not_said.is_empty() {
+                if !node_pieces.is_empty() {
+                    for np in &node_pieces {
+                        insert_new(
+                            &mut not_said,
+                            NotSaid {
+                                piece: np.place,
+                                why: Why::NotComposed,
+                            },
+                        );
+                    }
+                } else if let Some(stem) = stem_piece {
                     insert_new(
                         &mut not_said,
                         NotSaid {
-                            piece: np.place,
+                            piece: stem.place,
                             why: Why::NotComposed,
                         },
                     );
                 }
-            } else if let Some(stem) = stem_piece {
-                insert_new(
-                    &mut not_said,
-                    NotSaid {
-                        piece: stem.place,
-                        why: Why::NotComposed,
-                    },
-                );
             }
         }
 
@@ -309,29 +647,39 @@ pub(crate) fn read_via_node(
             insert_new(&mut doubts, Uncertain::Literal);
         }
 
-        let (text, source) = if tier == RealizationTier::Tier3Fallback {
+        let is_fallback = tier == RealizationTier::Tier3Fallback;
+        let (text, source) = if is_fallback {
             let mut text = if realized.text.is_empty() {
                 head_sense.gloss.replace(' ', ".")
             } else {
                 realized.text.replace(' ', "-")
             };
             for missed in &not_said {
-                if let Some(p) = word.pieces.iter().find(|p| p.place == missed.piece) {
-                    let label = lexicon
-                        .senses(lexicon.entry_of(&p.entry, &p.msa), Some(&p.msa))
-                        .first()
-                        .map(|s| s.gloss.as_str())
-                        .filter(|g| !g.is_empty());
-                    let marker = match label {
-                        Some(g) => format!("[{}]", g.replace(' ', ".")),
-                        None => "[?]".to_string(),
-                    };
-                    text.push('-');
-                    text.push_str(&marker);
-                }
+                let Some(p) = word.pieces.iter().find(|p| p.place == missed.piece) else {
+                    continue;
+                };
+                let pre_marker = pre_missing
+                    .iter()
+                    .find(|pm| pm.place == missed.piece)
+                    .and_then(|pm| pm.marker.as_deref());
+                let label = pre_marker
+                    .or(p.gloss.as_deref())
+                    .or_else(|| {
+                        lexicon
+                            .senses(lexicon.entry_of(&p.entry, &p.msa), Some(&p.msa))
+                            .first()
+                            .map(|s| s.gloss.as_str())
+                    })
+                    .filter(|g| !g.is_empty());
+                let marker = match label {
+                    Some(g) => format!("[{}]", g.replace(' ', ".")),
+                    None => "[?]".to_string(),
+                };
+                text.push('-');
+                text.push_str(&marker);
             }
             (text, Source::Literal)
-        } else if !has_non_stem {
+        } else if !saw_non_stem {
             (realized.text, Source::Entry)
         } else {
             (realized.text, Source::Composed)
@@ -344,10 +692,12 @@ pub(crate) fn read_via_node(
                 cover,
                 &repeats,
                 &node_pieces,
-                &built,
+                &pre_missing,
+                &built.conflicts,
                 &all_concord,
                 &not_said,
                 &fallback_reasons,
+                &built.unsupported_pieces,
             )
         });
 
@@ -373,7 +723,7 @@ pub(crate) fn read_via_node(
                 })
                 .collect();
             IrWay {
-                n_unmapped_tags: built.unsupported_pieces.len(),
+                n_unmapped_tags: n_unmapped_tags + built.unsupported_pieces.len(),
                 n_slot_conflicts: built.conflicts.len(),
                 complex_form_id: cover.entry.map(str::to_string),
                 pieces: ir_pieces,
@@ -384,17 +734,30 @@ pub(crate) fn read_via_node(
             }
         });
 
-        outcomes.push(NodeReadOutcome {
-            text,
-            source,
-            uncertain: doubts,
-            not_said,
-            explain,
-            #[cfg(not(target_family = "wasm"))]
-            ir,
-        });
+        evaluated.push((
+            !is_fallback,
+            NodeReadOutcome {
+                text,
+                source,
+                uncertain: doubts,
+                not_said,
+                explain,
+                #[cfg(not(target_family = "wasm"))]
+                ir,
+                literal_fallback,
+            },
+        ));
     }
-    outcomes
+
+    // Keep only valid alternatives when at least one ambiguous SemOp alternative succeeded.
+    if evaluated.iter().any(|(ok, _)| *ok) && evaluated.iter().any(|(ok, _)| !*ok) {
+        evaluated
+            .into_iter()
+            .filter_map(|(ok, outcome)| ok.then_some(outcome))
+            .collect()
+    } else {
+        evaluated.into_iter().map(|(_, outcome)| outcome).collect()
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -404,10 +767,12 @@ fn build_explain(
     cover: &Cover,
     repeats: &[usize],
     node_pieces: &[NodePieceInput],
-    built: &crate::meaning_node::NodeBuildOutput,
+    pre_missing: &[PreMissing],
+    conflicts: &[crate::meaning_node::BuildConflict],
     all_concord: &[ConcordNote],
     not_said: &[NotSaid],
     fallback_reasons: &[String],
+    unsupported_pieces: &[(usize, pg_grammar_model::sem_op::SemOp)],
 ) -> ReadingExplain {
     let fallback_note = (!fallback_reasons.is_empty()).then(|| fallback_reasons.join("; "));
     let mut pieces = Vec::with_capacity(word.pieces.len());
@@ -431,7 +796,7 @@ fn build_explain(
             reason: "derivational affixes appear on both sides of the stem".to_string(),
         });
     }
-    for conflict in &built.conflicts {
+    for conflict in conflicts {
         let mut items = vec![
             format!("piece:{}", conflict.piece_a),
             conflict.msa_a.clone(),
@@ -492,7 +857,31 @@ fn build_explain(
             });
             continue;
         }
-        if piece.kind == Kind::Stem {
+        if let Some(pm) = pre_missing.iter().find(|pm| pm.place == piece.place) {
+            pieces.push(ExplainPiece {
+                piece: piece.place,
+                entry: piece.entry.clone(),
+                msa: piece.msa.clone(),
+                outcome: PieceOutcome::NotSaid,
+                sem_op_source: pm.sem_source.map(|s| sem_source_str(s).to_string()).or(src),
+                drop_reason: None,
+                not_said_why: Some(pm.why),
+                error_reason: Some(pm.error_reason),
+                covered_by_entry: None,
+                note: pm.note.clone(),
+            });
+            continue;
+        }
+        let is_not_said = not_said.iter().any(|n| n.piece == piece.place);
+        let is_concord = all_concord.iter().any(|c| c.piece == Some(piece.place));
+        let has_conflict = conflicts
+            .iter()
+            .any(|c| c.piece_a == piece.place || c.piece_b == Some(piece.place));
+        let is_ambiguous = node_pieces
+            .iter()
+            .any(|np| np.place == piece.place && np.ambiguous);
+        let is_unsupported = unsupported_pieces.iter().any(|(p, _)| *p == piece.place);
+        if piece.kind == Kind::Stem && !is_not_said && !has_conflict && !is_ambiguous {
             pieces.push(ExplainPiece {
                 piece: piece.place,
                 entry: piece.entry.clone(),
@@ -507,21 +896,15 @@ fn build_explain(
             });
             continue;
         }
-        let is_not_said = not_said.iter().any(|n| n.piece == piece.place);
-        let is_concord = all_concord.iter().any(|c| c.piece == Some(piece.place));
-        let has_conflict = built
-            .conflicts
-            .iter()
-            .any(|c| c.piece_a == piece.place || c.piece_b == Some(piece.place));
-        let is_ambiguous = node_pieces
-            .iter()
-            .any(|np| np.place == piece.place && np.ambiguous);
         let (outcome, not_said_why, error_reason) = if is_not_said {
-            (
-                PieceOutcome::NotSaid,
-                Some(Why::NotComposed),
-                Some(ErrorReason::UnsupportedDerivation),
-            )
+            let err = if piece.kind == Kind::Derivational {
+                ErrorReason::UnsupportedDerivation
+            } else if is_unsupported {
+                ErrorReason::UnmappedTag
+            } else {
+                ErrorReason::UnsupportedDerivation
+            };
+            (PieceOutcome::NotSaid, Some(Why::NotComposed), Some(err))
         } else if is_concord {
             (PieceOutcome::TransparentConcord, None, None)
         } else if has_conflict {

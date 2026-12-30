@@ -4,19 +4,17 @@ use std::collections::BTreeMap;
 
 use pg_grammar_model::catalog::{CatalogMsa, CatalogMsaKind, CatalogPos};
 use pg_grammar_model::sem_op::{
-    CompiledMsaSemantics, SemAspect, SemCase, SemClauseLink, SemClusivity, SemDefiniteness,
-    SemDerivOp, SemGender, SemMood, SemNumber, SemOp, SemOpSource, SemPerson, SemRole, SemTense,
+    CompiledMsaSemantics, SemCase, SemClauseLink, SemDefiniteness, SemDerivOp, SemMood, SemNumber,
+    SemOp, SemOpSource, SemPerson, SemRole, SemTense,
 };
 
 use crate::lexicon::{LexEntry, Lexicon, Sense};
 use crate::matching::{covers, is_circumfix_pair, Word};
-use crate::meaning::{self as m, slot, Meaning};
 use crate::meaning_node::{
-    ArgSlot, ConflictKind, CoreMood, DerivationOp, EvidOp, LexHead, MeaningNode, ModalOp,
-    MsaPosTransition, NodeBuildInput, NodePieceInput, NomHead, PosCat, Predicate, RealizationTier,
-    ValencyOp, WrapOp,
+    ArgSlot, ConflictKind, DerivationOp, EvidOp, LexHead, MeaningNode, ModalOp, MsaPosTransition,
+    NodeBuildInput, NodePieceInput, NomHead, PosCat, Predicate, RealizationTier, ValencyOp, WrapOp,
 };
-use crate::node_builder::{build_meaning_node, meaning_to_node};
+use crate::node_builder::build_meaning_node;
 use crate::{
     translate, translate_with_mode, Kind, Piece, Position, Source, TranslateMode, Uncertain,
 };
@@ -581,59 +579,6 @@ fn modals_evidentials_and_connegative_build_outer_wraps() {
             },
             ..
         }
-    ));
-}
-
-#[test]
-fn meaning_to_node_preserves_clause_and_nominal_parity() {
-    let verb_meaning = Meaning::from_slots(&[
-        (slot::WHO + slot::PERSON, 2),
-        (slot::WHO + slot::NUMBER, m::PLURAL),
-        (slot::WHOM + slot::PERSON, 3),
-        (slot::WHOM + slot::GENDER, m::FEMININE),
-        (slot::TENSE, m::PAST),
-        (slot::ASPECT, m::PERFECT),
-        (slot::MOOD, m::CONDITIONAL),
-        (slot::NEGATION, 1),
-        (slot::QUESTION, 1),
-        (slot::VOICE, m::PASSIVE),
-    ]);
-    let out = meaning_to_node(head("lopa"), PosCat::Verb, &verb_meaning);
-    assert!(out.conflicts.is_empty());
-    let MeaningNode::Clause(clause) = out.node else {
-        panic!("expected Clause");
-    };
-    assert_eq!(clause.tam.tense, Some(SemTense::Past));
-    assert_eq!(clause.tam.aspects, vec![SemAspect::Perfect]);
-    assert_eq!(clause.tam.mood, Some(CoreMood::Conditional));
-    assert!(clause.tam.negated);
-    assert!(clause.tam.question);
-    assert_eq!(clause.pivot, crate::meaning_node::Pivot::Passive);
-    assert!(matches!(
-        clause.args.patient,
-        Some(ArgSlot::Pron(ref p))
-            if p.person == Some(SemPerson::Third) && p.gender == Some(SemGender::Feminine)
-    ));
-
-    let noun_meaning = Meaning::from_slots(&[
-        (slot::LOOSE_NUMBER, m::PLURAL),
-        (slot::OWNER + slot::PERSON, 1),
-        (slot::OWNER + slot::CLUSIVITY, m::INCLUSIVE),
-        (slot::CASE, m::LOCATIVE),
-        (slot::POSSESSIVE, 1),
-    ]);
-    let out = meaning_to_node(head("pelo"), PosCat::Noun, &noun_meaning);
-    assert!(out.conflicts.is_empty());
-    let MeaningNode::Nominal(nom) = out.node else {
-        panic!("expected Nominal");
-    };
-    assert_eq!(nom.number, Some(SemNumber::Plural));
-    assert_eq!(nom.cases, vec![SemCase::Locative]);
-    assert!(nom.possessive_mark);
-    assert!(matches!(
-        nom.owner,
-        Some(ArgSlot::Pron(ref p))
-            if p.person == Some(SemPerson::First) && p.clusivity == Some(SemClusivity::Inclusive)
     ));
 }
 
