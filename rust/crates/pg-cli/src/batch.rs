@@ -229,6 +229,11 @@ pub(crate) fn run_batch_with_counter(
     let screen_first = batch_screen::mode(&parsed)?;
     let max_words = batch_limit::max_words(&parsed)?;
     if parsed.has("--result-cache") {
+        if parsed.has("--morpher-settings") {
+            return Err(crate::cli_error::usage(
+                "--morpher-settings cannot be combined with --result-cache",
+            ));
+        }
         return batch_result_cache::run(&parsed, parse_counter);
     }
     diagnostic::with_options(&parsed, |parsed, diagnostic| {
@@ -286,6 +291,7 @@ fn run_batch_impl(
     let mut cache_pack = false;
     // None defers to the project's own `<HC><MakePartialsFinal>` once the grammar is loaded.
     let mut always_enforce_final_templates_arg: Option<bool> = None;
+    let mut morpher_settings_path_arg: Option<String> = None;
     let mut cache_path_arg: Option<String> = None;
     let mut stats_manifest_path_arg: Option<String> = None;
     for flag in parsed.flags() {
@@ -352,6 +358,7 @@ fn run_batch_impl(
                 always_enforce_final_templates_arg =
                     parsed.boolean("--always-enforce-final-templates");
             }
+            "--morpher-settings" => morpher_settings_path_arg = Some(value().to_string()),
             "--cache" => cache_path_arg = Some(value().to_string()),
             "--stats-manifest" => stats_manifest_path_arg = Some(value().to_string()),
             // The rejection-trace flags are read by `diagnostic::with_options`; `--result-cache` by its own path.
@@ -487,6 +494,27 @@ fn run_batch_impl(
     {
         return Err(crate::cli_error::usage("--lexicon cannot be combined with --stats, --partials, --engine, --retire, --without, --cache, --result-cache, --screen-first or a diagnostic run"));
     }
+    if morpher_settings_path_arg.is_some()
+        && (stats_requested
+            || cache_path_arg.is_some()
+            || stats_manifest_path_arg.is_some()
+            || diagnostic.is_some()
+            || retire_arg.is_some()
+            || without_arg.is_some()
+            || screen_first.is_some())
+    {
+        return Err(crate::cli_error::usage("--morpher-settings cannot be combined with --stats, --cache, --stats-manifest, --retire, --without, --screen-first or a diagnostic run"));
+    }
+    // Validate settings before loading the grammar or opening any output path.
+    let morpher_settings = morpher_settings_path_arg
+        .as_deref()
+        .map(|path| {
+            let text = fs::read_to_string(path)
+                .map_err(|e| format!("read --morpher-settings {path}: {e}"))?;
+            pg_conformance_fixtures::MorpherSettings::from_json_str(&text)
+                .map_err(|e| crate::cli_error::usage(format!("--morpher-settings {path}: {e}")))
+        })
+        .transpose()?;
     if query_fields_flag && analyses_path_arg.is_none() {
         return Err(crate::cli_error::usage(
             "--query-fields requires --analyses",
@@ -567,12 +595,15 @@ fn run_batch_impl(
         loaded
     };
     let LoadedGrammar {
-        grammar,
+        mut grammar,
         warnings,
         stats_identity,
         metadata,
         ..
     } = loaded;
+    if let Some(settings) = &morpher_settings {
+        settings.apply_to(Arc::get_mut(&mut grammar).expect("loaded grammar is uniquely owned"));
+    }
     let lexicon_grammar_hash = metadata
         .as_ref()
         .and_then(|metadata| metadata.grammar_hash.clone());

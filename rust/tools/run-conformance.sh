@@ -96,16 +96,16 @@ if [ ! -x "$pangloss_bin" ]; then
 fi
 
 # Capabilities pangloss declares: every `requires:` value used anywhere under conformance/ is
-# "phonology" (or empty) as of the pinned commit (see docs/hermitcrab-rust-port-audit.md section 5)
-# -- phonological rewrite rules (both Iterative and Simultaneous) are fully ported, so declaring it
-# means no fixture is skipped for a capability PanGloss actually has.
+# "phonology" or "morpher-settings" (or empty) -- phonological rewrite rules (both Iterative and
+# Simultaneous) are fully ported, and `pangloss batch --morpher-settings {morpher}` applies the
+# five PROTOCOL.md section 8 settings, so no fixture is skipped for a capability PanGloss has.
 out="$(mktemp)"
 trap 'rm -f "$out"' EXIT
 set +e
 dotnet run --no-build --project "$conformance_project" -- \
   --fixtures "$fixtures_dir" \
-  --adapter "$pangloss_bin batch {grammar} {words} --out {output}" \
-  --capabilities phonology \
+  --adapter "$pangloss_bin batch {grammar} {words} --out {output} --morpher-settings {morpher}" \
+  --capabilities phonology,morpher-settings \
   $include_pathological | tee "$out"
 driver_exit="${PIPESTATUS[0]}"
 set -e

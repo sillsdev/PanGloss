@@ -54,7 +54,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | batch result cache | `--result-cache` (a folder marked `.pangloss-result-cache`; refused when not empty and unmarked, or when an `HC_*` diagnostic or `HC_RSL` is set), `--result-cache-max-mib` | 0.35.0 | none | stable |
 | batch word limit | `--max-words N\|all` (status `NOTPARSED` in the TSV, `notParsed` in `--analyses`, [batch-tsv.md](batch-tsv.md#word-limit)) | 0.50.0 | none yet; Motif and the rig planned | experimental |
 | batch screen first (native builds) | `--screen-first skip\|check` (status `SCREENED` in the TSV, [batch-tsv.md](batch-tsv.md#screen-first)), `--cache-dir` (#1553) | 0.50.0 | none yet | experimental |
-| batch parser setting | `--always-enforce-final-templates` | | none | stable |
+| batch parser setting | `--always-enforce-final-templates`, `--morpher-settings` (unreleased, #1961) | | none; `--morpher-settings`: conformance adapter | stable; `--morpher-settings` experimental |
 | parser setting (`batch`, `parse`, `serve`) | `--remove-redundant-deletion-unapplications[=true\|false]`, default on (Machine `RemoveRedundantDeletionUnapplications`, sillsdev/machine#655); `=false` is refused with `--stats` | 0.39.15 | L (lane grammars, Mbugwe first); `=false` for exact-Machine comparison | experimental |
 | batch engine | `--engine hc` (the fst engine and the prefilter were removed, ADR 0026), `--partials`, `--start` | 0.18 to 0.24 | L, D | experimental |
 | batch diagnostics | `--cost-column`, `--no-flush` | 0.13+ | D, L | experimental |

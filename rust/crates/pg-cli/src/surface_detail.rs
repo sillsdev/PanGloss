@@ -236,6 +236,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         "--spelling-marks" => at(repeated(TEXT), Experimental),
         "--text-policy" => at(PATH, Experimental),
         "--lexicon" => at(PATH, Experimental),
+        "--morpher-settings" => at(PATH, Experimental),
         "--document-stats-max-bytes" => at(with_default(INT, "8388608"), Experimental),
         "--document-stats-max-docs" => at(with_default(INT, "8"), Experimental),
         "--resource-profile" => at(
