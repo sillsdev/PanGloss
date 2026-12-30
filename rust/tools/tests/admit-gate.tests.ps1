@@ -20,7 +20,7 @@ Test-Case 'the bound parameters become the same command line, switches by name a
 }
 
 Test-Case 'a heavy run is wrapped in stile run with the class and returns stile exit code' {
-    $env:PANGLOSS_ADMITTED = $null; $env:PANGLOSS_SKIP_ADMIT = $null
+    $env:PANGLOSS_ADMITTED = $null; $env:PANGLOSS_SKIP_ADMIT = $null; $env:PANGLOSS_PREFLIGHT_DONE = $null
     $f = New-FakeStile 7
     $code = & { Invoke-PgUnderStileRun -Bound @{ Mode = 'build' } -Mode build -Class urgent -ScriptPath '/x/pg.ps1' -Runner $f.Runner } 6>&1 | Where-Object { $_ -is [int] }
     Assert-Equal 7 $code
@@ -28,6 +28,24 @@ Test-Case 'a heavy run is wrapped in stile run with the class and returns stile 
     Assert-Equal 'run --class urgent --name pg-build -- pwsh -NoProfile -File /x/pg.ps1 -Mode build' ($f.Calls[0] -join ' ')
     Assert-Equal '1' $f.Marker[0] 'the re-run carries PANGLOSS_ADMITTED=1'
     Assert-True (-not $env:PANGLOSS_ADMITTED) 'the marker does not outlive the call'
+    Assert-True (-not $env:PANGLOSS_PREFLIGHT_DONE) 'preflight marker is not set unless requested'
+}
+
+Test-Case 'PreflightDone passes PANGLOSS_PREFLIGHT_DONE=1 to the re-run and restores caller state' {
+    $env:PANGLOSS_ADMITTED = $null; $env:PANGLOSS_SKIP_ADMIT = $null; $env:PANGLOSS_PREFLIGHT_DONE = $null
+    $seen = [System.Collections.Generic.List[string]]::new()
+    $runner = { param($StileArgs) $seen.Add("$env:PANGLOSS_ADMITTED/$env:PANGLOSS_PREFLIGHT_DONE"); 0 }.GetNewClosure()
+    $code = & { Invoke-PgUnderStileRun -Bound @{ Mode = 'check' } -Mode check -PreflightDone -ScriptPath '/x/pg.ps1' -Runner $runner } 6>&1 | Where-Object { $_ -is [int] }
+    Assert-Equal 0 $code
+    Assert-Equal '1/1' $seen[0] 'both admission and preflight markers reach the re-run'
+    Assert-True (-not $env:PANGLOSS_ADMITTED) 'admission marker restored'
+    Assert-True (-not $env:PANGLOSS_PREFLIGHT_DONE) 'preflight marker restored'
+}
+
+Test-Case 'pg.ps1 skips duplicate preflight only when already admitted with PANGLOSS_PREFLIGHT_DONE' {
+    $pg = Get-Content -Raw "$PSScriptRoot\..\pg.ps1"
+    Assert-True ($pg -match "\`$preflightDone = \(\`$env:PANGLOSS_ADMITTED -eq '1'\) -and \(\`$env:PANGLOSS_PREFLIGHT_DONE -eq '1'\)") 'requires both markers'
+    Assert-True ($pg -match 'Invoke-PgUnderStileRun -Bound \$PSBoundParameters -Mode \$Mode -Class \$Class -PreflightDone') 'pg.ps1 passes -PreflightDone'
 }
 
 Test-Case 'PANGLOSS_SKIP_ADMIT=1 and PANGLOSS_ADMITTED=1 skip without calling stile' {
