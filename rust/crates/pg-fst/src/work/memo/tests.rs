@@ -240,3 +240,65 @@ fn saturating_size_estimators_do_not_overflow() {
     assert_eq!(buckets_of(usize::MAX), (usize::MAX / 7).saturating_mul(8));
     assert_eq!(table_bytes(usize::MAX, usize::MAX), usize::MAX);
 }
+
+#[test]
+fn reconcile_shrunk_table_keeps_budget_exact_above_charged_table() {
+    // Branch 1: shrunk_table < charged_table refunds both table excess and entry_bytes.
+    let budget = WorkBudget::new(usize::MAX)
+        .with_word_cap(Some(500))
+        .with_memo_cap(Some(2048));
+    assert!(budget.try_charge_optional(200 + 80));
+    let mut cache: OptionalGenCache<u32, u32> =
+        OptionalGenCache::with_budget(MemoTable::RootAnswers, Some(budget.clone()));
+    cache.current_table_bytes = 200;
+    cache.reconcile_shrunk_table(200, 80, 128);
+    assert_eq!(cache.current_table_bytes, 128);
+    assert_eq!(budget.optional_bytes(), cache.bytes());
+    drop(cache);
+    assert_eq!(budget.optional_bytes(), 0);
+
+    // Branch 2: charged_table < shrunk_table <= charged_table + entry_bytes keeps only the delta.
+    let budget = WorkBudget::new(usize::MAX)
+        .with_word_cap(Some(500))
+        .with_memo_cap(Some(2048));
+    assert!(budget.try_charge_optional(128 + 80));
+    let mut cache: OptionalGenCache<u32, u32> =
+        OptionalGenCache::with_budget(MemoTable::RootAnswers, Some(budget.clone()));
+    cache.current_table_bytes = 128;
+    cache.reconcile_shrunk_table(128, 80, 160);
+    assert_eq!(cache.current_table_bytes, 160);
+    assert_eq!(budget.optional_bytes(), 160);
+    assert_eq!(budget.optional_bytes(), cache.bytes());
+    drop(cache);
+    assert_eq!(budget.optional_bytes(), 0);
+
+    // Branch 3a: shrunk_table > credit with headroom charges the extra bytes.
+    let budget = WorkBudget::new(usize::MAX)
+        .with_word_cap(Some(500))
+        .with_memo_cap(Some(2048));
+    assert!(budget.try_charge_optional(128 + 32));
+    let mut cache: OptionalGenCache<u32, u32> =
+        OptionalGenCache::with_budget(MemoTable::RootAnswers, Some(budget.clone()));
+    cache.current_table_bytes = 128;
+    cache.reconcile_shrunk_table(128, 32, 224);
+    assert_eq!(cache.current_table_bytes, 224);
+    assert_eq!(budget.optional_bytes(), 224);
+    assert_eq!(budget.optional_bytes(), cache.bytes());
+    drop(cache);
+    assert_eq!(budget.optional_bytes(), 0);
+
+    // Branch 3b: shrunk_table > credit without headroom caps accounted bytes to credit so drop never panics.
+    let budget = WorkBudget::new(usize::MAX)
+        .with_word_cap(Some(180))
+        .with_memo_cap(Some(2048));
+    assert!(budget.try_charge_optional(128 + 32));
+    let mut cache: OptionalGenCache<u32, u32> =
+        OptionalGenCache::with_budget(MemoTable::RootAnswers, Some(budget.clone()));
+    cache.current_table_bytes = 128;
+    cache.reconcile_shrunk_table(128, 32, 224);
+    assert_eq!(cache.current_table_bytes, 160);
+    assert_eq!(budget.optional_bytes(), 160);
+    assert_eq!(budget.optional_bytes(), cache.bytes());
+    drop(cache);
+    assert_eq!(budget.optional_bytes(), 0);
+}

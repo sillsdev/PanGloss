@@ -219,25 +219,46 @@ pub(crate) enum Ball {
     Stopped,
 }
 
-// A standalone virama (ccc=9) following a ccc>9 mark can reorder in NFD, which raw token balls do not model.
-fn has_virama_and_higher_mark(word: &str, alphabet: &Alphabet) -> bool {
+fn mark_classes(s: &str) -> (bool, bool) {
     let (mut virama, mut higher) = (false, false);
-    let mut scan = |s: &str| {
-        for c in s.chars() {
-            let ccc = canonical_combining_class(c);
-            if ccc == 9 {
-                virama = true;
-            } else if ccc > 9 {
-                higher = true;
-            }
-            if virama && higher {
-                return true;
-            }
+    for c in s.chars() {
+        let ccc = canonical_combining_class(c);
+        if ccc == 9 {
+            virama = true;
+        } else if ccc > 9 {
+            higher = true;
         }
-        false
-    };
-    readings(word, alphabet.casing()).iter().any(|r| scan(r))
-        || alphabet.unit_list().iter().any(|u| scan(u))
+        if virama && higher {
+            break;
+        }
+    }
+    (virama, higher)
+}
+
+// A standalone virama (ccc=9) following a ccc>9 mark can reorder in NFD, which raw token balls do not model.
+fn has_virama_and_higher_mark(word: &str, edits: u8, alphabet: &Alphabet) -> bool {
+    if edits == 0 {
+        return false;
+    }
+    let (mut alpha_virama, mut alpha_higher) = (false, false);
+    for u in alphabet.unit_list() {
+        let (v, h) = mark_classes(u);
+        alpha_virama |= v;
+        alpha_higher |= h;
+        if alpha_virama && alpha_higher {
+            break;
+        }
+    }
+    readings(word, alphabet.casing()).iter().any(|r| {
+        let (word_virama, word_higher) = mark_classes(r);
+        if edits >= 2 {
+            (word_virama || alpha_virama) && (word_higher || alpha_higher)
+        } else {
+            (word_virama && word_higher)
+                || (word_virama && alpha_higher)
+                || (word_higher && alpha_virama)
+        }
+    })
 }
 
 impl ScreenSession {
@@ -250,7 +271,7 @@ impl ScreenSession {
         bounds: &Bounds,
         timeout: Duration,
     ) -> Ball {
-        if has_virama_and_higher_mark(word, alphabet) {
+        if has_virama_and_higher_mark(word, edits, alphabet) {
             return Ball::Undecided(Undecided::Other);
         }
         match self.survivors(word, edits, alphabet, bounds, timeout) {

@@ -595,7 +595,7 @@ fn resolves_subsense_owner_chain_for_lemma_and_parser_fallback() {
   <rt class="MoStemMsa" guid="40000000-0000-0000-0000-000000000001" ownerguid="21000000-0000-0000-0000-000000000001" />
   <rt class="LexSense" guid="50000000-0000-0000-0000-000000000001" ownerguid="21000000-0000-0000-0000-000000000001">
     <Gloss><AUni ws="en">top</AUni></Gloss>
-    <Subsenses><objsur guid="50000000-0000-0000-0000-000000000002" t="o" /></Subsenses>
+    <Senses><objsur guid="50000000-0000-0000-0000-000000000002" t="o" /></Senses>
   </rt>
   <rt class="LexSense" guid="50000000-0000-0000-0000-000000000002" ownerguid="50000000-0000-0000-0000-000000000001">
     <Gloss><AUni ws="en">deep</AUni></Gloss>
@@ -650,6 +650,65 @@ fn resolves_subsense_owner_chain_for_lemma_and_parser_fallback() {
         tier_value(md, "sn"),
         "50000000-0000-0000-0000-000000000002 50000000-0000-0000-0000-000000000002"
     );
+}
+
+#[test]
+fn resolves_subsense_from_senses_collection_without_ownerguid() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<languageproject version="7000072">
+  <rt class="LangProject" guid="00000000-0000-0000-0000-000000000001">
+    <CurVernWss><Uni>qaa</Uni></CurVernWss>
+    <CurAnalysisWss><Uni>en</Uni></CurAnalysisWss>
+    <Texts><objsur guid="10000000-0000-0000-0000-000000000001" t="o" /></Texts>
+  </rt>
+  <rt class="LexEntry" guid="21000000-0000-0000-0000-000000000001">
+    <CitationForm><AUni ws="qaa">pelo</AUni></CitationForm>
+    <MorphoSyntaxAnalyses><objsur guid="40000000-0000-0000-0000-000000000001" t="o" /></MorphoSyntaxAnalyses>
+    <Senses><objsur guid="50000000-0000-0000-0000-000000000001" t="o" /></Senses>
+  </rt>
+  <rt class="MoStemMsa" guid="40000000-0000-0000-0000-000000000001" ownerguid="21000000-0000-0000-0000-000000000001" />
+  <rt class="LexSense" guid="50000000-0000-0000-0000-000000000001" ownerguid="21000000-0000-0000-0000-000000000001">
+    <Gloss><AUni ws="en">top</AUni></Gloss>
+    <Senses><objsur guid="50000000-0000-0000-0000-000000000002" t="o" /></Senses>
+  </rt>
+  <rt class="LexSense" guid="50000000-0000-0000-0000-000000000002">
+    <Gloss><AUni ws="en">deep</AUni></Gloss>
+    <MorphoSyntaxAnalysis><objsur guid="40000000-0000-0000-0000-000000000001" t="r" /></MorphoSyntaxAnalysis>
+  </rt>
+  <rt class="WfiWordform" guid="70000000-0000-0000-0000-000000000001">
+    <Form><AUni ws="qaa">pelo</AUni></Form>
+    <Analyses><objsur guid="71000000-0000-0000-0000-000000000001" t="o" /></Analyses>
+  </rt>
+  <rt class="WfiAnalysis" guid="71000000-0000-0000-0000-000000000001" ownerguid="70000000-0000-0000-0000-000000000001">
+    <MorphBundles><objsur guid="73000000-0000-0000-0000-000000000001" t="o" /></MorphBundles>
+  </rt>
+  <rt class="WfiMorphBundle" guid="73000000-0000-0000-0000-000000000001" ownerguid="71000000-0000-0000-0000-000000000001">
+    <Form><AUni ws="qaa">pelo</AUni></Form>
+    <Sense><objsur guid="50000000-0000-0000-0000-000000000002" t="r" /></Sense>
+  </rt>
+  <rt class="Text" guid="10000000-0000-0000-0000-000000000001">
+    <Name><AUni ws="en">SubsenseNoOwner</AUni></Name>
+    <Contents><objsur guid="80000000-0000-0000-0000-000000000001" t="o" /></Contents>
+  </rt>
+  <rt class="StText" guid="80000000-0000-0000-0000-000000000001">
+    <Paragraphs><objsur guid="81000000-0000-0000-0000-000000000001" t="o" /></Paragraphs>
+  </rt>
+  <rt class="StTxtPara" guid="81000000-0000-0000-0000-000000000001">
+    <Contents><Str><Run ws="qaa">pelo</Run></Str></Contents>
+    <Segments><objsur guid="82000000-0000-0000-0000-000000000001" t="o" /></Segments>
+  </rt>
+  <rt class="Segment" guid="82000000-0000-0000-0000-000000000001">
+    <Analyses><objsur guid="71000000-0000-0000-0000-000000000001" t="r" /></Analyses>
+  </rt>
+</languageproject>
+"#;
+    let res =
+        export_texts_from_reader(Cursor::new(xml.as_bytes()), &ExportOptions::default(), None)
+            .unwrap();
+    let md = &res.texts[0].markdown;
+    assert_eq!(tier_value(md, "lc"), "pelo");
+    assert_eq!(tier_value(md, "ge"), "deep");
+    assert_eq!(tier_value(md, "sn"), "50000000-0000-0000-0000-000000000002");
 }
 
 #[test]
