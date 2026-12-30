@@ -1,7 +1,7 @@
 //! Forward pass kernels (`RMSNorm`, `RoPE`, attention, `SwiGLU`, and factored head).
 
 use crate::gemm::{pad_stride_32, quantize_matrix_i8, Backend};
-use crate::model::{CondPos, Linear, MorphLm, Workspace};
+use crate::model::{CondPos, Linear, MorphLm, ReadingInput, Workspace};
 
 #[inline]
 fn sigmoid(x: f32) -> f32 {
@@ -86,7 +86,7 @@ fn argmax(xs: &[f32]) -> usize {
 }
 
 impl MorphLm {
-    /// Run the bidirectional backbone, writing normalized hidden states to `ws.x[..seq_len * d_model]`.
+    /// Run the backbone on `(root_id, pos_id)` pairs into `ws.x[..seq_len * d_model]`.
     pub fn forward_backbone(
         &self,
         root_ids: &[usize],
@@ -98,6 +98,95 @@ impl MorphLm {
         assert_eq!(seq_len, pos_ids.len());
         assert!(seq_len <= ws.max_len && seq_len <= self.config.max_seq_len);
 
+        let d = self.config.d_model;
+        let eps = self.config.norm_eps;
+
+        // Token embedding lookup and RMSNorm.
+        for t in 0..seq_len {
+            let dst = &mut ws.x[t * d..(t + 1) * d];
+            self.emb_root.dequant_row_into(root_ids[t], dst);
+            self.emb_pos.add_dequant_row_into(pos_ids[t], dst);
+            rms_norm_inplace(dst, &self.emb_norm, eps);
+        }
+
+        self.run_transformer_layers(seq_len, ws, backend);
+    }
+
+    /// Run the backbone on expected-reading mixtures with `E_mask` override into `ws.x` (zero-alloc).
+    pub fn forward_readings(
+        &self,
+        token_readings: &[&[ReadingInput<'_>]],
+        masked_pos: &[bool],
+        ws: &mut Workspace,
+        backend: Backend,
+    ) {
+        let seq_len = token_readings.len();
+        assert_eq!(seq_len, masked_pos.len());
+        assert!(seq_len <= ws.max_len && seq_len <= self.config.max_seq_len);
+
+        let d = self.config.d_model;
+        let eps = self.config.norm_eps;
+
+        for t in 0..seq_len {
+            let dst = &mut ws.x[t * d..(t + 1) * d];
+            if masked_pos[t] {
+                dst.copy_from_slice(&self.emb_mask);
+                continue;
+            }
+            dst.fill(0.0);
+            for rd in token_readings[t] {
+                let e = &mut ws.emb_tmp[..d];
+                self.emb_root.dequant_row_into(rd.root_id, e);
+                self.emb_pos.add_dequant_row_into(rd.pos_id, e);
+                if let Some(erp) = &self.emb_root_pos {
+                    erp.add_dequant_row_into(rd.root_pos_id, e);
+                }
+                let mut aff_cnt = 0usize;
+                for &(m, s, o) in rd.affixes {
+                    if m == 0 {
+                        continue;
+                    }
+                    let em = self
+                        .emb_morph
+                        .as_ref()
+                        .expect("emb_morph required when affix morph_id != 0");
+                    let es = self
+                        .emb_slot
+                        .as_ref()
+                        .expect("emb_slot required when affix morph_id != 0");
+                    let eo = self
+                        .emb_ord
+                        .as_ref()
+                        .expect("emb_ord required when affix morph_id != 0");
+                    let aff = &mut ws.aff_tmp[..d];
+                    if aff_cnt == 0 {
+                        em.dequant_row_into(m, aff);
+                    } else {
+                        em.add_dequant_row_into(m, aff);
+                    }
+                    es.add_dequant_row_into(s, aff);
+                    eo.add_dequant_row_into(o, aff);
+                    aff_cnt += 1;
+                }
+                if aff_cnt > 0 {
+                    let inv_sqrt = (aff_cnt as f32).sqrt().recip();
+                    let aff = &ws.aff_tmp[..d];
+                    for j in 0..d {
+                        e[j] += aff[j] * inv_sqrt;
+                    }
+                }
+                rms_norm_inplace(e, &self.emb_norm, eps);
+                let w = rd.weight;
+                for j in 0..d {
+                    dst[j] += e[j] * w;
+                }
+            }
+        }
+
+        self.run_transformer_layers(seq_len, ws, backend);
+    }
+
+    fn run_transformer_layers(&self, seq_len: usize, ws: &mut Workspace, backend: Backend) {
         let c = &self.config;
         let d = c.d_model;
         let nh = c.n_heads;
@@ -111,14 +200,6 @@ impl MorphLm {
         let eps = c.norm_eps;
         let d_stride = pad_stride_32(d);
         let ffn_stride = pad_stride_32(c.d_ff);
-
-        // Token embedding lookup and RMSNorm.
-        for t in 0..seq_len {
-            let dst = &mut ws.x[t * d..(t + 1) * d];
-            self.emb_root.dequant_row_into(root_ids[t], dst);
-            self.emb_pos.add_dequant_row_into(pos_ids[t], dst);
-            rms_norm_inplace(dst, &self.emb_norm, eps);
-        }
 
         // Transformer blocks.
         for layer in &self.layers {
@@ -395,6 +476,20 @@ impl MorphLm {
         self.forward_head(root_ids.len(), force_pos, force_root, ws, backend);
     }
 
+    /// Run full `C43` expected-reading backbone and factored head.
+    pub fn forward_readings_full(
+        &self,
+        token_readings: &[&[ReadingInput<'_>]],
+        masked_pos: &[bool],
+        force_pos: Option<&[usize]>,
+        force_root: Option<&[usize]>,
+        ws: &mut Workspace,
+        backend: Backend,
+    ) {
+        self.forward_readings(token_readings, masked_pos, ws, backend);
+        self.forward_head(token_readings.len(), force_pos, force_root, ws, backend);
+    }
+
     /// Run only the Factored Conditional Head assuming `ws.x[..seq_len * d_model]` holds `h_final`.
     pub fn forward_head(
         &self,
@@ -620,25 +715,29 @@ impl MorphLm {
                 &mut ws.x_scales[..seq_len],
             );
         }
-        h.excl_w.forward_batch(
-            &ws.head_buf2[..seq_len * d],
-            &ws.x_q[..seq_len * d_stride],
-            &ws.x_scales[..seq_len],
-            d_stride,
-            seq_len,
-            Some(&h.excl_b),
-            &mut ws.excl_logits[..seq_len * c.n_excl_logits],
-            backend,
-        );
-        h.rep_w.forward_batch(
-            &ws.head_buf2[..seq_len * d],
-            &ws.x_q[..seq_len * d_stride],
-            &ws.x_scales[..seq_len],
-            d_stride,
-            seq_len,
-            Some(&h.rep_b),
-            &mut ws.rep_logits[..seq_len * c.n_rep],
-            backend,
-        );
+        if c.n_excl_logits > 0 {
+            h.excl_w.forward_batch(
+                &ws.head_buf2[..seq_len * d],
+                &ws.x_q[..seq_len * d_stride],
+                &ws.x_scales[..seq_len],
+                d_stride,
+                seq_len,
+                Some(&h.excl_b),
+                &mut ws.excl_logits[..seq_len * c.n_excl_logits],
+                backend,
+            );
+        }
+        if c.n_rep > 0 {
+            h.rep_w.forward_batch(
+                &ws.head_buf2[..seq_len * d],
+                &ws.x_q[..seq_len * d_stride],
+                &ws.x_scales[..seq_len],
+                d_stride,
+                seq_len,
+                Some(&h.rep_b),
+                &mut ws.rep_logits[..seq_len * c.n_rep],
+                backend,
+            );
+        }
     }
 }

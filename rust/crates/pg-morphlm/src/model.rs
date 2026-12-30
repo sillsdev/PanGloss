@@ -1,12 +1,13 @@
-//! Full `d=192`, 4-layer bidirectional Transformer matching `S01` / `C43`:
+//! Bidirectional Transformer matching `C43` (`d=192` compact or `d=256` Stage-3 default):
 //! - `RMSNorm`, interleaved `RoPE`, optional per-head `QK-Norm`
+//! - Optional `E_root_pos`, `E_morph`, `E_slot`, `E_ord` affix embeddings and `E_mask` token override
 //! - Bidirectional Multi-Head Attention with optional Qwen3 headwise gate & Diff-Attn V2
 //! - `SwiGLU` MLP + pre-LN residuals
 //! - Factored Conditional Head (`pos -> root (weight-tied) -> excl / rep`) with either
 //!   a 1-layer linear `cond_pos` projection or a 2-layer SiLU MLP (`cond_pos.0/2`).
 //!
-//! Zero heap allocations occur inside `MorphLm::forward_backbone` or
-//! `MorphLm::forward_full` once `Workspace` is created.
+//! Zero heap allocations occur inside `MorphLm::forward_backbone`, `MorphLm::forward_readings`,
+//! or `MorphLm::forward_full` once `Workspace` is created.
 
 use std::collections::BTreeMap;
 
@@ -224,6 +225,18 @@ pub struct FactoredHead {
     pub rep_b: Vec<f32>,
 }
 
+/// Single morphological reading input matching `arch_tournament.py::embed_readings`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReadingInput<'a> {
+    pub root_id: usize,
+    pub pos_id: usize,
+    pub root_pos_id: usize,
+    /// `(morph_id, slot_id, ord_id)` affix tuples; entries with `morph_id == 0` are ignored.
+    pub affixes: &'a [(usize, usize, usize)],
+    /// Mixture weight `q(r)` for expected-reading input pooling.
+    pub weight: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct MorphLm {
     pub config: ModelConfig,
@@ -231,6 +244,11 @@ pub struct MorphLm {
     pub vocab_hash: [u8; 32],
     pub emb_root: Linear,
     pub emb_pos: Linear,
+    pub emb_root_pos: Option<Linear>,
+    pub emb_morph: Option<Linear>,
+    pub emb_slot: Option<Linear>,
+    pub emb_ord: Option<Linear>,
+    pub emb_mask: Vec<f32>,
     pub emb_norm: Vec<f32>,
     pub layers: Vec<Layer>,
     pub final_norm: Vec<f32>,
@@ -267,6 +285,9 @@ pub struct Workspace {
     pub(crate) head_buf1: Vec<f32>,
     pub(crate) head_buf2: Vec<f32>,
     pub(crate) head_aff_in: Vec<f32>,
+    // Per-reading embedding pooling temps
+    pub(crate) emb_tmp: Vec<f32>,
+    pub(crate) aff_tmp: Vec<f32>,
 }
 
 impl Workspace {
@@ -312,6 +333,8 @@ impl Workspace {
             head_buf1: vec![0.0; mul(t, d, "head_buf1")?],
             head_buf2: vec![0.0; mul(t, d, "head_buf2")?],
             head_aff_in: vec![0.0; mul(t, two_d, "head_aff_in")?],
+            emb_tmp: vec![0.0; d],
+            aff_tmp: vec![0.0; d],
         })
     }
 
@@ -391,6 +414,45 @@ impl MorphLm {
 
         let emb_root = take_linear_src(src, "emb.root", config.n_roots, d, precision)?;
         let emb_pos = take_linear_src(src, "emb.pos", config.n_pos, d, precision)?;
+        let emb_root_pos = if config.n_root_pos > 0 {
+            Some(take_linear_src(
+                src,
+                "emb.root_pos",
+                config.n_root_pos,
+                d,
+                precision,
+            )?)
+        } else {
+            None
+        };
+        let emb_morph = if config.n_morph > 0 {
+            Some(take_linear_src(
+                src,
+                "emb.morph",
+                config.n_morph,
+                d,
+                precision,
+            )?)
+        } else {
+            None
+        };
+        let emb_slot = if config.n_slot > 0 {
+            Some(take_linear_src(
+                src,
+                "emb.slot",
+                config.n_slot,
+                d,
+                precision,
+            )?)
+        } else {
+            None
+        };
+        let emb_ord = if config.n_ord > 0 {
+            Some(take_linear_src(src, "emb.ord", config.n_ord, d, precision)?)
+        } else {
+            None
+        };
+        let emb_mask = take_1d_src(src, "emb.mask", d)?;
         let emb_norm = take_1d_src(src, "emb.norm", d)?;
 
         let mut layers = Vec::with_capacity(config.n_layers);
@@ -500,6 +562,11 @@ impl MorphLm {
             vocab_hash,
             emb_root,
             emb_pos,
+            emb_root_pos,
+            emb_morph,
+            emb_slot,
+            emb_ord,
+            emb_mask,
             emb_norm,
             layers,
             final_norm,
@@ -588,6 +655,19 @@ impl MorphLm {
         let mut tensors = BTreeMap::new();
         tensors.insert("emb.root".to_owned(), self.emb_root.to_record(quantize));
         tensors.insert("emb.pos".to_owned(), self.emb_pos.to_record(quantize));
+        if let Some(t) = &self.emb_root_pos {
+            tensors.insert("emb.root_pos".to_owned(), t.to_record(quantize));
+        }
+        if let Some(t) = &self.emb_morph {
+            tensors.insert("emb.morph".to_owned(), t.to_record(quantize));
+        }
+        if let Some(t) = &self.emb_slot {
+            tensors.insert("emb.slot".to_owned(), t.to_record(quantize));
+        }
+        if let Some(t) = &self.emb_ord {
+            tensors.insert("emb.ord".to_owned(), t.to_record(quantize));
+        }
+        tensors.insert("emb.mask".to_owned(), vec_record(&self.emb_mask));
         tensors.insert("emb.norm".to_owned(), vec_record(&self.emb_norm));
 
         for (l, layer) in self.layers.iter().enumerate() {
@@ -692,6 +772,12 @@ impl MorphLm {
 
         let emb_root = rng.linear(config.n_roots, d, std, precision);
         let emb_pos = rng.linear(config.n_pos, d, std, precision);
+        let emb_root_pos =
+            (config.n_root_pos > 0).then(|| rng.linear(config.n_root_pos, d, std, precision));
+        let emb_morph = (config.n_morph > 0).then(|| rng.linear(config.n_morph, d, std, precision));
+        let emb_slot = (config.n_slot > 0).then(|| rng.linear(config.n_slot, d, std, precision));
+        let emb_ord = (config.n_ord > 0).then(|| rng.linear(config.n_ord, d, std, precision));
+        let emb_mask: Vec<f32> = (0..d).map(|_| rng.normal(std)).collect();
         let emb_norm = vec![1.0f32; d];
 
         let mut layers = Vec::with_capacity(config.n_layers);
@@ -744,6 +830,11 @@ impl MorphLm {
             vocab_hash: [0u8; 32],
             emb_root,
             emb_pos,
+            emb_root_pos,
+            emb_morph,
+            emb_slot,
+            emb_ord,
+            emb_mask,
             emb_norm,
             layers,
             final_norm: vec![1.0; d],
@@ -754,7 +845,14 @@ impl MorphLm {
     }
 
     pub fn param_count(&self) -> usize {
-        let mut n = self.emb_root.param_count() + self.emb_pos.param_count() + self.emb_norm.len();
+        let mut n = self.emb_root.param_count()
+            + self.emb_pos.param_count()
+            + self.emb_root_pos.as_ref().map_or(0, Linear::param_count)
+            + self.emb_morph.as_ref().map_or(0, Linear::param_count)
+            + self.emb_slot.as_ref().map_or(0, Linear::param_count)
+            + self.emb_ord.as_ref().map_or(0, Linear::param_count)
+            + self.emb_mask.len()
+            + self.emb_norm.len();
         for l in &self.layers {
             n += l.norm1.len() + l.qkv.param_count() + l.o_proj.param_count() + l.norm2.len();
             n += l.q_norm.as_ref().map_or(0, Vec::len);

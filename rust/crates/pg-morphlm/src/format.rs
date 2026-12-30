@@ -5,8 +5,9 @@
 //! - Version: `u16` (`1`)
 //! - `grammar_hash`: `[u8; 32]` (SHA-256 PanGloss `inputsStamp` / grammar hash)
 //! - `vocab_hash`: `[u8; 32]` (SHA-256 morpheme-ID vocabulary table hash)
-//! - Header: `d_model, n_layers, n_heads, d_ff, max_seq_len, n_roots, n_pos, n_excl_logits, n_rep, flags` (`10 x u32`),
-//!   `rope_base` (`f32`), `norm_eps` (`f32`), `n_tensors` (`u32`).
+//! - Header: `d_model, n_layers, n_heads, d_ff, max_seq_len, n_roots, n_pos, n_root_pos, n_morph,
+//!   n_slot, n_ord, n_excl_logits, n_rep, flags` (`14 x u32`), `rope_base` (`f32`),
+//!   `norm_eps` (`f32`), `n_tensors` (`u32`).
 //! - Repeated `n_tensors` times:
 //!   - `name_len: u16`, `name: [u8; name_len]` (UTF-8)
 //!   - `dtype: u8` (`0 = F32`, `1 = I8PerRow`)
@@ -34,6 +35,9 @@ pub const MAX_MODEL_DIM: usize = 8192;
 pub const MAX_FF_DIM: usize = 32768;
 pub const MAX_ROOTS: usize = 500_000;
 pub const MAX_POS: usize = 4096;
+pub const MAX_MORPH: usize = 65_536;
+pub const MAX_SLOT: usize = 16_384;
+pub const MAX_ORD: usize = 256;
 pub const MAX_AFFIX_DIM: usize = 65_536;
 pub const MAX_TENSORS: usize = 4096;
 /// Upper bound on total decoded model weight bytes (128 MiB).
@@ -50,6 +54,10 @@ pub struct ModelConfig {
     pub max_seq_len: usize,
     pub n_roots: usize,
     pub n_pos: usize,
+    pub n_root_pos: usize,
+    pub n_morph: usize,
+    pub n_slot: usize,
+    pub n_ord: usize,
     pub n_excl_logits: usize,
     pub n_rep: usize,
     pub qk_norm: bool,
@@ -61,8 +69,10 @@ pub struct ModelConfig {
 }
 
 impl ModelConfig {
-    /// Baseline `S01` shape (`d=192, 4L, h=6, d_ff=512, RMSNorm + RoPE + QK-Norm + SwiGLU + FactoredHead`).
-    pub fn s01_default() -> Self {
+    /// Compact `C43` shape (`d=192, 4L, h=6, d_ff=512, QK-Norm, SwiGLU, FactoredHead`).
+    ///
+    /// Note: `PGMLM1 v1` does not implement `hc2`, `resformer`, or `meta_tokens`.
+    pub fn c43_compact() -> Self {
         Self {
             d_model: 192,
             n_layers: 4,
@@ -71,6 +81,10 @@ impl ModelConfig {
             max_seq_len: 128,
             n_roots: 3500,
             n_pos: 21,
+            n_root_pos: 21,
+            n_morph: 227,
+            n_slot: 53,
+            n_ord: 17,
             n_excl_logits: 299,
             n_rep: 34,
             qk_norm: true,
@@ -82,12 +96,43 @@ impl ModelConfig {
         }
     }
 
-    /// Upgraded `C43` shape (`S01` + Qwen3 headwise gate + Diff-Attn V2 + FactoredHead).
+    /// Stage-3 `C43` default shape matching `arch_tournament.py` (`d=256, 4L, h=8, d_ff=640`,
+    /// `qk_norm: false, attn_gate: false, diff_attn: false, tie_root_out: true`).
+    ///
+    /// Vocab counts match the Stage-3 `swh` `C43_s13.pt` checkpoint; `PGMLM1 v1` does not
+    /// implement `hc2`, `resformer`, or `meta_tokens`.
     pub fn c43_default() -> Self {
+        Self {
+            d_model: 256,
+            n_layers: 4,
+            n_heads: 8,
+            d_ff: 640,
+            max_seq_len: 128,
+            n_roots: 2259,
+            n_pos: 28,
+            n_root_pos: 28,
+            n_morph: 227,
+            n_slot: 53,
+            n_ord: 17,
+            n_excl_logits: 290,
+            n_rep: 33,
+            qk_norm: false,
+            attn_gate: false,
+            diff_attn: false,
+            tie_root_out: true,
+            rope_base: 10000.0,
+            norm_eps: 1e-6,
+        }
+    }
+
+    /// Gated differential-attention variant of `C43` (`attn_gate: true, diff_attn: true`).
+    ///
+    /// Note: `PGMLM1 v1` does not implement `hc2`, `resformer`, or `meta_tokens`.
+    pub fn c43_gated_diff() -> Self {
         Self {
             attn_gate: true,
             diff_attn: true,
-            ..Self::s01_default()
+            ..Self::c43_default()
         }
     }
 
@@ -181,6 +226,8 @@ impl ModelConfig {
         add(t, d, f32_sz, "head_buf1")?;
         add(t, d, f32_sz, "head_buf2")?;
         add(t, two_d, f32_sz, "head_aff_in")?;
+        add(1, d, f32_sz, "emb_tmp")?;
+        add(1, d, f32_sz, "aff_tmp")?;
         Ok(total)
     }
 
@@ -232,6 +279,37 @@ impl ModelConfig {
             return Err(FormatError::InvalidConfig(format!(
                 "n_pos={} out of range 1..={MAX_POS}",
                 self.n_pos
+            )));
+        }
+        if self.n_root_pos > MAX_POS {
+            return Err(FormatError::InvalidConfig(format!(
+                "n_root_pos={} exceeds {MAX_POS}",
+                self.n_root_pos
+            )));
+        }
+        if self.n_morph > MAX_MORPH {
+            return Err(FormatError::InvalidConfig(format!(
+                "n_morph={} exceeds {MAX_MORPH}",
+                self.n_morph
+            )));
+        }
+        if self.n_slot > MAX_SLOT {
+            return Err(FormatError::InvalidConfig(format!(
+                "n_slot={} exceeds {MAX_SLOT}",
+                self.n_slot
+            )));
+        }
+        if self.n_ord > MAX_ORD {
+            return Err(FormatError::InvalidConfig(format!(
+                "n_ord={} exceeds {MAX_ORD}",
+                self.n_ord
+            )));
+        }
+        let has_aff = self.n_morph > 0;
+        if has_aff != (self.n_slot > 0) || has_aff != (self.n_ord > 0) {
+            return Err(FormatError::InvalidConfig(format!(
+                "affix embedding dims (n_morph={}, n_slot={}, n_ord={}) must be all zero or all non-zero",
+                self.n_morph, self.n_slot, self.n_ord
             )));
         }
         if self.n_excl_logits > MAX_AFFIX_DIM || self.n_rep > MAX_AFFIX_DIM {
@@ -292,6 +370,10 @@ impl ModelConfig {
         max_seq_len: usize,
         n_roots: usize,
         n_pos: usize,
+        n_root_pos: usize,
+        n_morph: usize,
+        n_slot: usize,
+        n_ord: usize,
         n_excl_logits: usize,
         n_rep: usize,
         flags: u32,
@@ -306,6 +388,10 @@ impl ModelConfig {
             max_seq_len,
             n_roots,
             n_pos,
+            n_root_pos,
+            n_morph,
+            n_slot,
+            n_ord,
             n_excl_logits,
             n_rep,
             qk_norm: (flags & FLAG_QK_NORM) != 0,
@@ -525,6 +611,10 @@ impl Archive {
             c.max_seq_len as u32,
             c.n_roots as u32,
             c.n_pos as u32,
+            c.n_root_pos as u32,
+            c.n_morph as u32,
+            c.n_slot as u32,
+            c.n_ord as u32,
             c.n_excl_logits as u32,
             c.n_rep as u32,
             c.flags(),
@@ -632,6 +722,10 @@ impl Archive {
         let max_seq_len = r.read_u32("max_seq_len")? as usize;
         let n_roots = r.read_u32("n_roots")? as usize;
         let n_pos = r.read_u32("n_pos")? as usize;
+        let n_root_pos = r.read_u32("n_root_pos")? as usize;
+        let n_morph = r.read_u32("n_morph")? as usize;
+        let n_slot = r.read_u32("n_slot")? as usize;
+        let n_ord = r.read_u32("n_ord")? as usize;
         let n_excl_logits = r.read_u32("n_excl_logits")? as usize;
         let n_rep = r.read_u32("n_rep")? as usize;
         let flags = r.read_u32("flags")?;
@@ -659,6 +753,10 @@ impl Archive {
             max_seq_len,
             n_roots,
             n_pos,
+            n_root_pos,
+            n_morph,
+            n_slot,
+            n_ord,
             n_excl_logits,
             n_rep,
             flags,

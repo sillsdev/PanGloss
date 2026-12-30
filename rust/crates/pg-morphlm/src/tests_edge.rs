@@ -16,6 +16,10 @@ fn small_cfg() -> ModelConfig {
         max_seq_len: 16,
         n_roots: 16,
         n_pos: 4,
+        n_root_pos: 4,
+        n_morph: 8,
+        n_slot: 4,
+        n_ord: 17,
         n_excl_logits: 8,
         n_rep: 4,
         ..ModelConfig::c43_default()
@@ -42,6 +46,10 @@ fn header_with_flags(
         cfg.max_seq_len as u32,
         cfg.n_roots as u32,
         cfg.n_pos as u32,
+        cfg.n_root_pos as u32,
+        cfg.n_morph as u32,
+        cfg.n_slot as u32,
+        cfg.n_ord as u32,
         cfg.n_excl_logits as u32,
         cfg.n_rep as u32,
         flags,
@@ -89,6 +97,63 @@ fn rejects_unknown_flags_and_low_rope_base_and_zero_heads() {
         zero_heads.validate(),
         Err(FormatError::InvalidConfig(_))
     ));
+}
+
+#[test]
+fn rejects_inconsistent_or_oversized_affix_embedding_dims() {
+    let cfg = small_cfg();
+    for bad in [
+        ModelConfig {
+            n_morph: 8,
+            n_slot: 0,
+            n_ord: 17,
+            ..cfg.clone()
+        },
+        ModelConfig {
+            n_morph: 0,
+            n_slot: 4,
+            n_ord: 0,
+            ..cfg.clone()
+        },
+        ModelConfig {
+            n_root_pos: format::MAX_POS + 1,
+            ..cfg.clone()
+        },
+        ModelConfig {
+            n_morph: format::MAX_MORPH + 1,
+            ..cfg.clone()
+        },
+        ModelConfig {
+            n_slot: format::MAX_SLOT + 1,
+            ..cfg.clone()
+        },
+        ModelConfig {
+            n_ord: format::MAX_ORD + 1,
+            ..cfg.clone()
+        },
+    ] {
+        assert!(
+            matches!(bad.validate(), Err(FormatError::InvalidConfig(_))),
+            "expected InvalidConfig for {bad:?}"
+        );
+    }
+
+    // Zero affix dims round-trip cleanly when all three are 0.
+    let no_aff = ModelConfig {
+        n_root_pos: 0,
+        n_morph: 0,
+        n_slot: 0,
+        n_ord: 0,
+        ..cfg
+    };
+    let m = MorphLm::synthetic(no_aff.clone(), 55, Precision::F32);
+    let b = m.to_bytes(true).expect("serialize no-affix");
+    let loaded = MorphLm::from_bytes(&b).expect("load no-affix");
+    assert_eq!(loaded.config, no_aff);
+    assert!(loaded.emb_root_pos.is_none());
+    assert!(loaded.emb_morph.is_none());
+    assert!(loaded.emb_slot.is_none());
+    assert!(loaded.emb_ord.is_none());
 }
 
 #[test]

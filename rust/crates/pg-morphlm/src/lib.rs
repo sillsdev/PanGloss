@@ -1,9 +1,11 @@
 //! Zero-dependency pure-Rust INT8 Enhancer Transformer inference engine (`pg-morphlm`).
 //!
-//! Covers the `d=192`, 4-layer bidirectional Transformer architecture (`S01` / `C43`):
-//! `RMSNorm`, interleaved `RoPE`, `QK-Norm`, optional Qwen3 headwise gate and Diff-Attn V2,
-//! `SwiGLU`, and a Factored Conditional Head (`pos -> tied root -> excl / rep`) with either a
-//! 1-layer linear `cond_pos` projection or a 2-layer SiLU MLP (`cond_pos.0/2`).
+//! Covers the `C43` bidirectional Transformer family (`d=192` compact or `d=256` Stage-3 default):
+//! `RMSNorm`, interleaved `RoPE`, optional per-head `QK-Norm`, optional Qwen3 headwise gate and
+//! Diff-Attn V2, `SwiGLU`, expected-reading input pooling (`E_root`, `E_pos`, `E_root_pos`,
+//! `E_morph`, `E_slot`, `E_ord`, `E_mask`), and a Factored Conditional Head (`pos -> tied root ->
+//! excl / rep`) with either a 1-layer linear `cond_pos` projection or a 2-layer SiLU MLP
+//! (`cond_pos.0/2`). `PGMLM1 v1` does not implement `hc2`, `resformer`, or `meta_tokens`.
 //!
 //! Weights travel in the little-endian `PGMLM1` binary format (`format`), with per-row `i8`
 //! quantization strictly clamped to `[-127, 127]` so scalar, `wasm32 +simd128`, and `x86_64` AVX2
@@ -16,7 +18,9 @@ pub mod model;
 
 pub use format::{Archive, FormatError, ModelConfig, MorphLmError};
 pub use gemm::{Backend, PackedI8Matrix};
-pub use model::{CondPos, FactoredHead, Layer, Linear, MorphLm, Precision, Workspace};
+pub use model::{
+    CondPos, FactoredHead, Layer, Linear, MorphLm, Precision, ReadingInput, Workspace,
+};
 
 #[cfg(test)]
 mod tests {
@@ -189,9 +193,13 @@ mod tests {
             max_seq_len: 16,
             n_roots: 4,
             n_pos: 2,
+            n_root_pos: 2,
+            n_morph: 0,
+            n_slot: 0,
+            n_ord: 0,
             n_excl_logits: 2,
             n_rep: 2,
-            ..ModelConfig::s01_default()
+            ..ModelConfig::c43_compact()
         };
         let mut arch = Archive {
             config: cfg.clone(),
@@ -312,6 +320,10 @@ mod tests {
             cfg.max_seq_len as u32,
             cfg.n_roots as u32,
             cfg.n_pos as u32,
+            cfg.n_root_pos as u32,
+            cfg.n_morph as u32,
+            cfg.n_slot as u32,
+            cfg.n_ord as u32,
             cfg.n_excl_logits as u32,
             cfg.n_rep as u32,
             cfg.flags(),
@@ -334,9 +346,13 @@ mod tests {
             max_seq_len: 32,
             n_roots: 16,
             n_pos: 4,
+            n_root_pos: 4,
+            n_morph: 8,
+            n_slot: 4,
+            n_ord: 17,
             n_excl_logits: 8,
             n_rep: 4,
-            ..ModelConfig::s01_default()
+            ..ModelConfig::c43_compact()
         };
 
         // Crafted OOM max_seq_len = 0x1000_0000
@@ -631,10 +647,11 @@ mod tests {
     }
 
     #[test]
-    fn full_4l_s01_and_c43_i8_vs_f32_parity() {
+    fn full_4l_c43_presets_i8_vs_f32_parity() {
         for (name, cfg) in [
-            ("s01", ModelConfig::s01_default()),
-            ("c43", ModelConfig::c43_default()),
+            ("c43_compact", ModelConfig::c43_compact()),
+            ("c43_default", ModelConfig::c43_default()),
+            ("c43_gated_diff", ModelConfig::c43_gated_diff()),
         ] {
             let m_f32 = MorphLm::synthetic(cfg.clone(), 0x1234_5678, Precision::F32);
             let bytes_i8 = m_f32.to_bytes(true).expect("serialize i8");
@@ -703,6 +720,111 @@ mod tests {
                 "{name}: rep_logits cosine {cos_rep} < 0.999"
             );
         }
+    }
+
+    #[test]
+    fn forward_readings_mixture_affixes_and_mask_override() {
+        let cfg = ModelConfig {
+            d_model: 64,
+            n_layers: 2,
+            n_heads: 4,
+            d_ff: 128,
+            max_seq_len: 16,
+            n_roots: 32,
+            n_pos: 8,
+            n_root_pos: 8,
+            n_morph: 16,
+            n_slot: 8,
+            n_ord: 17,
+            n_excl_logits: 12,
+            n_rep: 6,
+            ..ModelConfig::c43_default()
+        };
+        let m_f32 = MorphLm::synthetic(cfg.clone(), 0x55aa_1234, Precision::F32);
+        let bytes_i8 = m_f32.to_bytes(true).expect("serialize i8");
+        let m_i8 = MorphLm::from_bytes(&bytes_i8).expect("load i8");
+
+        let aff_a = [(3, 2, 1), (0, 0, 0), (7, 4, 9)]; // padding entry m==0 ignored
+        let aff_b = [(5, 1, 10)];
+        let tok0 = [
+            ReadingInput {
+                root_id: 6,
+                pos_id: 2,
+                root_pos_id: 3,
+                affixes: &aff_a,
+                weight: 0.7,
+            },
+            ReadingInput {
+                root_id: 9,
+                pos_id: 4,
+                root_pos_id: 4,
+                affixes: &aff_b,
+                weight: 0.3,
+            },
+        ];
+        let tok1: [ReadingInput<'_>; 0] = [];
+        let tok2 = [ReadingInput {
+            root_id: 12,
+            pos_id: 5,
+            root_pos_id: 5,
+            affixes: &[],
+            weight: 1.0,
+        }];
+        let tok3 = [ReadingInput {
+            root_id: 20,
+            pos_id: 1,
+            root_pos_id: 2,
+            affixes: &aff_b,
+            weight: 1.0,
+        }];
+        let seq: [&[ReadingInput<'_>]; 4] = [&tok0, &tok1, &tok2, &tok3];
+        let masked = [false, true, false, false];
+
+        let mut ws_f32 = Workspace::new(&cfg);
+        let mut ws_i8_s = Workspace::new(&cfg);
+        let mut ws_i8_a = Workspace::new(&cfg);
+        m_f32.forward_readings_full(&seq, &masked, None, None, &mut ws_f32, Backend::Scalar);
+        let fp = ws_f32.pred_pos[..4].to_vec();
+        let fr = ws_f32.pred_root[..4].to_vec();
+        m_i8.forward_readings_full(
+            &seq,
+            &masked,
+            Some(&fp),
+            Some(&fr),
+            &mut ws_i8_s,
+            Backend::Scalar,
+        );
+        m_i8.forward_readings_full(
+            &seq,
+            &masked,
+            Some(&fp),
+            Some(&fr),
+            &mut ws_i8_a,
+            Backend::Auto,
+        );
+
+        let n_h = 4 * cfg.d_model;
+        assert_eq!(&ws_i8_s.x[..n_h], &ws_i8_a.x[..n_h]);
+        assert!(cosine_sim(&ws_f32.x[..n_h], &ws_i8_a.x[..n_h]) >= 0.999);
+        assert!(
+            cosine_sim(
+                &ws_f32.root_logits[..4 * cfg.n_roots],
+                &ws_i8_a.root_logits[..4 * cfg.n_roots]
+            ) >= 0.999
+        );
+
+        // Verify masked position ignores readings completely (replacing tok1 with garbage yields identical h).
+        let tok1_alt = [ReadingInput {
+            root_id: 31,
+            pos_id: 7,
+            root_pos_id: 7,
+            affixes: &aff_a,
+            weight: 1.0,
+        }];
+        let seq_alt: [&[ReadingInput<'_>]; 4] = [&tok0, &tok1_alt, &tok2, &tok3];
+        let mut ws_alt = Workspace::new(&cfg);
+        m_f32.forward_readings_full(&seq_alt, &masked, None, None, &mut ws_alt, Backend::Scalar);
+        assert_eq!(&ws_f32.x[..n_h], &ws_alt.x[..n_h]);
     }
 }
 
