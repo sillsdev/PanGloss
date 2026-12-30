@@ -32,7 +32,7 @@ pub(crate) struct Candidate {
 }
 
 impl Candidate {
-    /// The tier a candidate belongs to; the table orders candidates only inside one. Case, diacritic and script variants are 0, edit-1 is 10, edit-2 is 20; the gaps leave room for later phonetic tiers (5 and 15).
+    /// The tier a candidate belongs to; the table orders candidates only inside one. Case, diacritic and script variants are 0, edit-1 is 10, edit-2 is 20; tiers 5 and 15 stay reserved until phonetic generation is opted in without regressing edit-2 cost or wire order.
     #[cfg(test)]
     pub(crate) fn tier(&self) -> u8 {
         match self.kind {

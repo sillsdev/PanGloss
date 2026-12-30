@@ -368,8 +368,13 @@ mod screen {
                 .expect("kat is one edit from the swapped word");
             assert_eq!(kat.edits, 1);
             assert!(!kat.changes.is_empty(), "the swap is listed");
-            // The swapped word, every case and diacritic variant, and each edit candidate; screened-out misses do not charge `candidates_tried`.
-            let expected = 1 + tier0.len() + edit1.len() + if edits == 2 { edit2.len() } else { 0 };
+            // The swapped word, every case and diacritic variant, word-split halves, and each edit candidate; screened-out misses do not charge `candidates_tried`.
+            let split_checks = super::super::split::split_pairs("katt").len() * 2;
+            let expected = 1
+                + tier0.len()
+                + split_checks
+                + edit1.len()
+                + if edits == 2 { edit2.len() } else { 0 };
             for run in [group, &each.results[0]] {
                 assert_eq!(run.candidates_tried, run.verified, "E={edits}");
                 assert!(
