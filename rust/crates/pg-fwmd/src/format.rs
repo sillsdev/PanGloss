@@ -168,26 +168,6 @@ fn format_with_boundaries(core: &str, leading: Option<char>, trailing: Option<ch
     out
 }
 
-/// Formats a lexical headword with matching outer boundary markers without duplicating existing ones or altering internal hyphens.
-fn format_lemma_with_boundaries(
-    raw: &str,
-    leading: Option<char>,
-    trailing: Option<char>,
-) -> String {
-    let mut out = normalize_token(raw);
-    if let Some(ch) = leading {
-        if !out.starts_with(is_boundary) {
-            out.insert(0, ch);
-        }
-    }
-    if let Some(ch) = trailing {
-        if !out.ends_with(is_boundary) {
-            out.push(ch);
-        }
-    }
-    out
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_gloss_block(
     out: &mut String,
@@ -213,7 +193,7 @@ pub(crate) fn write_gloss_block(
         .flat_map(|w| {
             w.morphs
                 .iter()
-                .map(|m| format_lemma_with_boundaries(&m.lc, m.leading_sep, m.trailing_sep))
+                .map(|m| format_with_boundaries(&m.lc, m.leading_sep, m.trailing_sep))
         })
         .collect();
     let ge: Vec<String> = words

@@ -243,6 +243,10 @@ pub(crate) fn run_slot(
     };
     let parser_storage;
     let parser: Option<&dyn WordParser> = if options.parse_missing {
+        if bounds.is_cancelled() {
+            return Err(ErrorBody::new(ErrorCode::Internal, "exportFwmd cancelled")
+                .with_field("reason", "cancelled"));
+        }
         let rb = bounds.run_bounds();
         let deadline = rb
             .timeout
@@ -260,6 +264,10 @@ pub(crate) fn run_slot(
     };
     let exported = export_texts_from_path(path, &options, parser)
         .map_err(|e| ErrorBody::new(ErrorCode::BadRequest, e.to_string()))?;
+    if options.parse_missing && bounds.is_cancelled() {
+        return Err(ErrorBody::new(ErrorCode::Internal, "exportFwmd cancelled")
+            .with_field("reason", "cancelled"));
+    }
     Ok(ExportFwmdAnswer {
         texts: exported.texts.into_iter().map(Into::into).collect(),
         missing_targets: exported
@@ -375,5 +383,58 @@ mod tests {
             .contains("\\tx-qaa  kato"));
         assert!(texts[0]["sha256"].as_str().unwrap().len() == 64);
         assert!(reply["missingTargets"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn parse_missing_returns_cancelled_error_when_cancel_token_is_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("demo.fwdata");
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<languageproject version="7000072">
+  <rt class="LangProject" guid="00000000-0000-0000-0000-000000000001">
+    <CurVernWss><Uni>qaa</Uni></CurVernWss>
+    <CurAnalysisWss><Uni>en</Uni></CurAnalysisWss>
+    <Texts><objsur guid="10000000-0000-0000-0000-000000000001" t="o" /></Texts>
+  </rt>
+  <rt class="WfiWordform" guid="70000000-0000-0000-0000-000000000001">
+    <Form><AUni ws="qaa">kato</AUni></Form>
+  </rt>
+  <rt class="Text" guid="10000000-0000-0000-0000-000000000001">
+    <Name><AUni ws="en">Sample</AUni></Name>
+    <Contents><objsur guid="80000000-0000-0000-0000-000000000001" t="o" /></Contents>
+  </rt>
+  <rt class="StText" guid="80000000-0000-0000-0000-000000000001">
+    <Paragraphs><objsur guid="81000000-0000-0000-0000-000000000001" t="o" /></Paragraphs>
+  </rt>
+  <rt class="StTxtPara" guid="81000000-0000-0000-0000-000000000001">
+    <Contents><Str><Run ws="qaa">kato</Run></Str></Contents>
+    <Segments><objsur guid="82000000-0000-0000-0000-000000000001" t="o" /></Segments>
+  </rt>
+  <rt class="Segment" guid="82000000-0000-0000-0000-000000000001">
+    <Analyses><objsur guid="70000000-0000-0000-0000-000000000001" t="r" /></Analyses>
+  </rt>
+</languageproject>
+"#;
+        std::fs::write(&path, xml).unwrap();
+        let session = base_session().with_project_path(0, path);
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        let req = Request::from_value(json!({
+            "id": "fwmd-cancel",
+            "op": "exportFwmd",
+            "parseMissing": true,
+        }))
+        .unwrap();
+        let reply = serde_json::to_value(crate::handle(
+            &session,
+            req,
+            &CallCtx {
+                cancel: &cancel,
+                marks: None,
+            },
+        ))
+        .unwrap();
+        assert_eq!(reply["type"], "error", "{reply}");
+        assert_eq!(reply["reason"], "cancelled", "{reply}");
     }
 }

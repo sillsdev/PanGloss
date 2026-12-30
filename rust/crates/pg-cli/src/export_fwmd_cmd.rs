@@ -221,12 +221,16 @@ pub(crate) fn run_export_fwmd(args: &[String]) -> ExitCode {
         );
     } else {
         for target in &result.missing_targets {
+            let in_text = target
+                .text_guid
+                .as_deref()
+                .map_or(String::new(), |g| format!(" in text {g}"));
             let ctx = target
                 .context
                 .as_deref()
                 .map_or(String::new(), |c| format!(": {c}"));
             eprintln!(
-                "pangloss export-fwmd: warning: missing {} {} ({}){ctx}",
+                "pangloss export-fwmd: warning: missing {} {} ({}){in_text}{ctx}",
                 target.kind, target.guid, target.reason
             );
         }

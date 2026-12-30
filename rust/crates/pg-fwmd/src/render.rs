@@ -253,14 +253,14 @@ impl<'a> Lookups<'a> {
             .get(entry_guid)
             .filter(|r| r.class == "LexEntry")?;
         if let Some(cf) = preferred_form(&entry.node, "CitationForm", &self.vern_ws) {
-            return Some(normalize_token(&cf));
+            return Some(split_morph_boundaries(&cf).2);
         }
         let lex_form_guid = entry.node.objsur_one("LexemeForm")?;
         let lex_form = self
             .graph
             .get(&lex_form_guid)
             .filter(|r| MORPH_FORM_CLASSES.contains(&r.class))?;
-        preferred_form(&lex_form.node, "Form", &self.vern_ws).map(|s| normalize_token(&s))
+        preferred_form(&lex_form.node, "Form", &self.vern_ws).map(|s| split_morph_boundaries(&s).2)
     }
 
     /// Splits outer `-`/`=` markers from `form`, falling back to `MoMorphType` when unmarked.
@@ -661,10 +661,14 @@ fn resolve_segment_words(
         };
         match rec.class {
             "PunctuationForm" => {
-                let form = rec
+                let Some(form) = rec
                     .node
                     .any_form_text("Form", &lookups.vern_ws)
-                    .unwrap_or_else(|| "?".to_string());
+                    .map(|s| normalize_token(&s))
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
                 cells.push(WordCell::punctuation(form));
             }
             "WfiWordform" => {
@@ -786,7 +790,7 @@ fn word_from_parsed(surface: &str, parsed: ParsedWord, lookups: &Lookups<'_>) ->
         let lc = pm
             .lemma
             .filter(|s| !s.trim().is_empty())
-            .map(|s| normalize_token(&s))
+            .map(|s| split_morph_boundaries(&s).2)
             .or_else(|| entry_guid.as_deref().and_then(|eg| lookups.entry_lemma(eg)))
             .unwrap_or_else(|| "?".to_string());
 

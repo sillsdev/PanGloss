@@ -677,3 +677,96 @@ fn fwbackup_matches_uppercase_extension_and_last_top_level_entry() {
         .markdown
         .contains("database%3dbeta%26tool%3dinterlinearEdit"));
 }
+
+#[test]
+fn sanitizes_hyphenated_and_word_edge_affix_citation_forms_and_skips_blank_punct() {
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<languageproject version="7000072">
+  <rt class="LangProject" guid="00000000-0000-0000-0000-000000000001">
+    <CurVernWss><Uni>qaa</Uni></CurVernWss>
+    <CurAnalysisWss><Uni>en</Uni></CurAnalysisWss>
+    <Texts><objsur guid="10000000-0000-0000-0000-000000000001" t="o" /></Texts>
+  </rt>
+  <rt class="MoMorphType" guid="{PREFIX_TYPE}">
+    <Name><AUni ws="en">prefix</AUni></Name>
+  </rt>
+  <rt class="MoMorphType" guid="{SUFFIX_TYPE}">
+    <Name><AUni ws="en">suffix</AUni></Name>
+  </rt>
+  <rt class="LexEntry" guid="21000000-0000-0000-0000-000000000001">
+    <CitationForm><AUni ws="qaa">hala-hala</AUni></CitationForm>
+    <LexemeForm><objsur guid="30000000-0000-0000-0000-000000000001" t="o" /></LexemeForm>
+  </rt>
+  <rt class="MoStemAllomorph" guid="30000000-0000-0000-0000-000000000001" ownerguid="21000000-0000-0000-0000-000000000001">
+    <Form><AUni ws="qaa">hala</AUni></Form>
+  </rt>
+  <rt class="LexEntry" guid="21000000-0000-0000-0000-000000000002">
+    <CitationForm><AUni ws="qaa">-mo</AUni></CitationForm>
+    <LexemeForm><objsur guid="30000000-0000-0000-0000-000000000002" t="o" /></LexemeForm>
+  </rt>
+  <rt class="MoAffixAllomorph" guid="30000000-0000-0000-0000-000000000002" ownerguid="21000000-0000-0000-0000-000000000002">
+    <Form><AUni ws="qaa">-mo</AUni></Form>
+    <MorphType><objsur guid="{SUFFIX_TYPE}" t="r" /></MorphType>
+  </rt>
+  <rt class="WfiWordform" guid="70000000-0000-0000-0000-000000000001">
+    <Form><AUni ws="qaa">hala</AUni></Form>
+    <Analyses><objsur guid="71000000-0000-0000-0000-000000000001" t="o" /></Analyses>
+  </rt>
+  <rt class="WfiAnalysis" guid="71000000-0000-0000-0000-000000000001" ownerguid="70000000-0000-0000-0000-000000000001">
+    <MorphBundles><objsur guid="73000000-0000-0000-0000-000000000001" t="o" /></MorphBundles>
+  </rt>
+  <rt class="WfiMorphBundle" guid="73000000-0000-0000-0000-000000000001" ownerguid="71000000-0000-0000-0000-000000000001">
+    <Form><AUni ws="qaa">hala</AUni></Form>
+    <Morph><objsur guid="30000000-0000-0000-0000-000000000001" t="r" /></Morph>
+  </rt>
+  <rt class="WfiWordform" guid="70000000-0000-0000-0000-000000000002">
+    <Form><AUni ws="qaa">mo</AUni></Form>
+    <Analyses><objsur guid="71000000-0000-0000-0000-000000000002" t="o" /></Analyses>
+  </rt>
+  <rt class="WfiAnalysis" guid="71000000-0000-0000-0000-000000000002" ownerguid="70000000-0000-0000-0000-000000000002">
+    <MorphBundles><objsur guid="73000000-0000-0000-0000-000000000002" t="o" /></MorphBundles>
+  </rt>
+  <rt class="WfiMorphBundle" guid="73000000-0000-0000-0000-000000000002" ownerguid="71000000-0000-0000-0000-000000000002">
+    <Form><AUni ws="qaa">-mo</AUni></Form>
+    <Morph><objsur guid="30000000-0000-0000-0000-000000000002" t="r" /></Morph>
+  </rt>
+  <rt class="PunctuationForm" guid="74000000-0000-0000-0000-000000000001">
+    <Form><Str><Run ws="qaa">   </Run></Str></Form>
+  </rt>
+  <rt class="Text" guid="10000000-0000-0000-0000-000000000001">
+    <Name><AUni ws="en">Edge</AUni></Name>
+    <Contents><objsur guid="80000000-0000-0000-0000-000000000001" t="o" /></Contents>
+  </rt>
+  <rt class="StText" guid="80000000-0000-0000-0000-000000000001">
+    <Paragraphs><objsur guid="81000000-0000-0000-0000-000000000001" t="o" /></Paragraphs>
+  </rt>
+  <rt class="StTxtPara" guid="81000000-0000-0000-0000-000000000001">
+    <Contents><Str><Run ws="qaa">hala   mo</Run></Str></Contents>
+    <Segments><objsur guid="82000000-0000-0000-0000-000000000001" t="o" /></Segments>
+  </rt>
+  <rt class="Segment" guid="82000000-0000-0000-0000-000000000001">
+    <Analyses>
+      <objsur guid="71000000-0000-0000-0000-000000000001" t="r" />
+      <objsur guid="74000000-0000-0000-0000-000000000001" t="r" />
+      <objsur guid="71000000-0000-0000-0000-000000000002" t="r" />
+    </Analyses>
+  </rt>
+</languageproject>
+"#
+    );
+    let res =
+        export_texts_from_reader(Cursor::new(xml.as_bytes()), &ExportOptions::default(), None)
+            .unwrap();
+    let md = &res.texts[0].markdown;
+    assert_eq!(tier_value(md, "tx"), "hala mo");
+    assert_eq!(tier_value(md, "lc"), "hala.hala mo");
+    assert_eq!(
+        gloss_words(tier_value(md, "lc")),
+        vec![vec!["hala.hala"], vec!["mo"]]
+    );
+    assert_eq!(
+        gloss_words(tier_value(md, "mb")),
+        vec![vec!["hala"], vec!["mo"]]
+    );
+}

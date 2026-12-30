@@ -136,10 +136,10 @@ impl Node {
 
     /// Reads `<Form>` regardless of whether a record uses `Str`, `Uni`, `AUni`, or `AStr`.
     pub(crate) fn any_form_text(&self, tag: &str, preferred_ws: &[String]) -> Option<String> {
-        if let Some(s) = self.str_text(tag).filter(|s| !s.is_empty()) {
+        if let Some(s) = self.str_text(tag).filter(|s| !s.trim().is_empty()) {
             return Some(s);
         }
-        if let Some(s) = self.uni_text(tag).filter(|s| !s.is_empty()) {
+        if let Some(s) = self.uni_text(tag).filter(|s| !s.trim().is_empty()) {
             return Some(s);
         }
         preferred_form(self, tag, preferred_ws)
