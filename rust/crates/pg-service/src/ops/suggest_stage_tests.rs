@@ -577,3 +577,41 @@ fn key_of_takes_casing_from_the_queried_grammar_not_slot_zero() {
         Some("tr,tr")
     );
 }
+
+#[test]
+fn key_of_separates_cost_tables_with_same_id_and_version_by_content_hash() {
+    let session = session();
+    let weights = crate::suggest_weights::Weights::Shipped;
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let table_a: crate::cost_table::CostTableWire = serde_json::from_value(json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "shared", "version": "1", "source": "user",
+        "ins": {"a": 0.2, "b": 0.5}
+    }))
+    .unwrap();
+    let table_a_reordered: crate::cost_table::CostTableWire = serde_json::from_str(
+        r#"{"ins":{"b":0.5,"a":0.2},"source":"user","version":"1","id":"shared","schemaVersion":1,"schema":"pangloss.costTable"}"#,
+    )
+    .unwrap();
+    let table_b: crate::cost_table::CostTableWire = serde_json::from_value(json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "shared", "version": "1", "source": "user",
+        "ins": {"a": 0.9, "b": 0.5}
+    }))
+    .unwrap();
+    let key_for = |table: crate::cost_table::CostTableWire| {
+        let request: SuggestRequest = serde_json::from_value(json!({
+            "word": "kem",
+            "costTable": table,
+        }))
+        .unwrap();
+        key_of(&session, &request, &bounds, 0, Vec::new(), &weights)
+    };
+
+    let key_a = key_for(table_a.clone());
+    let key_a_reordered = key_for(table_a_reordered);
+    let key_b = key_for(table_b);
+    assert_eq!(key_a.cost_table, Some(table_a.content_hash_hex()));
+    assert_eq!(key_a.cost_table, key_a_reordered.cost_table);
+    assert_ne!(key_a.cost_table, key_b.cost_table);
+    assert_ne!(key_a, key_b);
+}

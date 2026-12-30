@@ -23,7 +23,7 @@ use unicode_normalization::UnicodeNormalization;
 use web_time::Duration;
 
 use crate::bounds::Bounds;
-use crate::cost_table::UNIT;
+use crate::cost_table::{CostTable, UNIT};
 use crate::envelope::{ErrorBody, ErrorCode};
 use crate::morpheme_stats::LiveShape;
 use crate::predict_cache::PredictKey;
@@ -425,7 +425,6 @@ pub(crate) fn run_slot(
     let grammar = session.grammar_of(slot_idx);
     let view = session.parse_view_of(slot_idx);
     let morpher = &view.morpher;
-    let cost_table_hash = request.cost_table.as_ref().map(|w| w.content_hash());
     let cost_table = match &request.cost_table {
         Some(wire) => Some(
             session
@@ -434,6 +433,7 @@ pub(crate) fn run_slot(
         ),
         None => None,
     };
+    let cost_table_hash = cost_table.as_deref().and_then(CostTable::content_hash);
     let cost_table_ref = cost_table.as_deref();
 
     let turkish = is_turkish_locale(

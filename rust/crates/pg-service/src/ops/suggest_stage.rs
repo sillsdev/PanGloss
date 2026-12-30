@@ -274,7 +274,7 @@ fn casing_key(session: &Session, request: &SuggestRequest, bounds: &Bounds) -> O
     }
 }
 
-/// The cache key of `request`: spelling marks are keyed by their documents' hashes, a cost table by its id and version, the weights by their identity.
+/// The cache key of `request`: spelling marks are keyed by their documents' hashes, a cost table by its content hash, the weights by their identity.
 pub(super) fn key_of(
     session: &Session,
     request: &SuggestRequest,
@@ -305,7 +305,7 @@ pub(super) fn key_of(
         cost_table: request
             .cost_table
             .as_ref()
-            .map(|table| format!("{}@{}", table.id, table.version)),
+            .map(|table| table.content_hash_hex()),
         max_cost_bits: request.max_cost.map(f64::to_bits),
         max_candidates: request.max_candidates,
         training: training_key,

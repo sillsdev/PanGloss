@@ -64,8 +64,9 @@ The lists are asymmetric: `sub.e.w` and `sub.w.e` are separate entries.
   lists the numbers as `costCandidates` and `costTablesKept`.
 - **Dictionary languages ignore the table.** A group whose spelling source is a Language Pack dictionary keeps
   Spellbook's own order, ignores `maxCost`. Its suggestions still carry `cost` (0 for case and diacritic variants, 1.0 per edit). The table is still validated.
-- The table is cached by a hash of its content, so a client that sends the same table on every request pays for
-  validation and compiling once. The process keeps eight.
+- The compiled table is cached by a hash of its content, so a client that sends the same table on every request
+  pays for compiling once (request validation checks fields and costs directly without building the compiled maps).
+  The session keeps eight.
 
 ## Refusals
 
