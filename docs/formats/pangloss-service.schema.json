@@ -555,6 +555,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/WordStatesAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "wordStates",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/TextPolicyAnswer"
             }
           ],
@@ -2179,6 +2196,23 @@
       ],
       "type": "object"
     },
+    "ConfirmedDiacritic": {
+      "additionalProperties": false,
+      "description": "A confirmed diacritic correction pair (`word` -> `target`).",
+      "properties": {
+        "target": {
+          "type": "string"
+        },
+        "word": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "word",
+        "target"
+      ],
+      "type": "object"
+    },
     "ConflictKind": {
       "enum": [
         "slot-value-mismatch",
@@ -2724,6 +2758,26 @@
       ],
       "type": "string"
     },
+    "CorrectionCounts": {
+      "description": "Counts of words that parsed via a single correction.",
+      "properties": {
+        "case": {
+          "$ref": "#/definitions/StateCount"
+        },
+        "diacritic": {
+          "$ref": "#/definitions/StateCount"
+        },
+        "script": {
+          "$ref": "#/definitions/StateCount"
+        }
+      },
+      "required": [
+        "case",
+        "script",
+        "diacritic"
+      ],
+      "type": "object"
+    },
     "CostTableWire": {
       "additionalProperties": false,
       "description": "A `pangloss.costTable/1` document, as it arrives in a request's `costTable`.\n\nKeys are one grapheme (a base character and its combining marks; letters, apostrophes and tone letters included), NFC,\nlowercase, because the search runs on lowercased text. Turkish İ is written as its lowercase: `i` for a `tr` or `az` grammar (whose `I` is written `ı`), else `i` + U+0307. The typist's slip is described from the intended\ntext: `sub[intended][typed]`, `ins[typed]` (an extra grapheme), `del[intended]` (a missing one) and\n`trans[first intended][second intended]` (typed in the other order).",
@@ -2886,6 +2940,42 @@
       ],
       "type": "object"
     },
+    "CoverageFigure": {
+      "description": "Coverage figure in both distinct (`types`) and running (`tokens`) words.",
+      "properties": {
+        "tokens": {
+          "$ref": "#/definitions/CoverageRatio"
+        },
+        "types": {
+          "$ref": "#/definitions/CoverageRatio"
+        }
+      },
+      "required": [
+        "types",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "CoverageRatio": {
+      "description": "Covered out of valid total.",
+      "properties": {
+        "covered": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "covered",
+        "total"
+      ],
+      "type": "object"
+    },
     "CoverageState": {
       "description": "Whether live document counts cover every word in the document.",
       "enum": [
@@ -2893,6 +2983,22 @@
         "partial"
       ],
       "type": "string"
+    },
+    "CoverageSummary": {
+      "description": "Both coverage figures over the same valid-word totals.",
+      "properties": {
+        "withAddedStems": {
+          "$ref": "#/definitions/CoverageFigure"
+        },
+        "withoutAddedStems": {
+          "$ref": "#/definitions/CoverageFigure"
+        }
+      },
+      "required": [
+        "withoutAddedStems",
+        "withAddedStems"
+      ],
+      "type": "object"
     },
     "DefaultCosts": {
       "additionalProperties": false,
@@ -10399,6 +10505,133 @@
         },
         {
           "additionalProperties": false,
+          "description": "A `wordStates` request: count from finished `rows` or parse live against the loaded session.",
+          "properties": {
+            "expectedProvenance": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/WordStateProvenanceStamp"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Optional expected provenance to verify `rowsProvenance` against; defaults to session identity."
+            },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "judgements": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/WordStateJudgements"
+                }
+              ],
+              "default": {
+                "confirmedDiacritics": [],
+                "grammarGaps": [],
+                "setAside": []
+              },
+              "description": "Host-supplied judgements (`setAside`, `grammarGaps`, `confirmedDiacritics`)."
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "wordStates",
+              "type": "string"
+            },
+            "rows": {
+              "default": null,
+              "description": "Optional finished parse rows (`pangloss.parse-analysis` shape). Requires `rowsProvenance`.",
+              "items": {
+                "$ref": "#/definitions/WordStateParseRow"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "rowsProvenance": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/WordStateProvenanceStamp"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Provenance stamp recorded alongside `rows`; required when `rows` is present."
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "words": {
+              "description": "Text words with positive token counts (up to 65,536). NFC-equivalent forms are merged.",
+              "items": {
+                "$ref": "#/definitions/WordCountInput"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "words",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "A `textPolicy` request.",
           "properties": {
             "document": {
@@ -12784,6 +13017,56 @@
       ],
       "type": "object"
     },
+    "SetAsideEntry": {
+      "additionalProperties": false,
+      "description": "One word set aside as invalid for this text, with an optional host reason label.",
+      "properties": {
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "word": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "word"
+      ],
+      "type": "object"
+    },
+    "SetAsideParseEntry": {
+      "description": "A set-aside word that nevertheless parsed (kept as `setAside`, never counted as stale).",
+      "properties": {
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WordState"
+            }
+          ],
+          "description": "`parses` if a grammar-only reading exists, else `needsStem`."
+        },
+        "reason": {
+          "type": "string"
+        },
+        "word": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "word",
+        "count",
+        "reason",
+        "kind"
+      ],
+      "type": "object"
+    },
     "SlotEntry": {
       "description": "One slot in an inflectional template.",
       "properties": {
@@ -12926,6 +13209,34 @@
       ],
       "type": "object"
     },
+    "StaleJudgements": {
+      "description": "Stale judgements detected in this run.",
+      "properties": {
+        "diacriticFixes": {
+          "items": {
+            "$ref": "#/definitions/ConfirmedDiacritic"
+          },
+          "type": "array"
+        },
+        "grammarGaps": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "total": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "grammarGaps",
+        "diacriticFixes",
+        "total"
+      ],
+      "type": "object"
+    },
     "StaleTargetWire": {
       "description": "One dangling, wrong-class, or orphaned GUID reference encountered while exporting `.fw.md`.",
       "properties": {
@@ -12971,6 +13282,58 @@
       "required": [
         "abbreviation",
         "fullForm"
+      ],
+      "type": "object"
+    },
+    "StateCount": {
+      "description": "Distinct (`types`) and running (`tokens`) word counts.",
+      "properties": {
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "types": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "types",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "StateCounts": {
+      "description": "Per-state counts for all six states.",
+      "properties": {
+        "grammarGap": {
+          "$ref": "#/definitions/StateCount"
+        },
+        "needsStem": {
+          "$ref": "#/definitions/StateCount"
+        },
+        "notJudged": {
+          "$ref": "#/definitions/StateCount"
+        },
+        "parses": {
+          "$ref": "#/definitions/StateCount"
+        },
+        "setAside": {
+          "$ref": "#/definitions/StateCount"
+        },
+        "unfinished": {
+          "$ref": "#/definitions/StateCount"
+        }
+      },
+      "required": [
+        "setAside",
+        "parses",
+        "needsStem",
+        "unfinished",
+        "grammarGap",
+        "notJudged"
       ],
       "type": "object"
     },
@@ -15532,6 +15895,45 @@
         }
       ]
     },
+    "UnconfirmedDiacritic": {
+      "description": "A diacritic correction offered for a word without a confirming judgement.",
+      "properties": {
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "target": {
+          "type": "string"
+        },
+        "usesSuppliedEntry": {
+          "type": "boolean"
+        },
+        "word": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "word",
+        "target",
+        "count",
+        "usesSuppliedEntry"
+      ],
+      "type": "object"
+    },
+    "UnfinishedReason": {
+      "description": "Why a word landed in `unfinished`.",
+      "enum": [
+        "capped",
+        "timedOut",
+        "invalidShape",
+        "screened",
+        "notParsed",
+        "fixIncomplete",
+        "fixDeadline"
+      ],
+      "type": "string"
+    },
     "UnicodeNormalizationPolicy": {
       "description": "Unicode normalization applied to tokens before equivalence rewriting.",
       "enum": [
@@ -15770,6 +16172,25 @@
       ],
       "type": "object"
     },
+    "WordCountInput": {
+      "additionalProperties": false,
+      "description": "One distinct wordform and its running token count.",
+      "properties": {
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "word": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "word",
+        "count"
+      ],
+      "type": "object"
+    },
     "WordListConflict": {
       "description": "How `add` handles a word already present (under NFD) in the opposite list.",
       "oneOf": [
@@ -15999,6 +16420,365 @@
         "unexpected_boundary"
       ],
       "type": "string"
+    },
+    "WordState": {
+      "description": "Final classification state of one word, in strict precedence order.",
+      "enum": [
+        "setAside",
+        "parses",
+        "needsStem",
+        "unfinished",
+        "grammarGap",
+        "notJudged"
+      ],
+      "type": "string"
+    },
+    "WordStateCorrection": {
+      "additionalProperties": false,
+      "description": "A single spelling/script/case correction attached to a parse row.",
+      "properties": {
+        "kind": {
+          "$ref": "#/definitions/WordStateCorrectionKind"
+        },
+        "target": {
+          "type": "string"
+        },
+        "usesSuppliedEntry": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "target"
+      ],
+      "type": "object"
+    },
+    "WordStateCorrectionKind": {
+      "description": "Kind of single correction leading a rejected word to a parse.",
+      "enum": [
+        "case",
+        "script",
+        "diacritic"
+      ],
+      "type": "string"
+    },
+    "WordStateEntry": {
+      "description": "Classified result for one distinct word.",
+      "properties": {
+        "correction": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WordStateCorrection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/definitions/WordState"
+        },
+        "unfinishedReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UnfinishedReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "word": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "word",
+        "count",
+        "state"
+      ],
+      "type": "object"
+    },
+    "WordStateFixStatus": {
+      "description": "Outcome of the fix search on a parse row when no single correction was applied.",
+      "enum": [
+        "ambiguous",
+        "incomplete",
+        "deadline"
+      ],
+      "type": "string"
+    },
+    "WordStateInputHashes": {
+      "description": "SHA-256 hashes of the three canonical inputs.",
+      "properties": {
+        "judgementsSha256": {
+          "type": "string"
+        },
+        "stemsSha256": {
+          "type": "string"
+        },
+        "wordsSha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "wordsSha256",
+        "stemsSha256",
+        "judgementsSha256"
+      ],
+      "type": "object"
+    },
+    "WordStateJudgements": {
+      "additionalProperties": false,
+      "description": "Host judgements controlling `setAside`, `grammarGap`, and diacritic confirmation.",
+      "properties": {
+        "confirmedDiacritics": {
+          "default": [],
+          "description": "Confirmed diacritic corrections (compared in NFC).",
+          "items": {
+            "$ref": "#/definitions/ConfirmedDiacritic"
+          },
+          "type": "array"
+        },
+        "grammarGaps": {
+          "default": [],
+          "description": "Words judged to be grammar gaps (compared in NFC).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "setAside": {
+          "default": [],
+          "description": "Words judged not valid for this text, with optional host reason labels.",
+          "items": {
+            "$ref": "#/definitions/SetAsideEntry"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "WordStateMorph": {
+      "description": "One morph in a finished parse reading (`pangloss.parse-analysis` compatible).",
+      "properties": {
+        "guessedString": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "suppliedEntry": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WordStateParseRow": {
+      "description": "One word's finished parse row (`pangloss.parse-analysis` rows deserialize directly).",
+      "properties": {
+        "analyses": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/WordStateReading"
+          },
+          "type": "array"
+        },
+        "capped": {
+          "default": false,
+          "type": "boolean"
+        },
+        "correction": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WordStateCorrection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fixStatus": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WordStateFixStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "invalidShape": {
+          "default": false,
+          "type": "boolean"
+        },
+        "notParsed": {
+          "default": false,
+          "type": "boolean"
+        },
+        "screened": {
+          "default": false,
+          "type": "boolean"
+        },
+        "timedOut": {
+          "default": false,
+          "type": "boolean"
+        },
+        "word": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "word"
+      ],
+      "type": "object"
+    },
+    "WordStateProvenance": {
+      "description": "Full provenance metadata echoed in every `wordStates` result.",
+      "properties": {
+        "grammarDigest": {
+          "type": "string"
+        },
+        "inputs": {
+          "$ref": "#/definitions/WordStateInputHashes"
+        },
+        "panglossVersion": {
+          "type": "string"
+        },
+        "stemsDigest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "panglossVersion",
+        "grammarDigest",
+        "stemsDigest",
+        "inputs"
+      ],
+      "type": "object"
+    },
+    "WordStateProvenanceStamp": {
+      "additionalProperties": false,
+      "description": "Provenance stamp tying parse rows to one engine version, grammar digest, and stems digest.",
+      "properties": {
+        "grammarDigest": {
+          "type": "string"
+        },
+        "panglossVersion": {
+          "type": "string"
+        },
+        "stemsDigest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "panglossVersion",
+        "grammarDigest",
+        "stemsDigest"
+      ],
+      "type": "object"
+    },
+    "WordStateReading": {
+      "description": "One reading in a finished parse row (`pangloss.parse-analysis` compatible).",
+      "properties": {
+        "morphs": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/WordStateMorph"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "WordStatesAnswer": {
+      "description": "Complete answer document for `wordStates`.",
+      "properties": {
+        "allWords": {
+          "$ref": "#/definitions/StateCount"
+        },
+        "corrections": {
+          "$ref": "#/definitions/CorrectionCounts"
+        },
+        "coverage": {
+          "$ref": "#/definitions/CoverageSummary"
+        },
+        "provenance": {
+          "$ref": "#/definitions/WordStateProvenance"
+        },
+        "schema": {
+          "type": "string"
+        },
+        "schemaVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "setAsideByReason": {
+          "additionalProperties": {
+            "$ref": "#/definitions/StateCount"
+          },
+          "type": "object"
+        },
+        "setAsideThatParse": {
+          "items": {
+            "$ref": "#/definitions/SetAsideParseEntry"
+          },
+          "type": "array"
+        },
+        "staleJudgements": {
+          "$ref": "#/definitions/StaleJudgements"
+        },
+        "states": {
+          "$ref": "#/definitions/StateCounts"
+        },
+        "unconfirmedDiacritics": {
+          "items": {
+            "$ref": "#/definitions/UnconfirmedDiacritic"
+          },
+          "type": "array"
+        },
+        "validWords": {
+          "$ref": "#/definitions/StateCount"
+        },
+        "words": {
+          "items": {
+            "$ref": "#/definitions/WordStateEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema",
+        "schemaVersion",
+        "words",
+        "states",
+        "validWords",
+        "allWords",
+        "coverage",
+        "setAsideByReason",
+        "setAsideThatParse",
+        "staleJudgements",
+        "corrections",
+        "unconfirmedDiacritics",
+        "provenance"
+      ],
+      "type": "object"
     },
     "WordStatus": {
       "description": "What became of one word.",

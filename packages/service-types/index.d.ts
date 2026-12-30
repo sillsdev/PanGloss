@@ -1114,6 +1114,58 @@ export type Request =
     }
   | {
       /**
+       * Optional expected provenance to verify `rowsProvenance` against; defaults to session identity.
+       */
+      expectedProvenance?: WordStateProvenanceStamp | null;
+      /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`.
+       */
+      grammarId?: string | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Host-supplied judgements (`setAside`, `grammarGaps`, `confirmedDiacritics`).
+       */
+      judgements?: WordStateJudgements;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.
+       */
+      language?: string | null;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "wordStates";
+      /**
+       * Optional finished parse rows (`pangloss.parse-analysis` shape). Requires `rowsProvenance`.
+       */
+      rows?: WordStateParseRow[] | null;
+      /**
+       * Provenance stamp recorded alongside `rows`; required when `rows` is present.
+       */
+      rowsProvenance?: WordStateProvenanceStamp | null;
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+      /**
+       * Text words with positive token counts (up to 65,536). NFC-equivalent forms are merged.
+       */
+      words: WordCountInput[];
+    }
+  | {
+      /**
        * Inline `pangloss-text-policy/v1` TOML document (at most 256 KiB).
        */
       document?: string | null;
@@ -1626,6 +1678,14 @@ export type WordListConflict = "move" | "skip";
  */
 export type WordListsMode = "replace" | "patch";
 /**
+ * Kind of single correction leading a rejected word to a parse.
+ */
+export type WordStateCorrectionKind = "case" | "script" | "diacritic";
+/**
+ * Outcome of the fix search on a parse row when no single correction was applied.
+ */
+export type WordStateFixStatus = "ambiguous" | "incomplete" | "deadline";
+/**
  * One atomic edit in a `textPolicy` `mode: "patch"` request.
  */
 export type TextPolicyEdit =
@@ -1789,6 +1849,9 @@ export type Answer1 =
     })
   | (WordListsAnswer & {
       op: "wordLists";
+    })
+  | (WordStatesAnswer & {
+      op: "wordStates";
     })
   | (TextPolicyAnswer & {
       op: "textPolicy";
@@ -2539,6 +2602,15 @@ export type MatchKind = "exact" | "prefix" | "substring" | "fuzzy";
  */
 export type MatchedField = "form" | "allomorph" | "citationForm" | "gloss" | "feature";
 /**
+ * Final classification state of one word, in strict precedence order.
+ */
+export type WordState = "setAside" | "parses" | "needsStem" | "unfinished" | "grammarGap" | "notJudged";
+/**
+ * Why a word landed in `unfinished`.
+ */
+export type UnfinishedReason =
+  "capped" | "timedOut" | "invalidShape" | "screened" | "notParsed" | "fixIncomplete" | "fixDeadline";
+/**
  * Case handling policy declared in `[normalization]`.
  */
 export type PolicyCasePolicy = "preserve" | "case-insensitive" | "title-case";
@@ -3284,6 +3356,87 @@ export interface CanonicalFeature {
 export interface AuthoredRef {
   id: string;
   label: string;
+}
+/**
+ * Provenance stamp tying parse rows to one engine version, grammar digest, and stems digest.
+ */
+export interface WordStateProvenanceStamp {
+  grammarDigest: string;
+  panglossVersion: string;
+  stemsDigest: string;
+}
+/**
+ * Host judgements controlling `setAside`, `grammarGap`, and diacritic confirmation.
+ */
+export interface WordStateJudgements {
+  /**
+   * Confirmed diacritic corrections (compared in NFC).
+   */
+  confirmedDiacritics?: ConfirmedDiacritic[];
+  /**
+   * Words judged to be grammar gaps (compared in NFC).
+   */
+  grammarGaps?: string[];
+  /**
+   * Words judged not valid for this text, with optional host reason labels.
+   */
+  setAside?: SetAsideEntry[];
+}
+/**
+ * A confirmed diacritic correction pair (`word` -> `target`).
+ */
+export interface ConfirmedDiacritic {
+  target: string;
+  word: string;
+}
+/**
+ * One word set aside as invalid for this text, with an optional host reason label.
+ */
+export interface SetAsideEntry {
+  reason?: string | null;
+  word: string;
+}
+/**
+ * One word's finished parse row (`pangloss.parse-analysis` rows deserialize directly).
+ */
+export interface WordStateParseRow {
+  analyses?: WordStateReading[];
+  capped?: boolean;
+  correction?: WordStateCorrection | null;
+  fixStatus?: WordStateFixStatus | null;
+  invalidShape?: boolean;
+  notParsed?: boolean;
+  screened?: boolean;
+  timedOut?: boolean;
+  word: string;
+}
+/**
+ * One reading in a finished parse row (`pangloss.parse-analysis` compatible).
+ */
+export interface WordStateReading {
+  morphs?: WordStateMorph[];
+}
+/**
+ * One morph in a finished parse reading (`pangloss.parse-analysis` compatible).
+ */
+export interface WordStateMorph {
+  guessedString?: string | null;
+  suppliedEntry?: string | null;
+}
+/**
+ * A single spelling/script/case correction attached to a parse row.
+ */
+export interface WordStateCorrection {
+  kind: WordStateCorrectionKind;
+  target: string;
+  usesSuppliedEntry?: boolean;
+}
+/**
+ * One distinct wordform and its running token count.
+ */
+export interface WordCountInput {
+  count: number;
+  word: string;
 }
 /**
  * One ordered equivalence rewrite rule in `[normalization].equivalences`.
@@ -5636,6 +5789,130 @@ export interface WordListsAnswer {
    * The hash of the document read (or of the patched document in `mode: "patch"`), the canonical form of its lists.
    */
   sourceSha256: string;
+}
+/**
+ * Complete answer document for `wordStates`.
+ */
+export interface WordStatesAnswer {
+  allWords: StateCount;
+  corrections: CorrectionCounts;
+  coverage: CoverageSummary;
+  provenance: WordStateProvenance;
+  schema: string;
+  schemaVersion: number;
+  setAsideByReason: {
+    [k: string]: StateCount;
+  };
+  setAsideThatParse: SetAsideParseEntry[];
+  staleJudgements: StaleJudgements;
+  states: StateCounts;
+  unconfirmedDiacritics: UnconfirmedDiacritic[];
+  validWords: StateCount;
+  words: WordStateEntry[];
+}
+/**
+ * Distinct (`types`) and running (`tokens`) word counts.
+ */
+export interface StateCount {
+  tokens: number;
+  types: number;
+}
+/**
+ * Counts of words that parsed via a single correction.
+ */
+export interface CorrectionCounts {
+  case: StateCount;
+  diacritic: StateCount;
+  script: StateCount;
+}
+/**
+ * Both coverage figures over the same valid-word totals.
+ */
+export interface CoverageSummary {
+  withAddedStems: CoverageFigure;
+  withoutAddedStems: CoverageFigure;
+}
+/**
+ * Coverage figure in both distinct (`types`) and running (`tokens`) words.
+ */
+export interface CoverageFigure {
+  tokens: CoverageRatio;
+  types: CoverageRatio;
+}
+/**
+ * Covered out of valid total.
+ */
+export interface CoverageRatio {
+  covered: number;
+  total: number;
+}
+/**
+ * Full provenance metadata echoed in every `wordStates` result.
+ */
+export interface WordStateProvenance {
+  grammarDigest: string;
+  inputs: WordStateInputHashes;
+  panglossVersion: string;
+  stemsDigest: string;
+}
+/**
+ * SHA-256 hashes of the three canonical inputs.
+ */
+export interface WordStateInputHashes {
+  judgementsSha256: string;
+  stemsSha256: string;
+  wordsSha256: string;
+}
+/**
+ * A set-aside word that nevertheless parsed (kept as `setAside`, never counted as stale).
+ */
+export interface SetAsideParseEntry {
+  count: number;
+  /**
+   * `parses` if a grammar-only reading exists, else `needsStem`.
+   */
+  kind: WordState;
+  reason: string;
+  word: string;
+}
+/**
+ * Stale judgements detected in this run.
+ */
+export interface StaleJudgements {
+  diacriticFixes: ConfirmedDiacritic[];
+  grammarGaps: string[];
+  total: number;
+}
+/**
+ * Per-state counts for all six states.
+ */
+export interface StateCounts {
+  grammarGap: StateCount;
+  needsStem: StateCount;
+  notJudged: StateCount;
+  parses: StateCount;
+  setAside: StateCount;
+  unfinished: StateCount;
+}
+/**
+ * A diacritic correction offered for a word without a confirming judgement.
+ */
+export interface UnconfirmedDiacritic {
+  count: number;
+  target: string;
+  usesSuppliedEntry: boolean;
+  word: string;
+}
+/**
+ * Classified result for one distinct word.
+ */
+export interface WordStateEntry {
+  correction?: WordStateCorrection | null;
+  count: number;
+  reason?: string | null;
+  state: WordState;
+  unfinishedReason?: UnfinishedReason | null;
+  word: string;
 }
 /**
  * The answer to `textPolicy`.

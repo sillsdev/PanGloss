@@ -3733,6 +3733,38 @@
                 ],
                 "serveOnly": false,
                 "version": 1
+              },
+              "wordStates": {
+                "errorCodes": [
+                  "bad_request",
+                  "internal"
+                ],
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "limits": {
+                  "maxRows": 65536,
+                  "maxWords": 65536
+                },
+                "outputSchema": "pangloss.word-states",
+                "outputSchemaVersion": 1,
+                "readOnly": true,
+                "reasons": [
+                  "provenance_mismatch",
+                  "invalid_input"
+                ],
+                "request": [
+                  "words",
+                  "judgements",
+                  "rows",
+                  "rowsProvenance",
+                  "expectedProvenance",
+                  "language",
+                  "grammarId"
+                ],
+                "serveOnly": true,
+                "version": 1
               }
             },
             "whyNot": {

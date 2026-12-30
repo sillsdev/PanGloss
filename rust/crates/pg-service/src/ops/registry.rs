@@ -180,6 +180,7 @@ define_service_ops! {
     LexiconSearch(crate::ops::lexicon_search::LexiconSearchRequest) -> Box<crate::ops::lexicon_search::LexiconSearchAnswer>,
     LexiconSuppliedRoots(crate::ops::lexicon_supplied_roots::LexiconSuppliedRootsRequest) -> crate::ops::lexicon_supplied_roots::LexiconSuppliedRootsAnswer,
     WordLists(crate::ops::word_lists::WordListsRequest) -> crate::ops::word_lists::WordListsAnswer,
+    WordStates(crate::ops::word_states::WordStatesRequest) -> Box<crate::ops::word_states::WordStatesAnswer>,
     TextPolicy(crate::ops::text_policy::TextPolicyRequest) -> Box<crate::ops::text_policy::TextPolicyAnswer>,
     MorphemeStats(crate::ops::morpheme_stats::MorphemeStatsRequest) -> crate::ops::morpheme_stats::MorphemeStatsAnswer,
     DocumentStats(crate::ops::document_stats::DocumentStatsRequest) -> Box<crate::ops::document_stats::DocumentStatsAnswer>,

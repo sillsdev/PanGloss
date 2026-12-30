@@ -1,0 +1,104 @@
+{
+  "description": "Shared worked example for counting a text's words by state in one run.",
+  "input": {
+    "words": [
+      { "word": "evler", "count": 5 },
+      { "word": "Ankara'da", "count": 3 },
+      { "word": "the", "count": 2 },
+      { "word": "2019'da", "count": 1 },
+      { "word": "qwx", "count": 1 }
+    ],
+    "judgements": {
+      "setAside": [
+        { "word": "the", "reason": "English" }
+      ],
+      "grammarGaps": ["2019'da"],
+      "confirmedDiacritics": []
+    },
+    "rows": [
+      {
+        "word": "evler",
+        "analyses": [
+          {
+            "morphs": [
+              { "form": "form-ev", "msa": "msa-n", "inflType": null, "guessedString": null },
+              { "form": "form-ler", "msa": "msa-pl", "inflType": null, "guessedString": null }
+            ]
+          }
+        ]
+      },
+      {
+        "word": "Ankara'da",
+        "analyses": [
+          {
+            "morphs": [
+              { "form": null, "msa": null, "inflType": null, "guessedString": null, "suppliedEntry": "pgl_ankara" },
+              { "form": "form-da", "msa": "msa-loc", "inflType": null, "guessedString": null }
+            ]
+          }
+        ]
+      },
+      {
+        "word": "the",
+        "analyses": []
+      },
+      {
+        "word": "2019'da",
+        "analyses": []
+      },
+      {
+        "word": "qwx",
+        "analyses": []
+      }
+    ],
+    "rowsProvenance": {
+      "panglossVersion": "0.59.0",
+      "grammarDigest": "golden-grammar",
+      "stemsDigest": "golden-stems"
+    },
+    "expectedProvenance": {
+      "panglossVersion": "0.59.0",
+      "grammarDigest": "golden-grammar",
+      "stemsDigest": "golden-stems"
+    }
+  },
+  "expected": {
+    "schema": "pangloss.word-states",
+    "schemaVersion": 1,
+    "states": {
+      "setAside": { "types": 1, "tokens": 2 },
+      "parses": { "types": 1, "tokens": 5 },
+      "needsStem": { "types": 1, "tokens": 3 },
+      "unfinished": { "types": 0, "tokens": 0 },
+      "grammarGap": { "types": 1, "tokens": 1 },
+      "notJudged": { "types": 1, "tokens": 1 }
+    },
+    "validWords": { "types": 4, "tokens": 10 },
+    "allWords": { "types": 5, "tokens": 12 },
+    "coverage": {
+      "withoutAddedStems": {
+        "types": { "covered": 1, "total": 4 },
+        "tokens": { "covered": 5, "total": 10 }
+      },
+      "withAddedStems": {
+        "types": { "covered": 2, "total": 4 },
+        "tokens": { "covered": 8, "total": 10 }
+      }
+    },
+    "setAsideByReason": {
+      "English": { "types": 1, "tokens": 2 }
+    },
+    "setAsideThatParse": [],
+    "staleJudgements": {
+      "grammarGaps": [],
+      "diacriticFixes": [],
+      "total": 0
+    },
+    "corrections": {
+      "case": { "types": 0, "tokens": 0 },
+      "script": { "types": 0, "tokens": 0 },
+      "diacritic": { "types": 0, "tokens": 0 }
+    },
+    "unconfirmedDiacritics": []
+  }
+}
