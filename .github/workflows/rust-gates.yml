@@ -123,7 +123,6 @@ jobs:
         run: |
           set -euo pipefail
           cargo check -p pg-service --no-default-features --locked
-          cargo check -p pg-service --no-default-features --features translate --locked
           cargo check -p pg-service --no-default-features --features keyboard --locked
           cargo check -p pg-service --no-default-features --features schema --locked
           cargo check -p pg-cli --features alloc-trace --locked

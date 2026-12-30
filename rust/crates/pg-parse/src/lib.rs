@@ -45,8 +45,9 @@ pub use morpher::{
 pub use overlay::{RootAuthority, SuppliedRoot, SuppliedRootOverlay};
 pub use parse_morph::{
     project_parse_analyses, project_parse_analysis, project_parse_analysis_occurrences,
-    project_parse_analysis_with_morphemes, ParseAnalysis, ParseMorph, ParseMorphOccurrence,
-    ParseProjectionError, ProjectedMorphs, PARSE_ANALYSIS_PROFILE, PARSE_ANALYSIS_SCHEMA_VERSION,
+    project_parse_analysis_with_morphemes, project_parse_analysis_with_occurrences, ParseAnalysis,
+    ParseMorph, ParseMorphOccurrence, ParseProjectionError, ProjectedMorphs,
+    PARSE_ANALYSIS_PROFILE, PARSE_ANALYSIS_SCHEMA_VERSION,
 };
 pub use pg_fst::work::{CancelFlag, MemoOverflow, MemoTable, DEFAULT_MEMO_CAP_BYTES};
 pub use phonology::{

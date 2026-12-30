@@ -786,21 +786,22 @@ fn parts_cancelled(res: &Result<ParseParts, ErrorBody>) -> bool {
 }
 
 /// The meaning of the parsed word; a parse that a limit stopped may lack a reading.
-#[cfg(feature = "translate")]
 fn translation_of(
     session: &Session,
     slot_idx: usize,
     view: &ParseView,
     word: &str,
     parts: &ParseParts,
+    projected: Option<Vec<(usize, Vec<pg_parse::ParseMorphOccurrence>)>>,
     request: &ParseRequest,
 ) -> TranslationAnswer {
     let translator = session.grammars[slot_idx].translator();
-    crate::translation::answer_for(
+    crate::translation::answer_for_projected(
         translator.map_err(|why| why.reason()),
         session.grammar_of(slot_idx),
         word,
         &parts.structured,
+        projected,
         parts.status,
         crate::translation::BatchTranslateOptions {
             gloss_language: view.gloss_language.as_deref(),
@@ -809,18 +810,6 @@ fn translation_of(
             include_wfi_glosses: request.include_wfi_glosses,
         },
     )
-}
-
-#[cfg(not(feature = "translate"))]
-fn translation_of(
-    _session: &Session,
-    _slot_idx: usize,
-    _view: &ParseView,
-    _word: &str,
-    _parts: &ParseParts,
-    _request: &ParseRequest,
-) -> TranslationAnswer {
-    TranslationAnswer::unavailable_reason("word translation is not enabled in this build")
 }
 
 fn run_single_form(
@@ -938,21 +927,22 @@ fn run_single_form(
         });
     }
     if request.analyses {
-        let mut parts = parse_readings(
+        let translate = request.translation.is_enabled();
+        let (mut parts, projected) = parse_readings(
             session,
             slot_idx,
             &view,
             word,
             request.morph_spans,
-            request.morph_occurrences
-                || (request.translation.is_enabled() && cfg!(feature = "translate")),
+            request.morph_occurrences || translate,
+            translate,
             bounds,
             &budget,
             timing,
         )?;
-        if request.translation.is_enabled() {
+        if translate {
             parts.translation = Some(translation_of(
-                session, slot_idx, &view, word, &parts, request,
+                session, slot_idx, &view, word, &parts, projected, request,
             ));
         }
         return Ok(parts);
@@ -1028,6 +1018,8 @@ fn signature_text(
     stdout
 }
 
+type ProjectedOccurrences = Vec<(usize, Vec<pg_parse::ParseMorphOccurrence>)>;
+
 /// An untraced parse with projected readings, sharing `session.overlay.verdicts` when safe (unspanned, default options, NFD); never stores stopped words.
 #[allow(clippy::too_many_arguments)]
 fn parse_readings(
@@ -1037,10 +1029,11 @@ fn parse_readings(
     word: &str,
     morph_spans: bool,
     morph_occurrences: bool,
+    keep_projected: bool,
     bounds: &Bounds,
     budget: &pg_rules::stratum::WordBudget,
     timing: impl Fn(u64, u64) -> Option<ParseTiming>,
-) -> Result<ParseParts, ErrorBody> {
+) -> Result<(ParseParts, Option<ProjectedOccurrences>), ErrorBody> {
     let started = Instant::now();
     let cacheable = !morph_spans
         && session.parse_options_of(slot_idx) == &pg_parse::ParseOptions::default()
@@ -1065,6 +1058,7 @@ fn parse_readings(
                 word,
                 hit,
                 morph_occurrences,
+                keep_projected,
                 parse_ms,
                 timing,
             );
@@ -1090,33 +1084,45 @@ fn parse_readings(
         session.cache_verdict_of(slot_idx, word, verdict);
     }
     let render_started = Instant::now();
-    let (analyses, unavailable) = readings::project_readings_with_occurrences(
+    let (analyses, unavailable, kept_indices) = readings::project_structured_readings_indexed(
         word,
-        &outcome,
+        outcome.invalid_shape,
+        &outcome.structured,
         session.grammar_of(slot_idx),
         &reports,
         morph_spans,
         morph_occurrences,
     );
     let render_err = |e: serde_json::Error| ErrorBody::new(ErrorCode::RenderFailed, e.to_string());
-    Ok(ParseParts {
-        status: status_of(&outcome, budget),
-        work_steps: outcome.work_steps,
-        guessed: outcome.guessed,
-        head: signature_text(session, slot_idx, word, &outcome),
-        document: Document::None,
-        rule_costs: None,
-        readings: Some((
-            serde_json::to_value(analyses).map_err(render_err)?,
-            unavailable,
-        )),
-        translation: None,
-        structured: std::mem::take(&mut outcome.structured),
-        stops: outcome.stop_reasons(),
-        unsegmentable_at: unsegmentable_at_of(word, &outcome, budget),
-        form: None,
-        timing: timing(parse_ms, render_started.elapsed().as_millis() as u64),
-    })
+    let readings_value = serde_json::to_value(&analyses).map_err(render_err)?;
+    let projected = keep_projected.then(|| {
+        kept_indices
+            .into_iter()
+            .zip(
+                analyses
+                    .into_iter()
+                    .map(|row| row.morph_occurrences.unwrap_or_default()),
+            )
+            .collect()
+    });
+    Ok((
+        ParseParts {
+            status: status_of(&outcome, budget),
+            work_steps: outcome.work_steps,
+            guessed: outcome.guessed,
+            head: signature_text(session, slot_idx, word, &outcome),
+            document: Document::None,
+            rule_costs: None,
+            readings: Some((readings_value, unavailable)),
+            translation: None,
+            structured: std::mem::take(&mut outcome.structured),
+            stops: outcome.stop_reasons(),
+            unsegmentable_at: unsegmentable_at_of(word, &outcome, budget),
+            form: None,
+            timing: timing(parse_ms, render_started.elapsed().as_millis() as u64),
+        },
+        projected,
+    ))
 }
 
 fn verdict_preserving_outcome(
@@ -1160,18 +1166,20 @@ fn parse_status_of_verdict(verdict: &crate::verdict::WordVerdict) -> ParseStatus
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn parse_parts_from_verdict(
     session: &Session,
     slot_idx: usize,
     word: &str,
     verdict: &crate::verdict::WordVerdict,
     morph_occurrences: bool,
+    keep_projected: bool,
     parse_ms: u64,
     timing: impl Fn(u64, u64) -> Option<ParseTiming>,
-) -> Result<ParseParts, ErrorBody> {
+) -> Result<(ParseParts, Option<ProjectedOccurrences>), ErrorBody> {
     let render_started = Instant::now();
     let empty_reports = pg_parse::morpher::options::ReadingReports::default();
-    let (analyses, unavailable) = readings::project_structured_readings(
+    let (analyses, unavailable, kept_indices) = readings::project_structured_readings_indexed(
         word,
         verdict.invalid_shape,
         &verdict.structured,
@@ -1181,6 +1189,17 @@ fn parse_parts_from_verdict(
         morph_occurrences,
     );
     let render_err = |e: serde_json::Error| ErrorBody::new(ErrorCode::RenderFailed, e.to_string());
+    let readings_value = serde_json::to_value(&analyses).map_err(render_err)?;
+    let projected = keep_projected.then(|| {
+        kept_indices
+            .into_iter()
+            .zip(
+                analyses
+                    .into_iter()
+                    .map(|row| row.morph_occurrences.unwrap_or_default()),
+            )
+            .collect()
+    });
     let head = format!(
         "{}\t{}\n",
         word,
@@ -1200,24 +1219,24 @@ fn parse_parts_from_verdict(
         invalid_shape: verdict.invalid_shape,
         timed_out: verdict.timed_out,
     };
-    Ok(ParseParts {
-        status: parse_status_of_verdict(verdict),
-        work_steps: verdict.work_steps,
-        guessed: verdict.guessed,
-        head,
-        document: Document::None,
-        rule_costs: None,
-        readings: Some((
-            serde_json::to_value(analyses).map_err(render_err)?,
-            unavailable,
-        )),
-        translation: None,
-        structured: verdict.structured.clone(),
-        stops,
-        unsegmentable_at,
-        form: None,
-        timing: timing(parse_ms, render_started.elapsed().as_millis() as u64),
-    })
+    Ok((
+        ParseParts {
+            status: parse_status_of_verdict(verdict),
+            work_steps: verdict.work_steps,
+            guessed: verdict.guessed,
+            head,
+            document: Document::None,
+            rule_costs: None,
+            readings: Some((readings_value, unavailable)),
+            translation: None,
+            structured: verdict.structured.clone(),
+            stops,
+            unsegmentable_at,
+            form: None,
+            timing: timing(parse_ms, render_started.elapsed().as_millis() as u64),
+        },
+        projected,
+    ))
 }
 
 #[cfg(feature = "schema")]

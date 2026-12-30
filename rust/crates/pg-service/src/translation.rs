@@ -1,19 +1,12 @@
 //! `translation` on `parse`: each analysis turned into `pg-translate`'s pieces, and its readings on the wire.
 
-#[cfg(feature = "translate")]
 use std::collections::HashMap;
 
-#[cfg(feature = "translate")]
 use pg_grammar::catalog::{CatalogEntry, CatalogLexicon, CatalogMsaKind};
-#[cfg(feature = "translate")]
 use pg_grammar::model::Grammar;
-#[cfg(feature = "translate")]
 use pg_parse::parse_morph::ParseMorphOccurrence;
-#[cfg(feature = "translate")]
-use pg_parse::{project_parse_analysis, project_parse_analysis_occurrences, WordAnalysis};
-#[cfg(feature = "translate")]
+use pg_parse::{project_parse_analysis_with_occurrences, WordAnalysis};
 use pg_snapshot::MorphType;
-#[cfg(feature = "translate")]
 use pg_translate::{is_english, Kind, Lexicon, Piece, Position, Unavailable};
 use serde::{Deserialize, Serialize};
 
@@ -32,7 +25,6 @@ impl TranslationMode {
         self != Self::Off
     }
 
-    #[cfg(feature = "translate")]
     pub(crate) fn to_translate(self) -> pg_translate::TranslateMode {
         match self {
             Self::Off | Self::Basic => pg_translate::TranslateMode::Basic,
@@ -87,7 +79,6 @@ impl schemars::JsonSchema for TranslationMode {
 }
 
 /// The most that word translation needs of one grammar, built on first use and kept with it.
-#[cfg(feature = "translate")]
 #[derive(Debug)]
 pub(crate) struct Translator {
     lexicon: Lexicon,
@@ -95,7 +86,6 @@ pub(crate) struct Translator {
     kinds: HashMap<String, Kind>,
 }
 
-#[cfg(feature = "translate")]
 impl Translator {
     pub(crate) fn of(grammar: &Grammar) -> Result<Self, Unavailable> {
         let catalog = grammar.lexicon_catalog.as_ref();
@@ -192,9 +182,37 @@ impl Translator {
         let analyses: Vec<Vec<Piece>> = structured
             .iter()
             .filter_map(|a| {
-                // Match `project_structured_readings(..., true)` so failed occurrence projections never shift indices.
-                project_parse_analysis(a, grammar).ok()?;
-                let occurrences = project_parse_analysis_occurrences(a, grammar).ok()?;
+                // Single-pass projection matches `project_structured_readings(..., true)` so failed occurrence projections never shift indices.
+                let (_, occurrences) = project_parse_analysis_with_occurrences(a, grammar).ok()?;
+                Some(self.pieces(grammar, a, occurrences, english))
+            })
+            .collect();
+        pg_translate::translate_word(
+            &self.lexicon,
+            word,
+            &analyses,
+            mode.to_translate(),
+            include_wfi_glosses,
+        )
+    }
+
+    /// Same as [`Self::translate`], reusing `(structured_index, occurrences)` already projected for `parse`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn translate_projected(
+        &self,
+        grammar: &Grammar,
+        word: &str,
+        structured: &[WordAnalysis],
+        projected: Vec<(usize, Vec<ParseMorphOccurrence>)>,
+        gloss_language: Option<&str>,
+        mode: TranslationMode,
+        include_wfi_glosses: bool,
+    ) -> pg_translate::Translation {
+        let english = gloss_language.is_some_and(is_english);
+        let analyses: Vec<Vec<Piece>> = projected
+            .into_iter()
+            .filter_map(|(idx, occurrences)| {
+                let a = structured.get(idx)?;
                 Some(self.pieces(grammar, a, occurrences, english))
             })
             .collect();
@@ -209,7 +227,6 @@ impl Translator {
 }
 
 /// The gloss a root was supplied with at run time, when it has one.
-#[cfg(feature = "translate")]
 fn supplied_gloss(analysis: &WordAnalysis, entry: &str) -> Option<String> {
     let mut roots = analysis.morpheme_roots.iter().flatten();
     let root = roots.find(|r| r.entry_id == entry)?;
@@ -217,7 +234,6 @@ fn supplied_gloss(analysis: &WordAnalysis, entry: &str) -> Option<String> {
 }
 
 /// The side an affix is written on, by the morph type of the form that was used.
-#[cfg(feature = "translate")]
 fn position(entry: &CatalogEntry, form: Option<&str>) -> Option<Position> {
     // One half of a circumfix says nothing about the whole.
     if entry.morph_type == MorphType::Circumfix {
@@ -235,7 +251,6 @@ fn position(entry: &CatalogEntry, form: Option<&str>) -> Option<Position> {
 }
 
 /// The gloss of an irregular form, which carries what its inflection type adds to the main entry's.
-#[cfg(feature = "translate")]
 fn irregular_gloss(grammar: &Grammar, entry: &str, msa: &str, infl_type: &str) -> Option<String> {
     grammar
         .morphemes
@@ -277,23 +292,14 @@ pub struct TranslationAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub translation_revision: Option<String>,
     /// Best first; readings with the same text are one row.
-    #[cfg(feature = "translate")]
     pub readings: Vec<pg_translate::Reading>,
-    /// Always empty when the `translate` feature is disabled.
-    #[cfg(not(feature = "translate"))]
-    pub readings: Vec<serde_json::Value>,
     /// Gloss-independent IR readings emitted only for `translation: "ir"` on native/CLI builds.
-    #[cfg(all(feature = "translate", not(target_family = "wasm")))]
+    #[cfg(not(target_family = "wasm"))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ir_readings: Vec<pg_translate::IrReading>,
     /// Analyses that have no row, because another reading of the same stem says every piece.
-    #[cfg(feature = "translate")]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<pg_translate::LeftOut>,
-    /// Always empty when the `translate` feature is disabled.
-    #[cfg(not(feature = "translate"))]
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub left_out: Vec<serde_json::Value>,
     /// There were more rows than the limit of 32.
     pub truncated: bool,
 }
@@ -306,14 +312,13 @@ impl TranslationAnswer {
             ir_schema_version: None,
             translation_revision: None,
             readings: Vec::new(),
-            #[cfg(all(feature = "translate", not(target_family = "wasm")))]
+            #[cfg(not(target_family = "wasm"))]
             ir_readings: Vec::new(),
             left_out: Vec::new(),
             truncated: false,
         }
     }
 
-    #[cfg(feature = "translate")]
     pub(crate) fn of(
         translation: pg_translate::Translation,
         stopped: bool,
@@ -341,7 +346,7 @@ impl TranslationAnswer {
             ir_schema_version,
             translation_revision,
             readings: translation.readings,
-            #[cfg(all(feature = "translate", not(target_family = "wasm")))]
+            #[cfg(not(target_family = "wasm"))]
             ir_readings: translation.ir_readings,
             left_out: translation.left_out,
             truncated: translation.truncated,
@@ -354,7 +359,6 @@ impl TranslationAnswer {
 /// proper-name fallback reading.
 ///
 /// Does not mask `Partial` (stopped) or `Unavailable` answers.
-#[cfg(feature = "translate")]
 pub(crate) fn apply_name_fallback(
     mut answer: TranslationAnswer,
     word: &str,
@@ -381,7 +385,6 @@ pub(crate) fn apply_name_fallback(
 }
 
 /// Options controlling one word translation call through [`BatchTranslator::translate`].
-#[cfg(feature = "translate")]
 #[derive(Debug, Clone, Copy)]
 pub struct BatchTranslateOptions<'a> {
     pub gloss_language: Option<&'a str>,
@@ -390,12 +393,23 @@ pub struct BatchTranslateOptions<'a> {
     pub include_wfi_glosses: bool,
 }
 
-#[cfg(feature = "translate")]
 pub(crate) fn answer_for(
     translator: Result<&Translator, &str>,
     grammar: &Grammar,
     word: &str,
     structured: &[WordAnalysis],
+    status: crate::ops::parse::ParseStatus,
+    options: BatchTranslateOptions<'_>,
+) -> TranslationAnswer {
+    answer_for_projected(translator, grammar, word, structured, None, status, options)
+}
+
+pub(crate) fn answer_for_projected(
+    translator: Result<&Translator, &str>,
+    grammar: &Grammar,
+    word: &str,
+    structured: &[WordAnalysis],
+    projected: Option<Vec<(usize, Vec<ParseMorphOccurrence>)>>,
     status: crate::ops::parse::ParseStatus,
     options: BatchTranslateOptions<'_>,
 ) -> TranslationAnswer {
@@ -406,14 +420,25 @@ pub(crate) fn answer_for(
                 status,
                 crate::ops::parse::ParseStatus::Ok | crate::ops::parse::ParseStatus::Skipped
             );
-            let translation = translator.translate(
-                grammar,
-                word,
-                structured,
-                options.gloss_language,
-                options.mode,
-                options.include_wfi_glosses,
-            );
+            let translation = match projected {
+                Some(projected) => translator.translate_projected(
+                    grammar,
+                    word,
+                    structured,
+                    projected,
+                    options.gloss_language,
+                    options.mode,
+                    options.include_wfi_glosses,
+                ),
+                None => translator.translate(
+                    grammar,
+                    word,
+                    structured,
+                    options.gloss_language,
+                    options.mode,
+                    options.include_wfi_glosses,
+                ),
+            };
             TranslationAnswer::of(translation, stopped, options.mode, grammar)
         }
     };
@@ -427,12 +452,10 @@ pub(crate) fn answer_for(
 }
 
 /// Reusable word translator for callers that parse many words against one grammar (e.g. `batch --analyses --translate`).
-#[cfg(feature = "translate")]
 pub struct BatchTranslator {
     translator: Result<Translator, String>,
 }
 
-#[cfg(feature = "translate")]
 impl BatchTranslator {
     /// Builds the translator once from `grammar`; keeps any unavailability reason so every row reports it honestly.
     pub fn of(grammar: &Grammar) -> Self {
@@ -460,7 +483,7 @@ impl BatchTranslator {
     }
 }
 
-#[cfg(all(test, feature = "translate"))]
+#[cfg(test)]
 mod tests {
     use std::path::Path;
 
@@ -590,22 +613,25 @@ mod tests {
                 subsumed: None,
             },
         ];
-        assert!(project_parse_analysis(&bad, &grammar).is_ok());
-        assert!(project_parse_analysis_occurrences(&bad, &grammar).is_err());
+        assert!(pg_parse::project_parse_analysis(&bad, &grammar).is_ok());
+        assert!(pg_parse::project_parse_analysis_occurrences(&bad, &grammar).is_err());
+        assert!(pg_parse::project_parse_analysis_with_occurrences(&bad, &grammar).is_err());
 
         let structured = [bad, good];
         let reports = pg_parse::morpher::options::ReadingReports::default();
-        let (wire_analyses, unavailable) = crate::readings::project_structured_readings(
-            "klybeq",
-            false,
-            &structured,
-            &grammar,
-            &reports,
-            false,
-            true,
-        );
+        let (wire_analyses, unavailable, kept_indices) =
+            crate::readings::project_structured_readings_indexed(
+                "klybeq",
+                false,
+                &structured,
+                &grammar,
+                &reports,
+                false,
+                true,
+            );
         assert_eq!(wire_analyses.len(), 1);
         assert_eq!(unavailable.len(), 1);
+        assert_eq!(kept_indices, [1]);
 
         let translator = Translator::of(&grammar).expect("the catalog kept links");
         let translation = translator.translate(
@@ -616,6 +642,25 @@ mod tests {
             TranslationMode::Basic,
             false,
         );
+        let projected: Vec<_> = kept_indices
+            .into_iter()
+            .zip(
+                wire_analyses
+                    .into_iter()
+                    .map(|row| row.morph_occurrences.unwrap_or_default()),
+            )
+            .collect();
+        let reused = translator.translate_projected(
+            &grammar,
+            "klybeq",
+            &structured,
+            projected,
+            Some("en"),
+            TranslationMode::Basic,
+            false,
+        );
+        assert_eq!(reused.readings, translation.readings);
+        assert_eq!(reused.left_out, translation.left_out);
         assert!(!translation.readings.is_empty());
         for reading in &translation.readings {
             assert_eq!(
@@ -634,7 +679,7 @@ mod tests {
             ir_schema_version: None,
             translation_revision: None,
             readings: Vec::new(),
-            #[cfg(all(feature = "translate", not(target_family = "wasm")))]
+            #[cfg(not(target_family = "wasm"))]
             ir_readings: Vec::new(),
             left_out: Vec::new(),
             truncated: false,
@@ -678,7 +723,7 @@ mod tests {
             ir_schema_version: None,
             translation_revision: None,
             readings: Vec::new(),
-            #[cfg(all(feature = "translate", not(target_family = "wasm")))]
+            #[cfg(not(target_family = "wasm"))]
             ir_readings: Vec::new(),
             left_out: Vec::new(),
             truncated: false,
@@ -709,7 +754,7 @@ mod tests {
             ir_schema_version: None,
             translation_revision: None,
             readings: vec![wfi],
-            #[cfg(all(feature = "translate", not(target_family = "wasm")))]
+            #[cfg(not(target_family = "wasm"))]
             ir_readings: vec![pg_translate::IrReading {
                 reading_id: "r0".to_string(),
                 source: pg_translate::Source::WordGloss,

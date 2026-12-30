@@ -666,3 +666,51 @@ fn wfi_glosses_opt_in_changes_revision_preserves_runtime_and_ranks_first() {
     );
     assert_eq!(rejected["type"], "error");
 }
+
+#[test]
+fn changing_morph_type_changes_translation_revision() {
+    let base = example();
+    let base_rev = base
+        .lexicon_catalog
+        .as_ref()
+        .unwrap()
+        .compute_translation_revision();
+
+    let mut changed_entry = example();
+    let entry = changed_entry
+        .lexicon_catalog
+        .as_mut()
+        .unwrap()
+        .entries
+        .values_mut()
+        .find(|e| e.morph_type == pg_snapshot::MorphType::Prefix)
+        .expect("a prefix entry");
+    entry.morph_type = pg_snapshot::MorphType::Suffix;
+    let entry_rev = changed_entry
+        .lexicon_catalog
+        .as_ref()
+        .unwrap()
+        .compute_translation_revision();
+    assert_ne!(base_rev, entry_rev);
+
+    let mut changed_allomorph = example();
+    let allomorph = changed_allomorph
+        .lexicon_catalog
+        .as_mut()
+        .unwrap()
+        .entries
+        .values_mut()
+        .find_map(|e| e.allomorphs.first_mut())
+        .expect("an allomorph");
+    allomorph.morph_type = if allomorph.morph_type == pg_snapshot::MorphType::Suffix {
+        pg_snapshot::MorphType::Prefix
+    } else {
+        pg_snapshot::MorphType::Suffix
+    };
+    let allomorph_rev = changed_allomorph
+        .lexicon_catalog
+        .as_ref()
+        .unwrap()
+        .compute_translation_revision();
+    assert_ne!(base_rev, allomorph_rev);
+}

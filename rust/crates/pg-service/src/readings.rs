@@ -5,7 +5,7 @@ use pg_grammar::model::Grammar;
 use pg_parse::morpher::options::ReadingReports;
 use pg_parse::morpher::{ParseSpans, SegmentSpan, SpanReason, StepRule};
 use pg_parse::{
-    project_parse_analysis, project_parse_analysis_occurrences, ParseAnalysis,
+    project_parse_analysis, project_parse_analysis_with_occurrences, ParseAnalysis,
     ParseMorphOccurrence, ParseOutcome,
 };
 use serde::Serialize;
@@ -68,32 +68,55 @@ pub(crate) fn project_structured_readings(
     morph_spans: bool,
     morph_occurrences: bool,
 ) -> (Vec<ReadingRow>, Vec<String>) {
+    let (analyses, unavailable, _) = project_structured_readings_indexed(
+        word,
+        invalid_shape,
+        structured,
+        grammar,
+        reports,
+        morph_spans,
+        morph_occurrences,
+    );
+    (analyses, unavailable)
+}
+
+/// Same as [`project_structured_readings`], also returning each kept row's source index in `structured`.
+pub(crate) fn project_structured_readings_indexed(
+    word: &str,
+    invalid_shape: bool,
+    structured: &[pg_parse::WordAnalysis],
+    grammar: &Grammar,
+    reports: &ReadingReports,
+    morph_spans: bool,
+    morph_occurrences: bool,
+) -> (Vec<ReadingRow>, Vec<String>, Vec<usize>) {
     if invalid_shape {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), Vec::new());
     }
     let mut analyses = Vec::with_capacity(structured.len());
     let mut unavailable = Vec::new();
+    let mut kept_indices = Vec::with_capacity(structured.len());
     for (index, analysis) in structured.iter().enumerate() {
         let spans = morph_spans
             .then(|| render_morph_spans(word, reports.spans.get(index).and_then(Option::as_ref)));
-        let projected = match project_parse_analysis(analysis, grammar) {
-            Ok(projected) => projected,
-            Err(error) => {
-                unavailable.push(error.to_string());
-                continue;
-            }
-        };
-        let occurrences = if morph_occurrences {
-            match project_parse_analysis_occurrences(analysis, grammar) {
-                Ok(occurrences) => Some(occurrences),
+        let (projected, occurrences) = if morph_occurrences {
+            match project_parse_analysis_with_occurrences(analysis, grammar) {
+                Ok((projected, occurrences)) => (projected, Some(occurrences)),
                 Err(error) => {
                     unavailable.push(error.to_string());
                     continue;
                 }
             }
         } else {
-            None
+            match project_parse_analysis(analysis, grammar) {
+                Ok(projected) => (projected, None),
+                Err(error) => {
+                    unavailable.push(error.to_string());
+                    continue;
+                }
+            }
         };
+        kept_indices.push(index);
         analyses.push(reading_with_occurrences(
             projected,
             spans,
@@ -101,7 +124,7 @@ pub(crate) fn project_structured_readings(
             occurrences,
         ));
     }
-    (analyses, unavailable)
+    (analyses, unavailable, kept_indices)
 }
 
 /// One projected reading with the optional reports a row asked for.

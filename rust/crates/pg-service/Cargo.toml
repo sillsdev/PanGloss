@@ -12,13 +12,11 @@ doctest = false
 
 [features]
 # What a `-p pg-service` build has, so that its test run needs no `--features`: a test build cannot turn a feature of its own crate on without compiling the crate a second time. The workspace dependency sets `default-features = false`, so no other crate, and nothing shipped, gets a feature from here.
-default = ["schema", "keyboard", "translate"]
+default = ["schema", "keyboard"]
 # The JSON Schema of the contract (`docs/formats/pangloss-service.schema.json`). Off for the wasm build, which carries no derive code for it.
-schema = ["dep:schemars", "pg-lexicon/schema", "pg-analyzer/schema", "pg-parse/schema", "pg-translate?/schema"]
+schema = ["dep:schemars", "pg-lexicon/schema", "pg-analyzer/schema", "pg-parse/schema", "pg-translate/schema"]
 # The `keyboardCostTable` op: the CLDR layouts (about 280 KB) embedded in the binary. Off for the wasm build, which would carry them for nothing; hosts that want it turn it on.
 keyboard = ["dep:pg-keyboard"]
-# Word-level English translation (`pg-translate`) for `parse` with `translation: true`.
-translate = ["dep:pg-translate"]
 # Gunzip `--compress` `.pgpack` sections (`RUNT`, `SCRN`) on wasm32 too, with flate2's pure-Rust `miniz_oxide` backend. Native targets always carry flate2 (below); the browser opts in because it costs bytes of the wasm budget.
 pack-gzip = ["dep:flate2", "pg-pack/foma-gzip-check"]
 
@@ -39,7 +37,7 @@ pg-parse.workspace = true
 pg-rules.workspace = true
 pg-snapshot.workspace = true
 # What a parsed word means in English, for `parse` with `translation`.
-pg-translate = { workspace = true, optional = true }
+pg-translate.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error.workspace = true
