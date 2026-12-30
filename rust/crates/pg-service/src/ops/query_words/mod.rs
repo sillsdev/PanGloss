@@ -954,6 +954,9 @@ fn run_native_screen(
         },
     };
 
+    let lexicon_revision = snapshot
+        .map(|s| s.revision().clone())
+        .unwrap_or_else(pg_lexicon::Revision::initial);
     let mut stop_reason = None;
     let stop = |steps: u64| {
         stop_reason = bounds.stop_now(usize::try_from(steps).unwrap_or(usize::MAX));
@@ -961,7 +964,7 @@ fn run_native_screen(
     };
     let mut screened_rows = Vec::with_capacity(words.len());
     let run = screen
-        .run_over(
+        .run_over_cached(
             &words,
             &targets.screen_specs,
             added_stems,
@@ -969,6 +972,7 @@ fn run_native_screen(
             supplied_entries,
             1,
             bounds.mem_bytes().map(|bytes| bytes as u64),
+            (&lexicon_revision, session.overlay.query_cache_of(slot_idx)),
             &pg_cascade::Interrupt::never(),
             stop,
             |row| {

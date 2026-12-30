@@ -1,15 +1,20 @@
 //! The queries of a screen: per word and named query, `maybe`, `no` or `undecided` (docs/formats/screen.md).
 
+use std::sync::{Arc, Mutex, Weak};
+
 use pg_cascade::query_engine::{
     BitSet, FullPassJob, QueryEngine, QueryEngineConfig, QueryPass, QueryState,
 };
 use pg_cascade::screen::ScreenReason;
-use pg_cascade::{Interrupt, InterruptReason, MarkSpec, QueryAnswer, QueryReason};
+use pg_cascade::{
+    Interrupt, InterruptReason, MarkSpec, QueryAnswer, QueryBase, QueryReason, QuerySet,
+};
 use pg_foma::cascade_intersect::head_class;
 use pg_foma::cascade_intersect::query::{MemberStatus, QuerySpec, ResolvedQuery};
 use pg_foma::env_witness::WitnessIndex;
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
+use web_time::Instant;
 
 use super::outcome::{Tokenized, SUPPLIED_ROOTS};
 use super::{Answerer, ScreenSession, Word};
@@ -182,6 +187,528 @@ enum Slot {
 thread_local! {
     /// Times this thread has built and run a set of queries.
     pub(crate) static QUERY_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Times this thread has built a `PreparedQuery` on a cache miss.
+    pub(crate) static PREPARED_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Times this thread has reused a cached `PreparedQuery`.
+    pub(crate) static PREPARED_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Key identifying a cached prepared query screen for one grammar slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PreparedQueryKey {
+    pub(crate) lexicon_revision: pg_lexicon::Revision,
+    pub(crate) added_stems: bool,
+    pub(crate) universe: Option<u32>,
+    pub(crate) specs: Vec<QuerySpec>,
+}
+
+/// Cached prepared query artifact scoped to one grammar slot's `ScreenSession`.
+pub(crate) struct PreparedQueryCache {
+    grammar: Weak<Grammar>,
+    analyzer: Option<Weak<pg_cascade::CascadeLayers>>,
+    key: PreparedQueryKey,
+    prepared: PreparedQuery,
+}
+
+impl PreparedQueryCache {
+    fn matches(&self, screen: &ScreenSession, key: &PreparedQueryKey) -> bool {
+        if self.key != *key {
+            return false;
+        }
+        let same_grammar = self
+            .grammar
+            .upgrade()
+            .is_some_and(|g| Arc::ptr_eq(&g, &screen.grammar));
+        let same_analyzer = match (&self.analyzer, &screen.analyzer) {
+            (None, None) => true,
+            (Some(w), Some(a)) => w.upgrade().is_some_and(|l| Arc::ptr_eq(&l, a)),
+            _ => false,
+        };
+        same_grammar && same_analyzer
+    }
+}
+
+/// One resolved, pre-built `QuerySpec` whose `QuerySet`s are forked per word chunk.
+struct PreparedQuery {
+    spec_name: String,
+    resolved: Arc<ResolvedQuery>,
+    witness: Option<Arc<Result<WitnessIndex, String>>>,
+    restricted_set: Option<QuerySet>,
+    full_set: Option<QuerySet>,
+    pass_kinds: Vec<Pass>,
+    was_restricted: bool,
+    uniform: Option<(Option<String>, Cell, Option<String>)>,
+    build_seconds: f64,
+}
+
+impl PreparedQuery {
+    /// Clones lightweight handles and forks `QuerySet`s so callers run unlocked.
+    fn fork(&self, build_seconds: f64) -> Self {
+        Self {
+            spec_name: self.spec_name.clone(),
+            resolved: Arc::clone(&self.resolved),
+            witness: self.witness.as_ref().map(Arc::clone),
+            restricted_set: self.restricted_set.as_ref().map(QuerySet::fork),
+            full_set: self.full_set.as_ref().map(QuerySet::fork),
+            pass_kinds: self.pass_kinds.clone(),
+            was_restricted: self.was_restricted,
+            uniform: self.uniform.clone(),
+            build_seconds,
+        }
+    }
+
+    /// Builds one reusable prepared query; `Err` returns the interrupt stop without caching.
+    fn build(
+        session: &ScreenSession,
+        spec: &QuerySpec,
+        resolve: impl Fn(&QuerySpec) -> ResolvedQuery,
+        extra_top: Option<&pg_cascade::NfaLayer>,
+        interrupt: &Interrupt,
+    ) -> Result<Self, InterruptReason> {
+        let started = Instant::now();
+        if let Some(reason) = interrupt.why() {
+            return Err(reason);
+        }
+        let query = resolve(spec);
+        let refused = match &session.answerer {
+            Answerer::Refused(code) => Some(code.clone()),
+            Answerer::Screen(_) => None,
+        };
+        let uniform = if let Some(code) = query.code {
+            Some((
+                Some(code.to_string()),
+                Cell::Undecided,
+                Some(code.to_string()),
+            ))
+        } else if let Some(code) = refused {
+            Some((Some(code.clone()), Cell::Undecided, Some(code)))
+        } else if query.status == MemberStatus::Absent {
+            Some((None, Cell::No, None))
+        } else {
+            query
+                .undecided
+                .map(|code| (None, Cell::Undecided, Some(code.to_string())))
+        };
+        if uniform.is_some() {
+            return Ok(Self {
+                spec_name: spec.name.clone(),
+                resolved: Arc::new(query),
+                witness: None,
+                restricted_set: None,
+                full_set: None,
+                pass_kinds: Vec::new(),
+                was_restricted: false,
+                uniform,
+                build_seconds: 0.0,
+            });
+        }
+        let analyzer = session
+            .analyzer
+            .as_ref()
+            .expect("a screen answerer has its layers");
+        let grammar: &Grammar = &session.grammar;
+        let witness = query
+            .env_gate
+            .as_ref()
+            .map(|_| Arc::new(WitnessIndex::build(grammar)));
+        let restricted = query
+            .head
+            .as_ref()
+            .and_then(|h| head_class::restricted_layers(grammar, &analyzer.layers, &h.keep));
+        let mut pass_kinds = match (&query.head, &restricted) {
+            (Some(h), Some(_)) => {
+                let mut v = vec![Pass::Restricted];
+                if h.other.is_some() {
+                    v.push(Pass::Other);
+                }
+                v
+            }
+            _ => vec![Pass::Whole],
+        };
+        if query.env_split.is_some() {
+            pass_kinds.push(Pass::Env);
+        }
+        let restricted_set = if let Some(layers) = restricted.as_ref() {
+            let base = QueryBase::new_with_extra(layers, extra_top, session.query_caps, interrupt)?;
+            let member = base.build_query(&mark_for(Pass::Restricted, &query), interrupt)?;
+            Some(base.build_set(vec![member]))
+        } else {
+            None
+        };
+        let full_marks: Vec<MarkSpec> = pass_kinds
+            .iter()
+            .copied()
+            .filter(|k| !matches!(k, Pass::Restricted))
+            .map(|k| mark_for(k, &query))
+            .collect();
+        let full_set = if !full_marks.is_empty() {
+            let base = QueryBase::new_with_extra(
+                &analyzer.layers,
+                extra_top,
+                session.query_caps,
+                interrupt,
+            )?;
+            let mut members = Vec::with_capacity(full_marks.len());
+            for mark in &full_marks {
+                members.push(base.build_query(mark, interrupt)?);
+            }
+            Some(base.build_set(members))
+        } else {
+            None
+        };
+        Ok(Self {
+            spec_name: spec.name.clone(),
+            resolved: Arc::new(query),
+            witness,
+            restricted_set,
+            full_set,
+            pass_kinds,
+            was_restricted: restricted.is_some(),
+            uniform: None,
+            build_seconds: started.elapsed().as_secs_f64(),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run(
+        mut self,
+        session: &ScreenSession,
+        spec: &QuerySpec,
+        words: &[Word],
+        plain_no: &[bool],
+        reasons: &mut Reasons,
+        max_cell_bytes: u64,
+        interrupt: &Interrupt,
+    ) -> (QueryRun, Option<InterruptReason>) {
+        if let Some((refusal, cell, code)) = self.uniform {
+            let run = QueryRun {
+                name: self.spec_name,
+                resolved: (*self.resolved).clone(),
+                refusal,
+                cells: Cells::All(cell, code.as_deref().map(|c| reasons.id(c))),
+                build_seconds: 0.0,
+                run_seconds: 0.0,
+                carriers: 0,
+                stats: None,
+                env_gate: None,
+                head: None,
+            };
+            return (run, None);
+        }
+        let row_bytes = (words.len() as u64).saturating_mul(CELL_BYTES as u64);
+        if row_bytes > max_cell_bytes {
+            let run = QueryRun {
+                name: self.spec_name,
+                resolved: (*self.resolved).clone(),
+                refusal: Some(CELLS_BUDGET.to_string()),
+                cells: Cells::All(Cell::Undecided, Some(reasons.id(CELLS_BUDGET))),
+                build_seconds: 0.0,
+                run_seconds: 0.0,
+                carriers: 0,
+                stats: None,
+                env_gate: None,
+                head: None,
+            };
+            return (run, None);
+        }
+        let tokenized: Vec<Option<Tokenized>> = words
+            .iter()
+            .map(|w| session.tokenize(&w.wordform))
+            .collect();
+        let word_tokens: Vec<Option<&[u32]>> = tokenized
+            .iter()
+            .map(|t| match t.as_ref() {
+                Some(Tokenized::Tokens(tokens)) => Some(tokens.as_slice()),
+                _ => None,
+            })
+            .collect();
+        let mut env_gate = None;
+        let mut gate_needs = BitSet::filled(tokenized.len(), true);
+        if let Some(gate) = &self.resolved.env_gate {
+            let grammar: &Grammar = &session.grammar;
+            match self.witness.as_deref() {
+                Some(Ok(index)) if index.informative() => {
+                    let compiled: Vec<_> = gate
+                        .envs
+                        .iter()
+                        .map(|e| index.compile(grammar, e))
+                        .collect();
+                    let mut answered = 0u64;
+                    for (i, t) in tokenized.iter().enumerate() {
+                        if let Some(Tokenized::Tokens(_)) = t {
+                            let word: Vec<char> =
+                                pg_grammar::nfd::nfd(&words[i].wordform).chars().collect();
+                            if !compiled.iter().any(|c| index.witness(c, &word)) {
+                                gate_needs.set(i, false);
+                                answered += 1;
+                            }
+                        }
+                    }
+                    env_gate = Some(json!({
+                        "status": "applied",
+                        "environments": gate.envs.len(),
+                        "answeredNo": answered,
+                    }));
+                }
+                Some(Ok(_)) => {
+                    env_gate = Some(json!({
+                        "status": "unavailable",
+                        "reason": "construct.morphology-rows",
+                    }));
+                }
+                Some(Err(reason)) => {
+                    env_gate = Some(json!({"status": "unavailable", "reason": reason}));
+                }
+                None => {}
+            }
+        } else if let Some(why) = self.resolved.env_gate_wide {
+            env_gate = Some(json!({"status": "wide", "reason": why}));
+        }
+        let is_env_split = self.resolved.env_split.is_some();
+        if !is_env_split && !gate_needs.any() {
+            let answers = tokenized
+                .iter()
+                .map(|t| Some(fixed_answer(t).unwrap_or(QueryAnswer::No)))
+                .collect();
+            let run = QueryRun {
+                name: self.spec_name,
+                resolved: (*self.resolved).clone(),
+                refusal: None,
+                cells: Cells::Answers(answers),
+                build_seconds: 0.0,
+                run_seconds: 0.0,
+                carriers: 0,
+                stats: None,
+                env_gate,
+                head: None,
+            };
+            return (run, None);
+        }
+        let (needs, gate_env_needs) = if is_env_split {
+            (BitSet::filled(tokenized.len(), true), Some(gate_needs))
+        } else {
+            (gate_needs, None)
+        };
+        let env_needs = gate_env_needs.unwrap_or_else(|| BitSet::filled(tokenized.len(), false));
+        let passes: Vec<(Pass, QueryPass)> = self
+            .pass_kinds
+            .iter()
+            .copied()
+            .map(|kind| {
+                let pass_needs = match kind {
+                    Pass::Env => env_needs.clone(),
+                    Pass::Restricted | Pass::Other | Pass::Whole => needs.clone(),
+                };
+                (
+                    kind,
+                    QueryPass {
+                        mark: mark_for(kind, &self.resolved),
+                        needs: pass_needs,
+                    },
+                )
+            })
+            .collect();
+        let mut state = QueryState::new(tokenized.len(), passes.len());
+        let mut stopped = None;
+        let run_started = Instant::now();
+        if let Some(set) = self.restricted_set.as_mut() {
+            let pass_needs = [&passes[0].1.needs];
+            if let Err(reason) = run_set_serial(
+                set,
+                &pass_needs,
+                &[0],
+                &mut state,
+                &word_tokens,
+                plain_no,
+                interrupt,
+            ) {
+                stopped = Some(reason);
+            } else {
+                record_set_stats(set, &[0], self.build_seconds, &mut state);
+            }
+        }
+        if stopped.is_none() {
+            if let Some(set) = self.full_set.as_mut() {
+                let full_indices: Vec<usize> = passes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (kind, _))| !matches!(kind, Pass::Restricted))
+                    .map(|(idx, _)| idx)
+                    .collect();
+                let full_needs: Vec<&BitSet> = full_indices
+                    .iter()
+                    .map(|&idx| &passes[idx].1.needs)
+                    .collect();
+                if let Err(reason) = run_set_serial(
+                    set,
+                    &full_needs,
+                    &full_indices,
+                    &mut state,
+                    &word_tokens,
+                    plain_no,
+                    interrupt,
+                ) {
+                    stopped = Some(reason);
+                } else {
+                    record_set_stats(set, &full_indices, self.build_seconds, &mut state);
+                }
+            }
+        }
+        state.run_seconds = run_started.elapsed().as_secs_f64();
+        let query = (*self.resolved).clone();
+        if let Some(reason) = stopped {
+            return (refused_by_stop(spec, query, reason, reasons), Some(reason));
+        }
+        let plan = PlanInputs {
+            spec_index: 0,
+            query,
+            env_gate,
+            needs,
+            was_restricted: self.was_restricted,
+            passes,
+        };
+        (finish(plan, state, spec, &tokenized), None)
+    }
+}
+
+fn run_set_serial(
+    set: &mut QuerySet,
+    needs: &[&BitSet],
+    pass_indices: &[usize],
+    state: &mut QueryState,
+    word_tokens: &[Option<&[u32]>],
+    plain_no: &[bool],
+    interrupt: &Interrupt,
+) -> Result<(), InterruptReason> {
+    let mut wanted = vec![false; needs.len()];
+    for (i, tokens) in word_tokens.iter().enumerate() {
+        if i % 64 == 0 {
+            if let Some(reason) = interrupt.why() {
+                return Err(reason);
+            }
+        }
+        let Some(tokens) = tokens else { continue };
+        let mut any = false;
+        for (w, n) in wanted.iter_mut().zip(needs) {
+            *w = n.get(i);
+            any |= *w;
+        }
+        if !any {
+            continue;
+        }
+        let skip_no = plain_no.get(i).copied().unwrap_or(false);
+        let answers = set.answer_masked(tokens, |m| wanted[m], skip_no);
+        for (&pass_idx, answer) in pass_indices.iter().zip(answers) {
+            let Some(a) = answer else { continue };
+            state.pass_counts[pass_idx][match a {
+                QueryAnswer::Maybe => 0,
+                QueryAnswer::No => 1,
+                QueryAnswer::Undecided(_) => 2,
+            }] += 1;
+            state.answers[i] = Some(match state.answers[i] {
+                Some(prev) => prev.or(a),
+                None => a,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn record_set_stats(
+    set: &QuerySet,
+    pass_indices: &[usize],
+    build_seconds: f64,
+    state: &mut QueryState,
+) {
+    let total = state.pass_counts.len().max(1) as f64;
+    for (m, &pass_idx) in pass_indices.iter().enumerate() {
+        let member = set.member(m);
+        let stats = member.stats();
+        state.pass_refusals[pass_idx] = member.refusal();
+        state.carriers += member.carriers();
+        state.preimages += stats.preimages;
+        state.cycle_skips += stats.cycle_skips;
+        state.table_bytes += stats.table_bytes;
+        state.build_seconds += build_seconds / total;
+        state.finished_passes += 1;
+    }
+}
+
+/// Runs a single-spec query reusing the slot's cached `PreparedQuery` when the key matches.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_queries_cached(
+    screen: &ScreenSession,
+    key: &PreparedQueryKey,
+    cache: &Mutex<Option<PreparedQueryCache>>,
+    resolve: impl Fn(&QuerySpec) -> ResolvedQuery,
+    extra_top: Option<&pg_cascade::NfaLayer>,
+    words: &[Word],
+    plain_no: &[bool],
+    reasons: &mut Reasons,
+    max_cell_bytes: u64,
+    interrupt: &Interrupt,
+) -> (Vec<QueryRun>, Option<InterruptReason>) {
+    if key.specs.len() != 1 {
+        return run_queries_with_extra(
+            screen,
+            &key.specs,
+            resolve,
+            extra_top,
+            words,
+            plain_no,
+            reasons,
+            max_cell_bytes,
+            1,
+            interrupt,
+        );
+    }
+    let hit = {
+        let guard = cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard
+            .as_ref()
+            .and_then(|entry| entry.matches(screen, key).then(|| entry.prepared.fork(0.0)))
+    };
+    let prepared = match hit {
+        Some(forked) => {
+            #[cfg(test)]
+            PREPARED_HITS.with(|c| c.set(c.get() + 1));
+            forked
+        }
+        None => {
+            let built =
+                match PreparedQuery::build(screen, &key.specs[0], resolve, extra_top, interrupt) {
+                    Ok(p) => p,
+                    Err(reason) => {
+                        return (stopped_runs(&key.specs, reason, reasons), Some(reason))
+                    }
+                };
+            #[cfg(test)]
+            PREPARED_BUILDS.with(|c| c.set(c.get() + 1));
+            let run_copy = built.fork(built.build_seconds);
+            let mut guard = cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *guard = Some(PreparedQueryCache {
+                grammar: Arc::downgrade(&screen.grammar),
+                analyzer: screen.analyzer.as_ref().map(Arc::downgrade),
+                key: key.clone(),
+                prepared: built,
+            });
+            run_copy
+        }
+    };
+    let (run, stopped) = prepared.run(
+        screen,
+        &key.specs[0],
+        words,
+        plain_no,
+        reasons,
+        max_cell_bytes,
+        interrupt,
+    );
+    (vec![run], stopped)
 }
 
 #[cfg(test)]

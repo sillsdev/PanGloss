@@ -23,7 +23,8 @@ use super::outcome::Verdict;
 use super::outcome::{Tokenized, NOT_ASKED, SUPPLIED_ROOTS};
 #[cfg(not(target_arch = "wasm32"))]
 use super::query_run::{
-    affected, run_queries_with_extra, stopped_runs, Cell, Cells, QueryRun, Reasons, MAX_CELL_BYTES,
+    affected, run_queries_cached, run_queries_with_extra, stopped_runs, Cell, Cells,
+    PreparedQueryCache, PreparedQueryKey, QueryRun, Reasons, MAX_CELL_BYTES,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use super::query_summary::summary_json;
@@ -319,6 +320,75 @@ impl ScreenSession {
         threads: usize,
         mem_bytes: Option<u64>,
         interrupt: &Interrupt,
+        stop: impl FnMut(u64) -> bool,
+        emit: impl FnMut(ScreenRow) -> Result<(), String>,
+    ) -> Result<ScreenRun, String> {
+        self.run_over_inner(
+            words,
+            specs,
+            added_stems,
+            supplied,
+            supplied_entries,
+            threads,
+            mem_bytes,
+            None,
+            interrupt,
+            stop,
+            emit,
+        )
+    }
+
+    /// `Self::run_over` reusing a slot's cached prepared query artifact across chunks.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_over_cached(
+        &self,
+        words: &[Word],
+        specs: &[QuerySpec],
+        added_stems: bool,
+        supplied: &SuppliedOverlay,
+        supplied_entries: &[SuppliedQueryEntry],
+        threads: usize,
+        mem_bytes: Option<u64>,
+        cache: (
+            &pg_lexicon::Revision,
+            &std::sync::Mutex<Option<PreparedQueryCache>>,
+        ),
+        interrupt: &Interrupt,
+        stop: impl FnMut(u64) -> bool,
+        emit: impl FnMut(ScreenRow) -> Result<(), String>,
+    ) -> Result<ScreenRun, String> {
+        self.run_over_inner(
+            words,
+            specs,
+            added_stems,
+            supplied,
+            supplied_entries,
+            threads,
+            mem_bytes,
+            Some(cache),
+            interrupt,
+            stop,
+            emit,
+        )
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(clippy::too_many_arguments)]
+    fn run_over_inner(
+        &self,
+        words: &[Word],
+        specs: &[QuerySpec],
+        added_stems: bool,
+        supplied: &SuppliedOverlay,
+        supplied_entries: &[SuppliedQueryEntry],
+        threads: usize,
+        mem_bytes: Option<u64>,
+        cache: Option<(
+            &pg_lexicon::Revision,
+            &std::sync::Mutex<Option<PreparedQueryCache>>,
+        )>,
+        interrupt: &Interrupt,
         mut stop: impl FnMut(u64) -> bool,
         mut emit: impl FnMut(ScreenRow) -> Result<(), String>,
     ) -> Result<ScreenRun, String> {
@@ -347,31 +417,54 @@ impl ScreenSession {
         // The marks are tried first, so no query may be narrowed by a plain answer that is not there yet.
         let unscreened = vec![false; words.len()];
         let fallback_active = effective_added;
-        let (mut query_runs, queries_stopped) = run_queries_with_extra(
-            self,
-            specs,
-            |spec| {
-                let mut q = resolve_with_supplied(&self.grammar, phonology, spec, supplied_entries);
-                if fallback_active
-                    && q.status == MemberStatus::Followed
-                    && q.undecided.is_none()
-                    && supplied_entries.iter().any(|e| match &e.state {
-                        SuppliedQueryState::Active { tag, .. } => q.mark.tags.contains(tag),
-                        _ => false,
-                    })
-                {
-                    q.undecided = Some(SUPPLIED_ROOTS);
-                }
-                q
-            },
-            supplied.extra_raw(),
-            words,
-            &unscreened,
-            &mut interned,
-            MAX_CELL_BYTES,
-            threads,
-            interrupt,
-        );
+        let resolve = |spec: &QuerySpec| {
+            let mut q = resolve_with_supplied(&self.grammar, phonology, spec, supplied_entries);
+            if fallback_active
+                && q.status == MemberStatus::Followed
+                && q.undecided.is_none()
+                && supplied_entries.iter().any(|e| match &e.state {
+                    SuppliedQueryState::Active { tag, .. } => q.mark.tags.contains(tag),
+                    _ => false,
+                })
+            {
+                q.undecided = Some(SUPPLIED_ROOTS);
+            }
+            q
+        };
+        let (mut query_runs, queries_stopped) = match cache {
+            Some((lexicon_revision, slot_cache)) => {
+                let key = PreparedQueryKey {
+                    lexicon_revision: lexicon_revision.clone(),
+                    added_stems: effective_added,
+                    universe: self.universe(),
+                    specs: specs.to_vec(),
+                };
+                run_queries_cached(
+                    self,
+                    &key,
+                    slot_cache,
+                    resolve,
+                    supplied.extra_raw(),
+                    words,
+                    &unscreened,
+                    &mut interned,
+                    MAX_CELL_BYTES,
+                    interrupt,
+                )
+            }
+            None => run_queries_with_extra(
+                self,
+                specs,
+                resolve,
+                supplied.extra_raw(),
+                words,
+                &unscreened,
+                &mut interned,
+                MAX_CELL_BYTES,
+                threads,
+                interrupt,
+            ),
+        };
         // `screen.not-asked` needs every query's `no` to be proven; with added stems that may be unproven, every word is asked.
         let asked: Vec<usize> = if queries_stopped.is_some() {
             Vec::new()
