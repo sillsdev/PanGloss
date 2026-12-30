@@ -19,6 +19,8 @@ const HANDLED: &[(&str, usize)] = &[
     ("pg-rules/src/morph/duplicates.rs", 4),
     ("pg-rules/src/morph/split_memo.rs", 1),
     ("pg-rules/src/morph/transfer.rs", 10),
+    // Bails out on iterative inserted nodes and lets a set-holding star match zero or more run elements against its union lanes.
+    ("pg-rules/src/partial_lookahead.rs", 2),
     ("pg-rules/src/required_slots/embed.rs", 1),
     ("pg-rules/src/rewrite/analysis_narrowing.rs", 10),
     ("pg-rules/src/rewrite/deletion_star.rs", 1),

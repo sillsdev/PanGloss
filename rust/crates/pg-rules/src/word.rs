@@ -67,6 +67,17 @@ impl WordFlags {
     pub fn set_is_partial(&mut self, value: bool) {
         self.partial = (self.partial & !1) | u8::from(value);
     }
+
+    /// Whether a final template unapplied after a non-template rule and still owes a partial rule.
+    #[inline]
+    pub fn needs_partial(&self) -> bool {
+        self.partial & 16 != 0
+    }
+
+    #[inline]
+    pub fn set_needs_partial(&mut self, value: bool) {
+        self.partial = (self.partial & !16) | (u8::from(value) << 4);
+    }
 }
 
 /// One applied allomorph, recorded in **morph order** (the batch signature is

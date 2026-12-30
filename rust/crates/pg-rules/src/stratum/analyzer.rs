@@ -112,6 +112,8 @@ pub(super) struct StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
     fallback_slot_trie: std::cell::OnceCell<SlotTrie>,
     /// The look-ahead tables when there is no `RuleCache` to hold them.
     fallback_material: std::cell::OnceCell<RequiredSlotTables>,
+    /// The partial-rule look-ahead when there is no `RuleCache` to hold it.
+    fallback_partial_lookahead: std::cell::OnceCell<crate::partial_lookahead::PartialRuleLookAhead>,
     /// `NonHeadLookup::required_root_rules` of this stratum.
     required_root_rules: Option<&'f std::collections::HashMap<MRuleId, u64>>,
     /// The word as this stratum's phonology left it, kept only when some rule is gated on it.
@@ -167,6 +169,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             parent,
             fallback_slot_trie: std::cell::OnceCell::new(),
             fallback_material: std::cell::OnceCell::new(),
+            fallback_partial_lookahead: std::cell::OnceCell::new(),
             required_root_rules: non_head_root_filter
                 .and_then(|lookup| lookup.required_root_rules(stratum_id)),
             unapplied_phonology: std::cell::OnceCell::new(),
@@ -507,6 +510,21 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                     role,
                     matches!(rule, MorphRuleDef::Realizational(_)),
                 );
+            } else if self.policy.owe_partial {
+                // A synthesis-partial rule may follow a final template and pays an owed partial debt.
+                if matches!(
+                    rule,
+                    MorphRuleDef::AffixProcess(def)
+                        if def.is_partial() && !self.g.affix_rule_is_clitic(def)
+                ) {
+                    o.flags.set_needs_partial(false);
+                    o.flags.final_template_state = crate::word::FinalTemplateState::None;
+                } else if !keeps_template_state {
+                    o.flags.final_template_state = analysis_state_after_mrule(
+                        role,
+                        matches!(rule, MorphRuleDef::Realizational(_)),
+                    );
+                }
             } else if self.policy.refine {
                 // A partial rule may run after a final template in synthesis, so it never arms the refusal.
                 if matches!(rule, MorphRuleDef::AffixProcess(def) if def.is_partial()) {
@@ -633,8 +651,10 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
 
     /// Run the mrule cascade, then per stratum order interleave templates, streaming each output into `sink` (see `WordSink`) rather than returning an owned subtree.
     fn apply_mrules(&self, input: &Word, sink: &mut WordSink<'_>) {
-        if self.over_budget() {
-            self.cut(input);
+        if self.over_budget() || self.owes_impossible_partial(input) {
+            if self.over_budget() {
+                self.cut(input);
+            }
             return;
         }
         if sink.done() {
@@ -1023,8 +1043,10 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             push: &mut fold,
             remaining: remaining.as_ref(),
         };
-        self.apply_templates(&input, &mut sink);
-        self.apply_mrules(&input, &mut sink);
+        if !self.owes_impossible_partial(&input) {
+            self.apply_templates(&input, &mut sink);
+            self.apply_mrules(&input, &mut sink);
+        }
 
         // `HC_WORD_STATS=1`: attribute this stratum pass's `words` to their own fields (docs/research/word-memory-trace.md).
         if crate::word_stats::enabled() {

@@ -47,6 +47,8 @@ pub struct AnalysisStateKey {
     morph_history: Vec<MorphHistoryKey>,
     /// Final-template interleaving state.
     state: FinalTemplateState,
+    /// Whether an unapplied final template still owes a partial rule.
+    needs_partial: bool,
     /// Sorted trail allomorphs mentioned by `Exclude + Anywhere` allomorph rules.
     cooc_allomorphs: Vec<AllomorphId>,
 }
@@ -73,8 +75,15 @@ impl AnalysisStateKey {
             rule_counts,
             morph_history,
             state,
+            needs_partial: false,
             cooc_allomorphs: Vec::new(),
         }
+    }
+
+    /// Record whether an unapplied final template still owes a partial rule.
+    pub(crate) fn with_needs_partial(mut self, needs_partial: bool) -> Self {
+        self.needs_partial = needs_partial;
+        self
     }
 
     /// Attach sorted trail allomorphs relevant to `Exclude + Anywhere` pruning.
@@ -123,10 +132,12 @@ impl AnalysisStateKey {
             rule_counts,
             morph_history,
             state,
+            needs_partial,
             cooc_allomorphs,
         } = self;
         *stratum == w.stratum
             && *state == fields.final_template_state
+            && *needs_partial == fields.needs_partial
             && *non_head_count == w.non_heads().len() as u32
             && *shape == *fields.shape
             && key_syntactic_fs == syntactic_fs
@@ -231,6 +242,7 @@ pub(crate) fn key_of_with_cooc(
         w.flags.final_template_state,
         morph_history,
     )
+    .with_needs_partial(w.flags.needs_partial())
     .with_cooc_allomorphs(mentioned_cooc_allomorphs(&w.trail, cooc))
 }
 
@@ -310,6 +322,7 @@ mod tests {
         edit(&|w| w.real_fs = fs_with(0b01));
         edit(&|w| w.non_heads_mut().push(base()));
         edit(&|w| w.flags.final_template_state = FinalTemplateState::NonTemplate);
+        edit(&|w| w.flags.set_needs_partial(true));
         edit(&|w| w.morphs[0].allomorph = AllomorphId(6));
         edit(&|w| w.morphs[0].morpheme = MorphemeId(6));
         edit(&|w| w.morphs[0].order = 1);

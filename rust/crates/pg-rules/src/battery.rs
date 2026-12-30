@@ -171,6 +171,7 @@ impl DeltaWord {
             trail: &self.trail,
             mrule_app_index: self.mrule_app_index,
             final_template_state: self.final_template_state,
+            needs_partial: input.flags.needs_partial(),
             rest: input,
         }
     }
