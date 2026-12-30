@@ -759,6 +759,35 @@
             {
               "flags": [
                 {
+                  "name": "--kind",
+                  "takes_value": true
+                },
+                {
+                  "name": "--text",
+                  "takes_value": true
+                },
+                {
+                  "name": "--parse-missing",
+                  "takes_value": false
+                },
+                {
+                  "name": "--out",
+                  "takes_value": true
+                },
+                {
+                  "name": "--json",
+                  "takes_value": false
+                }
+              ],
+              "hidden": false,
+              "name": "export-fwmd",
+              "positionals": [
+                "project.fwdata"
+              ]
+            },
+            {
+              "flags": [
+                {
                   "name": "--out",
                   "takes_value": true
                 },
@@ -2011,6 +2040,24 @@
                   "rhs_node_kind",
                   "lhs_node_kind",
                   "output_underspecified_segments"
+                ],
+                "version": 1
+              },
+              "exportFwmd": {
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "kinds": [
+                  "texts"
+                ],
+                "readOnly": true,
+                "request": [
+                  "kind",
+                  "textGuids",
+                  "parseMissing",
+                  "language",
+                  "grammarId"
                 ],
                 "version": 1
               },

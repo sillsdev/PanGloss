@@ -38,6 +38,7 @@ pg-fst.workspace = true
 pg-rules.workspace = true
 pg-snapshot.workspace = true
 pg-fwdata.workspace = true
+pg-fwmd.workspace = true
 pg-load = { workspace = true, features = ["fieldworks"] }
 pg-pack = { workspace = true, features = ["foma-gzip-check"] }
 pg-health.workspace = true

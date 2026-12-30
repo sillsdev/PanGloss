@@ -657,6 +657,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/ExportFwmdAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "exportFwmd",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/QueryWordsAnswer"
             }
           ],
@@ -3608,6 +3625,77 @@
         "mirative"
       ],
       "type": "string"
+    },
+    "ExportFwmdAnswer": {
+      "description": "Response for `exportFwmd`.",
+      "properties": {
+        "missingTargets": {
+          "items": {
+            "$ref": "#/definitions/StaleTargetWire"
+          },
+          "type": "array"
+        },
+        "texts": {
+          "items": {
+            "$ref": "#/definitions/ExportedTextWire"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "texts",
+        "missingTargets"
+      ],
+      "type": "object"
+    },
+    "ExportedTextWire": {
+      "description": "One exported interlinear text document and its summary counts.",
+      "properties": {
+        "guid": {
+          "type": "string"
+        },
+        "markdown": {
+          "type": "string"
+        },
+        "paragraphs": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "segments": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "staleTargets": {
+          "items": {
+            "$ref": "#/definitions/StaleTargetWire"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "words": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "guid",
+        "title",
+        "markdown",
+        "sha256",
+        "paragraphs",
+        "segments",
+        "words",
+        "staleTargets"
+      ],
+      "type": "object"
     },
     "FacetCounts": {
       "description": "Cross-filter facet counts computed over matching rows before `limit` truncation.",
@@ -10639,6 +10727,104 @@
         },
         {
           "additionalProperties": false,
+          "description": "Request for `exportFwmd`: exports interlinear texts from the session's FieldWorks project path.",
+          "properties": {
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "kind": {
+              "default": null,
+              "description": "Export kind; only `\"texts\"` is supported (default when omitted).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "exportFwmd",
+              "type": "string"
+            },
+            "parseMissing": {
+              "default": null,
+              "description": "When true, parse unanalyzed words with the session's loaded parser and mark them `\\ap parser`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "textGuids": {
+              "default": null,
+              "description": "Optional FieldWorks `Text` GUID filter; when absent or empty, every text is exported.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "A `queryWords` request: one `motif.query.v2` morph query and a caller-chunked list of wordforms.",
           "properties": {
             "casePolicy": {
@@ -11808,6 +11994,38 @@
         "sourceSha256",
         "correct",
         "incorrect"
+      ],
+      "type": "object"
+    },
+    "StaleTargetWire": {
+      "description": "One dangling, wrong-class, or orphaned GUID reference encountered while exporting `.fw.md`.",
+      "properties": {
+        "context": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "guid": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "textGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "guid",
+        "kind",
+        "reason"
       ],
       "type": "object"
     },

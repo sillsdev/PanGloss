@@ -846,6 +846,7 @@ dependencies = [
  "pg-foma",
  "pg-fst",
  "pg-fwdata",
+ "pg-fwmd",
  "pg-grammar",
  "pg-health",
  "pg-keyboard",
@@ -1002,6 +1003,20 @@ dependencies = [
  "quick-xml",
  "serde",
  "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "unicode-normalization",
+ "zip",
+]
+
+[[package]]
+name = "pg-fwmd"
+version = "0.59.0"
+dependencies = [
+ "pg-test-features",
+ "quick-xml",
+ "serde",
  "sha2",
  "tempfile",
  "thiserror",
@@ -1202,6 +1217,7 @@ dependencies = [
  "pg-foma",
  "pg-fst",
  "pg-fwdata",
+ "pg-fwmd",
  "pg-grammar",
  "pg-grammar-model",
  "pg-health",

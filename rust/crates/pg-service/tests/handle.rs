@@ -107,6 +107,7 @@ fn ready_names_the_contract_the_engine_and_what_it_answers() {
             "cancel",
         ];
         capabilities.push("screen");
+        capabilities.push("exportFwmd");
         capabilities.push("queryWords");
         if cfg!(feature = "keyboard") {
             capabilities.push("keyboardCostTable");

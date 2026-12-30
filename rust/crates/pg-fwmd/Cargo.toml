@@ -1,0 +1,21 @@
+[package]
+name = "pg-fwmd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+quick-xml.workspace = true
+serde.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+unicode-normalization.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+pg-test-features.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

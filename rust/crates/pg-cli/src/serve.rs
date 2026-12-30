@@ -304,6 +304,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
     let mut inputs: Vec<GrammarInput> = Vec::with_capacity(specs.len());
     let mut pack_bundles: Vec<(usize, pg_service::LoadedPackBundle)> = Vec::new();
     let mut project_marks: Vec<pg_service::MarksDocument> = Vec::new();
+    let mut project_paths: Vec<(usize, std::path::PathBuf)> = Vec::new();
     for (slot_idx, (language_override, path)) in specs.into_iter().enumerate() {
         let load_started = Instant::now();
         IMPORT_MS.store(0, Ordering::Relaxed);
@@ -379,6 +380,9 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             }
             project_marks.push(marks);
         }
+        if pg_load::SourceKind::sniff(std::path::Path::new(&path)).is_fieldworks() {
+            project_paths.push((slot_idx, std::path::PathBuf::from(&path)));
+        }
         inputs.push(GrammarInput {
             grammar,
             source,
@@ -414,6 +418,9 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         }
     };
     let mut session = session.with_build_limits(parsed.resource_profile.build_limits());
+    for (slot_idx, project_path) in project_paths {
+        session = session.with_project_path(slot_idx, project_path);
+    }
     for (slot_idx, bundle) in &pack_bundles {
         session = match pg_service::attach_pack_bundle_to_session(session, *slot_idx, bundle) {
             Ok(s) => s,

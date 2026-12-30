@@ -62,6 +62,10 @@ pub(crate) const COMPILE_ERROR: Format = doc(
     crate::compile_failure::SCHEMA_VERSION,
 );
 pub(crate) const FACTS_RESULT: Format = doc("pangloss.facts-result", 1);
+pub(crate) const EXPORT_FWMD: Format = doc(
+    crate::export_fwmd_cmd::SCHEMA,
+    crate::export_fwmd_cmd::SCHEMA_VERSION,
+);
 pub(crate) const EXPORT_HC_XML: Format = doc("pangloss.export-hc-xml", 1);
 /// A marks document names itself by `format`, `pangloss-spelling-marks/v1`, so the declared id is the family name and the version is the `v1`.
 pub(crate) const SPELLING_MARKS: Format = doc("pangloss-spelling-marks", 1);
