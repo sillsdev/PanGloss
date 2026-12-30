@@ -10,8 +10,8 @@ pub mod external_cancel;
 pub mod memo;
 pub use external_cancel::{external_cancel_tripped, with_external_cancel};
 pub use memo::{
-    buckets_of, chunk, grown_buckets, table_bytes, Equivalent, MemoOverflow, MemoTable,
-    OptionalGenCache, DEFAULT_MEMO_CAP_BYTES,
+    buckets_of, chunk, grown_buckets, memo_table_cap, table_bytes, Equivalent, MemoOverflow,
+    MemoTable, OptionalGenCache, DEFAULT_MEMO_CAP_BYTES, MEMO_POOL_TABLE_COUNT,
 };
 
 /// Shared cap state; clones spend the same allowance and observe the same stop reason.
@@ -40,8 +40,14 @@ struct State {
     word_optional: Cell<usize>,
     /// Peak bytes held by optional state during this budget's lifetime.
     word_optional_peak: Cell<usize>,
-    /// Per-table byte cap for optional two-generation memo caches (`None` = use default 1 MiB).
+    /// Aggregate byte cap for optional two-generation memo caches (`None` = use default 1 MiB).
     memo_cap: Cell<Option<usize>>,
+    /// Bytes currently held by optional memo pool tables (a subset of `word_optional`).
+    memo_optional: Cell<usize>,
+    /// Bytes currently held by each optional memo pool table slot.
+    memo_table_bytes: [Cell<usize>; MEMO_POOL_TABLE_COUNT],
+    /// Peak bytes held by optional memo pool tables during this budget's lifetime.
+    memo_optional_peak: Cell<usize>,
     /// Bitmask of optional memo tables that rolled over or refused a charge.
     memo_overflow_tables: Cell<u8>,
     /// Units a reservation adds to `used`: one, or zero while work is suspended.
@@ -109,6 +115,9 @@ impl WorkBudget {
             word_optional: Cell::new(0),
             word_optional_peak: Cell::new(0),
             memo_cap: Cell::new(Some(DEFAULT_MEMO_CAP_BYTES)),
+            memo_optional: Cell::new(0),
+            memo_table_bytes: [const { Cell::new(0) }; MEMO_POOL_TABLE_COUNT],
+            memo_optional_peak: Cell::new(0),
             memo_overflow_tables: Cell::new(0),
             step: Cell::new(1),
             suspended_units: Cell::new(0),
@@ -168,15 +177,125 @@ impl WorkBudget {
         true
     }
 
-    /// Set the per-table byte cap for optional two-generation memo caches.
+    /// Set the aggregate byte cap for optional two-generation memo caches.
     pub fn with_memo_cap(self, cap: Option<usize>) -> Self {
         self.0.memo_cap.set(cap);
         self
     }
 
-    /// The configured per-table byte cap for optional memo caches, if set.
+    /// The configured aggregate byte cap for optional memo caches, if set.
     pub fn memo_cap(&self) -> Option<usize> {
         self.0.memo_cap.get()
+    }
+
+    /// The per-table fair-share byte cap derived from the aggregate memo pool cap.
+    pub fn memo_table_cap(&self) -> usize {
+        memo_table_cap(self.0.memo_cap.get().unwrap_or(DEFAULT_MEMO_CAP_BYTES))
+    }
+
+    /// Reserve bytes for `table` against its fair share, the shared memo pool cap, and `word_cap` headroom.
+    pub fn try_charge_memo_table(&self, table: MemoTable, bytes: usize) -> bool {
+        let pool_cap = self.0.memo_cap.get().unwrap_or(DEFAULT_MEMO_CAP_BYTES);
+        let slot = table.pool_index();
+        if let Some(idx) = slot {
+            let next_table = self.0.memo_table_bytes[idx].get().saturating_add(bytes);
+            if next_table > memo_table_cap(pool_cap) {
+                return false;
+            }
+        }
+        if !self.try_charge_memo_optional(bytes) {
+            return false;
+        }
+        if let Some(idx) = slot {
+            self.0.memo_table_bytes[idx]
+                .set(self.0.memo_table_bytes[idx].get().saturating_add(bytes));
+        }
+        true
+    }
+
+    /// Return bytes reserved for `table` with `try_charge_memo_table`.
+    pub fn release_memo_table(&self, table: MemoTable, bytes: usize) {
+        if let Some(idx) = table.pool_index() {
+            self.0.memo_table_bytes[idx].set(
+                self.0.memo_table_bytes[idx]
+                    .get()
+                    .checked_sub(bytes)
+                    .expect("optional memo table released more bytes than were reserved"),
+            );
+        }
+        self.release_memo_optional(bytes);
+    }
+
+    /// Whether `bytes` fits within `table`'s fair share, the memo pool cap, and `word_cap` after releasing `reclaimable` bytes.
+    pub(crate) fn can_charge_memo_table(
+        &self,
+        table: MemoTable,
+        bytes: usize,
+        reclaimable: usize,
+    ) -> bool {
+        let pool_cap = self.0.memo_cap.get().unwrap_or(DEFAULT_MEMO_CAP_BYTES);
+        if let Some(idx) = table.pool_index() {
+            let held_table = self.0.memo_table_bytes[idx]
+                .get()
+                .saturating_sub(reclaimable);
+            if held_table.saturating_add(bytes) > memo_table_cap(pool_cap) {
+                return false;
+            }
+        }
+        self.can_charge_memo_optional(bytes, reclaimable)
+    }
+
+    /// Bytes currently charged for `table` on this budget.
+    pub fn memo_table_bytes(&self, table: MemoTable) -> usize {
+        table
+            .pool_index()
+            .map_or(0, |idx| self.0.memo_table_bytes[idx].get())
+    }
+
+    /// Reserve bytes against both the shared optional-memo pool cap and `word_cap` headroom.
+    pub fn try_charge_memo_optional(&self, bytes: usize) -> bool {
+        let pool_cap = self.0.memo_cap.get().unwrap_or(DEFAULT_MEMO_CAP_BYTES);
+        let next_pool = self.0.memo_optional.get().saturating_add(bytes);
+        if next_pool > pool_cap || !self.try_charge_optional(bytes) {
+            return false;
+        }
+        self.0.memo_optional.set(next_pool);
+        if next_pool > self.0.memo_optional_peak.get() {
+            self.0.memo_optional_peak.set(next_pool);
+        }
+        true
+    }
+
+    /// Return bytes reserved with `try_charge_memo_optional`.
+    pub fn release_memo_optional(&self, bytes: usize) {
+        self.0.memo_optional.set(
+            self.0
+                .memo_optional
+                .get()
+                .checked_sub(bytes)
+                .expect("optional memo memory released more bytes than were reserved"),
+        );
+        self.release_optional(bytes);
+    }
+
+    /// Optional memo pool bytes currently charged on this budget.
+    pub fn memo_optional_bytes(&self) -> usize {
+        self.0.memo_optional.get()
+    }
+
+    /// Peak optional memo pool bytes charged on this budget.
+    pub fn memo_optional_peak(&self) -> usize {
+        self.0.memo_optional_peak.get()
+    }
+
+    /// Whether `bytes` fits within both the optional-memo pool cap and `word_cap` after releasing up to `reclaimable` bytes.
+    pub(crate) fn can_charge_memo_optional(&self, bytes: usize, reclaimable: usize) -> bool {
+        let pool_cap = self.0.memo_cap.get().unwrap_or(DEFAULT_MEMO_CAP_BYTES);
+        let pool_held = self.0.memo_optional.get().saturating_sub(reclaimable);
+        if pool_held.saturating_add(bytes) > pool_cap {
+            return false;
+        }
+        self.can_charge_optional(bytes, reclaimable)
     }
 
     /// Records that `table` rolled over or had an optional charge refused.
@@ -190,7 +309,7 @@ impl WorkBudget {
     pub fn memo_overflow(&self) -> MemoOverflow {
         MemoOverflow {
             tables: self.0.memo_overflow_tables.get(),
-            peak_optional_bytes: self.0.word_optional_peak.get(),
+            peak_optional_bytes: self.0.memo_optional_peak.get(),
         }
     }
 

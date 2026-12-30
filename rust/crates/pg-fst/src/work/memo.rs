@@ -7,8 +7,16 @@ use rustc_hash::FxBuildHasher;
 
 use super::WorkBudget;
 
-/// Default per-table byte ceiling (1 MiB, split across the two generations).
+/// Default aggregate byte ceiling (1 MiB, split equally across the optional memo pool tables).
 pub const DEFAULT_MEMO_CAP_BYTES: usize = 1024 * 1024;
+
+/// Number of optional two-generation memo caches sharing `WorkBudget::memo_cap`.
+pub const MEMO_POOL_TABLE_COUNT: usize = 4;
+
+/// Per-table fair-share byte ceiling derived from an aggregate memo pool cap.
+pub const fn memo_table_cap(pool_cap: usize) -> usize {
+    pool_cap / MEMO_POOL_TABLE_COUNT
+}
 
 /// Bit-indexed identifier for optional per-word memo tables.
 #[repr(u8)]
@@ -25,6 +33,16 @@ pub enum MemoTable {
 impl MemoTable {
     pub const fn bit(self) -> u8 {
         1u8 << (self as u8)
+    }
+
+    /// Slot index for caches participating in the shared `WorkBudget` memo pool.
+    pub const fn pool_index(self) -> Option<usize> {
+        let idx = self as usize;
+        if idx < MEMO_POOL_TABLE_COUNT {
+            Some(idx)
+        } else {
+            None
+        }
     }
 }
 
@@ -119,11 +137,15 @@ pub struct OptionalGenCache<K, V> {
 }
 
 impl<K, V> OptionalGenCache<K, V> {
-    /// Creates a cache capped at `cap` bytes total (`cap / 2` per generation).
+    /// Creates a cache capped at `cap` bytes total (`cap / 2` per generation), clamped to its fair share of `memory`.
     pub fn new(table: MemoTable, cap: usize, memory: Option<WorkBudget>) -> Self {
+        let effective_cap = match memory.as_ref() {
+            Some(budget) if table.pool_index().is_some() => cap.min(budget.memo_table_cap()),
+            _ => cap,
+        };
         Self {
             table,
-            gen_cap: cap / 2,
+            gen_cap: effective_cap / 2,
             current: GenMap::with_hasher(FxBuildHasher),
             prev: GenMap::with_hasher(FxBuildHasher),
             current_entry_bytes: 0,
@@ -135,12 +157,13 @@ impl<K, V> OptionalGenCache<K, V> {
         }
     }
 
-    /// Creates a cache using `memory`'s configured memo cap, defaulting to 1 MiB.
+    /// Creates a cache using its fair share of `memory`'s memo pool cap (or 1 MiB standalone).
     pub fn with_budget(table: MemoTable, memory: Option<WorkBudget>) -> Self {
-        let cap = memory
-            .as_ref()
-            .and_then(WorkBudget::memo_cap)
-            .unwrap_or(DEFAULT_MEMO_CAP_BYTES);
+        let cap = match memory.as_ref() {
+            Some(budget) if table.pool_index().is_some() => budget.memo_table_cap(),
+            Some(budget) => budget.memo_cap().unwrap_or(DEFAULT_MEMO_CAP_BYTES),
+            None => DEFAULT_MEMO_CAP_BYTES,
+        };
         Self::new(table, cap, memory)
     }
 
@@ -190,7 +213,7 @@ impl<K, V> OptionalGenCache<K, V> {
     fn drop_prev(&mut self) {
         if self.prev_bytes > 0 {
             if let Some(memory) = &self.memory {
-                memory.release_optional(self.prev_bytes);
+                memory.release_memo_table(self.table, self.prev_bytes);
             }
             self.prev_bytes = 0;
         }
@@ -201,7 +224,7 @@ impl<K, V> OptionalGenCache<K, V> {
     fn rollover(&mut self) {
         if self.prev_bytes > 0 {
             if let Some(memory) = &self.memory {
-                memory.release_optional(self.prev_bytes);
+                memory.release_memo_table(self.table, self.prev_bytes);
             }
         }
         self.prev = std::mem::replace(&mut self.current, GenMap::with_hasher(FxBuildHasher));
@@ -230,14 +253,14 @@ impl<K, V> OptionalGenCache<K, V> {
             if let Some(memory) = &self.memory {
                 let refund = credit - shrunk_table;
                 if refund > 0 {
-                    memory.release_optional(refund);
+                    memory.release_memo_table(self.table, refund);
                 }
             }
             self.current_table_bytes = shrunk_table;
         } else if self
             .memory
             .as_ref()
-            .is_none_or(|m| m.try_charge_optional(shrunk_table - credit))
+            .is_none_or(|m| m.try_charge_memo_table(self.table, shrunk_table - credit))
         {
             self.current_table_bytes = shrunk_table;
         } else {
@@ -249,18 +272,19 @@ impl<K, V> OptionalGenCache<K, V> {
         let Some(memory) = &self.memory else {
             return true;
         };
-        if memory.try_charge_optional(bytes) {
+        if memory.try_charge_memo_table(self.table, bytes) {
             return true;
         }
         // Only drop `prev` when releasing it actually makes room for `bytes`.
-        if self.prev_bytes == 0 || !memory.can_charge_optional(bytes, self.prev_bytes) {
+        if self.prev_bytes == 0 || !memory.can_charge_memo_table(self.table, bytes, self.prev_bytes)
+        {
             return false;
         }
         self.drop_prev();
         let charged = self
             .memory
             .as_ref()
-            .is_none_or(|m| m.try_charge_optional(bytes));
+            .is_none_or(|m| m.try_charge_memo_table(self.table, bytes));
         debug_assert!(charged, "checked feasibility before dropping prev");
         charged
     }
@@ -307,7 +331,7 @@ impl<K: Eq + Hash, V> OptionalGenCache<K, V> {
                 self.current_entry_bytes -= freed;
                 if let Some(memory) = &self.memory {
                     if freed > 0 {
-                        memory.release_optional(freed);
+                        memory.release_memo_table(self.table, freed);
                     }
                 }
                 return true;
@@ -348,11 +372,9 @@ impl<K: Eq + Hash, V> OptionalGenCache<K, V> {
                 return self.refuse();
             }
             // Check budget feasibility before rolling over so a doomed insert leaves both generations intact.
-            if self
-                .memory
-                .as_ref()
-                .is_some_and(|m| !m.can_charge_optional(fresh_needed, self.prev_bytes))
-            {
+            if self.memory.as_ref().is_some_and(|m| {
+                !m.can_charge_memo_table(self.table, fresh_needed, self.prev_bytes)
+            }) {
                 return self.refuse();
             }
             self.rollover();
@@ -374,7 +396,7 @@ impl<K: Eq + Hash, V> OptionalGenCache<K, V> {
         let actual_table = table_bytes(buckets_of(self.current.capacity()), slot);
         if actual_table < charged_table {
             if let Some(memory) = &self.memory {
-                memory.release_optional(charged_table - actual_table);
+                memory.release_memo_table(self.table, charged_table - actual_table);
             }
             self.current_table_bytes = actual_table;
         } else if actual_table > charged_table {
@@ -388,7 +410,7 @@ impl<K: Eq + Hash, V> OptionalGenCache<K, V> {
                 && self
                     .memory
                     .as_ref()
-                    .is_none_or(|m| m.try_charge_optional(extra));
+                    .is_none_or(|m| m.try_charge_memo_table(self.table, extra));
             if !charged_extra {
                 self.current.shrink_to_fit();
                 let shrunk_table = table_bytes(buckets_of(self.current.capacity()), slot);
@@ -416,7 +438,7 @@ impl<K, V> Drop for OptionalGenCache<K, V> {
         if let Some(memory) = &self.memory {
             let total = self.bytes();
             if total > 0 {
-                memory.release_optional(total);
+                memory.release_memo_table(self.table, total);
             }
         }
     }
