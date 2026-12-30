@@ -10,13 +10,23 @@ Owner and PanGloss lead decision, 2026-12-30. Builds on
 [ADR 0032](0032-grammar-prediction-constraint-and-layer2-seam.md).
 Refs `#1853`, `#1926`, `#1985`, `#1988`, `#1989`, `#1990`, and `linguistic-assistant#48`, `#54`.
 
+> **Erratum (2026-12-30):** Corrected a 4× size-math error from the initial draft, which divided
+> `weight_only_int8_bytes()` by 4 even though it already counts weight-only INT8 bytes
+> (`1 byte/param + 4 bytes/row`).
+
 ## Context
 
 [ADR 0032](0032-grammar-prediction-constraint-and-layer2-seam.md) deferred Layer-2 packaging and
 inference until Morph-LM settled on a deployable architecture. That architecture is now ready to
-specify: a compact, zero-hand-annotation **Enhancer Transformer** (`S01`/`C43` wo-INT8 weights,
-~1.6 MB) paired with an optional precompiled `constrain-gct` CSR table (0.5–1.2 MB), for a total
-`.pgpack` payload of ~2.1–2.8 MB.
+specify: a compact, zero-hand-annotation **Enhancer Transformer** paired with an optional
+precompiled `constrain-gct` CSR table (`0.5–1.2 MB`). True weight-only INT8 sizes are:
+
+- Compact `C43` (`d=192`, ~2.7M params): `~2.65 MB` wo-INT8 (`~3.1–3.9 MB` total with GCT).
+- Full `C43`/`S01` (`d=256`, 5.4–6.3M params): `~5.5–6.4 MB` wo-INT8 (`~6.0–7.6 MB` total with GCT).
+- Looped `S03` (`d=256`): `~3.7 MB` wo-INT8 (`~4.2–4.9 MB` total with GCT).
+
+The exact default shipping shape (`d=192` vs `d=256` vs looped) is gated on the
+`linguistic-assistant#48` Pareto sweep.
 
 Four product workflows consume this scorer inside one engine: monolingual sense disambiguation,
 spelling reranking and real-word agreement checking, constrained autocomplete, and missing-root
@@ -28,9 +38,11 @@ the `#1985` hot crates.
 
 ### 1. Scope: Enhancer inside `.pgpack`; full MT excluded
 
-This ADR covers only the ~2.1–2.8 MB, zero-hand-annotation Enhancer Transformer (`S01`/`C43`
-wo-INT8, ~1.6 MB) plus optional precompiled `constrain-gct` CSR (0.5–1.2 MB) travelling inside
-`.pgpack` for four tasks:
+This ADR covers only the zero-hand-annotation Enhancer Transformer (`~2.65 MB` wo-INT8 for compact
+`C43` `d=192`, `~3.7 MB` for looped `S03` `d=256`, or `~5.5–6.4 MB` for full `C43`/`S01` `d=256`;
+default shipping shape gated on `linguistic-assistant#48` Pareto sweep) plus optional precompiled
+`constrain-gct` CSR (`0.5–1.2 MB`, total `~3.1–3.9 MB` compact or `~6.0–7.6 MB` full) travelling
+inside `.pgpack` for four tasks:
 
 1. Monolingual sense disambiguation (`parse` / `translate`, `#1853`).
 2. Spelling reranking and real-word agreement checking (`suggest`).
@@ -145,7 +157,8 @@ truth for training both `TRNG` counts and Enhancer weights:
 ## Considered options
 
 - **Bundling full neural MT (`X->en`/`en->X`) in `.pgpack`:** rejected; pack size, dependency
-  footprint, and quality/maintenance bar are qualitatively different from the ~2.1–2.8 MB Enhancer.
+  footprint, and quality/maintenance bar are qualitatively different from the compact Enhancer
+  (`~3.1–3.9 MB` at `d=192`, `~6.0–7.6 MB` at `d=256` with GCT).
 - **Signing `MLM1` inside `domain_separated_signed_bytes_v2`:** rejected; retraining on new
   corpus text would invalidate publisher Ed25519 signatures, mirroring why `TRNG` is unsigned.
 - **External ML runtime (ORT/Candle/PyTorch):** rejected; breaks compact `wasm32` builds and
