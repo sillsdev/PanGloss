@@ -62,6 +62,6 @@ PanGloss v0.57.0 against the C# HermitCrab, the parser it is a port of. Both rea
 
 ## Other benchmark reports
 
-- [**Speller vs. Hunspell**](speller-vs-hunspell.md) — morphological coverage, rare inflected Top-1 suggestions, false-accept rate, and current caveats.
+- [**Speller vs. Hunspell**](speller-vs-hunspell.md) — morphological coverage, rare inflected Top-1 suggestions, and current caveats.
 - [**HermitCrab 2025 comparison and multicore scaling (2026-11-30)**](2026-11-30-hc2025-multicore.md) — earlier comparison against HC 2025, FieldWorks 9's HC, and HC 2026.
 - [**Wall-clock speed (2026-11-30)**](2026-11-30.md) — earlier single-threaded comparison (partially superseded by the report above).
