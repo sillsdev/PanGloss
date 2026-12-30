@@ -1,10 +1,12 @@
 //! `pg-train`: cold CLI for the held-out deploy gate, corpus split, and `.pgpack` `MLM1` section.
 #![forbid(unsafe_code)]
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
+use pg_pack::PackLimits;
 use pg_train::{
     attach_mlm_gated, evaluate_deploy_gate, inspect_pack_mlm, split_corpus_lines, strip_mlm,
     DeployGateConfig, DeployGateVerdict, HeldOutMetrics, DEFAULT_HELD_OUT_RATIO,
@@ -12,6 +14,17 @@ use pg_train::{
 };
 use serde::Serialize;
 use serde_json::json;
+
+const MAX_JSON_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_CORPUS_BYTES: u64 = 128 * 1024 * 1024;
+
+const fn max_pack_bytes() -> u64 {
+    PackLimits::untrusted_native().version.max_total_bytes
+}
+
+const fn max_mlm_bytes() -> u64 {
+    PackLimits::untrusted_native().version.max_morphlm_bytes
+}
 
 #[derive(Debug)]
 struct CliFailure {
@@ -92,9 +105,36 @@ fn require_flag<'a>(flags: &[(&'a str, &'a str)], name: &str) -> Result<&'a str,
         .ok_or_else(|| CliFailure::usage(format!("missing required flag: {name}")))
 }
 
+fn read_file_capped(path: &str, max_bytes: u64) -> Result<Vec<u8>, CliFailure> {
+    let file = File::open(path).map_err(|e| CliFailure::runtime(format!("read {path}: {e}")))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| CliFailure::runtime(format!("stat {path}: {e}")))?;
+    if meta.len() > max_bytes {
+        return Err(CliFailure::runtime(format!(
+            "read {path}: file size {} bytes exceeds limit of {max_bytes} bytes",
+            meta.len()
+        )));
+    }
+    let mut buf = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|e| CliFailure::runtime(format!("read {path}: {e}")))?;
+    if (buf.len() as u64) > max_bytes {
+        return Err(CliFailure::runtime(format!(
+            "read {path}: file exceeds limit of {max_bytes} bytes"
+        )));
+    }
+    Ok(buf)
+}
+
+fn read_text_capped(path: &str, max_bytes: u64) -> Result<String, CliFailure> {
+    let bytes = read_file_capped(path, max_bytes)?;
+    String::from_utf8(bytes).map_err(|e| CliFailure::runtime(format!("read {path}: {e}")))
+}
+
 fn read_json<T: serde::de::DeserializeOwned>(path: &str) -> Result<T, CliFailure> {
-    let text =
-        fs::read_to_string(path).map_err(|e| CliFailure::runtime(format!("read {path}: {e}")))?;
+    let text = read_text_capped(path, MAX_JSON_BYTES)?;
     serde_json::from_str(&text).map_err(|e| CliFailure::runtime(format!("parse {path}: {e}")))
 }
 
@@ -124,14 +164,27 @@ fn run_gate(args: &[String]) -> Result<String, CliFailure> {
     to_json(&verdict)
 }
 
+fn normalize_path(path: &str) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in Path::new(path).components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => match out.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                Some(Component::ParentDir) | None => out.push(component.as_os_str()),
+                Some(Component::CurDir) => unreachable!("CurDir components are filtered"),
+            },
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 fn same_output_path(a: &str, b: &str) -> bool {
-    let strip_curdir = |p: &str| -> PathBuf {
-        Path::new(p)
-            .components()
-            .filter(|c| !matches!(c, Component::CurDir))
-            .collect()
-    };
-    if strip_curdir(a) == strip_curdir(b) {
+    if normalize_path(a) == normalize_path(b) {
         return true;
     }
     match (fs::canonicalize(a), fs::canonicalize(b)) {
@@ -160,6 +213,11 @@ fn run_split(args: &[String]) -> Result<String, CliFailure> {
             "--train-out and --held-out-out must be different paths",
         ));
     }
+    if same_output_path(train_out, input_path) || same_output_path(held_out_out, input_path) {
+        return Err(CliFailure::usage(
+            "--train-out and --held-out-out must not collide with --input",
+        ));
+    }
     let ratio = match find_flag(&flags, "--ratio")? {
         Some(raw) => raw
             .parse::<f64>()
@@ -173,8 +231,7 @@ fn run_split(args: &[String]) -> Result<String, CliFailure> {
         None => DEFAULT_SPLIT_SEED,
     };
 
-    let input = fs::read_to_string(input_path)
-        .map_err(|e| CliFailure::runtime(format!("read {input_path}: {e}")))?;
+    let input = read_text_capped(input_path, MAX_CORPUS_BYTES)?;
     let split =
         split_corpus_lines(&input, ratio, seed).map_err(|e| CliFailure::usage(e.to_string()))?;
 
@@ -201,10 +258,8 @@ fn run_attach_mlm(args: &[String]) -> Result<String, CliFailure> {
     let verdict_path = require_flag(&flags, "--verdict")?;
     let out_path = require_flag(&flags, "--out")?;
 
-    let pack_bytes =
-        fs::read(pack_path).map_err(|e| CliFailure::runtime(format!("read {pack_path}: {e}")))?;
-    let mlm_bytes =
-        fs::read(mlm_path).map_err(|e| CliFailure::runtime(format!("read {mlm_path}: {e}")))?;
+    let pack_bytes = read_file_capped(pack_path, max_pack_bytes())?;
+    let mlm_bytes = read_file_capped(mlm_path, max_mlm_bytes())?;
     let verdict: DeployGateVerdict = read_json(verdict_path)?;
 
     let outcome = attach_mlm_gated(&pack_bytes, &mlm_bytes, &verdict)
@@ -227,8 +282,7 @@ fn run_strip_mlm(args: &[String]) -> Result<String, CliFailure> {
     let pack_path = require_flag(&flags, "--pack")?;
     let out_path = require_flag(&flags, "--out")?;
 
-    let pack_bytes =
-        fs::read(pack_path).map_err(|e| CliFailure::runtime(format!("read {pack_path}: {e}")))?;
+    let pack_bytes = read_file_capped(pack_path, max_pack_bytes())?;
     let stripped = strip_mlm(&pack_bytes).map_err(|e| CliFailure::runtime(e.to_string()))?;
     fs::write(out_path, &stripped)
         .map_err(|e| CliFailure::runtime(format!("write {out_path}: {e}")))?;
@@ -244,8 +298,7 @@ fn run_inspect(args: &[String]) -> Result<String, CliFailure> {
     let flags = parse_flags(args)?;
     check_allowed_flags(&flags, &["--pack"])?;
     let pack_path = require_flag(&flags, "--pack")?;
-    let pack_bytes =
-        fs::read(pack_path).map_err(|e| CliFailure::runtime(format!("read {pack_path}: {e}")))?;
+    let pack_bytes = read_file_capped(pack_path, max_pack_bytes())?;
     let info = inspect_pack_mlm(&pack_bytes).map_err(|e| CliFailure::runtime(e.to_string()))?;
     to_json(&info)
 }
@@ -470,5 +523,64 @@ mod tests {
             .unwrap_err()
             .usage
         );
+        assert!(
+            dispatch(&args(&[
+                "split",
+                "--input",
+                "in.txt",
+                "--train-out",
+                "sub/../same.txt",
+                "--held-out-out",
+                "same.txt",
+            ]))
+            .unwrap_err()
+            .usage
+        );
+        assert!(
+            dispatch(&args(&[
+                "split",
+                "--input",
+                "corpus.txt",
+                "--train-out",
+                "dir/../corpus.txt",
+                "--held-out-out",
+                "held.txt",
+            ]))
+            .unwrap_err()
+            .usage
+        );
+        assert!(
+            dispatch(&args(&[
+                "split",
+                "--input",
+                "corpus.txt",
+                "--train-out",
+                "train.txt",
+                "--held-out-out",
+                "./corpus.txt",
+            ]))
+            .unwrap_err()
+            .usage
+        );
+    }
+
+    #[test]
+    fn read_file_capped_enforces_byte_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("payload.bin");
+        fs::write(&path, b"0123456789").unwrap();
+        let path_str = path.to_str().unwrap();
+
+        assert_eq!(read_file_capped(path_str, 10).unwrap(), b"0123456789");
+        let err = read_file_capped(path_str, 9).unwrap_err();
+        assert!(!err.usage);
+        assert!(err.message.contains("exceeds limit of 9 bytes"));
+    }
+
+    #[test]
+    fn normalize_path_collapses_curdir_and_parent_without_crossing_root() {
+        assert_eq!(normalize_path("a/./b/../c.txt"), PathBuf::from("a/c.txt"));
+        assert_eq!(normalize_path("/../a/b/../c"), PathBuf::from("/a/c"));
+        assert_eq!(normalize_path("../a/b"), PathBuf::from("../a/b"));
     }
 }

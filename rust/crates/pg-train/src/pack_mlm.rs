@@ -20,7 +20,7 @@ pub struct MlmInspection {
     pub byte_len: Option<usize>,
 }
 
-/// Output of [`attach_mlm_gated`].
+/// Output of `attach_mlm_gated`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttachMlmOutcome {
     pub pack_bytes: Vec<u8>,
@@ -56,9 +56,9 @@ pub fn inspect_pack_mlm(pack_bytes: &[u8]) -> Result<MlmInspection, PgPackError>
     })
 }
 
-/// Attaches `MLM1` only on [`DeployGateVerdict::Pass`], leaving `pack_bytes` untouched on `Skip`.
+/// Attaches `MLM1` only on `DeployGateVerdict::Pass`, leaving `pack_bytes` untouched on `Skip`.
 ///
-/// Uses [`replace_morphlm_section_v2`] so `MNFT`, `package_fingerprint`, and Ed25519 signatures
+/// Uses `replace_morphlm_section_v2` so `MNFT`, `package_fingerprint`, and Ed25519 signatures
 /// remain intact when `MLM1` is attached or replaced.
 pub fn attach_mlm_gated(
     pack_bytes: &[u8],
@@ -88,7 +88,7 @@ pub fn attach_mlm_gated(
     }
 }
 
-/// Strips any `MLM1` section via [`replace_morphlm_section_v2`] while preserving signatures.
+/// Strips any `MLM1` section via `replace_morphlm_section_v2` while preserving signatures.
 pub fn strip_mlm(pack_bytes: &[u8]) -> Result<Vec<u8>, PgPackError> {
     replace_morphlm_section_v2(pack_bytes, None, PackLimits::untrusted_native())
 }

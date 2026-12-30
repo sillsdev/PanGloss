@@ -11,7 +11,7 @@ pub const DEFAULT_MIN_RECOVERY_LIFT_PP: f64 = 2.0;
 /// Maximum allowed false-acceptance rate (`0.0..=1.0`).
 pub const DEFAULT_MAX_FAR: f64 = 0.05;
 
-/// Thresholds enforced by [`evaluate_deploy_gate`].
+/// Thresholds enforced by `evaluate_deploy_gate`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DeployGateConfig {
@@ -32,7 +32,7 @@ impl Default for DeployGateConfig {
     }
 }
 
-/// Held-out evaluation metrics fed into [`evaluate_deploy_gate`].
+/// Held-out evaluation metrics fed into `evaluate_deploy_gate`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HeldOutMetrics {
@@ -80,7 +80,7 @@ impl DeployGateVerdict {
         matches!(self, Self::Pass)
     }
 
-    /// Returns the collected skip reasons, or an empty slice on [`Self::Pass`].
+    /// Returns the collected skip reasons, or an empty slice on `Self::Pass`.
     pub fn reasons(&self) -> &[String] {
         match self {
             Self::Pass => &[],

@@ -42,7 +42,7 @@ fn ratio_threshold(held_out_ratio: f64) -> Result<u128, SplitError> {
     Ok((held_out_ratio * SPACE) as u128)
 }
 
-/// Splits UTF-8 lines deterministically into [`CorpusSplit`] using SHA-256 of `(seed, line)`, skipping blank lines.
+/// Splits UTF-8 lines deterministically into `CorpusSplit` using SHA-256 of `(seed, line)`, skipping blank lines.
 /// Identical verses always land on the same side, avoiding platform-dependent `HashMap` or `RandomState` order.
 pub fn split_corpus_lines(
     input: &str,
