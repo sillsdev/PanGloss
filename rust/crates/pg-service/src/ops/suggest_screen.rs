@@ -32,7 +32,7 @@ pub enum ScreenState {
 /// Distinct reduced table bytes allowed before `screen_state_of` returns `TooCostly`.
 const MAX_SCREEN_TABLE_BYTES: u64 = 16 * 1024 * 1024;
 /// Maximum state count in any single reduced table before `screen_state_of` returns `TooCostly`.
-const MAX_SCREEN_TABLE_STATES: usize = 8_192;
+const MAX_SCREEN_TABLE_STATES: usize = 65_536;
 /// Maximum compiled layers before `screen_state_of` returns `TooCostly`.
 const MAX_SCREEN_LAYERS: usize = 128;
 
