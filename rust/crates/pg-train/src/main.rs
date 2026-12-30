@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 use std::fs;
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 use pg_train::{
@@ -123,6 +124,22 @@ fn run_gate(args: &[String]) -> Result<String, CliFailure> {
     to_json(&verdict)
 }
 
+fn same_output_path(a: &str, b: &str) -> bool {
+    let strip_curdir = |p: &str| -> PathBuf {
+        Path::new(p)
+            .components()
+            .filter(|c| !matches!(c, Component::CurDir))
+            .collect()
+    };
+    if strip_curdir(a) == strip_curdir(b) {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
+}
+
 fn run_split(args: &[String]) -> Result<String, CliFailure> {
     let flags = parse_flags(args)?;
     check_allowed_flags(
@@ -138,6 +155,11 @@ fn run_split(args: &[String]) -> Result<String, CliFailure> {
     let input_path = require_flag(&flags, "--input")?;
     let train_out = require_flag(&flags, "--train-out")?;
     let held_out_out = require_flag(&flags, "--held-out-out")?;
+    if same_output_path(train_out, held_out_out) {
+        return Err(CliFailure::usage(
+            "--train-out and --held-out-out must be different paths",
+        ));
+    }
     let ratio = match find_flag(&flags, "--ratio")? {
         Some(raw) => raw
             .parse::<f64>()
@@ -434,6 +456,19 @@ mod tests {
             dispatch(&args(&["gate", "--unknown", "x"]))
                 .unwrap_err()
                 .usage
+        );
+        assert!(
+            dispatch(&args(&[
+                "split",
+                "--input",
+                "in.txt",
+                "--train-out",
+                "same.txt",
+                "--held-out-out",
+                "./same.txt",
+            ]))
+            .unwrap_err()
+            .usage
         );
     }
 }

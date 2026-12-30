@@ -43,11 +43,35 @@ pub struct HeldOutMetrics {
 }
 
 /// Result of evaluating the automatic held-out deploy gate.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum DeployGateVerdict {
     Pass,
     Skip { reasons: Vec<String> },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDeployGateVerdict {
+    status: String,
+    reasons: Option<Vec<String>>,
+}
+
+impl<'de> Deserialize<'de> for DeployGateVerdict {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = RawDeployGateVerdict::deserialize(deserializer)?;
+        match (raw.status.as_str(), raw.reasons) {
+            ("pass", None) => Ok(Self::Pass),
+            ("pass", Some(_)) => Err(serde::de::Error::custom(
+                "pass verdict must not include `reasons`",
+            )),
+            ("skip", Some(reasons)) => Ok(Self::Skip { reasons }),
+            ("skip", None) => Err(serde::de::Error::custom("skip verdict requires `reasons`")),
+            (other, _) => Err(serde::de::Error::custom(format!(
+                "unknown deploy gate verdict status: {other}"
+            ))),
+        }
+    }
 }
 
 impl DeployGateVerdict {
@@ -84,9 +108,9 @@ pub fn evaluate_deploy_gate(
             config.min_recovery_lift_pp
         ));
     }
-    if !config.max_far.is_finite() || config.max_far < 0.0 {
+    if !config.max_far.is_finite() || !(0.0..=1.0).contains(&config.max_far) {
         reasons.push(format!(
-            "config.max_far must be finite and non-negative (got {})",
+            "config.max_far must be finite and within 0.0..=1.0 (got {})",
             config.max_far
         ));
     }
@@ -126,9 +150,15 @@ pub fn evaluate_deploy_gate(
 
     if !metrics.far.is_finite() {
         reasons.push(format!("far must be finite (got {})", metrics.far));
-    } else if metrics.far < 0.0 {
-        reasons.push(format!("far must be non-negative (got {})", metrics.far));
-    } else if config.max_far.is_finite() && config.max_far >= 0.0 && metrics.far > config.max_far {
+    } else if !(0.0..=1.0).contains(&metrics.far) {
+        reasons.push(format!(
+            "far must be within 0.0..=1.0 (got {})",
+            metrics.far
+        ));
+    } else if config.max_far.is_finite()
+        && (0.0..=1.0).contains(&config.max_far)
+        && metrics.far > config.max_far
+    {
         reasons.push(format!(
             "far {:.4} exceeds max_far {:.4}",
             metrics.far, config.max_far
@@ -257,7 +287,14 @@ mod tests {
                     far: -0.001,
                     ..passing_metrics()
                 },
-                "non-negative",
+                "0.0..=1.0",
+            ),
+            (
+                HeldOutMetrics {
+                    far: 1.001,
+                    ..passing_metrics()
+                },
+                "0.0..=1.0",
             ),
         ];
 
@@ -295,6 +332,23 @@ mod tests {
     }
 
     #[test]
+    fn verdict_rejects_unknown_fields() {
+        assert!(serde_json::from_str::<DeployGateVerdict>(
+            r#"{"status":"pass","reasons":["thin"]}"#
+        )
+        .is_err());
+        assert!(
+            serde_json::from_str::<DeployGateVerdict>(r#"{"status":"pass","extra":1}"#).is_err()
+        );
+        assert!(serde_json::from_str::<DeployGateVerdict>(
+            r#"{"status":"skip","reasons":["thin"],"extra":1}"#
+        )
+        .is_err());
+        assert!(serde_json::from_str::<DeployGateVerdict>(r#"{"status":"skip"}"#).is_err());
+        assert!(serde_json::from_str::<DeployGateVerdict>(r#"{"status":"maybe"}"#).is_err());
+    }
+
+    #[test]
     fn rejects_invalid_config_thresholds() {
         let config = DeployGateConfig {
             min_verses: 500,
@@ -304,6 +358,20 @@ mod tests {
         };
         let verdict = evaluate_deploy_gate(&config, &passing_metrics());
         assert_eq!(verdict.reasons().len(), 3);
+
+        let percent_config = DeployGateConfig {
+            max_far: 5.0,
+            ..DeployGateConfig::default()
+        };
+        let percent_metrics = HeldOutMetrics {
+            far: 3.0,
+            ..passing_metrics()
+        };
+        let percent_verdict = evaluate_deploy_gate(&percent_config, &percent_metrics);
+        assert!(!percent_verdict.is_pass());
+        assert_eq!(percent_verdict.reasons().len(), 2);
+        assert!(percent_verdict.reasons()[0].contains("config.max_far"));
+        assert!(percent_verdict.reasons()[1].contains("far must be within 0.0..=1.0"));
     }
 
     #[test]

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-/// Default fraction of distinct non-blank verses routed to the held-out split (`10%`).
+/// Default fraction of non-blank lines routed to the held-out split (`10%`); duplicate lines are retained and grouped in the same partition.
 pub const DEFAULT_HELD_OUT_RATIO: f64 = 0.10;
 /// Default deterministic seed (`"PGTRAIN1"` in ASCII).
 pub const DEFAULT_SPLIT_SEED: u64 = 0x5047_5452_4149_4E31;
