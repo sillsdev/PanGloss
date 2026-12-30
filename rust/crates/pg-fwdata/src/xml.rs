@@ -227,6 +227,7 @@ pub(crate) const ALLOWED_CLASSES: &[&str] = &[
     // morphology
     "CmPossibilityList",
     "CmPossibility",
+    "CmSemanticDomain",
     "PartOfSpeech",
     "MoInflClass",
     "MoStemName",
@@ -744,6 +745,8 @@ pub(crate) fn pruned_field(class: &str, field: &str) -> bool {
         ),
         "LexEntryRef" => matches!(field, "HideMinorEntry"),
         "WfiWordform" => matches!(field, "Checksum"),
+        // Allow-list because semantic-domain records are numerous and carry large unread subtrees.
+        "CmSemanticDomain" => !matches!(field, "Abbreviation" | "Name" | "SubPossibilities"),
         _ => false,
     }
 }
@@ -754,6 +757,9 @@ mod pruned_table_tests {
     fn match_agrees_with_the_table() {
         for (_, field) in super::PRUNED_FIELDS {
             for class in super::ALLOWED_CLASSES {
+                if *class == "CmSemanticDomain" {
+                    continue;
+                }
                 assert_eq!(
                     super::pruned_field(class, field),
                     super::PRUNED_FIELDS.contains(&(class, field)),
@@ -761,6 +767,11 @@ mod pruned_table_tests {
                 );
             }
         }
+        assert!(!super::pruned_field("CmSemanticDomain", "Abbreviation"));
+        assert!(!super::pruned_field("CmSemanticDomain", "Name"));
+        assert!(!super::pruned_field("CmSemanticDomain", "SubPossibilities"));
+        assert!(super::pruned_field("CmSemanticDomain", "Description"));
+        assert!(super::pruned_field("CmSemanticDomain", "Questions"));
         assert!(!super::pruned_field("MoStemMsa", "Examples"));
         assert!(!super::pruned_field("LexSense", "Gloss"));
     }

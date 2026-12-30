@@ -89,6 +89,7 @@ fn carrier_classes_are_never_tracked() {
         "FsFeatStrucDisj",
         "CmPossibilityList",
         "CmPossibility",
+        "CmSemanticDomain",
         "MoMorphType",
         "LexEntryType",
         "MoInsertNC",

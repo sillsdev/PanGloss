@@ -51,8 +51,8 @@ pub(crate) fn class_role(class: &str) -> Option<ClassRole> {
         | "FsFeatStrucType" | "PhPhonemeSet" | "PhCode" | "PhSegRuleRHS" | "PhVariable"
         | "FsClosedValue" | "FsComplexValue" | "FsNegatedValue" | "FsDisjunctiveValue"
         | "FsOpenValue" | "FsSharedValue" | "FsFeatStrucDisj" | "CmPossibilityList"
-        | "CmPossibility" | "MoMorphType" | "LexEntryType" | "MoInsertNC" | "MoCopyFromInput"
-        | "MoInsertPhones" | "MoModifyFromInput" => ClassRole::Carrier,
+        | "CmPossibility" | "CmSemanticDomain" | "MoMorphType" | "LexEntryType" | "MoInsertNC"
+        | "MoCopyFromInput" | "MoInsertPhones" | "MoModifyFromInput" => ClassRole::Carrier,
         _ => return None,
     })
 }

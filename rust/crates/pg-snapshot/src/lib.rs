@@ -68,7 +68,7 @@ pub use feature::{
 };
 pub use lexicon::{
     AffixProcess, Allomorph, EntryRef, EqualMsas, LexEntry, Lexicon, Msa, RefType, RuleMapping,
-    Sense,
+    SemanticDomain, Sense,
 };
 pub use morphology::{
     ActiveParser, AdhocProhibition, AdhocProhibitionGroup, Adjacency, AffixRuleMaxApplications,
@@ -153,6 +153,16 @@ pub struct Snapshot {
     /// Excluded from `Snapshot::grammar_hash` so `grammarId` never changes.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub wfi_glosses: BTreeMap<String, Vec<String>>,
+    /// Optional FieldWorks `CmSemanticDomain` lookup table keyed by domain GUID, containing
+    /// domains referenced by senses and their hierarchy ancestors.
+    /// Excluded from `Snapshot::grammar_hash` so `grammarId` never changes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub semantic_domains: BTreeMap<Guid, SemanticDomain>,
+    /// Optional sense-to-domain GUID references (`LexSense.SemanticDomains`), keyed by sense
+    /// GUID (`BTreeMap` sorted by sense GUID, each `Vec<Guid>` in document order). Excluded from
+    /// `Snapshot::grammar_hash` so `grammarId` never changes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sense_semantic_domains: BTreeMap<Guid, Vec<Guid>>,
     #[serde(default)]
     pub conversion_provenance: ConversionProvenance,
 }
@@ -177,6 +187,8 @@ impl Snapshot {
             morphology,
             lexicon,
             wfi_glosses: BTreeMap::new(),
+            semantic_domains: BTreeMap::new(),
+            sense_semantic_domains: BTreeMap::new(),
             conversion_provenance: ConversionProvenance::synthetic(),
         }
     }
@@ -255,6 +267,30 @@ impl Snapshot {
             .collect()
     }
 
+    /// Returns the ordered semantic domain GUIDs recorded for `sense_guid`, or an empty slice
+    /// when none exist.
+    pub fn sense_semantic_domain_guids(&self, sense_guid: &str) -> &[Guid] {
+        self.sense_semantic_domains
+            .get(sense_guid)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// Resolves the ordered semantic domains recorded for `sense_guid`, skipping any GUID absent
+    /// from `semantic_domains`.
+    pub fn semantic_domains_for_sense(
+        &self,
+        sense_guid: &str,
+    ) -> impl Iterator<Item = (&str, &SemanticDomain)> {
+        self.sense_semantic_domain_guids(sense_guid)
+            .iter()
+            .filter_map(|guid| {
+                self.semantic_domains
+                    .get(guid)
+                    .map(|domain| (guid.as_str(), domain))
+            })
+    }
+
     /// Light structural validation: GUID cross-references that don't resolve within this same
     /// snapshot, reported as `Warning`s (a stable short code alongside human-readable prose).
     /// Never fails/panics; an empty `Vec` means nothing suspicious was found (not that the
@@ -308,6 +344,8 @@ impl<'a> From<&'a Snapshot> for GrammarHashInput<'a> {
             morphology,
             lexicon,
             wfi_glosses: _,
+            semantic_domains: _,
+            sense_semantic_domains: _,
             conversion_provenance: _,
         } = snapshot;
         GrammarHashInput {

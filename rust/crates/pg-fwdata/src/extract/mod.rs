@@ -7,6 +7,7 @@ mod morphology;
 mod msa_equality;
 mod phonology;
 mod project;
+mod semantic_domains;
 mod spelling;
 mod stored_analyses;
 mod wfi_glosses;
@@ -432,6 +433,8 @@ fn extract_with(
     let mut morphology =
         morphology::extract_morphology(&mut ctx, lang_project, &feature_systems, &project.name)?;
     let lexicon = lexicon::extract_lexicon(&mut ctx, &feature_systems, &morphology);
+    let (semantic_domains, sense_semantic_domains) =
+        semantic_domains::extract_semantic_domains(&mut ctx, lang_project, &lexicon);
     morphology.adhoc_prohibitions = morphology::extract_adhoc_prohibitions(&mut ctx, lang_project);
 
     morphology::check_stale_adhoc_morpheme_rules(&mut ctx, &morphology, &lexicon);
@@ -477,6 +480,8 @@ fn extract_with(
         import_load_decisions = Vec::new();
     }
     let mut snapshot = Snapshot::new(project, feature_systems, phonology, morphology, lexicon);
+    snapshot.semantic_domains = semantic_domains;
+    snapshot.sense_semantic_domains = sense_semantic_domains;
     let mut import_issues = graph.issues.clone();
     import_issues.extend(recorder_issues);
     let source_inventory_status = if import_issues.iter().any(|issue| issue.fatal) {

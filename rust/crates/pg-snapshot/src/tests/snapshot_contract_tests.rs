@@ -110,6 +110,78 @@ fn grammar_hash_ignores_wfi_glosses_and_omits_when_empty() {
     assert_eq!(round_tripped.grammar_hash(), hash_before);
 }
 
+#[test]
+fn grammar_hash_ignores_semantic_domains_and_omits_when_empty() {
+    let mut snapshot = sample_snapshot();
+    let empty_json = snapshot.to_json();
+    assert!(!empty_json.contains("semanticDomains"));
+    assert!(!empty_json.contains("senseSemanticDomains"));
+    let hash_before = snapshot.grammar_hash();
+    let digest_before = snapshot.grammar_digest();
+
+    let root_guid = "dddddddd-0000-0000-0000-000000000001".to_string();
+    let child_guid = "dddddddd-0000-0000-0000-000000000002".to_string();
+    let sense_guid = snapshot.lexicon.entries[0].senses[0].guid.clone();
+    snapshot.semantic_domains.insert(
+        root_guid.clone(),
+        SemanticDomain {
+            abbreviation: vec![ws("en", "1")],
+            name: vec![ws("en", "Universe, creation")],
+            parent: None,
+        },
+    );
+    snapshot.semantic_domains.insert(
+        child_guid.clone(),
+        SemanticDomain {
+            abbreviation: vec![ws("en", "1.1"), ws("fr", "1.1")],
+            name: vec![ws("en", "Sky"), ws("fr", "Ciel")],
+            parent: Some(root_guid.clone()),
+        },
+    );
+    snapshot
+        .sense_semantic_domains
+        .insert(sense_guid.clone(), vec![child_guid.clone()]);
+
+    assert_eq!(snapshot.grammar_hash(), hash_before);
+    assert_eq!(snapshot.grammar_digest(), digest_before);
+
+    let json = snapshot.to_json();
+    assert!(json.contains("\"semanticDomains\""));
+    assert!(json.contains("\"senseSemanticDomains\""));
+    let round_tripped = Snapshot::from_json(&json).expect("snapshot round-trips");
+    assert_eq!(round_tripped.semantic_domains, snapshot.semantic_domains);
+    assert_eq!(
+        round_tripped.sense_semantic_domains,
+        snapshot.sense_semantic_domains
+    );
+    assert_eq!(round_tripped.grammar_hash(), hash_before);
+
+    let resolved: Vec<_> = round_tripped
+        .semantic_domains_for_sense(&sense_guid)
+        .collect();
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(resolved[0].0, child_guid.as_str());
+    assert_eq!(resolved[0].1.parent.as_deref(), Some(root_guid.as_str()));
+    assert_eq!(resolved[0].1.abbreviation[0].form, "1.1");
+    assert_eq!(resolved[0].1.name[0].form, "Sky");
+    assert!(round_tripped
+        .sense_semantic_domain_guids("missing-sense")
+        .is_empty());
+}
+
+#[test]
+fn older_snapshot_without_semantic_domains_deserializes_empty() {
+    let snap = sample_snapshot();
+    let mut value: serde_json::Value = serde_json::from_str(&snap.to_json()).unwrap();
+    let obj = value.as_object_mut().unwrap();
+    obj.remove("semanticDomains");
+    obj.remove("senseSemanticDomains");
+    let reparsed = Snapshot::from_value(value).expect("older snapshot must deserialize");
+    assert!(reparsed.semantic_domains.is_empty());
+    assert!(reparsed.sense_semantic_domains.is_empty());
+    assert_eq!(reparsed, snap);
+}
+
 /// A small but structurally rich snapshot: one closed feature, one phoneme, one POS, one lex entry with a stem MSA and a sense referencing it.
 fn sample_snapshot() -> Snapshot {
     let noun_pos_guid = "11111111-1111-1111-1111-111111111111".to_string();
@@ -823,7 +895,12 @@ fn snapshot_parts() -> Vec<(&'static str, &'static str)> {
             "phonology" => fields_of::<Phonology>(),
             "morphology" => fields_of::<Morphology>(),
             "lexicon" => fields_of::<Lexicon>(),
-            "schema" | "schemaVersion" | "wfiGlosses" | "conversionProvenance" => &[""],
+            "schema"
+            | "schemaVersion"
+            | "wfiGlosses"
+            | "semanticDomains"
+            | "senseSemanticDomains"
+            | "conversionProvenance" => &[""],
             other => panic!("list the fields of the new section {other} here"),
         };
         parts.extend(fields.iter().map(|&field| (section, field)));
@@ -855,6 +932,8 @@ const LEFT_OUT_OF_DIGEST: &[(&str, &str, &str)] = &[
         "tracks entries whose LexemeFormOA was absent or rejected for display metadata only; no rule, token or spelling reads it",
     ),
     ("wfiGlosses", "", "optional human-approved wordform display glosses; no rule, token or spelling reads them"),
+    ("semanticDomains", "", "optional FieldWorks semantic-domain lookup table; no rule, token or spelling reads it"),
+    ("senseSemanticDomains", "", "optional sense-to-semantic-domain references; no rule, token or spelling reads them"),
     ("conversionProvenance", "", "how the import went, not what it kept"),
 ];
 
@@ -887,6 +966,8 @@ fn own_values() -> serde_json::Value {
         },
         "lexicon": {"msaEquality": [], "homographNumbers": {guid: 2}, "missingLexemeForms": [guid]},
         "wfiGlosses": {"zopa": ["bright stone"]},
+        "semanticDomains": {guid: {"abbreviation": [{"ws": "en", "form": "1"}], "name": [{"ws": "en", "form": "Sky"}]}},
+        "senseSemanticDomains": {guid: [guid]},
         "phonology": {"featureConstraints": [{"guid": guid, "feature": guid}]},
     })
 }
