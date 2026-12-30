@@ -693,15 +693,27 @@ fn combining_mark_backtracking_handles_pattern_suffix_and_unknown_tail_units() {
 }
 
 #[test]
-fn combining_mark_backtracking_avoids_exponential_blowup() {
+fn combining_mark_backtracking_avoids_exponential_blowup_and_stack_overflow() {
+    // Overlapping 1-, 2-, and 3-mark keys over one long combining run hit dead-state reuse and deep stack depth.
     let t = table(vec![
         seg("c_a", &["a"]),
-        seg("c_u", &["u"]),
-        seg("c_au", &["au"]),
-        seg("c_u_acute", &["u\u{0301}"]),
-        seg("c_acute", &["\u{0301}"]),
+        seg("c_m1", &["\u{0301}"]),
+        seg("c_m2", &["\u{0301}\u{0301}"]),
+        seg("c_m3", &["\u{0301}\u{0301}\u{0301}"]),
     ]);
-    let mut word = "au\u{0301}".repeat(30);
+    let mut word = String::from("a");
+    word.push_str(&"\u{0301}".repeat(4_000));
     word.push('\u{0302}');
     assert!(segment(&t, &word).is_err());
+    assert!(segment_with_patterns(&t, &[], &word).is_err());
+    let units = segment_units(&t, &word);
+    assert_eq!(units.first().and_then(|u| u.id), t.lookup_nfd("a"));
+    assert_eq!(units.last().and_then(|u| u.id), None);
+    assert_eq!(units.last().map(|u| u.text.as_str()), Some("\u{0302}"));
+
+    // Same pattern run repeated across two failed combining clusters still stays linear.
+    let two_runs = format!("{word}{word}");
+    assert!(segment(&t, &two_runs).is_err());
+    assert!(segment_with_patterns(&t, &[], &two_runs).is_err());
+    assert_eq!(segment_units(&t, &two_runs).last().and_then(|u| u.id), None);
 }

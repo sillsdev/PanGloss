@@ -223,55 +223,91 @@ fn push_chardef(builder: &mut ShapeBuilder, table: &CharDefTable, id: CharDefId)
     }
 }
 
-/// Extends `out` from `i` through the combining-mark run ending at `target` without stranding a mark.
+/// Reuses dead suffix states across failed attempts within the same combining-mark run.
+struct CombiningDead {
+    base: usize,
+    target: usize,
+    marks: Vec<bool>,
+}
+
+impl CombiningDead {
+    fn for_run(&mut self, i: usize, target: usize, n: usize) {
+        if self.target != target || i < self.base || self.marks.len() < n - self.base {
+            self.base = i;
+            self.target = target;
+            self.marks.clear();
+            self.marks.resize(n - i, false);
+        }
+    }
+
+    #[inline]
+    fn is_dead(&self, idx: usize) -> bool {
+        self.marks[idx - self.base]
+    }
+
+    #[inline]
+    fn mark_dead(&mut self, idx: usize) {
+        self.marks[idx - self.base] = true;
+    }
+}
+
+/// Extends `out` iteratively from `start` through the combining-mark run ending at `target`.
 #[allow(clippy::too_many_arguments)]
 fn resolve_combining_cluster(
     table: &CharDefTable,
     norm: &str,
     offs: &[usize],
-    base: usize,
-    i: usize,
+    start: usize,
     target: usize,
     segments_only: bool,
-    dead: &mut [bool],
+    dead: &mut CombiningDead,
     out: &mut Vec<(CharDefId, usize)>,
 ) -> bool {
     let n = offs.len() - 1;
-    if i >= target && !combining_at(norm, offs, i) {
-        return true;
-    }
-    if i >= n || dead[i - base] {
-        return false;
-    }
-    let longest = (n - i).min(table.max_rep_chars());
-    for j in (1..=longest).rev() {
-        let Some(id) = table.lookup_nfd(&norm[offs[i]..offs[i + j]]) else {
-            continue;
-        };
-        if segments_only && table.get(id).kind() != CharDefKind::Segment {
-            continue;
-        }
-        out.push((id, j));
-        if resolve_combining_cluster(
-            table,
-            norm,
-            offs,
-            base,
-            i + j,
-            target,
-            segments_only,
-            dead,
-            out,
-        ) {
+    let initial_len = out.len();
+    let max_rep = table.max_rep_chars();
+    let mut stack = vec![(start, (n - start).min(max_rep))];
+    while let Some((i, next_j)) = stack.last_mut() {
+        let i = *i;
+        if i >= target && !combining_at(norm, offs, i) {
             return true;
         }
-        out.pop();
+        if i >= n || dead.is_dead(i) {
+            stack.pop();
+            if out.len() > initial_len {
+                out.pop();
+            }
+            continue;
+        }
+        let mut pushed = false;
+        while *next_j > 0 {
+            let j = *next_j;
+            *next_j -= 1;
+            let Some(id) = table.lookup_nfd(&norm[offs[i]..offs[i + j]]) else {
+                continue;
+            };
+            if segments_only && table.get(id).kind() != CharDefKind::Segment {
+                continue;
+            }
+            out.push((id, j));
+            let ni = i + j;
+            stack.push((ni, (n - ni).min(max_rep)));
+            pushed = true;
+            break;
+        }
+        if !pushed {
+            dead.mark_dead(i);
+            stack.pop();
+            if out.len() > initial_len {
+                out.pop();
+            }
+        }
     }
-    dead[i - base] = true;
     false
 }
 
 /// Tries the greedy match first so standalone combining-mark phonemes keep longest-match, then shorter prefixes.
+#[allow(clippy::too_many_arguments)]
 fn resolve_from_first(
     table: &CharDefTable,
     norm: &str,
@@ -280,24 +316,29 @@ fn resolve_from_first(
     first_id: CharDefId,
     first_len: usize,
     segments_only: bool,
+    dead_cache: &mut Option<CombiningDead>,
 ) -> Option<Vec<(CharDefId, usize)>> {
     let mut target = i + first_len + 1;
     while combining_at(norm, offs, target) {
         target += 1;
     }
     let n = offs.len() - 1;
-    let mut dead = vec![false; n - i];
+    let dead = dead_cache.get_or_insert_with(|| CombiningDead {
+        base: i,
+        target,
+        marks: Vec::new(),
+    });
+    dead.for_run(i, target, n);
     let mut out = Vec::new();
     out.push((first_id, first_len));
     if resolve_combining_cluster(
         table,
         norm,
         offs,
-        i,
         i + first_len,
         target,
         segments_only,
-        &mut dead,
+        dead,
         &mut out,
     ) {
         return Some(out);
@@ -315,11 +356,10 @@ fn resolve_from_first(
             table,
             norm,
             offs,
-            i,
             i + k,
             target,
             segments_only,
-            &mut dead,
+            dead,
             &mut out,
         ) {
             return Some(out);
@@ -338,11 +378,13 @@ fn segment_avoiding_combining_split(
 ) -> Option<Shape> {
     let nchars = offs.len() - 1;
     let mut builder = ShapeBuilder::with_interior_capacity(nchars);
+    let mut dead_cache = None;
     let mut i = 0usize;
     while i < nchars {
         let (id, j) = longest_match(table, norm, offs, i, segments_only)?;
         if combining_at(norm, offs, i + j) {
-            let run = resolve_from_first(table, norm, offs, i, id, j, segments_only)?;
+            let run =
+                resolve_from_first(table, norm, offs, i, id, j, segments_only, &mut dead_cache)?;
             for (rid, rlen) in run {
                 push_chardef(&mut builder, table, rid);
                 i += rlen;
@@ -369,14 +411,22 @@ pub fn segment_units(table: &CharDefTable, word: &str) -> Vec<SegmentUnit> {
     let nchars = normalized.chars().count();
     let offs = char_offsets(&normalized, nchars);
     let mut units = Vec::new();
+    let mut dead_cache = None;
     let mut i = 0;
     while i < nchars {
         match longest_match(table, &normalized, &offs, i, false) {
             Some((id, len)) => {
                 if combining_at(&normalized, &offs, i + len) {
-                    if let Some(run) =
-                        resolve_from_first(table, &normalized, &offs, i, id, len, false)
-                    {
+                    if let Some(run) = resolve_from_first(
+                        table,
+                        &normalized,
+                        &offs,
+                        i,
+                        id,
+                        len,
+                        false,
+                        &mut dead_cache,
+                    ) {
                         for (rid, rlen) in run {
                             units.push(SegmentUnit {
                                 id: Some(rid),
@@ -488,14 +538,22 @@ pub fn segment_with_patterns(
     let mut optional_pos = 0usize;
     // Interior node count at the moment `(` was seen -- C#'s `optionalCount = nodesList.Count`.
     let mut optional_count = 0usize;
+    let mut dead_cache = None;
 
     let mut i = 0usize;
     while i < chars.len() {
         if let Some((char_def_id, j)) = longest_match(table, &normalized, &offs, i, false) {
             if combining_at(&normalized, &offs, i + j) {
-                if let Some(run) =
-                    resolve_from_first(table, &normalized, &offs, i, char_def_id, j, false)
-                {
+                if let Some(run) = resolve_from_first(
+                    table,
+                    &normalized,
+                    &offs,
+                    i,
+                    char_def_id,
+                    j,
+                    false,
+                    &mut dead_cache,
+                ) {
                     for (rid, rlen) in run {
                         push_chardef(&mut builder, table, rid);
                         i += rlen;
