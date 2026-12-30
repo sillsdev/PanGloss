@@ -96,15 +96,28 @@ pub enum GuessRefusalReason {
     MatchesListedStem,
 }
 
+/// Which listed root matched a refused guess.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MatchedListedStem {
+    /// A non-pattern allomorph from the compiled grammar.
+    Grammar {
+        allomorph: AllomorphId,
+        entry: LexEntryId,
+    },
+    /// A root added or overridden by the active `SuppliedRootOverlay`.
+    Supplied {
+        entry_id: String,
+        realization_id: String,
+    },
+}
+
 /// One candidate guessed root refused before synthesis under `ParseOptions::refuse_listed_stem_guesses`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefusedListedStemGuess {
     /// Rendered stem text of the refused guess.
     pub guess: String,
-    /// Listed root allomorph whose surface form matched.
-    pub listed_allomorph: AllomorphId,
-    /// Lexical entry owning `listed_allomorph`.
-    pub listed_entry: LexEntryId,
+    /// The listed stem whose surface form matched.
+    pub matched: MatchedListedStem,
     /// Stratum of the analysis word where the guess was attempted.
     pub stratum: StratumId,
     /// Reason the guess was refused.

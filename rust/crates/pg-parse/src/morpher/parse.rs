@@ -564,6 +564,7 @@ impl Morpher {
             let mut pending: std::collections::VecDeque<(usize, Word)> = Default::default();
             let mut current_key: Option<(String, String)>;
             'words: loop {
+                let mut wildcard_step: Option<bool> = None;
                 let (aw_i, synthesis_word) = if let Some((aw_i, word)) = pending.pop_front() {
                     current_key = None;
                     (aw_i, word)
@@ -687,11 +688,7 @@ impl Morpher {
                     let Some(word) = guess.lane_next(top.lane) else {
                         continue;
                     };
-                    if guess.last_hidden {
-                        hidden_tried += 1;
-                    } else {
-                        wildcard_tried += 1;
-                    }
+                    wildcard_step = Some(guess.last_hidden);
                     current_key = guess.last.clone();
                     if let Some(score) = guess.lane_head(top.lane, rank, all[top.aw].0) {
                         debug_assert!(score >= top.score, "classes must not lower a lane's score");
@@ -721,6 +718,8 @@ impl Morpher {
                 let aw = &all[aw_i].1;
                 let floor = all[aw_i].0;
                 if opts.refuse_listed_stem_guesses {
+                    use unicode_normalization::UnicodeNormalization;
+
                     let guess_text = match synthesis_word.root_runtime() {
                         Some(RuntimeRoot::Guessed(root)) => root.text.as_str(),
                         Some(RuntimeRoot::Supplied(root)) => root.lexical_spelling.as_str(),
@@ -735,21 +734,26 @@ impl Morpher {
                         record_cut(recorder, budget, &synthesis_word);
                         break 'words;
                     }
-                    if let Some((listed_allomorph, listed_entry)) = listed {
-                        if !refused_listed_stem_guesses.iter().any(|r| {
-                            r.guess == guess_text
-                                && r.listed_allomorph == listed_allomorph
-                                && r.stratum == aw.stratum
-                        }) {
+                    if let Some(matched) = listed {
+                        if !refused_listed_stem_guesses
+                            .iter()
+                            .any(|r| r.guess.nfd().eq(guess_text.nfd()) && r.matched == matched)
+                        {
                             refused_listed_stem_guesses.push(RefusedListedStemGuess {
                                 guess: guess_text.to_owned(),
-                                listed_allomorph,
-                                listed_entry,
+                                matched,
                                 stratum: aw.stratum,
                                 reason: GuessRefusalReason::MatchesListedStem,
                             });
                         }
                         continue 'words;
+                    }
+                }
+                if let Some(hidden) = wildcard_step {
+                    if hidden {
+                        hidden_tried += 1;
+                    } else {
+                        wildcard_tried += 1;
                     }
                 }
                 if !consume_parser_work(

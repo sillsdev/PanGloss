@@ -27,7 +27,7 @@ pub struct ParseOptions {
     pub morph_spans: bool,
     /// Record each rule synthesis applies so `Morpher::parse_word_run` can name them per reading, in firing order.
     pub rules_fired: bool,
-    /// When true and guessing runs, drop any candidate guessed root whose NFD surface form equals a non-pattern listed stem allomorph (case-sensitive, matching `CharDefTable` and `surface::is_match`), recording each refusal in `ParseOutcome::refused_listed_stem_guesses`. Off by default for HermitCrab parity.
+    /// When true and guessing runs, drop any candidate guessed root whose case-sensitive NFD surface form matches a non-pattern, non-suppressed grammar root allomorph or an overlay-supplied root (compared by each concrete segment's first NFD representation with boundaries omitted, or authored text when abstract), recording each refusal in `ParseOutcome::refused_listed_stem_guesses`. Off by default for HermitCrab parity.
     pub refuse_listed_stem_guesses: bool,
 }
 

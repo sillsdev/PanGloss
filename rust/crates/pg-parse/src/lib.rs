@@ -39,8 +39,8 @@ pub use engine_config::EngineConfig;
 pub use identity::{AnalysisIdentity, IdentityError, MorphemeKey, IDENTITY_PROFILE};
 pub use morpher::options::{ParseOptions, ParseRun, SettleRank};
 pub use morpher::outcome::{
-    GuessRefusalReason, ParseOutcome, RefusedListedStemGuess, StopReasons, TracedSynthesisOutcome,
-    WildcardReport,
+    GuessRefusalReason, MatchedListedStem, ParseOutcome, RefusedListedStemGuess, StopReasons,
+    TracedSynthesisOutcome, WildcardReport,
 };
 pub use morpher::{
     GenMorpheme, GenerateWordsOutcome, GenerateWordsStopReason, Morpher, SynthesisBudget,
