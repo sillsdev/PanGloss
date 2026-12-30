@@ -17,7 +17,7 @@
     "morphemes": {
       "type": "array",
       "maxItems": 63,
-      "description": "Selected non-root morphemes in generation order, which is not surface order. In one Swahili analysis, surface SM + stem + FV + RELSUF is listed SM, RELSUF, FV.",
+      "description": "Selected non-root morphemes in generation order (outer-to-inner), which is not surface order. When feeding a walk from constrain(order=\"firing\"), reverse it: constrain(order=\"firing\") is inner-to-outer, whereas generate expects outer-to-inner (reversed(firing)). In one Swahili analysis, surface SM + stem + FV + RELSUF is listed SM, RELSUF, FV.",
       "items": {
         "$ref": "#/$defs/affix"
       }
@@ -59,10 +59,15 @@
     "affix": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["entryGuid", "msaGuid"],
+      "description": "Identify a non-root morpheme by either entryGuid+msaGuid or ruleId (matching constrain nextMorphemes[].ruleId). When ruleId is supplied alongside entryGuid, msaGuid, or msaClass, all supplied fields must agree or the request fails with bad_request (reason: rule_identity_mismatch); an unknown ruleId fails with bad_request (reason: unknown_rule).",
+      "anyOf": [
+        { "required": ["entryGuid", "msaGuid"] },
+        { "required": ["ruleId"] }
+      ],
       "properties": {
         "entryGuid": { "$ref": "#/$defs/guid" },
         "msaGuid": { "$ref": "#/$defs/guid" },
+        "ruleId": { "type": "string", "minLength": 1, "description": "Exact morphological rule trace key emitted by constrain nextMorphemes[].ruleId (TraceRuleIdentities). Disambiguates multi-rule MSAs and may be sent alone or cross-checked with entryGuid/msaGuid/msaClass." },
         "msaClass": {
           "oneOf": [
             { "enum": ["MoStemMsa", "MoInflAffMsa", "MoDerivAffMsa", "MoUnclassifiedAffixMsa"] },

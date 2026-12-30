@@ -24,6 +24,7 @@ pub use types::{
     ConstrainOrder, ConstrainRequest, ConstrainRootRef, ConstrainSlotEntry,
 };
 use types::{ERROR_CODES, REQUEST_FIELDS};
+pub(crate) use walker::ConstrainGrammarCache;
 use walker::{
     collect_next_for_states, current_pos, dedup_states, run_surface_prefix_before_required_suffix,
     step_rule, GrammarIndex, WalkState,
@@ -76,7 +77,7 @@ fn resolve_morpheme_ref(
         .filter(|s| !s.is_empty());
 
     if let Some(key) = rule_id {
-        let Some(&mrid) = idx.key_to_rule.get(key) else {
+        let Some(&mrid) = idx.cache.key_to_rule.get(key) else {
             return Err(bad_request(
                 "unknown_morpheme",
                 format!("morphemes[{step_index}]: unknown ruleId {key:?}"),
@@ -467,16 +468,28 @@ fn run_sequence(
     Ok(Some(states))
 }
 
-/// Answers one `constrain` request.
+/// Answers one `constrain` request using the slot's cached grammar index.
 pub(crate) fn run_slot(
     session: &Session,
     slot_idx: usize,
     request: &ConstrainRequest,
     bounds: &Bounds,
 ) -> Result<ConstrainAnswer, ErrorBody> {
+    let cache = session.grammars[slot_idx].constrain_cache();
+    run_slot_with_cache(session, slot_idx, cache, request, bounds)
+}
+
+/// Answers one `constrain` request against an explicit grammar cache.
+pub(crate) fn run_slot_with_cache(
+    session: &Session,
+    slot_idx: usize,
+    cache: &ConstrainGrammarCache,
+    request: &ConstrainRequest,
+    bounds: &Bounds,
+) -> Result<ConstrainAnswer, ErrorBody> {
     let g = session.grammar_of(slot_idx);
     let seed = resolve_seed_states(session, slot_idx, request)?;
-    let idx = GrammarIndex::build(g);
+    let idx = GrammarIndex::new(g, cache);
 
     let mut rule_ids = Vec::with_capacity(request.morphemes.len());
     for (i, mref) in request.morphemes.iter().enumerate() {
@@ -516,7 +529,7 @@ pub(crate) fn run_slot(
             current_pos: None,
             stem_class: None,
             next_slots: build_slot_entries(g, &step.slots),
-            next_morphemes: build_morpheme_entries(&idx, &step.rules)?,
+            next_morphemes: build_morpheme_entries(&idx, &step.rules, request.compact)?,
             complete: true,
             stop_reason: None,
         });
@@ -632,8 +645,131 @@ pub(crate) fn run_slot(
         current_pos: current_pos(g, &states)?,
         stem_class,
         next_slots: build_slot_entries(g, &next.slots),
-        next_morphemes: build_morpheme_entries(&idx, &next.rules)?,
+        next_morphemes: build_morpheme_entries(&idx, &next.rules, request.compact)?,
         complete: true,
         stop_reason: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bounds::CancelToken;
+    use pg_grammar::model::MorphemeOwner;
+
+    fn load_kat_grammar() -> Grammar {
+        const FWDATA: &str = include_str!(
+            "../../../../../../docs/divergences/evidence/071/kat-fixture-with-k.fwdata"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kat.fwdata");
+        std::fs::write(&path, FWDATA).unwrap();
+        let loaded = pg_load::load(
+            pg_load::Source::Path(&path),
+            &pg_load::LoadOptions::default(),
+        )
+        .expect("kat fixture loads");
+        std::sync::Arc::try_unwrap(loaded.grammar)
+            .unwrap_or_else(|_| panic!("loaded grammar should have a unique Arc"))
+    }
+
+    #[test]
+    fn cached_constrain_index_matches_uncached_and_preserves_first_sense_tiebreak() {
+        let mut grammar = load_kat_grammar();
+        let affix_info = grammar
+            .morphemes
+            .iter()
+            .find(|m| m.owner.is_some() && m.source_msa_guid.is_some())
+            .expect("affix morpheme with owner and msa")
+            .clone();
+        let entry = affix_info.owner.as_ref().unwrap().entry_guid.clone();
+        let msa = affix_info.source_msa_guid.as_ref().unwrap().clone();
+        let merged_msa = "00000000-0000-0000-0000-0000000000aa".to_string();
+        grammar
+            .representative_msas
+            .insert(merged_msa.clone(), msa.clone());
+        // Insert two senses where the lexically earlier one uses a merged MSA alias.
+        let s1 = "00000000-0000-0000-0000-000000000001".to_string();
+        let s2 = "00000000-0000-0000-0000-000000000002".to_string();
+        grammar
+            .sense_msas
+            .insert(s1.clone(), (entry.clone(), merged_msa));
+        grammar
+            .sense_msas
+            .insert(s2.clone(), (entry.clone(), msa.clone()));
+        grammar.sense_glosses.insert(s1.clone(), "FIRST".into());
+        grammar.sense_glosses.insert(s2, "SECOND".into());
+
+        let expected_sense = grammar
+            .sense_msas
+            .iter()
+            .find_map(|(sg, (se, sm))| {
+                (se == &entry && grammar.representative_msa(sm) == msa).then_some(sg.clone())
+            })
+            .expect("matching sense");
+        assert_eq!(expected_sense, s1);
+
+        let grammar_arc = std::sync::Arc::new(grammar);
+        let session = Session::open(
+            std::sync::Arc::clone(&grammar_arc),
+            crate::GrammarSource {
+                semantic_hash: "cd".repeat(32),
+                writing_system_digest: None,
+            },
+            pg_parse::EngineConfig::cli(),
+            crate::LoadReport::default(),
+        );
+
+        let probe_info = pg_grammar::model::MorphemeInfo {
+            owner: Some(MorphemeOwner {
+                entry_guid: entry,
+                keys_by_infl_type: false,
+            }),
+            source_msa_guid: Some(msa),
+            ..affix_info
+        };
+        let cached = session.grammars[0].constrain_cache();
+        assert_eq!(
+            cached.first_sense_and_gloss(&probe_info),
+            (Some(s1), Some("FIRST".to_string()))
+        );
+
+        let bounds = Bounds::unbounded(&CancelToken::new());
+        let root_entry = "00000000-0000-0000-0000-000000000040".to_string();
+        for (order, root, compact) in [
+            (
+                ConstrainOrder::Firing,
+                Some(ConstrainRootRef {
+                    entry_guid: Some(root_entry.clone()),
+                    ..Default::default()
+                }),
+                false,
+            ),
+            (
+                ConstrainOrder::Firing,
+                Some(ConstrainRootRef {
+                    entry_guid: Some(root_entry),
+                    ..Default::default()
+                }),
+                true,
+            ),
+            (ConstrainOrder::Surface, None, false),
+            (ConstrainOrder::Surface, None, true),
+        ] {
+            let req = ConstrainRequest {
+                root,
+                order,
+                compact,
+                ..Default::default()
+            };
+            let fresh = ConstrainGrammarCache::build(&grammar_arc);
+            let from_cached = run_slot(&session, 0, &req, &bounds).expect("cached run");
+            let from_fresh =
+                run_slot_with_cache(&session, 0, &fresh, &req, &bounds).expect("uncached run");
+            assert_eq!(
+                serde_json::to_value(&from_cached).unwrap(),
+                serde_json::to_value(&from_fresh).unwrap()
+            );
+        }
+    }
 }

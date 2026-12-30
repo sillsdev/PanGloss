@@ -15,7 +15,7 @@ use pg_snapshot::FwClass;
 
 use crate::bounds::Bounds;
 use crate::envelope::ErrorBody;
-use crate::ops::templates::{affix_kind, constraint, PosEntry};
+use crate::ops::templates::{affix_kind, clean_text, constraint, PosEntry};
 use crate::StopReason;
 
 const MAX_ACTIVE_STATES: usize = 256;
@@ -31,17 +31,18 @@ pub(super) struct SlotPlacement {
     pub(super) zone: TemplateSlotZone,
 }
 
-pub(super) struct GrammarIndex<'a> {
-    pub(super) grammar: &'a Grammar,
+/// Precomputed immutable grammar indices reused across `constrain` requests for one loaded grammar.
+pub(crate) struct ConstrainGrammarCache {
     pub(super) identities: TraceRuleIdentities,
     pub(super) key_to_rule: HashMap<String, MRuleId>,
     rule_strata: HashMap<u32, usize>,
     rule_slot_placements: HashMap<u32, Vec<SlotPlacement>>,
     rule_is_prefix: HashMap<u32, bool>,
+    first_sense_by_entry_msa: HashMap<String, HashMap<String, (String, Option<String>)>>,
 }
 
-impl<'a> GrammarIndex<'a> {
-    pub(super) fn build(grammar: &'a Grammar) -> Self {
+impl ConstrainGrammarCache {
+    pub(crate) fn build(grammar: &Grammar) -> Self {
         let identities = TraceRuleIdentities::build(grammar);
         let mut key_to_rule = HashMap::with_capacity(grammar.mrules.len());
         let mut rule_strata: HashMap<u32, usize> = HashMap::new();
@@ -129,28 +130,78 @@ impl<'a> GrammarIndex<'a> {
             rule_is_prefix.insert(mrid.0, is_prefix);
         }
 
+        // Preserve BTreeMap iteration order so the first matching sense wins identically to a linear scan.
+        let mut first_sense_by_entry_msa: HashMap<
+            String,
+            HashMap<String, (String, Option<String>)>,
+        > = HashMap::new();
+        for (sense_guid, (entry_guid, msa_guid)) in &grammar.sense_msas {
+            let rep = grammar.representative_msa(msa_guid);
+            first_sense_by_entry_msa
+                .entry(entry_guid.clone())
+                .or_default()
+                .entry(rep.to_string())
+                .or_insert_with(|| {
+                    (
+                        sense_guid.clone(),
+                        clean_text(grammar.sense_gloss(sense_guid)),
+                    )
+                });
+        }
+
         Self {
-            grammar,
             identities,
             key_to_rule,
             rule_strata,
             rule_slot_placements,
             rule_is_prefix,
+            first_sense_by_entry_msa,
         }
     }
 
+    pub(super) fn first_sense_and_gloss(
+        &self,
+        info: &MorphemeInfo,
+    ) -> (Option<String>, Option<String>) {
+        if let (Some(owner), Some(msa)) = (info.owner.as_ref(), info.source_msa_guid.as_deref()) {
+            if let Some((sense_guid, gloss)) = self
+                .first_sense_by_entry_msa
+                .get(owner.entry_guid.as_str())
+                .and_then(|by_msa| by_msa.get(msa))
+            {
+                return (Some(sense_guid.clone()), gloss.clone());
+            }
+        }
+        (None, clean_text(info.gloss.as_deref()))
+    }
+}
+
+pub(super) struct GrammarIndex<'a> {
+    pub(super) grammar: &'a Grammar,
+    pub(super) cache: &'a ConstrainGrammarCache,
+}
+
+impl<'a> GrammarIndex<'a> {
+    pub(super) fn new(grammar: &'a Grammar, cache: &'a ConstrainGrammarCache) -> Self {
+        Self { grammar, cache }
+    }
+
     pub(super) fn rule_is_prefix(&self, mrid: MRuleId) -> bool {
-        self.rule_is_prefix.get(&mrid.0).copied().unwrap_or(false)
+        self.cache
+            .rule_is_prefix
+            .get(&mrid.0)
+            .copied()
+            .unwrap_or(false)
     }
 
     pub(super) fn rule_stratum(&self, mrid: MRuleId) -> Option<usize> {
-        self.rule_strata.get(&mrid.0).copied()
+        self.cache.rule_strata.get(&mrid.0).copied()
     }
 
     pub(super) fn rule_in_any_slot(&self, mrid: MRuleId) -> bool {
         match self.grammar.mrules.get(mrid.0 as usize) {
             Some(MorphRuleDef::AffixProcess(d)) if d.is_template_rule => true,
-            _ => self.rule_slot_placements.contains_key(&mrid.0),
+            _ => self.cache.rule_slot_placements.contains_key(&mrid.0),
         }
     }
 

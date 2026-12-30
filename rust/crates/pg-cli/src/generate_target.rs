@@ -116,9 +116,16 @@ fn combo_key(refs: &[ValidatedMorphemeRef]) -> String {
         return "-".into();
     }
     refs.iter()
-        .map(|r| match &r.form_guid {
-            Some(form) => format!("{}@{form}", r.msa_guid),
-            None => r.msa_guid.clone(),
+        .map(|r| {
+            let base = if r.msa_guid.is_empty() {
+                r.rule_id.as_deref().unwrap_or("")
+            } else {
+                r.msa_guid.as_str()
+            };
+            match &r.form_guid {
+                Some(form) => format!("{base}@{form}"),
+                None => base.to_string(),
+            }
         })
         .collect::<Vec<_>>()
         .join("+")
@@ -413,6 +420,7 @@ fn run(
                     msa_guid: msa.clone(),
                     msa_class: Some(FwClass::MoStemMsa),
                     form_guid: None,
+                    rule_id: None,
                 },
                 morphemes: combo.refs.clone(),
             };

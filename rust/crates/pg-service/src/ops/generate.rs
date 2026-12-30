@@ -155,7 +155,7 @@ pub fn describe() -> Value {
         "trace": true,
         "requestSchema": REQUEST_SCHEMA_VERSION,
         "requestFields": {
-            "request": "the generate --request v1 object; a root or stem morpheme may carry formGuid to run only the seeds that use that form (an affix may not)",
+            "request": "the generate --request v1 object; a root or stem morpheme may carry formGuid to run only the seeds that use that form (an affix may not); morphemes[] items may carry ruleId matching constrain nextMorphemes[].ruleId to disambiguate multi-rule MSAs (cross-checked against entryGuid/msaGuid/msaClass when also sent; unknown ruleId is bad_request reason unknown_rule, disagreement is bad_request reason rule_identity_mismatch); morphemes[] expects outer-to-inner order (reversed constrain firing order)",
             "attestedWords": "array of strings; each surface then carries attested, true when its NFD form is in the list",
             "attestedWordsFile": "path to a word list, one word per line; as attestedWords. At most one of the two",
             "trace": "boolean, default false; true records each surface's rule steps",
@@ -402,6 +402,10 @@ pub fn request_error(error: GenerateRequestError) -> ErrorBody {
         }
         GenerateRequestError::InvalidSuppliedId { .. } => {
             (ErrorCode::BadRequest, Some("invalid_supplied_id"))
+        }
+        GenerateRequestError::UnknownRule { .. } => (ErrorCode::BadRequest, Some("unknown_rule")),
+        GenerateRequestError::RuleIdentityMismatch { .. } => {
+            (ErrorCode::BadRequest, Some("rule_identity_mismatch"))
         }
         _ => (ErrorCode::BadRequest, None),
     };
@@ -1087,5 +1091,145 @@ mod tests {
                 .is_some_and(|m| m.contains("WrongRootMsaClass") && m.contains("MoInflAffMsa")),
             "{affix_as_root}"
         );
+    }
+
+    #[test]
+    fn generate_rule_id_disambiguates_multi_rule_msa_and_cross_checks_identity() {
+        let mut grammar = std::sync::Arc::try_unwrap(load_kat_fixture())
+            .unwrap_or_else(|_| panic!("kat fixture should have a unique Arc"));
+        let root_entry = "00000000-0000-0000-0000-000000000040";
+        let root_msa = "00000000-0000-0000-0000-000000000042";
+        let affix_entry = "00000000-0000-0000-0000-000000000050";
+        let affix_msa = "00000000-0000-0000-0000-000000000052";
+        let other_guid = "00000000-0000-0000-0000-000000000099";
+
+        // Duplicate the affix rule so two compiled rules share the exact same (entryGuid, msaGuid).
+        let orig_idx = grammar
+            .mrules
+            .iter()
+            .position(|r| {
+                r.morpheme().is_some_and(|m| {
+                    grammar.morphemes[m.0 as usize]
+                        .owner
+                        .as_ref()
+                        .is_some_and(|o| o.entry_guid == affix_entry)
+                        && grammar.morphemes[m.0 as usize].source_msa_guid.as_deref()
+                            == Some(affix_msa)
+                })
+            })
+            .expect("affix rule in kat fixture");
+        let mut grammar_copy = std::sync::Arc::try_unwrap(load_kat_fixture())
+            .unwrap_or_else(|_| panic!("kat fixture should have a unique Arc"));
+        let dup_def = grammar_copy.mrules.swap_remove(orig_idx);
+        let dup_idx = grammar.mrules.len();
+        grammar.mrules.push(dup_def);
+        grammar.strata[0]
+            .mrules
+            .push(pg_grammar::model::MRuleId(dup_idx as u32));
+        let identities = pg_grammar::trace_identity::TraceRuleIdentities::build(&grammar);
+        let key_orig = identities
+            .morph_rule(pg_grammar::model::MRuleId(orig_idx as u32))
+            .key
+            .clone();
+        let key_dup = identities
+            .morph_rule(pg_grammar::model::MRuleId(dup_idx as u32))
+            .key
+            .clone();
+        assert_ne!(key_orig, key_dup);
+        let grammar = std::sync::Arc::new(grammar);
+
+        // Without ruleId, the duplicated MSA is rejected as ambiguous_identity.
+        let ambiguous = crate::ops::test_support_ask::ask(
+            &grammar,
+            DEFAULT_GENERATION_WORK_CAP,
+            "generate",
+            &json!({
+                "request": {
+                    "schemaVersion": 1,
+                    "root": {"entryGuid": root_entry, "msaGuid": root_msa},
+                    "morphemes": [{"entryGuid": affix_entry, "msaGuid": affix_msa}],
+                }
+            }),
+        );
+        assert_eq!(ambiguous["type"], "error", "{ambiguous}");
+        assert_eq!(ambiguous["code"], "ambiguous_identity", "{ambiguous}");
+
+        // ruleId alone disambiguates cleanly for both rules.
+        for key in [&key_orig, &key_dup] {
+            let ok = crate::ops::test_support_ask::ask(
+                &grammar,
+                DEFAULT_GENERATION_WORK_CAP,
+                "generate",
+                &json!({
+                    "request": {
+                        "schemaVersion": 1,
+                        "root": {"entryGuid": root_entry, "msaGuid": root_msa},
+                        "morphemes": [{"ruleId": key}],
+                    }
+                }),
+            );
+            assert_eq!(ok["type"], "result", "{key}: {ok}");
+            assert!(!ok["seeds"].as_array().unwrap().is_empty(), "{key}: {ok}");
+        }
+
+        // ruleId + matching entryGuid/msaGuid/msaClass succeeds and disambiguates.
+        let matched = crate::ops::test_support_ask::ask(
+            &grammar,
+            DEFAULT_GENERATION_WORK_CAP,
+            "generate",
+            &json!({
+                "request": {
+                    "schemaVersion": 1,
+                    "root": {"entryGuid": root_entry, "msaGuid": root_msa},
+                    "morphemes": [{
+                        "ruleId": key_dup,
+                        "entryGuid": affix_entry,
+                        "msaGuid": affix_msa,
+                        "msaClass": "MoInflAffMsa",
+                    }],
+                }
+            }),
+        );
+        assert_eq!(matched["type"], "result", "{matched}");
+
+        // Mismatching entryGuid, msaGuid, or msaClass fails with rule_identity_mismatch.
+        for bad_item in [
+            json!({"ruleId": key_orig, "entryGuid": other_guid}),
+            json!({"ruleId": key_orig, "msaGuid": other_guid}),
+            json!({"ruleId": key_orig, "msaClass": "MoDerivAffMsa"}),
+        ] {
+            let err = crate::ops::test_support_ask::ask(
+                &grammar,
+                DEFAULT_GENERATION_WORK_CAP,
+                "generate",
+                &json!({
+                    "request": {
+                        "schemaVersion": 1,
+                        "root": {"entryGuid": root_entry, "msaGuid": root_msa},
+                        "morphemes": [bad_item],
+                    }
+                }),
+            );
+            assert_eq!(err["type"], "error", "{err}");
+            assert_eq!(err["code"], "bad_request", "{err}");
+            assert_eq!(err["reason"], "rule_identity_mismatch", "{err}");
+        }
+
+        // Unknown ruleId fails with unknown_rule.
+        let unknown = crate::ops::test_support_ask::ask(
+            &grammar,
+            DEFAULT_GENERATION_WORK_CAP,
+            "generate",
+            &json!({
+                "request": {
+                    "schemaVersion": 1,
+                    "root": {"entryGuid": root_entry, "msaGuid": root_msa},
+                    "morphemes": [{"ruleId": "no-such-rule-key"}],
+                }
+            }),
+        );
+        assert_eq!(unknown["type"], "error", "{unknown}");
+        assert_eq!(unknown["code"], "bad_request", "{unknown}");
+        assert_eq!(unknown["reason"], "unknown_rule", "{unknown}");
     }
 }

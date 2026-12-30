@@ -3,7 +3,8 @@
 use std::fs::File;
 use std::io::Read;
 
-use pg_grammar::model::{AllomorphId, Grammar};
+use pg_grammar::model::{AllomorphId, Grammar, MRuleId};
+use pg_grammar::trace_identity::TraceRuleIdentities;
 use pg_parse::morpher::{AllomorphFilter, GenMorpheme};
 use pg_parse::source_identity::{
     resolve_authored_morpheme, resolve_fw_entry_msa, ResolvedMorphemeOwner, SourceIdentityError,
@@ -84,6 +85,17 @@ pub enum GenerateRequestError {
     /// A `pgl_` id that is not a valid lexicon entry id.
     InvalidSuppliedId {
         entry_guid: String,
+        detail: String,
+    },
+    /// A `morphemes[].ruleId` that matches no compiled morphological rule trace key.
+    UnknownRule {
+        path: String,
+        rule_id: String,
+    },
+    /// A `morphemes[]` entry whose `ruleId` disagrees with its `entryGuid`, `msaGuid`, or `msaClass`.
+    RuleIdentityMismatch {
+        path: String,
+        rule_id: String,
         detail: String,
     },
 }
@@ -173,6 +185,18 @@ impl std::fmt::Display for GenerateRequestError {
                 f,
                 "GenerateRequestInvalidSuppliedId: root.entryGuid {entry_guid:?} is not a lexicon entry id: {detail}"
             ),
+            Self::UnknownRule { path, rule_id } => write!(
+                f,
+                "GenerateRequestUnknownRule: {path}.ruleId {rule_id:?} matches no compiled morphological rule"
+            ),
+            Self::RuleIdentityMismatch {
+                path,
+                rule_id,
+                detail,
+            } => write!(
+                f,
+                "GenerateRequestRuleIdentityMismatch: {path}.ruleId {rule_id:?} {detail}"
+            ),
         }
     }
 }
@@ -188,8 +212,10 @@ struct GenerateRequestV1 {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AuthoredMorphemeRef {
-    entry_guid: String,
-    /// Required for a grammar entry; absent (not even `null`) for a supplied root.
+    /// Required on `root` and when `ruleId` is omitted; optional alongside `ruleId` (cross-checked when sent).
+    #[serde(default)]
+    entry_guid: Option<String>,
+    /// Required for a grammar entry unless `ruleId` is supplied; absent (not even `null`) for a supplied root.
     #[serde(default, deserialize_with = "deserialize_present_string")]
     msa_guid: Option<Option<String>>,
     #[serde(default)]
@@ -197,6 +223,9 @@ struct AuthoredMorphemeRef {
     /// Absent (not even `null`) for a supplied root; nullable for a grammar entry.
     #[serde(default, deserialize_with = "deserialize_present_string")]
     form_guid: Option<Option<String>>,
+    /// Exact morphological rule trace key matching `constrain`'s `nextMorphemes[].ruleId`. Allowed on `morphemes[]` only.
+    #[serde(default)]
+    rule_id: Option<String>,
 }
 
 /// Preserves field presence vs explicit JSON `null`: absent -> `None`, `null` -> `Some(None)`, string -> `Some(Some(s))`.
@@ -312,6 +341,8 @@ pub struct ValidatedMorphemeRef {
     pub msa_class: Option<FwClass>,
     /// The MoForm GUID the request forces, when it gave one.
     pub form_guid: Option<String>,
+    /// Exact morphological rule trace key from `constrain` (`TraceRuleIdentities`), when supplied.
+    pub rule_id: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -377,17 +408,97 @@ fn validate_morpheme_ref(
     path: &str,
     may_be_supplied: bool,
 ) -> Result<ValidatedMorphemeRef, GenerateRequestError> {
-    if is_supplied_entry_id(&item.entry_guid) {
+    if let Some(raw_rule_id) = item.rule_id {
+        if may_be_supplied {
+            return Err(GenerateRequestError::InvalidJson(format!(
+                "{path}: ruleId is only allowed on morphemes[]"
+            )));
+        }
+        let rule_id = raw_rule_id.trim();
+        if rule_id.is_empty() {
+            return Err(GenerateRequestError::InvalidJson(format!(
+                "{path}: ruleId must not be empty"
+            )));
+        }
+        let entry_guid = match item.entry_guid {
+            Some(eg) => {
+                if is_supplied_entry_id(&eg) {
+                    return Err(GenerateRequestError::SuppliedRootUnavailable {
+                        path: format!("{path}.entryGuid"),
+                        entry_guid: eg,
+                        why: "only the request's root may be one",
+                    });
+                }
+                if !is_canonical_guid(&eg) {
+                    return Err(GenerateRequestError::NonCanonicalGuid {
+                        path: format!("{path}.entryGuid"),
+                        value: eg,
+                    });
+                }
+                eg
+            }
+            None => String::new(),
+        };
+        let msa_guid = match item.msa_guid {
+            Some(Some(mg)) => {
+                if !is_canonical_guid(&mg) {
+                    return Err(GenerateRequestError::NonCanonicalGuid {
+                        path: format!("{path}.msaGuid"),
+                        value: mg,
+                    });
+                }
+                mg
+            }
+            Some(None) => {
+                return Err(GenerateRequestError::InvalidJson(format!(
+                    "{path}: msaGuid must be a string, got null"
+                )));
+            }
+            None => String::new(),
+        };
+        let form_guid = item.form_guid.flatten();
+        if let Some(form_guid) = form_guid.as_deref() {
+            if !is_canonical_guid(form_guid) {
+                return Err(GenerateRequestError::NonCanonicalGuid {
+                    path: format!("{path}.formGuid"),
+                    value: form_guid.into(),
+                });
+            }
+        }
+        let msa_class = match item.msa_class {
+            Some(class) => {
+                let Some(resolved) = class.class() else {
+                    return Err(GenerateRequestError::UnsupportedMsaClass {
+                        path: path.into(),
+                        found: class.wire_name().into(),
+                    });
+                };
+                Some(resolved)
+            }
+            None => None,
+        };
+        return Ok(ValidatedMorphemeRef {
+            entry_guid,
+            msa_guid,
+            msa_class,
+            form_guid,
+            rule_id: Some(rule_id.to_string()),
+        });
+    }
+    let entry_guid = item.entry_guid.ok_or_else(|| {
+        GenerateRequestError::InvalidJson(format!("{path}: missing field `entryGuid`"))
+    })?;
+    if is_supplied_entry_id(&entry_guid) {
         if !may_be_supplied {
             return Err(GenerateRequestError::SuppliedRootUnavailable {
                 path: format!("{path}.entryGuid"),
-                entry_guid: item.entry_guid,
+                entry_guid,
                 why: "only the request's root may be one",
             });
         }
-        pg_lexicon::EntryId::parse(&item.entry_guid).map_err(|e| {
+        pg_lexicon::EntryId::parse(&entry_guid).map_err(|e| {
             GenerateRequestError::InvalidSuppliedId {
-                entry_guid: item.entry_guid.clone(),
+                entry_guid: entry_guid.clone(),
                 detail: e.message,
             }
         })?;
@@ -412,10 +523,11 @@ fn validate_morpheme_ref(
             });
         }
         return Ok(ValidatedMorphemeRef {
-            entry_guid: item.entry_guid,
+            entry_guid,
             msa_guid: String::new(),
             msa_class: Some(FwClass::MoStemMsa),
             form_guid: None,
+            rule_id: None,
         });
     }
     let msa_guid = match item.msa_guid {
@@ -444,7 +556,7 @@ fn validate_morpheme_ref(
         }
         None => None,
     };
-    for (field, value) in [("entryGuid", &item.entry_guid), ("msaGuid", &msa_guid)] {
+    for (field, value) in [("entryGuid", &entry_guid), ("msaGuid", &msa_guid)] {
         if !is_canonical_guid(value) {
             return Err(GenerateRequestError::NonCanonicalGuid {
                 path: format!("{path}.{field}"),
@@ -461,10 +573,11 @@ fn validate_morpheme_ref(
         }
     }
     Ok(ValidatedMorphemeRef {
-        entry_guid: item.entry_guid,
+        entry_guid,
         msa_guid,
         msa_class,
         form_guid,
+        rule_id: None,
     })
 }
 
@@ -610,24 +723,124 @@ pub struct ResolvedOthers {
     pub filter: AllomorphFilter,
 }
 
+/// Resolves `morphemes[].ruleId` against `TraceRuleIdentities` and cross-checks any accompanying identity fields.
+fn resolve_by_rule_id(
+    grammar: &Grammar,
+    rule_by_key: &std::collections::HashMap<String, MRuleId>,
+    path: &str,
+    item: &ValidatedMorphemeRef,
+    key: &str,
+) -> Result<ResolvedMorphemeOwner, GenerateRequestError> {
+    let Some(&mrid) = rule_by_key.get(key) else {
+        return Err(GenerateRequestError::UnknownRule {
+            path: path.into(),
+            rule_id: key.into(),
+        });
+    };
+    let has_entry = !item.entry_guid.is_empty();
+    let has_msa = !item.msa_guid.is_empty();
+    if has_entry || has_msa || item.msa_class.is_some() {
+        let Some(morpheme) = grammar
+            .mrules
+            .get(mrid.0 as usize)
+            .and_then(|d| d.morpheme())
+        else {
+            return Err(GenerateRequestError::RuleIdentityMismatch {
+                path: path.into(),
+                rule_id: key.into(),
+                detail: "names a compounding rule, which has no entryGuid, msaGuid, or msaClass"
+                    .into(),
+            });
+        };
+        let Some(info) = grammar.morphemes.get(morpheme.0 as usize) else {
+            return Err(GenerateRequestError::RuleIdentityMismatch {
+                path: path.into(),
+                rule_id: key.into(),
+                detail: "has no morpheme metadata to match entryGuid, msaGuid, or msaClass".into(),
+            });
+        };
+        if has_entry {
+            let actual = info.owner.as_ref().map(|o| o.entry_guid.as_str());
+            if actual != Some(item.entry_guid.as_str()) {
+                return Err(GenerateRequestError::RuleIdentityMismatch {
+                    path: path.into(),
+                    rule_id: key.into(),
+                    detail: format!("does not match entryGuid {:?}", item.entry_guid),
+                });
+            }
+        }
+        if has_msa {
+            let rep = grammar.representative_msa(&item.msa_guid);
+            if info.source_msa_guid.as_deref() != Some(rep) {
+                return Err(GenerateRequestError::RuleIdentityMismatch {
+                    path: path.into(),
+                    rule_id: key.into(),
+                    detail: format!("does not match msaGuid {:?}", item.msa_guid),
+                });
+            }
+        }
+        if let Some(expected_class) = item.msa_class {
+            if info.source_msa_class != Some(expected_class) {
+                return Err(GenerateRequestError::RuleIdentityMismatch {
+                    path: path.into(),
+                    rule_id: key.into(),
+                    detail: format!(
+                        "does not match msaClass {:?}",
+                        format_msa_class(expected_class)
+                    ),
+                });
+            }
+        }
+    }
+    Ok(ResolvedMorphemeOwner::MorphologicalRule(mrid))
+}
+
 /// The compiled owners of the request's morphemes after the root; the root, grammar entry or supplied, is resolved apart.
 pub fn resolve_others(
     grammar: &Grammar,
     request: &ValidatedGenerateRequest,
 ) -> Result<ResolvedOthers, GenerateRequestError> {
+    let rule_by_key = request
+        .morphemes
+        .iter()
+        .any(|m| m.rule_id.is_some())
+        .then(|| {
+            let identities = TraceRuleIdentities::build(grammar);
+            (0..grammar.mrules.len())
+                .map(|i| {
+                    let mrid = MRuleId(i as u32);
+                    (identities.morph_rule(mrid).key.clone(), mrid)
+                })
+                .collect::<std::collections::HashMap<_, _>>()
+        });
     let mut filter = AllomorphFilter::default();
     let mut others = Vec::with_capacity(request.morphemes.len());
     for (index, item) in request.morphemes.iter().enumerate() {
-        let owner = match item.msa_class {
-            Some(msa_class) => {
-                resolve_authored_morpheme(grammar, &item.entry_guid, &item.msa_guid, msa_class)
-                    .map(|found| found.owner)
+        let item_path = format!("morphemes[{index}]");
+        let owner = if let Some(rule_id) = item.rule_id.as_deref() {
+            resolve_by_rule_id(
+                grammar,
+                rule_by_key
+                    .as_ref()
+                    .expect("built when any item has rule_id"),
+                &item_path,
+                item,
+                rule_id,
+            )?
+        } else {
+            match item.msa_class {
+                Some(msa_class) => {
+                    resolve_authored_morpheme(grammar, &item.entry_guid, &item.msa_guid, msa_class)
+                        .map(|found| found.owner)
+                }
+                None => {
+                    resolve_authored_morpheme_any_class(grammar, &item.entry_guid, &item.msa_guid)
+                        .map(|(owner, _)| owner)
+                }
             }
-            None => resolve_authored_morpheme_any_class(grammar, &item.entry_guid, &item.msa_guid)
-                .map(|(owner, _)| owner),
-        }
-        .map_err(|error| map_identity_error(error, item))?;
-        let path = format!("morphemes[{index}].formGuid");
+            .map_err(|error| map_identity_error(error, item))?
+        };
+        let path = format!("{item_path}.formGuid");
         let forms = match (&owner, item.form_guid.as_deref()) {
             (_, None) => None,
             (ResolvedMorphemeOwner::LexicalEntry(entry), Some(guid)) => {
@@ -847,6 +1060,53 @@ mod tests {
         assert!(matches!(
             parse_request_json(null_grammar_msa.as_bytes()),
             Err(GenerateRequestError::InvalidJson(msg)) if msg.contains("got null")
+        ));
+    }
+
+    #[test]
+    fn generate_request_validates_rule_id_syntax_and_rejects_on_root() {
+        let rule_only = format!(
+            r#"{{"schemaVersion":1,"root":{{"entryGuid":"{ENTRY}","msaGuid":"{MSA}"}},"morphemes":[{{"ruleId":"affix-key#mrule#1"}}]}}"#
+        );
+        let parsed = parse_request_json(rule_only.as_bytes()).expect("ruleId-only parses");
+        assert_eq!(
+            parsed.morphemes[0].rule_id.as_deref(),
+            Some("affix-key#mrule#1")
+        );
+        assert_eq!(parsed.morphemes[0].entry_guid, "");
+        assert_eq!(parsed.morphemes[0].msa_guid, "");
+
+        let with_ids = format!(
+            r#"{{"schemaVersion":1,"root":{{"entryGuid":"{ENTRY}","msaGuid":"{MSA}"}},"morphemes":[{{"ruleId":"affix-key","entryGuid":"{ENTRY}","msaGuid":"{MSA}","msaClass":"MoInflAffMsa"}}]}}"#
+        );
+        let parsed = parse_request_json(with_ids.as_bytes()).expect("ruleId + ids parses");
+        assert_eq!(parsed.morphemes[0].rule_id.as_deref(), Some("affix-key"));
+        assert_eq!(parsed.morphemes[0].entry_guid, ENTRY);
+        assert_eq!(parsed.morphemes[0].msa_guid, MSA);
+        assert_eq!(parsed.morphemes[0].msa_class, Some(FwClass::MoInflAffMsa));
+
+        let on_root = format!(
+            r#"{{"schemaVersion":1,"root":{{"entryGuid":"{ENTRY}","msaGuid":"{MSA}","ruleId":"r1"}},"morphemes":[]}}"#
+        );
+        assert!(matches!(
+            parse_request_json(on_root.as_bytes()),
+            Err(GenerateRequestError::InvalidJson(msg)) if msg.contains("ruleId")
+        ));
+
+        let empty_rule = format!(
+            r#"{{"schemaVersion":1,"root":{{"entryGuid":"{ENTRY}","msaGuid":"{MSA}"}},"morphemes":[{{"ruleId":"  "}}]}}"#
+        );
+        assert!(matches!(
+            parse_request_json(empty_rule.as_bytes()),
+            Err(GenerateRequestError::InvalidJson(msg)) if msg.contains("must not be empty")
+        ));
+
+        let missing_entry_no_rule = format!(
+            r#"{{"schemaVersion":1,"root":{{"entryGuid":"{ENTRY}","msaGuid":"{MSA}"}},"morphemes":[{{"msaGuid":"{MSA}"}}]}}"#
+        );
+        assert!(matches!(
+            parse_request_json(missing_entry_no_rule.as_bytes()),
+            Err(GenerateRequestError::InvalidJson(msg)) if msg.contains("entryGuid")
         ));
     }
 }
