@@ -627,3 +627,184 @@ fn a_rule_selector_and_the_fired_rules_are_the_same_with_the_filter_on_and_off()
         assert!(answers.len() > 2, "{kind:?}: the selector changed nothing");
     }
 }
+
+fn mpr_need_xml(rules_xml: &str, rule_ids: &str, extra_entries: &str, families: &str) -> String {
+    let seg = |s: &str| {
+        format!(
+            r#"<SegmentDefinition id="c{s}"><Representations><Representation>{s}</Representation></Representations></SegmentDefinition>"#
+        )
+    };
+    let segments: String = ["p", "t", "d", "k", "a"].into_iter().map(seg).collect();
+    let any = pattern("*");
+    let compound = format!(
+        r#"<CompoundingRule id="cr0" blockable="false" headPartsOfSpeech="posN" nonHeadPartsOfSpeech="posN" outputPartOfSpeech="posN" deriveBeforeCompounding="true" nonHeadProdRestrictionsMprFeatures="mA"><Name>cr0</Name><CompoundingSubrules><CompoundingSubrule><HeadMorphologicalInput><PhoneticSequence id="h0">{any}</PhoneticSequence></HeadMorphologicalInput><NonHeadMorphologicalInput><PhoneticSequence id="n0">{any}</PhoneticSequence></NonHeadMorphologicalInput><MorphologicalOutput><CopyFromInput index="n0" /><CopyFromInput index="h0" /></MorphologicalOutput></CompoundingSubrule></CompoundingSubrules></CompoundingRule>"#
+    );
+    let base_entries = r#"<LexicalEntry id="e_has" partOfSpeech="posN" ruleFeatures="mA"><Allomorphs><Allomorph id="a_has"><PhoneticShape>ka</PhoneticShape></Allomorph></Allomorphs><MorphemeId>has</MorphemeId></LexicalEntry><LexicalEntry id="e_lack" partOfSpeech="posN" ruleFeatures="mB"><Allomorphs><Allomorph id="a_lack"><PhoneticShape>pa</PhoneticShape></Allomorph></Allomorphs><MorphemeId>lack</MorphemeId></LexicalEntry>"#;
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?><!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd"><HermitCrabInput><Language><Name>MprNeed</Name><PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech><MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="mA">A</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeature id="mB">B</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeature id="mC">C</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeatureGroup matchType="all" outputType="overwrite" features="mA mC"><Name>exceptionFeatures</Name></MorphologicalPhonologicalRuleFeatureGroup></MorphologicalPhonologicalRuleFeatures><CharacterDefinitionTable id="table1"><Name>Main</Name><SegmentDefinitions>{segments}</SegmentDefinitions></CharacterDefinitionTable><NaturalClasses><SegmentNaturalClass id="ncAny"><Name>Any</Name><Segment segment="cp" /><Segment segment="ct" /><Segment segment="cd" /><Segment segment="ck" /><Segment segment="ca" /></SegmentNaturalClass></NaturalClasses>{families}<Strata><Stratum characterDefinitionTable="table1" morphologicalRuleOrder="unordered" morphologicalRules="cr0 {rule_ids}"><Name>Main</Name><MorphologicalRuleDefinitions>{compound}{rules_xml}</MorphologicalRuleDefinitions><LexicalEntries>{base_entries}{extra_entries}</LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#
+    )
+}
+
+fn suffix_mpr_rule(id: &str, blockable: bool, subrules: &[(&str, &str)]) -> String {
+    let subs: String = subrules
+        .iter()
+        .enumerate()
+        .map(|(k, (suffix, out_mpr))| {
+            let mpr = if out_mpr.is_empty() {
+                String::new()
+            } else {
+                format!(r#" MPRFeatures="{out_mpr}""#)
+            };
+            format!(
+                r#"<MorphologicalSubrule id="{id}_{k}"><MorphologicalInput><PhoneticSequence id="{id}_{k}_0">{}</PhoneticSequence></MorphologicalInput><MorphologicalOutput{mpr}><CopyFromInput index="{id}_{k}_0" /><InsertSegments><PhoneticShape>{suffix}</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule>"#,
+                pattern("*")
+            )
+        })
+        .collect();
+    format!(
+        r#"<MorphologicalRule id="{id}" blockable="{blockable}" requiredPartsOfSpeech="posN" outputPartOfSpeech="posN"><Name>{id}</Name><MorphologicalSubrules>{subs}</MorphologicalSubrules><MorphemeId>M_{id}</MorphemeId></MorphologicalRule>"#
+    )
+}
+
+fn load_mpr_need(xml: &str) -> Arc<Grammar> {
+    Arc::new(pg_grammar::load(xml).expect("mpr need grammar"))
+}
+
+fn entry_by_id<'a>(g: &'a Grammar, id: &str) -> &'a pg_grammar_model::model::LexEntryDef {
+    g.entries
+        .iter()
+        .find(|e| e.authored_id == id || e.allomorphs.iter().any(|a| a.shape.text == id))
+        .unwrap_or_else(|| panic!("entry {id} not found"))
+}
+
+#[test]
+fn derive_before_compounding_prunes_stem_lacking_required_mpr() {
+    let r_no = suffix_mpr_rule("r_no", false, &[("t", "")]);
+    let g_no = load_mpr_need(&mpr_need_xml(&r_no, "r_no", "", ""));
+    let cache_no = pg_rules::cache::RuleCache::build(&g_no);
+    let kinds_no = cache_no
+        .affixed_non_head_roots(&g_no, MRuleId(0), StratumId(0))
+        .expect("affixed non-head roots");
+    let lack_no = entry_by_id(&g_no, "pa");
+    let has_no = entry_by_id(&g_no, "ka");
+    // Without any rule outputting mA, no state admits a stem lacking mA.
+    assert_eq!(kinds_no.of(lack_no), 0);
+    assert_ne!(kinds_no.of(has_no), 0);
+
+    // Filter on and off agree and reject the derived non-head lacking mA.
+    let (on, off) = (morpher(&g_no, true), morpher(&g_no, false));
+    let opts = ParseOptions::default();
+    let a = on.parse_word_opts("patka", &opts);
+    let b = off.parse_word_opts("patka", &opts);
+    assert_eq!(readings(&a), readings(&b));
+    assert!(a.analyses.is_empty());
+
+    // When a rule outputs mA, the stem lacking mA is admitted and the compound parses.
+    let r_give = suffix_mpr_rule("r_give", false, &[("d", "mA")]);
+    let g_give = load_mpr_need(&mpr_need_xml(&r_give, "r_give", "", ""));
+    let cache_give = pg_rules::cache::RuleCache::build(&g_give);
+    let kinds_give = cache_give
+        .affixed_non_head_roots(&g_give, MRuleId(0), StratumId(0))
+        .expect("affixed non-head roots");
+    let lack_give = entry_by_id(&g_give, "pa");
+    assert_ne!(kinds_give.of(lack_give), 0);
+    let (on, off) = (morpher(&g_give, true), morpher(&g_give, false));
+    let a = on.parse_word_opts("padka", &opts);
+    let b = off.parse_word_opts("padka", &opts);
+    assert_eq!(readings(&a), readings(&b));
+    assert!(!a.analyses.is_empty());
+}
+
+#[test]
+fn derive_before_compounding_mpr_need_handles_partial_allomorphs_and_overwrite() {
+    let r_no = suffix_mpr_rule("r_no", false, &[("t", "")]);
+    let r_half = suffix_mpr_rule("r_half", false, &[("p", "mA"), ("d", "")]);
+    let r_over = suffix_mpr_rule("r_over", false, &[("a", "mC"), ("k", "mC")]);
+    let rules = format!("{r_no}{r_half}{r_over}");
+    let g = load_mpr_need(&mpr_need_xml(&rules, "r_no r_half r_over", "", ""));
+    let (on, off) = (morpher(&g, true), morpher(&g, false));
+    let opts = ParseOptions::default();
+    for word in [
+        "patka", "papka", "padka", "paaka", "pakka", "katka", "kapka", "kadka", "kaaka", "kakka",
+        "paptka", "padpka", "paka", "kaka", "papaka", "kaadka", "kataka",
+    ] {
+        let a = on.parse_word_opts(word, &opts);
+        let b = off.parse_word_opts(word, &opts);
+        assert_eq!(readings(&a), readings(&b), "{word}");
+        assert_eq!(a.capped, b.capped, "{word}");
+    }
+    // A rule with one allomorph emitting mA still admits the stem lacking mA.
+    assert!(!on.parse_word_opts("papka", &opts).analyses.is_empty());
+    // A rule overwriting mA with mC on every allomorph drops the non-head even for a stem carrying mA.
+    assert!(on.parse_word_opts("kaaka", &opts).analyses.is_empty());
+    assert!(on.parse_word_opts("kakka", &opts).analyses.is_empty());
+}
+
+#[test]
+fn derive_before_compounding_overwrite_and_blockable_family_preserve_readings() {
+    let families = r#"<Families><Family id="fam">F</Family></Families>"#;
+    let extra_for = |sib_shape: &str| {
+        format!(
+            r#"<LexicalEntry id="e_base" partOfSpeech="posN" ruleFeatures="mB" family="fam"><Allomorphs><Allomorph id="a_base"><PhoneticShape>dd</PhoneticShape></Allomorph></Allomorphs><MorphemeId>base</MorphemeId></LexicalEntry><LexicalEntry id="e_sib" partOfSpeech="posN" ruleFeatures="mA" family="fam"><Allomorphs><Allomorph id="a_sib"><PhoneticShape>{sib_shape}</PhoneticShape></Allomorph></Allomorphs><MorphemeId>sib</MorphemeId></LexicalEntry>"#
+        )
+    };
+    // Case A: inner rule is blockable (no out_mpr); outer rule is non-blockable and overwrites mA with mC.
+    let r_inner = suffix_mpr_rule("r_inner", true, &[("t", "")]);
+    let r_outer = suffix_mpr_rule("r_outer", false, &[("p", "mC")]);
+    let g_a = load_mpr_need(&mpr_need_xml(
+        &format!("{r_inner}{r_outer}"),
+        "r_inner r_outer",
+        &extra_for("ddtp"),
+        families,
+    ));
+    let (on, off) = (morpher(&g_a, true), morpher(&g_a, false));
+    let opts = ParseOptions::default();
+    let blocked_a = on.parse_word_opts("ddtpka", &opts);
+    let blocked_a_off = off.parse_word_opts("ddtpka", &opts);
+    assert_eq!(readings(&blocked_a), readings(&blocked_a_off));
+    assert!(
+        !blocked_a.analyses.is_empty(),
+        "inner blockable should block to sibling with mA"
+    );
+    let cache_a = pg_rules::cache::RuleCache::build(&g_a);
+    let kinds_a = cache_a
+        .affixed_non_head_roots(&g_a, MRuleId(0), StratumId(0))
+        .expect("affixed non-head roots");
+    assert_ne!(kinds_a.of(entry_by_id(&g_a, "dd")), 0);
+
+    // Same grammar without blockable rules must prune the family base lacking mA.
+    let r_inner_nb = suffix_mpr_rule("r_inner", false, &[("t", "")]);
+    let g_nb = load_mpr_need(&mpr_need_xml(
+        &format!("{r_inner_nb}{r_outer}"),
+        "r_inner r_outer",
+        &extra_for("ddtp"),
+        families,
+    ));
+    let cache_nb = pg_rules::cache::RuleCache::build(&g_nb);
+    let kinds_nb = cache_nb
+        .affixed_non_head_roots(&g_nb, MRuleId(0), StratumId(0))
+        .expect("affixed non-head roots");
+    assert_eq!(kinds_nb.of(entry_by_id(&g_nb, "dd")), 0);
+
+    // Case B: outer rule itself is blockable and overwrites mA with mC.
+    let r_outer_b = suffix_mpr_rule("r_outer_b", true, &[("p", "mC")]);
+    let g_b = load_mpr_need(&mpr_need_xml(
+        &r_outer_b,
+        "r_outer_b",
+        &extra_for("ddp"),
+        families,
+    ));
+    let (on, off) = (morpher(&g_b, true), morpher(&g_b, false));
+    let blocked_b = on.parse_word_opts("ddpka", &opts);
+    let blocked_b_off = off.parse_word_opts("ddpka", &opts);
+    assert_eq!(readings(&blocked_b), readings(&blocked_b_off));
+    assert!(
+        !blocked_b.analyses.is_empty(),
+        "outer blockable should block to sibling with mA"
+    );
+    let cache_b = pg_rules::cache::RuleCache::build(&g_b);
+    let kinds_b = cache_b
+        .affixed_non_head_roots(&g_b, MRuleId(0), StratumId(0))
+        .expect("affixed non-head roots");
+    assert_ne!(kinds_b.of(entry_by_id(&g_b, "dd")), 0);
+}

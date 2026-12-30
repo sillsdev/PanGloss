@@ -3,7 +3,8 @@
 use pg_featstruct::{flat_unifiable, FeatureStruct};
 use pg_fst::Segment;
 use pg_grammar_model::model::{
-    CompoundingRuleDef, Grammar, LexEntryDef, MRuleId, MorphRuleDef, MprSet, StratumId, TableId,
+    AffixProcessRuleDef, CompoundingRuleDef, Grammar, LexEntryDef, MRuleId, MorphRuleDef,
+    MprGroupOutput, MprSet, StratumId, TableId,
 };
 
 use super::analysis_syntactic::{ana_syn_fs, compound_gate};
@@ -323,11 +324,76 @@ impl AffixTable {
 /// The bit of `RootEnds::ends` that answers for a bare root the rule keeps; the bits below it are `Chains` states.
 pub(crate) const BARE: u32 = 63;
 
-/// The syntactic side of the chains one compounding rule allows in one stratum: what each sequence of unapplications leaves the stem to be, as `ana_syn_fs` works it out, numbered once per grammar.
+/// What a non-head stem still needs from the compounding rule's `non_head_prod_restrictions_mpr` after undoing zero or more rules.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum MprNeed {
+    /// The restriction is empty or already satisfied by an undone rule's output features.
+    Satisfied,
+    /// At least one feature in this non-empty set must survive to the finished member.
+    Need(MprSet),
+}
+
+impl MprNeed {
+    pub(super) fn for_restrictions(restrictions: &MprSet) -> Self {
+        if restrictions.is_empty() {
+            Self::Satisfied
+        } else {
+            Self::Need(restrictions.clone())
+        }
+    }
+}
+
+/// Step `need` backward across `def`; `None` when every allomorph overwrites every remaining needed feature and blocking cannot bypass it.
+pub(super) fn step_mpr_back(
+    g: &Grammar,
+    need: &MprNeed,
+    def: &AffixProcessRuleDef,
+    allow_overwrite_kill: bool,
+) -> Option<MprNeed> {
+    let MprNeed::Need(required) = need else {
+        return Some(MprNeed::Satisfied);
+    };
+    let rule_out = def
+        .allomorphs
+        .iter()
+        .fold(MprSet::EMPTY, |acc, a| acc.union(&a.out_mpr));
+    if required.overlaps(&rule_out) {
+        return Some(MprNeed::Satisfied);
+    }
+    if !allow_overwrite_kill || def.allomorphs.is_empty() {
+        return Some(MprNeed::Need(required.clone()));
+    }
+    let mut remaining = required.clone();
+    for group in &g.mpr_groups {
+        if group.output == MprGroupOutput::Overwrite
+            && def
+                .allomorphs
+                .iter()
+                .all(|a| a.out_mpr.overlaps(&group.members))
+        {
+            remaining = remaining.difference(&group.members);
+        }
+    }
+    (!remaining.is_empty()).then_some(MprNeed::Need(remaining))
+}
+
+/// Whether `entry`'s stem family has any same-stratum member carrying a feature in `need`.
+fn entry_family_may_have_mpr(g: &Grammar, entry: &LexEntryDef, need: &MprSet) -> bool {
+    let Some(fid) = entry.family else {
+        return false;
+    };
+    let stratum = g.morphemes[entry.morpheme.0 as usize].stratum;
+    g.families[fid.0 as usize].entries.iter().any(|&other| {
+        let sibling = &g.entries[other.0 as usize];
+        g.morphemes[sibling.morpheme.0 as usize].stratum == stratum && need.overlaps(&sibling.mpr)
+    })
+}
+
+/// The syntactic and MPR-restriction side of the chains one compounding rule allows in one stratum, numbered once per grammar.
 #[derive(Debug)]
 pub(crate) struct Chains {
-    /// The stem's features in each state, and whether a rule that can change the stem's restrictions was undone; the first state is the whole member's.
-    states: Vec<(FeatureStruct, bool)>,
+    /// The stem's features, remaining non-head MPR requirement, and whether a blockable rule was undone when families exist below.
+    states: Vec<(FeatureStruct, MprNeed, bool)>,
     /// With more states than fit a mask there is one that stands for all, and it takes every root.
     coarse: bool,
     rules: usize,
@@ -339,48 +405,84 @@ pub(crate) struct Chains {
     live: Vec<u64>,
 }
 
+type BuiltStates = (Vec<(FeatureStruct, MprNeed, bool)>, Vec<Option<u8>>);
+
+fn build_states(
+    g: &Grammar,
+    stratum: StratumId,
+    compound: &CompoundingRuleDef,
+    rules: &[MRuleId],
+    family_below: bool,
+    allow_overwrite_kill: bool,
+) -> Option<BuiltStates> {
+    let whole = g.fs_interner.get(compound.non_head_required_syn_fs).clone();
+    let initial_need = MprNeed::for_restrictions(&compound.non_head_prod_restrictions_mpr);
+    let mut states = vec![(whole, initial_need, false)];
+    let mut next: Vec<Option<u8>> = Vec::new();
+    let mut at = 0;
+    while at < states.len() {
+        let (syn, need, may_block) = states[at].clone();
+        let mut stem = Word::new(pg_shape::Shape::default(), stratum);
+        stem.syn_fs = syn;
+        for id in rules {
+            let MorphRuleDef::AffixProcess(def) = &g.mrules[id.0 as usize] else {
+                next.push(None);
+                continue;
+            };
+            let left =
+                ana_syn_fs(g, def.required_syn_fs, def.out_syn_fs, &stem, None).and_then(|syn| {
+                    let next_need = step_mpr_back(g, &need, def, allow_overwrite_kill)?;
+                    let next_block = match next_need {
+                        MprNeed::Satisfied => false,
+                        MprNeed::Need(_) => may_block || (family_below && def.blockable),
+                    };
+                    Some((syn, next_need, next_block))
+                });
+            next.push(left.map(|left| {
+                let to = states.iter().position(|s| *s == left);
+                to.unwrap_or_else(|| {
+                    states.push(left);
+                    states.len() - 1
+                }) as u8
+            }));
+            if states.len() > BARE as usize {
+                return None;
+            }
+        }
+        at += 1;
+    }
+    Some((states, next))
+}
+
 impl Chains {
     pub(super) fn build(
         g: &Grammar,
+        family_below: bool,
         stratum: StratumId,
         compound: &CompoundingRuleDef,
         rules: &[MRuleId],
         longest: usize,
     ) -> Chains {
-        let whole = g.fs_interner.get(compound.non_head_required_syn_fs).clone();
-        let mut states = vec![(whole, false)];
-        let mut next: Vec<Option<u8>> = Vec::new();
-        let mut coarse = false;
-        let mut at = 0;
-        'states: while at < states.len() {
-            let (syn, derived) = states[at].clone();
-            let mut stem = Word::new(pg_shape::Shape::default(), stratum);
-            stem.syn_fs = syn;
-            for id in rules {
-                let MorphRuleDef::AffixProcess(def) = &g.mrules[id.0 as usize] else {
-                    next.push(None);
-                    continue;
-                };
-                let left = ana_syn_fs(g, def.required_syn_fs, def.out_syn_fs, &stem, None)
-                    .map(|syn| (syn, derived || !def.is_template_rule));
-                next.push(left.map(|left| {
-                    let to = states.iter().position(|s| *s == left);
-                    to.unwrap_or_else(|| {
-                        states.push(left);
-                        states.len() - 1
-                    }) as u8
-                }));
-                if states.len() > BARE as usize {
-                    coarse = true;
-                    break 'states;
-                }
+        // When families exist below, a blockable rule can swap to a sibling and bypass any outer Overwrite.
+        let built = if family_below {
+            build_states(g, stratum, compound, rules, true, false)
+        } else {
+            build_states(g, stratum, compound, rules, false, true)
+                .or_else(|| build_states(g, stratum, compound, rules, false, false))
+        };
+        let (states, next, coarse) = match built {
+            Some((states, next)) => (states, next, false),
+            None => {
+                let whole = g.fs_interner.get(compound.non_head_required_syn_fs).clone();
+                let initial_need =
+                    MprNeed::for_restrictions(&compound.non_head_prod_restrictions_mpr);
+                (
+                    vec![(whole, initial_need, false)],
+                    vec![Some(0); rules.len()],
+                    true,
+                )
             }
-            at += 1;
-        }
-        if coarse {
-            states.truncate(1);
-            next = vec![Some(0); rules.len()];
-        }
+        };
         let mut out = Chains {
             before: vec![0; rules.len() * states.len()],
             coarse,
@@ -445,7 +547,7 @@ impl Chains {
             .iter()
             .enumerate()
             .filter(|(i, _)| (mask >> i) & 1 != 0)
-            .map(|(_, (syn, _))| syn.clone())
+            .map(|(_, (syn, _, _))| syn.clone())
             .collect()
     }
 
@@ -469,8 +571,33 @@ impl Chains {
         state: usize,
         entry: &LexEntryDef,
     ) -> bool {
-        let (syn, derived) = &self.states[state];
-        self.coarse || stem_takes_root(g, compound, (syn, *derived), entry)
+        let (syn, need, may_block) = &self.states[state];
+        self.coarse || stem_takes_root_need(g, compound, (syn, need, *may_block), entry)
+    }
+}
+
+/// Whether `entry` can be the stem left after a chain with remaining `need` and blocking flag `may_block`.
+pub(super) fn stem_takes_root_need(
+    g: &Grammar,
+    compound: &CompoundingRuleDef,
+    (syn, need, may_block): (&FeatureStruct, &MprNeed, bool),
+    entry: &LexEntryDef,
+) -> bool {
+    let entry_syn = g.fs_interner.get(entry.syn_fs);
+    if !pg_featstruct::is_unifiable(syn, entry_syn) {
+        return false;
+    }
+    match need {
+        MprNeed::Satisfied => true,
+        MprNeed::Need(s) => {
+            s.overlaps(&entry.mpr)
+                || (may_block
+                    && entry_family_may_have_mpr(
+                        g,
+                        entry,
+                        &compound.non_head_prod_restrictions_mpr,
+                    ))
+        }
     }
 }
 

@@ -26,7 +26,10 @@ use pg_grammar_model::model::{
 use pg_shape::Shape;
 use rustc_hash::FxHashSet as HashSet;
 
-use super::affixed_filter::{stem_takes_root, AffixTable, Chains, IndexSet, BARE};
+use super::affixed_filter::{
+    stem_takes_root, stem_takes_root_need, step_mpr_back, AffixTable, Chains, IndexSet, MprNeed,
+    BARE,
+};
 use super::affixed_memo::{AffixedMemo, Members};
 use super::analysis_non_head::lexicon_non_head_word;
 use super::transfer::segs_of;
@@ -100,7 +103,14 @@ pub(crate) fn build_plans(
                 let rules: Vec<MRuleId> = plan.rules().copied().collect();
                 plan.lexicon = Some(LexiconPlan {
                     affixes: AffixTable::build(g, facts, stratum, rules.iter()),
-                    chains: Chains::build(g, stratum, rule, &rules, plan.longest),
+                    chains: Chains::build(
+                        g,
+                        facts.family_below(stratum),
+                        stratum,
+                        rule,
+                        &rules,
+                        plan.longest,
+                    ),
                 });
                 plan
             })
@@ -133,7 +143,13 @@ pub fn non_head_syn_closure(
         return None;
     }
     let rules = allowed_rule_ids(g, rule, stratum);
-    let chains = Chains::build(g, stratum, rule, &rules, MAX_AFFIXES);
+    let family_below = (0..=stratum.0 as usize).any(|i| {
+        g.strata[i]
+            .entries
+            .iter()
+            .any(|e| g.entries[e.0 as usize].family.is_some())
+    });
+    let chains = Chains::build(g, family_below, stratum, rule, &rules, MAX_AFFIXES);
     if chains.is_coarse() {
         return None;
     }
@@ -647,12 +663,23 @@ fn readings_of(
     filter: NonHeadRootFilter,
     out: &mut Vec<Word>,
 ) -> Vec<pg_grammar_model::model::AllomorphId> {
-    let derived = w
-        .trail
-        .rules()
-        .into_iter()
-        .flatten()
-        .any(|id| !matches!(&g.mrules[id.0 as usize], MorphRuleDef::AffixProcess(def) if def.is_template_rule));
+    let rules: Vec<MRuleId> = w.trail.rules().into_iter().flatten().collect();
+    let initial_need = MprNeed::for_restrictions(&rule.non_head_prod_restrictions_mpr);
+    let any_blockable = rules.iter().any(|&id| g.mrules[id.0 as usize].blockable());
+    let step_all = |allow_overwrite_kill: bool| -> Option<MprNeed> {
+        rules.iter().try_fold(initial_need.clone(), |need, &id| {
+            let MorphRuleDef::AffixProcess(def) = &g.mrules[id.0 as usize] else {
+                return Some(need);
+            };
+            step_mpr_back(g, &need, def, allow_overwrite_kill)
+        })
+    };
+    let need_unblocked = step_all(true);
+    let need_blocked =
+        any_blockable.then(|| step_all(false).expect("non-overwriting step cannot kill"));
+    if need_unblocked.is_none() && need_blocked.is_none() {
+        return Vec::new();
+    }
     let mut kept = Vec::new();
     let multi = active_strata.len() > 1;
     let mut seen_grammar = Vec::new();
@@ -669,8 +696,17 @@ fn readings_of(
                 seen_grammar.push(pair);
             }
             let entry = &g.entries[le_id.0 as usize];
-            // The compounding rule's own tests of a derived member are made on the finished member in synthesis (`affixed_non_head_variants`).
-            if !stem_takes_root(g, rule, (&w.syn_fs, derived), entry) {
+            let may_block = any_blockable && entry.family.is_some();
+            let need = if may_block {
+                need_blocked.as_ref().expect("computed when any_blockable")
+            } else {
+                let Some(need) = need_unblocked.as_ref() else {
+                    continue;
+                };
+                need
+            };
+            // The compounding rule's own tests of a derived member are made on the finished member in synthesis.
+            if !stem_takes_root_need(g, rule, (&w.syn_fs, need, may_block), entry) {
                 continue;
             }
             let Some(allo) = entry.allomorphs.iter().find(|a| a.id == allo_id) else {
