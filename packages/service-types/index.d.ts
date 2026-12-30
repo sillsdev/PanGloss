@@ -4303,7 +4303,7 @@ export interface SuggestAnswer {
    */
   documentCoverage?: CoverageState | null;
   /**
-   * The most edits any group's search made (each group's own is `results[].maxEditsApplied`).
+   * The most full-ball edits any group's search made (each group's own is `results[].maxEditsApplied`; without the screen, `maxEdits >= 2` still runs the bounded O(L) structured d=2 fast-path).
    */
   maxEditsApplied: number;
   /**
@@ -4348,7 +4348,7 @@ export interface SuggestGroup {
    */
   limits?: string[];
   /**
-   * The most edits this group's search made: for a grammar `maxEdits` (at most 1 without the screen), for a dictionary `maxEdits` capped by the pack manifest's `max_edit_distance`.
+   * The most full-ball edits this group's search made: for a grammar `maxEdits` (at most 1 without the screen, though `maxEdits >= 2` still runs the bounded O(L) structured d=2 fast-path and may return `edits: 2` suggestions), for a dictionary `maxEdits` capped by the pack manifest's `max_edit_distance`.
    */
   maxEditsApplied: number;
   /**
