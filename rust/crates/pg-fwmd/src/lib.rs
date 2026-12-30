@@ -1,6 +1,7 @@
 //! Exports FieldWorks interlinear texts from `.fwdata` and `.fwbackup` files into deterministic `.fw.md` documents using `{.gloss}` blocks.
 #![forbid(unsafe_code)]
 
+pub mod export;
 mod format;
 mod render;
 mod xml;
