@@ -164,7 +164,7 @@ mod tests {
         let mut last = 0u32;
         for n in 0u32..500 {
             let before = memo.cache().rollovers();
-            if n % 2 == 0 {
+            if n.is_multiple_of(2) {
                 memo.keep_ends(key(0, n), &sample_ends());
             } else {
                 memo.keep_members(key(0, n), &sample_members(n));
@@ -185,7 +185,7 @@ mod tests {
         assert!(budget.memo_capped());
         assert!(budget.memo_overflow().has(MemoTable::AffixedMemo));
         assert!(memo.ends(&key(0, 0)).is_none());
-        if last % 2 == 0 {
+        if last.is_multiple_of(2) {
             assert!(memo.ends(&key(0, last)).is_some());
         } else {
             assert!(memo.members(&key(0, last)).is_some());
