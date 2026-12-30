@@ -146,3 +146,69 @@ fn export_fwmd_refuses_single_file_for_multiple_texts_and_writes_dir_or_single()
     assert!(warn_missing.status.success());
     assert!(String::from_utf8_lossy(&warn_missing.stderr).contains("warning: missing text"));
 }
+
+#[test]
+fn export_fwmd_parse_missing_single_pass_matches_fwdata_and_fwbackup() {
+    use std::io::Write;
+
+    let xml = include_str!("../../pg-fwdata/tests/data/word-translation.fwdata").replace(
+        "</languageproject>",
+        r#"
+  <rt class="Text" guid="10000000-0000-0000-0000-000000000001">
+    <Name><AUni ws="en">SinglePass</AUni></Name>
+    <Contents><objsur guid="80000000-0000-0000-0000-000000000001" t="o" /></Contents>
+  </rt>
+  <rt class="StText" guid="80000000-0000-0000-0000-000000000001">
+    <Paragraphs><objsur guid="81000000-0000-0000-0000-000000000001" t="o" /></Paragraphs>
+  </rt>
+  <rt class="StTxtPara" guid="81000000-0000-0000-0000-000000000001">
+    <Contents><Str><Run ws="qaa-x-demo">  klyb  </Run></Str></Contents>
+    <Segments><objsur guid="82000000-0000-0000-0000-000000000001" t="o" /></Segments>
+  </rt>
+  <rt class="Segment" guid="82000000-0000-0000-0000-000000000001">
+    <BeginOffset val="2" />
+    <EndOffset val="6" />
+  </rt>
+</languageproject>"#,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let fwdata = dir.path().join("demo.fwdata");
+    std::fs::write(&fwdata, &xml).unwrap();
+    let fwbackup = dir.path().join("demo.fwbackup");
+    {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&fwbackup).unwrap());
+        zip.start_file("demo.fwdata", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(xml.as_bytes()).unwrap();
+        zip.finish().unwrap();
+    }
+
+    let run = |path: &std::path::Path| -> Value {
+        let out = Command::new(BIN)
+            .args([
+                "export-fwmd",
+                path.to_str().unwrap(),
+                "--parse-missing",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+
+    let from_fwdata = run(&fwdata);
+    let from_fwbackup = run(&fwbackup);
+    assert_eq!(from_fwdata, from_fwbackup);
+    let md = from_fwdata["texts"][0]["markdown"].as_str().unwrap();
+    assert!(md.contains("\\tx-qaa-x-demo  klyb"), "{md}");
+    assert!(md.contains("\\ap  parser"), "{md}");
+    assert!(
+        md.contains("\\am  c28be5c4-114a-546c-96c7-12f25d01730e"),
+        "{md}"
+    );
+    assert!(
+        md.contains("database%3ddemo%26tool%3dinterlinearEdit"),
+        "{md}"
+    );
+}

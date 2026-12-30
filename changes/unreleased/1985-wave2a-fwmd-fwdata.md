@@ -1,0 +1,4 @@
+- Eliminate duplicate `.fwdata`/`.fwbackup` parsing in `pangloss export-fwmd --parse-missing` and align internal `pg-fwdata`/`pg-fwmd` helpers (#1985):
+  - Add `pg_fwdata::FwdataRtObserver` / `import_file_lean_observing` and `pg_fwmd::GraphBuilder` / `export_texts_from_builder` so `--parse-missing` parses the project XML once while keeping ADR 0037 crate boundaries intact.
+  - Reopen `.fwbackup` `.fwdata` entries by scanned index in `pg-fwmd` and share case-insensitive top-level `.fwdata` matching and size-limit error formatting in `pg-fwdata`.
+  - Deduplicate `parse_fw_bool`, `canonical_guid_or_lower`, and `best_alt_opt` inside `pg-fwdata`.

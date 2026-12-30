@@ -19,6 +19,17 @@ const MAX_LDML_BYTES: u64 = 16 * 1024 * 1024;
 /// Cumulative uncompressed ceiling across all `WritingSystemStore/*.ldml` entries in one backup.
 const MAX_LDML_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 
+fn size_limit_error(entry_name: &str, max_bytes: u64) -> ImportError {
+    ImportError::Backup(format!(
+        "{entry_name}: uncompressed size exceeds {max_bytes} bytes"
+    ))
+}
+
+fn is_top_level_fwdata(raw_name: &str) -> bool {
+    let normalized = raw_name.replace('\\', "/");
+    !normalized.contains('/') && normalized.to_ascii_lowercase().ends_with(".fwdata")
+}
+
 /// Reads a bounded UTF-8 zip entry, rejecting payloads whose streamed bytes exceed `max_bytes` (callers check `entry.size()` before reading).
 pub(crate) fn read_limited_string<R: Read>(
     entry: R,
@@ -31,39 +42,59 @@ pub(crate) fn read_limited_string<R: Read>(
         .read_to_end(&mut bytes)
         .map_err(|e| ImportError::Backup(format!("{entry_name}: {e}")))?;
     if bytes.len() as u64 > max_bytes {
-        return Err(ImportError::Backup(format!(
-            "{entry_name}: uncompressed size exceeds {max_bytes} bytes"
-        )));
+        return Err(size_limit_error(entry_name, max_bytes));
     }
     String::from_utf8(bytes).map_err(|e| ImportError::Backup(format!("{entry_name}: {e}")))
 }
 
 /// Parses a bounded `.fwdata` zip entry, rejecting payloads whose streamed bytes exceed `max_bytes`.
+#[cfg(test)]
 pub(crate) fn parse_limited_fwdata<R: Read>(
     entry: R,
     entry_name: &str,
     max_bytes: u64,
 ) -> Result<xml::RawGraph, ImportError> {
+    parse_limited_fwdata_with_observer(entry, entry_name, max_bytes, None)
+}
+
+fn parse_limited_fwdata_with_observer<R: Read>(
+    entry: R,
+    entry_name: &str,
+    max_bytes: u64,
+    observer: Option<&mut dyn xml::FwdataRtObserver>,
+) -> Result<xml::RawGraph, ImportError> {
     let mut limited = entry.take(max_bytes.saturating_add(1));
-    let result = xml::parse_fwdata_reader(std::io::BufReader::new(&mut limited));
+    let result =
+        xml::parse_fwdata_reader_with_observer(std::io::BufReader::new(&mut limited), observer);
     if limited.limit() == 0 {
-        return Err(ImportError::Backup(format!(
-            "{entry_name}: uncompressed size exceeds {max_bytes} bytes"
-        )));
+        return Err(size_limit_error(entry_name, max_bytes));
     }
     result
 }
 
-/// Reads the embedded `.fwdata` graph plus exemplar LDML, shared by `import_fwbackup`/`import_fwbackup_measured`.
-fn read_backup(path: &Path) -> Result<BackupContents, ImportError> {
-    read_backup_with_limits(path, MAX_FWDATA_BYTES, MAX_LDML_BYTES, MAX_LDML_TOTAL_BYTES)
-}
-
+/// Reads the embedded `.fwdata` graph plus exemplar LDML, shared by `import_fwbackup_with_observer`/`import_fwbackup_measured`.
+#[cfg(test)]
 fn read_backup_with_limits(
     path: &Path,
     max_fwdata_bytes: u64,
     max_ldml_bytes: u64,
     max_ldml_total_bytes: u64,
+) -> Result<BackupContents, ImportError> {
+    read_backup_with_limits_inner(
+        path,
+        max_fwdata_bytes,
+        max_ldml_bytes,
+        max_ldml_total_bytes,
+        None,
+    )
+}
+
+fn read_backup_with_limits_inner(
+    path: &Path,
+    max_fwdata_bytes: u64,
+    max_ldml_bytes: u64,
+    max_ldml_total_bytes: u64,
+    observer: Option<&mut dyn xml::FwdataRtObserver>,
 ) -> Result<BackupContents, ImportError> {
     let file = std::fs::File::open(path).map_err(ImportError::Io)?;
     let mut archive = zip::ZipArchive::new(file)
@@ -77,7 +108,7 @@ fn read_backup_with_limits(
             .by_index(i)
             .map_err(|e| ImportError::Backup(e.to_string()))?;
         let name = entry.name().to_string();
-        if name.ends_with(".fwdata") && !name.contains('/') {
+        if is_top_level_fwdata(&name) {
             fwdata_entry = Some((i, name));
         } else if let Some(tag) = name
             .strip_prefix("WritingSystemStore/")
@@ -85,9 +116,7 @@ fn read_backup_with_limits(
             .filter(|n| !n.contains('/'))
         {
             if entry.size() > max_ldml_bytes {
-                return Err(ImportError::Backup(format!(
-                    "{name}: uncompressed size exceeds {max_ldml_bytes} bytes"
-                )));
+                return Err(size_limit_error(&name, max_ldml_bytes));
             }
             let remaining = max_ldml_total_bytes.saturating_sub(ldml_total_bytes);
             if entry.size() > remaining {
@@ -110,11 +139,9 @@ fn read_backup_with_limits(
             .by_index(fwdata_index)
             .map_err(|e| ImportError::Backup(e.to_string()))?;
         if entry.size() > max_fwdata_bytes {
-            return Err(ImportError::Backup(format!(
-                "{fwdata_name}: uncompressed size exceeds {max_fwdata_bytes} bytes"
-            )));
+            return Err(size_limit_error(&fwdata_name, max_fwdata_bytes));
         }
-        parse_limited_fwdata(entry, &fwdata_name, max_fwdata_bytes)?
+        parse_limited_fwdata_with_observer(entry, &fwdata_name, max_fwdata_bytes, observer)?
     };
     let stem = crate::file_stem(Path::new(&fwdata_name));
     Ok((graph, stem, ldml))
@@ -171,11 +198,18 @@ fn apply_exemplars(snapshot: &mut Snapshot, ldml: &[(String, String)]) {
     }
 }
 
-pub(crate) fn import_fwbackup(
+pub(crate) fn import_fwbackup_with_observer(
     path: &Path,
     lean: bool,
+    observer: Option<&mut dyn xml::FwdataRtObserver>,
 ) -> Result<(Snapshot, ImportReport), ImportError> {
-    let (graph, stem, ldml) = read_backup(path)?;
+    let (graph, stem, ldml) = read_backup_with_limits_inner(
+        path,
+        MAX_FWDATA_BYTES,
+        MAX_LDML_BYTES,
+        MAX_LDML_TOTAL_BYTES,
+        observer,
+    )?;
     let (mut snapshot, mut warnings) = if lean {
         extract::extract_lean(&graph, &stem)?
     } else {
@@ -203,11 +237,17 @@ pub(crate) fn import_fwbackup(
     ))
 }
 
-/// As [`import_fwbackup`], but also returns the [`InventoryDelta`]; panics if the recorder's own invariants are violated rather than return an untrustworthy measurement.
+/// As `import_fwbackup_with_observer`, but also returns the `InventoryDelta`; panics if the recorder's own invariants are violated rather than return an untrustworthy measurement.
 pub(crate) fn import_fwbackup_measured(
     path: &Path,
 ) -> Result<(Snapshot, ImportReport, InventoryDelta), ImportError> {
-    let (graph, stem, ldml) = read_backup(path)?;
+    let (graph, stem, ldml) = read_backup_with_limits_inner(
+        path,
+        MAX_FWDATA_BYTES,
+        MAX_LDML_BYTES,
+        MAX_LDML_TOTAL_BYTES,
+        None,
+    )?;
     let (mut snapshot, mut warnings, recorder) = extract::extract_recording(&graph, &stem)?;
     let stored_analyses =
         extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems);

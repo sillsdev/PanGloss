@@ -86,6 +86,7 @@ pg-test-features.workspace = true
 pg-service = { workspace = true, features = ["default"] }
 pg-lexicon = { workspace = true, features = ["schema", "test-hooks"] }
 rusqlite = { workspace = true, features = ["hooks"] }
+zip.workspace = true
 
 # Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
 [lints]

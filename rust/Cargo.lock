@@ -868,6 +868,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "unicode-normalization",
+ "zip",
 ]
 
 [[package]]

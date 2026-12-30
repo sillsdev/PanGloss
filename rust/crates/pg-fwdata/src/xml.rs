@@ -289,11 +289,26 @@ fn skip_rt_body<R: BufRead>(
     Ok(())
 }
 
-type RtHeader = (Option<Arc<str>>, Option<Arc<str>>);
+/// Receives streaming `<rt>` record events during `.fwdata` parsing so a second consumer can avoid re-reading the XML.
+pub trait FwdataRtObserver {
+    /// Starts an `<rt>` record; returns `true` when its child elements and text should be forwarded.
+    fn begin_rt(&mut self, class: &str, guid: Option<&str>, owner_guid: Option<&str>) -> bool;
+    fn start_elem(&mut self, tag: &str, attrs: &[(&str, &str)]);
+    fn empty_elem(&mut self, tag: &str, attrs: &[(&str, &str)]);
+    fn text(&mut self, text: &str);
+    fn end_elem(&mut self);
+    fn end_rt(&mut self);
+}
 
-/// The `class` and `guid` attributes of an `<rt>` header, each stopping at its first occurrence.
-fn rt_header(e: &BytesStart, names: &mut NameInterner) -> Result<RtHeader, ImportError> {
-    let (mut class, mut guid) = (None, None);
+type RtHeader = (Option<Arc<str>>, Option<Arc<str>>, Option<Arc<str>>);
+
+/// The `class`, `guid`, and (when `read_owner` is set) `ownerguid` attributes of an `<rt>` header.
+fn rt_header(
+    e: &BytesStart,
+    names: &mut NameInterner,
+    read_owner: bool,
+) -> Result<RtHeader, ImportError> {
+    let (mut class, mut guid, mut owner) = (None, None, None);
     for a in e.attributes() {
         let a = a.map_err(|err| ImportError::Xml(err.to_string()))?;
         let key = a.key.as_ref();
@@ -307,18 +322,30 @@ fn rt_header(e: &BytesStart, names: &mut NameInterner) -> Result<RtHeader, Impor
                 .unescape_value()
                 .map_err(|err| ImportError::Xml(err.to_string()))?;
             guid = Some(Arc::<str>::from(&*v));
+        } else if read_owner && owner.is_none() && key == b"ownerguid" {
+            let v = a
+                .unescape_value()
+                .map_err(|err| ImportError::Xml(err.to_string()))?;
+            owner = Some(Arc::<str>::from(&*v));
         }
-        if class.is_some() && guid.is_some() {
+        if class.is_some() && guid.is_some() && (!read_owner || owner.is_some()) {
             break;
         }
     }
-    Ok((class, guid))
+    Ok((class, guid, owner))
 }
 
 /// Parse `path` into a `RawGraph`; hard errors are reserved for I/O and malformed/non-`.fwdata` XML, everything else is the extractor's job to warn on.
 pub fn parse_fwdata(path: &Path) -> Result<RawGraph, ImportError> {
+    parse_fwdata_with_observer(path, None)
+}
+
+pub(crate) fn parse_fwdata_with_observer(
+    path: &Path,
+    observer: Option<&mut dyn FwdataRtObserver>,
+) -> Result<RawGraph, ImportError> {
     let file = File::open(path).map_err(ImportError::Io)?;
-    parse_fwdata_reader(BufReader::new(file))
+    parse_fwdata_reader_with_observer(BufReader::new(file), observer)
 }
 
 /// Reusable buffers for building record bodies.
@@ -339,9 +366,19 @@ struct Frame {
 }
 
 /// As `parse_fwdata`, but from any buffered byte source, so a zip entry needs no temp file.
+#[cfg(test)]
 pub fn parse_fwdata_reader<R: BufRead>(reader: R) -> Result<RawGraph, ImportError> {
+    parse_fwdata_reader_with_observer(reader, None)
+}
+
+pub(crate) fn parse_fwdata_reader_with_observer<'obs, R: BufRead>(
+    reader: R,
+    mut observer: Option<&mut (dyn FwdataRtObserver + 'obs)>,
+) -> Result<RawGraph, ImportError> {
     let mut reader = Reader::from_reader(reader);
-    reader.config_mut().trim_text(true);
+    // Preserve raw whitespace when an observer consumes text (e.g. `<Run>` offsets); trim locally for `RawGraph`.
+    let observing = observer.is_some();
+    reader.config_mut().trim_text(!observing);
 
     let mut buf = Vec::new();
     let mut graph = RawGraph::default();
@@ -363,9 +400,16 @@ pub fn parse_fwdata_reader<R: BufRead>(reader: R) -> Result<RawGraph, ImportErro
                 continue;
             }
         };
-        let (class, guid) = rt_header(&e, &mut names)?;
+        let (class, guid, owner_guid) = rt_header(&e, &mut names, observing)?;
         let class_arc = class.unwrap_or_else(|| names.intern(b""));
         let guid_arc = guid.unwrap_or_else(|| Arc::from(""));
+        let want_obs = observer.as_deref_mut().is_some_and(|obs| {
+            obs.begin_rt(
+                &class_arc,
+                (!guid_arc.is_empty()).then_some(&*guid_arc),
+                owner_guid.as_deref(),
+            )
+        });
         saw_any_rt = true;
         let ordinal = u32::try_from(graph.headers.len())
             .ok()
@@ -408,7 +452,13 @@ pub fn parse_fwdata_reader<R: BufRead>(reader: R) -> Result<RawGraph, ImportErro
         match allowed {
             Some(class_name) if guid_arc.is_empty() => {
                 if !empty {
-                    skip_rt_body(&mut reader, e.name(), &mut scratch.skip)?;
+                    if want_obs {
+                        if let Some(obs) = observer.as_deref_mut() {
+                            forward_rt_body(&mut reader, obs)?;
+                        }
+                    } else {
+                        skip_rt_body(&mut reader, e.name(), &mut scratch.skip)?;
+                    }
                 }
                 graph
                     .issues
@@ -417,14 +467,33 @@ pub fn parse_fwdata_reader<R: BufRead>(reader: R) -> Result<RawGraph, ImportErro
             // A recognized record already holds this guid; keep it and just advance past this duplicate's body.
             Some(_) if holds_record => {
                 if !empty {
-                    skip_rt_body(&mut reader, e.name(), &mut scratch.skip)?;
+                    if want_obs {
+                        if let Some(obs) = observer.as_deref_mut() {
+                            forward_rt_body(&mut reader, obs)?;
+                        }
+                    } else {
+                        skip_rt_body(&mut reader, e.name(), &mut scratch.skip)?;
+                    }
                 }
             }
             Some(class_name) => {
                 let node = if empty {
                     Node::record_root(class_arc, "".into(), Box::new([]))
                 } else {
-                    parse_rt_body(&mut reader, class_name, class_arc, &mut names, &mut scratch)?
+                    let obs_opt = if want_obs {
+                        observer.as_deref_mut()
+                    } else {
+                        None
+                    };
+                    parse_rt_body(
+                        &mut reader,
+                        class_name,
+                        class_arc,
+                        &mut names,
+                        &mut scratch,
+                        observing,
+                        obs_opt,
+                    )?
                 };
                 if class_name == "LexEntry" {
                     graph.lex_entry_order.push(guid_arc.clone());
@@ -437,8 +506,19 @@ pub fn parse_fwdata_reader<R: BufRead>(reader: R) -> Result<RawGraph, ImportErro
             }
             None => {
                 if !empty {
-                    skip_rt_body(&mut reader, e.name(), &mut scratch.skip)?;
+                    if want_obs {
+                        if let Some(obs) = observer.as_deref_mut() {
+                            forward_rt_body(&mut reader, obs)?;
+                        }
+                    } else {
+                        skip_rt_body(&mut reader, e.name(), &mut scratch.skip)?;
+                    }
                 }
+            }
+        }
+        if want_obs {
+            if let Some(obs) = observer.as_deref_mut() {
+                obs.end_rt();
             }
         }
         buf.clear();
@@ -524,12 +604,14 @@ fn push_duplicate_guid_issues(graph: &mut RawGraph) {
 }
 
 /// Parse up to and including the matching `</rt>` into a record root `Node`, whose `children` are the record's property elements.
-fn parse_rt_body<R: BufRead>(
+fn parse_rt_body<'obs, R: BufRead>(
     reader: &mut Reader<R>,
     class: &str,
     class_arc: Arc<str>,
     names: &mut NameInterner,
     scratch: &mut Scratch,
+    observing: bool,
+    mut observer: Option<&mut (dyn FwdataRtObserver + 'obs)>,
 ) -> Result<Node, ImportError> {
     let mut buf = Vec::new();
     let mut root_text = String::new();
@@ -542,13 +624,29 @@ fn parse_rt_body<R: BufRead>(
             Event::Start(e) => {
                 let tag = names.intern(e.local_name().into_inner());
                 if scratch.frames.is_empty() && pruned_field(class, &tag) {
-                    check_attrs(&e)?;
-                    reader
-                        .read_to_end_into(e.name(), &mut scratch.skip)
-                        .map_err(|err| ImportError::Xml(err.to_string()))?;
-                    scratch.skip.clear();
+                    if let Some(obs) = observer.as_deref_mut() {
+                        let attrs = decode_kept_attrs(&e)?;
+                        let refs: Vec<(&str, &str)> = attrs
+                            .iter()
+                            .map(|(k, v)| (k.as_str(), v.as_str()))
+                            .collect();
+                        obs.start_elem(&tag, &refs);
+                        forward_rt_body(reader, obs)?;
+                        obs.end_elem();
+                    } else {
+                        check_attrs(&e)?;
+                        reader
+                            .read_to_end_into(e.name(), &mut scratch.skip)
+                            .map_err(|err| ImportError::Xml(err.to_string()))?;
+                        scratch.skip.clear();
+                    }
                 } else {
                     let attrs = kept_attrs(&e, names, &mut scratch.attrs)?;
+                    if let Some(obs) = observer.as_deref_mut() {
+                        let refs: Vec<(&str, &str)> =
+                            attrs.iter().map(|(k, v)| (&**k, &**v)).collect();
+                        obs.start_elem(&tag, &refs);
+                    }
                     scratch.frames.push(Frame {
                         tag,
                         attrs,
@@ -560,22 +658,43 @@ fn parse_rt_body<R: BufRead>(
             Event::Empty(e) => {
                 let tag = names.intern(e.local_name().into_inner());
                 if scratch.frames.is_empty() && pruned_field(class, &tag) {
-                    check_attrs(&e)?;
+                    if let Some(obs) = observer.as_deref_mut() {
+                        let attrs = decode_kept_attrs(&e)?;
+                        let refs: Vec<(&str, &str)> = attrs
+                            .iter()
+                            .map(|(k, v)| (k.as_str(), v.as_str()))
+                            .collect();
+                        obs.empty_elem(&tag, &refs);
+                    } else {
+                        check_attrs(&e)?;
+                    }
                 } else {
                     let attrs = kept_attrs(&e, names, &mut scratch.attrs)?;
+                    if let Some(obs) = observer.as_deref_mut() {
+                        let refs: Vec<(&str, &str)> =
+                            attrs.iter().map(|(k, v)| (&**k, &**v)).collect();
+                        obs.empty_elem(&tag, &refs);
+                    }
                     scratch.children.push(leaf(tag, attrs));
                 }
             }
             Event::Text(t) => {
                 let s = t.unescape().map_err(|e| ImportError::Xml(e.to_string()))?;
+                if let Some(obs) = observer.as_deref_mut() {
+                    obs.text(&s);
+                }
+                let pushed = if observing { s.trim() } else { &s };
                 let slot = scratch
                     .frames
                     .last_mut()
                     .map_or(&mut root_text, |frame| &mut frame.text);
-                slot.push_str(&s);
+                slot.push_str(pushed);
             }
             Event::CData(t) => {
                 let s = String::from_utf8_lossy(t.as_ref());
+                if let Some(obs) = observer.as_deref_mut() {
+                    obs.text(&s);
+                }
                 let slot = scratch
                     .frames
                     .last_mut()
@@ -587,6 +706,9 @@ fn parse_rt_body<R: BufRead>(
                     // This is the closing `</rt>` for the record itself.
                     break;
                 };
+                if let Some(obs) = observer.as_deref_mut() {
+                    obs.end_elem();
+                }
                 let children: Box<[Node]> = scratch.children.drain(frame.child_start..).collect();
                 scratch.children.push(Node {
                     tag: frame.tag,
@@ -613,6 +735,80 @@ fn parse_rt_body<R: BufRead>(
         root_text.into_boxed_str(),
         children,
     ))
+}
+
+fn forward_rt_body<'obs, R: BufRead>(
+    reader: &mut Reader<R>,
+    observer: &mut (dyn FwdataRtObserver + 'obs),
+) -> Result<(), ImportError> {
+    let mut buf = Vec::new();
+    let mut depth = 0usize;
+    loop {
+        let event = reader
+            .read_event_into(&mut buf)
+            .map_err(|e| ImportError::Xml(e.to_string()))?;
+        match event {
+            Event::Start(e) => {
+                let tag = String::from_utf8_lossy(e.local_name().into_inner()).into_owned();
+                let attrs = decode_kept_attrs(&e)?;
+                let refs: Vec<(&str, &str)> = attrs
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), v.as_str()))
+                    .collect();
+                observer.start_elem(&tag, &refs);
+                depth += 1;
+            }
+            Event::Empty(e) => {
+                let tag = String::from_utf8_lossy(e.local_name().into_inner()).into_owned();
+                let attrs = decode_kept_attrs(&e)?;
+                let refs: Vec<(&str, &str)> = attrs
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), v.as_str()))
+                    .collect();
+                observer.empty_elem(&tag, &refs);
+            }
+            Event::Text(t) => {
+                let s = t.unescape().map_err(|e| ImportError::Xml(e.to_string()))?;
+                observer.text(&s);
+            }
+            Event::CData(t) => {
+                let s = String::from_utf8_lossy(t.as_ref());
+                observer.text(&s);
+            }
+            Event::End(_) => {
+                if depth == 0 {
+                    return Ok(());
+                }
+                observer.end_elem();
+                depth -= 1;
+            }
+            Event::Eof => {
+                return Err(ImportError::Xml(
+                    "unexpected end of file inside <rt> element".to_string(),
+                ));
+            }
+            _ => {}
+        }
+        buf.clear();
+    }
+}
+
+fn decode_kept_attrs(e: &BytesStart<'_>) -> Result<Vec<(String, String)>, ImportError> {
+    let mut attrs = Vec::new();
+    for a in e.attributes() {
+        let a = a.map_err(|err| ImportError::Xml(err.to_string()))?;
+        let value = a
+            .unescape_value()
+            .map_err(|err| ImportError::Xml(err.to_string()))?;
+        let key = a.key.local_name().into_inner();
+        if KEPT_ATTRIBUTES.iter().any(|kept| kept.as_bytes() == key) {
+            attrs.push((
+                String::from_utf8_lossy(key).into_owned(),
+                value.into_owned(),
+            ));
+        }
+    }
+    Ok(attrs)
 }
 
 fn leaf(tag: Arc<str>, attrs: Box<[Attr]>) -> Node {

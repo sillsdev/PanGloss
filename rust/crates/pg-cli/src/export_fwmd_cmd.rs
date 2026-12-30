@@ -4,9 +4,40 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use pg_fwmd::{export_texts_from_path, ExportOptions, WordParser};
+use pg_fwmd::{
+    export_texts_from_builder, export_texts_from_path, ExportOptions, GraphBuilder, WordParser,
+};
+use pg_grammar::compile::CompileDetail;
 use pg_parse::{EngineConfig, ParseOptions};
 use pg_service::ops::export_fwmd::MorpherWordParser;
+
+struct FwmdObserver(GraphBuilder);
+
+impl pg_fwdata::FwdataRtObserver for FwmdObserver {
+    fn begin_rt(&mut self, class: &str, guid: Option<&str>, owner_guid: Option<&str>) -> bool {
+        self.0.begin_rt(class, guid, owner_guid)
+    }
+
+    fn start_elem(&mut self, tag: &str, attrs: &[(&str, &str)]) {
+        self.0.start_elem(tag, attrs);
+    }
+
+    fn empty_elem(&mut self, tag: &str, attrs: &[(&str, &str)]) {
+        self.0.empty_elem(tag, attrs);
+    }
+
+    fn text(&mut self, text: &str) {
+        self.0.text(text);
+    }
+
+    fn end_elem(&mut self) {
+        self.0.end_elem();
+    }
+
+    fn end_rt(&mut self) {
+        self.0.end_rt();
+    }
+}
 
 pub(crate) const SCHEMA: &str = "pangloss.export-fwmd";
 pub(crate) const SCHEMA_VERSION: u32 = 1;
@@ -93,11 +124,34 @@ pub(crate) fn run_export_fwmd(args: &[String]) -> ExitCode {
     };
 
     let exported = if parsed.parse_missing {
-        let project_str = parsed.project.to_string_lossy();
-        let (grammar, _warnings) = match crate::load_grammar(&project_str) {
-            Ok(loaded) => loaded,
-            Err(e) => return fail(parsed.json, crate::cli_error::GRAMMAR_LOAD_FAILED, &e),
+        let mut observer = FwmdObserver(GraphBuilder::new());
+        let (snapshot, report) =
+            match pg_fwdata::import_file_lean_observing(&parsed.project, &mut observer) {
+                Ok(loaded) => loaded,
+                Err(e) => {
+                    return fail(
+                        parsed.json,
+                        crate::cli_error::GRAMMAR_LOAD_FAILED,
+                        &e.to_string(),
+                    );
+                }
+            };
+        let load_opts = pg_load::LoadOptions {
+            detail: CompileDetail::GrammarOnly,
+            import: pg_load::ImportDetail::Lean,
+            ..Default::default()
         };
+        let loaded = match pg_load::compile_snapshot(&snapshot, report.warnings, &load_opts) {
+            Ok(loaded) => loaded,
+            Err(e) => {
+                return fail(
+                    parsed.json,
+                    crate::cli_error::GRAMMAR_LOAD_FAILED,
+                    &e.to_string(),
+                );
+            }
+        };
+        let grammar = loaded.grammar;
         let opts = ParseOptions::default().with_guess_root(grammar.guess_roots);
         let morpher = EngineConfig::cli().build(Arc::clone(&grammar));
         let parser = MorpherWordParser {
@@ -108,7 +162,12 @@ pub(crate) fn run_export_fwmd(args: &[String]) -> ExitCode {
             deadline: None,
             stop_reason: std::cell::Cell::new(None),
         };
-        export_texts_from_path(&parsed.project, &options, Some(&parser as &dyn WordParser))
+        export_texts_from_builder(
+            observer.0,
+            &options,
+            Some(snapshot.project.name),
+            Some(&parser as &dyn WordParser),
+        )
     } else {
         export_texts_from_path(&parsed.project, &options, None)
     };

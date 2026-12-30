@@ -377,13 +377,21 @@ fn record_name(record: &Record, ctx: &Ctx<'_>) -> Option<String> {
     None
 }
 
-fn best_alt(forms: &[pg_snapshot::WsForm], priority: &[String]) -> String {
+pub(crate) fn canonical_guid_or_lower(guid: &str) -> String {
+    pg_snapshot::canonical_guid(guid).unwrap_or_else(|| guid.to_ascii_lowercase())
+}
+
+pub(crate) fn best_alt_opt(forms: &[pg_snapshot::WsForm], priority: &[String]) -> Option<String> {
     for ws in priority {
         if let Some(f) = forms.iter().find(|f| &f.ws == ws) {
-            return f.form.clone();
+            return Some(f.form.clone());
         }
     }
-    forms.first().map(|f| f.form.clone()).unwrap_or_default()
+    forms.first().map(|f| f.form.clone())
+}
+
+fn best_alt(forms: &[pg_snapshot::WsForm], priority: &[String]) -> String {
+    best_alt_opt(forms, priority).unwrap_or_default()
 }
 
 /// Extract a whole `Snapshot` from a parsed object graph. `filename_stem` is the `.fwdata` file's stem, used as `project.name` since FieldWorks derives the project name from the file, never from the XML.

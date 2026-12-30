@@ -887,3 +887,147 @@ fn sanitizes_hyphenated_and_word_edge_affix_citation_forms_and_skips_blank_punct
         vec![vec!["hala"], vec!["mo"]]
     );
 }
+
+#[test]
+fn graph_builder_matches_reader_and_fwbackup_picks_last_duplicate_entry_by_index() {
+    use std::io::Write;
+
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<languageproject version="7000072">
+  <rt class="LangProject" guid="00000000-0000-0000-0000-000000000001">
+    <CurVernWss><Uni>qaa</Uni></CurVernWss>
+    <CurAnalysisWss><Uni>en</Uni></CurAnalysisWss>
+    <Texts><objsur guid="10000000-0000-0000-0000-000000000001" t="o" /></Texts>
+  </rt>
+  <rt class="Text" guid="10000000-0000-0000-0000-000000000001">
+    <Name><AUni ws="en">BuilderTest</AUni></Name>
+    <Contents><objsur guid="80000000-0000-0000-0000-000000000001" t="o" /></Contents>
+  </rt>
+  <rt class="StText" guid="80000000-0000-0000-0000-000000000001">
+    <Paragraphs><objsur guid="81000000-0000-0000-0000-000000000001" t="o" /></Paragraphs>
+  </rt>
+  <rt class="StTxtPara" guid="81000000-0000-0000-0000-000000000001">
+    <Contents><Str><Run ws="qaa">  kato  </Run></Str></Contents>
+    <Segments><objsur guid="82000000-0000-0000-0000-000000000001" t="o" /></Segments>
+  </rt>
+  <rt class="Segment" guid="82000000-0000-0000-0000-000000000001">
+    <BeginOffset val="2" />
+    <EndOffset val="6" />
+  </rt>
+</languageproject>
+"#;
+    let from_reader =
+        export_texts_from_reader(Cursor::new(xml.as_bytes()), &ExportOptions::default(), None)
+            .unwrap();
+
+    let mut builder = crate::GraphBuilder::new();
+    let mut xml_reader = quick_xml::reader::Reader::from_str(xml);
+    xml_reader.config_mut().trim_text(false);
+    let mut buf = Vec::new();
+    let mut in_rt = false;
+    let mut skip = Vec::new();
+    loop {
+        match xml_reader.read_event_into(&mut buf).unwrap() {
+            quick_xml::events::Event::Eof => break,
+            quick_xml::events::Event::Start(e) if e.local_name().as_ref() == b"rt" => {
+                let mut class = String::new();
+                let mut guid = None;
+                let mut owner = None;
+                for a in e.attributes().flatten() {
+                    let v = a.unescape_value().unwrap().into_owned();
+                    match a.key.as_ref() {
+                        b"class" => class = v,
+                        b"guid" => guid = Some(v),
+                        b"ownerguid" => owner = Some(v),
+                        _ => {}
+                    }
+                }
+                in_rt = builder.begin_rt(&class, guid.as_deref(), owner.as_deref());
+                if !in_rt {
+                    xml_reader.read_to_end_into(e.name(), &mut skip).unwrap();
+                    skip.clear();
+                }
+            }
+            quick_xml::events::Event::End(e) if e.local_name().as_ref() == b"rt" => {
+                if in_rt {
+                    builder.end_rt();
+                    in_rt = false;
+                }
+            }
+            quick_xml::events::Event::Start(e) if in_rt => {
+                let tag = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
+                let attrs: Vec<(String, String)> = e
+                    .attributes()
+                    .flatten()
+                    .map(|a| {
+                        (
+                            String::from_utf8_lossy(a.key.as_ref()).into_owned(),
+                            a.unescape_value().unwrap().into_owned(),
+                        )
+                    })
+                    .collect();
+                let refs: Vec<(&str, &str)> = attrs
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), v.as_str()))
+                    .collect();
+                builder.start_elem(&tag, &refs);
+            }
+            quick_xml::events::Event::Empty(e) if in_rt => {
+                let tag = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
+                let attrs: Vec<(String, String)> = e
+                    .attributes()
+                    .flatten()
+                    .map(|a| {
+                        (
+                            String::from_utf8_lossy(a.key.as_ref()).into_owned(),
+                            a.unescape_value().unwrap().into_owned(),
+                        )
+                    })
+                    .collect();
+                let refs: Vec<(&str, &str)> = attrs
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), v.as_str()))
+                    .collect();
+                builder.empty_elem(&tag, &refs);
+            }
+            quick_xml::events::Event::Text(t) if in_rt => {
+                builder.text(&t.unescape().unwrap());
+            }
+            quick_xml::events::Event::End(_) if in_rt => {
+                builder.end_elem();
+            }
+            _ => {}
+        }
+        buf.clear();
+    }
+    let from_builder =
+        crate::export_texts_from_builder(builder, &ExportOptions::default(), None, None).unwrap();
+    assert_eq!(from_builder, from_reader);
+
+    // Duplicate entry name in a crafted backup must reopen the scanned index, not by_name.
+    let dir = tempfile::tempdir().unwrap();
+    let zip_path = dir.path().join("dup.fwbackup");
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let first = r#"<languageproject><rt class="LangProject" guid="00000000-0000-0000-0000-000000000001"><Texts><objsur guid="10000000-0000-0000-0000-000000000001" t="o" /></Texts></rt><rt class="Text" guid="10000000-0000-0000-0000-000000000001"><Name><AUni ws="en">First</AUni></Name></rt></languageproject>"#;
+    let second = r#"<languageproject><rt class="LangProject" guid="00000000-0000-0000-0000-000000000001"><Texts><objsur guid="10000000-0000-0000-0000-000000000002" t="o" /></Texts></rt><rt class="Text" guid="10000000-0000-0000-0000-000000000002"><Name><AUni ws="en">Second</AUni></Name></rt></languageproject>"#;
+    let mut raw = std::io::Cursor::new(Vec::new());
+    {
+        let mut zip = zip::ZipWriter::new(&mut raw);
+        zip.start_file("same.fwdata", opts).unwrap();
+        zip.write_all(first.as_bytes()).unwrap();
+        zip.start_file("xame.fwdata", opts).unwrap();
+        zip.write_all(second.as_bytes()).unwrap();
+        zip.finish().unwrap();
+    }
+    let mut bytes = raw.into_inner();
+    for win in 0..bytes.len().saturating_sub(b"xame.fwdata".len()) {
+        if &bytes[win..win + b"xame.fwdata".len()] == b"xame.fwdata" {
+            bytes[win] = b's';
+        }
+    }
+    std::fs::write(&zip_path, bytes).unwrap();
+    let dup = crate::export_texts_from_path(&zip_path, &ExportOptions::default(), None).unwrap();
+    assert_eq!(dup.texts.len(), 1);
+    assert_eq!(dup.texts[0].title, "Second");
+}

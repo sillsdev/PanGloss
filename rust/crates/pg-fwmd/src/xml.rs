@@ -281,7 +281,7 @@ fn parse_fwbackup(path: &Path) -> Result<(Graph, Option<String>), ExportError> {
     let file = File::open(path).map_err(ExportError::Io)?;
     let mut archive = zip::ZipArchive::new(file)
         .map_err(|e| ExportError::Backup(format!("{}: {e}", path.display())))?;
-    let mut fwdata_name: Option<String> = None;
+    let mut fwdata_entry: Option<(usize, String)> = None;
     for i in 0..archive.len() {
         let entry = archive
             .by_index(i)
@@ -289,10 +289,10 @@ fn parse_fwbackup(path: &Path) -> Result<(Graph, Option<String>), ExportError> {
         let raw_name = entry.name().to_string();
         let normalized = raw_name.replace('\\', "/");
         if !normalized.contains('/') && normalized.to_ascii_lowercase().ends_with(".fwdata") {
-            fwdata_name = Some(raw_name);
+            fwdata_entry = Some((i, raw_name));
         }
     }
-    let fwdata_name = fwdata_name.ok_or_else(|| {
+    let (fwdata_index, fwdata_name) = fwdata_entry.ok_or_else(|| {
         ExportError::Backup(format!("{}: no top-level .fwdata entry", path.display()))
     })?;
     let project_name = Path::new(&fwdata_name)
@@ -300,7 +300,7 @@ fn parse_fwbackup(path: &Path) -> Result<(Graph, Option<String>), ExportError> {
         .and_then(|s| s.to_str())
         .map(str::to_string);
     let entry = archive
-        .by_name(&fwdata_name)
+        .by_index(fwdata_index)
         .map_err(|e| ExportError::Backup(e.to_string()))?;
     if entry.size() > MAX_FWDATA_BYTES {
         return Err(ExportError::Backup(format!(
@@ -315,7 +315,126 @@ fn allowed_class(name: &str) -> Option<&'static str> {
     ALLOWED_CLASSES.iter().copied().find(|&c| c == name)
 }
 
-type RtHeader = (Option<&'static str>, Option<String>, Option<String>);
+/// Incrementally builds a `pg-fwmd` record graph from streaming `<rt>` events so callers can avoid a second `.fwdata` parse.
+#[derive(Debug, Default)]
+pub struct GraphBuilder {
+    graph: Graph,
+    seen_guids: HashSet<String>,
+    saw_any_rt: bool,
+    current: Option<(&'static str, String, Option<String>, Vec<Node>)>,
+}
+
+impl GraphBuilder {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Starts an `<rt>` record and returns `true` when its body events should be forwarded.
+    pub fn begin_rt(&mut self, class: &str, guid: Option<&str>, owner_guid: Option<&str>) -> bool {
+        self.saw_any_rt = true;
+        self.current = None;
+        let Some(class) = allowed_class(class) else {
+            return false;
+        };
+        let Some(guid) = guid.map(canonical_guid).filter(|g| is_safe_guid(g)) else {
+            return false;
+        };
+        if !self.seen_guids.insert(guid.clone()) {
+            return false;
+        }
+        let owner_guid = owner_guid.map(canonical_guid).filter(|g| is_safe_guid(g));
+        let root = Node {
+            tag: class.to_string(),
+            attrs: Vec::new(),
+            text: String::new(),
+            children: Vec::new(),
+        };
+        self.current = Some((class, guid, owner_guid, vec![root]));
+        true
+    }
+
+    pub fn start_elem(&mut self, tag: &str, attrs: &[(&str, &str)]) {
+        let Some((_, _, _, stack)) = self.current.as_mut() else {
+            return;
+        };
+        stack.push(node_from_parts(tag, attrs));
+    }
+
+    pub fn empty_elem(&mut self, tag: &str, attrs: &[(&str, &str)]) {
+        let Some((_, _, _, stack)) = self.current.as_mut() else {
+            return;
+        };
+        if let Some(parent) = stack.last_mut() {
+            parent.children.push(node_from_parts(tag, attrs));
+        }
+    }
+
+    pub fn text(&mut self, text: &str) {
+        let Some((_, _, _, stack)) = self.current.as_mut() else {
+            return;
+        };
+        if let Some(top) = stack.last_mut() {
+            top.text.push_str(text);
+        }
+    }
+
+    pub fn end_elem(&mut self) {
+        let Some((_, _, _, stack)) = self.current.as_mut() else {
+            return;
+        };
+        if stack.len() > 1 {
+            let finished = stack.pop().expect("child node present");
+            if let Some(parent) = stack.last_mut() {
+                parent.children.push(finished);
+            }
+        }
+    }
+
+    pub fn end_rt(&mut self) {
+        let Some((class, guid, owner_guid, stack)) = self.current.take() else {
+            return;
+        };
+        if let Some(node) = stack.into_iter().next() {
+            let idx = self.graph.records.len();
+            self.graph.index.insert(guid.clone(), idx);
+            self.graph.records.push(Record {
+                class,
+                guid,
+                owner_guid,
+                node,
+            });
+        }
+    }
+
+    pub(crate) fn into_graph(self) -> Result<Graph, ExportError> {
+        if !self.saw_any_rt {
+            return Err(ExportError::NotFwdata);
+        }
+        if self.current.is_some() {
+            return Err(ExportError::Xml(
+                "unexpected end of file inside <rt> element".to_string(),
+            ));
+        }
+        Ok(self.graph)
+    }
+}
+
+fn node_from_parts(tag: &str, attrs: &[(&str, &str)]) -> Node {
+    let mut kept = Vec::new();
+    for &(k, v) in attrs {
+        if matches!(k, "val" | "guid" | "ws") {
+            kept.push((k.to_string(), v.to_string()));
+        }
+    }
+    Node {
+        tag: tag.to_string(),
+        attrs: kept,
+        text: String::new(),
+        children: Vec::new(),
+    }
+}
+
+type RtHeader = (Option<String>, Option<String>, Option<String>);
 
 fn rt_header(e: &BytesStart<'_>) -> Result<RtHeader, ExportError> {
     let (mut class, mut guid, mut owner) = (None, None, None);
@@ -326,23 +445,17 @@ fn rt_header(e: &BytesStart<'_>) -> Result<RtHeader, ExportError> {
             let v = attr
                 .unescape_value()
                 .map_err(|err| ExportError::Xml(err.to_string()))?;
-            class = allowed_class(&v);
+            class = Some(v.into_owned());
         } else if guid.is_none() && key == b"guid" {
             let v = attr
                 .unescape_value()
                 .map_err(|err| ExportError::Xml(err.to_string()))?;
-            let canon = canonical_guid(&v);
-            if is_safe_guid(&canon) {
-                guid = Some(canon);
-            }
+            guid = Some(v.into_owned());
         } else if owner.is_none() && key == b"ownerguid" {
             let v = attr
                 .unescape_value()
                 .map_err(|err| ExportError::Xml(err.to_string()))?;
-            let canon = canonical_guid(&v);
-            if is_safe_guid(&canon) {
-                owner = Some(canon);
-            }
+            owner = Some(v.into_owned());
         }
     }
     Ok((class, guid, owner))
@@ -355,9 +468,7 @@ pub(crate) fn parse_reader<R: BufRead>(reader: R) -> Result<Graph, ExportError> 
 
     let mut buf = Vec::new();
     let mut skip = Vec::new();
-    let mut graph = Graph::default();
-    let mut seen_guids = HashSet::new();
-    let mut saw_any_rt = false;
+    let mut builder = GraphBuilder::new();
 
     loop {
         let event = reader
@@ -372,20 +483,13 @@ pub(crate) fn parse_reader<R: BufRead>(reader: R) -> Result<Graph, ExportError> 
                 continue;
             }
         };
-        saw_any_rt = true;
         let (class, guid, owner_guid) = rt_header(&e)?;
-        let (Some(class), Some(guid)) = (class, guid) else {
-            if !empty {
-                reader
-                    .read_to_end_into(e.name(), &mut skip)
-                    .map_err(|err| ExportError::Xml(err.to_string()))?;
-                skip.clear();
-            }
-            buf.clear();
-            continue;
-        };
-        if !seen_guids.insert(guid.clone()) {
-            // Preserve the first retained record for a duplicate guid.
+        let want = builder.begin_rt(
+            class.as_deref().unwrap_or(""),
+            guid.as_deref(),
+            owner_guid.as_deref(),
+        );
+        if !want {
             if !empty {
                 reader
                     .read_to_end_into(e.name(), &mut skip)
@@ -395,41 +499,22 @@ pub(crate) fn parse_reader<R: BufRead>(reader: R) -> Result<Graph, ExportError> 
             buf.clear();
             continue;
         }
-        let node = if empty {
-            Node {
-                tag: class.to_string(),
-                attrs: Vec::new(),
-                text: String::new(),
-                children: Vec::new(),
-            }
-        } else {
-            parse_rt_body(&mut reader, class)?
-        };
-        let idx = graph.records.len();
-        graph.index.insert(guid.clone(), idx);
-        graph.records.push(Record {
-            class,
-            guid,
-            owner_guid,
-            node,
-        });
+        if !empty {
+            parse_rt_body(&mut reader, &mut builder)?;
+        }
+        builder.end_rt();
         buf.clear();
     }
 
-    if !saw_any_rt {
-        return Err(ExportError::NotFwdata);
-    }
-    Ok(graph)
+    builder.into_graph()
 }
 
-fn parse_rt_body<R: BufRead>(reader: &mut Reader<R>, class: &str) -> Result<Node, ExportError> {
+fn parse_rt_body<R: BufRead>(
+    reader: &mut Reader<R>,
+    builder: &mut GraphBuilder,
+) -> Result<(), ExportError> {
     let mut buf = Vec::new();
-    let mut stack: Vec<Node> = vec![Node {
-        tag: class.to_string(),
-        attrs: Vec::new(),
-        text: String::new(),
-        children: Vec::new(),
-    }];
+    let mut depth = 0usize;
 
     loop {
         let event = reader
@@ -437,35 +522,36 @@ fn parse_rt_body<R: BufRead>(reader: &mut Reader<R>, class: &str) -> Result<Node
             .map_err(|e| ExportError::Xml(e.to_string()))?;
         match event {
             Event::Start(e) => {
-                let node = build_node(&e)?;
-                stack.push(node);
+                let (tag, attrs) = decode_elem(&e)?;
+                let refs: Vec<(&str, &str)> = attrs
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), v.as_str()))
+                    .collect();
+                builder.start_elem(&tag, &refs);
+                depth += 1;
             }
             Event::Empty(e) => {
-                let node = build_node(&e)?;
-                if let Some(parent) = stack.last_mut() {
-                    parent.children.push(node);
-                }
+                let (tag, attrs) = decode_elem(&e)?;
+                let refs: Vec<(&str, &str)> = attrs
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), v.as_str()))
+                    .collect();
+                builder.empty_elem(&tag, &refs);
             }
             Event::Text(t) => {
                 let text = t.unescape().map_err(|e| ExportError::Xml(e.to_string()))?;
-                if let Some(top) = stack.last_mut() {
-                    top.text.push_str(&text);
-                }
+                builder.text(&text);
             }
             Event::CData(t) => {
                 let text = String::from_utf8_lossy(t.as_ref());
-                if let Some(top) = stack.last_mut() {
-                    top.text.push_str(&text);
-                }
+                builder.text(&text);
             }
             Event::End(_) => {
-                if stack.len() == 1 {
-                    return Ok(stack.pop().expect("root node present"));
+                if depth == 0 {
+                    return Ok(());
                 }
-                let finished = stack.pop().expect("child node present");
-                if let Some(parent) = stack.last_mut() {
-                    parent.children.push(finished);
-                }
+                builder.end_elem();
+                depth -= 1;
             }
             Event::Eof => {
                 return Err(ExportError::Xml(
@@ -478,7 +564,7 @@ fn parse_rt_body<R: BufRead>(reader: &mut Reader<R>, class: &str) -> Result<Node
     }
 }
 
-fn build_node(e: &BytesStart<'_>) -> Result<Node, ExportError> {
+fn decode_elem(e: &BytesStart<'_>) -> Result<(String, Vec<(String, String)>), ExportError> {
     let tag = String::from_utf8_lossy(e.local_name().into_inner()).into_owned();
     let mut attrs = Vec::new();
     for attr in e.attributes() {
@@ -492,10 +578,5 @@ fn build_node(e: &BytesStart<'_>) -> Result<Node, ExportError> {
             attrs.push((key, value));
         }
     }
-    Ok(Node {
-        tag,
-        attrs,
-        text: String::new(),
-        children: Vec::new(),
-    })
+    Ok((tag, attrs))
 }
