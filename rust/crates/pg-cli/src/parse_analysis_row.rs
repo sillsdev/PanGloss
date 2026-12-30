@@ -80,6 +80,7 @@ pub(crate) struct RowReports<'a> {
     pub(crate) rules: Option<&'a batch_rules::RuleReport<'a>>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn projected_analyses(
     word: &str,
     outcome: &pg_parse::ParseOutcome,
@@ -88,6 +89,7 @@ fn projected_analyses(
     query: bool,
     facts: Option<&batch_facts::AnalysisFacts<'_>>,
     morph_occurrences: bool,
+    check_occurrences: bool,
 ) -> (Vec<ReadingOut>, Vec<String>) {
     if outcome.invalid_shape {
         return (Vec::new(), Vec::new());
@@ -111,9 +113,9 @@ fn projected_analyses(
                 )
             })
         });
-        let occurrences = if morph_occurrences {
+        let occurrences = if morph_occurrences || check_occurrences {
             match project_parse_analysis_occurrences(analysis, grammar) {
-                Ok(occurrences) => Some(occurrences),
+                Ok(occurrences) => morph_occurrences.then_some(occurrences),
                 Err(error) => {
                     unavailable.push(error.to_string());
                     continue;
@@ -222,6 +224,7 @@ pub(crate) fn write_parse_analysis_row_spans<W: Write>(
         query.is_some(),
         facts,
         morph_occurrences,
+        translation.is_some(),
     );
     let query =
         query.map(|fields| batch_query::row_fields(fields, outcome, &analyses, &unavailable));
@@ -230,10 +233,12 @@ pub(crate) fn write_parse_analysis_row_spans<W: Write>(
             grammar,
             word,
             outcome,
-            t.gloss_language,
-            t.mode,
-            t.name,
-            t.include_wfi_glosses,
+            pg_service::translation::BatchTranslateOptions {
+                gloss_language: t.gloss_language,
+                mode: t.mode,
+                name: t.name,
+                include_wfi_glosses: t.include_wfi_glosses,
+            },
         )
     });
     let row = ParseAnalysisBatchRow {

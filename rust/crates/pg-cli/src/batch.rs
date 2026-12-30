@@ -22,9 +22,9 @@ use crate::parse_analysis_row::{
 use crate::{
     batch_facts, batch_limit, batch_query, batch_result_cache, batch_rules, batch_screen,
     batch_stream, cli_args, diagnostic, diagnostics_out, engine, engine_config, grammar_health,
-    load_diagnostic_grammar, load_grammar_capturing_with_wfi_glosses, parse_capture_cap,
-    parse_word_mem_cap, parse_work_cap, retire, stats_cmd, stats_manifest, LoadedGrammar,
-    LoadedStatsIdentity, StatsIdentityRequest, DEFAULT_WORK_CAP,
+    load_diagnostic_grammar, load_grammar_capturing_with, parse_capture_cap, parse_word_mem_cap,
+    parse_work_cap, retire, stats_cmd, stats_manifest, LoadedGrammar, LoadedStatsIdentity,
+    StatsIdentityRequest, DEFAULT_WORK_CAP,
 };
 
 #[derive(Clone, Default)]
@@ -551,7 +551,7 @@ fn run_batch_impl(
             StatsIdentityRequest::None
         };
         let mut digest = None;
-        let loaded = load_grammar_capturing_with_wfi_glosses(
+        let loaded = load_grammar_capturing_with(
             grammar_path,
             lexicon_path_arg.is_some(),
             stats_request,

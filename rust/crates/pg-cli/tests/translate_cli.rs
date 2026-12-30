@@ -538,4 +538,211 @@ fn batch_translate_flag_validation_and_wfi_glosses() {
     let first = &on_rows[0]["translation"]["readings"][0];
     assert_eq!(first["text"].as_str(), Some("batch human gloss"));
     assert_eq!(first["source"].as_str(), Some("word-gloss"));
+
+    // --without retains opted-in WfiGlosses when --include-wfi-glosses is passed.
+    let without_id = base_xml
+        .lines()
+        .find(|line| line.contains("class=\"LexEntry\"") && line.contains("guid="))
+        .and_then(|line| line.split("guid=\"").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .expect("fixture entry guid");
+    let (wo_out, wo_rows) = run_batch_analyses(
+        &fwdata,
+        &["klybeq"],
+        &[
+            "--without",
+            without_id,
+            "--translate",
+            "--include-wfi-glosses",
+        ],
+    );
+    assert!(
+        wo_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&wo_out.stderr)
+    );
+    let wo_first = &wo_rows[0]["translation"]["readings"][0];
+    assert_eq!(wo_first["text"].as_str(), Some("batch human gloss"));
+    assert_eq!(wo_first["source"].as_str(), Some("word-gloss"));
+}
+
+#[test]
+fn batch_translate_handles_partial_ir_name_valid_shape_screen_diagnostic_and_lexicon() {
+    let project = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../pg-fwdata/tests/data/word-translation.fwdata");
+    let dir = tempfile::tempdir().expect("scratch dir");
+
+    // 1. Valid-shape unparsed word ("gromek" uses only fixture segments) gets name fallback.
+    let (vs_out, vs_rows) = run_batch_analyses(&project, &["gromek"], &["--translate", "--name"]);
+    assert!(
+        vs_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&vs_out.stderr)
+    );
+    assert_eq!(vs_rows[0]["invalidShape"].as_bool(), Some(false));
+    assert_eq!(vs_rows[0]["translation"]["status"].as_str(), Some("ok"));
+    assert_eq!(
+        vs_rows[0]["translation"]["readings"][0]["text"].as_str(),
+        Some("gromek")
+    );
+    assert_eq!(
+        vs_rows[0]["translation"]["readings"][0]["source"].as_str(),
+        Some("name")
+    );
+
+    // 2. --work-cap partial never gets masked by --name.
+    let (cap_out, cap_rows) = run_batch_analyses(
+        &project,
+        &["klybeq"],
+        &["--translate", "--name", "--work-cap", "1"],
+    );
+    assert!(
+        cap_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cap_out.stderr)
+    );
+    assert_eq!(
+        cap_rows[0]["translation"]["status"].as_str(),
+        Some("partial")
+    );
+    assert!(cap_rows[0]["translation"]["readings"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    // 3. --translate=ir --name emits a name fallback in irReadings as well.
+    let (ir_out, ir_rows) =
+        run_batch_analyses(&project, &["gromek"], &["--translate=ir", "--name"]);
+    assert!(
+        ir_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ir_out.stderr)
+    );
+    let ir = &ir_rows[0]["translation"];
+    assert_eq!(ir["irReadings"][0]["source"].as_str(), Some("name"));
+    assert!(ir["irReadings"][0].get("meaningNode").is_some());
+
+    // 4. --screen-first skip omits translation on screened rows even with --name.
+    let (scr_out, scr_rows) = run_batch_analyses(
+        &project,
+        &["gromek"],
+        &["--translate", "--name", "--screen-first", "skip"],
+    );
+    assert!(
+        scr_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&scr_out.stderr)
+    );
+    assert_eq!(scr_rows[0]["screened"].as_bool(), Some(true));
+    assert!(scr_rows[0].get("translation").is_none());
+
+    // 5. Diagnostic run (--trace-rejections) refuses --translate.
+    let words_path = dir.path().join("words.txt");
+    let out_path = dir.path().join("out.tsv");
+    let analyses_path = dir.path().join("analyses.jsonl");
+    let diag_path = dir.path().join("diag.jsonl");
+    std::fs::write(&words_path, "klybeq\n").expect("writes words");
+    let diag_out = Command::new(env!("CARGO_BIN_EXE_pangloss"))
+        .arg("batch")
+        .arg(&project)
+        .arg(&words_path)
+        .arg("--out")
+        .arg(&out_path)
+        .arg("--analyses")
+        .arg(&analyses_path)
+        .arg("--trace-rejections")
+        .arg(&diag_path)
+        .arg("--translate")
+        .output()
+        .expect("runs");
+    assert!(!diag_out.status.success());
+    assert!(String::from_utf8_lossy(&diag_out.stderr).contains("--translate"));
+
+    // 6. --lexicon forwards glossLanguage so English supplied-root glosses appear and non-English do not.
+    let loaded = pg_load::load(
+        pg_load::Source::Path(&project),
+        &pg_load::LoadOptions::default(),
+    )
+    .expect("loads fixture");
+    let semantic_hash = loaded
+        .snapshot
+        .as_ref()
+        .expect("fwdata snapshot")
+        .grammar_hash();
+    let session = pg_service::Session::open(
+        loaded.grammar,
+        pg_service::GrammarSource {
+            semantic_hash,
+            writing_system_digest: None,
+        },
+        pg_parse::EngineConfig::cli(),
+        pg_service::LoadReport::default(),
+    );
+    let lex = session.lexicon().expect("lexicon");
+    let signatures = lex
+        .catalog()
+        .signatures()
+        .iter()
+        .map(|s| s.id.clone())
+        .collect();
+    lex.add(pg_lexicon::AddRequest {
+        stem: "gromek".into(),
+        gloss: String::new(),
+        signatures,
+        expected_revision: None,
+    })
+    .expect("adds stem");
+    let mut en_doc = lex.export_document();
+    en_doc.gloss_language = Some("en".into());
+    en_doc.entries[0].gloss = "pebble".into();
+    let en_path = dir.path().join("lex-en.json");
+    std::fs::write(&en_path, serde_json::to_string(&en_doc).unwrap()).expect("writes en lexicon");
+
+    let mut fr_doc = en_doc;
+    fr_doc.gloss_language = Some("fr".into());
+    let fr_path = dir.path().join("lex-fr.json");
+    std::fs::write(&fr_path, serde_json::to_string(&fr_doc).unwrap()).expect("writes fr lexicon");
+
+    let (en_out, en_rows) = run_batch_analyses(
+        &project,
+        &["gromekeq"],
+        &["--translate", "--lexicon", en_path.to_str().unwrap()],
+    );
+    assert!(
+        en_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&en_out.stderr)
+    );
+    assert!(
+        en_rows[0]["translation"]["readings"]
+            .to_string()
+            .contains("pebble-A.SG"),
+        "expected supplied English gloss in {}",
+        en_rows[0]["translation"]
+    );
+
+    let (fr_out, fr_rows) = run_batch_analyses(
+        &project,
+        &["gromekeq"],
+        &["--translate", "--lexicon", fr_path.to_str().unwrap()],
+    );
+    assert!(
+        fr_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fr_out.stderr)
+    );
+    assert!(
+        fr_rows[0]["translation"]["readings"]
+            .to_string()
+            .contains("?-A.SG"),
+        "expected unknown root gloss for non-English lexicon: {}",
+        fr_rows[0]["translation"]
+    );
+    assert!(
+        !fr_rows[0]["translation"]["readings"]
+            .to_string()
+            .contains("pebble"),
+        "non-English supplied gloss must not appear: {}",
+        fr_rows[0]["translation"]
+    );
 }

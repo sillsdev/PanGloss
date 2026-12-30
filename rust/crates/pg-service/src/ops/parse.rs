@@ -795,29 +795,19 @@ fn translation_of(
     parts: &ParseParts,
     request: &ParseRequest,
 ) -> TranslationAnswer {
-    let mode = request.translation;
-    let answer = match session.grammars[slot_idx].translator() {
-        Err(why) => TranslationAnswer::unavailable(why),
-        Ok(translator) => {
-            let stopped = !matches!(parts.status, ParseStatus::Ok | ParseStatus::Skipped);
-            let grammar = session.grammar_of(slot_idx);
-            let translation = translator.translate(
-                grammar,
-                word,
-                &parts.structured,
-                view.gloss_language.as_deref(),
-                mode,
-                request.include_wfi_glosses,
-            );
-            TranslationAnswer::of(translation, stopped, mode, grammar)
-        }
-    };
-    crate::translation::apply_name_fallback(
-        answer,
+    let translator = session.grammars[slot_idx].translator();
+    crate::translation::answer_for(
+        translator.map_err(|why| why.reason()),
+        session.grammar_of(slot_idx),
         word,
-        request.name,
-        parts.structured.is_empty(),
-        mode,
+        &parts.structured,
+        parts.status,
+        crate::translation::BatchTranslateOptions {
+            gloss_language: view.gloss_language.as_deref(),
+            mode: request.translation,
+            name: request.name,
+            include_wfi_glosses: request.include_wfi_glosses,
+        },
     )
 }
 

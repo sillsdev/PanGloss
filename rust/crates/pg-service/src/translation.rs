@@ -299,11 +299,6 @@ pub struct TranslationAnswer {
 }
 
 impl TranslationAnswer {
-    #[cfg(feature = "translate")]
-    pub(crate) fn unavailable(why: Unavailable) -> Self {
-        Self::unavailable_reason(why.reason())
-    }
-
     pub(crate) fn unavailable_reason(reason: &str) -> Self {
         Self {
             status: TranslationStatus::Unavailable,
@@ -380,6 +375,52 @@ pub(crate) fn apply_name_fallback(
     answer
 }
 
+/// Options controlling one word translation call through [`BatchTranslator::translate`].
+#[cfg(feature = "translate")]
+#[derive(Debug, Clone, Copy)]
+pub struct BatchTranslateOptions<'a> {
+    pub gloss_language: Option<&'a str>,
+    pub mode: TranslationMode,
+    pub name: bool,
+    pub include_wfi_glosses: bool,
+}
+
+#[cfg(feature = "translate")]
+pub(crate) fn answer_for(
+    translator: Result<&Translator, &str>,
+    grammar: &Grammar,
+    word: &str,
+    structured: &[WordAnalysis],
+    status: crate::ops::parse::ParseStatus,
+    options: BatchTranslateOptions<'_>,
+) -> TranslationAnswer {
+    let answer = match translator {
+        Err(reason) => TranslationAnswer::unavailable_reason(reason),
+        Ok(translator) => {
+            let stopped = !matches!(
+                status,
+                crate::ops::parse::ParseStatus::Ok | crate::ops::parse::ParseStatus::Skipped
+            );
+            let translation = translator.translate(
+                grammar,
+                word,
+                structured,
+                options.gloss_language,
+                options.mode,
+                options.include_wfi_glosses,
+            );
+            TranslationAnswer::of(translation, stopped, options.mode, grammar)
+        }
+    };
+    apply_name_fallback(
+        answer,
+        word,
+        options.name,
+        structured.is_empty(),
+        options.mode,
+    )
+}
+
 /// Reusable word translator for callers that parse many words against one grammar (e.g. `batch --analyses --translate`).
 #[cfg(feature = "translate")]
 pub struct BatchTranslator {
@@ -401,31 +442,16 @@ impl BatchTranslator {
         grammar: &Grammar,
         word: &str,
         outcome: &pg_parse::ParseOutcome,
-        gloss_language: Option<&str>,
-        mode: TranslationMode,
-        name: bool,
-        include_wfi_glosses: bool,
+        options: BatchTranslateOptions<'_>,
     ) -> TranslationAnswer {
-        let answer = match &self.translator {
-            Err(reason) => TranslationAnswer::unavailable_reason(reason),
-            Ok(translator) => {
-                let status = crate::ops::parse::ParseStatus::of(outcome);
-                let stopped = !matches!(
-                    status,
-                    crate::ops::parse::ParseStatus::Ok | crate::ops::parse::ParseStatus::Skipped
-                );
-                let translation = translator.translate(
-                    grammar,
-                    word,
-                    &outcome.structured,
-                    gloss_language,
-                    mode,
-                    include_wfi_glosses,
-                );
-                TranslationAnswer::of(translation, stopped, mode, grammar)
-            }
-        };
-        apply_name_fallback(answer, word, name, outcome.structured.is_empty(), mode)
+        answer_for(
+            self.translator.as_ref().map_err(String::as_str),
+            grammar,
+            word,
+            &outcome.structured,
+            crate::ops::parse::ParseStatus::of(outcome),
+            options,
+        )
     }
 }
 

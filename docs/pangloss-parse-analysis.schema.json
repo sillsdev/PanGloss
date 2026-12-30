@@ -135,6 +135,21 @@
         "type": "string",
         "pattern": "\\S"
       }
+    },
+    "translation": {
+      "description": "Present only with batch --translate[=explain|ir] (omitted on screened and notParsed rows); matches TranslationAnswer in docs/formats/pangloss-service.schema.json.",
+      "type": "object",
+      "required": ["status", "readings", "truncated"],
+      "properties": {
+        "status": { "enum": ["ok", "partial", "unavailable"] },
+        "reason": { "type": ["string", "null"] },
+        "irSchemaVersion": { "type": ["integer", "null"], "minimum": 0, "maximum": 65535 },
+        "translationRevision": { "type": ["string", "null"] },
+        "readings": { "type": "array" },
+        "irReadings": { "type": "array" },
+        "leftOut": { "type": "array" },
+        "truncated": { "type": "boolean" }
+      }
     }
   },
   "allOf": [
