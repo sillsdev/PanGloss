@@ -52,6 +52,27 @@ fn entry_bits(g: &Grammar, sets: &[(MprSet, u64)], le: LexEntryId) -> u64 {
     })
 }
 
+/// True when `0..=si` has at least one root matching `pos_reach` and every such root already satisfies `sets`.
+fn every_root_satisfies(g: &Grammar, si: usize, pos_reach: u64, sets: &[MprSet]) -> bool {
+    let mut saw_any = false;
+    for target in 0..=si {
+        for &le in &g.strata[target].entries {
+            let entry = &g.entries[le.0 as usize];
+            if !entry_matches_pos(g, entry, pos_reach) {
+                continue;
+            }
+            saw_any = true;
+            if !sets
+                .iter()
+                .any(|set| mpr_required_ok(&g.mpr_groups, set, &entry.mpr))
+            {
+                return false;
+            }
+        }
+    }
+    saw_any
+}
+
 impl RequiredRootGate {
     pub(super) fn build_within(
         g: &Grammar,
@@ -66,6 +87,10 @@ impl RequiredRootGate {
             let mut sets: Vec<(MprSet, u64)> = Vec::new();
             let mut rules = HashMap::new();
             for req in required_root_rules(g, facts, stratum) {
+                // Skip rules whose required sets already cover every reachable root: gating them only adds trie-scan work.
+                if every_root_satisfies(g, si, req.pos_reach, &req.sets) {
+                    continue;
+                }
                 let known = sets.len();
                 let mut bits = 0u64;
                 for set in req.sets {
@@ -265,6 +290,15 @@ mod tests {
 
     fn gated() -> Grammar {
         crate::integration::required_root_gate::gated_grammar()
+    }
+
+    #[test]
+    fn a_rule_satisfied_by_every_reachable_root_is_not_gated() {
+        let g = crate::integration::required_root_gate::all_roots_match_grammar();
+        let cache = pg_rules::cache::RuleCache::build(&g);
+        let index = RootAllomorphIndex::build(&g);
+        let built = RequiredRootGate::build_within(&g, cache.facts(), &index, MAX_BYTES);
+        assert!(built.strata.is_empty() && built.bytes() == 0);
     }
 
     #[test]

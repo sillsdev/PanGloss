@@ -198,6 +198,30 @@ pub(crate) fn many_sets_grammar() -> Grammar {
     })
 }
 
+/// The default grammar with every root already carrying `m0`, so gating `z0` can never refuse a root.
+pub(crate) fn all_roots_match_grammar() -> Grammar {
+    let base = xml(&Shape::default());
+    let doc = base
+        .replace(
+            r#"id="regular" partOfSpeech="v" >"#,
+            r#"id="regular" partOfSpeech="v" ruleFeatures="m0">"#,
+        )
+        .replace(
+            r#"id="other" partOfSpeech="v" >"#,
+            r#"id="other" partOfSpeech="v" ruleFeatures="m0">"#,
+        );
+    assert_ne!(doc, base, "xml transform did not match");
+    assert!(
+        doc.contains(r#"id="regular" partOfSpeech="v" ruleFeatures="m0">"#),
+        "regular entry was not updated"
+    );
+    assert!(
+        doc.contains(r#"id="other" partOfSpeech="v" ruleFeatures="m0">"#),
+        "other entry was not updated"
+    );
+    pg_grammar::load(&doc).unwrap_or_else(|e| panic!("fixture: {e}\n{doc}"))
+}
+
 fn config(gate: bool) -> EngineConfig {
     EngineConfig::cli().with_switches(EngineSwitches {
         required_root_gate: gate,
@@ -825,7 +849,7 @@ impl Recorder for Explains {
     }
 }
 
-/// A trace and a recorder that explains failures see every affix tried.
+/// A trace and any recorder turn the check off so diagnostic traces observe lookup failures.
 #[test]
 fn a_trace_and_an_explaining_recorder_turn_the_check_off() {
     let (on, off) = pair(load(&Shape::default()));
@@ -844,8 +868,7 @@ fn a_trace_and_an_explaining_recorder_turn_the_check_off() {
             .work_steps
     };
     assert_eq!(recorded(&on, true), recorded(&off, true));
-    assert_eq!(recorded(&on, false), on.parse_word("takumi").work_steps);
-    assert!(recorded(&on, false) < recorded(&off, false));
+    assert_eq!(recorded(&on, false), recorded(&off, false));
 }
 
 /// Compound rules that give the feature or change their head, and realizational rules that give it, turn the check off for that feature.
@@ -917,9 +940,9 @@ fn trace_nodes(sink: &TreeTraceSink) -> usize {
     walk(sink, sink.root().expect("a traced parse has a root"))
 }
 
-/// Guessed roots are in no table, and a partial reading needs no root for a missing affix.
+/// Guessed roots are in no table; partials keep the gate active like `gate_heads` so work steps match.
 #[test]
-fn a_parse_that_guesses_or_asks_for_partials_costs_what_it_does_unchecked() {
+fn a_parse_that_guesses_disables_gate_and_partials_match_plain() {
     let xml = xml(&Shape::default()).replace(
         "<LexicalEntries>",
         &format!(
@@ -942,12 +965,15 @@ fn a_parse_that_guesses_or_asks_for_partials_costs_what_it_does_unchecked() {
         off.parse_word("takumi").work_steps,
     );
     assert!(checked < unchecked, "{checked} on, {unchecked} off");
-    for opts in [guess, partials] {
-        let (on, off) = (
-            on.parse_word_opts("takumi", &opts),
-            off.parse_word_opts("takumi", &opts),
-        );
-        assert_eq!(readings(&on), readings(&off));
-        assert_eq!(on.work_steps, off.work_steps);
-    }
+    let (guess_on, guess_off) = (
+        on.parse_word_opts("takumi", &guess),
+        off.parse_word_opts("takumi", &guess),
+    );
+    assert_eq!(readings(&guess_on), readings(&guess_off));
+    assert_eq!(guess_on.work_steps, guess_off.work_steps);
+    let part_on = on.parse_word_opts("takumi", &partials);
+    let part_off = off.parse_word_opts("takumi", &partials);
+    assert_eq!(readings(&part_on), readings(&part_off));
+    assert_eq!(part_on.work_steps, checked);
+    assert_eq!(part_off.work_steps, unchecked);
 }

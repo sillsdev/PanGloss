@@ -402,7 +402,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         dispatch: Option<&DispatchShape<'_>>,
     ) -> Vec<Word> {
         // Checked before the budget tick: a rejected-by-gate rule was never attempted.
-        if !self.rule_admitted(RuleRef::MRule(id)) || self.lacks_required_root(id, w) {
+        if !self.rule_admitted(RuleRef::MRule(id)) {
             return Vec::new();
         }
         if self.over_budget() {
@@ -472,6 +472,10 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             }
             _ => Attempt::Full,
         };
+        // Checked after cheap rule/edge guards and before the budget tick: never scan the root trie for a rule that cannot apply.
+        if !matches!(attempt, Attempt::NotAdmitted) && self.lacks_required_root(id, w) {
+            return Vec::new();
+        }
         if !self.tick() {
             self.cut(w);
             return Vec::new();
