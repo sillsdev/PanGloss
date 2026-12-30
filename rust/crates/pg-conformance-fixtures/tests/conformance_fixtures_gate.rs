@@ -16,7 +16,7 @@ use pg_parse::Morpher;
 /// A reference-defect row PanGloss does not yet answer as intended (ADR 0011): the `case word` key, the exact wrong answer it gives today (the gate's rendering of its analyses), and the issue that fixes it.
 type PendingRow = (&'static str, &'static str, &'static str);
 
-/// Known gaps. The gate tolerates a listed row's mismatch only while PanGloss gives exactly the pinned wrong answer, so a regression to a different wrong answer fails, and an entry fails once PanGloss answers the row. The fixing PR removes its entry and, because PanGloss then differs from `words.yaml`, adds the fixture to `known-conformance-divergences.txt`.
+/// Known gaps. The gate tolerates a listed row's mismatch only while PanGloss gives exactly the pinned wrong answer, so a regression to a different wrong answer fails, and an entry fails once PanGloss answers the row. The fixing PR removes its entry; `run-conformance.sh` reads `conformance/status.yaml` directly so no separate divergence line is added.
 // Each row waits for the PanGloss issue in its last field and leaves with it.
 const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[
     (
@@ -587,34 +587,55 @@ fn every_reference_defect_row_has_a_divergence_record_and_no_closed_row_keeps_on
     assert!(violations.is_empty(), "{violations:#?}");
 }
 
-/// The C# driver grades the adapter on `words.yaml` and cannot read `intended`, so every non-pending reference-defect row's case (PanGloss differs from words.yaml there) must be a fixture ID in `known-conformance-divergences.txt`; a pending row's fix adds it.
+/// `run-conformance.sh` reads `conformance/status.yaml` and `words.yaml` `expect_crash: true`, so `known-conformance-divergences.txt` must not duplicate `status.yaml`, list `staging:`, or carry bare entries.
 #[test]
-fn every_answered_reference_defect_case_is_a_known_conformance_divergence() {
+fn known_conformance_divergences_does_not_duplicate_status_yaml() {
     let path = known_divergences_path().with_file_name("known-conformance-divergences.txt");
     let text =
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: read: {e}", path.display()));
-    let ids: std::collections::BTreeSet<&str> = text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .filter_map(|l| l.split_whitespace().next())
-        .collect();
-    let missing: std::collections::BTreeSet<String> = suite_reference_defect_rows()
-        .unwrap_or_else(|e| panic!("suite status.yaml: {e}"))
-        .into_iter()
-        .filter(|r| !r.wont_fix)
-        .filter(|r| {
-            !PENDING_REFERENCE_DEFECT_ROWS
-                .iter()
-                .any(|(key, _, _)| *key == r.key())
-        })
-        .filter(|r| !ids.contains(r.case.as_str()))
-        .map(|r| r.case)
-        .collect();
+    let status_keys: std::collections::BTreeSet<(String, Option<String>)> =
+        suite_reference_defect_rows()
+            .unwrap_or_else(|e| panic!("suite status.yaml: {e}"))
+            .into_iter()
+            .map(|r| (r.case, r.variant))
+            .collect();
+    let mut violations = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with("staging:") {
+            violations.push(format!(
+                "{line}: staging fixture does not belong in known-conformance-divergences.txt"
+            ));
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let case = parts.next().unwrap_or("");
+        let rest: Vec<&str> = parts.collect();
+        let variant = if rest.len() >= 2 && rest[0] == "[variant" {
+            rest[1].strip_suffix(']').map(str::to_string)
+        } else {
+            None
+        };
+        if status_keys.contains(&(case.to_string(), variant.clone())) {
+            violations.push(format!(
+                "{line}: duplicated in conformance/status.yaml; remove from {}",
+                path.display()
+            ));
+        }
+        if rest.is_empty() || (variant.is_some() && rest.len() == 2) {
+            violations.push(format!(
+                "{line}: bare expect_crash/inert entry should come from words.yaml expect_crash: true, not {}",
+                path.display()
+            ));
+        }
+    }
     assert!(
-        missing.is_empty(),
-        "reference-defect cases PanGloss answers as intended but the C# driver would fail on words.yaml; add them to {}: {missing:?}",
-        path.display()
+        violations.is_empty(),
+        "known-conformance-divergences.txt violations:\n{}",
+        violations.join("\n")
     );
 }
 

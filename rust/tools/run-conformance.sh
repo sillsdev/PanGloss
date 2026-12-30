@@ -18,10 +18,11 @@
 # still built. `--tree=stress` grades conformance/stress (the slow-by-design trees fpc runs with
 # --include-pathological in its own CI) instead of the whole suite; the nightly workflow uses both.
 #
-# Exit code: 0 = every attempted fixture passed OR every failure is a documented, known divergence
-# (see known-conformance-divergences.txt, next to this script); 1 = at least one UNEXPECTED
-# failure; 2 = a harness-level error (bad args, no fixtures found, malformed fixture metadata --
-# the driver's own exit code, passed straight through).
+# Exit code: 0 = every attempted fixture passed OR every failure is covered by conformance/status.yaml
+# reference-defect rows, fixture expect_crash: true metadata, or a local PanGloss-only exception in
+# known-conformance-divergences.txt; 1 = at least one UNEXPECTED failure; 2 = a harness-level error
+# (bad args, no fixtures found, malformed fixture metadata -- the driver's own exit code, passed
+# straight through).
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -117,42 +118,128 @@ if [ "$driver_exit" != "0" ] && [ "$driver_exit" != "1" ]; then
 fi
 
 known_file="$(dirname "${BASH_SOURCE[0]}")/known-conformance-divergences.txt"
-python3 - "$out" "$known_file" "$driver_exit" <<'PY'
+status_file="$conformance_dir/status.yaml"
+python3 - "$out" "$known_file" "$driver_exit" "$status_file" "$fixtures_dir" <<'PY'
+import json
+import os
 import re
 import sys
 
-out_path, known_path, driver_exit_str = sys.argv[1:4]
+out_path, known_path, driver_exit_str, status_path, fixtures_dir = sys.argv[1:6]
 driver_exit = int(driver_exit_str)
 
 ENTRY_RE = re.compile(r"^(\S+(?: \[variant [^\]]+\])?)(?:\s+(\S+))?$")
+RUN_ID_RE = re.compile(r"^(\S+)(?: \[variant ([^\]]+)\])?$")
 LINE_RE = re.compile(r"^\[(PASS|FAIL)\] (.+?) \(\d+ms\)(?: (.*))?$")
 MISMATCH_RE = re.compile(r"^(\d+)/(\d+) word\(s\) mismatched\b")
+EXPECT_CRASH_RE = re.compile(r"expect_crash:\s*true(?:\s+#.*)?")
 EXPECT_CRASH_REASON = "expected crash, engine produced output"
 
-known = {}
-with open(known_path, encoding="utf-8") as f:
-    for lineno, raw in enumerate(f, 1):
-        line = raw.strip()
-        if not line or line.startswith("#"):
+
+def unquote_yaml_scalar(val):
+    val = val.strip()
+    if len(val) >= 2 and val[0] == '"' and val[-1] == '"':
+        return json.loads(val)
+    if len(val) >= 2 and val[0] == "'" and val[-1] == "'":
+        return val[1:-1].replace("''", "'")
+    return val
+
+
+def load_status_reference_defect_counts(path):
+    """Returns {(case, variant_or_none): count} of reference-defect rows in status.yaml."""
+    if not os.path.isfile(path):
+        return {}
+    counts = {}
+    items = []
+    cur = None
+    in_exc = False
+    last_key = None
+    with open(path, encoding="utf-8") as f:
+        for raw in f:
+            line = raw.rstrip("\r\n")
+            if line.startswith("exceptions:"):
+                in_exc = True
+                continue
+            if in_exc and line and not line[0].isspace() and not line.startswith("#"):
+                break
+            if not in_exc or not line.strip() or line.lstrip().startswith("#"):
+                continue
+            m = re.match(r"^  - ([a-z_]+):\s*(.*)$", line)
+            if m:
+                if cur is not None:
+                    items.append(cur)
+                last_key = m.group(1)
+                cur = {last_key: unquote_yaml_scalar(m.group(2))}
+                continue
+            m = re.match(r"^    ([a-z_]+):\s*(.*)$", line)
+            if m and cur is not None:
+                last_key = m.group(1)
+                cur[last_key] = unquote_yaml_scalar(m.group(2))
+                continue
+            if cur is not None and last_key is not None and line.startswith("      "):
+                cur[last_key] = (cur[last_key] + " " + line.strip()).strip()
+    if cur is not None:
+        items.append(cur)
+    for item in items:
+        if item.get("kind") != "reference-defect":
             continue
-        m = ENTRY_RE.match(line)
-        if not m:
-            print(f"[run-conformance] error: malformed entry in {known_path}:{lineno}: {line!r}", file=sys.stderr)
-            sys.exit(2)
-        run_id, count_tok = m.group(1), m.group(2)
-        if run_id in known:
-            print(f"[run-conformance] error: duplicate entry in {known_path}:{lineno}: {run_id!r}", file=sys.stderr)
-            sys.exit(2)
-        if count_tok is None:
-            known[run_id] = None
-        elif re.fullmatch(r"[1-9][0-9]*", count_tok):
-            known[run_id] = int(count_tok)
-        else:
-            print(
-                f"[run-conformance] error: expected positive integer mismatch count in {known_path}:{lineno}: {line!r}",
-                file=sys.stderr,
-            )
-            sys.exit(2)
+        case = item.get("case")
+        if not case:
+            continue
+        variant = item.get("variant") or None
+        key = (case, variant)
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def fixture_declares_expect_crash(root, case):
+    """True when the fixture's words.yaml front matter declares expect_crash: true."""
+    words_path = os.path.join(root, case, "words.yaml")
+    if not os.path.isfile(words_path):
+        return False
+    with open(words_path, encoding="utf-8") as f:
+        for raw in f:
+            line = raw.rstrip("\r\n")
+            if line.startswith("words:"):
+                return False
+            if EXPECT_CRASH_RE.fullmatch(line):
+                return True
+    return False
+
+
+known = {}
+if os.path.isfile(known_path):
+    with open(known_path, encoding="utf-8") as f:
+        for lineno, raw in enumerate(f, 1):
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            m = ENTRY_RE.match(line)
+            if not m:
+                print(
+                    f"[run-conformance] error: malformed entry in {known_path}:{lineno}: {line!r}",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+            run_id, count_tok = m.group(1), m.group(2)
+            if run_id in known:
+                print(
+                    f"[run-conformance] error: duplicate entry in {known_path}:{lineno}: {run_id!r}",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+            if count_tok is None:
+                known[run_id] = None
+            elif re.fullmatch(r"[1-9][0-9]*", count_tok):
+                known[run_id] = int(count_tok)
+            else:
+                print(
+                    f"[run-conformance] error: expected positive integer mismatch count in {known_path}:{lineno}: {line!r}",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+
+status_counts = load_status_reference_defect_counts(status_path)
 
 fails = []
 passes = []
@@ -174,33 +261,65 @@ if driver_exit == 1 and not fails:
 
 problems = []
 for run_id, reason in fails:
-    if run_id not in known:
-        problems.append(f"  UNEXPECTED failure (not in {known_path}): {run_id} ({reason})")
+    rm = RUN_ID_RE.match(run_id)
+    case, variant = (rm.group(1), rm.group(2)) if rm else (run_id, None)
+
+    if reason == EXPECT_CRASH_REASON:
+        if fixture_declares_expect_crash(fixtures_dir, case):
+            continue
+        if run_id in known and known[run_id] is None:
+            continue
+        problems.append(
+            f"  UNEXPECTED expect_crash failure (words.yaml has no expect_crash: true and not in {known_path}): {run_id}"
+        )
         continue
-    expected = known[run_id]
-    if expected is None:
-        if reason != EXPECT_CRASH_REASON:
+
+    if run_id in known:
+        expected = known[run_id]
+        if expected is None:
             problems.append(
                 f"  UNEXPECTED failure reason for uncounted/expect_crash entry {run_id}: {reason!r} "
                 f"(expected {EXPECT_CRASH_REASON!r}; record mismatch count if intended)"
             )
+            continue
+        mm = MISMATCH_RE.match(reason)
+        if not mm:
+            problems.append(
+                f"  UNEXPECTED failure reason for {run_id}: {reason!r} (expected {expected} word mismatch(es))"
+            )
+            continue
+        actual = int(mm.group(1))
+        if actual > expected:
+            problems.append(
+                f"  REGRESSION {run_id}: got {actual} word(s) mismatched, expected {expected}"
+            )
+        elif actual < expected:
+            problems.append(
+                f"  STALE COUNT {run_id}: got {actual} word(s) mismatched, expected {expected}; "
+                f"tighten {known_path}"
+            )
         continue
-    mm = MISMATCH_RE.match(reason)
-    if not mm:
-        problems.append(
-            f"  UNEXPECTED failure reason for {run_id}: {reason!r} (expected {expected} word mismatch(es))"
-        )
+
+    if (case, variant) in status_counts:
+        allowed = status_counts[(case, variant)]
+        mm = MISMATCH_RE.match(reason)
+        if not mm:
+            problems.append(
+                f"  UNEXPECTED failure reason for status.yaml reference-defect run {run_id}: {reason!r} "
+                f"(only word mismatches up to {allowed} are excused)"
+            )
+            continue
+        actual = int(mm.group(1))
+        if actual > allowed:
+            problems.append(
+                f"  REGRESSION {run_id}: got {actual} word(s) mismatched, "
+                f"status.yaml has only {allowed} reference-defect row(s)"
+            )
         continue
-    actual = int(mm.group(1))
-    if actual > expected:
-        problems.append(
-            f"  REGRESSION {run_id}: got {actual} word(s) mismatched, expected {expected}"
-        )
-    elif actual < expected:
-        problems.append(
-            f"  STALE COUNT {run_id}: got {actual} word(s) mismatched, expected {expected}; "
-            f"tighten {known_path}"
-        )
+
+    problems.append(
+        f"  UNEXPECTED failure (not in {status_path} or {known_path}): {run_id} ({reason})"
+    )
 
 for run_id in passes:
     if run_id in known and known[run_id] is not None:
@@ -218,7 +337,11 @@ if problems:
 
 if driver_exit == 1:
     print(file=sys.stderr)
-    print("[run-conformance] every failure matches its documented known divergence -- treating as pass.", file=sys.stderr)
+    print(
+        "[run-conformance] every failure matches status.yaml reference-defect rows, "
+        "expect_crash metadata, or local known divergences -- treating as pass.",
+        file=sys.stderr,
+    )
 PY
 
 if [ -z "$tree" ]; then

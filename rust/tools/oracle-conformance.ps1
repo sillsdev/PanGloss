@@ -14,10 +14,11 @@
   build slot and starts no Cargo, because it never touches the Rust workspace -- it only shells out to
   an already-built .NET executable.
 
-  A ratchet, not an all-or-nothing gate: `oracle-conformance-known-divergences.json` (beside this
-  script) lists fixtures known to currently mismatch, each tagged with WHY (a grammar the oracle
-  cannot load at all vs. a fixture whose SIGNATURE already matches and only the incidental `rules:`
-  attribution field is incomplete -- PROTOCOL.md section 4 does not compare `rules:` at all). A FAIL
+  A ratchet for local PanGloss-only / staging / self-check exceptions: upstream `reference-defect`
+  rows live solely in `conformance/status.yaml` (and the `-Scope all` control runs with an empty
+  baseline). `oracle-conformance-known-divergences.json` (beside this script) lists only the small
+  local set (currently Runner.cs attribution self-check plus staged forward-synthesis fixtures), each
+  tagged with WHY. A FAIL
   matching exact reviewed evidence in the baseline is reported but does not fail the gate; any changed FAIL
   is a NEW divergence and fails it. Removing a reconciled fixture from the baseline is how the
   backlog shrinks; nothing here grows it silently.
