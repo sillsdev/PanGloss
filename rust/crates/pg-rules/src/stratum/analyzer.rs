@@ -289,8 +289,16 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 return false;
             };
             *self.required_roots.get_or_init(|| {
+                let pre_wanted = self.required_root_rules.map_or(0, |rules| {
+                    rules
+                        .values()
+                        .filter(|r| {
+                            r.mode == crate::morph::required_root_gate::RequiredRootMode::PreUnapply
+                        })
+                        .fold(0u64, |acc, r| acc | r.wanted)
+                });
                 let start = census.then(|| (self.budget.work_steps(), web_time::Instant::now()));
-                let bits = lookup.required_roots_present(self.stratum_id, shape);
+                let bits = lookup.required_roots_present_for(self.stratum_id, shape, pre_wanted);
                 if let Some((work0, t0)) = start {
                     crate::branch_census::record_gate_required_root_work(
                         (self.budget.work_steps() - work0) as u64,
@@ -322,6 +330,9 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         }
         let census = crate::branch_census::enabled();
         outs.retain(|o| {
+            if pg_fst::work::stopped() {
+                return true;
+            }
             let keep =
                 self.query_required_roots(&o.shape, gate_rule.wanted) & gate_rule.wanted != 0;
             if census && !keep {

@@ -97,7 +97,11 @@ impl RequiredRootGate {
                 strata.push(None);
                 continue;
             }
-            let opaque_rules = opaque_rules_in_stratum(g, facts, stratum);
+            let opaque_rules = if rules.values().any(|r| r.check_trail_shape) {
+                opaque_rules_in_stratum(g, facts, stratum)
+            } else {
+                Vec::new()
+            };
             // Memoize per-entry and per-family bits locally while annotating this stratum's tries.
             let mut per_entry: HashMap<LexEntryId, u64> = HashMap::new();
             let mut per_family: HashMap<FamilyId, u64> = HashMap::new();
@@ -186,7 +190,15 @@ impl RequiredRootGate {
         stratum: StratumId,
         shape: &pg_shape::Shape,
     ) -> u64 {
-        self.present_for(g, index, overlay, stratum, shape, u64::MAX)
+        let Some(gate) = self.stratum(stratum) else {
+            return u64::MAX;
+        };
+        let pre_wanted = gate
+            .rules
+            .values()
+            .filter(|r| r.mode == pg_rules::morph::required_root_gate::RequiredRootMode::PreUnapply)
+            .fold(0u64, |acc, r| acc | r.wanted);
+        self.present_for(g, index, overlay, stratum, shape, pre_wanted)
     }
 
     /// See `NonHeadLookup::required_roots_present_for`.

@@ -398,16 +398,28 @@ fn pos_bit(g: &Grammar, sym: &str) -> u64 {
     1u64 << idx
 }
 
-fn modify_suffix_rule(
-    id: &str,
-    from_class: &str,
-    to_seg: &str,
-    req_pos: &str,
-    out_pos: &str,
-    input_attrs: &str,
-    output_attrs: &str,
+struct ModifyRule<'a> {
+    id: &'a str,
+    from_class: &'a str,
+    to_seg: &'a str,
+    req_pos: &'a str,
+    out_pos: &'a str,
+    input_attrs: &'a str,
+    output_attrs: &'a str,
     max_apps: u32,
-) -> String {
+}
+
+fn modify_suffix_rule(spec: ModifyRule<'_>) -> String {
+    let ModifyRule {
+        id,
+        from_class,
+        to_seg,
+        req_pos,
+        out_pos,
+        input_attrs,
+        output_attrs,
+        max_apps,
+    } = spec;
     let out_pos_attr = if out_pos.is_empty() {
         String::new()
     } else {
@@ -463,16 +475,16 @@ fn non_null_copy_suffix_rule_is_gated_pre_unapply() {
 fn stem_changing_rule_is_gated_post_unapply_and_keeps_unrelated_rules_gated() {
     use pg_rules::morph::required_root_gate::RequiredRootMode;
     // Two POS (`v` and `n`): stem-changing `ks` (v -> v, requires `mk`) must not disable `zn` (n -> n, requires `mn`).
-    let ks = modify_suffix_rule(
-        "ks",
-        "velar",
-        "sibil",
-        "v",
-        "",
-        r#" requiredMPRFeatures="mk""#,
-        "",
-        1,
-    );
+    let ks = modify_suffix_rule(ModifyRule {
+        id: "ks",
+        from_class: "velar",
+        to_seg: "sibil",
+        req_pos: "v",
+        out_pos: "",
+        input_attrs: r#" requiredMPRFeatures="mk""#,
+        output_attrs: "",
+        max_apps: 1,
+    });
     let zn = format!(
         r#"<MorphologicalRule id="zn" requiredPartsOfSpeech="n"><Name>zn</Name><MorphologicalSubrules><MorphologicalSubrule id="zn_a"><MorphologicalInput requiredMPRFeatures="mn">{}</MorphologicalInput><MorphologicalOutput><CopyFromInput index="zn_s"/>{}</MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><Gloss>zn</Gloss></MorphologicalRule>"#,
         any_run("zn_s"),
@@ -611,7 +623,16 @@ fn pos_reach_prunes_verb_rule_on_noun_root_and_opens_with_n_to_v() {
 fn opaque_rule_above_pre_unapply_checks_trail_shape() {
     use pg_rules::morph::required_root_gate::RequiredRootMode;
     // `vn` (v -> n, changes k -> s) can run ABOVE `z0` (v -> v) in analysis, never below it.
-    let vn = modify_suffix_rule("vn", "velar", "sibil", "v", "n", "", "", 1);
+    let vn = modify_suffix_rule(ModifyRule {
+        id: "vn",
+        from_class: "velar",
+        to_seg: "sibil",
+        req_pos: "v",
+        out_pos: "n",
+        input_attrs: "",
+        output_attrs: "",
+        max_apps: 1,
+    });
     let doc = xml(&Shape::default())
         .replace(
             r#"<PartOfSpeech id="v"><Name>v</Name></PartOfSpeech>"#,
@@ -699,16 +720,16 @@ fn given_rule_with_unreachable_pos_does_not_disable_gate() {
 #[test]
 fn post_unapply_max_apps_two_stays_sound() {
     use pg_rules::morph::required_root_gate::RequiredRootMode;
-    let ks = modify_suffix_rule(
-        "ks",
-        "velar",
-        "sibil",
-        "v",
-        "",
-        r#" requiredMPRFeatures="mk""#,
-        r#" MPRFeatures="mk""#,
-        2,
-    );
+    let ks = modify_suffix_rule(ModifyRule {
+        id: "ks",
+        from_class: "velar",
+        to_seg: "sibil",
+        req_pos: "v",
+        out_pos: "",
+        input_attrs: r#" requiredMPRFeatures="mk""#,
+        output_attrs: r#" MPRFeatures="mk""#,
+        max_apps: 2,
+    });
     let doc = xml(&Shape::default())
         .replace(
             r#"<MorphologicalPhonologicalRuleFeature id="m1">T1</MorphologicalPhonologicalRuleFeature>"#,
