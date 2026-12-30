@@ -1307,6 +1307,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pg-train"
+version = "0.61.0"
+dependencies = [
+ "pg-health",
+ "pg-pack",
+ "pg-test-features",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "pg-translate"
 version = "0.61.0"
 dependencies = [
