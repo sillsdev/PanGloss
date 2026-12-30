@@ -191,6 +191,8 @@ fn word_split_respects_never_offered_accepted_lists_and_max_cost() {
         language: "und".to_string(),
         accepted: vec!["foo".to_string(), "bar".to_string()],
         ignored: vec!["kat".to_string()],
+        accept_without_suggest: Vec::new(),
+        overrides: std::collections::BTreeMap::new(),
     };
     let lists = crate::HeldWordLists::default().with("und", true, &doc);
     let bounds = crate::bounds::Bounds::unbounded(&cancel).with_lists(lists);
