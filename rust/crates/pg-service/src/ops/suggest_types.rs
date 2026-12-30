@@ -84,7 +84,7 @@ pub struct SuggestRequest {
     /// Most edits from the word, 0 to 2; absent is 2. 0 is case and diacritic variants only.
     #[serde(default)]
     pub max_edits: Option<u64>,
-    /// Total wall clock for the whole request in milliseconds, 1 to 10000; absent is 1000.
+    /// Total wall clock for the whole request in milliseconds, 0 to 10000; 0 disables the wall-clock deadline (bounded by `maxCandidates` and `maxEdits`); absent is 1000.
     #[serde(default)]
     pub timeout_ms: Option<u64>,
     /// A `pangloss.costTable/1` document (`docs/formats/cost-table.md`). With it, a grammar group's edit candidates are tried edit-1 first and then edit-2, cheapest first inside each; the default weights add 101 to an edit-2 score, so the table never lifts an edit-2 word above an edit-1 word. A dictionary group ignores it. Absent means every edit costs 1.0. Every suggestion carries `cost` either way.
@@ -93,7 +93,7 @@ pub struct SuggestRequest {
     /// The most total cost an edit candidate may have, 0 to 200; candidates over it are never made. Needs `costTable`. `maxEdits` still counts raw edits.
     #[serde(default)]
     pub max_cost: Option<f64>,
-    /// Ask for a first answer: after this many milliseconds, if the search is still running, a `partial` frame carries the suggestions found so far (at most `maxSuggestions` per language), `stage` 1, and the final `result` (`stage` 2) follows for the same `id`. Replace the partial's list with the final one, never append: with a `costTable` the final may re-cost, reorder and drop edit-1 suggestions the partial showed; without one each partial list is a prefix of the final. 1 to 9999 and less than `timeoutMs`. Absent means one response. `ready.suggestStaging` says what PanGloss recommends.
+    /// Ask for a first answer: after this many milliseconds, if the search is still running, a `partial` frame carries the suggestions found so far (at most `maxSuggestions` per language), `stage` 1, and the final `result` (`stage` 2) follows for the same `id`. Replace the partial's list with the final one, never append: with a `costTable` the final may re-cost, reorder and drop edit-1 suggestions the partial showed; without one each partial list is a prefix of the final. 1 to 9999 (and less than `timeoutMs` when `timeoutMs` is positive). Absent means one response. `ready.suggestStaging` says what PanGloss recommends.
     #[serde(default)]
     pub first_answer_ms: Option<u64>,
     /// A work bound that does not depend on the clock: the search stops with `work_limit` once it has verified (or tried in tier 0) this many candidates (screened-out misses do not charge it), and a fallback `costTable` search stops making edit-2 candidates once it has made this many unique edit candidates. 1 to 1000000000; absent is no bound. The deterministic counterpart of `timeoutMs`: the same request gives the same answer on every run, which the clock cannot promise. `maxWork` is not this bound; it bounds each candidate's verification.
@@ -135,7 +135,7 @@ impl OpRequest for SuggestRequest {
         };
         in_range("maxSuggestions", self.max_suggestions, 1, MAX_SUGGESTIONS)?;
         in_range("maxEdits", self.max_edits, 0, MAX_EDITS)?;
-        in_range("timeoutMs", self.timeout_ms, 1, MAX_TIMEOUT_MS)?;
+        in_range("timeoutMs", self.timeout_ms, 0, MAX_TIMEOUT_MS)?;
         in_range("maxCandidates", self.max_candidates, 1, MAX_CANDIDATES)?;
         if let Some(table) = &self.cost_table {
             table.validate()?;
@@ -154,7 +154,14 @@ impl OpRequest for SuggestRequest {
         }
         if let Some(first) = self.first_answer_ms {
             let timeout = self.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
-            if first < 1 || first >= timeout {
+            if timeout == 0 {
+                if !(1..MAX_TIMEOUT_MS).contains(&first) {
+                    return Err(format!(
+                        "\"firstAnswerMs\" must be an integer from 1 to {}",
+                        MAX_TIMEOUT_MS - 1
+                    ));
+                }
+            } else if first < 1 || first >= timeout {
                 return Err(format!(
                     "\"firstAnswerMs\" must be an integer from 1 to one less than \"timeoutMs\" ({timeout})"
                 ));

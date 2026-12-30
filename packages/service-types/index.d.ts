@@ -479,7 +479,7 @@ export type Request =
        */
       documentId?: string | null;
       /**
-       * Ask for a first answer: after this many milliseconds, if the search is still running, a `partial` frame carries the suggestions found so far (at most `maxSuggestions` per language), `stage` 1, and the final `result` (`stage` 2) follows for the same `id`. Replace the partial's list with the final one, never append: with a `costTable` the final may re-cost, reorder and drop edit-1 suggestions the partial showed; without one each partial list is a prefix of the final. 1 to 9999 and less than `timeoutMs`. Absent means one response. `ready.suggestStaging` says what PanGloss recommends.
+       * Ask for a first answer: after this many milliseconds, if the search is still running, a `partial` frame carries the suggestions found so far (at most `maxSuggestions` per language), `stage` 1, and the final `result` (`stage` 2) follows for the same `id`. Replace the partial's list with the final one, never append: with a `costTable` the final may re-cost, reorder and drop edit-1 suggestions the partial showed; without one each partial list is a prefix of the final. 1 to 9999 (and less than `timeoutMs` when `timeoutMs` is positive). Absent means one response. `ready.suggestStaging` says what PanGloss recommends.
        */
       firstAnswerMs?: number | null;
       /**
@@ -529,7 +529,7 @@ export type Request =
        */
       suggestWeightsPath?: string | null;
       /**
-       * Total wall clock for the whole request in milliseconds, 1 to 10000; absent is 1000.
+       * Total wall clock for the whole request in milliseconds, 0 to 10000; 0 disables the wall-clock deadline (bounded by `maxCandidates` and `maxEdits`); absent is 1000.
        */
       timeoutMs?: number | null;
       /**

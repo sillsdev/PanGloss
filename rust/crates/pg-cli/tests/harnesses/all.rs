@@ -94,6 +94,8 @@ mod serve_protocol;
 mod serve_ready_diagnostics;
 #[path = "../serve_transcripts.rs"]
 mod serve_transcripts;
+#[path = "../speller_bench_cli.rs"]
+mod speller_bench_cli;
 #[path = "../speller_measure.rs"]
 mod speller_measure;
 #[path = "../spelling_marks_cli.rs"]

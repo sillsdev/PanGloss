@@ -93,6 +93,7 @@ pub(crate) const PHONOLOGY_EXAMPLES: Format = doc("pangloss.phonology-examples",
 pub(crate) const PACK: Format = doc("pangloss.pack", 1);
 pub(crate) const SCREEN: Format = doc("pangloss.screen", 2);
 pub(crate) const SCREEN_ROWS: Format = lines("pangloss.screen-row", 2);
+pub(crate) const SPELLER_BENCH: Format = doc("pangloss.spellerBench", 1);
 
 pub(crate) const SERVE: Format = lines(pg_service::SCHEMA, pg_service::SCHEMA_VERSION);
 pub(crate) const DIAGNOSTIC: Format =

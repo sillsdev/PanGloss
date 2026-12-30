@@ -77,6 +77,13 @@ fn dispatch_keyboard_cost_table(args: &[String]) -> ExitCode {
 fn dispatch_cost_compare(args: &[String]) -> ExitCode {
     dispatch("cost-compare", args, crate::cost_compare::run_cost_compare)
 }
+fn dispatch_speller_bench(args: &[String]) -> ExitCode {
+    dispatch(
+        "speller-bench",
+        args,
+        crate::speller_bench_cmd::run_speller_bench_cli,
+    )
+}
 fn dispatch_morpheme_stats(args: &[String]) -> ExitCode {
     dispatch("morpheme-stats", args, morpheme_stats::run_morpheme_stats)
 }
@@ -1039,6 +1046,14 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         positionals: &[],
         flags: keyboard_cost_table::FLAGS,
         handler: dispatch_keyboard_cost_table,
+    },
+    CommandSpec {
+        name: "speller-bench",
+        summary: "Run deterministic coverage, false-accept, seeded suggest, and Unicode fuzz benchmarks against a grammar and optional Hunspell dictionary, emitting pangloss.spellerBench/1 JSON.",
+        hidden: false,
+        positionals: &[],
+        flags: crate::speller_bench_cmd::FLAGS,
+        handler: dispatch_speller_bench,
     },
     CommandSpec {
         name: "cost-compare",

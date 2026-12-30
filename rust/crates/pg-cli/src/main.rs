@@ -141,6 +141,7 @@ mod readings_histogram;
 mod screen_cmd;
 mod serve;
 mod serve_shadowed;
+mod speller_bench_cmd;
 mod stats_cmd;
 mod stats_manifest;
 mod stored_analysis_health;

@@ -53,7 +53,7 @@ fn ball_costed_edit2(
     max_cost: Option<u64>,
     may_lower_edit1: bool,
     bounds: &Bounds,
-    deadline: Instant,
+    deadline: Option<Instant>,
 ) -> BallEdit2 {
     let mut out = BallEdit2 {
         lowered: HashMap::new(),
@@ -76,7 +76,9 @@ fn ball_costed_edit2(
     let mut del1_map: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
     let mut buf = String::new();
     for (p_idx, (parent, base)) in edit1.parents.iter().enumerate() {
-        if p_idx % 256 == 0 && (bounds.is_cancelled() || Instant::now() >= deadline) {
+        if p_idx % 256 == 0
+            && (bounds.is_cancelled() || deadline.is_some_and(|d| Instant::now() >= d))
+        {
             out.stopped = true;
             return out;
         }
@@ -90,7 +92,9 @@ fn ball_costed_edit2(
         parent_units.push(units);
     }
     for (idx, word) in filter.words().enumerate() {
-        if idx % 256 == 0 && (bounds.is_cancelled() || Instant::now() >= deadline) {
+        if idx % 256 == 0
+            && (bounds.is_cancelled() || deadline.is_some_and(|d| Instant::now() >= d))
+        {
             out.stopped = true;
             return out;
         }
@@ -221,10 +225,12 @@ impl Search<'_> {
         }
         let mut edit1 =
             candidates::costed_edit1(word, alphabet, seen, &costing.table, costing.max_cost);
-        let (bounds, deadline, verified) =
-            (self.bounds, self.started + self.timeout, self.verified);
-        let mut stop_conf =
-            || bounds.is_cancelled() || Instant::now() >= deadline || generation_cut(verified);
+        let (bounds, deadline, verified) = (self.bounds, self.deadline(), self.verified);
+        let mut stop_conf = || {
+            bounds.is_cancelled()
+                || deadline.is_some_and(|d| Instant::now() >= d)
+                || generation_cut(verified)
+        };
         let conf = candidates::confusable_candidates(
             word,
             alphabet,
@@ -365,10 +371,12 @@ impl Search<'_> {
             return;
         }
 
-        let (bounds, deadline, verified) =
-            (self.bounds, self.started + self.timeout, self.verified);
-        let mut stop =
-            || bounds.is_cancelled() || Instant::now() >= deadline || generation_cut(verified);
+        let (bounds, deadline, verified) = (self.bounds, self.deadline(), self.verified);
+        let mut stop = || {
+            bounds.is_cancelled()
+                || deadline.is_some_and(|d| Instant::now() >= d)
+                || generation_cut(verified)
+        };
         let mut tier2 = candidates::CostedTier2::new(
             alphabet,
             &costing.table,
@@ -442,7 +450,7 @@ impl Search<'_> {
             costing.max_cost,
             may_lower_edit1,
             self.bounds,
-            self.started + self.timeout,
+            self.deadline(),
         );
         if ball.stopped {
             self.stop = Some(if self.bounds.is_cancelled() {

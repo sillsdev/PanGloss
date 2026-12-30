@@ -314,6 +314,85 @@
             {
               "flags": [
                 {
+                  "name": "--grammar",
+                  "takes_value": true
+                },
+                {
+                  "name": "--corpus",
+                  "takes_value": true
+                },
+                {
+                  "name": "--never-forms",
+                  "takes_value": true
+                },
+                {
+                  "name": "--dictionary",
+                  "takes_value": true
+                },
+                {
+                  "name": "--lang",
+                  "takes_value": true
+                },
+                {
+                  "name": "--seed",
+                  "takes_value": true
+                },
+                {
+                  "name": "--max-candidates",
+                  "takes_value": true
+                },
+                {
+                  "name": "--sample-size",
+                  "takes_value": true
+                },
+                {
+                  "name": "--suggest-budget-ms",
+                  "takes_value": true
+                },
+                {
+                  "name": "--max-edits",
+                  "takes_value": true
+                },
+                {
+                  "name": "--top-k",
+                  "takes_value": true
+                },
+                {
+                  "name": "--corpus-id",
+                  "takes_value": true
+                },
+                {
+                  "name": "--corpus-name",
+                  "takes_value": true
+                },
+                {
+                  "name": "--corpus-licence",
+                  "takes_value": true
+                },
+                {
+                  "name": "--corpus-url",
+                  "takes_value": true
+                },
+                {
+                  "name": "--corpus-relation",
+                  "takes_value": true
+                },
+                {
+                  "name": "--output",
+                  "takes_value": true
+                },
+                {
+                  "name": "--json",
+                  "takes_value": false
+                }
+              ],
+              "hidden": false,
+              "name": "speller-bench",
+              "positionals": []
+            },
+            {
+              "flags": [
+                {
                   "name": "--json",
                   "takes_value": false
                 }

@@ -361,7 +361,7 @@ impl Bounds {
     /// What a construction asks between its operations: a cancel, or the request's own deadline (not the server's,
     /// which bounds a word's work, not a build). Counted from when the request began.
     pub fn interrupt(&self) -> pg_cascade::Interrupt {
-        self.interrupt_at(self.time.map(|t| self.started + t))
+        self.interrupt_at(self.time.and_then(|t| self.started.checked_add(t)))
     }
 
     /// [`Self::interrupt`] for an op that keeps its own clock: a cancel, or `limit` from now.
@@ -422,6 +422,9 @@ impl Bounds {
     /// These bounds with the wall clock of one step cut to `remaining`: the step's own limit (the request's, else the
     /// server's) still applies when it is shorter. For an op that spends one total deadline over many parses.
     pub fn within(&self, remaining: Duration) -> Bounds {
+        if remaining == Duration::MAX {
+            return self.clone();
+        }
         let own = self.time.or(self.server_time);
         let mut narrowed = self.clone();
         narrowed.time = Some(own.map_or(remaining, |t| t.min(remaining)));
