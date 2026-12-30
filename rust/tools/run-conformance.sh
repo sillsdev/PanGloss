@@ -7,8 +7,9 @@
 # logic duplicated here — that's exactly
 # what the driver already does, correctly, for every engine that implements the adapter contract).
 #
-# `pangloss batch <grammar> <words> --out <output>` already speaks that exact contract (5-column
-# idx/word/ms/status/signature TSV, `--start` resumption) — nothing engine-side needed to run this.
+# `pangloss batch <grammar> <words> --out <output> --morpher-settings {morpher}` speaks that exact
+# contract (5-column idx/word/ms/status/signature TSV, `--start` resumption, and PROTOCOL.md
+# section 8 `morpher-settings` JSON passed via `{morpher}`).
 #
 # Usage: rust/tools/run-conformance.sh [--include-pathological] [--skip-build] [--tree=<subdir>]
 #

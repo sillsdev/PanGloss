@@ -379,6 +379,19 @@ fn run_batch_impl(
     {
         return Err(crate::cli_error::usage("--without cannot be combined with --retire, --stats, --partials, --engine, --cache, --stats-manifest or a diagnostic run"));
     }
+    if morpher_settings_path_arg.is_some()
+        && (stats_requested
+            || cache_path_arg.is_some()
+            || stats_manifest_path_arg.is_some()
+            || diagnostic.is_some()
+            || retire_arg.is_some()
+            || without_arg.is_some()
+            || screen_first.is_some()
+            || guess_arg.is_some()
+            || always_enforce_final_templates_arg.is_some())
+    {
+        return Err(crate::cli_error::usage("--morpher-settings cannot be combined with --guess, --always-enforce-final-templates, --stats, --cache, --stats-manifest, --retire, --without, --screen-first or a diagnostic run"));
+    }
     let per_word_diagnostics = per_word_diagnostics_requested();
     if per_word_diagnostics && threads != 1 {
         return Err(crate::cli_error::usage(format!(
@@ -493,17 +506,6 @@ fn run_batch_impl(
             || parsed.value("--result-cache").is_some())
     {
         return Err(crate::cli_error::usage("--lexicon cannot be combined with --stats, --partials, --engine, --retire, --without, --cache, --result-cache, --screen-first or a diagnostic run"));
-    }
-    if morpher_settings_path_arg.is_some()
-        && (stats_requested
-            || cache_path_arg.is_some()
-            || stats_manifest_path_arg.is_some()
-            || diagnostic.is_some()
-            || retire_arg.is_some()
-            || without_arg.is_some()
-            || screen_first.is_some())
-    {
-        return Err(crate::cli_error::usage("--morpher-settings cannot be combined with --stats, --cache, --stats-manifest, --retire, --without, --screen-first or a diagnostic run"));
     }
     // Validate settings before loading the grammar or opening any output path.
     let morpher_settings = morpher_settings_path_arg

@@ -2586,8 +2586,20 @@ mod morpher_settings_tests {
     #[test]
     fn morpher_settings_refuses_incompatible_flags() {
         for (tag, extra) in [
+            ("ms-guess", vec!["--guess"]),
+            ("ms-guess-false", vec!["--guess=false"]),
+            (
+                "ms-final-templates",
+                vec!["--always-enforce-final-templates"],
+            ),
+            (
+                "ms-final-templates-false",
+                vec!["--always-enforce-final-templates=false"],
+            ),
             ("ms-stats", vec!["--stats"]),
             ("ms-cache", vec!["--cache", "cache.sqlite3"]),
+            ("ms-stats-manifest", vec!["--stats-manifest", "m.json"]),
+            ("ms-trace-rejections", vec!["--trace-rejections", "t.jsonl"]),
             (
                 "ms-result-cache",
                 vec!["--analyses", "a.jsonl", "--result-cache", "rc"],

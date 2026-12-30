@@ -426,7 +426,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--morpher-settings",
         takes_value: true,
-        summary: "a morpher.json settings file (PROTOCOL.md section 8: DelReapps, MaxRoots, MergeAnalyses, MakePartialsFinal, GuessRoots); unknown keys and unsupported MaxAlternatives/MergeMSAs are errors; refused with --stats, --cache, --stats-manifest, --result-cache, --retire, --without, --screen-first and a diagnostic run",
+        summary: "a morpher.json settings file (PROTOCOL.md section 8: DelReapps, MaxRoots, MergeAnalyses, MakePartialsFinal, GuessRoots); unknown keys and unsupported MaxAlternatives/MergeMSAs are errors; refused with --guess, --always-enforce-final-templates, --stats, --cache, --stats-manifest, --result-cache, --retire, --without, --screen-first and a diagnostic run",
     },
     crate::diagnostics_out::FLAG,
 ];
