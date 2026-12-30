@@ -1,5 +1,4 @@
-//! Grammar-native character n-gram root fallback for `suggest` when `maxEdits >= 2`
-//! and screening prevents exhaustive edit-2 with no accepted suggestion yet.
+//! Grammar-native root n-gram fallback for `suggest` when screening caps exhaustive edit-2.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -13,8 +12,8 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::super::suggest_dictionary::classify;
 use super::{Costing, Search, Suggestion, SuggestionKind};
-use crate::candidates::{self, Candidate, Kind};
-use crate::cost_table;
+use crate::candidates::{self, Candidate, EditOp, Kind};
+use crate::cost_table::{self, CostTable};
 use crate::session::Session;
 
 /// Sentinel marking the start of a padded root or query n-gram.
@@ -31,6 +30,8 @@ const MAX_BIGRAM_POSTINGS: usize = 4_096;
 const MAX_TRIGRAM_POSTINGS: usize = 16_384;
 /// Most deduplicated finite prefix or suffix shapes retained for affix-margin re-attachment.
 const MAX_AFFIX_MARGINS: usize = 512;
+/// Most Pass C affix-margin candidates generated from a single root match.
+const PER_ROOT_PASS_C_CAP: usize = 32;
 /// Fixed-point numerator used for deterministic integer IDF weighting.
 const IDF_NUMERATOR: u32 = 1 << 16;
 
@@ -222,15 +223,15 @@ impl RootNgramIndex {
         let mut best: HashMap<String, (u8, u8, usize, usize)> = HashMap::new();
         let mut consider = |cand: String, key: (u8, u8, usize, usize)| {
             if cand.is_empty() || cand == word_lower || seen.contains(&cand) {
-                return;
+                return false;
             }
             if let Some(prev) = best.get_mut(&cand) {
                 if key < *prev {
                     *prev = key;
                 }
-                return;
+                return true;
             }
-            // Keep generation bounded even on wide affix sets without starving bare/splice matches.
+            // Keep generation bounded without letting wide-affix Pass C starve Pass A or Pass B.
             let cap = if key.1 >= 2 {
                 max_candidates.saturating_mul(4)
             } else {
@@ -238,25 +239,33 @@ impl RootNgramIndex {
             };
             if best.len() < cap {
                 best.insert(cand, key);
+                return true;
             }
+            false
         };
 
         let mut rows: [Vec<usize>; 3] = [Vec::new(), Vec::new(), Vec::new()];
         let q_len = q_base.len();
 
-        for (root_rank, root_id) in top.into_iter().enumerate() {
+        // Pass A: bare root matches across all top roots first.
+        for (root_rank, &root_id) in top.iter().enumerate() {
+            let root = &self.roots[root_id];
+            if root.base.len() > q_len.saturating_add(max_edits) {
+                continue;
+            }
+            if let Some(d) = osa_distance_le(&q_base, &root.base, max_edits, &mut rows) {
+                consider(root.nfd.clone(), (d as u8, 0, root_rank, 0));
+            }
+        }
+
+        // Pass B: surface prefix/suffix splices across all top roots before Pass C runs.
+        let mut pass_c_spans: Vec<(usize, usize, usize, usize, usize)> = Vec::new();
+        for (root_rank, &root_id) in top.iter().enumerate() {
             let root = &self.roots[root_id];
             let r_len = root.base.len();
             if r_len > q_len.saturating_add(max_edits) {
                 continue;
             }
-
-            // Pass A: bare root match.
-            if let Some(d) = osa_distance_le(&q_base, &root.base, max_edits, &mut rows) {
-                consider(root.nfd.clone(), (d as u8, 0, root_rank, 0));
-            }
-
-            // Pass B: surface prefix/suffix slice around the best-matching root spans.
             let min_span = r_len.saturating_sub(max_edits).max(1);
             let max_span = r_len.saturating_add(max_edits).min(q_len);
             if min_span > max_span {
@@ -283,60 +292,84 @@ impl RootNgramIndex {
                     cand.push_str(&root.nfd);
                     cand.push_str(suffix);
                     consider(cand, (d_root as u8, 1, root_rank, s));
+                    if d_root < max_edits {
+                        pass_c_spans.push((d_root, root_rank, root_id, s, e));
+                    }
+                }
+            }
+        }
 
-                    // Pass C: affix-margin stripping and grammar-native re-attachment when budget remains.
-                    if d_root >= max_edits {
-                        continue;
+        // Pass C: affix-margin stripping and re-attachment, lower root distance first and capped per root.
+        pass_c_spans.sort_unstable();
+        let mut per_root_c: HashMap<usize, usize> = HashMap::new();
+        for (d_root, root_rank, root_id, s, e) in pass_c_spans {
+            let count = per_root_c.entry(root_id).or_insert(0);
+            if *count >= PER_ROOT_PASS_C_CAP {
+                continue;
+            }
+            let root = &self.roots[root_id];
+            let rem = max_edits - d_root;
+            let pre_end = q_spans[s].0;
+            let suf_start = q_spans[e - 1].1;
+            let prefix = &word_lower[..pre_end];
+            let suffix = &word_lower[suf_start..];
+            let pre_len = s;
+            let suf_len = q_len - e;
+            if pre_len > 0 && pre_len <= rem {
+                let mut stripped = String::with_capacity(root.nfd.len() + suffix.len());
+                stripped.push_str(&root.nfd);
+                stripped.push_str(suffix);
+                if consider(stripped, ((d_root + pre_len) as u8, 2, root_rank, s)) {
+                    *count += 1;
+                }
+            }
+            if *count >= PER_ROOT_PASS_C_CAP {
+                continue;
+            }
+            if suf_len > 0 && suf_len <= rem {
+                let mut stripped = String::with_capacity(prefix.len() + root.nfd.len());
+                stripped.push_str(prefix);
+                stripped.push_str(&root.nfd);
+                if consider(stripped, ((d_root + suf_len) as u8, 2, root_rank, s)) {
+                    *count += 1;
+                }
+            }
+            if pre_len > 0 && *count < PER_ROOT_PASS_C_CAP {
+                for p in &self.prefixes {
+                    if *count >= PER_ROOT_PASS_C_CAP {
+                        break;
                     }
-                    let rem = max_edits - d_root;
-                    let pre_len = s;
-                    let suf_len = q_len - e;
-                    if pre_len > 0 && pre_len <= rem {
-                        let mut stripped = String::with_capacity(root.nfd.len() + suffix.len());
-                        stripped.push_str(&root.nfd);
-                        stripped.push_str(suffix);
-                        consider(stripped, ((d_root + pre_len) as u8, 2, root_rank, s));
-                    }
-                    if suf_len > 0 && suf_len <= rem {
-                        let mut stripped = String::with_capacity(prefix.len() + root.nfd.len());
-                        stripped.push_str(prefix);
-                        stripped.push_str(&root.nfd);
-                        consider(stripped, ((d_root + suf_len) as u8, 2, root_rank, s));
-                    }
-                    if pre_len > 0 {
-                        for p in &self.prefixes {
-                            if let Some(d_pre) =
-                                osa_distance_le(&q_base[..s], &p.base, rem, &mut rows)
-                            {
-                                if d_pre == 0 {
-                                    continue;
-                                }
-                                let mut reattached = String::with_capacity(
-                                    p.nfd.len() + root.nfd.len() + suffix.len(),
-                                );
-                                reattached.push_str(&p.nfd);
-                                reattached.push_str(&root.nfd);
-                                reattached.push_str(suffix);
-                                consider(reattached, ((d_root + d_pre) as u8, 2, root_rank, s));
-                            }
+                    if let Some(d_pre) = osa_distance_le(&q_base[..s], &p.base, rem, &mut rows) {
+                        if d_pre == 0 {
+                            continue;
+                        }
+                        let mut reattached =
+                            String::with_capacity(p.nfd.len() + root.nfd.len() + suffix.len());
+                        reattached.push_str(&p.nfd);
+                        reattached.push_str(&root.nfd);
+                        reattached.push_str(suffix);
+                        if consider(reattached, ((d_root + d_pre) as u8, 2, root_rank, s)) {
+                            *count += 1;
                         }
                     }
-                    if suf_len > 0 {
-                        for sf in &self.suffixes {
-                            if let Some(d_suf) =
-                                osa_distance_le(&q_base[e..], &sf.base, rem, &mut rows)
-                            {
-                                if d_suf == 0 {
-                                    continue;
-                                }
-                                let mut reattached = String::with_capacity(
-                                    prefix.len() + root.nfd.len() + sf.nfd.len(),
-                                );
-                                reattached.push_str(prefix);
-                                reattached.push_str(&root.nfd);
-                                reattached.push_str(&sf.nfd);
-                                consider(reattached, ((d_root + d_suf) as u8, 2, root_rank, s));
-                            }
+                }
+            }
+            if suf_len > 0 && *count < PER_ROOT_PASS_C_CAP {
+                for sf in &self.suffixes {
+                    if *count >= PER_ROOT_PASS_C_CAP {
+                        break;
+                    }
+                    if let Some(d_suf) = osa_distance_le(&q_base[e..], &sf.base, rem, &mut rows) {
+                        if d_suf == 0 {
+                            continue;
+                        }
+                        let mut reattached =
+                            String::with_capacity(prefix.len() + root.nfd.len() + sf.nfd.len());
+                        reattached.push_str(prefix);
+                        reattached.push_str(&root.nfd);
+                        reattached.push_str(&sf.nfd);
+                        if consider(reattached, ((d_root + d_suf) as u8, 2, root_rank, s)) {
+                            *count += 1;
                         }
                     }
                 }
@@ -370,8 +403,7 @@ pub(crate) fn index_of(session: &Session, slot_idx: usize) -> &RootNgramIndex {
 }
 
 impl Search<'_> {
-    /// Runs the bounded grammar-native root n-gram fallback when `requested_max_edits >= 2`
-    /// and screening prevented exhaustive edit-2 with no accepted suggestion yet.
+    /// Runs the bounded root n-gram fallback when screening capped exhaustive edit-2 with no hits.
     pub(super) fn maybe_run_root_ngram(
         &mut self,
         (word, locale, seen): (&str, Option<&str>, &HashSet<String>),
@@ -404,6 +436,13 @@ impl Search<'_> {
             if held_nfc.contains(&cand_nfc) {
                 continue;
             }
+            let edit_cost = match kind {
+                SuggestionKind::Edit | SuggestionKind::Script => costing.map_or_else(
+                    || u64::from(*edits) * cost_table::UNIT,
+                    |c| weighted_edit_cost(word, cand_word, locale, &c.table),
+                ),
+                SuggestionKind::Case | SuggestionKind::Diacritic => 0,
+            };
             let cand = Candidate {
                 word: cand_word.clone(),
                 kind: match kind {
@@ -412,12 +451,7 @@ impl Search<'_> {
                     SuggestionKind::Script | SuggestionKind::Edit => Kind::Edit,
                 },
                 edits: *edits,
-                cost: match kind {
-                    SuggestionKind::Edit | SuggestionKind::Script => {
-                        u64::from(*edits) * cost_table::UNIT
-                    }
-                    SuggestionKind::Case | SuggestionKind::Diacritic => 0,
-                },
+                cost: edit_cost,
             };
             let Some(accepted) = self.verify(&cand, *kind, cand.cost) else {
                 break;
@@ -629,6 +663,59 @@ fn osa_distance_le(
     }
     let d = prev[b.len()];
     (d <= cap).then_some(d)
+}
+
+/// Minimum weighted OSA edit cost in cost-table units from `typed` to `cand`.
+fn weighted_edit_cost(typed: &str, cand: &str, locale: Option<&str>, table: &CostTable) -> u64 {
+    let cand_lower = candidates::lower_nfd(cand, locale);
+    let to = candidates::units(&cand_lower);
+    let mut best = u64::MAX;
+    for reading in candidates::readings(typed, locale) {
+        let from = candidates::units(&reading);
+        let cost = weighted_osa_units(&from, &to, table);
+        if cost < best {
+            best = cost;
+        }
+    }
+    best
+}
+
+fn weighted_osa_units(from: &[&str], to: &[&str], table: &CostTable) -> u64 {
+    let m = from.len();
+    let n = to.len();
+    let mut prev2 = vec![0u64; n + 1];
+    let mut prev = vec![0u64; n + 1];
+    let mut cur = vec![0u64; n + 1];
+    for j in 1..=n {
+        prev[j] = prev[j - 1].saturating_add(table.cost(EditOp::Insert { unit: to[j - 1] }));
+    }
+    for i in 1..=m {
+        cur[0] = prev[0].saturating_add(table.cost(EditOp::Delete { unit: from[i - 1] }));
+        for j in 1..=n {
+            let del = prev[j].saturating_add(table.cost(EditOp::Delete { unit: from[i - 1] }));
+            let ins = cur[j - 1].saturating_add(table.cost(EditOp::Insert { unit: to[j - 1] }));
+            let sub = if from[i - 1] == to[j - 1] {
+                prev[j - 1]
+            } else {
+                prev[j - 1].saturating_add(table.cost(EditOp::Substitute {
+                    from: from[i - 1],
+                    to: to[j - 1],
+                }))
+            };
+            let mut cell = del.min(ins).min(sub);
+            if i > 1 && j > 1 && from[i - 1] == to[j - 2] && from[i - 2] == to[j - 1] {
+                let trans = prev2[j - 2].saturating_add(table.cost(EditOp::Transpose {
+                    first: from[i - 2],
+                    second: from[i - 1],
+                }));
+                cell = cell.min(trans);
+            }
+            cur[j] = cell;
+        }
+        std::mem::swap(&mut prev2, &mut prev);
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[n]
 }
 
 #[cfg(test)]

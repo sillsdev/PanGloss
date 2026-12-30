@@ -368,3 +368,67 @@ fn refused_screen_grammar_suffix_with_boundary_is_stripped_cleanly() {
     assert_eq!(index.suffixes.len(), 1);
     assert_eq!(index.suffixes[0].nfd, "d");
 }
+
+#[test]
+fn weighted_cost_table_prices_fallback_edits() {
+    let session = open_too_costly(&["kitabu", "samaki", "baraka"]);
+    let table = json!({
+        "schema": "pangloss.costTable",
+        "schemaVersion": 1,
+        "id": "custom",
+        "version": "1",
+        "source": "user",
+        "defaultCosts": {"sub": 2.0, "ins": 1.0, "del": 1.0, "trans": 0.5},
+        "sub": {"t": {"x": 0.25}, "b": {"p": 0.5}}
+    });
+    let answer = ask(
+        &session,
+        json!({"word": "kixapu", "maxEdits": 2, "costTable": table}),
+    );
+    assert_eq!(answer["screen"], "tooCostly", "{answer}");
+    let hit = answer["results"][0]["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["word"] == "kitabu")
+        .expect("kitabu recovered");
+    assert_eq!(hit["edits"], 2, "{hit}");
+    // Default weights add 101.0 for edit-2, plus sub(t->x)=0.25 + sub(b->p)=0.5 => 101.75.
+    assert_eq!(hit["cost"], 101.75, "{hit}");
+}
+
+#[test]
+fn wide_affix_pass_c_does_not_starve_later_root_bare_match() {
+    let mut index = RootNgramIndex::default();
+    index.roots.push(ShapeEntry {
+        nfd: "keta".to_string(),
+        base: "keta".chars().collect(),
+    });
+    index.roots.push(ShapeEntry {
+        nfd: "abketa".to_string(),
+        base: "abketa".chars().collect(),
+    });
+    for i in 0..80u8 {
+        let ch = (b'a' + (i % 26)) as char;
+        let pre = format!("x{ch}");
+        index.prefixes.push(ShapeEntry {
+            base: pre.chars().collect(),
+            nfd: pre,
+        });
+    }
+    let mut grams = std::collections::HashSet::new();
+    collect_grams(&index.roots[0].base, &mut grams);
+    for g in grams {
+        index.postings.entry(g).or_default().push(0);
+    }
+    let mut grams2 = std::collections::HashSet::new();
+    collect_grams(&index.roots[1].base, &mut grams2);
+    for g in grams2 {
+        index.postings.entry(g).or_default().push(1);
+    }
+    let cands = index.generate_candidates("zxketa", None, 2, &std::collections::HashSet::new(), 16);
+    assert!(
+        cands.iter().any(|(w, _, _)| w == "abketa"),
+        "later root bare match starved by Pass C: {cands:?}"
+    );
+}

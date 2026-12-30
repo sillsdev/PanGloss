@@ -164,10 +164,10 @@ diacritic vomm max1:
 diacritic vomm max1 +words: Vom:edit:1 vemm:edit:1
 diacritic vomm top3: fom:edit:2 vem:edit:2
 diacritic vomm top3 +words: Vom:edit:1 vemm:edit:1 fom:edit:2
-diacritic vomm table: fom:edit:2 vem:edit:2
-diacritic vomm table +words: Vom:edit:1 vemm:edit:1 fom:edit:2 vem:edit:2
-diacritic vomm table-top4: fom:edit:2 vem:edit:2
-diacritic vomm table-top4 +words: Vom:edit:1 vemm:edit:1 fom:edit:2 vem:edit:2
+diacritic vomm table: vem:edit:2 fom:edit:2
+diacritic vomm table +words: Vom:edit:1 vemm:edit:1 vem:edit:2 fom:edit:2
+diacritic vomm table-top4: vem:edit:2 fom:edit:2
+diacritic vomm table-top4 +words: Vom:edit:1 vemm:edit:1 vem:edit:2 fom:edit:2
 diacritic vomm table-maxcost: 
 diacritic vomm table-maxcost +words: Vom:edit:1 vemm:edit:1
 diacritic vomm plain +counts: vem:edit:2 fom:edit:2
