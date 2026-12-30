@@ -867,10 +867,11 @@ fn structured_d2_covers_longswap_move_and_doubletwo() {
     let filtered = structured_d2("abab", &a, &skip, None, None);
     assert!(!filtered.iter().any(|c| c.word == "ab"), "{filtered:?}");
     skip.clear();
+    // `CostTable::flat` is `[sub, ins, del, trans]`; deleting extra typed letters charges `ins`.
     let table = crate::cost_table::CostTable::flat([
-        crate::cost_table::UNIT / 2,
         crate::cost_table::UNIT,
         crate::cost_table::UNIT / 4,
+        crate::cost_table::UNIT,
         crate::cost_table::UNIT,
     ]);
     let cheap = structured_d2(
@@ -882,6 +883,7 @@ fn structured_d2_covers_longswap_move_and_doubletwo() {
     );
     let ab = cheap.iter().find(|c| c.word == "ab").unwrap();
     assert_eq!(ab.cost, crate::cost_table::UNIT / 2);
+    assert!(!cheap.iter().any(|c| c.word == "ababab"), "{cheap:?}");
     assert!(cheap.iter().all(|c| c.cost <= crate::cost_table::UNIT));
 
     // Short words produce no panics and only valid doubletwochars output for len 2.
