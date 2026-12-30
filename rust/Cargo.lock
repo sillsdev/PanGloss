@@ -1124,6 +1124,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "pg-morphlm"
+version = "0.60.0"
+
+[[package]]
 name = "pg-pack"
 version = "0.61.0"
 dependencies = [

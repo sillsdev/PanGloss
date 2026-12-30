@@ -1,0 +1,592 @@
+//! Versioned binary wire format `PGMLM1` for `pg-morphlm` weights (little-endian, zero deps).
+//!
+//! Layout:
+//! - Magic: `b"PGMLM1"` (6 bytes)
+//! - Version: `u16` (`1`)
+//! - `inputs_stamp`: `u64` (FNV-1a hash of architecture/schema metadata)
+//! - Header: `d_model, n_layers, n_heads, d_ff, max_seq_len, n_roots, n_pos, n_excl_logits, n_rep, flags` (`10 x u32`),
+//!   `rope_base` (`f32`), `norm_eps` (`f32`), `n_tensors` (`u32`).
+//! - Repeated `n_tensors` times:
+//!   - `name_len: u16`, `name: [u8; name_len]` (UTF-8)
+//!   - `dtype: u8` (`0 = F32`, `1 = I8PerRow`)
+//!   - `ndim: u8` (`1` or `2`)
+//!   - `rows: u32`, `cols: u32` (for 1D, `cols == 1`)
+//!   - `F32`: `rows * cols` little-endian `f32` values
+//!   - `I8PerRow`: `rows` little-endian `f32` scales, then `rows * cols` signed `i8` bytes (unpadded)
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+pub const MAGIC: &[u8; 6] = b"PGMLM1";
+pub const VERSION: u16 = 1;
+
+pub const FLAG_QK_NORM: u32 = 1 << 0;
+pub const FLAG_ATTN_GATE: u32 = 1 << 1;
+pub const FLAG_DIFF_ATTN: u32 = 1 << 2;
+pub const FLAG_TIE_ROOT_OUT: u32 = 1 << 3;
+
+pub const MAX_SEQ_LEN: usize = 8192;
+pub const MAX_LAYERS: usize = 64;
+pub const MAX_MODEL_DIM: usize = 8192;
+pub const MAX_FF_DIM: usize = 32768;
+pub const MAX_ROOTS: usize = 500_000;
+pub const MAX_POS: usize = 4096;
+pub const MAX_AFFIX_DIM: usize = 65_536;
+pub const MAX_TENSORS: usize = 4096;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelConfig {
+    pub d_model: usize,
+    pub n_layers: usize,
+    pub n_heads: usize,
+    pub d_ff: usize,
+    pub max_seq_len: usize,
+    pub n_roots: usize,
+    pub n_pos: usize,
+    pub n_excl_logits: usize,
+    pub n_rep: usize,
+    pub qk_norm: bool,
+    pub attn_gate: bool,
+    pub diff_attn: bool,
+    pub tie_root_out: bool,
+    pub rope_base: f32,
+    pub norm_eps: f32,
+}
+
+impl ModelConfig {
+    /// Baseline `S01` shape (`d=192, 4L, h=6, d_ff=512, RMSNorm + RoPE + QK-Norm + SwiGLU + FactoredHead`).
+    pub fn s01_default() -> Self {
+        Self {
+            d_model: 192,
+            n_layers: 4,
+            n_heads: 6,
+            d_ff: 512,
+            max_seq_len: 128,
+            n_roots: 3500,
+            n_pos: 21,
+            n_excl_logits: 299,
+            n_rep: 34,
+            qk_norm: true,
+            attn_gate: false,
+            diff_attn: false,
+            tie_root_out: true,
+            rope_base: 10000.0,
+            norm_eps: 1e-6,
+        }
+    }
+
+    /// Upgraded `C43` shape (`S01` + Qwen3 headwise gate + Diff-Attn V2 + FactoredHead).
+    pub fn c43_default() -> Self {
+        Self {
+            attn_gate: true,
+            diff_attn: true,
+            ..Self::s01_default()
+        }
+    }
+
+    #[inline]
+    pub fn head_dim(&self) -> usize {
+        self.d_model / self.n_heads
+    }
+
+    #[inline]
+    pub fn q_heads(&self) -> usize {
+        if self.diff_attn {
+            2 * self.n_heads
+        } else {
+            self.n_heads
+        }
+    }
+
+    /// Checked total `QKV` projection width `(q_heads + 2 * n_heads) * head_dim`.
+    pub fn try_qkv_dim(&self) -> Result<usize, FormatError> {
+        let qh = if self.diff_attn {
+            self.n_heads
+                .checked_mul(2)
+                .ok_or_else(|| FormatError::InvalidConfig("q_heads overflow".to_owned()))?
+        } else {
+            self.n_heads
+        };
+        let two_kv = self
+            .n_heads
+            .checked_mul(2)
+            .ok_or_else(|| FormatError::InvalidConfig("kv_heads overflow".to_owned()))?;
+        let total_heads = qh
+            .checked_add(two_kv)
+            .ok_or_else(|| FormatError::InvalidConfig("total_heads overflow".to_owned()))?;
+        total_heads
+            .checked_mul(self.head_dim())
+            .ok_or_else(|| FormatError::InvalidConfig("qkv_dim overflow".to_owned()))
+    }
+
+    /// Validate architecture bounds and numerical parameters to reject malformed or OOM archives.
+    pub fn validate(&self) -> Result<(), FormatError> {
+        if self.d_model == 0 || self.d_model > MAX_MODEL_DIM {
+            return Err(FormatError::InvalidConfig(format!(
+                "d_model={} out of range 1..={MAX_MODEL_DIM}",
+                self.d_model
+            )));
+        }
+        if self.n_heads == 0 || !self.d_model.is_multiple_of(self.n_heads) {
+            return Err(FormatError::InvalidConfig(format!(
+                "d_model={} not divisible by n_heads={}",
+                self.d_model, self.n_heads
+            )));
+        }
+        if !(self.d_model / self.n_heads).is_multiple_of(2) {
+            return Err(FormatError::InvalidConfig(format!(
+                "head_dim={} must be even for RoPE",
+                self.d_model / self.n_heads
+            )));
+        }
+        if self.n_layers == 0 || self.n_layers > MAX_LAYERS {
+            return Err(FormatError::InvalidConfig(format!(
+                "n_layers={} out of range 1..={MAX_LAYERS}",
+                self.n_layers
+            )));
+        }
+        if self.d_ff == 0 || self.d_ff > MAX_FF_DIM {
+            return Err(FormatError::InvalidConfig(format!(
+                "d_ff={} out of range 1..={MAX_FF_DIM}",
+                self.d_ff
+            )));
+        }
+        if self.max_seq_len == 0 || self.max_seq_len > MAX_SEQ_LEN {
+            return Err(FormatError::InvalidConfig(format!(
+                "max_seq_len={} out of range 1..={MAX_SEQ_LEN}",
+                self.max_seq_len
+            )));
+        }
+        if self.n_roots == 0 || self.n_roots > MAX_ROOTS {
+            return Err(FormatError::InvalidConfig(format!(
+                "n_roots={} out of range 1..={MAX_ROOTS}",
+                self.n_roots
+            )));
+        }
+        if self.n_pos == 0 || self.n_pos > MAX_POS {
+            return Err(FormatError::InvalidConfig(format!(
+                "n_pos={} out of range 1..={MAX_POS}",
+                self.n_pos
+            )));
+        }
+        if self.n_excl_logits > MAX_AFFIX_DIM || self.n_rep > MAX_AFFIX_DIM {
+            return Err(FormatError::InvalidConfig(format!(
+                "affix head dims ({}, {}) exceed {MAX_AFFIX_DIM}",
+                self.n_excl_logits, self.n_rep
+            )));
+        }
+        if !self.rope_base.is_finite() || self.rope_base <= 0.0 {
+            return Err(FormatError::InvalidConfig(format!(
+                "rope_base={} must be finite and > 0",
+                self.rope_base
+            )));
+        }
+        if !self.norm_eps.is_finite() || self.norm_eps <= 0.0 {
+            return Err(FormatError::InvalidConfig(format!(
+                "norm_eps={} must be finite and > 0",
+                self.norm_eps
+            )));
+        }
+        let _ = self.try_qkv_dim()?;
+        let _ = self.max_seq_len.checked_mul(self.d_model).ok_or_else(|| {
+            FormatError::InvalidConfig("max_seq_len * d_model overflow".to_owned())
+        })?;
+        let _ = self.max_seq_len.checked_mul(self.n_roots).ok_or_else(|| {
+            FormatError::InvalidConfig("max_seq_len * n_roots overflow".to_owned())
+        })?;
+        let _ = self
+            .d_ff
+            .checked_mul(2)
+            .and_then(|v| self.max_seq_len.checked_mul(v))
+            .ok_or_else(|| FormatError::InvalidConfig("ffn workspace overflow".to_owned()))?;
+        let _ = self
+            .max_seq_len
+            .checked_mul(self.head_dim() / 2)
+            .ok_or_else(|| FormatError::InvalidConfig("rope cache overflow".to_owned()))?;
+        Ok(())
+    }
+
+    #[inline]
+    pub fn flags(&self) -> u32 {
+        let mut f = 0u32;
+        if self.qk_norm {
+            f |= FLAG_QK_NORM;
+        }
+        if self.attn_gate {
+            f |= FLAG_ATTN_GATE;
+        }
+        if self.diff_attn {
+            f |= FLAG_DIFF_ATTN;
+        }
+        if self.tie_root_out {
+            f |= FLAG_TIE_ROOT_OUT;
+        }
+        f
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_flags(
+        d_model: usize,
+        n_layers: usize,
+        n_heads: usize,
+        d_ff: usize,
+        max_seq_len: usize,
+        n_roots: usize,
+        n_pos: usize,
+        n_excl_logits: usize,
+        n_rep: usize,
+        flags: u32,
+        rope_base: f32,
+        norm_eps: f32,
+    ) -> Self {
+        Self {
+            d_model,
+            n_layers,
+            n_heads,
+            d_ff,
+            max_seq_len,
+            n_roots,
+            n_pos,
+            n_excl_logits,
+            n_rep,
+            qk_norm: (flags & FLAG_QK_NORM) != 0,
+            attn_gate: (flags & FLAG_ATTN_GATE) != 0,
+            diff_attn: (flags & FLAG_DIFF_ATTN) != 0,
+            tie_root_out: (flags & FLAG_TIE_ROOT_OUT) != 0,
+            rope_base,
+            norm_eps,
+        }
+    }
+
+    /// Deterministic FNV-1a 64-bit stamp of the architecture header.
+    pub fn compute_stamp(&self) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        let vals = [
+            self.d_model as u32,
+            self.n_layers as u32,
+            self.n_heads as u32,
+            self.d_ff as u32,
+            self.max_seq_len as u32,
+            self.n_roots as u32,
+            self.n_pos as u32,
+            self.n_excl_logits as u32,
+            self.n_rep as u32,
+            self.flags(),
+            self.rope_base.to_bits(),
+            self.norm_eps.to_bits(),
+        ];
+        for v in vals {
+            for b in v.to_le_bytes() {
+                h ^= b as u64;
+                h = h.wrapping_mul(0x0100_0000_01b3u64);
+            }
+        }
+        h
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TensorData {
+    F32(Vec<f32>),
+    I8PerRow { scales: Vec<f32>, data: Vec<i8> },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TensorRecord {
+    pub ndim: u8,
+    pub rows: usize,
+    pub cols: usize,
+    pub data: TensorData,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Archive {
+    pub config: ModelConfig,
+    pub inputs_stamp: u64,
+    pub tensors: BTreeMap<String, TensorRecord>,
+}
+
+/// Error returned while parsing or validating a `PGMLM1` archive or model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FormatError {
+    BadMagic,
+    UnsupportedVersion(u16),
+    Truncated(&'static str),
+    InvalidUtf8,
+    UnknownDtype(u8),
+    InvalidNdim(u8),
+    InvalidShape(String),
+    DuplicateTensor(String),
+    MissingTensor(String),
+    ShapeMismatch {
+        name: String,
+        expected: (usize, usize),
+        got: (usize, usize),
+    },
+    TrailingBytes(usize),
+    InvalidConfig(String),
+}
+
+/// Crate-level alias for [`FormatError`].
+pub type MorphLmError = FormatError;
+
+impl fmt::Display for FormatError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FormatError::BadMagic => write!(f, "invalid PGMLM1 magic header"),
+            FormatError::UnsupportedVersion(v) => write!(f, "unsupported PGMLM1 version: {v}"),
+            FormatError::Truncated(field) => write!(f, "truncated input reading {field}"),
+            FormatError::InvalidUtf8 => write!(f, "invalid UTF-8 tensor name"),
+            FormatError::UnknownDtype(d) => write!(f, "unknown tensor dtype: {d}"),
+            FormatError::InvalidNdim(n) => write!(f, "invalid tensor ndim: {n}"),
+            FormatError::InvalidShape(s) => write!(f, "invalid tensor shape: {s}"),
+            FormatError::DuplicateTensor(n) => write!(f, "duplicate tensor name: {n}"),
+            FormatError::MissingTensor(n) => write!(f, "missing required tensor: {n}"),
+            FormatError::ShapeMismatch {
+                name,
+                expected,
+                got,
+            } => {
+                write!(f, "tensor {name}: expected shape {expected:?}, got {got:?}")
+            }
+            FormatError::TrailingBytes(n) => write!(f, "{n} unexpected trailing bytes"),
+            FormatError::InvalidConfig(s) => write!(f, "invalid config: {s}"),
+        }
+    }
+}
+
+impl std::error::Error for FormatError {}
+
+struct Reader<'a> {
+    buf: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize, field: &'static str) -> Result<&'a [u8], FormatError> {
+        let end = self
+            .pos
+            .checked_add(n)
+            .ok_or(FormatError::Truncated(field))?;
+        if end > self.buf.len() {
+            return Err(FormatError::Truncated(field));
+        }
+        let s = &self.buf[self.pos..end];
+        self.pos = end;
+        Ok(s)
+    }
+
+    fn read_u8(&mut self, field: &'static str) -> Result<u8, FormatError> {
+        Ok(self.take(1, field)?[0])
+    }
+
+    fn read_u16(&mut self, field: &'static str) -> Result<u16, FormatError> {
+        let b = self.take(2, field)?;
+        Ok(u16::from_le_bytes([b[0], b[1]]))
+    }
+
+    fn read_u32(&mut self, field: &'static str) -> Result<u32, FormatError> {
+        let b = self.take(4, field)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    fn read_u64(&mut self, field: &'static str) -> Result<u64, FormatError> {
+        let b = self.take(8, field)?;
+        Ok(u64::from_le_bytes([
+            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+        ]))
+    }
+
+    fn read_f32(&mut self, field: &'static str) -> Result<f32, FormatError> {
+        Ok(f32::from_bits(self.read_u32(field)?))
+    }
+
+    fn read_f32_vec(&mut self, count: usize, field: &'static str) -> Result<Vec<f32>, FormatError> {
+        let bytes = count.checked_mul(4).ok_or(FormatError::Truncated(field))?;
+        let raw = self.take(bytes, field)?;
+        let mut out = Vec::with_capacity(count);
+        for &chunk in raw.as_chunks::<4>().0 {
+            out.push(f32::from_le_bytes(chunk));
+        }
+        Ok(out)
+    }
+
+    fn read_i8_vec(&mut self, count: usize, field: &'static str) -> Result<Vec<i8>, FormatError> {
+        let raw = self.take(count, field)?;
+        Ok(raw.iter().map(|&b| b as i8).collect())
+    }
+}
+
+impl Archive {
+    /// Grammar/schema stamp recorded in the `PGMLM1` header.
+    #[inline]
+    pub fn inputs_stamp(&self) -> u64 {
+        self.inputs_stamp
+    }
+
+    /// Serialize this archive into the little-endian `PGMLM1` binary format.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(&VERSION.to_le_bytes());
+        out.extend_from_slice(&self.inputs_stamp.to_le_bytes());
+
+        let c = &self.config;
+        for v in [
+            c.d_model as u32,
+            c.n_layers as u32,
+            c.n_heads as u32,
+            c.d_ff as u32,
+            c.max_seq_len as u32,
+            c.n_roots as u32,
+            c.n_pos as u32,
+            c.n_excl_logits as u32,
+            c.n_rep as u32,
+            c.flags(),
+        ] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&c.rope_base.to_le_bytes());
+        out.extend_from_slice(&c.norm_eps.to_le_bytes());
+        out.extend_from_slice(&(self.tensors.len() as u32).to_le_bytes());
+
+        for (name, rec) in &self.tensors {
+            let nb = name.as_bytes();
+            assert!(nb.len() <= u16::MAX as usize);
+            out.extend_from_slice(&(nb.len() as u16).to_le_bytes());
+            out.extend_from_slice(nb);
+            let dtype = match rec.data {
+                TensorData::F32(_) => 0u8,
+                TensorData::I8PerRow { .. } => 1u8,
+            };
+            out.push(dtype);
+            out.push(rec.ndim);
+            out.extend_from_slice(&(rec.rows as u32).to_le_bytes());
+            out.extend_from_slice(&(rec.cols as u32).to_le_bytes());
+            match &rec.data {
+                TensorData::F32(vals) => {
+                    assert_eq!(vals.len(), rec.rows * rec.cols);
+                    for v in vals {
+                        out.extend_from_slice(&v.to_le_bytes());
+                    }
+                }
+                TensorData::I8PerRow { scales, data } => {
+                    assert_eq!(scales.len(), rec.rows);
+                    assert_eq!(data.len(), rec.rows * rec.cols);
+                    for s in scales {
+                        out.extend_from_slice(&s.to_le_bytes());
+                    }
+                    for &q in data {
+                        out.push(q as u8);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Parse and validate a `PGMLM1` binary archive from raw bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, FormatError> {
+        let mut r = Reader { buf: bytes, pos: 0 };
+        let magic = r.take(6, "magic")?;
+        if magic != MAGIC {
+            return Err(FormatError::BadMagic);
+        }
+        let version = r.read_u16("version")?;
+        if version != VERSION {
+            return Err(FormatError::UnsupportedVersion(version));
+        }
+        let inputs_stamp = r.read_u64("inputs_stamp")?;
+
+        let d_model = r.read_u32("d_model")? as usize;
+        let n_layers = r.read_u32("n_layers")? as usize;
+        let n_heads = r.read_u32("n_heads")? as usize;
+        let d_ff = r.read_u32("d_ff")? as usize;
+        let max_seq_len = r.read_u32("max_seq_len")? as usize;
+        let n_roots = r.read_u32("n_roots")? as usize;
+        let n_pos = r.read_u32("n_pos")? as usize;
+        let n_excl_logits = r.read_u32("n_excl_logits")? as usize;
+        let n_rep = r.read_u32("n_rep")? as usize;
+        let flags = r.read_u32("flags")?;
+        let rope_base = r.read_f32("rope_base")?;
+        let norm_eps = r.read_f32("norm_eps")?;
+        let n_tensors = r.read_u32("n_tensors")? as usize;
+
+        if n_tensors > MAX_TENSORS {
+            return Err(FormatError::InvalidConfig(format!(
+                "n_tensors={n_tensors} exceeds {MAX_TENSORS}"
+            )));
+        }
+
+        let config = ModelConfig::from_flags(
+            d_model,
+            n_layers,
+            n_heads,
+            d_ff,
+            max_seq_len,
+            n_roots,
+            n_pos,
+            n_excl_logits,
+            n_rep,
+            flags,
+            rope_base,
+            norm_eps,
+        );
+        config.validate()?;
+
+        let mut tensors = BTreeMap::new();
+        for _ in 0..n_tensors {
+            let name_len = r.read_u16("name_len")? as usize;
+            let name_bytes = r.take(name_len, "name")?;
+            let name = std::str::from_utf8(name_bytes)
+                .map_err(|_| FormatError::InvalidUtf8)?
+                .to_owned();
+            if tensors.contains_key(&name) {
+                return Err(FormatError::DuplicateTensor(name));
+            }
+            let dtype = r.read_u8("dtype")?;
+            let ndim = r.read_u8("ndim")?;
+            if ndim != 1 && ndim != 2 {
+                return Err(FormatError::InvalidNdim(ndim));
+            }
+            let rows = r.read_u32("rows")? as usize;
+            let cols = r.read_u32("cols")? as usize;
+            if ndim == 1 && cols != 1 {
+                return Err(FormatError::InvalidShape(format!(
+                    "{name}: 1D tensor has cols={cols}"
+                )));
+            }
+            let total = rows
+                .checked_mul(cols)
+                .ok_or_else(|| FormatError::InvalidShape(name.clone()))?;
+            let data = match dtype {
+                0 => TensorData::F32(r.read_f32_vec(total, "f32_data")?),
+                1 => {
+                    let scales = r.read_f32_vec(rows, "i8_scales")?;
+                    let data = r.read_i8_vec(total, "i8_data")?;
+                    TensorData::I8PerRow { scales, data }
+                }
+                other => return Err(FormatError::UnknownDtype(other)),
+            };
+            tensors.insert(
+                name,
+                TensorRecord {
+                    ndim,
+                    rows,
+                    cols,
+                    data,
+                },
+            );
+        }
+
+        if r.pos != bytes.len() {
+            return Err(FormatError::TrailingBytes(bytes.len() - r.pos));
+        }
+
+        Ok(Self {
+            config,
+            inputs_stamp,
+            tensors,
+        })
+    }
+}
