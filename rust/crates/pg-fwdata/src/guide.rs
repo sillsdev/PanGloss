@@ -759,11 +759,7 @@ fn assemble_open_issues(
 
     let all_issue_guids: HashSet<String> = candidate_guids
         .iter()
-        .filter(|g| {
-            raw.generic_recs
-                .get(*g)
-                .is_some_and(|rec| is_issue_record(rec))
-        })
+        .filter(|g| raw.generic_recs.get(*g).is_some_and(is_issue_record))
         .cloned()
         .collect();
 
@@ -1081,7 +1077,7 @@ fn extract_embedded_silfw(obj_data: &str) -> String {
 
 fn parse_issue_data(raw: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    for line in raw.split(|c| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')) {
+    for line in raw.split(['\n', '\r', '\u{2028}', '\u{2029}']) {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
