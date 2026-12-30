@@ -31,6 +31,31 @@ struct Side {
     morpher: pg_parse::Morpher,
 }
 
+fn build_morpher(
+    flavor: &Flavor,
+    grammar: &std::sync::Arc<Grammar>,
+    deletion_tails: bool,
+) -> pg_parse::Morpher {
+    let switches = pg_parse::engine_config::EngineSwitches {
+        deletion_tails,
+        ..Default::default()
+    };
+    match flavor {
+        Flavor::Fuzz(g) => pg_parse::EngineConfig::cli()
+            .with_work_cap(hc::WORK_CAP)
+            .with_word_timeout(Some(std::time::Duration::from_secs(5)))
+            .with_generation_cap(20_000)
+            .with_always_enforce_final_templates(Some(g.morpher.always_enforce_final_templates))
+            .with_switches(switches)
+            .build(grammar.clone()),
+        Flavor::Conformance { .. } => pg_parse::EngineConfig::cli()
+            .with_work_cap(2_000_000)
+            .with_word_timeout(Some(std::time::Duration::from_millis(500)))
+            .with_switches(switches)
+            .build(grammar.clone()),
+    }
+}
+
 fn build_side(flavor: &Flavor, xml: &str) -> Option<Side> {
     let (grammar, supplied) = match flavor {
         Flavor::Fuzz(g) => {
@@ -56,13 +81,7 @@ fn build_side(flavor: &Flavor, xml: &str) -> Option<Side> {
     }
     let mut meter = BuildMeter::default_limits();
     let (layers, _) = build_cascade(grammar, supplied, &mut meter).ok()?;
-    let morpher = match flavor {
-        Flavor::Fuzz(g) => hc::morpher(grammar, &g.morpher),
-        Flavor::Conformance { .. } => pg_parse::EngineConfig::cli()
-            .with_work_cap(2_000_000)
-            .with_word_timeout(Some(std::time::Duration::from_millis(500)))
-            .build(grammar.clone()),
-    };
+    let morpher = build_morpher(flavor, grammar, true);
     Some(Side {
         grammar,
         layers,
@@ -279,6 +298,7 @@ struct Tally {
     queries_undecided: u64,
     words_hc_incomplete: u64,
     words_unrepresentable: u64,
+    star_set_flips: u64,
 }
 
 impl Tally {
@@ -392,12 +412,30 @@ fn run_unit(unit: &Unit, faults: Faults, stop_on_miss: bool, tally: &mut Tally) 
                 ));
             }
             let mut changed: Vec<(String, Vec<Token>)> = Vec::new();
+            // Compare without deletion tails when the edit toggles `StarSets` globally (docs/divergences/gh-1556-deletion-filter-finds-more.md).
+            let tails_flipped = before.morpher.deletion_tail_report().acts()
+                != after.morpher.deletion_tail_report().acts();
+            let pair_no_tails = tails_flipped.then(|| {
+                tally.star_set_flips += 1;
+                (
+                    build_morpher(&unit.flavor, before.grammar, false),
+                    build_morpher(&unit.flavor, after.grammar, false),
+                )
+            });
             for w in &words {
-                let a = parsed
-                    .entry(w.clone())
-                    .or_insert_with(|| hc::parse(&before.morpher, before.grammar, w))
-                    .clone();
-                let b = hc::parse(&after.morpher, after.grammar, w);
+                let (a, b) = match &pair_no_tails {
+                    Some((bm, am)) => (
+                        hc::parse(bm, before.grammar, w),
+                        hc::parse(am, after.grammar, w),
+                    ),
+                    None => (
+                        parsed
+                            .entry(w.clone())
+                            .or_insert_with(|| hc::parse(&before.morpher, before.grammar, w))
+                            .clone(),
+                        hc::parse(&after.morpher, after.grammar, w),
+                    ),
+                };
                 tally.words_compared += 1;
                 if a.status != hc::Status::Complete || b.status != hc::Status::Complete {
                     tally.words_hc_incomplete += 1;
@@ -671,8 +709,8 @@ const EDIT_FLOOR: u64 = 10;
 fn report(t: &Tally) {
     println!("changed words per shape {:?}", t.shapes);
     println!(
-        "units {} rules per shape {:?} edits run {} unloadable {} undecided queries {} words compared {} hc-incomplete {} (timed out {}) unrepresentable {}",
-        t.units_built, t.rules, t.edits_run, t.edits_unloadable, t.queries_undecided, t.words_compared, t.words_hc_incomplete, t.words_timed_out, t.words_unrepresentable
+        "units {} rules per shape {:?} edits run {} unloadable {} star-set flips {} undecided queries {} words compared {} hc-incomplete {} (timed out {}) unrepresentable {}",
+        t.units_built, t.rules, t.edits_run, t.edits_unloadable, t.star_set_flips, t.queries_undecided, t.words_compared, t.words_hc_incomplete, t.words_timed_out, t.words_unrepresentable
     );
     for ((shape, edit), c) in &t.by {
         println!("  {shape:<40} {edit:<8} changed {}", c.changed);
