@@ -117,7 +117,7 @@ impl<'a> Lookups<'a> {
         }
         // Record parent-sense edges so subsenses walk up to their owning LexEntry.
         for sense in graph.by_class("LexSense") {
-            for sub in sense.node.objsur_list("Subsenses") {
+            for sub in sense.node.objsur_list("Senses") {
                 sense_to_owner
                     .entry(sub)
                     .or_insert_with(|| sense.guid.clone());
@@ -197,7 +197,7 @@ impl<'a> Lookups<'a> {
             if sense.node.objsur_one("MorphoSyntaxAnalysis").as_deref() == Some(msa_guid) {
                 return Some(sense);
             }
-            for sub in sense.node.objsur_list("Subsenses") {
+            for sub in sense.node.objsur_list("Senses") {
                 queue.push_back(sub);
             }
         }
