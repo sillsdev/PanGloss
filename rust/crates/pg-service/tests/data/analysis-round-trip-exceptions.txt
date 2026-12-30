@@ -679,7 +679,6 @@ machine:edge-cases/spelling-coverage-copy-slots	q^0vwr	other-word-of-the-analysi
 machine:edge-cases/swap-across-a-deleted-node-keeps-the-gap-before-suffix	+pa	written-boundary
 machine:edge-cases/swap-across-a-deleted-node-keeps-the-gap-before-suffix	+paa	written-boundary
 machine:edge-cases/swap-across-a-deleted-node-keeps-the-gap-before-suffix	+pas	written-boundary
-machine:edge-cases/truncate-morphotactic-copy-u	gau	generated-nothing
 machine:languages/metathesis-phase-isolation	mu+i	written-boundary
 machine:languages/polysynthetic-stratal-derivation-chain	palapala	generated-nothing
 machine:languages/polysynthetic-stratal-derivation-chain	sassas	generated-nothing

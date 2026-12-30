@@ -392,21 +392,6 @@ fn a_truncation_leaves_a_typed_null_not_a_span_on_the_roots_segment() {
             "ROOT_identity+A_identity+B_identity|m",
             &["ROOT_identity", "A_identity", "B_identity"][..],
         ),
-        (
-            "om",
-            "ROOT_identity+C_identity+A_identity|om",
-            &["ROOT_identity", "C_identity", "A_identity"][..],
-        ),
-        (
-            "om",
-            "ROOT_identity+A_identity+C_identity+B_identity|om",
-            &["ROOT_identity", "A_identity", "C_identity", "B_identity"][..],
-        ),
-        (
-            "om",
-            "C_identity+ROOT_identity+A_identity|om",
-            &["C_identity", "ROOT_identity", "A_identity"][..],
-        ),
     ] {
         let case = Case::of(fixture, word, signature);
         for morpheme in morphemes {

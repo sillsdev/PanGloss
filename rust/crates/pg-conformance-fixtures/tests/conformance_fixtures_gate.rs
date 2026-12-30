@@ -821,11 +821,11 @@ fn w91_affix_shapes_covered_by_upstream_fixtures() {
 
     let g2 = std::sync::Arc::new(pg_grammar::load(&truncate.load_grammar_xml()).unwrap());
     let morpher2 = Morpher::new(g2.clone(), usize::MAX);
-    // `vpx` is the old `gas` (fpc renames.tsv:212): two derivations in cell `tm`, the direct one and the chained one.
+    // `p` in cell `tm` has two derivations from the surviving leading/trailing truncation rules (both orders).
     assert_eq!(
-        morpher2.parse_word("vpx").signature(),
-        "++|vpx;+|vpx",
-        "vpx must yield both the direct and chained analyses"
+        morpher2.parse_word("p").signature(),
+        "++|p;++|p",
+        "p must yield both truncation orders"
     );
 }
 

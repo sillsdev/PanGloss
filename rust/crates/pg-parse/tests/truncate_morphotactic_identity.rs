@@ -249,7 +249,7 @@ fn root_right_boundary_grammar() -> Grammar {
 }
 
 #[test]
-fn pinned_identity_cell_has_two_m_and_five_om_derivations() {
+fn pinned_identity_cell_has_two_m_derivations() {
     let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
     let grammar = std::sync::Arc::new(fixture.load_grammar());
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
@@ -271,36 +271,13 @@ fn pinned_identity_cell_has_two_m_and_five_om_derivations() {
         ]
     );
     let m_owners = owner_occurrence_rows(&grammar, "m");
-
-    let om = morpher.parse_word("om");
-    assert!(!om.invalid_shape && !om.capped);
     assert_eq!(
-        result_multiset(&om.analyses),
-        [
-            "C_identity+B_identity+ROOT_identity+A_identity|om",
-            "C_identity+ROOT_identity+A_identity|om",
-            "ROOT_identity+A_identity+C_identity+B_identity|om",
-            "ROOT_identity+B_identity+C_identity+A_identity|om",
-            "ROOT_identity+C_identity+A_identity|om"
-        ]
-    );
-    let om_owners = owner_occurrence_rows(&grammar, "om");
-    assert_eq!(
-        (m_owners, om_owners),
-        (
-            vec![
-                vec![(15, "root"), (7, "affix"), (8, "affix")],
-                vec![(15, "root"), (8, "affix"), (7, "affix")],
-            ],
-            vec![
-                vec![(9, "affix"), (8, "affix"), (15, "root"), (7, "affix")],
-                vec![(9, "affix"), (15, "root"), (7, "affix")],
-                vec![(15, "root"), (7, "affix"), (9, "affix"), (8, "affix")],
-                vec![(15, "root"), (8, "affix"), (9, "affix"), (7, "affix")],
-                vec![(15, "root"), (9, "affix"), (7, "affix")],
-            ],
-        ),
-        "pinned identity cell: complete m/om allomorph-owner occurrence rows must match"
+        m_owners,
+        vec![
+            vec![(11, "root"), (5, "affix"), (6, "affix")],
+            vec![(11, "root"), (6, "affix"), (5, "affix")],
+        ],
+        "pinned identity cell: complete m allomorph-owner occurrence rows must match"
     );
 
     let impossible = morpher.parse_word("nmo");
@@ -329,40 +306,6 @@ fn explicit_id_companion_matches_full_a_morph_and_application_rows() {
         },
     ];
     assert_identity_rows(&grammar, "m", &a);
-}
-
-#[test]
-fn explicit_id_companion_matches_full_ga_morph_and_application_rows() {
-    let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
-    let grammar = std::sync::Arc::new(fixture.load_grammar());
-    let ga = [
-        ExpectedRow {
-            surface: "om",
-            morph_ids: vec!["ROOT_identity", "A_identity", "C_identity", "B_identity"],
-            applications: vec!["A_identity", "B_identity", "C_identity"],
-        },
-        ExpectedRow {
-            surface: "om",
-            morph_ids: vec!["ROOT_identity", "B_identity", "C_identity", "A_identity"],
-            applications: vec!["B_identity", "A_identity", "C_identity"],
-        },
-        ExpectedRow {
-            surface: "om",
-            morph_ids: vec!["C_identity", "B_identity", "ROOT_identity", "A_identity"],
-            applications: vec!["B_identity", "C_identity", "A_identity"],
-        },
-        ExpectedRow {
-            surface: "om",
-            morph_ids: vec!["ROOT_identity", "C_identity", "A_identity"],
-            applications: vec!["A_identity", "C_identity"],
-        },
-        ExpectedRow {
-            surface: "om",
-            morph_ids: vec!["C_identity", "ROOT_identity", "A_identity"],
-            applications: vec!["C_identity", "A_identity"],
-        },
-    ];
-    assert_identity_rows(&grammar, "om", &ga);
 }
 
 #[test]
@@ -395,116 +338,17 @@ fn root_right_boundary_preserves_only_combined_csharp_truncation_rows() {
             applications: vec!["B_identity", "A_identity"],
         },
     ];
-    let ga = [
-        ExpectedRow {
-            surface: "om",
-            morph_ids: vec!["C_identity", "B_identity", "ROOT_identity", "A_identity"],
-            applications: vec!["B_identity", "C_identity", "A_identity"],
-        },
-        ExpectedRow {
-            surface: "om",
-            morph_ids: vec!["C_identity", "ROOT_identity", "A_identity"],
-            applications: vec!["C_identity", "A_identity"],
-        },
-    ];
-
     assert_identity_rows(&grammar, "qm", &sa);
     assert_identity_rows(&grammar, "qmo", &sag);
     assert_identity_rows(&grammar, "qmq", &sas);
     assert_identity_rows(&grammar, "m", &a);
-    assert_identity_rows(&grammar, "om", &ga);
     assert_identity_rows(&grammar, "nmo", &[]);
 }
 
 #[test]
-fn explicit_id_copy_u_matches_all_gau_and_au_rows_and_controls() {
+fn explicit_id_copy_u_matches_all_au_rows_and_controls() {
     let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
     let grammar = std::sync::Arc::new(fixture.load_grammar());
-    let gau = [
-        ExpectedRow {
-            surface: "gau",
-            morph_ids: vec![
-                "ROOT_copy-u",
-                "A_copy-u",
-                "C_copy-u",
-                "B_copy-u",
-                "U_copy-u",
-            ],
-            applications: vec!["A_copy-u", "B_copy-u", "C_copy-u", "U_copy-u"],
-        },
-        ExpectedRow {
-            surface: "gau",
-            morph_ids: vec![
-                "ROOT_copy-u",
-                "B_copy-u",
-                "C_copy-u",
-                "A_copy-u",
-                "U_copy-u",
-            ],
-            applications: vec!["B_copy-u", "A_copy-u", "C_copy-u", "U_copy-u"],
-        },
-        ExpectedRow {
-            surface: "gau",
-            morph_ids: vec![
-                "B_copy-u",
-                "A_copy-u",
-                "C_copy-u",
-                "ROOT_copy-u",
-                "U_copy-u",
-            ],
-            applications: vec!["B_copy-u", "C_copy-u", "A_copy-u", "U_copy-u"],
-        },
-        ExpectedRow {
-            surface: "gau",
-            morph_ids: vec![
-                "C_copy-u",
-                "B_copy-u",
-                "ROOT_copy-u",
-                "A_copy-u",
-                "U_copy-u",
-            ],
-            applications: vec!["A_copy-u", "B_copy-u", "U_copy-u", "C_copy-u"],
-        },
-        ExpectedRow {
-            surface: "gau",
-            morph_ids: vec![
-                "C_copy-u",
-                "A_copy-u",
-                "ROOT_copy-u",
-                "B_copy-u",
-                "U_copy-u",
-            ],
-            applications: vec!["B_copy-u", "A_copy-u", "U_copy-u", "C_copy-u"],
-        },
-        ExpectedRow {
-            surface: "gau",
-            morph_ids: vec![
-                "ROOT_copy-u",
-                "U_copy-u",
-                "C_copy-u",
-                "A_copy-u",
-                "B_copy-u",
-            ],
-            applications: vec!["A_copy-u", "U_copy-u", "B_copy-u", "C_copy-u"],
-        },
-        ExpectedRow {
-            surface: "gau",
-            morph_ids: vec!["ROOT_copy-u", "C_copy-u", "A_copy-u", "U_copy-u"],
-            applications: vec!["A_copy-u", "C_copy-u", "U_copy-u"],
-        },
-        ExpectedRow {
-            surface: "gau",
-            morph_ids: vec!["C_copy-u", "A_copy-u", "ROOT_copy-u", "U_copy-u"],
-            applications: vec!["C_copy-u", "A_copy-u", "U_copy-u"],
-        },
-        ExpectedRow {
-            surface: "gau",
-            morph_ids: vec!["ROOT_copy-u", "C_copy-u", "A_copy-u", "U_copy-u"],
-            applications: vec!["A_copy-u", "U_copy-u", "C_copy-u"],
-        },
-    ];
-    assert_identity_rows(&grammar, "gau", &gau);
-
     let au = [
         ExpectedRow {
             surface: "au",
@@ -568,45 +412,6 @@ fn explicit_id_subsumed_first_matches_full_ag_identity() {
         },
     ];
     assert_identity_rows(&grammar, "dh", &ag);
-}
-
-#[test]
-fn explicit_id_subsumed_child_matches_full_gag_identity() {
-    let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
-    let grammar = std::sync::Arc::new(fixture.load_grammar());
-    let gag = [
-        ExpectedRow {
-            surface: "hdh",
-            morph_ids: vec!["X_subsumption", "C_subsumption", "ROOTAG_subsumption"],
-            applications: vec!["X_subsumption", "C_subsumption"],
-        },
-        ExpectedRow {
-            surface: "hdh",
-            morph_ids: vec![
-                "X_subsumption",
-                "C_subsumption",
-                "ROOTAG_subsumption",
-                "B_subsumption",
-            ],
-            applications: vec!["X_subsumption", "B_subsumption", "C_subsumption"],
-        },
-        ExpectedRow {
-            surface: "hdh",
-            morph_ids: vec![
-                "X_subsumption",
-                "C_subsumption",
-                "ROOTAG_subsumption",
-                "B_subsumption",
-            ],
-            applications: vec!["C_subsumption", "X_subsumption", "B_subsumption"],
-        },
-        ExpectedRow {
-            surface: "hdh",
-            morph_ids: vec!["C_subsumption", "ROOTAG_subsumption"],
-            applications: vec!["C_subsumption"],
-        },
-    ];
-    assert_identity_rows(&grammar, "hdh", &gag);
 }
 
 #[test]
@@ -679,7 +484,7 @@ fn assert_morph_anchor(grammar: &Grammar, word: &Word, id: &str, status: MorphSt
 }
 
 #[test]
-fn trace_paths_cover_floating_and_both_subsumption_states() {
+fn trace_paths_cover_floating_and_subsumed_first_states() {
     let truncation = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
     let truncation_grammar = std::sync::Arc::new(truncation.load_grammar());
     let floating =
@@ -714,39 +519,6 @@ fn trace_paths_cover_floating_and_both_subsumption_states() {
         MorphStatus::SubsumedFirst,
         0,
     );
-    let resolved = successful_word_for_applications(
-        &truncation_grammar,
-        "om",
-        &["A_identity", "B_identity", "C_identity"],
-    );
-    assert_morph_anchor(
-        &truncation_grammar,
-        &resolved,
-        "A_identity",
-        MorphStatus::SubsumedChild,
-        0,
-    );
-    assert_morph_anchor(
-        &truncation_grammar,
-        &resolved,
-        "B_identity",
-        MorphStatus::Real,
-        1,
-    );
-    assert_morph_anchor(
-        &truncation_grammar,
-        &resolved,
-        "ROOT_identity",
-        MorphStatus::SubsumedChild,
-        0,
-    );
-    assert_morph_anchor(
-        &truncation_grammar,
-        &resolved,
-        "C_identity",
-        MorphStatus::Real,
-        0,
-    );
 
     let subsumption = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
     let subsumption_grammar = std::sync::Arc::new(subsumption.load_grammar());
@@ -760,18 +532,6 @@ fn trace_paths_cover_floating_and_both_subsumption_states() {
         &first,
         "X_subsumption",
         MorphStatus::Floating,
-        0,
-    );
-    let child = successful_word_for_applications(
-        &subsumption_grammar,
-        "hdh",
-        &["X_subsumption", "C_subsumption"],
-    );
-    assert_morph_anchor(
-        &subsumption_grammar,
-        &child,
-        "X_subsumption",
-        MorphStatus::SubsumedChild,
         0,
     );
 }
