@@ -98,14 +98,27 @@ pub trait NonHeadLookup {
         None
     }
 
-    /// The affix rules of `stratum` that `required_root_gate` checks, each with its bits in `required_roots_present`, or `None` for none.
-    fn required_root_rules(&self, _stratum: StratumId) -> Option<&HashMap<MRuleId, u64>> {
+    /// The affix rules of `stratum` that `required_root_gate` checks, each with its compiled gate entry, or `None` for none.
+    fn required_root_rules(
+        &self,
+        _stratum: StratumId,
+    ) -> Option<&HashMap<MRuleId, crate::morph::required_root_gate::RequiredRootGateRule>> {
         None
     }
 
     /// The bits of `required_root_rules(stratum)` whose roots can be somewhere in `shape`, the word as `stratum`'s phonology leaves it. A missing bit is a promise that no analysis of a part of `shape` reaches such a root.
     fn required_roots_present(&self, _stratum: StratumId, _shape: &Shape) -> u64 {
         u64::MAX
+    }
+
+    /// Like `required_roots_present`, stopping as soon as all bits in `wanted` are resolved.
+    fn required_roots_present_for(&self, stratum: StratumId, shape: &Shape, _wanted: u64) -> u64 {
+        self.required_roots_present(stratum, shape)
+    }
+
+    /// True when `id` is an opaque rule in `stratum` that can modify a stem beyond slicing.
+    fn is_opaque_rule_in_stratum(&self, _stratum: StratumId, _id: MRuleId) -> bool {
+        false
     }
 
     /// Told of a split of `word` dropped on `head_root_at_edge`'s answer, when the parse collects partial summaries.
@@ -185,12 +198,24 @@ impl NonHeadLookup for SelectedLookup<'_> {
         self.inner.head_root_at_edge(stratum, rule, shape)
     }
 
-    fn required_root_rules(&self, stratum: StratumId) -> Option<&HashMap<MRuleId, u64>> {
+    fn required_root_rules(
+        &self,
+        stratum: StratumId,
+    ) -> Option<&HashMap<MRuleId, crate::morph::required_root_gate::RequiredRootGateRule>> {
         self.inner.required_root_rules(stratum)
     }
 
     fn required_roots_present(&self, stratum: StratumId, shape: &Shape) -> u64 {
         self.inner.required_roots_present(stratum, shape)
+    }
+
+    fn required_roots_present_for(&self, stratum: StratumId, shape: &Shape, wanted: u64) -> u64 {
+        self.inner
+            .required_roots_present_for(stratum, shape, wanted)
+    }
+
+    fn is_opaque_rule_in_stratum(&self, stratum: StratumId, id: MRuleId) -> bool {
+        self.inner.is_opaque_rule_in_stratum(stratum, id)
     }
 
     fn head_split_dropped(

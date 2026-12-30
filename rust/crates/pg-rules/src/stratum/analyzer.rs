@@ -113,10 +113,17 @@ pub(super) struct StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
     /// The look-ahead tables when there is no `RuleCache` to hold them.
     fallback_material: std::cell::OnceCell<RequiredSlotTables>,
     /// `NonHeadLookup::required_root_rules` of this stratum.
-    required_root_rules: Option<&'f std::collections::HashMap<MRuleId, u64>>,
-    /// The word as this stratum's phonology left it, kept only when some rule is gated on it.
+    required_root_rules: Option<
+        &'f std::collections::HashMap<
+            MRuleId,
+            crate::morph::required_root_gate::RequiredRootGateRule,
+        >,
+    >,
+    /// The word as this stratum's phonology left it, kept only when some pre-unapply rule is gated on it.
     unapplied_phonology: std::cell::OnceCell<pg_shape::Shape>,
     required_roots: std::cell::OnceCell<u64>,
+    /// Trail length on entry to this stratum so trail scans cover only rules undone in this stratum.
+    entry_trail_len: Cell<usize>,
 }
 
 impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
@@ -171,6 +178,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 .and_then(|lookup| lookup.required_root_rules(stratum_id)),
             unapplied_phonology: std::cell::OnceCell::new(),
             required_roots: std::cell::OnceCell::new(),
+            entry_trail_len: Cell::new(0),
         }
     }
 
@@ -230,33 +238,97 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         }
     }
 
-    /// Whether `id` requires something no root in this word can give.
-    fn lacks_required_root(&self, id: MRuleId) -> bool {
-        let Some(&wanted) = self.required_root_rules.and_then(|rules| rules.get(&id)) else {
+    /// True when an opaque rule of this stratum was undone after stratum entry on `w`'s trail.
+    fn has_opaque_rule_on_trail(&self, w: &Word) -> bool {
+        let Some(lookup) = self.non_head_root_filter else {
             return false;
         };
-        let (Some(lookup), Some(shape)) =
-            (self.non_head_root_filter, self.unapplied_phonology.get())
-        else {
-            return false;
+        let entry = self.entry_trail_len.get();
+        let len = w.trail.len();
+        if len < entry {
+            return true;
+        }
+        w.trail
+            .slots_rev()
+            .take(len - entry)
+            .any(|(id, _)| id.is_some_and(|m| lookup.is_opaque_rule_in_stratum(self.stratum_id, m)))
+    }
+
+    /// Queries `required_roots_present_for` while recording branch-census work and refusals.
+    fn query_required_roots(&self, shape: &pg_shape::Shape, wanted: u64) -> u64 {
+        let Some(lookup) = self.non_head_root_filter else {
+            return u64::MAX;
         };
         let census = crate::branch_census::enabled();
-        let present = *self.required_roots.get_or_init(|| {
-            let start = census.then(|| (self.budget.work_steps(), web_time::Instant::now()));
-            let bits = lookup.required_roots_present(self.stratum_id, shape);
-            if let Some((work0, t0)) = start {
-                crate::branch_census::record_gate_required_root_work(
-                    (self.budget.work_steps() - work0) as u64,
-                    t0.elapsed().as_nanos() as u64,
-                );
-            }
-            bits
-        });
-        let refused = present & wanted == 0;
+        let start = census.then(|| (self.budget.work_steps(), web_time::Instant::now()));
+        let bits = lookup.required_roots_present_for(self.stratum_id, shape, wanted);
+        if let Some((work0, t0)) = start {
+            crate::branch_census::record_gate_required_root_work(
+                (self.budget.work_steps() - work0) as u64,
+                t0.elapsed().as_nanos() as u64,
+            );
+        }
+        bits
+    }
+
+    /// Whether `id` requires something no root in this word can give (pre-unapplication mode only).
+    fn lacks_required_root(&self, id: MRuleId, w: &Word) -> bool {
+        let Some(&gate_rule) = self.required_root_rules.and_then(|rules| rules.get(&id)) else {
+            return false;
+        };
+        if gate_rule.mode != crate::morph::required_root_gate::RequiredRootMode::PreUnapply {
+            return false;
+        }
+        let census = crate::branch_census::enabled();
+        let present = if gate_rule.check_trail_shape && self.has_opaque_rule_on_trail(w) {
+            self.query_required_roots(&w.shape, gate_rule.wanted)
+        } else {
+            let (Some(lookup), Some(shape)) =
+                (self.non_head_root_filter, self.unapplied_phonology.get())
+            else {
+                return false;
+            };
+            *self.required_roots.get_or_init(|| {
+                let start = census.then(|| (self.budget.work_steps(), web_time::Instant::now()));
+                let bits = lookup.required_roots_present(self.stratum_id, shape);
+                if let Some((work0, t0)) = start {
+                    crate::branch_census::record_gate_required_root_work(
+                        (self.budget.work_steps() - work0) as u64,
+                        t0.elapsed().as_nanos() as u64,
+                    );
+                }
+                bits
+            })
+        };
+        let refused = present & gate_rule.wanted == 0;
         if census && refused {
             crate::branch_census::record_gate_required_root_refusal();
         }
         refused
+    }
+
+    /// Drops `PostUnapply` outputs whose unapplied shape contains no root satisfying `id`'s predicate.
+    fn filter_post_unapply_roots(&self, id: MRuleId, prior_apps: u32, outs: &mut Vec<Word>) {
+        if outs.is_empty() {
+            return;
+        }
+        let Some(&gate_rule) = self.required_root_rules.and_then(|rules| rules.get(&id)) else {
+            return;
+        };
+        if gate_rule.mode != crate::morph::required_root_gate::RequiredRootMode::PostUnapply
+            || prior_apps + 1 < gate_rule.gate_at_app
+        {
+            return;
+        }
+        let census = crate::branch_census::enabled();
+        outs.retain(|o| {
+            let keep =
+                self.query_required_roots(&o.shape, gate_rule.wanted) & gate_rule.wanted != 0;
+            if census && !keep {
+                crate::branch_census::record_gate_required_root_refusal();
+            }
+            keep
+        });
     }
 
     fn tick(&self) -> bool {
@@ -319,7 +391,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         dispatch: Option<&DispatchShape<'_>>,
     ) -> Vec<Word> {
         // Checked before the budget tick: a rejected-by-gate rule was never attempted.
-        if !self.rule_admitted(RuleRef::MRule(id)) || self.lacks_required_root(id) {
+        if !self.rule_admitted(RuleRef::MRule(id)) || self.lacks_required_root(id, w) {
             return Vec::new();
         }
         if self.over_budget() {
@@ -481,6 +553,12 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             && prior_apps >= FIELDWORKS_MAX_APPLICATIONS
         {
             outs.retain(|o| o.shape != w.shape || o.syn_fs != w.syn_fs);
+        }
+        // Post-unapply gating runs outside `match_affix_cached` so `ShapeGraph` stays independent of root gates.
+        self.filter_post_unapply_roots(id, prior_apps, &mut outs);
+        if pg_fst::work::stopped() {
+            self.cut(w);
+            return Vec::new();
         }
         // PORT-CORRESPONDENCE: `AnalysisAffixProcessRule` leaves `FinalTemplateState` alone for a clitic rule, in a template slot or not.
         let keeps_template_state =
@@ -804,7 +882,12 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             );
         }
         self.values.share(&mut input);
-        if self.required_root_rules.is_some() {
+        self.entry_trail_len.set(input.trail.len());
+        if self.required_root_rules.is_some_and(|rules| {
+            rules
+                .values()
+                .any(|r| r.mode == crate::morph::required_root_gate::RequiredRootMode::PreUnapply)
+        }) {
             let _ = self.unapplied_phonology.set(input.shape.clone());
         }
 
