@@ -115,9 +115,7 @@ fn wildcard_and_supplied_root_of_same_class_are_admitted_for_exact_same_analysis
         ),
     ];
 
-    let search_cache = Mutex::new(crate::root_search_cache::RootSearchCache::new(
-        g.strata.len(),
-    ));
+    let search_cache = Mutex::new(crate::root_search_cache::RootSearchCache::new(None));
     let budget = pg_rules::stratum::WordBudget::without_reserve(100_000);
     let _scope = budget.enter();
 

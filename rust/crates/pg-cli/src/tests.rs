@@ -739,6 +739,8 @@ fn analyses_sidecar_preserves_cap_and_timeout_flags() {
         capped: true,
         capture_capped: false,
         word_mem_capped: false,
+        memo_capped: false,
+        memo_overflow: pg_parse::MemoOverflow::default(),
         invalid_shape: false,
         invalid_shape_position: None,
         work_steps: 0,

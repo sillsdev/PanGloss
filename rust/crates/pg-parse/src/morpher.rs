@@ -68,6 +68,7 @@ pub struct Morpher {
     /// Ceiling on matcher capture state per word, in estimated bytes; `None` is unbounded.
     pub(crate) capture_cap: Option<usize>,
     pub(crate) word_mem_cap: Option<usize>,
+    pub(crate) memo_cap_bytes: Option<usize>,
     /// Every matcher this grammar's rules need, compiled once and shared read-only across `--threads=N` workers.
     cache: Arc<RuleCache>,
     /// Drops lexical-lookup alternatives whose trail cannot pass a stem-name or MPR gate; `None` runs every alternative through synthesis.
@@ -164,6 +165,7 @@ impl Morpher {
             word_timeout: None,
             capture_cap: Some(pg_fst::work::DEFAULT_RETAINED_CAP_BYTES),
             word_mem_cap: Some(DEFAULT_WORD_MEM_CAP_BYTES),
+            memo_cap_bytes: Some(pg_fst::work::DEFAULT_MEMO_CAP_BYTES),
             cache,
             lookup_replay: Some(crate::lookup_replay::LookupReplay::new()),
             max_stem_count: g.max_stem_count,

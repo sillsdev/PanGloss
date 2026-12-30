@@ -96,6 +96,8 @@ pub struct EngineConfig {
     pub generation_cap: usize,
     /// Retained parser-state ceiling per word in bytes; `None` is unbounded.
     pub word_mem_cap: Option<usize>,
+    /// Per-table byte ceiling for optional two-generation memo caches; `None` uses the 1 MiB default.
+    pub memo_cap_bytes: Option<usize>,
     /// Wall-clock ceiling per word; `None` is off.
     pub word_timeout: Option<Duration>,
     /// An explicit guess switch; `None` keeps the grammar's `GuessRoots`.
@@ -122,6 +124,7 @@ impl EngineConfig {
             work_cap,
             generation_cap: work_cap,
             word_mem_cap: Some(DEFAULT_WORD_MEM_CAP_BYTES),
+            memo_cap_bytes: Some(pg_fst::work::DEFAULT_MEMO_CAP_BYTES),
             word_timeout: None,
             guess: None,
             redundant_deletions: None,
@@ -198,6 +201,11 @@ impl EngineConfig {
 
     pub const fn with_word_mem_cap(mut self, cap: Option<usize>) -> Self {
         self.word_mem_cap = cap;
+        self
+    }
+
+    pub const fn with_memo_cap_bytes(mut self, cap: Option<usize>) -> Self {
+        self.memo_cap_bytes = cap;
         self
     }
 

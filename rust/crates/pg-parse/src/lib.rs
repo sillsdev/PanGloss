@@ -48,7 +48,7 @@ pub use parse_morph::{
     project_parse_analysis_with_morphemes, ParseAnalysis, ParseMorph, ParseMorphOccurrence,
     ParseProjectionError, ProjectedMorphs, PARSE_ANALYSIS_PROFILE, PARSE_ANALYSIS_SCHEMA_VERSION,
 };
-pub use pg_fst::work::CancelFlag;
+pub use pg_fst::work::{CancelFlag, MemoOverflow, MemoTable, DEFAULT_MEMO_CAP_BYTES};
 pub use phonology::{
     measure_phonology, PhonologyCompletion, PhonologyContext, PhonologyMeasurement,
     PhonologyRequest, PhonologyResult, PhonologyStopReason, PhonologyUnavailableReason,
