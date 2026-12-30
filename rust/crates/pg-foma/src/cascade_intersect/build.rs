@@ -48,6 +48,8 @@ pub struct Accounting {
     pub foma_budget: u64,
     /// Phonology layers that needed the identity widening.
     pub wrapped_phonology: usize,
+    /// Phonology layers widened by the per-rule subrule complexity ladder.
+    pub widened_phonology: usize,
     /// Allomorphs placed in a zone layer.
     pub zone_allomorphs: BTreeSet<(MRuleId, usize)>,
     /// Allomorphs placed in an interior (`H`) layer.
@@ -860,6 +862,7 @@ fn build_cascade_inner(
                 acct.placed_prules.insert(p.prule);
                 acct.placed_subrules += p.subrules;
                 acct.wrapped_phonology += usize::from(p.identity_wrapped);
+                acct.widened_phonology += usize::from(p.widened);
                 phonology.push(PhonologyLayer {
                     layer: layers.len(),
                     rule: PRuleId(p.prule as u32),

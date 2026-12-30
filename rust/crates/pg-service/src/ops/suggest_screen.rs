@@ -1,6 +1,6 @@
 //! Whether the candidate screen backs a `suggest` or `classify` similarity search, answered at once.
 
-use pg_grammar::model::{Grammar, PhonRuleDef};
+use pg_cascade::screen::CompiledScreenCost;
 use serde::Serialize;
 use web_time::Duration;
 
@@ -29,14 +29,31 @@ pub enum ScreenState {
     Failed,
 }
 
-/// The most subrules one phonology rule may have before `screen_state_of` returns `TooCostly`, even when supplied roots fit `SuppliedTop`.
-const MAX_SUBRULES_FOR_SEARCH: usize = 64;
+/// Distinct reduced table bytes allowed before `screen_state_of` returns `TooCostly`.
+const MAX_SCREEN_TABLE_BYTES: u64 = 16 * 1024 * 1024;
+/// Maximum state count in any single reduced table before `screen_state_of` returns `TooCostly`.
+const MAX_SCREEN_TABLE_STATES: usize = 8_192;
+/// Maximum compiled layers before `screen_state_of` returns `TooCostly`.
+const MAX_SCREEN_LAYERS: usize = 128;
 
-/// A rule with very many subrules makes screening one candidate cost about as much as parsing it, so a search bounded by a deadline finds less with the screen than without (#1847). A count of the grammar, so the choice is the same on every machine; screening a word list is not affected.
-pub(super) fn costs_more_than_it_saves(grammar: &Grammar) -> bool {
-    grammar.prules.iter().any(|rule| {
-        matches!(rule, PhonRuleDef::Rewrite(rewrite) if rewrite.subrules.len() > MAX_SUBRULES_FOR_SEARCH)
-    })
+/// Deterministic compiled-screen cost check against fixed byte, state, and layer bounds.
+fn cost_exceeds_bounds(cost: CompiledScreenCost, max_table_bytes: u64) -> bool {
+    cost.table_bytes > max_table_bytes
+        || cost.max_table_states > MAX_SCREEN_TABLE_STATES
+        || cost.layers > MAX_SCREEN_LAYERS
+}
+
+/// Returns `true` when the built reduced screen exceeds the deterministic search cost gate, so `suggest`/`classify` leave it off.
+pub(super) fn costs_more_than_it_saves(screen: &crate::screen::ScreenSession) -> bool {
+    #[cfg(test)]
+    let max_table_bytes = screen
+        .search_table_bytes_limit_for_test()
+        .unwrap_or(MAX_SCREEN_TABLE_BYTES);
+    #[cfg(not(test))]
+    let max_table_bytes = MAX_SCREEN_TABLE_BYTES;
+    screen
+        .compiled_cost()
+        .is_some_and(|cost| cost_exceeds_bounds(cost, max_table_bytes))
 }
 
 /// Resolves the cached supplied-root overlay for `slot_idx` against a ready `screen`.
@@ -67,7 +84,7 @@ pub(super) fn screen_state_of(session: &Session, slot_idx: usize) -> ScreenState
     }
     match session.screen_now_of(slot_idx) {
         Ok(Some(screen)) if screen.refusal().is_some() => ScreenState::Refused,
-        Ok(Some(screen)) if costs_more_than_it_saves(screen.grammar()) => ScreenState::TooCostly,
+        Ok(Some(screen)) if costs_more_than_it_saves(screen) => ScreenState::TooCostly,
         Ok(Some(screen)) => match supplied_overlay_for(session, slot_idx, screen) {
             crate::screen::SuppliedOverlay::None | crate::screen::SuppliedOverlay::Ready(_) => {
                 ScreenState::Used
@@ -166,10 +183,6 @@ pub(super) fn screen_rejects_words<'a>(
 mod tests {
     use super::*;
 
-    fn with_subrules(count: usize) -> Grammar {
-        pg_grammar::load(&xml_with_subrules(count)).expect("the fixture grammar loads")
-    }
-
     fn xml_with_subrules(count: usize) -> String {
         let subrule = "<PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment=\"sb\" /></PhoneticSequence></PhoneticOutput></PhonologicalSubrule>";
         format!(
@@ -192,11 +205,8 @@ mod tests {
     }
 
     #[test]
-    fn a_session_reports_why_its_search_leaves_the_screen_off() {
-        for (count, expected) in [
-            (MAX_SUBRULES_FOR_SEARCH, ScreenState::Used),
-            (MAX_SUBRULES_FOR_SEARCH + 1, ScreenState::TooCostly),
-        ] {
+    fn a_widened_high_subrule_grammar_uses_the_screen_and_cost_gate_trips_too_costly() {
+        for count in [64usize, 65, 97] {
             let session =
                 Session::open_hc_xml(&xml_with_subrules(count), pg_parse::EngineConfig::cli())
                     .expect("the fixture grammar opens");
@@ -204,44 +214,146 @@ mod tests {
                 .screen_of(0, &pg_cascade::Interrupt::never())
                 .expect("the screen builds");
             assert!(screen.refusal().is_none(), "{:?}", screen.refusal());
-            assert_eq!(screen_state_of(&session, 0), expected, "{count} subrules");
+            assert_eq!(
+                screen_state_of(&session, 0),
+                ScreenState::Used,
+                "{count} subrules"
+            );
         }
+        // Lowering the compiled table-byte gate trips `TooCostly` deterministically.
+        let session = Session::open_hc_xml(&xml_with_subrules(1), pg_parse::EngineConfig::cli())
+            .expect("the fixture grammar opens");
+        let screen = session
+            .screen_of(0, &pg_cascade::Interrupt::never())
+            .expect("the screen builds");
+        let bytes = screen.compiled_cost().expect("compiled cost").table_bytes;
+        assert!(bytes > 0);
+        screen.set_search_table_bytes_limit_for_test(bytes - 1);
+        assert_eq!(screen_state_of(&session, 0), ScreenState::TooCostly);
+        screen.set_search_table_bytes_limit_for_test(bytes);
+        assert_eq!(screen_state_of(&session, 0), ScreenState::Used);
     }
 
     #[test]
-    fn a_search_leaves_the_screen_off_only_past_the_subrule_count() {
-        assert!(!costs_more_than_it_saves(&with_subrules(
-            MAX_SUBRULES_FOR_SEARCH
-        )));
-        assert!(costs_more_than_it_saves(&with_subrules(
-            MAX_SUBRULES_FOR_SEARCH + 1
-        )));
+    fn a_97_subrule_gemination_grammar_gets_used_and_ball_filter_works() {
+        let lefts = ['a', 'e', 'i', 'o', 'u', 'y'];
+        let rights = [
+            'b', 'c', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'm', 'n', 'p', 'q', 'r', 's', 't', 'v',
+        ];
+        let segs: String = "aeiouybcdfghjklmnpqrstvxz"
+            .chars()
+            .map(|c| {
+                format!(
+                    r#"<SegmentDefinition id="s_{c}"><Representations><Representation>{c}</Representation></Representations></SegmentDefinition>"#
+                )
+            })
+            .collect();
+        let mut subrules = String::new();
+        let mut count = 0usize;
+        'outer: for &r in &rights {
+            for &l in &lefts {
+                if count == 97 {
+                    break 'outer;
+                }
+                subrules.push_str(&format!(
+                    r#"<PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="s_{r}" /></PhoneticSequence></PhoneticOutput><Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="s_{l}" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="s_{r}" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule>"#
+                ));
+                count += 1;
+            }
+        }
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>Gem97</Name>
+<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+<CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>
+{segs}
+</SegmentDefinitions></CharacterDefinitionTable>
+<PhonologicalRuleDefinitions><PhonologicalRule id="pr" multipleApplicationOrder="simultaneous"><Name>r</Name>
+<PhoneticInput><PhoneticSequence /></PhoneticInput>
+<PhonologicalSubrules>{subrules}</PhonologicalSubrules></PhonologicalRule></PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="tbl" phonologicalRules="pr" morphologicalRuleOrder="unordered" morphologicalRules="" isActive="yes"><Name>Main</Name>
+<LexicalEntries><LexicalEntry id="le" partOfSpeech="posN"><Allomorphs><Allomorph id="al"><PhoneticShape>ab</PhoneticShape></Allomorph></Allomorphs><MorphemeId>A</MorphemeId><Gloss>a</Gloss></LexicalEntry></LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>"#
+        );
+        let session = Session::open_hc_xml(&xml, pg_parse::EngineConfig::cli())
+            .expect("the 97-subrule gemination grammar opens");
+        let screen = session
+            .screen_of(0, &pg_cascade::Interrupt::never())
+            .expect("the screen builds");
+        assert!(screen.refusal().is_none(), "{:?}", screen.refusal());
+        assert_eq!(screen_state_of(&session, 0), ScreenState::Used);
+        let cancel = crate::CancelToken::new();
+        let bounds = Bounds::unbounded(&cancel);
+        let crate::screen::Ball::Filter(ball) = ball_filter_for_words(
+            &session,
+            0,
+            "ab",
+            1,
+            session.alphabet_of(0),
+            &bounds,
+            Duration::from_secs(5),
+        )
+        .expect("ball filter runs") else {
+            panic!("expected Ball::Filter on widened 97-subrule gemination grammar");
+        };
+        let words = ["ab", "abb", "azb"];
+        let excluded = ball_excludes_words(&session, 0, &ball, words.iter().copied())
+            .expect("ball excludes runs");
+        assert_eq!(excluded, vec![false, false, true]);
+    }
+
+    #[test]
+    fn compiled_cost_gate_checks_bytes_states_and_layers() {
+        let ok = CompiledScreenCost {
+            layers: MAX_SCREEN_LAYERS,
+            table_bytes: MAX_SCREEN_TABLE_BYTES,
+            max_table_states: MAX_SCREEN_TABLE_STATES,
+        };
+        assert!(!cost_exceeds_bounds(ok, MAX_SCREEN_TABLE_BYTES));
+        assert!(cost_exceeds_bounds(
+            CompiledScreenCost {
+                table_bytes: MAX_SCREEN_TABLE_BYTES + 1,
+                ..ok
+            },
+            MAX_SCREEN_TABLE_BYTES
+        ));
+        assert!(cost_exceeds_bounds(
+            CompiledScreenCost {
+                max_table_states: MAX_SCREEN_TABLE_STATES + 1,
+                ..ok
+            },
+            MAX_SCREEN_TABLE_BYTES
+        ));
+        assert!(cost_exceeds_bounds(
+            CompiledScreenCost {
+                layers: MAX_SCREEN_LAYERS + 1,
+                ..ok
+            },
+            MAX_SCREEN_TABLE_BYTES
+        ));
     }
 
     #[test]
     fn supplied_roots_keep_too_costly_precedence() {
-        for (count, expected) in [
-            (MAX_SUBRULES_FOR_SEARCH, ScreenState::Used),
-            (MAX_SUBRULES_FOR_SEARCH + 1, ScreenState::TooCostly),
-        ] {
-            let session =
-                Session::open_hc_xml(&xml_with_subrules(count), pg_parse::EngineConfig::cli())
-                    .expect("the fixture grammar opens");
-            session
-                .screen_of(0, &pg_cascade::Interrupt::never())
-                .expect("the screen builds");
-            let lexicon = session.lexicon().expect("grammar takes stems");
-            let sig = lexicon.catalog().signatures()[0].id.clone();
-            lexicon
-                .add(pg_lexicon::AddRequest {
-                    stem: "b".into(),
-                    gloss: String::new(),
-                    signatures: vec![sig],
-                    expected_revision: None,
-                })
-                .expect("stem adds");
-            assert_eq!(screen_state_of(&session, 0), expected, "{count} subrules");
-        }
+        let session = Session::open_hc_xml(&xml_with_subrules(65), pg_parse::EngineConfig::cli())
+            .expect("the fixture grammar opens");
+        let screen = session
+            .screen_of(0, &pg_cascade::Interrupt::never())
+            .expect("the screen builds");
+        let lexicon = session.lexicon().expect("grammar takes stems");
+        let sig = lexicon.catalog().signatures()[0].id.clone();
+        lexicon
+            .add(pg_lexicon::AddRequest {
+                stem: "b".into(),
+                gloss: String::new(),
+                signatures: vec![sig],
+                expected_revision: None,
+            })
+            .expect("stem adds");
+        assert_eq!(screen_state_of(&session, 0), ScreenState::Used);
+        screen.set_search_table_bytes_limit_for_test(1);
+        assert_eq!(screen_state_of(&session, 0), ScreenState::TooCostly);
     }
 
     #[test]

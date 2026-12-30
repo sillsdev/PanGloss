@@ -22,16 +22,20 @@ use pg_cascade::{
     BuildMeter, BuildRefused, BuildStop, Input, Interrupt, NfaBuilder, NfaLayer, Output, TokenSet,
 };
 use pg_grammar::model::{
-    Grammar, MorphRuleDef, OutputAction, PatternNode, PhonRuleDef, RewriteMode, RewriteRuleDef,
+    Grammar, MorphRuleDef, OutputAction, Pattern, PatternNode, PhonRuleDef, RewriteMode,
+    RewriteRuleDef, RewriteSubruleDef,
 };
 
 use super::refusal::{construct, BuildError, Refusal};
 use crate::cascade_parts::{CascadeParts, PrivateRow};
-use crate::lower::is_free_insertion_rule;
+use crate::lower::{is_block_rule, is_free_insertion_rule, is_oversized_context_free_rule};
 use crate::meter::Meter;
 use crate::replace::PhonologyLoweringError;
 
 const PUA_BASE: u32 = 0xE000;
+
+/// Per-rule subrule threshold above which the widening ladder relaxes environments before foma lowering.
+pub const MAX_SUBRULES_BEFORE_WIDEN: usize = 64;
 
 /// The rule as synthesis sees it: `self_opaquing` gates only the analysis-side repeat-until-fixpoint loop (`pg_rules::rewrite::analysis::analyze*`). Synthesis, which the cascade relates, collects every site on the unchanged string and applies each once whatever the flag says. So the flag is cleared before any shape check or lowering; a one-token simultaneous rule is never refused for overlap or for the flag.
 fn synthesis_view(r: &RewriteRuleDef) -> RewriteRuleDef {
@@ -89,6 +93,104 @@ fn widened(r: &RewriteRuleDef) -> RewriteRuleDef {
     w
 }
 
+/// Keeps the first subrule for each distinct `(rhs, left_env, right_env)` tuple.
+fn dedup_subrules(subrules: Vec<RewriteSubruleDef>) -> Vec<RewriteSubruleDef> {
+    let mut kept: Vec<RewriteSubruleDef> = Vec::with_capacity(subrules.len());
+    for s in subrules {
+        let dup = kept
+            .iter()
+            .any(|k| k.rhs == s.rhs && k.left_env == s.left_env && k.right_env == s.right_env);
+        if !dup {
+            kept.push(s);
+        }
+    }
+    kept
+}
+
+fn env_len(p: &Option<Pattern>) -> usize {
+    p.as_ref().map_or(0, |pat| pat.nodes.len())
+}
+
+#[derive(Clone, Copy)]
+enum RelaxSide {
+    Shorter,
+    KeepRight,
+    KeepLeft,
+}
+
+fn relax_rung_a(subrules: &[RewriteSubruleDef], side: RelaxSide) -> Vec<RewriteSubruleDef> {
+    let relaxed = subrules
+        .iter()
+        .cloned()
+        .map(|mut s| {
+            if s.left_env.is_some() && s.right_env.is_some() {
+                match side {
+                    RelaxSide::KeepRight => s.left_env = None,
+                    RelaxSide::KeepLeft => s.right_env = None,
+                    // Ties keep right_env so gemination-style insertions drop the longer/left anchor.
+                    RelaxSide::Shorter => {
+                        if env_len(&s.left_env) < env_len(&s.right_env) {
+                            s.right_env = None;
+                        } else {
+                            s.left_env = None;
+                        }
+                    }
+                }
+            }
+            s
+        })
+        .collect();
+    dedup_subrules(relaxed)
+}
+
+/// Widens an oversized rewrite rule via strictly sound optional rungs (`L(exact) ⊆ L(widened)`), returning whether environments were dropped or the mode was widened.
+fn widen_for_size(g: &Grammar, r: &RewriteRuleDef) -> (RewriteRuleDef, bool) {
+    let mut w = widened(r);
+    if w.subrules.len() <= MAX_SUBRULES_BEFORE_WIDEN || is_block_rule(g, &w) {
+        return (w, false);
+    }
+    // Exact deduplication removes redundant subrules with no precision loss.
+    let deduped = dedup_subrules(w.subrules);
+    if deduped.len() <= MAX_SUBRULES_BEFORE_WIDEN {
+        w.subrules = deduped;
+        return (w, false);
+    }
+    let has_env = deduped
+        .iter()
+        .any(|s| s.left_env.is_some() || s.right_env.is_some());
+    // Rung A: drop one environment side and deduplicate, picking the smallest result.
+    let best_a = [
+        RelaxSide::Shorter,
+        RelaxSide::KeepRight,
+        RelaxSide::KeepLeft,
+    ]
+    .into_iter()
+    .map(|side| relax_rung_a(&deduped, side))
+    .min_by_key(Vec::len)
+    .expect("three relax candidates");
+    if best_a.len() <= MAX_SUBRULES_BEFORE_WIDEN {
+        w.subrules = best_a;
+        return (w, true);
+    }
+    // Rung B: drop both environments to optional context-free rewrites (deduplicated by `rhs`).
+    let context_free: Vec<RewriteSubruleDef> = deduped
+        .into_iter()
+        .map(|mut s| {
+            s.left_env = None;
+            s.right_env = None;
+            s
+        })
+        .collect();
+    w.subrules = dedup_subrules(context_free);
+    let mode_widened = w.lhs.nodes.is_empty() && w.mode == RewriteMode::Simultaneous;
+    if mode_widened {
+        // Reuses `compile_free_insertion`'s 1-state `[? | [0 .x. [rows]]]*` superset.
+        w.mode = RewriteMode::Iterative;
+    }
+    let cross_product_widened = is_oversized_context_free_rule(&w);
+    (w, has_env || mode_widened || cross_product_widened)
+}
+
 /// Whether the layer is built from the rule without its environments (iterative epenthesis, iterative deletion) that the rule has.
 fn dropped_environments(r: &RewriteRuleDef) -> bool {
     let has_env = r
@@ -122,6 +224,8 @@ pub struct PhonNets {
     pub(crate) private: Vec<PrivateRow>,
     /// For each net, the rule's one-pass relation with its environments kept, when its layer was built without them.
     sites: Vec<Option<Fsm>>,
+    /// Whether each net was widened by the per-rule complexity ladder.
+    widened: Vec<bool>,
 }
 
 impl PhonNets {
@@ -147,6 +251,8 @@ pub struct PhonLayer {
     /// Subrules of the rule this layer relates.
     pub subrules: usize,
     pub identity_wrapped: bool,
+    /// Whether this layer was widened by the per-rule complexity ladder.
+    pub widened: bool,
 }
 
 fn rewrites_of(g: &Grammar) -> Vec<(usize, usize, &RewriteRuleDef)> {
@@ -227,11 +333,17 @@ pub fn compile_nets(
     if list.is_empty() && !has_morphology_rows(g) {
         return Ok(None);
     }
-    let widened: Vec<PhonRuleDef> = closure_rules(g)?
-        .into_iter()
-        .map(PhonRuleDef::Rewrite)
-        .collect();
-    let refs: Vec<&PhonRuleDef> = widened.iter().collect();
+    let mut widened_rules: Vec<PhonRuleDef> = Vec::with_capacity(list.len());
+    let mut widened_flags: Vec<bool> = Vec::with_capacity(list.len());
+    for (_, _, r) in &list {
+        if let Some(refusal) = rewrite_refusal(g, r) {
+            return Err(refusal.into());
+        }
+        let (rule, did_widen) = widen_for_size(g, r);
+        widened_flags.push(did_widen);
+        widened_rules.push(PhonRuleDef::Rewrite(rule));
+    }
+    let refs: Vec<&PhonRuleDef> = widened_rules.iter().collect();
     let meter = Meter::within(units)
         .with_caps(caps.op_units, caps.arcs)
         .with_interrupt(interrupt.clone());
@@ -279,8 +391,9 @@ pub fn compile_nets(
     let site_meter = Meter::within(units).with_interrupt(interrupt.clone());
     let sites = list
         .iter()
-        .map(|(_, _, r)| {
-            dropped_environments(r)
+        .zip(&widened_flags)
+        .map(|((_, _, r), &did_widen)| {
+            (!did_widen && dropped_environments(r))
                 .then(|| parts.site_net(&opts, g, &synthesis_view(r), &site_meter))
                 .flatten()
         })
@@ -300,6 +413,7 @@ pub fn compile_nets(
         order,
         private,
         sites,
+        widened: widened_flags,
     }))
 }
 
@@ -523,6 +637,7 @@ pub fn layers(
             layer,
             subrules: r.subrules.len(),
             identity_wrapped: wrapped,
+            widened: nets.widened[k],
         });
     }
     Ok(out)
@@ -545,4 +660,335 @@ fn start_is_identity_loop(layer: &NfaLayer, universe: u32) -> bool {
 /// The strata that own at least one rewrite rule.
 pub fn strata_with_rules(g: &Grammar) -> BTreeSet<usize> {
     rewrites_of(g).into_iter().map(|(s, _, _)| s).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cascade_intersect::build_cascade;
+    use pg_cascade::layer::ReduceCaps;
+    use pg_cascade::screen::{Screen, ScreenCaps, Screened};
+
+    fn screen_accepts(g: &Grammar, word: &str) -> (bool, usize) {
+        let mut meter = BuildMeter::default_limits();
+        let (layers, acct) = build_cascade(g, false, &mut meter).expect("cascade builds");
+        let reduced = layers.screen_layers(ReduceCaps::default());
+        let mut screen = Screen::new(&reduced.refs(), ScreenCaps::default());
+        let chars: Vec<u32> = word
+            .chars()
+            .map(|c| *layers.char_ids.get(&c).expect("char in alphabet"))
+            .collect();
+        (
+            matches!(screen.screen(&chars), Screened::Yes),
+            acct.widened_phonology,
+        )
+    }
+
+    fn gemination_xml(mode: &str, roots: &[&str], subrules: &str, segs: &str) -> String {
+        let entries: String = roots
+            .iter()
+            .enumerate()
+            .map(|(i, root)| {
+                format!(
+                    r#"<LexicalEntry id="le{i}" partOfSpeech="posN"><Allomorphs><Allomorph id="al{i}"><PhoneticShape>{root}</PhoneticShape></Allomorph></Allomorphs><MorphemeId>M{i}</MorphemeId><Gloss>{root}</Gloss></LexicalEntry>"#
+                )
+            })
+            .collect();
+        format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>WidenTest</Name>
+<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+<CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>
+{segs}
+</SegmentDefinitions></CharacterDefinitionTable>
+<PhonologicalRuleDefinitions>
+<PhonologicalRule id="pr" multipleApplicationOrder="{mode}"><Name>r</Name>
+<PhoneticInput><PhoneticSequence /></PhoneticInput>
+<PhonologicalSubrules>{subrules}</PhonologicalSubrules>
+</PhonologicalRule>
+</PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="tbl" phonologicalRules="pr" morphologicalRuleOrder="unordered" morphologicalRules="" isActive="yes"><Name>Main</Name>
+<LexicalEntries>{entries}</LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>"#
+        )
+    }
+
+    fn seg_defs(chars: &str) -> String {
+        chars
+            .chars()
+            .map(|c| {
+                format!(
+                    r#"<SegmentDefinition id="s_{c}"><Representations><Representation>{c}</Representation></Representations></SegmentDefinition>"#
+                )
+            })
+            .collect()
+    }
+
+    fn insert_subrule(ins: char, left: char, right: char) -> String {
+        format!(
+            r#"<PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence><Segment segment="s_{ins}" /></PhoneticSequence></PhoneticOutput>
+<Environment>
+<LeftEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="s_{left}" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment>
+<RightEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="s_{right}" /></PhoneticSequence></PhoneticTemplate></RightEnvironment>
+</Environment>
+</PhonologicalSubrule>"#
+        )
+    }
+
+    #[test]
+    fn rung_a_collapses_97_subrule_gemination_preserving_recall_and_rejecting_unrelated() {
+        // 16 complete rows of 6 left contexts plus 1 row of 1 left context => 97 subrules collapsing to 17 `(ins, right)` pairs.
+        let lefts = ['a', 'e', 'i', 'o', 'u', 'y'];
+        let rights = [
+            'b', 'c', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'm', 'n', 'p', 'q', 'r', 's', 't', 'v',
+            'w',
+        ];
+        let mut subrules = String::new();
+        let mut count = 0usize;
+        'outer: for &r in &rights {
+            for &l in &lefts {
+                if count == 97 {
+                    break 'outer;
+                }
+                subrules.push_str(&insert_subrule(r, l, r));
+                count += 1;
+            }
+        }
+        assert_eq!(count, 97);
+
+        let all_chars = "aeiouybcdfghjklmnpqrstvwxz";
+        let xml = gemination_xml(
+            "simultaneous",
+            &["ab", "xb", "at", "ax"],
+            &subrules,
+            &seg_defs(all_chars),
+        );
+        let g = pg_grammar::load(&xml).expect("grammar loads");
+        let PhonRuleDef::Rewrite(orig) = &g.prules[0] else {
+            panic!("expected rewrite rule");
+        };
+        let (widened_rule, did_widen) = widen_for_size(&g, orig);
+        assert!(did_widen);
+        assert_eq!(widened_rule.subrules.len(), 17);
+        assert!(widened_rule
+            .subrules
+            .iter()
+            .all(|s| s.left_env.is_none() && s.right_env.is_some()));
+
+        let mut meter = BuildMeter::default_limits();
+        let (layers, acct) = build_cascade(&g, false, &mut meter).expect("cascade builds");
+        assert_eq!(acct.widened_phonology, 1);
+        assert_eq!(acct.placed_subrules, 97);
+        let reduced = layers.screen_layers(ReduceCaps::default());
+        let mut screen = Screen::new(&reduced.refs(), ScreenCaps::default());
+        let accepts = |word: &str, screen: &mut Screen| {
+            let chars: Vec<u32> = word
+                .chars()
+                .map(|c| *layers.char_ids.get(&c).expect("char in alphabet"))
+                .collect();
+            matches!(screen.screen(&chars), Screened::Yes)
+        };
+        // Both applied and unapplied exact forms are accepted (100% recall).
+        assert!(accepts("abb", &mut screen));
+        assert!(accepts("ab", &mut screen));
+        assert!(accepts("att", &mut screen));
+        assert!(accepts("at", &mut screen));
+        // Widened form (dropped left env) is accepted, while unrelated insertions are still rejected.
+        assert!(accepts("xbb", &mut screen));
+        assert!(!accepts("azzb", &mut screen));
+        assert!(!accepts("axx", &mut screen));
+        assert!(!accepts("azx", &mut screen));
+        assert!(!accepts("abx", &mut screen));
+    }
+
+    #[test]
+    fn rung_a_keeps_left_env_when_smaller_than_right_env() {
+        let lefts = ['a', 'e', 'i', 'o', 'u', 'y'];
+        let rights = [
+            'b', 'c', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'm', 'n', 'p', 'q', 'r', 's', 't', 'v',
+            'w',
+        ];
+        let mut subrules = String::new();
+        let mut count = 0usize;
+        'outer: for &l in &lefts {
+            for &r in &rights {
+                if count == 70 {
+                    break 'outer;
+                }
+                subrules.push_str(&insert_subrule(l, l, r));
+                count += 1;
+            }
+        }
+        let xml = gemination_xml(
+            "simultaneous",
+            &["ab", "xb"],
+            &subrules,
+            &seg_defs("aeiouybcdfghjklmnpqrstvwxz"),
+        );
+        let g = pg_grammar::load(&xml).expect("grammar loads");
+        let PhonRuleDef::Rewrite(orig) = &g.prules[0] else {
+            panic!("expected rewrite rule");
+        };
+        let (widened_rule, did_widen) = widen_for_size(&g, orig);
+        assert!(did_widen);
+        assert_eq!(widened_rule.subrules.len(), 4);
+        assert!(widened_rule
+            .subrules
+            .iter()
+            .all(|s| s.left_env.is_some() && s.right_env.is_none()));
+    }
+
+    #[test]
+    fn rung_b_fires_when_rung_a_still_exceeds_budget_and_preserves_recall() {
+        // 9 lefts x 9 rights with cycling inserts yields 72 distinct pairs on either side (> 64), forcing Rung B.
+        let lefts = ['a', 'e', 'i', 'o', 'u', 'y', 'b', 'c', 'd'];
+        let rights = ['f', 'g', 'h', 'j', 'k', 'l', 'm', 'n', 'p'];
+        let inserts = ['q', 'r', 's', 't', 'v', 'w', 'x', 'z'];
+        let mut subrules = String::new();
+        for (li, &l) in lefts.iter().enumerate() {
+            for (ri, &r) in rights.iter().enumerate() {
+                let ins = inserts[(li + ri) % inserts.len()];
+                subrules.push_str(&insert_subrule(ins, l, r));
+            }
+        }
+        let xml = gemination_xml(
+            "simultaneous",
+            &["af", "kf"],
+            &subrules,
+            &seg_defs("aeiouybcdfghjklmnpqrstvwxz"),
+        );
+        let g = pg_grammar::load(&xml).expect("grammar loads");
+        let PhonRuleDef::Rewrite(orig) = &g.prules[0] else {
+            panic!("expected rewrite rule");
+        };
+        let (widened_rule, did_widen) = widen_for_size(&g, orig);
+        assert!(did_widen);
+        assert_eq!(widened_rule.mode, RewriteMode::Iterative);
+        assert_eq!(widened_rule.subrules.len(), inserts.len());
+        assert!(widened_rule
+            .subrules
+            .iter()
+            .all(|s| s.left_env.is_none() && s.right_env.is_none()));
+
+        let mut meter = BuildMeter::default_limits();
+        let (layers, acct) = build_cascade(&g, false, &mut meter).expect("cascade builds");
+        assert_eq!(acct.widened_phonology, 1);
+        let phon_idx = layers.phonology[0].layer;
+        assert_eq!(layers.layers[phon_idx].state_count(), 1);
+        let reduced = layers.screen_layers(ReduceCaps::default());
+        let mut screen = Screen::new(&reduced.refs(), ScreenCaps::default());
+        let accepts = |word: &str, screen: &mut Screen| {
+            let chars: Vec<u32> = word
+                .chars()
+                .map(|c| *layers.char_ids.get(&c).expect("char in alphabet"))
+                .collect();
+            matches!(screen.screen(&chars), Screened::Yes)
+        };
+        // Both applied and unapplied exact forms accepted.
+        assert!(accepts("aqf", &mut screen));
+        assert!(accepts("af", &mut screen));
+        // Segment `a` was never an insertable token, so inserting `a` is still rejected.
+        assert!(!accepts("aaf", &mut screen));
+    }
+
+    #[test]
+    fn normal_and_duplicate_rules_keep_widened_phonology_zero() {
+        let sub = r#"<PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="s_b" /></PhoneticSequence></PhoneticOutput></PhonologicalSubrule>"#;
+        let make = |n: usize| {
+            format!(
+                r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>Dup</Name>
+<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+<CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>
+{}
+</SegmentDefinitions></CharacterDefinitionTable>
+<PhonologicalRuleDefinitions><PhonologicalRule id="pr"><Name>r</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="s_a" /></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules>{}</PhonologicalSubrules></PhonologicalRule></PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="tbl" phonologicalRules="pr" morphologicalRuleOrder="unordered" morphologicalRules="" isActive="yes"><Name>Main</Name>
+<LexicalEntries><LexicalEntry id="le" partOfSpeech="posN"><Allomorphs><Allomorph id="al"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs><MorphemeId>A</MorphemeId><Gloss>a</Gloss></LexicalEntry></LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>"#,
+                seg_defs("ab"),
+                sub.repeat(n)
+            )
+        };
+        for n in [1usize, 64, 65] {
+            let g = pg_grammar::load(&make(n)).expect("grammar loads");
+            let (yes, widened) = screen_accepts(&g, "b");
+            assert!(yes);
+            assert_eq!(widened, 0, "{n} subrules should not widen");
+        }
+    }
+
+    #[test]
+    fn rung_b_non_empty_lhs_over_64_distinct_rhs_uses_one_state_optional_cross_product() {
+        let outputs: Vec<char> = ('b'..='z')
+            .chain('A'..='Z')
+            .chain('0'..='9')
+            .chain("αβγδεζηθκ".chars())
+            .collect();
+        assert_eq!(outputs.len(), 70);
+        let segs: String = std::iter::once('a')
+            .chain(outputs.iter().copied())
+            .chain(std::iter::once('ι'))
+            .enumerate()
+            .map(|(i, c)| {
+                format!(
+                    r#"<SegmentDefinition id="s{i}"><Representations><Representation>{c}</Representation></Representations></SegmentDefinition>"#
+                )
+            })
+            .collect();
+        let subrules: String = (0..outputs.len())
+            .map(|k| {
+                let id = k + 1;
+                format!(
+                    r#"<PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="s{id}" /></PhoneticSequence></PhoneticOutput></PhonologicalSubrule>"#
+                )
+            })
+            .collect();
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>WideRhs70</Name>
+<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+<CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>
+{segs}
+</SegmentDefinitions></CharacterDefinitionTable>
+<PhonologicalRuleDefinitions><PhonologicalRule id="pr" multipleApplicationOrder="simultaneous"><Name>r</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="s0" /></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules>{subrules}</PhonologicalSubrules></PhonologicalRule></PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="tbl" phonologicalRules="pr" morphologicalRuleOrder="unordered" morphologicalRules="" isActive="yes"><Name>Main</Name>
+<LexicalEntries><LexicalEntry id="le" partOfSpeech="posN"><Allomorphs><Allomorph id="al"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs><MorphemeId>A</MorphemeId><Gloss>a</Gloss></LexicalEntry></LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>"#
+        );
+        let g = pg_grammar::load(&xml).expect("grammar loads");
+        let PhonRuleDef::Rewrite(orig) = &g.prules[0] else {
+            panic!("expected rewrite rule");
+        };
+        let (widened_rule, did_widen) = widen_for_size(&g, orig);
+        assert!(did_widen);
+        assert!(is_oversized_context_free_rule(&widened_rule));
+
+        let mut meter = BuildMeter::default_limits();
+        let (layers, acct) = build_cascade(&g, false, &mut meter).expect("cascade builds");
+        assert_eq!(acct.widened_phonology, 1);
+        let phon_idx = layers.phonology[0].layer;
+        assert_eq!(layers.layers[phon_idx].state_count(), 1);
+        let reduced = layers.screen_layers(ReduceCaps::default());
+        let mut screen = Screen::new(&reduced.refs(), ScreenCaps::default());
+        let accepts = |word: &str, screen: &mut Screen| {
+            let chars: Vec<u32> = word
+                .chars()
+                .map(|c| *layers.char_ids.get(&c).expect("char in alphabet"))
+                .collect();
+            matches!(screen.screen(&chars), Screened::Yes)
+        };
+        assert!(accepts("a", &mut screen));
+        assert!(accepts("b", &mut screen));
+        assert!(accepts("θ", &mut screen));
+        assert!(!accepts("ι", &mut screen));
+    }
 }

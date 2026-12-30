@@ -200,6 +200,8 @@ pub struct ScreenSession {
     query_caps: QueryCaps,
     /// Distinct table byte budget per `QuerySet` batch in `screen --query`; memory only, never a verdict.
     query_table_bytes: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    search_table_bytes_limit: std::sync::atomic::AtomicU64,
     /// A `--cache-dir` entry failed verification during the build and was rebuilt.
     rebuilt_damaged_cache: bool,
     #[cfg(test)]
@@ -268,6 +270,21 @@ impl ScreenSession {
             .store(bytes, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// Lowers the compiled-screen table-byte threshold used by `suggest`/`classify` in tests.
+    #[cfg(test)]
+    pub(crate) fn set_search_table_bytes_limit_for_test(&self, bytes: u64) {
+        self.search_table_bytes_limit
+            .store(bytes, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn search_table_bytes_limit_for_test(&self) -> Option<u64> {
+        let v = self
+            .search_table_bytes_limit
+            .load(std::sync::atomic::Ordering::Relaxed);
+        (v != u64::MAX).then_some(v)
+    }
+
     /// Constructs a live screen directly from precompiled `layers` (for example decoded from a `.pgpack` `SCRN` section) without `pg-foma`.
     pub fn from_layers(grammar: Arc<Grammar>, layers: CascadeLayers) -> Self {
         match Self::from_layers_inner(
@@ -322,6 +339,8 @@ impl ScreenSession {
                 caps,
                 query_caps,
                 query_table_bytes: Self::default_query_table_bytes(),
+                #[cfg(test)]
+                search_table_bytes_limit: std::sync::atomic::AtomicU64::new(u64::MAX),
                 rebuilt_damaged_cache: false,
                 #[cfg(test)]
                 plain_cache_hit: false,
@@ -350,6 +369,8 @@ impl ScreenSession {
             caps,
             query_caps,
             query_table_bytes: Self::default_query_table_bytes(),
+            #[cfg(test)]
+            search_table_bytes_limit: std::sync::atomic::AtomicU64::new(u64::MAX),
             rebuilt_damaged_cache: false,
             #[cfg(test)]
             plain_cache_hit: false,
@@ -504,6 +525,8 @@ impl ScreenSession {
             caps,
             query_caps,
             query_table_bytes: Self::default_query_table_bytes(),
+            #[cfg(test)]
+            search_table_bytes_limit: std::sync::atomic::AtomicU64::new(u64::MAX),
             rebuilt_damaged_cache: damaged,
             #[cfg(test)]
             plain_cache_hit,
@@ -767,6 +790,8 @@ impl ScreenSession {
             caps,
             query_caps: QueryCaps::default(),
             query_table_bytes: Self::default_query_table_bytes(),
+            #[cfg(test)]
+            search_table_bytes_limit: std::sync::atomic::AtomicU64::new(u64::MAX),
             rebuilt_damaged_cache: damaged,
             #[cfg(test)]
             plain_cache_hit: false,
@@ -829,6 +854,19 @@ impl ScreenSession {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 u32::try_from(s.universe()).ok()
             }
+            Answerer::Refused(_) => None,
+        }
+    }
+
+    /// Deterministic size metrics of the compiled screen's reduced tables, or `None` if refused.
+    pub(crate) fn compiled_cost(&self) -> Option<pg_cascade::screen::CompiledScreenCost> {
+        match &self.answerer {
+            Answerer::Screen(screen) => Some(
+                screen
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .compiled_cost(),
+            ),
             Answerer::Refused(_) => None,
         }
     }

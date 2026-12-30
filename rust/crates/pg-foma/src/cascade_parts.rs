@@ -7,7 +7,9 @@ use foma::types::Fsm;
 use pg_grammar::chardef::CharDefId;
 use pg_grammar::model::{Grammar, PatternNode, PhonRuleDef, RewriteRuleDef, TableId};
 
-use crate::lower::{is_block_rule, is_free_insertion_rule, IntermediateBundles};
+use crate::lower::{
+    is_block_rule, is_free_insertion_rule, is_oversized_context_free_rule, IntermediateBundles,
+};
 use crate::meter::Meter;
 use crate::replace::{
     chardef_token, compile_rewrite_rule_subset_inner, owning_table_id, CascadeEvidence,
@@ -191,6 +193,12 @@ impl CascadeParts {
             let (net, part) = if joint && is_free_insertion_rule(rule) {
                 let net = crate::lower::compile_free_insertion(meter, opts, g, &bundles, rule)
                     .map_err(at)?;
+                reports.push((rule.xml_id.clone(), Vec::new()));
+                (net, (RuleConstruction::Block, 0, 0, false))
+            } else if joint && is_oversized_context_free_rule(rule) {
+                let net =
+                    crate::lower::compile_context_free_optional(meter, opts, g, &bundles, rule)
+                        .map_err(at)?;
                 reports.push((rule.xml_id.clone(), Vec::new()));
                 (net, (RuleConstruction::Block, 0, 0, false))
             } else if is_block_rule(g, rule) {

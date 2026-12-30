@@ -99,18 +99,23 @@ fn xml_too_costly_inflected(roots: &[&str], subrule_count: usize) -> String {
     )
 }
 
-fn open_too_costly(roots: &[&str]) -> Session {
-    let xml = xml_too_costly_inflected(roots, 65);
-    let session = Session::open_hc_xml(&xml, EngineConfig::cli().with_guess(Some(false)))
+fn open_too_costly_xml(xml: &str) -> Session {
+    let session = Session::open_hc_xml(xml, EngineConfig::cli().with_guess(Some(false)))
         .expect("too-costly fixture opens");
-    session
+    let screen = session
         .screen_of(0, &pg_cascade::Interrupt::never())
         .expect("screen builds");
+    // Trigger the compiled-screen cost gate deterministically now that >64 redundant subrules widen cleanly.
+    screen.set_search_table_bytes_limit_for_test(1);
     assert_eq!(
         crate::ops::suggest_screen::screen_state_of(&session, 0),
         ScreenState::TooCostly
     );
     session
+}
+
+fn open_too_costly(roots: &[&str]) -> Session {
+    open_too_costly_xml(&xml_too_costly_inflected(roots, 65))
 }
 
 #[test]
@@ -477,15 +482,7 @@ fn supplied_root_is_recovered_and_suppressed_root_is_excluded() {
     let official_id = "00000000-0000-0000-0000-000000000000";
     let xml = xml_too_costly_inflected(&["kitabu", "samaki"], 65)
         .replace(r#"id="le0""#, &format!(r#"id="{official_id}""#));
-    let session = Session::open_hc_xml(&xml, EngineConfig::cli().with_guess(Some(false)))
-        .expect("too-costly fixture opens");
-    session
-        .screen_of(0, &pg_cascade::Interrupt::never())
-        .expect("screen builds");
-    assert_eq!(
-        crate::ops::suggest_screen::screen_state_of(&session, 0),
-        ScreenState::TooCostly
-    );
+    let session = open_too_costly_xml(&xml);
     let lexicon = session.lexicon().unwrap();
     let sig = lexicon.catalog().signatures()[0].id.clone();
 
@@ -559,15 +556,7 @@ fn homograph_root_stays_live_when_only_one_official_entry_is_overridden() {
     let official_id = "00000000-0000-0000-0000-000000000000";
     let xml = xml_too_costly_inflected(&["kitabu", "kitabu", "samaki"], 65)
         .replace(r#"id="le0""#, &format!(r#"id="{official_id}""#));
-    let session = Session::open_hc_xml(&xml, EngineConfig::cli().with_guess(Some(false)))
-        .expect("too-costly fixture opens");
-    session
-        .screen_of(0, &pg_cascade::Interrupt::never())
-        .expect("screen builds");
-    assert_eq!(
-        crate::ops::suggest_screen::screen_state_of(&session, 0),
-        ScreenState::TooCostly
-    );
+    let session = open_too_costly_xml(&xml);
     let lexicon = session.lexicon().unwrap();
     let sig = lexicon.catalog().signatures()[0].id.clone();
 
