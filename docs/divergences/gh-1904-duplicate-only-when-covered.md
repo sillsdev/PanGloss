@@ -2,7 +2,7 @@
 
 Kind: behavioural (finds readings hc.dll misses).
 Status: temporary: remove when the Machine change for sillsdev/machine#749 lands and the oracle pin moves past it.
-No `Reference-defect rows:` line yet: the suite's row for `ddeddd` (`edge-cases/class-deletion-reinsertion-strrep`, sillsdev/machine#749) is newer than the pinned suite commit. Name it here when the pin moves, with `edge-cases/nullable-copy-partition-ltr` and `edge-cases/nullable-copy-partition-rtl`, whose rows for `kkb` then name sillsdev/machine#749 too.
+Reference-defect rows: `edge-cases/class-deletion-reinsertion-strrep` (sillsdev/machine#749).
 
 Undoing one affix leaves a candidate stem per way it can come off. hc.dll takes two for duplicates when the segments that must be there are equal, and keeps the longer. Optional segments, which a phonological rule may have deleted or inserted, can stand in different places, so a candidate that is no duplicate goes too.
 

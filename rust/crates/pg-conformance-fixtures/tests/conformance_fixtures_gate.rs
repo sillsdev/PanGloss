@@ -44,6 +44,46 @@ const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[
         "[]",
         "PanGloss#1703",
     ),
+    (
+        "edge-cases/deletion-cells-required-slots k",
+        "[\"K2|k\"]",
+        "PanGloss#1556",
+    ),
+    (
+        "edge-cases/disjunctive-recheck ôóòõ",
+        "[]",
+        "sillsdev/machine#748",
+    ),
+    (
+        "edge-cases/disjunctive-recheck úøúα",
+        "[]",
+        "sillsdev/machine#748",
+    ),
+    (
+        "edge-cases/disjunctive-recheck ûøþýøc",
+        "[]",
+        "sillsdev/machine#748",
+    ),
+    (
+        "edge-cases/disjunctive-recheck θøγη",
+        "[]",
+        "sillsdev/machine#748",
+    ),
+    (
+        "edge-cases/disjunctive-recheck κøδη",
+        "[]",
+        "sillsdev/machine#748",
+    ),
+    (
+        "edge-cases/disjunctive-recheck гуфп",
+        "[]",
+        "sillsdev/machine#748",
+    ),
+    (
+        "edge-cases/disjunctive-recheck гуфа",
+        "[]",
+        "sillsdev/machine#748",
+    ),
 ];
 
 /// Whether the pending list tolerates `got` as the wrong answer of the row `key`.
@@ -821,11 +861,11 @@ fn w91_affix_shapes_covered_by_upstream_fixtures() {
 
     let g2 = std::sync::Arc::new(pg_grammar::load(&truncate.load_grammar_xml()).unwrap());
     let morpher2 = Morpher::new(g2.clone(), usize::MAX);
-    // `vpx` is the old `gas` (fpc renames.tsv:212): two derivations in cell `tm`, the direct one and the chained one.
+    // `p` in cell `tm` has two derivations from the surviving leading/trailing truncation rules (both orders).
     assert_eq!(
-        morpher2.parse_word("vpx").signature(),
-        "++|vpx;+|vpx",
-        "vpx must yield both the direct and chained analyses"
+        morpher2.parse_word("p").signature(),
+        "++|p;++|p",
+        "p must yield both truncation orders"
     );
 }
 

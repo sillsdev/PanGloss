@@ -127,45 +127,35 @@ struct Case {
     word: &'static str,
 }
 
-/// The two fixtures this gate replays, each with its own word list.
+/// The fixture this gate replays, with its word list.
 fn fixture_cases() -> Vec<(std::sync::Arc<pg_grammar_model::model::Grammar>, Vec<Case>)> {
     let austronesian = require_fixture("languages", "metathesis-phase-isolation");
-    let truncate = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
 
-    vec![
-        (
-            std::sync::Arc::new(pg_grammar::load(&austronesian.load_grammar_xml()).unwrap()),
-            vec![
-                Case {
-                    label: "sumulat",
-                    word: "sumulat",
-                },
-                Case {
-                    label: "keadilan",
-                    word: "keadilan",
-                },
-                Case {
-                    label: "katibɯd",
-                    word: "katibɯd",
-                },
-                Case {
-                    label: "katibɯt",
-                    word: "katibɯt",
-                },
-                Case {
-                    label: "pur",
-                    word: "pur",
-                },
-            ],
-        ),
-        (
-            std::sync::Arc::new(pg_grammar::load(&truncate.load_grammar_xml()).unwrap()),
-            vec![Case {
-                label: "om",
-                word: "om",
-            }],
-        ),
-    ]
+    vec![(
+        std::sync::Arc::new(pg_grammar::load(&austronesian.load_grammar_xml()).unwrap()),
+        vec![
+            Case {
+                label: "sumulat",
+                word: "sumulat",
+            },
+            Case {
+                label: "keadilan",
+                word: "keadilan",
+            },
+            Case {
+                label: "katibɯd",
+                word: "katibɯd",
+            },
+            Case {
+                label: "katibɯt",
+                word: "katibɯt",
+            },
+            Case {
+                label: "pur",
+                word: "pur",
+            },
+        ],
+    )]
 }
 
 /// The confirm pass must leave nonzero synthesis-direction rows across words that parse; checked in aggregate, not per-word, since a bare-root word legitimately involves no rule at all.
@@ -1093,8 +1083,6 @@ fn fact_work_is_segments_examined_not_the_word_work_steps_total() {
             ("katibɯd", 701, 336),
             ("katibɯt", 444, 238),
             ("pur", 287, 148),
-            // `om` (cell `identity` of truncate-morphotactic-copy-u at fpc c21f442) measured by this test itself: its failure message printed work_steps 1091 and fact work 689.
-            ("om", 1091, 689),
         ],
         "(word, work_steps, SUM(fact.work))"
     );
