@@ -1965,3 +1965,334 @@ mod env_split {
         assert!(head.excluded > 0);
     }
 }
+
+mod bulk_index {
+    use std::time::Instant;
+
+    use super::*;
+    use pg_grammar::model::MorphemeId;
+
+    fn synthetic_large_grammar(n_entries: usize) -> (Grammar, Vec<String>) {
+        let mut g = grammar(true);
+        let base_syn_fs = g.entries[0].syn_fs;
+        let base_mpr = g.entries[0].mpr.clone();
+        let base_morph_type = g.entries[0].lexeme_morph_type;
+        let base_morph = g.morphemes[g.entries[0].morpheme.0 as usize].clone();
+        let mut ids = Vec::with_capacity(n_entries);
+        for i in 0..n_entries {
+            let entry_id = format!("bulk-entry-{i}");
+            let msa_id = format!("bulk-msa-{i}");
+            let mid = g.morphemes.len() as u32;
+            let mut m = base_morph.clone();
+            m.xml_key = format!("bulk-xml-{i}");
+            m.source_msa_guid = Some(msa_id.clone());
+            if let Some(owner) = m.owner.as_mut() {
+                owner.entry_guid = entry_id.clone();
+            }
+            g.morphemes.push(m);
+            g.entries.push(pg_grammar::model::LexEntryDef {
+                authored_id: entry_id.clone(),
+                source_guid: Some(entry_id.clone()),
+                morpheme: MorphemeId(mid),
+                syn_fs: base_syn_fs,
+                mpr: base_mpr.clone(),
+                partial_reason: None,
+                allomorphs: Vec::new(),
+                family: None,
+                lexeme_morph_type: base_morph_type,
+            });
+            g.sense_msas
+                .insert(format!("bulk-sense-{i}"), (entry_id.clone(), msa_id));
+            ids.push(entry_id);
+        }
+        (g, ids)
+    }
+
+    fn broad_root_query(ids: &[String]) -> QuerySpec {
+        QuerySpec {
+            name: "broad".to_string(),
+            objects: ids
+                .iter()
+                .map(|id| QueryObject {
+                    kind: KIND_ROOT.to_string(),
+                    id: Some(id.clone()),
+                    may_be_absent: false,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn broad_root_query_matches_single_object_union_on_mixed_grammar() {
+        let mut g = grammar(true);
+        // Add a sense-only alias pointing at the main stem's MSA.
+        g.sense_msas.insert(
+            "sense-alias".to_string(),
+            ("entry-sense-only".to_string(), STEM_MSA.to_string()),
+        );
+        // Add an unowned XML-key affix morpheme on a second copy of the grammar.
+        let mut g_hc = grammar(true);
+        let base_rule = g_hc
+            .mrules
+            .iter()
+            .position(|r| matches!(r, MorphRuleDef::AffixProcess(_)))
+            .expect("grammar has an affix rule");
+        let xml_mid = g_hc.morphemes.len() as u32;
+        g_hc.morphemes.push(pg_grammar::model::MorphemeInfo {
+            xml_key: "hc-affix-key".to_string(),
+            source_msa_guid: None,
+            source_msa_class: None,
+            source_infl_type_guid: None,
+            owner: None,
+            morph_id: None,
+            gloss: None,
+            stratum: pg_grammar::model::StratumId(0),
+            properties: Vec::new(),
+            co_occurrence: Vec::new(),
+        });
+        if let MorphRuleDef::AffixProcess(ref mut a) = g_hc.mrules[base_rule] {
+            a.morpheme = MorphemeId(xml_mid);
+        }
+
+        let sup_tag_active = Tag::root(g.entries.len() as u32);
+        let sup_tag_override = Tag::root(g.entries.len() as u32 + 1);
+        let supplied = vec![
+            SuppliedQueryEntry {
+                id: "pgl_active".to_string(),
+                state: SuppliedQueryState::Active {
+                    tag: sup_tag_active,
+                    overrides_official_id: None,
+                    realizations: Vec::new(),
+                },
+            },
+            SuppliedQueryEntry {
+                id: "pgl_override".to_string(),
+                state: SuppliedQueryState::Active {
+                    tag: sup_tag_override,
+                    overrides_official_id: Some(STEM_ENTRY.to_uppercase()),
+                    realizations: Vec::new(),
+                },
+            },
+            SuppliedQueryEntry {
+                id: "pgl_superseded".to_string(),
+                state: SuppliedQueryState::Superseded {
+                    official_entry_id: STEM_ENTRY.to_string(),
+                },
+            },
+            SuppliedQueryEntry {
+                id: "pgl_inactive".to_string(),
+                state: SuppliedQueryState::Inactive,
+            },
+        ];
+
+        let objects = vec![
+            QueryObject {
+                kind: KIND_ROOT.to_string(),
+                id: Some(STEM_ENTRY.to_string()),
+                may_be_absent: false,
+            },
+            QueryObject {
+                kind: KIND_ROOT.to_string(),
+                id: Some(VARIANT_ENTRY.to_string()),
+                may_be_absent: false,
+            },
+            QueryObject {
+                kind: KIND_ROOT.to_string(),
+                id: Some("entry-sense-only".to_string()),
+                may_be_absent: false,
+            },
+            QueryObject {
+                kind: KIND_ROOT.to_string(),
+                id: Some("pgl_active".to_string()),
+                may_be_absent: false,
+            },
+            QueryObject {
+                kind: KIND_ROOT.to_string(),
+                id: Some("pgl_superseded".to_string()),
+                may_be_absent: false,
+            },
+            QueryObject {
+                kind: KIND_ROOT.to_string(),
+                id: Some("pgl_inactive".to_string()),
+                may_be_absent: false,
+            },
+            QueryObject {
+                kind: KIND_AFFIX.to_string(),
+                id: Some(SUFFIX_MSA.to_string()),
+                may_be_absent: false,
+            },
+            QueryObject {
+                kind: KIND_AFFIX.to_string(),
+                id: Some(INFL_TYPE.to_string()),
+                may_be_absent: false,
+            },
+            QueryObject {
+                kind: KIND_ROOT.to_string(),
+                id: Some("missing-root".to_string()),
+                may_be_absent: true,
+            },
+        ];
+
+        let batch = resolve_with_supplied(
+            &g,
+            &[],
+            &QuerySpec {
+                name: "batch".to_string(),
+                objects: objects.clone(),
+            },
+            &supplied,
+        );
+        let singles: Vec<ResolvedQuery> = objects
+            .iter()
+            .map(|obj| {
+                resolve_with_supplied(
+                    &g,
+                    &[],
+                    &QuerySpec {
+                        name: "single".to_string(),
+                        objects: vec![obj.clone()],
+                    },
+                    &supplied,
+                )
+            })
+            .collect();
+
+        assert_eq!(batch.status, MemberStatus::Followed);
+        assert_eq!(batch.code, None);
+        assert_eq!(batch.members.len(), singles.len());
+        let mut expected_tags = std::collections::BTreeSet::new();
+        for (bm, s) in batch.members.iter().zip(singles.iter()) {
+            assert_eq!(bm, &s.members[0], "member report mismatch for {:?}", bm.id);
+            expected_tags.extend(s.mark.tags.iter().copied());
+        }
+        let actual_tags: std::collections::BTreeSet<_> = batch.mark.tags.iter().copied().collect();
+        assert_eq!(actual_tags, expected_tags);
+
+        let hc_objects = vec![
+            QueryObject {
+                kind: KIND_AFFIX.to_string(),
+                id: Some("hc-affix-key".to_string()),
+                may_be_absent: false,
+            },
+            QueryObject {
+                kind: KIND_AFFIX.to_string(),
+                id: Some(INFL_TYPE.to_string()),
+                may_be_absent: false,
+            },
+        ];
+        let hc_batch = resolve_with_supplied(
+            &g_hc,
+            &[],
+            &QuerySpec {
+                name: "hc-batch".to_string(),
+                objects: hc_objects.clone(),
+            },
+            &[],
+        );
+        let mut hc_expected = std::collections::BTreeSet::new();
+        for (bm, obj) in hc_batch.members.iter().zip(hc_objects.iter()) {
+            let s = resolve_with_supplied(
+                &g_hc,
+                &[],
+                &QuerySpec {
+                    name: "single".to_string(),
+                    objects: vec![obj.clone()],
+                },
+                &[],
+            );
+            assert_eq!(bm, &s.members[0]);
+            hc_expected.extend(s.mark.tags.iter().copied());
+        }
+        let hc_actual: std::collections::BTreeSet<_> = hc_batch.mark.tags.iter().copied().collect();
+        assert_eq!(hc_actual, hc_expected);
+        let root_idx = RootIndex::build(&g);
+        for id in [
+            STEM_ENTRY,
+            VARIANT_ENTRY,
+            SUFFIX_ENTRY,
+            "entry-sense-only",
+            "missing-root",
+        ] {
+            assert_eq!(
+                root_idx.marks(&g, id),
+                root_marks(&g, id),
+                "RootIndex mismatch for {id}"
+            );
+        }
+        let affix_idx = AffixIndex::build(&g_hc);
+        for id in [SUFFIX_MSA, INFL_TYPE, "hc-affix-key", "missing-affix"] {
+            let ms = affix_morphemes(&g_hc, id);
+            let expected_rules: Vec<u32> = g_hc
+                .mrules
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.morpheme().is_some_and(|m| ms.contains(&m.0)))
+                .map(|(i, _)| i as u32)
+                .collect();
+            let expected_entries: Vec<u32> = g_hc
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| ms.contains(&e.morpheme.0))
+                .map(|(i, _)| i as u32)
+                .collect();
+            assert_eq!(
+                affix_idx.marks(&g_hc, id),
+                (expected_entries, expected_rules),
+                "AffixIndex mismatch for {id}"
+            );
+        }
+    }
+
+    #[test]
+    fn broad_root_query_scales_linearly_on_large_grammar() {
+        for n in [4_000usize, 10_000usize] {
+            let (g, ids) = synthetic_large_grammar(n);
+            let spec = broad_root_query(&ids[..n / 2]);
+            let start = Instant::now();
+            let res = resolve_with_supplied(&g, &[], &spec, &[]);
+            let elapsed = start.elapsed();
+            eprintln!(
+                "broad_root_query(n={n}, k={}): {:.2} ms",
+                n / 2,
+                elapsed.as_secs_f64() * 1000.0
+            );
+            assert_eq!(res.status, MemberStatus::Followed);
+            assert_eq!(res.expands.roots, n / 2);
+            assert_eq!(res.members.len(), n / 2);
+            assert!(res.members.iter().all(|m| m.matched == 1));
+            assert!(
+                elapsed.as_secs_f64() < 2.0,
+                "broad_root_query(n={n}) took too long: {elapsed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn broad_supplied_root_query_scales_linearly() {
+        let g = grammar(true);
+        let n = 4_000usize;
+        let supplied: Vec<SuppliedQueryEntry> = (0..n)
+            .map(|i| SuppliedQueryEntry {
+                id: format!("pgl_bulk_{i}"),
+                state: SuppliedQueryState::Active {
+                    tag: Tag::root((g.entries.len() + i) as u32),
+                    overrides_official_id: None,
+                    realizations: Vec::new(),
+                },
+            })
+            .collect();
+        let ids: Vec<String> = supplied.iter().map(|e| e.id.clone()).collect();
+        let spec = broad_root_query(&ids);
+        let start = Instant::now();
+        let res = resolve_with_supplied(&g, &[], &spec, &supplied);
+        let elapsed = start.elapsed();
+        eprintln!(
+            "broad_supplied_root_query(n={n}): {:.2} ms",
+            elapsed.as_secs_f64() * 1000.0
+        );
+        assert_eq!(res.status, MemberStatus::Followed);
+        assert_eq!(res.expands.roots, n);
+        assert!(elapsed.as_secs_f64() < 2.0);
+    }
+}
