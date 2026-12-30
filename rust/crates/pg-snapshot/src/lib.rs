@@ -159,7 +159,8 @@ pub struct Snapshot {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub semantic_domains: BTreeMap<Guid, SemanticDomain>,
     /// Optional sense-to-domain GUID references (`LexSense.SemanticDomains`), keyed by sense
-    /// GUID in document order. Excluded from `Snapshot::grammar_hash` so `grammarId` never changes.
+    /// GUID (`BTreeMap` sorted by sense GUID, each `Vec<Guid>` in document order). Excluded from
+    /// `Snapshot::grammar_hash` so `grammarId` never changes.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sense_semantic_domains: BTreeMap<Guid, Vec<Guid>>,
     #[serde(default)]

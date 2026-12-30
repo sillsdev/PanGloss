@@ -78,24 +78,45 @@ fn build_parent_map(ctx: &Ctx<'_>, lang_project: Option<&Record>) -> BTreeMap<Gu
 
 fn walk_children(
     ctx: &Ctx<'_>,
-    guid: &str,
+    root_guid: &str,
     visited: &mut BTreeSet<Guid>,
     parent_by_guid: &mut BTreeMap<Guid, Guid>,
 ) {
-    if !visited.insert(guid.to_string()) {
-        return;
-    }
-    let Some(rec) = ctx.get(guid).filter(|rec| rec.class == "CmSemanticDomain") else {
-        return;
-    };
-    for child_guid in rec.node.objsur_list("SubPossibilities") {
-        if child_guid != guid {
-            parent_by_guid
-                .entry(child_guid.clone())
-                .or_insert_with(|| guid.to_string());
-            walk_children(ctx, &child_guid, visited, parent_by_guid);
+    let mut stack = vec![root_guid.to_string()];
+    while let Some(guid) = stack.pop() {
+        if !visited.insert(guid.clone()) {
+            continue;
+        }
+        let Some(rec) = ctx.get(&guid).filter(|rec| rec.class == "CmSemanticDomain") else {
+            continue;
+        };
+        for child_guid in rec.node.objsur_list("SubPossibilities") {
+            if child_guid != guid
+                && !parent_by_guid.contains_key(&child_guid)
+                && !reaches_ancestor(parent_by_guid, &guid, &child_guid)
+            {
+                parent_by_guid.insert(child_guid.clone(), guid.clone());
+            }
+            if !visited.contains(&child_guid) {
+                stack.push(child_guid);
+            }
         }
     }
+}
+
+fn reaches_ancestor(parent_by_guid: &BTreeMap<Guid, Guid>, start: &str, target: &str) -> bool {
+    let mut current = Some(start);
+    let mut seen = BTreeSet::new();
+    while let Some(guid) = current {
+        if guid == target {
+            return true;
+        }
+        if !seen.insert(guid) {
+            return false;
+        }
+        current = parent_by_guid.get(guid).map(String::as_str);
+    }
+    false
 }
 
 fn insert_with_ancestors(
@@ -359,9 +380,42 @@ mod tests {
         let (snap, warnings) = extract_xml(extra);
         assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
         assert_eq!(snap.semantic_domains.len(), 2);
+        assert_eq!(snap.semantic_domains["dom-a"].parent, None);
         assert_eq!(
             snap.semantic_domains["dom-b"].parent.as_deref(),
             Some("dom-a")
         );
+    }
+
+    #[test]
+    fn unread_semantic_domain_fields_are_pruned_at_parse_time() {
+        let extra = r#"
+  <rt class="CmPossibilityList" guid="00000000-0000-0000-0000-000000000003">
+    <Possibilities><objsur guid="dom-1" t="o" /></Possibilities>
+  </rt>
+  <rt class="CmSemanticDomain" guid="dom-1">
+    <Abbreviation><AUni ws="en">1</AUni></Abbreviation>
+    <Name><AUni ws="en">Universe</AUni></Name>
+    <Description><AStr ws="en"><Run ws="en">Large unread description</Run></AStr></Description>
+    <Questions><CmDomainQ><Question><AUni ws="en">What?</AUni></Question></CmDomainQ></Questions>
+    <SubPossibilities />
+  </rt>"#;
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<languageproject version="7000072">
+  <rt class="LangProject" guid="00000000-0000-0000-0000-000000000001">
+    <CurAnalysisWss><Uni>en</Uni></CurAnalysisWss>
+    <CurVernWss><Uni>fx</Uni></CurVernWss>
+    <LexDb><objsur guid="00000000-0000-0000-0000-000000000002" t="o" /></LexDb>
+    <SemanticDomainList><objsur guid="00000000-0000-0000-0000-000000000003" t="o" /></SemanticDomainList>
+  </rt>
+  <rt class="LexDb" guid="00000000-0000-0000-0000-000000000002" />
+  {extra}
+</languageproject>"#
+        );
+        let graph = parse_fwdata_reader(xml.as_bytes()).expect("parse fwdata");
+        let rec = graph.get("dom-1").expect("semantic domain retained");
+        let tags: Vec<&str> = rec.node.children.iter().map(|c| &*c.tag).collect();
+        assert_eq!(tags, vec!["Abbreviation", "Name", "SubPossibilities"]);
     }
 }
