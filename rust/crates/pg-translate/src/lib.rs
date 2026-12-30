@@ -17,6 +17,7 @@ mod provenance;
 mod readings;
 mod realize;
 mod realize_helpers;
+mod sense_pref;
 mod sorted;
 pub mod word_forms;
 mod word_gloss;
@@ -26,10 +27,12 @@ pub use ir_export::{name_fallback_ir_reading, IrPiece, IrReading};
 pub use lexicon::{analysis_signature, is_english, IndexSize, Lexicon, Unavailable};
 pub use names::name_fallback_reading;
 pub use readings::{
-    translate, translate_with_mode, translate_word, DropReason, Dropped, ErrorReason, ExplainPiece,
-    ExplainTie, LeftOut, LeftOutReason, Marks, NotSaid, PieceOutcome, Reading, ReadingExplain,
-    Source, TieKind, TranslateMode, Translation, Uncertain, Why,
+    translate, translate_with_mode, translate_with_options, translate_word,
+    translate_word_with_options, DropReason, Dropped, ErrorReason, ExplainPiece, ExplainTie,
+    LeftOut, LeftOutReason, Marks, NotSaid, PieceOutcome, Reading, ReadingExplain, Source, TieKind,
+    TranslateMode, Translation, Uncertain, Why,
 };
+pub use sense_pref::{SensePreference, TranslateOptions};
 
 /// What a piece does in its word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +79,8 @@ use readings::MAX_READINGS;
 mod node_builder_tests;
 #[cfg(test)]
 mod phrase_tests;
+#[cfg(test)]
+mod sense_pref_tests;
 #[cfg(test)]
 mod slice4_tests;
 #[cfg(test)]

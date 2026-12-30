@@ -9,6 +9,7 @@ use crate::lexicon::{Lexicon, Sense};
 use crate::matching::{covers, Cover, Word};
 use crate::meaning_node::{NodeBuildInput, NodePieceInput, PosCat};
 use crate::node_builder::build_meaning_node;
+use crate::sense_pref::{CompiledSensePref, SenseTier, TranslateOptions};
 use crate::sorted::{insert_by, insert_new};
 use crate::{Kind, Piece};
 
@@ -190,7 +191,7 @@ pub struct Translation {
 }
 
 /// One way to one text.
-pub(crate) type Rank = (usize, String, usize, usize);
+pub(crate) type Rank = (bool, usize, SenseTier, String, usize, usize);
 
 pub(crate) struct Way {
     pub text: String,
@@ -215,11 +216,30 @@ pub fn translate_word(
     mode: TranslateMode,
     include_wfi_glosses: bool,
 ) -> Translation {
-    let translation = translate_with_mode(lexicon, analyses, mode);
+    let options = TranslateOptions {
+        mode,
+        ..Default::default()
+    };
+    translate_word_with_options(lexicon, word, analyses, &options, include_wfi_glosses)
+}
+
+/// Readings of one surface word with explicit options and optional `WfiGloss` merging.
+///
+/// Human-approved `WfiGloss` readings remain ahead of sense-based readings when
+/// `include_wfi_glosses` is `true`; pass `false` to let `options.sense_preference` rank bare
+/// readings first.
+pub fn translate_word_with_options(
+    lexicon: &Lexicon,
+    word: &str,
+    analyses: &[Vec<Piece>],
+    options: &TranslateOptions,
+    include_wfi_glosses: bool,
+) -> Translation {
+    let translation = translate_with_options(lexicon, analyses, options);
     if !include_wfi_glosses {
         return translation;
     }
-    crate::word_gloss::merge_wfi_glosses(translation, lexicon, word, analyses, mode)
+    crate::word_gloss::merge_wfi_glosses(translation, lexicon, word, analyses, options.mode)
 }
 
 /// The readings of one word with explicit detail mode (`Basic`, `Explain`, or native-only `Ir`).
@@ -228,11 +248,34 @@ pub fn translate_with_mode(
     analyses: &[Vec<Piece>],
     mode: TranslateMode,
 ) -> Translation {
+    let options = TranslateOptions {
+        mode,
+        ..Default::default()
+    };
+    translate_with_options(lexicon, analyses, &options)
+}
+
+/// The readings of one word with explicit detail mode and contextual sense preferences.
+pub fn translate_with_options(
+    lexicon: &Lexicon,
+    analyses: &[Vec<Piece>],
+    options: &TranslateOptions,
+) -> Translation {
+    let mode = options.mode;
+    let sense_pref = CompiledSensePref::compile(&options.sense_preference);
     let mut ways: Vec<(Rank, Way)> = Vec::new();
     for (analysis, pieces) in analyses.iter().enumerate() {
         let word = Word::new(lexicon, pieces);
         for cover in covers(lexicon, &word) {
-            read(lexicon, &word, &cover, analysis, mode, &mut ways);
+            read(
+                lexicon,
+                &word,
+                &cover,
+                analysis,
+                mode,
+                &sense_pref,
+                &mut ways,
+            );
         }
     }
     ways.sort_by(|a, b| a.0.cmp(&b.0));
@@ -409,6 +452,7 @@ fn read(
     cover: &Cover,
     analysis: usize,
     mode: TranslateMode,
+    sense_pref: &CompiledSensePref,
     ways: &mut Vec<(Rank, Way)>,
 ) {
     let pieces = word.pieces;
@@ -429,7 +473,17 @@ fn read(
         })
     });
     let Some((entry, msa)) = core else {
-        return literal(lexicon, word, cover, doubts, &[], analysis, mode, ways);
+        return literal(
+            lexicon,
+            word,
+            cover,
+            doubts,
+            &[],
+            analysis,
+            mode,
+            sense_pref,
+            ways,
+        );
     };
     let repeats: Vec<usize> = word.repeats().collect();
     let mut dropped = Vec::new();
@@ -451,6 +505,7 @@ fn read(
     let mut found = false;
     let mut refused: Option<(Vec<NotSaid>, Option<ReadingExplain>)> = None;
     for (at, sense) in senses.iter().enumerate() {
+        let tier = sense_pref.tier(&sense.id);
         let head_pos = sense
             .msa
             .as_deref()
@@ -496,14 +551,24 @@ fn read(
                 #[cfg(not(target_family = "wasm"))]
                 ir: outcome.ir,
             };
-            ways.push(((units, entry.to_string(), at, analysis), way));
+            ways.push((
+                (
+                    tier != SenseTier::Override,
+                    units,
+                    tier,
+                    entry.to_string(),
+                    at,
+                    analysis,
+                ),
+                way,
+            ));
         }
     }
     if !found {
         let (not_said, refused_explain) = refused.unwrap_or_default();
         let before = ways.len();
         literal(
-            lexicon, word, cover, doubts, &not_said, analysis, mode, ways,
+            lexicon, word, cover, doubts, &not_said, analysis, mode, sense_pref, ways,
         );
         if let Some(explain) = refused_explain {
             for (_, way) in &mut ways[before..] {
@@ -524,6 +589,7 @@ fn literal(
     unsaid: &[NotSaid],
     analysis: usize,
     mode: TranslateMode,
+    sense_pref: &CompiledSensePref,
     ways: &mut Vec<(Rank, Way)>,
 ) {
     insert_new(&mut doubts, Uncertain::Literal);
@@ -553,6 +619,7 @@ fn literal(
     let head_entry = lexicon.entry_of(&order[head].entry, &order[head].msa);
     let head_pos = lexicon.pos_cat(head_entry, &order[head].msa);
     for (at, head_sense) in choices(order[head]).into_iter().enumerate() {
+        let head_tier = head_sense.map_or(SenseTier::Default, |s| sense_pref.tier(&s.id));
         let (mut texts, mut senses, mut not_said) = (Vec::new(), Vec::new(), Vec::new());
         let mut dropped = Vec::new();
         let mut explain_pieces = Vec::new();
@@ -594,7 +661,12 @@ fn literal(
             let sense = if i == head {
                 head_sense
             } else {
-                choices(piece)[0]
+                let mut candidates = choices(piece);
+                if !sense_pref.is_empty() {
+                    candidates
+                        .sort_by_key(|s| s.map_or(SenseTier::Default, |s| sense_pref.tier(&s.id)));
+                }
+                candidates[0]
             };
             if let Some(sense) = sense.filter(|s| !senses.contains(&s.id)) {
                 senses.push(sense.id.clone());
@@ -894,6 +966,16 @@ fn literal(
             #[cfg(not(target_family = "wasm"))]
             ir,
         };
-        ways.push(((order.len(), head_entry.to_string(), at, analysis), way));
+        ways.push((
+            (
+                head_tier != SenseTier::Override,
+                order.len(),
+                head_tier,
+                head_entry.to_string(),
+                at,
+                analysis,
+            ),
+            way,
+        ));
     }
 }
