@@ -36,13 +36,13 @@ A word-list speller like Hunspell rejects any valid inflected form it has not se
 
 In a 6-grammar comparison between PanGloss v0.58.0 and Hunspell (`spellbook` 0.4.2; [scoreboard and caveats](docs/benchmarks/speller-vs-hunspell.md))[^speller]:
 
-- **Morphological coverage:** 96.9% type / 98.9% token coverage on Tamil compared with Hunspell's 61.9% / 68.8% (+35 points), and 100% vs. 25% on 3-stem Icelandic compounds.
-- **Suggestions for rare inflected words:** 27% to 77% Top-1 accuracy (73% Swahili, 77% Icelandic, 27% Tamil, 38% Cebuano) where Hunspell scores 0% on the grammars with a Hunspell row (`swh`, `tam`, `isl`) because the inflected form is absent from its dictionary.
-- **Zero false accepts:** 0.0% false-accept rate on impossible forms across the tested grammars, compared with 0.51% to 2.10% for Hunspell (`swh`, `tam`, `isl`).
+- **Morphological coverage:** 96.9% type / 98.9% token coverage on Tamil compared with Hunspell's 61.9% / 68.8% (+35 points), and 99.0% type / 99.7% token on Swahili compared with Hunspell's 89.8% / 96.1% (+9.2 points), each measured on that grammar's own working corpus.
+- **Suggestions for rare inflected words:** 27% to 77% Top-1 accuracy (73% Swahili, 77% Icelandic, 27% Tamil, 38% Cebuano) on inflected forms absent from Hunspell's word list.
+- **Grammar-gated acceptance:** Grammar-based checking rejects ungrammatical combinations by construction rather than relying on a static word list.
 
 PanGloss also flags and fixes lookalike letters from the wrong script (such as a Cyrillic `а` inside a Latin word), treats composed and decomposed Unicode identically, honours words marked correct or incorrect in FieldWorks, weighs typing slips by your CLDR or Keyman keyboard layout, handles mixed-language documents alongside Hunspell dictionaries for contact languages, and proposes candidate roots and word classes so you can add unrecognized stems without editing FieldWorks. See [Speller 1.0 design](docs/design/speller-1.0.md).
 
-[^speller]: On v0.58.0, Hunspell was faster across `tier0`/`d1`/`d2` (26–118 ms vs. 589–2,009 ms; PanGloss `0.0%` `complete%`) and higher on `d2` recall (18–35% vs. 0–3% on `swh`/`tam`/`tur`/`ceb`, 17% on `isl`). Cebuano had no Hunspell row in [issue #1947](https://github.com/sillsdev/PanGloss/issues/1947), so the Hunspell `rare_inflected_d1` (0%) and FAR (0.51–2.10%) comparisons come from `swh`, `tam`, and `isl`. On North Sámi, the screen left 2,500 of 4,080 impossible forms incomplete due to cost limits (`tooCostly`). Full caveats and active fixes are in [docs/benchmarks/speller-vs-hunspell.md](docs/benchmarks/speller-vs-hunspell.md) and [issue #1947](https://github.com/sillsdev/PanGloss/issues/1947).
+[^speller]: On v0.58.0, Hunspell was faster across `tier0`/`d1`/`d2` (26–118 ms vs. 589–2,009 ms; PanGloss `0.0%` `complete%`) and higher on `d2` recall (18–35% vs. 0–3% on `swh`/`tam`/`tur`/`ceb`, 17% on `isl`). Cebuano had no Hunspell row in [issue #1947](https://github.com/sillsdev/PanGloss/issues/1947). On North Sámi, the screen left 2,500 of 4,080 impossible forms incomplete due to cost limits (`tooCostly`). Full caveats and active fixes are in [docs/benchmarks/speller-vs-hunspell.md](docs/benchmarks/speller-vs-hunspell.md) and [issue #1947](https://github.com/sillsdev/PanGloss/issues/1947).
 
 ### Word-level translation (preview)
 

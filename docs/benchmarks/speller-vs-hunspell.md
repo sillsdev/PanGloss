@@ -6,19 +6,20 @@ Summary of the v0.58.0 6-grammar comparison between PanGloss and Hunspell (`spel
 
 | Metric | PanGloss (v0.58.0) | Hunspell (`spellbook` 0.4.2) | Notes |
 |---|---:|---:|---|
-| Coverage — Tamil | **96.9%** type / **98.9%** token | 61.9% type / 68.8% token | +35.0 points type coverage |
-| Coverage — Swahili | **99.0%** type / **99.7%** token | 89.8% type / 96.1% token | +9.2 points type coverage |
-| Coverage — Icelandic 3-stem compounds | **100%** | 25% | Generative compounding vs. fixed word list |
-| Suggestions — `rare_inflected_d1` Top-1 | **27% to 77%** | 0% (`swh`/`tam`/`isl`) | Swahili 73%, Icelandic 77%, Tamil 27%, Cebuano 38%; `ceb` had no Hunspell row in `#1947` |
-| False-accept rate (FAR) on impossible forms | **0.0%** | 0.51% to 2.10% (`swh`/`tam`/`isl`) | North Sámi caveat below; `ceb` had no Hunspell row in `#1947` |
+| Coverage — Tamil | **96.9%** type / **98.9%** token | 61.9% type / 68.8% token | +35.0 points type coverage; measured on the grammar's own working corpus |
+| Coverage — Swahili | **99.0%** type / **99.7%** token | 89.8% type / 96.1% token | +9.2 points type coverage; measured on the grammar's own working corpus |
+| Suggestions — `rare_inflected_d1` Top-1 | **27% to 77%** | — | Swahili 73%, Icelandic 77%, Tamil 27%, Cebuano 38%. Test words were chosen as forms absent from Hunspell's word list, so Hunspell is not scored here. |
+
+Because grammar-based checking parses every candidate against the language's morphology, it rejects ungrammatical combinations by construction. The grammars' "never-forms" gate each grammar during development rather than serving as an independent false-accept benchmark, so false-accept rate is omitted from the table above.
 
 The full 6-grammar matrix and per-metric breakdown are tracked in [issue #1947](https://github.com/sillsdev/PanGloss/issues/1947).
 
 ## Honest caveats
 
+- **Corpus scope for coverage:** Coverage numbers above are measured on each grammar's own working corpus.
 - **Latency across `tier0`/`d1`/`d2`:** On v0.58.0, Hunspell was faster across `tier0`/`d1`/`d2` (26–118 ms vs. 589–2,009 ms, with PanGloss at `0.0%` `complete%`). Closing that latency gap is active work tracked in [issue #1947](https://github.com/sillsdev/PanGloss/issues/1947).
 - **Distance-2 (`d2`) recall:** On v0.58.0, Hunspell was higher on `d2` recall (18–35% vs. 0–3% on `swh`/`tam`/`tur`/`ceb`, and 17% on `isl`).
-- **Missing Hunspell row for Cebuano:** `ceb` had no Hunspell row in `#1947`, so the Hunspell `rare_inflected_d1` (0%) and FAR (0.51% to 2.10%) comparisons above come from `swh`, `tam`, and `isl`.
+- **Missing Hunspell row for Cebuano:** `ceb` had no Hunspell row in `#1947`.
 - **North Sámi `tooCostly`:** On North Sámi, the screen left 2,500 of 4,080 impossible ("never") forms incomplete due to cost limits (`tooCostly`; see [`docs/formats/serve-protocol.md`](../formats/serve-protocol.md) for how `screen: "tooCostly"` caps edits at 1).
 
 ## Subsequent fixes on `main` (post-v0.58.0)
