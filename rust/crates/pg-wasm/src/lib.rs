@@ -186,12 +186,20 @@ pub(crate) fn structured_error(
 }
 
 pub(crate) fn word_mem_cap_bytes(mib: u32) -> Result<Option<usize>, pg_lexicon::StructuredError> {
+    word_mem_cap_bytes_with_max(mib, usize::MAX)
+}
+
+pub(crate) fn word_mem_cap_bytes_with_max(
+    mib: u32,
+    max_bytes: usize,
+) -> Result<Option<usize>, pg_lexicon::StructuredError> {
     if mib == 0 {
         return Ok(None);
     }
     let bytes = usize::try_from(mib)
         .ok()
         .and_then(|value| value.checked_mul(1024 * 1024))
+        .filter(|&value| value <= max_bytes)
         .ok_or_else(|| {
             structured_error(
                 "bad_request",
