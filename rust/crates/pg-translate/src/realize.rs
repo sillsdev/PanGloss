@@ -924,7 +924,7 @@ fn realize_clause(
         } else {
             (None, None)
         };
-    let caus_obj = if val_causative {
+    let caus_obj = if val_causative && !is_passive {
         (patient_spec.as_ref(), patient_node_text.as_deref())
     } else {
         (None, None)

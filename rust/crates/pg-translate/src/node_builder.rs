@@ -183,7 +183,23 @@ impl BuildState {
     }
 }
 
-/// Ordered inside-out sequence of pieces: prefixes right-to-left, then suffixes/unpositioned left-to-right.
+fn is_inner_deriv(piece: &NodePieceInput) -> bool {
+    if piece.is_circumfix_pair_secondary {
+        return false;
+    }
+    if piece.kind == Kind::Derivational {
+        return true;
+    }
+    piece.ops.iter().any(|&op| match op {
+        SemOp::Deriv { value } => !(value == SemDerivOp::Inf && piece.kind == Kind::Inflectional),
+        SemOp::ClauseLink {
+            value: SemClauseLink::Rel,
+        } => true,
+        _ => false,
+    })
+}
+
+/// Orders prefixes right-to-left and suffixes/unpositioned left-to-right, keeping same-side non-derivation runs contiguous.
 fn order_inside_out(pieces: &[NodePieceInput]) -> Vec<&NodePieceInput> {
     let mut prefixes: Vec<&NodePieceInput> = pieces
         .iter()
@@ -197,8 +213,39 @@ fn order_inside_out(pieces: &[NodePieceInput]) -> Vec<&NodePieceInput> {
         .collect();
     rest.sort_by_key(|a| a.place);
 
-    prefixes.extend(rest);
-    prefixes
+    let mut out = Vec::with_capacity(pieces.len());
+    let (mut pi, mut ri) = (0, 0);
+    while pi < prefixes.len() && ri < rest.len() {
+        let p_next = prefixes[pi..].iter().position(|p| is_inner_deriv(p));
+        let r_next = rest[ri..].iter().position(|p| is_inner_deriv(p));
+        match (p_next, r_next) {
+            (Some(pd), None) => {
+                out.extend_from_slice(&prefixes[pi..=pi + pd]);
+                pi += pd + 1;
+            }
+            (None, Some(rd)) => {
+                out.extend_from_slice(&rest[ri..=ri + rd]);
+                ri += rd + 1;
+            }
+            (Some(pd), Some(rd)) => {
+                if pd > 0 || rd == 0 {
+                    out.extend_from_slice(&prefixes[pi..=pi + pd]);
+                    pi += pd + 1;
+                } else {
+                    out.extend_from_slice(&rest[ri..=ri + rd]);
+                    ri += rd + 1;
+                }
+            }
+            (None, None) => {
+                out.extend_from_slice(&prefixes[pi..]);
+                out.extend_from_slice(&rest[ri..]);
+                return out;
+            }
+        }
+    }
+    out.extend_from_slice(&prefixes[pi..]);
+    out.extend_from_slice(&rest[ri..]);
+    out
 }
 
 pub(super) fn initial_node(head: LexHead, head_pos: PosCat) -> MeaningNode {

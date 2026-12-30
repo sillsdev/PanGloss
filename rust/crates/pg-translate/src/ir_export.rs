@@ -272,6 +272,35 @@ pub(crate) fn build_ir_readings(ways: &[(Rank, Way)]) -> Vec<IrReading> {
         .collect()
 }
 
+/// Prepends `Source::WordGloss` IR rows ahead of parsed IR readings and renumbers `reading_id`.
+pub(crate) fn prepend_word_gloss_ir_readings(
+    ir_readings: &mut Vec<IrReading>,
+    entries: &[(Vec<usize>, bool)],
+) {
+    let mut merged: Vec<IrReading> = Vec::with_capacity(entries.len() + ir_readings.len());
+    for (analyses, is_uncertain) in entries {
+        merged.push(IrReading {
+            reading_id: String::new(),
+            source: Source::WordGloss,
+            analyses: analyses.clone(),
+            is_uncertain: *is_uncertain,
+            n_unmapped_tags: 0,
+            n_slot_conflicts: 0,
+            complex_form_id: None,
+            pieces: Vec::new(),
+            meaning_node: None,
+            realization_tier: None,
+            concord_absorbed: Vec::new(),
+            build_conflicts: Vec::new(),
+        });
+    }
+    merged.append(ir_readings);
+    for (idx, reading) in merged.iter_mut().enumerate() {
+        reading.reading_id = format!("r{idx}");
+    }
+    *ir_readings = merged;
+}
+
 /// Builds the gloss-independent IR entry for an unparsed `name: true` fallback reading (`#1879`).
 pub fn name_fallback_ir_reading(surface: &str) -> IrReading {
     IrReading {
