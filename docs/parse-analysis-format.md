@@ -164,6 +164,16 @@ Order is firing order, not morph order: within a stratum the morphological rules
 - **Unknown id.** An id that `inventory` (with `includeRootClasses`) does not list means the sidecar and the inventory come from different grammar revisions or PanGloss releases: reload the inventory, or parse again. It never means the root has no class; that is `class: null`.
 - **Open for the schema lock.** A guessed root has `class: null` even when its lexical pattern names a part of speech.
 
+## Word translation (opt-in, experimental)
+
+`pangloss batch ... --analyses analyses.jsonl --translate[=explain|ir]` adds a `translation` member to each parsed row in `analyses.jsonl`, matching `TranslationAnswer` from `serve parse` ([pangloss-service.schema.json](formats/pangloss-service.schema.json)). Without `--translate`, the member is absent and rows keep their exact bytes. It is refused without `--analyses` and with a diagnostic run (`--trace-rejections`). Screened rows (`--screen-first skip`) and past-limit rows (`--max-words`) omit `translation`.
+
+- `--translate` emits basic readings; `--translate=explain` adds per-piece provenance and tie diagnostics; `--translate=ir` emits native-only `SemOp` IR (`irSchemaVersion`, `translationRevision`, `irReadings`).
+- `--name` (requires `--translate`) returns the surface form unchanged with `source: "name"` for unparsed rows whose parse finished (`status: "ok"`), never masking `partial` or `unavailable` answers.
+- `--include-wfi-glosses` (requires `--translate`) includes opted-in human-approved FieldWorks `WfiGloss` entries ahead of entry, composed, and literal readings (also respected with `--without`).
+- When `--lexicon` is also passed, the document's `glossLanguage` is forwarded so English glosses on supplied roots participate in translation identically to `serve`.
+- When `--translate` is enabled, occurrence projection is checked even without `--morph-occurrences` so readings that fail occurrence projection move to `unavailable` and `translation.readings[].analyses` / `leftOut[].analysis` stay aligned with `row.analyses`.
+
 ## Result cache (opt-in)
 
 `--result-cache <dir|auto>` replays rows instead of parsing a word again. It needs `--analyses`; `auto` is `$XDG_CACHE_HOME`, else `~/.cache`, else `%LOCALAPPDATA%`, then `pangloss/batch-results`. The whole cache directory is bounded by `--result-cache-max-mib N` (default 256 MiB): after each run the least recently used grammar directories are removed until it fits, and a run whose new rows would push its own grammar past the bound stores nothing. The key is the grammar's bytes, the crate version, the SHA-256 of the running executable and every option token except the three paths, `--threads`, `--no-flush` and the cache flags, so a rebuilt or locally modified binary starts a new key. A grammar that changes while a run is in flight stores nothing. A failed cache write warns and the outputs are still written. `.tmp` segments left by a killed run are removed after an hour.

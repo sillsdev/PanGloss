@@ -447,7 +447,7 @@ pub(crate) fn load_grammar_capturing(
     )
 }
 
-fn load_grammar_capturing_with(
+pub(crate) fn load_grammar_capturing_with(
     path: &str,
     capture_metadata: bool,
     stats_request: StatsIdentityRequest,

@@ -169,6 +169,18 @@
                   "takes_value": false
                 },
                 {
+                  "name": "--name",
+                  "takes_value": false
+                },
+                {
+                  "name": "--include-wfi-glosses",
+                  "takes_value": false
+                },
+                {
+                  "name": "--translate",
+                  "takes_value": true
+                },
+                {
                   "name": "--lexicon",
                   "takes_value": true
                 },

@@ -123,9 +123,13 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
             with_default(INT_OR_UNBOUNDED, "5000000000")
         }
         ("batch", "--stats") => NONE,
-        ("parse", "--name") => at(NONE, Level::Experimental),
-        ("parse", "--translate") => at(optional(choice(&["explain", "ir"])), Level::Experimental),
-        ("parse" | "pack" | "serve", "--include-wfi-glosses") => at(NONE, Level::Experimental),
+        ("parse" | "batch", "--name") => at(NONE, Level::Experimental),
+        ("parse" | "batch", "--translate") => {
+            at(optional(choice(&["explain", "ir"])), Level::Experimental)
+        }
+        ("parse" | "batch" | "pack" | "serve", "--include-wfi-glosses") => {
+            at(NONE, Level::Experimental)
+        }
         ("batch", "--max-words") => at(with_default(TEXT, "all"), Level::Experimental),
         ("batch", "--screen-first") => at(choice(&["skip", "check"]), Level::Experimental),
         ("batch", "--stats-profile") => with_default(choice(&["full", "word-only"]), "full"),

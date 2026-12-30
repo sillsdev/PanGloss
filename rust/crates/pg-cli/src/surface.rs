@@ -326,6 +326,21 @@ const BATCH_FLAGS: &[FlagSpec] = &[
         summary: "add a facts member to each --analyses reading: the word's part of speech and features after derivation, each root's class id, listed by inventory stemClasses or rootClasses (null with a reason when it has none); combines with --query-fields; requires --analyses, refuses --partials and a diagnostic run",
     },
     FlagSpec {
+        name: "--name",
+        takes_value: false,
+        summary: "treat an unparsed word as a proper name and return its surface form unchanged (requires --translate)",
+    },
+    FlagSpec {
+        name: "--include-wfi-glosses",
+        takes_value: false,
+        summary: "include opted-in human-approved FieldWorks WfiGloss entries ahead of entry/composed/literal readings (requires --translate)",
+    },
+    FlagSpec {
+        name: "--translate",
+        takes_value: true,
+        summary: "[=explain|ir]; add a translation member to each --analyses row with the word's meaning in English, optional per-piece explain provenance, or native-only SemOp IR JSON; requires --analyses, refuses a diagnostic run",
+    },
+    FlagSpec {
         name: "--lexicon",
         takes_value: true,
         summary: "a LexiconDocument JSON file (the one serve's `lexicon` op reads): parse with its active added roots as well as the grammar's, so a supplied root takes affixes and its morph carries suppliedEntry (its `pgl_` entry id) and null form/msa; refused with --result-cache, --cache, --stats, --engine, --retire, --without, --screen-first and a diagnostic run; absent, the output is byte for byte what it was",

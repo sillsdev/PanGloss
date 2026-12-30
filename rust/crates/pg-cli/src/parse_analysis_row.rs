@@ -38,6 +38,18 @@ struct ParseAnalysisBatchRow {
     /// True on a word past the `batch --max-words` limit; absent from every other row.
     #[serde(rename = "notParsed", skip_serializing_if = "std::ops::Not::not")]
     not_parsed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    translation: Option<pg_service::translation::TranslationAnswer>,
+}
+
+/// Per-batch translation settings handed to the row writer when `--translate` is enabled.
+#[derive(Clone, Copy)]
+pub(crate) struct RowTranslation<'a> {
+    pub(crate) translator: &'a pg_service::translation::BatchTranslator,
+    pub(crate) gloss_language: Option<&'a str>,
+    pub(crate) mode: pg_service::translation::TranslationMode,
+    pub(crate) name: bool,
+    pub(crate) include_wfi_glosses: bool,
 }
 
 /// A reading as written: the plain v1 shape, or the `--query-fields` shape with entry and signature members.
@@ -68,6 +80,7 @@ pub(crate) struct RowReports<'a> {
     pub(crate) rules: Option<&'a batch_rules::RuleReport<'a>>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn projected_analyses(
     word: &str,
     outcome: &pg_parse::ParseOutcome,
@@ -76,6 +89,7 @@ fn projected_analyses(
     query: bool,
     facts: Option<&batch_facts::AnalysisFacts<'_>>,
     morph_occurrences: bool,
+    check_occurrences: bool,
 ) -> (Vec<ReadingOut>, Vec<String>) {
     if outcome.invalid_shape {
         return (Vec::new(), Vec::new());
@@ -99,9 +113,9 @@ fn projected_analyses(
                 )
             })
         });
-        let occurrences = if morph_occurrences {
+        let occurrences = if morph_occurrences || check_occurrences {
             match project_parse_analysis_occurrences(analysis, grammar) {
-                Ok(occurrences) => Some(occurrences),
+                Ok(occurrences) => morph_occurrences.then_some(occurrences),
                 Err(error) => {
                     unavailable.push(error.to_string());
                     continue;
@@ -182,7 +196,7 @@ pub(crate) fn write_parse_analysis_row<W: Write>(
     engine: Option<engine::Engine>,
 ) -> std::io::Result<()> {
     write_parse_analysis_row_spans(
-        w, index, word, elapsed_ms, outcome, grammar, engine, None, None, None, false, false,
+        w, index, word, elapsed_ms, outcome, grammar, engine, None, None, None, false, false, None,
     )
 }
 
@@ -200,6 +214,7 @@ pub(crate) fn write_parse_analysis_row_spans<W: Write>(
     facts: Option<&batch_facts::AnalysisFacts<'_>>,
     screened: bool,
     morph_occurrences: bool,
+    translation: Option<RowTranslation<'_>>,
 ) -> std::io::Result<()> {
     let (analyses, unavailable) = projected_analyses(
         word,
@@ -209,9 +224,23 @@ pub(crate) fn write_parse_analysis_row_spans<W: Write>(
         query.is_some(),
         facts,
         morph_occurrences,
+        translation.is_some(),
     );
     let query =
         query.map(|fields| batch_query::row_fields(fields, outcome, &analyses, &unavailable));
+    let translation = translation.filter(|_| !screened).map(|t| {
+        t.translator.translate(
+            grammar,
+            word,
+            outcome,
+            pg_service::translation::BatchTranslateOptions {
+                gloss_language: t.gloss_language,
+                mode: t.mode,
+                name: t.name,
+                include_wfi_glosses: t.include_wfi_glosses,
+            },
+        )
+    });
     let row = ParseAnalysisBatchRow {
         schema: PARSE_ANALYSIS_PROFILE,
         schema_version: PARSE_ANALYSIS_SCHEMA_VERSION,
@@ -230,6 +259,7 @@ pub(crate) fn write_parse_analysis_row_spans<W: Write>(
         query,
         screened,
         not_parsed: false,
+        translation,
     };
     write_row(w, &row)
 }
@@ -258,6 +288,7 @@ pub(crate) fn write_not_parsed_row<W: Write>(
         query: None,
         screened: false,
         not_parsed: true,
+        translation: None,
     };
     write_row(w, &row)
 }
