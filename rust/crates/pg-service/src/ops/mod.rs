@@ -38,6 +38,7 @@ mod suggest_words;
 pub mod templates;
 pub mod text_policy;
 pub mod word_lists;
+pub mod word_states;
 
 pub use registry::{describe_all, ServiceOp};
 
