@@ -6,6 +6,8 @@
 //! authored ID. Display labels and grammar-local dense IDs are deliberately absent.
 //! `pos` is persistently encoded as one authored ID; entries with multiple POS bits are rejected.
 
+use std::collections::{HashMap, HashSet};
+
 use pg_featstruct::{FeatureStruct, FeatureValue, FsId};
 use pg_grammar::model::{Grammar, SynFeatureKind};
 use serde::{Deserialize, Serialize};
@@ -145,6 +147,7 @@ pub struct ClassCatalog {
     resolved: Vec<ResolvedSignature>,
     /// The info of each signature with the grammar's own sample roots only, aligned with `signatures`.
     infos: Vec<ClassInfo>,
+    resolved_by_id: HashMap<SignatureId, usize>,
 }
 
 #[derive(Serialize)]
@@ -202,6 +205,8 @@ impl ClassCatalog {
     ) -> Result<Self, String> {
         let mut resolved: Vec<ResolvedSignature> = Vec::new();
         let mut roots: Vec<Vec<String>> = Vec::new();
+        let mut by_encoding: HashMap<String, usize> = HashMap::new();
+        let mut seen_ids: HashSet<SignatureId> = HashSet::new();
         for entry in &grammar.entries {
             if !counts(entry) {
                 continue;
@@ -209,19 +214,17 @@ impl ClassCatalog {
             let (pos, features, mpr, canonical_encoding) = entry_identity(grammar, entry)?;
             let id = digest(&canonical_encoding);
             let citation = citation_form(entry);
-            if let Some(at) = resolved
-                .iter()
-                .position(|r| r.signature.canonical_encoding == canonical_encoding)
-            {
+            if let Some(&at) = by_encoding.get(&canonical_encoding) {
                 resolved[at].signature.entry_count += 1;
                 push_sample(&mut roots[at], citation);
                 continue;
             }
-            if resolved.iter().any(|r| r.signature.id == id) {
+            if !seen_ids.insert(id.clone()) {
                 return Err(format!(
                     "signature digest collision for {canonical_encoding}"
                 ));
             }
+            by_encoding.insert(canonical_encoding.clone(), resolved.len());
             let signature = ClassSignature {
                 id,
                 pos,
@@ -251,11 +254,17 @@ impl ClassCatalog {
             })
             .collect();
         let resolved: Vec<ResolvedSignature> = paired.into_iter().map(|(r, _)| r).collect();
+        let resolved_by_id: HashMap<SignatureId, usize> = resolved
+            .iter()
+            .enumerate()
+            .map(|(idx, r)| (r.signature.id.clone(), idx))
+            .collect();
         let signatures = resolved.iter().map(|r| r.signature.clone()).collect();
         Ok(Self {
             signatures,
             resolved,
             infos,
+            resolved_by_id,
         })
     }
 
@@ -338,7 +347,7 @@ impl ClassCatalog {
     }
 
     pub fn resolved(&self, id: &SignatureId) -> Option<&ResolvedSignature> {
-        self.resolved.iter().find(|r| &r.signature.id == id)
+        self.resolved_by_id.get(id).map(|&idx| &self.resolved[idx])
     }
 }
 
@@ -664,5 +673,62 @@ mod tests {
         for id in &ids {
             assert!(parsable.resolved(id).is_some());
         }
+    }
+
+    #[test]
+    fn build_dedups_and_sorts_identically_with_hashmap_lookup() {
+        let entry = |id: &str, mpr: &str, shape: &str| {
+            let rf = if mpr.is_empty() {
+                String::new()
+            } else {
+                format!(r#" ruleFeatures="{mpr}""#)
+            };
+            format!(
+                r#"<LexicalEntry id="{id}" partOfSpeech="p"{rf}><Allomorphs><Allomorph id="a{id}"><PhoneticShape>{shape}</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#
+            )
+        };
+        let entries = [
+            entry("e1", "b", "a"),
+            entry("e2", "a", "a"),
+            entry("e3", "b", "a"),
+            entry("e4", "", "a"),
+            entry("e5", "a", "a"),
+            entry("e6", "b", "a"),
+            entry("e7", "a b", "a"),
+        ]
+        .concat();
+        let xml = format!(
+            r#"<HermitCrabInput><Language><Name>T</Name><PartsOfSpeech><PartOfSpeech id="p"><Name>p</Name></PartOfSpeech></PartsOfSpeech><MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="a">a</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeature id="b">b</MorphologicalPhonologicalRuleFeature></MorphologicalPhonologicalRuleFeatures><CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions><SegmentDefinition id="s"><Representations><Representation>a</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><Strata><Stratum characterDefinitionTable="t"><Name>S</Name><LexicalEntries>{entries}</LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#
+        );
+        let grammar = pg_grammar::load(&xml).unwrap();
+        let catalog = ClassCatalog::from_grammar(&grammar).unwrap();
+        assert_eq!(catalog.len(), 4);
+        assert_eq!(catalog.resolved_all().len(), 4);
+        for pair in catalog.signatures().windows(2) {
+            assert!(pair[0].id < pair[1].id, "signatures must be sorted by id");
+        }
+        let mut total = 0usize;
+        for sig in catalog.signatures() {
+            let resolved = catalog.resolved(&sig.id).expect("O(1) lookup hits");
+            assert_eq!(&resolved.signature, sig);
+            total += sig.entry_count;
+            let expected = match sig
+                .mpr
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>()
+                .as_slice()
+            {
+                [] => 1,
+                ["a"] => 2,
+                ["b"] => 3,
+                ["a", "b"] => 1,
+                other => panic!("unexpected mpr set: {other:?}"),
+            };
+            assert_eq!(sig.entry_count, expected);
+        }
+        assert_eq!(total, 7);
+        let missing = SignatureId::parse(&format!("sig_{}", "f".repeat(64))).unwrap();
+        assert!(catalog.resolved(&missing).is_none());
     }
 }
