@@ -440,7 +440,15 @@ fn reflexive_pronoun(clause: Option<&ClauseNode>) -> &'static str {
     };
     let ungendered_third_sg = spec.person == Some(SemPerson::Third)
         && !is_plural_num(spec.number)
-        && spec.gender.is_none();
+        && !matches!(
+            spec.gender,
+            Some(
+                pg_grammar_model::sem_op::SemGender::Masculine
+                    | pg_grammar_model::sem_op::SemGender::Feminine
+                    | pg_grammar_model::sem_op::SemGender::Neuter
+                    | pg_grammar_model::sem_op::SemGender::Inanimate
+            )
+        );
     if spec.person.is_none() || ungendered_third_sg {
         return "oneself";
     }
@@ -643,6 +651,18 @@ mod tests {
         assert_eq!(
             realize_derivation(DerivationOp::Refl, &c_no_pat, "glon", PosCat::Verb, &l, &ex).text,
             "glon oneself"
+        );
+        let mut r_anim = verb_node("e3");
+        if let MeaningNode::Clause(c) = &mut r_anim {
+            c.args.actor = Some(pron(
+                SemPerson::Third,
+                Some(SemNumber::Singular),
+                Some(SemGender::Animate),
+            ));
+        }
+        assert_eq!(
+            realize_derivation(DerivationOp::Refl, &r_anim, "glon", PosCat::Verb, &l, &ex).text,
+            "glons oneself"
         );
 
         // Pass

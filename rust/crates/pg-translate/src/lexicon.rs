@@ -493,22 +493,24 @@ pub fn analysis_signature(lexicon: &Lexicon, pieces: &[Piece]) -> String {
             Kind::Inflectional => "i",
             Kind::Unclassified => "u",
         };
-        let owner = match piece.root.as_deref() {
+        let nfc_root: Option<String> = piece.root.as_deref().map(|r| r.nfc().collect());
+        let (owner_tag, owner_val) = match nfc_root.as_deref() {
             Some(root) => ("r", root),
             None => ("e", lexicon.entry_of(&piece.entry, &piece.msa)),
         };
-        let infl = piece.infl_type.as_deref().unwrap_or("");
+        let (infl_present, infl_val) = match piece.infl_type.as_deref() {
+            Some(infl) => (1u8, infl),
+            None => (0u8, ""),
+        };
         let _ = write!(
             out,
-            "{kind}:{}{}:{}:{}:{}:{}:{}:{}|",
-            owner.0,
-            owner.1.len(),
-            owner.1,
+            "{kind}:{owner_tag}{}:{}:{}:{}:{infl_present}:{}:{}|",
+            owner_val.len(),
+            owner_val,
             piece.msa.len(),
             piece.msa,
-            infl.len(),
-            infl,
-            u8::from(piece.root.is_some()),
+            infl_val.len(),
+            infl_val,
         );
     }
     out

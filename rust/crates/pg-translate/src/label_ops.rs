@@ -44,6 +44,7 @@ enum Item {
 /// Parses a single gloss label string into `SemOp`s for `pos`, returning `None` if unknown or ill-formed.
 pub(crate) fn parse_label(gloss: &str, pos: Option<PosCat>) -> Option<Vec<SemOp>> {
     let mut ops: Vec<SemOp> = Vec::new();
+    let mut displaced: Vec<(usize, DisplacedFeat)> = Vec::new();
     let mut groups: Vec<PersonGroup> = Vec::new();
     let mut items: Vec<Item> = Vec::new();
     let mut loose_number: Option<SemNumber> = None;
@@ -102,6 +103,7 @@ pub(crate) fn parse_label(gloss: &str, pos: Option<PosCat>) -> Option<Vec<SemOp>
                         &mut loose_number,
                         &mut loose_clusivity,
                         &mut ops,
+                        &mut displaced,
                         rest,
                     );
                 }
@@ -134,6 +136,7 @@ pub(crate) fn parse_label(gloss: &str, pos: Option<PosCat>) -> Option<Vec<SemOp>
             &mut loose_number,
             &mut loose_clusivity,
             &mut ops,
+            &mut displaced,
             tok,
         ) {
             continue;
@@ -189,6 +192,16 @@ pub(crate) fn parse_label(gloss: &str, pos: Option<PosCat>) -> Option<Vec<SemOp>
     if let Some(value) = loose_clusivity {
         ops.push(SemOp::LooseClusivity { value });
     }
+    for (group_idx, feat) in displaced {
+        let role = groups[group_idx]
+            .role
+            .map_or(SemRole::Unspecified, Role::sem_role);
+        ops.push(match feat {
+            DisplacedFeat::Num(value) => SemOp::Number { role, value },
+            DisplacedFeat::Clus(value) => SemOp::Clusivity { role, value },
+            DisplacedFeat::Gen(value) => SemOp::Gender { role, value },
+        });
+    }
     for mut group in groups {
         let role = group.role.map_or(SemRole::Unspecified, Role::sem_role);
         if group.clusivity.is_some() && group.number.is_none() {
@@ -211,58 +224,52 @@ pub(crate) fn parse_label(gloss: &str, pos: Option<PosCat>) -> Option<Vec<SemOp>
     Some(ops)
 }
 
+enum DisplacedFeat {
+    Num(SemNumber),
+    Clus(SemClusivity),
+    Gen(SemGender),
+}
+
 fn attach_beside(
     groups: &mut [PersonGroup],
     loose_number: &mut Option<SemNumber>,
     loose_clusivity: &mut Option<SemClusivity>,
     ops: &mut Vec<SemOp>,
+    displaced: &mut Vec<(usize, DisplacedFeat)>,
     tok: &str,
 ) -> bool {
-    enum Feat {
-        Num(SemNumber),
-        Clus(SemClusivity),
-        Gen(SemGender),
-    }
     let feat = match tok {
-        "SG" => Feat::Num(SemNumber::Singular),
-        "PL" => Feat::Num(SemNumber::Plural),
-        "DU" => Feat::Num(SemNumber::Dual),
-        "INCL" => Feat::Clus(SemClusivity::Inclusive),
-        "EXCL" => Feat::Clus(SemClusivity::Exclusive),
-        "M" => Feat::Gen(SemGender::Masculine),
-        "F" => Feat::Gen(SemGender::Feminine),
-        "N" => Feat::Gen(SemGender::Neuter),
+        "SG" => DisplacedFeat::Num(SemNumber::Singular),
+        "PL" => DisplacedFeat::Num(SemNumber::Plural),
+        "DU" => DisplacedFeat::Num(SemNumber::Dual),
+        "INCL" => DisplacedFeat::Clus(SemClusivity::Inclusive),
+        "EXCL" => DisplacedFeat::Clus(SemClusivity::Exclusive),
+        "M" => DisplacedFeat::Gen(SemGender::Masculine),
+        "F" => DisplacedFeat::Gen(SemGender::Feminine),
+        "N" => DisplacedFeat::Gen(SemGender::Neuter),
         _ => return false,
     };
-    match (groups.last_mut(), feat) {
-        (Some(group), Feat::Num(value)) => {
-            if let Some(prev) = group.number.filter(|&prev| prev != value) {
-                ops.push(SemOp::Number {
-                    role: SemRole::Unspecified,
-                    value: prev,
-                });
+    let last_idx = groups.len().checked_sub(1);
+    match (last_idx, feat) {
+        (Some(idx), DisplacedFeat::Num(value)) => {
+            if let Some(prev) = groups[idx].number.filter(|&prev| prev != value) {
+                displaced.push((idx, DisplacedFeat::Num(prev)));
             }
-            group.number = Some(value);
+            groups[idx].number = Some(value);
         }
-        (Some(group), Feat::Clus(value)) => {
-            if let Some(prev) = group.clusivity.filter(|&prev| prev != value) {
-                ops.push(SemOp::Clusivity {
-                    role: SemRole::Unspecified,
-                    value: prev,
-                });
+        (Some(idx), DisplacedFeat::Clus(value)) => {
+            if let Some(prev) = groups[idx].clusivity.filter(|&prev| prev != value) {
+                displaced.push((idx, DisplacedFeat::Clus(prev)));
             }
-            group.clusivity = Some(value);
+            groups[idx].clusivity = Some(value);
         }
-        (Some(group), Feat::Gen(value)) => {
-            if let Some(prev) = group.gender.filter(|&prev| prev != value) {
-                ops.push(SemOp::Gender {
-                    role: SemRole::Unspecified,
-                    value: prev,
-                });
+        (Some(idx), DisplacedFeat::Gen(value)) => {
+            if let Some(prev) = groups[idx].gender.filter(|&prev| prev != value) {
+                displaced.push((idx, DisplacedFeat::Gen(prev)));
             }
-            group.gender = Some(value);
+            groups[idx].gender = Some(value);
         }
-        (None, Feat::Num(value)) => {
+        (None, DisplacedFeat::Num(value)) => {
             if let Some(prev) = *loose_number {
                 if prev != value {
                     ops.push(SemOp::LooseNumber { value: prev });
@@ -270,7 +277,7 @@ fn attach_beside(
             }
             *loose_number = Some(value);
         }
-        (None, Feat::Clus(value)) => {
+        (None, DisplacedFeat::Clus(value)) => {
             if let Some(prev) = *loose_clusivity {
                 if prev != value {
                     ops.push(SemOp::LooseClusivity { value: prev });
@@ -278,7 +285,7 @@ fn attach_beside(
             }
             *loose_clusivity = Some(value);
         }
-        (None, Feat::Gen(_)) => return false,
+        (None, DisplacedFeat::Gen(_)) => return false,
     }
     true
 }

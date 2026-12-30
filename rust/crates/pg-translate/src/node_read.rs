@@ -551,20 +551,22 @@ pub(crate) fn read_via_node(
         // Preserve unattributed Tier 3 fallbacks so `notSaid` and `explain` never go silently empty.
         let mut literal_fallback: Option<Vec<NotSaid>> = None;
         if !fallback_reasons.is_empty() && not_said.is_empty() {
-            let is_mood_tense_mismatch = built.conflicts.is_empty()
-                && pre_missing.is_empty()
-                && matches!(
-                    &built.node,
-                    crate::meaning_node::MeaningNode::Clause(c)
-                        if matches!(
-                            c.tam.mood,
-                            Some(
-                                crate::meaning_node::CoreMood::Imperative
-                                    | crate::meaning_node::CoreMood::Infinitive
-                            )
-                        )
-                );
-            if is_mood_tense_mismatch {
+            let mood = match &built.node {
+                crate::meaning_node::MeaningNode::Clause(c)
+                    if built.conflicts.is_empty() && pre_missing.is_empty() =>
+                {
+                    c.tam.mood
+                }
+                _ => None,
+            };
+            let is_mood_mismatch = matches!(
+                mood,
+                Some(
+                    crate::meaning_node::CoreMood::Imperative
+                        | crate::meaning_node::CoreMood::Infinitive
+                )
+            );
+            if is_mood_mismatch {
                 let incompat: Vec<NotSaid> = node_pieces
                     .iter()
                     .filter(|np| {
@@ -574,6 +576,14 @@ pub(crate) fn read_via_node(
                                 pg_grammar_model::sem_op::SemOp::Tense { .. }
                                     | pg_grammar_model::sem_op::SemOp::Aspect { .. }
                                     | pg_grammar_model::sem_op::SemOp::Question
+                                    | pg_grammar_model::sem_op::SemOp::Mood {
+                                        value: pg_grammar_model::sem_op::SemMood::Interrogative
+                                    }
+                            ) || matches!(
+                                op,
+                                pg_grammar_model::sem_op::SemOp::Person { value, .. }
+                                    if !(mood == Some(crate::meaning_node::CoreMood::Imperative)
+                                        && *value == pg_grammar_model::sem_op::SemPerson::Second)
                             )
                         })
                     })
@@ -849,7 +859,16 @@ fn build_explain(
             });
             continue;
         }
-        if piece.kind == Kind::Stem {
+        let is_not_said = not_said.iter().any(|n| n.piece == piece.place);
+        let is_concord = all_concord.iter().any(|c| c.piece == Some(piece.place));
+        let has_conflict = conflicts
+            .iter()
+            .any(|c| c.piece_a == piece.place || c.piece_b == Some(piece.place));
+        let is_ambiguous = node_pieces
+            .iter()
+            .any(|np| np.place == piece.place && np.ambiguous);
+        let is_unsupported = unsupported_pieces.iter().any(|(p, _)| *p == piece.place);
+        if piece.kind == Kind::Stem && !is_not_said && !has_conflict && !is_ambiguous {
             pieces.push(ExplainPiece {
                 piece: piece.place,
                 entry: piece.entry.clone(),
@@ -864,17 +883,10 @@ fn build_explain(
             });
             continue;
         }
-        let is_not_said = not_said.iter().any(|n| n.piece == piece.place);
-        let is_concord = all_concord.iter().any(|c| c.piece == Some(piece.place));
-        let has_conflict = conflicts
-            .iter()
-            .any(|c| c.piece_a == piece.place || c.piece_b == Some(piece.place));
-        let is_ambiguous = node_pieces
-            .iter()
-            .any(|np| np.place == piece.place && np.ambiguous);
-        let is_unsupported = unsupported_pieces.iter().any(|(p, _)| *p == piece.place);
         let (outcome, not_said_why, error_reason) = if is_not_said {
-            let err = if is_unsupported {
+            let err = if piece.kind == Kind::Derivational {
+                ErrorReason::UnsupportedDerivation
+            } else if is_unsupported {
                 ErrorReason::UnmappedTag
             } else {
                 ErrorReason::UnsupportedDerivation
