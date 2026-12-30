@@ -1,0 +1,1 @@
+- Unsupported-rule overlap checks now override a natural class's feature when an alpha variable targets that feature and bind alpha variables jointly across input and output; `pangloss rule-diagnostics` reports every distinct declined shape for a rule with several subrules (#1845)
