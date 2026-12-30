@@ -753,3 +753,367 @@ fn patch_mode_validates_request_envelope_and_reports_positioned_errors() {
     assert_eq!(bad_toml["line"], 3, "{bad_toml}");
     assert_eq!(bad_toml["column"], 13, "{bad_toml}");
 }
+
+fn load_doc(session: &Session, doc: &pg_service::WordListsDocument) -> Value {
+    let reply = ask(
+        session,
+        "wordLists",
+        json!({"document": doc.to_file_text()}),
+    );
+    assert_eq!(reply["type"], "result", "{reply}");
+    reply
+}
+
+fn suggested_words(answer: &Value) -> Vec<String> {
+    answer["results"][0]["suggestions"]
+        .as_array()
+        .expect("suggestions")
+        .iter()
+        .map(|s| s["word"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn accept_without_suggest_is_accepted_by_check_but_never_offered_by_suggest() {
+    let session = session();
+    // Baseline: `milu` is valid in the grammar and offered as an edit-1 fix for `milo`.
+    assert_eq!(check(&session, "milu")["status"], "accepted");
+    assert!(
+        suggested_words(&ask(&session, "suggest", json!({"word": "milo"})))
+            .contains(&"milu".to_string())
+    );
+
+    let before_stamp = check(&session, "milu")["inputsStamp"].clone();
+    let doc = pg_service::WordListsDocument::from_lists("xx", [], [])
+        .unwrap()
+        .with_accept_without_suggest(["milu", "zzqx", "caf\u{e9}"])
+        .unwrap();
+    let loaded = load_doc(&session, &doc);
+    assert_eq!(loaded["acceptWithoutSuggest"], 3, "{loaded}");
+    assert_ne!(loaded["inputsStamp"], before_stamp);
+
+    // `check` accepts both grammar-known and grammar-unknown forms with no red squiggle.
+    let known = check(&session, "milu");
+    assert_eq!(known["status"], "accepted", "{known}");
+    assert_eq!(known["source"], "wordlist", "{known}");
+    let unknown = check(&session, "zzqx");
+    assert_eq!(unknown["status"], "accepted", "{unknown}");
+    assert_eq!(unknown["source"], "wordlist", "{unknown}");
+    // Title-case and NFC/NFD match.
+    assert_eq!(check(&session, "Zzqx")["status"], "accepted");
+    assert_eq!(check(&session, "cafe\u{301}")["status"], "accepted");
+
+    // `suggest` returns accepted/empty for the word itself, and never offers it for typos.
+    let self_sugg = ask(&session, "suggest", json!({"word": "zzqx"}));
+    assert_eq!(self_sugg["results"][0]["status"], "accepted", "{self_sugg}");
+    assert_eq!(self_sugg["results"][0]["suggestions"], json!([]));
+
+    // Uncosted edit-1, edit-2, and capitalized queries never offer `milu` / `Milu`.
+    for query in ["milo", "mxlo", "Milo", "MILO"] {
+        let answer = ask(&session, "suggest", json!({"word": query, "maxEdits": 2}));
+        let words = suggested_words(&answer);
+        assert!(
+            !words.iter().any(|w| w.eq_ignore_ascii_case("milu")),
+            "query {query} unexpectedly offered milu: {words:?}"
+        );
+    }
+
+    // Costed path never offers `milu` either.
+    let costed = ask(
+        &session,
+        "suggest",
+        json!({
+            "word": "milo",
+            "maxEdits": 2,
+            "costTable": {
+                "schema": "pangloss.costTable",
+                "schemaVersion": 1,
+                "id": "t",
+                "version": "1",
+                "source": "user",
+                "sub": {"u": {"o": 0.2}}
+            }
+        }),
+    );
+    assert!(
+        !suggested_words(&costed).contains(&"milu".to_string()),
+        "{costed}"
+    );
+
+    // Even when FieldWorks marks `milu` correct, `accept_without_suggest` suppresses it.
+    let marks = pg_service::SpellingMarks::bind(
+        &session,
+        vec![pg_service::MarksDocument::from_marks(
+            "xx",
+            None,
+            [("milu", pg_service::SpellingMark::Approved)],
+        )],
+    )
+    .unwrap();
+    let marked_sugg = ask_marked(&session, &marks, "suggest", json!({"word": "milo"}));
+    assert!(
+        !suggested_words(&marked_sugg).contains(&"milu".to_string()),
+        "{marked_sugg}"
+    );
+    assert_eq!(
+        ask_marked(
+            &session,
+            &marks,
+            "check",
+            json!({"checks": [{"word": "milu"}]})
+        )["results"][0]["status"],
+        "accepted"
+    );
+
+    // `zzqx` is never offered as a vouched suggestion either.
+    assert!(
+        !suggested_words(&ask(&session, "suggest", json!({"word": "zzqy"})))
+            .contains(&"zzqx".to_string())
+    );
+}
+
+#[test]
+fn overrides_run_at_tier_0_with_casing_suppression_validation_and_costed_parity() {
+    let session = session();
+    let valid_word = "tanu";
+    assert_eq!(check(&session, valid_word)["status"], "accepted");
+
+    let doc = pg_service::WordListsDocument::from_lists("xx", ["vouchok"], ["ignword"])
+        .unwrap()
+        .with_accept_without_suggest(["nosugg"])
+        .unwrap()
+        .with_overrides([
+            // Multi-edit (3+ edit) recovery ahead of edit-1 false friends.
+            ("milo", valid_word),
+            // Vouched intended form (not in grammar).
+            ("zzvo", "vouchok"),
+            // Suppressed by `ignored`, `accept_without_suggest`, and invalid/stale target.
+            ("badign", "ignword"),
+            ("badns", "nosugg"),
+            ("badstale", "notawordxyz"),
+            // NFC/NFD normalization on key and value.
+            ("caf\u{e9}", "vouchok"),
+        ])
+        .unwrap();
+    let loaded = load_doc(&session, &doc);
+    assert_eq!(loaded["overrides"], 6, "{loaded}");
+
+    // Tier-0 override ranks first ahead of edit-1 false friend `milu`, with cost 0.0.
+    let uncosted = ask(&session, "suggest", json!({"word": "milo"}));
+    let suggs = uncosted["results"][0]["suggestions"].as_array().unwrap();
+    assert_eq!(suggs[0]["word"], valid_word, "{uncosted}");
+    assert_eq!(suggs[0]["cost"], 0.0, "{uncosted}");
+    assert_eq!(suggs[0]["source"], "wordlist", "{uncosted}");
+    assert!(suggs.iter().filter(|s| s["word"] == valid_word).count() == 1);
+
+    // Repeating hits the suggest cache and keeps the override pinned first.
+    let cached = ask(&session, "suggest", json!({"word": "milo"}));
+    assert_eq!(cached["results"][0]["suggestions"][0]["word"], valid_word);
+    assert_eq!(cached["results"][0]["suggestions"][0]["cost"], 0.0);
+
+    // Costed path with maxCost keeps Tier-0 override first and respects `maxSuggestions: 1`.
+    let costed = ask(
+        &session,
+        "suggest",
+        json!({
+            "word": "milo",
+            "maxEdits": 2,
+            "maxSuggestions": 1,
+            "costTable": {
+                "schema": "pangloss.costTable",
+                "schemaVersion": 1,
+                "id": "t",
+                "version": "1",
+                "source": "user",
+                "sub": {"u": {"o": 0.1}}
+            },
+            "maxCost": 0.5
+        }),
+    );
+    assert_eq!(
+        costed["results"][0]["suggestions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        costed["results"][0]["suggestions"][0]["word"], valid_word,
+        "{costed}"
+    );
+    assert_eq!(
+        costed["results"][0]["stopReason"], "max_suggestions",
+        "{costed}"
+    );
+    assert_eq!(costed["results"][0]["complete"], false, "{costed}");
+
+    // maxEdits: 0 still surfaces the override.
+    let zero_edits = ask(&session, "suggest", json!({"word": "milo", "maxEdits": 0}));
+    assert_eq!(
+        zero_edits["results"][0]["suggestions"][0]["word"],
+        valid_word
+    );
+
+    // Casing adaptation: Title and UPPER match typed case.
+    let title = ask(&session, "suggest", json!({"word": "Milo"}));
+    assert_eq!(
+        title["results"][0]["suggestions"][0]["word"], "Tanu",
+        "{title}"
+    );
+    let upper = ask(&session, "suggest", json!({"word": "MILO"}));
+    assert_eq!(
+        upper["results"][0]["suggestions"][0]["word"], "TANU",
+        "{upper}"
+    );
+
+    // NFD query matches NFC-authored override key.
+    let nfd = ask(&session, "suggest", json!({"word": "cafe\u{301}"}));
+    assert_eq!(
+        nfd["results"][0]["suggestions"][0]["word"], "vouchok",
+        "{nfd}"
+    );
+
+    // Vouched intended form (grammar-unknown but in `accepted`) is offered.
+    let vouched = ask(&session, "suggest", json!({"word": "zzvo"}));
+    assert_eq!(
+        vouched["results"][0]["suggestions"][0]["word"], "vouchok",
+        "{vouched}"
+    );
+    assert_eq!(
+        vouched["results"][0]["suggestions"][0]["source"],
+        "wordlist"
+    );
+
+    // Suppressed / invalid / stale overrides are never offered.
+    for (query, forbidden) in [
+        ("badign", "ignword"),
+        ("badns", "nosugg"),
+        ("badstale", "notawordxyz"),
+    ] {
+        let answer = ask(&session, "suggest", json!({"word": query}));
+        assert!(
+            !suggested_words(&answer).contains(&forbidden.to_string()),
+            "{query}: {answer}"
+        );
+    }
+
+    // Capitalized form suppressed by `accept_without_suggest` is dropped.
+    let cap_doc = pg_service::WordListsDocument::from_lists("xx", [], [])
+        .unwrap()
+        .with_accept_without_suggest(["Tanu"])
+        .unwrap()
+        .with_overrides([("milo", "tanu")])
+        .unwrap();
+    load_doc(&session, &cap_doc);
+    let title_suppressed = ask(&session, "suggest", json!({"word": "Milo"}));
+    assert!(
+        !suggested_words(&title_suppressed).contains(&"Tanu".to_string()),
+        "{title_suppressed}"
+    );
+}
+
+#[test]
+fn override_matching_respects_turkic_case_folding_and_fieldworks_incorrect() {
+    let session = session();
+    let doc = pg_service::WordListsDocument::from_lists("xx", [], [])
+        .unwrap()
+        .with_overrides([("milo", "milu")])
+        .unwrap();
+    load_doc(&session, &doc);
+
+    // FieldWorks `incorrect` mark suppresses an override target.
+    let marks = pg_service::SpellingMarks::bind(
+        &session,
+        vec![pg_service::MarksDocument::from_marks(
+            "xx",
+            None,
+            [("milu", pg_service::SpellingMark::Rejected)],
+        )],
+    )
+    .unwrap();
+    let reply = ask_marked(&session, &marks, "suggest", json!({"word": "milo"}));
+    assert!(
+        !suggested_words(&reply).contains(&"milu".to_string()),
+        "{reply}"
+    );
+
+    // Turkic locale folds dotted capital `İ` to `i` and dotless `I` to `ı`.
+    let policy_doc =
+        "format = \"pangloss-text-policy/v1\"\n[normalization]\ncase_locale = \"tr\"\n";
+    let policy = ask(&session, "textPolicy", json!({"document": policy_doc}));
+    assert_eq!(policy["type"], "result", "{policy}");
+    let tr_doc = pg_service::WordListsDocument::from_lists("xx", ["hedef", "kapi"], [])
+        .unwrap()
+        .with_overrides([("ilk", "hedef"), ("\u{0131}lk", "kapi")])
+        .unwrap();
+    load_doc(&session, &tr_doc);
+    let dotted = ask(&session, "suggest", json!({"word": "\u{0130}LK"}));
+    assert_eq!(
+        dotted["results"][0]["suggestions"][0]["word"], "HEDEF",
+        "{dotted}"
+    );
+    // Turkic locale uppercases ASCII `i` in `kapi` to dotted `İ`.
+    let dotless = ask(&session, "suggest", json!({"word": "ILK"}));
+    assert_eq!(
+        dotless["results"][0]["suggestions"][0]["word"], "KAP\u{0130}",
+        "{dotless}"
+    );
+}
+
+#[test]
+fn override_matching_script_swapped_word_does_not_duplicate_in_script_tier() {
+    let session = session();
+    let cyrillic_tanu = "t\u{0430}nu";
+    // Baseline: wrong-script query without override emits `tanu` once from `script_tier`.
+    let base = ask(&session, "suggest", json!({"word": cyrillic_tanu}));
+    assert_eq!(
+        base["results"][0]["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["word"] == "tanu")
+            .count(),
+        1,
+        "{base}"
+    );
+
+    // Override mapping the raw wrong-script form to `tanu` emits `tanu` only once (not twice).
+    let raw_doc = pg_service::WordListsDocument::from_lists("xx", [], [])
+        .unwrap()
+        .with_overrides([(cyrillic_tanu, "tanu")])
+        .unwrap();
+    load_doc(&session, &raw_doc);
+    let raw_reply = ask(
+        &session,
+        "suggest",
+        json!({"word": cyrillic_tanu, "maxSuggestions": 2}),
+    );
+    let raw_words = suggested_words(&raw_reply);
+    assert_eq!(raw_words[0], "tanu", "{raw_reply}");
+    assert_eq!(
+        raw_words.iter().filter(|w| w.as_str() == "tanu").count(),
+        1,
+        "{raw_reply}"
+    );
+
+    // Override mapping the swapped form `tanu` to `tanu` also emits `tanu` only once.
+    let swapped_doc = pg_service::WordListsDocument::from_lists("xx", [], [])
+        .unwrap()
+        .with_overrides([("tanu", "tanu")])
+        .unwrap();
+    load_doc(&session, &swapped_doc);
+    let swapped_reply = ask(
+        &session,
+        "suggest",
+        json!({"word": cyrillic_tanu, "maxSuggestions": 2}),
+    );
+    let swapped_words = suggested_words(&swapped_reply);
+    assert_eq!(
+        swapped_words
+            .iter()
+            .filter(|w| w.as_str() == "tanu")
+            .count(),
+        1,
+        "{swapped_reply}"
+    );
+}

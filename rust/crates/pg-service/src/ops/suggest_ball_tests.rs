@@ -456,6 +456,7 @@ fn may_stop_in_stage2_respects_dynamic_oversample_cap() {
         penalty_units: 300,
         search_index: i as u32,
         from_grammar: true,
+        from_override: false,
     };
 
     for (max, expected_cap) in [(1usize, 4usize), (20usize, 64usize)] {

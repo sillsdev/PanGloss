@@ -130,6 +130,7 @@ pub(super) fn scan_until(
             penalty_units: score.penalty_units,
             search_index: 0,
             from_grammar: false,
+            from_override: false,
         });
     }
     (finish(found), false)
@@ -156,7 +157,10 @@ pub(super) fn merge(found: &mut Vec<Suggestion>, vouched: &[Suggestion]) {
     let mut own = std::mem::take(found).into_iter().peekable();
     let mut merged = Vec::new();
     for word in fresh {
-        while own.peek().is_some_and(|s| key(s) < key(word)) {
+        while own
+            .peek()
+            .is_some_and(|s| s.from_override || key(s) < key(word))
+        {
             merged.extend(own.next());
         }
         merged.push(word.clone());
@@ -192,6 +196,7 @@ mod tests {
             penalty_units: 0,
             search_index: 0,
             from_grammar: source.is_none(),
+            from_override: false,
         }
     }
 
@@ -421,12 +426,12 @@ mod tests {
     fn scan_keeps_precomposed_indic_vowel_sign_within_edit_1_of_nfd_vouched_word() {
         let nfd_accepted: String = "\u{0b95}\u{0bca}\u{0bb2}\u{0bcd}".nfd().collect();
         let nfc_accepted: String = "\u{0b95}\u{0bca}\u{0bb2}\u{0bcd}".nfc().collect();
-        let doc = crate::word_lists::WordListsDocument {
-            format: crate::word_lists::WORD_LISTS_FORMAT.to_string(),
-            language: "ta".to_string(),
-            accepted: vec![nfd_accepted],
-            ignored: Vec::new(),
-        };
+        let doc = crate::word_lists::WordListsDocument::from_lists(
+            "ta",
+            [nfd_accepted.as_str()],
+            std::iter::empty::<&str>(),
+        )
+        .unwrap();
         let lists = crate::HeldWordLists::default().with("ta", false, &doc);
         let cancel = crate::CancelToken::new();
         let bounds = Bounds::unbounded(&cancel).with_lists(lists);

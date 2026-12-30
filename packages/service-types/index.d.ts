@@ -1668,7 +1668,7 @@ export type WordListEdit =
 /**
  * Which list inside a `pangloss-word-lists/v2` document an edit targets.
  */
-export type WordListName = "accepted" | "ignored";
+export type WordListName = "accepted" | "ignored" | "acceptWithoutSuggest";
 /**
  * How `add` handles a word already present (under NFD) in the opposite list.
  */
@@ -4926,7 +4926,7 @@ export interface Suggestion {
   edits: number;
   kind: SuggestionKind;
   /**
-   * Who vouches for the word when a person does: `wordlist` (their accepted list) or `fieldworks` (a FieldWorks `correct` mark). Absent for a word the grammar or the dictionary found.
+   * Who vouches for the word when a person does: `wordlist` (their accepted list or a Tier-0 `[overrides]` entry, including grammar/dictionary targets emitted by an override) or `fieldworks` (a FieldWorks `correct` mark). Absent for a word the grammar or the dictionary found on its own.
    */
   source?: Source | null;
   /**
@@ -5795,6 +5795,10 @@ export interface LexiconSuppliedRootsAnswer {
  * The answer to `wordLists`.
  */
 export interface WordListsAnswer {
+  /**
+   * Number of words accepted by `check` but excluded from `suggest` (omitted when 0).
+   */
+  acceptWithoutSuggest?: number;
   accepted: number;
   /**
    * False when session state did not change (always `false` in `mode: "patch"`).
@@ -5817,6 +5821,10 @@ export interface WordListsAnswer {
    * The language the lists bind to, as the session writes it (or the patched document's language in `mode: "patch"`).
    */
   language: string;
+  /**
+   * Number of `misspelled -> intended` override entries (omitted when 0).
+   */
+  overrides?: number;
   /**
    * Present only in `mode: "patch"`: the updated `pangloss-word-lists/v2` TOML text.
    */

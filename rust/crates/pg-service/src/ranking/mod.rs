@@ -96,6 +96,11 @@ pub(crate) fn rerank_suggest_group(
     let need_readings = scorer.uses_word_shape_signals() && signals.has_word_shape_counts();
     if policy.has_dynamic_signals {
         for suggestion in &mut group.suggestions {
+            if suggestion.from_override {
+                suggestion.penalty_units = 0;
+                suggestion.cost_units = 0;
+                continue;
+            }
             let check_readings = need_readings
                 && suggestion.from_grammar
                 && suggestion.kind != crate::ops::suggest::SuggestionKind::Script;

@@ -268,9 +268,9 @@ pub trait CandidateScorer: Send + Sync {
         signals: &SignalStore<'_>,
     ) -> SuggestScore;
 
-    /// Orders finalized `suggest` candidates (stable sort preserving search tie-break order on ties).
+    /// Orders finalized `suggest` candidates (stable sort keeping Tier-0 overrides first and search tie-break order on ties).
     fn sort_suggest(&self, suggestions: &mut [Suggestion]) {
-        suggestions.sort_by_key(|s| s.cost_units);
+        suggestions.sort_by_key(|s| (!s.from_override, s.cost_units));
     }
 
     /// Orders settled costed edit-1 `suggest` candidates (by score, then NFD word tie-break).

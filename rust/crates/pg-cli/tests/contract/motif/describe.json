@@ -3755,6 +3755,8 @@
                   "sourceSha256",
                   "accepted",
                   "ignored",
+                  "acceptWithoutSuggest",
+                  "overrides",
                   "changed",
                   "inputsStamp",
                   "grammarStamp",

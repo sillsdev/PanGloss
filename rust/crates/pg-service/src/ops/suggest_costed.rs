@@ -662,7 +662,7 @@ impl Search<'_> {
             if let Some(kth_raw) = self
                 .found
                 .get(self.max - 1)
-                .filter(|s| s.edits == 1)
+                .filter(|s| !s.from_override && s.edits == 1)
                 .and_then(|s| one_cost(&s.word.nfd().collect::<String>()))
             {
                 let keep = promoted.partition_point(|c| c.cost <= kth_raw);
@@ -700,7 +700,7 @@ impl Search<'_> {
     fn max_edit1_raw(&self, one_cost: impl Fn(&str) -> Option<u64>) -> Option<u64> {
         self.found
             .iter()
-            .filter(|s| s.edits == 1)
+            .filter(|s| !s.from_override && s.edits == 1)
             .filter_map(|s| {
                 let nfd: String = s.word.nfd().collect();
                 one_cost(&nfd)
@@ -712,7 +712,11 @@ impl Search<'_> {
         if lowered.is_empty() {
             return;
         }
-        let Some(start) = self.found.iter().position(|s| s.edits == 1) else {
+        let Some(start) = self
+            .found
+            .iter()
+            .position(|s| !s.from_override && s.edits == 1)
+        else {
             return;
         };
         let nfd = |word: &str| -> String { word.nfd().collect() };
@@ -742,7 +746,11 @@ impl Search<'_> {
     }
 
     fn sort_edit1_found(&mut self) {
-        let Some(start) = self.found.iter().position(|s| s.edits == 1) else {
+        let Some(start) = self
+            .found
+            .iter()
+            .position(|s| !s.from_override && s.edits == 1)
+        else {
             return;
         };
         let mut tail = self.found.split_off(start);
@@ -778,7 +786,11 @@ impl Search<'_> {
         has_more_edit2: bool,
         settled_edit1_order: impl FnOnce() -> Vec<(u64, String)>,
     ) -> bool {
-        let Some(start) = self.found.iter().position(|s| s.edits == 1) else {
+        let Some(start) = self
+            .found
+            .iter()
+            .position(|s| !s.from_override && s.edits == 1)
+        else {
             return false;
         };
         let nfd = |word: &str| -> String { word.nfd().collect() };

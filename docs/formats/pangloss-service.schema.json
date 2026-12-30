@@ -14483,7 +14483,7 @@
               "type": "null"
             }
           ],
-          "description": "Who vouches for the word when a person does: `wordlist` (their accepted list) or `fieldworks` (a FieldWorks `correct` mark). Absent for a word the grammar or the dictionary found."
+          "description": "Who vouches for the word when a person does: `wordlist` (their accepted list or a Tier-0 `[overrides]` entry, including grammar/dictionary targets emitted by an override) or `fieldworks` (a FieldWorks `correct` mark). Absent for a word the grammar or the dictionary found on its own."
         },
         "word": {
           "description": "The suggested word, in NFC.",
@@ -16358,13 +16358,20 @@
       "description": "Which list inside a `pangloss-word-lists/v2` document an edit targets.",
       "enum": [
         "accepted",
-        "ignored"
+        "ignored",
+        "acceptWithoutSuggest"
       ],
       "type": "string"
     },
     "WordListsAnswer": {
       "description": "The answer to `wordLists`.",
       "properties": {
+        "acceptWithoutSuggest": {
+          "description": "Number of words accepted by `check` but excluded from `suggest` (omitted when 0).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "accepted": {
           "format": "uint",
           "minimum": 0,
@@ -16400,6 +16407,12 @@
         "language": {
           "description": "The language the lists bind to, as the session writes it (or the patched document's language in `mode: \"patch\"`).",
           "type": "string"
+        },
+        "overrides": {
+          "description": "Number of `misspelled -> intended` override entries (omitted when 0).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
         },
         "patchedDocument": {
           "description": "Present only in `mode: \"patch\"`: the updated `pangloss-word-lists/v2` TOML text.",

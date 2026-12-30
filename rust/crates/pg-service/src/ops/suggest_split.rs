@@ -222,6 +222,7 @@ impl Search<'_> {
                 penalty_units: score.penalty_units,
                 search_index: 0,
                 from_grammar: false,
+                from_override: false,
             });
             added = true;
         }

@@ -458,39 +458,6 @@ impl<'a> Search<'a> {
         Some(Some((word_nfc, score)))
     }
 
-    /// The script tier: the word with its wrong-script letters swapped, first when the grammar accepts it. `false` means the search is over.
-    fn script_tier(&mut self, mapped: &str) -> bool {
-        let candidate = Candidate {
-            word: mapped.to_string(),
-            kind: Kind::Edit,
-            edits: 0,
-            cost: 0,
-        };
-        let Some(accepted) = self.verify(&candidate, SuggestionKind::Script, 0) else {
-            return false;
-        };
-        self.tried += 1;
-        if let Some((word_nfc, score)) = accepted {
-            self.found.push(Suggestion {
-                word: word_nfc,
-                kind: SuggestionKind::Script,
-                edits: 0,
-                changes: self.swaps.clone(),
-                source: None,
-                cost_units: score.cost_units,
-                base_cost_units: score.base_cost_units,
-                penalty_units: score.penalty_units,
-                search_index: 0,
-                from_grammar: true,
-            });
-            if self.may_stop(0) {
-                self.more_after_full = true;
-                return false;
-            }
-        }
-        true
-    }
-
     /// One tier of candidates in order. `false` means the search is over (a stop, or `max` suggestions found).
     fn run_tier<I: Iterator<Item = Candidate>>(&mut self, tier: I, later_tiers: bool) -> bool {
         self.run_tier_inner(tier, later_tiers, false, None)
@@ -574,6 +541,7 @@ impl<'a> Search<'a> {
                     penalty_units: score.penalty_units,
                     search_index: 0,
                     from_grammar: true,
+                    from_override: false,
                 });
                 if self.stage_now == 2 {
                     self.stage2_accepted += 1;
@@ -721,6 +689,9 @@ impl<'a> Search<'a> {
         )
     }
 }
+
+#[path = "suggest_overrides.rs"]
+mod overrides;
 
 #[path = "suggest_capitals.rs"]
 mod capitals;
@@ -881,20 +852,30 @@ fn search_language(
         request.word.clone()
     };
     let status = SuggestStatus::Suggestions;
+    let alphabet = session.alphabet_of(slot_idx).read_with(case_eval.locale);
+    let alphabet = alphabet.as_ref();
+    let mut seen: HashSet<String> = HashSet::new();
+    seen.insert(word.nfd().collect());
+    if !search.try_override_tier((&nfd_word, &word, swapped), case_eval, &mut seen, || {
+        swapped || max_edits >= 1 || !candidates::tier0(&word, alphabet).0.is_empty()
+    }) {
+        return group(search, status);
+    }
     if swapped {
         search.swaps = analysis.changes;
         if !search.script_tier(&word) {
             return group(search, status);
         }
     }
-    let alphabet = session.alphabet_of(slot_idx).read_with(case_eval.locale);
-    let alphabet = alphabet.as_ref();
     let (tier0, capped) = candidates::tier0(&word, alphabet);
     if capped {
         search.note("diacritic_variants_capped".to_string());
     }
-    let mut seen: HashSet<String> = tier0.iter().map(|c| c.word.clone()).collect();
-    seen.insert(word.nfd().collect());
+    let tier0: Vec<Candidate> = tier0
+        .into_iter()
+        .filter(|c| !seen.contains(&c.word))
+        .collect();
+    seen.extend(tier0.iter().map(|c| c.word.clone()));
     if !search.run_tier0(tier0.into_iter(), max_edits >= 1)
         || max_edits == 0
         || search.done_before(1, true)

@@ -164,7 +164,10 @@ fn the_reader_refuses_other_toml_shapes_naming_the_key_or_position() {
             "accepted = 5\nignored = []\n",
             &["\"accepted\"", "array of strings"],
         ),
-        ("accepted = []\nignored = []\n[t]\n", &["a table", "line 5"]),
+        (
+            "accepted = []\nignored = []\n[t]\n",
+            &["unknown table", "line 5"],
+        ),
         ("accepted = []\nignored = []\n[[t]]\n", &["table"]),
         (
             "accepted = []\nignored = []\na.b = 1\n",
@@ -285,4 +288,94 @@ fn syntax_and_shape_refusals_emit_1_based_line_and_scalar_column_while_semantic_
             "semantic refusal should omit line/column for {text:?}: {err:?}"
         );
     }
+}
+
+#[test]
+fn accept_without_suggest_and_overrides_round_trip_and_validate() {
+    let base = doc(&["kitabu"], &["Bwana"]).unwrap();
+    let base_text = base.to_file_text();
+    assert!(!base_text.contains("accept_without_suggest"));
+    assert!(!base_text.contains("[overrides]"));
+
+    let full = doc(&["kitabu"], &["Bwana"])
+        .unwrap()
+        .with_accept_without_suggest(["caf\u{e9}", "cafe\u{301}", "nosh"])
+        .unwrap()
+        .with_overrides([("teh", "the"), ("caf\u{e9}", "cafe\u{301}")])
+        .unwrap();
+    assert_eq!(full.accept_without_suggest, ["cafe\u{301}", "nosh"]);
+    assert_eq!(
+        full.overrides.get("cafe\u{301}").map(String::as_str),
+        Some("cafe\u{301}")
+    );
+    assert_eq!(full.overrides.get("teh").map(String::as_str), Some("the"));
+    let text = full.to_file_text();
+    assert!(text.contains("accept_without_suggest = ["));
+    assert!(text.contains("[overrides]"));
+    let reparsed = WordListsDocument::from_text(&text).unwrap();
+    assert_eq!(reparsed, full);
+    assert_ne!(full.sha256(), base.sha256());
+
+    let only_no_sugg = doc(&[], &[])
+        .unwrap()
+        .with_accept_without_suggest(["quiet"])
+        .unwrap();
+    assert!(!only_no_sugg.is_empty());
+    let only_ov = doc(&[], &[])
+        .unwrap()
+        .with_overrides([("teh", "the")])
+        .unwrap();
+    assert!(!only_ov.is_empty());
+    assert!(doc(&[], &[]).unwrap().is_empty());
+
+    // Disjointness across all three lists.
+    assert!(doc(&["dup"], &[])
+        .unwrap()
+        .with_accept_without_suggest(["dup"])
+        .unwrap_err()
+        .message
+        .contains("both"));
+    assert!(doc(&[], &["dup"])
+        .unwrap()
+        .with_accept_without_suggest(["dup"])
+        .unwrap_err()
+        .message
+        .contains("both"));
+    assert!(doc(&["caf\u{e9}"], &[])
+        .unwrap()
+        .with_accept_without_suggest(["cafe\u{301}"])
+        .unwrap_err()
+        .message
+        .contains("both"));
+
+    // Invalid entries in accept_without_suggest and overrides.
+    assert!(doc(&[], &[])
+        .unwrap()
+        .with_accept_without_suggest(["two words"])
+        .is_err());
+    assert!(doc(&[], &[])
+        .unwrap()
+        .with_accept_without_suggest([""])
+        .is_err());
+    assert!(doc(&[], &[]).unwrap().with_overrides([("", "ok")]).is_err());
+    assert!(doc(&[], &[])
+        .unwrap()
+        .with_overrides([("ok", "two words")])
+        .is_err());
+    assert!(
+        read("accepted = []\nignored = []\naccept_without_suggest = \"x\"\n")
+            .unwrap_err()
+            .message
+            .contains("array of strings")
+    );
+    assert!(read("accepted = []\nignored = []\n[overrides]\nteh = 1\n")
+        .unwrap_err()
+        .message
+        .contains("a string"));
+    assert!(read(
+        "accepted = []\nignored = []\n[overrides]\n\"caf\u{e9}\" = \"a\"\n\"cafe\u{301}\" = \"b\"\n"
+    )
+    .unwrap_err()
+    .message
+    .contains("twice"));
 }

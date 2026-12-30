@@ -708,12 +708,9 @@ pub(crate) fn never_offered(bounds: &Bounds, language: Option<&str>, word: &str)
     matches!(
         spelling_mark_with_locale(bounds.marks(), language, &nfd, true, locale),
         Some((SpellingMark::Rejected, _))
-    ) || matches!(
-        bounds
-            .lists()
-            .lookup_with_locale(language, &nfd, true, locale),
-        Some((Listed::Ignored, _))
-    )
+    ) || bounds
+        .lists()
+        .is_never_offered_with_locale(language, &nfd, true, locale)
 }
 
 pub(crate) fn judge_marked_with_case_eval(
@@ -742,7 +739,7 @@ pub(crate) fn judge_marked_with_case_eval(
         (Some((Listed::Ignored, lower)), _) => (Status::Ignored, form_of(lower), Source::Wordlist),
         (_, Some((SpellingMark::Rejected, form))) => (Status::Misspelled, form, Source::Fieldworks),
         (_, Some((SpellingMark::Approved, form))) => (Status::Accepted, form, Source::Fieldworks),
-        (Some((Listed::Accepted, lower)), None) => {
+        (Some((Listed::Accepted | Listed::AcceptWithoutSuggest, lower)), None) => {
             (Status::Accepted, form_of(lower), Source::Wordlist)
         }
         (None, None) => return None,

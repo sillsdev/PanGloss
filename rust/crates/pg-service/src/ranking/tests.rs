@@ -37,6 +37,7 @@ fn suggestion_stub(
         penalty_units: 0,
         search_index: idx,
         from_grammar: true,
+        from_override: false,
     }
 }
 
