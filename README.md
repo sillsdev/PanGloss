@@ -5,7 +5,7 @@
 # PanGloss
 
 PanGloss parses words with a FieldWorks (FLEx) grammar. Give it a project file and a word list and
-it returns each word's morphemes and glosses. PanGloss is a Rust port of FieldWorks' HermitCrab parser. It is checked against the C# parser with a shared conformance suite, and the known differences are
+it returns each word's morphemes and glosses—plus optional offline [word-level free translation](docs/word-translation.md) into English, a feature not in HermitCrab. PanGloss is a Rust port of FieldWorks' HermitCrab parser. It is checked against the C# parser with a shared conformance suite, and the known differences are
 listed in [docs/divergences/](docs/divergences/README.md). Motif uses it as its parser.
 
 **New here?** Read [PanGloss in Brief](https://github.com/sillsdev/PanGloss-Publications/blob/main/pitch/dist/PanGloss-in-Brief.pdf) (PDF, 13 pages) and its [script](https://github.com/sillsdev/PanGloss-Publications/blob/main/pitch/pitch-short.md). The monograph, papers, talks, and pitch deck live in [PanGloss Publications](https://github.com/sillsdev/PanGloss-Publications).
@@ -24,6 +24,7 @@ common options only; `pangloss --describe` is the complete list.
 
 ```
 pangloss parse project.fwdata kufuna --gloss          # one word
+pangloss parse project.fwdata katupilash --translate  # with English free translation (preview)
 pangloss batch project.fwdata words.txt --out out.tsv       # a word list to TSV
 pangloss serve --project project.fwdata               # resident parser, JSONL on stdin/stdout
 ```
@@ -31,6 +32,7 @@ pangloss serve --project project.fwdata               # resident parser, JSONL o
 ## What you can do
 
 - Parse, batch and generate words: [`docs/cli.md`](docs/cli.md).
+- Translate parsed words into English offline (not in HermitCrab; preview): [word-level free translation](docs/word-translation.md).
 - Run a resident parser for other programs: [serve protocol](docs/formats/serve-protocol.md).
 - Embed PanGloss via subprocess, C ABI (`pg-ffi`), or WebAssembly (`pg-wasm`): [integrator guide](docs/integrator-guide.md).
 - Trace a parse, or ask why a word does not parse as given morphs: [trace format](docs/formats/trace-format.md), [`why-not`](docs/formats/why-not.md).
@@ -43,13 +45,15 @@ pangloss serve --project project.fwdata               # resident parser, JSONL o
 ## How it works
 
 ```
-word  ──► HermitCrab analysis ──► analyses                 (parse, batch, serve)
+word  ──► HermitCrab analysis ──► analyses ──► English free translation (optional, --translate)
 
 words ──► pangloss screen     ──► yes / no / undecided     (a separate fast check)
 ```
 
 HermitCrab analyses the word. PanGloss's engine is a port of the C# parser, which is the
-reference it is checked against. `--trace` shows its steps.
+reference it is checked against. `--trace` shows its steps. Beyond HermitCrab, `--translate`
+compiles FieldWorks lexicon and feature metadata into a `MeaningNode` tree and realizes it in
+English ([how it works](docs/word-translation.md)).
 
 `pangloss screen` is for sorting long word lists. It runs a finite-state approximation of the grammar
 and returns no analyses: a `no` is never a word HermitCrab parses, and a case it cannot settle is
