@@ -832,3 +832,114 @@ fn a_huge_lexicon_adds_only_its_most_frequent_attested_units() {
         "the most frequent unit survives even when it sorts last"
     );
 }
+
+#[test]
+fn structured_d2_covers_longswap_move_and_doubletwo() {
+    let a = alphabet(&["a", "b", "c", "d"]);
+    let seen = HashSet::from(["abcd".to_string()]);
+    let got: HashSet<String> = structured_d2("abcd", &a, &seen, None, None)
+        .into_iter()
+        .map(|c| {
+            assert_eq!(c.edits, 2);
+            assert_eq!(c.cost, 2 * crate::cost_table::UNIT);
+            c.word
+        })
+        .collect();
+    // longswapchar: gap 1 (`cbad`, `adcb`) and gap 2 (`dbca`).
+    assert!(got.contains("cbad"), "{got:?}");
+    assert!(got.contains("adcb"), "{got:?}");
+    assert!(got.contains("dbca"), "{got:?}");
+    // movechar: left and right by 2 and 3 positions.
+    assert!(got.contains("bcad"), "{got:?}");
+    assert!(got.contains("bcda"), "{got:?}");
+    assert!(got.contains("cabd"), "{got:?}");
+    assert!(got.contains("dabc"), "{got:?}");
+    // doubletwochars: doubling `ab` -> `abab` gives `abab` + `cd`.
+    assert!(got.contains("ababcd"), "{got:?}");
+    assert!(!got.contains("abcd"));
+
+    // doubletwochars: collapsing `abab` -> `ab`.
+    let collapsed = structured_d2("abab", &a, &HashSet::new(), None, None);
+    assert!(collapsed.iter().any(|c| c.word == "ab"), "{collapsed:?}");
+
+    // `seen` suppresses duplicates and `max_cost` prunes weighted candidates.
+    let mut skip = HashSet::from(["abab".to_string(), "ab".to_string()]);
+    let filtered = structured_d2("abab", &a, &skip, None, None);
+    assert!(!filtered.iter().any(|c| c.word == "ab"), "{filtered:?}");
+    skip.clear();
+    // `CostTable::flat` is `[sub, ins, del, trans]`; deleting extra typed letters charges `ins`.
+    let table = crate::cost_table::CostTable::flat([
+        crate::cost_table::UNIT,
+        crate::cost_table::UNIT / 4,
+        crate::cost_table::UNIT,
+        crate::cost_table::UNIT,
+    ]);
+    let cheap = structured_d2(
+        "abab",
+        &a,
+        &skip,
+        Some(&table),
+        Some(crate::cost_table::UNIT),
+    );
+    let ab = cheap.iter().find(|c| c.word == "ab").unwrap();
+    assert_eq!(ab.cost, crate::cost_table::UNIT / 2);
+    assert!(!cheap.iter().any(|c| c.word == "ababab"), "{cheap:?}");
+    assert!(cheap.iter().all(|c| c.cost <= crate::cost_table::UNIT));
+
+    // Short words produce no panics and only valid doubletwochars output for len 2.
+    assert!(structured_d2("", &a, &HashSet::new(), None, None).is_empty());
+    assert!(structured_d2("a", &a, &HashSet::new(), None, None).is_empty());
+    let two: Vec<String> = structured_d2("ab", &a, &HashSet::new(), None, None)
+        .into_iter()
+        .map(|c| c.word)
+        .collect();
+    assert_eq!(two, ["abab"]);
+}
+
+#[test]
+fn confusable_candidates_handle_overlaps_mark_boundaries_and_bounds() {
+    use crate::cost_table::CostTableWire;
+    let a = alphabet(&["a", "b", "e", "f", "h", "p"]);
+    let wire: CostTableWire = serde_json::from_value(serde_json::json!({
+        "schema": "pangloss.costTable",
+        "schemaVersion": 1,
+        "id": "rep-edge",
+        "version": "1",
+        "source": "user",
+        "confusables": [
+            {"from": "ph", "to": "f", "cost": 0.3},
+            {"from": "aa", "to": "b", "cost": 0.4},
+            {"from": "a", "to": "e", "cost": 0.2}
+        ]
+    }))
+    .unwrap();
+    let table = wire.compiled().unwrap();
+    let seen = HashSet::new();
+
+    // Overlapping `aa` matches in `aaa` produce both `ba` and `ab`.
+    let overlaps = confusable_candidates("aaa", &a, &seen, &table, None, None, &mut || false);
+    assert!(overlaps.costs.contains_key("ba"), "{:?}", overlaps.costs);
+    assert!(overlaps.costs.contains_key("ab"), "{:?}", overlaps.costs);
+    assert!(!overlaps.stopped);
+
+    // Combining mark stays attached to `a`, so `a -> e` must not rewrite `a\u{301}`.
+    let marked = confusable_candidates("a\u{301}b", &a, &seen, &table, None, None, &mut || false);
+    assert!(
+        !marked.costs.contains_key("e\u{301}b"),
+        "{:?}",
+        marked.costs
+    );
+
+    // `max_unique` and `stop` bound confusable generation cleanly.
+    let capped = confusable_candidates("phph", &a, &seen, &table, None, Some(1), &mut || false);
+    assert!(capped.stopped && capped.work_stopped);
+    assert_eq!(capped.costs.len(), 1);
+    let mut stop_calls = 0usize;
+    let long = "ph".repeat(40);
+    let stopped = confusable_candidates(&long, &a, &seen, &table, None, None, &mut || {
+        stop_calls += 1;
+        true
+    });
+    assert!(stopped.stopped && !stopped.work_stopped);
+    assert_eq!(stop_calls, 1);
+}

@@ -337,3 +337,127 @@ fn pg_keyboard_and_candidates_agree_on_one_unit() {
         assert_eq!(kb, want, "pg-keyboard on {sample:?}");
     }
 }
+
+#[test]
+fn confusables_parse_validate_and_default_when_omitted() {
+    let minimal = wire(doc(json!({}))).unwrap();
+    assert!(minimal.confusables.is_empty());
+    let serialized = serde_json::to_value(&minimal).unwrap();
+    assert!(serialized.get("confusables").is_none());
+
+    let with_pairs = wire(doc(json!({
+        "confusables": [
+            {"from": "ph", "to": "f", "cost": 0.3},
+            {"from": "c", "to": "k", "cost": 0.4}
+        ]
+    })))
+    .unwrap();
+    let compiled = with_pairs.compiled().unwrap();
+    assert_eq!(compiled.confusables().len(), 2);
+    assert_eq!(compiled.confusables()[0].from, ["p", "h"]);
+    assert_eq!(compiled.confusables()[0].to, ["f"]);
+    assert_eq!(compiled.confusables()[0].cost, UNIT * 3 / 10);
+
+    // Zero cost is allowed.
+    wire(doc(
+        json!({"confusables": [{"from": "ph", "to": "f", "cost": 0.0}]}),
+    ))
+    .unwrap()
+    .validate()
+    .unwrap();
+
+    assert!(
+        refusal(json!({"confusables": [{"from": "", "to": "f", "cost": 0.3}]}))
+            .contains("costTable.confusables[0].from")
+    );
+    assert!(refusal(
+        json!({"confusables": [{"from": "a".repeat(MAX_CONFUSABLE_CHARS + 1), "to": "f", "cost": 0.3}]})
+    )
+    .contains("costTable.confusables[0].from"));
+    assert!(
+        refusal(json!({"confusables": [{"from": "e\u{301}", "to": "e", "cost": 0.3}]}))
+            .contains("lowercase NFC")
+    );
+    assert!(
+        refusal(json!({"confusables": [{"from": "p h", "to": "f", "cost": 0.3}]}))
+            .contains("whitespace or control")
+    );
+    assert!(
+        refusal(json!({"confusables": [{"from": "p\th", "to": "f", "cost": 0.3}]}))
+            .contains("whitespace or control")
+    );
+    assert!(
+        refusal(json!({"confusables": [{"from": "\u{301}", "to": "f", "cost": 0.3}]}))
+            .contains("bare combining marks")
+    );
+    assert!(
+        refusal(json!({"confusables": [{"from": "ph", "to": "ph", "cost": 0.3}]}))
+            .contains("costTable.confusables[0]")
+    );
+    assert!(
+        refusal(json!({"confusables": [{"from": "PH", "to": "f", "cost": 0.3}]}))
+            .contains("lowercase")
+    );
+    assert!(
+        refusal(json!({"confusables": [{"from": "ph", "to": "f", "cost": -0.5}]}))
+            .contains("costTable.confusables[0].cost")
+    );
+    assert!(
+        refusal(json!({"confusables": [{"from": "ph", "to": "f", "cost": 100.5}]}))
+            .contains("costTable.confusables[0].cost")
+    );
+    let mut nan_wire = wire(doc(
+        json!({"confusables": [{"from": "ph", "to": "f", "cost": 0.3}]}),
+    ))
+    .unwrap();
+    nan_wire.confusables[0].cost = f64::NAN;
+    assert!(nan_wire
+        .validate()
+        .unwrap_err()
+        .contains("costTable.confusables[0].cost"));
+    // Batched key/pair refusals report all bad confusables in one message.
+    let batched = refusal(json!({
+        "confusables": [
+            {"from": "PH", "to": "f", "cost": 0.3},
+            {"from": "ck", "to": "ck", "cost": 0.3}
+        ]
+    }));
+    assert!(
+        batched.contains("costTable.confusables[0].from"),
+        "{batched}"
+    );
+    assert!(batched.contains("costTable.confusables[1]"), "{batched}");
+    // Confusables count toward MAX_ENTRIES.
+    let too_many: Vec<Value> = (0..=MAX_ENTRIES)
+        .map(|_| json!({"from": "ph", "to": "f", "cost": 0.3}))
+        .collect();
+    assert!(refusal(json!({"confusables": too_many})).contains("at most"));
+    assert!(wire(doc(
+        json!({"confusables": [{"from": "ph", "to": "f", "cost": 0.3, "extra": 1}]})
+    ))
+    .unwrap_err()
+    .contains("extra"));
+}
+
+#[test]
+fn lexicon_search_and_predict_reject_non_empty_confusables() {
+    use crate::envelope::OpRequest;
+    let lex: crate::ops::lexicon_search::LexiconSearchRequest = serde_json::from_value(json!({
+        "query": "kat",
+        "costTable": doc(json!({"confusables": [{"from": "ph", "to": "f", "cost": 0.3}]}))
+    }))
+    .unwrap();
+    assert!(lex
+        .validate()
+        .unwrap_err()
+        .contains("costTable.confusables"));
+    let pred: crate::ops::predict::PredictRequest = serde_json::from_value(json!({
+        "prefix": "kat",
+        "costTable": doc(json!({"confusables": [{"from": "ph", "to": "f", "cost": 0.3}]}))
+    }))
+    .unwrap();
+    assert!(pred
+        .validate()
+        .unwrap_err()
+        .contains("costTable.confusables"));
+}

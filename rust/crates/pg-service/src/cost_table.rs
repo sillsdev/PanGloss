@@ -21,8 +21,23 @@ pub const MAX_COST: f64 = 100.0;
 pub const MAX_ENTRIES: usize = 20_000;
 /// The longest `id` or `version`, in characters.
 pub const MAX_LABEL_CHARS: usize = 128;
+/// The longest `from` or `to` string in a confusable rewrite rule, in characters.
+pub const MAX_CONFUSABLE_CHARS: usize = 16;
 /// The compiled tables kept by content hash.
 pub(crate) const KEPT_TABLES: usize = 8;
+
+/// A multi-character confusable rewrite rule (`from` typed, `to` intended) and its edit cost.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ConfusablePair {
+    /// Typed substring to match on grapheme boundaries (1 to 16 chars, NFC, lowercase).
+    pub from: String,
+    /// Intended replacement substring (1 to 16 chars, NFC, lowercase).
+    pub to: String,
+    /// Rewrite cost from 0 to 100.
+    pub cost: f64,
+}
 
 /// The cost of an operation no entry lists; absent members are 1.0 (`trans` 0.8).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -78,6 +93,9 @@ pub struct CostTableWire {
     /// Transposition costs by first, then second intended grapheme.
     #[serde(default)]
     pub trans: BTreeMap<String, BTreeMap<String, f64>>,
+    /// Optional multi-character confusable rewrite rules (`from` typed to `to` intended).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub confusables: Vec<ConfusablePair>,
 }
 
 fn cost_error(path: &str, value: f64) -> String {
@@ -89,6 +107,45 @@ fn check_cost(path: impl Fn() -> String, value: f64) -> Result<u64, String> {
         return Err(cost_error(&path(), value));
     }
     Ok((value * UNIT as f64).round() as u64)
+}
+
+/// A non-empty lowercase NFC substring of at most `MAX_CONFUSABLE_CHARS` chars without whitespace, control, or bare combining marks, returned in NFD.
+fn confusable_text(path: &str, value: &str) -> Result<String, String> {
+    let chars = value.chars().count();
+    if chars == 0 || chars > MAX_CONFUSABLE_CHARS {
+        return Err(format!(
+            "\"{path}\" must be 1 to {MAX_CONFUSABLE_CHARS} characters"
+        ));
+    }
+    if value.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!(
+            "\"{path}\" value {value:?} must not contain whitespace or control characters"
+        ));
+    }
+    let nfc: String = value.nfc().collect();
+    let lower = value.to_lowercase();
+    if nfc == value && lower != value {
+        let lower_nfc: String = lower.nfc().collect();
+        return Err(format!(
+            "\"{path}\" value {value:?} must be lowercase: use {lower_nfc:?}"
+        ));
+    }
+    if nfc != value || lower != value {
+        return Err(format!(
+            "\"{path}\" value {value:?} must be lowercase NFC text"
+        ));
+    }
+    let nfd: String = value.nfd().collect();
+    if candidates::units(&nfd).iter().any(|u| {
+        u.chars()
+            .next()
+            .is_some_and(|c| candidates::is_mark(c) && !candidates::is_virama(c))
+    }) {
+        return Err(format!(
+            "\"{path}\" value {value:?} must not contain bare combining marks"
+        ));
+    }
+    Ok(nfd)
 }
 
 /// The key as NFD, when it is one NFC lowercase grapheme.
@@ -139,6 +196,14 @@ fn source(value: &str) -> Result<(), String> {
     }
 }
 
+/// A validated confusable rewrite rule stored as NFD unit slices for matching.
+#[derive(Debug)]
+pub(crate) struct CompiledConfusable {
+    pub(crate) from: Vec<String>,
+    pub(crate) to: Vec<String>,
+    pub(crate) cost: u64,
+}
+
 /// A validated table, keyed by NFD unit, ready to price edits.
 #[derive(Debug)]
 pub(crate) struct CostTable {
@@ -152,6 +217,7 @@ pub(crate) struct CostTable {
     ins: HashMap<u32, u64>,
     del: HashMap<u32, u64>,
     trans: HashMap<(u32, u32), u64>,
+    confusables: Vec<CompiledConfusable>,
 }
 
 impl CostTableWire {
@@ -188,7 +254,8 @@ impl CostTableWire {
         let listed = self.sub.values().map(BTreeMap::len).sum::<usize>()
             + self.trans.values().map(BTreeMap::len).sum::<usize>()
             + self.ins.len()
-            + self.del.len();
+            + self.del.len()
+            + self.confusables.len();
         if listed > MAX_ENTRIES {
             return Err(format!(
                 "\"costTable\" lists {listed} costs; at most {MAX_ENTRIES}"
@@ -212,6 +279,7 @@ impl CostTableWire {
             ins: HashMap::new(),
             del: HashMap::new(),
             trans: HashMap::new(),
+            confusables: Vec::new(),
         };
         for (intended, typed) in &self.sub {
             let a = grapheme("costTable.sub", intended)?;
@@ -247,6 +315,22 @@ impl CostTableWire {
                 table.trans.insert(pair, cost);
             }
         }
+        for (i, pair) in self.confusables.iter().enumerate() {
+            let from_nfd: String = pair.from.nfd().collect();
+            let to_nfd: String = pair.to.nfd().collect();
+            let cost = check_cost(|| format!("costTable.confusables[{i}].cost"), pair.cost)?;
+            let from = candidates::units(&from_nfd)
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+            let to = candidates::units(&to_nfd)
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+            table
+                .confusables
+                .push(CompiledConfusable { from, to, cost });
+        }
         Ok(table)
     }
 
@@ -273,6 +357,21 @@ impl CostTableWire {
             check("costTable.trans".to_string(), first);
             for key in seconds.keys() {
                 check(format!("costTable.trans.{first}.{key}"), key);
+            }
+        }
+        for (i, pair) in self.confusables.iter().enumerate() {
+            if let Err(e) = confusable_text(&format!("costTable.confusables[{i}].from"), &pair.from)
+            {
+                bad.push(e);
+            }
+            if let Err(e) = confusable_text(&format!("costTable.confusables[{i}].to"), &pair.to) {
+                bad.push(e);
+            }
+            if pair.from == pair.to {
+                bad.push(format!(
+                    "\"costTable.confusables[{i}]\" must rewrite to a different string, not {:?}",
+                    pair.from
+                ));
             }
         }
         bad.dedup();
@@ -303,7 +402,12 @@ impl CostTable {
             ins: HashMap::new(),
             del: HashMap::new(),
             trans: HashMap::new(),
+            confusables: Vec::new(),
         }
+    }
+
+    pub(crate) fn confusables(&self) -> &[CompiledConfusable] {
+        &self.confusables
     }
 
     /// The number of `unit`, assigning the next one when the table has not seen it.

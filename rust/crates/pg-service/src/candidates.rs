@@ -511,6 +511,203 @@ pub(crate) fn costed_edit1(
     }
 }
 
+/// Confusable rewrite candidates produced by applying each pair in `table.confusables()` on unit boundaries.
+pub(crate) struct ConfusableCandidates {
+    /// Unique NFD rewrite words mapped to their lowest pair cost within `max_cost`.
+    pub(crate) costs: HashMap<String, u64>,
+    /// Rewrite applications performed before deduplication.
+    pub(crate) generated: u64,
+    /// True when `stop` or `max_unique` ended generation early.
+    pub(crate) stopped: bool,
+    /// True when `max_unique` (not `stop`) ended generation early.
+    pub(crate) work_stopped: bool,
+}
+
+/// Applies every `table.confusables()` rewrite at each matching unit boundary of `word`, keeping the cheapest cost per unique word.
+pub(crate) fn confusable_candidates(
+    word: &str,
+    alphabet: &Alphabet,
+    seen: &HashSet<String>,
+    table: &crate::cost_table::CostTable,
+    max_cost: Option<u64>,
+    max_unique: Option<usize>,
+    stop: &mut dyn FnMut() -> bool,
+) -> ConfusableCandidates {
+    let mut costs: HashMap<String, u64> = HashMap::new();
+    let mut generated = 0u64;
+    let mut checks = 0u64;
+    let rules = table.confusables();
+    if rules.is_empty() {
+        return ConfusableCandidates {
+            costs,
+            generated,
+            stopped: false,
+            work_stopped: false,
+        };
+    }
+    let over = |cost: u64| max_cost.is_some_and(|m| cost > m);
+    for reading in readings(word, alphabet.casing) {
+        let row = units(&reading);
+        for rule in rules {
+            let from_len = rule.from.len();
+            if from_len == 0 || from_len > row.len() || over(rule.cost) {
+                continue;
+            }
+            for i in 0..=row.len() - from_len {
+                checks += 1;
+                if checks.is_multiple_of(64) && stop() {
+                    return ConfusableCandidates {
+                        costs,
+                        generated,
+                        stopped: true,
+                        work_stopped: false,
+                    };
+                }
+                if row[i..i + from_len]
+                    .iter()
+                    .zip(&rule.from)
+                    .all(|(a, b)| *a == b.as_str())
+                {
+                    let mut out: Vec<&str> =
+                        Vec::with_capacity(row.len() - from_len + rule.to.len());
+                    out.extend_from_slice(&row[..i]);
+                    out.extend(rule.to.iter().map(String::as_str));
+                    out.extend_from_slice(&row[i + from_len..]);
+                    let candidate = join_nfd(&out);
+                    generated += 1;
+                    if !seen.contains(&candidate) {
+                        if let Some(best) = costs.get_mut(&candidate) {
+                            *best = (*best).min(rule.cost);
+                        } else {
+                            if max_unique.is_some_and(|cap| costs.len() >= cap) {
+                                return ConfusableCandidates {
+                                    costs,
+                                    generated,
+                                    stopped: true,
+                                    work_stopped: true,
+                                };
+                            }
+                            costs.insert(candidate, rule.cost);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ConfusableCandidates {
+        costs,
+        generated,
+        stopped: false,
+        work_stopped: false,
+    }
+}
+
+/// Generates O(L) structured d=2 candidates (`longswapchar`, `movechar`, `doubletwochars`), deduplicated against `seen` and sorted by `(cost, word)`.
+pub(crate) fn structured_d2(
+    word: &str,
+    alphabet: &Alphabet,
+    seen: &HashSet<String>,
+    table: Option<&crate::cost_table::CostTable>,
+    max_cost: Option<u64>,
+) -> Vec<Candidate> {
+    let unit_cost = 2 * crate::cost_table::UNIT;
+    let over = |cost: u64| max_cost.is_some_and(|m| cost > m);
+    let mut best: HashMap<String, u64> = HashMap::new();
+    let mut offer = |cand: String, cost: u64| {
+        if !over(cost) && !seen.contains(&cand) {
+            let entry = best.entry(cand).or_insert(cost);
+            *entry = (*entry).min(cost);
+        }
+    };
+    for reading in readings(word, alphabet.casing) {
+        let row = units(&reading);
+        let len = row.len();
+        // longswapchar: swap two units separated by 1 or 2 positions.
+        for i in 0..len {
+            for gap in 2..=3usize {
+                let Some(j) = i.checked_add(gap).filter(|&j| j < len) else {
+                    continue;
+                };
+                if row[i] == row[j] {
+                    continue;
+                }
+                let cost = table.map_or(unit_cost, |t| {
+                    t.cost(EditOp::Substitute {
+                        from: row[i],
+                        to: row[j],
+                    })
+                    .saturating_add(t.cost(EditOp::Substitute {
+                        from: row[j],
+                        to: row[i],
+                    }))
+                });
+                let mut swapped = row.clone();
+                swapped.swap(i, j);
+                offer(join_nfd(&swapped), cost);
+            }
+        }
+        // movechar: move a unit 2 or 3 positions left or right.
+        if len >= 3 {
+            for i in 0..len {
+                let cost = table.map_or(unit_cost, |t| {
+                    t.cost(EditOp::Delete { unit: row[i] })
+                        .saturating_add(t.cost(EditOp::Insert { unit: row[i] }))
+                });
+                for d in 2..=3usize {
+                    if let Some(left) = i.checked_sub(d) {
+                        let mut moved = row.clone();
+                        let unit = moved.remove(i);
+                        moved.insert(left, unit);
+                        offer(join_nfd(&moved), cost);
+                    }
+                    if i + d < len {
+                        let mut moved = row.clone();
+                        let unit = moved.remove(i);
+                        moved.insert(i + d, unit);
+                        offer(join_nfd(&moved), cost);
+                    }
+                }
+            }
+        }
+        // doubletwochars: collapse a repeated 2-unit sequence (`abab` -> `ab`).
+        for i in 0..len.saturating_sub(3) {
+            if row[i] == row[i + 2] && row[i + 1] == row[i + 3] {
+                let cost = table.map_or(unit_cost, |t| {
+                    t.cost(EditOp::Delete { unit: row[i] })
+                        .saturating_add(t.cost(EditOp::Delete { unit: row[i + 1] }))
+                });
+                let mut collapsed = Vec::with_capacity(len - 2);
+                collapsed.extend_from_slice(&row[..i + 2]);
+                collapsed.extend_from_slice(&row[i + 4..]);
+                offer(join_nfd(&collapsed), cost);
+            }
+        }
+        // doubletwochars: double a 2-unit sequence (`ab` -> `abab`).
+        for i in 0..len.saturating_sub(1) {
+            let cost = table.map_or(unit_cost, |t| {
+                t.cost(EditOp::Insert { unit: row[i] })
+                    .saturating_add(t.cost(EditOp::Insert { unit: row[i + 1] }))
+            });
+            let mut doubled = Vec::with_capacity(len + 2);
+            doubled.extend_from_slice(&row[..i + 2]);
+            doubled.extend_from_slice(&row[i..i + 2]);
+            doubled.extend_from_slice(&row[i + 2..]);
+            offer(join_nfd(&doubled), cost);
+        }
+    }
+    let mut out: Vec<Candidate> = best
+        .into_iter()
+        .map(|(word, cost)| Candidate {
+            word,
+            kind: Kind::Edit,
+            edits: 2,
+            cost,
+        })
+        .collect();
+    out.sort_by(|a, b| (a.cost, &a.word).cmp(&(b.cost, &b.word)));
+    out
+}
+
 /// Lazy best-first edit-2 candidates with costs, emitted in exact `(cost, word)` order.
 pub(crate) struct CostedTier2<'a> {
     alphabet: &'a Alphabet,

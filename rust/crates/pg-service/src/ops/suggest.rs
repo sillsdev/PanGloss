@@ -113,9 +113,15 @@ struct Search<'a> {
     stage2_accepted: usize,
     /// The edits this group's search makes, for a snapshot's `maxEditsApplied`.
     max_edits: u64,
+    /// The edits the request asked for before any screen-less cap.
+    requested_max_edits: u64,
     use_ball: bool,
     /// The ball screen's survivors for the edit tier now running; `None` screens candidate by candidate.
     ball: Option<crate::screen::BallFilter>,
+    /// True when the last `ball_screen` call hit a cap or its own time slice and fell back.
+    ball_limited: bool,
+    /// Confusable rewrite words whose raw edit distance may exceed the active edit-1 ball filter.
+    confusable_words: HashSet<String>,
     /// Separate cap on screened-out misses in fallback mode so `maxCandidates` is never starved by misses.
     fallback_screen_cap: u64,
 }
@@ -160,8 +166,11 @@ impl<'a> Search<'a> {
             stage_now: 0,
             stage2_accepted: 0,
             max_edits: 0,
+            requested_max_edits: 0,
             use_ball: screening.ball,
             ball: None,
+            ball_limited: false,
+            confusable_words: HashSet::new(),
             fallback_screen_cap: MAX_FALLBACK_SCREENED,
         }
     }
@@ -264,8 +273,9 @@ impl<'a> Search<'a> {
 
     /// Runs the ball screen, for at most `limit`, ahead of the edit tier that follows. A cancel or the request's own deadline latches the stop; a ball that overran only its `limit`, or cannot decide, leaves the tier on the per-candidate screen.
     fn ball_screen(&mut self, word: &str, alphabet: &Alphabet, edits: u8, limit: Duration) {
-        use crate::screen::Ball;
+        use crate::screen::{Ball, Undecided};
         self.ball = None;
+        self.ball_limited = false;
         if !self.use_ball || self.screen != ScreenState::Used || self.stop_now() {
             return;
         }
@@ -283,13 +293,19 @@ impl<'a> Search<'a> {
         };
         match outcome {
             Ball::Filter(filter) => self.ball = Some(filter),
-            Ball::Undecided(why) => self.note(why.limit_code().to_string()),
+            Ball::Undecided(why) => {
+                if matches!(why, Undecided::Capped) {
+                    self.ball_limited = true;
+                }
+                self.note(why.limit_code().to_string());
+            }
             Ball::Stopped => {
                 if self.bounds.is_cancelled() {
                     self.stop = Some(StopReason::Cancelled);
                 } else if self.remaining().is_zero() {
                     self.stop = Some(StopReason::Deadline);
                 } else {
+                    self.ball_limited = true;
                     self.note("ball_stopped".to_string());
                 }
             }
@@ -299,12 +315,54 @@ impl<'a> Search<'a> {
     /// The candidates of an edit tier the ball excludes, by position; `None` without a ball.
     fn ball_rejects(&self, chunk: &[Candidate]) -> Option<Vec<bool>> {
         let ball = self.ball.as_ref()?;
-        super::suggest_screen::ball_excludes_words(
-            self.session,
-            self.slot_idx,
-            ball,
-            chunk.iter().map(|c| c.word.as_str()),
-        )
+        if self.confusable_words.is_empty() {
+            return super::suggest_screen::ball_excludes_words(
+                self.session,
+                self.slot_idx,
+                ball,
+                chunk.iter().map(|c| c.word.as_str()),
+            );
+        }
+        // Confusable rewrites may exceed the edit-1 ball radius, so screen them individually.
+        let mut rejected = vec![false; chunk.len()];
+        let mut normal_idx: Vec<usize> = Vec::new();
+        let mut normal_words: Vec<&str> = Vec::new();
+        let mut conf_idx: Vec<usize> = Vec::new();
+        let mut conf_words: Vec<&str> = Vec::new();
+        for (at, candidate) in chunk.iter().enumerate() {
+            if self.confusable_words.contains(&candidate.word) {
+                conf_idx.push(at);
+                conf_words.push(candidate.word.as_str());
+            } else {
+                normal_idx.push(at);
+                normal_words.push(candidate.word.as_str());
+            }
+        }
+        if !normal_words.is_empty() {
+            let res = super::suggest_screen::ball_excludes_words(
+                self.session,
+                self.slot_idx,
+                ball,
+                normal_words.into_iter(),
+            )?;
+            for (at, is_rej) in normal_idx.into_iter().zip(res) {
+                rejected[at] = is_rej;
+            }
+        }
+        if !conf_words.is_empty() {
+            let res = super::suggest_screen::screen_rejects_words(
+                self.session,
+                self.slot_idx,
+                self.bounds,
+                conf_words.into_iter(),
+                conf_idx.len(),
+                || self.bounds.is_cancelled() || self.remaining().is_zero(),
+            );
+            for (at, is_rej) in conf_idx.into_iter().zip(res) {
+                rejected[at] = is_rej;
+            }
+        }
+        Some(rejected)
     }
 
     /// The candidates the screen proves unparsable, by position. Anything it cannot say, or does not reach, stays in.
@@ -486,6 +544,33 @@ impl<'a> Search<'a> {
         }
     }
 
+    /// Verifies the O(L) structured d=2 fast-path without an edit-1 ball filter, recording emitted words in `seen`.
+    fn run_structured_d2(
+        &mut self,
+        word: &str,
+        alphabet: &Alphabet,
+        seen: &mut HashSet<String>,
+        costing: Option<&Costing>,
+        later_tiers: bool,
+    ) -> bool {
+        self.ball = None;
+        self.confusable_words.clear();
+        self.stage_now = 2;
+        let table = costing.map(|c| c.table.as_ref());
+        let max_cost = costing.and_then(|c| c.max_cost);
+        let cands = candidates::structured_d2(word, alphabet, seen, table, max_cost);
+        if cands.is_empty() {
+            return true;
+        }
+        if costing.is_some() {
+            self.made += cands.len() as u64;
+        }
+        for c in &cands {
+            seen.insert(c.word.clone());
+        }
+        self.run_tier(cands.into_iter(), later_tiers)
+    }
+
     /// Verifies uncosted edit-2 ball survivors directly in deterministic NFD order without enumerating `Tier2`.
     fn run_ball_edit2(
         &mut self,
@@ -547,11 +632,11 @@ fn search_language(
 ) -> SuggestGroup {
     // The search runs on NFD; the word as sent is kept for the positions a wrong-script fix reports.
     let sent = sent_request.word.as_str();
-    let max_edits = sent_request.max_edits.unwrap_or(MAX_EDITS);
+    let requested_max_edits = sent_request.max_edits.unwrap_or(MAX_EDITS);
     let max_edits = if screening.state == ScreenState::Used {
-        max_edits
+        requested_max_edits
     } else {
-        max_edits.min(MAX_EDITS_WITHOUT_SCREEN)
+        requested_max_edits.min(MAX_EDITS_WITHOUT_SCREEN)
     };
     let request = &SuggestRequest {
         word: sent.nfd().collect(),
@@ -563,6 +648,7 @@ fn search_language(
     search.language.clone_from(&language);
     search.typed = sent;
     search.max_edits = max_edits;
+    search.requested_max_edits = requested_max_edits;
     search.work = request.max_candidates;
     search.publish();
     let group = |mut search: Search<'_>, status: SuggestStatus| {
@@ -701,17 +787,28 @@ fn search_language(
             cost: u64::from(edits) * cost_table::UNIT,
         }
     };
-    if !search.run_tier(edit1.iter().cloned().map(as_edit(1)), max_edits >= 2)
-        || max_edits == 1
+    if !search.run_tier(
+        edit1.iter().cloned().map(as_edit(1)),
+        requested_max_edits >= 2,
+    ) || requested_max_edits < 2
         || search.done_before(2, true)
         || search.tier_confidence_stops_before_edit2()
     {
+        return group(search, status);
+    }
+    if max_edits < 2 {
+        search.run_structured_d2(&word, alphabet, &mut seen, None, false);
         return group(search, status);
     }
     search.ball_screen(&word, alphabet, 2, search.edit_ball_limit());
     if let Some(filter) = search.ball.take() {
         search.run_ball_edit2(&filter, &seen);
     } else if search.stop.is_none() {
+        // Run structured d=2 ahead of Tier2 only when ball_screen(2) hit a cap or time slice, keeping uncosted parity tests exact.
+        if search.ball_limited && !search.run_structured_d2(&word, alphabet, &mut seen, None, true)
+        {
+            return group(search, status);
+        }
         search.run_tier(Tier2::new(&edit1, alphabet, seen).map(as_edit(2)), false);
     }
     group(search, status)

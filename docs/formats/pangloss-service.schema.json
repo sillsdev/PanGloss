@@ -2180,6 +2180,31 @@
       ],
       "type": "string"
     },
+    "ConfusablePair": {
+      "additionalProperties": false,
+      "description": "A multi-character confusable rewrite rule (`from` typed, `to` intended) and its edit cost.",
+      "properties": {
+        "cost": {
+          "description": "Rewrite cost from 0 to 100.",
+          "format": "double",
+          "type": "number"
+        },
+        "from": {
+          "description": "Typed substring to match on grapheme boundaries (1 to 16 chars, NFC, lowercase).",
+          "type": "string"
+        },
+        "to": {
+          "description": "Intended replacement substring (1 to 16 chars, NFC, lowercase).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "cost"
+      ],
+      "type": "object"
+    },
     "ConstrainAnswer": {
       "description": "The answer to `constrain`.",
       "properties": {
@@ -2695,6 +2720,13 @@
       "additionalProperties": false,
       "description": "A `pangloss.costTable/1` document, as it arrives in a request's `costTable`.\n\nKeys are one grapheme (a base character and its combining marks; letters, apostrophes and tone letters included), NFC,\nlowercase, because the search runs on lowercased text. Turkish İ is written as its lowercase: `i` for a `tr` or `az` grammar (whose `I` is written `ı`), else `i` + U+0307. The typist's slip is described from the intended\ntext: `sub[intended][typed]`, `ins[typed]` (an extra grapheme), `del[intended]` (a missing one) and\n`trans[first intended][second intended]` (typed in the other order).",
       "properties": {
+        "confusables": {
+          "description": "Optional multi-character confusable rewrite rules (`from` typed to `to` intended).",
+          "items": {
+            "$ref": "#/definitions/ConfusablePair"
+          },
+          "type": "array"
+        },
         "defaultCosts": {
           "allOf": [
             {
@@ -13095,7 +13127,7 @@
           "description": "Coverage state (`\"complete\"` or `\"partial\"`) of the `documentId` requested, absent when `documentId` was omitted."
         },
         "maxEditsApplied": {
-          "description": "The most edits any group's search made (each group's own is `results[].maxEditsApplied`).",
+          "description": "The most full-ball edits any group's search made (each group's own is `results[].maxEditsApplied`; without the screen, `maxEdits >= 2` still runs the bounded O(L) structured d=2 fast-path).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -13174,7 +13206,7 @@
           "type": "array"
         },
         "maxEditsApplied": {
-          "description": "The most edits this group's search made: for a grammar `maxEdits` (at most 1 without the screen), for a dictionary `maxEdits` capped by the pack manifest's `max_edit_distance`.",
+          "description": "The most full-ball edits this group's search made: for a grammar `maxEdits` (at most 1 without the screen, though `maxEdits >= 2` still runs the bounded O(L) structured d=2 fast-path and may return `edits: 2` suggestions), for a dictionary `maxEdits` capped by the pack manifest's `max_edit_distance`.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"

@@ -3,15 +3,27 @@
 use std::collections::BTreeMap;
 
 use pg_grammar::letter_edit::is_one_unit;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::costs;
 use crate::grid::{key_distance, key_position};
 use crate::layouts::{Layer, Layout};
 
+/// A multi-character confusable rewrite rule (`from` typed, `to` intended) and its edit cost.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfusablePair {
+    /// Typed substring to match (NFC, lowercase).
+    pub from: String,
+    /// Intended replacement substring (NFC, lowercase).
+    pub to: String,
+    /// Rewrite cost in edit units (0 to 100).
+    pub cost: f64,
+}
+
 /// The cost of an operation the lists name no entry for.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DefaultCosts {
     /// Substitution.
     pub sub: f64,
@@ -47,6 +59,9 @@ pub struct CostTable {
     pub del: BTreeMap<String, f64>,
     /// Empty: transposition keeps `defaultCosts.trans`.
     pub trans: BTreeMap<String, BTreeMap<String, f64>>,
+    /// Optional multi-character confusable rewrite rules (`from` typed to `to` intended).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub confusables: Vec<ConfusablePair>,
 }
 
 fn round(n: f64) -> f64 {
@@ -147,5 +162,6 @@ pub fn build_cost_table(layout: &Layout) -> CostTable {
         ins,
         del,
         trans: BTreeMap::new(),
+        confusables: Vec::new(),
     }
 }

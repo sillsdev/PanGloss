@@ -267,7 +267,7 @@ pub struct SuggestGroup {
     /// The language's one spelling source. A `dictionary` group is the pack's own suggestions (Spellbook's order, word breaks last) and its `screenedOut` and `verified` are 0.
     pub source: Source,
     pub status: SuggestStatus,
-    /// The most edits this group's search made: for a grammar `maxEdits` (at most 1 without the screen), for a dictionary `maxEdits` capped by the pack manifest's `max_edit_distance`.
+    /// The most full-ball edits this group's search made: for a grammar `maxEdits` (at most 1 without the screen, though `maxEdits >= 2` still runs the bounded O(L) structured d=2 fast-path and may return `edits: 2` suggestions), for a dictionary `maxEdits` capped by the pack manifest's `max_edit_distance`.
     pub max_edits_applied: u64,
     /// A grammar's, by `cost`; a tie keeps the search's order, which is by kind and edits, then word with a `costTable` or generation order without one. A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.
     pub suggestions: Vec<Suggestion>,
@@ -312,7 +312,7 @@ pub struct SuggestAnswer {
     /// Coverage state (`"complete"` or `"partial"`) of the `documentId` requested, absent when `documentId` was omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub document_coverage: Option<CoverageState>,
-    /// The most edits any group's search made (each group's own is `results[].maxEditsApplied`).
+    /// The most full-ball edits any group's search made (each group's own is `results[].maxEditsApplied`; without the screen, `maxEdits >= 2` still runs the bounded O(L) structured d=2 fast-path).
     pub max_edits_applied: u64,
     /// One group per language tried, in language order.
     pub results: Vec<SuggestGroup>,

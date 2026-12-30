@@ -1,0 +1,2 @@
+- Support optional multi-character `confusables` rewrite pairs on `CostTable` and rank matching rewrites ahead of generic edits in `suggest` (#1942); `lexiconSearch` and `predict` reject non-empty `confusables` with `bad_request`.
+- Add an O(L) structured d=2 fast-path (`longswapchar`, `movechar`, `doubletwochars`) in `suggest` when `maxEdits >= 2` and the screen is unavailable or the edit-2 ball hits a cap or time slice (#1946).

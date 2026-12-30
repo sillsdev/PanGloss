@@ -315,3 +315,20 @@ fn icelandic_letters_have_keys_in_the_is_layout() {
         );
     }
 }
+
+#[test]
+fn confusable_pairs_roundtrip_and_omit_when_empty() {
+    let mut t = build_cost_table(&layout("en-windows").unwrap());
+    let plain = serde_json::to_value(&t).unwrap();
+    assert!(plain.get("confusables").is_none());
+    let pair: pg_keyboard::ConfusablePair =
+        serde_json::from_str(r#"{"from":"ph","to":"f","cost":0.3}"#).unwrap();
+    assert_eq!(pair.from, "ph");
+    assert_eq!(pair.to, "f");
+    assert_eq!(pair.cost, 0.3);
+    t.confusables.push(pair.clone());
+    let with_rep = serde_json::to_value(&t).unwrap();
+    let parsed: Vec<pg_keyboard::ConfusablePair> =
+        serde_json::from_value(with_rep["confusables"].clone()).unwrap();
+    assert_eq!(parsed, vec![pair]);
+}
