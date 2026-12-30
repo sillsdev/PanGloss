@@ -1,13 +1,15 @@
 //! `phonology` snapshot section — see `docs/snapshot-format.md` §4.
 
+use std::collections::BTreeMap;
+
 use pg_snapshot::{
-    BoundaryMarker, Environment, FeatureConstraint, FeatureSystems, FwClass, InventoryKey,
+    BoundaryMarker, Environment, FeatureConstraint, FeatureSystems, FwClass, Guid, InventoryKey,
     InventoryKind, IssueClass, MetathesisRule, NaturalClass, PhonContext, Phoneme,
     PhonologicalRule, Phonology, RewriteRhs, RewriteRule, RuleDirection, Warning,
 };
 
 use super::features::extract_feature_structure;
-use super::Ctx;
+use super::{record_description, Ctx};
 use crate::node::strip_dotted_circles;
 use crate::xml::Record;
 
@@ -39,11 +41,13 @@ pub fn extract_phonology(
         return Phonology::default();
     };
 
-    let (phonemes, boundary_markers) = extract_phoneme_set(ctx, phon_data, project_name);
-    let natural_classes = extract_natural_classes(ctx, phon_data);
+    let mut descriptions = BTreeMap::new();
+    let (phonemes, boundary_markers) =
+        extract_phoneme_set(ctx, phon_data, project_name, &mut descriptions);
+    let natural_classes = extract_natural_classes(ctx, phon_data, &mut descriptions);
     let environments = extract_environments(ctx, phon_data);
     let feature_constraints = extract_feature_constraints(ctx, phon_data);
-    let rules = extract_rules(ctx, phon_data);
+    let rules = extract_rules(ctx, phon_data, &mut descriptions);
     record_unreferenced_environments(ctx, Some(phon_data));
 
     Phonology {
@@ -54,6 +58,7 @@ pub fn extract_phonology(
         environments,
         rules,
         feature_constraints,
+        descriptions,
     }
 }
 
@@ -62,6 +67,7 @@ fn extract_phoneme_set(
     ctx: &mut Ctx,
     phon_data: &Record,
     project_name: &str,
+    descriptions: &mut BTreeMap<Guid, String>,
 ) -> (Vec<Phoneme>, Vec<BoundaryMarker>) {
     let set_guids = phon_data.node.objsur_list("PhonemeSets");
     let first_set = set_guids
@@ -130,7 +136,7 @@ fn extract_phoneme_set(
         .node
         .objsur_list("Phonemes")
         .into_iter()
-        .filter_map(|g| extract_phoneme(ctx, &g, set))
+        .filter_map(|g| extract_phoneme(ctx, &g, set, descriptions))
         .collect();
     let boundary_markers = set
         .node
@@ -158,11 +164,17 @@ fn record_reserved_word_boundary(ctx: &mut Ctx, guid: &str) {
     ctx.represented(key);
 }
 
-fn extract_phoneme(ctx: &mut Ctx, guid: &str, owner: &Record) -> Option<Phoneme> {
+fn extract_phoneme(
+    ctx: &mut Ctx,
+    guid: &str,
+    owner: &Record,
+    descriptions: &mut BTreeMap<Guid, String>,
+) -> Option<Phoneme> {
     let rec = ctx.require_from(guid, "PhPhoneme", "phonology.phonemes", owner, "Phonemes")?;
     let key = InventoryKey::object(InventoryKind::Phoneme, guid.to_string());
     ctx.considered(key.clone());
     ctx.selected(key.clone());
+    record_description(ctx, descriptions, rec);
     let name = ctx.best_analysis(&rec.node.ws_forms("Name"));
     let representations = code_representations(ctx, rec, "phonology.phonemes");
     if representations.is_empty() {
@@ -280,16 +292,25 @@ pub(crate) fn first_code_representation(ctx: &mut Ctx, guid: &str) -> Option<Str
     }
 }
 
-fn extract_natural_classes(ctx: &mut Ctx, phon_data: &Record) -> Vec<NaturalClass> {
+fn extract_natural_classes(
+    ctx: &mut Ctx,
+    phon_data: &Record,
+    descriptions: &mut BTreeMap<Guid, String>,
+) -> Vec<NaturalClass> {
     phon_data
         .node
         .objsur_list("NaturalClasses")
         .into_iter()
-        .filter_map(|guid| extract_natural_class(ctx, &guid, phon_data))
+        .filter_map(|guid| extract_natural_class(ctx, &guid, phon_data, descriptions))
         .collect()
 }
 
-fn extract_natural_class(ctx: &mut Ctx, guid: &str, owner: &Record) -> Option<NaturalClass> {
+fn extract_natural_class(
+    ctx: &mut Ctx,
+    guid: &str,
+    owner: &Record,
+    descriptions: &mut BTreeMap<Guid, String>,
+) -> Option<NaturalClass> {
     let rec = ctx.get(guid)?;
     let name = ctx.best_analysis(&rec.node.ws_forms("Abbreviation"));
     let display_name =
@@ -298,6 +319,7 @@ fn extract_natural_class(ctx: &mut Ctx, guid: &str, owner: &Record) -> Option<Na
     match rec.class {
         "PhNCSegments" => {
             let phonemes = rec.node.objsur_list("Segments");
+            record_description(ctx, descriptions, rec);
             ctx.considered(key.clone());
             ctx.selected(key.clone());
             ctx.represented(key);
@@ -316,6 +338,7 @@ fn extract_natural_class(ctx: &mut Ctx, guid: &str, owner: &Record) -> Option<Na
                     extract_feature_structure(ctx, &fs, "phonology.naturalClasses", rec, "Features")
                 })
                 .unwrap_or_default();
+            record_description(ctx, descriptions, rec);
             ctx.considered(key.clone());
             ctx.selected(key.clone());
             ctx.represented(key);
@@ -442,7 +465,11 @@ fn extract_feature_constraints(ctx: &mut Ctx, phon_data: &Record) -> Vec<Feature
         .collect()
 }
 
-fn extract_rules(ctx: &mut Ctx, phon_data: &Record) -> Vec<PhonologicalRule> {
+fn extract_rules(
+    ctx: &mut Ctx,
+    phon_data: &Record,
+    descriptions: &mut BTreeMap<Guid, String>,
+) -> Vec<PhonologicalRule> {
     phon_data
         .node
         .objsur_list("PhonRules")
@@ -461,7 +488,8 @@ fn extract_rules(ctx: &mut Ctx, phon_data: &Record) -> Vec<PhonologicalRule> {
                 "PhRegularRule" => {
                     ctx.considered(key.clone());
                     ctx.selected(key.clone());
-                    let rule = extract_rewrite_rule(ctx, rec).map(PhonologicalRule::Rewrite);
+                    let rule =
+                        extract_rewrite_rule(ctx, rec, descriptions).map(PhonologicalRule::Rewrite);
                     if rule.is_some() {
                         ctx.represented(key);
                     }
@@ -470,7 +498,8 @@ fn extract_rules(ctx: &mut Ctx, phon_data: &Record) -> Vec<PhonologicalRule> {
                 "PhMetathesisRule" => {
                     ctx.considered(key.clone());
                     ctx.selected(key.clone());
-                    let rule = extract_metathesis_rule(ctx, rec).map(PhonologicalRule::Metathesis);
+                    let rule = extract_metathesis_rule(ctx, rec, descriptions)
+                        .map(PhonologicalRule::Metathesis);
                     if rule.is_some() {
                         ctx.represented(key);
                     }
@@ -512,8 +541,13 @@ fn rule_direction(rec: &Record, ctx: &mut Ctx, label: &str) -> RuleDirection {
     }
 }
 
-fn extract_rewrite_rule(ctx: &mut Ctx, rec: &Record) -> Option<RewriteRule> {
+fn extract_rewrite_rule(
+    ctx: &mut Ctx,
+    rec: &Record,
+    descriptions: &mut BTreeMap<Guid, String>,
+) -> Option<RewriteRule> {
     let label = "phonology.rules(rewrite)";
+    record_description(ctx, descriptions, rec);
     let direction = rule_direction(rec, ctx, label);
     let structural_description: Vec<PhonContext> = rec
         .node
@@ -649,7 +683,11 @@ fn resolve_rule_features(ctx: &mut Ctx, rec: &Record, field: &str, label: &str) 
 
 /// Metathesis rule: `StrucChange` is `[left env, right switch, middle, left switch, right env]`.
 /// See `docs/research/pg-fwdata-phonology-extract-notes.md`.
-fn extract_metathesis_rule(ctx: &mut Ctx, rec: &Record) -> Option<MetathesisRule> {
+fn extract_metathesis_rule(
+    ctx: &mut Ctx,
+    rec: &Record,
+    descriptions: &mut BTreeMap<Guid, String>,
+) -> Option<MetathesisRule> {
     let label = "phonology.rules(metathesis)";
     let direction = rule_direction(rec, ctx, label);
     let context_guids = rec.node.objsur_list("StrucDesc");
@@ -685,6 +723,7 @@ fn extract_metathesis_rule(ctx: &mut Ctx, rec: &Record) -> Option<MetathesisRule
         return None;
     }
 
+    record_description(ctx, descriptions, rec);
     Some(MetathesisRule {
         guid: rec.guid.to_string(),
         name: ctx.best_analysis(&rec.node.ws_forms("Name")),

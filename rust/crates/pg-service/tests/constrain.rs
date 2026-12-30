@@ -349,6 +349,7 @@ fn build_snapshot(inflect_before_compound: bool, derive_before_compound: bool) -
             }],
             rules: Vec::new(),
             feature_constraints: Vec::new(),
+            descriptions: Default::default(),
         },
         Morphology {
             parts_of_speech: vec![verb_pos, noun_pos],

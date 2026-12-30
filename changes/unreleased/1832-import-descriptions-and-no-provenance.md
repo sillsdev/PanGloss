@@ -1,0 +1,1 @@
+- `import` carries display-only `Description` text for phonemes, natural classes and phonological rules under `phonology.descriptions` (excluded from `grammar_hash` and `grammar_digest`), and adds `--no-provenance` (experimental) to omit `conversionProvenance` for smaller snapshots; `--digest --no-provenance` is a usage error (exit 2) (#1832)

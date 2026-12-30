@@ -287,7 +287,7 @@ fn force_allocation_failure_for_test() {
     }
 }
 
-/// `import <project.fwdata/.fwbackup> [--out <out.json> | --digest]`: runs `pg-fwdata` over a FieldWorks project file and writes the snapshot only when its import provenance has no fatal issue; tolerated warnings and snapshot-validation warnings remain visible under separate headings.
+/// `import <project.fwdata/.fwbackup> [--out <out.json> [--no-provenance] | --digest]`: runs `pg-fwdata` over a FieldWorks project file and writes the snapshot only when its import provenance has no fatal issue; tolerated warnings and snapshot-validation warnings remain visible under separate headings.
 #[allow(clippy::print_stderr, clippy::disallowed_methods)]
 fn run_import(args: &[String]) -> Result<(), String> {
     let cli = cli_args::parse("import", args)?;
@@ -296,9 +296,15 @@ fn run_import(args: &[String]) -> Result<(), String> {
     };
     let out_path = cli.value("--out");
     let digest_only = cli.has("--digest");
+    let no_provenance = cli.has("--no-provenance");
     if digest_only && out_path.is_some() {
         return Err(cli_error::usage(
             "--digest writes no snapshot, so it cannot be combined with --out",
+        ));
+    }
+    if digest_only && no_provenance {
+        return Err(cli_error::usage(
+            "--digest writes no snapshot, so it cannot be combined with --no-provenance",
         ));
     }
 
@@ -311,8 +317,8 @@ fn run_import(args: &[String]) -> Result<(), String> {
     }
     let read = pg_load::read_snapshot_with_extras(
         std::path::Path::new(fwdata_path),
-        // The digest leaves out provenance, so it needs no more than a lean import.
-        if digest_only {
+        // Neither --digest nor --no-provenance emits conversionProvenance, so a lean import suffices.
+        if digest_only || no_provenance {
             pg_load::ImportDetail::Lean
         } else {
             pg_load::ImportDetail::Full
@@ -339,11 +345,16 @@ fn run_import(args: &[String]) -> Result<(), String> {
         println!("{}", grammar_digest::DigestReport::new(&snapshot).to_json());
         return Ok(());
     }
+    let json = if no_provenance {
+        snapshot.to_json_without_provenance()
+    } else {
+        snapshot.to_json()
+    };
     match out_path {
         Some(out_path) => {
-            fs::write(out_path, snapshot.to_json()).map_err(|e| format!("write {out_path}: {e}"))?
+            fs::write(out_path, json).map_err(|e| format!("write {out_path}: {e}"))?
         }
-        None => println!("{}", snapshot.to_json()),
+        None => println!("{json}"),
     }
     eprintln!(
         "import complete: {} lex entries, {} phonemes -> {}",

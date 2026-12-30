@@ -427,6 +427,7 @@ fn snapshot_fixture() -> Snapshot {
             }],
             rules: Vec::new(),
             feature_constraints: Vec::new(),
+            descriptions: Default::default(),
         },
         Morphology {
             parts_of_speech: vec![verb_pos, noun_pos],

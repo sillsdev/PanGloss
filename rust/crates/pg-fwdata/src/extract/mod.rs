@@ -19,8 +19,10 @@ pub(crate) use spelling::extract as wordform_spellings;
 pub(crate) use stored_analyses::extract as stored_analyses;
 pub(crate) use wfi_glosses::extract as wfi_glosses;
 
+use std::collections::BTreeMap;
+
 use pg_snapshot::{
-    ConversionProvenance, FwClass, FwObjectRef, ImportWarningCode, InventoryKey, IssueClass,
+    ConversionProvenance, FwClass, FwObjectRef, Guid, ImportWarningCode, InventoryKey, IssueClass,
     LoadDecisionDraft, LoadDisposition, LoadPipelineStage, LoadReasonCode, SelectionRecorder,
     Snapshot, SourceInventoryStatus, SourceRef, Warning, CONVERSION_PROVENANCE_SCHEMA_VERSION,
 };
@@ -29,6 +31,18 @@ use crate::{
     xml::{RawGraph, Record},
     ImportError,
 };
+
+pub(crate) fn record_description(
+    ctx: &Ctx,
+    descriptions: &mut BTreeMap<Guid, String>,
+    rec: &Record,
+) {
+    let text = ctx.best_analysis(&rec.node.ws_forms("Description"));
+    let trimmed = text.trim();
+    if !trimmed.is_empty() {
+        descriptions.insert(rec.guid.to_string(), trimmed.to_string());
+    }
+}
 
 /// Shared extraction context: the raw object graph, accumulating warnings, and writing-system priority lists that only become known once the `project` section has been read.
 pub struct Ctx<'a> {

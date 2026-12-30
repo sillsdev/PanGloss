@@ -11,6 +11,7 @@ use pg_snapshot::{
 };
 
 use super::features::extract_feature_structure;
+use super::record_description;
 use super::Ctx;
 use crate::xml::Record;
 use crate::{parser_params, ImportError};
@@ -174,14 +175,6 @@ fn record_present_setting_kind(ctx: &mut Ctx, kind: InventoryKind, name: &str) {
 }
 
 // Parts of speech
-
-fn record_description(ctx: &Ctx, descriptions: &mut BTreeMap<Guid, String>, rec: &Record) {
-    let text = ctx.best_analysis(&rec.node.ws_forms("Description"));
-    let trimmed = text.trim();
-    if !trimmed.is_empty() {
-        descriptions.insert(rec.guid.to_string(), trimmed.to_string());
-    }
-}
 
 fn extract_pos_forest(
     ctx: &mut Ctx,

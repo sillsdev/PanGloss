@@ -697,7 +697,12 @@ const IMPORT_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--digest",
         takes_value: false,
-        summary: "write no snapshot; print one JSON line on stdout with grammarDigest, grammarDigestSemantics and complete; also reads a snapshot .json; refuses --out",
+        summary: "write no snapshot; print one JSON line on stdout with grammarDigest, grammarDigestSemantics and complete; also reads a snapshot .json; refuses --out and --no-provenance",
+    },
+    FlagSpec {
+        name: "--no-provenance",
+        takes_value: false,
+        summary: "omit conversionProvenance from the emitted snapshot JSON (smaller output); refuses --digest",
     },
     crate::diagnostics_out::FLAG,
 ];

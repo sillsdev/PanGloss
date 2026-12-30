@@ -74,6 +74,58 @@ fn grammar_hash_ignores_morphology_descriptions() {
 }
 
 #[test]
+fn grammar_hash_and_digest_ignore_phonology_descriptions() {
+    let mut snapshot = sample_snapshot();
+    assert!(!snapshot.to_json().contains("\"descriptions\""));
+    let hash_before = snapshot.grammar_hash();
+    let digest_before = snapshot.grammar_digest();
+    snapshot.phonology.descriptions.insert(
+        snapshot.phonology.phonemes[0].guid.clone(),
+        "Low central vowel".to_string(),
+    );
+    assert_eq!(snapshot.grammar_hash(), hash_before);
+    assert_eq!(snapshot.grammar_digest(), digest_before);
+    let mut hashed = serde_json::to_value(&snapshot.phonology).unwrap();
+    hashed.as_object_mut().unwrap().remove("descriptions");
+    assert_eq!(
+        serde_json::to_value(PhonologyHashInput::from(&snapshot.phonology)).unwrap(),
+        hashed
+    );
+    let round_tripped = Snapshot::from_json(&snapshot.to_json()).expect("snapshot round-trips");
+    assert_eq!(
+        round_tripped.phonology.descriptions,
+        snapshot.phonology.descriptions
+    );
+}
+
+#[test]
+fn to_json_without_provenance_omits_key_and_reparses() {
+    let mut snapshot = sample_snapshot();
+    snapshot.phonology.descriptions.insert(
+        snapshot.phonology.phonemes[0].guid.clone(),
+        "Low central vowel".to_string(),
+    );
+    let full: serde_json::Value = serde_json::from_str(&snapshot.to_json()).unwrap();
+    assert!(full.get("conversionProvenance").is_some());
+
+    let reduced_json = snapshot.to_json_without_provenance();
+    let reduced: serde_json::Value = serde_json::from_str(&reduced_json).unwrap();
+    assert!(reduced.get("conversionProvenance").is_none());
+    assert_eq!(
+        reduced["phonology"]["descriptions"],
+        full["phonology"]["descriptions"]
+    );
+    let reparsed = Snapshot::from_json(&reduced_json).expect("reduced snapshot parses");
+    assert_eq!(reparsed.conversion_provenance.schema_version, 0);
+    assert_eq!(
+        reparsed.conversion_provenance.source_inventory_status,
+        crate::SourceInventoryStatus::Unknown
+    );
+    assert_eq!(reparsed.phonology, snapshot.phonology);
+    assert_eq!(reparsed.grammar_digest(), snapshot.grammar_digest());
+}
+
+#[test]
 fn grammar_hash_ignores_lexicon_homograph_numbers() {
     let mut snapshot = sample_snapshot();
     let before = snapshot.grammar_hash();
@@ -963,6 +1015,11 @@ const LEFT_OUT_OF_DIGEST: &[(&str, &str, &str)] = &[
         "text direction and default font only style display; the tags and exemplar characters that decide tokens are hashed from their own fields",
     ),
     (
+        "phonology",
+        "descriptions",
+        "display text for phonemes, natural classes and phonological rules; no rule, token or spelling reads it",
+    ),
+    (
         "morphology",
         "descriptions",
         "display text for parts of speech and features; no rule, token or spelling reads it",
@@ -1014,7 +1071,10 @@ fn own_values() -> serde_json::Value {
         "wfiGlosses": {"zopa": ["bright stone"]},
         "semanticDomains": {guid: {"abbreviation": [{"ws": "en", "form": "1"}], "name": [{"ws": "en", "form": "Sky"}]}},
         "senseSemanticDomains": {guid: [guid]},
-        "phonology": {"featureConstraints": [{"guid": guid, "feature": guid}]},
+        "phonology": {
+            "featureConstraints": [{"guid": guid, "feature": guid}],
+            "descriptions": {guid: "text"},
+        },
     })
 }
 

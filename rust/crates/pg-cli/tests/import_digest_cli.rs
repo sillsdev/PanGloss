@@ -375,3 +375,79 @@ fn citation_form_edit_without_strata_keeps_digest_and_parse_results() {
     assert!(!before_jsonl[0]["analyses"].as_array().unwrap().is_empty());
     assert_eq!(before_jsonl, after_jsonl);
 }
+
+#[test]
+fn import_carries_phonology_descriptions_and_no_provenance_omits_provenance() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let baseline = project(dir, "base.fwdata");
+    let described_xml = std::fs::read_to_string(dir.join(&baseline))
+        .unwrap()
+        .replace(
+            "<Name>\n<AUni ws=\"fx\">t</AUni>\n</Name>",
+            "<Description>\n<AStr ws=\"en\"><Run ws=\"en\">Voiceless alveolar stop</Run></AStr>\n</Description>\n<Name>\n<AUni ws=\"fx\">t</AUni>\n</Name>",
+        )
+        .replace(
+            "<Name>\n<AUni ws=\"en\">Vowels</AUni>\n</Name>",
+            "<Description>\n<AStr ws=\"en\"><Run ws=\"en\">Syllabic nuclei</Run></AStr>\n</Description>\n<Name>\n<AUni ws=\"en\">Vowels</AUni>\n</Name>",
+        )
+        .replace(
+            "<Name>\n<AUni ws=\"en\">Voicing</AUni>\n</Name>",
+            "<Description>\n<AStr ws=\"en\"><Run ws=\"en\">Post-vocalic voicing</Run></AStr>\n</Description>\n<Name>\n<AUni ws=\"en\">Voicing</AUni>\n</Name>",
+        );
+    std::fs::write(dir.join("described.fwdata"), described_xml).unwrap();
+
+    assert_eq!(
+        digest_of(dir, "described.fwdata"),
+        digest_of(dir, &baseline)
+    );
+
+    let full_out = run(dir, &["import", "described.fwdata", "--out", "full.json"]);
+    assert!(full_out.status.success(), "{}", stderr(&full_out));
+    let full_raw = std::fs::read_to_string(dir.join("full.json")).unwrap();
+    let full_json: Value = serde_json::from_str(&full_raw).unwrap();
+    assert!(full_json.get("conversionProvenance").is_some());
+    assert_eq!(
+        full_json["phonology"]["descriptions"]["00000000-0000-0000-0000-000000000012"],
+        "Voiceless alveolar stop"
+    );
+    assert_eq!(
+        full_json["phonology"]["descriptions"]["00000000-0000-0000-0000-000000000016"],
+        "Syllabic nuclei"
+    );
+    assert_eq!(
+        full_json["phonology"]["descriptions"]["00000000-0000-0000-0000-000000000018"],
+        "Post-vocalic voicing"
+    );
+
+    let lean_out = run(
+        dir,
+        &[
+            "import",
+            "described.fwdata",
+            "--no-provenance",
+            "--out",
+            "lean.json",
+        ],
+    );
+    assert!(lean_out.status.success(), "{}", stderr(&lean_out));
+    let lean_raw = std::fs::read_to_string(dir.join("lean.json")).unwrap();
+    let lean_json: Value = serde_json::from_str(&lean_raw).unwrap();
+    assert!(lean_json.get("conversionProvenance").is_none());
+    assert_eq!(
+        lean_json["phonology"]["descriptions"],
+        full_json["phonology"]["descriptions"]
+    );
+    assert!(lean_raw.len() < full_raw.len());
+    let reparsed = Snapshot::from_json(&lean_raw).expect("reduced snapshot parses");
+    assert_eq!(
+        reparsed.grammar_digest(),
+        Snapshot::from_json(&full_raw).unwrap().grammar_digest()
+    );
+
+    let conflict = run(
+        dir,
+        &["import", "described.fwdata", "--digest", "--no-provenance"],
+    );
+    assert_eq!(conflict.status.code(), Some(2), "{}", stderr(&conflict));
+}

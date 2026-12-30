@@ -5,6 +5,8 @@
 //! tokenizer 2260-2457, rewrite rules 2003-2101, metathesis 2103-2161, feature structures
 //! 2500-2530.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::common::{Guid, WsForm};
@@ -35,6 +37,9 @@ pub struct Phonology {
     /// ← `PhonologicalDataOA.FeatConstraints` (referenced by natural-class contexts inside rule
     /// patterns to express SPE-style alpha-variable agreement/disagreement).
     pub feature_constraints: Vec<FeatureConstraint>,
+    /// Optional display-only descriptions (`PhPhoneme.Description`, `PhNaturalClass.Description`, `PhSegmentRule.Description`), keyed by object GUID. Excluded from `Snapshot::grammar_hash` and `Snapshot::grammar_digest`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub descriptions: BTreeMap<Guid, String>,
 }
 
 /// A single phoneme. ← `PhPhoneme`.
