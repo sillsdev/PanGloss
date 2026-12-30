@@ -1054,3 +1054,167 @@ fn confusable_lowering_raw_edit1_updates_edit2_parent_cost() {
         assert_eq!(hit.cost_units, want_cost);
     }
 }
+
+#[test]
+fn keyboard_costed_query_settled_in_edit1_skips_ball_screen2_and_edit2() {
+    let session = session();
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let alphabet = super::alphabet_of(&session);
+    // Adjacent key cost 0.25 vs distant 1.0 violates triangle inequality (2 * 0.25 = 0.5 < 1.0).
+    let kb_non_metric = costing_of(serde_json::json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "kb-025", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 0.8},
+        "sub": {"m": {"b": 0.25}, "e": {"o": 0.25}, "f": {"v": 0.25}}
+    }));
+
+    // Single edit-1 hit `vem` with default `edit2_offset = 101.0`: settled, must skip `ball_screen(2)`.
+    super::costed::EDIT2_ENTRIES.with(|c| c.set(0));
+    let mut single = search(&session, &bounds, 10);
+    let seen_veb = std::collections::HashSet::from(["veb".to_string()]);
+    single.run_costed(
+        ("veb", &alphabet, &seen_veb),
+        (&kb_non_metric, 2),
+        &mut |_| false,
+    );
+    assert_eq!(
+        single
+            .found
+            .iter()
+            .map(|s| s.word.as_str())
+            .collect::<Vec<_>>(),
+        ["vem"]
+    );
+    assert_eq!(
+        super::costed::EDIT2_ENTRIES.with(|c| c.get()),
+        0,
+        "settled single edit-1 hit must skip ball_screen(2) and edit-2"
+    );
+
+    // Two edit-1 hits `vem` and `fom`, both costing 0.25 <= two_cheapest (0.5): cannot swap, must skip `ball_screen(2)`.
+    super::costed::EDIT2_ENTRIES.with(|c| c.set(0));
+    let mut cheap_pair = search(&session, &bounds, 10);
+    let seen_vom = std::collections::HashSet::from(["vom".to_string()]);
+    cheap_pair.run_costed(
+        ("vom", &alphabet, &seen_vom),
+        (&kb_non_metric, 2),
+        &mut |_| false,
+    );
+    assert_eq!(
+        cheap_pair
+            .found
+            .iter()
+            .map(|s| s.word.as_str())
+            .collect::<Vec<_>>(),
+        ["fom", "vem"]
+    );
+    assert_eq!(
+        super::costed::EDIT2_ENTRIES.with(|c| c.get()),
+        0,
+        "edit-1 hits all at or below two_cheapest must skip ball_screen(2) and edit-2"
+    );
+
+    // Real en-US keyboard table (adjacent 0.5, indel 0.6, trans 0.8, default 1.0) obeys triangle inequality.
+    let en_us_wire: CostTableWire = serde_json::from_value(
+        serde_json::to_value(pg_keyboard::build_cost_table(
+            &pg_keyboard::layout("en-US")
+                .or_else(|| pg_keyboard::layout(pg_keyboard::default_layout_id()))
+                .expect("layout"),
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let en_us = Costing {
+        table: en_us_wire.compiled().unwrap(),
+        max_cost: None,
+        pool_cap: candidates::MAX_COSTED_CANDIDATES,
+    };
+    super::costed::EDIT2_ENTRIES.with(|c| c.set(0));
+    let mut metric_pair = search(&session, &bounds, 10);
+    metric_pair.run_costed(("vom", &alphabet, &seen_vom), (&en_us, 2), &mut |_| false);
+    assert_eq!(metric_pair.found.len(), 2);
+    assert_eq!(
+        super::costed::EDIT2_ENTRIES.with(|c| c.get()),
+        0,
+        "triangle-inequality keyboard table must skip ball_screen(2) and edit-2"
+    );
+}
+
+#[test]
+fn non_metric_table_still_settles_when_rank_can_swap_or_edit2_competes() {
+    let session = session();
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let alphabet = super::alphabet_of(&session);
+
+    // Two edit-1 hits for `vom`: `vem` (0.7) and `fom` (1.0); a 2-edit path `vom -> om -> fom` costs 0.1 and must swap ahead of `vem` even under default `edit2_offset = 101.0`.
+    let swap_table = costing_of(serde_json::json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "swap", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0},
+        "sub": {"e": {"o": 0.7}},
+        "ins": {"v": 0.05},
+        "del": {"f": 0.05}
+    }));
+    super::costed::EDIT2_ENTRIES.with(|c| c.set(0));
+    let mut swapped = search(&session, &bounds, 2);
+    let seen_vom = std::collections::HashSet::from(["vom".to_string()]);
+    swapped.run_costed(("vom", &alphabet, &seen_vom), (&swap_table, 2), &mut |_| {
+        false
+    });
+    assert_eq!(super::costed::EDIT2_ENTRIES.with(|c| c.get()), 1);
+    assert_eq!(
+        swapped
+            .found
+            .iter()
+            .map(|s| (s.word.as_str(), s.edits, s.cost_units))
+            .collect::<Vec<_>>(),
+        [("fom", 1, 100_000), ("vem", 1, 700_000)]
+    );
+
+    // With `edit2_offset = 0.0`, a cheap 2-edit path (`veb -> keb -> kib` at 0.5) must still run edit-2 and outrank the expensive edit-1 substitution (`vem` at 1.0).
+    let open_weights = std::sync::Arc::new(
+        crate::suggest_weights::SuggestWeights::from_text(
+            &include_str!("../../weights/default.toml")
+                .replace("edit2_offset = 101.0", "edit2_offset = 0.0"),
+        )
+        .unwrap(),
+    );
+    let open_scorer = crate::ranking::WeightedLinearScorer::new(open_weights);
+    let compete_table = costing_of(serde_json::json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "compete", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0},
+        "sub": {"k": {"v": 0.25}, "i": {"e": 0.25}}
+    }));
+    let open_signals = crate::ranking::SignalStore::empty()
+        .with_min_edit_units(compete_table.table.cheapest_edit());
+    let mut competing = search(&session, &bounds, 5);
+    competing.scorer = &open_scorer;
+    competing.signals = &open_signals;
+    competing.policy = crate::ranking::CandidateScorer::suggest_policy(&open_scorer, &open_signals);
+    super::costed::EDIT2_ENTRIES.with(|c| c.set(0));
+    let seen_veb = std::collections::HashSet::from(["veb".to_string()]);
+    competing.run_costed(
+        ("veb", &alphabet, &seen_veb),
+        (&compete_table, 2),
+        &mut |_| false,
+    );
+    competing.scorer.sort_suggest(&mut competing.found);
+    assert_eq!(super::costed::EDIT2_ENTRIES.with(|c| c.get()), 1);
+    assert_eq!(competing.found[0].word, "kib", "{:?}", competing.found);
+    assert_eq!(competing.found[0].edits, 2);
+    assert_eq!(competing.found[0].cost_units, 500_000);
+    assert!(
+        competing
+            .found
+            .iter()
+            .position(|s| s.word == "kib")
+            .unwrap()
+            < competing
+                .found
+                .iter()
+                .position(|s| s.word == "vem")
+                .unwrap(),
+        "{:?}",
+        competing.found
+    );
+}

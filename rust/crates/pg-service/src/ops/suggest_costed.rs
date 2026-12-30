@@ -13,6 +13,11 @@ use crate::ranking::{CandidateOrigin, SuggestFeatures};
 use crate::screen::BallFilter;
 use crate::StopReason;
 
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static EDIT2_ENTRIES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// Exact 2-edit distances and edit-1 lowerings computed directly over `BallFilter::words`.
 struct BallEdit2 {
     lowered: HashMap<String, u64>,
@@ -319,8 +324,10 @@ impl Search<'_> {
         let will_structured_d2 = self.requested_max_edits >= 2
             && max_edits < 2
             && costing.max_cost.is_none_or(|m| two_cheapest <= m);
-        // A two-edit path can lower an edit-1 word's cost only when an edit-1 candidate costs more than twice the cheapest edit.
-        let may_lower_edit1 = can_edit2 && edit1.max_one_cost > two_cheapest;
+        // Only non-triangle-inequality tables (or confusables) can lower an edit-1 cost via a 2-edit path.
+        let may_lower_edit1 = can_edit2
+            && !costing.table.obeys_triangle_inequality()
+            && edit1.max_one_cost > two_cheapest;
         self.settle = may_lower_edit1.then_some(two_cheapest);
         self.stage_now = 1;
         let went_on = self.run_tier(
@@ -346,12 +353,26 @@ impl Search<'_> {
             }
             return None;
         }
+        let has_over_budget_edit1 = costing.max_cost.is_some_and(|m| edit1.max_one_cost > m);
+        let edit1_found = self.found.iter().filter(|s| s.edits == 1).count();
+        let max_found_raw = if may_lower_edit1 {
+            self.max_edit1_raw(|w| edit1.one.get(w).copied())
+        } else {
+            None
+        };
+        let may_reorder = may_lower_edit1
+            && max_found_raw.is_some_and(|r| r > two_cheapest)
+            && (edit1_found > 1
+                || (self.found.len() > edit1_found && !self.policy.stages_strictly_ordered));
+        let needs_edit1_settle = may_lower_edit1 && (has_over_budget_edit1 || may_reorder);
         // Skip ball screen and edit-2 generation entirely when edit-1 already settled the answer.
-        if !may_lower_edit1
+        if !needs_edit1_settle
             && (self.done_before(2, true) || self.tier_confidence_stops_before_edit2())
         {
             return None;
         }
+        #[cfg(test)]
+        EDIT2_ENTRIES.with(|c| c.set(c.get() + 1));
 
         self.ball_screen(word, alphabet, 2, self.edit_ball_limit());
         if self.stop.is_some() {
@@ -389,12 +410,18 @@ impl Search<'_> {
         );
 
         // Expand only the parents cheap enough to undercut an accepted edit-1 word or bring an over-`maxCost` edit-1 word into budget.
-        let max_found_raw = self.max_edit1_raw(|w| tier2.one_cost(w));
-        let settle_bound = match (max_found_raw, costing.max_cost) {
-            (Some(r), Some(m)) if tier2.has_unverified_one() => Some(r.max(m.saturating_add(1))),
-            (None, Some(m)) if tier2.has_unverified_one() => Some(m.saturating_add(1)),
-            (Some(r), _) if r > two_cheapest => Some(r),
-            _ => None,
+        let settle_bound = if may_lower_edit1 {
+            let max_found_raw = self.max_edit1_raw(|w| tier2.one_cost(w));
+            match (max_found_raw, costing.max_cost) {
+                (Some(r), Some(m)) if tier2.has_unverified_one() => {
+                    Some(r.max(m.saturating_add(1)))
+                }
+                (None, Some(m)) if tier2.has_unverified_one() => Some(m.saturating_add(1)),
+                (Some(r), _) if r > two_cheapest => Some(r),
+                _ => None,
+            }
+        } else {
+            None
         };
         if let Some(bound) = settle_bound {
             tier2.settle_below(bound);
