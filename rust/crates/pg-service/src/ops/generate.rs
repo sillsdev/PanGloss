@@ -152,8 +152,10 @@ impl ServiceOp for GenerateRequest {
 pub fn describe() -> Value {
     json!({
         "version": OP_VERSION,
+        "readOnly": true,
         "trace": true,
         "requestSchema": REQUEST_SCHEMA_VERSION,
+        "request": GenerateRequest::REQUEST_FIELDS,
         "requestFields": {
             "request": "the generate --request v1 object; a root or stem morpheme may carry formGuid to run only the seeds that use that form (an affix may not); morphemes[] items may carry ruleId matching constrain nextMorphemes[].ruleId to disambiguate multi-rule MSAs (cross-checked against entryGuid/msaGuid/msaClass when also sent; unknown ruleId is bad_request reason unknown_rule, disagreement is bad_request reason rule_identity_mismatch); morphemes[] expects outer-to-inner order (reversed constrain firing order)",
             "attestedWords": "array of strings; each surface then carries attested, true when its NFD form is in the list",
@@ -174,6 +176,7 @@ pub fn describe() -> Value {
             "maxTraceSteps": {"default": DEFAULT_MAX_TRACE_STEPS, "max": MAX_MAX_TRACE_STEPS},
         },
         "stopReasons": STOP_REASONS,
+        "errors": ERROR_CODES,
         "errorCodes": ERROR_CODES,
         "analysisResultFields": ["revision", "analysis", "words", "complete", "stopReason", "completion"],
         "resultFields": ["complete", "stopReason", "workUnits", "seedChoices", "traceSteps", "limits", "seeds"],

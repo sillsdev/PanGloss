@@ -138,6 +138,7 @@ const ALLOMORPH_FIELDS: [&str; 4] = ["allomorphId", "form", "segments", "formPar
 pub fn describe() -> Value {
     json!({
         "version": VERSION,
+        "readOnly": true,
         "limits": {
             "rootsPerEnvironmentMax": ROOTS_PER_ENVIRONMENT_MAX,
             "defaultRootsPerEnvironment": DEFAULT_ROOTS_PER_ENVIRONMENT,

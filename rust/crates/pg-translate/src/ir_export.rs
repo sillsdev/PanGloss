@@ -14,14 +14,6 @@ use crate::readings::{sem_source_str, NotSaid, Rank, Source, Way};
 use crate::sorted::insert_new;
 use crate::{Kind, Piece};
 
-#[cfg(feature = "schema")]
-fn sem_ops_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    schemars::json_schema!({
-        "type": "array",
-        "items": {"type": "object"}
-    })
-}
-
 /// Native/CLI-only IR record for one piece of a reading (0 bytes in `pg-wasm`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -32,7 +24,6 @@ pub struct IrPiece {
     pub entry: String,
     pub msa: String,
     pub kind: &'static str,
-    #[cfg_attr(feature = "schema", schemars(schema_with = "sem_ops_schema"))]
     pub sem_ops: Vec<SemOp>,
     pub source: &'static str,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

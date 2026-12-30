@@ -12,6 +12,7 @@ pub const IR_SCHEMA_VERSION: u16 = 1;
 /// Participant role for person, number, gender, and clusivity operations.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SemRole {
     Unspecified = 0,
@@ -25,6 +26,7 @@ pub enum SemRole {
 /// Grammatical person.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SemPerson {
     First = 1,
@@ -38,6 +40,7 @@ pub enum SemPerson {
 /// Grammatical number.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SemNumber {
     Singular = 1,
@@ -50,6 +53,7 @@ pub enum SemNumber {
 /// Grammatical gender or animacy.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SemGender {
     Masculine = 1,
@@ -63,6 +67,7 @@ pub enum SemGender {
 /// First-person clusivity.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SemClusivity {
     Inclusive = 1,
@@ -72,6 +77,7 @@ pub enum SemClusivity {
 /// Grammatical tense.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SemTense {
     Past = 1,
@@ -96,6 +102,7 @@ pub enum SemTense {
 /// Grammatical aspect.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SemAspect {
     Perfect = 1,
@@ -119,6 +126,7 @@ pub enum SemAspect {
 /// Mood, modality, and evidentiality.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SemMood {
     Indicative = 1,
@@ -158,6 +166,7 @@ pub enum SemMood {
 /// Voice or Austronesian-style symmetrical focus/pivot.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SemVoiceFocus {
     Actor = 1,
@@ -179,6 +188,7 @@ pub enum SemVoiceFocus {
 /// Definiteness / specificity.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SemDefiniteness {
     Definite = 1,
@@ -190,6 +200,7 @@ pub enum SemDefiniteness {
 /// Nominal case.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SemCase {
     Nominative = 1,
@@ -221,6 +232,7 @@ pub enum SemCase {
 /// Adjectival / adverbial comparison degree.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SemDegree {
     Positive = 1,
@@ -231,6 +243,7 @@ pub enum SemDegree {
 /// Inter-clausal linking / subordination / switch-reference.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SemClauseLink {
     Rel = 1,
@@ -247,6 +260,7 @@ pub enum SemClauseLink {
 /// Derivational and category-changing operations.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SemDerivOp {
     Caus = 1,
@@ -281,6 +295,7 @@ pub enum SemDerivOp {
 /// Agreement / class markers absorbed transparently when English does not mark them.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SemConcord {
     NounClass = 1,
@@ -295,6 +310,7 @@ pub enum SemConcord {
 /// One typed semantic operation with a stable append-only numeric discriminant.
 #[repr(u16)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum SemOp {
     Person { role: SemRole, value: SemPerson } = 1,
@@ -351,6 +367,7 @@ impl SemOp {
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SemOpSource {
     /// FieldWorks `CatalogSourceId` and/or `FsFeatStruc` features.
@@ -368,6 +385,7 @@ pub enum SemOpSource {
 
 /// Structured warning code emitted during compile-time `SemOp` resolution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SemWarningCode {
     UnmappedTag,
@@ -381,6 +399,7 @@ pub enum SemWarningCode {
 
 /// Non-fatal compile-time diagnostic for semantic resolution.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SemCompileWarning {
     pub code: SemWarningCode,
@@ -396,6 +415,7 @@ pub struct SemCompileWarning {
 /// Most affixes carry one alternative (`alternatives.len() == 1`). Syncretic or ambiguous labels
 /// carry multiple alternatives and set `ambiguous = true`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CompiledMsaSemantics {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

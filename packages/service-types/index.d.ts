@@ -1884,6 +1884,22 @@ export type ArgSlot =
       value: MeaningNode;
     };
 /**
+ * First-person clusivity.
+ */
+export type SemClusivity = "inclusive" | "exclusive";
+/**
+ * Grammatical gender or animacy.
+ */
+export type SemGender = "masculine" | "feminine" | "neuter" | "animate" | "inanimate" | "human";
+/**
+ * Grammatical number.
+ */
+export type SemNumber = "singular" | "plural" | "dual" | "trial" | "paucal";
+/**
+ * Grammatical person.
+ */
+export type SemPerson = "first" | "second" | "third" | "third-prox" | "third-obv" | "impersonal";
+/**
  * Syntactic pivot / symmetrical voice selection.
  */
 export type Pivot =
@@ -1970,10 +1986,83 @@ export type DerivationOp =
  */
 export type PosCat = "verb" | "noun" | "proper-noun" | "adjective" | "adverb" | "numeral" | "other";
 /**
+ * Grammatical aspect.
+ */
+export type SemAspect =
+  | "perfect"
+  | "progressive"
+  | "habitual"
+  | "perfective"
+  | "imperfective"
+  | "aorist"
+  | "durative"
+  | "punctual"
+  | "stative"
+  | "resultative"
+  | "iterative"
+  | "frequentative"
+  | "inchoative"
+  | "cessative"
+  | "distributive"
+  | "continuous";
+/**
  * Core mood (distinct from outer `ModalOp` / `EvidOp` wrappers).
  */
 export type CoreMood =
   "indicative" | "imperative" | "subjunctive" | "conditional" | "optative" | "jussive" | "irrealis" | "infinitive";
+/**
+ * Grammatical tense.
+ */
+export type SemTense =
+  | "past"
+  | "present"
+  | "future"
+  | "non-past"
+  | "non-future"
+  | "remote-past"
+  | "recent-past"
+  | "hodiernal-past"
+  | "immediate-past"
+  | "near-future"
+  | "remote-future"
+  | "future-perfect"
+  | "past-perfect"
+  | "relative-past"
+  | "relative-present"
+  | "relative-future"
+  | "preterite";
+/**
+ * Nominal case.
+ */
+export type SemCase =
+  | "nominative"
+  | "accusative"
+  | "ergative"
+  | "absolutive"
+  | "genitive"
+  | "dative"
+  | "locative"
+  | "ablative"
+  | "allative"
+  | "instrumental"
+  | "comitative"
+  | "illative"
+  | "essive"
+  | "vocative"
+  | "benefactive"
+  | "partitive"
+  | "inessive"
+  | "elative"
+  | "translative"
+  | "equative"
+  | "abessive"
+  | "oblique"
+  | "attributive"
+  | "possessive";
+/**
+ * Definiteness / specificity.
+ */
+export type SemDefiniteness = "definite" | "indefinite" | "specific" | "non-specific";
 /**
  * Head of a `NominalNode`.
  */
@@ -1988,6 +2077,10 @@ export type NomHead =
       op: DerivationOp;
       piece: number;
     };
+/**
+ * Adjectival / adverbial comparison degree.
+ */
+export type SemDegree = "positive" | "comparative" | "superlative";
 /**
  * Head of a `ModifierNode` (adjectives, adverbs, participles, ordinals).
  */
@@ -2016,7 +2109,7 @@ export type WrapOp =
       wrap: "evidential";
     }
   | {
-      link: string;
+      link: SemClauseLink;
       wrap: "clause-link";
     }
   | {
@@ -2068,8 +2161,189 @@ export type EvidOp =
   | "auditory"
   | "sensory"
   | "mirative";
+/**
+ * Inter-clausal linking / subordination / switch-reference.
+ */
+export type SemClauseLink = "rel" | "conv" | "ss" | "ds" | "seq" | "sim" | "cond" | "purp" | "ger";
 export type DiscourseOp = "emphatic" | "even" | "only" | "contrast";
 export type DirOp = "ventive" | "itive" | "upward" | "downward";
+/**
+ * One typed semantic operation with a stable append-only numeric discriminant.
+ */
+export type SemOp =
+  | {
+      op: "person";
+      role: SemRole;
+      value: SemPerson;
+    }
+  | {
+      op: "number";
+      role: SemRole;
+      value: SemNumber;
+    }
+  | {
+      op: "loose-number";
+      value: SemNumber;
+    }
+  | {
+      op: "gender";
+      role: SemRole;
+      value: SemGender;
+    }
+  | {
+      op: "clusivity";
+      role: SemRole;
+      value: SemClusivity;
+    }
+  | {
+      op: "loose-clusivity";
+      value: SemClusivity;
+    }
+  | {
+      op: "tense";
+      value: SemTense;
+    }
+  | {
+      op: "aspect";
+      value: SemAspect;
+    }
+  | {
+      op: "mood";
+      value: SemMood;
+    }
+  | {
+      op: "negation";
+    }
+  | {
+      op: "affirmative";
+    }
+  | {
+      op: "voice";
+      value: SemVoiceFocus;
+    }
+  | {
+      op: "definiteness";
+      value: SemDefiniteness;
+    }
+  | {
+      op: "case";
+      value: SemCase;
+    }
+  | {
+      op: "degree";
+      value: SemDegree;
+    }
+  | {
+      op: "clause-link";
+      value: SemClauseLink;
+    }
+  | {
+      op: "deriv";
+      value: SemDerivOp;
+    }
+  | {
+      kind: SemConcord;
+      op: "concord";
+    }
+  | {
+      op: "question";
+    }
+  | {
+      op: "inverse";
+    };
+/**
+ * Participant role for person, number, gender, and clusivity operations.
+ */
+export type SemRole = "unspecified" | "who" | "whom" | "owner" | "erg" | "abs";
+/**
+ * Mood, modality, and evidentiality.
+ */
+export type SemMood =
+  | "indicative"
+  | "declarative"
+  | "imperative"
+  | "subjunctive"
+  | "conditional"
+  | "optative"
+  | "jussive"
+  | "interrogative"
+  | "realis"
+  | "irrealis"
+  | "ability"
+  | "potential"
+  | "possibility"
+  | "obligation"
+  | "necessity"
+  | "permission"
+  | "prohibitive"
+  | "volitive"
+  | "dubitative"
+  | "speculative"
+  | "evidential"
+  | "quotative"
+  | "reportative"
+  | "inferential"
+  | "deductive"
+  | "assumptive"
+  | "visual"
+  | "non-visual"
+  | "auditory"
+  | "sensory"
+  | "mirative"
+  | "connegative";
+/**
+ * Voice or Austronesian-style symmetrical focus/pivot.
+ */
+export type SemVoiceFocus =
+  | "actor"
+  | "patient"
+  | "passive"
+  | "impersonal-passive"
+  | "reflexive"
+  | "reciprocal"
+  | "antipassive"
+  | "middle"
+  | "locative"
+  | "instrumental"
+  | "benefactive"
+  | "goal"
+  | "stative"
+  | "circumstantial";
+/**
+ * Derivational and category-changing operations.
+ */
+export type SemDerivOp =
+  | "caus"
+  | "appl"
+  | "pass"
+  | "refl"
+  | "recp"
+  | "nmlz"
+  | "agent-nmlz"
+  | "action-nmlz"
+  | "vblz"
+  | "cop"
+  | "inf"
+  | "ptcp"
+  | "prs-ptcp"
+  | "pst-ptcp"
+  | "redup"
+  | "pluractional"
+  | "dim"
+  | "aug"
+  | "ord"
+  | "priv"
+  | "assoc"
+  | "deic"
+  | "hon"
+  | "instrument-nmlz"
+  | "place-nmlz"
+  | "adjz"
+  | "advz";
+/**
+ * Agreement / class markers absorbed transparently when English does not mark them.
+ */
+export type SemConcord = "noun-class" | "case" | "number" | "gender" | "animacy" | "definiteness" | "person";
 /**
  * Three-tier realization classification.
  */
@@ -3383,11 +3657,11 @@ export interface ConcordNote {
  */
 export interface ClauseNode {
   args: Arguments;
-  looseClusivity?: string | null;
+  looseClusivity?: SemClusivity | null;
   /**
    * Number attached without a role letter (merged into `actor` when present, else imperative/loose).
    */
-  looseNumber?: string | null;
+  looseNumber?: SemNumber | null;
   pivot: Pivot;
   pred: Predicate;
   tam: TamPol;
@@ -3416,10 +3690,10 @@ export interface Arguments {
  * Grammatical person/number/gender/clusivity bundle on an `ArgSlot`.
  */
 export interface PersonSpec {
-  clusivity?: string | null;
-  gender?: string | null;
-  number?: string | null;
-  person: string | null;
+  clusivity?: SemClusivity | null;
+  gender?: SemGender | null;
+  number?: SemNumber | null;
+  person?: SemPerson | null;
 }
 /**
  * Gloss-independent lexical identity of a head morpheme or matched complex form.
@@ -3442,11 +3716,11 @@ export interface LexHead {
  * Clause-level aspect/tense/core-mood/polarity/question (Bybee middle layers).
  */
 export interface TamPol {
-  aspects?: string[];
+  aspects?: SemAspect[];
   mood?: CoreMood | null;
   negated?: boolean;
   question?: boolean;
-  tense?: string | null;
+  tense?: SemTense | null;
 }
 /**
  * Nominal node (nouns, proper names, nominalizations, and relativized nominals).
@@ -3455,11 +3729,11 @@ export interface NominalNode {
   /**
    * Stacked cases in inner-to-outer order (e.g. `[Locative, Ablative]`).
    */
-  cases?: string[];
-  definiteness?: string | null;
+  cases?: SemCase[];
+  definiteness?: SemDefiniteness | null;
   head: NomHead;
-  looseClusivity?: string | null;
-  number?: string | null;
+  looseClusivity?: SemClusivity | null;
+  number?: SemNumber | null;
   /**
    * Possessor (`ArgSlot` allows future whole-sentence NP possessors like "the king's house").
    */
@@ -3474,7 +3748,7 @@ export interface ModifierNode {
    * True when the modifier functions adverbially (`V->Adv`, `Adj->Adv`, converbs).
    */
   adverbial?: boolean;
-  degree?: string | null;
+  degree?: SemDegree | null;
   head: ModHead;
 }
 /**
@@ -3486,7 +3760,7 @@ export interface TranslationIrPiece {
   kind: string;
   msa: string;
   piece: number;
-  semOps: {}[];
+  semOps: SemOp[];
   source: string;
 }
 /**

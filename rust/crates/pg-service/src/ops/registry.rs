@@ -285,31 +285,55 @@ mod tests {
                         "op `{}` describe().request disagrees with REQUEST_FIELDS",
                         entry.name
                     );
-                } else if let Some(obj) = desc.get("requestFields").and_then(Value::as_object) {
-                    let described = without(obj.keys().map(String::as_str), &ENVELOPE_BOUNDS);
-                    assert_eq!(
-                        described, declared,
-                        "op `{}` describe().requestFields disagrees with REQUEST_FIELDS",
-                        entry.name
-                    );
                 } else {
-                    panic!(
-                        "op `{}` describe() carries neither request nor requestFields",
+                    panic!("op `{}` describe() is missing `request` array", entry.name);
+                }
+                if let Some(obj) = desc.get("requestFields").and_then(Value::as_object) {
+                    let described = without(obj.keys().map(String::as_str), &ENVELOPE_BOUNDS);
+                    for field in &described {
+                        assert!(
+                            declared.contains(field),
+                            "op `{}` describe().requestFields names unknown field `{field}`",
+                            entry.name
+                        );
+                    }
+                }
+                // `parse` still carries its legacy describe shape outside this registry cleanup.
+                if entry.name != "parse" {
+                    assert!(
+                        desc.get("version").and_then(Value::as_u64).is_some(),
+                        "op `{}` describe() is missing integer `version`",
                         entry.name
                     );
-                }
-                if let Some(errs) = desc
-                    .get("errors")
-                    .or_else(|| desc.get("errorCodes"))
-                    .and_then(Value::as_array)
-                {
+                    assert!(
+                        desc.get("readOnly").and_then(Value::as_bool).is_some(),
+                        "op `{}` describe() is missing boolean `readOnly`",
+                        entry.name
+                    );
+                    let errs = desc
+                        .get("errors")
+                        .and_then(Value::as_array)
+                        .unwrap_or_else(|| {
+                            panic!("op `{}` describe() is missing `errors` array", entry.name)
+                        });
                     let described_errs: Vec<&str> = errs
                         .iter()
                         .map(|v| v.as_str().expect("error code string"))
                         .collect();
                     assert_eq!(
                         described_errs, entry.error_codes,
-                        "op `{}` describe() error codes disagree with ERROR_CODES",
+                        "op `{}` describe().errors disagrees with ERROR_CODES",
+                        entry.name
+                    );
+                }
+                if let Some(errs) = desc.get("errorCodes").and_then(Value::as_array) {
+                    let described_errs: Vec<&str> = errs
+                        .iter()
+                        .map(|v| v.as_str().expect("error code string"))
+                        .collect();
+                    assert_eq!(
+                        described_errs, entry.error_codes,
+                        "op `{}` describe().errorCodes disagrees with ERROR_CODES",
                         entry.name
                     );
                 }

@@ -2052,17 +2052,25 @@
           "$ref": "#/definitions/Arguments"
         },
         "looseClusivity": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SemClusivity"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "looseNumber": {
-          "description": "Number attached without a role letter (merged into `actor` when present, else imperative/loose).",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SemNumber"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Number attached without a role letter (merged into `actor` when present, else imperative/loose)."
         },
         "pivot": {
           "$ref": "#/definitions/Pivot"
@@ -5565,9 +5573,13 @@
           "type": "boolean"
         },
         "degree": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SemDegree"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "head": {
@@ -5954,29 +5966,41 @@
         "cases": {
           "description": "Stacked cases in inner-to-outer order (e.g. `[Locative, Ablative]`).",
           "items": {
-            "type": "string"
+            "$ref": "#/definitions/SemCase"
           },
           "type": "array"
         },
         "definiteness": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SemDefiniteness"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "head": {
           "$ref": "#/definitions/NomHead"
         },
         "looseClusivity": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SemClusivity"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "number": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SemNumber"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "owner": {
@@ -6800,33 +6824,46 @@
       "description": "Grammatical person/number/gender/clusivity bundle on an `ArgSlot`.",
       "properties": {
         "clusivity": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SemClusivity"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "gender": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SemGender"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "number": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SemNumber"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "person": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SemPerson"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
-      "required": [
-        "person"
-      ],
       "type": "object"
     },
     "Pivot": {
@@ -12087,6 +12124,599 @@
       ],
       "type": "object"
     },
+    "SemAspect": {
+      "description": "Grammatical aspect.",
+      "enum": [
+        "perfect",
+        "progressive",
+        "habitual",
+        "perfective",
+        "imperfective",
+        "aorist",
+        "durative",
+        "punctual",
+        "stative",
+        "resultative",
+        "iterative",
+        "frequentative",
+        "inchoative",
+        "cessative",
+        "distributive",
+        "continuous"
+      ],
+      "type": "string"
+    },
+    "SemCase": {
+      "description": "Nominal case.",
+      "enum": [
+        "nominative",
+        "accusative",
+        "ergative",
+        "absolutive",
+        "genitive",
+        "dative",
+        "locative",
+        "ablative",
+        "allative",
+        "instrumental",
+        "comitative",
+        "illative",
+        "essive",
+        "vocative",
+        "benefactive",
+        "partitive",
+        "inessive",
+        "elative",
+        "translative",
+        "equative",
+        "abessive",
+        "oblique",
+        "attributive",
+        "possessive"
+      ],
+      "type": "string"
+    },
+    "SemClauseLink": {
+      "description": "Inter-clausal linking / subordination / switch-reference.",
+      "enum": [
+        "rel",
+        "conv",
+        "ss",
+        "ds",
+        "seq",
+        "sim",
+        "cond",
+        "purp",
+        "ger"
+      ],
+      "type": "string"
+    },
+    "SemClusivity": {
+      "description": "First-person clusivity.",
+      "enum": [
+        "inclusive",
+        "exclusive"
+      ],
+      "type": "string"
+    },
+    "SemConcord": {
+      "description": "Agreement / class markers absorbed transparently when English does not mark them.",
+      "enum": [
+        "noun-class",
+        "case",
+        "number",
+        "gender",
+        "animacy",
+        "definiteness",
+        "person"
+      ],
+      "type": "string"
+    },
+    "SemDefiniteness": {
+      "description": "Definiteness / specificity.",
+      "enum": [
+        "definite",
+        "indefinite",
+        "specific",
+        "non-specific"
+      ],
+      "type": "string"
+    },
+    "SemDegree": {
+      "description": "Adjectival / adverbial comparison degree.",
+      "enum": [
+        "positive",
+        "comparative",
+        "superlative"
+      ],
+      "type": "string"
+    },
+    "SemDerivOp": {
+      "description": "Derivational and category-changing operations.",
+      "enum": [
+        "caus",
+        "appl",
+        "pass",
+        "refl",
+        "recp",
+        "nmlz",
+        "agent-nmlz",
+        "action-nmlz",
+        "vblz",
+        "cop",
+        "inf",
+        "ptcp",
+        "prs-ptcp",
+        "pst-ptcp",
+        "redup",
+        "pluractional",
+        "dim",
+        "aug",
+        "ord",
+        "priv",
+        "assoc",
+        "deic",
+        "hon",
+        "instrument-nmlz",
+        "place-nmlz",
+        "adjz",
+        "advz"
+      ],
+      "type": "string"
+    },
+    "SemGender": {
+      "description": "Grammatical gender or animacy.",
+      "enum": [
+        "masculine",
+        "feminine",
+        "neuter",
+        "animate",
+        "inanimate",
+        "human"
+      ],
+      "type": "string"
+    },
+    "SemMood": {
+      "description": "Mood, modality, and evidentiality.",
+      "enum": [
+        "indicative",
+        "declarative",
+        "imperative",
+        "subjunctive",
+        "conditional",
+        "optative",
+        "jussive",
+        "interrogative",
+        "realis",
+        "irrealis",
+        "ability",
+        "potential",
+        "possibility",
+        "obligation",
+        "necessity",
+        "permission",
+        "prohibitive",
+        "volitive",
+        "dubitative",
+        "speculative",
+        "evidential",
+        "quotative",
+        "reportative",
+        "inferential",
+        "deductive",
+        "assumptive",
+        "visual",
+        "non-visual",
+        "auditory",
+        "sensory",
+        "mirative",
+        "connegative"
+      ],
+      "type": "string"
+    },
+    "SemNumber": {
+      "description": "Grammatical number.",
+      "enum": [
+        "singular",
+        "plural",
+        "dual",
+        "trial",
+        "paucal"
+      ],
+      "type": "string"
+    },
+    "SemOp": {
+      "description": "One typed semantic operation with a stable append-only numeric discriminant.",
+      "oneOf": [
+        {
+          "properties": {
+            "op": {
+              "const": "person",
+              "type": "string"
+            },
+            "role": {
+              "$ref": "#/definitions/SemRole"
+            },
+            "value": {
+              "$ref": "#/definitions/SemPerson"
+            }
+          },
+          "required": [
+            "op",
+            "role",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "number",
+              "type": "string"
+            },
+            "role": {
+              "$ref": "#/definitions/SemRole"
+            },
+            "value": {
+              "$ref": "#/definitions/SemNumber"
+            }
+          },
+          "required": [
+            "op",
+            "role",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "loose-number",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/SemNumber"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "gender",
+              "type": "string"
+            },
+            "role": {
+              "$ref": "#/definitions/SemRole"
+            },
+            "value": {
+              "$ref": "#/definitions/SemGender"
+            }
+          },
+          "required": [
+            "op",
+            "role",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "clusivity",
+              "type": "string"
+            },
+            "role": {
+              "$ref": "#/definitions/SemRole"
+            },
+            "value": {
+              "$ref": "#/definitions/SemClusivity"
+            }
+          },
+          "required": [
+            "op",
+            "role",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "loose-clusivity",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/SemClusivity"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "tense",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/SemTense"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "aspect",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/SemAspect"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "mood",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/SemMood"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "negation",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "affirmative",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "voice",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/SemVoiceFocus"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "definiteness",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/SemDefiniteness"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "case",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/SemCase"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "degree",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/SemDegree"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "clause-link",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/SemClauseLink"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "deriv",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/SemDerivOp"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "$ref": "#/definitions/SemConcord"
+            },
+            "op": {
+              "const": "concord",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "question",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "inverse",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SemPerson": {
+      "description": "Grammatical person.",
+      "enum": [
+        "first",
+        "second",
+        "third",
+        "third-prox",
+        "third-obv",
+        "impersonal"
+      ],
+      "type": "string"
+    },
+    "SemRole": {
+      "description": "Participant role for person, number, gender, and clusivity operations.",
+      "enum": [
+        "unspecified",
+        "who",
+        "whom",
+        "owner",
+        "erg",
+        "abs"
+      ],
+      "type": "string"
+    },
+    "SemTense": {
+      "description": "Grammatical tense.",
+      "enum": [
+        "past",
+        "present",
+        "future",
+        "non-past",
+        "non-future",
+        "remote-past",
+        "recent-past",
+        "hodiernal-past",
+        "immediate-past",
+        "near-future",
+        "remote-future",
+        "future-perfect",
+        "past-perfect",
+        "relative-past",
+        "relative-present",
+        "relative-future",
+        "preterite"
+      ],
+      "type": "string"
+    },
+    "SemVoiceFocus": {
+      "description": "Voice or Austronesian-style symmetrical focus/pivot.",
+      "enum": [
+        "actor",
+        "patient",
+        "passive",
+        "impersonal-passive",
+        "reflexive",
+        "reciprocal",
+        "antipassive",
+        "middle",
+        "locative",
+        "instrumental",
+        "benefactive",
+        "goal",
+        "stative",
+        "circumstantial"
+      ],
+      "type": "string"
+    },
     "SentenceResult": {
       "description": "Per-sentence language detection outcome emitted when `detectLanguages: true`.",
       "properties": {
@@ -13572,7 +14202,7 @@
       "properties": {
         "aspects": {
           "items": {
-            "type": "string"
+            "$ref": "#/definitions/SemAspect"
           },
           "type": "array"
         },
@@ -13593,9 +14223,13 @@
           "type": "boolean"
         },
         "tense": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SemTense"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -14499,7 +15133,7 @@
         },
         "semOps": {
           "items": {
-            "type": "object"
+            "$ref": "#/definitions/SemOp"
           },
           "type": "array"
         },
@@ -15416,7 +16050,7 @@
         {
           "properties": {
             "link": {
-              "type": "string"
+              "$ref": "#/definitions/SemClauseLink"
             },
             "wrap": {
               "const": "clause-link",

@@ -229,3 +229,47 @@ fn document_stats_limits_are_tunable_and_parity_matches_pg_service() {
     .unwrap();
     assert_eq!(ok, native_ok);
 }
+
+#[test]
+fn single_grammar_and_session_builders_return_structured_errors() {
+    let bad_xml = PanGlossGrammar::open_with_policy("<broken", pg_parse::EngineConfig::browser())
+        .err()
+        .expect("invalid XML must fail");
+    assert_eq!(bad_xml.code, "grammar_load_failed");
+    assert!(bad_xml.message.starts_with("load grammar: "));
+
+    let builder_bad_xml = crate::session::PanGlossSessionBuilder::new()
+        .grammar_xml("<broken", None)
+        .unwrap()
+        .open()
+        .err()
+        .expect("invalid XML in session builder must fail");
+    assert_eq!(builder_bad_xml.code, "grammar_load_failed");
+    assert!(builder_bad_xml.message.starts_with("load grammar: "));
+
+    assert_eq!(word_mem_cap_bytes(0).unwrap(), None);
+    assert_eq!(word_mem_cap_bytes(16).unwrap(), Some(16 * 1024 * 1024));
+    let overflow_mib = u32::MAX;
+    if usize::try_from(overflow_mib)
+        .ok()
+        .and_then(|value| value.checked_mul(1024 * 1024))
+        .is_none()
+    {
+        let err = PanGlossGrammar::open_with_word_mem_cap(TEST_XML, overflow_mib)
+            .err()
+            .expect("overflowing cap must fail");
+        assert_eq!(err.code, "bad_request");
+        assert!(err
+            .message
+            .contains("word memory cap exceeds address space"));
+
+        let session_err = crate::session::PanGlossSessionBuilder::new()
+            .grammar_xml(TEST_XML, None)
+            .unwrap()
+            .with_word_mem_cap_mib(overflow_mib)
+            .open()
+            .err()
+            .expect("overflowing session cap must fail");
+        assert_eq!(session_err.code, "bad_request");
+    }
+}
