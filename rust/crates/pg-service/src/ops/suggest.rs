@@ -51,9 +51,9 @@ pub(super) fn timeout_duration(timeout_ms: Option<u64>) -> Duration {
 const CHUNK: usize = 64;
 /// Most edits a search makes without the screen.
 const MAX_EDITS_WITHOUT_SCREEN: u64 = 1;
-/// Accepted edit-2 candidates required before a dynamic-signal edit-2 search may stop early once `max` suggestions are held.
-const STAGE2_DYNAMIC_OVERSAMPLE_MULT: usize = 4;
-const STAGE2_DYNAMIC_OVERSAMPLE_CAP: usize = 64;
+/// Fallback oversampling window when dynamic swing cannot bound early stop in stage 2.
+const STAGE2_UNBOUNDED_FALLBACK_MULT: usize = 4;
+const STAGE2_UNBOUNDED_FALLBACK_CAP: usize = 64;
 /// Most per-candidate screen rejections allowed in fallback mode before stopping with `work_limit`.
 const MAX_FALLBACK_SCREENED: u64 = 200_000;
 
@@ -186,6 +186,11 @@ impl<'a> Search<'a> {
 
     /// Whether the search may stop with `max` suggestions held: with no dynamic signals, when the stages are strictly ordered; with dynamic signals, when no unseen candidate can score below the `max`-th best held score.
     fn may_stop(&self, from_stage: usize) -> bool {
+        self.may_stop_with_floor(from_stage, None)
+    }
+
+    /// Like `Self::may_stop`, using `remaining_floor` as the tight lower bound for stage 2 when survivors are ordered prior-first.
+    fn may_stop_with_floor(&self, from_stage: usize, remaining_floor: Option<u64>) -> bool {
         #[cfg(test)]
         if crate::suggest_weights::tests::NO_EARLY_STOP.with(std::cell::Cell::get) {
             return false;
@@ -199,18 +204,23 @@ impl<'a> Search<'a> {
         let mut scores: Vec<u64> = self.found.iter().map(|s| s.cost_units).collect();
         scores.sort_unstable();
         let worst = scores[self.max - 1];
-        if self.policy.stage_floors[from_stage..]
-            .iter()
-            .all(|&floor| floor >= worst)
-        {
+        let floor_settles = if from_stage == 2 {
+            let active_floor = remaining_floor.unwrap_or(self.policy.stage_floors[2]);
+            active_floor >= worst
+        } else {
+            self.policy.stage_floors[from_stage..]
+                .iter()
+                .all(|&floor| floor >= worst)
+        };
+        if floor_settles {
             return true;
         }
-        // Dynamic penalties lift edit-2 scores above the floor; stop after a bounded oversampling window once `max` results are held.
+        // Bounded fallback when dynamic swing is unbounded or cannot yet rule out better unseen stage-2 candidates.
         if from_stage == 2 {
             let cap = self
                 .max
-                .saturating_mul(STAGE2_DYNAMIC_OVERSAMPLE_MULT)
-                .min(STAGE2_DYNAMIC_OVERSAMPLE_CAP);
+                .saturating_mul(STAGE2_UNBOUNDED_FALLBACK_MULT)
+                .min(STAGE2_UNBOUNDED_FALLBACK_CAP);
             if self.stage2_accepted >= cap {
                 return true;
             }
@@ -491,7 +501,19 @@ impl<'a> Search<'a> {
         later_tiers: bool,
         prescreened: bool,
     ) -> bool {
+        self.run_tier_with_floors(tier, later_tiers, prescreened, None)
+    }
+
+    /// Like `Self::run_tier_inner`, passing optional prior-sorted stage-2 remaining lower bounds.
+    fn run_tier_with_floors<I: Iterator<Item = Candidate>>(
+        &mut self,
+        tier: I,
+        later_tiers: bool,
+        prescreened: bool,
+        remaining_floors: Option<&[u64]>,
+    ) -> bool {
         let mut tier: Peekable<I> = tier.peekable();
+        let mut seen_in_tier: usize = 0;
         loop {
             if self.stop_now() {
                 return false;
@@ -500,6 +522,8 @@ impl<'a> Search<'a> {
             if chunk.is_empty() {
                 return true;
             }
+            let chunk_start = seen_in_tier;
+            seen_in_tier += chunk.len();
             self.publish();
             let rejected = if prescreened || self.screen != ScreenState::Used {
                 vec![false; chunk.len()]
@@ -546,7 +570,9 @@ impl<'a> Search<'a> {
                     self.stage2_accepted += 1;
                 }
                 self.publish();
-                if self.may_stop(self.stage_now) {
+                let next_floor =
+                    remaining_floors.and_then(|floors| floors.get(chunk_start + at + 1).copied());
+                if self.may_stop_with_floor(self.stage_now, next_floor) {
                     let last = at + 1 == chunk.len() && tier.peek().is_none();
                     if self
                         .settle
@@ -589,29 +615,115 @@ impl<'a> Search<'a> {
         self.run_tier(cands.into_iter(), later_tiers)
     }
 
-    /// Verifies uncosted edit-2 ball survivors directly in deterministic NFD order without enumerating `Tier2`.
+    /// Verifies uncosted edit-2 ball survivors in deterministic prior-first NFD order without enumerating `Tier2`.
     fn run_ball_edit2(
         &mut self,
         filter: &crate::screen::BallFilter,
         seen: &HashSet<String>,
     ) -> bool {
-        let mut survivors: Vec<&str> = Vec::new();
+        let mut raw_survivors: Vec<&str> = Vec::new();
         for (idx, word) in filter.words().enumerate() {
             if idx % 256 == 0 && self.stop_now() {
                 return false;
             }
             if !seen.contains(word) {
-                survivors.push(word);
+                raw_survivors.push(word);
             }
         }
-        survivors.sort_unstable();
-        let candidates = survivors.into_iter().map(|word| Candidate {
+        let lists = self
+            .signals
+            .word_lists()
+            .unwrap_or_else(|| self.bounds.lists());
+        let marks = self
+            .signals
+            .spelling_marks()
+            .unwrap_or_else(|| self.bounds.marks());
+        let check_vouched = !lists.is_empty() || !marks.is_empty();
+        let lang = self.language.as_deref();
+        let mut saw_non_finite_hint = false;
+        let mut survivors: Vec<(bool, f64, &str)> = raw_survivors
+            .into_iter()
+            .map(|word| {
+                let vouched = check_vouched
+                    && (marks
+                        .mark_of(lang, word, false, None)
+                        .is_some_and(|(m, _)| {
+                            matches!(m, crate::spelling_overlay::SpellingMark::Approved)
+                        })
+                        || lists
+                            .lookup_with_locale(lang, word, false, None)
+                            .is_some_and(|(l, _)| {
+                                matches!(l, crate::held_word_lists::Listed::Accepted)
+                            }));
+                let word_nfc: std::borrow::Cow<'_, str> = if word.is_ascii() {
+                    std::borrow::Cow::Borrowed(word)
+                } else {
+                    std::borrow::Cow::Owned(word.nfc().collect())
+                };
+                let raw_hint = self
+                    .scorer
+                    .surface_prior_hint(word_nfc.as_ref(), self.signals);
+                if !raw_hint.is_finite() {
+                    saw_non_finite_hint = true;
+                }
+                // Canonicalize NaN so non-finite unknown priors sort ahead of finite hints without losing total order.
+                let hint = if raw_hint.is_nan() {
+                    f64::NAN
+                } else {
+                    raw_hint
+                };
+                (vouched, hint, word)
+            })
+            .collect();
+        survivors.sort_unstable_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| b.1.total_cmp(&a.1))
+                .then_with(|| a.2.cmp(b.2))
+        });
+        let remaining_floors = self.ball_edit2_remaining_floors(&survivors, saw_non_finite_hint);
+        let candidates = survivors.into_iter().map(|(_, _, word)| Candidate {
             word: word.to_string(),
             kind: Kind::Edit,
             edits: 2,
             cost: 2 * cost_table::UNIT,
         });
-        self.run_tier_inner(candidates, false, true)
+        self.run_tier_with_floors(candidates, false, true, remaining_floors.as_deref())
+    }
+
+    /// Lower-bound score for each unverified tail of prior-sorted edit-2 survivors, tightened only by `max_prior_bonus` (never `max_penalty`).
+    fn ball_edit2_remaining_floors(
+        &self,
+        survivors: &[(bool, f64, &str)],
+        saw_non_finite_hint: bool,
+    ) -> Option<Vec<u64>> {
+        if !self.policy.has_dynamic_signals || saw_non_finite_hint {
+            return None;
+        }
+        let max_swing = self.scorer.max_frequency_swing(self.signals);
+        let max_bonus = self.scorer.max_prior_bonus(self.signals);
+        let can_bound = max_swing.is_finite()
+            && max_swing >= 0.0
+            && max_bonus.is_finite()
+            && max_bonus >= 0.0
+            && !(self.scorer.uses_word_shape_signals() && self.signals.has_word_shape_counts());
+        if !can_bound {
+            return None;
+        }
+        let base_floor = self.policy.stage_floors[2];
+        Some(
+            survivors
+                .iter()
+                .map(|&(vouched, hint, _)| {
+                    if vouched {
+                        base_floor
+                    } else {
+                        let bonus_ub = hint.max(0.0).ceil();
+                        let shift_lb = (max_bonus - bonus_ub).max(0.0).floor() as u64;
+                        base_floor.saturating_add(shift_lb)
+                    }
+                })
+                .collect(),
+        )
     }
 }
 
