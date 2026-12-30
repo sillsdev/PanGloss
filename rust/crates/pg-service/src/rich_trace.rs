@@ -10,16 +10,23 @@ use std::time::Duration;
 use pg_grammar::model::Grammar;
 use pg_grammar::stats_identity::StatsIdentityCatalog;
 use pg_parse::{project_parse_analysis, ParseOutcome, ParseProjectionError};
+use pg_rules::extras::FiredRule;
 use pg_rules::stats::{self, Direction, ObjectKind, OverlayPhase, StatsRow};
 use pg_rules::trace::{
     FailureContext, LookupMode, RejectionEvidence, TraceHandle, TraceObject, TraceSource,
     TraceType, TreeTraceSink,
 };
+
+mod slots;
 use pg_rules::word::{RuntimeRoot, Word};
 use pg_snapshot::{
     AffixSlot, FeatureStructure, InflectionClass, Msa, PartOfSpeech, Snapshot, WsForm,
 };
 use serde_json::{json, Value};
+use slots::{
+    collect_synthesis_slot_map, record_template_node_slots, slot_lookup, slot_map_from_fired_rules,
+    SlotMap,
+};
 
 // Only data consulted while rendering trace details survives the grammar load.
 #[derive(Clone, Debug)]
@@ -535,17 +542,26 @@ fn class_json(snapshot: &TraceSnapshot, id: Option<&str>) -> Value {
     )
 }
 
+fn slot_json(snapshot: &TraceSnapshot, id: &str) -> Value {
+    find_slot(&snapshot.parts_of_speech, id).map_or_else(
+        || json!({ "id": id, "quality": "source-id-only" }),
+        |slot| json!({ "id": slot.guid, "name": slot.name, "optional": slot.optional }),
+    )
+}
+
 fn slots_json(snapshot: &TraceSnapshot, ids: &[String]) -> Value {
-    let values: Vec<Value> = ids
-        .iter()
-        .map(|id| {
-            find_slot(&snapshot.parts_of_speech, id).map_or_else(
-                || json!({ "id": id, "quality": "source-id-only" }),
-                |slot| json!({ "id": slot.guid, "name": slot.name, "optional": slot.optional }),
-            )
-        })
-        .collect();
-    Value::Array(values)
+    Value::Array(ids.iter().map(|id| slot_json(snapshot, id)).collect())
+}
+
+fn selected_slot_json(
+    snapshot: &TraceSnapshot,
+    slot_ids: &[String],
+    filled_slot: Option<&str>,
+) -> Value {
+    let chosen = filled_slot
+        .filter(|id| slot_ids.iter().any(|candidate| candidate == id))
+        .or_else(|| (slot_ids.len() == 1).then(|| slot_ids[0].as_str()));
+    chosen.map_or(Value::Null, |id| slot_json(snapshot, id))
 }
 
 fn features_json(features: Option<&pg_snapshot::FeatureStructure>) -> Value {
@@ -564,7 +580,13 @@ struct RichCtx<'a> {
     memo: std::cell::RefCell<std::collections::HashMap<MemoKey, Value>>,
 }
 
-type MemoKey = (String, Option<String>, Option<String>, Option<String>);
+type MemoKey = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
 
 impl<'a> RichCtx<'a> {
     fn new(snapshot: Option<&'a TraceSnapshot>) -> Self {
@@ -596,7 +618,12 @@ impl<'a> RichCtx<'a> {
     }
 }
 
-fn msa_fields(ctx: &RichCtx<'_>, snapshot: &TraceSnapshot, msa_id: Option<&str>) -> Value {
+fn msa_fields(
+    ctx: &RichCtx<'_>,
+    snapshot: &TraceSnapshot,
+    msa_id: Option<&str>,
+    filled_slot: Option<&str>,
+) -> Value {
     let Some(msa_id) = msa_id else {
         return Value::Null;
     };
@@ -621,11 +648,7 @@ fn msa_fields(ctx: &RichCtx<'_>, snapshot: &TraceSnapshot, msa_id: Option<&str>)
                     );
                     object.insert(
                         "slot".to_string(),
-                        slots_json(snapshot, &slot_ids)
-                            .as_array()
-                            .and_then(|values| values.first())
-                            .cloned()
-                            .unwrap_or(Value::Null),
+                        selected_slot_json(snapshot, &slot_ids, filled_slot),
                     );
                     object.insert("slots".to_string(), slots_json(snapshot, &slot_ids));
                     object.insert(
@@ -655,11 +678,7 @@ fn msa_fields(ctx: &RichCtx<'_>, snapshot: &TraceSnapshot, msa_id: Option<&str>)
                     );
                     object.insert(
                         "slot".to_string(),
-                        slots_json(snapshot, &slot_ids)
-                            .as_array()
-                            .and_then(|values| values.first())
-                            .cloned()
-                            .unwrap_or(Value::Null),
+                        selected_slot_json(snapshot, &slot_ids, filled_slot),
                     );
                     object.insert("slots".to_string(), slots_json(snapshot, &slot_ids));
                     object.insert("features".to_string(), features_json(features.as_ref()));
@@ -718,7 +737,7 @@ fn msa_fields(ctx: &RichCtx<'_>, snapshot: &TraceSnapshot, msa_id: Option<&str>)
     }
     json!({ "id": msa_id, "quality": "source-id-only" })
 }
-fn rich_morph(ctx: &RichCtx<'_>, morph: &pg_parse::ParseMorph) -> Value {
+fn rich_morph(ctx: &RichCtx<'_>, morph: &pg_parse::ParseMorph, filled_slot: Option<&str>) -> Value {
     let snapshot = ctx.snapshot;
     let mut entry_id: Option<String> = None;
     let mut form_value = Value::Null;
@@ -752,7 +771,7 @@ fn rich_morph(ctx: &RichCtx<'_>, morph: &pg_parse::ParseMorph) -> Value {
                 }
             }
         }
-        let msa = msa_fields(ctx, snapshot, morph.msa.as_deref());
+        let msa = msa_fields(ctx, snapshot, morph.msa.as_deref(), filled_slot);
         if let Some(object) = msa.as_object() {
             slot_value = object.get("slot").cloned().unwrap_or(Value::Null);
             features_value = object.get("features").cloned().unwrap_or(features_value);
@@ -810,7 +829,12 @@ fn rich_morph(ctx: &RichCtx<'_>, morph: &pg_parse::ParseMorph) -> Value {
     value
 }
 
-fn attempted_morphs(grammar: &Grammar, ctx: &RichCtx<'_>, word: &Word) -> Vec<Value> {
+fn attempted_morphs(
+    grammar: &Grammar,
+    ctx: &RichCtx<'_>,
+    word: &Word,
+    node_slots: Option<&SlotMap<'_>>,
+) -> Vec<Value> {
     word.morphs.iter().map(|record| {
         let source = grammar.morphemes.get(record.morpheme.0 as usize);
         let source_form_ids: Vec<Value> = grammar.allomorph_sources.get(record.allomorph.0 as usize)
@@ -840,17 +864,28 @@ fn attempted_morphs(grammar: &Grammar, ctx: &RichCtx<'_>, word: &Word) -> Vec<Va
             RuntimeRoot::Supplied(_) => None,
         });
         let mut morph = if let Some(form) = single_form.clone() {
-            let key = (form.clone(), source_msa.clone(), source_infl_type.clone(), guessed_string.clone());
+            let filled_slot = node_slots.and_then(|map| slot_lookup(map, source_msa.as_deref()));
+            let key = (
+                form.clone(),
+                source_msa.clone(),
+                source_infl_type.clone(),
+                guessed_string.clone(),
+                filled_slot.map(str::to_string),
+            );
             let cached = ctx.memo.borrow().get(&key).cloned();
             cached.unwrap_or_else(|| {
-                let value = rich_morph(ctx, &pg_parse::ParseMorph {
-                    form: Some(form),
-                    msa: source_msa.clone(),
-                    infl_type: source_infl_type.clone(),
-                    guessed_string: guessed_string.clone(),
-                    supplied_entry: None,
-                    overrides_entry: None,
-                });
+                let value = rich_morph(
+                    ctx,
+                    &pg_parse::ParseMorph {
+                        form: Some(form),
+                        msa: source_msa.clone(),
+                        infl_type: source_infl_type.clone(),
+                        guessed_string: guessed_string.clone(),
+                        supplied_entry: None,
+                        overrides_entry: None,
+                    },
+                    filled_slot,
+                );
                 ctx.memo.borrow_mut().insert(key, value.clone());
                 value
             })
@@ -1117,10 +1152,14 @@ fn decorate_trace_node(
     if let Some(cause) = node.partial_parse_cause {
         object.insert("partialParseCause".to_string(), json!(format!("{cause:?}")));
     }
+    let mut node_slots = None;
     if let Some(slots) = &node.template_slots {
         let TraceSource::Template(tid) = node.source else {
             return Err("slot outcomes require a template event".into());
         };
+        let mut map = SlotMap::new();
+        record_template_node_slots(grammar, tid, slots, &mut map);
+        node_slots = Some(map);
         object.insert("slots".to_string(), json!(slots.iter().map(|slot| json!({
             "slotIndex": slot.slot_index,
             "slotIdentity": {"kind": "templateSlot", "template": source_identity(grammar, node.source), "index": slot.slot_index, "quality": "grammar-local"},
@@ -1149,8 +1188,10 @@ fn decorate_trace_node(
     let word = node.output.as_ref().or(node.input.as_ref());
     object.insert(
         "attemptedMorphs".to_string(),
-        word.map_or_else(Vec::new, |word| attempted_morphs(grammar, ctx, word))
-            .into(),
+        word.map_or_else(Vec::new, |word| {
+            attempted_morphs(grammar, ctx, word, node_slots.as_ref())
+        })
+        .into(),
     );
     let children = node
         .children
@@ -1193,8 +1234,12 @@ fn render_envelope_v2(
         trace, word, outcome, rows, elapsed, metadata, analyses, None,
     )
 }
-fn rich_morph_occurrence(ctx: &RichCtx<'_>, occ: &pg_parse::ParseMorphOccurrence) -> Value {
-    let mut value = rich_morph(ctx, &occ.as_morph());
+fn rich_morph_occurrence(
+    ctx: &RichCtx<'_>,
+    occ: &pg_parse::ParseMorphOccurrence,
+    filled_slot: Option<&str>,
+) -> Value {
+    let mut value = rich_morph(ctx, &occ.as_morph(), filled_slot);
     if value["identity"]["entryId"].is_null() {
         if let Some(entry) = &occ.entry {
             value["identity"]["entryId"] = json!(entry);
@@ -1214,15 +1259,21 @@ fn grammar_analyses(
     grammar: &Grammar,
     ctx: &RichCtx<'_>,
     morph_occurrences: bool,
+    rules_fired: Option<&[Vec<FiredRule>]>,
+    sink_slots: &SlotMap<'_>,
 ) -> Vec<Value> {
     outcome.analyses.iter().enumerate().map(|(index, (morphemes, surface))| {
+        let reading_slots = rules_fired.map(|per_reading| {
+            slot_map_from_fired_rules(grammar, per_reading.get(index).map_or(&[], Vec::as_slice))
+        });
+        let active_slots = reading_slots.as_ref().unwrap_or(sink_slots);
         let structured = outcome.structured.get(index);
         let (projection, morphs, occurrences) = match structured {
             Some(analysis) => match project_parse_analysis(analysis, grammar) {
                 Ok(projected) => {
                     let occurrences = if morph_occurrences {
                         match pg_parse::project_parse_analysis_occurrences(analysis, grammar) {
-                            Ok(occs) => Some(occs.into_iter().map(|occ| rich_morph_occurrence(ctx, &occ)).collect::<Vec<_>>()),
+                            Ok(occs) => Some(occs.into_iter().map(|occ| rich_morph_occurrence(ctx, &occ, slot_lookup(active_slots, occ.msa.as_deref()))).collect::<Vec<_>>()),
                             Err(error) => {
                                 return json!({
                                     "analysisId": analysis_id(index),
@@ -1239,7 +1290,7 @@ fn grammar_analyses(
                     };
                     (
                         json!({ "profile": pg_parse::PARSE_ANALYSIS_PROFILE, "status": "available", "error": Value::Null }),
-                        projected.morphs.iter().map(|morph| rich_morph(ctx, morph)).collect(),
+                        projected.morphs.iter().map(|morph| rich_morph(ctx, morph, slot_lookup(active_slots, morph.msa.as_deref()))).collect(),
                         occurrences,
                     )
                 }
@@ -1362,6 +1413,35 @@ pub fn render_with_occurrences(
     rule_costs: Option<usize>,
     morph_occurrences: bool,
 ) -> Result<String, String> {
+    render_with_details(
+        grammar,
+        sink,
+        root,
+        word,
+        outcome,
+        rows,
+        elapsed,
+        metadata,
+        rule_costs,
+        morph_occurrences,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_with_details(
+    grammar: &Grammar,
+    sink: &TreeTraceSink,
+    root: Option<TraceHandle>,
+    word: &str,
+    outcome: &ParseOutcome,
+    rows: &[StatsRow],
+    elapsed: Duration,
+    metadata: &TraceMetadata,
+    rule_costs: Option<usize>,
+    morph_occurrences: bool,
+    rules_fired: Option<&[Vec<FiredRule>]>,
+) -> Result<String, String> {
     let ctx = RichCtx::new(metadata.snapshot.as_ref());
     let mut trace = match root {
         Some(root) => serde_json::from_str::<Value>(
@@ -1370,10 +1450,21 @@ pub fn render_with_occurrences(
         .map_err(|error| format!("serialize trace JSON: {error}"))?,
         None => Value::Null,
     };
+    let mut sink_slots = SlotMap::new();
     if let Some(root) = root {
         decorate_trace_node(grammar, &ctx, sink, root, &mut trace)?;
+        if rules_fired.is_none() {
+            collect_synthesis_slot_map(grammar, sink, root, &mut sink_slots);
+        }
     }
-    let analyses = grammar_analyses(outcome, grammar, &ctx, morph_occurrences);
+    let analyses = grammar_analyses(
+        outcome,
+        grammar,
+        &ctx,
+        morph_occurrences,
+        rules_fired,
+        &sink_slots,
+    );
     let rule_costs = match rule_costs {
         Some(top_n) => Some(rule_costs_json(
             grammar,

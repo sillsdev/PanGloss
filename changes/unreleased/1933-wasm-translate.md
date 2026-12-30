@@ -1,0 +1,1 @@
+- Re-enable the `pg-service/translate` feature in `pg-wasm`, restoring `parse` with `translation` in browser WebAssembly builds (#1933).

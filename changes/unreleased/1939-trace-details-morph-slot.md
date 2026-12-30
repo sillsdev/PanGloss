@@ -1,0 +1,1 @@
+- `parse --trace-details` (and `serve parse` with `traceDetails`) now reports the template slot actually filled by a multi-slot affix in both `morph.slot` and `msa.slot`, falling back to the sole slot for single-slot MSAs and `null` when multiple slots could apply with no unambiguous template slot assignment; `msa.slots` still lists every declared slot (#1939).

@@ -2121,7 +2121,7 @@ implementation commitment.
   and pattern trees; and the source census. Every object carries a typed load decision with a reason, and
   compiler-made objects carry typed synthetic keys rather than invented GUIDs. Each section states whether it
   is complete, partial, unavailable or not requested; an absent table never means an empty grammar. The
-  contract is `docs/grammar-facts-format.md` (schema version 7); ADR 0008 explains why facts are derived
+  contract is `docs/grammar-facts-format.md` (schema version 7); ADR 0036 explains why facts are derived
   parser evidence and hold no design opinions.
 - **Stats can be frozen and joined.** `batch --stats --stats-manifest <path>` freezes one stats run with its
   exact source, compiler and counter identities, and `facts --stats <cache> --stats-manifest <manifest>`

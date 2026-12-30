@@ -874,10 +874,11 @@ fn run_single_form(
             .trace(&sink)
             .stats(&stats)
             .budget(&budget);
-        let (mut outcome, _) = morpher.parse_word_run(word, parse_opts, &run);
+        let trace_opts = parse_opts.with_rules_fired(true);
+        let (mut outcome, reports) = morpher.parse_word_run(word, &trace_opts, &run);
         let rows = stats.rows();
         let parse_ms = started.elapsed().as_millis() as u64;
-        let rendered = rich_trace::render_with_occurrences(
+        let rendered = rich_trace::render_with_details(
             grammar,
             &sink,
             sink.root(),
@@ -888,6 +889,7 @@ fn run_single_form(
             session.trace_metadata_of(slot_idx),
             rule_costs,
             request.morph_occurrences,
+            Some(&reports.rules_fired),
         )
         .map_err(render_err)?;
         let render_ms = (started.elapsed().as_millis() as u64).saturating_sub(parse_ms);

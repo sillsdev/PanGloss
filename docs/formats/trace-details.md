@@ -24,7 +24,12 @@ to inspect one parse offline without reopening the project:
 - A projected morph has `identity` source IDs and quality, plus `form`, `headword`, `gloss`,
   `msa`, `slot`, `features`, `inflectionClass`, and `guessedString`. Snapshot-backed display
   values carry their writing system and source ID. MSA data retains derivational from/to
-  categories, features, classes, all slots, and clitic attachment data. XML and incomplete source
+  categories, features, classes, all slots, and clitic attachment data. For both the morph and its
+  `msa`, `slot` is the slot actually filled in that reading when a template slot assignment
+  identifies a single slot for that MSA, falls back to the sole entry when `msa.slots` has length
+  1, and is `null` when `msa.slots` has multiple entries (or none) and no unambiguous slot
+  assignment identifies which one was filled; `msa.slots` always retains every slot declared on
+  the MSA. XML and incomplete source
   metadata leave unavailable fields null or marked `source-id-only`. A root supplied by `lexicon`
   has null source ids, `quality: "synthetic"` and, in `identity` only, `suppliedEntry` (and
   `overridesEntry` for an override of a FieldWorks entry), as in "Supplied roots" of

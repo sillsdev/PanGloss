@@ -137,7 +137,7 @@ All new data goes inside `CatalogLexicon` and `CatalogEntry`: per entry its comp
 |---|---|
 | Option off | output bytes, work steps and loaded memory as before, except for the new catalog fields |
 | Option on, time | measured, no target: +4 to +13 % of parse time over 2,000 words (runs on a busy machine); nothing with the option off |
-| Wasm | Target was under 30 KB more compressed; Slices 1–2 measured +34.4 KB brotli. `pg-translate` is gated behind the `translate` Cargo feature on `pg-service` (off by default in `pg-wasm`), recovering that ~34 KB until Slice 3 moves label/feature resolution to compile-time `SemOp`s and re-measures |
+| Wasm | Target was under 30 KB more compressed; Slices 1–2 measured +34.4 KB brotli. `pg-translate` stays behind the `translate` Cargo feature on `pg-service`, now re-enabled in `pg-wasm` after removing the snapshot compiler from the browser build |
 | Memory | index size and peak reported for the largest project |
 
 **Tests.** One invented project with a handful of words is the example in the documentation and the end-to-end test. Each rule of ADR 0034 has a test in `pg-translate`. No real words in the repository. This is display and not parse behaviour, so it needs no conformance case.

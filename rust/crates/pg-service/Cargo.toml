@@ -17,7 +17,7 @@ default = ["schema", "keyboard", "translate"]
 schema = ["dep:schemars", "pg-lexicon/schema", "pg-analyzer/schema", "pg-parse/schema", "pg-translate?/schema"]
 # The `keyboardCostTable` op: the CLDR layouts (about 280 KB) embedded in the binary. Off for the wasm build, which would carry them for nothing; hosts that want it turn it on.
 keyboard = ["dep:pg-keyboard"]
-# Word-level English translation (`pg-translate`) for `parse` with `translation: true`. Off in default wasm32 builds to stay within the brotli size budget.
+# Word-level English translation (`pg-translate`) for `parse` with `translation: true`.
 translate = ["dep:pg-translate"]
 # Gunzip `--compress` `.pgpack` sections (`RUNT`, `SCRN`) on wasm32 too, with flate2's pure-Rust `miniz_oxide` backend. Native targets always carry flate2 (below); the browser opts in because it costs bytes of the wasm budget.
 pack-gzip = ["dep:flate2", "pg-pack/foma-gzip-check"]
