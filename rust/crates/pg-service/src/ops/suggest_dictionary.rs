@@ -88,6 +88,12 @@ pub(super) fn classify(
         .expect("a word has a reading")
 }
 
+/// Whether `candidate` falls within `cap` base-letter edits of `word` using the dictionary classifier.
+pub fn within_edit_cap(word: &str, candidate: &str, cap: u64, casing: Option<&str>) -> bool {
+    let (_, edits) = classify(word, candidate, casing);
+    edits as u64 <= cap
+}
+
 /// Word-break candidates (whitespace) after every single word, otherwise the pack's order (helix-editor/spellbook#21).
 fn demote_word_breaks<T>(mut items: Vec<T>, text: impl Fn(&T) -> &str) -> Vec<T> {
     items.sort_by_key(|item| text(item).chars().any(char::is_whitespace));

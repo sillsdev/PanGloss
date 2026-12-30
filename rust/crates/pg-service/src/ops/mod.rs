@@ -31,7 +31,7 @@ pub mod stems_detail;
 mod stems_display;
 pub mod stems_group;
 pub mod suggest;
-mod suggest_dictionary;
+pub mod suggest_dictionary;
 mod suggest_screen;
 mod suggest_types;
 mod suggest_words;
