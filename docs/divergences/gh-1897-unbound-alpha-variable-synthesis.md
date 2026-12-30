@@ -3,7 +3,7 @@
 Kind: behavioural (C# defect, sillsdev/machine#746, confirmed reference defect).
 Status: temporary: remove when the Machine change for sillsdev/machine#746 lands and the oracle pin moves past it. Upstream: sillsdev/machine#746; PanGloss #1897.
 
-No `Reference-defect rows:` line yet: the suite's six rows for `edge-cases/archiphoneme-environment-surface-input` cell `unfilled-variable` (`BCADFA`, `BCADFE`, `BCEDFE`, `BCEDFA`, `CBADFA`, `CBADFE`, sillsdev/machine#746, landed in sillsdev/fieldworks-parser-conformance#327 `cd035d8`) are newer than the pinned suite commit (`10e47009b1ee`). Name them here when the pin moves.
+Reference-defect rows: `edge-cases/archiphoneme-environment-surface-input` (sillsdev/machine#746).
 
 ## Decision
 

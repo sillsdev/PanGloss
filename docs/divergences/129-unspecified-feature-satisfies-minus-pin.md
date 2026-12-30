@@ -2,6 +2,7 @@
 
 Kind: behavioural (partial-feature grammars; see the policy in `README.md` and `docs/adr/0009-partial-feature-grammars.md`).
 Status: permanent, owner decision 2026-11-05. v0.16.0 (#180, PR #188) had aligned with hc.dll; that alignment is reverted.
+Reference-defect rows: `edge-cases/partial-inherited-output-target`, `edge-cases/simultaneous-partial-segment-focus` (sillsdev/machine#751, fpc ADR 0015).
 
 ## Decision
 
@@ -21,4 +22,4 @@ Synthesis rewrite matchers keep `MatchingMethod.Subsumption` (the `MatcherSettin
 
 hc.dll (machine `4d9b454d`, `hc-conformance` self-check) on the fixtures' PanGloss expectations: `unspecified-feature-minus-environment` mismatches on `Nata` and `mata`; `unspecified-feature-minus-target` on `aa` and `a`; pinned in `rust/tools/oracle-conformance-known-divergences.json`. Tests: those two fixtures and `pg-rules/tests/rewrite_gate.rs` (`defaults_allow_matching_the_declared_default_and_absent_default`).
 
-The suite fixture `edge-cases/simultaneous-partial-segment-focus` (fpc ca09a12) is a third witness: its partly specified phoneme `n` authors only some features, so PanGloss answers `kkknk` differently from hc.dll, and the fixture's README names this divergence. Two of them, `kknkk` and `kkkkk`, moved when analysis began to accept odd runs of a simultaneous rule whose focus overlaps itself (sillsdev/machine#727, PanGloss#1544): the rule's two-node focus overlaps itself at the unset phoneme `n`, synthesis generates those forms, and analysis now finds them where hc.dll has no parse. The ten differing words are pinned in `rust/tools/oracle-conformance-known-divergences.json` (`pangloss_expectations`); the C# driver cannot read `pangloss_expectations`, so the fixture ID is also in `rust/tools/known-conformance-divergences.txt`.
+The suite fixture `edge-cases/simultaneous-partial-segment-focus` (fpc ca09a12) is a third witness: its partly specified phoneme `n` authors only some features, so PanGloss answers `kkknk` differently from hc.dll, and the fixture's README names this divergence. Two of them, `kknkk` and `kkkkk`, moved when analysis began to accept odd runs of a simultaneous rule whose focus overlaps itself (sillsdev/machine#727, PanGloss#1544): the rule's two-node focus overlaps itself at the unset phoneme `n`, synthesis generates those forms, and analysis now finds them where hc.dll has no parse. The ten differing words (plus the four in `edge-cases/partial-inherited-output-target`, `Hdvd`, `ndvd`, `ww`, and `w`) are now `reference-defect` rows in the suite's `status.yaml` (fpc#343, ADR 0015, `sillsdev/machine#751`), moved out of `rust/tools/oracle-conformance-known-divergences.json`; both fixture IDs remain in `rust/tools/known-conformance-divergences.txt`.
