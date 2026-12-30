@@ -168,7 +168,17 @@ fn latin_script_fallback_applies_only_without_a_specific_layout() {
     assert!(pg_keyboard::layout_for_script("Cyrl").is_none());
     assert!(pg_keyboard::layout_for_script("Taml").is_none());
     assert!(pg_keyboard::layout_for_script("Lat").is_none());
-    assert_eq!(pg_keyboard::layout_for_language("sr-Latn"), Some(latn));
+    assert_eq!(
+        pg_keyboard::layout_for_language("sr-Latn"),
+        Some(latn.clone())
+    );
+    assert_eq!(pg_keyboard::layout_for_language("xx-cmn-Latn"), Some(latn));
+    for tag in ["am-x-latn", "sr-Cyrl-x-latn", "xx-t-k0-latn", "x-latn"] {
+        assert!(
+            pg_keyboard::layout_for_language(tag).is_none(),
+            "{tag} should not match Latn script fallback"
+        );
+    }
     let fr = pg_keyboard::layout_for_language("fr-Latn-FR").unwrap();
     assert_eq!(fr.id, "fr-windows");
     assert!(!fr.uncertain);

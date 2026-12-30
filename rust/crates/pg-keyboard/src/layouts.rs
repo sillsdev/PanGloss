@@ -171,6 +171,27 @@ pub fn layout_for_script(script: &str) -> Option<LayoutChoice> {
     })
 }
 
+// Reads only the BCP 47 script position (RFC 5646), stopping before region, variant, extension, or private-use subtags.
+fn script_subtag<'a>(parts: &[&'a str]) -> Option<&'a str> {
+    if parts.first().is_none_or(|lang| lang.len() == 1) {
+        return None;
+    }
+    let mut i = 1;
+    let mut extlangs = 0;
+    while i < parts.len()
+        && extlangs < 3
+        && parts[i].len() == 3
+        && parts[i].chars().all(|c| c.is_ascii_alphabetic())
+    {
+        i += 1;
+        extlangs += 1;
+    }
+    parts
+        .get(i)
+        .copied()
+        .filter(|p| p.len() == 4 && p.chars().all(|c| c.is_ascii_alphabetic()))
+}
+
 /// The layout `layouts.json` names for a BCP 47 tag in any case, longest prefix first then script subtag fallback; `None` for a malformed or unmapped tag.
 pub fn layout_for_language(tag: &str) -> Option<LayoutChoice> {
     let canonical = canonical_tag(tag)?;
@@ -183,12 +204,7 @@ pub fn layout_for_language(tag: &str) -> Option<LayoutChoice> {
             });
         }
     }
-    for part in &parts[1..] {
-        if let Some(choice) = layout_for_script(part) {
-            return Some(choice);
-        }
-    }
-    None
+    script_subtag(&parts).and_then(layout_for_script)
 }
 
 /// Every embedded layout as (id, CLDR name), sorted by id.
