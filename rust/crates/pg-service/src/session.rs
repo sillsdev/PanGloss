@@ -101,7 +101,6 @@ pub(crate) struct ParseView {
     pub(crate) overridden: Vec<String>,
     pub(crate) lexicon_hash: String,
     /// The language of the supplied roots' glosses.
-    #[cfg_attr(not(feature = "translate"), allow(dead_code))]
     pub(crate) gloss_language: Option<String>,
 }
 

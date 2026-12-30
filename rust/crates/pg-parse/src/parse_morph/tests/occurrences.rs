@@ -435,3 +435,78 @@ fn why_not_preserves_repeated_affix_multiplicity_and_root_index() {
         other => panic!("expected Accepted for double prefix, got {other:?}"),
     }
 }
+
+#[test]
+fn single_pass_with_occurrences_matches_separate_calls() {
+    let g = multi_affix_grammar();
+    let m = Morpher::new(g.clone(), usize::MAX);
+    for word in ["katisis", "papakat", "dkatd", "kbat"] {
+        let out = m.parse_word_opts(word, &ParseOptions::default());
+        assert!(!out.structured.is_empty(), "{word} should parse");
+        for wa in &out.structured {
+            let expected_analysis = project_parse_analysis(wa, &g).unwrap();
+            let expected_occs = project_parse_analysis_occurrences(wa, &g).unwrap();
+            let (actual_analysis, actual_occs) =
+                project_parse_analysis_with_occurrences(wa, &g).unwrap();
+            assert_eq!(
+                actual_analysis, expected_analysis,
+                "analysis mismatch for {word}"
+            );
+            assert_eq!(
+                actual_occs, expected_occs,
+                "occurrences mismatch for {word}"
+            );
+        }
+    }
+
+    // Interleaved multi-application circumfix falls back to exact collapsed pairing.
+    let circ = m.parse_word_opts("dkatd", &ParseOptions::default());
+    let base = &circ.structured[0];
+    let circ_occ = base
+        .morph_occurrences
+        .iter()
+        .find(|o| {
+            g.allomorph_sources[o.allomorph_id as usize]
+                .form_guids
+                .len()
+                == 2
+        })
+        .expect("circumfix occurrence");
+    let mut interleaved = base.clone();
+    interleaved.morph_occurrences = vec![
+        MorphOccurrence {
+            order: 0,
+            allomorph_id: circ_occ.allomorph_id,
+            morpheme_id: circ_occ.morpheme_id,
+            application: Some(1),
+            subsumed: None,
+        },
+        MorphOccurrence {
+            order: 1,
+            allomorph_id: circ_occ.allomorph_id,
+            morpheme_id: circ_occ.morpheme_id,
+            application: Some(2),
+            subsumed: None,
+        },
+        MorphOccurrence {
+            order: 2,
+            allomorph_id: circ_occ.allomorph_id,
+            morpheme_id: circ_occ.morpheme_id,
+            application: Some(2),
+            subsumed: None,
+        },
+        MorphOccurrence {
+            order: 3,
+            allomorph_id: circ_occ.allomorph_id,
+            morpheme_id: circ_occ.morpheme_id,
+            application: Some(1),
+            subsumed: None,
+        },
+    ];
+    let expected_analysis = project_parse_analysis(&interleaved, &g).unwrap();
+    let expected_occs = project_parse_analysis_occurrences(&interleaved, &g).unwrap();
+    let (actual_analysis, actual_occs) =
+        project_parse_analysis_with_occurrences(&interleaved, &g).unwrap();
+    assert_eq!(actual_analysis, expected_analysis);
+    assert_eq!(actual_occs, expected_occs);
+}

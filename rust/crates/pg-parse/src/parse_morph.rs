@@ -349,7 +349,7 @@ pub fn project_parse_analysis_with_morphemes(
     analysis: &WordAnalysis,
     grammar: &Grammar,
 ) -> Result<ProjectedMorphs, ParseProjectionError> {
-    project_parse_analysis_inner(analysis, grammar, false)
+    project_parse_analysis_core(analysis, grammar, false, false).map(|(_, projected, _)| projected)
 }
 
 /// Projects one parser result into surface-ordered occurrences, preserving repeated affixes and compound members.
@@ -359,11 +359,38 @@ pub fn project_parse_analysis_occurrences(
     analysis: &WordAnalysis,
     grammar: &Grammar,
 ) -> Result<Vec<ParseMorphOccurrence>, ParseProjectionError> {
-    let mut sorted = analysis.morph_occurrences.clone();
-    sorted.sort_by_key(|occurrence| occurrence.order);
-    let projected = project_parse_analysis_inner(analysis, grammar, true)?;
+    let (sorted, projected, _) = project_parse_analysis_core(analysis, grammar, true, false)?;
+    Ok(occurrences_from_projected(
+        analysis, grammar, &sorted, projected,
+    ))
+}
+
+/// Projects one parser result into both collapsed [`ParseAnalysis`] and surface-ordered [`ParseMorphOccurrence`]s in one pass.
+pub fn project_parse_analysis_with_occurrences(
+    analysis: &WordAnalysis,
+    grammar: &Grammar,
+) -> Result<(ParseAnalysis, Vec<ParseMorphOccurrence>), ParseProjectionError> {
+    let (sorted, full, collapsed) = project_parse_analysis_core(analysis, grammar, true, true)?;
+    let occurrences = occurrences_from_projected(analysis, grammar, &sorted, full);
+    let collapsed = match collapsed {
+        Some(projected) => projected.analysis,
+        None => {
+            project_parse_analysis_core(analysis, grammar, false, false)?
+                .1
+                .analysis
+        }
+    };
+    Ok((collapsed, occurrences))
+}
+
+fn occurrences_from_projected(
+    analysis: &WordAnalysis,
+    grammar: &Grammar,
+    sorted: &[MorphOccurrence],
+    projected: ProjectedMorphs,
+) -> Vec<ParseMorphOccurrence> {
     let guessed = analysis.guessed_pattern.map(|pattern| pattern.morpheme_id);
-    Ok(projected
+    projected
         .analysis
         .morphs
         .into_iter()
@@ -395,14 +422,45 @@ pub fn project_parse_analysis_occurrences(
                 subsumed: first.and_then(|occ| occ.subsumed),
             }
         })
-        .collect())
+        .collect()
 }
 
-fn project_parse_analysis_inner(
+fn finalize_events(mut events: Vec<Event>) -> ProjectedMorphs {
+    events.sort_by_key(|(order, ordinal, _, _, _, _)| (*order, *ordinal));
+    let mut morphs = Vec::with_capacity(events.len());
+    let mut morpheme_ids = Vec::with_capacity(events.len());
+    let mut occurrence_sets = Vec::with_capacity(events.len());
+    for (_, _, placement, morph, morpheme, own) in events {
+        if placement == SourceMorphPlacement::InsertBeforeLast && !morphs.is_empty() {
+            morphs.insert(morphs.len() - 1, morph);
+            morpheme_ids.insert(morpheme_ids.len() - 1, morpheme);
+            occurrence_sets.insert(occurrence_sets.len() - 1, own);
+        } else {
+            morphs.push(morph);
+            morpheme_ids.push(morpheme);
+            occurrence_sets.push(own);
+        }
+    }
+    ProjectedMorphs {
+        analysis: ParseAnalysis { morphs },
+        morphemes: morpheme_ids,
+        occurrences: occurrence_sets,
+    }
+}
+
+fn project_parse_analysis_core(
     analysis: &WordAnalysis,
     grammar: &Grammar,
     preserve_occurrences: bool,
-) -> Result<ProjectedMorphs, ParseProjectionError> {
+    also_collapse: bool,
+) -> Result<
+    (
+        Vec<MorphOccurrence>,
+        ProjectedMorphs,
+        Option<ProjectedMorphs>,
+    ),
+    ParseProjectionError,
+> {
     if analysis.morph_occurrences.is_empty() && !analysis.morpheme_ids.is_empty() {
         return Err(ParseProjectionError::MissingOccurrences {
             expected: analysis.morpheme_ids.len(),
@@ -413,6 +471,8 @@ fn project_parse_analysis_inner(
     occurrences.sort_by_key(|occurrence| occurrence.order);
     let mut used = vec![false; occurrences.len()];
     let mut events: Vec<Event> = Vec::new();
+    let mut collapsed_events: Vec<Event> = Vec::new();
+    let mut circumfix_repaired = false;
     let mut ordinary_morphemes = Vec::new();
     // The supplied payload of each runtime morpheme, in morph order; `None` for a guessed one.
     let runtime_roots: Vec<Option<&SuppliedRoot>> = analysis
@@ -429,15 +489,22 @@ fn project_parse_analysis_inner(
         }
         let occurrence = &occurrences[i];
         if is_runtime(occurrence) && runtime_roots.iter().any(Option::is_some) {
-            for event in supplied_events(
+            let single_supplied = runtime_roots.iter().flatten().count() == 1;
+            for (k, event) in supplied_events(
                 grammar,
                 &occurrences,
                 i,
                 &runtime_roots,
                 preserve_occurrences,
-            )? {
+            )?
+            .into_iter()
+            .enumerate()
+            {
                 for &j in &event.5 {
                     used[j] = true;
+                }
+                if also_collapse && (!single_supplied || k == 0) {
+                    collapsed_events.push(event.clone());
                 }
                 events.push(event);
             }
@@ -492,7 +559,7 @@ fn project_parse_analysis_inner(
             };
             let form = require_guid(form, "MoForm", pattern.allomorph_id, Some(0))?;
             used[i] = true;
-            events.push((
+            let event = (
                 occurrence.order,
                 i,
                 source.placement,
@@ -506,7 +573,11 @@ fn project_parse_analysis_inner(
                 },
                 occurrence.morpheme_id,
                 vec![i],
-            ));
+            );
+            if also_collapse {
+                collapsed_events.push(event.clone());
+            }
+            events.push(event);
             continue;
         }
 
@@ -588,7 +659,8 @@ fn project_parse_analysis_inner(
                 )?;
                 let form = require_guid(form, "MoForm", occurrence.allomorph_id, Some(0))?;
                 used[i] = true;
-                if !preserve_occurrences {
+                let first_for_morpheme = !ordinary_morphemes.contains(&occurrence.morpheme_id);
+                if (!preserve_occurrences || also_collapse) && first_for_morpheme {
                     ordinary_morphemes.push(occurrence.morpheme_id);
                 }
                 let mut own = vec![i];
@@ -604,7 +676,7 @@ fn project_parse_analysis_inner(
                         own.push(j);
                     }
                 }
-                events.push((
+                let event = (
                     occurrence.order,
                     i,
                     source.placement,
@@ -618,9 +690,27 @@ fn project_parse_analysis_inner(
                     },
                     occurrence.morpheme_id,
                     own,
-                ));
+                );
+                if also_collapse && first_for_morpheme {
+                    collapsed_events.push(event.clone());
+                }
+                events.push(event);
             }
             2 => {
+                let first_candidate = also_collapse
+                    .then(|| {
+                        occurrences
+                            .iter()
+                            .enumerate()
+                            .skip(i + 1)
+                            .find(|(j, candidate)| {
+                                !used[*j]
+                                    && candidate.allomorph_id == occurrence.allomorph_id
+                                    && candidate.morpheme_id == occurrence.morpheme_id
+                            })
+                            .map(|(j, _)| j)
+                    })
+                    .flatten();
                 let j = occurrences
                     .iter()
                     .enumerate()
@@ -639,6 +729,9 @@ fn project_parse_analysis_inner(
                     allomorph: occurrence.allomorph_id,
                     occurrence: 1,
                 })?;
+                if also_collapse && first_candidate != Some(j) {
+                    circumfix_repaired = true;
+                }
                 let first = source.form_guids[0].clone().ok_or(
                     ParseProjectionError::MissingSourceForm {
                         allomorph: occurrence.allomorph_id,
@@ -655,7 +748,7 @@ fn project_parse_analysis_inner(
                 let second = require_guid(second, "MoForm", occurrence.allomorph_id, Some(1))?;
                 used[i] = true;
                 used[j] = true;
-                events.push((
+                let first_event = (
                     occurrence.order,
                     i,
                     source.placement,
@@ -669,8 +762,8 @@ fn project_parse_analysis_inner(
                     },
                     occurrence.morpheme_id,
                     vec![i],
-                ));
-                events.push((
+                );
+                let second_event = (
                     occurrences[j].order,
                     j,
                     source.placement,
@@ -684,7 +777,13 @@ fn project_parse_analysis_inner(
                     },
                     occurrence.morpheme_id,
                     vec![j],
-                ));
+                );
+                if also_collapse && !circumfix_repaired {
+                    collapsed_events.push(first_event.clone());
+                    collapsed_events.push(second_event.clone());
+                }
+                events.push(first_event);
+                events.push(second_event);
             }
             count => {
                 return Err(ParseProjectionError::UnsupportedSourceFormArity {
@@ -695,26 +794,10 @@ fn project_parse_analysis_inner(
         }
     }
 
-    events.sort_by_key(|(order, ordinal, _, _, _, _)| (*order, *ordinal));
-    let mut morphs = Vec::with_capacity(events.len());
-    let mut morpheme_ids = Vec::with_capacity(events.len());
-    let mut occurrence_sets = Vec::with_capacity(events.len());
-    for (_, _, placement, morph, morpheme, own) in events {
-        if placement == SourceMorphPlacement::InsertBeforeLast && !morphs.is_empty() {
-            morphs.insert(morphs.len() - 1, morph);
-            morpheme_ids.insert(morpheme_ids.len() - 1, morpheme);
-            occurrence_sets.insert(occurrence_sets.len() - 1, own);
-        } else {
-            morphs.push(morph);
-            morpheme_ids.push(morpheme);
-            occurrence_sets.push(own);
-        }
-    }
-    Ok(ProjectedMorphs {
-        analysis: ParseAnalysis { morphs },
-        morphemes: morpheme_ids,
-        occurrences: occurrence_sets,
-    })
+    let full = finalize_events(events);
+    let collapsed =
+        (also_collapse && !circumfix_repaired).then(|| finalize_events(collapsed_events));
+    Ok((occurrences, full, collapsed))
 }
 
 /// Keeps one projection error attached to each input analysis.

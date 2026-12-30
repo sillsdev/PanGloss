@@ -262,9 +262,9 @@ impl CatalogLexicon {
 
     /// Computes a deterministic revision hash over the lexicon's translation-relevant inputs.
     ///
-    /// Changing a gloss, complex-form link, POS label/`CatalogSourceId`, MSA kind/POS,
-    /// compiled `SemOp` bundle, abstract flag, or word-form exception changes this revision
-    /// without affecting `grammarId`.
+    /// Changing a gloss, complex-form link, POS label/`CatalogSourceId`, entry/allomorph morph
+    /// type, MSA kind/POS, compiled `SemOp` bundle, abstract flag, or word-form exception changes
+    /// this revision without affecting `grammarId`.
     pub fn compute_translation_revision(&self) -> String {
         let mut h = RevisionHasher::new(b"pangloss.translation-revision.v1");
         h.byte(u8::from(self.links_kept));
@@ -292,6 +292,14 @@ impl CatalogLexicon {
         for (id, entry) in &self.entries {
             h.str(id);
             h.byte(u8::from(entry.is_abstract));
+            h.byte(morph_type_tag(entry.morph_type));
+            for b in (entry.allomorphs.len() as u64).to_le_bytes() {
+                h.byte(b);
+            }
+            for allomorph in &entry.allomorphs {
+                h.str(&allomorph.id);
+                h.byte(morph_type_tag(allomorph.morph_type));
+            }
             for b in (entry.msas.len() as u64).to_le_bytes() {
                 h.byte(b);
             }
@@ -412,6 +420,30 @@ pub struct CatalogWordForms {
     pub licence: String,
     /// Each row is language, word, form (`pl`, `3sg`, `past`, `pp`, `ing`, `cmp`, `sup`) and value.
     pub rows: Vec<Vec<String>>,
+}
+
+fn morph_type_tag(mt: MorphType) -> u8 {
+    match mt {
+        MorphType::Stem => 0,
+        MorphType::BoundStem => 1,
+        MorphType::Root => 2,
+        MorphType::BoundRoot => 3,
+        MorphType::Prefix => 4,
+        MorphType::Suffix => 5,
+        MorphType::Infix => 6,
+        MorphType::Circumfix => 7,
+        MorphType::Proclitic => 8,
+        MorphType::Enclitic => 9,
+        MorphType::Clitic => 10,
+        MorphType::Particle => 11,
+        MorphType::Phrase => 12,
+        MorphType::DiscontigPhrase => 13,
+        MorphType::PrefixingInterfix => 14,
+        MorphType::InfixingInterfix => 15,
+        MorphType::SuffixingInterfix => 16,
+        MorphType::Simulfix => 17,
+        MorphType::Suprafix => 18,
+    }
 }
 
 /// Picks `preferred` (exact, then ASCII case-insensitive), else the first entry in `map`.
