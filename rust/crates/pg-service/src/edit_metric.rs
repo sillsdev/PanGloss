@@ -1,13 +1,14 @@
 //! Shared base-letter filtering and optimal-string-alignment (OSA) edit-distance helpers for `suggest`.
 
+use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::candidates::{self, EditOp};
+use crate::candidates::EditOp;
 use crate::cost_table::CostTable;
 
 /// Returns whether `ch` counts as a base letter for edit distance (non-mark or Indic mark).
 pub(crate) fn is_base_letter(ch: char) -> bool {
-    !candidates::is_mark(ch) || crate::script::is_indic_mark(ch)
+    !is_combining_mark(ch) || crate::script::is_indic_mark(ch)
 }
 
 /// Collects the base letters of a lowercase NFD string (keeping Indic marks, dropping other marks).
@@ -20,7 +21,7 @@ pub(crate) fn base_into(out: &mut Vec<char>, word: &str, casing: Option<&str>) {
     out.clear();
     match casing {
         Some(_) => out.extend(
-            candidates::lower_nfd(word, casing)
+            crate::candidates::lower_nfd(word, casing)
                 .chars()
                 .filter(|&c| is_base_letter(c)),
         ),
@@ -213,7 +214,7 @@ mod tests {
             '\u{0301}', '\u{0307}', '\u{0345}', '\u{034f}', '\u{0bbf}', '\u{0bcd}', '\u{093f}',
         ] {
             let unit = format!("k{mark}");
-            let expected: Vec<char> = candidates::strip(&unit).chars().collect();
+            let expected: Vec<char> = crate::candidates::strip(&unit).chars().collect();
             assert_eq!(
                 base_letters(&unit),
                 expected,
@@ -221,6 +222,18 @@ mod tests {
                 u32::from(mark)
             );
         }
+    }
+
+    #[test]
+    fn non_indic_ccc_zero_marks_are_stripped() {
+        // Thai Mai Han-Akat (U+0E31) and Variation Selector-1 (U+FE00) are ccc=0 combining marks.
+        assert!(!is_base_letter('\u{0e31}'));
+        assert!(!is_base_letter('\u{fe00}'));
+        assert_eq!(
+            base_letters("\u{0e01}\u{0e31}\u{0e19}"),
+            ['\u{0e01}', '\u{0e19}']
+        );
+        assert_eq!(base_letters("a\u{fe00}b"), ['a', 'b']);
     }
 
     #[test]
