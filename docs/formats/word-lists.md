@@ -16,16 +16,24 @@ accepted = [
 ]
 # not words of the language; don't flag them
 ignored = ["Yerusalemu"]
+
+# optional: accepted by check, never offered as suggestions
+accept_without_suggest = ["rareform"]
+
+# optional: Tier-0 misspelled -> intended overrides
+[overrides]
+"teh" = "the"
 ```
 
 - `format` is read first, so a document of another version is refused naming the version found and the one expected. A UTF-8 byte order mark at the start of the text is ignored.
-- `format` is exact. Text that is not TOML, an unknown version, an unknown key (named in the refusal), a missing key or a word in both lists is refused, naming it. There is no reader for any other version: v1 was JSON and is not read.
+- `format` is exact. Text that is not TOML, an unknown version, an unknown key or table (named in the refusal), a missing required key, or a word in more than one of `accepted`, `ignored`, and `accept_without_suggest` is refused, naming it. There is no reader for any other version: v1 was JSON and is not read.
 - `language` is required, and holds no leading or trailing white space: the tag the lists bind to, compared whole and ASCII case-insensitively, as a dictionary pack's is.
-- `accepted`: words the person says are correct. `ignored`: words the person asked not to be flagged, with no claim that they are words of the language (a name, a foreign word). The two lists mean different things, so a word cannot be in both. Both keys are required; an empty list is `[]`.
+- `accepted`: words the person says are correct. `ignored`: words the person asked not to be flagged, with no claim that they are words of the language (a name, a foreign word). `accept_without_suggest` (optional, defaults to `[]`): words accepted by `check` (`status: "accepted"`, `source: "wordlist"`) but never offered by `suggest`. The three lists are pairwise disjoint. `accepted` and `ignored` are required; an empty list is `[]`.
+- `[overrides]` (optional table): maps single-word `misspelled` keys to single-word `intended` corrections checked at Tier-0 in `suggest` (after `never_offered` / `accept_without_suggest` suppression and `check`/vouched target validation). Conflicting NFD-equivalent keys are refused.
 - An entry is one word: not empty and holding no whitespace. Anything else is refused, naming the entry.
 - Comments (`#` to the end of the line), blank lines and any array layout are allowed and have no meaning: a reader drops them, and they never change the hash. A tool that rewrites the file (the import writes a new one) writes the canonical text below and keeps none.
 - A reader normalizes every entry to NFD, sorts and removes duplicates, so a writer need not: a composed and a decomposed spelling are one word, and the order of entries never matters. Entries are not case-folded; `kitabu` and `Kitabu` are two entries.
-- **Canonical form.** The canonical text of a document is its normalized lists written as: `format = "..."` line, `language = "..."` line, then `accepted` and `ignored` in that order, each either `name = []` when empty or `name = [` followed by one word per line (two spaces, a double-quoted basic string, a comma) and `]`, with every line ending in `\n`, no comments and no blank lines. Strings escape `"`, `\` and control characters (`\uXXXX`) and nothing else.
+- **Canonical form.** The canonical text of a document is its normalized lists written as: `format = "..."` line, `language = "..."` line, then `accepted` and `ignored` in that order, each either `name = []` when empty or `name = [` followed by one word per line (two spaces, a double-quoted basic string, a comma) and `]`, then optional `accept_without_suggest = [...]` when non-empty, then optional blank line and `[overrides]` with quoted `"misspelled" = "intended"` lines sorted by key when non-empty, with every line ending in `\n`, no comments and no extra blank lines. Strings escape `"`, `\` and control characters (`\uXXXX`) and nothing else.
 - Identity is `sourceSha256`, the SHA-256 of the canonical text's UTF-8 bytes, so one document has one hash however it was written.
 - The file written by `import-fieldworks-words` is the canonical text, a pure function of its words, so a diff shows only the words that changed.
 

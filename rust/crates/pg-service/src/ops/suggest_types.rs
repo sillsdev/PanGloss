@@ -229,6 +229,10 @@ pub struct Suggestion {
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub(crate) from_grammar: bool,
+    /// Whether this suggestion came from a Tier-0 `misspelled -> intended` override. Never sent.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub(crate) from_override: bool,
 }
 
 fn serialize_cost<S: serde::Serializer>(cost: &u64, out: S) -> Result<S::Ok, S::Error> {

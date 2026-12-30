@@ -326,6 +326,7 @@ fn a_partial_never_lists_more_than_max_suggestions() {
             penalty_units: 0,
             search_index: 0,
             from_grammar: true,
+            from_override: false,
         });
     }
     assert_eq!(search.snapshot().suggestions.len(), 2);

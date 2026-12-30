@@ -965,3 +965,58 @@ fn listed_or_fieldworks_word_in_another_script_keeps_its_decision() {
         "{answer}"
     );
 }
+
+#[test]
+fn dictionary_respects_accept_without_suggest_and_tier0_overrides() {
+    let session = open(&["qaa"])
+        .with_dictionaries(vec![pack("xx", XX_DIC)])
+        .unwrap();
+    let doc = pg_service::WordListsDocument::from_lists("xx", [], [])
+        .unwrap()
+        .with_accept_without_suggest(["word", "customok"])
+        .unwrap()
+        .with_overrides([("zzzzq", "list"), ("badxx", "notindict"), ("wqqq", "word")])
+        .unwrap();
+    let loaded = ask_op(
+        &session,
+        &pg_service::SpellingMarks::default(),
+        json!({"id": "l", "op": "wordLists", "document": doc.to_file_text()}),
+    );
+    assert_eq!(loaded["type"], "result", "{loaded}");
+
+    let check = |w: &str| {
+        ask_op(
+            &session,
+            &pg_service::SpellingMarks::default(),
+            json!({"id": "c", "op": "check", "languages": ["xx"], "checks": [{"word": w}]}),
+        )["results"][0]["status"]
+            .clone()
+    };
+    assert_eq!(check("word"), "accepted");
+    assert_eq!(check("customok"), "accepted");
+
+    let suggest = |w: &str| {
+        ask_op(
+            &session,
+            &pg_service::SpellingMarks::default(),
+            json!({"id": "s", "op": "suggest", "word": w, "languages": ["xx"], "maxEdits": 2, "maxSuggestions": 10}),
+        )
+    };
+    let words_of = |answer: &Value| -> Vec<String> {
+        answer["results"][0]["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["word"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    // `word` is accepted by check, excluded from suggest even via override.
+    assert!(!words_of(&suggest("wqqq")).contains(&"word".to_string()));
+    // Multi-edit override to valid dictionary word `list` ranks first at cost 0.0.
+    let ov = suggest("zzzzq");
+    assert_eq!(ov["results"][0]["suggestions"][0]["word"], "list", "{ov}");
+    assert_eq!(ov["results"][0]["suggestions"][0]["cost"], 0.0, "{ov}");
+    // Invalid override target is skipped.
+    assert!(!words_of(&suggest("badxx")).contains(&"notindict".to_string()));
+}

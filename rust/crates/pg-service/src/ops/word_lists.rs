@@ -133,6 +133,12 @@ pub struct WordListsAnswer {
     pub source_sha256: String,
     pub accepted: usize,
     pub ignored: usize,
+    /// Number of words accepted by `check` but excluded from `suggest` (omitted when 0).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub accept_without_suggest: usize,
+    /// Number of `misspelled -> intended` override entries (omitted when 0).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub overrides: usize,
     /// False when session state did not change (always `false` in `mode: "patch"`).
     pub changed: bool,
     /// Content stamp of every session input (`ready.inputsStamp`) after this request.
@@ -146,6 +152,10 @@ pub struct WordListsAnswer {
     /// Present only in `mode: "patch"`: `true` when the patched text differs from the input (or a fresh document was created).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub document_changed: Option<bool>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// The `interfaces.serveOps.wordLists` capability object.
@@ -162,6 +172,8 @@ pub fn describe() -> Value {
             "sourceSha256",
             "accepted",
             "ignored",
+            "acceptWithoutSuggest",
+            "overrides",
             "changed",
             "inputsStamp",
             "grammarStamp",
@@ -260,6 +272,8 @@ pub(crate) fn run(
             source_sha256: patched.document.sha256(),
             accepted: patched.document.accepted.len(),
             ignored: patched.document.ignored.len(),
+            accept_without_suggest: patched.document.accept_without_suggest.len(),
+            overrides: patched.document.overrides.len(),
             changed: false,
             inputs_stamp,
             grammar_stamp: None,
@@ -315,6 +329,8 @@ pub(crate) fn run(
         source_sha256: document.sha256(),
         accepted: document.accepted.len(),
         ignored: document.ignored.len(),
+        accept_without_suggest: document.accept_without_suggest.len(),
+        overrides: document.overrides.len(),
         changed: before != after,
         inputs_stamp,
         grammar_stamp,

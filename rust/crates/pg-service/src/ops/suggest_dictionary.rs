@@ -103,6 +103,7 @@ fn rank_and_filter(
             penalty_units: 0,
             search_index: 0,
             from_grammar: false,
+            from_override: false,
         });
     }
     let tried = kept.len() as u64;
@@ -225,11 +226,60 @@ pub(super) fn search_dictionary(
         .with_spelling_marks(Some(bounds.marks()));
     let (vouched, scan_cut) =
         suggest_words::scan(bounds, Some(&language), &nfd_word, cap, scorer, &signals);
-    let stop_reason = if suggest_words::prepend(&mut found.suggestions, &vouched, max) {
+    let mut stop_reason = if suggest_words::prepend(&mut found.suggestions, &vouched, max) {
         stop_reason.or(Some(StopReason::MaxSuggestions))
     } else {
         stop_reason
     };
+    if let Some(intended_nfd) = bounds
+        .lists()
+        .override_of(Some(&language), &nfd_word, casing)
+    {
+        let intended_nfc: String = intended_nfd.nfc().collect();
+        if intended_nfc != word
+            && !super::check::never_offered(bounds, Some(&language), intended_nfd)
+        {
+            let ov_decided = judge_marked_with_case_eval(
+                bounds.marks(),
+                bounds.lists(),
+                Some(&language),
+                &mut HashSet::new(),
+                intended_nfd,
+                case_eval,
+            );
+            let source = match ov_decided {
+                Some(judged) if judged.status == crate::verdict::Status::Accepted => {
+                    Some(judged.by.unwrap_or(Source::Wordlist))
+                }
+                Some(_) => None,
+                None => (judge_dictionary_with_case_eval(pack, &intended_nfc, case_eval).status
+                    == crate::verdict::Status::Accepted)
+                    .then_some(Source::Wordlist),
+            };
+            if let Some(source) = source {
+                let (kind, edits) = classify(&word, &intended_nfc, casing);
+                let override_sugg = Suggestion {
+                    word: intended_nfc.clone(),
+                    kind,
+                    edits: edits.min(usize::from(u8::MAX)) as u8,
+                    changes: Vec::new(),
+                    source: Some(source),
+                    cost_units: 0,
+                    base_cost_units: 0,
+                    penalty_units: 0,
+                    search_index: 0,
+                    from_grammar: false,
+                    from_override: true,
+                };
+                found.suggestions.retain(|s| s.word != intended_nfc);
+                found.suggestions.insert(0, override_sugg);
+                if found.suggestions.len() > max {
+                    found.suggestions.truncate(max);
+                    stop_reason = stop_reason.or(Some(StopReason::MaxSuggestions));
+                }
+            }
+        }
+    }
     let limits = if scan_cut {
         vec![suggest_words::SCAN_CUT.to_string()]
     } else {

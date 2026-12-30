@@ -241,14 +241,6 @@ impl Doc {
         Ok(())
     }
 
-    /// Refuses any table at all (a document of top-level keys only).
-    pub(crate) fn no_tables(&self) -> Result<(), ErrorBody> {
-        match self.tables.first() {
-            Some((_, at)) => Err(self.fail(*at, "a table (the document has only top-level keys)")),
-            None => Ok(()),
-        }
-    }
-
     /// Refuses a table the file does not hold.
     pub(crate) fn need_table(&self, name: &str) -> Result<(), ErrorBody> {
         if self.tables.iter().any(|(t, _)| t == name) {
@@ -304,6 +296,31 @@ impl Doc {
             (Value::Number(n), at) => Ok((n, at)),
             (_, at) => Err(self.wrong(path, at, "a number")),
         }
+    }
+
+    /// Removes every string entry inside `[table]`, returning `(key, value, offset)` tuples.
+    pub(crate) fn table_strings(
+        &mut self,
+        table: &str,
+    ) -> Result<Vec<(String, String, usize)>, ErrorBody> {
+        let prefix = format!("{table}.");
+        let keys: Vec<String> = self
+            .entries
+            .keys()
+            .filter(|k| k.starts_with(&prefix))
+            .cloned()
+            .collect();
+        let mut out = Vec::with_capacity(keys.len());
+        for path in keys {
+            match self.entries.remove(&path) {
+                Some((Value::Text(s), at)) => {
+                    out.push((path[prefix.len()..].to_string(), s, at));
+                }
+                Some((_, at)) => return Err(self.wrong(&path, at, "a string")),
+                None => {}
+            }
+        }
+        Ok(out)
     }
 
     /// Refuses a key nothing took, naming the first.

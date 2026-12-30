@@ -392,3 +392,43 @@ fn remove_last_on_multi_item_line_without_trailing_comma_and_add_at_end() {
         "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = [\n  \"a\", \"b\",\n  \"d\",\n]\nignored = []\n"
     );
 }
+
+#[test]
+fn patch_handles_accept_without_suggest_and_preserves_overrides() {
+    let with_ov = "# keep header\nformat = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = [\"alpha\"]\nignored = []\n\n[overrides]\n# keep override comment\n\"teh\" = \"the\"\n";
+    let added = patch_word_lists(
+        Some(with_ov),
+        None,
+        &[add(WordListName::AcceptWithoutSuggest, &["quiet"])],
+    )
+    .unwrap();
+    assert!(added.document_changed);
+    assert!(added.text.contains("# keep header"));
+    assert!(added
+        .text
+        .contains("# keep override comment\n\"teh\" = \"the\"\n"));
+    assert_eq!(added.document.accept_without_suggest, ["quiet"]);
+    assert_eq!(
+        added.document.overrides.get("teh").map(String::as_str),
+        Some("the")
+    );
+
+    // Move from accepted to acceptWithoutSuggest, skip when in ignored.
+    let moved = patch_word_lists(
+        Some(&added.text),
+        None,
+        &[
+            add(WordListName::Ignored, &["skipme"]),
+            add(WordListName::AcceptWithoutSuggest, &["alpha"]),
+            add_skip(WordListName::AcceptWithoutSuggest, &["skipme"]),
+        ],
+    )
+    .unwrap();
+    assert_eq!(moved.document.accepted, Vec::<String>::new());
+    assert_eq!(moved.document.ignored, ["skipme"]);
+    assert_eq!(moved.document.accept_without_suggest, ["alpha", "quiet"]);
+    assert_eq!(
+        moved.document.overrides.get("teh").map(String::as_str),
+        Some("the")
+    );
+}

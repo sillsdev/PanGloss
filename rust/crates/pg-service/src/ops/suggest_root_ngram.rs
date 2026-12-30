@@ -776,6 +776,7 @@ impl Search<'_> {
                 penalty_units: score.penalty_units,
                 search_index: 0,
                 from_grammar: true,
+                from_override: false,
             });
             if *edits >= 2 {
                 self.stage2_accepted += 1;

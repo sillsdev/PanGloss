@@ -458,6 +458,97 @@ impl<'a> Search<'a> {
         Some(Some((word_nfc, score)))
     }
 
+    /// Checks a Tier-0 `misspelled -> intended` override: skips self-maps and `never_offered` forms, accepts vouched or `check`-valid forms, and records at cost 0.
+    fn override_tier(
+        &mut self,
+        intended_nfd: &str,
+        case_eval: CaseEval<'_>,
+        seen: &mut HashSet<String>,
+        has_later_tiers: impl FnOnce() -> bool,
+    ) -> bool {
+        if self.stop_now() {
+            return false;
+        }
+        let intended_nfc: String = intended_nfd.nfc().collect();
+        let typed_nfc: String = self.typed.nfc().collect();
+        if intended_nfc == typed_nfc
+            || super::check::never_offered(self.bounds, self.language.as_deref(), intended_nfd)
+        {
+            return true;
+        }
+        let decided = judge_marked_with_case_eval(
+            self.bounds.marks(),
+            self.bounds.lists(),
+            self.language.as_deref(),
+            &mut HashSet::new(),
+            intended_nfd,
+            case_eval,
+        );
+        let source = if let Some(judged) = decided {
+            if judged.status != Status::Accepted {
+                return true;
+            }
+            judged.by.unwrap_or(Source::Wordlist)
+        } else {
+            let bounds = self.bounds.within(self.remaining());
+            let mut verdicts = Verdicts::new(self.session, &bounds);
+            let judged = judge_with_case_eval_bounded(
+                &mut verdicts,
+                self.slot_idx,
+                intended_nfd,
+                case_eval,
+                &bounds,
+            );
+            let checked = verdicts
+                .seen
+                .values()
+                .map(std::collections::HashMap::len)
+                .sum::<usize>() as u64;
+            self.verified += checked.max(1);
+            if verdicts.cancelled {
+                self.stop = Some(StopReason::Cancelled);
+                return false;
+            }
+            if judged.status != Status::Accepted {
+                if judged.limits.iter().any(|l| l == "timed_out") && self.remaining().is_zero() {
+                    self.stop = Some(StopReason::Deadline);
+                    return false;
+                }
+                for limit in judged.limits {
+                    if limit != "invalid_shape" {
+                        self.note(limit);
+                    }
+                }
+                return true;
+            }
+            Source::Wordlist
+        };
+        let (kind, edits) =
+            suggest_dictionary::classify(&typed_nfc, &intended_nfc, case_eval.locale);
+        let edits = edits.min(usize::from(u8::MAX)) as u8;
+        seen.insert(intended_nfd.to_string());
+        self.tried += 1;
+        self.found.push(Suggestion {
+            word: intended_nfc,
+            kind,
+            edits,
+            changes: Vec::new(),
+            source: Some(source),
+            cost_units: 0,
+            base_cost_units: 0,
+            penalty_units: 0,
+            search_index: 0,
+            from_grammar: false,
+            from_override: true,
+        });
+        self.publish();
+        if self.may_stop(0) {
+            self.more_after_full = has_later_tiers();
+            return false;
+        }
+        true
+    }
+
     /// The script tier: the word with its wrong-script letters swapped, first when the grammar accepts it. `false` means the search is over.
     fn script_tier(&mut self, mapped: &str) -> bool {
         let candidate = Candidate {
@@ -482,6 +573,7 @@ impl<'a> Search<'a> {
                 penalty_units: score.penalty_units,
                 search_index: 0,
                 from_grammar: true,
+                from_override: false,
             });
             if self.may_stop(0) {
                 self.more_after_full = true;
@@ -574,6 +666,7 @@ impl<'a> Search<'a> {
                     penalty_units: score.penalty_units,
                     search_index: 0,
                     from_grammar: true,
+                    from_override: false,
                 });
                 if self.stage_now == 2 {
                     self.stage2_accepted += 1;
@@ -881,20 +974,45 @@ fn search_language(
         request.word.clone()
     };
     let status = SuggestStatus::Suggestions;
+    let alphabet = session.alphabet_of(slot_idx).read_with(case_eval.locale);
+    let alphabet = alphabet.as_ref();
+    let mut seen: HashSet<String> = HashSet::new();
+    seen.insert(word.nfd().collect());
+    if let Some(intended_nfd) = bounds
+        .lists()
+        .override_of(language.as_deref(), &nfd_word, case_eval.locale)
+        .or_else(|| {
+            swapped
+                .then(|| {
+                    bounds
+                        .lists()
+                        .override_of(language.as_deref(), &word, case_eval.locale)
+                })
+                .flatten()
+        })
+        .map(str::to_string)
+    {
+        if !search.override_tier(&intended_nfd, case_eval, &mut seen, || {
+            swapped || max_edits >= 1 || !candidates::tier0(&word, alphabet).0.is_empty()
+        }) {
+            return group(search, status);
+        }
+    }
     if swapped {
         search.swaps = analysis.changes;
         if !search.script_tier(&word) {
             return group(search, status);
         }
     }
-    let alphabet = session.alphabet_of(slot_idx).read_with(case_eval.locale);
-    let alphabet = alphabet.as_ref();
     let (tier0, capped) = candidates::tier0(&word, alphabet);
     if capped {
         search.note("diacritic_variants_capped".to_string());
     }
-    let mut seen: HashSet<String> = tier0.iter().map(|c| c.word.clone()).collect();
-    seen.insert(word.nfd().collect());
+    let tier0: Vec<Candidate> = tier0
+        .into_iter()
+        .filter(|c| !seen.contains(&c.word))
+        .collect();
+    seen.extend(tier0.iter().map(|c| c.word.clone()));
     if !search.run_tier0(tier0.into_iter(), max_edits >= 1)
         || max_edits == 0
         || search.done_before(1, true)
