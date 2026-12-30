@@ -40,6 +40,7 @@ members = [
     "crates/pg-test-features",
     "crates/pg-train",
     "crates/pg-translate",
+    "crates/pg-morphlm",
 ]
 # Keep the native runtime as the workspace's default build; compiler research crates remain explicit.
 default-members = [
@@ -78,6 +79,7 @@ default-members = [
     "crates/pg-test-features",
     "crates/pg-train",
     "crates/pg-translate",
+    "crates/pg-morphlm",
 ]
 
 # Doc-comment link integrity. `broken_intra_doc_links` only WARNS by default, and a warning nobody
@@ -204,6 +206,7 @@ pg-load = { path = "crates/pg-load", default-features = false }
 pg-assess = { path = "crates/pg-assess" }
 pg-stats = { path = "crates/pg-stats" }
 pg-translate = { path = "crates/pg-translate" }
+pg-morphlm = { path = "crates/pg-morphlm" }
 pg-facts = { path = "crates/pg-facts" }
 pg-conformance-fixtures = { path = "crates/pg-conformance-fixtures" }
 pg-xample-oracle = { path = "crates/pg-xample-oracle" }
