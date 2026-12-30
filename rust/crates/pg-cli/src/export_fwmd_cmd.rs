@@ -7,7 +7,6 @@ use std::sync::Arc;
 use pg_fwmd::{
     export_texts_from_builder, export_texts_from_path, ExportOptions, GraphBuilder, WordParser,
 };
-use pg_grammar::compile::CompileDetail;
 use pg_parse::{EngineConfig, ParseOptions};
 use pg_service::ops::export_fwmd::MorpherWordParser;
 
@@ -124,6 +123,7 @@ pub(crate) fn run_export_fwmd(args: &[String]) -> ExitCode {
     };
 
     let exported = if parsed.parse_missing {
+        let project_str = parsed.project.to_string_lossy();
         let mut observer = FwmdObserver(GraphBuilder::new());
         let (snapshot, report) =
             match pg_fwdata::import_file_lean_observing(&parsed.project, &mut observer) {
@@ -132,26 +132,19 @@ pub(crate) fn run_export_fwmd(args: &[String]) -> ExitCode {
                     return fail(
                         parsed.json,
                         crate::cli_error::GRAMMAR_LOAD_FAILED,
-                        &e.to_string(),
+                        &format!("import {}: {e}", parsed.project.display()),
                     );
                 }
             };
-        let load_opts = pg_load::LoadOptions {
-            detail: CompileDetail::GrammarOnly,
-            import: pg_load::ImportDetail::Lean,
-            ..Default::default()
-        };
-        let loaded = match pg_load::compile_snapshot(&snapshot, report.warnings, &load_opts) {
-            Ok(loaded) => loaded,
+        let project_name = snapshot.project.name.clone();
+        let grammar = match crate::compile_observed_fwdata(&project_str, snapshot, report.warnings)
+        {
+            Ok(grammar) => grammar,
             Err(e) => {
-                return fail(
-                    parsed.json,
-                    crate::cli_error::GRAMMAR_LOAD_FAILED,
-                    &e.to_string(),
-                );
+                let error = crate::cli_error::CliError::from_text(&e);
+                return crate::cli_error::report("export-fwmd", parsed.json, &error);
             }
         };
-        let grammar = loaded.grammar;
         let opts = ParseOptions::default().with_guess_root(grammar.guess_roots);
         let morpher = EngineConfig::cli().build(Arc::clone(&grammar));
         let parser = MorpherWordParser {
@@ -165,7 +158,7 @@ pub(crate) fn run_export_fwmd(args: &[String]) -> ExitCode {
         export_texts_from_builder(
             observer.0,
             &options,
-            Some(snapshot.project.name),
+            Some(project_name),
             Some(&parser as &dyn WordParser),
         )
     } else {

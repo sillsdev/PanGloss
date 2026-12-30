@@ -290,6 +290,9 @@ fn skip_rt_body<R: BufRead>(
 }
 
 /// Receives streaming `<rt>` record events during `.fwdata` parsing so a second consumer can avoid re-reading the XML.
+///
+/// `attrs` passed to `start_elem` and `empty_elem` are filtered to `KEPT_ATTRIBUTES` (`val`, `guid`, `ws`).
+/// `begin_rt` receives `guid: None` when the attribute is absent or empty; `end_rt` is called once for every `begin_rt` that returned `true` (including self-closing `<rt .../>`) and never when it returned `false`.
 pub trait FwdataRtObserver {
     /// Starts an `<rt>` record; returns `true` when its child elements and text should be forwarded.
     fn begin_rt(&mut self, class: &str, guid: Option<&str>, owner_guid: Option<&str>) -> bool;
@@ -678,17 +681,22 @@ fn parse_rt_body<'obs, R: BufRead>(
                     scratch.children.push(leaf(tag, attrs));
                 }
             }
-            Event::Text(t) => {
-                let s = t.unescape().map_err(|e| ImportError::Xml(e.to_string()))?;
+            Event::Text(mut t) => {
                 if let Some(obs) = observer.as_deref_mut() {
-                    obs.text(&s);
+                    let raw = t.unescape().map_err(|e| ImportError::Xml(e.to_string()))?;
+                    obs.text(&raw);
                 }
-                let pushed = if observing { s.trim() } else { &s };
+                // Match quick-xml's `trim_text(true)` by trimming raw XML ASCII whitespace before unescaping.
+                if observing && (t.inplace_trim_start() || t.inplace_trim_end()) {
+                    buf.clear();
+                    continue;
+                }
+                let s = t.unescape().map_err(|e| ImportError::Xml(e.to_string()))?;
                 let slot = scratch
                     .frames
                     .last_mut()
                     .map_or(&mut root_text, |frame| &mut frame.text);
-                slot.push_str(pushed);
+                slot.push_str(&s);
             }
             Event::CData(t) => {
                 let s = String::from_utf8_lossy(t.as_ref());

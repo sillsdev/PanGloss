@@ -212,3 +212,128 @@ fn export_fwmd_parse_missing_single_pass_matches_fwdata_and_fwbackup() {
         "{md}"
     );
 }
+
+#[test]
+fn observing_single_pass_matches_two_pass_and_preserves_escaped_and_nbsp_whitespace() {
+    struct Sink(pg_fwmd::GraphBuilder);
+
+    impl pg_fwdata::FwdataRtObserver for Sink {
+        fn begin_rt(&mut self, class: &str, guid: Option<&str>, owner_guid: Option<&str>) -> bool {
+            self.0.begin_rt(class, guid, owner_guid)
+        }
+        fn start_elem(&mut self, tag: &str, attrs: &[(&str, &str)]) {
+            self.0.start_elem(tag, attrs);
+        }
+        fn empty_elem(&mut self, tag: &str, attrs: &[(&str, &str)]) {
+            self.0.empty_elem(tag, attrs);
+        }
+        fn text(&mut self, text: &str) {
+            self.0.text(text);
+        }
+        fn end_elem(&mut self) {
+            self.0.end_elem();
+        }
+        fn end_rt(&mut self) {
+            self.0.end_rt();
+        }
+    }
+
+    let xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
+<languageproject version=\"7000072\">\n\
+  <rt class=\"LangProject\" guid=\"00000000-0000-0000-0000-000000000001\">\n\
+    <CurVernWss><Uni>qaa</Uni></CurVernWss>\n\
+    <CurAnalysisWss><Uni>en</Uni></CurAnalysisWss>\n\
+    <Texts><objsur guid=\"10000000-0000-0000-0000-000000000001\" t=\"o\" /></Texts>\n\
+  </rt>\n\
+  <rt class=\"LexEntry\" guid=\"21000000-0000-0000-0000-000000000001\">\n\
+    <CitationForm><AUni ws=\"qaa\">  &#x20;esc&#x09;  </AUni></CitationForm>\n\
+    <MorphoSyntaxAnalyses><objsur guid=\"40000000-0000-0000-0000-000000000001\" t=\"o\" /></MorphoSyntaxAnalyses>\n\
+    <Senses><objsur guid=\"50000000-0000-0000-0000-000000000001\" t=\"o\" /></Senses>\n\
+  </rt>\n\
+  <rt class=\"LexEntry\" guid=\"21000000-0000-0000-0000-000000000002\">\n\
+    <CitationForm><AUni ws=\"qaa\">\u{00A0}nbsp\u{00A0}</AUni></CitationForm>\n\
+    <MorphoSyntaxAnalyses><objsur guid=\"40000000-0000-0000-0000-000000000002\" t=\"o\" /></MorphoSyntaxAnalyses>\n\
+    <Senses><objsur guid=\"50000000-0000-0000-0000-000000000002\" t=\"o\" /></Senses>\n\
+  </rt>\n\
+  <rt class=\"MoStemMsa\" guid=\"40000000-0000-0000-0000-000000000001\" ownerguid=\"21000000-0000-0000-0000-000000000001\" />\n\
+  <rt class=\"MoStemMsa\" guid=\"40000000-0000-0000-0000-000000000002\" ownerguid=\"21000000-0000-0000-0000-000000000002\" />\n\
+  <rt class=\"LexSense\" guid=\"50000000-0000-0000-0000-000000000001\" ownerguid=\"21000000-0000-0000-0000-000000000001\">\n\
+    <Gloss><AUni ws=\"en\">&#x20;one&#x20;</AUni></Gloss>\n\
+  </rt>\n\
+  <rt class=\"LexSense\" guid=\"50000000-0000-0000-0000-000000000002\" ownerguid=\"21000000-0000-0000-0000-000000000002\">\n\
+    <Gloss><AUni ws=\"en\">\u{00A0}two\u{00A0}</AUni></Gloss>\n\
+  </rt>\n\
+  <rt class=\"Text\" guid=\"10000000-0000-0000-0000-000000000001\">\n\
+    <Name><AUni ws=\"en\">WsParity</AUni></Name>\n\
+    <Contents><objsur guid=\"80000000-0000-0000-0000-000000000001\" t=\"o\" /></Contents>\n\
+  </rt>\n\
+  <rt class=\"StText\" guid=\"80000000-0000-0000-0000-000000000001\">\n\
+    <Paragraphs><objsur guid=\"81000000-0000-0000-0000-000000000001\" t=\"o\" /></Paragraphs>\n\
+  </rt>\n\
+  <rt class=\"StTxtPara\" guid=\"81000000-0000-0000-0000-000000000001\">\n\
+    <Contents><Str><Run ws=\"qaa\">  kato  </Run></Str></Contents>\n\
+    <Segments><objsur guid=\"82000000-0000-0000-0000-000000000001\" t=\"o\" /></Segments>\n\
+  </rt>\n\
+  <rt class=\"Segment\" guid=\"82000000-0000-0000-0000-000000000001\">\n\
+    <BeginOffset val=\"2\" />\n\
+    <EndOffset val=\"6\" />\n\
+  </rt>\n\
+</languageproject>\n";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("parity.fwdata");
+    std::fs::write(&path, xml).unwrap();
+
+    let (base_snap, base_report) = pg_fwdata::import_file_lean(&path).unwrap();
+    let mut sink = Sink(pg_fwmd::GraphBuilder::new());
+    let (obs_snap, obs_report) = pg_fwdata::import_file_lean_observing(&path, &mut sink).unwrap();
+
+    assert_eq!(base_snap.grammar_hash(), obs_snap.grammar_hash());
+    assert_eq!(base_report.warnings, obs_report.warnings);
+    let sense_glosses = |snap: &pg_snapshot::Snapshot| -> Vec<String> {
+        snap.lexicon
+            .entries
+            .iter()
+            .flat_map(|e| e.senses.iter())
+            .flat_map(|s| s.gloss.iter())
+            .map(|f| f.form.clone())
+            .collect()
+    };
+    assert_eq!(
+        sense_glosses(&base_snap),
+        vec![" one ", "\u{00A0}two\u{00A0}"]
+    );
+    assert_eq!(sense_glosses(&obs_snap), sense_glosses(&base_snap));
+
+    let opts = pg_fwmd::ExportOptions::default();
+    let two_pass = pg_fwmd::export_texts_from_path(&path, &opts, None).unwrap();
+    let single_pass =
+        pg_fwmd::export_texts_from_builder(sink.0, &opts, Some(obs_snap.project.name), None)
+            .unwrap();
+    assert_eq!(single_pass, two_pass);
+}
+
+#[test]
+fn export_fwmd_parse_missing_preserves_compile_error_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("loss.fwdata");
+    std::fs::write(
+        &path,
+        include_str!("../../pg-fwdata/tests/data/fixture.fwdata"),
+    )
+    .unwrap();
+    let out = Command::new(BIN)
+        .args([
+            "export-fwmd",
+            path.to_str().unwrap(),
+            "--parse-missing",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["schema"], "pangloss.error");
+    assert_eq!(doc["code"], "grammar_load_failed");
+    assert_eq!(doc["detail"]["schema"], "pangloss.compile-error");
+    assert_eq!(doc["detail"]["status"], "compile_error");
+}
