@@ -21,7 +21,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::chardef::{CharDefId, CharDefKind, CharDefTable};
 use crate::model::{NaturalClass, NaturalClassKind};
-use crate::nfd::{is_nfd, nfd};
+use crate::nfd::{canonical_combining_class, is_nfd, nfd};
 
 /// A word could not be segmented against a `CharDefTable` — no character definition matches at
 /// `position`. Mirrors C# `InvalidShapeException`.
@@ -78,6 +78,14 @@ pub(crate) fn segment_reference(table: &CharDefTable, word: &str) -> Result<Shap
             }
         }
         if !matched {
+            if combining_at(&normalized, &char_offsets(&normalized, chars.len()), i) {
+                let offs = char_offsets(&normalized, chars.len());
+                if let Some(shape) =
+                    segment_avoiding_combining_split(table, &normalized, &offs, false)
+                {
+                    return Ok(shape);
+                }
+            }
             let position = remap_error_position(word, &chars, i);
             return Err(InvalidShape {
                 word: word.to_string(),
@@ -136,6 +144,14 @@ pub(crate) fn segment_phonemes_only_reference(
             }
         }
         if !matched {
+            if combining_at(&normalized, &char_offsets(&normalized, chars.len()), i) {
+                let offs = char_offsets(&normalized, chars.len());
+                if let Some(shape) =
+                    segment_avoiding_combining_split(table, &normalized, &offs, true)
+                {
+                    return Ok(shape);
+                }
+            }
             let position = remap_error_position(word, &chars, i);
             return Err(InvalidShape {
                 word: word.to_string(),
@@ -186,6 +202,159 @@ fn longest_match(
     None
 }
 
+#[inline]
+fn is_combining(c: char) -> bool {
+    canonical_combining_class(c) != 0
+}
+
+#[inline]
+fn combining_at(norm: &str, offs: &[usize], idx: usize) -> bool {
+    let Some(&byte) = offs.get(idx).and_then(|&b| norm.as_bytes().get(b)) else {
+        return false;
+    };
+    byte >= 0x80 && norm[offs[idx]..].chars().next().is_some_and(is_combining)
+}
+
+#[inline]
+fn push_chardef(builder: &mut ShapeBuilder, table: &CharDefTable, id: CharDefId) {
+    match table.get(id).kind() {
+        CharDefKind::Segment => builder.push_segment(id.0),
+        CharDefKind::Boundary => builder.push_boundary(id.0),
+    }
+}
+
+/// Extends `out` from `i` through the combining-mark run ending at `target` without stranding a mark.
+#[allow(clippy::too_many_arguments)]
+fn resolve_combining_cluster(
+    table: &CharDefTable,
+    norm: &str,
+    offs: &[usize],
+    base: usize,
+    i: usize,
+    target: usize,
+    segments_only: bool,
+    dead: &mut [bool],
+    out: &mut Vec<(CharDefId, usize)>,
+) -> bool {
+    let n = offs.len() - 1;
+    if i >= target && !combining_at(norm, offs, i) {
+        return true;
+    }
+    if i >= n || dead[i - base] {
+        return false;
+    }
+    let longest = (n - i).min(table.max_rep_chars());
+    for j in (1..=longest).rev() {
+        let Some(id) = table.lookup_nfd(&norm[offs[i]..offs[i + j]]) else {
+            continue;
+        };
+        if segments_only && table.get(id).kind() != CharDefKind::Segment {
+            continue;
+        }
+        out.push((id, j));
+        if resolve_combining_cluster(
+            table,
+            norm,
+            offs,
+            base,
+            i + j,
+            target,
+            segments_only,
+            dead,
+            out,
+        ) {
+            return true;
+        }
+        out.pop();
+    }
+    dead[i - base] = true;
+    false
+}
+
+/// Tries the greedy match first so standalone combining-mark phonemes keep longest-match, then shorter prefixes.
+fn resolve_from_first(
+    table: &CharDefTable,
+    norm: &str,
+    offs: &[usize],
+    i: usize,
+    first_id: CharDefId,
+    first_len: usize,
+    segments_only: bool,
+) -> Option<Vec<(CharDefId, usize)>> {
+    let mut target = i + first_len + 1;
+    while combining_at(norm, offs, target) {
+        target += 1;
+    }
+    let n = offs.len() - 1;
+    let mut dead = vec![false; n - i];
+    let mut out = Vec::new();
+    out.push((first_id, first_len));
+    if resolve_combining_cluster(
+        table,
+        norm,
+        offs,
+        i,
+        i + first_len,
+        target,
+        segments_only,
+        &mut dead,
+        &mut out,
+    ) {
+        return Some(out);
+    }
+    out.pop();
+    for k in (1..first_len).rev() {
+        let Some(alt_id) = table.lookup_nfd(&norm[offs[i]..offs[i + k]]) else {
+            continue;
+        };
+        if segments_only && table.get(alt_id).kind() != CharDefKind::Segment {
+            continue;
+        }
+        out.push((alt_id, k));
+        if resolve_combining_cluster(
+            table,
+            norm,
+            offs,
+            i,
+            i + k,
+            target,
+            segments_only,
+            &mut dead,
+            &mut out,
+        ) {
+            return Some(out);
+        }
+        out.pop();
+    }
+    None
+}
+
+/// Re-segments `norm` while backtracking across any match that would strand a following combining mark.
+fn segment_avoiding_combining_split(
+    table: &CharDefTable,
+    norm: &str,
+    offs: &[usize],
+    segments_only: bool,
+) -> Option<Shape> {
+    let nchars = offs.len() - 1;
+    let mut builder = ShapeBuilder::with_interior_capacity(nchars);
+    let mut i = 0usize;
+    while i < nchars {
+        let (id, j) = longest_match(table, norm, offs, i, segments_only)?;
+        if combining_at(norm, offs, i + j) {
+            let run = resolve_from_first(table, norm, offs, i, id, j, segments_only)?;
+            for (rid, rlen) in run {
+                push_chardef(&mut builder, table, rid);
+                i += rlen;
+            }
+            continue;
+        }
+        push_chardef(&mut builder, table, id);
+        i += j;
+    }
+    Some(builder.finish())
+}
+
 /// One unit of a word's reading: the character definition the engine matched, or `None` for a character no definition covers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SegmentUnit {
@@ -194,7 +363,7 @@ pub struct SegmentUnit {
     pub text: String,
 }
 
-/// The units of `word` as [`segment`] reads it (NFD, case-sensitive greedy longest match, segments and boundaries in one lookup), except that a character no definition covers becomes a one-character unit with no id instead of an error. For callers that must read a misspelling the way the parser would, such as the spelling candidate generator. Unlike [`segment`] it allocates (the offsets table, one `String` per unit), so it is for candidate generation, not the load path.
+/// The units of `word` as `segment` reads it (NFD, case-sensitive greedy longest match with combining-mark backtracking when a match would strand a mark, segments and boundaries in one lookup), except that a character no definition covers becomes a one-character unit with no id instead of an error. For callers that must read a misspelling the way the parser would, such as the spelling candidate generator. Unlike `segment` it allocates (the offsets table, one `String` per unit), so it is for candidate generation, not the load path.
 pub fn segment_units(table: &CharDefTable, word: &str) -> Vec<SegmentUnit> {
     let normalized = nfd_cow(word);
     let nchars = normalized.chars().count();
@@ -202,15 +371,36 @@ pub fn segment_units(table: &CharDefTable, word: &str) -> Vec<SegmentUnit> {
     let mut units = Vec::new();
     let mut i = 0;
     while i < nchars {
-        let (id, len) = match longest_match(table, &normalized, &offs, i, false) {
-            Some((id, j)) => (Some(id), j),
-            None => (None, 1),
-        };
-        units.push(SegmentUnit {
-            id,
-            text: normalized[offs[i]..offs[i + len]].to_string(),
-        });
-        i += len;
+        match longest_match(table, &normalized, &offs, i, false) {
+            Some((id, len)) => {
+                if combining_at(&normalized, &offs, i + len) {
+                    if let Some(run) =
+                        resolve_from_first(table, &normalized, &offs, i, id, len, false)
+                    {
+                        for (rid, rlen) in run {
+                            units.push(SegmentUnit {
+                                id: Some(rid),
+                                text: normalized[offs[i]..offs[i + rlen]].to_string(),
+                            });
+                            i += rlen;
+                        }
+                        continue;
+                    }
+                }
+                units.push(SegmentUnit {
+                    id: Some(id),
+                    text: normalized[offs[i]..offs[i + len]].to_string(),
+                });
+                i += len;
+            }
+            None => {
+                units.push(SegmentUnit {
+                    id: None,
+                    text: normalized[offs[i]..offs[i + 1]].to_string(),
+                });
+                i += 1;
+            }
+        }
     }
     units
 }
@@ -237,6 +427,14 @@ fn segment_fast(
     let mut i = 0usize;
     while i < nchars {
         let Some((id, j)) = longest_match(table, &normalized, &offs, i, segments_only) else {
+            // Only backtrack when the failed character is a combining mark to preserve greedy errors elsewhere.
+            if combining_at(&normalized, &offs, i) {
+                if let Some(shape) =
+                    segment_avoiding_combining_split(table, &normalized, &offs, segments_only)
+                {
+                    return Ok(shape);
+                }
+            }
             let chars: Vec<char> = normalized.chars().collect();
             let position = remap_error_position(word, &chars, i);
             return Err(InvalidShape {
@@ -244,10 +442,7 @@ fn segment_fast(
                 position,
             });
         };
-        match table.get(id).kind() {
-            CharDefKind::Segment => builder.push_segment(id.0),
-            CharDefKind::Boundary => builder.push_boundary(id.0),
-        }
+        push_chardef(&mut builder, table, id);
         i += j;
     }
     Ok(builder.finish())
@@ -297,10 +492,18 @@ pub fn segment_with_patterns(
     let mut i = 0usize;
     while i < chars.len() {
         if let Some((char_def_id, j)) = longest_match(table, &normalized, &offs, i, false) {
-            match table.get(char_def_id).kind() {
-                CharDefKind::Segment => builder.push_segment(char_def_id.0),
-                CharDefKind::Boundary => builder.push_boundary(char_def_id.0),
+            if combining_at(&normalized, &offs, i + j) {
+                if let Some(run) =
+                    resolve_from_first(table, &normalized, &offs, i, char_def_id, j, false)
+                {
+                    for (rid, rlen) in run {
+                        push_chardef(&mut builder, table, rid);
+                        i += rlen;
+                    }
+                    continue;
+                }
             }
+            push_chardef(&mut builder, table, char_def_id);
             i += j;
             continue;
         }
