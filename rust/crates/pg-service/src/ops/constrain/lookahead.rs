@@ -7,9 +7,9 @@ use pg_grammar::model::MRuleId;
 use crate::bounds::Bounds;
 use crate::ops::constrain::surface::{collect_surface_prefix_step, PrefixState};
 use crate::ops::constrain::walker::{
-    apply_rule_to_state, dedup_states, legal_transitions,
-    run_surface_prefix_before_template_suffix, state_can_end, stratum_entries, GrammarIndex,
-    RulePlacement, SlotRef, WalkState,
+    apply_rule_to_state, dedup_states, legal_transitions, run_sequence,
+    run_surface_prefix_before_template_suffix_with_cap, state_can_end, stratum_entries,
+    GrammarIndex, RulePlacement, SlotRef, WalkState,
 };
 use crate::StopReason;
 
@@ -149,6 +149,130 @@ pub(super) fn prune_transitions_by_reachability(
     Ok((kept_slots, kept_rules, can_end))
 }
 
+/// Returns `true` if any state in `roots` can complete `prefixes_rev` (after zero or more non-prefix steps) and reach `state_can_end` within the lookahead budget.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn pending_template_can_reach_end(
+    idx: &GrammarIndex<'_>,
+    roots: &[WalkState],
+    prefixes_rev: &[MRuleId],
+    include_derivation: bool,
+    include_compounding: bool,
+    bounds: &Bounds,
+    work: &mut usize,
+) -> Result<bool, StopReason> {
+    let mut visited: HashSet<WalkState> = HashSet::new();
+    let mut queue: VecDeque<(WalkState, usize)> = VecDeque::new();
+
+    for st in roots {
+        if visited.insert(st.clone()) {
+            if visited.len() > DEAD_END_LOOKAHEAD_MAX_STATES {
+                return Ok(true);
+            }
+            queue.push_back((st.clone(), 0));
+        }
+    }
+
+    while let Some((cur, depth)) = queue.pop_front() {
+        *work += 1;
+        if let Some(reason) = bounds.stop_now(*work) {
+            return Err(reason);
+        }
+        if let Some(after_prefixes) = run_sequence(
+            idx,
+            std::slice::from_ref(&cur),
+            prefixes_rev,
+            include_derivation,
+            include_compounding,
+            bounds,
+            work,
+        )? {
+            if can_reach_end(
+                idx,
+                &after_prefixes,
+                include_derivation,
+                include_compounding,
+                true,
+                bounds,
+                work,
+            )? {
+                return Ok(true);
+            }
+        }
+        if depth >= DEAD_END_LOOKAHEAD_DEPTH {
+            continue;
+        }
+        let (ts, _) = legal_transitions(idx, &cur, include_derivation, include_compounding, true);
+        for t in ts {
+            if visited.insert(t.next_state.clone()) {
+                if visited.len() > DEAD_END_LOOKAHEAD_MAX_STATES {
+                    return Ok(true);
+                }
+                queue.push_back((t.next_state, depth + 1));
+            }
+        }
+    }
+
+    Ok(false)
+}
+
+/// Filters non-prefix continuations from pre-prefix template states by checking whether `prefixes_rev` can still complete.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prune_pending_template_transitions(
+    idx: &GrammarIndex<'_>,
+    states: &[WalkState],
+    prefixes_rev: &[MRuleId],
+    include_derivation: bool,
+    include_compounding: bool,
+    bounds: &Bounds,
+    work: &mut usize,
+) -> Result<(Vec<SlotRef>, Vec<RulePlacement>), StopReason> {
+    let mut by_rule: HashMap<u32, Vec<WalkState>> = HashMap::new();
+    let mut rule_placements: Vec<RulePlacement> = Vec::new();
+    let mut all_slots: Vec<SlotRef> = Vec::new();
+
+    for st in states {
+        let (ts, sl) = legal_transitions(idx, st, include_derivation, include_compounding, true);
+        all_slots.extend(sl);
+        for t in ts {
+            by_rule.entry(t.mrid.0).or_default().push(t.next_state);
+            rule_placements.push((t.mrid, t.slot_placement));
+        }
+    }
+
+    let mut live_rules: HashSet<u32> = HashSet::new();
+    let mut rule_ids: Vec<u32> = by_rule.keys().copied().collect();
+    rule_ids.sort_unstable();
+    for raw_id in rule_ids {
+        let post_states = dedup_states(by_rule.remove(&raw_id).unwrap_or_default());
+        if pending_template_can_reach_end(
+            idx,
+            &post_states,
+            prefixes_rev,
+            include_derivation,
+            include_compounding,
+            bounds,
+            work,
+        )? {
+            live_rules.insert(raw_id);
+        }
+    }
+
+    let kept_rules: Vec<RulePlacement> = rule_placements
+        .into_iter()
+        .filter(|(mrid, _)| live_rules.contains(&mrid.0))
+        .collect();
+    let live_slots: HashSet<SlotRef> = kept_rules
+        .iter()
+        .filter_map(|(_, sp)| sp.as_ref().map(|p| (p.template_idx, p.slot_idx)))
+        .collect();
+    let kept_slots: Vec<SlotRef> = all_slots
+        .into_iter()
+        .filter(|sr| live_slots.contains(sr))
+        .collect();
+
+    Ok((kept_slots, kept_rules))
+}
+
 /// Returns `true` if `roots` can reach a prefix state with `can_take_root == true` within the budget.
 pub(super) fn prefix_can_reach_root(
     idx: &GrammarIndex<'_>,
@@ -206,6 +330,12 @@ pub(super) fn prefix_can_reach_root(
     Ok(false)
 }
 
+pub(super) struct PrefixAcceptance {
+    pub(super) accepted: Vec<WalkState>,
+    pub(super) pending: Vec<WalkState>,
+    pub(super) capped: bool,
+}
+
 /// Checks whether `prefixes_rev` can attach to `states` directly or inside a template with prefix slots.
 pub(super) fn prefixes_accept_on_states(
     idx: &GrammarIndex<'_>,
@@ -215,45 +345,31 @@ pub(super) fn prefixes_accept_on_states(
     include_compounding: bool,
     bounds: &Bounds,
     work: &mut usize,
-) -> Result<Option<Vec<WalkState>>, StopReason> {
-    let mut cur = states.to_vec();
-    let mut ok_direct = true;
-    for &mrid in prefixes_rev {
-        match crate::ops::constrain::walker::step_rule(
-            idx,
-            &cur,
-            mrid,
-            include_derivation,
-            include_compounding,
-            bounds,
-            work,
-        )? {
-            Some(next) => cur = next,
-            None => {
-                ok_direct = false;
-                break;
-            }
-        }
-    }
-    let before_suf = run_surface_prefix_before_template_suffix(
+) -> Result<PrefixAcceptance, StopReason> {
+    let accepted = run_sequence(
         idx,
         states,
         prefixes_rev,
         include_derivation,
         include_compounding,
-        false,
+        bounds,
+        work,
+    )?
+    .unwrap_or_default();
+    let before_suf = run_surface_prefix_before_template_suffix_with_cap(
+        idx,
+        states,
+        prefixes_rev,
+        include_derivation,
+        include_compounding,
         bounds,
         work,
     )?;
-    match (ok_direct, before_suf) {
-        (true, Some(mut extra)) => {
-            cur.append(&mut extra);
-            Ok(Some(dedup_states(cur)))
-        }
-        (true, None) => Ok(Some(cur)),
-        (false, Some(extra)) => Ok(Some(extra)),
-        (false, None) => Ok(None),
-    }
+    Ok(PrefixAcceptance {
+        accepted,
+        pending: before_suf.states,
+        capped: before_suf.capped,
+    })
 }
 
 pub(super) struct PendingSuffixDerivations {
@@ -327,7 +443,7 @@ pub(super) fn pending_suffix_derivations_for_prefixes(
 
     while let Some((cur, depth, first_mrid)) = queue.pop_front() {
         if let std::collections::hash_map::Entry::Vacant(entry) = enabling.entry(first_mrid.0) {
-            if let Some(post_prefix) = prefixes_accept_on_states(
+            let accept = prefixes_accept_on_states(
                 idx,
                 std::slice::from_ref(&cur),
                 prefixes_rev,
@@ -335,17 +451,36 @@ pub(super) fn pending_suffix_derivations_for_prefixes(
                 include_compounding,
                 bounds,
                 work,
-            )? {
+            )?;
+            if accept.capped {
+                capped = true;
+            }
+            if !accept.accepted.is_empty() || !accept.pending.is_empty() {
                 let live = if prune_dead_ends {
-                    can_reach_end(
-                        idx,
-                        &post_prefix,
-                        true,
-                        include_compounding,
-                        false,
-                        bounds,
-                        work,
-                    )?
+                    let accepted_live = !accept.accepted.is_empty()
+                        && can_reach_end(
+                            idx,
+                            &accept.accepted,
+                            true,
+                            include_compounding,
+                            false,
+                            bounds,
+                            work,
+                        )?;
+                    if accepted_live {
+                        true
+                    } else {
+                        !accept.pending.is_empty()
+                            && pending_template_can_reach_end(
+                                idx,
+                                &accept.pending,
+                                prefixes_rev,
+                                true,
+                                include_compounding,
+                                bounds,
+                                work,
+                            )?
+                    }
                 } else {
                     true
                 };

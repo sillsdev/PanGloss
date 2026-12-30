@@ -24,7 +24,7 @@ pub use batch::{ConstrainBatchAnswer, ConstrainBatchRequest, MAX_CONSTRAIN_BATCH
 use emit::{build_morpheme_entries, build_slot_entries};
 use lookahead::{
     pending_suffix_derivations_for_prefixes, prefix_can_reach_root,
-    prune_transitions_by_reachability,
+    prune_pending_template_transitions, prune_transitions_by_reachability,
 };
 use state_hash::{hash_prefix_states, hash_walk_states, hash_walk_states_with_pending};
 use surface::{collect_surface_prefix_step, compatible_stem_classes_for_prefixes, PrefixState};
@@ -35,8 +35,8 @@ pub use types::{
 use types::{ERROR_CODES, REQUEST_FIELDS};
 pub(crate) use walker::ConstrainGrammarCache;
 use walker::{
-    collect_next_for_states, current_pos, dedup_states, run_surface_prefix_before_required_suffix,
-    run_surface_prefix_before_template_suffix, step_rule, GrammarIndex, WalkState,
+    collect_next_for_states, current_pos, run_sequence,
+    run_surface_prefix_before_template_suffix_with_cap, GrammarIndex, WalkState,
 };
 
 impl ServiceOp for ConstrainRequest {
@@ -472,33 +472,6 @@ fn stopped_answer(stem_class: Option<String>, reason: StopReason) -> ConstrainAn
     }
 }
 
-fn run_sequence(
-    idx: &GrammarIndex<'_>,
-    initial: &[WalkState],
-    seq: &[MRuleId],
-    include_derivation: bool,
-    include_compounding: bool,
-    bounds: &Bounds,
-    work: &mut usize,
-) -> Result<Option<Vec<WalkState>>, StopReason> {
-    let mut states = initial.to_vec();
-    for &mrid in seq {
-        match step_rule(
-            idx,
-            &states,
-            mrid,
-            include_derivation,
-            include_compounding,
-            bounds,
-            work,
-        )? {
-            Some(next) => states = next,
-            None => return Ok(None),
-        }
-    }
-    Ok(Some(states))
-}
-
 /// Answers one `constrain` request using the slot's cached grammar index.
 pub(crate) fn run_slot(
     session: &Session,
@@ -644,7 +617,9 @@ pub(crate) fn run_slot_with_work(
         });
     };
 
+    let mut pending_template_states: Vec<WalkState> = Vec::new();
     let mut pending_deriv_rules = Vec::new();
+    let mut pending_base_states: Vec<WalkState> = Vec::new();
     let mut pending_prefixes_rev: Option<Vec<MRuleId>> = None;
     let mut pending_capped = false;
     let (states_result, surface_post_root_only) = match request.order {
@@ -673,7 +648,7 @@ pub(crate) fn run_slot_with_work(
             let prefixes_rev: Vec<MRuleId> =
                 rule_ids[..lead_prefixes].iter().rev().copied().collect();
             let has_suffix = !trailing.is_empty();
-            // Compiled template slots are `[suffix_slots..., prefix_slots.rev()...]`; try suffixes-then-prefixes first, falling back to prefixes-then-suffixes and template-suffix-pending states.
+            // Compiled template slots are `[suffix_slots..., prefix_slots.rev()...]`; try suffixes-then-prefixes first, falling back to prefixes-then-suffixes.
             let mut primary = Vec::with_capacity(rule_ids.len());
             primary.extend_from_slice(trailing);
             primary.extend_from_slice(&prefixes_rev);
@@ -701,92 +676,65 @@ pub(crate) fn run_slot_with_work(
                         work,
                     )
                 }
-                Ok(None) if !has_suffix && !prefixes_rev.is_empty() => {
-                    run_surface_prefix_before_required_suffix(
+                other => other,
+            };
+            // Keep pre-prefix template suffix states and pending derivational chains alive behind outer prefixes (both before and after trailing suffixes).
+            if !prefixes_rev.is_empty() && final_res.is_ok() {
+                let pending_base_res = if has_suffix {
+                    run_sequence(
                         &idx,
                         &initial_states,
-                        &prefixes_rev,
+                        trailing,
                         request.include_derivation,
                         request.include_compounding,
                         bounds,
                         work,
                     )
-                }
-                Ok(Some(mut accepted)) if !has_suffix && !prefixes_rev.is_empty() => {
-                    match run_surface_prefix_before_required_suffix(
-                        &idx,
-                        &initial_states,
-                        &prefixes_rev,
-                        request.include_derivation,
-                        request.include_compounding,
-                        bounds,
-                        work,
-                    ) {
-                        Ok(Some(extra)) => {
-                            accepted.extend(extra);
-                            Ok(Some(dedup_states(accepted)))
+                } else {
+                    Ok(Some(initial_states.clone()))
+                };
+                match pending_base_res {
+                    Err(reason) => final_res = Err(reason),
+                    Ok(None) => {}
+                    Ok(Some(base_states)) => {
+                        match run_surface_prefix_before_template_suffix_with_cap(
+                            &idx,
+                            &base_states,
+                            &prefixes_rev,
+                            request.include_derivation,
+                            request.include_compounding,
+                            bounds,
+                            work,
+                        ) {
+                            Ok(pending_tpl) => {
+                                pending_capped |= pending_tpl.capped;
+                                pending_template_states = pending_tpl.states;
+                            }
+                            Err(reason) => final_res = Err(reason),
                         }
-                        Ok(None) => Ok(Some(accepted)),
-                        Err(reason) => Err(reason),
-                    }
-                }
-                other => other,
-            };
-            // After trailing suffixes (e.g. a derivational suffix), keep template suffix slots pending behind outer prefixes.
-            if has_suffix && !prefixes_rev.is_empty() {
-                let after_trailing = run_sequence(
-                    &idx,
-                    &initial_states,
-                    trailing,
-                    request.include_derivation,
-                    request.include_compounding,
-                    bounds,
-                    work,
-                );
-                let pending_tpl = match after_trailing {
-                    Ok(Some(t_states)) => run_surface_prefix_before_template_suffix(
-                        &idx,
-                        &t_states,
-                        &prefixes_rev,
-                        request.include_derivation,
-                        request.include_compounding,
-                        false,
-                        bounds,
-                        work,
-                    ),
-                    Ok(None) => Ok(None),
-                    Err(reason) => Err(reason),
-                };
-                final_res = match (final_res, pending_tpl) {
-                    (_, Err(reason)) | (Err(reason), _) => Err(reason),
-                    (Ok(None), Ok(Some(extra))) => Ok(Some(extra)),
-                    (Ok(Some(mut accepted)), Ok(Some(extra))) => {
-                        accepted.extend(extra);
-                        Ok(Some(dedup_states(accepted)))
-                    }
-                    (cur, Ok(None)) => cur,
-                };
-            }
-            // Before a suffix derivation is supplied, outer prefixes remain valid when a suffix-derivation chain enables them.
-            if !has_suffix && !prefixes_rev.is_empty() && request.include_derivation {
-                match pending_suffix_derivations_for_prefixes(
-                    &idx,
-                    &initial_states,
-                    &prefixes_rev,
-                    request.include_derivation,
-                    request.include_compounding,
-                    request.prune_dead_ends,
-                    bounds,
-                    work,
-                ) {
-                    Ok(pending) => {
-                        pending_capped = pending.capped;
-                        if !pending.rules.is_empty() {
-                            pending_deriv_rules = pending.rules;
+                        if final_res.is_ok() && request.include_derivation {
+                            match pending_suffix_derivations_for_prefixes(
+                                &idx,
+                                &base_states,
+                                &prefixes_rev,
+                                request.include_derivation,
+                                request.include_compounding,
+                                request.prune_dead_ends,
+                                bounds,
+                                work,
+                            ) {
+                                Ok(pending) => {
+                                    pending_capped |= pending.capped;
+                                    pending_deriv_rules = pending.rules;
+                                }
+                                Err(reason) => final_res = Err(reason),
+                            }
+                        }
+                        if !pending_template_states.is_empty() || !pending_deriv_rules.is_empty() {
+                            pending_base_states = base_states;
                             pending_prefixes_rev = Some(prefixes_rev);
                         }
                     }
-                    Err(reason) => final_res = Err(reason),
                 }
             }
             (final_res, has_suffix)
@@ -797,23 +745,49 @@ pub(crate) fn run_slot_with_work(
         Ok(Some(next)) => next,
         Ok(None) => {
             if let Some(pending_pfx) = pending_prefixes_rev.as_deref() {
+                let (p_slots, mut p_rules) = if pending_template_states.is_empty() {
+                    (Vec::new(), Vec::new())
+                } else if request.prune_dead_ends {
+                    match prune_pending_template_transitions(
+                        &idx,
+                        &pending_template_states,
+                        pending_pfx,
+                        request.include_derivation,
+                        request.include_compounding,
+                        bounds,
+                        work,
+                    ) {
+                        Ok(out) => out,
+                        Err(reason) => return Ok(stopped_answer(stem_class, reason)),
+                    }
+                } else {
+                    let next = collect_next_for_states(
+                        &idx,
+                        &pending_template_states,
+                        request.include_derivation,
+                        request.include_compounding,
+                        true,
+                    );
+                    (next.slots, next.rules)
+                };
+                p_rules.extend(pending_deriv_rules);
+                let hash_states = if pending_template_states.is_empty() {
+                    &pending_base_states
+                } else {
+                    &pending_template_states
+                };
                 return Ok(ConstrainAnswer {
                     phonology_checked: false,
                     valid: true,
                     can_end: false,
                     can_take_root: None,
                     compatible_stem_classes: None,
-                    state_hash: (!pending_capped).then(|| {
-                        hash_walk_states_with_pending(&initial_states, pending_pfx, false)
-                    }),
-                    current_pos: current_pos(g, &initial_states)?,
+                    state_hash: (!pending_capped)
+                        .then(|| hash_walk_states_with_pending(hash_states, pending_pfx, false)),
+                    current_pos: current_pos(g, hash_states)?,
                     stem_class,
-                    next_slots: Vec::new(),
-                    next_morphemes: build_morpheme_entries(
-                        &idx,
-                        &pending_deriv_rules,
-                        request.compact,
-                    )?,
+                    next_slots: build_slot_entries(g, &p_slots),
+                    next_morphemes: build_morpheme_entries(&idx, &p_rules, request.compact)?,
                     complete: !pending_capped,
                     stop_reason: pending_capped.then_some(StopReason::WorkLimit),
                 });
@@ -826,7 +800,7 @@ pub(crate) fn run_slot_with_work(
         Err(reason) => return Ok(stopped_answer(stem_class, reason)),
     };
 
-    let (slots, mut rules, can_end) = if request.prune_dead_ends {
+    let (mut slots, mut rules, can_end) = if request.prune_dead_ends {
         match prune_transitions_by_reachability(
             &idx,
             &states,
@@ -849,13 +823,39 @@ pub(crate) fn run_slot_with_work(
         );
         (next.slots, next.rules, next.can_end)
     };
-    let state_hash = if pending_capped {
-        if pending_prefixes_rev.is_some() {
-            rules.extend(pending_deriv_rules);
+    if let Some(pending_pfx) = pending_prefixes_rev.as_deref() {
+        if !pending_template_states.is_empty() {
+            let (p_slots, p_rules) = if request.prune_dead_ends {
+                match prune_pending_template_transitions(
+                    &idx,
+                    &pending_template_states,
+                    pending_pfx,
+                    request.include_derivation,
+                    request.include_compounding,
+                    bounds,
+                    work,
+                ) {
+                    Ok(out) => out,
+                    Err(reason) => return Ok(stopped_answer(stem_class, reason)),
+                }
+            } else {
+                let next = collect_next_for_states(
+                    &idx,
+                    &pending_template_states,
+                    request.include_derivation,
+                    request.include_compounding,
+                    true,
+                );
+                (next.slots, next.rules)
+            };
+            slots.extend(p_slots);
+            rules.extend(p_rules);
         }
+        rules.extend(pending_deriv_rules);
+    }
+    let state_hash = if pending_capped {
         None
     } else if let Some(pending_pfx) = pending_prefixes_rev.as_deref() {
-        rules.extend(pending_deriv_rules);
         Some(hash_walk_states_with_pending(&states, pending_pfx, true))
     } else {
         Some(hash_walk_states(&states))

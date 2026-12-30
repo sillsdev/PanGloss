@@ -1,0 +1,1 @@
+- Fixed `constrain` with `order: "surface"` so rooted surface walks keep optional and required template suffix slots and pending derivational suffix chains visible behind outer prefixes, both before and after trailing suffixes, and so `pruneDeadEnds: true` validates pending-prefix completion without false-stripping live suffix edges (#1988).
