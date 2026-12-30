@@ -1455,5 +1455,3 @@ fn apply_segment(
 
     node
 }
-
-pub(crate) use crate::node_builder_legacy::meaning_to_node;

@@ -3,30 +3,27 @@
 //! It knows the lexicon and its own [`Piece`]s, not the parser and not a session.
 
 mod derive_realize;
-mod english;
 pub mod gloss;
 #[cfg(not(target_family = "wasm"))]
 mod ir_export;
+mod label_ops;
 mod lexicon;
 mod matching;
-mod meaning;
 mod meaning_node;
 mod names;
 mod node_builder;
-mod node_builder_legacy;
 mod node_read;
 mod provenance;
 mod readings;
 mod realize;
 mod realize_helpers;
-mod sem_op_map;
 mod sorted;
 pub mod word_forms;
 mod word_gloss;
 
 #[cfg(not(target_family = "wasm"))]
 pub use ir_export::{name_fallback_ir_reading, IrPiece, IrReading};
-pub use lexicon::{is_english, IndexSize, Lexicon, Unavailable};
+pub use lexicon::{analysis_signature, is_english, IndexSize, Lexicon, Unavailable};
 pub use names::name_fallback_reading;
 pub use readings::{
     translate, translate_with_mode, translate_word, DropReason, Dropped, ErrorReason, ExplainPiece,

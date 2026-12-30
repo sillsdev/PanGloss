@@ -2,23 +2,18 @@
 
 use serde::Serialize;
 
-#[cfg(not(target_family = "wasm"))]
-use pg_grammar_model::sem_op::SemOp;
-use pg_grammar_model::sem_op::{CompiledMsaSemantics, SemOpSource, SemWarningCode};
+use pg_grammar_model::sem_op::{SemOpSource, SemWarningCode};
 
-use crate::english::phrase;
+use crate::label_ops::parse_label;
 use crate::lexicon::{Lexicon, Sense};
 use crate::matching::{covers, Cover, Word};
-use crate::meaning::{Meaning, Pos};
+use crate::meaning_node::{NodeBuildInput, NodePieceInput, PosCat};
+use crate::node_builder::build_meaning_node;
 use crate::sorted::{insert_by, insert_new};
-use crate::word_forms::HeadKind;
-use crate::{gloss, Kind, Piece};
+use crate::{Kind, Piece};
 
 /// The most rows one word gets.
 pub(crate) const MAX_READINGS: usize = 32;
-
-/// Cap on Cartesian expansion of ambiguous `SemOp` alternatives per analysis.
-const MAX_AMBIGUOUS_COMBOS: usize = 16;
 
 /// Which level of translation detail to produce.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -120,9 +115,7 @@ pub struct Dropped {
 }
 
 #[cfg(not(target_family = "wasm"))]
-use crate::ir_export::{
-    build_ir_readings, build_ir_way, ir_piece_from_lexicon, kind_str, IrPiece, IrReading, IrWay,
-};
+use crate::ir_export::{build_ir_readings, build_ir_way, ir_piece_from_lexicon, IrReading, IrWay};
 pub(crate) use crate::provenance::{sem_source_str, warning_to_error};
 pub use crate::provenance::{ExplainPiece, ExplainTie, PieceOutcome, ReadingExplain, TieKind};
 
@@ -226,7 +219,7 @@ pub fn translate_word(
     if !include_wfi_glosses {
         return translation;
     }
-    crate::word_gloss::merge_wfi_glosses(translation, lexicon, word, analyses.len(), mode)
+    crate::word_gloss::merge_wfi_glosses(translation, lexicon, word, analyses, mode)
 }
 
 /// The readings of one word with explicit detail mode (`Basic`, `Explain`, or native-only `Ir`).
@@ -384,13 +377,13 @@ fn lone_stem<'a>(lexicon: &Lexicon, word: &Word<'a>) -> Option<&'a Piece> {
 }
 
 /// The senses of a piece's own entry.
-fn senses_of<'a>(lexicon: &'a Lexicon, piece: &Piece) -> Vec<&'a Sense> {
+pub(crate) fn senses_of<'a>(lexicon: &'a Lexicon, piece: &Piece) -> Vec<&'a Sense> {
     let entry = lexicon.entry_of(&piece.entry, &piece.msa);
     lexicon.senses(entry, Some(&piece.msa))
 }
 
 /// What an irregular form's gloss adds to the gloss of its main entry, as labels.
-fn added_labels<'a>(piece: &'a Piece, sense: Option<&Sense>) -> Option<&'a str> {
+pub(crate) fn added_labels<'a>(piece: &'a Piece, sense: Option<&Sense>) -> Option<&'a str> {
     let own = piece.gloss.as_deref()?;
     let main = &sense?.gloss;
     // A label is set off by a full stop; "seen" is not "see" and the label "n".
@@ -401,498 +394,6 @@ fn added_labels<'a>(piece: &'a Piece, sense: Option<&Sense>) -> Option<&'a str> 
             .filter(|rest| rest.ends_with('.'))
     })?;
     Some(rest.trim_matches('.')).filter(|rest| !rest.is_empty())
-}
-
-#[derive(Clone)]
-struct ResolvedPiece {
-    meaning: Meaning,
-    fills: u32,
-    transparent_concord: bool,
-    slot_conflict: bool,
-    sem_source: Option<SemOpSource>,
-    #[cfg(not(target_family = "wasm"))]
-    ops: Vec<SemOp>,
-    ambiguous: bool,
-}
-
-enum PieceEval {
-    SkipCovered,
-    SkipRepeated,
-    SkipStem,
-    Missing(Why, ErrorReason, Option<SemOpSource>, Option<String>),
-    Choices(Vec<ResolvedPiece>),
-}
-
-/// The parts of speech and the inflection around one entry's sense.
-#[derive(Clone)]
-struct Around {
-    meaning: Meaning,
-    /// Each piece that says something, with the slots it fills.
-    fills: Vec<(usize, u32)>,
-    not_said: Vec<NotSaid>,
-    /// Some piece or irregular form is to be said by the phrase.
-    inflected: bool,
-    ambiguous: bool,
-    slot_conflict: bool,
-    n_unmapped_tags: usize,
-    n_slot_conflicts: usize,
-    explain_pieces: Vec<ExplainPiece>,
-    ties: Vec<ExplainTie>,
-    #[cfg(not(target_family = "wasm"))]
-    ir_pieces: Vec<IrPiece>,
-}
-
-fn pos_of(kind: Option<HeadKind>) -> Option<Pos> {
-    kind.map(|k| match k {
-        HeadKind::Verb => Pos::Verb,
-        HeadKind::Noun => Pos::Noun,
-        HeadKind::Adjective => Pos::Adjective,
-    })
-}
-
-fn eval_piece(
-    lexicon: &Lexicon,
-    cover: &Cover,
-    repeats: &[usize],
-    i: usize,
-    piece: &Piece,
-    kind: Option<HeadKind>,
-    pos: Option<Pos>,
-) -> PieceEval {
-    let variant = piece.kind == Kind::Stem && piece.infl_type.is_some();
-    let covered = cover.covered.contains(&i);
-    if covered {
-        return PieceEval::SkipCovered;
-    }
-    if repeats.contains(&i) {
-        return PieceEval::SkipRepeated;
-    }
-    if piece.kind == Kind::Stem && !variant {
-        if cover.entry.is_some() {
-            return PieceEval::Missing(
-                Why::NotComposed,
-                ErrorReason::UnsupportedDerivation,
-                None,
-                Some("unlinked compound stem".to_string()),
-            );
-        }
-        return PieceEval::SkipStem;
-    }
-
-    match piece.kind {
-        Kind::Derivational | Kind::Unclassified => PieceEval::Missing(
-            Why::NotComposed,
-            ErrorReason::UnsupportedDerivation,
-            lexicon.msa_sem_ops(&piece.msa).map(|s| s.source),
-            None,
-        ),
-        Kind::Stem => {
-            let sense = senses_of(lexicon, piece).first().copied();
-            let Some(labels) = added_labels(piece, sense) else {
-                return PieceEval::SkipStem;
-            };
-            if kind.is_none() {
-                return PieceEval::Missing(
-                    Why::NotComposed,
-                    ErrorReason::UnsupportedDerivation,
-                    None,
-                    None,
-                );
-            }
-            match Meaning::of_pos(labels, pos) {
-                Some(m) => PieceEval::Choices(vec![ResolvedPiece {
-                    fills: m.filled(),
-                    slot_conflict: m.tie(),
-                    meaning: m,
-                    transparent_concord: false,
-                    sem_source: None,
-                    #[cfg(not(target_family = "wasm"))]
-                    ops: Vec::new(),
-                    ambiguous: false,
-                }]),
-                None => PieceEval::Missing(
-                    Why::UnknownLabel,
-                    ErrorReason::UnmappedTag,
-                    None,
-                    Some(labels.to_string()),
-                ),
-            }
-        }
-        Kind::Inflectional => {
-            // Prefer compiled `SemOp`s when available and no runtime-supplied gloss overrides them.
-            if piece.gloss.is_none() {
-                if let Some(sem) = lexicon.msa_sem_ops(&piece.msa) {
-                    return eval_from_sem_ops(sem, kind, pos, piece.kind);
-                }
-            }
-            let label = piece
-                .gloss
-                .as_deref()
-                .or_else(|| senses_of(lexicon, piece).first().map(|s| s.gloss.as_str()));
-            let Some(label) = label else {
-                return PieceEval::Missing(Why::NoGloss, ErrorReason::MissingFwGloss, None, None);
-            };
-            if kind.is_none() {
-                return PieceEval::Missing(
-                    Why::NotComposed,
-                    ErrorReason::UnsupportedDerivation,
-                    None,
-                    None,
-                );
-            }
-            match Meaning::of_pos(label, pos) {
-                Some(m) => PieceEval::Choices(vec![ResolvedPiece {
-                    fills: m.filled(),
-                    slot_conflict: m.tie(),
-                    meaning: m,
-                    transparent_concord: false,
-                    sem_source: Some(SemOpSource::StdTag),
-                    #[cfg(not(target_family = "wasm"))]
-                    ops: Vec::new(),
-                    ambiguous: false,
-                }]),
-                None => PieceEval::Missing(
-                    Why::UnknownLabel,
-                    ErrorReason::UnmappedTag,
-                    Some(SemOpSource::Unmapped),
-                    Some(label.to_string()),
-                ),
-            }
-        }
-    }
-}
-
-fn eval_from_sem_ops(
-    sem: &CompiledMsaSemantics,
-    kind: Option<HeadKind>,
-    pos: Option<Pos>,
-    piece_kind: Kind,
-) -> PieceEval {
-    if sem.source == SemOpSource::Unmapped || sem.alternatives.is_empty() {
-        let why = if sem.unmapped_reason == Some(SemWarningCode::MissingFwGloss) {
-            Why::NoGloss
-        } else {
-            Why::UnknownLabel
-        };
-        return PieceEval::Missing(
-            why,
-            warning_to_error(sem.unmapped_reason),
-            Some(sem.source),
-            None,
-        );
-    }
-    if kind.is_none() {
-        return PieceEval::Missing(
-            Why::NotComposed,
-            ErrorReason::UnsupportedDerivation,
-            Some(sem.source),
-            None,
-        );
-    }
-    let ambiguous = sem.ambiguous || sem.alternatives.len() > 1;
-    let mut choices = Vec::new();
-    let mut first_err: Option<ErrorReason> = None;
-    for alt in &sem.alternatives {
-        let conv = crate::sem_op_map::from_sem_ops(alt, pos, piece_kind);
-        if !conv.unsupported_ops.is_empty() {
-            let is_deriv = matches!(piece_kind, Kind::Derivational | Kind::Unclassified)
-                || conv
-                    .unsupported_ops
-                    .iter()
-                    .any(|op| matches!(op, pg_grammar_model::sem_op::SemOp::Deriv { .. }));
-            first_err.get_or_insert(if is_deriv {
-                ErrorReason::UnsupportedDerivation
-            } else {
-                ErrorReason::UnmappedTag
-            });
-            continue;
-        }
-        choices.push(ResolvedPiece {
-            fills: conv.meaning.filled(),
-            meaning: conv.meaning,
-            transparent_concord: conv.transparent_concord,
-            slot_conflict: conv.slot_conflict,
-            sem_source: Some(sem.source),
-            #[cfg(not(target_family = "wasm"))]
-            ops: alt.clone(),
-            ambiguous,
-        });
-    }
-    if choices.is_empty() {
-        return PieceEval::Missing(
-            Why::NotComposed,
-            first_err.unwrap_or(ErrorReason::UnmappedTag),
-            Some(sem.source),
-            None,
-        );
-    }
-    PieceEval::Choices(choices)
-}
-
-fn around_variants(
-    lexicon: &Lexicon,
-    word: &Word,
-    cover: &Cover,
-    kind: Option<HeadKind>,
-    mode: TranslateMode,
-) -> Vec<Around> {
-    let repeats: Vec<usize> = word.repeats().collect();
-    let pos = pos_of(kind);
-    let want_explain = mode == TranslateMode::Explain;
-    #[cfg(not(target_family = "wasm"))]
-    let want_ir = mode == TranslateMode::Ir;
-
-    let mut base = Around {
-        meaning: Meaning::default(),
-        fills: Vec::new(),
-        not_said: Vec::new(),
-        inflected: false,
-        ambiguous: false,
-        slot_conflict: false,
-        n_unmapped_tags: 0,
-        n_slot_conflicts: 0,
-        explain_pieces: Vec::new(),
-        ties: Vec::new(),
-        #[cfg(not(target_family = "wasm"))]
-        ir_pieces: Vec::new(),
-    };
-    if want_explain && cover.tie && !cover.tie_entries.is_empty() {
-        base.ties.push(ExplainTie {
-            kind: TieKind::ComplexForm,
-            items: cover.tie_entries.clone(),
-            reason: "multiple complex-form entries cover the same pieces".to_string(),
-        });
-    }
-    if want_explain && word.order_in_doubt(cover) {
-        base.ties.push(ExplainTie {
-            kind: TieKind::AffixOrder,
-            items: word
-                .pieces
-                .iter()
-                .filter(|p| p.kind == Kind::Derivational)
-                .map(|p| format!("piece:{}", p.place))
-                .collect(),
-            reason: "derivational affixes appear on both sides of the stem".to_string(),
-        });
-    }
-
-    let mut states = vec![base];
-    for (i, piece) in word.pieces.iter().enumerate() {
-        let eval = eval_piece(lexicon, cover, &repeats, i, piece, kind, pos);
-        match eval {
-            PieceEval::SkipCovered => {
-                if want_explain {
-                    for st in &mut states {
-                        st.explain_pieces.push(ExplainPiece {
-                            piece: piece.place,
-                            entry: piece.entry.clone(),
-                            msa: piece.msa.clone(),
-                            outcome: PieceOutcome::CoveredByEntry,
-                            sem_op_source: lexicon
-                                .msa_sem_ops(&piece.msa)
-                                .map(|s| sem_source_str(s.source).to_string()),
-                            drop_reason: None,
-                            not_said_why: None,
-                            error_reason: None,
-                            covered_by_entry: cover.entry.map(str::to_string),
-                            note: None,
-                        });
-                    }
-                }
-                #[cfg(not(target_family = "wasm"))]
-                if want_ir {
-                    let irp = ir_piece_from_lexicon(lexicon, piece);
-                    for st in &mut states {
-                        st.ir_pieces.push(irp.clone());
-                    }
-                }
-            }
-            PieceEval::SkipRepeated => {
-                if want_explain {
-                    for st in &mut states {
-                        st.explain_pieces.push(ExplainPiece {
-                            piece: piece.place,
-                            entry: piece.entry.clone(),
-                            msa: piece.msa.clone(),
-                            outcome: PieceOutcome::Dropped,
-                            sem_op_source: lexicon
-                                .msa_sem_ops(&piece.msa)
-                                .map(|s| sem_source_str(s.source).to_string()),
-                            drop_reason: Some(DropReason::Repeated),
-                            not_said_why: None,
-                            error_reason: None,
-                            covered_by_entry: None,
-                            note: None,
-                        });
-                    }
-                }
-                #[cfg(not(target_family = "wasm"))]
-                if want_ir {
-                    let irp = ir_piece_from_lexicon(lexicon, piece);
-                    for st in &mut states {
-                        st.ir_pieces.push(irp.clone());
-                    }
-                }
-            }
-            PieceEval::SkipStem => {
-                if want_explain {
-                    for st in &mut states {
-                        st.explain_pieces.push(ExplainPiece {
-                            piece: piece.place,
-                            entry: piece.entry.clone(),
-                            msa: piece.msa.clone(),
-                            outcome: PieceOutcome::Said,
-                            sem_op_source: None,
-                            drop_reason: None,
-                            not_said_why: None,
-                            error_reason: None,
-                            covered_by_entry: None,
-                            note: Some("stem".to_string()),
-                        });
-                    }
-                }
-                #[cfg(not(target_family = "wasm"))]
-                if want_ir {
-                    let irp = ir_piece_from_lexicon(lexicon, piece);
-                    for st in &mut states {
-                        st.ir_pieces.push(irp.clone());
-                    }
-                }
-            }
-            PieceEval::Missing(why, err_reason, src, note) => {
-                for st in &mut states {
-                    st.inflected |=
-                        matches!(piece.kind, Kind::Stem | Kind::Inflectional) && kind.is_some();
-                    st.not_said.push(missing(piece, why));
-                    if matches!(
-                        err_reason,
-                        ErrorReason::UnmappedTag | ErrorReason::MissingFwGloss
-                    ) {
-                        st.n_unmapped_tags += 1;
-                    }
-                    if want_explain {
-                        st.explain_pieces.push(ExplainPiece {
-                            piece: piece.place,
-                            entry: piece.entry.clone(),
-                            msa: piece.msa.clone(),
-                            outcome: PieceOutcome::NotSaid,
-                            sem_op_source: src.map(|s| sem_source_str(s).to_string()),
-                            drop_reason: None,
-                            not_said_why: Some(why),
-                            error_reason: Some(err_reason),
-                            covered_by_entry: None,
-                            note: note.clone(),
-                        });
-                    }
-                    #[cfg(not(target_family = "wasm"))]
-                    if want_ir {
-                        st.ir_pieces.push(ir_piece_from_lexicon(lexicon, piece));
-                    }
-                }
-            }
-            PieceEval::Choices(choices) => {
-                let mut next_states = Vec::new();
-                for st in states {
-                    for choice in &choices {
-                        if next_states.len() >= MAX_AMBIGUOUS_COMBOS {
-                            break;
-                        }
-                        let mut cloned = st.clone();
-                        cloned.inflected |=
-                            matches!(piece.kind, Kind::Stem | Kind::Inflectional) && kind.is_some();
-                        let prev_tie = cloned.meaning.tie();
-                        if choice.fills != 0 {
-                            cloned.fills.push((piece.place, choice.fills));
-                        }
-                        cloned.meaning.add(&choice.meaning);
-                        let new_tie = cloned.meaning.tie();
-                        let conflict = choice.slot_conflict || (new_tie && !prev_tie);
-                        if conflict {
-                            cloned.slot_conflict = true;
-                            cloned.n_slot_conflicts += 1;
-                            if want_explain {
-                                cloned.ties.push(ExplainTie {
-                                    kind: TieKind::SlotConflict,
-                                    items: vec![format!("piece:{}", piece.place), piece.msa.clone()],
-                                    reason: "multiple pieces fill the same semantic slot with different values".to_string(),
-                                });
-                            }
-                        }
-                        if choice.ambiguous {
-                            cloned.ambiguous = true;
-                            if want_explain {
-                                cloned.ties.push(ExplainTie {
-                                    kind: TieKind::AmbiguousTag,
-                                    items: vec![
-                                        format!("piece:{}", piece.place),
-                                        piece.msa.clone(),
-                                    ],
-                                    reason: format!(
-                                        "label has {} candidate SemOp readings",
-                                        choices.len()
-                                    ),
-                                });
-                            }
-                        }
-                        if want_explain {
-                            let outcome = if choice.fills == 0 && choice.transparent_concord {
-                                PieceOutcome::TransparentConcord
-                            } else {
-                                PieceOutcome::Said
-                            };
-                            cloned.explain_pieces.push(ExplainPiece {
-                                piece: piece.place,
-                                entry: piece.entry.clone(),
-                                msa: piece.msa.clone(),
-                                outcome,
-                                sem_op_source: choice
-                                    .sem_source
-                                    .map(|s| sem_source_str(s).to_string()),
-                                drop_reason: None,
-                                not_said_why: None,
-                                error_reason: if conflict {
-                                    Some(ErrorReason::SlotConflict)
-                                } else if choice.ambiguous {
-                                    Some(ErrorReason::AmbiguousTag)
-                                } else {
-                                    None
-                                },
-                                covered_by_entry: None,
-                                note: None,
-                            });
-                        }
-                        #[cfg(not(target_family = "wasm"))]
-                        if want_ir {
-                            let src = choice
-                                .sem_source
-                                .or_else(|| lexicon.msa_sem_ops(&piece.msa).map(|s| s.source))
-                                .unwrap_or(SemOpSource::Unmapped);
-                            let ops = if !choice.ops.is_empty() {
-                                choice.ops.clone()
-                            } else {
-                                lexicon
-                                    .msa_sem_ops(&piece.msa)
-                                    .and_then(|s| s.alternatives.first().cloned())
-                                    .unwrap_or_default()
-                            };
-                            cloned.ir_pieces.push(IrPiece {
-                                piece: piece.place,
-                                entry: piece.entry.clone(),
-                                msa: piece.msa.clone(),
-                                kind: kind_str(piece.kind),
-                                sem_ops: ops,
-                                source: sem_source_str(src),
-                                ambiguous: choice.ambiguous,
-                            });
-                        }
-                        next_states.push(cloned);
-                    }
-                }
-                states = next_states;
-            }
-        }
-    }
-    states
 }
 
 fn missing(piece: &Piece, why: Why) -> NotSaid {
@@ -948,7 +449,7 @@ fn read(
     let units = 1 + pieces.len().saturating_sub(cover.covered.len().max(1));
     let senses = lexicon.senses(entry, msa);
     let mut found = false;
-    let mut refused: Option<(bool, Vec<NotSaid>)> = None;
+    let mut refused: Option<(Vec<NotSaid>, Option<ReadingExplain>)> = None;
     for (at, sense) in senses.iter().enumerate() {
         let head_pos = sense
             .msa
@@ -959,160 +460,56 @@ fn read(
                 let stem = pieces.iter().find(|p| p.kind == Kind::Stem)?;
                 lexicon.pos_cat(lexicon.entry_of(&stem.entry, &stem.msa), &stem.msa)
             });
-        if let Some(pos) = head_pos {
-            if crate::node_read::can_use_node_pipeline(lexicon, word, cover, Some(pos)) {
-                let node_outcomes = crate::node_read::read_via_node(
-                    lexicon,
-                    word,
-                    cover,
-                    entry,
-                    sense.msa.as_deref().or(msa),
-                    sense,
-                    pos,
-                    &doubts,
-                    mode,
-                );
-                for outcome in node_outcomes {
-                    found = true;
-                    let way = Way {
-                        text: outcome.text,
-                        source: outcome.source,
-                        senses: vec![sense.id.clone()],
-                        marks: Marks {
-                            analysis,
-                            uncertain: outcome.uncertain,
-                            not_said: outcome.not_said,
-                            dropped: dropped.clone(),
-                        },
-                        explain: outcome.explain,
-                        #[cfg(not(target_family = "wasm"))]
-                        ir: outcome.ir,
-                    };
-                    ways.push(((units, entry.to_string(), at, analysis), way));
-                }
-                continue;
-            }
-        }
-        let kind = sense
-            .msa
-            .as_deref()
-            .and_then(|msa| lexicon.head_kind(entry, msa))
-            .or_else(|| {
-                let stem = pieces.iter().find(|p| p.kind == Kind::Stem)?;
-                lexicon.head_kind(lexicon.entry_of(&stem.entry, &stem.msa), &stem.msa)
-            });
-        let variants = around_variants(lexicon, word, cover, kind, mode);
+        let known_pos = head_pos.filter(|&p| p != PosCat::Other);
         let plain = pieces.len() == 1 && pieces[0].infl_type.is_none();
-        if kind.is_none() && cover.entry.is_none() && !plain {
+        if known_pos.is_none() && cover.entry.is_none() && !plain {
             break;
         }
-        let cleaned = gloss::clean(&sense.gloss);
-        let cleaned = if cleaned.is_empty() {
-            &sense.gloss
-        } else {
-            &cleaned
-        };
-        for around in variants {
-            let mut doubts = doubts.clone();
-            if around.ambiguous {
-                insert_new(&mut doubts, Uncertain::Ambiguous);
-            }
-            if around.slot_conflict {
-                insert_new(&mut doubts, Uncertain::Tie);
-            }
-            let (mut text, mut source) = match kind.filter(|_| around.inflected) {
-                Some(kind) => {
-                    let meaning = around.meaning;
-                    let (text, left) = phrase(meaning, cleaned, kind, lexicon.exceptions());
-                    if left.tie() || left.filled() != 0 {
-                        refused.get_or_insert_with(|| {
-                            let over = around.fills.iter();
-                            let over = over.filter(|(_, fills)| fills & left.filled() != 0);
-                            let not_said = over.map(|&(piece, _)| NotSaid {
-                                piece,
-                                why: Why::NotComposed,
-                            });
-                            (left.tie(), not_said.collect())
-                        });
-                        continue;
-                    }
-                    (text, Source::Composed)
-                }
-                None => (cleaned.to_string(), Source::Entry),
-            };
-            if !around.not_said.is_empty() {
-                insert_new(&mut doubts, Uncertain::NotSaid);
-                if source == Source::Composed {
-                    (text, source) = (text.replace(' ', "-"), Source::Literal);
-                    insert_new(&mut doubts, Uncertain::Literal);
-                    for missed in &around.not_said {
-                        let Some(p) = word.pieces.iter().find(|p| p.place == missed.piece) else {
-                            continue;
-                        };
-                        if p.kind == Kind::Inflectional
-                            && matches!(missed.why, Why::UnknownLabel | Why::NoGloss)
-                        {
-                            let label = p
-                                .gloss
-                                .as_deref()
-                                .or_else(|| senses_of(lexicon, p).first().map(|s| s.gloss.as_str()))
-                                .filter(|g| !g.is_empty());
-                            let marker = match label {
-                                Some(g) => format!("[{}]", g.replace(' ', ".")),
-                                None => "[?]".to_string(),
-                            };
-                            text.push('-');
-                            text.push_str(&marker);
-                        }
-                    }
-                }
+        let node_outcomes = crate::node_read::read_via_node(
+            lexicon,
+            word,
+            cover,
+            entry,
+            sense.msa.as_deref().or(msa),
+            sense,
+            head_pos,
+            &doubts,
+            mode,
+        );
+        for outcome in node_outcomes {
+            if let Some(unsaid) = outcome.literal_fallback {
+                refused.get_or_insert((unsaid, outcome.explain));
+                continue;
             }
             found = true;
-            let explain = (mode == TranslateMode::Explain).then_some(ReadingExplain {
-                pieces: around.explain_pieces,
-                ties: around.ties,
-            });
-            #[cfg(not(target_family = "wasm"))]
-            let ir = (mode == TranslateMode::Ir).then(|| {
-                build_ir_way(
-                    lexicon,
-                    word,
-                    cover,
-                    entry,
-                    sense.msa.as_deref().or(msa),
-                    Some(sense.id.clone()),
-                    around.n_unmapped_tags,
-                    around.n_slot_conflicts,
-                    around.ir_pieces,
-                    source,
-                    &around.not_said,
-                )
-            });
             let way = Way {
-                text,
-                source,
+                text: outcome.text,
+                source: outcome.source,
                 senses: vec![sense.id.clone()],
                 marks: Marks {
                     analysis,
-                    uncertain: doubts,
-                    not_said: around.not_said,
+                    uncertain: outcome.uncertain,
+                    not_said: outcome.not_said,
                     dropped: dropped.clone(),
                 },
-                explain,
+                explain: outcome.explain,
                 #[cfg(not(target_family = "wasm"))]
-                ir,
+                ir: outcome.ir,
             };
             ways.push(((units, entry.to_string(), at, analysis), way));
         }
     }
     if !found {
-        let (tie, not_said) = refused.unwrap_or_default();
-        if tie {
-            insert_new(&mut doubts, Uncertain::Tie);
-        }
+        let (not_said, refused_explain) = refused.unwrap_or_default();
+        let before = ways.len();
         literal(
             lexicon, word, cover, doubts, &not_said, analysis, mode, ways,
         );
+        if let Some(explain) = refused_explain {
+            for (_, way) in &mut ways[before..] {
+                way.explain = Some(explain.clone());
+            }
+        }
     }
 }
 
@@ -1154,7 +551,7 @@ fn literal(
     };
     let repeated: Vec<usize> = word.repeats().map(|i| word.pieces[i].place).collect();
     let head_entry = lexicon.entry_of(&order[head].entry, &order[head].msa);
-    let head_pos = pos_of(lexicon.head_kind(head_entry, &order[head].msa));
+    let head_pos = lexicon.pos_cat(head_entry, &order[head].msa);
     for (at, head_sense) in choices(order[head]).into_iter().enumerate() {
         let (mut texts, mut senses, mut not_said) = (Vec::new(), Vec::new(), Vec::new());
         let mut dropped = Vec::new();
@@ -1163,8 +560,7 @@ fn literal(
         #[cfg(not(target_family = "wasm"))]
         let mut ir_pieces = Vec::new();
         let mut n_unmapped_tags = 0usize;
-        let mut n_slot_conflicts = 0usize;
-        let mut lit_meaning = Meaning::default();
+        let mut node_pieces: Vec<NodePieceInput> = Vec::new();
         let mut doubts = doubts.clone();
 
         for (i, piece) in order.iter().enumerate() {
@@ -1207,7 +603,7 @@ fn literal(
             if piece.kind == Kind::Stem && piece.infl_type.is_some() {
                 let main = senses_of(lexicon, piece).first().copied();
                 let added = added_labels(piece, main);
-                if added.is_some_and(|labels| Meaning::of_pos(labels, head_pos).is_none()) {
+                if added.is_some_and(|labels| parse_label(labels, head_pos).is_none()) {
                     not_said.push(missing(piece, Why::UnknownLabel));
                     n_unmapped_tags += 1;
                     gloss = main.map(|s| s.gloss.as_str());
@@ -1247,25 +643,54 @@ fn literal(
                         }
                     }
                     Some(sem) => {
-                        let mut supported_conv = None;
+                        let mut first_supported = None;
                         let mut has_deriv_op = false;
                         for alt in &sem.alternatives {
-                            let conv = crate::sem_op_map::from_sem_ops(alt, head_pos, piece.kind);
-                            if conv.unsupported_ops.is_empty() {
-                                supported_conv = Some(conv);
+                            let check = build_meaning_node(&NodeBuildInput {
+                                head: crate::meaning_node::LexHead {
+                                    entry: head_entry.to_string(),
+                                    msa: Some(order[head].msa.clone()),
+                                    sense_id: head_sense.map(|s| s.id.clone()),
+                                    complex_form_id: cover.entry.map(str::to_string),
+                                    is_proper_name: head_pos == Some(PosCat::ProperNoun),
+                                    root_key: order[head].root.clone(),
+                                },
+                                head_pos: head_pos.unwrap_or(PosCat::Other),
+                                pieces: vec![NodePieceInput {
+                                    place: piece.place,
+                                    entry: piece.entry.clone(),
+                                    msa: piece.msa.clone(),
+                                    kind: piece.kind,
+                                    position: piece.position,
+                                    ops: alt.clone(),
+                                    sem_source: sem.source,
+                                    ambiguous: sem.ambiguous,
+                                    pos_transition: lexicon.msa_pos_transition(&piece.msa),
+                                    is_circumfix_pair_secondary: false,
+                                }],
+                            });
+                            if check.unsupported_pieces.is_empty() {
+                                first_supported = Some(alt.clone());
                                 break;
                             }
-                            has_deriv_op |= conv.unsupported_ops.iter().any(|op| {
+                            has_deriv_op |= alt.iter().any(|op| {
                                 matches!(op, pg_grammar_model::sem_op::SemOp::Deriv { .. })
                             });
                         }
-                        match supported_conv {
-                            Some(conv) => {
-                                let prev_tie = lit_meaning.tie();
-                                lit_meaning.add(&conv.meaning);
-                                if conv.slot_conflict || (lit_meaning.tie() && !prev_tie) {
-                                    n_slot_conflicts += 1;
-                                }
+                        match first_supported {
+                            Some(ops) => {
+                                node_pieces.push(NodePieceInput {
+                                    place: piece.place,
+                                    entry: piece.entry.clone(),
+                                    msa: piece.msa.clone(),
+                                    kind: piece.kind,
+                                    position: piece.position,
+                                    ops,
+                                    sem_source: sem.source,
+                                    ambiguous: sem.ambiguous,
+                                    pos_transition: lexicon.msa_pos_transition(&piece.msa),
+                                    is_circumfix_pair_secondary: false,
+                                });
                                 if sem.ambiguous {
                                     insert_new(&mut doubts, Uncertain::Ambiguous);
                                     if mode == TranslateMode::Explain {
@@ -1309,13 +734,20 @@ fn literal(
                             }
                         }
                     }
-                    None => match gloss.and_then(|g| Meaning::of_pos(g, head_pos)) {
-                        Some(m) => {
-                            let prev_tie = lit_meaning.tie();
-                            lit_meaning.add(&m);
-                            if m.tie() || (lit_meaning.tie() && !prev_tie) {
-                                n_slot_conflicts += 1;
-                            }
+                    None => match gloss.and_then(|g| parse_label(g, head_pos)) {
+                        Some(ops) => {
+                            node_pieces.push(NodePieceInput {
+                                place: piece.place,
+                                entry: piece.entry.clone(),
+                                msa: piece.msa.clone(),
+                                kind: piece.kind,
+                                position: piece.position,
+                                ops,
+                                sem_source: SemOpSource::StdTag,
+                                ambiguous: false,
+                                pos_transition: Default::default(),
+                                is_circumfix_pair_secondary: false,
+                            });
                         }
                         None if gloss.is_some() => {
                             not_said.push(missing(piece, Why::UnknownLabel));
@@ -1410,6 +842,24 @@ fn literal(
         if !not_said.is_empty() {
             insert_new(&mut doubts, Uncertain::NotSaid);
         }
+        let n_slot_conflicts = if mode == TranslateMode::Ir && !node_pieces.is_empty() {
+            build_meaning_node(&NodeBuildInput {
+                head: crate::meaning_node::LexHead {
+                    entry: head_entry.to_string(),
+                    msa: Some(order[head].msa.clone()),
+                    sense_id: head_sense.map(|s| s.id.clone()),
+                    complex_form_id: cover.entry.map(str::to_string),
+                    is_proper_name: head_pos == Some(PosCat::ProperNoun),
+                    root_key: order[head].root.clone(),
+                },
+                head_pos: head_pos.unwrap_or(PosCat::Other),
+                pieces: node_pieces,
+            })
+            .conflicts
+            .len()
+        } else {
+            0
+        };
         let explain = (mode == TranslateMode::Explain).then_some(ReadingExplain {
             pieces: explain_pieces,
             ties,
