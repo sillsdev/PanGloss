@@ -47,6 +47,14 @@
       "note": "PanGloss#1703: a restored segment that a rewrite needs both as its target and in its environment is not split, so U is lost. This entry excuses the del-reapps-one variant run, which has no reference-defect row; the default run's row is in PENDING_REFERENCE_DEFECT_ROWS. Delete both when the issue is fixed."
     },
     {
+      "fixture": "edge-cases/deletion-cells-required-slots",
+      "word": "k",
+      "upstream": "[\"K2+YAY|k+?\", \"K2|k\"]",
+      "pangloss": "[\"K2|k\"]",
+      "divergence": "141",
+      "note": "PanGloss#1556 (fpc#335, sillsdev/machine#679): two rules delete a then y in turn so +yay vanishes, and PanGloss without the deletion-tail filter returns only K2|k. This entry excuses the del-reapps-one variant run, which has no reference-defect row; the default run's row is in PENDING_REFERENCE_DEFECT_ROWS. Delete both when the issue is fixed."
+    },
+    {
       "fixture": "staging:edge-cases/family-blocked-generation",
       "word": "aat",
       "upstream": "[\"B|aat\", \"B|aat\"]",

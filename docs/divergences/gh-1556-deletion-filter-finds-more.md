@@ -2,7 +2,7 @@
 
 Kind: behavioural (finds readings hc.dll misses).
 Status: temporary. It ends when the Machine change for sillsdev/machine#679 lands and the oracle pin moves past it.
-Reference-defect rows: none yet (sillsdev/fieldworks-parser-conformance#324 asks for one).
+Reference-defect rows: `edge-cases/deletion-cells-required-slots` (sillsdev/machine#679; fpc#335, cell `two-rules-bracket`, word `k`, pending in `PENDING_REFERENCE_DEFECT_ROWS`).
 
 Where the deletion filter acts (`grammar.rule.deletion-tail-filter`), a deleted segment is put back only where the rest of the word can follow it, and one node per gap holds the set of segments that any deletion can put there. A confirmed candidate is always one the grammar generates, so the filter adds no wrong reading, but it can find a right one that both hc.dll and PanGloss without the filter miss.
 
