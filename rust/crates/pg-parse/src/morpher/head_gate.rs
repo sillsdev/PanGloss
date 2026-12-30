@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use pg_grammar_model::model::{Grammar, LexEntryId, MRuleId, StratumId};
 use pg_rules::grammar_facts::GrammarFacts;
-use pg_rules::morph::compound_head_gate::{head_gate, EdgeRoots};
+use pg_rules::morph::compound_head_gate::{head_gate_checked, EdgeRoots, HeadGateRefusal};
 
 use crate::overlay::SuppliedRootOverlay;
 use crate::root_trie::{EligibleNodes, RootAllomorphIndex};
@@ -15,6 +15,8 @@ pub(super) struct HeadGate {
     nodes: Vec<(StratumId, EdgeRoots, EligibleNodes)>,
     /// For a gated rule met in a stratum, its `EdgeRoots` and the `nodes` of that stratum and those before it.
     rules: HashMap<(StratumId, MRuleId), (EdgeRoots, Vec<usize>)>,
+    /// Compounding rules with head productivity restrictions that were refused, and why.
+    pub(super) refusals: Vec<(StratumId, MRuleId, HeadGateRefusal)>,
     /// Gated rules were left unchecked because the table would pass the bound.
     pub(super) past_bound: bool,
 }
@@ -31,8 +33,13 @@ impl HeadGate {
         for (si, sd) in g.strata.iter().enumerate() {
             let stratum = StratumId(si as u8);
             for &rule in &sd.mrules {
-                let Some(edge) = head_gate(g, facts, stratum, rule) else {
-                    continue;
+                let edge = match head_gate_checked(g, facts, stratum, rule) {
+                    Some(Ok(edge)) => edge,
+                    Some(Err(reason)) => {
+                        out.refusals.push((stratum, rule, reason));
+                        continue;
+                    }
+                    None => continue,
                 };
                 let mut of_rule = Vec::new();
                 for target in (0..=si).map(|j| StratumId(j as u8)) {
@@ -54,6 +61,7 @@ impl HeadGate {
                     });
                     if bytes > max_bytes {
                         return HeadGate {
+                            refusals: out.refusals,
                             past_bound: true,
                             ..Default::default()
                         };
@@ -88,8 +96,7 @@ impl HeadGate {
         }
         for &at in targets {
             let (target, _, eligible) = &self.nodes[at];
-            let ends = index.eligible_prefix_ends(g, *target, &shape, eligible)?;
-            if ends.contains(&true) {
+            if index.has_eligible_prefix(g, *target, &shape, eligible)? {
                 return Some(true);
             }
         }

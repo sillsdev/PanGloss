@@ -50,6 +50,64 @@ impl EdgeRoots {
     }
 }
 
+/// Why a compounding rule with head productivity restrictions cannot use `compound_head_gate`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HeadGateRefusal {
+    /// An earlier stratum has phonological rules, or strata up to this rule differ in character table.
+    NonPlainStratumBelow,
+    /// The given rule can add one of the gated rule's head productivity features.
+    RuleGivesHeadFeature(MRuleId),
+    /// The given compounding rule does not copy every head part once, in order, unchanged, and without a break.
+    CompoundChangesHead(MRuleId),
+    /// A head-last compounding rule accepts an affixed non-head member.
+    HeadLastTakesAffixedNonHead(MRuleId),
+    /// A head-last compounding rule places no syntactic or productivity restriction on its non-head member.
+    HeadLastUnrestrictedNonHead(MRuleId),
+    /// A head-last compounding rule does not begin its output with every non-head part unchanged and in order.
+    HeadLastChangesLeftMember(MRuleId),
+    /// An affix rule belongs to a different character table or lacks precomputed facts.
+    AffixTableMismatch(MRuleId),
+    /// An affix rule inserts material before the stem.
+    AffixPrependsToHead(MRuleId),
+    /// An affix rule does not copy its whole input unchanged.
+    AffixChangesStem(MRuleId),
+}
+
+impl HeadGateRefusal {
+    /// Human-readable reason the gate stays off.
+    pub fn reason(self) -> &'static str {
+        match self {
+            HeadGateRefusal::NonPlainStratumBelow => {
+                "an earlier stratum has phonology or strata differ in character table"
+            }
+            HeadGateRefusal::RuleGivesHeadFeature(_) => {
+                "a rule can add one of the gated rule's head productivity features"
+            }
+            HeadGateRefusal::CompoundChangesHead(_) => {
+                "a compounding rule does not copy its head unchanged and in order"
+            }
+            HeadGateRefusal::HeadLastTakesAffixedNonHead(_) => {
+                "a head-last compounding rule accepts an affixed non-head member"
+            }
+            HeadGateRefusal::HeadLastUnrestrictedNonHead(_) => {
+                "a head-last compounding rule does not restrict its non-head member"
+            }
+            HeadGateRefusal::HeadLastChangesLeftMember(_) => {
+                "a head-last compounding rule does not copy its left member unchanged at the start"
+            }
+            HeadGateRefusal::AffixTableMismatch(_) => {
+                "an affix rule uses a different character table or lacks precomputed facts"
+            }
+            HeadGateRefusal::AffixPrependsToHead(_) => {
+                "an affix rule inserts material before the stem"
+            }
+            HeadGateRefusal::AffixChangesStem(_) => {
+                "an affix rule does not copy its whole input unchanged"
+            }
+        }
+    }
+}
+
 /// The roots one of which must start the head `rule`'s split in `stratum` leaves for it to lead to a word, or `None` when the grammar lets something else stand there, or lets the head get its feature some other way.
 pub fn head_gate(
     g: &Grammar,
@@ -57,6 +115,16 @@ pub fn head_gate(
     stratum: StratumId,
     rule: MRuleId,
 ) -> Option<EdgeRoots> {
+    head_gate_checked(g, facts, stratum, rule).and_then(Result::ok)
+}
+
+/// Result of checking whether `rule` in `stratum` may use `compound_head_gate`; `None` when `rule` is not a compounding rule with head productivity restrictions.
+pub fn head_gate_checked(
+    g: &Grammar,
+    facts: &GrammarFacts,
+    stratum: StratumId,
+    rule: MRuleId,
+) -> Option<Result<EdgeRoots, HeadGateRefusal>> {
     let MorphRuleDef::Compounding(def) = &g.mrules[rule.0 as usize] else {
         return None;
     };
@@ -64,30 +132,36 @@ pub fn head_gate(
     if head.is_empty() {
         return None;
     }
-    let table = facts.plain_below(stratum)?;
+    let Some(table) = facts.plain_below(stratum) else {
+        return Some(Err(HeadGateRefusal::NonPlainStratumBelow));
+    };
     let mut left = Vec::new();
     for s in 0..=stratum.0 as usize {
         for &id in facts.stratum_rules(StratumId(s as u8)) {
             match &g.mrules[id.0 as usize] {
                 MorphRuleDef::Compounding(other) => {
-                    if let Some(asked) = compound_keeps(g, table, head, other, id == rule)? {
-                        if !left.contains(&asked) {
-                            left.push(asked);
+                    match compound_refusal(g, table, id, head, other, id == rule) {
+                        Ok(Some(asked)) => {
+                            if !left.contains(&asked) {
+                                left.push(asked);
+                            }
                         }
+                        Ok(None) => {}
+                        Err(why) => return Some(Err(why)),
                     }
                 }
                 affix => {
-                    if !affix_keeps(facts, id, table, head, affix, true) {
-                        return None;
+                    if let Some(why) = affix_refusal(facts, id, table, head, affix, true) {
+                        return Some(Err(why));
                     }
                 }
             }
         }
     }
-    Some(EdgeRoots {
+    Some(Ok(EdgeRoots {
         head: head.clone(),
         left,
-    })
+    }))
 }
 
 /// Whether an affix rule can neither give a word a feature of `features` nor, undone, change anything inside the stem, or with `stem_at_start` put anything left of it.
@@ -99,60 +173,83 @@ pub(super) fn affix_keeps(
     rule: &MorphRuleDef,
     stem_at_start: bool,
 ) -> bool {
+    affix_refusal(facts, id, table, features, rule, stem_at_start).is_none()
+}
+
+fn affix_refusal(
+    facts: &GrammarFacts,
+    id: MRuleId,
+    table: TableId,
+    features: &MprSet,
+    rule: &MorphRuleDef,
+    stem_at_start: bool,
+) -> Option<HeadGateRefusal> {
     let allomorphs = match rule {
         MorphRuleDef::AffixProcess(def) => &def.allomorphs,
         MorphRuleDef::Realizational(def) => &def.allomorphs,
-        MorphRuleDef::Compounding(_) => return false,
+        MorphRuleDef::Compounding(_) => return Some(HeadGateRefusal::AffixChangesStem(id)),
     };
     let allo_facts = facts.rule_affixes(id);
-    allomorphs.iter().enumerate().all(|(idx, allo)| {
+    for (idx, allo) in allomorphs.iter().enumerate() {
         if features.overlaps(&allo.out_mpr) {
-            return false;
+            return Some(HeadGateRefusal::RuleGivesHeadFeature(id));
         }
         let Some(af) = allo_facts.get(idx) else {
-            return false;
+            return Some(HeadGateRefusal::AffixTableMismatch(id));
         };
         if af.table != table {
-            return false;
+            return Some(HeadGateRefusal::AffixTableMismatch(id));
         }
         // An allomorph whose pattern does not compile is never undone.
         let Some(material) = af.inserted_material.as_ref() else {
-            return true;
+            continue;
         };
-        (!stem_at_start || material.pre == 0) && af.copies_whole_input
-    })
+        if stem_at_start && material.pre != 0 {
+            return Some(HeadGateRefusal::AffixPrependsToHead(id));
+        }
+        if !af.copies_whole_input {
+            return Some(HeadGateRefusal::AffixChangesStem(id));
+        }
+    }
+    None
 }
 
-/// `None` when `rule` gives a head feature, changes its head, or can put anything but an unchanged bare root of a restricted kind left of the gated head; otherwise what it asks of a left member that can stand there, if it can have one.
-fn compound_keeps(
+/// Refusal reason when `rule` gives a head feature, changes its head, or can put anything but an unchanged bare root of a restricted kind left of the gated head; otherwise what it asks of a left member that can stand there, if it can have one.
+fn compound_refusal(
     g: &Grammar,
     table: TableId,
+    id: MRuleId,
     head: &MprSet,
     rule: &CompoundingRuleDef,
     gated: bool,
-) -> Option<Option<(FsId, MprSet)>> {
-    if !compound_keeps_head(g, table, head, rule) {
-        return None;
+) -> Result<Option<(FsId, MprSet)>, HeadGateRefusal> {
+    if let Some(why) = compound_head_refusal(g, table, id, head, rule) {
+        return Err(why);
     }
     // Applied once, the gated rule never meets its own output as a head.
     let once = gated && rule.max_apps <= 1;
     if once || rule.subrules.iter().all(head_first) {
-        return Some(None);
+        return Ok(None);
     }
     // An affixed left member is tested after its affixes, which can change both kinds of feature.
     if rule_takes_affixed_non_head(rule) {
-        return None;
+        return Err(HeadGateRefusal::HeadLastTakesAffixedNonHead(id));
     }
     let required = rule.non_head_required_syn_fs;
     let restrictions = &rule.non_head_prod_restrictions_mpr;
     // Any root at all: the walk would turn down next to nothing.
     if g.fs_interner.get(required).is_empty() && restrictions.is_empty() {
-        return None;
+        return Err(HeadGateRefusal::HeadLastUnrestrictedNonHead(id));
     }
-    rule.subrules
+    if rule
+        .subrules
         .iter()
         .all(|sr| head_first(sr) || copies_left_member(g, table, sr))
-        .then(|| Some((required, restrictions.clone())))
+    {
+        Ok(Some((required, restrictions.clone())))
+    } else {
+        Err(HeadGateRefusal::HeadLastChangesLeftMember(id))
+    }
 }
 
 /// Whether a compounding rule can neither give a word a feature of `features` nor, undone, change its head.
@@ -162,11 +259,28 @@ pub(super) fn compound_keeps_head(
     features: &MprSet,
     rule: &CompoundingRuleDef,
 ) -> bool {
-    !features.overlaps(&rule.output_prod_restrictions_mpr)
-        && rule
-            .subrules
-            .iter()
-            .all(|sr| !features.overlaps(&sr.out_mpr) && copies_head(g, table, sr))
+    compound_head_refusal(g, table, MRuleId(0), features, rule).is_none()
+}
+
+fn compound_head_refusal(
+    g: &Grammar,
+    table: TableId,
+    id: MRuleId,
+    features: &MprSet,
+    rule: &CompoundingRuleDef,
+) -> Option<HeadGateRefusal> {
+    if features.overlaps(&rule.output_prod_restrictions_mpr) {
+        return Some(HeadGateRefusal::RuleGivesHeadFeature(id));
+    }
+    for sr in &rule.subrules {
+        if features.overlaps(&sr.out_mpr) {
+            return Some(HeadGateRefusal::RuleGivesHeadFeature(id));
+        }
+        if !copies_head(g, table, sr) {
+            return Some(HeadGateRefusal::CompoundChangesHead(id));
+        }
+    }
+    None
 }
 
 fn is_head(action: &OutputAction) -> bool {
