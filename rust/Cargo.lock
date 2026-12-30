@@ -1014,6 +1014,7 @@ dependencies = [
 name = "pg-fwmd"
 version = "0.59.0"
 dependencies = [
+ "pg-test-features",
  "quick-xml",
  "serde",
  "sha2",

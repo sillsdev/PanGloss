@@ -14,6 +14,7 @@ unicode-normalization.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+pg-test-features.workspace = true
 tempfile.workspace = true
 
 [lints]
