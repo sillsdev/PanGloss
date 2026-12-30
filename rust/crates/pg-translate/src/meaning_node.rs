@@ -66,15 +66,6 @@ pub struct PersonSpec {
     pub clusivity: Option<SemClusivity>,
 }
 
-impl PersonSpec {
-    pub fn is_empty(&self) -> bool {
-        self.person.is_none()
-            && self.number.is_none()
-            && self.gender.is_none()
-            && self.clusivity.is_none()
-    }
-}
-
 /// Argument slot holding a pronoun bundle or an embedded `MeaningNode`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

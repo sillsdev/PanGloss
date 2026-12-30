@@ -106,6 +106,7 @@ pub(crate) fn read_via_node(
     let mut any_ambiguous = false;
     let mut saw_non_stem = false;
     let mut saw_unaffixed_only = true;
+    #[cfg(not(target_family = "wasm"))]
     let mut n_unmapped_tags = 0usize;
 
     for (i, piece) in word.pieces.iter().enumerate() {
@@ -135,7 +136,10 @@ pub(crate) fn read_via_node(
                             let (why, err) = if known_pos.is_none() {
                                 (Why::NotComposed, ErrorReason::UnsupportedDerivation)
                             } else {
-                                n_unmapped_tags += 1;
+                                #[cfg(not(target_family = "wasm"))]
+                                {
+                                    n_unmapped_tags += 1;
+                                }
                                 (Why::UnknownLabel, ErrorReason::UnmappedTag)
                             };
                             pre_missing.push(PreMissing {
@@ -258,7 +262,10 @@ pub(crate) fn read_via_node(
                             } else {
                                 Why::UnknownLabel
                             };
-                            n_unmapped_tags += 1;
+                            #[cfg(not(target_family = "wasm"))]
+                            {
+                                n_unmapped_tags += 1;
+                            }
                             let marker = senses_of(lexicon, piece)
                                 .first()
                                 .map(|s| s.gloss.clone())
@@ -313,7 +320,10 @@ pub(crate) fn read_via_node(
                     .as_deref()
                     .or_else(|| senses_of(lexicon, piece).first().map(|s| s.gloss.as_str()));
                 let Some(label) = label else {
-                    n_unmapped_tags += 1;
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        n_unmapped_tags += 1;
+                    }
                     pre_missing.push(PreMissing {
                         place: piece.place,
                         why: Why::NoGloss,
@@ -341,7 +351,10 @@ pub(crate) fn read_via_node(
                         let (why, err, src) = if known_pos.is_none() {
                             (Why::NotComposed, ErrorReason::UnsupportedDerivation, None)
                         } else {
-                            n_unmapped_tags += 1;
+                            #[cfg(not(target_family = "wasm"))]
+                            {
+                                n_unmapped_tags += 1;
+                            }
                             (
                                 Why::UnknownLabel,
                                 ErrorReason::UnmappedTag,
