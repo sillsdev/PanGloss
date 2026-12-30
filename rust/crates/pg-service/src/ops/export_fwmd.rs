@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use pg_fwmd::{export_texts_from_path, ExportOptions, ParsedMorph, ParsedWord, WordParser};
 use pg_grammar::model::Grammar;
 use pg_parse::bounded::RunBounds;
-use pg_parse::{project_parse_analysis, Morpher, ParseOptions, ParseRun};
+use pg_parse::{project_parse_analysis_occurrences, Morpher, ParseOptions, ParseRun};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -232,9 +232,8 @@ impl WordParser for MorpherWordParser<'_> {
             return None;
         }
         let first = outcome.structured.first()?;
-        let projected = project_parse_analysis(first, self.grammar).ok()?;
-        let morphs = projected
-            .morphs
+        let occurrences = project_parse_analysis_occurrences(first, self.grammar).ok()?;
+        let morphs = occurrences
             .into_iter()
             .map(|m| ParsedMorph {
                 form: m.guessed_string.unwrap_or_default(),
@@ -567,5 +566,122 @@ mod tests {
         .unwrap();
         assert_eq!(reply["type"], "error", "{reply}");
         assert_eq!(reply["reason"], "cancelled", "{reply}");
+    }
+
+    #[test]
+    fn parse_word_preserves_repeated_affix_occurrences() {
+        use std::cell::Cell;
+
+        use pg_fwmd::WordParser;
+        use pg_grammar::model::{AllomorphOwner, MorphRuleDef, MorphemeOwner};
+        use pg_parse::ParseOptions;
+
+        const XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>RepeatAffixFwmd</Name>
+    <PartsOfSpeech><PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cI"><Representations><Representation>i</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cS"><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="mrCaus">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrCaus" multipleApplication="2" requiredPartsOfSpeech="posV" outputPartOfSpeech="posV">
+            <Name>caus</Name>
+            <MorphemeId>CAUS</MorphemeId>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="sCaus">
+                <MorphologicalInput><PhoneticSequence id="st"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="st" /><InsertSegments><PhoneticShape>is</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="eRoot" partOfSpeech="posV">
+            <MorphemeId>KAT</MorphemeId>
+            <Allomorphs><Allomorph id="aRoot"><PhoneticShape>kat</PhoneticShape></Allomorph></Allomorphs>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+        const ROOT_FORM: &str = "30000000-0000-0000-0000-000000000001";
+        const ROOT_MSA: &str = "40000000-0000-0000-0000-000000000001";
+        const CAUS_FORM: &str = "30000000-0000-0000-0000-000000000002";
+        const CAUS_MSA: &str = "40000000-0000-0000-0000-000000000002";
+
+        let mut grammar = pg_grammar::load(XML).expect("repeat-affix grammar loads");
+        for info in &mut grammar.morphemes {
+            let key = info.morph_id.as_deref().unwrap_or(info.xml_key.as_str());
+            let (entry_guid, msa_guid) = if key == "CAUS" || key == "mrCaus" {
+                ("21000000-0000-0000-0000-000000000002", CAUS_MSA)
+            } else {
+                ("21000000-0000-0000-0000-000000000001", ROOT_MSA)
+            };
+            info.owner = Some(MorphemeOwner {
+                entry_guid: entry_guid.to_string(),
+                keys_by_infl_type: false,
+            });
+            info.source_msa_guid = Some(msa_guid.to_string());
+        }
+        for (allo_idx, owner) in grammar.allomorph_owners.iter().copied().enumerate() {
+            let source = &mut grammar.allomorph_sources[allo_idx];
+            match owner {
+                AllomorphOwner::Root(_, _) => {
+                    source.form_guids = vec![Some(ROOT_FORM.to_string())];
+                }
+                AllomorphOwner::Affix(rule_id, _) => {
+                    if matches!(
+                        grammar.mrules[rule_id.0 as usize],
+                        MorphRuleDef::AffixProcess(_)
+                    ) {
+                        source.form_guids = vec![Some(CAUS_FORM.to_string())];
+                    }
+                }
+            }
+        }
+        let grammar = Arc::new(grammar);
+        let morpher = EngineConfig::cli().build(Arc::clone(&grammar));
+        let opts = ParseOptions::default();
+        let parser = super::MorpherWordParser {
+            morpher: &morpher,
+            opts: &opts,
+            grammar: &grammar,
+            run_bounds: None,
+            deadline: None,
+            stop_reason: Cell::new(None),
+        };
+        let parsed = parser
+            .parse_word("katisis")
+            .expect("repeated-affix word parses");
+        let forms: Vec<_> = parsed
+            .morphs
+            .iter()
+            .map(|m| m.allomorph_guid.as_deref())
+            .collect();
+        assert_eq!(
+            forms,
+            vec![Some(ROOT_FORM), Some(CAUS_FORM), Some(CAUS_FORM)]
+        );
+        let msas: Vec<_> = parsed
+            .morphs
+            .iter()
+            .map(|m| m.msa_guid.as_deref())
+            .collect();
+        assert_eq!(msas, vec![Some(ROOT_MSA), Some(CAUS_MSA), Some(CAUS_MSA)]);
     }
 }

@@ -186,7 +186,7 @@ pub(crate) fn canonical_guid(raw: &str) -> String {
     raw.trim().to_ascii_lowercase()
 }
 
-/// Returns true when `raw` is a safe path/identifier token (ASCII alphanumeric and internal hyphens only, no separators or whitespace).
+/// Returns true when `raw` is a safe path/identifier token (ASCII alphanumeric and internal hyphens only, no separators, whitespace, or Windows reserved device names).
 pub fn is_safe_guid(raw: &str) -> bool {
     let bytes = raw.as_bytes();
     (1..=128).contains(&bytes.len())
@@ -195,6 +195,16 @@ pub fn is_safe_guid(raw: &str) -> bool {
         && bytes
             .iter()
             .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+        && !is_windows_reserved_name(raw)
+}
+
+fn is_windows_reserved_name(raw: &str) -> bool {
+    let stem = raw.split('.').next().unwrap_or(raw);
+    const RESERVED: &[&str] = &[
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    RESERVED.iter().any(|name| stem.eq_ignore_ascii_case(name))
 }
 
 #[derive(Debug)]

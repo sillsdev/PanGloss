@@ -12,42 +12,97 @@ use crate::{extract, xml, ImportError, ImportReport};
 /// The embedded `.fwdata` graph, the archive member's stem, and each exemplar LDML as (name, text).
 type BackupContents = (xml::RawGraph, String, Vec<(String, String)>);
 
+/// Uncompressed `.fwdata` entry ceiling matching `pg-fwmd`.
+const MAX_FWDATA_BYTES: u64 = 512 * 1024 * 1024;
+/// Uncompressed LDML entry ceiling to keep crafted backups from exhausting memory.
+const MAX_LDML_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Reads a bounded UTF-8 zip entry, rejecting declared or streamed payloads larger than `max_bytes`.
+pub(crate) fn read_limited_string<R: Read>(
+    entry: R,
+    entry_name: &str,
+    max_bytes: u64,
+) -> Result<String, ImportError> {
+    let mut limited = entry.take(max_bytes.saturating_add(1));
+    let mut bytes = Vec::new();
+    limited
+        .read_to_end(&mut bytes)
+        .map_err(|e| ImportError::Backup(format!("{entry_name}: {e}")))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(ImportError::Backup(format!(
+            "{entry_name}: uncompressed size exceeds {max_bytes} bytes"
+        )));
+    }
+    String::from_utf8(bytes).map_err(|e| ImportError::Backup(format!("{entry_name}: {e}")))
+}
+
+/// Parses a bounded `.fwdata` zip entry, rejecting payloads whose streamed bytes exceed `max_bytes`.
+pub(crate) fn parse_limited_fwdata<R: Read>(
+    entry: R,
+    entry_name: &str,
+    max_bytes: u64,
+) -> Result<xml::RawGraph, ImportError> {
+    let mut limited = entry.take(max_bytes.saturating_add(1));
+    let result = xml::parse_fwdata_reader(std::io::BufReader::new(&mut limited));
+    if limited.limit() == 0 {
+        return Err(ImportError::Backup(format!(
+            "{entry_name}: uncompressed size exceeds {max_bytes} bytes"
+        )));
+    }
+    result
+}
+
 /// Reads the embedded `.fwdata` graph plus exemplar LDML, shared by `import_fwbackup`/`import_fwbackup_measured`.
 fn read_backup(path: &Path) -> Result<BackupContents, ImportError> {
+    read_backup_with_limits(path, MAX_FWDATA_BYTES, MAX_LDML_BYTES)
+}
+
+fn read_backup_with_limits(
+    path: &Path,
+    max_fwdata_bytes: u64,
+    max_ldml_bytes: u64,
+) -> Result<BackupContents, ImportError> {
     let file = std::fs::File::open(path).map_err(ImportError::Io)?;
     let mut archive = zip::ZipArchive::new(file)
         .map_err(|e| ImportError::Backup(format!("{}: {e}", path.display())))?;
 
-    let mut fwdata_name: Option<String> = None;
+    let mut fwdata_entry: Option<(usize, String)> = None;
     let mut ldml: Vec<(String, String)> = Vec::new();
     for i in 0..archive.len() {
-        let mut entry = archive
+        let entry = archive
             .by_index(i)
             .map_err(|e| ImportError::Backup(e.to_string()))?;
         let name = entry.name().to_string();
         if name.ends_with(".fwdata") && !name.contains('/') {
-            fwdata_name = Some(name);
+            fwdata_entry = Some((i, name));
         } else if let Some(tag) = name
             .strip_prefix("WritingSystemStore/")
             .and_then(|n| n.strip_suffix(".ldml"))
             .filter(|n| !n.contains('/'))
         {
-            let mut text = String::new();
-            entry
-                .read_to_string(&mut text)
-                .map_err(|e| ImportError::Backup(format!("{name}: {e}")))?;
+            if entry.size() > max_ldml_bytes {
+                return Err(ImportError::Backup(format!(
+                    "{name}: uncompressed size exceeds {max_ldml_bytes} bytes"
+                )));
+            }
+            let text = read_limited_string(entry, &name, max_ldml_bytes)?;
             ldml.push((tag.to_string(), text));
         }
     }
-    let fwdata_name = fwdata_name.ok_or_else(|| {
+    let (fwdata_index, fwdata_name) = fwdata_entry.ok_or_else(|| {
         ImportError::Backup(format!("{}: no top-level .fwdata entry", path.display()))
     })?;
 
     let graph = {
         let entry = archive
-            .by_name(&fwdata_name)
+            .by_index(fwdata_index)
             .map_err(|e| ImportError::Backup(e.to_string()))?;
-        xml::parse_fwdata_reader(std::io::BufReader::new(entry))?
+        if entry.size() > max_fwdata_bytes {
+            return Err(ImportError::Backup(format!(
+                "{fwdata_name}: uncompressed size exceeds {max_fwdata_bytes} bytes"
+            )));
+        }
+        parse_limited_fwdata(entry, &fwdata_name, max_fwdata_bytes)?
     };
     let stem = crate::file_stem(Path::new(&fwdata_name));
     Ok((graph, stem, ldml))
