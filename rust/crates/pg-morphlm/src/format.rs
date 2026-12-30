@@ -33,6 +33,8 @@ pub const MAX_ROOTS: usize = 500_000;
 pub const MAX_POS: usize = 4096;
 pub const MAX_AFFIX_DIM: usize = 65_536;
 pub const MAX_TENSORS: usize = 4096;
+/// Upper bound on total pre-allocated `Workspace` buffer bytes (128 MiB).
+pub const MAX_WORKSPACE_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelConfig {
@@ -119,6 +121,64 @@ impl ModelConfig {
             .ok_or_else(|| FormatError::InvalidConfig("qkv_dim overflow".to_owned()))
     }
 
+    /// Checked total byte size of a [`crate::Workspace`] allocated for this configuration.
+    pub fn try_workspace_bytes(&self) -> Result<usize, FormatError> {
+        let t = self.max_seq_len;
+        let d = self.d_model;
+        let d_ff = self.d_ff;
+        let qkv_dim = self.try_qkv_dim()?;
+        let two_d = d
+            .checked_mul(2)
+            .ok_or_else(|| FormatError::InvalidConfig("2 * d_model overflow".to_owned()))?;
+        let two_ff = d_ff
+            .checked_mul(2)
+            .ok_or_else(|| FormatError::InvalidConfig("2 * d_ff overflow".to_owned()))?;
+        let pad32 = |n: usize| -> Result<usize, FormatError> {
+            n.checked_add(31)
+                .map(|v| v & !31)
+                .ok_or_else(|| FormatError::InvalidConfig("stride padding overflow".to_owned()))
+        };
+        let max_stride = pad32(two_d)?.max(pad32(d_ff)?);
+        let f32_sz = size_of::<f32>();
+        let usize_sz = size_of::<usize>();
+        let mut total = 0usize;
+        let mut add =
+            |rows: usize, cols: usize, elem: usize, what: &str| -> Result<(), FormatError> {
+                let bytes = rows
+                    .checked_mul(cols)
+                    .and_then(|n| n.checked_mul(elem))
+                    .ok_or_else(|| FormatError::InvalidConfig(format!("{what} overflow")))?;
+                total = total
+                    .checked_add(bytes)
+                    .ok_or_else(|| FormatError::InvalidConfig(format!("{what} total overflow")))?;
+                Ok(())
+            };
+        add(t, d, f32_sz, "x")?;
+        add(t, d, f32_sz, "norm_buf")?;
+        add(t, max_stride, size_of::<i8>(), "x_q")?;
+        add(t, 1, f32_sz, "x_scales")?;
+        add(t, qkv_dim, f32_sz, "qkv")?;
+        add(t, d, f32_sz, "attn_out")?;
+        add(t, d, f32_sz, "proj_out")?;
+        add(t, self.n_heads, f32_sz, "gate_buf")?;
+        add(t, self.n_heads, f32_sz, "lambda_buf")?;
+        add(t, 1, f32_sz, "scores1")?;
+        add(t, 1, f32_sz, "scores2")?;
+        add(t, two_ff, f32_sz, "ffn_gu")?;
+        add(t, d_ff, f32_sz, "ffn_act")?;
+        add(t, self.n_pos, f32_sz, "pos_logits")?;
+        add(t, 1, usize_sz, "pred_pos")?;
+        add(t, self.n_roots, f32_sz, "root_logits")?;
+        add(t, 1, usize_sz, "pred_root")?;
+        add(t, self.n_excl_logits, f32_sz, "excl_logits")?;
+        add(t, self.n_rep, f32_sz, "rep_logits")?;
+        add(t, d, f32_sz, "head_e_pos")?;
+        add(t, d, f32_sz, "head_buf1")?;
+        add(t, d, f32_sz, "head_buf2")?;
+        add(t, two_d, f32_sz, "head_aff_in")?;
+        Ok(total)
+    }
+
     /// Validate architecture bounds and numerical parameters to reject malformed or OOM archives.
     pub fn validate(&self) -> Result<(), FormatError> {
         if self.d_model == 0 || self.d_model > MAX_MODEL_DIM {
@@ -187,18 +247,12 @@ impl ModelConfig {
                 self.norm_eps
             )));
         }
-        let _ = self.try_qkv_dim()?;
-        let _ = self.max_seq_len.checked_mul(self.d_model).ok_or_else(|| {
-            FormatError::InvalidConfig("max_seq_len * d_model overflow".to_owned())
-        })?;
-        let _ = self.max_seq_len.checked_mul(self.n_roots).ok_or_else(|| {
-            FormatError::InvalidConfig("max_seq_len * n_roots overflow".to_owned())
-        })?;
-        let _ = self
-            .d_ff
-            .checked_mul(2)
-            .and_then(|v| self.max_seq_len.checked_mul(v))
-            .ok_or_else(|| FormatError::InvalidConfig("ffn workspace overflow".to_owned()))?;
+        let ws_bytes = self.try_workspace_bytes()?;
+        if ws_bytes > MAX_WORKSPACE_BYTES {
+            return Err(FormatError::InvalidConfig(format!(
+                "workspace size {ws_bytes} bytes exceeds {MAX_WORKSPACE_BYTES}"
+            )));
+        }
         let _ = self
             .max_seq_len
             .checked_mul(self.head_dim() / 2)

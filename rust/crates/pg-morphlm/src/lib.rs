@@ -10,6 +10,7 @@
 //! kernels produce bit-identical `i32` accumulations (`gemm`).
 
 pub mod format;
+mod forward;
 pub mod gemm;
 pub mod model;
 
@@ -344,6 +345,26 @@ mod tests {
         ));
         assert!(matches!(
             MorphLm::from_bytes(&bytes),
+            Err(FormatError::InvalidConfig(_))
+        ));
+
+        // Crafted OOM via product max_seq_len * n_roots inside individual field caps (16 GiB).
+        let prod_oom = ModelConfig {
+            max_seq_len: format::MAX_SEQ_LEN,
+            n_roots: format::MAX_ROOTS,
+            ..base.clone()
+        };
+        let prod_bytes = build_header(&prod_oom, 0);
+        assert!(matches!(
+            Archive::from_bytes(&prod_bytes),
+            Err(FormatError::InvalidConfig(_))
+        ));
+        assert!(matches!(
+            Workspace::try_new(&prod_oom),
+            Err(FormatError::InvalidConfig(_))
+        ));
+        assert!(matches!(
+            MorphLm::from_bytes(&prod_bytes),
             Err(FormatError::InvalidConfig(_))
         ));
 
