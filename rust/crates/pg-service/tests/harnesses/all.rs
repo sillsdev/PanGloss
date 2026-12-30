@@ -77,6 +77,8 @@ mod text_policy;
 mod transcripts;
 #[path = "../translation.rs"]
 mod translation;
+#[path = "../translation_diff.rs"]
+mod translation_diff;
 #[path = "../verdict.rs"]
 mod verdict;
 #[path = "../word_lists.rs"]

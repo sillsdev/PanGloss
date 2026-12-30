@@ -277,7 +277,7 @@ pub enum TranslationStatus {
 }
 
 /// The `translation` member of a `parse` answer.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TranslationAnswer {

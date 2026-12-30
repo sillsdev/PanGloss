@@ -84,6 +84,10 @@ pub(crate) const COST_TABLE: Format = doc(
     pg_service::cost_table::SCHEMA_VERSION,
 );
 pub(crate) const COST_COMPARE: Format = doc("pangloss.cost-compare", 1);
+pub(crate) const TRANSLATE_DIFF: Format = doc(
+    pg_service::translation_diff::SCHEMA,
+    pg_service::translation_diff::SCHEMA_VERSION,
+);
 pub(crate) const MORPHEME_STATS: Format = doc(
     pg_service::morpheme_stats::SCHEMA,
     pg_service::morpheme_stats::SCHEMA_VERSION,
