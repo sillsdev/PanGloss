@@ -36,6 +36,12 @@ PanGloss is a Rust reimplementation of HermitCrab, the morphological parser in `
 - **Classify FST evidence** as representability, readiness, or containment before changing limits (`.claude/skills/fst-limits/SKILL.md`).
 - **Merging and releases:** Squash merge only (`gh pr merge <n> --squash`, PR title = commit subject); rebase onto `main`, never merge `main` into a branch, never commit to local `main`. User-visible changes add a `changes/unreleased/` fragment (never edit `CHANGELOG.md`); set `semantics: true` for compounding, stem-name, allomorph-validity, analysis, or synthesis changes, and `breaking: true` for wire/flag/op/export/ABI/schema changes. Releases follow `docs/development/releasing.md`.
 
+## Velocity
+
+- **Before handoff:** Run per-crate `cargo clippy -p <crate> --all-targets -- -D warnings` (catches test-target lints in ~20s before full-workspace `pg.ps1 -Mode check`).
+- **Train PRs on hot files:** Combine small sibling edits to the same hot file (`grammar_runtime.rs`, `cost_table.rs`, `ops/suggest.rs`) into one train PR rather than parallel PRs that force rebase churn.
+- **Urgent fetches:** Use `stile run --class urgent` for zero-CPU `git fetch` so fetches do not queue behind heavy builds.
+
 ## Before doing X, read Y
 
 - Build failures, launcher errors, sccache -> `docs/development/agent-build-loop.md`
