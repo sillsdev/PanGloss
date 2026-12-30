@@ -33,15 +33,11 @@ Take an invented verb `ka-tu-pila-sh` (`3PL-PST-hit-RECP`) in a project that has
    - `-sh` → derivational reciprocal
    - It also copies only the English irregular word forms needed by the project's glosses (here `fight` → past `fought`) from PanGloss's shipped table into the catalog.
 2. **Matching (`pg-translate`):** Starting at the stem `pila` and walking outward, PanGloss finds the approved complex-form entry covering `[pila, -sh]`. That entry replaces both pieces with the head `"fight"`. Because `-sh` is covered, it is never realized again as *"each other"*.
-3. **Meaning tree (`MeaningNode`):** The remaining inflectional pieces fill slots on a `Clause` node:
-   - `pred`: `Predicate::Lex { head: "fight" }`
-   - `args`: `actor` gets `3PL` (from `ka-`)
-   - `tam`: `tense: Past` (from `tu-`)
-   - No `Wrap` layers are needed for this simple verb.
-4. **English realization (3-tier):** The realizer lays out the `Clause` in English order, chooses the pronoun `"they"`, and looks up the irregular past form `"fought"` in the catalog's shipped exception table:
+3. **Composition (`pg-translate`):** Complex-form matches (`cover.entry.is_some()`) bypass `MeaningNode` (`node_read.rs`) and fill inflectional slots on the legacy `around_variants` → `english::phrase` path (`readings.rs`). Here `ka-` fills `3PL` (actor) and `tu-` fills `Past`. (Analyses without a complex-form match go through `MeaningNode`, described below.)
+4. **English realization:** The realizer lays out the phrase in English order, chooses the pronoun `"they"`, and looks up the irregular past form `"fought"` in the catalog's shipped exception table:
    - Result: **`"they fought"`** (`source: "composed"` over the matched complex-form head `"fight"`, or `"entry"` when no outer inflection remains).
 
-For a purely compositional example without a complex-form entry—say `ka-tu-mela` (`3PL-PST-sing`)—the same pipeline builds a `Clause` for `"sing"` with `3PL` and `Past`, looks up `sing` → `sang`, and outputs **`"they sang"`**.
+For a purely compositional example without a complex-form entry—say `ka-tu-mela` (`3PL-PST-sing`)—the pipeline builds a `MeaningNode::Clause` for `"sing"` with `3PL` and `Past`, looks up `sing` → `sang`, and outputs **`"they sang"`**.
 
 ### Inside `MeaningNode`
 
@@ -67,20 +63,20 @@ The realizer tracks how faithfully it rendered a `MeaningNode` (`RealizationTier
 | `tier2-annotated` | Outer operator or contrast English cannot mark on the pronoun alone | Short wrapper or parenthetical (`"you (pl)"`, `"we (incl.)"`, `"we (excl.)"`, `"we (two)"`) |
 | `tier3-fallback` | Unmapped tag, conflict, missing gloss, or unsupported derivation | Hyphenated literal reading marked `uncertain` |
 
-English morphology comes from regular spelling rules in `pg-translate/src/word_forms.rs` paired with irregular forms built from Wikidata lexemes (CC0-1.0) plus a small corrections file (`rust/crates/pg-grammar/data/word-forms/`). At compile time, only the rows matching the project's English glosses are copied into the catalog; `pg-wasm` carries zero bytes of the full table.
+English morphology comes from regular spelling rules in [`word_forms.rs`](../rust/crates/pg-translate/src/word_forms.rs) paired with irregular forms built from Wikidata lexemes (CC0-1.0) plus a small corrections file ([`data/word-forms/`](../rust/crates/pg-grammar/data/word-forms/)). At compile time, only the rows matching the project's English glosses are copied into the catalog; `pg-wasm` carries zero bytes of the full table.
 
 ## Resolution and precedence
 
-PanGloss evaluates readings in this order and returns all distinct texts, best first (up to 32 readings per word):
+PanGloss evaluates readings and returns all distinct texts (up to 32 readings per word):
 
-1. **Human-approved `WfiGloss` (opt-in only)** — Enabled with `--include-wfi-glosses` (CLI) / `includeWfiGlosses: true` (`serve`). Approved wordform glosses from FieldWorks are emitted first with `source: "word-gloss"`, deduplicated and deterministic. Without this flag, `WfiGloss` entries are not loaded or emitted.
-2. **FieldWorks complex-form entries ([ADR 0035](adr/0035-a-combined-meaning-is-its-own-lexicon-entry.md))** — Starting from the stem and walking outward, the longest approved complex form matching consecutive pieces with none skipped replaces those pieces. Remaining inflection and further derivations still apply around it.
-   - Ambiguous or tied complex forms covering the exact same pieces are marked `uncertain: ["tie"]` and both entries are named in `explain`; file order never decides.
-   - Adjacent identical derivational affixes count once and are recorded under `dropped` (`why: "repeated"`).
-3. **`MeaningNode` composition** — Remaining affixes are resolved via compiled `SemOp`s into a `MeaningNode` and realized in English (`source: "composed"`, or `"entry"` for a bare stem/entry sense).
-4. **Literal morpheme gloss fallback** — If any piece cannot be composed or mapped, the reading falls back to hyphenated glosses (`source: "literal"`) with `uncertain` (`literal`, `not-said`, `affix-order`, `tie`, `irregular-form`, or `ambiguous`). Unmapped inflectional pieces appear as bracketed markers (`[LABEL]`) rather than being silently dropped.
-
-Readings of the **same stem** that fall back to `literal` are omitted (and listed in `leftOut`) when another reading of that stem expresses every piece.
+1. **Human-approved `WfiGloss` (opt-in only)** — Enabled with `--include-wfi-glosses` (CLI) / `includeWfiGlosses: true` (`serve`, when the server was also started with `--include-wfi-glosses`). Approved wordform glosses from FieldWorks are placed ahead of all other readings with `source: "word-gloss"`, deduplicated and deterministic. Without this flag, `WfiGloss` entries are not loaded or emitted.
+2. **Per-analysis candidate generation** — For each parse analysis:
+   - **FieldWorks complex-form entries ([ADR 0035](adr/0035-a-combined-meaning-is-its-own-lexicon-entry.md))** — Starting from the stem and walking outward, the longest approved complex form matching consecutive pieces with none skipped replaces those pieces. Remaining inflection still applies around it (on the legacy `around_variants` → `english::phrase` path, bypassing `MeaningNode`).
+     - Ambiguous or tied complex forms covering the exact same pieces are marked `uncertain: ["tie"]` and both entries are named in `explain`; file order never decides.
+     - Adjacent identical derivational affixes count once and are recorded under `dropped` (`why: "repeated"`).
+   - **`MeaningNode` composition** — Analyses without a complex-form match resolve remaining affixes via compiled `SemOp`s into a `MeaningNode` and realize it in English (`source: "composed"`, or `"entry"` for a bare stem/entry sense).
+   - **Literal morpheme gloss fallback** — If any piece cannot be composed or mapped, the reading falls back to hyphenated glosses (`source: "literal"`) with `uncertain` (`literal`, `not-said`, `affix-order`, `tie`, `irregular-form`, or `ambiguous`). Unmapped inflectional pieces appear as bracketed markers (`[LABEL]`) rather than being silently dropped.
+3. **Ordering after `WfiGloss`** — Non-`WfiGloss` readings are ranked by `(pieces, entry, sense, analysis)`: fewest pieces first across stems, then entry id, sense order, and analysis index (not strictly `entry` before `composed` before `literal`). Readings of the **same stem** that fall back to `literal` are omitted (and listed in `leftOut`) when another reading of that stem expresses every piece.
 
 ### Proper names (`--name`)
 
@@ -92,9 +88,9 @@ When a word does **not** parse at all (`analyses` is empty and status is `ok`), 
 
 During grammar compilation (`rust/crates/pg-grammar/src/compile/sem_ops/resolve.rs`), each non-stem MSA is resolved in this precedence order:
 
-1. **FieldWorks `CatalogSourceId` + `FsFeatStruc`** — Exact `(feature, value)` catalog lookup, then value-only catalog lookup, then `FsSymFeatVal.gloss_abbreviation` via the standard tag parser (for portmanteau values).
+1. **FieldWorks `CatalogSourceId` + `FsFeatStruc`** (`Msa::Inflectional` only, `resolve.rs`) — Exact `(feature, value)` catalog lookup, then value-only catalog lookup, then `FsSymFeatVal.gloss_abbreviation` via the standard tag parser (for portmanteau values, only when it resolves to a single unambiguous alternative: `alts.len() == 1`).
 2. **Optional compile-time override map** — Exact whole-label map (`LabelOverrideMap`) when supplied by a host tool.
-3. **Shipped POS-aware GOLD / UniMorph / Leipzig fallback table** — Parses standard English sense gloss labels separated by `.`, `-`, `_`, `:`, space, or `+` (including `/` syncretism, which produces ambiguous alternatives). Common lowercase English words (`all`, `pass`, `ins`, `com`, `abs`, `cont`, `comp`, `perf`), lone non-uppercase letters, and standalone Title-case words are ignored as labels; mixed-case multi-part tags like `Sg+Nom` are accepted.
+3. **Shipped POS-aware GOLD / UniMorph / Leipzig fallback table** — Parses standard English sense gloss labels separated by `.`, `-`, `_`, `:`, space, or `+` (including `/` syncretism, which produces ambiguous alternatives). Common lowercase English words (`all`, `pass`, `ins`, `com`, `abs`, `cont`, `comp`, `perf`), lone non-uppercase letters, and standalone Title-case words in that list are ignored as labels; mixed-case multi-part tags like `Sg+Nom` are accepted.
 4. **Unmapped** — Records a compile warning (`MissingFwGloss` or `UnmappedTag`) so the translator falls back honestly rather than guessing.
 
 If FieldWorks `FsFeatStruc` yields some `SemOp`s and the gloss fallback yields additional non-overlapping dimensions, PanGloss merges the extra dimensions while keeping `source: FwCatalogId`.
@@ -109,12 +105,12 @@ PanGloss works best when a project populates FieldWorks' standard `CatalogSource
 |---|---|---|
 | `Verb` | Verb | name ending `verb`; abbr `v`, `vt`, `vi` |
 | `Noun` | Noun | name ending `noun`; abbr `n` |
-| `ProperNoun` | Proper noun | name ending `proper noun`, `prop`, `proper`; abbr `nprop`, `prop`, `pn` |
+| `ProperNoun` | Proper noun | name ending `proper noun`, or equal to `prop` or `proper`; abbr `nprop`, `prop`, `pn` |
 | `Adjective` | Adjective | name ending `adjective`; abbr `adj` |
 | `Adverb` | Adverb | name ending `adverb`; abbr `adv` |
 | `Numeral` | Numeral | name ending `numeral` / `number`; abbr `num` |
 
-*(Semantic label compilation uses `Verb`, `Noun`/`ProperNoun`, and `Adjective`; `pg-translate` also classifies `Adverb` and `Numeral`.)*
+*(Semantic label compilation in `sem_ops/mod.rs` uses `Verb`, `Noun`/`ProperNoun` — omitting `prop`/`pn` — and `Adjective`; `pg-translate` also classifies `Adverb`, `Numeral`, and `prop`/`pn`.)*
 
 ### Complex agreement containers (`FsComplexFeature` / `FsFeatStrucType`)
 
@@ -181,20 +177,20 @@ pangloss parse project.fwdata Taro --translate --name
 pangloss parse project.fwdata katupilash --translate --include-wfi-glosses
 ```
 
-`--translate` cannot be combined with `--trace`, `--rule-costs`, or rejection-trace flags. Both `--name` and `--include-wfi-glosses` require `--translate`.
+`--translate` cannot be combined with `--trace`, `--rule-costs`, or rejection-trace flags. On `parse` and `batch`, both `--name` and `--include-wfi-glosses` require `--translate` (on `serve` and `pack`, `--include-wfi-glosses` enables loading `WfiGloss` entries without `--translate`).
 
 ### CLI: `pangloss batch`
 
-`batch --translate` requires `--analyses` and emits a `translation` object on each JSONL row:
+`batch --translate` requires `--analyses <path.jsonl>` and adds a `translation` object to each JSONL row in that sidecar file (`--out` writes the batch TSV):
 
 ```bash
-pangloss batch project.fwdata words.txt --analyses --translate --out out.jsonl
-pangloss batch project.fwdata words.txt --analyses --translate=explain --name --include-wfi-glosses --out out.jsonl
+pangloss batch project.fwdata words.txt --analyses out.jsonl --translate --out out.tsv
+pangloss batch project.fwdata words.txt --analyses out.jsonl --translate=explain --name --include-wfi-glosses --out out.tsv
 ```
 
 ### Resident parser: `pangloss serve`
 
-Pass `--include-wfi-glosses` at server startup if clients may request `WfiGloss` readings, then include `"analyses": true` and `"translation"` in `parse` requests:
+Pass `--include-wfi-glosses` at server startup if clients may request `WfiGloss` readings (otherwise `includeWfiGlosses: true` on a request silently returns no `WfiGloss` readings), then include `"analyses": true` and `"translation"` in `parse` requests:
 
 ```json
 {"id":"1","op":"parse","word":"katupilash","analyses":true,"translation":true}
