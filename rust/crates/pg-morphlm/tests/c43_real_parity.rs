@@ -239,7 +239,7 @@ fn spearman_or_pairwise(a: &[f32], b: &[f32]) -> (usize, usize) {
 }
 
 #[test]
-#[ignore]
+#[ignore = "requires exported Stage-3 C43 checkpoint fixtures; runner: cargo test -p pg-morphlm --release --test c43_real_parity -- --ignored --nocapture"]
 fn real_c43_checkpoint_parity() {
     let f32_path = env::var("PG_MORPHLM_C43_F32").expect("PG_MORPHLM_C43_F32");
     let i8_path = env::var("PG_MORPHLM_C43_I8").expect("PG_MORPHLM_C43_I8");
