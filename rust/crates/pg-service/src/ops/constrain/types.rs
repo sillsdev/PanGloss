@@ -17,6 +17,7 @@ pub(super) const REQUEST_FIELDS: &[&str] = &[
     "order",
     "includeDerivation",
     "includeCompounding",
+    "compact",
     "language",
     "grammarId",
     "maxWork",
@@ -108,6 +109,9 @@ pub struct ConstrainRequest {
     /// Include compounding rules (default `true`).
     #[serde(default = "default_true")]
     pub include_compounding: bool,
+    /// Omit `forms`, `gloss`, `features`, and `senseGuid` from `nextMorphemes[]` and skip computing them (default `false`).
+    #[serde(default)]
+    pub compact: bool,
     /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
     #[serde(default)]
     pub language: Option<String>,
@@ -125,6 +129,7 @@ impl Default for ConstrainRequest {
             order: ConstrainOrder::Firing,
             include_derivation: true,
             include_compounding: true,
+            compact: false,
             language: None,
             grammar_id: None,
         }
@@ -184,10 +189,15 @@ pub struct ConstrainMorphemeEntry {
     /// Position kind aligned with `templates` and `batch --analyses` (`"prefix"`, `"suffix"`, `"infix"`, `"circumfix"`, or `"affix"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side: Option<String>,
-    pub forms: Vec<String>,
+    /// Present unless `compact: true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forms: Option<Vec<String>>,
+    /// Present unless `compact: true` or empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gloss: Option<String>,
-    pub features: Vec<CanonicalFeature>,
+    /// Present unless `compact: true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub features: Option<Vec<CanonicalFeature>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stratum: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1687,3 +1687,103 @@ fn surface_order_merges_required_suffix_template_with_optional_template() {
         "nextMorphemes must include required suffix rule from second template: {reply}"
     );
 }
+
+#[test]
+fn compact_false_preserves_full_fields_and_compact_true_omits_heavy_fields() {
+    let session = session_of(&build_snapshot(false, false));
+
+    let default_ans = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "includeDerivation": true,
+            "includeCompounding": true,
+        }),
+    );
+    let full_ans = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "includeDerivation": true,
+            "includeCompounding": true,
+            "compact": false,
+        }),
+    );
+    let compact_ans = ask(
+        &session,
+        json!({
+            "root": { "entryGuid": "entry-verb-1" },
+            "includeDerivation": true,
+            "includeCompounding": true,
+            "compact": true,
+        }),
+    );
+
+    assert_eq!(default_ans, full_ans);
+    assert_eq!(compact_ans["type"], "result");
+    assert_eq!(compact_ans["valid"], full_ans["valid"]);
+    assert_eq!(compact_ans["canEnd"], full_ans["canEnd"]);
+    assert_eq!(compact_ans["currentPos"], full_ans["currentPos"]);
+    assert_eq!(compact_ans["nextSlots"], full_ans["nextSlots"]);
+
+    let full_items = full_ans["nextMorphemes"].as_array().expect("full items");
+    let compact_items = compact_ans["nextMorphemes"]
+        .as_array()
+        .expect("compact items");
+    assert_eq!(compact_items.len(), full_items.len());
+    assert!(full_items.iter().any(|m| m["kind"] == "affix"));
+    assert!(full_items.iter().any(|m| m["kind"] == "compound"));
+
+    for (full, compact) in full_items.iter().zip(compact_items.iter()) {
+        assert!(full.get("forms").is_some(), "full must keep forms: {full}");
+        assert!(
+            full.get("features").is_some(),
+            "full must keep features: {full}"
+        );
+        if full["kind"] == "affix" {
+            assert!(
+                full.get("senseGuid").is_some(),
+                "full affix must keep senseGuid: {full}"
+            );
+            assert!(
+                full.get("gloss").is_some(),
+                "full affix must keep gloss: {full}"
+            );
+        }
+        for omitted in ["forms", "gloss", "features", "senseGuid"] {
+            assert!(
+                compact.get(omitted).is_none(),
+                "compact must omit {omitted}: {compact}"
+            );
+        }
+        for kept in ["ruleId", "kind", "slotGuid", "side", "outPos"] {
+            assert_eq!(
+                compact.get(kept),
+                full.get(kept),
+                "compact must preserve {kept}: full={full} compact={compact}"
+            );
+        }
+    }
+
+    // Surface prefix exploration honors compact as well.
+    let surface_compact = ask(
+        &session,
+        json!({
+            "order": "surface",
+            "includeDerivation": false,
+            "includeCompounding": false,
+            "compact": true,
+        }),
+    );
+    let surface_items = surface_compact["nextMorphemes"]
+        .as_array()
+        .expect("surface compact items");
+    assert!(!surface_items.is_empty());
+    for item in surface_items {
+        for omitted in ["forms", "gloss", "features", "senseGuid"] {
+            assert!(item.get(omitted).is_none(), "{omitted} in {item}");
+        }
+        assert!(item.get("ruleId").is_some());
+        assert!(item.get("kind").is_some());
+    }
+}

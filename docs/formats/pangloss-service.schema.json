@@ -2222,18 +2222,27 @@
           ]
         },
         "features": {
+          "description": "Present unless `compact: true`.",
           "items": {
             "$ref": "#/definitions/CanonicalFeature"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "forms": {
+          "description": "Present unless `compact: true`.",
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "gloss": {
+          "description": "Present unless `compact: true` or empty.",
           "type": [
             "string",
             "null"
@@ -2307,9 +2316,7 @@
       "required": [
         "kind",
         "ruleId",
-        "zone",
-        "forms",
-        "features"
+        "zone"
       ],
       "type": "object"
     },
@@ -9086,6 +9093,11 @@
           "additionalProperties": false,
           "description": "A `constrain` request: query morphosyntactically legal next slots and rules from a starting root or class and optional partial morpheme sequence.",
           "properties": {
+            "compact": {
+              "default": false,
+              "description": "Omit `forms`, `gloss`, `features`, and `senseGuid` from `nextMorphemes[]` and skip computing them (default `false`).",
+              "type": "boolean"
+            },
             "grammarId": {
               "default": null,
               "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",

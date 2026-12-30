@@ -671,6 +671,10 @@ export type Request =
     }
   | {
       /**
+       * Omit `forms`, `gloss`, `features`, and `senseGuid` from `nextMorphemes[]` and skip computing them (default `false`).
+       */
+      compact?: boolean;
+      /**
        * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
        */
       grammarId?: string | null;
@@ -4626,8 +4630,17 @@ export interface ConstrainAnswer {
  */
 export interface ConstrainMorphemeEntry {
   entryGuid?: string | null;
-  features: CanonicalFeature[];
-  forms: string[];
+  /**
+   * Present unless `compact: true`.
+   */
+  features?: CanonicalFeature[] | null;
+  /**
+   * Present unless `compact: true`.
+   */
+  forms?: string[] | null;
+  /**
+   * Present unless `compact: true` or empty.
+   */
   gloss?: string | null;
   kind: ConstrainMorphemeKind;
   msaClass?: string | null;

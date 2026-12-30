@@ -1764,6 +1764,7 @@
                   "order",
                   "includeDerivation",
                   "includeCompounding",
+                  "compact",
                   "language",
                   "grammarId",
                   "maxWork",
@@ -2094,7 +2095,7 @@
                   "maxSeeds": "integer >= 1",
                   "maxTraceSteps": "integer >= 1; counts retained trace nodes across every seed",
                   "maxWork": "integer >= 1; lowers the generation cap for this request",
-                  "request": "the generate --request v1 object; a root or stem morpheme may carry formGuid to run only the seeds that use that form (an affix may not)",
+                  "request": "the generate --request v1 object; a root or stem morpheme may carry formGuid to run only the seeds that use that form (an affix may not); morphemes[] items may carry ruleId matching constrain nextMorphemes[].ruleId to disambiguate multi-rule MSAs (cross-checked against entryGuid/msaGuid/msaClass when also sent; unknown ruleId is bad_request reason unknown_rule, disagreement is bad_request reason rule_identity_mismatch); morphemes[] expects outer-to-inner order (reversed constrain firing order)",
                   "trace": "boolean, default false; true records each surface's rule steps",
                   "wordTimeoutMs": "integer >= 0; wall-clock deadline for this request"
                 },

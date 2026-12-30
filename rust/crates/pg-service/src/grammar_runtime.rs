@@ -41,6 +41,7 @@ pub(crate) struct GrammarRuntime {
     pub(crate) lexicon_search_rows: OnceLock<Vec<crate::ops::lexicon_search::IndexedRow>>,
     pub(crate) lexicon_entry_index: OnceLock<crate::ops::lexicon_entry::LexiconEntryIndex>,
     pub(crate) predict_prefix_index: OnceLock<crate::ops::predict::EdgePrefixIndex>,
+    pub(crate) constrain_cache: OnceLock<crate::ops::constrain::ConstrainGrammarCache>,
     pub(crate) grammar_id_parts: GrammarIdParts,
     pub(crate) grammar_id: String,
     pub(crate) config_hash: String,
@@ -115,6 +116,7 @@ impl GrammarRuntime {
             lexicon_search_rows: OnceLock::new(),
             lexicon_entry_index: OnceLock::new(),
             predict_prefix_index: OnceLock::new(),
+            constrain_cache: OnceLock::new(),
             grammar_id,
             grammar_id_parts,
             config_hash,
@@ -141,6 +143,11 @@ impl GrammarRuntime {
     pub(crate) fn grammar_morpher(&self) -> &Arc<Morpher> {
         self.morpher
             .get_or_init(|| Arc::new(self.config.build(Arc::clone(&self.grammar))))
+    }
+
+    pub(crate) fn constrain_cache(&self) -> &crate::ops::constrain::ConstrainGrammarCache {
+        self.constrain_cache
+            .get_or_init(|| crate::ops::constrain::ConstrainGrammarCache::build(&self.grammar))
     }
 
     /// Returns the warm compiled [`CostTable`] for `wire`, compiling and caching it on first use.

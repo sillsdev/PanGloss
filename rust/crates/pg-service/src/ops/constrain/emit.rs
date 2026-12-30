@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use pg_grammar::model::{Grammar, MRuleId, MorphRuleDef, MorphemeInfo};
+use pg_grammar::model::{Grammar, MRuleId, MorphRuleDef};
 use pg_lexicon::CanonicalFeature;
 
 use crate::envelope::ErrorBody;
@@ -51,6 +51,7 @@ pub(super) fn build_slot_entries(grammar: &Grammar, slots: &[SlotRef]) -> Vec<Co
 pub(super) fn build_morpheme_entries(
     idx: &GrammarIndex<'_>,
     items: &[RulePlacement],
+    compact: bool,
 ) -> Result<Vec<ConstrainMorphemeEntry>, ErrorBody> {
     let g = idx.grammar;
     let mut by_rule: BTreeMap<u32, Option<SlotPlacement>> = BTreeMap::new();
@@ -71,7 +72,7 @@ pub(super) fn build_morpheme_entries(
         let Some(def) = g.mrules.get(raw_id as usize) else {
             continue;
         };
-        let rule_id = idx.identities.morph_rule(mrid).key.clone();
+        let rule_id = idx.cache.identities.morph_rule(mrid).key.clone();
         let stratum = idx.rule_stratum(mrid).map(|s| s as u32);
         let (slot_guid, slot_name, slot_z) = if let Some(p) = &sp {
             let slot = g
@@ -104,9 +105,13 @@ pub(super) fn build_morpheme_entries(
                     slot_guid: None,
                     slot: clean_text(d.name.as_deref()),
                     side: None,
-                    forms: Vec::new(),
-                    gloss: clean_text(d.name.as_deref()),
-                    features: Vec::new(),
+                    forms: (!compact).then(Vec::new),
+                    gloss: if compact {
+                        None
+                    } else {
+                        clean_text(d.name.as_deref())
+                    },
+                    features: (!compact).then(Vec::new),
                     stratum,
                     out_pos,
                 });
@@ -128,15 +133,25 @@ pub(super) fn build_morpheme_entries(
                     (SlotZone::Unspecified, Some("suffix")) => SlotZone::Suffix,
                     (z, _) => z,
                 };
-                let mut features: Vec<CanonicalFeature> = Vec::new();
-                for fs_id in [d.required_syn_fs, d.out_syn_fs] {
-                    extract_inflection_features(g, g.fs_interner.get(fs_id), &mut features)?;
-                }
                 let out_pos = constraint(g, g.fs_interner.get(d.out_syn_fs))?
                     .pos
                     .into_iter()
                     .next();
-                let (sense_guid, gloss) = first_sense_and_gloss(g, info);
+                let (forms, features, sense_guid, gloss) = if compact {
+                    (None, None, None, None)
+                } else {
+                    let mut features: Vec<CanonicalFeature> = Vec::new();
+                    for fs_id in [d.required_syn_fs, d.out_syn_fs] {
+                        extract_inflection_features(g, g.fs_interner.get(fs_id), &mut features)?;
+                    }
+                    let (sense_guid, gloss) = idx.cache.first_sense_and_gloss(info);
+                    (
+                        Some(collect_forms(g, &d.allomorphs)),
+                        Some(features),
+                        sense_guid,
+                        gloss,
+                    )
+                };
                 out.push(ConstrainMorphemeEntry {
                     kind: ConstrainMorphemeKind::Affix,
                     rule_id,
@@ -148,7 +163,7 @@ pub(super) fn build_morpheme_entries(
                     slot_guid,
                     slot: slot_name,
                     side,
-                    forms: collect_forms(g, &d.allomorphs),
+                    forms,
                     gloss,
                     features,
                     stratum,
@@ -172,11 +187,21 @@ pub(super) fn build_morpheme_entries(
                     (SlotZone::Unspecified, Some("suffix")) => SlotZone::Suffix,
                     (z, _) => z,
                 };
-                let mut features: Vec<CanonicalFeature> = Vec::new();
-                for fs_id in [d.required_syn_fs, d.real_fs] {
-                    extract_inflection_features(g, g.fs_interner.get(fs_id), &mut features)?;
-                }
-                let (sense_guid, gloss) = first_sense_and_gloss(g, info);
+                let (forms, features, sense_guid, gloss) = if compact {
+                    (None, None, None, None)
+                } else {
+                    let mut features: Vec<CanonicalFeature> = Vec::new();
+                    for fs_id in [d.required_syn_fs, d.real_fs] {
+                        extract_inflection_features(g, g.fs_interner.get(fs_id), &mut features)?;
+                    }
+                    let (sense_guid, gloss) = idx.cache.first_sense_and_gloss(info);
+                    (
+                        Some(collect_forms(g, &d.allomorphs)),
+                        Some(features),
+                        sense_guid,
+                        gloss,
+                    )
+                };
                 out.push(ConstrainMorphemeEntry {
                     kind: ConstrainMorphemeKind::Affix,
                     rule_id,
@@ -188,7 +213,7 @@ pub(super) fn build_morpheme_entries(
                     slot_guid,
                     slot: slot_name,
                     side,
-                    forms: collect_forms(g, &d.allomorphs),
+                    forms,
                     gloss,
                     features,
                     stratum,
@@ -204,23 +229,4 @@ pub(super) fn build_morpheme_entries(
             .then_with(|| a.rule_id.cmp(&b.rule_id))
     });
     Ok(out)
-}
-
-fn first_sense_and_gloss(
-    grammar: &Grammar,
-    info: &MorphemeInfo,
-) -> (Option<String>, Option<String>) {
-    let entry_guid = info.owner.as_ref().map(|o| &o.entry_guid);
-    let msa_guid = info.source_msa_guid.as_ref();
-    if let (Some(entry), Some(msa)) = (entry_guid, msa_guid) {
-        if let Some(sense_guid) = grammar.sense_msas.iter().find_map(|(sg, (se, sm))| {
-            (se == entry && grammar.representative_msa(sm) == msa).then_some(sg)
-        }) {
-            return (
-                Some(sense_guid.clone()),
-                clean_text(grammar.sense_gloss(sense_guid)),
-            );
-        }
-    }
-    (None, clean_text(info.gloss.as_deref()))
 }

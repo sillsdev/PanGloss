@@ -31,13 +31,27 @@ their positional `<MorphemeId>` values.
 }
 ```
 
-Each object has `entryGuid`, `msaGuid`, optional `msaClass`, and optional `formGuid`. GUIDs must be
-canonical lowercase hyphenated text. When `msaClass` is omitted or `null`, the server resolves it
-from the compiled grammar (matching `effects`); when provided, it accepts `MoStemMsa`, `MoInflAffMsa`,
-`MoDerivAffMsa`, and `MoUnclassifiedAffixMsa`, and the root must be a `MoStemMsa`. The `morphemes`
-array order is the generation order and is preserved; it is not surface order. In one Swahili
-analysis, surface `SM + stem + FV + RELSUF` lists the selected affixes as `SM, RELSUF, FV`. No
-general rule is promised for other grammars: when a request returns no forms, try another order. The request's closed shape is documented in
+Each object has `entryGuid`, `msaGuid`, optional `msaClass`, and optional `formGuid`. Each item in
+`morphemes` may instead (or additionally) carry `ruleId`: the exact morphological rule trace key
+emitted by `constrain` (`nextMorphemes[].ruleId`, `TraceRuleIdentities`). Using `ruleId` resolves
+multi-rule MSAs without `GenerateRequestAmbiguousIdentity`. When `ruleId` is supplied alongside
+`entryGuid`, `msaGuid`, or `msaClass`, every supplied field is cross-checked against that rule;
+disagreement returns `bad_request` with `reason: "rule_identity_mismatch"`, and an unknown `ruleId`
+returns `bad_request` with `reason: "unknown_rule"`. `ruleId` is rejected on `root` and cannot be
+empty. GUIDs must be canonical lowercase hyphenated text. When `msaClass` is omitted or `null`, the
+server resolves it from the compiled grammar (matching `effects`); when provided, it accepts
+`MoStemMsa`, `MoInflAffMsa`, `MoDerivAffMsa`, and `MoUnclassifiedAffixMsa`, and the root must be a
+`MoStemMsa`.
+
+> **Order warning (`constrain` firing order vs. `generate` order):** `constrain(order="firing")`
+> walks **inner-to-outer** (`root -> inner -> outer`), whereas `generate` expects
+> **`morphemes[]` in outer-to-inner order** = `reversed(firing)`. Always reverse a firing-order
+> `constrain` sequence before passing it to `generate`.
+
+The `morphemes` array order is the generation order (outer-to-inner) and is preserved; it is not
+surface order. In one Swahili analysis, surface `SM + stem + FV + RELSUF` lists the selected
+affixes as `SM, RELSUF, FV`. No general rule is promised for other grammars: when a request returns
+no forms, try another order. The request's closed shape is documented in
 [generate-request.schema.json](generate-request.schema.json).
 
 Version 1 selects an MSA. Without `formGuid` every allomorph of the root and of each stem

@@ -1,0 +1,1 @@
+describe.json: constrain adds optional request field compact (default false); generate requestFields.request documents optional morphemes[].ruleId (reasons unknown_rule, rule_identity_mismatch) and outer-to-inner order vs constrain firing order (#1963, #1965).
