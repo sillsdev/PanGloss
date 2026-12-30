@@ -307,8 +307,8 @@ pub struct StateCount {
 
 impl StateCount {
     fn add(&mut self, tokens: u64) {
-        self.types += 1;
-        self.tokens += tokens;
+        self.types = self.types.saturating_add(1);
+        self.tokens = self.tokens.saturating_add(tokens);
     }
 }
 
@@ -452,7 +452,7 @@ pub struct WordStatesAnswer {
     pub provenance: WordStateProvenance,
 }
 
-/// Pure input bundle for [`classify_word_states`].
+/// Pure input bundle for `classify_word_states`.
 #[derive(Debug, Clone)]
 pub struct WordStatesInput<'a> {
     pub words: &'a [WordCountInput],
@@ -462,7 +462,7 @@ pub struct WordStatesInput<'a> {
     pub expected_provenance: &'a WordStateProvenanceStamp,
 }
 
-/// Typed error returned by [`classify_word_states`].
+/// Typed error returned by `classify_word_states`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WordStatesError {
     InvalidInput(String),
@@ -680,7 +680,7 @@ pub fn classify_word_states(
         let key = nfc(&item.word);
         merged_words
             .entry(key)
-            .and_modify(|(_, count)| *count += item.count)
+            .and_modify(|(_, count)| *count = count.saturating_add(item.count))
             .or_insert_with(|| (item.word.clone(), item.count));
     }
 
@@ -718,6 +718,7 @@ pub fn classify_word_states(
     let mut set_aside_by_reason: BTreeMap<String, StateCount> = BTreeMap::new();
     let mut set_aside_that_parse = Vec::new();
     let mut stale_gaps = BTreeSet::new();
+    let mut unfinished_words = BTreeSet::new();
     let mut offered_diacritics = BTreeSet::new();
     let mut unconfirmed_diacritics = Vec::new();
     let mut corrections = CorrectionCounts::default();
@@ -725,11 +726,13 @@ pub fn classify_word_states(
 
     for (key, (display, count)) in &merged_words {
         let row = row_map.get(key).copied();
+        let is_set_aside = set_aside.contains_key(key);
         let (parse_kind, applied_correction) = classify_parse(
             key,
             display,
             *count,
             row,
+            is_set_aside,
             &confirmed_diacritics,
             &mut offered_diacritics,
             &mut unconfirmed_diacritics,
@@ -779,6 +782,7 @@ pub fn classify_word_states(
             }
             _ => {
                 if let Some(why) = unfinished_reason(row) {
+                    unfinished_words.insert(key.clone());
                     states.unfinished.add(*count);
                     (WordState::Unfinished, Some(why))
                 } else if grammar_gaps.contains(key) {
@@ -804,7 +808,10 @@ pub fn classify_word_states(
     let stale_diacritics: Vec<ConfirmedDiacritic> = confirmed_diacritics
         .iter()
         .filter(|(w, t)| {
-            merged_words.contains_key(w) && !offered_diacritics.contains(&(w.clone(), t.clone()))
+            merged_words.contains_key(w)
+                && !set_aside.contains_key(w)
+                && !unfinished_words.contains(w)
+                && !offered_diacritics.contains(&(w.clone(), t.clone()))
         })
         .map(|(w, t)| ConfirmedDiacritic {
             word: w.clone(),
@@ -812,23 +819,29 @@ pub fn classify_word_states(
         })
         .collect();
     let stale_grammar_gaps: Vec<String> = stale_gaps.into_iter().collect();
-    let stale_total = stale_grammar_gaps.len() + stale_diacritics.len();
+    let stale_total = stale_grammar_gaps
+        .len()
+        .saturating_add(stale_diacritics.len());
 
     let valid_words = StateCount {
-        types: states.parses.types
-            + states.needs_stem.types
-            + states.unfinished.types
-            + states.grammar_gap.types
-            + states.not_judged.types,
-        tokens: states.parses.tokens
-            + states.needs_stem.tokens
-            + states.unfinished.tokens
-            + states.grammar_gap.tokens
-            + states.not_judged.tokens,
+        types: states
+            .parses
+            .types
+            .saturating_add(states.needs_stem.types)
+            .saturating_add(states.unfinished.types)
+            .saturating_add(states.grammar_gap.types)
+            .saturating_add(states.not_judged.types),
+        tokens: states
+            .parses
+            .tokens
+            .saturating_add(states.needs_stem.tokens)
+            .saturating_add(states.unfinished.tokens)
+            .saturating_add(states.grammar_gap.tokens)
+            .saturating_add(states.not_judged.tokens),
     };
     let all_words = StateCount {
-        types: valid_words.types + states.set_aside.types,
-        tokens: valid_words.tokens + states.set_aside.tokens,
+        types: valid_words.types.saturating_add(states.set_aside.types),
+        tokens: valid_words.tokens.saturating_add(states.set_aside.tokens),
     };
     let coverage = CoverageSummary {
         without_added_stems: CoverageFigure {
@@ -843,11 +856,14 @@ pub fn classify_word_states(
         },
         with_added_stems: CoverageFigure {
             types: CoverageRatio {
-                covered: states.parses.types + states.needs_stem.types,
+                covered: states.parses.types.saturating_add(states.needs_stem.types),
                 total: valid_words.types,
             },
             tokens: CoverageRatio {
-                covered: states.parses.tokens + states.needs_stem.tokens,
+                covered: states
+                    .parses
+                    .tokens
+                    .saturating_add(states.needs_stem.tokens),
                 total: valid_words.tokens,
             },
         },
@@ -886,11 +902,13 @@ pub fn classify_word_states(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn classify_parse(
     key: &str,
     display: &str,
     count: u64,
     row: Option<&WordStateParseRow>,
+    is_set_aside: bool,
     confirmed_diacritics: &BTreeSet<(String, String)>,
     offered_diacritics: &mut BTreeSet<(String, String)>,
     unconfirmed_diacritics: &mut Vec<UnconfirmedDiacritic>,
@@ -920,16 +938,20 @@ fn classify_parse(
         }
         WordStateCorrectionKind::Diacritic => {
             let pair = (key.to_string(), target_nfc);
-            offered_diacritics.insert(pair.clone());
+            if !is_set_aside {
+                offered_diacritics.insert(pair.clone());
+            }
             if confirmed_diacritics.contains(&pair) {
                 (Some(kind), Some(corr.clone()))
             } else {
-                unconfirmed_diacritics.push(UnconfirmedDiacritic {
-                    word: display.to_string(),
-                    target: corr.target.clone(),
-                    count,
-                    uses_supplied_entry: corr.uses_supplied_entry,
-                });
+                if !is_set_aside {
+                    unconfirmed_diacritics.push(UnconfirmedDiacritic {
+                        word: display.to_string(),
+                        target: corr.target.clone(),
+                        count,
+                        uses_supplied_entry: corr.uses_supplied_entry,
+                    });
+                }
                 (None, None)
             }
         }
@@ -1086,9 +1108,71 @@ fn parse_word_live(
                 || script_verdict.capture_capped
                 || script_verdict.word_mem_capped;
             row.timed_out |= script_verdict.timed_out;
+            return row;
         }
     }
+
+    if !row.invalid_shape {
+        probe_diacritic_fix(session, slot_idx, view, bounds, word, &mut row);
+    }
     row
+}
+
+// Reuses the shared tier-0 diacritic candidate generator without guessing or consulting word lists.
+fn probe_diacritic_fix(
+    session: &Session,
+    slot_idx: usize,
+    view: &crate::session::ParseView,
+    bounds: &Bounds,
+    word: &str,
+    row: &mut WordStateParseRow,
+) {
+    let alphabet = session.alphabet_of(slot_idx);
+    let (cands, tier0_capped) = crate::candidates::tier0(word, alphabet);
+    let mut hit: Option<(String, bool)> = None;
+    let mut stopped = false;
+    let mut ambiguous = false;
+    for cand in cands {
+        if cand.kind != crate::candidates::Kind::Diacritic {
+            continue;
+        }
+        let verdict = session.check_word_in_view_of(slot_idx, &cand.word, bounds, view);
+        if verdict.cancelled {
+            row.not_parsed = true;
+            return;
+        }
+        let (_, g, s) = readings_from_verdict(&verdict.structured);
+        if g || s {
+            let target_nfc = nfc(&cand.word);
+            if let Some((prev, _)) = &hit {
+                if prev != &target_nfc {
+                    ambiguous = true;
+                    break;
+                }
+            } else {
+                hit = Some((target_nfc, !g));
+            }
+            continue;
+        }
+        if verdict.stopped() {
+            stopped = true;
+            row.capped |= verdict.capped || verdict.capture_capped || verdict.word_mem_capped;
+            row.timed_out |= verdict.timed_out;
+        }
+    }
+    if ambiguous {
+        row.fix_status = Some(WordStateFixStatus::Ambiguous);
+    } else if stopped || tier0_capped {
+        if !row.capped && !row.timed_out {
+            row.fix_status = Some(WordStateFixStatus::Incomplete);
+        }
+    } else if let Some((target, uses_supplied_entry)) = hit {
+        row.correction = Some(WordStateCorrection {
+            kind: WordStateCorrectionKind::Diacritic,
+            target,
+            uses_supplied_entry,
+        });
+    }
 }
 
 fn error_from(err: WordStatesError) -> ErrorBody {

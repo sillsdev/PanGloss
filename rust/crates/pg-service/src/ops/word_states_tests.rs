@@ -660,3 +660,306 @@ fn nfc_spellings_merge_while_case_stays_distinct_and_hashes_are_order_independen
     );
     assert_eq!(a.provenance.inputs, b.provenance.inputs);
 }
+
+#[test]
+fn set_aside_and_unfinished_skip_diacritic_stale_and_unconfirmed() {
+    let words = vec![
+        WordCountInput {
+            word: "aside-unconf".into(),
+            count: 2,
+        },
+        WordCountInput {
+            word: "aside-conf".into(),
+            count: 3,
+        },
+        WordCountInput {
+            word: "unfin".into(),
+            count: 4,
+        },
+        WordCountInput {
+            word: "stale-live".into(),
+            count: 1,
+        },
+    ];
+    let judgements = WordStateJudgements {
+        set_aside: vec![
+            SetAsideEntry {
+                word: "aside-unconf".into(),
+                reason: Some("foreign".into()),
+            },
+            SetAsideEntry {
+                word: "aside-conf".into(),
+                reason: Some("abbr".into()),
+            },
+        ],
+        grammar_gaps: Vec::new(),
+        confirmed_diacritics: vec![
+            ConfirmedDiacritic {
+                word: "aside-conf".into(),
+                target: "aside-conf-other".into(),
+            },
+            ConfirmedDiacritic {
+                word: "unfin".into(),
+                target: "unfín".into(),
+            },
+            ConfirmedDiacritic {
+                word: "stale-live".into(),
+                target: "stalé-live".into(),
+            },
+        ],
+    };
+    let rows = vec![
+        WordStateParseRow {
+            word: "aside-unconf".into(),
+            correction: Some(WordStateCorrection {
+                kind: WordStateCorrectionKind::Diacritic,
+                target: "aside-úncönf".into(),
+                uses_supplied_entry: false,
+            }),
+            ..Default::default()
+        },
+        WordStateParseRow {
+            word: "aside-conf".into(),
+            ..Default::default()
+        },
+        WordStateParseRow {
+            word: "unfin".into(),
+            capped: true,
+            ..Default::default()
+        },
+        plain_row("stale-live", None),
+    ];
+    let s = stamp();
+    let ans = classify_word_states(&WordStatesInput {
+        words: &words,
+        judgements: &judgements,
+        rows: &rows,
+        rows_provenance: &s,
+        expected_provenance: &s,
+    })
+    .unwrap();
+
+    assert!(ans.unconfirmed_diacritics.is_empty());
+    assert_eq!(ans.stale_judgements.diacritic_fixes.len(), 1);
+    assert_eq!(ans.stale_judgements.diacritic_fixes[0].word, "stale-live");
+    assert_eq!(ans.stale_judgements.total, 1);
+}
+
+#[test]
+fn live_mode_detects_script_and_diacritic_fixes() {
+    let xml = include_str!("../../tests/data/wrong-script.xml");
+    let grammar = Arc::new(pg_grammar::load(xml).expect("wrong-script grammar loads"));
+    let session = Session::open(
+        grammar,
+        GrammarSource {
+            semantic_hash: "cd".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli().with_work_cap(5_000_000),
+        LoadReport::default(),
+    );
+
+    let unconfirmed = ask(
+        &session,
+        json!({
+            "id": "ws-fix-1",
+            "op": "wordStates",
+            "words": [
+                {"word": "f\u{043e}m", "count": 2},
+                {"word": "kem", "count": 3}
+            ]
+        }),
+    );
+    assert_eq!(unconfirmed["type"], "result", "{unconfirmed}");
+    assert_eq!(
+        unconfirmed["states"]["parses"],
+        json!({"types": 1, "tokens": 2})
+    );
+    assert_eq!(
+        unconfirmed["corrections"]["script"],
+        json!({"types": 1, "tokens": 2})
+    );
+    assert_eq!(
+        unconfirmed["states"]["notJudged"],
+        json!({"types": 1, "tokens": 3})
+    );
+    assert_eq!(
+        unconfirmed["unconfirmedDiacritics"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(unconfirmed["unconfirmedDiacritics"][0]["word"], "kem");
+    assert_eq!(
+        unconfirmed["unconfirmedDiacritics"][0]["target"],
+        "k\u{00e9}m"
+    );
+
+    let confirmed = ask(
+        &session,
+        json!({
+            "id": "ws-fix-2",
+            "op": "wordStates",
+            "words": [
+                {"word": "f\u{043e}m", "count": 2},
+                {"word": "kem", "count": 3}
+            ],
+            "judgements": {
+                "confirmedDiacritics": [{"word": "kem", "target": "k\u{00e9}m"}]
+            }
+        }),
+    );
+    assert_eq!(confirmed["type"], "result", "{confirmed}");
+    assert_eq!(
+        confirmed["states"]["parses"],
+        json!({"types": 2, "tokens": 5})
+    );
+    assert_eq!(
+        confirmed["corrections"]["script"],
+        json!({"types": 1, "tokens": 2})
+    );
+    assert_eq!(
+        confirmed["corrections"]["diacritic"],
+        json!({"types": 1, "tokens": 3})
+    );
+    assert_eq!(confirmed["staleJudgements"]["total"], 0);
+    assert_eq!(
+        confirmed["unconfirmedDiacritics"].as_array().unwrap().len(),
+        0
+    );
+}
+
+#[test]
+fn expected_provenance_override_matches_or_refuses() {
+    let session = open_session();
+    let ok = ask(
+        &session,
+        json!({
+            "id": "ws-exp-ok",
+            "op": "wordStates",
+            "words": [{"word": "vem", "count": 1}],
+            "rows": [{"word": "vem", "analyses": []}],
+            "rowsProvenance": {
+                "panglossVersion": "0.55.0",
+                "grammarDigest": "g1",
+                "stemsDigest": "s1"
+            },
+            "expectedProvenance": {
+                "panglossVersion": "0.55.0",
+                "grammarDigest": "g1",
+                "stemsDigest": "s1"
+            }
+        }),
+    );
+    assert_eq!(ok["type"], "result", "{ok}");
+    assert_eq!(ok["provenance"]["panglossVersion"], "0.55.0");
+
+    let bad = ask(
+        &session,
+        json!({
+            "id": "ws-exp-bad",
+            "op": "wordStates",
+            "words": [{"word": "vem", "count": 1}],
+            "rows": [{"word": "vem", "analyses": []}],
+            "rowsProvenance": {
+                "panglossVersion": "0.55.0",
+                "grammarDigest": "g1",
+                "stemsDigest": "s1"
+            },
+            "expectedProvenance": {
+                "panglossVersion": "0.55.0",
+                "grammarDigest": "g2",
+                "stemsDigest": "s1"
+            }
+        }),
+    );
+    assert_eq!(bad["type"], "error", "{bad}");
+    assert_eq!(bad["reason"], "provenance_mismatch", "{bad}");
+}
+
+#[test]
+fn validate_refuses_invalid_request_combinations() {
+    let session = open_session();
+    let cases = [
+        json!({"id": "v1", "op": "wordStates", "words": [{"word": "", "count": 1}]}),
+        json!({"id": "v2", "op": "wordStates", "words": [{"word": "a", "count": 0}]}),
+        json!({"id": "v3", "op": "wordStates", "words": [], "rows": []}),
+        json!({
+            "id": "v4",
+            "op": "wordStates",
+            "words": [],
+            "rowsProvenance": {"panglossVersion": "1", "grammarDigest": "g", "stemsDigest": "s"}
+        }),
+        json!({
+            "id": "v5",
+            "op": "wordStates",
+            "words": [],
+            "expectedProvenance": {"panglossVersion": "1", "grammarDigest": "g", "stemsDigest": "s"}
+        }),
+        json!({
+            "id": "v6",
+            "op": "wordStates",
+            "words": [],
+            "judgements": {
+                "setAside": [
+                    {"word": "e\u{0301}", "reason": "a"},
+                    {"word": "\u{00e9}", "reason": "b"}
+                ]
+            }
+        }),
+        json!({
+            "id": "v7",
+            "op": "wordStates",
+            "words": [],
+            "judgements": {"grammarGaps": [""]}
+        }),
+        json!({
+            "id": "v8",
+            "op": "wordStates",
+            "words": [],
+            "judgements": {"confirmedDiacritics": [{"word": "a", "target": ""}]}
+        }),
+        json!({
+            "id": "v9",
+            "op": "wordStates",
+            "words": [],
+            "rows": [],
+            "rowsProvenance": {"panglossVersion": " ", "grammarDigest": "g", "stemsDigest": "s"}
+        }),
+    ];
+    for case in cases {
+        let resp = ask(&session, case.clone());
+        assert_eq!(resp["type"], "error", "{case} -> {resp}");
+        assert_eq!(resp["code"], "bad_request", "{case} -> {resp}");
+    }
+}
+
+#[test]
+fn saturating_add_handles_u64_max_counts_without_overflow() {
+    let s = stamp();
+    let ans = classify_word_states(&WordStatesInput {
+        words: &[
+            WordCountInput {
+                word: "e\u{0301}".into(),
+                count: u64::MAX,
+            },
+            WordCountInput {
+                word: "\u{00e9}".into(),
+                count: 5,
+            },
+            WordCountInput {
+                word: "other".into(),
+                count: 10,
+            },
+        ],
+        judgements: &WordStateJudgements::default(),
+        rows: &[plain_row("\u{00e9}", None), plain_row("other", None)],
+        rows_provenance: &s,
+        expected_provenance: &s,
+    })
+    .unwrap();
+    assert_eq!(ans.states.parses.tokens, u64::MAX);
+    assert_eq!(ans.valid_words.tokens, u64::MAX);
+    assert_eq!(ans.all_words.tokens, u64::MAX);
+}
