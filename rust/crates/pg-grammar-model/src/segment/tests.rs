@@ -458,3 +458,262 @@ fn a_word_of_only_the_longest_key_segments_as_one_node() {
     let shape = segment(t, "aaab").unwrap();
     assert_eq!(shape.interior().count(), 1);
 }
+
+fn icelandic_like_table(with_standalone_acute: bool) -> CharDefTable {
+    let mut defs = vec![
+        seg("c_n", &["n"]),
+        seg("c_o", &["o"]),
+        seg("c_m", &["m"]),
+        seg("c_a", &["a"]),
+        seg("c_u", &["u"]),
+        seg("c_u_acute", &["u\u{0301}"]),
+        seg("c_e", &["e"]),
+        seg("c_i", &["i"]),
+        seg("c_i_acute", &["i\u{0301}"]),
+        seg("c_y", &["y"]),
+        seg("c_y_acute", &["y\u{0301}"]),
+        seg("c_au", &["au"]),
+        seg("c_ei", &["ei"]),
+        seg("c_ey", &["ey"]),
+    ];
+    if with_standalone_acute {
+        defs.push(seg("c_acute", &["\u{0301}"]));
+    }
+    table(defs)
+}
+
+fn node_ids(shape: &Shape) -> Vec<u32> {
+    shape.interior().map(|(_, _, id, _)| id).collect()
+}
+
+fn expected_ids(t: &CharDefTable, reps: &[&str]) -> Vec<u32> {
+    reps.iter().map(|r| t.lookup_nfd(r).unwrap().0).collect()
+}
+
+#[test]
+fn accented_vowel_after_digraph_prefix_segments_without_stranding_combining_mark() {
+    let t = icelandic_like_table(false);
+    let cases = [
+        ("nau", &["n", "au"][..]),
+        ("nei", &["n", "ei"]),
+        ("no\u{00fa}m", &["n", "o", "u\u{0301}", "m"]),
+        ("na\u{00fa}", &["n", "a", "u\u{0301}"]),
+        ("ne\u{00ed}", &["n", "e", "i\u{0301}"]),
+        ("ne\u{00fd}", &["n", "e", "y\u{0301}"]),
+        // Already-NFD inputs behave identically to precomposed NFC inputs.
+        ("nau\u{0301}", &["n", "a", "u\u{0301}"]),
+        ("nei\u{0301}", &["n", "e", "i\u{0301}"]),
+        ("ney\u{0301}", &["n", "e", "y\u{0301}"]),
+        ("no\u{0075}\u{0301}m", &["n", "o", "u\u{0301}", "m"]),
+        // Multiple collisions in one word.
+        (
+            "na\u{00fa}ne\u{00ed}ne\u{00fd}",
+            &[
+                "n",
+                "a",
+                "u\u{0301}",
+                "n",
+                "e",
+                "i\u{0301}",
+                "n",
+                "e",
+                "y\u{0301}",
+            ],
+        ),
+    ];
+    for (word, reps) in cases {
+        let expected = expected_ids(&t, reps);
+        assert_eq!(
+            node_ids(&segment(&t, word).unwrap()),
+            expected,
+            "segment({word:?})"
+        );
+        assert_eq!(
+            node_ids(&segment_phonemes_only(&t, word).unwrap()),
+            expected,
+            "segment_phonemes_only({word:?})"
+        );
+        assert_eq!(
+            node_ids(&segment_with_patterns(&t, &[], word).unwrap()),
+            expected,
+            "segment_with_patterns({word:?})"
+        );
+        let unit_ids: Vec<u32> = segment_units(&t, word)
+            .into_iter()
+            .map(|u| u.id.unwrap().0)
+            .collect();
+        assert_eq!(unit_ids, expected, "segment_units({word:?})");
+    }
+}
+
+#[test]
+fn standalone_combining_mark_phoneme_keeps_greedy_digraph_match() {
+    let t = icelandic_like_table(true);
+    let expected = expected_ids(&t, &["n", "au", "\u{0301}"]);
+    for word in ["na\u{00fa}", "nau\u{0301}"] {
+        assert_eq!(
+            node_ids(&segment(&t, word).unwrap()),
+            expected,
+            "segment({word:?})"
+        );
+        assert_eq!(
+            node_ids(&segment_phonemes_only(&t, word).unwrap()),
+            expected,
+            "segment_phonemes_only({word:?})"
+        );
+        assert_eq!(
+            node_ids(&segment_with_patterns(&t, &[], word).unwrap()),
+            expected,
+            "segment_with_patterns({word:?})"
+        );
+        let unit_ids: Vec<u32> = segment_units(&t, word)
+            .into_iter()
+            .map(|u| u.id.unwrap().0)
+            .collect();
+        assert_eq!(unit_ids, expected, "segment_units({word:?})");
+    }
+}
+
+#[test]
+fn combining_mark_backtracking_handles_multi_step_and_stacked_diacritics() {
+    // Stacked diacritics where greedy consumes base + first mark and strands the second mark.
+    let stacked = table(vec![
+        seg("c_a", &["a"]),
+        seg("c_e", &["e"]),
+        seg("c_ae", &["ae"]),
+        seg("c_ae_circ", &["ae\u{0302}"]),
+        seg("c_e_circ_acute", &["e\u{0302}\u{0301}"]),
+    ]);
+    let expected = expected_ids(&stacked, &["a", "e\u{0302}\u{0301}"]);
+    for word in ["a\u{1ebf}", "ae\u{0302}\u{0301}"] {
+        assert_eq!(node_ids(&segment(&stacked, word).unwrap()), expected);
+        assert_eq!(
+            node_ids(&segment_with_patterns(&stacked, &[], word).unwrap()),
+            expected
+        );
+    }
+
+    // Standalone first mark in NFD order (ccc 220 before 230) still yields to the full stacked vowel.
+    let stacked_tone = table(vec![
+        seg("c_a", &["a"]),
+        seg("c_u", &["u"]),
+        seg("c_au", &["au"]),
+        seg("c_dot_below", &["\u{0323}"]),
+        seg("c_u_dot_acute", &["u\u{0323}\u{0301}"]),
+    ]);
+    assert_eq!(
+        node_ids(&segment(&stacked_tone, "au\u{0301}\u{0323}").unwrap()),
+        expected_ids(&stacked_tone, &["a", "u\u{0323}\u{0301}"])
+    );
+
+    // Multi-char trigraph backtracks past an intermediate dead split to reach `a + bc\u{0301}`.
+    let trigraph = table(vec![
+        seg("c_a", &["a"]),
+        seg("c_ab", &["ab"]),
+        seg("c_abc", &["abc"]),
+        seg("c_bc_acute", &["bc\u{0301}"]),
+    ]);
+    assert_eq!(
+        node_ids(&segment(&trigraph, "abc\u{0301}").unwrap()),
+        expected_ids(&trigraph, &["a", "bc\u{0301}"])
+    );
+    assert_eq!(
+        node_ids(&segment_with_patterns(&trigraph, &[], "abc\u{0301}").unwrap()),
+        expected_ids(&trigraph, &["a", "bc\u{0301}"])
+    );
+}
+
+#[test]
+fn combining_mark_backtracking_does_not_alter_non_combining_greedy_failure() {
+    // Non-combining overlap `ab` + `bc` over `abc` must keep failing greedily at `c`.
+    let t = table(vec![
+        seg("c_a", &["a"]),
+        seg("c_ab", &["ab"]),
+        seg("c_bc", &["bc"]),
+    ]);
+    let err = segment(&t, "abc").unwrap_err();
+    assert_eq!(err.position, 2);
+
+    // When neither the greedy split nor backtracking covers the mark, return the greedy error position.
+    let no_u_acute = table(vec![
+        seg("c_n", &["n"]),
+        seg("c_a", &["a"]),
+        seg("c_u", &["u"]),
+        seg("c_au", &["au"]),
+    ]);
+    let err = segment(&no_u_acute, "na\u{00fa}").unwrap_err();
+    assert_eq!(err.position, 3);
+}
+
+#[test]
+fn combining_mark_backtracking_does_not_strand_following_mark() {
+    let t = table(vec![
+        seg("c_a", &["a"]),
+        seg("c_u", &["u"]),
+        seg("c_au", &["au"]),
+        seg("c_u_acute", &["u\u{0301}"]),
+        seg("c_u_acute_b", &["u\u{0301}b"]),
+        seg("c_b_grave", &["b\u{0300}"]),
+    ]);
+    let expected = expected_ids(&t, &["a", "u\u{0301}", "b\u{0300}"]);
+    assert_eq!(
+        node_ids(&segment(&t, "au\u{0301}b\u{0300}").unwrap()),
+        expected
+    );
+    assert_eq!(
+        segment_units(&t, "au\u{0301}b\u{0300}")
+            .into_iter()
+            .map(|u| u.id.unwrap().0)
+            .collect::<Vec<_>>(),
+        expected
+    );
+}
+
+#[test]
+fn combining_mark_backtracking_handles_pattern_suffix_and_unknown_tail_units() {
+    let t = icelandic_like_table(false);
+    let u_acute = t.lookup_nfd("u\u{0301}").unwrap();
+    let vowel = segments_class("ncV", "Vowel", vec![u_acute]);
+    let shape =
+        segment_with_patterns(&t, std::slice::from_ref(&vowel), "na\u{00fa}[Vowel]").unwrap();
+    let interior: Vec<_> = shape.interior().collect();
+    assert_eq!(interior.len(), 4);
+    assert_eq!(interior[0].2, t.lookup_nfd("n").unwrap().0);
+    assert_eq!(interior[1].2, t.lookup_nfd("a").unwrap().0);
+    assert_eq!(interior[2].2, u_acute.0);
+    assert_eq!(interior[3].2, pg_shape::NO_CHAR_DEF);
+
+    // Unknown trailing consonant still lets `segment_units` recover `n + a + ú` before the unknown char.
+    let units = segment_units(&t, "na\u{00fa}x");
+    assert_eq!(
+        units.iter().map(|u| u.id).collect::<Vec<_>>(),
+        vec![t.lookup_nfd("n"), t.lookup_nfd("a"), Some(u_acute), None,]
+    );
+    assert_eq!(segment(&t, "na\u{00fa}x").unwrap_err().position, 3);
+}
+
+#[test]
+fn combining_mark_backtracking_avoids_exponential_blowup_and_stack_overflow() {
+    // Overlapping 1-, 2-, and 3-mark keys over one long combining run hit dead-state reuse and deep stack depth.
+    let t = table(vec![
+        seg("c_a", &["a"]),
+        seg("c_m1", &["\u{0301}"]),
+        seg("c_m2", &["\u{0301}\u{0301}"]),
+        seg("c_m3", &["\u{0301}\u{0301}\u{0301}"]),
+    ]);
+    let mut word = String::from("a");
+    word.push_str(&"\u{0301}".repeat(4_000));
+    word.push('\u{0302}');
+    assert!(segment(&t, &word).is_err());
+    assert!(segment_with_patterns(&t, &[], &word).is_err());
+    let units = segment_units(&t, &word);
+    assert_eq!(units.first().and_then(|u| u.id), t.lookup_nfd("a"));
+    assert_eq!(units.last().and_then(|u| u.id), None);
+    assert_eq!(units.last().map(|u| u.text.as_str()), Some("\u{0302}"));
+
+    // Same pattern run repeated across two failed combining clusters still stays linear.
+    let two_runs = format!("{word}{word}");
+    assert!(segment(&t, &two_runs).is_err());
+    assert!(segment_with_patterns(&t, &[], &two_runs).is_err());
+    assert_eq!(segment_units(&t, &two_runs).last().and_then(|u| u.id), None);
+}
