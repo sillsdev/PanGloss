@@ -1232,4 +1232,264 @@ mod tests {
         assert_eq!(unknown["code"], "bad_request", "{unknown}");
         assert_eq!(unknown["reason"], "unknown_rule", "{unknown}");
     }
+
+    fn load_clitic_kin_snapshot(with_compound_rule: bool) -> std::sync::Arc<Grammar> {
+        let mut snapshot = pg_snapshot::Snapshot::from_json(include_str!(
+            "../../../../../docs/divergences/evidence/071/kat-snapshot.json"
+        ))
+        .expect("kat snapshot parses");
+        snapshot.phonology.rules.clear();
+        let kin_pos = "00000000-0000-0000-0000-0000000000f0".to_string();
+        let slot_nc = "00000000-0000-0000-0000-0000000000f1".to_string();
+        let ws = |tag: &str, form: &str| {
+            vec![pg_snapshot::WsForm {
+                ws: tag.into(),
+                form: form.into(),
+            }]
+        };
+        let allo =
+            |guid: &str, morph_type: pg_snapshot::MorphType, form: &str| pg_snapshot::Allomorph {
+                guid: guid.into(),
+                morph_type,
+                is_abstract: false,
+                forms: ws("fx", form),
+                environments: Vec::new(),
+                positions: Vec::new(),
+                stem_name: None,
+                inflection_classes: Vec::new(),
+                ms_env_features: None,
+                ms_env_part_of_speech: None,
+                process: None,
+            };
+        let sense = |guid: &str, gloss: &str, msa: &str| {
+            vec![pg_snapshot::Sense {
+                guid: guid.into(),
+                gloss: ws("en", gloss),
+                definition: Vec::new(),
+                msa: Some(msa.into()),
+            }]
+        };
+        snapshot
+            .morphology
+            .parts_of_speech
+            .push(pg_snapshot::PartOfSpeech {
+                guid: kin_pos.clone(),
+                name: "Kin".into(),
+                abbreviation: "kin".into(),
+                catalog_source_id: None,
+                children: Vec::new(),
+                inflection_classes: Vec::new(),
+                default_inflection_class: None,
+                inflectable_features: Vec::new(),
+                stem_names: Vec::new(),
+                affix_slots: vec![pg_snapshot::AffixSlot {
+                    guid: slot_nc.clone(),
+                    name: "NC".into(),
+                    optional: false,
+                }],
+                affix_templates: vec![pg_snapshot::AffixTemplate {
+                    guid: "00000000-0000-0000-0000-0000000000f2".into(),
+                    name: "KinTemplate".into(),
+                    disabled: false,
+                    prefix_slots: vec![slot_nc.clone()],
+                    suffix_slots: Vec::new(),
+                    is_final: true,
+                }],
+            });
+        let req = || pg_snapshot::CompoundConstituentRequirement {
+            part_of_speech: Some(kin_pos.clone()),
+            ..Default::default()
+        };
+        snapshot.morphology.compound_rules = with_compound_rule
+            .then(|| pg_snapshot::CompoundRule::Endocentric {
+                guid: "00000000-0000-0000-0000-0000000000f3".into(),
+                name: "KinCompound".into(),
+                disabled: false,
+                head_last: false,
+                left: req(),
+                right: req(),
+                overriding: pg_snapshot::CompoundOutcome::default(),
+            })
+            .into_iter()
+            .collect();
+        let stem_msa = |guid: &str, from: Vec<String>| pg_snapshot::Msa::Stem {
+            guid: guid.into(),
+            part_of_speech: Some(kin_pos.clone()),
+            inflection_class: None,
+            features: None,
+            exception_features: Vec::new(),
+            from_parts_of_speech: from,
+            slots: Vec::new(),
+        };
+        snapshot.lexicon.entries.extend([
+            pg_snapshot::LexEntry {
+                guid: "00000000-0000-0000-0000-000000000100".into(),
+                citation_form: ws("fx", "taka"),
+                lexeme_morph_type: pg_snapshot::MorphType::Stem,
+                allomorphs: vec![allo(
+                    "00000000-0000-0000-0000-000000000101",
+                    pg_snapshot::MorphType::Stem,
+                    "taka",
+                )],
+                msas: vec![stem_msa("00000000-0000-0000-0000-000000000102", Vec::new())],
+                senses: sense(
+                    "00000000-0000-0000-0000-000000000103",
+                    "kin-stem",
+                    "00000000-0000-0000-0000-000000000102",
+                ),
+                entry_refs: Vec::new(),
+            },
+            pg_snapshot::LexEntry {
+                guid: "00000000-0000-0000-0000-000000000110".into(),
+                citation_form: ws("fx", "na-"),
+                lexeme_morph_type: pg_snapshot::MorphType::Prefix,
+                allomorphs: vec![allo(
+                    "00000000-0000-0000-0000-000000000111",
+                    pg_snapshot::MorphType::Prefix,
+                    "na",
+                )],
+                msas: vec![pg_snapshot::Msa::Inflectional {
+                    guid: "00000000-0000-0000-0000-000000000112".into(),
+                    part_of_speech: Some(kin_pos.clone()),
+                    slots: vec![slot_nc],
+                    features: None,
+                    exception_features: Vec::new(),
+                }],
+                senses: sense(
+                    "00000000-0000-0000-0000-000000000113",
+                    "NC",
+                    "00000000-0000-0000-0000-000000000112",
+                ),
+                entry_refs: Vec::new(),
+            },
+            pg_snapshot::LexEntry {
+                guid: "00000000-0000-0000-0000-000000000120".into(),
+                citation_form: ws("fx", "=sa"),
+                lexeme_morph_type: pg_snapshot::MorphType::Enclitic,
+                allomorphs: vec![allo(
+                    "00000000-0000-0000-0000-000000000121",
+                    pg_snapshot::MorphType::Enclitic,
+                    "sa",
+                )],
+                msas: vec![stem_msa(
+                    "00000000-0000-0000-0000-000000000122",
+                    vec![kin_pos],
+                )],
+                senses: sense(
+                    "00000000-0000-0000-0000-000000000123",
+                    "POSS.ENCL",
+                    "00000000-0000-0000-0000-000000000122",
+                ),
+                entry_refs: Vec::new(),
+            },
+        ]);
+        std::sync::Arc::new(
+            pg_grammar::compile::test_support::compile_grammar(&snapshot)
+                .expect("clitic kin snapshot compiles")
+                .0,
+        )
+    }
+
+    #[test]
+    fn generate_promotes_dual_compiled_enclitic_without_compounding_rules() {
+        let root_entry = "00000000-0000-0000-0000-000000000100";
+        let root_msa = "00000000-0000-0000-0000-000000000102";
+        let prefix_entry = "00000000-0000-0000-0000-000000000110";
+        let prefix_msa = "00000000-0000-0000-0000-000000000112";
+        let enclitic_entry = "00000000-0000-0000-0000-000000000120";
+        let enclitic_msa = "00000000-0000-0000-0000-000000000122";
+        let ask = |grammar: &std::sync::Arc<Grammar>, enclitic_item: Value| {
+            crate::ops::test_support_ask::ask(
+                grammar,
+                DEFAULT_GENERATION_WORK_CAP,
+                "generate",
+                &json!({
+                    "request": {
+                        "schemaVersion": 1,
+                        "root": {"entryGuid": root_entry, "msaGuid": root_msa},
+                        "morphemes": [
+                            enclitic_item,
+                            {"entryGuid": prefix_entry, "msaGuid": prefix_msa},
+                        ],
+                    }
+                }),
+            )
+        };
+
+        let grammar = load_clitic_kin_snapshot(false);
+        let identities = pg_grammar::trace_identity::TraceRuleIdentities::build(&grammar);
+        let enclitic_mrid = grammar
+            .mrules
+            .iter()
+            .position(|rule| {
+                rule.morpheme().is_some_and(|m| {
+                    let info = &grammar.morphemes[m.0 as usize];
+                    info.owner
+                        .as_ref()
+                        .is_some_and(|o| o.entry_guid == enclitic_entry)
+                        && info.source_msa_guid.as_deref() == Some(enclitic_msa)
+                })
+            })
+            .expect("enclitic affix-process rule");
+        let enclitic_rule_id = identities
+            .morph_rule(pg_grammar::model::MRuleId(enclitic_mrid as u32))
+            .key
+            .clone();
+
+        for (label, enclitic_item) in [
+            (
+                "omitted msaClass",
+                json!({"entryGuid": enclitic_entry, "msaGuid": enclitic_msa}),
+            ),
+            (
+                "explicit MoStemMsa",
+                json!({"entryGuid": enclitic_entry, "msaGuid": enclitic_msa, "msaClass": "MoStemMsa"}),
+            ),
+            (
+                "explicit ruleId",
+                json!({"ruleId": enclitic_rule_id, "entryGuid": enclitic_entry, "msaGuid": enclitic_msa, "msaClass": "MoStemMsa"}),
+            ),
+        ] {
+            let reply = ask(&grammar, enclitic_item);
+            assert_eq!(reply["type"], "result", "{label}: {reply}");
+            let seed = &reply["seeds"][0];
+            assert_eq!(seed["allomorphs"][1]["role"], "rule", "{label}: {reply}");
+            let surfaces: Vec<&str> = seed["surfaces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["surface"].as_str().unwrap())
+                .collect();
+            assert_eq!(surfaces, vec!["natakasa"], "{label}: {reply}");
+        }
+
+        let wrong_class = ask(
+            &grammar,
+            json!({"entryGuid": enclitic_entry, "msaGuid": enclitic_msa, "msaClass": "MoInflAffMsa"}),
+        );
+        assert_eq!(
+            (wrong_class["type"].as_str(), wrong_class["code"].as_str()),
+            (Some("error"), Some("msa_not_owned_by_entry")),
+            "{wrong_class}"
+        );
+
+        let as_root = pg_parse::source_identity::resolve_fw_entry_msa(
+            &grammar,
+            enclitic_entry,
+            enclitic_msa,
+            pg_snapshot::FwClass::MoStemMsa,
+        );
+        assert!(as_root.is_ok(), "enclitic as root: {as_root:?}");
+
+        let with_compound = load_clitic_kin_snapshot(true);
+        let non_head = ask(
+            &with_compound,
+            json!({"entryGuid": enclitic_entry, "msaGuid": enclitic_msa}),
+        );
+        assert_eq!(non_head["type"], "result", "{non_head}");
+        assert_eq!(
+            non_head["seeds"][0]["allomorphs"][1]["role"], "nonHead",
+            "{non_head}"
+        );
+    }
 }

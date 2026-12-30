@@ -1,0 +1,1 @@
+- `generate`: resolve dual-compiled clitic `MoStemMsa` entries in `morphemes[]` (when `ruleId` and `formGuid` are omitted) to their unique affix-process rule (`role: "rule"`) when the grammar has no compounding rules, keeping `msa_not_owned_by_entry`, enclitic-as-root, and compounding `NonHead` behavior unchanged (#1928)
