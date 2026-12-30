@@ -603,6 +603,9 @@ mod capitals;
 #[path = "suggest_costed.rs"]
 mod costed;
 
+#[path = "suggest_root_ngram.rs"]
+pub(crate) mod root_ngram;
+
 /// A request's cost table, compiled, and its `maxCost` in [`cost_table::UNIT`]s.
 struct Costing {
     table: Arc<CostTable>,
@@ -776,6 +779,13 @@ fn search_language(
         search.run_costed((&word, alphabet, &seen), (costing, max_edits), &mut |_| {
             false
         });
+        if max_edits == 1 {
+            search.maybe_run_root_ngram(
+                (&word, case_eval.locale, &seen),
+                requested_max_edits,
+                Some(costing),
+            );
+        }
         return group(search, status);
     }
     let edit1 = candidates::tier1(&word, alphabet, &mut seen);
@@ -798,6 +808,7 @@ fn search_language(
     }
     if max_edits < 2 {
         search.run_structured_d2(&word, alphabet, &mut seen, None, false);
+        search.maybe_run_root_ngram((&word, case_eval.locale, &seen), requested_max_edits, None);
         return group(search, status);
     }
     search.ball_screen(&word, alphabet, 2, search.edit_ball_limit());

@@ -41,7 +41,9 @@ async function run(pkg, check) {
     words(withScreenEdit2).includes("dada"), JSON.stringify({ withScreen, withScreenEdit2 }));
   check("session: a pack without SCRN falls back to parse-and-filter", without.screen !== "used" &&
     JSON.stringify(words(without)) === '["da"]' && without.maxEditsApplied === 1 &&
-    words(withoutEdit2).length === 0, JSON.stringify({ without, withoutEdit2 }));
+    withoutEdit2.screen === "absent" && withoutEdit2.maxEditsApplied === 1 &&
+    (withoutEdit2.results[0].suggestions || []).some((s) => s.word === "da" && s.edits === 2),
+    JSON.stringify({ without, withoutEdit2 }));
   const far = call(plain, { id: "c", op: "classify", words: ["aaaa"], similarity: { enabled: true, maxCandidates: 256 } });
   check("session: without layers classify searches one edit only", far.results && far.results[0].bucket === "unknown",
     JSON.stringify(far));
