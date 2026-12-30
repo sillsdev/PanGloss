@@ -77,7 +77,7 @@ fn dir_is_non_empty(path: &Path) -> bool {
             .is_some()
 }
 
-/// Resolves a path claim, or returns `None` to skip uninitialized `conformance/` outside CI.
+/// Resolves a path claim, or returns `None` to skip an uninitialized `conformance/` clone outside CI.
 fn resolve_path_claim(
     root: &Path,
     token: &str,
@@ -87,12 +87,12 @@ fn resolve_path_claim(
     let Some(rest) = token.strip_prefix("conformance/") else {
         return Some(root.join(token));
     };
+    if let Some(dir) = conformance_override.filter(|d| !d.as_os_str().is_empty()) {
+        return Some(dir.join(rest));
+    }
     let local_suite = root.join("conformance");
     if dir_is_non_empty(&local_suite) {
         return Some(local_suite.join(rest));
-    }
-    if let Some(dir) = conformance_override.filter(|d| !d.as_os_str().is_empty() && d.is_dir()) {
-        return Some(dir.join(rest));
     }
     in_ci.then(|| local_suite.join(rest))
 }
@@ -163,7 +163,7 @@ fn the_gate_can_actually_see_a_dead_path() {
 }
 
 #[test]
-fn conformance_paths_handle_uninitialized_submodule_override_and_ci() {
+fn conformance_paths_honor_override_local_clone_and_ci() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = tmp.path().join("repo");
     let local_suite = root.join("conformance");
@@ -183,7 +183,27 @@ fn conformance_paths_handle_uninitialized_submodule_override_and_ci() {
         Some(local_suite.join("PROTOCOL.md"))
     );
 
-    // Valid HC_CONFORMANCE_SUITE override resolves when local `conformance/` is empty.
+    // Explicit invalid override must fail with the override path even outside CI.
+    let missing_override = tmp.path().join("does-not-exist");
+    assert_eq!(
+        resolve_path_claim(
+            &root,
+            "conformance/PROTOCOL.md",
+            Some(&missing_override),
+            false
+        ),
+        Some(missing_override.join("PROTOCOL.md"))
+    );
+    assert!(!missing_override.join("PROTOCOL.md").exists());
+
+    // Non-empty local `conformance/` is checked directly when no override is set.
+    fs::write(local_suite.join("README.md"), "readme").expect("populate local suite");
+    assert_eq!(
+        resolve_path_claim(&root, "conformance/PROTOCOL.md", None, false),
+        Some(local_suite.join("PROTOCOL.md"))
+    );
+
+    // Valid HC_CONFORMANCE_SUITE takes precedence over a non-empty local `conformance/` clone.
     assert_eq!(
         resolve_path_claim(
             &root,
@@ -194,39 +214,6 @@ fn conformance_paths_handle_uninitialized_submodule_override_and_ci() {
         Some(override_protocol.clone())
     );
     assert!(override_protocol.exists());
-
-    // Invalid override falls back to local skip outside CI and strict enforcement on CI.
-    let missing_override = tmp.path().join("does-not-exist");
-    assert_eq!(
-        resolve_path_claim(
-            &root,
-            "conformance/PROTOCOL.md",
-            Some(&missing_override),
-            false
-        ),
-        None
-    );
-    assert_eq!(
-        resolve_path_claim(
-            &root,
-            "conformance/PROTOCOL.md",
-            Some(&missing_override),
-            true
-        ),
-        Some(local_suite.join("PROTOCOL.md"))
-    );
-
-    // Non-empty local `conformance/` is checked directly.
-    fs::write(local_suite.join("README.md"), "readme").expect("populate local suite");
-    assert_eq!(
-        resolve_path_claim(
-            &root,
-            "conformance/PROTOCOL.md",
-            Some(&override_suite),
-            false
-        ),
-        Some(local_suite.join("PROTOCOL.md"))
-    );
 
     // Non-conformance paths are always resolved against the repo root.
     assert_eq!(
