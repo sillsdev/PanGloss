@@ -1280,8 +1280,8 @@ fn prepared_query_cache_hits_on_repeated_chunks_and_invalidates_on_query_grammar
     multi
         .overlay
         .set_cache_profile(crate::ResourceProfile::LowMemory);
-    assert!(multi.overlay.query_cache_of(0).lock().unwrap().is_none());
-    assert!(multi.overlay.query_cache_of(1).lock().unwrap().is_none());
+    assert!(multi.overlay.query_cache_of(0).lock().unwrap().is_empty());
+    assert!(multi.overlay.query_cache_of(1).lock().unwrap().is_empty());
     let mut r0_after_clear = qw_req(morph_query("AV"), &["tak"]);
     r0_after_clear["language"] = json!("qaa");
     let _ = call_ok(&multi, r0_after_clear);
@@ -1311,5 +1311,100 @@ fn prepared_query_cache_skips_retention_when_over_table_byte_cap() {
     assert_eq!(PREPARED_BUILDS.with(|c| c.get()), 2);
     assert_eq!(PREPARED_HITS.with(|c| c.get()), 0);
     assert_eq!(PREPARED_SKIPPED_CAP.with(|c| c.get()), 2);
-    assert!(session.overlay.query_cache_of(0).lock().unwrap().is_none());
+    assert!(session.overlay.query_cache_of(0).lock().unwrap().is_empty());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn prepared_query_cache_invalidates_on_table_limit_change() {
+    use crate::screen::{PREPARED_BUILDS, PREPARED_HITS};
+
+    let session = session_of(homophone_grammar());
+    let (screen, _) = session
+        .screen_for_words(0, 1, &pg_cascade::Interrupt::never())
+        .expect("screen builds");
+    PREPARED_BUILDS.with(|c| c.set(0));
+    PREPARED_HITS.with(|c| c.set(0));
+
+    let q_av = morph_query("AV");
+    screen.set_query_table_bytes_for_test(4 * 1024 * 1024);
+    let first = call_ok(&session, qw_req(q_av.clone(), &["kat"]));
+    assert_eq!(first["rows"][0]["answer"], "used", "{first}");
+    assert_eq!(
+        (
+            PREPARED_BUILDS.with(|c| c.get()),
+            PREPARED_HITS.with(|c| c.get())
+        ),
+        (1, 0)
+    );
+
+    let second = call_ok(&session, qw_req(q_av.clone(), &["tak"]));
+    assert_eq!(second["rows"][0]["answer"], "not-used", "{second}");
+    assert_eq!(
+        (
+            PREPARED_BUILDS.with(|c| c.get()),
+            PREPARED_HITS.with(|c| c.get())
+        ),
+        (1, 1)
+    );
+
+    // Changing table_limit without set_cache_profile must miss and rebuild.
+    screen.set_query_table_bytes_for_test(8 * 1024 * 1024);
+    let third = call_ok(&session, qw_req(q_av.clone(), &["ttt"]));
+    assert_eq!(third["rows"][0]["answer"], "not-used", "{third}");
+    assert_eq!(
+        (
+            PREPARED_BUILDS.with(|c| c.get()),
+            PREPARED_HITS.with(|c| c.get())
+        ),
+        (2, 1)
+    );
+
+    let fourth = call_ok(&session, qw_req(q_av, &["kkk"]));
+    assert_eq!(fourth["rows"][0]["answer"], "not-used", "{fourth}");
+    assert_eq!(
+        (
+            PREPARED_BUILDS.with(|c| c.get()),
+            PREPARED_HITS.with(|c| c.get())
+        ),
+        (2, 2)
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn query_words_screen_phase_stops_on_bounds_interrupt() {
+    let session = session_of(homophone_grammar());
+    let _ = session
+        .screen_for_words(0, 1, &pg_cascade::Interrupt::never())
+        .expect("warm screen");
+    let q_av = morph_query("AV");
+    let cancel = CancelToken::new();
+    let parsed: super::QueryWordsRequest =
+        serde_json::from_value(json!({"query": q_av, "words": ["kat"]})).expect("request parses");
+    let targets = super::resolve_query(&parsed.query, session.grammar_of(0), &[], None)
+        .expect("targets resolve");
+    let mut items = vec![super::WorkItem {
+        index: 0,
+        wordform: "kat".into(),
+        variants: vec![super::WordVariant {
+            form: super::CaseForm::Written,
+            nfd: "kat".into(),
+            state: super::VariantState::Pending,
+        }],
+        settled: None,
+    }];
+    let mut stats = super::QueryCacheStats::default();
+    let requested = crate::envelope::Limits {
+        time_ms: Some(10_000),
+        ..Default::default()
+    };
+    let ceilings = crate::envelope::Limits::default();
+    let bounds = crate::bounds::Bounds::new(Some(&requested), &ceilings, None, &cancel)
+        .expect("bounds build");
+    let (stop, _) = crate::bounds::with_deadline_passed(|| {
+        super::run_native_screen(&session, 0, None, &targets, &mut items, &mut stats, &bounds)
+    })
+    .expect("screen phase succeeds");
+    assert_eq!(stop, Some(crate::StopReason::Deadline));
 }

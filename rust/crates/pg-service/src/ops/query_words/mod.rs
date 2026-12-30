@@ -957,6 +957,7 @@ fn run_native_screen(
     let lexicon_revision = snapshot
         .map(|s| s.revision().clone())
         .unwrap_or_else(pg_lexicon::Revision::initial);
+    let interrupt = bounds.interrupt();
     let mut stop_reason = None;
     let stop = |steps: u64| {
         stop_reason = bounds.stop_now(usize::try_from(steps).unwrap_or(usize::MAX));
@@ -973,7 +974,7 @@ fn run_native_screen(
             1,
             bounds.mem_bytes().map(|bytes| bytes as u64),
             (&lexicon_revision, session.overlay.query_cache_of(slot_idx)),
-            &pg_cascade::Interrupt::never(),
+            &interrupt,
             stop,
             |row| {
                 screened_rows.push(row);
@@ -986,6 +987,12 @@ fn run_native_screen(
         .stats
         .map(|s| usize::try_from(s.steps).unwrap_or(usize::MAX))
         .unwrap_or(0);
+    if stop_reason.is_none() && run.stopped {
+        stop_reason = interrupt
+            .why()
+            .map(StopReason::from)
+            .or_else(|| bounds.stop_now(screen_steps));
+    }
 
     if run.queries_refused == 0 && !added_stems {
         let mut screened_items = HashSet::new();

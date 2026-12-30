@@ -18,7 +18,7 @@ pub(crate) struct SlotOverlay {
     lexicon: OnceLock<Result<SuppliedLexiconRuntime, StructuredError>>,
     supplied_top: Mutex<CachedSuppliedTop>,
     #[cfg(not(target_arch = "wasm32"))]
-    query_cache: Mutex<Option<crate::screen::PreparedQueryCache>>,
+    query_cache: Mutex<crate::screen::PreparedQuerySlot>,
     training: RwLock<Option<Arc<crate::morpheme_stats::Training>>>,
     training_report: RwLock<Option<crate::morpheme_stats::TrainingCountsReport>>,
 }
@@ -277,10 +277,10 @@ impl WorkspaceOverlay {
             .set_limits(profile.trace_details_cache_limits());
         #[cfg(not(target_arch = "wasm32"))]
         for slot in &self.slots {
-            *slot
-                .query_cache
+            slot.query_cache
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clear();
         }
     }
 
@@ -344,7 +344,7 @@ impl WorkspaceOverlay {
     pub(crate) fn query_cache_of(
         &self,
         slot_idx: usize,
-    ) -> &Mutex<Option<crate::screen::PreparedQueryCache>> {
+    ) -> &Mutex<crate::screen::PreparedQuerySlot> {
         &self.slots[slot_idx].query_cache
     }
 

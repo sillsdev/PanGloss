@@ -726,7 +726,7 @@ fn prepared_query_cache_handles_env_split_some_to_none_and_none_to_some() {
         universe: session.universe(),
         specs: vec![mixed],
     };
-    let run_one = |cache: &Mutex<Option<super::PreparedQueryCache>>, word: &str| {
+    let run_one = |cache: &Mutex<super::PreparedQuerySlot>, word: &str| {
         let mut reasons = Reasons::default();
         let list = words(&[word]);
         let (runs, stopped) = run_queries_cached(
@@ -746,27 +746,123 @@ fn prepared_query_cache_handles_env_split_some_to_none_and_none_to_some() {
     };
 
     // Transition 1: env_needs = Some -> None (must hit cache and mask Pass::Env without panicking).
-    let cache = Mutex::new(None);
+    let cache = Mutex::new(super::PreparedQuerySlot::default());
     PREPARED_BUILDS.with(|c| c.set(0));
     PREPARED_HITS.with(|c| c.set(0));
+    super::ENV_GATE_COMPILES.with(|c| c.set(0));
     assert_eq!(run_one(&cache, "kumatakk"), Cell::Maybe);
     assert_eq!(PREPARED_BUILDS.with(|c| c.get()), 1);
     assert_eq!(PREPARED_HITS.with(|c| c.get()), 0);
+    assert_eq!(super::ENV_GATE_COMPILES.with(|c| c.get()), 1);
     assert_eq!(run_one(&cache, "kumatam"), Cell::No);
     assert_eq!(PREPARED_BUILDS.with(|c| c.get()), 1);
     assert_eq!(PREPARED_HITS.with(|c| c.get()), 1);
+    assert_eq!(
+        super::ENV_GATE_COMPILES.with(|c| c.get()),
+        1,
+        "cache hit must reuse precompiled env_gate environments"
+    );
 
     // Transition 2: env_needs = None -> Some (must rebuild to add Pass::Env, then hit).
-    let cache2 = Mutex::new(None);
+    let cache2 = Mutex::new(super::PreparedQuerySlot::default());
     PREPARED_BUILDS.with(|c| c.set(0));
     PREPARED_HITS.with(|c| c.set(0));
+    super::ENV_GATE_COMPILES.with(|c| c.set(0));
     assert_eq!(run_one(&cache2, "kumatam"), Cell::No);
     assert_eq!(PREPARED_BUILDS.with(|c| c.get()), 1);
     assert_eq!(PREPARED_HITS.with(|c| c.get()), 0);
+    assert_eq!(super::ENV_GATE_COMPILES.with(|c| c.get()), 1);
     assert_eq!(run_one(&cache2, "kumatakk"), Cell::Maybe);
     assert_eq!(PREPARED_BUILDS.with(|c| c.get()), 2);
     assert_eq!(PREPARED_HITS.with(|c| c.get()), 0);
+    assert_eq!(super::ENV_GATE_COMPILES.with(|c| c.get()), 2);
     assert_eq!(run_one(&cache2, "kumatakk"), Cell::Maybe);
     assert_eq!(PREPARED_BUILDS.with(|c| c.get()), 2);
     assert_eq!(PREPARED_HITS.with(|c| c.get()), 1);
+    assert_eq!(
+        super::ENV_GATE_COMPILES.with(|c| c.get()),
+        2,
+        "cache hit after rebuild must reuse precompiled env_gate environments"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn prepared_query_slot_generation_blocks_stale_store_after_clear() {
+    use std::sync::Mutex;
+
+    use super::query_run::{
+        run_queries_cached, Cell, PreparedQueryKey, Reasons, MAX_CELL_BYTES, PREPARED_BUILDS,
+        PREPARED_HITS,
+    };
+    use pg_foma::cascade_intersect::query::resolve_with_supplied;
+
+    let snap = build_snapshot(|_| {});
+    let grammar = compile(&snap);
+    let session = ScreenSession::build(Arc::clone(&grammar));
+    let phonology = session
+        .analyzer
+        .as_ref()
+        .map_or(&[][..], |a| a.phonology.as_slice());
+    let mixed = spec(
+        "mixed",
+        &[("environment", ENV_Q, true), ("root", STEM_SATA, true)],
+    );
+    let key = PreparedQueryKey {
+        lexicon_revision: pg_lexicon::Revision::initial(),
+        added_stems: false,
+        universe: session.universe(),
+        specs: vec![mixed],
+    };
+    let cache = Mutex::new(super::PreparedQuerySlot::default());
+    PREPARED_BUILDS.with(|c| c.set(0));
+    PREPARED_HITS.with(|c| c.set(0));
+
+    // Simulate set_cache_profile clearing the slot while PreparedQuery::build is in flight.
+    let mut reasons = Reasons::default();
+    let list = words(&["kumatakk"]);
+    let (runs, stopped) = run_queries_cached(
+        &session,
+        &key,
+        &cache,
+        |s| {
+            cache.lock().unwrap().clear();
+            resolve_with_supplied(&session.grammar, phonology, s, &[])
+        },
+        None,
+        &list,
+        &[false],
+        &mut reasons,
+        MAX_CELL_BYTES,
+        &pg_cascade::Interrupt::never(),
+    );
+    assert!(stopped.is_none());
+    assert_eq!(runs[0].cell_code(0, &reasons, false).0, Cell::Maybe);
+    assert_eq!(PREPARED_BUILDS.with(|c| c.get()), 1);
+    assert_eq!(cache.lock().unwrap().generation(), 1);
+    assert!(
+        cache.lock().unwrap().is_empty(),
+        "in-flight build must not resurrect cache entry cleared during build"
+    );
+
+    // Next call builds cleanly at the new generation and populates the slot.
+    let mut reasons = Reasons::default();
+    let (runs, stopped) = run_queries_cached(
+        &session,
+        &key,
+        &cache,
+        |s| resolve_with_supplied(&session.grammar, phonology, s, &[]),
+        None,
+        &list,
+        &[false],
+        &mut reasons,
+        MAX_CELL_BYTES,
+        &pg_cascade::Interrupt::never(),
+    );
+    assert!(stopped.is_none());
+    assert_eq!(runs[0].cell_code(0, &reasons, false).0, Cell::Maybe);
+    assert_eq!(PREPARED_BUILDS.with(|c| c.get()), 2);
+    assert_eq!(PREPARED_HITS.with(|c| c.get()), 0);
+    assert_eq!(cache.lock().unwrap().generation(), 1);
+    assert!(!cache.lock().unwrap().is_empty());
 }
