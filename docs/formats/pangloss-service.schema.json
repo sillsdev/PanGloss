@@ -4803,6 +4803,20 @@
           "description": "Content stamp of every session input (`ready.inputsStamp`) after this replacement.",
           "type": "string"
         },
+        "likelyDuplicates": {
+          "description": "Active supplied entries sharing a normalized form with an official entry under a different id.",
+          "items": {
+            "$ref": "#/definitions/LikelyDuplicate"
+          },
+          "type": "array"
+        },
+        "reboundStems": {
+          "description": "Missing class signatures automatically rebound to their unique successor class.",
+          "items": {
+            "$ref": "#/definitions/ReboundStem"
+          },
+          "type": "array"
+        },
         "revision": {
           "type": "string"
         },
@@ -4815,6 +4829,13 @@
         "truncated": {
           "description": "True when `inactive` lists fewer entries than `inactiveEntries` has.",
           "type": "boolean"
+        },
+        "unresolvedSignatures": {
+          "description": "Missing class signatures kept inactive alongside their matching successor candidates.",
+          "items": {
+            "$ref": "#/definitions/UnresolvedSignature"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -5323,6 +5344,29 @@
       "required": [
         "ids",
         "complete"
+      ],
+      "type": "object"
+    },
+    "LikelyDuplicate": {
+      "description": "An active supplied entry whose normalized form matches one or more official grammar entries under a different id.",
+      "properties": {
+        "form": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "officialEntryIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "form",
+        "officialEntryIds"
       ],
       "type": "object"
     },
@@ -8119,6 +8163,26 @@
           "type": "string"
         }
       ]
+    },
+    "ReboundStem": {
+      "description": "A supplied entry's missing class signature moved automatically to its unique successor class.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "newSignature": {
+          "type": "string"
+        },
+        "oldSignature": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "oldSignature",
+        "newSignature"
+      ],
+      "type": "object"
     },
     "Request": {
       "description": "One request: an `id` the answer echoes, then exactly one op with its own fields. An unknown field is a `bad_request`.",
@@ -15955,6 +16019,29 @@
       "required": [
         "part",
         "reason"
+      ],
+      "type": "object"
+    },
+    "UnresolvedSignature": {
+      "description": "A missing class signature on an inactive entry and any classes in the updated grammar sharing its POS and inflection class.",
+      "properties": {
+        "candidates": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "oldSignature": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "oldSignature",
+        "candidates"
       ],
       "type": "object"
     },

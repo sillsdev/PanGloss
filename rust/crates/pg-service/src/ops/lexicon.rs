@@ -118,7 +118,7 @@ pub struct InactiveEntry {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LexiconAnswer {
-    /// `revision`, `changed`, `exactMatch`, `compatibleMigration`, `inactiveEntries` and `supersededEntries`, exactly as `import_document` reports them.
+    /// `revision`, `changed`, `exactMatch`, `compatibleMigration`, `inactiveEntries`, `supersededEntries`, `reboundStems`, `unresolvedSignatures` and `likelyDuplicates`, exactly as `import_document` reports them.
     #[serde(flatten)]
     pub report: ReconciliationReport,
     /// The `sourceGrammarFingerprint` a LexiconDocument for this session's grammar carries; a document saved with it loads back with `exactMatch` true.
@@ -145,7 +145,7 @@ pub fn describe() -> Value {
         "serveOnly": true,
         "request": LexiconRequest::REQUEST_FIELDS,
         "documentSchemaVersion": LEXICON_SCHEMA_VERSION,
-        "answer": ["revision", "changed", "exactMatch", "compatibleMigration", "inactiveEntries", "supersededEntries", "grammarFingerprint", "entryCount", "inactive", "truncated", "inputsStamp", "grammarStamp"],
+        "answer": ["revision", "changed", "exactMatch", "compatibleMigration", "inactiveEntries", "supersededEntries", "reboundStems", "unresolvedSignatures", "likelyDuplicates", "grammarFingerprint", "entryCount", "inactive", "truncated", "inputsStamp", "grammarStamp"],
         "inactive": ["id", "stem", "diagnostics"],
         "errors": LexiconRequest::ERROR_CODES,
         "limits": {"documentBytes": MAX_DOCUMENT_BYTES, "inactiveListed": MAX_INACTIVE_LISTED},

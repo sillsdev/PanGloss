@@ -48,6 +48,36 @@ pub struct LexiconDocument {
     pub entries: Vec<SuppliedEntry>,
 }
 
+/// A supplied entry's missing class signature moved automatically to its unique successor class.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReboundStem {
+    pub id: EntryId,
+    pub old_signature: SignatureId,
+    pub new_signature: SignatureId,
+}
+
+/// A missing class signature on an inactive entry and any classes in the updated grammar sharing its POS and inflection class.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnresolvedSignature {
+    pub id: EntryId,
+    pub old_signature: SignatureId,
+    pub candidates: Vec<SignatureId>,
+}
+
+/// An active supplied entry whose normalized form matches one or more official grammar entries under a different id.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LikelyDuplicate {
+    pub id: EntryId,
+    pub form: String,
+    pub official_entry_ids: Vec<String>,
+}
+
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,6 +88,15 @@ pub struct ReconciliationReport {
     pub superseded_entries: Vec<EntryId>,
     pub revision: Revision,
     pub changed: bool,
+    /// Missing class signatures automatically rebound to their unique successor class.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rebound_stems: Vec<ReboundStem>,
+    /// Missing class signatures kept inactive alongside their matching successor candidates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unresolved_signatures: Vec<UnresolvedSignature>,
+    /// Active supplied entries sharing a normalized form with an official entry under a different id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub likely_duplicates: Vec<LikelyDuplicate>,
 }
 
 #[derive(Debug)]
@@ -831,17 +870,48 @@ impl SuppliedLexiconRuntime {
             entry.signatures.sort();
         }
         entries.sort_by(|left, right| left.id.cmp(&right.id));
+        let official_by_form = if entries.is_empty() {
+            BTreeMap::new()
+        } else {
+            official_entries_by_form(&self.grammar)
+        };
         let mut inactive_entries = Vec::new();
         let mut superseded_entries = Vec::new();
+        let mut rebound_stems = Vec::new();
+        let mut unresolved_signatures = Vec::new();
+        let mut likely_duplicates = Vec::new();
         let mut roots = Vec::new();
         for entry in &mut entries {
             let mut diagnostics = Vec::new();
             if crate::validate_shape(&self.grammar, &entry.stem).is_err() {
                 diagnostics.push("invalidShape".to_string());
             }
+            let mut pending_rebinds = Vec::new();
+            let mut resolved_sigs = Vec::with_capacity(entry.signatures.len());
             for signature in &entry.signatures {
-                if self.catalog.resolved(signature).is_none() {
+                if self.catalog.resolved(signature).is_some() {
+                    resolved_sigs.push(signature.clone());
+                    continue;
+                }
+                let candidates = mappings
+                    .get(signature)
+                    .map(|old_sig| self.catalog.successor_candidates(old_sig))
+                    .unwrap_or_default();
+                if let [successor] = candidates.as_slice() {
+                    pending_rebinds.push(ReboundStem {
+                        id: entry.id.clone(),
+                        old_signature: signature.clone(),
+                        new_signature: successor.id.clone(),
+                    });
+                    resolved_sigs.push(successor.id.clone());
+                } else {
                     diagnostics.push(format!("missingSignature:{}", signature.as_str()));
+                    unresolved_signatures.push(UnresolvedSignature {
+                        id: entry.id.clone(),
+                        old_signature: signature.clone(),
+                        candidates: candidates.into_iter().map(|c| c.id.clone()).collect(),
+                    });
+                    resolved_sigs.push(signature.clone());
                 }
             }
             let promoted_official = entry.id.to_dotnet_guid_string().ok().and_then(|guid| {
@@ -855,14 +925,50 @@ impl SuppliedLexiconRuntime {
             if let (true, Some(official_entry_id), false) =
                 (diagnostics.is_empty(), promoted_official, is_override)
             {
+                // Leave original signatures and mappings intact so a superseded entry stays round-trippable without reporting a rebind.
                 entry.state = ValidationState::Superseded { official_entry_id };
                 superseded_entries.push(entry.id.clone());
                 for signature in &entry.signatures {
-                    let resolved = self.catalog.resolved(signature).expect("checked above");
-                    mappings.insert(signature.clone(), resolved.signature.clone());
+                    if let Some(resolved) = self.catalog.resolved(signature) {
+                        mappings.insert(signature.clone(), resolved.signature.clone());
+                    }
                 }
             } else if diagnostics.is_empty() {
+                if !pending_rebinds.is_empty() {
+                    resolved_sigs.sort();
+                    resolved_sigs.dedup();
+                    entry.signatures = resolved_sigs;
+                    rebound_stems.extend(pending_rebinds);
+                }
                 entry.state = ValidationState::Active;
+                let stem_form = crate::signature::nfc(&entry.stem);
+                let own_guid = entry.id.to_dotnet_guid_string().ok();
+                let override_id = match &entry.authority {
+                    EntryAuthority::SuppliedOverride {
+                        official_entry_id, ..
+                    } => Some(official_entry_id.as_str()),
+                    EntryAuthority::Supplied => None,
+                };
+                if let Some(candidates) = official_by_form.get(&stem_form) {
+                    let official_entry_ids: Vec<String> = candidates
+                        .iter()
+                        .filter(|official_id| {
+                            !own_guid
+                                .as_deref()
+                                .is_some_and(|guid| official_id.eq_ignore_ascii_case(guid))
+                                && !override_id
+                                    .is_some_and(|oid| official_id.eq_ignore_ascii_case(oid))
+                        })
+                        .cloned()
+                        .collect();
+                    if !official_entry_ids.is_empty() {
+                        likely_duplicates.push(LikelyDuplicate {
+                            id: entry.id.clone(),
+                            form: stem_form,
+                            official_entry_ids,
+                        });
+                    }
+                }
                 for signature in &entry.signatures {
                     let resolved = self.catalog.resolved(signature).expect("checked above");
                     mappings.insert(signature.clone(), resolved.signature.clone());
@@ -908,6 +1014,9 @@ impl SuppliedLexiconRuntime {
                 superseded_entries,
                 revision: old.revision().clone(),
                 changed: false,
+                rebound_stems,
+                unresolved_signatures,
+                likely_duplicates,
             };
             let same = Arc::clone(&old);
             return Ok((old, same, report));
@@ -940,9 +1049,35 @@ impl SuppliedLexiconRuntime {
             superseded_entries,
             revision,
             changed: true,
+            rebound_stems,
+            unresolved_signatures,
+            likely_duplicates,
         };
         Ok((old, snapshot, report))
     }
+}
+
+fn official_entries_by_form(grammar: &Grammar) -> BTreeMap<String, Vec<String>> {
+    let mut by_form: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for official in &grammar.entries {
+        for allomorph in &official.allomorphs {
+            if allomorph.is_pattern {
+                continue;
+            }
+            let form = crate::signature::nfc(&allomorph.shape.text);
+            if !form.is_empty() {
+                by_form
+                    .entry(form)
+                    .or_default()
+                    .push(official.authored_id.clone());
+            }
+        }
+    }
+    for ids in by_form.values_mut() {
+        ids.sort();
+        ids.dedup();
+    }
+    by_form
 }
 
 pub fn grammar_source_fingerprint(source: &str) -> String {
