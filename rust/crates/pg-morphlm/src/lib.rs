@@ -195,7 +195,8 @@ mod tests {
         };
         let mut arch = Archive {
             config: cfg.clone(),
-            inputs_stamp: cfg.compute_stamp(),
+            grammar_hash: [0x11u8; 32],
+            vocab_hash: [0x22u8; 32],
             tensors: std::collections::BTreeMap::new(),
         };
         arch.tensors.insert(
@@ -249,9 +250,11 @@ mod tests {
             ..ModelConfig::c43_default()
         };
 
-        let model = MorphLm::synthetic(cfg.clone(), 1234, Precision::F32);
-        let bytes_i8 = model.to_bytes(true);
-        let bytes_f32 = model.to_bytes(false);
+        let mut model = MorphLm::synthetic(cfg.clone(), 1234, Precision::F32);
+        model.grammar_hash = [0xabu8; 32];
+        model.vocab_hash = [0xcdu8; 32];
+        let bytes_i8 = model.to_bytes(true).expect("serialize i8");
+        let bytes_f32 = model.to_bytes(false).expect("serialize f32");
         assert!(
             bytes_i8.len() < bytes_f32.len() / 3,
             "expected >3x compression"
@@ -259,13 +262,15 @@ mod tests {
 
         let arch = Archive::from_bytes(&bytes_i8).expect("valid i8 archive");
         assert_eq!(arch.config, cfg);
-        assert_eq!(arch.inputs_stamp(), cfg.compute_stamp());
-        let re = arch.to_bytes();
+        assert_eq!(arch.grammar_hash(), &[0xabu8; 32]);
+        assert_eq!(arch.vocab_hash(), &[0xcdu8; 32]);
+        let re = arch.to_bytes().expect("re-serialize");
         assert_eq!(re, bytes_i8);
 
         let loaded = MorphLm::from_bytes(&bytes_i8).expect("load i8 model");
         assert_eq!(loaded.param_count(), model.param_count());
-        assert_eq!(loaded.inputs_stamp(), cfg.compute_stamp());
+        assert_eq!(loaded.grammar_hash(), &[0xabu8; 32]);
+        assert_eq!(loaded.vocab_hash(), &[0xcdu8; 32]);
 
         // Error checks
         let mut bad_magic = bytes_i8.clone();
@@ -297,7 +302,8 @@ mod tests {
         let mut out = Vec::new();
         out.extend_from_slice(format::MAGIC);
         out.extend_from_slice(&format::VERSION.to_le_bytes());
-        out.extend_from_slice(&cfg.compute_stamp().to_le_bytes());
+        out.extend_from_slice(&[0u8; 32]); // grammar_hash
+        out.extend_from_slice(&[0u8; 32]); // vocab_hash
         for v in [
             cfg.d_model as u32,
             cfg.n_layers as u32,
@@ -509,7 +515,7 @@ mod tests {
             },
             bias: Some(b_lin.clone()),
         };
-        let bytes_lin_i8 = m_lin.to_bytes(true);
+        let bytes_lin_i8 = m_lin.to_bytes(true).expect("serialize linear i8");
         let arch_lin = Archive::from_bytes(&bytes_lin_i8).expect("parse linear archive");
         assert!(arch_lin.tensors.contains_key("cond_pos.weight"));
         assert!(arch_lin.tensors.contains_key("cond_pos.bias"));
@@ -565,13 +571,13 @@ mod tests {
                 },
                 b2: with_bias.then(|| b2.clone()),
             };
-            let bytes_mlp_i8 = m_mlp.to_bytes(true);
+            let bytes_mlp_i8 = m_mlp.to_bytes(true).expect("serialize mlp i8");
             let arch_mlp = Archive::from_bytes(&bytes_mlp_i8).expect("parse mlp archive");
             assert!(arch_mlp.tensors.contains_key("cond_pos.0.weight"));
             assert!(arch_mlp.tensors.contains_key("cond_pos.2.weight"));
             assert_eq!(arch_mlp.tensors.contains_key("cond_pos.0.bias"), with_bias);
             assert_eq!(arch_mlp.tensors.contains_key("cond_pos.2.bias"), with_bias);
-            assert_eq!(arch_mlp.to_bytes(), bytes_mlp_i8);
+            assert_eq!(arch_mlp.to_bytes().expect("re-serialize mlp"), bytes_mlp_i8);
 
             let m_mlp_i8 = MorphLm::from_bytes(&bytes_mlp_i8).expect("load mlp i8");
             assert!(matches!(m_mlp_i8.head.cond_pos, CondPos::Mlp2 { .. }));
@@ -631,7 +637,7 @@ mod tests {
             ("c43", ModelConfig::c43_default()),
         ] {
             let m_f32 = MorphLm::synthetic(cfg.clone(), 0x1234_5678, Precision::F32);
-            let bytes_i8 = m_f32.to_bytes(true);
+            let bytes_i8 = m_f32.to_bytes(true).expect("serialize i8");
             let m_i8 = MorphLm::from_bytes(&bytes_i8).expect("load i8");
 
             let roots: Vec<usize> = (0..16).map(|i| (i * 193 + 5) % cfg.n_roots).collect();
@@ -699,3 +705,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests_edge.rs"]
+mod tests_edge;

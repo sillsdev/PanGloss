@@ -133,7 +133,10 @@ impl MorphLm {
             }
 
             // Dynamic per-token quantization (shared by qkv, w_gate, w_lambda!)
-            if matches!(layer.qkv, Linear::I8(_)) {
+            if layer.qkv.is_i8()
+                || layer.w_gate.as_ref().is_some_and(Linear::is_i8)
+                || layer.w_lambda.as_ref().is_some_and(Linear::is_i8)
+            {
                 quantize_matrix_i8(
                     &ws.norm_buf[..seq_len * d],
                     seq_len,
@@ -607,7 +610,7 @@ impl MorphLm {
         for i in 0..(seq_len * d) {
             ws.head_buf2[i] += ws.x[i];
         }
-        if matches!(h.excl_w, Linear::I8(_)) || matches!(h.rep_w, Linear::I8(_)) {
+        if h.excl_w.is_i8() || h.rep_w.is_i8() {
             quantize_matrix_i8(
                 &ws.head_buf2[..seq_len * d],
                 seq_len,

@@ -5,13 +5,22 @@
 //! - Factored Conditional Head (`pos -> root (weight-tied) -> excl / rep`) with either
 //!   a 1-layer linear `cond_pos` projection or a 2-layer SiLU MLP (`cond_pos.0/2`).
 //!
-//! Zero heap allocations occur inside [`MorphLm::forward_backbone`] or
-//! [`MorphLm::forward_full`] once [`Workspace`] is created.
+//! Zero heap allocations occur inside `MorphLm::forward_backbone` or
+//! `MorphLm::forward_full` once `Workspace` is created.
 
 use std::collections::BTreeMap;
 
 use crate::format::{Archive, FormatError, ModelConfig, MorphLmError, TensorData, TensorRecord};
 use crate::gemm::{matmul_f32, pad_stride_32, Backend, PackedI8Matrix};
+
+#[path = "model_load.rs"]
+mod load;
+use load::{
+    check_runtime_weight_bytes, take_1d_src, take_cond_pos_src, take_linear_src, vec_record,
+    ArchSource,
+};
+#[cfg(test)]
+pub(crate) use load::{take_1d, take_linear};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Precision {
@@ -30,6 +39,11 @@ pub enum Linear {
 }
 
 impl Linear {
+    #[inline]
+    pub fn is_i8(&self) -> bool {
+        matches!(self, Linear::I8(_))
+    }
+
     #[inline]
     pub fn rows(&self) -> usize {
         match self {
@@ -145,7 +159,7 @@ impl Linear {
     }
 }
 
-/// Conditioning block applied to `E_pos[pred_pos]` inside [`FactoredHead`].
+/// Conditioning block applied to `E_pos[pred_pos]` inside `FactoredHead`.
 #[derive(Clone, Debug)]
 pub enum CondPos {
     /// 1-layer linear projection (`head.cond_pos_w`, or `cond_pos.weight` + optional `cond_pos.bias`).
@@ -153,7 +167,7 @@ pub enum CondPos {
         weight: Linear,
         bias: Option<Vec<f32>>,
     },
-    /// 2-layer SiLU MLP matching `arch_tournament.py` (`cond_pos.0.weight[/bias]`, `cond_pos.2.weight[/bias]`).
+    /// 2-layer SiLU MLP (`cond_pos.0.weight[/bias]`, `cond_pos.2.weight[/bias]`).
     Mlp2 {
         w1: Linear,
         b1: Option<Vec<f32>>,
@@ -213,7 +227,8 @@ pub struct FactoredHead {
 #[derive(Clone, Debug)]
 pub struct MorphLm {
     pub config: ModelConfig,
-    pub inputs_stamp: u64,
+    pub grammar_hash: [u8; 32],
+    pub vocab_hash: [u8; 32],
     pub emb_root: Linear,
     pub emb_pos: Linear,
     pub emb_norm: Vec<f32>,
@@ -323,184 +338,6 @@ fn build_rope_cache(max_seq_len: usize, head_dim: usize, base: f32) -> (Vec<f32>
     (cos, sin)
 }
 
-pub(crate) fn take_1d(
-    arch: &Archive,
-    name: &str,
-    expected: usize,
-) -> Result<Vec<f32>, FormatError> {
-    let rec = arch
-        .tensors
-        .get(name)
-        .ok_or_else(|| FormatError::MissingTensor(name.to_owned()))?;
-    if rec.rows != expected || rec.cols != 1 {
-        return Err(FormatError::ShapeMismatch {
-            name: name.to_owned(),
-            expected: (expected, 1),
-            got: (rec.rows, rec.cols),
-        });
-    }
-    match &rec.data {
-        TensorData::F32(v) => {
-            if v.len() != expected {
-                return Err(FormatError::InvalidShape(format!(
-                    "{name}: f32 payload mismatch"
-                )));
-            }
-            Ok(v.clone())
-        }
-        TensorData::I8PerRow { scales, data } => {
-            if scales.len() != expected || data.len() != expected {
-                return Err(FormatError::InvalidShape(format!(
-                    "{name}: i8 payload mismatch"
-                )));
-            }
-            Ok(data
-                .iter()
-                .zip(scales.iter())
-                // Clamp -128 -> -127 to match PackedI8Matrix::from_raw_i8.
-                .map(|(&q, &s)| (q.max(-127) as f32) * s)
-                .collect())
-        }
-    }
-}
-
-fn take_opt_1d(
-    arch: &Archive,
-    name: &str,
-    expected: usize,
-) -> Result<Option<Vec<f32>>, FormatError> {
-    if arch.tensors.contains_key(name) {
-        Ok(Some(take_1d(arch, name, expected)?))
-    } else {
-        Ok(None)
-    }
-}
-
-pub(crate) fn take_linear(
-    arch: &Archive,
-    name: &str,
-    rows: usize,
-    cols: usize,
-    precision: Precision,
-) -> Result<Linear, FormatError> {
-    let rec = arch
-        .tensors
-        .get(name)
-        .ok_or_else(|| FormatError::MissingTensor(name.to_owned()))?;
-    if rec.rows != rows || rec.cols != cols {
-        return Err(FormatError::ShapeMismatch {
-            name: name.to_owned(),
-            expected: (rows, cols),
-            got: (rec.rows, rec.cols),
-        });
-    }
-    match (&rec.data, precision) {
-        (TensorData::I8PerRow { scales, data }, Precision::I8) => {
-            let expected = rows
-                .checked_mul(cols)
-                .ok_or_else(|| FormatError::InvalidShape(name.to_owned()))?;
-            if scales.len() != rows || data.len() != expected {
-                return Err(FormatError::InvalidShape(format!(
-                    "{name}: i8 payload mismatch"
-                )));
-            }
-            Ok(Linear::I8(PackedI8Matrix::from_raw_i8(
-                rows,
-                cols,
-                data,
-                scales.clone(),
-            )))
-        }
-        (TensorData::I8PerRow { scales, data }, Precision::F32) => {
-            let expected = rows
-                .checked_mul(cols)
-                .ok_or_else(|| FormatError::InvalidShape(name.to_owned()))?;
-            if scales.len() != rows || data.len() != expected {
-                return Err(FormatError::InvalidShape(format!(
-                    "{name}: i8 payload mismatch"
-                )));
-            }
-            let mut w = Vec::with_capacity(expected);
-            for r in 0..rows {
-                let s = scales[r];
-                for &q in &data[r * cols..(r + 1) * cols] {
-                    // Clamp -128 -> -127 to match PackedI8Matrix::from_raw_i8.
-                    w.push((q.max(-127) as f32) * s);
-                }
-            }
-            Ok(Linear::F32 {
-                rows,
-                cols,
-                weight: w,
-            })
-        }
-        (TensorData::F32(w), Precision::I8) => {
-            let expected = rows
-                .checked_mul(cols)
-                .ok_or_else(|| FormatError::InvalidShape(name.to_owned()))?;
-            if w.len() != expected {
-                return Err(FormatError::InvalidShape(format!(
-                    "{name}: f32 payload mismatch"
-                )));
-            }
-            Ok(Linear::I8(PackedI8Matrix::from_f32(rows, cols, w)))
-        }
-        (TensorData::F32(w), Precision::F32) => {
-            let expected = rows
-                .checked_mul(cols)
-                .ok_or_else(|| FormatError::InvalidShape(name.to_owned()))?;
-            if w.len() != expected {
-                return Err(FormatError::InvalidShape(format!(
-                    "{name}: f32 payload mismatch"
-                )));
-            }
-            Ok(Linear::F32 {
-                rows,
-                cols,
-                weight: w.clone(),
-            })
-        }
-    }
-}
-
-fn take_cond_pos(arch: &Archive, d: usize, precision: Precision) -> Result<CondPos, FormatError> {
-    if arch.tensors.contains_key("cond_pos.0.weight") {
-        let w1 = take_linear(arch, "cond_pos.0.weight", d, d, precision)?;
-        let b1 = take_opt_1d(arch, "cond_pos.0.bias", d)?;
-        let w2 = take_linear(arch, "cond_pos.2.weight", d, d, precision)?;
-        let b2 = take_opt_1d(arch, "cond_pos.2.bias", d)?;
-        return Ok(CondPos::Mlp2 { w1, b1, w2, b2 });
-    }
-    if arch.tensors.contains_key("head.cond_pos.0.weight") {
-        let w1 = take_linear(arch, "head.cond_pos.0.weight", d, d, precision)?;
-        let b1 = take_opt_1d(arch, "head.cond_pos.0.bias", d)?;
-        let w2 = take_linear(arch, "head.cond_pos.2.weight", d, d, precision)?;
-        let b2 = take_opt_1d(arch, "head.cond_pos.2.bias", d)?;
-        return Ok(CondPos::Mlp2 { w1, b1, w2, b2 });
-    }
-    if arch.tensors.contains_key("cond_pos.weight") {
-        let weight = take_linear(arch, "cond_pos.weight", d, d, precision)?;
-        let bias = take_opt_1d(arch, "cond_pos.bias", d)?;
-        return Ok(CondPos::Linear { weight, bias });
-    }
-    if arch.tensors.contains_key("head.cond_pos.weight") {
-        let weight = take_linear(arch, "head.cond_pos.weight", d, d, precision)?;
-        let bias = take_opt_1d(arch, "head.cond_pos.bias", d)?;
-        return Ok(CondPos::Linear { weight, bias });
-    }
-    let weight = take_linear(arch, "head.cond_pos_w", d, d, precision)?;
-    Ok(CondPos::Linear { weight, bias: None })
-}
-
-fn vec_record(v: &[f32]) -> TensorRecord {
-    TensorRecord {
-        ndim: 1,
-        rows: v.len(),
-        cols: 1,
-        data: TensorData::F32(v.to_vec()),
-    }
-}
-
 /// Deterministic SplitMix64 PRNG for zero-dep reproducible synthetic weight generation.
 struct Rng(u64);
 
@@ -541,69 +378,78 @@ impl Rng {
 }
 
 impl MorphLm {
-    /// Load from a `PGMLM1` binary archive with the requested runtime precision.
-    pub fn from_archive(arch: &Archive, precision: Precision) -> Result<Self, MorphLmError> {
-        let c = &arch.config;
-        c.validate()?;
-        let d = c.d_model;
-        let hd = c.head_dim();
-        let qkv_dim = c.try_qkv_dim()?;
+    fn from_source(
+        config: ModelConfig,
+        grammar_hash: [u8; 32],
+        vocab_hash: [u8; 32],
+        src: &mut ArchSource<'_>,
+        precision: Precision,
+    ) -> Result<Self, MorphLmError> {
+        let d = config.d_model;
+        let hd = config.head_dim();
+        let qkv_dim = config.try_qkv_dim()?;
 
-        let emb_root = take_linear(arch, "emb.root", c.n_roots, d, precision)?;
-        let emb_pos = take_linear(arch, "emb.pos", c.n_pos, d, precision)?;
-        let emb_norm = take_1d(arch, "emb.norm", d)?;
+        let emb_root = take_linear_src(src, "emb.root", config.n_roots, d, precision)?;
+        let emb_pos = take_linear_src(src, "emb.pos", config.n_pos, d, precision)?;
+        let emb_norm = take_1d_src(src, "emb.norm", d)?;
 
-        let mut layers = Vec::with_capacity(c.n_layers);
-        for l in 0..c.n_layers {
+        let mut layers = Vec::with_capacity(config.n_layers);
+        for l in 0..config.n_layers {
             let p = format!("layer.{l}");
-            let norm1 = take_1d(arch, &format!("{p}.norm1"), d)?;
-            let qkv = take_linear(arch, &format!("{p}.qkv"), qkv_dim, d, precision)?;
-            let q_norm = if c.qk_norm {
-                Some(take_1d(arch, &format!("{p}.q_norm"), hd)?)
+            let norm1 = take_1d_src(src, &format!("{p}.norm1"), d)?;
+            let qkv = take_linear_src(src, &format!("{p}.qkv"), qkv_dim, d, precision)?;
+            let q_norm = if config.qk_norm {
+                Some(take_1d_src(src, &format!("{p}.q_norm"), hd)?)
             } else {
                 None
             };
-            let k_norm = if c.qk_norm {
-                Some(take_1d(arch, &format!("{p}.k_norm"), hd)?)
+            let k_norm = if config.qk_norm {
+                Some(take_1d_src(src, &format!("{p}.k_norm"), hd)?)
             } else {
                 None
             };
-            let w_gate = if c.attn_gate {
-                Some(take_linear(
-                    arch,
+            let w_gate = if config.attn_gate {
+                Some(take_linear_src(
+                    src,
                     &format!("{p}.w_gate"),
-                    c.n_heads,
+                    config.n_heads,
                     d,
                     precision,
                 )?)
             } else {
                 None
             };
-            let b_gate = if c.attn_gate {
-                Some(take_1d(arch, &format!("{p}.b_gate"), c.n_heads)?)
+            let b_gate = if config.attn_gate {
+                Some(take_1d_src(src, &format!("{p}.b_gate"), config.n_heads)?)
             } else {
                 None
             };
-            let w_lambda = if c.diff_attn {
-                Some(take_linear(
-                    arch,
+            let w_lambda = if config.diff_attn {
+                Some(take_linear_src(
+                    src,
                     &format!("{p}.w_lambda"),
-                    c.n_heads,
+                    config.n_heads,
                     d,
                     precision,
                 )?)
             } else {
                 None
             };
-            let b_lambda = if c.diff_attn {
-                Some(take_1d(arch, &format!("{p}.b_lambda"), c.n_heads)?)
+            let b_lambda = if config.diff_attn {
+                Some(take_1d_src(src, &format!("{p}.b_lambda"), config.n_heads)?)
             } else {
                 None
             };
-            let o_proj = take_linear(arch, &format!("{p}.o_proj"), d, d, precision)?;
-            let norm2 = take_1d(arch, &format!("{p}.norm2"), d)?;
-            let w_gate_up = take_linear(arch, &format!("{p}.w_gate_up"), 2 * c.d_ff, d, precision)?;
-            let w_down = take_linear(arch, &format!("{p}.w_down"), d, c.d_ff, precision)?;
+            let o_proj = take_linear_src(src, &format!("{p}.o_proj"), d, d, precision)?;
+            let norm2 = take_1d_src(src, &format!("{p}.norm2"), d)?;
+            let w_gate_up = take_linear_src(
+                src,
+                &format!("{p}.w_gate_up"),
+                2 * config.d_ff,
+                d,
+                precision,
+            )?;
+            let w_down = take_linear_src(src, &format!("{p}.w_down"), d, config.d_ff, precision)?;
             layers.push(Layer {
                 norm1,
                 qkv,
@@ -620,37 +466,38 @@ impl MorphLm {
             });
         }
 
-        let final_norm = take_1d(arch, "final_norm", d)?;
+        let final_norm = take_1d_src(src, "final_norm", d)?;
 
         let head = FactoredHead {
-            pos_w: take_linear(arch, "head.pos_w", c.n_pos, d, precision)?,
-            pos_b: take_1d(arch, "head.pos_b", c.n_pos)?,
-            cond_pos: take_cond_pos(arch, d, precision)?,
-            root_proj_w: take_linear(arch, "head.root_proj_w", d, d, precision)?,
-            root_b: take_1d(arch, "head.root_b", c.n_roots)?,
-            root_out_w: if c.tie_root_out {
+            pos_w: take_linear_src(src, "head.pos_w", config.n_pos, d, precision)?,
+            pos_b: take_1d_src(src, "head.pos_b", config.n_pos)?,
+            cond_pos: take_cond_pos_src(src, d, precision)?,
+            root_proj_w: take_linear_src(src, "head.root_proj_w", d, d, precision)?,
+            root_b: take_1d_src(src, "head.root_b", config.n_roots)?,
+            root_out_w: if config.tie_root_out {
                 None
             } else {
-                Some(take_linear(
-                    arch,
+                Some(take_linear_src(
+                    src,
                     "head.root_out_w",
-                    c.n_roots,
+                    config.n_roots,
                     d,
                     precision,
                 )?)
             },
-            cond_aff_w1: take_linear(arch, "head.cond_aff_w1", d, 2 * d, precision)?,
-            cond_aff_w2: take_linear(arch, "head.cond_aff_w2", d, d, precision)?,
-            excl_w: take_linear(arch, "head.excl_w", c.n_excl_logits, d, precision)?,
-            excl_b: take_1d(arch, "head.excl_b", c.n_excl_logits)?,
-            rep_w: take_linear(arch, "head.rep_w", c.n_rep, d, precision)?,
-            rep_b: take_1d(arch, "head.rep_b", c.n_rep)?,
+            cond_aff_w1: take_linear_src(src, "head.cond_aff_w1", d, 2 * d, precision)?,
+            cond_aff_w2: take_linear_src(src, "head.cond_aff_w2", d, d, precision)?,
+            excl_w: take_linear_src(src, "head.excl_w", config.n_excl_logits, d, precision)?,
+            excl_b: take_1d_src(src, "head.excl_b", config.n_excl_logits)?,
+            rep_w: take_linear_src(src, "head.rep_w", config.n_rep, d, precision)?,
+            rep_b: take_1d_src(src, "head.rep_b", config.n_rep)?,
         };
 
-        let (rope_cos, rope_sin) = build_rope_cache(c.max_seq_len, hd, c.rope_base);
+        let (rope_cos, rope_sin) = build_rope_cache(config.max_seq_len, hd, config.rope_base);
         Ok(Self {
-            config: c.clone(),
-            inputs_stamp: arch.inputs_stamp,
+            config,
+            grammar_hash,
+            vocab_hash,
             emb_root,
             emb_pos,
             emb_norm,
@@ -662,24 +509,79 @@ impl MorphLm {
         })
     }
 
+    /// Load from a `PGMLM1` binary archive by borrowing (clones tensors one at a time).
+    pub fn from_archive(arch: &Archive, precision: Precision) -> Result<Self, MorphLmError> {
+        arch.config.validate()?;
+        check_runtime_weight_bytes(arch, precision)?;
+        let config = arch.config.clone();
+        let grammar_hash = arch.grammar_hash;
+        let vocab_hash = arch.vocab_hash;
+        let mut src = ArchSource::Borrowed(arch);
+        Self::from_source(config, grammar_hash, vocab_hash, &mut src, precision)
+    }
+
+    /// Consume a `PGMLM1` binary archive, moving tensors directly to avoid 2x peak RAM.
+    pub fn from_archive_owned(
+        mut arch: Archive,
+        precision: Precision,
+    ) -> Result<Self, MorphLmError> {
+        arch.config.validate()?;
+        check_runtime_weight_bytes(&arch, precision)?;
+        let config = arch.config.clone();
+        let grammar_hash = arch.grammar_hash;
+        let vocab_hash = arch.vocab_hash;
+        let mut src = ArchSource::Owned(&mut arch);
+        Self::from_source(config, grammar_hash, vocab_hash, &mut src, precision)
+    }
+
     /// Load a `PGMLM1` binary archive with default `I8` runtime precision.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MorphLmError> {
         Self::from_bytes_with_precision(bytes, Precision::I8)
     }
 
-    /// Load a `PGMLM1` binary archive with an explicit runtime [`Precision`].
+    /// Load a `PGMLM1` binary archive with an explicit runtime `Precision`.
     pub fn from_bytes_with_precision(
         bytes: &[u8],
         precision: Precision,
     ) -> Result<Self, MorphLmError> {
         let arch = Archive::from_bytes(bytes)?;
-        Self::from_archive(&arch, precision)
+        Self::from_archive_owned(arch, precision)
     }
 
-    /// Grammar/schema stamp recorded in the loaded model header.
+    /// Load a `PGMLM1` archive and reject mismatched `grammar_hash` or `vocab_hash`.
+    pub fn from_bytes_verified(
+        bytes: &[u8],
+        expected_grammar_hash: &[u8; 32],
+        expected_vocab_hash: &[u8; 32],
+    ) -> Result<Self, MorphLmError> {
+        let arch = Archive::from_bytes(bytes)?;
+        if arch.grammar_hash != *expected_grammar_hash {
+            return Err(FormatError::StampMismatch {
+                field: "grammar_hash",
+                expected: *expected_grammar_hash,
+                got: arch.grammar_hash,
+            });
+        }
+        if arch.vocab_hash != *expected_vocab_hash {
+            return Err(FormatError::StampMismatch {
+                field: "vocab_hash",
+                expected: *expected_vocab_hash,
+                got: arch.vocab_hash,
+            });
+        }
+        Self::from_archive_owned(arch, Precision::I8)
+    }
+
+    /// SHA-256 grammar hash (`inputsStamp`) recorded in the loaded model header.
     #[inline]
-    pub fn inputs_stamp(&self) -> u64 {
-        self.inputs_stamp
+    pub fn grammar_hash(&self) -> &[u8; 32] {
+        &self.grammar_hash
+    }
+
+    /// SHA-256 morpheme vocabulary table hash recorded in the loaded model header.
+    #[inline]
+    pub fn vocab_hash(&self) -> &[u8; 32] {
+        &self.vocab_hash
     }
 
     pub fn to_archive(&self, quantize: bool) -> Archive {
@@ -770,12 +672,13 @@ impl MorphLm {
 
         Archive {
             config: self.config.clone(),
-            inputs_stamp: self.inputs_stamp,
+            grammar_hash: self.grammar_hash,
+            vocab_hash: self.vocab_hash,
             tensors,
         }
     }
 
-    pub fn to_bytes(&self, quantize: bool) -> Vec<u8> {
+    pub fn to_bytes(&self, quantize: bool) -> Result<Vec<u8>, FormatError> {
         self.to_archive(quantize).to_bytes()
     }
 
@@ -835,10 +738,10 @@ impl MorphLm {
         };
 
         let (rope_cos, rope_sin) = build_rope_cache(config.max_seq_len, hd, config.rope_base);
-        let stamp = config.compute_stamp();
         Self {
             config,
-            inputs_stamp: stamp,
+            grammar_hash: [0u8; 32],
+            vocab_hash: [0u8; 32],
             emb_root,
             emb_pos,
             emb_norm,

@@ -47,7 +47,10 @@ impl Backend {
 /// loads never read out of bounds or need scalar tail loops.
 #[inline]
 pub const fn pad_stride_32(cols: usize) -> usize {
-    (cols + 31) & !31
+    match cols.checked_add(31) {
+        Some(v) => v & !31,
+        None => panic!("pad_stride_32 overflow"),
+    }
 }
 
 /// Offline packed `[N, K]` INT8 weight matrix with per-row `f32` dequantization scales.
@@ -108,7 +111,7 @@ impl PackedI8Matrix {
         assert_eq!(self.scales.len(), self.rows, "scales length mismatch");
     }
 
-    /// Quantize an unpadded row-major `f32` weight matrix `[rows, cols]` into [`PackedI8Matrix`].
+    /// Quantize an unpadded row-major `f32` weight matrix `[rows, cols]` into `PackedI8Matrix`.
     pub fn from_f32(rows: usize, cols: usize, weights: &[f32]) -> Self {
         let expected_w = rows.checked_mul(cols).expect("weight dims overflow");
         assert_eq!(weights.len(), expected_w, "weight buffer length mismatch");
@@ -303,18 +306,23 @@ impl PackedI8Matrix {
 /// Dynamic per-token symmetric absmax quantization `f32 -> i8` clamped to `[-127, 127]`.
 ///
 /// Writes `src.len()` quantized values and zeros any trailing padding in `dst[src.len()..]`.
-/// Returns the dequantization scale `max_abs / 127.0` (`0.0` if the row is identically zero).
+/// Returns the dequantization scale `max_abs / 127.0` (`0.0` if the row is zero, subnormal
+/// `< 1e-30`, or contains any non-finite value).
 #[inline]
 pub fn quantize_row_i8(src: &[f32], dst: &mut [i8]) -> f32 {
     debug_assert!(dst.len() >= src.len());
     let mut max_abs = 0.0f32;
     for &v in src {
+        if !v.is_finite() {
+            dst.fill(0);
+            return 0.0;
+        }
         let a = v.abs();
         if a > max_abs {
             max_abs = a;
         }
     }
-    if max_abs == 0.0 {
+    if !max_abs.is_finite() || max_abs < 1e-30 {
         dst.fill(0);
         return 0.0;
     }

@@ -1,4 +1,4 @@
-//! Architecture-specific SIMD INT8 GEMM / GEMV micro-kernels for [`super`].
+//! Architecture-specific SIMD INT8 GEMM / GEMV micro-kernels for `super`.
 
 #[cfg(any(
     all(target_arch = "wasm32", target_feature = "simd128"),
@@ -316,9 +316,9 @@ unsafe fn dot32_i8_avx2_acc(
     _mm256_add_epi32(acc, prod32)
 }
 
-/// Exact AVX2 dot product for `[-127, 127]` slices (`len % 32 == 0`).
+/// Exact AVX2 dot product for `i8` slices (`len % 32 == 0`).
 /// # Safety
-/// SAFETY: Caller ensures AVX2 support and all elements of `a` and `b` lie in `[-127, 127]`.
+/// SAFETY: Caller ensures AVX2, `a` in `[-128, 127]`, `b` in `[-127, 127]`, and `K <= 132,104` (`133,144` if `a >= -127`).
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 pub unsafe fn dot_i8_avx2(a: &[i8], b: &[i8]) -> i32 {
@@ -345,7 +345,7 @@ pub unsafe fn dot_i8_avx2(a: &[i8], b: &[i8]) -> i32 {
 
 /// AVX2 `4x32` register-blocked matrix-vector product.
 /// # Safety
-/// SAFETY: Caller ensures AVX2 and `x_q` in `[-127, 127]` (`w.data` is clamped by [`PackedI8Matrix`]).
+/// SAFETY: Caller ensures AVX2, `x_q` in `[-128, 127]`, `K <= 132,104` (`133,144` if `x_q >= -127`); `w` is clamped to `[-127, 127]`.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 pub unsafe fn matvec_i8_avx2_4x32(
@@ -439,7 +439,7 @@ pub unsafe fn matvec_i8_avx2_4x32(
 
 /// AVX2 `4x32` matrix-matrix product (2 tokens x 4 weight rows).
 /// # Safety
-/// SAFETY: Caller ensures AVX2 and `x_q` in `[-127, 127]` (`w.data` is clamped by [`PackedI8Matrix`]).
+/// SAFETY: Caller ensures AVX2, `x_q` in `[-128, 127]`, `K <= 132,104` (`133,144` if `x_q >= -127`); `w` is clamped to `[-127, 127]`.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 pub unsafe fn matmul_i8_avx2_4x32(
