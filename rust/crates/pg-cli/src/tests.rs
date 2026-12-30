@@ -1576,7 +1576,7 @@ mod guess_tests {
     use super::run_batch_tsv_custom;
 
     /// One lexical PATTERN entry ("[Any]*", matches every segment, so it is partitioned out of ordinary root lookup) plus one ordinary root ("kad") as the negative control.
-    const GUESS_GRAMMAR_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+    pub(super) const GUESS_GRAMMAR_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <HermitCrabInput>
   <Language>
     <Name>GuessCliTest</Name>
@@ -2477,4 +2477,152 @@ fn cli_json_outputs_expose_unsegmentable_at_and_keep_batch_tsv_unchanged() {
         details["search"]["unsegmentableAt"],
         serde_json::json!({"charIndex": 1, "offset": 2})
     );
+}
+
+mod morpher_settings_tests {
+    use super::{guess_tests::GUESS_GRAMMAR_XML, run_batch, scratch_dir};
+    use std::fs;
+
+    fn run_with_settings(
+        tag: &str,
+        settings_json: &str,
+        extra: &[&str],
+    ) -> (Result<(), String>, std::path::PathBuf) {
+        let dir = scratch_dir(tag);
+        let grammar = dir.join("grammar.xml");
+        let words = dir.join("words.txt");
+        let out = dir.join("out.tsv");
+        let settings = dir.join("morpher.json");
+        fs::write(&grammar, GUESS_GRAMMAR_XML).unwrap();
+        fs::write(&words, "gag\n").unwrap();
+        fs::write(&settings, settings_json).unwrap();
+        let mut args = vec![
+            grammar.to_string_lossy().into_owned(),
+            words.to_string_lossy().into_owned(),
+            "--out".into(),
+            out.to_string_lossy().into_owned(),
+            "--threads".into(),
+            "1".into(),
+            "--morpher-settings".into(),
+            settings.to_string_lossy().into_owned(),
+        ];
+        args.extend(extra.iter().map(|s| s.to_string()));
+        (run_batch(&args), out)
+    }
+
+    #[test]
+    fn morpher_settings_applies_supported_keys_and_keeps_five_column_tsv() {
+        let (res, out) = run_with_settings("ms-empty", "{}", &[]);
+        res.expect("empty JSON object runs at defaults");
+        let tsv = fs::read_to_string(&out).unwrap();
+        let row = tsv.lines().last().unwrap();
+        let fields: Vec<&str> = row.split('\t').collect();
+        assert_eq!(fields.len(), 5, "{fields:?}");
+        assert_eq!(fields[3], "ok");
+        assert_eq!(fields[4], "-");
+
+        let (res, out) = run_with_settings(
+            "ms-guess-on",
+            r#"{"DelReapps": 1, "MaxRoots": 3, "MergeAnalyses": false, "MakePartialsFinal": true, "GuessRoots": true}"#,
+            &[],
+        );
+        res.expect("all five supported keys succeed");
+        let tsv = fs::read_to_string(&out).unwrap();
+        let row = tsv.lines().last().unwrap();
+        let fields: Vec<&str> = row.split('\t').collect();
+        assert_eq!(
+            fields.len(),
+            5,
+            "adapter TSV stays 5 columns when GuessRoots comes from morpher.json: {fields:?}"
+        );
+        assert_eq!(fields[3], "ok");
+        assert_eq!(fields[4], "gag|gag");
+    }
+
+    #[test]
+    fn morpher_settings_refuses_unsupported_invalid_and_missing_files_without_writing_out() {
+        for (tag, json, needle) in [
+            ("ms-max-alt", r#"{"MaxAlternatives": 5}"#, "MaxAlternatives"),
+            ("ms-merge-msas", r#"{"MergeMSAs": true}"#, "MergeMSAs"),
+            ("ms-unknown", r#"{"NoSuchSetting": 1}"#, "unknown key"),
+            ("ms-max-roots-zero", r#"{"MaxRoots": 0}"#, "MaxRoots"),
+            ("ms-del-reapps-neg", r#"{"DelReapps": -1}"#, "DelReapps"),
+            (
+                "ms-dup",
+                r#"{"GuessRoots": true, "GuessRoots": false}"#,
+                "duplicate",
+            ),
+            ("ms-bad-json", "{not json", "morpher JSON"),
+        ] {
+            let (res, out) = run_with_settings(tag, json, &[]);
+            let err = res.expect_err(&format!("{tag} must fail"));
+            assert!(err.contains(needle), "{tag}: expected {needle:?} in {err}");
+            assert!(
+                !out.exists(),
+                "{tag}: refused settings must not create out.tsv"
+            );
+        }
+
+        let dir = scratch_dir("ms-missing");
+        let grammar = dir.join("grammar.xml");
+        let words = dir.join("words.txt");
+        let out = dir.join("out.tsv");
+        let missing = dir.join("does-not-exist.json");
+        fs::write(&grammar, GUESS_GRAMMAR_XML).unwrap();
+        fs::write(&words, "gag\n").unwrap();
+        let err = run_batch(&[
+            grammar.to_string_lossy().into_owned(),
+            words.to_string_lossy().into_owned(),
+            "--out".into(),
+            out.to_string_lossy().into_owned(),
+            "--morpher-settings".into(),
+            missing.to_string_lossy().into_owned(),
+        ])
+        .expect_err("missing settings file must fail");
+        assert!(err.contains("--morpher-settings"), "{err}");
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn morpher_settings_refuses_incompatible_flags() {
+        for (tag, extra) in [
+            ("ms-guess", vec!["--guess"]),
+            ("ms-guess-false", vec!["--guess=false"]),
+            (
+                "ms-final-templates",
+                vec!["--always-enforce-final-templates"],
+            ),
+            (
+                "ms-final-templates-false",
+                vec!["--always-enforce-final-templates=false"],
+            ),
+            ("ms-stats", vec!["--stats"]),
+            ("ms-cache", vec!["--cache", "cache.sqlite3"]),
+            ("ms-stats-manifest", vec!["--stats-manifest", "m.json"]),
+            ("ms-trace-rejections", vec!["--trace-rejections", "t.jsonl"]),
+            (
+                "ms-result-cache",
+                vec!["--analyses", "a.jsonl", "--result-cache", "rc"],
+            ),
+            ("ms-screen-first", vec!["--screen-first", "skip"]),
+            (
+                "ms-without",
+                vec!["--without", "00000000-0000-0000-0000-000000000001"],
+            ),
+            (
+                "ms-retire",
+                vec![
+                    "--retire",
+                    "00000000-0000-0000-0000-000000000001",
+                    "--retire-out",
+                    "r.jsonl",
+                ],
+            ),
+        ] {
+            let (res, out) = run_with_settings(tag, "{}", &extra);
+            let err = res.expect_err(&format!("{tag} must be refused"));
+            assert!(err.contains("--morpher-settings"), "{tag}: {err}");
+            assert!(!out.exists(), "{tag}: refused run must not create out.tsv");
+        }
+    }
 }

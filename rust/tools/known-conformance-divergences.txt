@@ -110,7 +110,7 @@ edge-cases/lexical-lookup-sibling-allomorphs 1
 # word's features; PanGloss answers a non-head's stem name from the member's own features, as a fixed Machine will (sillsdev/machine#663, #677, PanGloss #884, #939). The suite grades PanGloss on the
 # rows' `intended`; the C# driver would fail them. docs/divergences/142-compound-nonhead-stem-name.md
 edge-cases/compound-nonhead-stem-name 18
-edge-cases/compound-member-stated-plural
+edge-cases/compound-member-stated-plural 30
 edge-cases/compound-member-stated-plural-head-first 4
 
 # The deletion-star cases (docs/divergences/141-deletion-star.md): graded on the suite's `reference-defect` rows (`intended`); the C# driver cannot, so these fixture IDs stay here.
@@ -155,13 +155,14 @@ edge-cases/simultaneous-subrule-genuine-overlap 17
 # docs/divergences/149-compound-non-head-earlier-stratum.md.
 edge-cases/null-prefix-root-initial-deletion-later-suffix 2
 edge-cases/prefix-required-environment-after-epenthesis-later-compound 12
-edge-cases/spelling-coverage-compound-singleton-boundary
+edge-cases/spelling-coverage-compound-singleton-boundary 84
 
 # edge-cases/archiphoneme-environment-surface-input (word `i`) and edge-cases/deletion-cells-required-slots -- `reference-defect` rows (sillsdev/machine#679): hc.dll loses readings at DelReapps 0
-# where several segments were deleted at one place; PanGloss gives the `intended` answers (except word `U`, pending on PanGloss#1703). The C# driver grades words.yaml and cannot read `intended`.
+# where several segments were deleted at one place; PanGloss gives the `intended` answers (except word `U`, pending on PanGloss#1703, which also diverges on `[variant del-reapps-one]`). The C# driver grades words.yaml and cannot read `intended`.
 # docs/divergences/141-deletion-star.md.
-edge-cases/archiphoneme-environment-surface-input
-edge-cases/deletion-cells-required-slots
+edge-cases/archiphoneme-environment-surface-input 1
+edge-cases/deletion-cells-required-slots 7
+edge-cases/deletion-cells-required-slots [variant del-reapps-one] 1
 
 # edge-cases/epenthesis-then-swap-with-root-keeps-its-edge -- the words `mimimi` and `mimiim` (sillsdev/machine#650): PanGloss gives the `intended` answers; the C# driver cannot read them.
 # docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
@@ -169,4 +170,5 @@ edge-cases/epenthesis-then-swap-with-root-keeps-its-edge 2
 
 # edge-cases/fieldworks-compound-rules -- `foberuda` (default and `three-roots`, sillsdev/machine#738, PanGloss#1701): PanGloss gives the `intended` answers; the C# driver cannot read them.
 # docs/divergences/149-compound-non-head-earlier-stratum.md.
-edge-cases/fieldworks-compound-rules
+edge-cases/fieldworks-compound-rules 1
+edge-cases/fieldworks-compound-rules [variant three-roots] 1

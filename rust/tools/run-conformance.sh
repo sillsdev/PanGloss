@@ -7,8 +7,9 @@
 # logic duplicated here — that's exactly
 # what the driver already does, correctly, for every engine that implements the adapter contract).
 #
-# `pangloss batch <grammar> <words> --out <output>` already speaks that exact contract (5-column
-# idx/word/ms/status/signature TSV, `--start` resumption) — nothing engine-side needed to run this.
+# `pangloss batch <grammar> <words> --out <output> --morpher-settings {morpher}` speaks that exact
+# contract (5-column idx/word/ms/status/signature TSV, `--start` resumption, and PROTOCOL.md
+# section 8 `morpher-settings` JSON passed via `{morpher}`).
 #
 # Usage: rust/tools/run-conformance.sh [--include-pathological] [--skip-build] [--tree=<subdir>]
 #
@@ -96,16 +97,16 @@ if [ ! -x "$pangloss_bin" ]; then
 fi
 
 # Capabilities pangloss declares: every `requires:` value used anywhere under conformance/ is
-# "phonology" (or empty) as of the pinned commit (see docs/hermitcrab-rust-port-audit.md section 5)
-# -- phonological rewrite rules (both Iterative and Simultaneous) are fully ported, so declaring it
-# means no fixture is skipped for a capability PanGloss actually has.
+# "phonology" or "morpher-settings" (or empty) -- phonological rewrite rules (both Iterative and
+# Simultaneous) are fully ported, and `pangloss batch --morpher-settings {morpher}` applies the
+# five PROTOCOL.md section 8 settings, so no fixture is skipped for a capability PanGloss has.
 out="$(mktemp)"
 trap 'rm -f "$out"' EXIT
 set +e
 dotnet run --no-build --project "$conformance_project" -- \
   --fixtures "$fixtures_dir" \
-  --adapter "$pangloss_bin batch {grammar} {words} --out {output}" \
-  --capabilities phonology \
+  --adapter "$pangloss_bin batch {grammar} {words} --out {output} --morpher-settings {morpher}" \
+  --capabilities phonology,morpher-settings \
   $include_pathological | tee "$out"
 driver_exit="${PIPESTATUS[0]}"
 set -e

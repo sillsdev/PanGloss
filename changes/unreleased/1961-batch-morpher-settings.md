@@ -1,0 +1,1 @@
+- `pangloss batch` accepts `--morpher-settings <path>` to apply PROTOCOL.md section 8 `morpher.json` settings (keeping the 5-column adapter TSV contract), and `rust/tools/run-conformance.sh` declares the `morpher-settings` capability using `{morpher}` (#1961).
