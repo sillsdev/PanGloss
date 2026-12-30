@@ -130,8 +130,8 @@ pub(super) fn tuple_fixtures() -> Vec<Vec<Value>> {
         r#"morphologicalRuleOrder="linear""#,
         r#"morphologicalRuleOrder="unordered""#,
     );
-    // A separate partial rule lets analysis reach the synthesis policy. The pending plural rule is non-partial.
-    let final_template = template.replace(r#"id="mrPast2""#, r#"id="mrPast2" partial="true""#);
+    // Listing the template slot rule as an ordinary rule too disables analysis-side final-template pruning so synthesis reaches the policy. The pending plural rule is non-partial.
+    let final_template = template.replace("rrPast mrPast2 mrPl", "mrTense rrPast mrPast2 mrPl");
     let final_template = parse(&final_template, "kibeson", LIMITS);
     let prohibited = event(
         &final_template,
