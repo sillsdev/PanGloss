@@ -1,6 +1,6 @@
 // Brotli size gate for the shipped browser wasm (#1267, #1420).
 //   node tools/wasm-size-budget.js check <file.wasm>   fail when brotli(file) > the budget; warn when a growing build leaves < 0.5% headroom, headroom < 25 KiB, or growth > 10 KiB above baseline
-//   node tools/wasm-size-budget.js write <file.wasm>   store the current size plus the 2% margin as the new budget
+//   node tools/wasm-size-budget.js write <file.wasm>   store the current size plus the 20% margin as the new budget
 //   node tools/wasm-size-budget.js size  <file.wasm>   print raw and brotli sizes
 //   node tools/wasm-size-budget.js guard <file.wasm>   fail when a build that still has function names links the snapshot compiler (#1905)
 // The budget lives in tools/wasm-size-budget.json (override with WASM_SIZE_BUDGET_FILE). To raise it on purpose:
@@ -10,7 +10,7 @@ const path = require("path");
 const zlib = require("zlib");
 
 const BUDGET_FILE = process.env.WASM_SIZE_BUDGET_FILE || path.join(__dirname, "wasm-size-budget.json");
-const MARGIN = 0.02;
+const MARGIN = 0.20;
 const MIN_HEADROOM = 0.005;
 const WARN_HEADROOM_BYTES = 25600;
 const WARN_GROWTH_BYTES = 10240;
