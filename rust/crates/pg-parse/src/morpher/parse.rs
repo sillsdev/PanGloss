@@ -1,7 +1,9 @@
 //! The parse entry points and the search they drive: segment, analyze, look up, synthesize, filter.
 
 use super::options::{ParseOptions, ParseRun, ReadingReports, RunSink, Settle, SettleRank};
-use super::outcome::{empty_outcome, ParseOutcome, WildcardReport};
+use super::outcome::{
+    empty_outcome, GuessRefusalReason, ParseOutcome, RefusedListedStemGuess, WildcardReport,
+};
 use super::trace::{consume_parser_work, record_cut, record_stratum_cut};
 use super::wildcard_order::{FloorOnly, Pair};
 use super::*;
@@ -504,6 +506,7 @@ impl Morpher {
 
         // Guess branch: only on a total miss of the normal path, only when the caller opted in, and only when a lexical pattern exists to guess from (without one C#'s `LexicalGuess` yields nothing); reuses `results.values()` with no re-analysis.
         let mut wildcard_report = WildcardReport::default();
+        let mut refused_listed_stem_guesses: Vec<RefusedListedStemGuess> = Vec::new();
         let (ordered_matches, guessed): (Vec<Word>, bool) = if opts.guess_root
             && matches.is_empty()
             && self.guess_sources_present()
@@ -717,6 +720,38 @@ impl Morpher {
                 };
                 let aw = &all[aw_i].1;
                 let floor = all[aw_i].0;
+                if opts.refuse_listed_stem_guesses {
+                    let guess_text = match synthesis_word.root_runtime() {
+                        Some(RuntimeRoot::Guessed(root)) => root.text.as_str(),
+                        Some(RuntimeRoot::Supplied(root)) => root.lexical_spelling.as_str(),
+                        None => "",
+                    };
+                    let listed = self.matching_listed_stem(
+                        &synthesis_word.shape,
+                        synthesis_word.stratum,
+                        guess_text,
+                    );
+                    if pg_fst::work::stopped() {
+                        record_cut(recorder, budget, &synthesis_word);
+                        break 'words;
+                    }
+                    if let Some((listed_allomorph, listed_entry)) = listed {
+                        if !refused_listed_stem_guesses.iter().any(|r| {
+                            r.guess == guess_text
+                                && r.listed_allomorph == listed_allomorph
+                                && r.stratum == aw.stratum
+                        }) {
+                            refused_listed_stem_guesses.push(RefusedListedStemGuess {
+                                guess: guess_text.to_owned(),
+                                listed_allomorph,
+                                listed_entry,
+                                stratum: aw.stratum,
+                                reason: GuessRefusalReason::MatchesListedStem,
+                            });
+                        }
+                        continue 'words;
+                    }
+                }
                 if !consume_parser_work(
                     stats,
                     ParserWork::CandidateExpansion,
@@ -873,6 +908,7 @@ impl Morpher {
             candidates_generated,
             cost: None,
             wildcard: wildcard_report,
+            refused_listed_stem_guesses,
         };
         (outcome, reports)
     }

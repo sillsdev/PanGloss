@@ -420,6 +420,60 @@ impl Morpher {
         }
         None
     }
+    /// First non-pattern, non-suppressed root entry allomorph whose rendered surface (or authored text) equals `guess_text` in case-sensitive NFD; narrows via `root_index` so unifiable distinct spellings never collide.
+    pub(super) fn matching_listed_stem(
+        &self,
+        guess_shape: &pg_shape::Shape,
+        guess_stratum: StratumId,
+        guess_text: &str,
+    ) -> Option<(AllomorphId, LexEntryId)> {
+        use unicode_normalization::UnicodeNormalization;
+
+        let g = self.g.as_ref();
+        let guess_table = g.strata[guess_stratum.0 as usize].table;
+        let guess_nfd: String = guess_text.nfd().collect();
+        for s in 0..g.strata.len() {
+            let stratum = StratumId(s as u8);
+            let table_id = g.strata[s].table;
+            let table = &g.char_tables[table_id.0 as usize];
+            let resegmented;
+            let query_shape = if table_id == guess_table {
+                guess_shape
+            } else {
+                let Ok(shape) = segment_with_features(g, table, guess_text) else {
+                    continue;
+                };
+                resegmented = shape;
+                &resegmented
+            };
+            for (allo_id, entry_id) in self.root_index.search(g, stratum, query_shape) {
+                let entry = &g.entries[entry_id.0 as usize];
+                if !entry.is_root_morph() {
+                    continue;
+                }
+                if self
+                    .overlay
+                    .as_deref()
+                    .is_some_and(|overlay| overlay.suppresses(&entry.authored_id))
+                {
+                    continue;
+                }
+                let Some(allo) = entry.allomorphs.iter().find(|a| a.id == allo_id) else {
+                    continue;
+                };
+                if allo.is_pattern {
+                    continue;
+                }
+                let plain_nfd: String = surface::to_plain_string(table, &allo.shape.shape, false)
+                    .nfd()
+                    .collect();
+                if plain_nfd == guess_nfd || allo.shape.text.nfd().eq(guess_nfd.chars()) {
+                    return Some((allo_id, entry_id));
+                }
+            }
+        }
+        None
+    }
 }
 
 #[cfg(test)]

@@ -1146,6 +1146,7 @@ fn verdict_preserving_outcome(
         candidates_generated: outcome.candidates_generated,
         cost: None,
         wildcard: outcome.wildcard,
+        refused_listed_stem_guesses: Vec::new(),
     };
     Session::verdict_from_outcome(cloned, false, revision)
 }

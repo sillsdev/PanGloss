@@ -161,6 +161,8 @@ mod perf_cold_warm_probe;
 mod phonology_gate;
 #[path = "../reduplication_gate.rs"]
 mod reduplication_gate;
+#[path = "../refuse_listed_stem_guesses.rs"]
+mod refuse_listed_stem_guesses;
 #[path = "../required_root_gate.rs"]
 pub(crate) mod required_root_gate;
 #[path = "../restricted_parse_gate.rs"]
