@@ -407,7 +407,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         dispatch: Option<&DispatchShape<'_>>,
     ) -> Vec<Word> {
         if !crate::branch_census::enabled() {
-            return self.apply_one_mrule_uncounted(id, w, role, dispatch);
+            return self.apply_one_mrule_uncounted(id, w, role, dispatch, self.stats);
         }
         let parent = crate::branch_census::node(w);
         let may_compound = (w.non_heads().len() as u32 + 1) < self.cfg.max_stem_count
@@ -423,7 +423,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         }
         let work0 = self.budget.work_steps();
         let t0 = web_time::Instant::now();
-        let outs = self.apply_one_mrule_uncounted(id, w, role, dispatch);
+        let outs = self.apply_one_mrule_uncounted(id, w, role, dispatch, self.stats);
         crate::branch_census::charge_analysis(
             parent,
             (self.budget.work_steps() - work0) as u64,
@@ -435,12 +435,25 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         outs
     }
 
+    /// Replays a dead rule solely for rejection-observer events, without charging work or polluting stats.
+    pub(super) fn replay_dead_rule(
+        &self,
+        id: MRuleId,
+        w: &Word,
+        role: RuleInvocationRole,
+        dispatch: Option<&DispatchShape<'_>>,
+    ) {
+        let _free = pg_fst::work::active_budget().map(|b| b.suspend());
+        let _outs = self.apply_one_mrule_uncounted(id, w, role, dispatch, None);
+    }
+
     fn apply_one_mrule_uncounted(
         &self,
         id: MRuleId,
         w: &Word,
         role: RuleInvocationRole,
         dispatch: Option<&DispatchShape<'_>>,
+        stats: Option<&StatsCollector>,
     ) -> Vec<Word> {
         // Checked before the budget tick: a rejected-by-gate rule was never attempted.
         if !self.rule_admitted(RuleRef::MRule(id)) {
@@ -486,7 +499,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 }
             }
         }
-        let _obj_time = self.stats.map(|stats| {
+        let _obj_time = stats.map(|stats| {
             stats.time_enter(
                 crate::stats::ObjectKind::MorphRule,
                 self.stratum_id,
@@ -496,7 +509,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             )
         });
         // `morph`'s allomorph loops record attempts/work/outputs themselves now; see `crate::stats::MRuleStatsCtx`.
-        let mstats = self.stats.map(|stats| crate::stats::MRuleStatsCtx {
+        let mstats = stats.map(|stats| crate::stats::MRuleStatsCtx {
             stats,
             stratum: self.stratum_id,
             id,
@@ -740,19 +753,28 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         let dead = self.dead_rules.get().filter(|d| !d.is_empty());
         let live_pos = self.live_mrule_positions.get().map(Vec::as_slice);
         let prepare = |w: &Word, rule_index: usize, applied: Option<&[bool]>| {
-            if let (Some(_), Some(dead)) = (self.trace_mode.recorder(), dead) {
-                if !self.over_budget() {
-                    let _free = pg_fst::work::active_budget().map(|b| b.suspend_counted());
-                    let dead_dispatch = self.dispatch_shape(w);
-                    for (i, &id) in self.reversed_mrules.iter().enumerate().skip(rule_index) {
-                        if dead.is_dead(id) && applied.is_none_or(|a| !a[i]) {
-                            // Discard outputs: a syn/mpr-dead rule can still emit unreachable hypotheses in analysis.
-                            let _outs = self.apply_one_mrule(
-                                id,
-                                w,
-                                RuleInvocationRole::Ordinary,
-                                dead_dispatch.as_ref(),
-                            );
+            if let (Some(recorder), Some(dead)) = (self.trace_mode.recorder(), dead) {
+                if !self.over_budget()
+                    && self
+                        .reversed_mrules
+                        .iter()
+                        .enumerate()
+                        .skip(rule_index)
+                        .any(|(i, &id)| dead.is_dead(id) && applied.is_none_or(|a| !a[i]))
+                {
+                    if recorder.is_saturated() {
+                        recorder.note_skipped_replay();
+                    } else {
+                        let dead_dispatch = self.dispatch_shape(w);
+                        for (i, &id) in self.reversed_mrules.iter().enumerate().skip(rule_index) {
+                            if dead.is_dead(id) && applied.is_none_or(|a| !a[i]) {
+                                self.replay_dead_rule(
+                                    id,
+                                    w,
+                                    RuleInvocationRole::Ordinary,
+                                    dead_dispatch.as_ref(),
+                                );
+                            }
                         }
                     }
                 }

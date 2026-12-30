@@ -518,11 +518,13 @@ impl WorkBudget {
 
     /// `suspend` for work that really repeats a search whose cost was charged once: its reservations are counted, and the word stops as capped, exactly as at the cap, once the work spent and the work counted here together reach twice the cap. Cancel and deadline are polled as in any suspension.
     pub fn suspend_counted(&self) -> SuspendedWork {
+        // Stay uncounted when nested inside an ordinary `suspend()` guard.
+        let counted = !(self.0.step.get() == 0 && !self.0.counting.get());
         SuspendedWork {
             budget: self.clone(),
             previous: self.0.step.replace(0),
-            previous_counting: self.0.counting.replace(true),
-            counted: true,
+            previous_counting: self.0.counting.replace(counted),
+            counted,
         }
     }
 

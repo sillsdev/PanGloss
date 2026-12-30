@@ -19,7 +19,7 @@ use super::affixed_non_head::{allowed_rule_ids, rule_takes_affixed_non_head};
 use super::lanes::{cd_lanes, ctx_lanes, to_fst};
 use super::transfer::segs_of;
 use crate::bridge::{id_lane_width, push_id_lane, StrRepMatcher};
-use crate::cache::{owning_table_for_morpheme, AllomorphCache};
+use crate::cache::{owning_table_for_morpheme, owning_table_for_mrule, AllomorphCache};
 use crate::grammar_facts::{is_pure_allomorph, min_segments, restored_segments};
 
 /// Compact per-word set of dead rule IDs; empty when every rule stays live.
@@ -172,7 +172,8 @@ impl StratumReachability {
 
         for &mrid in &rule_ids {
             let def = &g.mrules[mrid.0 as usize];
-            let (seg_req, supply) = build_seg_and_supply(g, table, def, allomorphs, &mut intern);
+            let (seg_req, supply) =
+                build_seg_and_supply(g, mrid, table, def, allomorphs, &mut intern);
             if !matches!(seg_req, SegReq::Always) {
                 all_always_seg = false;
             }
@@ -555,6 +556,7 @@ fn rule_outputs_mpr(def: &MorphRuleDef, req_mpr: &MprSet) -> bool {
 
 fn build_seg_and_supply(
     g: &Grammar,
+    mrid: MRuleId,
     stratum_table: TableId,
     def: &MorphRuleDef,
     allomorphs: &[AllomorphCache],
@@ -624,7 +626,8 @@ fn build_seg_and_supply(
             (SegReq::Always, supply)
         }
         MorphRuleDef::Compounding(rule) => {
-            let pure = compound_is_head_pure(g, stratum_table, rule);
+            let table = owning_table_for_mrule(g, mrid).unwrap_or(TableId(0));
+            let pure = table == stratum_table && compound_is_pure(g, table, rule);
             let supply = if pure {
                 Supply::None
             } else {
@@ -635,25 +638,42 @@ fn build_seg_and_supply(
     }
 }
 
-fn compound_is_head_pure(g: &Grammar, table: TableId, rule: &CompoundingRuleDef) -> bool {
+fn compound_is_pure(g: &Grammar, table: TableId, rule: &CompoundingRuleDef) -> bool {
+    let check_non_head = rule_takes_affixed_non_head(rule);
     rule.subrules
         .iter()
-        .all(|sr| compound_subrule_head_pure(g, table, sr))
+        .all(|sr| compound_subrule_pure(g, table, sr, check_non_head))
 }
 
-fn compound_subrule_head_pure(g: &Grammar, table: TableId, sr: &CompoundingSubruleDef) -> bool {
+fn compound_subrule_pure(
+    g: &Grammar,
+    table: TableId,
+    sr: &CompoundingSubruleDef,
+    check_non_head: bool,
+) -> bool {
     let mut copied_heads: Vec<u16> = Vec::new();
+    let mut copied_non_heads: Vec<u16> = Vec::new();
     for action in &sr.rhs {
         match action {
             OutputAction::Copy(PartRef::Head(i)) => copied_heads.push(*i),
             OutputAction::Modify(PartRef::Head(_), _) => return false,
+            OutputAction::Copy(PartRef::NonHead(i)) if check_non_head => copied_non_heads.push(*i),
+            OutputAction::Modify(PartRef::NonHead(_), _) if check_non_head => return false,
             _ => {}
         }
     }
-    sr.head_lhs.iter().enumerate().all(|(i, part)| {
+    let heads_pure = sr.head_lhs.iter().enumerate().all(|(i, part)| {
         restored_segments(g, table, &part.nodes) == 0
             || (copied_heads.contains(&(i as u16)) && min_segments(g, table, part) > 0)
-    })
+    });
+    if !heads_pure {
+        return false;
+    }
+    !check_non_head
+        || sr.non_head_lhs.iter().enumerate().all(|(i, part)| {
+            restored_segments(g, table, &part.nodes) == 0
+                || (copied_non_heads.contains(&(i as u16)) && min_segments(g, table, part) > 0)
+        })
 }
 
 /// Collects restored segment constraints for an impure allomorph, or `None` when unbounded.

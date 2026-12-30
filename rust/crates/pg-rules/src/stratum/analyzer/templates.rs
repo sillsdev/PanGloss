@@ -276,8 +276,14 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
                 continue;
             }
             if self.slot_fully_dead(slot) {
-                if self.trace_mode.recorder().is_some() && !self.over_budget() {
-                    let _outs = self.apply_slot_batch(slot, w);
+                if let Some(recorder) = self.trace_mode.recorder() {
+                    if !self.over_budget() {
+                        if recorder.is_saturated() {
+                            recorder.note_skipped_replay();
+                        } else {
+                            self.replay_dead_slot_batch(slot, w);
+                        }
+                    }
                 }
                 let optional = slot_optional(slot);
                 self.observe_shared_slot(&trie.nodes[child], walk, w, optional);
@@ -483,6 +489,21 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
         out.insert(emit, self.trace_mode.recorder());
     }
 
+    /// Replays all admitted dead rules in `slot` for rejection-observer events without work charges or stats.
+    fn replay_dead_slot_batch(&self, slot: &SlotDef, in_word: &Word) {
+        let dead_dispatch = self.dispatch_shape(in_word);
+        for &rid in &slot.rules {
+            if self.rule_admitted(RuleRef::MRule(rid)) && self.is_rule_dead(rid) {
+                self.replay_dead_rule(
+                    rid,
+                    in_word,
+                    RuleInvocationRole::TemplateSlot,
+                    dead_dispatch.as_ref(),
+                );
+            }
+        }
+    }
+
     /// One slot's non-disjunctive `RuleBatch`: the deduped union of its alternative rules' outputs.
     pub(super) fn apply_slot_batch(&self, slot: &SlotDef, in_word: &Word) -> Vec<(Word, MRuleId)> {
         let mut seen = WordIndex::default();
@@ -493,27 +514,40 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
             .copied()
             .filter(|&id| self.rule_admitted(RuleRef::MRule(id)))
             .collect();
+        let live_count = rules.iter().filter(|&&id| !self.is_rule_dead(id)).count();
         if let Some(stats) = self.stats {
             stats.record_slot_batch(
                 self.stratum_id,
                 crate::stats::Direction::Analysis,
-                rules.len() as u64,
+                live_count as u64,
             );
         }
         let dispatch = self.dispatch_shape(in_word);
-        let dead_dispatch = (self.trace_mode.recorder().is_some()
-            && rules.iter().any(|&rid| self.is_rule_dead(rid)))
+        let dead_dispatch = (self
+            .trace_mode
+            .recorder()
+            .is_some_and(|r| !r.is_saturated())
+            && live_count < rules.len())
         .then(|| self.dispatch_shape(in_word));
+        let mut skipped_saturated = false;
         for &rid in &rules {
             if self.is_rule_dead(rid) {
-                if self.trace_mode.recorder().is_some() && !self.over_budget() {
-                    let _free = pg_fst::work::active_budget().map(|b| b.suspend_counted());
-                    let _outs = self.apply_one_mrule(
-                        rid,
-                        in_word,
-                        RuleInvocationRole::TemplateSlot,
-                        dead_dispatch.as_ref().and_then(Option::as_ref),
-                    );
+                if let Some(recorder) = self.trace_mode.recorder() {
+                    if !self.over_budget() {
+                        if recorder.is_saturated() {
+                            if !skipped_saturated {
+                                skipped_saturated = true;
+                                recorder.note_skipped_replay();
+                            }
+                        } else {
+                            self.replay_dead_rule(
+                                rid,
+                                in_word,
+                                RuleInvocationRole::TemplateSlot,
+                                dead_dispatch.as_ref().and_then(Option::as_ref),
+                            );
+                        }
+                    }
                 }
                 continue;
             }

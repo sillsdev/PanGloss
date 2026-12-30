@@ -227,6 +227,19 @@ fn an_ordinary_suspension_inside_a_counted_one_is_not_counted() {
 }
 
 #[test]
+fn a_counted_suspension_inside_an_ordinary_one_is_not_counted() {
+    let budget = WorkBudget::new(10);
+    {
+        let _plain = budget.suspend();
+        let _inner = budget.suspend_counted();
+        assert!((0..100).all(|_| budget.consume()));
+    }
+    assert_eq!(budget.counted_free(), 0);
+    let granted = (0..20).take_while(|_| budget.consume()).count();
+    assert_eq!(granted, 10);
+}
+
+#[test]
 fn a_polled_external_cancel_stops_a_budget_that_carries_a_flag() {
     use std::cell::Cell;
     use std::rc::Rc;

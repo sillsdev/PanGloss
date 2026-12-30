@@ -651,3 +651,186 @@ fn non_head_mpr_and_template_slots_respect_reachability() {
     assert_parity_and_reports(&on, &off, "0tap");
     assert_parity_and_reports(&on, &off, "-tap");
 }
+
+#[test]
+fn impure_non_head_compounding_keeps_affix_and_compound_live() {
+    let xml = r#"<HermitCrabInput><Language><Name>ImpureNonHead</Name>
+      <PartsOfSpeech>
+        <PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech>
+        <PartOfSpeech id="posHyp"><Name>Hyp</Name></PartOfSpeech>
+      </PartsOfSpeech>
+      <CharacterDefinitionTable id="t1"><Name>Main</Name>
+        <SegmentDefinitions>
+          <SegmentDefinition id="cE"><Representations><Representation>e</Representation></Representations></SegmentDefinition>
+          <SegmentDefinition id="cV"><Representations><Representation>v</Representation></Representations></SegmentDefinition>
+          <SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+          <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+          <SegmentDefinition id="cP"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+          <SegmentDefinition id="cHyp"><Representations><Representation>-</Representation></Representations></SegmentDefinition>
+        </SegmentDefinitions>
+        <BoundaryDefinitions><BoundaryDefinition id="bPlus"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions>
+      </CharacterDefinitionTable>
+      <NaturalClasses>
+        <SegmentNaturalClass id="ncAny"><Name>Any</Name><Segment segment="cE" /><Segment segment="cV" /><Segment segment="cT" /><Segment segment="cA" /><Segment segment="cP" /><Segment segment="cHyp" /></SegmentNaturalClass>
+      </NaturalClasses>
+      <Strata>
+        <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="preHyp cpdImpure">
+          <Name>Main</Name>
+          <MorphologicalRuleDefinitions>
+            <MorphologicalRule id="preHyp" requiredPartsOfSpeech="posN" outputPartOfSpeech="posHyp">
+              <Name>preHyp</Name><MorphemeId>preHypM</MorphemeId>
+              <MorphologicalSubrules><MorphologicalSubrule id="preHypSub">
+                <MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>-+</PhoneticShape></InsertSegments><CopyFromInput index="1" /></MorphologicalOutput>
+              </MorphologicalSubrule></MorphologicalSubrules>
+            </MorphologicalRule>
+            <CompoundingRule id="cpdImpure" headPartsOfSpeech="posN" nonHeadPartsOfSpeech="posHyp" deriveBeforeCompounding="true">
+              <Name>cpdImpure</Name>
+              <CompoundingSubrules><CompoundingSubrule>
+                <HeadMorphologicalInput><PhoneticSequence id="h"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+                <NonHeadMorphologicalInput>
+                  <PhoneticSequence id="n0"><Segment segment="cHyp" /></PhoneticSequence>
+                  <PhoneticSequence id="n1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence>
+                </NonHeadMorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="n1" /><CopyFromInput index="h" /></MorphologicalOutput>
+              </CompoundingSubrule></CompoundingSubrules>
+            </CompoundingRule>
+          </MorphologicalRuleDefinitions>
+          <LexicalEntries>
+            <LexicalEntry id="e1" partOfSpeech="posN"><MorphemeId>R1</MorphemeId><Allomorphs><Allomorph id="a1"><PhoneticShape>ev</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>
+            <LexicalEntry id="e2" partOfSpeech="posN"><MorphemeId>R2</MorphemeId><Allomorphs><Allomorph id="a2"><PhoneticShape>tap</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>
+          </LexicalEntries>
+        </Stratum>
+      </Strata>
+    </Language></HermitCrabInput>"#;
+    let (on, off) = build_pair(xml);
+    assert_parity_and_reports(&on, &off, "evtap");
+    let readings = on.parse_word("evtap").analyses;
+    assert!(
+        readings
+            .iter()
+            .any(|(gloss, form)| gloss == "R1+R2" && form == "evtap"),
+        "impure non-head compounding must keep preHyp and cpdImpure live: {readings:?}"
+    );
+}
+
+#[derive(Default)]
+struct SaturatedCounter {
+    events: Cell<usize>,
+    skipped: Cell<usize>,
+}
+
+impl Recorder for SaturatedCounter {
+    fn record(&self, _decision: Decision<'_>) {
+        self.events.set(self.events.get() + 1);
+    }
+
+    fn is_saturated(&self) -> bool {
+        true
+    }
+
+    fn note_skipped_replay(&self) {
+        self.skipped.set(self.skipped.get() + 1);
+    }
+}
+
+#[test]
+fn saturated_recorder_stats_isolation_and_tight_work_cap_preserve_parity() {
+    let xml = digit_and_hyphen_grammar("unordered", "", "", "", "");
+    let g = Arc::new(pg_grammar::load(&xml).unwrap());
+    let on = EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(EngineSwitches {
+            rule_reachability: true,
+            ..Default::default()
+        })
+        .build(g.clone());
+    let word = "tapler";
+    let plain = on.parse_word(word);
+
+    // Saturated recorder skips dead-rule replay and records the skip.
+    let sat = SaturatedCounter::default();
+    let sat_out = on
+        .parse_word_run(
+            word,
+            &ParseOptions::default(),
+            &ParseRun::default().observer(&sat),
+        )
+        .0;
+    let off = EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(EngineSwitches {
+            rule_reachability: false,
+            ..Default::default()
+        })
+        .build(g.clone());
+    let sat_off = SaturatedCounter::default();
+    let _ = off.parse_word_run(
+        word,
+        &ParseOptions::default(),
+        &ParseRun::default().observer(&sat_off),
+    );
+    assert_eq!(sat_out.work_steps, plain.work_steps);
+    assert!(sat.skipped.get() > 0, "expected saturated replay skip");
+    assert!(
+        sat.events.get() < sat_off.events.get(),
+        "saturated recorder must skip dead-rule events: on={} off={}",
+        sat.events.get(),
+        sat_off.events.get()
+    );
+
+    // Combined observer + stats matches stats-only identically.
+    let stats_only = on.stats_collector();
+    let stats_both = on.stats_collector();
+    let observer = NoMatchCounter::default();
+    let _ = on.parse_word_run(
+        word,
+        &ParseOptions::default(),
+        &ParseRun::default().stats(&stats_only),
+    );
+    let _ = on.parse_word_run(
+        word,
+        &ParseOptions::default(),
+        &ParseRun::default().observer(&observer).stats(&stats_both),
+    );
+    let attempts_of = |s: &pg_rules::stats::StatsCollector| -> Vec<_> {
+        s.rows()
+            .iter()
+            .map(|r| (r.kind, r.object_index, r.counters.attempts))
+            .collect()
+    };
+    assert_eq!(attempts_of(&stats_both), attempts_of(&stats_only));
+
+    // Tight work_cap right at plain.work_steps keeps observed parity (does not burn 2x cap).
+    let tight = EngineConfig::cli()
+        .with_work_cap(plain.work_steps)
+        .with_switches(EngineSwitches {
+            rule_reachability: true,
+            ..Default::default()
+        })
+        .build(g);
+    let tight_plain = tight.parse_word(word);
+    let tight_obs_rec = NoMatchCounter::default();
+    let tight_obs = tight
+        .parse_word_run(
+            word,
+            &ParseOptions::default(),
+            &ParseRun::default().observer(&tight_obs_rec),
+        )
+        .0;
+    assert_eq!(tight_obs.work_steps, tight_plain.work_steps);
+    assert_eq!(tight_obs.capped, tight_plain.capped);
+    assert_eq!(sorted(tight_obs.analyses), sorted(tight_plain.analyses));
+}
+
+#[test]
+fn partials_parse_preserves_parity_and_work_steps() {
+    let xml = digit_and_hyphen_grammar("unordered", "", "", "", "");
+    let (on, off) = build_pair(&xml);
+    let opts = ParseOptions::default().with_partials(3);
+    let a = on.parse_word_opts("tapler", &opts);
+    let b = off.parse_word_opts("tapler", &opts);
+    assert_eq!(sorted(a.analyses), sorted(b.analyses));
+    assert_eq!(a.partials, b.partials);
+    assert_eq!(a.work_steps, on.parse_word("tapler").work_steps);
+}

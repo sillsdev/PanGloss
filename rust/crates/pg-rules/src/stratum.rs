@@ -150,9 +150,9 @@ pub trait NonHeadLookup {
         false
     }
 
-    /// Whether supplied overlay roots or root guessing may introduce categories outside `Grammar::entries`.
+    /// Whether supplied overlay roots or root guessing may introduce categories outside `Grammar::entries`; defaults to `true` (fail-closed).
     fn has_external_roots(&self) -> bool {
-        false
+        true
     }
 }
 
