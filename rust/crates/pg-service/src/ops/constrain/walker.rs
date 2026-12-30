@@ -330,6 +330,15 @@ impl WalkState {
         self.applied_morphemes.push((morpheme, is_prefix));
     }
 
+    pub(super) fn record_obligatory_features(&mut self, feats: &[FeatId]) {
+        if feats.is_empty() {
+            return;
+        }
+        self.obligatory_features.extend_from_slice(feats);
+        self.obligatory_features.sort_unstable_by_key(|f| f.0);
+        self.obligatory_features.dedup();
+    }
+
     fn record_required_allomorph_fs(&mut self, grammar: &Grammar, fs_id: FsId) {
         if !grammar.fs_interner.get(fs_id).is_empty()
             && !self.required_allomorph_fs.contains(&fs_id)
@@ -633,11 +642,7 @@ pub(super) fn apply_rule_to_state(
                         next.is_last_applied_rule_final = None;
                     }
                 }
-                for &feat in &rule.obligatory_features {
-                    if !next.obligatory_features.contains(&feat) {
-                        next.obligatory_features.push(feat);
-                    }
-                }
+                next.record_obligatory_features(&rule.obligatory_features);
                 next.record_required_allomorph_fs(g, allo.required_syn_fs);
                 next.push_morpheme(rule.morpheme, is_prefix);
                 next.inc_count(mrid);
@@ -717,11 +722,7 @@ pub(super) fn apply_rule_to_state(
                 let mut next = state.clone();
                 next.syn_fs = new_syn;
                 next.mpr = g.mpr_add_output(&state.mpr, &rule.output_prod_restrictions_mpr);
-                for &feat in &rule.obligatory_features {
-                    if !next.obligatory_features.contains(&feat) {
-                        next.obligatory_features.push(feat);
-                    }
-                }
+                next.record_obligatory_features(&rule.obligatory_features);
                 next.is_last_applied_rule_final = None;
                 next.has_compounded = true;
                 next.inc_count(mrid);
@@ -745,11 +746,7 @@ pub(super) fn apply_rule_to_state(
                     next.syn_fs = new_syn.clone();
                     let after_sr = g.mpr_add_output(&state.mpr, &sr.out_mpr);
                     next.mpr = g.mpr_add_output(&after_sr, &rule.output_prod_restrictions_mpr);
-                    for &feat in &rule.obligatory_features {
-                        if !next.obligatory_features.contains(&feat) {
-                            next.obligatory_features.push(feat);
-                        }
-                    }
+                    next.record_obligatory_features(&rule.obligatory_features);
                     next.is_last_applied_rule_final = None;
                     next.has_compounded = true;
                     next.inc_count(mrid);

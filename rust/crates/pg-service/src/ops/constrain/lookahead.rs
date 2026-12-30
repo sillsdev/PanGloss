@@ -157,10 +157,15 @@ pub(super) fn prefix_can_reach_root(
     bounds: &Bounds,
     work: &mut usize,
 ) -> Result<bool, StopReason> {
-    let mut visited = 0usize;
+    let mut visited: HashSet<PrefixState> = HashSet::new();
     let mut queue: VecDeque<(PrefixState, usize)> = VecDeque::new();
     for st in roots {
-        queue.push_back((st.clone(), 0));
+        if visited.insert(st.clone()) {
+            if visited.len() > DEAD_END_LOOKAHEAD_MAX_STATES {
+                return Ok(true);
+            }
+            queue.push_back((st.clone(), 0));
+        }
     }
 
     while let Some((cur, depth)) = queue.pop_front() {
@@ -188,11 +193,12 @@ pub(super) fn prefix_can_reach_root(
                 Some(mrid),
             );
             for ns in next.next_states {
-                visited += 1;
-                if visited > DEAD_END_LOOKAHEAD_MAX_STATES {
-                    return Ok(true);
+                if visited.insert(ns.clone()) {
+                    if visited.len() > DEAD_END_LOOKAHEAD_MAX_STATES {
+                        return Ok(true);
+                    }
+                    queue.push_back((ns, depth + 1));
                 }
-                queue.push_back((ns, depth + 1));
             }
         }
     }
@@ -250,6 +256,11 @@ pub(super) fn prefixes_accept_on_states(
     }
 }
 
+pub(super) struct PendingSuffixDerivations {
+    pub(super) rules: Vec<RulePlacement>,
+    pub(super) capped: bool,
+}
+
 /// Finds first-step non-prefix derivational rules whose suffix chain enables `prefixes_rev`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn pending_suffix_derivations_for_prefixes(
@@ -261,17 +272,27 @@ pub(super) fn pending_suffix_derivations_for_prefixes(
     prune_dead_ends: bool,
     bounds: &Bounds,
     work: &mut usize,
-) -> Result<Vec<RulePlacement>, StopReason> {
+) -> Result<PendingSuffixDerivations, StopReason> {
     if !include_derivation || prefixes_rev.is_empty() {
-        return Ok(Vec::new());
+        return Ok(PendingSuffixDerivations {
+            rules: Vec::new(),
+            capped: false,
+        });
     }
     let g = idx.grammar;
     let mut enabling: HashMap<u32, RulePlacement> = HashMap::new();
     let mut visited: HashSet<WalkState> = HashSet::new();
     let mut queue: VecDeque<(WalkState, usize, MRuleId)> = VecDeque::new();
+    let mut capped = false;
 
     for init in initial {
+        if capped {
+            break;
+        }
         for st in stratum_entries(g, init) {
+            if capped {
+                break;
+            }
             if st.active_template.is_some() {
                 continue;
             }
@@ -279,6 +300,9 @@ pub(super) fn pending_suffix_derivations_for_prefixes(
                 continue;
             };
             for &mrid in &sd.mrules {
+                if capped {
+                    break;
+                }
                 if idx.rule_is_prefix(mrid) || !idx.is_derivational_or_non_template(mrid) {
                     continue;
                 }
@@ -287,12 +311,15 @@ pub(super) fn pending_suffix_derivations_for_prefixes(
                     return Err(reason);
                 }
                 for t in apply_rule_to_state(idx, &st, mrid, None, true, include_compounding) {
+                    if visited.contains(&t.next_state) {
+                        continue;
+                    }
                     if visited.len() >= PENDING_DERIV_MAX_STATES {
+                        capped = true;
                         break;
                     }
-                    if visited.insert(t.next_state.clone()) {
-                        queue.push_back((t.next_state, 1, mrid));
-                    }
+                    visited.insert(t.next_state.clone());
+                    queue.push_back((t.next_state, 1, mrid));
                 }
             }
         }
@@ -330,10 +357,13 @@ pub(super) fn pending_suffix_derivations_for_prefixes(
         } else {
             continue;
         }
-        if depth >= PENDING_DERIV_MAX_DEPTH {
+        if depth >= PENDING_DERIV_MAX_DEPTH || capped {
             continue;
         }
         for st in stratum_entries(g, &cur) {
+            if capped {
+                break;
+            }
             if st.active_template.is_some() {
                 continue;
             }
@@ -341,6 +371,9 @@ pub(super) fn pending_suffix_derivations_for_prefixes(
                 continue;
             };
             for &mrid in &sd.mrules {
+                if capped {
+                    break;
+                }
                 if idx.rule_is_prefix(mrid) || !idx.is_derivational_or_non_template(mrid) {
                     continue;
                 }
@@ -349,18 +382,21 @@ pub(super) fn pending_suffix_derivations_for_prefixes(
                     return Err(reason);
                 }
                 for t in apply_rule_to_state(idx, &st, mrid, None, true, include_compounding) {
+                    if visited.contains(&t.next_state) {
+                        continue;
+                    }
                     if visited.len() >= PENDING_DERIV_MAX_STATES {
+                        capped = true;
                         break;
                     }
-                    if visited.insert(t.next_state.clone()) {
-                        queue.push_back((t.next_state, depth + 1, first_mrid));
-                    }
+                    visited.insert(t.next_state.clone());
+                    queue.push_back((t.next_state, depth + 1, first_mrid));
                 }
             }
         }
     }
 
-    let mut out: Vec<RulePlacement> = enabling.into_values().collect();
-    out.sort_unstable_by_key(|(mrid, _)| mrid.0);
-    Ok(out)
+    let mut rules: Vec<RulePlacement> = enabling.into_values().collect();
+    rules.sort_unstable_by_key(|(mrid, _)| mrid.0);
+    Ok(PendingSuffixDerivations { rules, capped })
 }

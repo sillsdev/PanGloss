@@ -596,7 +596,7 @@ pub(crate) fn run_slot_with_cache(
         } else {
             (step.slots, step.rules)
         };
-        let compatible_stem_classes = if step.can_take_root {
+        let (compatible_stem_classes, compat_capped) = if step.can_take_root {
             let prefixes_rev: Vec<MRuleId> = rule_ids.iter().rev().copied().collect();
             let catalog = ClassCatalog::of_parsable_roots(g)
                 .map_err(|e| ErrorBody::new(ErrorCode::Internal, e))?;
@@ -609,11 +609,11 @@ pub(crate) fn run_slot_with_cache(
                 bounds,
                 &mut work,
             )? {
-                Ok(classes) => Some(classes),
+                Ok(res) => (Some(res.classes), res.capped),
                 Err(reason) => return Ok(stopped_answer(None, reason)),
             }
         } else {
-            None
+            (None, false)
         };
         return Ok(ConstrainAnswer {
             phonology_checked: false,
@@ -621,18 +621,19 @@ pub(crate) fn run_slot_with_cache(
             can_end: false,
             can_take_root: Some(step.can_take_root),
             compatible_stem_classes,
-            state_hash: Some(hash_prefix_states(&p_states)),
+            state_hash: (!compat_capped).then(|| hash_prefix_states(&p_states)),
             current_pos: None,
             stem_class: None,
             next_slots: build_slot_entries(g, &slots),
             next_morphemes: build_morpheme_entries(&idx, &rules, request.compact)?,
-            complete: true,
-            stop_reason: None,
+            complete: !compat_capped,
+            stop_reason: compat_capped.then_some(StopReason::WorkLimit),
         });
     };
 
     let mut pending_deriv_rules = Vec::new();
     let mut pending_prefixes_rev: Option<Vec<MRuleId>> = None;
+    let mut pending_capped = false;
     let (states_result, surface_post_root_only) = match request.order {
         ConstrainOrder::Firing => (
             run_sequence(
@@ -765,11 +766,13 @@ pub(crate) fn run_slot_with_cache(
                     bounds,
                     &mut work,
                 ) {
-                    Ok(rules) if !rules.is_empty() => {
-                        pending_deriv_rules = rules;
-                        pending_prefixes_rev = Some(prefixes_rev);
+                    Ok(pending) => {
+                        pending_capped = pending.capped;
+                        if !pending.rules.is_empty() {
+                            pending_deriv_rules = pending.rules;
+                            pending_prefixes_rev = Some(prefixes_rev);
+                        }
                     }
-                    Ok(_) => {}
                     Err(reason) => final_res = Err(reason),
                 }
             }
@@ -787,7 +790,9 @@ pub(crate) fn run_slot_with_cache(
                     can_end: false,
                     can_take_root: None,
                     compatible_stem_classes: None,
-                    state_hash: Some(hash_walk_states_with_pending(&initial_states, pending_pfx)),
+                    state_hash: (!pending_capped).then(|| {
+                        hash_walk_states_with_pending(&initial_states, pending_pfx, false)
+                    }),
                     current_pos: current_pos(g, &initial_states)?,
                     stem_class,
                     next_slots: Vec::new(),
@@ -796,9 +801,12 @@ pub(crate) fn run_slot_with_cache(
                         &pending_deriv_rules,
                         request.compact,
                     )?,
-                    complete: true,
-                    stop_reason: None,
+                    complete: !pending_capped,
+                    stop_reason: pending_capped.then_some(StopReason::WorkLimit),
                 });
+            }
+            if pending_capped {
+                return Ok(stopped_answer(stem_class, StopReason::WorkLimit));
             }
             return Ok(invalid_answer(stem_class));
         }
@@ -828,11 +836,16 @@ pub(crate) fn run_slot_with_cache(
         );
         (next.slots, next.rules, next.can_end)
     };
-    let state_hash = if let Some(pending_pfx) = pending_prefixes_rev.as_deref() {
+    let state_hash = if pending_capped {
+        if pending_prefixes_rev.is_some() {
+            rules.extend(pending_deriv_rules);
+        }
+        None
+    } else if let Some(pending_pfx) = pending_prefixes_rev.as_deref() {
         rules.extend(pending_deriv_rules);
-        hash_walk_states_with_pending(&states, pending_pfx)
+        Some(hash_walk_states_with_pending(&states, pending_pfx, true))
     } else {
-        hash_walk_states(&states)
+        Some(hash_walk_states(&states))
     };
     Ok(ConstrainAnswer {
         phonology_checked: false,
@@ -840,13 +853,13 @@ pub(crate) fn run_slot_with_cache(
         can_end,
         can_take_root: None,
         compatible_stem_classes: None,
-        state_hash: Some(state_hash),
+        state_hash,
         current_pos: current_pos(g, &states)?,
         stem_class,
         next_slots: build_slot_entries(g, &slots),
         next_morphemes: build_morpheme_entries(&idx, &rules, request.compact)?,
-        complete: true,
-        stop_reason: None,
+        complete: !pending_capped,
+        stop_reason: pending_capped.then_some(StopReason::WorkLimit),
     })
 }
 
@@ -970,5 +983,236 @@ mod tests {
                 serde_json::to_value(&from_fresh).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn prefix_can_reach_root_deduplicates_visited_states() {
+        let mut grammar = load_kat_grammar();
+        // Force a dead-end prefix slot: required slot at position 0 with no applicable rule.
+        grammar.templates = vec![pg_grammar::model::AffixTemplateDef {
+            source_guid: None,
+            name: Some("dead-end-prefix".into()),
+            is_final: true,
+            required_syn_fs: pg_featstruct::FsId(0),
+            slots: vec![pg_grammar::model::SlotDef {
+                source_guid: None,
+                name: Some("req-empty".into()),
+                optional: false,
+                zone: pg_grammar::model::TemplateSlotZone::Prefix,
+                rules: Vec::new(),
+            }],
+        }];
+        let cache = ConstrainGrammarCache::build(&grammar);
+        let idx = GrammarIndex::new(&grammar, &cache);
+        let bounds = Bounds::unbounded(&CancelToken::new());
+
+        let dead_state = PrefixState {
+            active_template: Some((0, 0)),
+            used_counts: Vec::new(),
+            applied_morphemes: Vec::new(),
+        };
+        let roots = vec![dead_state; lookahead::DEAD_END_LOOKAHEAD_MAX_STATES + 10];
+        let mut work = 0usize;
+        let reachable =
+            prefix_can_reach_root(&idx, &roots, false, &bounds, &mut work).expect("bounded");
+        assert!(!reachable, "duplicate dead-end states must return false");
+        assert_eq!(
+            work, 1,
+            "duplicate PrefixStates must be expanded only once, got work={work}"
+        );
+    }
+
+    #[test]
+    fn prefix_state_inc_count_canonicalizes_order() {
+        let mut a = PrefixState::initial();
+        a.inc_count(MRuleId(5));
+        a.inc_count(MRuleId(2));
+        let mut b = PrefixState::initial();
+        b.inc_count(MRuleId(2));
+        b.inc_count(MRuleId(5));
+        assert_eq!(a, b);
+        let mut set = std::collections::HashSet::new();
+        assert!(set.insert(a));
+        assert!(!set.insert(b));
+    }
+
+    #[test]
+    fn walk_state_obligatory_features_are_canonicalized_for_eq_and_hash() {
+        use pg_featstruct::{FeatId, FeatureStruct};
+        use pg_grammar::model::MprSet;
+
+        let mut a = WalkState::from_root(
+            0,
+            FeatureStruct::default(),
+            MprSet::from_bits(0),
+            None,
+            false,
+        );
+        let mut b = WalkState::from_root(
+            0,
+            FeatureStruct::default(),
+            MprSet::from_bits(0),
+            None,
+            false,
+        );
+        a.record_obligatory_features(&[FeatId(9), FeatId(3), FeatId(9)]);
+        b.record_obligatory_features(&[FeatId(3)]);
+        b.record_obligatory_features(&[FeatId(9)]);
+
+        assert_eq!(a.obligatory_features, vec![FeatId(3), FeatId(9)]);
+        assert_eq!(a, b);
+        let mut set = std::collections::HashSet::new();
+        assert!(set.insert(a));
+        assert!(!set.insert(b));
+    }
+
+    #[test]
+    fn state_hash_separates_pending_only_and_hybrid_domains() {
+        use pg_featstruct::FeatureStruct;
+        use pg_grammar::model::MprSet;
+
+        let states = vec![WalkState::from_root(
+            0,
+            FeatureStruct::default(),
+            MprSet::from_bits(0),
+            None,
+            false,
+        )];
+        let pending = vec![MRuleId(42)];
+
+        let h_walk = hash_walk_states(&states);
+        let h_pending_only = hash_walk_states_with_pending(&states, &pending, false);
+        let h_hybrid = hash_walk_states_with_pending(&states, &pending, true);
+        let h_prefix = hash_prefix_states(&[PrefixState::initial()]);
+
+        for h in [&h_walk, &h_pending_only, &h_hybrid, &h_prefix] {
+            assert_eq!(h.len(), 16);
+            assert!(h
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        }
+        assert_ne!(
+            h_pending_only, h_hybrid,
+            "Ok(None) pending-only and Ok(Some(...)) hybrid hashes must use distinct domain tags"
+        );
+        assert_ne!(h_walk, h_pending_only);
+        assert_ne!(h_walk, h_hybrid);
+        assert_ne!(h_walk, h_prefix);
+    }
+
+    #[test]
+    fn pending_suffix_derivations_reports_cap_instead_of_silent_truncation() {
+        use pg_grammar::model::{
+            AffixAllomorphDef, AffixProcessRuleDef, AllomorphId, MorphRuleDef, MorphemeId, MprSet,
+            ReduplicationHint, VarTable,
+        };
+
+        let mut grammar = load_kat_grammar();
+        let empty_fs = pg_featstruct::FsId(0);
+        let base_morpheme = grammar.morphemes[0].clone();
+        let make_allo = |id: u32, key: String| AffixAllomorphDef {
+            id: AllomorphId(id),
+            xml_key: key,
+            environments: Vec::new(),
+            env_guids: Vec::new(),
+            co_occurrence: Vec::new(),
+            required_syn_fs: empty_fs,
+            vars: VarTable::default(),
+            required_mpr: MprSet::from_bits(0),
+            excluded_mpr: MprSet::from_bits(0),
+            out_mpr: MprSet::from_bits(0),
+            redup_hint: ReduplicationHint::Suffix,
+            lhs: Vec::new(),
+            rhs: Vec::new(),
+            properties: Vec::new(),
+        };
+        let make_rule = |morpheme: MorphemeId, allo_id: u32, key: String| AffixProcessRuleDef {
+            morpheme,
+            name: Some(key.clone()),
+            blockable: false,
+            partial_reason: None,
+            max_apps: 1,
+            required_syn_fs: empty_fs,
+            out_syn_fs: empty_fs,
+            obligatory_features: Vec::new(),
+            required_stem_name: None,
+            allomorphs: vec![make_allo(allo_id, key)],
+            is_template_rule: false,
+            is_clitic_rule: Some(false),
+        };
+
+        let mut new_mrules = Vec::new();
+        let prefix_mrid = MRuleId(0);
+        let prefix_morpheme = MorphemeId(grammar.morphemes.len() as u32);
+        let mut p_info = base_morpheme.clone();
+        p_info.source_msa_class = Some(FwClass::MoInflAffMsa);
+        p_info.source_msa_guid = Some("prefix-msa".into());
+        grammar.morphemes.push(p_info);
+        let mut prefix_def = make_rule(prefix_morpheme, 0, "pfx".into());
+        prefix_def.allomorphs[0].redup_hint = ReduplicationHint::Prefix;
+        new_mrules.push(MorphRuleDef::AffixProcess(prefix_def));
+
+        let mut stratum_mrules = Vec::new();
+        for i in 0..(lookahead::PENDING_DERIV_MAX_STATES + 6) {
+            let m_id = MorphemeId(grammar.morphemes.len() as u32);
+            let mut m_info = base_morpheme.clone();
+            m_info.source_msa_class = Some(FwClass::MoDerivAffMsa);
+            m_info.source_msa_guid = Some(format!("deriv-msa-{i}"));
+            grammar.morphemes.push(m_info);
+
+            let mrid = MRuleId(new_mrules.len() as u32);
+            new_mrules.push(MorphRuleDef::AffixProcess(make_rule(
+                m_id,
+                (i + 1) as u32,
+                format!("deriv-{i}"),
+            )));
+            stratum_mrules.push(mrid);
+        }
+
+        grammar.mrules = new_mrules;
+        // Put the prefix rule in a Prefix slot so `ConstrainGrammarCache::build` marks it as a prefix.
+        grammar.templates = vec![pg_grammar::model::AffixTemplateDef {
+            source_guid: None,
+            name: Some("pfx-tmpl".into()),
+            is_final: true,
+            required_syn_fs: empty_fs,
+            slots: vec![pg_grammar::model::SlotDef {
+                source_guid: None,
+                name: Some("pfx-slot".into()),
+                optional: false,
+                zone: pg_grammar::model::TemplateSlotZone::Prefix,
+                rules: vec![prefix_mrid],
+            }],
+        }];
+        grammar.strata[0].templates.clear();
+        grammar.strata[0].mrules = stratum_mrules;
+
+        let cache = ConstrainGrammarCache::build(&grammar);
+        let idx = GrammarIndex::new(&grammar, &cache);
+        assert!(idx.rule_is_prefix(prefix_mrid));
+        let init = vec![WalkState::from_root(
+            0,
+            pg_featstruct::FeatureStruct::default(),
+            MprSet::from_bits(0),
+            None,
+            false,
+        )];
+        let bounds = Bounds::unbounded(&CancelToken::new());
+        let mut work = 0usize;
+        let res = pending_suffix_derivations_for_prefixes(
+            &idx,
+            &init,
+            &[prefix_mrid],
+            true,
+            false,
+            false,
+            &bounds,
+            &mut work,
+        )
+        .expect("bounded");
+        assert!(
+            res.capped,
+            "exceeding PENDING_DERIV_MAX_STATES must set capped = true"
+        );
     }
 }

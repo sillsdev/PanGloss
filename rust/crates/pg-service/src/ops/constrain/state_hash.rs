@@ -170,12 +170,14 @@ pub(super) fn hash_walk_states(states: &[WalkState]) -> String {
 pub(super) fn hash_walk_states_with_pending(
     states: &[WalkState],
     pending_prefixes_rev: &[MRuleId],
+    has_direct_acceptance: bool,
 ) -> String {
     let mut encoded: Vec<Vec<u8>> = states.iter().map(encode_walk_state).collect();
     encoded.sort_unstable();
     encoded.dedup();
     let mut hasher = Fnv64::new();
-    hasher.write_bytes(b"D");
+    let tag = if has_direct_acceptance { b"H" } else { b"D" };
+    hasher.write_bytes(tag);
     hasher.write_bytes(&(encoded.len() as u64).to_le_bytes());
     for item in encoded {
         hasher.write_bytes(&(item.len() as u64).to_le_bytes());
