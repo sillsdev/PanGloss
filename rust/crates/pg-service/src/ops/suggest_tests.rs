@@ -512,8 +512,8 @@ mod screen {
         )
         .unwrap();
         let _ = session.screen(&Interrupt::never());
-        // `mof` (longswapchar), `omf` (movechar), and `fomom` (doubletwochars) are all d=2 from `fom`.
-        for typo in ["mof", "omf", "fomom"] {
+        // `mof` (longswapchar), `omf` (movechar), and `fofom` (doubletwochars) are all d=2 from `fom` with no edit-1 hit.
+        for typo in ["mof", "omf", "fofom"] {
             let answer = ask(&session, json!({"word": typo, "maxEdits": 2}));
             assert_eq!(answer["screen"], json!(ScreenState::Refused), "{answer}");
             assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
