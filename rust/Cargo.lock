@@ -1064,9 +1064,11 @@ version = "0.61.0"
 dependencies = [
  "hashbrown 0.15.5",
  "pg-featstruct",
+ "pg-grammar-model",
  "pg-shape",
  "pg-snapshot",
  "pg-test-features",
+ "schemars",
  "serde",
  "thiserror",
  "unicode-normalization",
@@ -1271,6 +1273,7 @@ dependencies = [
 name = "pg-stats"
 version = "0.61.0"
 dependencies = [
+ "pg-grammar-model",
  "pg-rules",
  "pg-test-features",
  "rusqlite",

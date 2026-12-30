@@ -6,28 +6,6 @@ use pg_grammar_model::sem_op::{
 };
 use serde::Serialize;
 
-#[cfg(feature = "schema")]
-fn sem_enum_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    schemars::json_schema!({
-        "type": "string"
-    })
-}
-
-#[cfg(feature = "schema")]
-fn sem_opt_enum_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    schemars::json_schema!({
-        "type": ["string", "null"]
-    })
-}
-
-#[cfg(feature = "schema")]
-fn sem_vec_enum_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    schemars::json_schema!({
-        "type": "array",
-        "items": { "type": "string" }
-    })
-}
-
 /// Gloss-independent lexical identity of a head morpheme or matched complex form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -53,16 +31,12 @@ pub struct LexHead {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PersonSpec {
-    #[cfg_attr(feature = "schema", schemars(schema_with = "sem_opt_enum_schema"))]
     pub person: Option<SemPerson>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(schema_with = "sem_opt_enum_schema"))]
     pub number: Option<SemNumber>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(schema_with = "sem_opt_enum_schema"))]
     pub gender: Option<SemGender>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(schema_with = "sem_opt_enum_schema"))]
     pub clusivity: Option<SemClusivity>,
 }
 
@@ -225,10 +199,8 @@ pub enum CoreMood {
 #[serde(rename_all = "camelCase")]
 pub struct TamPol {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "schema", schemars(schema_with = "sem_vec_enum_schema"))]
     pub aspects: Vec<SemAspect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(schema_with = "sem_opt_enum_schema"))]
     pub tense: Option<SemTense>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mood: Option<CoreMood>,
@@ -249,10 +221,8 @@ pub struct ClauseNode {
     pub tam: TamPol,
     /// Number attached without a role letter (merged into `actor` when present, else imperative/loose).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(schema_with = "sem_opt_enum_schema"))]
     pub loose_number: Option<SemNumber>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(schema_with = "sem_opt_enum_schema"))]
     pub loose_clusivity: Option<SemClusivity>,
 }
 
@@ -278,23 +248,19 @@ pub enum NomHead {
 pub struct NominalNode {
     pub head: Box<NomHead>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(schema_with = "sem_opt_enum_schema"))]
     pub definiteness: Option<SemDefiniteness>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(schema_with = "sem_opt_enum_schema"))]
     pub number: Option<SemNumber>,
     /// Possessor (`ArgSlot` allows future whole-sentence NP possessors like "the king's house").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<ArgSlot>,
     /// Stacked cases in inner-to-outer order (e.g. `[Locative, Ablative]`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "schema", schemars(schema_with = "sem_vec_enum_schema"))]
     pub cases: Vec<SemCase>,
     /// Bare possessive marker without an overt possessor person.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub possessive_mark: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(schema_with = "sem_opt_enum_schema"))]
     pub loose_clusivity: Option<SemClusivity>,
 }
 
@@ -319,7 +285,6 @@ pub enum ModHead {
 pub struct ModifierNode {
     pub head: Box<ModHead>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(schema_with = "sem_opt_enum_schema"))]
     pub degree: Option<SemDegree>,
     /// True when the modifier functions adverbially (`V->Adv`, `Adj->Adv`, converbs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -395,7 +360,6 @@ pub enum WrapOp {
         op: EvidOp,
     },
     ClauseLink {
-        #[cfg_attr(feature = "schema", schemars(schema_with = "sem_enum_schema"))]
         link: SemClauseLink,
     },
     Connegative,

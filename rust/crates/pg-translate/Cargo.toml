@@ -11,7 +11,7 @@ doctest = false
 
 [features]
 # The JSON Schema of a reading, for the service contract.
-schema = ["dep:schemars"]
+schema = ["dep:schemars", "pg-grammar-model/schema"]
 
 [dependencies]
 pg-grammar-model.workspace = true

@@ -229,3 +229,40 @@ fn document_stats_limits_are_tunable_and_parity_matches_pg_service() {
     .unwrap();
     assert_eq!(ok, native_ok);
 }
+
+#[test]
+fn single_grammar_and_session_builders_return_structured_errors() {
+    let bad_xml = PanGlossGrammar::open_with_policy("<broken", pg_parse::EngineConfig::browser())
+        .err()
+        .expect("invalid XML must fail");
+    assert_eq!(bad_xml.code, "grammar_load_failed");
+    assert!(bad_xml.message.starts_with("load grammar: "));
+
+    let builder_bad_xml = crate::session::PanGlossSessionBuilder::new()
+        .grammar_xml("<broken", None)
+        .unwrap()
+        .open()
+        .err()
+        .expect("invalid XML in session builder must fail");
+    assert_eq!(builder_bad_xml.code, "grammar_load_failed");
+    assert!(builder_bad_xml.message.starts_with("load grammar: "));
+
+    assert_eq!(word_mem_cap_bytes(0).unwrap(), None);
+    assert_eq!(word_mem_cap_bytes(16).unwrap(), Some(16 * 1024 * 1024));
+    assert_eq!(
+        word_mem_cap_bytes_with_max(4095, u32::MAX as usize).unwrap(),
+        Some(4095 * 1024 * 1024)
+    );
+    let cap_err = word_mem_cap_bytes_with_max(4096, u32::MAX as usize)
+        .expect_err("4096 MiB must overflow a 32-bit address space");
+    assert_eq!(cap_err.code, "bad_request");
+    assert!(cap_err
+        .message
+        .contains("word memory cap exceeds address space"));
+    let max_err = word_mem_cap_bytes_with_max(u32::MAX, u32::MAX as usize)
+        .expect_err("u32::MAX MiB must overflow a 32-bit address space");
+    assert_eq!(max_err.code, "bad_request");
+    assert!(max_err
+        .message
+        .contains("word memory cap exceeds address space"));
+}

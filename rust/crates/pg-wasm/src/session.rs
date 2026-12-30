@@ -21,7 +21,7 @@ use pg_service::{
 };
 use wasm_bindgen::prelude::*;
 
-use crate::{refusal_error_in, structured_js};
+use crate::{refusal_error_in, structured_error, structured_js, word_mem_cap_bytes};
 
 /// The most grammars (packs and XML documents together) one session holds.
 pub const MAX_SESSION_GRAMMARS: usize = 8;
@@ -70,14 +70,6 @@ pub struct PanGlossSessionBuilder {
     input_bytes: usize,
 }
 
-fn error(code: &str, message: impl Into<String>) -> StructuredError {
-    StructuredError {
-        code: code.into(),
-        message: message.into(),
-        details: serde_json::Value::Null,
-    }
-}
-
 fn limit_error(what: &str, bytes: usize, limit: usize) -> StructuredError {
     StructuredError {
         code: "session_limit_exceeded".into(),
@@ -92,7 +84,7 @@ fn payload_error(err: pg_service::PackPayloadError) -> StructuredError {
         pg_service::PackPayloadError::IncompatibleRuntimeFeatures { required, provided } => {
             crate::pack::incompatible_features_error(&required, &provided)
         }
-        other => error("pack_payload_invalid", other.to_string()),
+        other => structured_error("pack_payload_invalid", other.to_string()),
     }
 }
 
@@ -118,12 +110,14 @@ impl PanGlossSessionBuilder {
         Ok(())
     }
 
-    fn engine_config(&self) -> EngineConfig {
+    fn engine_config(&self) -> Result<EngineConfig, StructuredError> {
         match self.limits {
-            Limits::Browser => EngineConfig::browser(),
-            Limits::Without => EngineConfig::without_limits(),
-            Limits::WordMemMib(mib) => EngineConfig::browser()
-                .with_word_mem_cap((mib != 0).then(|| mib as usize * 1024 * 1024)),
+            Limits::Browser => Ok(EngineConfig::browser()),
+            Limits::Without => Ok(EngineConfig::without_limits()),
+            Limits::WordMemMib(mib) => {
+                let cap = word_mem_cap_bytes(mib)?;
+                Ok(EngineConfig::browser().with_word_mem_cap(cap))
+            }
         }
     }
 
@@ -138,7 +132,7 @@ impl PanGlossSessionBuilder {
         let started = web_time::Instant::now();
         let limits = pg_pack::PackLimits::untrusted_wasm();
         let read = pg_pack::read_pack_with_limits(bytes, limits)
-            .map_err(|e| error("pack_container_invalid", e.to_string()))?;
+            .map_err(|e| structured_error("pack_container_invalid", e.to_string()))?;
         let bundle = pg_service::decode_pack_bundle(&read, &limits).map_err(payload_error)?;
         self.pending.push(Pending::Pack {
             bundle: Box::new(bundle),
@@ -227,19 +221,20 @@ impl PanGlossSessionBuilder {
         let documents = self.sources_json.len() + policy_bytes;
         self.charge("build: sources and text policy", documents)?;
         if self.pending.is_empty() {
-            return Err(error(
+            return Err(structured_error(
                 "bad_request",
                 "build: at least one grammar is required (addPack or addGrammarXml)",
             ));
         }
-        let config = self.engine_config();
+        let config = self.engine_config()?;
         let mut inputs = Vec::with_capacity(self.pending.len());
         let mut bundles = Vec::new();
         for (slot, pending) in self.pending.into_iter().enumerate() {
             match pending {
                 Pending::Xml { xml, language } => inputs.push(
-                    GrammarInput::from_hc_xml(&xml, config, language)
-                        .map_err(|e| error("grammar_load_failed", format!("load grammar: {e}")))?,
+                    GrammarInput::from_hc_xml(&xml, config, language).map_err(|e| {
+                        structured_error("grammar_load_failed", format!("load grammar: {e}"))
+                    })?,
                 ),
                 Pending::Pack {
                     bundle,
@@ -274,7 +269,7 @@ impl PanGlossSessionBuilder {
         for (slot, bundle) in &bundles {
             session =
                 pg_service::attach_pack_bundle_to_session(session, *slot, bundle).map_err(|e| {
-                    error(
+                    structured_error(
                         "pack_payload_invalid",
                         format!("cannot apply pack extras: {e}"),
                     )
@@ -290,11 +285,11 @@ impl PanGlossSessionBuilder {
         }
         session
             .check_loadable()
-            .map_err(|message| error("grammar_load_failed", message))?;
+            .map_err(|message| structured_error("grammar_load_failed", message))?;
         // No threads here: the first `suggest` would build each screen inside the call, out of reach of a cancel.
         session.build_screens();
         session.lexicon().map_err(|e| {
-            error(
+            structured_error(
                 &e.code,
                 format!("initialize supplied lexicon: {}", e.message),
             )

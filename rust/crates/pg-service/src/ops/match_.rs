@@ -105,6 +105,7 @@ impl ServiceOp for MatchRequest {
 pub fn describe() -> Value {
     json!({
         "version": VERSION,
+        "readOnly": true,
         "constructs": {"supported": SUPPORTED_CONSTRUCTS, "gated": GATED_CONSTRUCTS},
         "errors": MatchRequest::ERROR_CODES,
         "statuses": STATUSES,

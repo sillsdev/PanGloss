@@ -56,15 +56,7 @@ impl PanGlossGrammar {
     /// Construct with a counted per-word memory ceiling in MiB; zero is unbounded.
     #[wasm_bindgen(js_name = withWordMemCapMib)]
     pub fn with_word_mem_cap(xml: &str, mib: u32) -> Result<PanGlossGrammar, JsValue> {
-        let word_mem_cap = if mib == 0 {
-            None
-        } else {
-            Some(
-                (mib as usize)
-                    .checked_mul(1024 * 1024)
-                    .ok_or_else(|| JsValue::from_str("word memory cap exceeds address space"))?,
-            )
-        };
+        let word_mem_cap = word_mem_cap_bytes(mib).map_err(structured_js)?;
         let policy = EngineConfig::browser().with_word_mem_cap(word_mem_cap);
         Self::with_policy(xml, policy)
     }
@@ -83,15 +75,7 @@ impl PanGlossGrammar {
     }
 
     fn with_policy(xml: &str, config: EngineConfig) -> Result<PanGlossGrammar, JsValue> {
-        let session = Session::open_hc_xml(xml, config)
-            .map_err(|e| JsValue::from_str(&format!("load grammar: {e}")))?;
-        session
-            .lexicon()
-            .map_err(|e| js_err("initialize supplied lexicon", &e))?;
-        Ok(PanGlossGrammar {
-            session,
-            marks: SpellingMarks::default(),
-        })
+        Self::open_with_policy(xml, config).map_err(structured_js)
     }
 
     /// The loaded grammar's identity, `pg1:<semantic>:<writing systems>:<engine build>`: the same text `ready.grammarId` carries on `pangloss serve` and the C ABI. Key caches on it.
@@ -143,6 +127,34 @@ impl PanGlossGrammar {
 }
 
 impl PanGlossGrammar {
+    /// Opens a single-grammar session below the bindgen shim so native tests assert structured errors.
+    pub fn open_with_policy(
+        xml: &str,
+        config: EngineConfig,
+    ) -> Result<PanGlossGrammar, pg_lexicon::StructuredError> {
+        let session = Session::open_hc_xml(xml, config)
+            .map_err(|e| structured_error("grammar_load_failed", format!("load grammar: {e}")))?;
+        session.lexicon().map_err(|e| {
+            structured_error(
+                &e.code,
+                format!("initialize supplied lexicon: {}", e.message),
+            )
+        })?;
+        Ok(PanGlossGrammar {
+            session,
+            marks: SpellingMarks::default(),
+        })
+    }
+
+    /// Opens a single-grammar session with a checked MiB cap, returning structured errors on failure.
+    pub fn open_with_word_mem_cap(
+        xml: &str,
+        mib: u32,
+    ) -> Result<PanGlossGrammar, pg_lexicon::StructuredError> {
+        let cap = word_mem_cap_bytes(mib)?;
+        Self::open_with_policy(xml, EngineConfig::browser().with_word_mem_cap(cap))
+    }
+
     /// `with_sources` below the bindgen shim, so native tests reach its refusals; `refusal_error` shapes them for JS.
     pub fn held_sources_error(refused: pg_service::ErrorBody) -> pg_lexicon::StructuredError {
         refusal_error(refused)
@@ -160,6 +172,41 @@ impl PanGlossGrammar {
     pub fn session(&self) -> &Session {
         &self.session
     }
+}
+
+pub(crate) fn structured_error(
+    code: &str,
+    message: impl Into<String>,
+) -> pg_lexicon::StructuredError {
+    pg_lexicon::StructuredError {
+        code: code.into(),
+        message: message.into(),
+        details: serde_json::Value::Null,
+    }
+}
+
+pub(crate) fn word_mem_cap_bytes(mib: u32) -> Result<Option<usize>, pg_lexicon::StructuredError> {
+    word_mem_cap_bytes_with_max(mib, usize::MAX)
+}
+
+pub(crate) fn word_mem_cap_bytes_with_max(
+    mib: u32,
+    max_bytes: usize,
+) -> Result<Option<usize>, pg_lexicon::StructuredError> {
+    if mib == 0 {
+        return Ok(None);
+    }
+    let bytes = usize::try_from(mib)
+        .ok()
+        .and_then(|value| value.checked_mul(1024 * 1024))
+        .filter(|&value| value <= max_bytes)
+        .ok_or_else(|| {
+            structured_error(
+                "bad_request",
+                "withWordMemCapMib: word memory cap exceeds address space",
+            )
+        })?;
+    Ok(Some(bytes))
 }
 
 fn to_js<T: Serialize + ?Sized>(value: &T) -> Result<JsValue, JsValue> {
@@ -279,20 +326,14 @@ impl PgPack {
 /// Maps `pack::PackLoadError` to this crate's usual `StructuredError` JSON shape, so JS callers get one consistent `{code, message, details}` diagnostic regardless of which layer refused the pack.
 fn pack_load_err_to_js(err: pack::PackLoadError) -> JsValue {
     let structured = match err {
-        pack::PackLoadError::Container(inner) => pg_lexicon::StructuredError {
-            code: "pack_container_invalid".into(),
-            message: inner.to_string(),
-            details: serde_json::Value::Null,
-        },
+        pack::PackLoadError::Container(inner) => {
+            structured_error("pack_container_invalid", inner.to_string())
+        }
         pack::PackLoadError::IncompatibleRuntimeFeatures { required, provided } => {
             pack::incompatible_features_error(&required, &provided)
         }
     };
     structured_js(structured)
-}
-
-fn js_err(action: &str, e: &dyn std::fmt::Debug) -> JsValue {
-    JsValue::from_str(&format!("{action}: {e:?}"))
 }
 
 #[cfg(test)]

@@ -31,6 +31,9 @@ impl ServiceOp for ClassificationMatrixRequest {
 
     fn describe() -> Option<Value> {
         Some(json!({
+            "version": 1,
+            "readOnly": true,
+            "serveOnly": true,
             "request": ["stem", "known", "budgets", "language", "grammarId"],
             "requestFields": {
                 "stem": "the unknown stem",
@@ -39,6 +42,7 @@ impl ServiceOp for ClassificationMatrixRequest {
             },
             "resultFields": ["matrix"],
             "refusals": ["invalid_shape", "invalid_classification_budget"],
+            "errors": Self::ERROR_CODES,
             "errorCodes": Self::ERROR_CODES,
         }))
     }
@@ -96,6 +100,9 @@ impl ServiceOp for ClassificationGuideRequest {
 
     fn describe() -> Option<Value> {
         Some(json!({
+            "version": 1,
+            "readOnly": true,
+            "serveOnly": true,
             "request": ["matrix", "answers", "language", "grammarId"],
             "requestFields": {
                 "matrix": "the matrix member of a classificationMatrix answer, unchanged",
@@ -103,6 +110,7 @@ impl ServiceOp for ClassificationGuideRequest {
             },
             "resultFields": ["remaining", "next", "useful", "exhaustive", "complete", "stopReason"],
             "refusals": ["unknown_form", "invalid_classification_matrix"],
+            "errors": Self::ERROR_CODES,
             "errorCodes": Self::ERROR_CODES,
         }))
     }
