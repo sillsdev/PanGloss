@@ -1273,6 +1273,7 @@ dependencies = [
 name = "pg-stats"
 version = "0.61.0"
 dependencies = [
+ "pg-grammar-model",
  "pg-rules",
  "pg-test-features",
  "rusqlite",
