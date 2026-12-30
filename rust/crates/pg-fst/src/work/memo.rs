@@ -218,6 +218,33 @@ impl<K, V> OptionalGenCache<K, V> {
         false
     }
 
+    // Keep budget accounting exact if shrink_to_fit leaves the table larger than charged_table.
+    fn reconcile_shrunk_table(
+        &mut self,
+        charged_table: usize,
+        entry_bytes: usize,
+        shrunk_table: usize,
+    ) {
+        let credit = charged_table.saturating_add(entry_bytes);
+        if shrunk_table <= credit {
+            if let Some(memory) = &self.memory {
+                let refund = credit - shrunk_table;
+                if refund > 0 {
+                    memory.release_optional(refund);
+                }
+            }
+            self.current_table_bytes = shrunk_table;
+        } else if self
+            .memory
+            .as_ref()
+            .is_none_or(|m| m.try_charge_optional(shrunk_table - credit))
+        {
+            self.current_table_bytes = shrunk_table;
+        } else {
+            self.current_table_bytes = credit;
+        }
+    }
+
     fn try_charge_evicting_prev(&mut self, bytes: usize) -> bool {
         let Some(memory) = &self.memory else {
             return true;
@@ -307,8 +334,15 @@ impl<K: Eq + Hash, V> OptionalGenCache<K, V> {
         };
         let mut table_delta = projected_table.saturating_sub(self.current_table_bytes);
         let mut needed = entry_bytes.saturating_add(table_delta);
+        let mut rolled_fresh: Option<GenMap<K, V>> = None;
         if self.current_bytes().saturating_add(needed) > self.gen_cap {
-            let fresh_table = table_bytes(grown_buckets(0), slot);
+            if entry_bytes >= self.gen_cap {
+                return self.refuse();
+            }
+            // Reserve the fresh table before rolling over so feasibility uses its actual capacity.
+            let mut fresh = GenMap::with_hasher(FxBuildHasher);
+            fresh.reserve(1);
+            let fresh_table = table_bytes(buckets_of(fresh.capacity()), slot);
             let fresh_needed = entry_bytes.saturating_add(fresh_table);
             if fresh_needed > self.gen_cap {
                 return self.refuse();
@@ -322,11 +356,15 @@ impl<K: Eq + Hash, V> OptionalGenCache<K, V> {
                 return self.refuse();
             }
             self.rollover();
+            rolled_fresh = Some(fresh);
             table_delta = fresh_table;
             needed = fresh_needed;
         }
         if !self.try_charge_evicting_prev(needed) {
             return self.refuse();
+        }
+        if let Some(fresh) = rolled_fresh {
+            self.current = fresh;
         }
         let charged_table = self.current_table_bytes + table_delta;
         // Reserve before inserting so any unexpected growth can be checked or undone without under-accounting.
@@ -354,13 +392,7 @@ impl<K: Eq + Hash, V> OptionalGenCache<K, V> {
             if !charged_extra {
                 self.current.shrink_to_fit();
                 let shrunk_table = table_bytes(buckets_of(self.current.capacity()), slot);
-                if let Some(memory) = &self.memory {
-                    if shrunk_table < charged_table {
-                        memory.release_optional(charged_table - shrunk_table);
-                    }
-                    memory.release_optional(entry_bytes);
-                }
-                self.current_table_bytes = shrunk_table;
+                self.reconcile_shrunk_table(charged_table, entry_bytes, shrunk_table);
                 return self.refuse();
             }
             self.current_table_bytes = actual_table;
