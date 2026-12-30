@@ -25,7 +25,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `pack` | build a `.pgpack` container v2 language pack from a grammar or FieldWorks project (#138) | 0.48.0 (container v2) | `pangloss.pack` 1 (`--json`); output `--out <path>` | V (planned) | experimental |
 | `export-spelling-marks` | FieldWorks project to a `pangloss-spelling-marks/v1` document of its correct and incorrect wordforms | 0.40.0 | `pangloss-spelling-marks` 1 ([spelling-marks.md](spelling-marks.md)) | V (via serve) | experimental |
 | `import-fieldworks-words` | FieldWorks added-word `.dic` to the accepted words of a `pangloss-word-lists/v2` document | 0.43.1 | `pangloss-word-lists` 2 ([word-lists.md](word-lists.md)) | V (planned) | experimental |
-| `export-fwmd` | FieldWorks `.fwdata`/`.fwbackup` interlinear texts to deterministic `.fw.md` `{.gloss}` documents | unreleased | `pangloss.export-fwmd` 1 ([export-fwmd.md](export-fwmd.md)) | D, L | experimental |
+| `export-fwmd` | FieldWorks `.fwdata`/`.fwbackup` interlinear texts, Grammar Guide sections, open issues, and link lists to deterministic `.fw.md` documents | unreleased | `pangloss.export-fwmd` 1 ([export-fwmd.md](export-fwmd.md)) | D, L | experimental |
 | `export-hc-xml` | snapshot to the HC XML the C# loader reads; refuses what XML cannot say | 0.35.7 | `pangloss.export-hc-xml` 1 ([export-hc-xml.md](export-hc-xml.md)) | D, L | experimental |
 | `facts` | snapshot to facts.sqlite | 0.7.0 | `pangloss.facts-result` 1; facts.sqlite 10, context 1, `pangloss.batch-stats-manifest` 3 | M | stable |
 | `grammar-health` | health report JSON | 0.3.0 | `pangloss.grammar-health` 6; output `--out <path>` | M (CLI) | stable |

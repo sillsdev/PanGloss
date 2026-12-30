@@ -1,4 +1,4 @@
-//! `pangloss export-fwmd <project.fwdata|.fwbackup> [--kind texts] [--text <guid>]... [--parse-missing] [--out <dir|file>] [--json]`.
+//! `pangloss export-fwmd <project.fwdata|.fwbackup> [--kind texts|guide|issues|links|project] [--text <guid>]... [--parse-missing] [--out <dir|file>] [--json]`.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -53,9 +53,12 @@ struct Args {
 fn parse_args(args: &[String]) -> Result<Args, String> {
     let parsed = crate::cli_args::parse("export-fwmd", args)?;
     let kind = parsed.value("--kind").unwrap_or("texts").to_string();
-    if kind != "texts" {
+    if !matches!(
+        kind.as_str(),
+        "texts" | "guide" | "issues" | "links" | "project"
+    ) {
         return Err(crate::cli_args::usage(format!(
-            "unsupported --kind {kind:?}; supported kinds: texts"
+            "unsupported --kind {kind:?}; supported kinds: texts, guide, issues, links, project"
         )));
     }
     let text_guids: Vec<String> = parsed
@@ -64,6 +67,17 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         .filter(|g| g.name == "--text")
         .map(|g| g.arg().to_string())
         .collect();
+    if kind != "texts" && !text_guids.is_empty() {
+        return Err(crate::cli_args::usage(format!(
+            "--text applies only to --kind texts, not --kind {kind}"
+        )));
+    }
+    let parse_missing = parsed.has("--parse-missing");
+    if kind != "texts" && parse_missing {
+        return Err(crate::cli_args::usage(format!(
+            "--parse-missing applies only to --kind texts, not --kind {kind}"
+        )));
+    }
     for guid in &text_guids {
         if !pg_fwmd::is_safe_guid(guid.trim()) {
             return Err(crate::cli_args::usage(format!(
@@ -75,18 +89,18 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         project: PathBuf::from(&parsed.positionals()[0]),
         kind,
         text_guids,
-        parse_missing: parsed.has("--parse-missing"),
+        parse_missing,
         out: parsed.value("--out").map(PathBuf::from),
         json: parsed.has("--json"),
     })
 }
 
-fn fail(json: bool, code: &str, message: &str) -> ExitCode {
+pub(crate) fn fail(json: bool, code: &str, message: &str) -> ExitCode {
     let error = crate::cli_error::CliError::from_text(&crate::cli_error::typed(code, message));
     crate::cli_error::report("export-fwmd", json, &error)
 }
 
-fn looks_like_file_path(out: &Path) -> bool {
+pub(crate) fn looks_like_file_path(out: &Path) -> bool {
     if out.is_dir() {
         return false;
     }
@@ -113,6 +127,15 @@ pub(crate) fn run_export_fwmd(args: &[String]) -> ExitCode {
                 "{}: export-fwmd requires a FieldWorks .fwdata or .fwbackup project",
                 parsed.project.display()
             ),
+        );
+    }
+
+    if parsed.kind != "texts" {
+        return crate::export_fwmd_project::run(
+            &parsed.project,
+            &parsed.kind,
+            parsed.out.as_deref(),
+            parsed.json,
         );
     }
 

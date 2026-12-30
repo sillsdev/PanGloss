@@ -184,7 +184,10 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("import", "--out") => with_schema(by_name(flag)?, f::SNAPSHOT),
         ("import", "--digest") => at(by_name(flag)?, Level::Experimental),
         ("phonology-examples", "--out") => with_schema(by_name(flag)?, f::PHONOLOGY_EXAMPLES),
-        ("export-fwmd", "--kind") => with_default(choice(&["texts"]), "texts"),
+        ("export-fwmd", "--kind") => with_default(
+            choice(&["texts", "guide", "issues", "links", "project"]),
+            "texts",
+        ),
         ("export-fwmd", "--text") => repeated(TEXT),
         ("export-fwmd", "--parse-missing") => NONE,
         ("export-fwmd", "--json") => with_schema(by_name(flag)?, f::EXPORT_FWMD),

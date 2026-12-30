@@ -1,0 +1,1 @@
+- `pangloss export-fwmd` now supports `--kind guide`, `issues`, `links`, and `project` to deterministically export Grammar Guide sections, open Motif issues, and the bidirectional link list (with dangling-link reporting and validation) from `.fwdata` and `.fwbackup` projects (#1877).

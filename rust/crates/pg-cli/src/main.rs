@@ -129,6 +129,7 @@ mod cost_compare;
 mod diagnostic;
 mod engine;
 mod export_fwmd_cmd;
+mod export_fwmd_project;
 mod export_hc_xml_cmd;
 mod facts_cmd;
 mod generate_batch;
