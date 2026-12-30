@@ -42,7 +42,7 @@ mod tests {
     use pg_snapshot::{ImportWarningCode, Warning};
 
     #[test]
-    fn deduplicates_by_rule_id_and_sanitizes_message_whitespace() {
+    fn deduplicates_by_rule_id_and_shape_and_sanitizes_message_whitespace() {
         let finding = |rule_id: &str, shape: &'static str, msg: &str| UnsupportedRuleFinding {
             rule_id: rule_id.to_string(),
             shape,

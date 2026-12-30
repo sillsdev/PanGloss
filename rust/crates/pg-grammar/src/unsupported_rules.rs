@@ -3,12 +3,12 @@
 //! A shape is one `UnsupportedShape` in `SHAPES`, under its own [`ImportWarningCode`]. The check reads the compiled [`Grammar`] and changes nothing in it.
 
 use crate::chardef::{CharDef, CharDefId, CharDefKind, CharDefTable};
-use crate::featsys::{FlatIndex, PhonFeatureSystem, TYPE_SEGMENT_BITS};
+use crate::featsys::{FlatIndex, PhonFeatureSystem};
 use crate::model::{
     AlphaVar, Grammar, NaturalClassKind, PatternNode, PhonRuleDef, RewriteMode, RewriteRuleDef,
     RewriteSubruleDef, VarId,
 };
-use pg_shape::NodeKind;
+use pg_shape::{CdSet, NodeKind};
 use pg_snapshot::{canonical_guid, FwClass, FwObjectRef, ImportWarningCode, Warning};
 use std::collections::BTreeSet;
 
@@ -157,7 +157,6 @@ fn seg_feat_bits(def: &CharDef, feat: FlatIndex) -> u64 {
 
 fn to_slots(grammar: &Grammar, table: &CharDefTable, nodes: &[PatternNode]) -> Vec<Slot> {
     let words = table.len().div_ceil(64);
-    let type_flat = grammar.phon_features.type_flat();
     let mut slots = Vec::new();
     for node in nodes {
         match node {
@@ -175,38 +174,36 @@ fn to_slots(grammar: &Grammar, table: &CharDefTable, nodes: &[PatternNode]) -> V
             PatternNode::Context(ctx) => {
                 let mut members = vec![0u64; words];
                 if let Some(nc) = grammar.natural_classes.get(ctx.nat_class.0 as usize) {
-                    match &nc.kind {
-                        NaturalClassKind::Segments(ids) => {
-                            for &cd in ids {
-                                if (cd.0 as usize) < table.len()
-                                    && table.get(cd).kind() == CharDefKind::Segment
-                                {
-                                    set_bit(&mut members, cd.0);
-                                }
-                            }
+                    let cd_set = match &nc.kind {
+                        NaturalClassKind::Segments(_) => {
+                            crate::segment::nat_class_cd_set_with_constraints(table, nc, &[])
                         }
                         NaturalClassKind::Feature(constraints)
                         | NaturalClassKind::SharedFeatures {
                             pairs: constraints, ..
                         } => {
+                            // Alpha variables override the class's constraint on the same feature.
+                            let effective: Vec<_> = constraints
+                                .iter()
+                                .copied()
+                                .filter(|&(flat, _)| {
+                                    !ctx.vars.iter().any(|alpha| alpha.feature == flat)
+                                })
+                                .collect();
+                            crate::segment::nat_class_cd_set_with_constraints(table, nc, &effective)
+                        }
+                    };
+                    match cd_set {
+                        CdSet::Unrestricted => {
                             for (cd, def) in table.iter() {
-                                if def.kind() != CharDefKind::Segment {
-                                    continue;
+                                if def.kind() == CharDefKind::Segment {
+                                    set_bit(&mut members, cd.0);
                                 }
-                                let matches = constraints.iter().all(|&(flat, allowed)| {
-                                    if allowed.0 == 0 {
-                                        return true;
-                                    }
-                                    if flat == type_flat {
-                                        return TYPE_SEGMENT_BITS & allowed.0 != 0;
-                                    }
-                                    // Alpha variables override the class's constraint on the same feature.
-                                    if ctx.vars.iter().any(|alpha| alpha.feature == flat) {
-                                        return true;
-                                    }
-                                    seg_feat_bits(def, flat) & allowed.0 != 0
-                                });
-                                if matches {
+                            }
+                        }
+                        CdSet::Members(bits) => {
+                            for (cd, def) in table.iter() {
+                                if def.kind() == CharDefKind::Segment && bits.contains(cd.0) {
                                     set_bit(&mut members, cd.0);
                                 }
                             }
@@ -349,7 +346,10 @@ fn can_overlap(
         }
     }
     if vars.is_empty() {
-        return true;
+        return before
+            .iter()
+            .chain(after.iter())
+            .all(|slot| slot.members.iter().any(|&word| word != 0));
     }
 
     let mut domains: Vec<Vec<u32>> = Vec::with_capacity(vars.len());
