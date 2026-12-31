@@ -151,6 +151,8 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
         limits: Vec::new(),
         tried: 0,
         work: None,
+        budget: crate::ops::suggest_budget::SuggestWorkBudget::unbounded(),
+        budget_stage: crate::ops::suggest_budget::SuggestStage::Tier0,
         verified: 0,
         screened_out: 0,
         made: 0,
@@ -265,6 +267,8 @@ fn search<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a
         limits: Vec::new(),
         tried: 0,
         work: None,
+        budget: crate::ops::suggest_budget::SuggestWorkBudget::unbounded(),
+        budget_stage: crate::ops::suggest_budget::SuggestStage::Tier0,
         verified: 0,
         screened_out: 0,
         made: 0,
@@ -510,7 +514,7 @@ fn max_candidates_stops_a_costed_search_by_count() {
         search.signals = &open_signals;
         search.policy =
             crate::ranking::CandidateScorer::suggest_policy(&open_scorer, &open_signals);
-        search.work = work;
+        search.set_work_limit(work);
         search.run_costed(("vom", &alphabet, &seen), (&costing, 2), &mut |_| false);
         let words: Vec<String> = search.found.iter().map(|s| s.word.clone()).collect();
         assert!(search.made > 0);
@@ -653,7 +657,7 @@ fn settled_edit_1_without_counts_stops_before_generating_edit_2() {
     let alphabet = super::alphabet_of(&session);
     let seen = std::collections::HashSet::from(["vom".to_string()]);
     let mut search = search(&session, &bounds, 1);
-    search.work = Some(150);
+    search.set_work_limit(Some(150));
     let mut gen_called = false;
     search.run_costed(("vom", &alphabet, &seen), (&cldr, 2), &mut |_| {
         gen_called = true;
@@ -746,7 +750,7 @@ fn max_candidates_over_unique_candidates_reaches_dearer_edit2_ops() {
     let edit1 = candidates::costed_edit1("kib", &alphabet, &seen, &cldr.table, None);
     let budget = edit1.one.len() as u64 + 150;
     let mut search = search(&session, &bounds, 50);
-    search.work = Some(budget);
+    search.set_work_limit(Some(budget));
     search.run_costed(("kib", &alphabet, &seen), (&cldr, 2), &mut |_| false);
     // Counting unique candidates rather than raw `edit1_with` emissions lets `made` exceed `budget` while bounding unique work.
     assert!(search.made > budget, "made={} budget={budget}", search.made);
@@ -1299,7 +1303,7 @@ fn costed_ball_limited_runs_structured_d2_ahead_of_costed_tier2() {
     // Under a tight candidate budget, `ball_limited = false` hits CostedTier2's work limit without finding `fom`.
     let mut brute = search(&session, &bounds, 5);
     brute.ball_limited = false;
-    brute.work = Some(10);
+    brute.set_work_limit(Some(10));
     let edit1_brute = candidates::costed_edit1(
         "mof",
         &alphabet,
@@ -1325,7 +1329,7 @@ fn costed_ball_limited_runs_structured_d2_ahead_of_costed_tier2() {
     // With `ball_limited = true`, structured d=2 runs first and finds `fom` with its exact costed score.
     let mut limited = search(&session, &bounds, 5);
     limited.ball_limited = true;
-    limited.work = Some(10);
+    limited.set_work_limit(Some(10));
     let seen_d2 = limited.run_costed_fallback_edit2(
         ("mof", &alphabet, &seen),
         edit1,
@@ -1417,7 +1421,7 @@ fn costed_ball_limited_runs_structured_d2_ahead_of_costed_tier2() {
     );
     let mut nm = search(&session, &bounds, 5);
     nm.ball_limited = true;
-    nm.work = Some(10);
+    nm.set_work_limit(Some(10));
     let nm_seen = nm.run_costed_fallback_edit2(
         ("mof", &alphabet, &seen),
         edit1_nm,

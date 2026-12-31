@@ -109,6 +109,7 @@ impl BudgetConfig {
     }
 
     /// Weighted accounting with caller-specified parse and screen unit costs; callers tune ratios from benchmarks.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) const fn with_screen_weight(
         total_limit: Option<u64>,
         parse_unit_cost: u64,
@@ -124,6 +125,7 @@ impl BudgetConfig {
     }
 
     /// Default anytime placeholder configuration; ratio and reserve constants are untuned until measured.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) const fn default_anytime(total_limit: Option<u64>) -> Self {
         // Untuned placeholder ratios: WordSplit covers 2 * MAX_WORD_CHARS; Edit1/StructuredD2/RootNgram reserves are placeholders.
         Self {
@@ -149,6 +151,7 @@ pub(crate) enum ChargeOutcome {
 
 /// Immutable accounting snapshot of a `SuggestWorkBudget`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct SuggestBudgetSnapshot {
     pub(crate) total_spent: u64,
     pub(crate) spent_parses: u64,
@@ -221,6 +224,7 @@ impl SuggestWorkBudget {
     }
 
     /// Creates a parse-only budget matching exact `maxCandidates` semantics.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn parse_only(max_candidates: Option<u64>) -> Self {
         Self::new(
             BudgetConfig::parse_only(max_candidates),
@@ -307,7 +311,14 @@ impl SuggestWorkBudget {
         }
     }
 
+    /// Deactivates `stage` and clears its effective reserve so unused capacity releases immediately.
+    pub(crate) fn deactivate(&mut self, stage: SuggestStage) {
+        self.active.0[stage.index()] = false;
+        self.effective_reserves[stage.index()] = 0;
+    }
+
     /// Captures the current accounting totals and per-stage state.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn snapshot(&self) -> SuggestBudgetSnapshot {
         SuggestBudgetSnapshot {
             total_spent: self.total_spent,
@@ -320,11 +331,13 @@ impl SuggestWorkBudget {
     }
 
     /// Returns whether any stage hit its limit.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn any_exhausted(&self) -> bool {
         self.exhausted_stages.iter().any(|&flag| flag)
     }
 
     /// Returns whether `stage` hit its limit.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn stage_exhausted(&self, stage: SuggestStage) -> bool {
         self.exhausted_stages[stage.index()]
     }

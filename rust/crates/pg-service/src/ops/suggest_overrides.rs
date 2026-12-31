@@ -116,7 +116,9 @@ impl Search<'_> {
             suggest_dictionary::classify(&typed_nfc, &intended_nfc, case_eval.locale);
         let edits = edits.min(usize::from(u8::MAX)) as u8;
         seen.insert(intended_nfd.to_string());
-        self.tried += 1;
+        if !self.charge_parse() {
+            return self.stop.is_none();
+        }
         self.found.push(Suggestion {
             word: intended_nfc,
             kind,
@@ -157,7 +159,9 @@ impl Search<'_> {
         let Some(accepted) = self.verify(&candidate, SuggestionKind::Script, 0) else {
             return false;
         };
-        self.tried += 1;
+        if !self.charge_parse() {
+            return self.stop.is_none();
+        }
         if let Some((word_nfc, score)) = accepted {
             self.found.push(Suggestion {
                 word: word_nfc,

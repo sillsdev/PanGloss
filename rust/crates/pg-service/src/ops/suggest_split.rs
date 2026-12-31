@@ -9,6 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::{Costing, ScreenState, Search, Suggestion, SuggestionKind};
 use crate::candidates::{self, EditOp};
 use crate::cost_table;
+use crate::ops::suggest_budget::SuggestStage;
 use crate::ops::{check, suggest_screen};
 use crate::ranking::{CandidateOrigin, SuggestFeatures};
 use crate::verdict::{judge_marked_with_case_eval, Status};
@@ -98,6 +99,20 @@ pub(super) fn internal_separator_pairs(nfd: &str) -> Vec<(&str, &str, &str)> {
 impl Search<'_> {
     /// Emits valid space-joined and orthography-gated compound split candidates at edit-1 cost, returning `false` only if the search stopped.
     pub(super) fn run_word_split(
+        &mut self,
+        word: &str,
+        case_eval: CaseEval<'_>,
+        seen: &mut HashSet<String>,
+        costing: Option<&Costing>,
+    ) -> bool {
+        let prev_budget_stage = self.budget_stage;
+        self.budget_stage = SuggestStage::WordSplit;
+        let ok = self.run_word_split_inner(word, case_eval, seen, costing);
+        self.budget_stage = prev_budget_stage;
+        ok
+    }
+
+    fn run_word_split_inner(
         &mut self,
         word: &str,
         case_eval: CaseEval<'_>,
@@ -203,14 +218,18 @@ impl Search<'_> {
                 return false;
             }
             let rejected = if self.screen == ScreenState::Used {
-                suggest_screen::screen_rejects_words(
+                let res = suggest_screen::screen_rejects_words(
                     self.session,
                     self.slot_idx,
                     self.bounds,
                     need_check.iter().map(|&idx| parts[idx].as_str()),
                     need_check.len(),
                     || self.bounds.is_cancelled() || self.remaining().is_zero(),
-                )
+                );
+                let _ = self
+                    .budget
+                    .try_charge_screen(self.budget_stage, need_check.len() as u64);
+                res
             } else {
                 vec![false; need_check.len()]
             };
@@ -241,7 +260,9 @@ impl Search<'_> {
                     self.session
                         .check_word_bounded_of(self.slot_idx, &parts[idx], &bounds);
                 self.verified += 1;
-                self.tried += 1;
+                if !self.charge_parse() {
+                    return self.stop.is_none();
+                }
                 if verdict.cancelled {
                     self.stop = Some(StopReason::Cancelled);
                     return false;

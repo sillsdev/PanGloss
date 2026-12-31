@@ -1306,7 +1306,7 @@ fn run_ball_edit2_with(
         max,
     );
     search.stage_now = 2;
-    search.work = work;
+    search.set_work_limit(work);
     search.run_ball_edit2(filter, &seen);
     let words = search.found.into_iter().map(|s| s.word).collect();
     (search.stage2_accepted, search.verified as usize, words)
@@ -1626,4 +1626,300 @@ fn edit2_ball_limit_is_quarter_remaining_and_max_when_unbounded() {
         5,
     );
     assert_eq!(unbounded.edit2_ball_limit(), web_time::Duration::MAX);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_costed_ball_with(
+    session: &Session,
+    word: &str,
+    filter: &crate::screen::BallFilter,
+    costing: &super::Costing,
+    scorer: &dyn crate::ranking::CandidateScorer,
+    signals: &crate::ranking::SignalStore<'_>,
+    max: usize,
+    work: Option<u64>,
+) -> (
+    usize,
+    usize,
+    Vec<String>,
+    Vec<String>,
+    Option<crate::StopReason>,
+) {
+    let seen = std::collections::HashSet::new();
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let alphabet = session.alphabet_of(0).read_with(None);
+    let edit1 = crate::candidates::costed_edit1(
+        word,
+        alphabet.as_ref(),
+        &seen,
+        &costing.table,
+        costing.max_cost,
+    );
+    let mut search = super::Search::new(
+        session,
+        0,
+        &bounds,
+        super::Screening {
+            stage: None,
+            state: ScreenState::Used,
+            ball: true,
+            scorer,
+            signals,
+        },
+        web_time::Instant::now(),
+        web_time::Duration::from_secs(10),
+        max,
+    );
+    search.stage_now = 2;
+    search.set_work_limit(work);
+    search.run_costed_ball(filter, &seen, &edit1, alphabet.as_ref(), costing, 0, false);
+    let words = search.found.into_iter().map(|s| s.word).collect();
+    (
+        search.stage2_accepted,
+        search.verified as usize,
+        words,
+        search.limits,
+        search.pool_cut,
+    )
+}
+
+fn flat_costing(pool_cap: usize) -> super::Costing {
+    let u = crate::cost_table::UNIT;
+    super::Costing {
+        table: std::sync::Arc::new(crate::cost_table::CostTable::flat([u, u, u, u])),
+        max_cost: None,
+        pool_cap,
+    }
+}
+
+#[test]
+fn costed_ball_verifies_prior_first_and_stops_after_one_hit() {
+    let session = edit2_roots_session();
+    let filter = edit2_ball_for_xxp(&session);
+    let costing = flat_costing(crate::candidates::MAX_COSTED_CANDIDATES);
+    let scorer = crate::ranking::WeightedLinearScorer::new(weights_doc_only(1.0));
+    let doc = crate::ranking::SurfaceWordCounts::from_entries([("zzp", 500u32), ("ccp", 5u32)]);
+    let signals = crate::ranking::SignalStore::empty().with_doc_word_counts(Some(&doc));
+    let (accepted, verified, words, _, _) = run_costed_ball_with(
+        &session, "xxp", &filter, &costing, &scorer, &signals, 1, None,
+    );
+    assert_eq!((accepted, verified), (1, 1));
+    assert_eq!(words, ["zzp"]);
+}
+
+#[test]
+fn costed_ball_pool_cap_truncates_by_cost_before_prior_sort() {
+    let session = edit2_roots_session();
+    let filter = edit2_ball_for_xxp(&session);
+    // Table keys are intended -> typed, so `a` -> `x` prices `aap` as the costliest edit-2 survivor.
+    let wire: crate::cost_table::CostTableWire = serde_json::from_value(serde_json::json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "t", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0},
+        "sub": {"a": {"x": 5.0}}
+    }))
+    .unwrap();
+    let costing = super::Costing {
+        table: wire.compiled().unwrap(),
+        max_cost: None,
+        pool_cap: 5,
+    };
+    let scorer = crate::ranking::WeightedLinearScorer::new(weights_doc_only(1.0));
+    let doc = crate::ranking::SurfaceWordCounts::from_entries([("aap", 500u32), ("bbp", 10u32)]);
+    let signals = crate::ranking::SignalStore::empty().with_doc_word_counts(Some(&doc));
+    let (accepted, verified, words, limits, pool_cut) = run_costed_ball_with(
+        &session, "xxp", &filter, &costing, &scorer, &signals, 1, None,
+    );
+    assert!(
+        limits.iter().any(|l| l == "cost_candidates_capped"),
+        "{limits:?}"
+    );
+    assert_eq!(pool_cut, Some(crate::StopReason::WorkLimit));
+    assert_eq!((accepted, verified), (1, 1));
+    assert_eq!(
+        words,
+        ["bbp"],
+        "costliest aap must be dropped before prior-first re-sort"
+    );
+}
+
+#[test]
+fn costed_ball_without_dynamic_signals_preserves_cost_word_order() {
+    let session = edit2_roots_session();
+    let filter = edit2_ball_for_xxp(&session);
+    // Table keys are intended -> typed, so `ccp` and `eep` tie as the cheapest edit-2 survivors.
+    let wire: crate::cost_table::CostTableWire = serde_json::from_value(serde_json::json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "t", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0},
+        "sub": {"e": {"x": 0.5}, "c": {"x": 0.5}}
+    }))
+    .unwrap();
+    let costing = super::Costing {
+        table: wire.compiled().unwrap(),
+        max_cost: None,
+        pool_cap: crate::candidates::MAX_COSTED_CANDIDATES,
+    };
+    let scorer = crate::ranking::WeightedLinearScorer::new(weights_doc_only(0.0));
+    let empty = crate::ranking::SignalStore::empty();
+    let (_, verified, words, _, _) = run_costed_ball_with(
+        &session,
+        "xxp",
+        &filter,
+        &costing,
+        &scorer,
+        &empty,
+        1,
+        Some(1),
+    );
+    assert_eq!(verified, 1);
+    assert_eq!(words, ["ccp"], "tie at equal edit cost keeps word order");
+}
+
+#[test]
+fn costed_ball_non_finite_hints_and_unbounded_swing_fall_back_to_4x_cap() {
+    use crate::cost_table::UNIT;
+    let session = edit2_roots_session();
+    let filter = edit2_ball_for_xxp(&session);
+    let costing = flat_costing(crate::candidates::MAX_COSTED_CANDIDATES);
+    let base = 103 * UNIT;
+    let empty = crate::ranking::SignalStore::empty();
+
+    for (bad_hint, label) in [(f64::INFINITY, "+inf"), (f64::NAN, "nan")] {
+        let non_finite = CustomEdit2Scorer {
+            max_bonus: 500.0,
+            max_swing: 500.0,
+            hints: &[("zzp", bad_hint), ("ccp", 400.0)],
+            costs: &[("zzp", base + 400), ("ccp", base + 200)],
+            default_cost: base + 500,
+            uses_shape: false,
+        };
+        let (_, verified, words, _, _) = run_costed_ball_with(
+            &session,
+            "xxp",
+            &filter,
+            &costing,
+            &non_finite,
+            &empty,
+            1,
+            Some(1),
+        );
+        assert_eq!(verified, 1, "{label}");
+        assert_eq!(words, ["zzp"], "{label} must sort ahead of finite hints");
+
+        let (accepted, _, _, _, _) = run_costed_ball_with(
+            &session,
+            "xxp",
+            &filter,
+            &costing,
+            &non_finite,
+            &empty,
+            1,
+            None,
+        );
+        assert_eq!(accepted, 4, "{label} must fall back to 4x cap");
+    }
+
+    let infinite = CustomEdit2Scorer {
+        max_bonus: 500.0,
+        max_swing: f64::INFINITY,
+        hints: &[("zzp", 500.0), ("ccp", 400.0)],
+        costs: &[("zzp", base + 400), ("ccp", base + 200)],
+        default_cost: base + 500,
+        uses_shape: false,
+    };
+    let (accepted, _, _, _, _) = run_costed_ball_with(
+        &session, "xxp", &filter, &costing, &infinite, &empty, 1, None,
+    );
+    assert_eq!(accepted, 4);
+}
+
+#[test]
+fn costed_ball_normalizes_survivor_to_nfc_for_surface_prior_hint() {
+    use unicode_normalization::UnicodeNormalization;
+
+    let session = multi_root();
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let alphabet = session.alphabet_of(0).read_with(None);
+    let screen = session.screen(&pg_cascade::Interrupt::never()).unwrap();
+    let crate::screen::Ball::Filter(filter) = screen.ball_filter(
+        "kem",
+        2,
+        alphabet.as_ref(),
+        &bounds,
+        web_time::Duration::from_secs(5),
+    ) else {
+        panic!("expected a ball filter");
+    };
+    let kem_nfc: String = "ke\u{301}m".nfc().collect();
+    assert_eq!(kem_nfc, "k\u{e9}m");
+    assert!(filter.words().any(|w| w == "ke\u{301}m"));
+
+    let nfc_only = CustomEdit2Scorer {
+        max_bonus: 500.0,
+        max_swing: 500.0,
+        hints: &[("k\u{e9}m", 500.0)],
+        costs: &[],
+        default_cost: 103 * crate::cost_table::UNIT,
+        uses_shape: false,
+    };
+    let costing = flat_costing(crate::candidates::MAX_COSTED_CANDIDATES);
+    let empty = crate::ranking::SignalStore::empty();
+    let (_, verified, words, _, _) = run_costed_ball_with(
+        &session,
+        "kem",
+        &filter,
+        &costing,
+        &nfc_only,
+        &empty,
+        1,
+        Some(1),
+    );
+    assert_eq!(verified, 1);
+    assert_eq!(words, ["k\u{e9}m"]);
+}
+
+#[test]
+fn costed_ball_cheap_confusable_keeps_stage_floor_sound_under_prior_first() {
+    let session = edit2_roots_session();
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let wire: crate::cost_table::CostTableWire = serde_json::from_value(serde_json::json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "conf-floor", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0},
+        "confusables": [{"from": "x", "to": "b", "cost": 0.1}]
+    }))
+    .unwrap();
+    let costing = super::Costing {
+        table: wire.compiled().unwrap(),
+        max_cost: None,
+        pool_cap: crate::candidates::MAX_COSTED_CANDIDATES,
+    };
+    let scorer = crate::ranking::WeightedLinearScorer::new(weights_doc_only(0.25));
+    // `zzp` sorts ahead by prior hint, but `bbp` (confusable + edit) has a strictly lower final score.
+    let doc = crate::ranking::SurfaceWordCounts::from_entries([("zzp", 100u32), ("bbp", 10u32)]);
+    let req = super::SuggestRequest {
+        word: "xxp".to_string(),
+        max_suggestions: Some(1),
+        max_edits: Some(2),
+        ..request("xxp", 1)
+    };
+    let group = super::search_grammar_slot(
+        (&session, 0),
+        &req,
+        &bounds,
+        (ScreenState::Used, true, None),
+        (web_time::Instant::now(), web_time::Duration::from_secs(10)),
+        None,
+        (Some(&costing), crate::candidates::MAX_COSTED_CANDIDATES),
+        (None, None, Some(&doc)),
+        &scorer,
+    );
+    let words: Vec<&str> = group.suggestions.iter().map(|s| s.word.as_str()).collect();
+    assert_eq!(
+        words,
+        ["bbp"],
+        "cheap confusable edit-2 survivor bbp must win over zzp: {:?}",
+        group.suggestions
+    );
 }

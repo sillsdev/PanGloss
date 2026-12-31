@@ -13,6 +13,9 @@ use unicode_normalization::UnicodeNormalization;
 use web_time::{Duration, Instant};
 
 use super::check::Verdicts;
+use super::suggest_budget::{
+    BudgetConfig, ChargeOutcome, StageMask, SuggestStage, SuggestWorkBudget,
+};
 use super::suggest_screen::screen_state_of;
 use super::{suggest_dictionary, suggest_words};
 use crate::bounds::Bounds;
@@ -99,8 +102,12 @@ struct Search<'a> {
     found: Vec<Suggestion>,
     limits: Vec<String>,
     tried: u64,
-    /// The request's `maxCandidates`.
+    /// The request's `maxCandidates` (bounds unique candidate generation in `CostedTier2`).
     work: Option<u64>,
+    /// Per-stage deterministic parse/screen work budget.
+    budget: SuggestWorkBudget,
+    /// Stage currently charging against `budget`.
+    budget_stage: SuggestStage,
     verified: u64,
     screened_out: u64,
     made: u64,
@@ -163,6 +170,8 @@ impl<'a> Search<'a> {
             limits: Vec::new(),
             tried: 0,
             work: None,
+            budget: SuggestWorkBudget::unbounded(),
+            budget_stage: SuggestStage::Tier0,
             verified: 0,
             screened_out: 0,
             made: 0,
@@ -286,6 +295,35 @@ impl<'a> Search<'a> {
         }
     }
 
+    /// Charges one parse against the active budget stage and keeps `tried` synchronized.
+    pub(super) fn charge_parse(&mut self) -> bool {
+        match self.budget.try_charge_parse(self.budget_stage, 1) {
+            ChargeOutcome::Allowed => {
+                self.tried += 1;
+                true
+            }
+            ChargeOutcome::BudgetExhausted => {
+                if self.stop.is_none() {
+                    self.stop = Some(StopReason::WorkLimit);
+                }
+                false
+            }
+            ChargeOutcome::StageExhausted(_) => {
+                if self.pool_cut.is_none() {
+                    self.pool_cut = Some(StopReason::WorkLimit);
+                }
+                false
+            }
+        }
+    }
+
+    /// Sets both the unique-generation `work` bound and the parse-only work budget (used by tests).
+    #[cfg(test)]
+    pub(super) fn set_work_limit(&mut self, work: Option<u64>) {
+        self.work = work;
+        self.budget = SuggestWorkBudget::parse_only(work);
+    }
+
     /// Latches why the search must stop now, if it must.
     fn stop_now(&mut self) -> bool {
         if let Some(stage) = self.stage {
@@ -299,8 +337,12 @@ impl<'a> Search<'a> {
                 self.stop = Some(StopReason::Cancelled);
             } else if self.remaining().is_zero() {
                 self.stop = Some(StopReason::Deadline);
-            } else if self.work.is_some_and(|w| self.tried >= w) {
-                self.stop = Some(StopReason::WorkLimit);
+            } else if self.budget.remaining_for(self.budget_stage) == 0 {
+                if self.budget.remaining_total() == 0 {
+                    self.stop = Some(StopReason::WorkLimit);
+                } else if self.pool_cut.is_none() {
+                    self.pool_cut = Some(StopReason::WorkLimit);
+                }
             }
         }
         self.stop.is_some()
@@ -339,7 +381,12 @@ impl<'a> Search<'a> {
             return;
         };
         match outcome {
-            Ball::Filter(filter) => self.ball = Some(filter),
+            Ball::Filter(filter) => {
+                if edits == 2 {
+                    self.budget.deactivate(SuggestStage::RootNgram);
+                }
+                self.ball = Some(filter);
+            }
             Ball::Undecided(why) => {
                 if matches!(why, Undecided::Capped) {
                     self.ball_limited = true;
@@ -368,15 +415,19 @@ impl<'a> Search<'a> {
     }
 
     /// The candidates of an edit tier the ball excludes, by position; `None` without a ball.
-    fn ball_rejects(&self, chunk: &[Candidate]) -> Option<Vec<bool>> {
+    fn ball_rejects(&mut self, chunk: &[Candidate]) -> Option<Vec<bool>> {
         let ball = self.ball.as_ref()?;
         if self.confusable_words.is_empty() {
-            return super::suggest_screen::ball_excludes_words(
+            let res = super::suggest_screen::ball_excludes_words(
                 self.session,
                 self.slot_idx,
                 ball,
                 chunk.iter().map(|c| c.word.as_str()),
-            );
+            )?;
+            let _ = self
+                .budget
+                .try_charge_screen(self.budget_stage, chunk.len() as u64);
+            return Some(res);
         }
         // Confusable rewrites may exceed the edit-1 ball radius, so screen them individually.
         let mut rejected = vec![false; chunk.len()];
@@ -417,19 +468,26 @@ impl<'a> Search<'a> {
                 rejected[at] = is_rej;
             }
         }
+        let _ = self
+            .budget
+            .try_charge_screen(self.budget_stage, chunk.len() as u64);
         Some(rejected)
     }
 
     /// The candidates the screen proves unparsable, by position. Anything it cannot say, or does not reach, stays in.
-    fn screen_rejects(&self, chunk: &[Candidate]) -> Vec<bool> {
-        super::suggest_screen::screen_rejects_words(
+    fn screen_rejects(&mut self, chunk: &[Candidate]) -> Vec<bool> {
+        let res = super::suggest_screen::screen_rejects_words(
             self.session,
             self.slot_idx,
             self.bounds,
             chunk.iter().map(|c| c.word.as_str()),
             chunk.len(),
             || self.bounds.is_cancelled() || self.remaining().is_zero(),
-        )
+        );
+        let _ = self
+            .budget
+            .try_charge_screen(self.budget_stage, chunk.len() as u64);
+        res
     }
 
     /// Verifies and scores one candidate: `Some(Some((word_nfc, score)))` accepted, `Some(None)` rejected, `None` the search must stop.
@@ -509,7 +567,7 @@ impl<'a> Search<'a> {
     }
 
     /// Like `Self::run_tier_inner`, passing optional prior-sorted stage-2 remaining lower bounds.
-    fn run_tier_with_floors<I: Iterator<Item = Candidate>>(
+    pub(super) fn run_tier_with_floors<I: Iterator<Item = Candidate>>(
         &mut self,
         tier: I,
         later_tiers: bool,
@@ -555,7 +613,9 @@ impl<'a> Search<'a> {
                 let Some(accepted) = self.verify(candidate, kind, candidate.cost) else {
                     return false;
                 };
-                self.tried += 1;
+                if !self.charge_parse() {
+                    return self.stop.is_none();
+                }
                 let Some((word_nfc, score)) = accepted else {
                     continue;
                 };
@@ -680,6 +740,11 @@ fn search_language(
     search.max_edits = max_edits;
     search.requested_max_edits = requested_max_edits;
     search.work = request.max_candidates;
+    search.budget = SuggestWorkBudget::new(
+        BudgetConfig::parse_only(request.max_candidates),
+        StageMask::for_request(max_edits, requested_max_edits, true),
+    );
+    search.budget_stage = SuggestStage::Tier0;
     search.publish();
     let group = |mut search: Search<'_>, status: SuggestStatus| {
         // A word that needs no fix pays no scan.
@@ -814,6 +879,7 @@ fn search_language(
         return group(search, status);
     }
     // Edit 1 is the guaranteed tier: its ball gets half the time left, so one that overruns leaves edit 1 to the per-candidate screen with the rest.
+    search.budget_stage = SuggestStage::Edit1;
     search.ball_screen(&word, alphabet, 1, search.edit_ball_limit());
     if let Some(costing) = costing {
         let seen_d2 =
@@ -918,8 +984,16 @@ fn search_grammar_slot(
             pool_cap,
         });
     let effective_costing = costing.or(flat.as_ref());
-    let min_edit =
-        effective_costing.map_or_else(|| scorer.cheapest_flat_edit(), |c| c.table.cheapest_edit());
+    // Include confusable rules so stage floors stay sound when a confusable undercuts `cheapest_edit`.
+    let min_edit = effective_costing.map_or_else(
+        || scorer.cheapest_flat_edit(),
+        |c| {
+            let cheapest = c.table.cheapest_edit();
+            c.table
+                .min_confusable()
+                .map_or(cheapest, |m| cheapest.min(m))
+        },
+    );
     let max_cost_units = request.max_cost.map(CostTable::units_of);
     let counts_active = scorer.uses_word_shape_signals();
     let signals = ranking::suggest_signals(

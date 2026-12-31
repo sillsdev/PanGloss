@@ -8,6 +8,7 @@ use super::root_ngram::RootNgramRun;
 use super::Search;
 use crate::candidates::{Alphabet, Candidate, Kind, Tier2};
 use crate::cost_table;
+use crate::ops::suggest_budget::SuggestStage;
 use crate::StopReason;
 
 impl<'a> Search<'a> {
@@ -20,6 +21,7 @@ impl<'a> Search<'a> {
         seen: &mut HashSet<String>,
         as_edit2: impl Fn(String) -> Candidate,
     ) {
+        self.budget_stage = SuggestStage::Edit2;
         self.ball_screen(word, alphabet, 2, self.edit2_ball_limit());
         if let Some(filter) = self.ball.take() {
             self.run_ball_edit2(&filter, seen);
@@ -86,6 +88,24 @@ impl<'a> Search<'a> {
                 raw_survivors.push(word);
             }
         }
+        let (sorted, remaining_floors) =
+            self.sort_prior_first(raw_survivors, |word| *word, |_| 2 * cost_table::UNIT);
+        let candidates = sorted.into_iter().map(|word| Candidate {
+            word: word.to_string(),
+            kind: Kind::Edit,
+            edits: 2,
+            cost: 2 * cost_table::UNIT,
+        });
+        self.run_tier_with_floors(candidates, false, true, remaining_floors.as_deref(), None)
+    }
+
+    /// Reorders `items` by `(vouched desc, prior_hint desc, cost asc, word asc)` and returns stage-2 remaining floors when sound.
+    pub(super) fn sort_prior_first<T>(
+        &self,
+        items: Vec<T>,
+        word_of: impl Fn(&T) -> &str,
+        cost_of: impl Fn(&T) -> u64,
+    ) -> (Vec<T>, Option<Vec<u64>>) {
         let lists = self
             .signals
             .word_lists()
@@ -97,9 +117,11 @@ impl<'a> Search<'a> {
         let check_vouched = !lists.is_empty() || !marks.is_empty();
         let lang = self.language.as_deref();
         let mut saw_non_finite_hint = false;
-        let mut survivors: Vec<(bool, f64, &str)> = raw_survivors
+        let mut keyed: Vec<(bool, f64, u64, T)> = items
             .into_iter()
-            .map(|word| {
+            .map(|item| {
+                let word = word_of(&item);
+                let cost = cost_of(&item);
                 let vouched = check_vouched
                     && (marks
                         .mark_of(lang, word, false, None)
@@ -128,55 +150,78 @@ impl<'a> Search<'a> {
                 } else {
                     raw_hint
                 };
-                (vouched, hint, word)
+                (vouched, hint, cost, item)
             })
             .collect();
-        survivors.sort_unstable_by(|a, b| {
+        keyed.sort_unstable_by(|a, b| {
             b.0.cmp(&a.0)
                 .then_with(|| b.1.total_cmp(&a.1))
-                .then_with(|| a.2.cmp(b.2))
+                .then_with(|| a.2.cmp(&b.2))
+                .then_with(|| word_of(&a.3).cmp(word_of(&b.3)))
         });
-        let remaining_floors = self.ball_edit2_remaining_floors(&survivors, saw_non_finite_hint);
-        let candidates = survivors.into_iter().map(|(_, _, word)| Candidate {
-            word: word.to_string(),
-            kind: Kind::Edit,
-            edits: 2,
-            cost: 2 * cost_table::UNIT,
-        });
-        self.run_tier_with_floors(candidates, false, true, remaining_floors.as_deref(), None)
+        let remaining_floors = self
+            .ball_edit2_floor_bounds_active(saw_non_finite_hint)
+            .then(|| {
+                let max_bonus = self.scorer.max_prior_bonus(self.signals);
+                let base_floor = self.policy.stage_floors[2];
+                keyed
+                    .iter()
+                    .map(|&(vouched, hint, _, _)| {
+                        Self::ball_edit2_floor_for(base_floor, max_bonus, vouched, hint)
+                    })
+                    .collect()
+            });
+        let sorted = keyed.into_iter().map(|(_, _, _, item)| item).collect();
+        (sorted, remaining_floors)
+    }
+
+    /// True when dynamic stage-2 remaining-floor bounds are sound for the active scorer and signals.
+    pub(super) fn ball_edit2_floor_bounds_active(&self, saw_non_finite_hint: bool) -> bool {
+        if !self.policy.has_dynamic_signals || saw_non_finite_hint {
+            return false;
+        }
+        let max_swing = self.scorer.max_frequency_swing(self.signals);
+        let max_bonus = self.scorer.max_prior_bonus(self.signals);
+        max_swing.is_finite()
+            && max_swing >= 0.0
+            && max_bonus.is_finite()
+            && max_bonus >= 0.0
+            && !(self.scorer.uses_word_shape_signals() && self.signals.has_word_shape_counts())
+    }
+
+    /// Lower-bound score for one prior-sorted edit-2 survivor, tightened only by `max_prior_bonus`.
+    pub(super) fn ball_edit2_floor_for(
+        base_floor: u64,
+        max_bonus: f64,
+        vouched: bool,
+        hint: f64,
+    ) -> u64 {
+        if vouched {
+            base_floor
+        } else {
+            let bonus_ub = hint.max(0.0).ceil();
+            let shift_lb = (max_bonus - bonus_ub).max(0.0).floor() as u64;
+            base_floor.saturating_add(shift_lb)
+        }
     }
 
     /// Lower-bound score for each unverified tail of prior-sorted edit-2 survivors, tightened only by `max_prior_bonus`.
+    #[cfg(test)]
     pub(super) fn ball_edit2_remaining_floors(
         &self,
         survivors: &[(bool, f64, &str)],
         saw_non_finite_hint: bool,
     ) -> Option<Vec<u64>> {
-        if !self.policy.has_dynamic_signals || saw_non_finite_hint {
+        if !self.ball_edit2_floor_bounds_active(saw_non_finite_hint) {
             return None;
         }
-        let max_swing = self.scorer.max_frequency_swing(self.signals);
         let max_bonus = self.scorer.max_prior_bonus(self.signals);
-        let can_bound = max_swing.is_finite()
-            && max_swing >= 0.0
-            && max_bonus.is_finite()
-            && max_bonus >= 0.0
-            && !(self.scorer.uses_word_shape_signals() && self.signals.has_word_shape_counts());
-        if !can_bound {
-            return None;
-        }
         let base_floor = self.policy.stage_floors[2];
         Some(
             survivors
                 .iter()
                 .map(|&(vouched, hint, _)| {
-                    if vouched {
-                        base_floor
-                    } else {
-                        let bonus_ub = hint.max(0.0).ceil();
-                        let shift_lb = (max_bonus - bonus_ub).max(0.0).floor() as u64;
-                        base_floor.saturating_add(shift_lb)
-                    }
+                    Self::ball_edit2_floor_for(base_floor, max_bonus, vouched, hint)
                 })
                 .collect(),
         )

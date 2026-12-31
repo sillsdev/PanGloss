@@ -205,6 +205,8 @@ fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search
         limits: Vec::new(),
         tried: 0,
         work: None,
+        budget: crate::ops::suggest_budget::SuggestWorkBudget::unbounded(),
+        budget_stage: crate::ops::suggest_budget::SuggestStage::Tier0,
         verified: 0,
         screened_out: 0,
         made: 0,
