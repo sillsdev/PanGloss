@@ -195,7 +195,7 @@ impl<'a> Searcher<'a> {
             morphs: seq
                 .pins
                 .iter()
-                .filter_map(|p| self.morph_ref(p.morpheme, p.allomorph))
+                .filter_map(|p| self.morph_ref(p.morpheme, p.single_allomorph()))
                 .collect(),
             members: Vec::new(),
             environments: Vec::new(),
@@ -294,7 +294,7 @@ impl<'a> Searcher<'a> {
             };
             let morpheme = self.morpheme_of_allomorph(*blocked)?;
             pins.iter()
-                .any(|p| p.morpheme == morpheme && p.allomorph.is_none_or(|a| a == *blocked))
+                .any(|p| p.morpheme == morpheme && p.allows_allomorph(*blocked))
                 .then(|| {
                     match self.allomorph_blocked_failure(
                         *blocked,
@@ -562,11 +562,11 @@ mod tests {
         let pins = vec![
             Pin {
                 morpheme: root_m,
-                allomorph: None,
+                allomorphs: Vec::new(),
             },
             Pin {
                 morpheme: suffix_m,
-                allomorph: None,
+                allomorphs: Vec::new(),
             },
         ];
         Rig {

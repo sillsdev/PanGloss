@@ -8,11 +8,24 @@ use crate::WordAnalysis;
 /// The most concrete sequences one candidate may expand to before the engine stops asking.
 pub(in crate::why_not) const MAX_SEQUENCES: usize = 16;
 
-/// One position of a concrete sequence: the morpheme and, when named, its allomorph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One position of a concrete sequence: the morpheme and, when non-empty, its allowed compiled allomorphs.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Pin {
     pub morpheme: MorphemeId,
-    pub allomorph: Option<AllomorphId>,
+    pub allomorphs: Vec<AllomorphId>,
+}
+
+impl Pin {
+    pub(crate) fn allows_allomorph(&self, id: AllomorphId) -> bool {
+        self.allomorphs.is_empty() || self.allomorphs.contains(&id)
+    }
+
+    pub(crate) fn single_allomorph(&self) -> Option<AllomorphId> {
+        match self.allomorphs.as_slice() {
+            [one] => Some(*one),
+            _ => None,
+        }
+    }
 }
 
 /// A candidate's positions after resolving every choice, in surface order.
@@ -84,9 +97,10 @@ pub(super) fn matches_pins(
 ) -> bool {
     found.len() == pins.len()
         && found_root == root_index as i32
-        && found.iter().zip(pins).all(|(&(m, a), pin)| {
-            m == pin.morpheme.0 && pin.allomorph.is_none_or(|want| want.0 == a)
-        })
+        && found
+            .iter()
+            .zip(pins)
+            .all(|(&(m, a), pin)| m == pin.morpheme.0 && pin.allows_allomorph(AllomorphId(a)))
 }
 
 #[cfg(test)]

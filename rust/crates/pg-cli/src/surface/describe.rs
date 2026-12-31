@@ -167,6 +167,8 @@ pub(super) struct WhyNotDescribe {
     pub(super) suite_rows: bool,
     /// `--expect-json` accepts a choice that carries only a `guid`, so a host can refuse on a build that needs a morpheme id.
     pub(super) expect_guid_choices: bool,
+    /// `--expect-json` accepts `choice.guid.allomorph_guid` (and optional `allomorph_pass`) to pin an allomorph by FieldWorks `MoForm` guid.
+    pub(super) expect_allomorph_guid: bool,
     /// The failure kinds answered today; any other kind is `unknown`.
     pub(super) kinds: Vec<String>,
 }
@@ -181,6 +183,7 @@ pub(super) fn interfaces() -> InterfacesDescribe {
             ids: "grammar-xml",
             suite_rows: true,
             expect_guid_choices: true,
+            expect_allomorph_guid: true,
             kinds: pg_parse::why_not::FailureKind::answered(),
         },
         without_kinds: crate::without::supported_kinds(),

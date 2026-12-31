@@ -37,6 +37,10 @@ pub struct GuidRef {
     pub entry_guid: Option<String>,
     #[serde(default)]
     pub msa_guid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allomorph_guid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allomorph_pass: Option<u32>,
 }
 
 /// One choice at a position: a morpheme named by its grammar.xml id, and optionally one of its
@@ -568,6 +572,22 @@ pub enum WhyNotError {
         allomorph: String,
         morpheme: String,
     },
+    /// No compiled allomorph carries this FieldWorks `MoForm` guid.
+    UnknownAllomorphGuid {
+        allomorph_guid: String,
+    },
+    /// `guid.allomorph_pass` was set without `guid.allomorph_guid`.
+    AllomorphPassWithoutGuid,
+    /// `guid.allomorph_pass` exceeds the compiled passes for `guid.allomorph_guid` on this morpheme.
+    AllomorphPassOutOfRange {
+        allomorph_guid: String,
+        pass: u32,
+        passes: usize,
+    },
+    /// Both `allomorph` and `guid.allomorph_guid` were set on one choice.
+    ConflictingAllomorphPin {
+        morpheme: String,
+    },
     UnknownGuid {
         entry_guid: String,
         msa_guid: String,
@@ -618,6 +638,24 @@ impl fmt::Display for WhyNotError {
                 allomorph,
                 morpheme,
             } => write!(f, "allomorph {allomorph} does not belong to morpheme {morpheme}"),
+            Self::UnknownAllomorphGuid { allomorph_guid } => {
+                write!(f, "unknown allomorph_guid {allomorph_guid}")
+            }
+            Self::AllomorphPassWithoutGuid => {
+                write!(f, "guid.allomorph_pass requires guid.allomorph_guid")
+            }
+            Self::AllomorphPassOutOfRange {
+                allomorph_guid,
+                pass,
+                passes,
+            } => write!(
+                f,
+                "allomorph_pass {pass} is out of range for allomorph_guid {allomorph_guid} ({passes} compiled pass(es))"
+            ),
+            Self::ConflictingAllomorphPin { morpheme } => write!(
+                f,
+                "choice for {morpheme} cannot set both `allomorph` and `guid.allomorph_guid`"
+            ),
             Self::UnknownGuid {
                 entry_guid,
                 msa_guid,
@@ -665,7 +703,7 @@ pub fn resolve_guid(g: &Grammar, entry_guid: &str, msa_guid: &str) -> Vec<String
         .collect()
 }
 
-/// The choices a guid names: one per morpheme sharing the entry and MSA (a variant sharing an MSA gives several), each carrying the guid. `allomorph` pins one allomorph and so needs the guid to name a single morpheme.
+/// The choices a guid names: one per morpheme sharing the entry and MSA (a variant sharing an MSA gives several), each carrying the guid. Pinning an allomorph by `allomorph` or `guid.allomorph_guid` requires the guid to name a single morpheme.
 pub fn expand_guid(
     g: &Grammar,
     guid: &GuidRef,
@@ -673,6 +711,14 @@ pub fn expand_guid(
 ) -> Result<Vec<ExpectedMorph>, WhyNotError> {
     let entry = guid.entry_guid.clone().unwrap_or_default();
     let msa = guid.msa_guid.clone().unwrap_or_default();
+    if guid.allomorph_pass.is_some() && guid.allomorph_guid.is_none() {
+        return Err(WhyNotError::AllomorphPassWithoutGuid);
+    }
+    if allomorph.is_some() && guid.allomorph_guid.is_some() {
+        return Err(WhyNotError::ConflictingAllomorphPin {
+            morpheme: format!("{entry}:{msa}"),
+        });
+    }
     let ids = resolve_guid(g, &entry, &msa);
     if ids.is_empty() {
         return Err(WhyNotError::UnknownGuid {
@@ -680,7 +726,7 @@ pub fn expand_guid(
             msa_guid: msa,
         });
     }
-    if allomorph.is_some() && ids.len() > 1 {
+    if (allomorph.is_some() || guid.allomorph_guid.is_some()) && ids.len() > 1 {
         return Err(WhyNotError::AmbiguousGuidAllomorph {
             entry_guid: entry,
             msa_guid: msa,
@@ -744,6 +790,8 @@ pub(crate) fn morpheme_guid(g: &Grammar, m: MorphemeId) -> Option<GuidRef> {
     let guid = GuidRef {
         entry_guid: info.owner.as_ref().map(|o| o.entry_guid.clone()),
         msa_guid: info.source_msa_guid.clone(),
+        allomorph_guid: None,
+        allomorph_pass: None,
     };
     (guid.entry_guid.is_some() || guid.msa_guid.is_some()).then_some(guid)
 }
@@ -760,39 +808,109 @@ pub(crate) fn allomorph_morpheme(g: &Grammar, a: AllomorphId) -> Option<Morpheme
     }
 }
 
-/// A choice resolved against the grammar: the morpheme and, when named, its allomorph.
+fn allomorph_matches_form_guid(g: &Grammar, id: AllomorphId, form_guid: &str) -> bool {
+    g.allomorph_sources.get(id.0 as usize).is_some_and(|src| {
+        src.form_guids
+            .iter()
+            .flatten()
+            .any(|fg| fg.eq_ignore_ascii_case(form_guid))
+    })
+}
+
+fn resolve_allomorph_guid(
+    g: &Grammar,
+    morpheme: MorphemeId,
+    morpheme_name: &str,
+    form_guid: &str,
+    pass: Option<u32>,
+) -> Result<Vec<AllomorphId>, WhyNotError> {
+    let matches: Vec<AllomorphId> = (0..g.allomorph_owners.len() as u32)
+        .map(AllomorphId)
+        .filter(|&id| {
+            allomorph_morpheme(g, id) == Some(morpheme)
+                && allomorph_matches_form_guid(g, id, form_guid)
+        })
+        .collect();
+    if matches.is_empty() {
+        let exists_elsewhere = (0..g.allomorph_owners.len() as u32)
+            .map(AllomorphId)
+            .any(|id| allomorph_matches_form_guid(g, id, form_guid));
+        return if exists_elsewhere {
+            Err(WhyNotError::AllomorphNotOfMorpheme {
+                allomorph: form_guid.to_string(),
+                morpheme: morpheme_name.to_string(),
+            })
+        } else {
+            Err(WhyNotError::UnknownAllomorphGuid {
+                allomorph_guid: form_guid.to_string(),
+            })
+        };
+    }
+    match pass {
+        None => Ok(matches),
+        Some(idx) => matches.get(idx as usize).copied().map(|id| vec![id]).ok_or(
+            WhyNotError::AllomorphPassOutOfRange {
+                allomorph_guid: form_guid.to_string(),
+                pass: idx,
+                passes: matches.len(),
+            },
+        ),
+    }
+}
+
+/// A choice resolved against the grammar: the morpheme and, when named, its allowed allomorphs.
 pub(crate) fn resolve_choice(
     g: &Grammar,
     choice: &ExpectedMorph,
 ) -> Result<engine::pins::Pin, WhyNotError> {
     let morpheme = resolve_morpheme(g, choice)?;
-    let allomorph = match &choice.allomorph {
-        None => None,
-        Some(key) => {
-            let id = g.allomorph_by_xml_key(key).map_err(|e| match e {
-                pg_grammar_model::model::AllomorphKeyError::Missing => {
-                    WhyNotError::UnknownAllomorph {
-                        allomorph: key.clone(),
-                    }
-                }
-                pg_grammar_model::model::AllomorphKeyError::Duplicate(_) => {
-                    WhyNotError::AmbiguousAllomorph {
-                        allomorph: key.clone(),
-                    }
-                }
-            })?;
-            if allomorph_morpheme(g, id) != Some(morpheme) {
-                return Err(WhyNotError::AllomorphNotOfMorpheme {
-                    allomorph: key.clone(),
-                    morpheme: choice.morpheme.clone(),
-                });
-            }
-            Some(id)
+    if let Some(guid) = &choice.guid {
+        if guid.allomorph_pass.is_some() && guid.allomorph_guid.is_none() {
+            return Err(WhyNotError::AllomorphPassWithoutGuid);
         }
+        if choice.allomorph.is_some() && guid.allomorph_guid.is_some() {
+            return Err(WhyNotError::ConflictingAllomorphPin {
+                morpheme: choice.morpheme.clone(),
+            });
+        }
+    }
+    let allomorphs = if let Some(key) = &choice.allomorph {
+        let id = g.allomorph_by_xml_key(key).map_err(|e| match e {
+            pg_grammar_model::model::AllomorphKeyError::Missing => WhyNotError::UnknownAllomorph {
+                allomorph: key.clone(),
+            },
+            pg_grammar_model::model::AllomorphKeyError::Duplicate(_) => {
+                WhyNotError::AmbiguousAllomorph {
+                    allomorph: key.clone(),
+                }
+            }
+        })?;
+        if allomorph_morpheme(g, id) != Some(morpheme) {
+            return Err(WhyNotError::AllomorphNotOfMorpheme {
+                allomorph: key.clone(),
+                morpheme: choice.morpheme.clone(),
+            });
+        }
+        vec![id]
+    } else if let Some(guid) = choice
+        .guid
+        .as_ref()
+        .filter(|guid| guid.allomorph_guid.is_some())
+    {
+        let form_guid = guid.allomorph_guid.as_deref().expect("checked above");
+        resolve_allomorph_guid(
+            g,
+            morpheme,
+            &choice.morpheme,
+            form_guid,
+            guid.allomorph_pass,
+        )?
+    } else {
+        Vec::new()
     };
     Ok(engine::pins::Pin {
         morpheme,
-        allomorph,
+        allomorphs,
     })
 }
 
@@ -1103,6 +1221,24 @@ mod tests {
         let guid = c.positions[0][0].guid.as_ref().unwrap();
         assert_eq!(guid.entry_guid.as_deref(), Some("e"));
         assert_eq!(guid.msa_guid, None);
+        assert_eq!(guid.allomorph_guid, None);
+        assert_eq!(guid.allomorph_pass, None);
+        let guid_json = serde_json::to_value(guid).unwrap();
+        assert!(guid_json.get("allomorph_guid").is_none());
+        assert!(guid_json.get("allomorph_pass").is_none());
+        let with_allo: Candidate = serde_json::from_str(
+            r#"[[{"morpheme":"m1","guid":{"allomorph_guid":"00000000-0000-0000-0000-000000000101","allomorph_pass":1}}]]"#,
+        )
+        .unwrap();
+        let allo_guid = with_allo.positions[0][0].guid.as_ref().unwrap();
+        assert_eq!(
+            allo_guid.allomorph_guid.as_deref(),
+            Some("00000000-0000-0000-0000-000000000101")
+        );
+        assert_eq!(allo_guid.allomorph_pass, Some(1));
+        let back: Candidate =
+            serde_json::from_value(serde_json::to_value(&with_allo).unwrap()).unwrap();
+        assert_eq!(back, with_allo);
         let mut f = failure(FailureKind::NoMorphMatch, 0);
         f.object = Some(FailureObject {
             kind: ObjectType::Affix,

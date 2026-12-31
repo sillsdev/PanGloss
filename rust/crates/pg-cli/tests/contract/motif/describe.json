@@ -3820,6 +3820,7 @@
               }
             },
             "whyNot": {
+              "expectAllomorphGuid": true,
               "expectGuidChoices": true,
               "ids": "grammar-xml",
               "kinds": [

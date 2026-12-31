@@ -65,7 +65,7 @@ position a non-empty array of choices `{"morpheme": "id"?, "guid": {"entry_guid"
 A choice with only a `guid` (both `entry_guid` and `msa_guid`) is resolved exactly as an `--expect-guid` choice is: it becomes one choice per morpheme
 sharing that entry and MSA, and an id candidate and a guid candidate may share one call. With both, the guid must belong to the
 morpheme the id names, or the call is an error (the id does not win silently). `allomorph` is optional and pins the allomorph by its `grammar.xml` id; with a guid-only
-choice it needs the guid to name a single morpheme. Unknown fields are refused on input. The example below shows an id choice; a guid-only choice is
+choice it needs the guid to name a single morpheme. `guid.allomorph_guid` is optional and pins an allomorph by its FieldWorks `MoForm` GUID (case-insensitive); it matches any compiled pass of that form on the morpheme (either half of a circumfix), and optional 0-based `guid.allomorph_pass` narrows it to one compiled pass in grammar order. Setting `guid.allomorph_pass` without `guid.allomorph_guid`, or setting both `allomorph` and `guid.allomorph_guid` on one choice, is an error. Like `allomorph`, pinning `guid.allomorph_guid` on a guid-only choice needs the entry/MSA guid to name a single morpheme. Unknown fields are refused on input. The example below shows an id choice; a guid-only choice is
 `{"guid": {"entry_guid": "...", "msa_guid": "..."}}`:
 
 ```json
@@ -111,8 +111,8 @@ These are errors, not failure kinds: nothing is written to standard output and t
 1, with the reason on stderr. They are an empty word, no candidate, a candidate or position with
 nothing in it, an unknown morpheme id, a morpheme id shared by several morphemes, an `--expect-guid` that
 matches no morpheme, an empty id, malformed JSON, a bad flag value, an allomorph id the grammar
-does not have, one shared by several allomorphs, or one that belongs to another morpheme, and a
-supplied guid that is not the morpheme's, a JSON choice with neither a `morpheme` nor a complete `guid`, and a guid-only choice that pins an allomorph while naming several morphemes. A grammar that fails to load is also exit 1. Everything else, including a word that is
+does not have, one shared by several allomorphs, or one that belongs to another morpheme, an unknown `guid.allomorph_guid`, one that belongs to another morpheme, `guid.allomorph_pass` without `guid.allomorph_guid` or out of range, both `allomorph` and `guid.allomorph_guid` on one choice, and a
+supplied guid that is not the morpheme's, a JSON choice with neither a `morpheme` nor a complete `guid`, and a guid-only choice that pins an allomorph (by `allomorph` or `guid.allomorph_guid`) while naming several morphemes. A grammar that fails to load is also exit 1. Everything else, including a word that is
 rejected or `unknown`, exits 0.
 
 ## Report
@@ -248,8 +248,9 @@ A host reads `pangloss --describe` and requires, before launching why-not:
 * `interfaces.whyNot` with `schema` equal to `pangloss.whynot`, `ids` equal to `grammar-xml` (the
   promise above), `kinds` (the failure kinds answered today, taken from the engine; every other
   kind comes back `unknown`, so a host can say so up front) and, to use the queries form,
-  `suiteRows` true, and `expectGuidChoices` true when `--expect-json` must accept a choice that carries only a `guid` (a
-  build without the key needs a `morpheme` id on every choice, so refuse it).
+  `suiteRows` true, `expectGuidChoices` true when `--expect-json` must accept a choice that carries only a `guid` (a
+  build without the key needs a `morpheme` id on every choice, so refuse it), and `expectAllomorphGuid` true when
+  `--expect-json` accepts `choice.guid.allomorph_guid` (and optional `allomorph_pass`).
 
 An older PanGloss has no `interfaces.whyNot` (before this capability), or no `why-not` row at all, and
 the host must refuse and say the installed PanGloss cannot answer why-not. There is no `capabilities`
