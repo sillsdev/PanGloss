@@ -362,8 +362,15 @@ fn decode_coreach(
     n1: usize,
     limits: DecodeLimits,
 ) -> Result<DedupedCoReach, CodecError> {
-    let full_bytes = n0.checked_mul(n1).map(|bits| bits.div_ceil(64) * 8);
-    check_limit("bytes", full_bytes.unwrap_or(usize::MAX), limits.max_bytes)?;
+    let too_big = CodecError::LimitExceeded {
+        kind: "bytes",
+        value: usize::MAX,
+        limit: limits.max_bytes,
+    };
+    let Some(full_bits) = n0.checked_mul(n1) else {
+        return Err(too_big);
+    };
+    check_limit("bytes", full_bits.div_ceil(64) * 8, limits.max_bytes)?;
     let rows = r.u32()? as usize;
     let cols = r.u32()? as usize;
     if rows == 0 || rows > n0 || cols == 0 || cols > n1 {
@@ -392,7 +399,9 @@ fn decode_coreach(
     };
     let row_ids = ids(n0, rows)?;
     let col_ids = ids(n1, cols)?;
-    let total_bits = rows * cols;
+    let Some(total_bits) = rows.checked_mul(cols) else {
+        return Err(too_big);
+    };
     let raw = r.take(total_bits.div_ceil(64) * 8)?;
     let bits: Vec<u64> = raw
         .as_chunks::<8>()

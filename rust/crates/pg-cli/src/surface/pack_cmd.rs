@@ -392,14 +392,16 @@ fn build_screen_bytes(
     };
     match result {
         Ok(layers) => {
-            let mut screen_meter = pg_cascade::BuildMeter::default_limits();
-            let encoded = match layers.reduced_screen(
-                Default::default(),
-                Default::default(),
-                &mut screen_meter,
-                &Default::default(),
-            ) {
-                Ok(screen) if !layers.supplied_roots => layers.encode_with_screen(&screen),
+            let screen = (!layers.supplied_roots).then(|| {
+                layers.reduced_screen(
+                    Default::default(),
+                    Default::default(),
+                    &mut pg_cascade::BuildMeter::default_limits(),
+                    &Default::default(),
+                )
+            });
+            let encoded = match screen {
+                Some(Ok(screen)) => layers.encode_with_screen(&screen),
                 _ => layers.encode_bytes(),
             };
             let assessment = pg_pack::BackendAssessment {

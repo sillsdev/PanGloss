@@ -104,22 +104,22 @@ impl CoReach {
     /// The full bitset of `d`, whose ids the caller has checked against `rows` and `cols`.
     pub(super) fn expand(d: &DedupedCoReach) -> Self {
         let n1 = d.col_ids.len();
-        let unique: Vec<Vec<u64>> = (0..d.rows)
-            .map(|r| {
-                let mut row = vec![0u64; n1.div_ceil(64)];
-                for (c, &id) in d.col_ids.iter().enumerate() {
-                    if bit(&d.bits, r * d.cols + id as usize) {
-                        set_bit(&mut row, c);
-                    }
+        let row_words = n1.div_ceil(64);
+        let mut unique = vec![0u64; d.rows * row_words];
+        for r in 0..d.rows {
+            let row = &mut unique[r * row_words..][..row_words];
+            for (c, &id) in d.col_ids.iter().enumerate() {
+                if bit(&d.bits, r * d.cols + id as usize) {
+                    set_bit(row, c);
                 }
-                row
-            })
-            .collect();
+            }
+        }
         let mut live = vec![0u64; (d.row_ids.len() * n1).div_ceil(64)];
         for (q0, &id) in d.row_ids.iter().enumerate() {
             let off = q0 * n1;
             let shift = off & 63;
-            for (w, &word) in unique[id as usize].iter().enumerate() {
+            let row = &unique[id as usize * row_words..][..row_words];
+            for (w, &word) in row.iter().enumerate() {
                 let at = (off >> 6) + w;
                 live[at] |= word << shift;
                 if shift != 0 && at + 1 < live.len() {
