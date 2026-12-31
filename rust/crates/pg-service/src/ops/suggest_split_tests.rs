@@ -4,7 +4,7 @@ use pg_parse::EngineConfig;
 use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
 
-use super::{split_pairs, split_units};
+use super::{allowed_separators, internal_separator_pairs, split_pairs, split_units};
 use crate::{CallCtx, CancelToken, Request, Session};
 
 const MULTI_ROOT_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -168,7 +168,150 @@ fn run_together_words_emit_space_joined_splits_with_screen_and_without() {
         // maxEdits: 0 disables word splits.
         let zero = ask(&s, json!({"word": "katkom", "maxEdits": 0}));
         assert!(!words(&zero).contains(&"kat kom"), "{zero}");
+
+        // Without '-' or '\'' in the orthography or policy, compound joiners are not emitted.
+        assert!(!words(&ans).contains(&"kat-kom"), "{ans}");
+        assert!(!words(&ans).contains(&"kat'kom"), "{ans}");
     }
+}
+
+#[test]
+fn allowed_separators_gates_by_orthography_and_max_cost() {
+    let s_plain = session(false);
+    let alpha_plain = s_plain.alphabet_of(0).read_with(None);
+    let policy_plain = crate::text_policy::TextPolicySnapshot::default();
+    let plain = allowed_separators(alpha_plain.as_ref(), &policy_plain, None);
+    assert_eq!(
+        plain.iter().map(|(sep, _)| *sep).collect::<Vec<_>>(),
+        vec![" "]
+    );
+
+    let mut policy_joiners = crate::text_policy::TextPolicySnapshot::default();
+    policy_joiners.effective.segmentation.joiners =
+        vec!["'".into(), "-".into(), "\u{200c}".into(), "\u{200d}".into()];
+    let with_policy = allowed_separators(alpha_plain.as_ref(), &policy_joiners, None);
+    assert_eq!(
+        with_policy.iter().map(|(sep, _)| *sep).collect::<Vec<_>>(),
+        vec![" ", "-", "'"]
+    );
+    assert!(internal_separator_pairs("-kat").is_empty());
+    assert!(internal_separator_pairs("kat-").is_empty());
+    assert_eq!(
+        internal_separator_pairs("kat-kom"),
+        vec![("kat", "kom", "-")]
+    );
+    assert_eq!(
+        internal_separator_pairs("kat\u{200c}kom"),
+        Vec::<(&str, &str, &str)>::new()
+    );
+}
+
+#[test]
+fn compound_separators_emit_casing_preserving_splits_and_internal_replacement() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>CompoundSplitTest</Name>
+    <PartsOfSpeech><PartOfSpeech id="n"><Name>Noun</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="table1">
+      <Name>Orthography</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="sa"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sk"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sm"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="so"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="st"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sh"><Representations><Representation>-</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses></NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="table1">
+        <Name>main</Name>
+        <LexicalEntries>
+          <LexicalEntry id="le1" partOfSpeech="n"><Allomorphs><Allomorph id="a1"><PhoneticShape>kat</PhoneticShape></Allomorph></Allomorphs><Gloss>kat</Gloss></LexicalEntry>
+          <LexicalEntry id="le2" partOfSpeech="n"><Allomorphs><Allomorph id="a2"><PhoneticShape>kom</PhoneticShape></Allomorph></Allomorphs><Gloss>kom</Gloss></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let s = Session::open_hc_xml(xml, EngineConfig::cli()).unwrap();
+    let cancel = CancelToken::new();
+    let mut policy = crate::text_policy::TextPolicySnapshot::default();
+    policy.effective.segmentation.joiners = vec!["'".into()];
+    let bounds =
+        crate::bounds::Bounds::unbounded(&cancel).with_text_policy(std::sync::Arc::new(policy));
+
+    let req: crate::ops::suggest::SuggestRequest =
+        serde_json::from_value(json!({"word": "katkom", "maxEdits": 1})).unwrap();
+    let ans = crate::ops::suggest::run(&s, &req, &bounds).unwrap();
+    let list: Vec<&str> = ans.results[0]
+        .suggestions
+        .iter()
+        .map(|row| row.word.as_str())
+        .collect();
+    assert_eq!(list, vec!["kat kom", "kat-kom", "kat'kom"], "{ans:?}");
+
+    let titled_req: crate::ops::suggest::SuggestRequest =
+        serde_json::from_value(json!({"word": "Katkom", "maxEdits": 1})).unwrap();
+    let titled = crate::ops::suggest::run(&s, &titled_req, &bounds).unwrap();
+    let titled_words: Vec<&str> = titled.results[0]
+        .suggestions
+        .iter()
+        .map(|row| row.word.as_str())
+        .collect();
+    assert!(titled_words.contains(&"Kat-kom"), "{titled:?}");
+    assert!(titled_words.contains(&"Kat'kom"), "{titled:?}");
+
+    let upper_req: crate::ops::suggest::SuggestRequest =
+        serde_json::from_value(json!({"word": "KATKOM", "maxEdits": 1})).unwrap();
+    let upper = crate::ops::suggest::run(&s, &upper_req, &bounds).unwrap();
+    let upper_words: Vec<&str> = upper.results[0]
+        .suggestions
+        .iter()
+        .map(|row| row.word.as_str())
+        .collect();
+    assert!(upper_words.contains(&"KAT-KOM"), "{upper:?}");
+    assert!(upper_words.contains(&"KAT'KOM"), "{upper:?}");
+
+    // maxCost excludes only the hyphen insertion while keeping space.
+    let table_ins = json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "t", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0},
+        "ins": {"-": 2.0}
+    });
+    let filtered_req: crate::ops::suggest::SuggestRequest = serde_json::from_value(
+        json!({"word": "katkom", "maxEdits": 1, "costTable": table_ins, "maxCost": 1.2}),
+    )
+    .unwrap();
+    let filtered = crate::ops::suggest::run(&s, &filtered_req, &bounds).unwrap();
+    let filtered_words: Vec<&str> = filtered.results[0]
+        .suggestions
+        .iter()
+        .map(|row| row.word.as_str())
+        .collect();
+    assert!(filtered_words.contains(&"kat kom"), "{filtered:?}");
+    assert!(!filtered_words.contains(&"kat-kom"), "{filtered:?}");
+
+    // Internal hyphen replacement uses Substitute { from: "-", to: " " } cost.
+    let table_sub = json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "t", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0},
+        "sub": {" ": {"-": 0.4}}
+    });
+    let rep_req: crate::ops::suggest::SuggestRequest = serde_json::from_value(
+        json!({"word": "kat-kom", "maxEdits": 1, "costTable": table_sub, "maxCost": 0.6}),
+    )
+    .unwrap();
+    let rep = crate::ops::suggest::run(&s, &rep_req, &bounds).unwrap();
+    let hit = rep.results[0]
+        .suggestions
+        .iter()
+        .find(|row| row.word == "kat kom")
+        .unwrap_or_else(|| panic!("{rep:?}"));
+    assert_eq!(hit.edits, 1);
+    assert_eq!(hit.cost_units, 400_000);
 }
 
 #[test]
