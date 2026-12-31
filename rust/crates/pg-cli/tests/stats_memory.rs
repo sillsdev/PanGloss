@@ -14,13 +14,13 @@ fn grammar(objects: usize) -> String {
     )
 }
 
-/// `count` distinct words of the form `a[ac]{13}a`.
+/// `count` distinct words of the form `b[ac]{13}a` (contains `b` so the suffix rules stay segment-reachable while still failing at the right edge).
 #[cfg(target_os = "linux")]
 fn corpus(count: usize) -> String {
     (0..count)
         .map(|i| {
             format!(
-                "a{}a\n",
+                "b{}a\n",
                 format!("{i:013b}").replace('0', "a").replace('1', "c")
             )
         })

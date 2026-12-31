@@ -36,6 +36,7 @@ use crate::morph;
 use crate::morph::analysis_affix::AnalysisLhs;
 use crate::morph::analysis_compound::CompoundCache;
 use crate::morph::edge_index::EdgeIndex;
+use crate::morph::rule_reachability::RuleReachability;
 
 use crate::partial_lookahead::PartialRuleLookAhead;
 use crate::required_slots::RequiredSlotTables;
@@ -216,6 +217,10 @@ pub struct RuleCache {
     mpr_pair_gate: bool,
     /// Whether the bounded pass for an affixed non-head asks the lexicon first which rules can lead to a root (`morph::affixed_filter`); pure speed, on by default.
     affixed_non_head_filter: bool,
+    /// Per-word dead-rule reachability index; pure speed, on by default.
+    rule_reachability: RuleReachability,
+    /// Enables per-word dead-rule skipping during analysis; on by default.
+    rule_reachability_enabled: bool,
     /// Whether a rewrite rule with no site on a shape is skipped; its own work is counted, so a word near the work cap can stop or finish differently. On by default.
     site_filter: SiteFilterMode,
 }
@@ -314,10 +319,13 @@ impl RuleCache {
             allo_req_syn_prune: true,
             mpr_pair_gate: true,
             affixed_non_head_filter: true,
+            rule_reachability: RuleReachability::default(),
+            rule_reachability_enabled: true,
             site_filter: SiteFilterMode::On,
         };
         cache.templates = RequiredSlotTables::build(g, Some(&cache));
         cache.edge_index = EdgeIndex::build(g, &cache);
+        cache.rule_reachability = RuleReachability::build(g, &cache.allomorphs);
         cache
     }
 
@@ -388,6 +396,31 @@ impl RuleCache {
     /// Whether the lexicon filter of the affixed non-head pass is enabled on this cache.
     pub fn affixed_non_head_filter_enabled(&self) -> bool {
         self.affixed_non_head_filter
+    }
+
+    /// Turns the per-word rule reachability filter on or off; it never changes an analysis.
+    pub fn with_rule_reachability(mut self, on: bool) -> Self {
+        self.rule_reachability_enabled = on;
+        self
+    }
+
+    /// Whether the per-word rule reachability filter is enabled on this cache.
+    pub fn rule_reachability_enabled(&self) -> bool {
+        self.rule_reachability_enabled
+    }
+
+    pub(crate) fn dead_rules(
+        &self,
+        g: &Grammar,
+        stratum: pg_grammar_model::model::StratumId,
+        shape: &pg_shape::Shape,
+        allow_syn_mpr: bool,
+    ) -> crate::morph::rule_reachability::DeadRules {
+        if !self.rule_reachability_enabled {
+            return crate::morph::rule_reachability::DeadRules::empty();
+        }
+        self.rule_reachability
+            .dead_rules(g, stratum, shape, allow_syn_mpr)
     }
 
     /// Sets the rewrite site filter; its own work is counted, so a word near the work cap can stop or finish differently.

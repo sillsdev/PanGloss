@@ -407,8 +407,37 @@ impl<'a> Cascade<'a> {
         F: Fn(&T) -> K,
         B: Fn(&T, usize, Option<&[bool]>) -> P,
     {
+        self.permutation_at(
+            rule_count,
+            input,
+            &|_| 0..rule_count,
+            prepare,
+            apply_rule,
+            key,
+        )
+    }
+
+    /// `permutation_prepared` where `positions` names, per input, the rule indices worth attempting (ascending); the rest are never attempted or charged.
+    pub fn permutation_at<T, K, P, A, F, B, C, I>(
+        &self,
+        _rule_count: usize,
+        input: T,
+        positions: &C,
+        prepare: &B,
+        apply_rule: &A,
+        key: &F,
+    ) -> CascadeOutput<T>
+    where
+        T: Clone + 'static,
+        K: Hash + Eq,
+        A: Fn(usize, &T, &P) -> Vec<T>,
+        F: Fn(&T) -> K,
+        B: Fn(&T, usize, Option<&[bool]>) -> P,
+        C: Fn(&T) -> I,
+        I: IntoIterator<Item = usize>,
+    {
         let mut acc = Acc::new();
-        self.permutation_rec(rule_count, &input, 0, prepare, apply_rule, key, &mut acc);
+        self.permutation_rec(positions, &input, 0, prepare, apply_rule, key, &mut acc);
         CascadeOutput {
             words: acc.items,
             capped: acc.capped,
@@ -417,9 +446,9 @@ impl<'a> Cascade<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn permutation_rec<T, K, P, A, F, B>(
+    fn permutation_rec<T, K, P, A, F, B, C, I>(
         &self,
-        rule_count: usize,
+        positions: &C,
         input: &T,
         rule_index: usize,
         prepare: &B,
@@ -432,9 +461,11 @@ impl<'a> Cascade<'a> {
         A: Fn(usize, &T, &P) -> Vec<T>,
         F: Fn(&T) -> K,
         B: Fn(&T, usize, Option<&[bool]>) -> P,
+        C: Fn(&T) -> I,
+        I: IntoIterator<Item = usize>,
     {
         let prepared = prepare(input, rule_index, None);
-        for i in rule_index..rule_count {
+        for i in positions(input).into_iter().filter(|&i| i >= rule_index) {
             if acc.steps >= self.cap || !self.consume_attempt(i) {
                 acc.capped = true;
                 return;
@@ -448,7 +479,7 @@ impl<'a> Cascade<'a> {
                     let next = if self.multi_app { i } else { i + 1 };
                     self.run_member(&mut group, idx, &result, acc, key, |acc| {
                         self.permutation_rec(
-                            rule_count, &result, next, prepare, apply_rule, key, acc,
+                            positions, &result, next, prepare, apply_rule, key, acc,
                         )
                     });
                 }

@@ -16,6 +16,8 @@ pub(super) struct MorpherLookup<'m> {
     pub(super) gate_heads: bool,
     /// Whether this parse may refuse affixes by the roots in the word.
     pub(super) gate_roots: bool,
+    /// Whether root guessing is active for this parse.
+    pub(super) guess_roots_active: bool,
 }
 
 impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
@@ -228,6 +230,10 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
             .overlay
             .as_ref()
             .is_some_and(|overlay| overlay.has_roots_in(st))
+    }
+
+    fn has_external_roots(&self) -> bool {
+        self.morpher.overlay.is_some() || self.guess_roots_active
     }
 }
 

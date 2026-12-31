@@ -547,10 +547,10 @@ fn budget_cut_paths(cap: u32) -> Vec<Value> {
         .collect()
 }
 
-/// Work cap 84 stops the search inside the root lookup, before the lookup completes.
+/// Work cap 80 stops the search inside the root lookup, before the lookup completes.
 #[test]
 fn a_cap_inside_the_root_lookup_cuts_the_lookup_path() {
-    let records = parse_with_search(GRAMMAR, "kibes", &["--work-cap", "84"], FULL);
+    let records = parse_with_search(GRAMMAR, "kibes", &["--work-cap", "80"], FULL);
     assert!(records.iter().all(|r| r["reason"] != "lookup_completed"));
     let cut = event(&records, "budget", "none");
     assert_eq!(cut["kind"], "cut");

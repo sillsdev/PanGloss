@@ -37,6 +37,8 @@ pub struct EngineSwitches {
     pub compound_head_gate: bool,
     /// Refusal of a null affix whose required features no root in the word can give; it never changes an analysis, only work. A trace, a recorder that asks for every split, partials, guessed roots and the census unapply every affix regardless.
     pub required_root_gate: bool,
+    /// Per-word dead-rule reachability filter over required segments and compounding/affix syntactic and MPR reachability; it never changes an analysis, only work.
+    pub rule_reachability: bool,
     /// The lookup-time stem-name and MPR replay; it never changes an analysis.
     pub lookup_replay: bool,
     /// The grammar-derived final-template pruning of analysis, including the partial-aware refusal in a stratum with a partial rule that no word can reach; `always_enforce_final_templates` still forces the plain form.
@@ -65,6 +67,7 @@ impl EngineSwitches {
             compound_rows: true,
             compound_head_gate: true,
             required_root_gate: true,
+            rule_reachability: true,
             lookup_replay: true,
             final_template_pruning: true,
             early_root_check_from: Some(EARLY_ROOT_CHECK_WORDS),
