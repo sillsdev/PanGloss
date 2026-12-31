@@ -112,6 +112,8 @@ pub(super) struct StatsOptionsRecord {
     pub(super) search_budget_semantics: u32,
     pub(super) word_timeout_ms: Option<u64>,
     pub(super) guess: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) refuse_listed_stem_guesses: bool,
     pub(super) always_enforce_final_templates: bool,
     #[serde(flatten)]
     pub(super) word_only_search: Option<WordOnlySearchOptions>,

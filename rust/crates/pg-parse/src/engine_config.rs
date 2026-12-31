@@ -105,6 +105,8 @@ pub struct EngineConfig {
     pub word_timeout: Option<Duration>,
     /// An explicit guess switch; `None` keeps the grammar's `GuessRoots`.
     pub guess: Option<bool>,
+    /// Refuse guessed roots matching a listed stem case-sensitively in NFD.
+    pub refuse_listed_stem_guesses: bool,
     /// An explicit redundant-deletion-unapplication switch; `None` keeps Machine's default, on.
     pub redundant_deletions: Option<bool>,
     /// Bound on the capture state one word's affix matching may hold at once, in estimated bytes; `None` is unbounded. A word that reaches it stops with `ParseOutcome::capture_capped`.
@@ -130,6 +132,7 @@ impl EngineConfig {
             memo_cap_bytes: Some(pg_fst::work::DEFAULT_MEMO_CAP_BYTES),
             word_timeout: None,
             guess: None,
+            refuse_listed_stem_guesses: false,
             redundant_deletions: None,
             capture_cap: Some(pg_fst::work::DEFAULT_RETAINED_CAP_BYTES),
             always_enforce_final_templates: None,
@@ -222,16 +225,22 @@ impl EngineConfig {
         self
     }
 
+    pub const fn with_refuse_listed_stem_guesses(mut self, refuse: bool) -> Self {
+        self.refuse_listed_stem_guesses = refuse;
+        self
+    }
+
     pub const fn with_redundant_deletions(mut self, on: Option<bool>) -> Self {
         self.redundant_deletions = on;
         self
     }
 
-    /// What changes an answer beyond the limits, guess and deletion switches `configHash` already names: the capture cap, the final-template override and the experiment switches. `None` for a named constructor, so only a configuration that sets one of them changes the hash.
+    /// What changes an answer beyond the limits, guess and deletion switches `configHash` already names: the capture cap, the final-template override, listed-stem guess refusal and the experiment switches. `None` for a named constructor, so only a configuration that sets one of them changes the hash.
     pub fn identity_overrides(&self) -> Option<String> {
         let named = Self::cli();
         (self.capture_cap != named.capture_cap
             || self.always_enforce_final_templates.is_some()
+            || self.refuse_listed_stem_guesses
             || !self.switches.is_production())
         .then(|| {
             format!(
@@ -239,6 +248,7 @@ impl EngineConfig {
                 (
                     self.capture_cap,
                     self.always_enforce_final_templates,
+                    self.refuse_listed_stem_guesses,
                     self.switches
                 )
             )

@@ -40,6 +40,12 @@ struct ParseAnalysisBatchRow {
     not_parsed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     translation: Option<pg_service::translation::TranslationAnswer>,
+    #[serde(
+        rename = "refusedListedStemGuesses",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    refused_listed_stem_guesses: Vec<pg_service::ops::parse::RefusedListedStemGuessWire>,
 }
 
 /// Per-batch translation settings handed to the row writer when `--translate` is enabled.
@@ -260,6 +266,10 @@ pub(crate) fn write_parse_analysis_row_spans<W: Write>(
         screened,
         not_parsed: false,
         translation,
+        refused_listed_stem_guesses: pg_service::ops::parse::project_refused_listed_stem_guesses(
+            &outcome.refused_listed_stem_guesses,
+            grammar,
+        ),
     };
     write_row(w, &row)
 }
@@ -289,6 +299,7 @@ pub(crate) fn write_not_parsed_row<W: Write>(
         screened: false,
         not_parsed: true,
         translation: None,
+        refused_listed_stem_guesses: Vec::new(),
     };
     write_row(w, &row)
 }

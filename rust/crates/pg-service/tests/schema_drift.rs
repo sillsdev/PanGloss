@@ -142,6 +142,7 @@ fn parse_answer_schema_omits_conditionally_skipped_fields() {
         "analyses",
         "stopReason",
         "unsegmentableAt",
+        "refusedListedStemGuesses",
         "form",
         "unavailable",
         "timing",

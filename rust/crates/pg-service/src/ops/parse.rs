@@ -294,6 +294,87 @@ impl Serialize for ParseResult {
     }
 }
 
+/// Why a candidate guessed root was refused before synthesis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GuessRefusalReasonWire {
+    MatchesListedStem,
+}
+
+/// Which listed stem matched a refused guessed root.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MatchedListedStemWire {
+    #[serde(rename_all = "camelCase")]
+    Grammar {
+        entry_id: String,
+        allomorph_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    Supplied {
+        entry_id: String,
+        realization_id: String,
+    },
+}
+
+/// One candidate guessed root refused before synthesis under `--refuse-listed-stem-guesses`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RefusedListedStemGuessWire {
+    pub guess: String,
+    pub matched: MatchedListedStemWire,
+    pub stratum: u32,
+    pub reason: GuessRefusalReasonWire,
+}
+
+/// Projects engine-level refused listed-stem guesses to their wire representation using `grammar` ids.
+pub fn project_refused_listed_stem_guesses(
+    refused: &[pg_parse::RefusedListedStemGuess],
+    grammar: &pg_grammar::model::Grammar,
+) -> Vec<RefusedListedStemGuessWire> {
+    refused
+        .iter()
+        .map(|item| {
+            let matched = match &item.matched {
+                pg_parse::MatchedListedStem::Grammar { allomorph, entry } => {
+                    MatchedListedStemWire::Grammar {
+                        entry_id: grammar
+                            .entries
+                            .get(entry.0 as usize)
+                            .map(|e| e.authored_id.clone())
+                            .unwrap_or_else(|| entry.0.to_string()),
+                        allomorph_id: grammar
+                            .allomorph_xml_key(*allomorph)
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| allomorph.0.to_string()),
+                    }
+                }
+                pg_parse::MatchedListedStem::Supplied {
+                    entry_id,
+                    realization_id,
+                } => MatchedListedStemWire::Supplied {
+                    entry_id: entry_id.clone(),
+                    realization_id: realization_id.clone(),
+                },
+            };
+            let reason = match item.reason {
+                pg_parse::GuessRefusalReason::MatchesListedStem => {
+                    GuessRefusalReasonWire::MatchesListedStem
+                }
+            };
+            RefusedListedStemGuessWire {
+                guess: item.guess.clone(),
+                matched,
+                stratum: u32::from(item.stratum.0),
+                reason,
+            }
+        })
+        .collect()
+}
+
 /// A `parse` answer.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -313,6 +394,9 @@ pub struct ParseAnswer {
     pub unsegmentable_at: Option<UnsegmentableAt>,
     /// Whether the guesser found the analyses, whatever the `--guess` flag.
     pub guessed: bool,
+    /// Guessed roots dropped because they matched a listed stem case-sensitively in NFD.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused_listed_stem_guesses: Vec<RefusedListedStemGuessWire>,
     /// Which form of the word was read (`written` or `lowercase`), using `check`'s naming. Present only when the
     /// request sent `casePolicy` and at least one form ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -508,6 +592,12 @@ impl ParseAnswer {
             map.serialize_entry("unsegmentableAt", at)?;
         }
         map.serialize_entry("guessed", &self.guessed)?;
+        if !self.refused_listed_stem_guesses.is_empty() {
+            map.serialize_entry(
+                "refusedListedStemGuesses",
+                &self.refused_listed_stem_guesses,
+            )?;
+        }
         if let Some(form) = &self.form {
             map.serialize_entry("form", form)?;
         }
@@ -568,6 +658,7 @@ pub struct ParseParts {
     pub status: ParseStatus,
     pub work_steps: usize,
     pub guessed: bool,
+    pub refused_listed_stem_guesses: Vec<RefusedListedStemGuessWire>,
     /// `<word>\t<signature>\n`, then the `guessed:` line when the session asked for guessing.
     pub head: String,
     pub document: Document,
@@ -590,6 +681,7 @@ impl ParseParts {
             status: ParseStatus::Cancelled,
             work_steps: 0,
             guessed: false,
+            refused_listed_stem_guesses: Vec::new(),
             head: String::new(),
             document: Document::None,
             rule_costs: None,
@@ -628,6 +720,7 @@ impl ParseParts {
             stop_reason: self.status.stop_reason(),
             unsegmentable_at: self.unsegmentable_at,
             guessed: self.guessed,
+            refused_listed_stem_guesses: self.refused_listed_stem_guesses,
             form: self.form,
             result,
             rule_costs: self.rule_costs,
@@ -887,6 +980,8 @@ fn run_single_form(
         let stops = outcome.stop_reasons();
         let unsegmentable_at = unsegmentable_at_of(word, &outcome, &budget);
         let structured = std::mem::take(&mut outcome.structured);
+        let refused_listed_stem_guesses =
+            project_refused_listed_stem_guesses(&outcome.refused_listed_stem_guesses, grammar);
         let raw_doc: Arc<RawValue> = Arc::from(
             RawValue::from_string(rendered)
                 .map_err(|e| ErrorBody::new(ErrorCode::RenderFailed, e.to_string()))?,
@@ -896,6 +991,7 @@ fn run_single_form(
                 status,
                 work_steps: outcome.work_steps,
                 guessed: outcome.guessed,
+                refused_listed_stem_guesses: refused_listed_stem_guesses.clone(),
                 document: Arc::clone(&raw_doc),
                 structured: structured.clone(),
                 stops,
@@ -915,6 +1011,7 @@ fn run_single_form(
             status,
             work_steps: outcome.work_steps,
             guessed: outcome.guessed,
+            refused_listed_stem_guesses,
             head: String::new(),
             document: Document::DetailsRaw(raw_doc),
             rule_costs: None,
@@ -992,6 +1089,10 @@ fn run_single_form(
         status: status_of(&outcome, &budget),
         work_steps: outcome.work_steps,
         guessed: outcome.guessed,
+        refused_listed_stem_guesses: project_refused_listed_stem_guesses(
+            &outcome.refused_listed_stem_guesses,
+            grammar,
+        ),
         head: signature_text(session, slot_idx, word, &outcome),
         document,
         rule_costs,
@@ -1111,6 +1212,10 @@ fn parse_readings(
             status: status_of(&outcome, budget),
             work_steps: outcome.work_steps,
             guessed: outcome.guessed,
+            refused_listed_stem_guesses: project_refused_listed_stem_guesses(
+                &outcome.refused_listed_stem_guesses,
+                session.grammar_of(slot_idx),
+            ),
             head: signature_text(session, slot_idx, word, &outcome),
             document: Document::None,
             rule_costs: None,
@@ -1126,11 +1231,8 @@ fn parse_readings(
     ))
 }
 
-fn verdict_preserving_outcome(
-    outcome: &pg_parse::ParseOutcome,
-    revision: pg_lexicon::Revision,
-) -> crate::verdict::WordVerdict {
-    let cloned = pg_parse::ParseOutcome {
+fn clone_outcome_for_verdict(outcome: &pg_parse::ParseOutcome) -> pg_parse::ParseOutcome {
+    pg_parse::ParseOutcome {
         partials: Vec::new(),
         analyses: outcome.analyses.clone(),
         structured: outcome.structured.clone(),
@@ -1148,9 +1250,15 @@ fn verdict_preserving_outcome(
         candidates_generated: outcome.candidates_generated,
         cost: None,
         wildcard: outcome.wildcard,
-        refused_listed_stem_guesses: Vec::new(),
-    };
-    Session::verdict_from_outcome(cloned, false, revision)
+        refused_listed_stem_guesses: outcome.refused_listed_stem_guesses.clone(),
+    }
+}
+
+fn verdict_preserving_outcome(
+    outcome: &pg_parse::ParseOutcome,
+    revision: pg_lexicon::Revision,
+) -> crate::verdict::WordVerdict {
+    Session::verdict_from_outcome(clone_outcome_for_verdict(outcome), false, revision)
 }
 
 fn parse_status_of_verdict(verdict: &crate::verdict::WordVerdict) -> ParseStatus {
@@ -1228,6 +1336,7 @@ fn parse_parts_from_verdict(
             status: parse_status_of_verdict(verdict),
             work_steps: verdict.work_steps,
             guessed: verdict.guessed,
+            refused_listed_stem_guesses: Vec::new(),
             head,
             document: Document::None,
             rule_costs: None,
@@ -1348,3 +1457,7 @@ mod cache_tests;
 #[cfg(test)]
 #[path = "parse_case_tests.rs"]
 mod case_tests;
+
+#[cfg(test)]
+#[path = "parse_refuse_listed_stem_tests.rs"]
+mod refuse_listed_stem_tests;

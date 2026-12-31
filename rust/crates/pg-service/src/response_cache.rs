@@ -7,7 +7,9 @@ use pg_lexicon::Revision;
 use pg_parse::{StopReasons, WordAnalysis};
 use serde_json::value::RawValue;
 
-use crate::ops::parse::{Document, ParseParts, ParseStatus, ParseTiming};
+use crate::ops::parse::{
+    Document, ParseParts, ParseStatus, ParseTiming, RefusedListedStemGuessWire,
+};
 use crate::resource_profile::ResourceProfile;
 #[cfg(test)]
 use crate::second_chance_cache::CacheStats;
@@ -117,6 +119,7 @@ pub(crate) struct CachedTraceDetails {
     pub(crate) status: ParseStatus,
     pub(crate) work_steps: usize,
     pub(crate) guessed: bool,
+    pub(crate) refused_listed_stem_guesses: Vec<RefusedListedStemGuessWire>,
     pub(crate) document: Arc<RawValue>,
     pub(crate) structured: Vec<WordAnalysis>,
     pub(crate) stops: StopReasons,
@@ -137,6 +140,7 @@ impl CachedTraceDetails {
             status: self.status,
             work_steps: self.work_steps,
             guessed: self.guessed,
+            refused_listed_stem_guesses: self.refused_listed_stem_guesses.clone(),
             head: String::new(),
             document: Document::DetailsRaw(Arc::clone(&self.document)),
             rule_costs: None,
@@ -212,6 +216,26 @@ impl TraceDetailsCache {
     }
 }
 
+fn refused_guess_bytes(refused: &[RefusedListedStemGuessWire], capacity: usize) -> usize {
+    capacity * size_of::<RefusedListedStemGuessWire>()
+        + refused
+            .iter()
+            .map(|r| {
+                r.guess.len()
+                    + match &r.matched {
+                        crate::ops::parse::MatchedListedStemWire::Grammar {
+                            entry_id,
+                            allomorph_id,
+                        } => entry_id.len() + allomorph_id.len(),
+                        crate::ops::parse::MatchedListedStemWire::Supplied {
+                            entry_id,
+                            realization_id,
+                        } => entry_id.len() + realization_id.len(),
+                    }
+            })
+            .sum::<usize>()
+}
+
 fn weigh_trace_details(key: &TraceDetailsKey, value: &CachedTraceDetails) -> usize {
     let structured: usize = value
         .structured
@@ -223,6 +247,10 @@ fn weigh_trace_details(key: &TraceDetailsKey, value: &CachedTraceDetails) -> usi
         + value.document.get().len()
         + value.structured.capacity() * size_of::<WordAnalysis>()
         + structured
+        + refused_guess_bytes(
+            &value.refused_listed_stem_guesses,
+            value.refused_listed_stem_guesses.capacity(),
+        )
 }
 
 #[cfg(test)]
@@ -427,6 +455,7 @@ mod tests {
             status: ParseStatus::Ok,
             work_steps: 1,
             guessed: false,
+            refused_listed_stem_guesses: Vec::new(),
             document: raw_json(doc),
             structured: Vec::new(),
             stops: StopReasons::default(),
@@ -701,6 +730,7 @@ mod tests {
                 status,
                 work_steps: 10,
                 guessed: false,
+                refused_listed_stem_guesses: Vec::new(),
                 document: raw_json("{}"),
                 structured: Vec::new(),
                 stops,

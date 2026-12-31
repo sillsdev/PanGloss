@@ -265,6 +265,7 @@ fn run_batch_impl(
     let mut analyses_path_arg: Option<String> = None;
     // None defers to the project's own `<HC><GuessRoots>`; only an explicit force-on adds the `guessed` column.
     let mut guess_arg: Option<bool> = None;
+    let mut refuse_listed_stem_guesses = false;
     let mut redundant_deletions_arg: Option<bool> = None;
     // Default-off so the 5/6-column contract external adapters require stays byte-identical.
     let mut work_columns = false;
@@ -316,6 +317,7 @@ fn run_batch_impl(
             "--start" => start_idx = number("--start")?,
             "--analyses" => analyses_path_arg = Some(value().to_string()),
             "--guess" => guess_arg = parsed.boolean("--guess"),
+            "--refuse-listed-stem-guesses" => refuse_listed_stem_guesses = true,
             "--remove-redundant-deletion-unapplications" => {
                 redundant_deletions_arg =
                     parsed.boolean("--remove-redundant-deletion-unapplications");
@@ -475,6 +477,16 @@ fn run_batch_impl(
     if morph_occurrences && (analyses_path_arg.is_none() || partials != 0 || diagnostic.is_some()) {
         return Err(crate::cli_error::usage("--morph-occurrences requires --analyses and cannot be combined with --partials or a diagnostic run"));
     }
+    if refuse_listed_stem_guesses && guess_arg == Some(false) {
+        return Err(crate::cli_error::usage(
+            "--refuse-listed-stem-guesses requires guessing to be enabled (remove --guess=false)",
+        ));
+    }
+    if refuse_listed_stem_guesses && retire_arg.is_some() {
+        return Err(crate::cli_error::usage(
+            "--refuse-listed-stem-guesses cannot be combined with --retire",
+        ));
+    }
     if retire_arg.is_some() != retire_out_arg.is_some() {
         return Err(crate::cli_error::usage(
             "--retire and --retire-out go together",
@@ -616,6 +628,11 @@ fn run_batch_impl(
     let always_enforce_final_templates =
         always_enforce_final_templates_arg.unwrap_or(grammar.always_enforce_final_templates);
     let guess = guess_arg.unwrap_or(grammar.guess_roots);
+    if refuse_listed_stem_guesses && !guess {
+        return Err(crate::cli_error::usage(
+            "--refuse-listed-stem-guesses requires guessing to be enabled (pass --guess)",
+        ));
+    }
     let grammar_load_ms = t_load.elapsed().as_secs_f64() * 1e3;
     let stats_cache_path = if stats_requested {
         Some(
@@ -747,6 +764,7 @@ fn run_batch_impl(
                 word_mem_cap,
                 word_timeout_ms,
                 guess,
+                refuse_listed_stem_guesses,
                 always_enforce_final_templates,
                 stats_cache_path
                     .as_deref()
@@ -767,6 +785,7 @@ fn run_batch_impl(
                 word_mem_cap,
                 word_timeout_ms,
                 guess,
+                refuse_listed_stem_guesses,
                 always_enforce_final_templates,
                 cache_path_arg.as_deref(),
                 stats_compact,
@@ -795,6 +814,7 @@ fn run_batch_impl(
     )
     .with_redundant_deletions(redundant_deletions_arg)
     .with_guess(Some(guess))
+    .with_refuse_listed_stem_guesses(refuse_listed_stem_guesses)
     .with_capture_cap(capture_cap)
     .with_always_enforce_final_templates(Some(always_enforce_final_templates));
     let morpher = Arc::new(config.build(Arc::clone(&grammar)));
@@ -886,6 +906,7 @@ fn run_batch_impl(
     let past_limit = words.split_off(prescreen.cut());
     let opts = morpher
         .project_parse_options()
+        .with_refuse_listed_stem_guesses(refuse_listed_stem_guesses)
         .with_partials(partials)
         .with_morph_spans(morph_spans)
         .with_rules_fired(rules_fired);
@@ -1416,6 +1437,7 @@ fn run_batch_impl(
                 search_budget_semantics: stats_cmd::SEARCH_BUDGET_SEMANTICS,
                 word_timeout_ms,
                 guess,
+                refuse_listed_stem_guesses,
                 always_enforce_final_templates,
                 start: start_idx,
                 analyses_requested: analyses_path_arg.is_some(),

@@ -1210,33 +1210,6 @@ fn decorate_trace_node(
     object.insert("children".to_string(), Value::Array(children));
     Ok(())
 }
-#[cfg(test)]
-fn render_envelope_v2(
-    trace: Value,
-    word: &str,
-    outcome: &ParseOutcome,
-    rows: &[StatsRow],
-    elapsed: Duration,
-    metadata: &TraceMetadata,
-) -> Result<String, String> {
-    let analyses: Vec<Value> = outcome.analyses.iter().enumerate().map(|(index, (morphemes, surface))| {
-        json!({
-            "analysisId": analysis_id(index),
-            "index": index,
-            "morphemes": morphemes,
-            "surface": surface,
-            "projection": {
-                "profile": pg_parse::PARSE_ANALYSIS_PROFILE,
-                "status": "unavailable",
-                "error": "analysis projection requires the loaded grammar", "errorCode": "GrammarUnavailable"
-            },
-            "morphs": []
-        })
-    }).collect();
-    envelope_json(
-        trace, word, outcome, rows, elapsed, metadata, analyses, None,
-    )
-}
 fn rich_morph_occurrence(
     ctx: &RichCtx<'_>,
     occ: &pg_parse::ParseMorphOccurrence,
@@ -1327,6 +1300,7 @@ fn envelope_json(
     metadata: &TraceMetadata,
     analyses: Vec<Value>,
     rule_costs: Option<Value>,
+    refused: &[crate::ops::parse::RefusedListedStemGuessWire],
 ) -> Result<String, String> {
     let elapsed_ns = elapsed.as_nanos().min(u128::from(u64::MAX)) as u64;
     let timed_ns = rows.iter().fold(0u64, |total, row| {
@@ -1382,6 +1356,9 @@ fn envelope_json(
     }
     if let Some(costs) = rule_costs {
         document["ruleCosts"] = costs;
+    }
+    if !refused.is_empty() {
+        document["result"]["refusedListedStemGuesses"] = json!(refused);
     }
     serde_json::to_string(&document).map_err(|error| format!("serialize rich trace JSON: {error}"))
 }
@@ -1478,8 +1455,22 @@ pub fn render_with_details(
         )?),
         None => None,
     };
+    let refused = (!outcome.refused_listed_stem_guesses.is_empty()).then(|| {
+        crate::ops::parse::project_refused_listed_stem_guesses(
+            &outcome.refused_listed_stem_guesses,
+            grammar,
+        )
+    });
     envelope_json(
-        trace, word, outcome, rows, elapsed, metadata, analyses, rule_costs,
+        trace,
+        word,
+        outcome,
+        rows,
+        elapsed,
+        metadata,
+        analyses,
+        rule_costs,
+        refused.as_deref().unwrap_or(&[]),
     )
 }
 

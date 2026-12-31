@@ -148,5 +148,7 @@ mod why_not_cli;
 
 #[path = "../diagnostic_trace.rs"]
 mod diagnostic_trace;
+#[path = "../refuse_listed_stem_guesses_cli.rs"]
+mod refuse_listed_stem_guesses_cli;
 #[path = "../unsupported_rule_cli.rs"]
 mod unsupported_rule_cli;
