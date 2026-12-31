@@ -8,9 +8,18 @@
 . "$PSScriptRoot\..\_timings.ps1"
 
 $script:Tools = [ordered]@{ rustc = 'rustc 1.0.0'; 'tool:cc' = '/usr/bin/cc|1|1'; 'tool:node' = '/usr/bin/node|1|1' }
+$script:Utf8NoBom = [Text.UTF8Encoding]::new($false)
+
+function Write-LfText([string]$Path, [string]$Text) {
+    [IO.File]::WriteAllText($Path, $Text, $script:Utf8NoBom)
+}
+
+function Add-LfText([string]$Path, [string]$Text) {
+    [IO.File]::AppendAllText($Path, $Text, $script:Utf8NoBom)
+}
 
 function Invoke-Git([string]$Dir) {
-    $out = & git -C $Dir -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null -c protocol.file.allow=always @args 2>&1
+    $out = & git -C $Dir -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null -c core.autocrlf=false -c protocol.file.allow=always @args 2>&1
     if ($LASTEXITCODE -ne 0) { throw "git $args failed: $out" }
     $out
 }
@@ -18,10 +27,11 @@ function Invoke-Git([string]$Dir) {
 function New-Repo([string]$Dir, [hashtable]$Files) {
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
     Invoke-Git $Dir init --quiet --initial-branch=main | Out-Null
+    Invoke-Git $Dir config core.autocrlf false | Out-Null
     foreach ($name in $Files.Keys) {
         $path = Join-Path $Dir $name
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
-        [IO.File]::WriteAllText($path, $Files[$name])
+        Write-LfText $path $Files[$name]
     }
     Invoke-Git $Dir add -A | Out-Null
     Invoke-Git $Dir commit --quiet -m one | Out-Null
@@ -40,8 +50,10 @@ function New-Fixture {
         'rust/crates/a/src/lib.rs' = "pub fn a() {}`n"
     }
     Invoke-Git $repo clone --quiet "$root/suite" conformance | Out-Null
-    [IO.File]::WriteAllText("$repo/conformance.commit", "$(Invoke-Git "$root/suite" rev-parse HEAD)`n")
+    Invoke-Git "$repo/conformance" config core.autocrlf false | Out-Null
+    Write-LfText "$repo/conformance.commit" "$(Invoke-Git "$root/suite" rev-parse HEAD)`n"
     Invoke-Git $repo submodule add --quiet "$root/engine" machine | Out-Null
+    Invoke-Git "$repo/machine" config core.autocrlf false | Out-Null
     Invoke-Git $repo add -A | Out-Null
     Invoke-Git $repo commit --quiet -m two | Out-Null
     Invoke-Git $repo update-ref refs/remotes/origin/main HEAD | Out-Null
@@ -69,11 +81,11 @@ Test-Case 'canary 1: the same state gives the same key, in the stile key charset
 
 Test-Case 'canary 2: a tracked edit and a new untracked file each change the key, and leave the real index alone' {
     $index = (Invoke-Git $f.Repo diff --cached --name-only) -join ','
-    Add-Content "$($f.Repo)/rust/crates/a/src/lib.rs" '// x'
+    Add-LfText "$($f.Repo)/rust/crates/a/src/lib.rs" "// x`n"
     $edited = (Get-Key $f).Key
     Assert-True ($edited -and $edited -ne $base) 'edit'
     Invoke-Git $f.Repo checkout --quiet -- rust | Out-Null
-    Set-Content "$($f.Repo)/rust/crates/a/src/new.rs" 'x' -NoNewline
+    Write-LfText "$($f.Repo)/rust/crates/a/src/new.rs" 'x'
     $added = (Get-Key $f).Key
     Assert-True ($added -and $added -ne $base -and $added -ne $edited) 'new file'
     Assert-Equal $index ((Invoke-Git $f.Repo diff --cached --name-only) -join ',')
@@ -82,13 +94,13 @@ Test-Case 'canary 2: a tracked edit and a new untracked file each change the key
 }
 
 Test-Case 'canary 3: an edited or added fixture in conformance/ at the pin gives no key' {
-    Set-Content "$($f.Repo)/conformance/fixtures/a.yaml" 'word: b'
+    Write-LfText "$($f.Repo)/conformance/fixtures/a.yaml" "word: b`n"
     Assert-NoKey (Get-Key $f) 'conformance/ has local changes'
     $sync = Sync-ConformanceSuite -RepoRoot $f.Repo
     Assert-False $sync.Ok
     Assert-Equal 'dirty' $sync.Mode
     Invoke-Git "$($f.Repo)/conformance" checkout --quiet -- . | Out-Null
-    Set-Content "$($f.Repo)/conformance/fixtures/b.yaml" 'word: b'
+    Write-LfText "$($f.Repo)/conformance/fixtures/b.yaml" "word: b`n"
     Assert-Equal 'dirty' (Sync-ConformanceSuite -RepoRoot $f.Repo).Mode
     Assert-NoKey (Get-Key $f) 'conformance/ has local changes'
     Remove-Item "$($f.Repo)/conformance/fixtures/b.yaml"
@@ -98,7 +110,7 @@ Test-Case 'canary 3: an edited or added fixture in conformance/ at the pin gives
 
 Test-Case 'canary 4: a dirty machine/ is named, and conformance-test is never keyed' {
     Assert-Equal '' (Get-PgMachineProblem -RepoRoot $f.Repo)
-    Set-Content "$($f.Repo)/machine/e.cs" 'class F;'
+    Write-LfText "$($f.Repo)/machine/e.cs" "class F;`n"
     Assert-True ((Get-PgMachineProblem -RepoRoot $f.Repo) -match 'local changes')
     Assert-NoKey (Get-Key $f @{ Mode = 'conformance-test'; Scope = 'all' }) 'never keyed'
     Invoke-Git "$($f.Repo)/machine" checkout --quiet -- . | Out-Null
@@ -106,10 +118,10 @@ Test-Case 'canary 4: a dirty machine/ is named, and conformance-test is never ke
 
 Test-Case 'an edit or another commit in machine/ gives check and test no key, and an unchecked-out machine/ is keyed' {
     foreach ($mode in 'check', 'test') {
-        Set-Content "$($f.Repo)/machine/e.cs" 'class F;'
+        Write-LfText "$($f.Repo)/machine/e.cs" "class F;`n"
         Assert-NoKey (Get-Key $f @{ Mode = $mode }) 'machine/ has local changes'
         Invoke-Git "$($f.Repo)/machine" checkout --quiet -- . | Out-Null
-        Set-Content "$($f.Repo)/machine/new.cs" 'class G;'
+        Write-LfText "$($f.Repo)/machine/new.cs" "class G;`n"
         Assert-NoKey (Get-Key $f @{ Mode = $mode }) 'machine/ has local changes'
         Remove-Item "$($f.Repo)/machine/new.cs"
     }
@@ -119,14 +131,14 @@ Test-Case 'an edit or another commit in machine/ gives check and test no key, an
     $g = New-Fixture
     Invoke-Git $g.Repo submodule deinit --quiet -f machine | Out-Null
     Assert-Keyed (Get-Key $g)
-    Set-Content "$($g.Repo)/machine/stray.cs" 'x'
+    Write-LfText "$($g.Repo)/machine/stray.cs" "x`n"
     Assert-NoKey (Get-Key $g) 'not a checkout'
 }
 
 Test-Case 'a symbolic link in a stamped data folder, to a file or a folder, gives no key' -LinuxOnly 'makes symbolic links' {
     $corpus = "$($f.Root)/corpus"
     New-Item -ItemType Directory -Force "$corpus/sub", "$($f.Root)/outside" | Out-Null
-    Set-Content "$($f.Root)/outside/w.txt" 'w'
+    Write-LfText "$($f.Root)/outside/w.txt" "w`n"
     $with = @{ PANGLOSS_CORPUS_ROOT = $corpus }
     Assert-Keyed (Get-Key $f -Extra $with)
     foreach ($link in @{ Path = "$corpus/sub/w.txt"; Target = "$($f.Root)/outside/w.txt" }, @{ Path = "$corpus/dir"; Target = "$($f.Root)/outside" }) {
@@ -169,12 +181,12 @@ Test-Case 'canary 6: variables that rewrite expectations or swap the runner, and
 
 Test-Case 'canary 7: a .cargo config above the repository changes the key; an ignored one inside gives none' {
     New-Item -ItemType Directory -Force "$($f.Root)/parent/.cargo" | Out-Null
-    Set-Content "$($f.Root)/parent/.cargo/config.toml" '[build]'
+    Write-LfText "$($f.Root)/parent/.cargo/config.toml" "[build]`n"
     $with = (Get-Key $f).Key
     Assert-True ($with -and $with -ne $base) 'ancestor config'
     Remove-Item -Recurse -Force "$($f.Root)/parent/.cargo"
     New-Item -ItemType Directory -Force "$($f.Repo)/rust/.cargo" | Out-Null
-    Set-Content "$($f.Repo)/rust/.cargo/config.toml" '[build]'
+    Write-LfText "$($f.Repo)/rust/.cargo/config.toml" "[build]`n"
     Assert-NoKey (Get-Key $f) 'ignored path'
     Remove-Item -Recurse -Force "$($f.Repo)/rust/.cargo"
     Assert-Equal $base (Get-Key $f).Key
@@ -197,10 +209,10 @@ Test-Case 'the real toolchain, system and tool facts can be read' -LinuxOnly 're
 
 Test-Case 'canary 9: a CRLF copy of an LF file, and a skip-worktree or assume-unchanged bit, give no key' {
     $lib = "$($f.Repo)/rust/crates/a/src/lib.rs"
-    [IO.File]::WriteAllText($lib, "pub fn a() {}`r`n")
+    [IO.File]::WriteAllText($lib, "pub fn a() {}`r`n", $script:Utf8NoBom)
     Assert-NoKey (Get-Key $f) 'CRLF'
     Invoke-Git $f.Repo checkout --quiet -- rust | Out-Null
-    [IO.File]::WriteAllText($lib, "pub fn a() {}`n")
+    Write-LfText $lib "pub fn a() {}`n"
     foreach ($bit in 'skip-worktree', 'assume-unchanged') {
         Invoke-Git $f.Repo update-index "--$bit" rust/crates/a/src/lib.rs | Out-Null
         Assert-NoKey (Get-Key $f) 'assume-unchanged or skip-worktree'
@@ -225,7 +237,7 @@ Test-Case 'canary 10: an untouched run is not voided' {
 }
 
 Test-Case 'a tree edited during the run creates the void file' {
-    $r = Invoke-Void $f { Add-Content "$($f.Repo)/rust/crates/a/src/lib.rs" '// x' }
+    $r = Invoke-Void $f { Add-LfText "$($f.Repo)/rust/crates/a/src/lib.rs" "// x`n" }
     Assert-True $r.Voided
     Assert-True ($r.Reason -match 'inputs changed') $r.Reason
     Invoke-Git $f.Repo checkout --quiet -- rust | Out-Null
@@ -234,10 +246,10 @@ Test-Case 'a tree edited during the run creates the void file' {
 Test-Case 'a file edited and put back during the run creates the void file, in the tree or in conformance/' {
     foreach ($path in "$($f.Repo)/rust/crates/a/src/lib.rs", "$($f.Repo)/conformance/fixtures/a.yaml", "$($f.Repo)/machine/e.cs") {
         $r = Invoke-Void $f {
-            $old = [IO.File]::ReadAllText($path)
+            $old = [IO.File]::ReadAllText($path, $script:Utf8NoBom)
             Start-Sleep -Milliseconds 20
-            [IO.File]::WriteAllText($path, 'changed')
-            [IO.File]::WriteAllText($path, $old)
+            Write-LfText $path 'changed'
+            Write-LfText $path $old
         }
         Assert-True $r.Voided $path
         Assert-True ($r.Reason -match 'written during the run') $r.Reason
@@ -247,7 +259,7 @@ Test-Case 'a file edited and put back during the run creates the void file, in t
 
 Test-Case 'a skipped part creates the void file, and so does a state that cannot be recomputed' {
     Assert-True (Invoke-Void $f { } -Skipped 'service-types check').Voided
-    $r = Invoke-Void $f { Set-Content "$($f.Repo)/conformance/fixtures/a.yaml" 'word: z' }
+    $r = Invoke-Void $f { Write-LfText "$($f.Repo)/conformance/fixtures/a.yaml" "word: z`n" }
     Assert-True ($r.Reason -match 'cannot recompute') $r.Reason
     Invoke-Git "$($f.Repo)/conformance" checkout --quiet -- . | Out-Null
 }
@@ -272,11 +284,11 @@ Test-Case 'the target marker: a new folder is trusted; an unmarked own one loses
     Assert-True (Test-Path $mine) 'a marked folder is left alone'
     $shared = "$($f.Root)/shared"
     New-Item -ItemType Directory -Force "$shared/debug/.fingerprint" | Out-Null
-    Set-Content "$shared/.pg-built-here" '/elsewhere'
+    Write-LfText "$shared/.pg-built-here" "/elsewhere`n"
     Assert-False (Confirm-PgTargetTrust -TargetDir $shared -RepoRoot $f.Repo -CrateNames @('pg-a'))
     New-Item -ItemType Directory -Force $mine | Out-Null
     Assert-True (Confirm-PgTargetTrust -TargetDir 'target/' -RepoRoot $f.Repo -CrateNames @('pg-a')) 'a relative folder starts in rust/'
-    Set-Content "$target/.pg-built-here" '/elsewhere' -Force
+    Write-LfText "$target/.pg-built-here" "/elsewhere`n"
     Assert-True (Confirm-PgTargetTrust -TargetDir $target -RepoRoot $f.Repo -CrateNames @('pg-a')) 'a copied marker resets and is replaced'
     Assert-False (Test-Path $mine)
     Remove-Item -Recurse -Force $target
