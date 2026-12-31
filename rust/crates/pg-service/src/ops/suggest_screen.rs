@@ -23,7 +23,7 @@ pub enum ScreenState {
     Refused,
     /// The screen builds, but screening one candidate costs about as much as parsing it, so the search leaves it off.
     TooCostly,
-    /// The lexicon holds supplied roots, which the grammar-only screen would wrongly screen out.
+    /// The lexicon holds supplied roots that the screen's root-only overlay cannot hold.
     RootsSupplied,
     /// The build thread panicked or could not start.
     Failed,
