@@ -1064,6 +1064,13 @@
           ],
           "description": "Document-level primary language summary over accepted words (present when `detectLanguages: true`)."
         },
+        "grammarInputsStamps": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Per-grammar content stamps keyed by `grammarId`, matching `ready.grammars[].inputsStamp`.",
+          "type": "object"
+        },
         "inputsStamp": {
           "description": "Content stamp of every session input (`ready.inputsStamp`) that this reply actually used.",
           "type": "string"
@@ -1711,6 +1718,13 @@
       "properties": {
         "complete": {
           "type": "boolean"
+        },
+        "grammarInputsStamps": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Per-grammar content stamps keyed by `grammarId`, matching `ready.grammars[].inputsStamp`.",
+          "type": "object"
         },
         "inputsStamp": {
           "type": "string"

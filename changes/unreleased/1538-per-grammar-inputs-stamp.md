@@ -1,0 +1,1 @@
+- Add optional `grammarInputsStamps` (`grammarId -> per-grammar inputsStamp`) on `check` and `classify` replies so multi-grammar hosts can invalidate cached verdicts for only the grammar whose inputs changed while keeping session-wide `inputsStamp` unchanged (#1538).

@@ -5,11 +5,11 @@
 # requires: spellingMarks
 # a marked word is decided by the mark alone, with source fieldworks; an unmarked one still goes to the grammar
 > {"id":"1","op":"check","checks":[{"word":"vem"},{"word":"zzzz"},{"word":"fom"},{"word":"qqqq"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"1","op":"check","results":[{"status":"misspelled","source":"fieldworks","form":"written"},{"status":"accepted","source":"fieldworks","form":"written"},{"status":"accepted","source":"grammar","form":"written"},{"status":"incomplete","source":"grammar","limits":["invalid_shape"],"unsegmentableAt":{"charIndex":0,"offset":0},"outOfInventoryLetters":[{"at":0,"letter":"q","script":"Latn"},{"at":1,"letter":"q","script":"Latn"},{"at":2,"letter":"q","script":"Latn"},{"at":3,"letter":"q","script":"Latn"}]}],"wordforms":4}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","grammarInputsStamps":"$any","id":"1","op":"check","results":[{"status":"misspelled","source":"fieldworks","form":"written"},{"status":"accepted","source":"fieldworks","form":"written"},{"status":"accepted","source":"grammar","form":"written"},{"status":"incomplete","source":"grammar","limits":["invalid_shape"],"unsegmentableAt":{"charIndex":0,"offset":0},"outOfInventoryLetters":[{"at":0,"letter":"q","script":"Latn"},{"at":1,"letter":"q","script":"Latn"},{"at":2,"letter":"q","script":"Latn"},{"at":3,"letter":"q","script":"Latn"}]}],"wordforms":4}
 
 # the lowercase form of a capitalised word meets the same decisions
 > {"id":"2","op":"check","checks":[{"word":"Vem"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"2","op":"check","results":[{"status":"misspelled","source":"fieldworks","form":"lowercase"}],"wordforms":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","grammarInputsStamps":"$any","id":"2","op":"check","results":[{"status":"misspelled","source":"fieldworks","form":"lowercase"}],"wordforms":1}
 
 # suggest follows the marks: an approved word needs no correction
 > {"id":"3","op":"suggest","word":"zzzz"}
@@ -25,7 +25,7 @@
 < {"code":"unknown_op","id":"5","message":"unknown op: no-such-op","type":"error"}
 
 > {"id":"6","op":"check"}
-< {"configHash":"$str","grammarId":"$str","id":"6","inputsStamp":"$str","op":"check","results":[],"type":"result","wordforms":0}
+< {"configHash":"$str","grammarId":"$str","id":"6","inputsStamp":"$str","grammarInputsStamps":"$any","op":"check","results":[],"type":"result","wordforms":0}
 
 > {
 < {"code":"malformed_json","id":null,"message":"EOF while parsing an object at line 1 column 1","type":"error"}

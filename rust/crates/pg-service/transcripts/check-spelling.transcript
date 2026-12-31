@@ -7,19 +7,19 @@
 # requires: check
 # NFC, NFD and a mix of one word give one answer, and the cache holds one wordform for the three
 > {"id":"1","op":"check","checks":[{"word":"dé"},{"word":"dé"},{"word":"tt"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"1","op":"check","results":[{"status":"accepted","language":"fx","source":"grammar","form":"written"},{"status":"accepted","language":"fx","source":"grammar","form":"written"},{"status":"misspelled","language":"fx","source":"grammar"}],"wordforms":2}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","grammarInputsStamps":"$any","id":"1","op":"check","results":[{"status":"accepted","language":"fx","source":"grammar","form":"written"},{"status":"accepted","language":"fx","source":"grammar","form":"written"},{"status":"misspelled","language":"fx","source":"grammar"}],"wordforms":2}
 
 # a wordform a person marked correct is accepted with source fieldworks though the grammar rejects it, in any normalization
 > {"id":"2","op":"check","checks":[{"word":"édé"},{"word":"édé"},{"word":"édé"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"2","op":"check","results":[{"status":"accepted","language":"fx","source":"fieldworks","form":"written"},{"status":"accepted","language":"fx","source":"fieldworks","form":"written"},{"status":"accepted","language":"fx","source":"fieldworks","form":"written"}],"wordforms":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","grammarInputsStamps":"$any","id":"2","op":"check","results":[{"status":"accepted","language":"fx","source":"fieldworks","form":"written"},{"status":"accepted","language":"fx","source":"fieldworks","form":"written"},{"status":"accepted","language":"fx","source":"fieldworks","form":"written"}],"wordforms":1}
 
 # a wordform a person marked incorrect is flagged though the grammar parses it
 > {"id":"3","op":"check","checks":[{"word":"tadé"},{"word":"tadé"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"3","op":"check","results":[{"status":"misspelled","language":"fx","source":"fieldworks","form":"written"},{"status":"misspelled","language":"fx","source":"fieldworks","form":"written"}],"wordforms":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","grammarInputsStamps":"$any","id":"3","op":"check","results":[{"status":"misspelled","language":"fx","source":"fieldworks","form":"written"},{"status":"misspelled","language":"fx","source":"fieldworks","form":"written"}],"wordforms":1}
 
 # runs join into one word and meet the same decisions
 > {"id":"4","op":"check","checks":[{"runs":[{"text":"ta","language":"fx"},{"text":"dé","language":"fx"}]}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"4","op":"check","results":[{"status":"misspelled","language":"fx","source":"fieldworks","form":"written"}],"wordforms":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","grammarInputsStamps":"$any","id":"4","op":"check","results":[{"status":"misspelled","language":"fx","source":"fieldworks","form":"written"}],"wordforms":1}
 
 # suggest honours the marks: an approved word is accepted with no corrections
 > {"id":"5","op":"suggest","word":"e\u0301de\u0301","maxEdits":1}
@@ -39,11 +39,11 @@
 # requires: check
 # t e-acute parses in the grammar, yet its incorrect mark makes it misspelled, source fieldworks
 > {"id":"7","op":"check","checks":[{"word":"t\u00e9"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"7","op":"check","results":[{"status":"misspelled","language":"fx","source":"fieldworks","form":"written"}],"wordforms":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","grammarInputsStamps":"$any","id":"7","op":"check","results":[{"status":"misspelled","language":"fx","source":"fieldworks","form":"written"}],"wordforms":1}
 
 # a person's mark decides even when the work bound cuts the grammar's search short
 > {"id":"8","op":"check","casePolicy":"exact","maxWork":1,"checks":[{"word":"t\u00e9"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"8","op":"check","results":[{"status":"misspelled","language":"fx","source":"fieldworks","form":"written"}],"wordforms":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","grammarInputsStamps":"$any","id":"8","op":"check","results":[{"status":"misspelled","language":"fx","source":"fieldworks","form":"written"}],"wordforms":1}
 
 # a case candidate (T e-acute) whose lowercase is marked incorrect is never offered
 # requires: screen

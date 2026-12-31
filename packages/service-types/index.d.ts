@@ -4549,6 +4549,12 @@ export interface CheckAnswer {
    */
   documentLanguage?: DocumentLanguageSummary | null;
   /**
+   * Per-grammar content stamps keyed by `grammarId`, matching `ready.grammars[].inputsStamp`.
+   */
+  grammarInputsStamps?: {
+    [k: string]: string;
+  };
+  /**
    * Content stamp of every session input (`ready.inputsStamp`) that this reply actually used.
    */
   inputsStamp: string;
@@ -4779,6 +4785,12 @@ export interface LanguageVote {
  */
 export interface ClassifyAnswer {
   complete: boolean;
+  /**
+   * Per-grammar content stamps keyed by `grammarId`, matching `ready.grammars[].inputsStamp`.
+   */
+  grammarInputsStamps?: {
+    [k: string]: string;
+  };
   inputsStamp: string;
   results: ClassifyResult[];
   stopReason?: ClassifyStopReason | null;
