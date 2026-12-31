@@ -598,7 +598,8 @@ fn analyze_cached_mode(
                     cache,
                     mstats,
                     prune_disagreeing_copies,
-                    graph
+                    graph,
+                    None,
                 )
             )
         }
@@ -670,7 +671,8 @@ pub(crate) fn analyze_cached_with_root_filter(
                     cache,
                     mstats,
                     prune_disagreeing_copies,
-                    graph
+                    graph,
+                    None,
                 )
             )
         }
@@ -810,6 +812,7 @@ pub(crate) fn analyze_cached_traced(
                 parent,
                 prune_disagreeing_copies,
                 graph,
+                None,
             )
         ),
     }
@@ -927,6 +930,7 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
                 parent,
                 prune_disagreeing_copies,
                 graph,
+                dispatch,
             )
         ),
     }

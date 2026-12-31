@@ -233,6 +233,10 @@ impl NodeFlags {
         self.0 & Self::ITERATIVE != 0
     }
     #[inline]
+    pub const fn is_star(self) -> bool {
+        self.is_optional() && self.is_iterative()
+    }
+    #[inline]
     pub const fn is_pinned(self) -> bool {
         self.0 & Self::PINNED != 0
     }

@@ -5,13 +5,13 @@ use std::path::{Path, PathBuf};
 
 /// Every file that reads or writes the flag, with its line count: change a count only after deciding what a set-holding star does there.
 const HANDLED: &[(&str, usize)] = &[
-    ("pg-fst/src/traverse.rs", 2),
-    ("pg-fst/src/traverse/result.rs", 2),
+    ("pg-fst/src/traverse.rs", 5),
+    ("pg-fst/src/traverse/result.rs", 3),
     ("pg-parse/src/guess.rs", 2),
     ("pg-parse/src/overlay.rs", 1),
     ("pg-parse/src/root_trie/mod.rs", 1),
     ("pg-parse/src/root_trie/walk.rs", 3),
-    ("pg-rules/src/morph/affixed_filter.rs", 1),
+    ("pg-rules/src/morph/affixed_filter.rs", 3),
     // The span check repeats a set star like any star, each copy against its union, so it can spell several members; one line is its test.
     ("pg-rules/src/morph/analysis_affix.rs", 4),
     ("pg-rules/src/morph/analysis_non_head.rs", 1),
@@ -21,14 +21,14 @@ const HANDLED: &[(&str, usize)] = &[
     ("pg-rules/src/morph/transfer.rs", 10),
     // Bails out on iterative inserted nodes and lets a set-holding star match zero or more run elements against its union lanes.
     ("pg-rules/src/partial_lookahead.rs", 2),
-    ("pg-rules/src/required_slots/embed.rs", 1),
+    ("pg-rules/src/required_slots/embed.rs", 9),
     ("pg-rules/src/rewrite/analysis_narrowing.rs", 10),
     ("pg-rules/src/rewrite/deletion_star.rs", 1),
     ("pg-rules/src/rewrite/deletion_tail.rs", 1),
     ("pg-rules/src/rewrite/mut_shape.rs", 3),
     ("pg-rules/src/rewrite/site_filter.rs", 1),
     ("pg-rules/src/rewrite/star_set.rs", 5),
-    ("pg-shape/src/lib.rs", 2),
+    ("pg-shape/src/lib.rs", 3),
 ];
 
 fn crates_root() -> PathBuf {
@@ -52,11 +52,12 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn reads(text: &str) -> usize {
-    const FLAG: [&str; 4] = [
+    const FLAG: [&str; 5] = [
         ".iterative",
         "is_iterative(",
         "with_iterative(",
         "::ITERATIVE",
+        ".is_star(",
     ];
     text.lines()
         .filter(|line| !line.trim_start().starts_with("//"))
