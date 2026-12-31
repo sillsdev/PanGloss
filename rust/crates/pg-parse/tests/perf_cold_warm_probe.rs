@@ -4,9 +4,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 fn sample_path(name: &str) -> Option<PathBuf> {
-    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = manifest_dir.join("../../../samples/data").join(name);
-    path.exists().then_some(path)
+    pg_conformance_fixtures::corpus::path(name)
 }
 
 #[test]

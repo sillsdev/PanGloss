@@ -14,15 +14,8 @@ use stratum_helpers::{analysis_with, AnalysisOpts};
 #[path = "common/stratum_helpers.rs"]
 mod stratum_helpers;
 
-fn sena_path() -> String {
-    format!(
-        "{}/../../../samples/data/sena-hc.xml",
-        env!("CARGO_MANIFEST_DIR")
-    )
-}
-
 fn load_sena() -> Option<Grammar> {
-    let path = sena_path();
+    let path = pg_conformance_fixtures::corpus::path("sena-hc.xml")?;
     let xml = std::fs::read_to_string(&path).ok()?;
     Some(pg_grammar::load(&xml).unwrap_or_else(|e| panic!("Sena grammar failed to load: {e}")))
 }

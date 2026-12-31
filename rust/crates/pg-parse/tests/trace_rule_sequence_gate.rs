@@ -1,15 +1,13 @@
 //! Real-corpus acceptance test that a multi-rule derivation renders as a chain of nested `MorphologicalRuleSynthesis` trace nodes, each the parent of the next -- a rule sequence a human can actually follow, not a bare leaf under the root.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use pg_grammar::load;
 use pg_parse::{Morpher, ParseOptions};
 use pg_rules::trace::{TraceHandle, TraceType, TreeTraceSink};
 
 fn sample_path(name: &str) -> Option<PathBuf> {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = manifest_dir.join("../../../samples/data").join(name);
-    path.exists().then_some(path)
+    pg_conformance_fixtures::corpus::path(name)
 }
 
 /// Every chain of `MorphologicalRuleSynthesis` nodes that ends in a `Successful` leaf, found anywhere in the tree; the caller picks the longest.

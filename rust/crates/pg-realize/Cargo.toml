@@ -19,6 +19,7 @@ pg-parse.workspace = true
 workspace = true
 
 [dev-dependencies]
+pg-conformance-fixtures.workspace = true
 pg-test-features.workspace = true
 # Features the full test build turns on, so a `-p` build matches it (tools/tests/test-features.tests.ps1).
 pg-parse = { workspace = true, features = ["schema"] }

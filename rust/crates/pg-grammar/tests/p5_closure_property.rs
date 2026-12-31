@@ -1,15 +1,12 @@
 //! Property test: `CharDefTable::unifiable_cds`'s build-time closure memo must agree exactly with a gate-free lane scan (`flat_unifiable`, computed fresh) on random `(edge cd, query cd)` pairs. Self-skips when the untracked sample grammar is absent, and is unconditionally `#[ignore]`d so the default test run stays fast.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use pg_featstruct::flat_unifiable;
 use pg_grammar::chardef::{CharDefId, CharDefKind};
 
 fn sample_path(name: &str) -> Option<PathBuf> {
-    // CARGO_MANIFEST_DIR = .../rust/crates/pg-grammar ; samples live at repo_root/samples/data.
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = manifest_dir.join("../../../samples/data").join(name);
-    path.exists().then_some(path)
+    pg_conformance_fixtures::corpus::path(name)
 }
 
 /// Tiny deterministic xorshift64 PRNG, no external `rand` dependency, fixed seed so a failure is always reproducible.

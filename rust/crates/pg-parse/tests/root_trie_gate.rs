@@ -1,7 +1,7 @@
 #![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Structural gate for the root-allomorph trie: build the per-stratum tries over the real Sena and Indonesian grammars, and confirm that searching a real root's own surface returns that root's allomorph id.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use pg_grammar::load;
 use pg_grammar_model::model::{AllomorphId, Grammar, LexEntryId, StratumId};
@@ -28,10 +28,7 @@ fn allomorph_shape(g: &Grammar, e: LexEntryId, a: AllomorphId) -> &Shape {
 }
 
 fn sample_path(name: &str) -> Option<PathBuf> {
-    // CARGO_MANIFEST_DIR = .../rust/crates/pg-parse ; samples live at repo_root/samples/data.
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = manifest_dir.join("../../../samples/data").join(name);
-    path.exists().then_some(path)
+    pg_conformance_fixtures::corpus::path(name)
 }
 
 fn load_grammar(name: &str) -> Option<Grammar> {

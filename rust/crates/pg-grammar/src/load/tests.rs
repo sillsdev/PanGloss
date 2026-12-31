@@ -1,5 +1,5 @@
 use super::*;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[test]
 fn name_interner_has_a_bounded_lookup() {
@@ -51,11 +51,9 @@ fn phonology_error_precedes_dom_error() {
     assert_eq!(load(xml).unwrap_err().to_string(), expected);
 }
 
-/// Same self-skipping corpus-file locator as the lib.rs segmentation tests: `*-hc.xml` grammars are untracked local corpus files. Returns `None` if absent so callers self-skip.
+/// Locates a corpus file via the shared corpus root; see `pg_conformance_fixtures::corpus::path`.
 fn sample_path(name: &str) -> Option<PathBuf> {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = manifest_dir.join("../../../samples/data").join(name);
-    path.exists().then_some(path)
+    pg_conformance_fixtures::corpus::path(name)
 }
 
 fn pos_symbol_count(g: &Grammar) -> usize {

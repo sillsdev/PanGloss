@@ -1,15 +1,12 @@
 //! N0 integration gate: parses real sample-grammar words end-to-end through `Morpher` -> `pg_realize::gloss_bundle` -> `pg_realize::leipzig`, and pins the exact resulting strings. The doubled dashes in `beg--pfv--pfv.3m` are real grammar data (a `-pfv-` gloss), not a rendering bug. Sample grammars are gitignored, so real-grammar tests self-skip when absent; the two guessed-root tests below use a synthetic inline grammar and always run.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use pg_grammar::model::Grammar;
 use pg_parse::{Morpher, ParseOptions};
 
 fn sample_path(name: &str) -> Option<PathBuf> {
-    // CARGO_MANIFEST_DIR = .../rust/crates/pg-realize ; samples live at repo_root/samples/data.
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = manifest_dir.join("../../../samples/data").join(name);
-    path.exists().then_some(path)
+    pg_conformance_fixtures::corpus::path(name)
 }
 
 fn load_grammar(xml_name: &str) -> Option<std::sync::Arc<Grammar>> {
