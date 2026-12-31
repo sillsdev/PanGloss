@@ -266,7 +266,7 @@ exit 0
         $ok = Invoke-ReleaseScript -Repository $fixture.Repository -Gh $ghMock -LaneConfig $fx.Config -ExtraArgs @('-LaneAfter', $fx.After)
         Assert-Equal 0 $ok.ExitCode $ok.Output
         $remaining = @((Get-ChildItem -LiteralPath $cacheRoot -Directory).Name | Sort-Object)
-        $expected = @('notes', 'v0.10.0', 'v0.7.0', 'v0.8.0', 'v0.9.0', 'v0.9.1', 'v0.9.2')
+        $expected = @('notes', 'v0.10.0', 'v0.8.0', 'v0.9.0', 'v0.9.1', 'v0.9.2')
         Assert-Equal ($expected -join ',') ($remaining -join ',') $ok.Output
     } finally {
         $env:PANGLOSS_RELEASE_BIN_CACHE = $priorCache

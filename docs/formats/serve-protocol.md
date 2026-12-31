@@ -769,6 +769,21 @@ Which grammatical class does an unknown stem belong to? `classificationMatrix` d
   - Adding a new distinct word to an open document that would exceed `maxBytes` refuses only that word's storage, counts it in `coverage.uncountedTypes` (and includes its occurrences in `coverage.tokens` and `coverage.types`, leaving `totals` at the counted words), and sets `coverage.state` to `"partial"` with `reason: "cap"`.
 - **Refusals (`bad_request`).** `reason` names the fault: `document_drift` (a removed word has no remaining occurrence; nothing changes, resend with `replace`), `documents_full`, `document_unknown`, `too_large` (request text over 1,048,576 bytes), `bad_combination`, `no_inventory` and `overflow`.
 
+## Op `wordStates`: one state per word of a text, with coverage
+
+Serve-only (`interfaces.serveOps.wordStates`, read-only). Classifies up to 65,536 distinct words from their token counts, either by parsing them live against the session or from finished parse rows.
+
+- **Request.** `words` (`[{word, count}]`, required, `count` at least 1); `judgements?` (`{set_aside: [{word, reason?}], grammar_gaps: [word], confirmed_diacritics: [{word, target}]}`); `rows?` with `rowsProvenance` (`{panglossVersion, grammarDigest, stemsDigest}`) and `expectedProvenance?` (default: the session's own); `language?` or `grammarId?`.
+- **Answer.** `words[]` (`{word, count, state, reason?, correction?, unfinishedReason?}`, `state` one of `setAside`, `parses`, `needsStem`, `unfinished`, `grammarGap`, `notJudged`), per-state and coverage counts, `setAsideByReason`, `setAsideThatParse`, `staleJudgements`, `corrections` and `provenance`.
+- **Refusals.** `bad_request` with `reason` `provenance_mismatch` or `invalid_input`.
+
+## Op `exportFwmd`: FieldWorks project records as `.fw.md`
+
+Read-only (`interfaces.serveOps.exportFwmd`). It needs a session loaded from a `.fwdata` or `.fwbackup` project; any other session is `bad_request`.
+
+- **Request.** `kind?`: `texts` (default), `guide`, `issues`, `links` or `project`. For `texts` only: `textGuids?` (absent or empty exports every text) and `parseMissing?` (parse unanalyzed words and mark them `\ap parser`). `language?` or `grammarId?` picks the grammar.
+- **Answer.** `texts[]` (`{guid, title, markdown, sha256, paragraphs, segments, words, staleTargets}`), `missingTargets`, and by kind `guide[]`, `issues[]`, `links[]`, `danglingLinks[]`, `findings[]`.
+
 ## Bounds and cancel
 
 Every op takes the same three optional bounds, as top-level request fields: `maxWork` (work steps; at least 1, at most the op's ceiling, which is the server's `--work-cap` and for `generate` its own 50,000,000 cap), `wordTimeoutMs` (wall clock in milliseconds, at most 600000; 0 means the server's default, on every op) and `maxMemMib` (retained memory in MiB, at least 1, at most `--word-mem-cap-mib`). `maxWork` 0 and `maxMemMib` 0 are `bad_request`; only `wordTimeoutMs` takes 0. `null` counts as absent. A value outside its range or of the wrong type is `bad_request` naming the field. An op that already took `maxWork` and `wordTimeoutMs` (`generate`, `inventory`, `match`, `effects`, and the `generate --requests` rows) keeps their meaning; `parse`, `segment` and `screen` gain them. A bound can only tighten the server's ceilings, never lift them. A stopped run is a `result`, never an `error`, and names why with one `stopReason`. `segment` keeps the words or results finished so far and adds `stopReason` when a bound or a cancel ended it; `screen` does the same with its rows.

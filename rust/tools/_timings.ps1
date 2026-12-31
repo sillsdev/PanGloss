@@ -13,9 +13,12 @@
   (MB of the files in the build folder, rust/target or CARGO_TARGET_DIR, written since the build step began,
   hard-linked copies counted once). new_mb is not the run's SSD writes: it leaves out the sccache server's
   cache, temp files and doctest builds, and a build folder in RAM writes no SSD at all. Another run of the
-  same worktree that compiles during this one is counted too. Older lines have none of these fields. Only runs that reach admission, a slot or the final exit are recorded; early
+  same worktree that compiles during this one is counted too. Each line also has tree (git tree with edits, null when
+  unreadable), compiled (units, null when unknown), filter, and for a keyed run key and void. Older lines have none of these fields. Only runs that reach admission, a slot or the final exit are recorded; early
   usage errors and the non-cargo utility modes that exit before that are not.
 #>
+
+. "$PSScriptRoot\_pass-key.ps1"
 
 function Get-PgTimingsLogPath {
     param([string]$Override = "$env:PANGLOSS_TIMINGS_LOG")
@@ -91,7 +94,11 @@ function New-PgTimingRecord {
         # Get-PgBuildOutput's result; $null leaves its three fields out of the record.
         $Output = $null,
         # Bytes the test processes sent to disk; $null where not measured.
-        $TestWriteBytes = $null
+        $TestWriteBytes = $null,
+        [string]$Filter = '',
+        # The pass-reuse key and, when this pass must not be reused, why.
+        [string]$Key = '',
+        [string]$Void = ''
     )
     $head = $null
     try { $head = (& git -C $RepoRoot rev-parse HEAD 2>$null | Out-String).Trim() } catch { }
@@ -113,6 +120,12 @@ function New-PgTimingRecord {
         $rec.new_mb = $Output.new_mb
     }
     if ($null -ne $TestWriteBytes) { $rec.test_write_bytes = [long]$TestWriteBytes }
+    # `stile scorecard` reads these three on every line.
+    $rec.tree = try { Get-PgTreeHash -RepoRoot $RepoRoot } catch { $null }
+    $rec.compiled = if ($Output) { [int]$Output.units } else { $null }
+    $rec.filter = $Filter
+    if ($Key) { $rec.key = $Key }
+    if ($Void) { $rec.void = $Void }
     $rec
 }
 

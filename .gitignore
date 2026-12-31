@@ -55,6 +55,8 @@
 # per-extension patterns above, which is exactly why this one is a directory rule.
 /samples/
 /.tmp/
+# Marks a worktree stile must not evict.
+/.stile-keep
 /.tmp-hc-out.txt
 /.superpowers/
 /.audit-target/

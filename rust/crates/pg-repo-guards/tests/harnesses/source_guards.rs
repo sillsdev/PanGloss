@@ -10,6 +10,8 @@ mod divergence_catalogue_gate;
 mod fixture_pins_never_self_skip;
 #[path = "../ignored_tests_name_a_runner.rs"]
 mod ignored_tests_name_a_runner;
+#[path = "../serve_ops_documented.rs"]
+mod serve_ops_documented;
 #[path = "../skills_never_instruct_bare_cargo.rs"]
 mod skills_never_instruct_bare_cargo;
 #[path = "../star_readers.rs"]
