@@ -1691,3 +1691,431 @@ fn widened_leftover_does_not_repeat_under_two_into_one_or_two() {
     let (on, off) = both(&toy.grammar(false));
     compare("two into one or two", &on, &off, &["ii".to_string()]);
 }
+
+fn custom_grammar(
+    roots: &[&str],
+    rules: &[&str],
+    strata_xml: &str,
+    pos_ids: &[&str],
+) -> Arc<pg_grammar_model::model::Grammar> {
+    let mut segments = String::new();
+    for c in SEGMENTS.chars() {
+        write!(segments, "<SegmentDefinition id=\"c{c}\"><Representations><Representation>{c}</Representation></Representations></SegmentDefinition>").unwrap();
+    }
+    let mut pos_xml = String::new();
+    for p in pos_ids {
+        write!(
+            pos_xml,
+            "<PartOfSpeech id=\"{p}\"><Name>{p}</Name></PartOfSpeech>"
+        )
+        .unwrap();
+    }
+    let mut rules_xml = String::new();
+    for (i, r) in rules.iter().enumerate() {
+        rules_xml += &rule_xml(i, r);
+    }
+    let mut roots_xml = String::new();
+    for root in roots {
+        let (spell, pos) = root.split_once(':').unwrap_or((root, "n"));
+        let pos_attr = if pos.is_empty() {
+            String::new()
+        } else {
+            format!(" partOfSpeech=\"{pos}\"")
+        };
+        write!(roots_xml, "<LexicalEntry id=\"e{spell}\"{pos_attr} partial=\"false\"><Allomorphs><Allomorph id=\"a{spell}\"><PhoneticShape>{spell}</PhoneticShape></Allomorph></Allomorphs><MorphemeId>{spell}</MorphemeId></LexicalEntry>").unwrap();
+    }
+    let xml = format!("<HermitCrabInput><Language><Name>Toy</Name><PartsOfSpeech>{pos_xml}</PartsOfSpeech><CharacterDefinitionTable id=\"t\"><Name>Main</Name><SegmentDefinitions>{segments}</SegmentDefinitions></CharacterDefinitionTable><NaturalClasses><FeatureNaturalClass id=\"any\"><Name>Any</Name></FeatureNaturalClass><SegmentNaturalClass id=\"high\"><Name>High</Name><Segment segment=\"ci\"/></SegmentNaturalClass><SegmentNaturalClass id=\"vow\"><Name>Vow</Name><Segment segment=\"ca\"/><Segment segment=\"ci\"/></SegmentNaturalClass><SegmentNaturalClass id=\"trigger\"><Name>Trigger</Name><Segment segment=\"cx\"/><Segment segment=\"cy\"/></SegmentNaturalClass></NaturalClasses><PhonologicalRuleDefinitions>{rules_xml}</PhonologicalRuleDefinitions><Strata>{}</Strata></Language></HermitCrabInput>", strata_xml.replace("{ROOTS}", &roots_xml));
+    load(&xml)
+}
+
+fn compound_with_flags(
+    id: &str,
+    second_first: bool,
+    head_pos: &str,
+    non_head_pos: &str,
+    out_pos: &str,
+    inflect: bool,
+    derive: bool,
+) -> String {
+    let some = "<OptionalSegmentSequence min=\"1\" max=\"-1\"><SimpleContext naturalClass=\"any\"/></OptionalSegmentSequence>";
+    let (a, b) = if second_first { ("n", "h") } else { ("h", "n") };
+    format!("<CompoundingRule id=\"{id}\" headPartsOfSpeech=\"{head_pos}\" nonHeadPartsOfSpeech=\"{non_head_pos}\" outputPartOfSpeech=\"{out_pos}\" inflectBeforeCompounding=\"{inflect}\" deriveBeforeCompounding=\"{derive}\"><Name>{id}</Name><CompoundingSubrules><CompoundingSubrule><HeadMorphologicalInput><PhoneticSequence id=\"{id}h\">{some}</PhoneticSequence></HeadMorphologicalInput><NonHeadMorphologicalInput><PhoneticSequence id=\"{id}n\">{some}</PhoneticSequence></NonHeadMorphologicalInput><MorphologicalOutput><CopyFromInput index=\"{id}{a}\"/><CopyFromInput index=\"{id}{b}\"/></MorphologicalOutput></CompoundingSubrule></CompoundingSubrules></CompoundingRule>")
+}
+
+fn compare_multiset(name: &str, on: &Morpher, off: &Morpher, words: &[String]) -> Compared {
+    let mut total = Compared {
+        readings: 0,
+        work: (0, 0),
+    };
+    for word in words {
+        let (a, b) = (on.parse_word(word), off.parse_word(word));
+        assert_eq!(
+            pg_parse::result_multiset(&a.analyses),
+            pg_parse::result_multiset(&b.analyses),
+            "{name}: {word}"
+        );
+        total.readings += a.analyses.len();
+        total.work.0 += a.work_steps;
+        total.work.1 += b.work_steps;
+    }
+    total
+}
+
+fn assert_has_morphemes(m: &Morpher, word: &str, expected: &[&str]) {
+    let g = m.grammar();
+    let mut want: Vec<&str> = expected.to_vec();
+    want.sort_unstable();
+    let all: Vec<Vec<&str>> = m
+        .parse_word(word)
+        .structured
+        .iter()
+        .map(|a| {
+            let mut got: Vec<&str> = a
+                .morpheme_ids
+                .iter()
+                .map(|&id| g.morphemes[id as usize].xml_key.as_str())
+                .collect();
+            got.sort_unstable();
+            got
+        })
+        .collect();
+    assert!(
+        all.iter().any(|got| got == &want),
+        "{word}: expected {want:?}, got {all:?}"
+    );
+}
+
+fn has_morphemes(m: &Morpher, word: &str, expected: &[&str]) -> bool {
+    let g = m.grammar();
+    let mut want: Vec<&str> = expected.to_vec();
+    want.sort_unstable();
+    m.parse_word(word).structured.iter().any(|a| {
+        let mut got: Vec<&str> = a
+            .morpheme_ids
+            .iter()
+            .map(|&id| g.morphemes[id as usize].xml_key.as_str())
+            .collect();
+        got.sort_unstable();
+        got == want
+    })
+}
+
+#[test]
+fn flagged_head_final_with_empty_or_nontrigger_nonfinal_keeps_pruning() {
+    for (name, nonfinal_slot, inflect) in [
+        ("empty off", "", false),
+        ("empty on", "", true),
+        ("nontrigger on", "-k", true),
+    ] {
+        let m_fin = affix_xml("mf", "-xi", "mf");
+        let (slot_def, slot_ids) = if nonfinal_slot.is_empty() {
+            (String::new(), "")
+        } else {
+            (affix_xml("mnf", nonfinal_slot, "mnf"), "mnf")
+        };
+        let c = compound_with_flags("c", true, "n", "n", "n", inflect, false);
+        let strata = format!(
+            "<Stratum characterDefinitionTable=\"t\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"c\" phonologicalRules=\"p0 p1 p2\"><Name>S0</Name><MorphologicalRuleDefinitions>{m_fin}{slot_def}{c}</MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"true\"><Name>TF</Name><Slot morphologicalRules=\"mf\" optional=\"true\"><Name>0</Name></Slot></AffixTemplate><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"false\"><Name>TNF</Name><Slot morphologicalRules=\"{slot_ids}\" optional=\"true\"><Name>0</Name></Slot></AffixTemplate></AffixTemplates><LexicalEntries>{{ROOTS}}</LexicalEntries></Stratum>"
+        );
+        let g = custom_grammar(
+            &["ka", "ti", "ak"],
+            &["a > i / _ x", "x > ", "y > "],
+            &strata,
+            &["n"],
+        );
+        let (on, off) = both(&g);
+        assert!(on.deletion_tail_report().acts(), "{name}");
+        let got = compare_multiset(name, &on, &off, &words("ktai", LONGEST));
+        assert!(got.work.0 < got.work.1, "{name}: {:?}", got.work);
+    }
+    // Same work steps between empty-nonfinal flag off and flag on.
+    let make = |inflect: bool, slot: &str| {
+        let m_fin = affix_xml("mf", "-xi", "mf");
+        let (slot_def, slot_ids) = if slot.is_empty() {
+            (String::new(), "")
+        } else {
+            (affix_xml("mnf", slot, "mnf"), "mnf")
+        };
+        let c = compound_with_flags("c", true, "n", "n", "n", inflect, false);
+        let strata = format!(
+            "<Stratum characterDefinitionTable=\"t\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"c\" phonologicalRules=\"p0 p1\"><Name>S0</Name><MorphologicalRuleDefinitions>{m_fin}{slot_def}{c}</MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"true\"><Name>TF</Name><Slot morphologicalRules=\"mf\" optional=\"true\"><Name>0</Name></Slot></AffixTemplate><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"false\"><Name>TNF</Name><Slot morphologicalRules=\"{slot_ids}\" optional=\"true\"><Name>0</Name></Slot></AffixTemplate></AffixTemplates><LexicalEntries>{{ROOTS}}</LexicalEntries></Stratum>"
+        );
+        custom_grammar(
+            &["ka", "ti", "ak"],
+            &["a > i / _ x", "x > "],
+            &strata,
+            &["n"],
+        )
+    };
+    let ws = words("ktai", LONGEST);
+    let (base_on, base_off) = both(&make(false, ""));
+    let (flag_on, flag_off) = both(&make(true, ""));
+    let base = compare_multiset("base", &base_on, &base_off, &ws);
+    let flagged = compare_multiset("flagged", &flag_on, &flag_off, &ws);
+    assert_eq!(
+        flagged.work.0, base.work.0,
+        "empty non-final template must not expand work"
+    );
+    let (nt_on, nt_off) = both(&make(true, "-k"));
+    let nt = compare_multiset("nontrigger", &nt_on, &nt_off, &ws);
+    assert!(
+        nt.work.0 < nt.work.1,
+        "nontrigger non-final template must still prune: {:?}",
+        nt.work
+    );
+}
+
+#[test]
+fn nonhead_exit_caps_order_inside_against_leaks() {
+    // Non-final template has non-trigger -k; derivational mrule has trigger -x.
+    let make = |inflect: bool, derive: bool| {
+        let md = affix_xml("md", "-x", "md");
+        let mnf = affix_xml("mnf", "-k", "mnf");
+        let c = compound_with_flags("c", true, "n", "n", "n", inflect, derive);
+        let strata = format!(
+            "<Stratum characterDefinitionTable=\"t\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"md c\" phonologicalRules=\"p0 p1\"><Name>S0</Name><MorphologicalRuleDefinitions>{md}{mnf}{c}</MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"false\"><Name>TNF</Name><Slot morphologicalRules=\"mnf\" optional=\"true\"><Name>0</Name></Slot></AffixTemplate></AffixTemplates><LexicalEntries>{{ROOTS}}</LexicalEntries></Stratum>"
+        );
+        custom_grammar(
+            &["ak", "ka", "ti"],
+            &["a > i / _ x", "x > "],
+            &strata,
+            &["n"],
+        )
+    };
+    let mut ws = words("ktai", LONGEST);
+    ws.push("ik".into());
+    ws.push("ikak".into());
+    let (base_on, base_off) = both(&make(false, false));
+    let (flag_on, flag_off) = both(&make(true, false));
+    let base = compare_multiset("base", &base_on, &base_off, &ws);
+    let flagged = compare_multiset("inflect only", &flag_on, &flag_off, &ws);
+    // Compare against flag-off with the same normal-word derivational rule `md`; the direct `fits` cap check lives in `pg-rules::rewrite::suffix_order::tests`.
+    assert!(
+        flagged.work.0 < flagged.work.1,
+        "must still prune: {:?}",
+        flagged.work
+    );
+    assert!(
+        flagged.work.0 <= base.work.0 + base.work.0 / 10,
+        "inflect-only must stay near baseline: {:?} vs {:?}",
+        flagged.work,
+        base.work
+    );
+
+    // Mirror: non-final template has trigger -x; derivational rule has non-trigger -k; derive=true, inflect=false.
+    let make_mirror = |derive: bool| {
+        let md = affix_xml("md", "-k", "md");
+        let mnf = affix_xml("mnf", "-x", "mnf");
+        let c = compound_with_flags("c", true, "n", "n", "n", false, derive);
+        let strata = format!(
+            "<Stratum characterDefinitionTable=\"t\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"md c\" phonologicalRules=\"p0 p1\"><Name>S0</Name><MorphologicalRuleDefinitions>{md}{mnf}{c}</MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"false\"><Name>TNF</Name><Slot morphologicalRules=\"mnf\" optional=\"true\"><Name>0</Name></Slot></AffixTemplate></AffixTemplates><LexicalEntries>{{ROOTS}}</LexicalEntries></Stratum>"
+        );
+        custom_grammar(
+            &["ak", "ka", "ti"],
+            &["a > i / _ x", "x > "],
+            &strata,
+            &["n"],
+        )
+    };
+    let (mb_on, mb_off) = both(&make_mirror(false));
+    let (md_on, md_off) = both(&make_mirror(true));
+    let mb = compare_multiset("mirror base", &mb_on, &mb_off, &ws);
+    let md = compare_multiset("mirror derive", &md_on, &md_off, &ws);
+    assert!(
+        md.work.0 <= mb.work.0 + mb.work.0 / 10,
+        "derive-only must stay near baseline: {:?} vs {:?}",
+        md.work,
+        mb.work
+    );
+    assert!(
+        md.work.0 < md.work.1,
+        "mirror must still prune: {:?}",
+        md.work
+    );
+}
+
+#[test]
+fn nonhead_trigger_inflect_and_derive_with_deleted_head_and_cross_boundary() {
+    // Trigger in non-final template (inflect=true), plus 1-segment deleted head root y and cross-boundary a > i / _ t.
+    let mnf = affix_xml("mnf", "-x", "mnf");
+    let c = compound_with_flags("c", true, "n", "n", "n", true, false);
+    let strata = format!(
+        "<Stratum characterDefinitionTable=\"t\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"c\" phonologicalRules=\"p0 p1 p2 p3\"><Name>S0</Name><MorphologicalRuleDefinitions>{mnf}{c}</MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"true\"><Name>TF</Name></AffixTemplate><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"false\"><Name>TNF</Name><Slot morphologicalRules=\"mnf\" optional=\"true\"><Name>0</Name></Slot></AffixTemplate></AffixTemplates><LexicalEntries>{{ROOTS}}</LexicalEntries></Stratum>"
+    );
+    let g = custom_grammar(
+        &["ka", "ti", "y"],
+        &["a > i / _ x", "k > t / _ i", "x > ", "y > "],
+        &strata,
+        &["n"],
+    );
+    let (on, off) = both(&g);
+    let mut ws = words("ktai", LONGEST);
+    ws.extend(["titi".into(), "ti".into(), "ka".into()]);
+    compare_multiset("inflect trigger", &on, &off, &ws);
+    assert_has_morphemes(&on, "titi", &["eka", "mnf", "eti"]);
+    assert_has_morphemes(&on, "ti", &["eka", "mnf", "ey"]);
+
+    // Trigger in derivational rule (derive=true), cross-boundary rule across compound boundary.
+    let md = affix_xml("md", "-x", "md");
+    let c2 = compound_with_flags("c", true, "n", "n", "n", false, true);
+    let strata2 = format!(
+        "<Stratum characterDefinitionTable=\"t\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"md c\" phonologicalRules=\"p0 p1 p2\"><Name>S0</Name><MorphologicalRuleDefinitions>{md}{c2}</MorphologicalRuleDefinitions><AffixTemplates/><LexicalEntries>{{ROOTS}}</LexicalEntries></Stratum>"
+    );
+    let g2 = custom_grammar(
+        &["ka", "ta"],
+        &["a > i / _ x", "x > ", "a > i / _ t"],
+        &strata2,
+        &["n"],
+    );
+    let (on2, off2) = both(&g2);
+    let mut ws2 = words("ktai", LONGEST);
+    ws2.push("kita".into());
+    compare_multiset("derive trigger", &on2, &off2, &ws2);
+    assert_has_morphemes(&on2, "kita", &["eka", "md", "eta"]);
+}
+
+#[test]
+fn disjoint_compound_rules_and_shared_rule_sites() {
+    // c1 is inflect-only, c2 is derive-only; template has non-trigger -k and deriv has trigger -x.
+    let md = affix_xml("md", "-x", "md");
+    let mnf = affix_xml("mnf", "-k", "mnf");
+    let c1 = compound_with_flags("c1", true, "n", "n", "n", true, false);
+    let c2 = compound_with_flags("c2", true, "n", "n", "n", false, true);
+    let strata = format!(
+        "<Stratum characterDefinitionTable=\"t\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"md c1 c2\" phonologicalRules=\"p0 p1\"><Name>S0</Name><MorphologicalRuleDefinitions>{md}{mnf}{c1}{c2}</MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"true\"><Name>TF</Name></AffixTemplate><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"false\"><Name>TNF</Name><Slot morphologicalRules=\"mnf\" optional=\"true\"><Name>0</Name></Slot></AffixTemplate></AffixTemplates><LexicalEntries>{{ROOTS}}</LexicalEntries></Stratum>"
+    );
+    let g = custom_grammar(
+        &["ka", "ta", "ak"],
+        &["a > i / _ x", "x > "],
+        &strata,
+        &["n"],
+    );
+    let (on, off) = both(&g);
+    let mut ws = words("ktai", LONGEST);
+    ws.extend(["kita".into(), "kika".into(), "kakta".into(), "kikta".into()]);
+    compare_multiset("disjoint compounds", &on, &off, &ws);
+    // c2 admits [ka+md][ta] -> kita; c1 admits [ka+mnf][ta] -> kakta; neither admits [ka+md+mnf][ta] -> kikta.
+    assert_has_morphemes(&on, "kita", &["eka", "md", "eta"]);
+    assert_has_morphemes(&on, "kakta", &["eka", "mnf", "eta"]);
+    assert!(!has_morphemes(&on, "kikta", &["eka", "md", "mnf", "eta"]));
+
+    // Same MRuleId in final template AND sd.mrules, with inflect=true, derive=false: must stay excluded from non-head.
+    let make_shared = |inflect: bool| {
+        let ms = affix_xml("ms", "-x", "ms");
+        let c = compound_with_flags("c", true, "n", "n", "n", inflect, false);
+        let strata = format!(
+            "<Stratum characterDefinitionTable=\"t\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"ms c\" phonologicalRules=\"p0 p1\"><Name>S0</Name><MorphologicalRuleDefinitions>{ms}{c}</MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"true\"><Name>TF</Name><Slot morphologicalRules=\"ms\" optional=\"true\"><Name>0</Name></Slot></AffixTemplate></AffixTemplates><LexicalEntries>{{ROOTS}}</LexicalEntries></Stratum>"
+        );
+        custom_grammar(&["ka", "ta"], &["a > i / _ x", "x > "], &strata, &["n"])
+    };
+    let (sb_on, sb_off) = both(&make_shared(false));
+    let (sf_on, sf_off) = both(&make_shared(true));
+    let sb = compare_multiset("shared base", &sb_on, &sb_off, &ws);
+    let sf = compare_multiset("shared inflect", &sf_on, &sf_off, &ws);
+    assert_eq!(
+        sf.work.0, sb.work.0,
+        "shared MRuleId in final+mrules must not enter inflect-only non-head"
+    );
+
+    // Same MRuleId in final template AND non-final template, with inflect=true, derive=false: must stay included.
+    let ms = affix_xml("ms", "-x", "ms");
+    let c = compound_with_flags("c", true, "n", "n", "n", true, false);
+    let strata_nf = format!(
+        "<Stratum characterDefinitionTable=\"t\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"c\" phonologicalRules=\"p0 p1\"><Name>S0</Name><MorphologicalRuleDefinitions>{ms}{c}</MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"true\"><Name>TF</Name><Slot morphologicalRules=\"ms\" optional=\"true\"><Name>0</Name></Slot></AffixTemplate><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"false\"><Name>TNF</Name><Slot morphologicalRules=\"ms\" optional=\"true\"><Name>0</Name></Slot></AffixTemplate></AffixTemplates><LexicalEntries>{{ROOTS}}</LexicalEntries></Stratum>"
+    );
+    let g_nf = custom_grammar(&["ka", "ta"], &["a > i / _ x", "x > "], &strata_nf, &["n"]);
+    let (sn_on, sn_off) = both(&g_nf);
+    compare_multiset("shared final+nonfinal", &sn_on, &sn_off, &ws);
+    assert_has_morphemes(&sn_on, "kita", &["eka", "ms", "eta"]);
+}
+
+#[test]
+fn nonhead_circumfix_null_between_both_flags_nested_pos_coexist_and_strata() {
+    // 1. Circumfix on non-head, null affix between two non-head suffixes.
+    let m_circ = affix_xml("mc", "t-xi", "mc");
+    let m_null = affix_xml("m0", "-", "m0");
+    let m_k = affix_xml("mk", "-k", "mk");
+    let c = compound_with_flags("c", true, "n", "n", "n", true, true);
+    let strata = format!(
+        "<Stratum characterDefinitionTable=\"t\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"m0 c\" phonologicalRules=\"p0 p1\"><Name>S0</Name><MorphologicalRuleDefinitions>{m_circ}{m_null}{m_k}{c}</MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"true\"><Name>TF</Name></AffixTemplate><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"false\"><Name>TNF</Name><Slot morphologicalRules=\"mc\" optional=\"true\"><Name>0</Name></Slot><Slot morphologicalRules=\"mk\" optional=\"true\"><Name>1</Name></Slot></AffixTemplate></AffixTemplates><LexicalEntries>{{ROOTS}}</LexicalEntries></Stratum>"
+    );
+    let g = custom_grammar(&["ka", "ta"], &["a > i / _ x", "x > "], &strata, &["n"]);
+    let (on, off) = both(&g);
+    let mut ws = words("ktai", LONGEST);
+    ws.extend([
+        "tkiiita".into(),
+        "tkiita".into(),
+        "tkita".into(),
+        "tkiikta".into(),
+    ]);
+    compare_multiset("circumfix+null+both", &on, &off, &ws);
+    assert_has_morphemes(&on, "tkiita", &["eka", "mc", "eta"]);
+
+    // 2. Both inflect+derive (slot0 -> deriv -> slot1) + nested compound as head [nh2][nh1][h1].
+    let m_s0 = affix_xml("s0", "-x", "s0");
+    let m_d = affix_xml("md", "-k", "md");
+    let m_s1 = affix_xml("s1", "-a", "s1");
+    let cb = compound_with_flags("cb", true, "n", "n", "n", true, true);
+    let strata2 = format!(
+        "<Stratum characterDefinitionTable=\"t\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"md cb\" phonologicalRules=\"p0 p1\"><Name>S0</Name><MorphologicalRuleDefinitions>{m_s0}{m_d}{m_s1}{cb}</MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"true\"><Name>TF</Name></AffixTemplate><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"false\"><Name>TNF</Name><Slot morphologicalRules=\"s0\" optional=\"true\"><Name>0</Name></Slot><Slot morphologicalRules=\"s1\" optional=\"true\"><Name>1</Name></Slot></AffixTemplate></AffixTemplates><LexicalEntries>{{ROOTS}}</LexicalEntries></Stratum>"
+    );
+    let g2 = custom_grammar(&["ka", "t"], &["a > i / _ x", "x > "], &strata2, &["n"]);
+    let (on2, off2) = both(&g2);
+    let mut ws2 = words("ktai", LONGEST);
+    ws2.extend(["kikt".into(), "kakat".into(), "kiat".into(), "kikit".into()]);
+    compare_multiset("slot0-deriv-slot1+nested", &on2, &off2, &ws2);
+    assert_has_morphemes(&on2, "kikt", &["eka", "s0", "md", "et"]);
+    assert_has_morphemes(&on2, "kakat", &["eka", "md", "s1", "et"]);
+    assert_has_morphemes(&on2, "kiat", &["eka", "s0", "s1", "et"]);
+
+    // 3. PoS-changing rule inside non-final template feeding non_head_required_syn_fs.
+    let m_nv = affix_xml("mnv", "-a n>v", "mnv");
+    let m_vv = affix_xml("mvv", "-x v>v", "mvv");
+    let cv = compound_with_flags("cv", true, "v", "v", "v", true, false);
+    let strata3 = format!(
+        "<Stratum characterDefinitionTable=\"t\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"cv\" phonologicalRules=\"p0 p1\"><Name>S0</Name><MorphologicalRuleDefinitions>{m_nv}{m_vv}{cv}</MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate requiredPartsOfSpeech=\"v\" final=\"true\"><Name>TFV</Name></AffixTemplate><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"false\"><Name>TNF</Name><Slot morphologicalRules=\"mnv\" optional=\"true\"><Name>0</Name></Slot><Slot morphologicalRules=\"mvv\" optional=\"true\"><Name>1</Name></Slot></AffixTemplate></AffixTemplates><LexicalEntries>{{ROOTS}}</LexicalEntries></Stratum>"
+    );
+    let g3 = custom_grammar(
+        &["ka:n", "ti:v"],
+        &["a > i / _ x", "x > "],
+        &strata3,
+        &["n", "v"],
+    );
+    let (on3, off3) = both(&g3);
+    let mut ws3 = words("ktai", LONGEST);
+    ws3.push("kaiti".into());
+    compare_multiset("pos-changing nonfinal", &on3, &off3, &ws3);
+    assert_has_morphemes(&on3, "kaiti", &["eka", "mnv", "mvv", "eti"]);
+
+    // 4. Head-initial + flagged head-final coexistence (head_after_root = true subsumes exits).
+    let m_x = affix_xml("mx", "-x", "mx");
+    let c_hf = compound_with_flags("chf", true, "n", "n", "n", true, false);
+    let c_hi = compound_with_flags("chi", false, "n", "n", "n", false, false);
+    let strata4 = format!(
+        "<Stratum characterDefinitionTable=\"t\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"chf chi\" phonologicalRules=\"p0 p1\"><Name>S0</Name><MorphologicalRuleDefinitions>{m_x}{c_hf}{c_hi}</MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"true\"><Name>TF</Name></AffixTemplate><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"false\"><Name>TNF</Name><Slot morphologicalRules=\"mx\" optional=\"true\"><Name>0</Name></Slot></AffixTemplate></AffixTemplates><LexicalEntries>{{ROOTS}}</LexicalEntries></Stratum>"
+    );
+    let g4 = custom_grammar(&["ka", "ta"], &["a > i / _ x", "x > "], &strata4, &["n"]);
+    let (on4, off4) = both(&g4);
+    let mut ws4 = words("ktai", LONGEST);
+    ws4.extend(["kita".into(), "taki".into()]);
+    compare_multiset("head-initial+flagged", &on4, &off4, &ws4);
+    assert_has_morphemes(&on4, "kita", &["eka", "mx", "eta"]);
+
+    // 5. Multi-stratum isolation: stratum 0 non-final template has trigger -x; stratum 1 has flagged compound with non-trigger non-final -k.
+    let m0 = affix_xml("m0", "-x", "m0");
+    let m1 = affix_xml("m1", "-k", "m1");
+    let cs = compound_with_flags("cs", true, "n", "n", "n", true, false);
+    let strata5 = format!(
+        "<Stratum characterDefinitionTable=\"t\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"\" phonologicalRules=\"p0 p1\"><Name>S0</Name><MorphologicalRuleDefinitions>{m0}</MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"true\"><Name>TF0</Name></AffixTemplate><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"false\"><Name>T0</Name><Slot morphologicalRules=\"m0\" optional=\"true\"><Name>0</Name></Slot></AffixTemplate></AffixTemplates><LexicalEntries>{{ROOTS}}</LexicalEntries></Stratum><Stratum characterDefinitionTable=\"t\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"cs\" phonologicalRules=\"\"><Name>S1</Name><MorphologicalRuleDefinitions>{m1}{cs}</MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"true\"><Name>TF1</Name></AffixTemplate><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"false\"><Name>T1</Name><Slot morphologicalRules=\"m1\" optional=\"true\"><Name>0</Name></Slot></AffixTemplate></AffixTemplates><LexicalEntries/></Stratum>"
+    );
+    let g5 = custom_grammar(
+        &["ka", "ta", "ak"],
+        &["a > i / _ x", "x > "],
+        &strata5,
+        &["n"],
+    );
+    let (on5, off5) = both(&g5);
+    let mut ws5 = words("ktai", LONGEST);
+    ws5.extend(["kita".into(), "kakta".into(), "ik".into()]);
+    compare_multiset("multi-stratum isolation", &on5, &off5, &ws5);
+}

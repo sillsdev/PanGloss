@@ -63,6 +63,8 @@ pub(crate) struct Level {
     pub(crate) template: Option<Template>,
     /// `<` puts a compound's head last, `>` first.
     pub(crate) compounds: &'static str,
+    /// Per compound in `compounds`, `(inflect_before_compounding, derive_before_compounding)`.
+    pub(crate) compound_flags: Vec<(bool, bool)>,
 }
 
 #[derive(Clone, Debug)]
@@ -193,9 +195,9 @@ fn affix_xml(id: &str, affix: &Affix) -> String {
     format!("<MorphologicalRule id=\"{id}\" requiredPartsOfSpeech=\"n\" outputPartOfSpeech=\"n\" partial=\"false\" multipleApplication=\"1\"><Name>{id}</Name><MorphologicalSubrules>{each}</MorphologicalSubrules><MorphemeId>{id}</MorphemeId></MorphologicalRule>")
 }
 
-fn compound_xml(id: &str, order: char) -> String {
+fn compound_xml(id: &str, order: char, inflect: bool, derive: bool) -> String {
     let (a, b) = if order == '<' { ("n", "h") } else { ("h", "n") };
-    format!("<CompoundingRule id=\"{id}\" headPartsOfSpeech=\"n\" nonHeadPartsOfSpeech=\"n\" outputPartOfSpeech=\"n\"><Name>{id}</Name><CompoundingSubrules><CompoundingSubrule><HeadMorphologicalInput><PhoneticSequence id=\"{id}h\">{MANY}</PhoneticSequence></HeadMorphologicalInput><NonHeadMorphologicalInput><PhoneticSequence id=\"{id}n\">{MANY}</PhoneticSequence></NonHeadMorphologicalInput><MorphologicalOutput><CopyFromInput index=\"{id}{a}\"/><CopyFromInput index=\"{id}{b}\"/></MorphologicalOutput></CompoundingSubrule></CompoundingSubrules></CompoundingRule>")
+    format!("<CompoundingRule id=\"{id}\" headPartsOfSpeech=\"n\" nonHeadPartsOfSpeech=\"n\" outputPartOfSpeech=\"n\" inflectBeforeCompounding=\"{inflect}\" deriveBeforeCompounding=\"{derive}\"><Name>{id}</Name><CompoundingSubrules><CompoundingSubrule><HeadMorphologicalInput><PhoneticSequence id=\"{id}h\">{MANY}</PhoneticSequence></HeadMorphologicalInput><NonHeadMorphologicalInput><PhoneticSequence id=\"{id}n\">{MANY}</PhoneticSequence></NonHeadMorphologicalInput><MorphologicalOutput><CopyFromInput index=\"{id}{a}\"/><CopyFromInput index=\"{id}{b}\"/></MorphologicalOutput></CompoundingSubrule></CompoundingSubrules></CompoundingRule>")
 }
 
 impl Toy {
@@ -234,9 +236,14 @@ impl Toy {
                 .zip(&level.affixes)
                 .map(|(id, a)| affix_xml(id, a))
                 .collect();
-            for order in level.compounds.chars() {
+            for (ci, order) in level.compounds.chars().enumerate() {
                 let id = format!("c{s}x{}", ids.len());
-                affixes += &compound_xml(&id, order);
+                let (inflect, derive) = level
+                    .compound_flags
+                    .get(ci)
+                    .copied()
+                    .unwrap_or((false, false));
+                affixes += &compound_xml(&id, order, inflect, derive);
                 ids.push(id);
             }
             let mut template = String::new();
@@ -704,8 +711,12 @@ pub(crate) struct Outcome {
     pub(crate) steps: (usize, usize),
 }
 
-/// Parses the grammar's words with the filter and without it, where it acts.
+/// Parses the grammar's words with the filter and without it, where it acts, checking no reading is lost.
 pub(crate) fn compare(g: &Arc<Grammar>) -> Outcome {
+    compare_with_affixed_non_heads(g, false)
+}
+
+fn compare_with_affixed_non_heads(g: &Arc<Grammar>, affixed_non_heads: bool) -> Outcome {
     let morpher = |deletion_tails| {
         EngineConfig::cli()
             .with_work_cap(400_000)
@@ -728,7 +739,50 @@ pub(crate) fn compare(g: &Arc<Grammar>) -> Outcome {
     if !out.acts {
         return out;
     }
-    for word in words(g, &off) {
+    let mut all = words(g, &off);
+    if affixed_non_heads {
+        let rules: Vec<MRuleId> = g
+            .mrules
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| {
+                matches!(r, MorphRuleDef::AffixProcess(_)).then_some(MRuleId(i as u32))
+            })
+            .collect();
+        let mut nh_surfaces = Vec::new();
+        for e in 0..g.entries.len() {
+            for &r in rules.iter().take(3) {
+                let made = off.generate_words_bounded(
+                    LexEntryId(e as u32),
+                    &[GenMorpheme::Rule(r)],
+                    pg_featstruct::FeatureStruct::EMPTY,
+                );
+                nh_surfaces.extend(
+                    made.surfaces
+                        .into_iter()
+                        .filter(|w| !w.is_empty() && w.len() <= 10),
+                );
+            }
+        }
+        for nh in nh_surfaces.iter().take(16) {
+            for head in 0..g.entries.len() {
+                for made in off
+                    .generate_words_bounded(
+                        LexEntryId(head as u32),
+                        &[],
+                        pg_featstruct::FeatureStruct::EMPTY,
+                    )
+                    .surfaces
+                {
+                    let w = format!("{nh}{made}");
+                    if w.len() <= 16 {
+                        all.insert(w);
+                    }
+                }
+            }
+        }
+    }
+    for word in all {
         let (a, b) = (on.parse_word(&word), off.parse_word(&word));
         if a.capped || b.capped {
             out.stopped += 1;
@@ -800,4 +854,37 @@ fn the_filter_is_off_for_generated_grammars_outside_the_condition() {
             );
         }
     }
+}
+
+/// Generated grammars with `inflectBeforeCompounding`/`deriveBeforeCompounding` enabled keep every reading of `deletion_tails = false`.
+#[test]
+fn the_filter_keeps_every_reading_with_before_compounding_flags() {
+    let (mut acting, mut readings) = (0, 0);
+    for seed in 1..=200u64 {
+        let mut toy = toy(seed, None);
+        let mut dice = Dice {
+            state: seed.wrapping_mul(0xD1B5_4A32_D192_ED03) ^ 0x94D0_49BB_1331_11EB | 1,
+            letters: vec!['k', 't', 'a', 'i'],
+        };
+        let order = dice.pick(&["<", "<", "<", ">", "<>", "<<"]);
+        let flags: Vec<(bool, bool)> = order
+            .chars()
+            .map(|_| dice.pick(&[(true, false), (false, true), (true, true)]))
+            .collect();
+        toy.levels[0].compounds = order;
+        toy.levels[0].compound_flags = flags;
+        if toy.levels[0].template.is_none() && dice.chance(60) {
+            let slot = (0..1 + dice.below(2))
+                .map(|_| dice.affix(false, &["x", "y", "xy", ""]))
+                .collect();
+            toy.levels[0].template = Some((dice.chance(40), vec![(dice.chance(70), slot)]));
+        }
+        let g = toy.load();
+        let got = compare_with_affixed_non_heads(&g, true);
+        assert_eq!(got.lost, None, "seed {seed}: {}", toy.xml());
+        acting += usize::from(got.acts);
+        readings += got.readings;
+    }
+    assert!(acting > 50, "it acts on {acting}");
+    assert!(readings > 500, "{readings} readings");
 }

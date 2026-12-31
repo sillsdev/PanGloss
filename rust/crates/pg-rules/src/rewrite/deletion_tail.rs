@@ -4,7 +4,7 @@ use super::deletion_shapes::unsound_rules;
 use super::deletion_star::preimages;
 use super::mut_shape::{node_full_lanes, segment_class_members, MutNode};
 use super::prule_cache::SubruleCache;
-use super::suffix_order::{Bits, SuffixOrder};
+use super::suffix_order::{non_head_exits, Bits, NonHeadExit, SuffixOrder};
 use crate::cache::{owning_table_for_prule, PruleCacheEntry};
 use crate::grammar_facts::GrammarFacts;
 use pg_grammar_model::chardef::{CharDefId, CharDefKind, CharDefTable};
@@ -295,8 +295,10 @@ pub(crate) struct TailFacts {
     /// What each suffix allomorph adds, with the use of its rule (`SuffixOrder::uses`).
     suffixes: Vec<(Vec<u32>, usize)>,
     order: SuffixOrder,
-    /// A root can follow a suffix: a compound's second member stands to the right of its head, or a first member carries affixes.
-    root_after: bool,
+    /// A compound's second member stands to the right of its head.
+    head_after_root: bool,
+    /// Non-head exits for head-final compounds that allow affixation.
+    non_head_exits: Vec<NonHeadExit>,
     /// Bytes the tail tests built so far hold.
     held: std::cell::Cell<usize>,
 }
@@ -318,15 +320,14 @@ impl TailFacts {
         }
         let mut added: Vec<Vec<Vec<u32>>> = vec![Vec::new(); g.mrules.len()];
         let mut bare = vec![false; g.mrules.len()];
-        let mut root_after = false;
+        let mut head_after_root = false;
         for (i, r) in g.mrules.iter().enumerate() {
             let allomorphs = match r {
                 MorphRuleDef::AffixProcess(d) => &d.allomorphs,
                 MorphRuleDef::Realizational(d) => &d.allomorphs,
                 MorphRuleDef::Compounding(d) => {
-                    root_after |= d.inflect_before_compounding || d.derive_before_compounding;
                     for sr in &d.subrules {
-                        root_after |= second_member_last(sr).ok_or(TailOff::NotFollowed)?;
+                        head_after_root |= second_member_last(sr).ok_or(TailOff::NotFollowed)?;
                     }
                     bare[i] = true;
                     continue;
@@ -349,9 +350,14 @@ impl TailFacts {
         let order = SuffixOrder::of(
             g,
             |r| (!added[r.0 as usize].is_empty(), bare[r.0 as usize]),
-            root_after,
+            head_after_root,
         )
         .ok_or(TailOff::TooLarge)?;
+        let non_head_exits = if head_after_root {
+            Vec::new()
+        } else {
+            non_head_exits(g, &order)
+        };
         let mut suffixes: Vec<(Vec<u32>, usize)> = Vec::new();
         for (u, one) in order.uses.iter().enumerate() {
             suffixes.extend(added[one.rule.0 as usize].iter().map(|s| (s.clone(), u)));
@@ -362,7 +368,8 @@ impl TailFacts {
             free,
             suffixes,
             order,
-            root_after,
+            head_after_root,
+            non_head_exits,
             held: std::cell::Cell::new(0),
         })
     }
@@ -428,8 +435,8 @@ pub(crate) struct DeletionTail {
     arcs: Vec<Step>,
     /// The char def sets the arcs read; the first is empty and stands for reading nothing.
     sets: Vec<CdBits>,
-    /// The state at every gap when a root can follow a suffix.
-    anywhere: Option<u32>,
+    /// States injected at every gap for a root following a suffix.
+    anywhere: Vec<u32>,
     /// Whether another rule turns a segment into one this deletion, or one with no environment, takes.
     made: bool,
     /// Whether a rule up to this deletion looks across a run of segments it changes.
@@ -926,7 +933,7 @@ impl DeletionTail {
             states: Vec::new(),
             arcs: Vec::new(),
             sets: vec![CdBits::empty(), CdBits::empty()],
-            anywhere: None,
+            anywhere: Vec::new(),
             made,
             own_run,
         };
@@ -987,7 +994,11 @@ impl DeletionTail {
                 fits: self.states[t].fits,
             });
         }
-        self.anywhere = self.anywhere.map(|s| class[s as usize]);
+        for s in &mut self.anywhere {
+            *s = class[*s as usize];
+        }
+        self.anywhere.sort_unstable();
+        self.anywhere.dedup();
         // The first state stays first: it is the first of its class.
         self.states = states;
         self.arcs = arcs;
@@ -997,6 +1008,7 @@ impl DeletionTail {
         std::mem::size_of_val(&self.states[..])
             + std::mem::size_of_val(&self.arcs[..])
             + std::mem::size_of_val(&self.sets[..])
+            + std::mem::size_of_val(&self.anywhere[..])
             + self.sets.iter().map(CdBits::heap_bytes).sum::<usize>()
     }
 
@@ -1104,7 +1116,7 @@ impl DeletionTail {
         now.insert(0);
         let mut meeting = vec![false; self.sets.len()];
         for j in (0..=end).rev() {
-            if let Some(state) = self.anywhere {
+            for &state in &self.anywhere {
                 now.insert(state as usize);
             }
             let node = j.checked_sub(1).map(|i| &live[i]);
@@ -1324,28 +1336,32 @@ impl<'a, 'b> Builder<'a, 'b> {
                 out.sets.len() as u32 - 1
             })
         };
-        // Which suffix uses the one being read can still be: of those only the ones spelled further on matter.
-        type Reading = (u32, Known, Bits);
+        // Which suffix uses the one being read can still be, and any non-head exit restricting `order.inside`.
+        type Reading = (u32, Known, Bits, Option<u16>);
         let mut found: HashMap<Reading, u32> = HashMap::default();
         let mut todo: Vec<Reading> = Vec::new();
-        let mut state =
-            |t: u32, known: Known, uses: &Bits, todo: &mut Vec<Reading>| -> Result<u32, TailOff> {
-                let uses = uses.meet(&trie.nodes[t as usize].below);
-                let key = (t, known, uses);
-                if let Some(&existing) = found.get(&key) {
-                    return Ok(existing);
-                }
-                if found.len() >= MAX_STATES {
-                    return Err(TailOff::TooLarge);
-                }
-                let next = found.len() as u32;
-                todo.push(key.clone());
-                found.insert(key, next);
-                Ok(next)
-            };
+        let mut state = |t: u32,
+                         known: Known,
+                         uses: &Bits,
+                         cap: Option<u16>,
+                         todo: &mut Vec<Reading>|
+         -> Result<u32, TailOff> {
+            let uses = uses.meet(&trie.nodes[t as usize].below);
+            let key = (t, known, uses, cap);
+            if let Some(&existing) = found.get(&key) {
+                return Ok(existing);
+            }
+            if found.len() >= MAX_STATES {
+                return Err(TailOff::TooLarge);
+            }
+            let next = found.len() as u32;
+            todo.push(key.clone());
+            found.insert(key, next);
+            Ok(next)
+        };
         let every = trie.nodes[0].below.clone();
-        state(root, Known::default(), &every, &mut todo)?;
-        if self.facts.root_after {
+        state(root, Known::default(), &every, None, &mut todo)?;
+        if self.facts.head_after_root || !self.facts.non_head_exits.is_empty() {
             // Anything can have been read.
             let mut all = Known::default();
             for (s, sub) in self.subs.iter().enumerate() {
@@ -1358,30 +1374,51 @@ impl<'a, 'b> Builder<'a, 'b> {
                     }
                 }
             }
-            out.anywhere = Some(state(root, all, &every, &mut todo)?);
+            if self.facts.head_after_root {
+                out.anywhere
+                    .push(state(root, all, &every, None, &mut todo)?);
+            } else {
+                for (k, exit) in self.facts.non_head_exits.iter().enumerate() {
+                    let start = exit.outermost.meet(&every);
+                    if start.is_empty() {
+                        continue;
+                    }
+                    let cap = u16::try_from(k).map_err(|_| TailOff::TooLarge)?;
+                    out.anywhere
+                        .push(state(root, all.clone(), &start, Some(cap), &mut todo)?);
+                }
+            }
         }
         let mut i = 0;
         while i < todo.len() {
-            let (t, known, uses) = todo[i].clone();
+            let (t, known, uses, cap) = todo[i].clone();
             i += 1;
             let applies = self.applies(&known);
             let changes = self.place(&applies).ok_or(TailOff::NotFollowed)?;
             let node = &trie.nodes[t as usize];
             let mut arcs = Vec::new();
+            let allow = cap.map(|k| &self.facts.non_head_exits[k as usize].allowed);
             // The next suffix inwards is one that can stand directly inside this one.
-            let mut inner: Vec<&Bits> = Vec::new();
+            let mut inner: Vec<Bits> = Vec::new();
             for u in node.ends.meet(&uses).iter() {
-                if !inner.contains(&&order.inside[u]) {
-                    inner.push(&order.inside[u]);
+                let next = match allow {
+                    Some(allowed) => order.inside[u].meet(allowed),
+                    None => order.inside[u].clone(),
+                };
+                if !next.is_empty() && !inner.contains(&next) {
+                    inner.push(next);
                 }
             }
-            for uses in inner.into_iter().filter(|i| !i.is_empty()) {
-                arcs.push((NOTHING, state(root, known.clone(), uses, &mut todo)?));
+            for uses in inner {
+                arcs.push((NOTHING, state(root, known.clone(), &uses, cap, &mut todo)?));
             }
             if changes.gained.count() > 0 {
                 let mut to = known.clone();
                 self.close(&mut to);
-                arcs.push((set(&changes.gained, out), state(t, to, &uses, &mut todo)?));
+                arcs.push((
+                    set(&changes.gained, out),
+                    state(t, to, &uses, cap, &mut todo)?,
+                ));
             }
             let mut fits = CdBits::empty();
             for &(x, child) in &node.next {
@@ -1396,13 +1433,16 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let kept = self.step(&known, x, false);
                 let becomes = &changes.becomes[x as usize];
                 if becomes.count() > 0 {
-                    arcs.push((set(becomes, out), state(child, kept, &uses, &mut todo)?));
+                    arcs.push((
+                        set(becomes, out),
+                        state(child, kept, &uses, cap, &mut todo)?,
+                    ));
                 }
                 if changes.lost.contains(x) {
                     let gone = self.step(&known, x, true);
                     let trigger = started_as.iter().any(|s| s.contains(x));
                     let reads = if trigger { DROPPED } else { NOTHING };
-                    arcs.push((reads, state(child, gone, &uses, &mut todo)?));
+                    arcs.push((reads, state(child, gone, &uses, cap, &mut todo)?));
                 }
             }
             out.arcs
