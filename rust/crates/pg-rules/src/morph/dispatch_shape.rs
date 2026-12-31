@@ -14,7 +14,7 @@ use super::analysis_non_head::{ActiveStrata, BarePrefixBatch, PrefixEnds};
 use super::edge_index::EdgeCandidates;
 use super::transfer::segs_of;
 use crate::cache::{owning_table_for_morpheme, RuleCache};
-use crate::stratum::NonHeadRootFilter;
+use crate::stratum::SelectedLookup;
 use crate::word::Word;
 
 /// A shape's analysis matcher segments and the shape node of each, as [`segs_of`] builds them.
@@ -54,7 +54,7 @@ impl<'a> DispatchShape<'a> {
         table: TableId,
         word: &Word,
         node_of: &[usize],
-        filter: NonHeadRootFilter<'_>,
+        filter: SelectedLookup<'_>,
         rule: &CompoundingRuleDef,
         admitted_mrules: Option<&[bool]>,
         compute_report: impl FnOnce(&[StratumId], &Shape, Option<&FirstMemberEnds>) -> Option<Vec<bool>>,

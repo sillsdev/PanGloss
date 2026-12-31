@@ -575,7 +575,7 @@ fn synthesize_with_mpr_cached_stats_impl(
     let table = &g.char_tables[table_id.0 as usize];
     let pc = cache.prule_rewrite(pid);
     let verdict = site_filter::verdict(
-        cache.site_filter(),
+        cache.switches().site_filter,
         g,
         table_id,
         pc.syn_sites.as_ref(),
@@ -741,7 +741,7 @@ pub(crate) fn synthesize_with_mpr_cached_traced_stats(
     let table = &g.char_tables[table_id.0 as usize];
     let pc = cache.prule_rewrite(pid);
     let verdict = site_filter::verdict(
-        cache.site_filter(),
+        cache.switches().site_filter,
         g,
         table_id,
         pc.syn_sites.as_ref(),

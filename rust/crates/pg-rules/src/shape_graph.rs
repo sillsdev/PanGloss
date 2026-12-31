@@ -24,6 +24,7 @@
 //! recorder or stats collector observes the application: an observed application charges the row, then re-runs the
 //! match with its own reservations suspended so the observer sees every event of the real search.
 
+use crate::replay::ReplayPolicy;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -460,21 +461,13 @@ pub(crate) fn consult<'g>(
     let (charge, edges) = (row.charge, row.edges.clone());
     inner.hits += 1;
     drop(inner);
-    for _ in 0..charge {
-        if !pg_fst::work::consume() {
-            return Consult::Stopped;
-        }
+    if crate::replay::charge_stored(charge as usize).is_err() {
+        return Consult::Stopped;
     }
     if observed {
         return Consult::Run(Run {
             probe: None,
-            _suspended: pg_fst::work::active_budget().map(|budget| {
-                if counted {
-                    budget.suspend_counted()
-                } else {
-                    budget.suspend()
-                }
-            }),
+            _suspended: ReplayPolicy::counted_if(counted).suspend(),
         });
     }
     Consult::Replay(Replay { graph, edges })

@@ -19,7 +19,16 @@ pub enum RequiredRootMode {
     PostUnapply,
 }
 
-/// Per-rule compiled entry stored behind `NonHeadLookup::required_root_rules`.
+/// What [`NonHeadLookup::required_root_gate`](crate::stratum::NonHeadLookup::required_root_gate) says of one stratum.
+#[derive(Debug, Default)]
+pub struct StratumRootGate {
+    /// Each gated rule's compiled entry.
+    pub rules: std::collections::HashMap<MRuleId, RequiredRootGateRule>,
+    /// Rules of the stratum that can alter a stem beyond slicing when unapplied.
+    pub opaque_rules: Vec<MRuleId>,
+}
+
+/// Per-rule compiled entry of a [`StratumRootGate`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RequiredRootGateRule {
     pub wanted: u64,

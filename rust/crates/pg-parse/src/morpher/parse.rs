@@ -7,6 +7,8 @@ use super::outcome::{
 use super::trace::{consume_parser_work, record_cut, record_stratum_cut};
 use super::wildcard_order::{FloorOnly, Pair};
 use super::*;
+use pg_rules::replay::ReplayPolicy;
+use pg_rules::stratum::AnalysisSwitches;
 
 type ParseSelection<'a> = (
     Option<&'a dyn Fn(LexEntryId) -> bool>,
@@ -174,10 +176,11 @@ impl Morpher {
             merge_equivalent: self.merge_equivalent_analyses && !tree_tracing,
             max_unapplications: 0,
             max_stem_count: self.max_stem_count,
-            prune_disagreeing_copies: self.prune_disagreeing_copies,
             remove_redundant_deletion_unapplications: self.remove_redundant_deletion_unapplications,
-            deletion_tails: self.deletion_tails_hold(),
-            required_slot_lookahead: self.required_slot_lookahead,
+            switches: AnalysisSwitches {
+                deletion_tails: self.deletion_tails_hold(),
+                ..self.switches
+            },
         };
         let gate_common = !tree_tracing
             && !recorder.is_some_and(|recorder| recorder.wants_every_split())
@@ -401,9 +404,8 @@ impl Morpher {
                         && syn_word.root_allomorph.is_some_and(|allo| {
                             self.cache.facts().equiv_root_canonical(allo).is_some()
                         }))
-                    .then(pg_fst::work::active_budget)
-                    .flatten()
-                    .map(|budget| budget.suspend_counted());
+                    .then(|| ReplayPolicy::Counted.suspend())
+                    .flatten();
                     if !consume_parser_work(
                         stats,
                         ParserWork::CandidateExpansion,
@@ -438,7 +440,7 @@ impl Morpher {
                                     g,
                                     self.cache.facts(),
                                     self.cache.immutable_syn(),
-                                    self.cache.allo_req_syn_prune_enabled(),
+                                    self.cache.switches().allo_req_syn_prune,
                                     &alt,
                                     stats,
                                     recorder,

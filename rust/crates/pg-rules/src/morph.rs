@@ -44,7 +44,7 @@ use crate::observations::{Decision, MprGateOwner, Recorder};
 use crate::shape_graph::ShapeGraph;
 use crate::stats::{MRuleStatsCtx, ObjectKind};
 use crate::stratum::{
-    CompoundMemos, FinalTemplateSynthesisPolicy, NonHeadRootFilter, RuleInvocationRole,
+    CompoundMemos, FinalTemplateSynthesisPolicy, RuleInvocationRole, SelectedLookup,
 };
 use crate::trace::{FailureReason, TraceHandle, TraceMode, TraceSink};
 use crate::word::{MorphRecord, Word};
@@ -620,7 +620,7 @@ pub(crate) fn analyze_cached_with_root_filter(
     word: &Word,
     rule: &MorphRuleDef,
     cache: &crate::cache::RuleCache,
-    root_filter: NonHeadRootFilter,
+    root_filter: SelectedLookup,
     mstats: Option<MRuleStatsCtx>,
     prune_disagreeing_copies: bool,
     graph: Option<&ShapeGraph>,
@@ -688,7 +688,7 @@ pub(crate) fn analyze_with_root_filter_stats(
     g: &Grammar,
     word: &Word,
     rule: &MorphRuleDef,
-    root_filter: NonHeadRootFilter,
+    root_filter: SelectedLookup,
     mstats: Option<MRuleStatsCtx>,
     prune_disagreeing_copies: bool,
 ) -> Vec<Word> {
@@ -833,7 +833,7 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
     word: &Word,
     rule: &MorphRuleDef,
     cache: &crate::cache::RuleCache,
-    root_filter: NonHeadRootFilter,
+    root_filter: SelectedLookup,
     mstats: Option<MRuleStatsCtx>,
     trace: &dyn TraceSink,
     parent: TraceHandle,

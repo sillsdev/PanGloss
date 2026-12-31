@@ -4,8 +4,9 @@ use super::analysis_affix::AnalysisLhs;
 use super::analysis_syntactic::{compound_gate, observed_syn_unifiable};
 use super::lanes::{cd_set_of, fit_cow, group_name};
 use super::transfer::{absorb_stars, claimed_nodes, freeze_out, is_star, Origin, OutNode};
+use crate::replay::ReplayPolicy;
 use crate::stats::{MRuleStatsCtx, ObjectKind, OverlayPhase};
-use crate::stratum::NonHeadRootFilter;
+use crate::stratum::SelectedLookup;
 use crate::word::{MorphRecord, Word};
 use pg_fst::{Fst, FstResult, Segment};
 use pg_grammar_model::model::{
@@ -81,7 +82,7 @@ impl ActiveStrata {
 pub(super) fn active_non_head_strata(
     g: &Grammar,
     k: StratumId,
-    filter: NonHeadRootFilter<'_>,
+    filter: SelectedLookup<'_>,
 ) -> ActiveStrata {
     if k.0 == 0 {
         return ActiveStrata::one(k);
@@ -104,26 +105,16 @@ pub(super) fn active_non_head_strata(
     }
 }
 
-/// Elementwise OR of `eligible_prefix_ends` across `active_strata`; `None` if any stratum gives no answer or mismatches length.
+/// [`eligible_prefix_ends_batch_in`] for the one spec `(required, prod)`.
 fn eligible_prefix_ends_in(
-    filter: NonHeadRootFilter<'_>,
+    filter: SelectedLookup<'_>,
     active_strata: &[StratumId],
     required: pg_featstruct::FsId,
     prod: &pg_grammar_model::model::MprSet,
     probe: &Shape,
 ) -> Option<Vec<bool>> {
-    let (&first, rest) = active_strata.split_first()?;
-    let mut ends = filter.eligible_prefix_ends(first, required, prod, probe)?;
-    for &s in rest {
-        let more = filter.eligible_prefix_ends(s, required, prod, probe)?;
-        if more.len() != ends.len() {
-            return None;
-        }
-        for (a, b) in ends.iter_mut().zip(more) {
-            *a |= b;
-        }
-    }
-    Some(ends)
+    let ends = eligible_prefix_ends_batch_in(filter, active_strata, &[(required, prod)], probe)?;
+    Some(ends.into_iter().map(|mask| mask & 1 != 0).collect())
 }
 
 /// Prefix-length eligibility vector, keeping all-false skips allocation-free.
@@ -177,7 +168,7 @@ pub(super) fn rule_has_left_edge_non_head(rule: &CompoundingRuleDef) -> bool {
 
 /// Elementwise OR of `eligible_prefix_ends_batch` across `active_strata`; `None` if any stratum gives no answer or mismatches length.
 fn eligible_prefix_ends_batch_in(
-    filter: NonHeadRootFilter<'_>,
+    filter: SelectedLookup<'_>,
     active_strata: &[StratumId],
     specs: &[(pg_featstruct::FsId, &pg_grammar_model::model::MprSet)],
     probe: &Shape,
@@ -215,7 +206,7 @@ impl BarePrefixBatch {
         table: TableId,
         word: &Word,
         node_of: &[usize],
-        filter: NonHeadRootFilter<'_>,
+        filter: SelectedLookup<'_>,
         admitted_mrules: Option<&[bool]>,
     ) -> Option<Self> {
         let mut specs: Vec<(pg_featstruct::FsId, pg_grammar_model::model::MprSet)> = Vec::new();
@@ -330,7 +321,7 @@ pub(super) struct NonHeadPrefix<'f> {
     /// Without the rule's non-head productivity restriction: the ends a recorded parse names its dropped splits from. `None` when the restriction is empty or the parse is not recorded.
     pub(super) report_ends: Option<Vec<bool>>,
     pub(super) active_strata: ActiveStrata,
-    pub(super) filter: NonHeadRootFilter<'f>,
+    pub(super) filter: SelectedLookup<'f>,
     pub(super) first_members: std::cell::RefCell<FirstMembers<'f>>,
     /// The input's segments as the non-head search sees any prefix of them; omitted on allocation-free skip-all walks.
     pub(super) probe: Option<Shape>,
@@ -395,7 +386,7 @@ impl NonHeadPrefix<'_> {
         let slot = first_members.slot_mut(stratum)?;
         if slot.is_none() {
             let probe = self.probe.clone()?;
-            *slot = Some(self.filter.prefix_roots(stratum, probe));
+            *slot = Some(self.filter.lookup.prefix_roots(stratum, probe));
         }
         slot.as_mut()?.as_mut()?.roots_at(start, end, nh_shape)
     }
@@ -409,7 +400,7 @@ pub(super) fn non_head_prefix_walk<'f>(
     word: &Word,
     rule: &CompoundingRuleDef,
     node_of: &[usize],
-    root_filter: Option<NonHeadRootFilter<'f>>,
+    root_filter: Option<SelectedLookup<'f>>,
     recorded: bool,
     counted: bool,
     affixed_ctx: Option<affixed_non_head::Ctx<'_>>,
@@ -426,13 +417,7 @@ pub(super) fn non_head_prefix_walk<'f>(
             if !wants_report {
                 return None;
             }
-            let _free = pg_fst::work::active_budget().map(|budget| {
-                if counted {
-                    budget.suspend_counted()
-                } else {
-                    budget.suspend()
-                }
-            });
+            let _free = ReplayPolicy::counted_if(counted).suspend();
             if rule.require_affixed_non_head {
                 return affixed.map(|affixed| {
                     let mut ends = with_affixed(None, &affixed.outermost);

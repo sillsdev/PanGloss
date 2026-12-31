@@ -18,7 +18,7 @@ use pg_rules::canonical::Canonicals;
 use pg_rules::required_slots::RequiredSlotLookahead;
 use pg_rules::shape_feat::segment_with_features;
 use pg_rules::stats::{Direction, OverlayPhase, ParserWork, StatsCollector};
-use pg_rules::stratum::{AnalyzerConfig, NonHeadRootFilter};
+use pg_rules::stratum::{AnalysisSwitches, AnalyzerConfig, NonHeadRootFilter};
 use pg_rules::stratum::{FinalTemplateAnalysisPolicy, FinalTemplateSynthesisPolicy};
 use pg_rules::trace::{
     FailureReason, NoopSink, TraceHandle, TraceNode, TraceSink, TraceSource, TraceType,
@@ -89,22 +89,18 @@ pub struct Morpher {
     lookup_replay: Option<crate::lookup_replay::LookupReplay>,
     /// C#'s settable `Morpher.MaxStemCount`, starting from `Grammar::max_stem_count`; raising it stays bounded by the shared work cap and timeout.
     max_stem_count: u32,
-    /// C# `Morpher.PruneDisagreeingCopies`; on by default, as in C#.
-    prune_disagreeing_copies: bool,
+    /// The analysis switches as set; `deletion_tails` is applied only where [`deletion_tails_hold`](Self::deletion_tails_hold).
+    switches: AnalysisSwitches,
     /// `SearchSwitches::compound_head_gate`.
     head_gate_enabled: bool,
     /// `SearchSwitches::required_root_gate`.
     required_root_gate_enabled: bool,
     /// `SearchSwitches::compound_rows`.
     compound_rows: bool,
-    /// The switch `SearchSwitches::deletion_tails`; see [`deletion_tails_hold`](Self::deletion_tails_hold).
-    deletion_tails: bool,
     /// No root of the overlay breaks what the rule cache took from the grammar about where a deleted segment can stand.
     overlay_keeps_tails: bool,
     /// Machine `Morpher.RemoveRedundantDeletionUnapplications`; on by default, as in Machine's constructors.
     remove_redundant_deletion_unapplications: bool,
-    /// C# `Morpher.RequiredSlotLookahead`; on by default, as in C#. `HC_RSL=off|shadow|on` overrides it for diagnostics.
-    required_slot_lookahead: RequiredSlotLookahead,
     /// C# `Morpher.MergeEquivalentAnalyses`, starting from `Grammar::merge_equivalent_analyses`; tracing turns merging off regardless, as C# does.
     merge_equivalent_analyses: bool,
     /// The host's `guessRoot` argument, starting from `Grammar::guess_roots`; read only by `Self::project_parse_options`.
@@ -206,16 +202,18 @@ impl Morpher {
             cache: shared.cache,
             lookup_replay: Some(crate::lookup_replay::LookupReplay::new()),
             max_stem_count,
-            prune_disagreeing_copies: true,
+            // `HC_RSL=off|shadow|on` overrides the lookahead for diagnostics.
+            switches: AnalysisSwitches {
+                required_slot_lookahead: match std::env::var("HC_RSL").as_deref() {
+                    Ok("off") => RequiredSlotLookahead::Off,
+                    Ok("shadow") => RequiredSlotLookahead::Shadow,
+                    _ => RequiredSlotLookahead::On,
+                },
+                ..AnalysisSwitches::default()
+            },
             compound_rows: true,
-            deletion_tails: true,
             overlay_keeps_tails: true,
             remove_redundant_deletion_unapplications: true,
-            required_slot_lookahead: match std::env::var("HC_RSL").as_deref() {
-                Ok("off") => RequiredSlotLookahead::Off,
-                Ok("shadow") => RequiredSlotLookahead::Shadow,
-                _ => RequiredSlotLookahead::On,
-            },
             merge_equivalent_analyses,
             guess_roots,
         }
@@ -260,14 +258,7 @@ impl Morpher {
         &self,
         switches: &crate::engine_config::EngineSwitches,
     ) -> bool {
-        let cache = &switches.cache;
-        self.cache.edge_prefilter_enabled() == cache.edge_prefilter
-            && self.cache.edge_index_enabled() == cache.edge_index
-            && self.cache.mpr_pair_gate_enabled() == cache.mpr_pair_gate
-            && self.cache.allo_req_syn_prune_enabled() == cache.allo_req_syn_prune
-            && self.cache.affixed_non_head_filter_enabled() == cache.affixed_non_head_filter
-            && self.cache.rule_reachability_enabled() == cache.rule_reachability
-            && self.cache.site_filter() == cache.site_filter
+        self.cache.switches() == switches.cache
     }
 
     pub(crate) fn rule_cache(&self) -> &RuleCache {
@@ -328,7 +319,7 @@ impl Morpher {
 
     /// Whether undoing a deletion may rely on the grammar's own roots and affixes for where the segment can stand. The filter works on the stars that leaving out redundant undoings gives, so it needs that switch too.
     pub(crate) fn deletion_tails_hold(&self) -> bool {
-        self.deletion_tails
+        self.switches.deletion_tails
             && self.overlay_keeps_tails
             && self.remove_redundant_deletion_unapplications
     }

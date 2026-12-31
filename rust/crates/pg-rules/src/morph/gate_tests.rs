@@ -215,7 +215,10 @@ fn realizational_analysis_reuses_dispatch_shape_segments() {
         &word,
         rule,
         &cache,
-        &root_filter,
+        crate::stratum::SelectedLookup {
+            lookup: &root_filter,
+            rule_filter: None,
+        },
         ctx,
         &noop,
         crate::trace::TraceHandle::DUMMY,
@@ -231,7 +234,10 @@ fn realizational_analysis_reuses_dispatch_shape_segments() {
         &word,
         rule,
         &cache,
-        &root_filter,
+        crate::stratum::SelectedLookup {
+            lookup: &root_filter,
+            rule_filter: None,
+        },
         ctx,
         &trace,
         parent,

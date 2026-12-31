@@ -1250,7 +1250,10 @@ fn sena_analysis_stratum_terminates_on_short_words() {
         merge_equivalent: true,
         max_unapplications: 0,
         max_stem_count: 2,
-        prune_disagreeing_copies: false,
+        switches: pg_rules::stratum::AnalysisSwitches {
+            prune_disagreeing_copies: false,
+            ..Default::default()
+        },
         ..AnalyzerConfig::default()
     };
     for text in ["leka", "kuti", "wace", "anthu", "mbuto"] {
@@ -1293,7 +1296,10 @@ fn merge_equivalent_analyses_keeps_distinct_rule_histories_as_siblings() {
         merge_equivalent: true,
         max_unapplications: 0,
         max_stem_count: 2,
-        prune_disagreeing_copies: false,
+        switches: pg_rules::stratum::AnalysisSwitches {
+            prune_disagreeing_copies: false,
+            ..Default::default()
+        },
         ..AnalyzerConfig::default()
     };
 
@@ -1350,7 +1356,10 @@ fn merge_equivalent_analyses_folds_same_rule_multiset_in_either_order_and_expand
         merge_equivalent: true,
         max_unapplications: 0,
         max_stem_count: 2,
-        prune_disagreeing_copies: false,
+        switches: pg_rules::stratum::AnalysisSwitches {
+            prune_disagreeing_copies: false,
+            ..Default::default()
+        },
         ..AnalyzerConfig::default()
     };
 
@@ -1465,7 +1474,10 @@ fn cascade_diamond_never_holds_more_live_words_than_distinct_outputs_plus_depth(
         merge_equivalent: true,
         max_unapplications: 0,
         max_stem_count: 2,
-        prune_disagreeing_copies: false,
+        switches: pg_rules::stratum::AnalysisSwitches {
+            prune_disagreeing_copies: false,
+            ..Default::default()
+        },
         ..AnalyzerConfig::default()
     };
     let input = word(&g, "pkagn", s0);
@@ -1504,7 +1516,10 @@ fn merge_generalizes_canonical_syntactic_fs_over_folded_alternative() {
         merge_equivalent: true,
         max_unapplications: 0,
         max_stem_count: 2,
-        prune_disagreeing_copies: false,
+        switches: pg_rules::stratum::AnalysisSwitches {
+            prune_disagreeing_copies: false,
+            ..Default::default()
+        },
         ..AnalyzerConfig::default()
     };
     let input = word(&g, "pagn", s0);
@@ -1636,7 +1651,7 @@ fn synth_stratum_traced_pre_expired_deadline_times_out_and_cuts_the_walk_short()
 
 #[test]
 fn copy_agreement_pruning_is_on_by_default() {
-    assert!(AnalyzerConfig::default().prune_disagreeing_copies);
+    assert!(AnalyzerConfig::default().switches.prune_disagreeing_copies);
 }
 
 #[test]
@@ -1695,7 +1710,10 @@ fn two_orders_to_ag() -> (Grammar, StratumId, AnalyzerConfig) {
         merge_equivalent: true,
         max_unapplications: 0,
         max_stem_count: 2,
-        prune_disagreeing_copies: false,
+        switches: pg_rules::stratum::AnalysisSwitches {
+            prune_disagreeing_copies: false,
+            ..Default::default()
+        },
         ..AnalyzerConfig::default()
     };
     (g, s0, cfg)

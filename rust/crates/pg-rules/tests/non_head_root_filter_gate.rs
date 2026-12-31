@@ -422,14 +422,14 @@ impl pg_rules::stratum::RootOracle for CountingLookup {
 }
 
 impl pg_rules::stratum::NonHeadLookup for CountingLookup {
-    fn eligible_prefix_ends(
+    fn eligible_prefix_ends_batch(
         &self,
         _stratum: StratumId,
-        _non_head_required: FsId,
-        _non_head_prod: &MprSet,
+        _specs: &[(FsId, &MprSet)],
         _shape: &Shape,
-    ) -> Option<Vec<bool>> {
-        self.prefix.clone()
+    ) -> Option<Vec<u64>> {
+        let masks = |ends: &Vec<bool>| ends.iter().map(|&e| if e { u64::MAX } else { 0 }).collect();
+        self.prefix.as_ref().map(masks)
     }
 }
 
@@ -568,23 +568,18 @@ fn bare_prefix_batch_walks_once_across_multiple_bare_rules_and_keeps_parity() {
     }
 
     impl pg_rules::stratum::NonHeadLookup for BatchCountingLookup {
-        fn eligible_prefix_ends(
-            &self,
-            _stratum: StratumId,
-            _non_head_required: FsId,
-            _non_head_prod: &MprSet,
-            shape: &Shape,
-        ) -> Option<Vec<bool>> {
-            self.single_calls
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            Some(vec![false; shape.len().saturating_sub(1)])
-        }
         fn eligible_prefix_ends_batch(
             &self,
             _stratum: StratumId,
             specs: &[(FsId, &MprSet)],
             shape: &Shape,
         ) -> Option<Vec<u64>> {
+            // A one-spec walk is a rule's own fallback, not the shared one.
+            if specs.len() == 1 {
+                self.single_calls
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return Some(vec![0; shape.len().saturating_sub(1)]);
+            }
             self.batch_calls
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let mut out = vec![0u64; shape.len().saturating_sub(1)];

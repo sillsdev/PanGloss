@@ -26,6 +26,7 @@
 //! stratum's output count instead). The cap is a safety valve, not a semantic change: when it does
 //! not fire, output is byte-identical to the uncapped C# walk.
 
+use crate::replay::ReplayPolicy;
 use std::any::Any;
 use std::hash::Hash;
 
@@ -223,23 +224,12 @@ impl<'a> Cascade<'a> {
                     return recurse(acc);
                 }
                 let charge = if weakened(GUARD_FREE) { 0 } else { *charge };
-                let mut charged = 0u64;
-                for _ in 0..charge {
-                    if !pg_fst::work::consume() {
-                        if crate::branch_census::enabled() {
-                            crate::branch_census::record_twin_replay(charged);
-                        }
-                        acc.capped = true;
-                        return;
-                    }
-                    charged += 1;
-                }
-                if crate::branch_census::enabled() {
-                    crate::branch_census::record_twin_replay(charged);
+                if !crate::replay::charge_twin(charge) {
+                    acc.capped = true;
+                    return;
                 }
                 if twins.observed {
-                    let _free =
-                        pg_fst::work::active_budget().map(|budget| budget.suspend_counted());
+                    let _free = ReplayPolicy::Counted.suspend();
                     recurse(acc);
                 } else {
                     count_guard(2);

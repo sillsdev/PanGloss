@@ -334,7 +334,7 @@ pub fn record_gate_head(work: u64, ns: u64, refused: bool) {
     });
 }
 
-/// Sub-counter for `required_roots_present` work inside `apply_one_mrule`.
+/// Sub-counter for `required_roots_present_for` work inside `apply_one_mrule`.
 pub fn record_gate_required_root_work(work: u64, ns: u64) {
     with(|c| {
         c.gate_required_root_work += work;
@@ -347,7 +347,7 @@ pub fn record_gate_required_root_refusal() {
     with(|c| c.gate_required_root_refusals += 1);
 }
 
-/// Sub-counter for `eligible_prefix_ends` work inside `apply_one_mrule`.
+/// Sub-counter for `eligible_prefix_ends_batch` work inside `apply_one_mrule`.
 pub fn record_gate_eligible_prefix(work: u64, ns: u64) {
     with(|c| {
         c.gate_eligible_prefix_work += work;
@@ -355,7 +355,7 @@ pub fn record_gate_eligible_prefix(work: u64, ns: u64) {
     });
 }
 
-/// One compound split refused by `eligible_prefix_ends`.
+/// One compound split refused by `eligible_prefix_ends_batch`.
 pub fn record_gate_eligible_prefix_refusal() {
     with(|c| c.gate_eligible_prefix_refusals += 1);
 }

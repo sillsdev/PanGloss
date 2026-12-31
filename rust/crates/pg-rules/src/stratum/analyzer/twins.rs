@@ -2,6 +2,7 @@
 
 use super::{StratumAnalyzer, WordSink};
 use crate::battery::BatteryWord;
+use crate::replay::ReplayPolicy;
 use crate::stratum::WordBudget;
 use crate::trail::{Trail, TrailStep};
 use crate::word::bytes::estimate_word_bytes;
@@ -324,23 +325,12 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 true
             }
             State::Ready { log, charge } => {
-                let mut charged = 0u64;
-                for _ in 0..*charge {
-                    if !pg_fst::work::consume() {
-                        if crate::branch_census::enabled() {
-                            crate::branch_census::record_twin_replay(charged);
-                        }
-                        self.cut(t);
-                        return false;
-                    }
-                    charged += 1;
-                }
-                if crate::branch_census::enabled() {
-                    crate::branch_census::record_twin_replay(charged);
+                if !crate::replay::charge_twin(*charge) {
+                    self.cut(t);
+                    return false;
                 }
                 if self.observed() {
-                    let _free =
-                        pg_fst::work::active_budget().map(|budget| budget.suspend_counted());
+                    let _free = ReplayPolicy::Counted.suspend();
                     self.run_member(t, changed, sink);
                 } else {
                     for entry in &log.entries {

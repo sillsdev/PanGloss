@@ -14,8 +14,9 @@ use super::{
 };
 use crate::bridge::BridgeError;
 use crate::observations::{Decision, Recorder};
+use crate::replay::ReplayPolicy;
 use crate::stats::MRuleStatsCtx;
-use crate::stratum::{CompoundMemos, NonHeadRootFilter};
+use crate::stratum::{CompoundMemos, SelectedLookup};
 use crate::trace::{FailureReason, TraceHandle, TraceSink};
 use crate::word::Word;
 use pg_featstruct::FeatureStruct;
@@ -32,7 +33,7 @@ pub(super) fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
     rule: &CompoundingRuleDef,
     mrid: MRuleId,
     cache: &crate::cache::RuleCache,
-    root_filter: Option<NonHeadRootFilter>,
+    root_filter: Option<SelectedLookup>,
     mstats: Option<MRuleStatsCtx>,
     trace: &dyn TraceSink,
     parent: TraceHandle,
@@ -168,7 +169,7 @@ pub(super) fn ana_compound<const COLLECT_STATS: bool>(
     g: &Grammar,
     word: &Word,
     rule: &CompoundingRuleDef,
-    root_filter: Option<NonHeadRootFilter>,
+    root_filter: Option<SelectedLookup>,
     mstats: Option<MRuleStatsCtx>,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
@@ -237,7 +238,7 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
     rule: &CompoundingRuleDef,
     mrid: MRuleId,
     cache: &crate::cache::RuleCache,
-    root_filter: Option<NonHeadRootFilter>,
+    root_filter: Option<SelectedLookup>,
     mstats: Option<MRuleStatsCtx>,
     recorder: Option<&dyn Recorder>,
     compound_memos: Option<&CompoundMemos>,
@@ -281,13 +282,7 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
                 .collect();
         }
         // An observer must see the search itself, which the row has already paid for.
-        _repeat = pg_fst::work::active_budget().map(|budget| {
-            if active_recorder.is_some() {
-                budget.suspend_counted()
-            } else {
-                budget.suspend()
-            }
-        });
+        _repeat = ReplayPolicy::counted_if(active_recorder.is_some()).suspend();
         memo = None;
     }
     let table = crate::cache::owning_table_for_mrule(g, mrid).unwrap_or(TableId(0));
@@ -466,7 +461,7 @@ pub(super) fn ana_compound_subrule(
     segs: &[Segment],
     node_of: &[usize],
     new_syn: &FeatureStruct,
-    root_filter: Option<NonHeadRootFilter>,
+    root_filter: Option<SelectedLookup>,
     prefix: Option<&NonHeadPrefix>,
     mstats: Option<MRuleStatsCtx>,
     prod_rejected_sink: Option<&mut Vec<Word>>,
@@ -516,13 +511,7 @@ pub(super) fn ana_compound_subrule(
         affixed_ctx,
     );
     {
-        let _free = pg_fst::work::active_budget().map(|budget| {
-            if observe.is_some() {
-                budget.suspend_counted()
-            } else {
-                budget.suspend()
-            }
-        });
+        let _free = ReplayPolicy::counted_if(observe.is_some()).suspend();
         let _ = ana_compound_subrule_pass(
             g,
             table,
@@ -558,7 +547,7 @@ fn ana_compound_subrule_pass(
     segs: &[Segment],
     node_of: &[usize],
     new_syn: &FeatureStruct,
-    root_filter: Option<NonHeadRootFilter>,
+    root_filter: Option<SelectedLookup>,
     prefix: Option<&NonHeadPrefix>,
     mstats: Option<MRuleStatsCtx>,
     prod_rejected_sink: Option<&mut Vec<Word>>,
@@ -656,11 +645,7 @@ fn ana_compound_subrule_pass(
         // No root the rule accepts as head can start what is left, so the split leads to no word.
         if let Some((filter, ctx)) = root_filter.zip(affixed_ctx) {
             let head = || freeze_out(g, &head_out);
-            if filter.head_root_at_edge(word.stratum, ctx.mrid, &head) == Some(false) {
-                if word.collect_partials() {
-                    let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
-                    filter.head_split_dropped(word, ctx.mrid, &head());
-                }
+            if filter.head_root_at_edge(word, ctx.mrid, &head) == Some(false) {
                 continue;
             }
         }
@@ -813,7 +798,7 @@ fn record_masked_splits(
     ends: &[bool],
     observe: &CompoundObserver<'_>,
 ) {
-    let _free = pg_fst::work::active_budget().map(|budget| budget.suspend_counted());
+    let _free = ReplayPolicy::Counted.suspend();
     let mut group = String::new();
     for result in Transduce::new(fst, segs).anchored(true, true).all_matches() {
         let Some((_, end)) =
