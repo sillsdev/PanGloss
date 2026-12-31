@@ -1,4 +1,4 @@
-//! O(L) space-joined word-split candidates for run-together words in `suggest`.
+//! O(L) space-joined and orthography-gated compound word-split candidates for run-together words in `suggest`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,6 +16,16 @@ use crate::StopReason;
 
 /// Minimum unit length before testing word splits.
 pub(super) const MIN_SPLIT_UNITS: usize = 4;
+
+/// Orthography-gated compound joiners: hyphens (`-`, U+2010, U+2011) and apostrophes (`'`, U+2019, U+02BC), excluding U+200C/U+200D and en/em dashes.
+const COMPOUND_SEPARATORS: [&str; 6] = [
+    "\u{2d}",   // '-'
+    "\u{2010}", // '‐'
+    "\u{2011}", // '‑'
+    "\u{27}",   // '\''
+    "\u{2019}", // '’'
+    "\u{02bc}", // 'ʼ'
+];
 
 /// Splits an NFD string into extended grapheme clusters so splits never break combining marks, viramas, or Indic spacing vowel signs.
 pub(super) fn split_units(nfd: &str) -> Vec<&str> {
@@ -37,8 +47,56 @@ pub(super) fn split_pairs(nfd: &str) -> Vec<(&str, &str)> {
     out
 }
 
+/// Returns allowed `(separator, raw_cost_units)` pairs in canonical order (`" "` first), keeping orthography-allowed joiners within `max_cost`.
+pub(super) fn allowed_separators(
+    alphabet: &crate::candidates::Alphabet,
+    policy: &crate::text_policy::TextPolicySnapshot,
+    costing: Option<&Costing>,
+) -> Vec<(&'static str, u64)> {
+    let cost_of = |sep: &str| match costing {
+        Some(c) => c.table.cost(EditOp::Insert { unit: sep }),
+        None => cost_table::UNIT,
+    };
+    let within_max = |cost: u64| !costing.and_then(|c| c.max_cost).is_some_and(|m| cost > m);
+    let units = alphabet.unit_list();
+    let mut out = Vec::with_capacity(1 + COMPOUND_SEPARATORS.len());
+    let space_cost = cost_of(" ");
+    if within_max(space_cost) {
+        out.push((" ", space_cost));
+    }
+    for sep in COMPOUND_SEPARATORS {
+        let ch = sep.chars().next().expect("non-empty separator");
+        let orthography_allows =
+            units.iter().any(|u| u == sep) || policy.effective.segmentation.has_joiner(ch);
+        if !orthography_allows {
+            continue;
+        }
+        let cost = cost_of(sep);
+        if within_max(cost) {
+            out.push((sep, cost));
+        }
+    }
+    out
+}
+
+/// Splits NFD text at each internal compound separator, yielding `(left, right, typed_sep)` so a mistyped joiner can be offered as `"u v"`.
+pub(super) fn internal_separator_pairs(nfd: &str) -> Vec<(&str, &str, &str)> {
+    let mut out = Vec::new();
+    for (start, ch) in nfd.char_indices() {
+        let end = start + ch.len_utf8();
+        if start == 0 || end == nfd.len() {
+            continue;
+        }
+        let slice = &nfd[start..end];
+        if COMPOUND_SEPARATORS.contains(&slice) {
+            out.push((&nfd[..start], &nfd[end..], slice));
+        }
+    }
+    out
+}
+
 impl Search<'_> {
-    /// Emits valid space-joined `"u v"` split candidates of `word` at edit-1 cost, returning `false` only if the search stopped.
+    /// Emits valid space-joined and orthography-gated compound split candidates at edit-1 cost, returning `false` only if the search stopped.
     pub(super) fn run_word_split(
         &mut self,
         word: &str,
@@ -49,39 +107,56 @@ impl Search<'_> {
         if self.stop_now() {
             return false;
         }
-        let raw_cost = match costing {
-            Some(c) => c.table.cost(EditOp::Insert { unit: " " }),
-            None => cost_table::UNIT,
-        };
-        if costing
-            .and_then(|c| c.max_cost)
-            .is_some_and(|m| raw_cost > m)
-        {
-            return true;
-        }
+        let alphabet = self
+            .session
+            .alphabet_of(self.slot_idx)
+            .read_with(case_eval.locale);
+        let policy = self.bounds.text_policy_of(self.slot_idx);
+        let separators = allowed_separators(alphabet.as_ref(), policy, costing);
         let readings = candidates::readings(word, case_eval.locale);
-        let mut pairs: Vec<(usize, usize)> = Vec::new();
-        let mut pair_seen: HashSet<(usize, usize)> = HashSet::new();
+        let max_cost = costing.and_then(|c| c.max_cost);
+        let mut insert_pairs: Vec<(usize, usize)> = Vec::new();
+        let mut insert_seen: HashSet<(usize, usize)> = HashSet::new();
+        let mut replace_pairs: Vec<(usize, usize, u64)> = Vec::new();
+        let mut replace_seen: HashSet<(usize, usize)> = HashSet::new();
         let mut parts: Vec<String> = Vec::new();
         let mut part_ids: HashMap<String, usize> = HashMap::new();
+        let mut intern = |text: &str| {
+            *part_ids.entry(text.to_string()).or_insert_with(|| {
+                let id = parts.len();
+                parts.push(text.to_string());
+                id
+            })
+        };
         for reading in &readings {
-            for (left, right) in split_pairs(reading) {
-                let u = *part_ids.entry(left.to_string()).or_insert_with(|| {
-                    let id = parts.len();
-                    parts.push(left.to_string());
-                    id
-                });
-                let v = *part_ids.entry(right.to_string()).or_insert_with(|| {
-                    let id = parts.len();
-                    parts.push(right.to_string());
-                    id
-                });
-                if pair_seen.insert((u, v)) {
-                    pairs.push((u, v));
+            if !separators.is_empty() {
+                for (left, right) in split_pairs(reading) {
+                    let u = intern(left);
+                    let v = intern(right);
+                    if insert_seen.insert((u, v)) {
+                        insert_pairs.push((u, v));
+                    }
+                }
+            }
+            for (left, right, typed_sep) in internal_separator_pairs(reading) {
+                let sub_cost = match costing {
+                    Some(c) => c.table.cost(EditOp::Substitute {
+                        from: typed_sep,
+                        to: " ",
+                    }),
+                    None => cost_table::UNIT,
+                };
+                if max_cost.is_some_and(|m| sub_cost > m) {
+                    continue;
+                }
+                let u = intern(left);
+                let v = intern(right);
+                if replace_seen.insert((u, v)) {
+                    replace_pairs.push((u, v, sub_cost));
                 }
             }
         }
-        if pairs.is_empty() {
+        if insert_pairs.is_empty() && replace_pairs.is_empty() {
             return true;
         }
 
@@ -106,6 +181,22 @@ impl Search<'_> {
                 need_check.push(idx);
             }
         }
+
+        let mark_needed = |needed: &mut [bool], alive: &[bool]| {
+            needed.fill(false);
+            for &(u, v) in &insert_pairs {
+                if alive[u] && alive[v] {
+                    needed[u] = true;
+                    needed[v] = true;
+                }
+            }
+            for &(u, v, _) in &replace_pairs {
+                if alive[u] && alive[v] {
+                    needed[u] = true;
+                    needed[v] = true;
+                }
+            }
+        };
 
         if !need_check.is_empty() {
             if self.stop_now() {
@@ -137,12 +228,7 @@ impl Search<'_> {
                 }
             }
             let mut needed = vec![false; parts.len()];
-            for &(u, v) in &pairs {
-                if alive[u] && alive[v] {
-                    needed[u] = true;
-                    needed[v] = true;
-                }
-            }
+            mark_needed(&mut needed, &alive);
             for &idx in &need_check {
                 if !alive[idx] || !needed[idx] || valid[idx] {
                     continue;
@@ -173,62 +259,76 @@ impl Search<'_> {
                         }
                     }
                     alive[idx] = false;
-                    needed.fill(false);
-                    for &(u, v) in &pairs {
-                        if alive[u] && alive[v] {
-                            needed[u] = true;
-                            needed[v] = true;
-                        }
-                    }
+                    mark_needed(&mut needed, &alive);
                 }
             }
         }
 
         let mut added = false;
-        for (u, v) in pairs {
+        for (u, v) in insert_pairs {
             if !valid[u] || !valid[v] {
                 continue;
             }
-            let joined_nfd = format!("{} {}", parts[u], parts[v]);
-            if !seen.insert(joined_nfd.clone()) {
+            for &(sep, raw_cost) in &separators {
+                // Inserting non-space joins into `seen` avoids re-emitting them in tier 1 while keeping validation O(L).
+                added |= self.emit_split_candidate(seen, &parts[u], sep, &parts[v], raw_cost);
+            }
+        }
+        for (u, v, sub_cost) in replace_pairs {
+            if !valid[u] || !valid[v] {
                 continue;
             }
-            let joined_nfc: String = joined_nfd.nfc().collect();
-            if check::never_offered(self.bounds, self.language.as_deref(), &joined_nfc)
-                || self.found.iter().any(|s| s.word == joined_nfc)
-            {
-                continue;
-            }
-            let score = self.scorer.score_suggest(
-                &SuggestFeatures {
-                    word: &joined_nfc,
-                    kind: SuggestionKind::Edit,
-                    edits: 1,
-                    raw_edit_cost_units: raw_cost,
-                    script_swapped: !self.swaps.is_empty(),
-                    origin: CandidateOrigin::Grammar,
-                    readings: &[],
-                },
-                self.signals,
-            );
-            self.found.push(Suggestion {
-                word: joined_nfc,
-                kind: SuggestionKind::Edit,
-                edits: 1,
-                changes: self.swaps.clone(),
-                source: None,
-                cost_units: score.cost_units,
-                base_cost_units: score.base_cost_units,
-                penalty_units: score.penalty_units,
-                search_index: 0,
-                from_grammar: false,
-                from_override: false,
-            });
-            added = true;
+            added |= self.emit_split_candidate(seen, &parts[u], " ", &parts[v], sub_cost);
         }
         if added {
             self.publish();
         }
+        true
+    }
+
+    fn emit_split_candidate(
+        &mut self,
+        seen: &mut HashSet<String>,
+        left: &str,
+        sep: &str,
+        right: &str,
+        raw_cost: u64,
+    ) -> bool {
+        let joined_nfd = format!("{left}{sep}{right}");
+        if !seen.insert(joined_nfd.clone()) {
+            return false;
+        }
+        let joined_nfc: String = joined_nfd.nfc().collect();
+        if check::never_offered(self.bounds, self.language.as_deref(), &joined_nfc)
+            || self.found.iter().any(|s| s.word == joined_nfc)
+        {
+            return false;
+        }
+        let score = self.scorer.score_suggest(
+            &SuggestFeatures {
+                word: &joined_nfc,
+                kind: SuggestionKind::Edit,
+                edits: 1,
+                raw_edit_cost_units: raw_cost,
+                script_swapped: !self.swaps.is_empty(),
+                origin: CandidateOrigin::Grammar,
+                readings: &[],
+            },
+            self.signals,
+        );
+        self.found.push(Suggestion {
+            word: joined_nfc,
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            changes: self.swaps.clone(),
+            source: None,
+            cost_units: score.cost_units,
+            base_cost_units: score.base_cost_units,
+            penalty_units: score.penalty_units,
+            search_index: 0,
+            from_grammar: false,
+            from_override: false,
+        });
         true
     }
 }

@@ -67,10 +67,13 @@ pub(crate) const INVALID_ACTIVE_PARSER: ImportWarningCode =
 pub(crate) const DUPLICATE_GUID: ImportWarningCode = ImportWarningCode::InvalidSourceDuplicateGuid;
 /// A tracked (allowed-class) `<rt>` record has no `guid` attribute, or an empty one.
 pub(crate) const MISSING_GUID: ImportWarningCode = ImportWarningCode::InvalidSourceMissingGuid;
-/// A sibling `WritingSystemStore/` directory exists but an entry inside it could not be read (as
-/// opposed to the directory never having been shipped at all, which is silent and not a warning).
+/// A sibling `WritingSystemStore/` directory exists but an entry inside it could not be read; a
+/// missing default vernacular LDML instead emits `MISSING_WRITING_SYSTEM_LDML`.
 pub(crate) const WRITING_SYSTEM_STORE_UNREADABLE: ImportWarningCode =
     ImportWarningCode::FwdataWritingSystemStoreUnreadable;
+/// No LDML file was found for the project's default vernacular writing system, so default word characters are used.
+pub(crate) const MISSING_WRITING_SYSTEM_LDML: ImportWarningCode =
+    ImportWarningCode::FwdataMissingWritingSystemLdml;
 /// Wordforms that differ only in case or normalization carry opposite `SpellingStatus` marks; the check resolves them to incorrect.
 pub(crate) const CONFLICTING_SPELLING_MARKS: ImportWarningCode =
     ImportWarningCode::FwdataConflictingSpellingMarks;

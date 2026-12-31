@@ -614,7 +614,7 @@ fn trace_metadata_of(
     }
 }
 
-fn map_compile_refusal(
+pub(crate) fn map_compile_refusal(
     path: &str,
     error: pg_grammar::GrammarError,
     snapshot: Option<&pg_snapshot::Snapshot>,

@@ -987,3 +987,108 @@ fn note_rewrite_spans_marks_lose_on_replaced_only_floating_morph() {
     assert_eq!(attr.owners, vec![SegmentOwner::Record(1)]);
     assert_eq!(attr.records[1].lost, Some(PRuleId(7)));
 }
+
+#[test]
+fn unbound_output_variable_opens_feature_in_synthesis_only() {
+    let xml =
+        pg_conformance_fixtures::require_fixture("edge-cases", "intermediate-alpha-subsumption")
+            .load_grammar_xml();
+    let g = pg_grammar::load(&xml).unwrap();
+    let table = &g.char_tables[0];
+    let shape = crate::shape_feat::segment_with_features(&g, table, "a").unwrap();
+    let ms = MutShape::for_rewrite(&g, table, &shape);
+    let occ = VarOccur {
+        feature: 0,
+        var: 99,
+        plus: true,
+    };
+    let mask = full_mask(&g, occ.feature);
+    let original_lane = ms.nodes[1].lanes[occ.feature];
+    assert_ne!(original_lane, mask);
+
+    let mut analysis_node = ms.nodes[1].clone();
+    analysis_node.generated_full.push(occ.feature as u32);
+    apply_variable_bindings(
+        &g,
+        &mut analysis_node,
+        std::slice::from_ref(&occ),
+        &Bindings::default(),
+        PLAIN,
+    );
+    assert_eq!(analysis_node.lanes[occ.feature], original_lane);
+    assert!(analysis_node.generated_full.contains(&(occ.feature as u32)));
+    assert!(analysis_node.unresolved_variables.is_empty());
+
+    let mut synth_node = ms.nodes[1].clone();
+    synth_node.generated_full.push(occ.feature as u32);
+    apply_variable_bindings(
+        &g,
+        &mut synth_node,
+        &[occ.clone(), occ.clone()],
+        &Bindings::default(),
+        Pass::Synthesis,
+    );
+    assert_eq!(synth_node.lanes[occ.feature], mask);
+    assert!(!synth_node.generated_full.contains(&(occ.feature as u32)));
+    assert_eq!(synth_node.unresolved_variables, vec![occ.feature as u32]);
+}
+
+#[test]
+fn output_only_feature_variable_opens_input_value_in_synthesis() {
+    let xml = r#"<HermitCrabInput><Language><Name>OutputOnlyAlpha</Name>
+<PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+<PhonologicalFeatureSystem>
+<SymbolicFeature id="f_back"><Name>back</Name><Symbols>
+<Symbol id="back_p">p</Symbol><Symbol id="back_m">m</Symbol>
+</Symbols></SymbolicFeature>
+<SymbolicFeature id="f_height"><Name>height</Name><Symbols>
+<Symbol id="h_lo">lo</Symbol><Symbol id="h_hi">hi</Symbol>
+</Symbols></SymbolicFeature>
+</PhonologicalFeatureSystem>
+<CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions>
+<SegmentDefinition id="cd"><Representations><Representation>d</Representation></Representations>
+<FeatureValue feature="f_back" symbolValues="back_p"/>
+<FeatureValue feature="f_height" symbolValues="h_hi"/></SegmentDefinition>
+<SegmentDefinition id="co"><Representations><Representation>o</Representation></Representations>
+<FeatureValue feature="f_back" symbolValues="back_m"/>
+<FeatureValue feature="f_height" symbolValues="h_lo"/></SegmentDefinition>
+</SegmentDefinitions></CharacterDefinitionTable>
+<NaturalClasses>
+<FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+</NaturalClasses>
+<PhonologicalRuleDefinitions>
+<PhonologicalRule id="p0" multipleApplicationOrder="leftToRightIterative"><Name>p0</Name>
+<VariableFeatures><VariableFeature id="v1" name="a" phonologicalFeature="f_back"/></VariableFeatures>
+<PhoneticInput><PhoneticSequence><Segment segment="cd"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncAny">
+<AlphaVariables><AlphaVariable variableFeature="v1"/></AlphaVariables>
+</SimpleContext></PhoneticSequence></PhoneticOutput>
+</PhonologicalSubrule></PhonologicalSubrules>
+</PhonologicalRule>
+</PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" phonologicalRules="p0"><Name>S</Name>
+<MorphologicalRuleDefinitions></MorphologicalRuleDefinitions><AffixTemplates></AffixTemplates><LexicalEntries></LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>"#;
+    let g = pg_grammar::load(xml).unwrap();
+    let table = &g.char_tables[0];
+    let back = g
+        .phon_features
+        .iter()
+        .position(|(_, name, _)| name == "back")
+        .unwrap();
+    let pg_grammar_model::model::PhonRuleDef::Rewrite(rule) = &g.prules[0] else {
+        panic!("expected rewrite rule");
+    };
+    let shape = crate::shape_feat::segment_with_features(&g, table, "d").unwrap();
+    let shapes = crate::rewrite::synthesis::synthesize(&g, rule, &shape);
+    assert_eq!(shapes.len(), 1);
+    let node_lanes = shapes[0].node_lanes(1);
+    assert_eq!(node_lanes[back], full_mask(&g, back));
+    assert!(
+        shapes[0]
+            .unresolved_variable_features(1)
+            .any(|f| f as usize == back),
+        "expected unbound output variable feature to be recorded as unresolved"
+    );
+}

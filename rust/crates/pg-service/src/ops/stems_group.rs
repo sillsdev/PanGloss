@@ -222,6 +222,8 @@ mod tests {
                 root_index: Some(root_index),
             },
             detail: None,
+            suggested_glosses: None,
+            likely_proper_noun: None,
         }
     }
 

@@ -1,0 +1,16 @@
+# intake against the trace-family grammar
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","languageName":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","hasScriptInventory":"$any","capabilities":"$any"}
+
+# bare strings and offset-preserving token objects share one pipeline without parsing
+> {"id":"1","op":"intake","words":["Hello","e\u0301",{"word":"World","start":6,"end":11}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"intake","inputsStamp":"$str","casePolicy":"written-then-lower","titleCaseOnly":false,"results":[{"written":"Hello","foldedKey":"hello","caseVerdict":"lowercase","form":"lowercase"},{"written":"\u00e9","foldedKey":"\u00e9","caseVerdict":"written","form":"written"},{"start":6,"end":11,"written":"World","foldedKey":"world","caseVerdict":"lowercase","form":"lowercase"}]}
+
+# exact policy disables folding while preserving written NFC form
+> {"id":"2","op":"intake","casePolicy":"exact","words":[{"word":"e\u0301","start":0,"end":2}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"intake","inputsStamp":"$str","casePolicy":"exact","titleCaseOnly":false,"results":[{"start":0,"end":2,"written":"\u00e9","foldedKey":"\u00e9","caseVerdict":"exact","form":"written"}]}
+
+# empty words and reversed caller offsets are refused
+> {"id":"3","op":"intake","words":[]}
+< {"type":"error","id":"3","code":"bad_request","message":"\"words\" must not be empty"}
+> {"id":"4","op":"intake","words":[{"word":"a","start":5,"end":2}]}
+< {"type":"error","id":"4","code":"bad_request","message":"\"words\"[0]: \"end\" (2) must not be less than \"start\" (5)"}

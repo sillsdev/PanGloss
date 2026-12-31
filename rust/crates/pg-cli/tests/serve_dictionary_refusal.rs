@@ -120,3 +120,129 @@ fn editing_only_the_manifests_edit_distance_changes_the_config_hash() {
     assert_eq!(hash(base), hash(base));
     assert_ne!(hash(base), hash(wider));
 }
+
+fn start_grammar(grammar_spec: &str, flags: &[String]) -> (String, Option<i32>) {
+    let mut command = Command::new(BIN);
+    command.args(["serve", "--grammar", grammar_spec]);
+    for flag in flags {
+        command.arg("--dictionary").arg(flag);
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("pangloss serve must start");
+    drop(child.stdin.take().map(|mut stdin| stdin.flush()));
+    let output = child.wait_with_output().unwrap();
+    (
+        String::from_utf8(output.stdout).unwrap(),
+        output.status.code(),
+    )
+}
+
+fn snapshot_with_ws(ws: &str, break_compile: bool) -> (tempfile::TempDir, PathBuf) {
+    let project = data("pg-parse/tests/data/vernacular-default-ws-only/project.fwdata");
+    let (mut snapshot, _) =
+        pg_load::read_snapshot(&project, pg_load::ImportDetail::Lean).expect("read fixture");
+    snapshot.project.vernacular_writing_systems = vec![ws.to_string()];
+    if break_compile {
+        snapshot
+            .phonology
+            .rules
+            .push(pg_snapshot::phonology::PhonologicalRule::Metathesis(
+                pg_snapshot::phonology::MetathesisRule {
+                    guid: "bad-meta-1".to_string(),
+                    name: "bad-swap".to_string(),
+                    direction: pg_snapshot::phonology::RuleDirection::LeftToRight,
+                    structural_description: Vec::new(),
+                    left_switch_index: 5,
+                    right_switch_index: 0,
+                },
+            ));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("snapshot.json");
+    std::fs::write(&path, serde_json::to_string(&snapshot).unwrap()).unwrap();
+    (dir, path)
+}
+
+#[test]
+fn invalid_dictionary_sets_fail_before_loading_a_missing_or_corrupt_grammar() {
+    let missing_grammar = data("pg-cli/tests/does-not-exist.fwdata");
+    let dir = tempfile::tempdir().unwrap();
+    let bad_manifest = dir.path().join("bad");
+    for ext in ["aff", "dic"] {
+        std::fs::copy(
+            data(&format!("pg-service/tests/data/dict/xx.{ext}")),
+            dir.path().join(format!("bad.{ext}")),
+        )
+        .unwrap();
+    }
+    std::fs::write(dir.path().join("bad.pgdict.json"), "{ not json").unwrap();
+
+    // Duplicate tags (case-insensitive) fail before touching grammar.
+    let (out, code) = start(&missing_grammar, &[pack("xx"), pack("XX")]);
+    let value = fatal(&out);
+    assert_eq!(value["code"], "bad_request");
+    assert_eq!(value["language"], "XX");
+    assert_eq!(code, Some(1));
+
+    // Missing pack files fail before touching grammar.
+    let absent = data("pg-service/tests/data/dict/absent");
+    let (out, code) = start(&missing_grammar, &[format!("xx={}", absent.display())]);
+    let value = fatal(&out);
+    assert_eq!(value["code"], "bad_request");
+    assert_eq!(value["language"], "xx");
+    assert_eq!(code, Some(1));
+
+    // Corrupt .pgdict.json fails before touching grammar.
+    let (out, code) = start(
+        &missing_grammar,
+        &[format!("xx={}", bad_manifest.display())],
+    );
+    let value = fatal(&out);
+    assert_eq!(value["code"], "bad_request");
+    assert_eq!(value["language"], "xx");
+    assert_eq!(code, Some(1));
+
+    // Whitespace in language tag fails before touching grammar.
+    let (out, code) = start(&missing_grammar, &[pack("x x")]);
+    let value = fatal(&out);
+    assert_eq!(value["code"], "bad_request");
+    assert_eq!(value["language"], "x x");
+    assert_eq!(code, Some(1));
+}
+
+#[test]
+fn snapshot_language_clash_is_refused_before_compiling() {
+    let (_dir, snapshot_path) = snapshot_with_ws("xx", true);
+    let (out, code) = start(&snapshot_path, &[pack("xx")]);
+    let value = fatal(&out);
+    assert_eq!(value["code"], "bad_request");
+    assert_eq!(value["language"], "xx");
+    assert_eq!(code, Some(1));
+}
+
+#[test]
+fn explicit_grammar_override_clash_is_refused_before_loading_corrupt_grammar() {
+    let dir = tempfile::tempdir().unwrap();
+    let corrupt = dir.path().join("broken.xml");
+    std::fs::write(&corrupt, "<not-valid-xml").unwrap();
+    let spec = format!("xx={}", corrupt.display());
+    let (out, code) = start_grammar(&spec, &[pack("xx")]);
+    let value = fatal(&out);
+    assert_eq!(value["code"], "bad_request");
+    assert_eq!(value["language"], "xx");
+    assert_eq!(code, Some(1));
+}
+
+#[test]
+fn explicit_grammar_override_replaces_project_ws_for_dictionary_clash() {
+    let (_dir, snapshot_path) = snapshot_with_ws("xx", false);
+    let spec = format!("fr={}", snapshot_path.display());
+    let (out, code) = start_grammar(&spec, &[pack("xx")]);
+    let ready: Value = serde_json::from_str(out.lines().next().expect("ready line")).unwrap();
+    assert_eq!(ready["type"], "ready", "{out}");
+    assert_eq!(code, Some(0));
+}

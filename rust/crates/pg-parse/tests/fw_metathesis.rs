@@ -27,11 +27,8 @@ fn imported_metathesis_rule_matches_hc_dll_on_the_same_project() {
     let path = dir.path().join("project.fwdata");
     std::fs::write(&path, PROJECT).unwrap();
     let (snapshot, report) = pg_fwdata::import_file(&path).unwrap();
-    assert!(
-        report.warnings.is_empty(),
-        "a well-formed metathesis rule imports without warnings: {:?}",
-        report.warnings
-    );
+    let warnings: Vec<_> = report.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(warnings, ["fwdata.missing-writing-system-ldml"]);
     let (grammar, warnings) = compile_grammar(&snapshot).unwrap();
     let grammar = std::sync::Arc::new(grammar);
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");

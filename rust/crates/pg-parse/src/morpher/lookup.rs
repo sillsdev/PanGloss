@@ -4,6 +4,17 @@ use std::sync::Mutex;
 
 use super::*;
 
+/// How lexical lookup and synthesis handle functionally equivalent single-allomorph roots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EquivRootMode {
+    /// Collapse non-canonical equivalent roots during lookup and expand accepted readings post-synthesis.
+    Merge,
+    /// Visit non-canonical equivalent roots for a recorder while suspending their extra work so steps match `Merge`.
+    ObserveSuspended,
+    /// Visit every root normally (tree trace, stats, filter, overlay, or alternative-yield census).
+    Off,
+}
+
 impl Morpher {
     pub(super) fn search_roots(
         &self,
@@ -69,6 +80,30 @@ impl Morpher {
         roots
     }
 
+    // Ordinary observers and partials keep merging so work steps match ordinary parses, mirroring `gate_heads`/`gate_roots`.
+    pub(super) fn equiv_root_mode(
+        &self,
+        tree_tracing: bool,
+        recorder: Option<&dyn pg_rules::observations::Recorder>,
+        lex_entry_filter: Option<&dyn Fn(LexEntryId) -> bool>,
+        stats: Option<&pg_rules::stats::StatsCollector>,
+    ) -> EquivRootMode {
+        if tree_tracing
+            || lex_entry_filter.is_some()
+            || stats.is_some()
+            || self.overlay.is_some()
+            || alt_yield::enabled()
+        {
+            EquivRootMode::Off
+        } else if recorder
+            .is_some_and(|r| r.wants_every_split() || r.wants_required_mpr_observations())
+        {
+            EquivRootMode::ObserveSuspended
+        } else {
+            EquivRootMode::Merge
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn lexical_lookup_filtered(
         &self,
@@ -102,6 +137,7 @@ impl Morpher {
                 pg_rules::partials::RejectingObject::Stratum(aw.stratum),
             );
         }
+        let equiv_mode = self.equiv_root_mode(lookup.is_some(), recorder, lex_entry_filter, stats);
         let mut out = Vec::new();
         // C# `SearchRootAllomorphs(..).Distinct()`: a matched allomorph is proposed once.
         let mut seen: Vec<(LexEntryId, pg_grammar_model::model::AllomorphId)> = Vec::new();
@@ -121,6 +157,19 @@ impl Morpher {
             let ResolvedRoot::Grammar(matched_allo, le) = root else {
                 continue;
             };
+            let is_equiv_member = self
+                .cache
+                .facts()
+                .equiv_root_canonical(*matched_allo)
+                .is_some();
+            if equiv_mode == EquivRootMode::Merge && is_equiv_member {
+                continue;
+            }
+            // Charge nothing to the primary budget when observing a non-canonical equivalent root.
+            let _free = (equiv_mode == EquivRootMode::ObserveSuspended && is_equiv_member)
+                .then(pg_fst::work::active_budget)
+                .flatten()
+                .map(|budget| budget.suspend_counted());
             let le = *le;
             if lex_entry_filter.is_some_and(|f| !f(le)) {
                 continue;

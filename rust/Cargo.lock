@@ -1234,6 +1234,7 @@ dependencies = [
  "pg-keyboard",
  "pg-lexicon",
  "pg-load",
+ "pg-morphlm",
  "pg-pack",
  "pg-parse",
  "pg-rules",

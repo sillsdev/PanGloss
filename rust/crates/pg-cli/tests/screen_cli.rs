@@ -321,11 +321,16 @@ fn long_list(lines: usize) -> String {
 
 /// The stopped summary's invariants: both files exist, the count of rows written equals `wordforms.done`, and no unscreened word is a row.
 #[cfg(target_os = "linux")]
-fn assert_stopped_shape(dir: &Path, reason: &str, input_rows: usize) -> Value {
+fn assert_stopped_shape(
+    dir: &Path,
+    reason: &str,
+    input_rows: usize,
+    written_rows: &[Value],
+) -> Value {
     assert!(dir.join("rows.jsonl").exists(), "rows file missing");
     let summary = summary(dir);
     assert_eq!(summary["stopReason"], reason, "{summary}");
-    let written = rows(dir).len() as u64;
+    let written = written_rows.len() as u64;
     assert_eq!(summary["wordforms"]["done"], written, "{summary}");
     assert_eq!(summary["wordforms"]["rows"], input_rows);
     let counts = &summary["counts"];
@@ -351,106 +356,152 @@ fn thread_count(pid: u32) -> usize {
         .unwrap_or(0)
 }
 
+/// True when `sig_num` is set in the signal mask `/proc/<pid>/status` reports under `field`.
+#[cfg(target_os = "linux")]
+fn has_signal(pid: u32, field: &str, sig_num: u32) -> bool {
+    let mask = proc_status_field(pid, field).expect("a signal mask in /proc status");
+    u64::from_str_radix(&mask, 16).unwrap() & (1 << (sig_num - 1)) != 0
+}
+
 /// True when SIGTERM is set in the signal mask `/proc/<pid>/status` reports under `field`.
 #[cfg(target_os = "linux")]
 fn has_sigterm(pid: u32, field: &str) -> bool {
-    let mask = proc_status_field(pid, field).expect("a signal mask in /proc status");
-    u64::from_str_radix(&mask, 16).unwrap() & (1 << (15 - 1)) != 0
+    has_signal(pid, field, 15)
+}
+
+/// Sends `signal` and waits until the process took it off its pending set, so the handler has run.
+#[cfg(target_os = "linux")]
+fn send_signal_and_wait_until_taken(pid: u32, signal: &str, sig_num: u32) {
+    let sent = Command::new("kill")
+        .args([signal, &pid.to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    let started = std::time::Instant::now();
+    while has_signal(pid, "SigPnd", sig_num) || has_signal(pid, "ShdPnd", sig_num) {
+        assert!(started.elapsed().as_secs() < 120, "{signal} stayed pending");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 /// Sends SIGTERM and waits until the process took it off its pending set, so a later one cannot coalesce with it.
 #[cfg(target_os = "linux")]
 fn send_sigterm_and_wait_until_taken(pid: u32) {
-    let sent = Command::new("kill")
-        .args(["-TERM", &pid.to_string()])
-        .status()
-        .unwrap();
-    assert!(sent.success());
-    let started = std::time::Instant::now();
-    while has_sigterm(pid, "SigPnd") || has_sigterm(pid, "ShdPnd") {
-        assert!(started.elapsed().as_secs() < 120, "SIGTERM stayed pending");
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    send_signal_and_wait_until_taken(pid, "-TERM", 15);
 }
 
 #[cfg(target_os = "linux")]
-fn sigterm_mid_run(threads: &str, signal: &str) {
+fn sigterm_mid_run(threads: &str, signal: &str, sig_num: u32) {
     let dir = tempfile::tempdir().unwrap();
-    let lines = 6_000_000;
+    // Output exceeds the FIFO pipe buffer plus BufWriter, so an undrained reader blocks the child mid-run.
+    let lines = if threads == "1" { 200_000 } else { 1_000_000 };
     std::fs::write(dir.path().join("grammar.xml"), GRAMMAR).unwrap();
     std::fs::write(dir.path().join("words.tsv"), long_list(lines)).unwrap();
+    let fifo = dir.path().join("rows.jsonl");
+    assert!(Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap()
+        .success());
     let mut child = Command::new(BIN)
         .arg("screen")
         .arg(dir.path().join("grammar.xml"))
         .arg(dir.path().join("words.tsv"))
         .arg("--out")
-        .arg(dir.path().join("rows.jsonl"))
+        .arg(&fifo)
         .arg("--summary-out")
         .arg(dir.path().join("summary.json"))
         .args(["--threads", threads])
         .spawn()
         .expect("spawn pangloss screen");
+    // Open the FIFO immediately so the child proceeds past build, but hold draining until after signalling.
+    let (first_tx, first_rx) = std::sync::mpsc::channel();
+    let (drain_tx, drain_rx) = std::sync::mpsc::channel();
+    let fifo_reader = fifo.clone();
+    let reader = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut file = std::fs::File::open(&fifo_reader).expect("open rows FIFO");
+        let mut buf = Vec::new();
+        let mut first = [0u8; 1];
+        let n = file
+            .read(&mut first)
+            .expect("read first byte from rows FIFO");
+        if n > 0 {
+            buf.push(first[0]);
+        }
+        let _ = first_tx.send(n > 0);
+        let _ = drain_rx.recv();
+        if n > 0 {
+            file.read_to_end(&mut buf).expect("drain rows FIFO");
+        }
+        buf
+    });
     let started = std::time::Instant::now();
-    if threads == "1" {
-        // rows reach the file once the word loop is running
-        while std::fs::metadata(dir.path().join("rows.jsonl")).map_or(0, |m| m.len()) == 0 {
+    let wanted: usize = threads.parse::<usize>().unwrap() + 1;
+    let mut saw_first_byte = false;
+    loop {
+        if let Ok(has_byte) = first_rx.try_recv() {
             assert!(
-                started.elapsed().as_secs() < 120,
-                "the word loop never started"
+                has_byte,
+                "screen closed the rows FIFO before writing any row"
             );
-            assert!(
-                child.try_wait().unwrap().is_none(),
-                "screen ended before the signal"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            saw_first_byte = true;
+            break;
         }
-    } else {
-        // the workers exist only while the words are answered: the main thread and every worker
-        let wanted: usize = threads.parse::<usize>().unwrap() + 1;
-        while thread_count(child.id()) < wanted {
-            assert!(
-                started.elapsed().as_secs() < 120,
-                "the workers never started"
-            );
-            assert!(
-                child.try_wait().unwrap().is_none(),
-                "screen ended before the signal"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        if threads != "1" && thread_count(child.id()) >= wanted {
+            break;
         }
+        if let Some(status) = child.try_wait().unwrap() {
+            panic!("screen ended before the signal: {status}");
+        }
+        if started.elapsed().as_secs() >= 120 {
+            let _ = child.kill();
+            panic!("screen never reached the word loop");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    let sent = Command::new("kill")
-        .args([signal, &child.id().to_string()])
-        .status()
-        .unwrap();
-    assert!(sent.success());
+    send_signal_and_wait_until_taken(child.id(), signal, sig_num);
+    // Drain only after the handler took the signal, so any blocked write observes the stop flag on the next row.
+    let _ = drain_tx.send(());
     let signalled = std::time::Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
         }
-        assert!(
-            signalled.elapsed().as_secs() < 20,
-            "the process did not exit promptly"
-        );
+        if signalled.elapsed().as_secs() >= 20 {
+            let _ = child.kill();
+            panic!("the process did not exit promptly");
+        }
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
+    let raw_rows = reader.join().expect("rows FIFO reader thread");
+    let written_rows: Vec<Value> = String::from_utf8(raw_rows)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
     assert_eq!(status.code(), Some(0));
-    let summary = assert_stopped_shape(dir.path(), "cancelled", lines);
+    let summary = assert_stopped_shape(dir.path(), "cancelled", lines, &written_rows);
     assert_eq!(summary["build"]["status"], "built");
     assert!(summary["wordforms"]["done"].as_u64().unwrap() < lines as u64);
+    if saw_first_byte {
+        assert!(
+            !written_rows.is_empty(),
+            "expected rows written before stop"
+        );
+    }
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn sigterm_mid_run_stops_cleanly_with_a_summary_and_rows() {
-    sigterm_mid_run("1", "-TERM");
+    sigterm_mid_run("1", "-TERM", 15);
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn sigint_mid_run_on_several_threads_stops_cleanly_too() {
-    sigterm_mid_run("4", "-INT");
+    sigterm_mid_run("4", "-INT", 2);
 }
 
 #[test]

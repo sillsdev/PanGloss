@@ -385,6 +385,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/IntakeAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "intake",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/SuggestAnswer"
             }
           ],
@@ -4710,6 +4727,208 @@
       ],
       "type": "object"
     },
+    "IntakeAnswer": {
+      "description": "The answer to `intake`.",
+      "properties": {
+        "casePolicy": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CasePolicy"
+            }
+          ],
+          "description": "Effective case policy evaluated for this request."
+        },
+        "inputsStamp": {
+          "description": "Content stamp of every session input (`ready.inputsStamp`) used by this reply.",
+          "type": "string"
+        },
+        "locale": {
+          "description": "Effective casing locale tag when set; omitted when standard Unicode casing applies.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "results": {
+          "description": "One result per input word, in input order.",
+          "items": {
+            "$ref": "#/definitions/IntakeResult"
+          },
+          "type": "array"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the answer is partial when cancelled before finishing; omitted when complete."
+        },
+        "titleCaseOnly": {
+          "description": "True when the active text policy restricted lowercasing to title-cased tokens.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "inputsStamp",
+        "casePolicy",
+        "titleCaseOnly",
+        "results"
+      ],
+      "type": "object"
+    },
+    "IntakeCaseVerdict": {
+      "description": "Case rule outcome describing how `foldedKey` relates to `written`.",
+      "oneOf": [
+        {
+          "const": "written",
+          "description": "Kept as written (already lowercase/caseless, or not title-cased under `title-case`).",
+          "type": "string"
+        },
+        {
+          "const": "lowercase",
+          "description": "Folded to lowercase under the effective locale (`written-then-lower` / `preserve` / `case-insensitive`).",
+          "type": "string"
+        },
+        {
+          "const": "titleCase",
+          "description": "Folded from title case to lowercase under the effective locale (`title-case` policy).",
+          "type": "string"
+        },
+        {
+          "const": "exact",
+          "description": "Case-exact policy (`exact`): no folding performed.",
+          "type": "string"
+        }
+      ]
+    },
+    "IntakeResult": {
+      "description": "Per-token result of the ADR 0024 text intake pipeline.",
+      "properties": {
+        "appliedEquivalences": {
+          "description": "Equivalence rule IDs applied while producing `written`; omitted when none applied.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "caseVerdict": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/IntakeCaseVerdict"
+            }
+          ],
+          "description": "Case rule verdict explaining how `foldedKey` relates to `written`."
+        },
+        "encodingDefects": {
+          "description": "Encoding defects found on the raw token before normalization; omitted when empty.",
+          "items": {
+            "$ref": "#/definitions/EncodingDefect"
+          },
+          "type": "array"
+        },
+        "end": {
+          "description": "Caller's `end` offset preserved verbatim when supplied.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "foldedKey": {
+          "description": "Folded lookup key under the effective `casePolicy` and locale.",
+          "type": "string"
+        },
+        "form": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CaseForm"
+            }
+          ],
+          "description": "Case form tag matching `check` (`written` or `lowercase`) when lowercasing ran, else `written`."
+        },
+        "nonWordRuleId": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/NonWordRuleId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Non-word rule ID matched on the prepared token; omitted when none matched."
+        },
+        "start": {
+          "description": "Caller's `start` offset preserved verbatim when supplied.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "written": {
+          "description": "Written form after canonical normalization (NFC when enabled) and active equivalences.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "written",
+        "foldedKey",
+        "caseVerdict",
+        "form"
+      ],
+      "type": "object"
+    },
+    "IntakeTokenInput": {
+      "additionalProperties": false,
+      "description": "One word with optional caller-supplied offsets preserved verbatim in the response.",
+      "properties": {
+        "end": {
+          "default": null,
+          "description": "Optional caller-supplied end offset, echoed back verbatim.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "start": {
+          "default": null,
+          "description": "Optional caller-supplied start offset, echoed back verbatim.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "word": {
+          "description": "Raw token as sent by the caller; must not be empty.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "word"
+      ],
+      "type": "object"
+    },
+    "IntakeWord": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/definitions/IntakeTokenInput"
+        }
+      ],
+      "description": "One token sent to `intake`: a bare word string or a word carrying optional caller offsets."
+    },
     "InventoryAnswer": {
       "description": "The answer to `inventory`.",
       "properties": {
@@ -5750,6 +5969,25 @@
         "id",
         "form",
         "officialEntryIds"
+      ],
+      "type": "object"
+    },
+    "LikelyProperNoun": {
+      "description": "Proper-noun entity hint for a proposed stem (ADR 0038).",
+      "properties": {
+        "confidence": {
+          "description": "Confidence score in `[0.0, 1.0]`.",
+          "format": "double",
+          "type": "number"
+        },
+        "entityType": {
+          "description": "Predicted entity type (for example `\"person\"`, `\"place\"`, `\"organization\"`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "entityType",
+        "confidence"
       ],
       "type": "object"
     },
@@ -9820,6 +10058,97 @@
             "op",
             "words",
             "candidatePolicy",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A read-only `intake` request over a batch of tokens.",
+          "properties": {
+            "casePolicy": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/CasePolicy"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Optional case policy override; defaults to the effective text policy or session default."
+            },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "intake",
+              "type": "string"
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "words": {
+              "description": "Non-empty tokens (bare strings or `{word, start?, end?}` objects), at most 65,536.",
+              "items": {
+                "$ref": "#/definitions/IntakeWord"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "words",
             "id"
           ],
           "type": "object"
@@ -14237,6 +14566,17 @@
           ],
           "description": "Opt-in per-class distinguishing \"looks like\" derivations, present only on targeted choices when `detail: true` was requested."
         },
+        "likelyProperNoun": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LikelyProperNoun"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional proper-noun entity hint (ADR 0038); omitted when absent so existing JSON stays identical."
+        },
         "parse": {
           "allOf": [
             {
@@ -14248,6 +14588,16 @@
         "stem": {
           "description": "The stem, in NFC.",
           "type": "string"
+        },
+        "suggestedGlosses": {
+          "description": "Optional model-suggested glosses (ADR 0038); omitted when absent so existing JSON stays identical.",
+          "items": {
+            "$ref": "#/definitions/SuggestedGloss"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -14942,7 +15292,7 @@
           ]
         },
         "limits": {
-          "description": "What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped` (the 512-variant cap, or the 64-item Tier-0 tail cap once `1 <= found < maxSuggestions` while later tiers still run), `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap), `cost_generation_stopped` (edit-2 generation ran out of the time left once edit-1 was verified, was cancelled, or made `maxCandidates` unique edit candidates), and `root_ngram_capped` (the bounded root n-gram fallback hit a posting, top-root, affix-margin, Pass C, generation, or candidate cap); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (an edit-1 or edit-2 ball overran its share of the time) or `ball_undecided`.",
+          "description": "What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped` (the 512-variant cap, or the 64-item Tier-0 tail cap once `1 <= found < maxSuggestions` while later tiers still run), `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap), `cost_generation_stopped` (edit-2 generation ran out of the time left once edit-1 was verified, was cancelled, or made `maxCandidates` unique edit candidates), and `root_ngram_capped` (the bounded root n-gram fallback hit a posting, top-root, affix-margin, Pass C, generation, or candidate cap); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap, alongside a per-phase `ball_capped_<phase>_<reason>` code when known, or `ball_capped_strings`), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (an edit-1 or edit-2 ball overran its share of the time, alongside a per-phase `ball_stopped_<phase>` code when known) or `ball_undecided`.",
           "items": {
             "type": "string"
           },
@@ -15132,6 +15482,32 @@
       "required": [
         "language",
         "sha"
+      ],
+      "type": "object"
+    },
+    "SuggestedGloss": {
+      "description": "A model-suggested gloss for a proposed stem (ADR 0038).",
+      "properties": {
+        "confidence": {
+          "description": "Confidence score in `[0.0, 1.0]`.",
+          "format": "double",
+          "type": "number"
+        },
+        "gloss": {
+          "description": "Proposed gloss text in the grammar's analysis language.",
+          "type": "string"
+        },
+        "semanticDomain": {
+          "description": "Optional FieldWorks semantic domain identifier (for example `\"6.5.2\"` or domain GUID).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "gloss",
+        "confidence"
       ],
       "type": "object"
     },

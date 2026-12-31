@@ -221,6 +221,90 @@ pub(crate) fn load_grammar_for_serve_with_wfi_glosses(
     })
 }
 
+enum ServeLoadOutcome {
+    Loaded(Box<ServeLoad>),
+    DictionaryClash(ErrorBody),
+    LoadError(String),
+}
+
+/// Loads a grammar for `serve`, refusing a dictionary language clash after reading a snapshot's writing systems and before compiling.
+fn load_grammar_for_serve_checked(
+    path: &str,
+    include_wfi_glosses: bool,
+    dictionary_packs: Option<&[pg_service::DictionaryPack]>,
+) -> ServeLoadOutcome {
+    let kind = pg_load::SourceKind::sniff(std::path::Path::new(path));
+    if let Some(dicts) = dictionary_packs.filter(|d| !d.is_empty()) {
+        if kind != pg_load::SourceKind::HcXml {
+            let import_started = Instant::now();
+            let mut read = match pg_load::read_snapshot_with_extras(
+                std::path::Path::new(path),
+                pg_load::ImportDetail::Lean,
+            ) {
+                Ok(read) => read,
+                Err(e) => return ServeLoadOutcome::LoadError(e.to_string()),
+            };
+            record_ms(&IMPORT_MS, import_started.elapsed());
+            if let Err(refused) = pg_service::check_dictionary_clash(
+                dicts,
+                &read.snapshot.project.vernacular_writing_systems,
+            ) {
+                return ServeLoadOutcome::DictionaryClash(refused);
+            }
+            if include_wfi_glosses
+                && read.snapshot.wfi_glosses.is_empty()
+                && !read.wfi_glosses.is_empty()
+            {
+                read.snapshot.wfi_glosses = read.wfi_glosses;
+            }
+            let compile_started = Instant::now();
+            let options = pg_load::LoadOptions {
+                detail: pg_grammar::compile::CompileDetail::GrammarOnly,
+                import: pg_load::ImportDetail::Lean,
+                include_wfi_glosses,
+                ..Default::default()
+            };
+            let loaded = match pg_load::compile_snapshot(&read.snapshot, read.warnings, &options) {
+                Ok(loaded) => loaded,
+                Err(pg_load::LoadRefusal::Compile { error, .. }) => {
+                    return ServeLoadOutcome::LoadError(
+                        crate::map_compile_refusal(path, error, Some(&read.snapshot))
+                            .into_command_error(),
+                    );
+                }
+                Err(other) => return ServeLoadOutcome::LoadError(other.to_string()),
+            };
+            record_ms(&COMPILE_MS, compile_started.elapsed());
+            crate::diagnostics_out::record_load(&loaded.diagnostics);
+            crate::grammar_health::echo_substrate_report(&loaded.substrate);
+            let source_kind = if kind == pg_load::SourceKind::SnapshotJson {
+                "snapshot"
+            } else {
+                "fwdata"
+            };
+            let metadata =
+                pg_service::rich_trace::metadata_from_snapshot(read.snapshot, source_kind);
+            let marks = crate::serve::spelling_marks::document_of_project(
+                &read.wordform_spellings,
+                metadata
+                    .vernacular_writing_systems
+                    .first()
+                    .map(String::as_str),
+            );
+            return ServeLoadOutcome::Loaded(Box::new(ServeLoad {
+                grammar: loaded.grammar,
+                warnings: loaded.diagnostics,
+                metadata,
+                marks,
+            }));
+        }
+    }
+    match load_grammar_for_serve_with_wfi_glosses(path, include_wfi_glosses) {
+        Ok(loaded) => ServeLoadOutcome::Loaded(Box::new(loaded)),
+        Err(e) => ServeLoadOutcome::LoadError(e),
+    }
+}
+
 /// Writes one protocol line and flushes; an `Err` means the host closed stdout.
 fn emit<T: serde::Serialize>(value: &T) -> std::io::Result<()> {
     let stdout = std::io::stdout();
@@ -297,6 +381,13 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             return fatal(&error.code, &error.message);
         }
     };
+    let dictionary_packs = match load_dictionaries(&parsed.dictionaries) {
+        Ok(packs) => packs,
+        Err(refused) => {
+            eprintln!("pangloss serve: {}", refused.message);
+            return fatal_refusal(&refused);
+        }
+    };
     let mut specs: Vec<(Option<String>, String)> = Vec::new();
     if let Some(project) = parsed.project {
         specs.push((None, project));
@@ -318,6 +409,14 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
     let mut project_marks: Vec<pg_service::MarksDocument> = Vec::new();
     let mut project_paths: Vec<(usize, std::path::PathBuf)> = Vec::new();
     for (language_override, path) in specs {
+        if let (false, Some(lang)) = (dictionary_packs.is_empty(), language_override.as_deref()) {
+            if let Err(refused) =
+                pg_service::check_dictionary_clash(&dictionary_packs, &[lang.to_string()])
+            {
+                eprintln!("pangloss serve: {}", refused.message);
+                return fatal_refusal(&refused);
+            }
+        }
         let load_started = Instant::now();
         IMPORT_MS.store(0, Ordering::Relaxed);
         COMPILE_MS.store(0, Ordering::Relaxed);
@@ -344,6 +443,15 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
                     continue;
                 }
             };
+            if !dictionary_packs.is_empty() && language_override.is_none() {
+                if let Err(refused) = pg_service::check_dictionary_clash(
+                    &dictionary_packs,
+                    &bundle.trace_metadata.vernacular_writing_systems,
+                ) {
+                    eprintln!("pangloss serve: {}", refused.message);
+                    return fatal_refusal(&refused);
+                }
+            }
             let grammar_id = pg_service::GrammarIdParts::new(&bundle.source, &engine).id();
             if let Err(msg) = pg_service::check_grammar_loadable(&bundle.grammar, &grammar_id) {
                 eprintln!("pangloss serve: {msg}");
@@ -383,9 +491,19 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             warnings,
             metadata,
             marks: derived_marks,
-        } = match load_grammar_for_serve_with_wfi_glosses(&path, parsed.include_wfi_glosses) {
-            Ok(loaded) => loaded,
-            Err(e) => {
+        } = match load_grammar_for_serve_checked(
+            &path,
+            parsed.include_wfi_glosses,
+            language_override
+                .is_none()
+                .then_some(dictionary_packs.as_slice()),
+        ) {
+            ServeLoadOutcome::Loaded(loaded) => *loaded,
+            ServeLoadOutcome::DictionaryClash(refused) => {
+                eprintln!("pangloss serve: {}", refused.message);
+                return fatal_refusal(&refused);
+            }
+            ServeLoadOutcome::LoadError(e) => {
                 let error = crate::cli_error::CliError::from_text(&e);
                 eprintln!("{}", error.stderr_text("serve"));
                 failed_grammars.push(pg_service::FailedGrammarEntry {
@@ -502,7 +620,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             }
         };
     }
-    let session = match hold_dictionaries(session, &parsed.dictionaries) {
+    let session = match session.with_dictionaries(dictionary_packs) {
         Ok(session) => session,
         Err(refused) => {
             eprintln!("pangloss serve: {}", refused.message);
@@ -612,15 +730,35 @@ fn hold_spelling_marks(
     pg_service::SpellingMarks::bind(session, documents)
 }
 
-/// Loads each `--dictionary` pack and gives them to `session`; a pack that does not load, or a second source for a language, is a refusal that names it.
-fn hold_dictionaries(
-    session: Session,
+/// Validates `--dictionary` tags, rejects case-insensitive duplicates, and loads every pack before any grammar is opened.
+fn load_dictionaries(
     dictionaries: &[(String, String)],
-) -> Result<Session, ErrorBody> {
+) -> Result<Vec<pg_service::DictionaryPack>, ErrorBody> {
     if dictionaries.is_empty() {
-        return Ok(session);
+        return Ok(Vec::new());
     }
-    let packs = dictionaries
+    for (i, (language, _)) in dictionaries.iter().enumerate() {
+        if language.trim().is_empty() || language.chars().any(char::is_whitespace) {
+            return Err(ErrorBody::new(
+                ErrorCode::BadRequest,
+                format!("--dictionary language tag must not be empty or contain whitespace (got {language:?})"),
+            )
+            .with_field("language", language.as_str()));
+        }
+        if dictionaries[..i]
+            .iter()
+            .any(|(prev, _)| prev.eq_ignore_ascii_case(language))
+        {
+            return Err(ErrorBody::new(
+                ErrorCode::BadRequest,
+                format!(
+                    "language {language:?} already has a spelling source (another dictionary); a language has one source, a grammar or a dictionary, never both"
+                ),
+            )
+            .with_field("language", language.as_str()));
+        }
+    }
+    dictionaries
         .iter()
         .map(|(language, prefix)| {
             crate::analyze_text_cmd::load_dictionary(language, prefix).map_err(|message| {
@@ -628,8 +766,7 @@ fn hold_dictionaries(
                     .with_field("language", language.as_str())
             })
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    session.with_dictionaries(packs)
+        .collect()
 }
 
 fn hold_text_policy(session: Session, path: Option<&str>) -> Result<Session, ErrorBody> {

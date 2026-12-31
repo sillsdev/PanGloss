@@ -121,3 +121,88 @@ fn ana_narrow_general_keeps_boundary_leftover_beside_a_star() {
         ms.nodes.iter().map(|n| n.kind).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn around_shares_a_star_even_with_star_sets_off() {
+    let segs = [
+        Segment::new(vec![1]),
+        Segment::optional(vec![2]).with_iterative(true),
+        Segment::optional(vec![2]),
+    ];
+    assert_eq!(
+        StarSets::OFF.around(&segs, 1, 2),
+        Ends { left: 2, right: 1 }
+    );
+    assert_eq!(
+        StarSets::OFF.around(&segs, 2, 3),
+        Ends { left: 2, right: 3 }
+    );
+}
+
+#[test]
+fn ana_feature_reads_restored_star_as_target_and_environment_with_star_sets_off() {
+    use crate::rewrite::analysis_narrowing::{ana_feature, ana_feature_target_lanes};
+    use crate::rewrite::env::compile_env_analysis;
+    use pg_grammar_model::model::TableId;
+
+    let xml = r#"<HermitCrabInput><Language><Name>T</Name>
+<PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+<CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions>
+<SegmentDefinition id="cU"><Representations><Representation>U</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cK"><Representations><Representation>K</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cj"><Representations><Representation>j</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cb"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+</SegmentDefinitions></CharacterDefinitionTable>
+<NaturalClasses></NaturalClasses>
+<PhonologicalRuleDefinitions>
+<PhonologicalRule id="p0" multipleApplicationOrder="leftToRightIterative"><Name>p0</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="cK"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence><Segment segment="cj"/></PhoneticSequence></PhoneticOutput>
+<Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="cj"/></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment>
+</PhonologicalSubrule></PhonologicalSubrules>
+</PhonologicalRule>
+</PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" phonologicalRules="p0"><Name>S</Name>
+<MorphologicalRuleDefinitions></MorphologicalRuleDefinitions><AffixTemplates></AffixTemplates><LexicalEntries></LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>"#;
+    let g = pg_grammar::load(xml).unwrap();
+    let table = &g.char_tables[0];
+    let PhonRuleDef::Rewrite(rule) = &g.prules[0] else {
+        panic!("expected rewrite rule");
+    };
+    let sr = &rule.subrules[0];
+    let (target, names) = compile_lane_fst_grouped(
+        &ana_feature_target_lanes(&g, table, rule, sr),
+        reverse(dir_of(rule)),
+        false,
+    );
+    let left = compile_env_analysis(&g, TableId(0), sr.left_env.as_ref());
+    let right = compile_env_analysis(&g, TableId(0), sr.right_env.as_ref());
+    let k_id = table.lookup_nfd("K").unwrap().0;
+    let b_id = table.lookup_nfd("b").unwrap().0;
+
+    let shape = crate::shape_feat::segment_with_features(&g, table, "U").unwrap();
+    let mut ms = MutShape::for_rewrite(&g, table, &shape);
+    let j_shape = crate::shape_feat::segment_with_features(&g, table, "j").unwrap();
+    let mut star = MutShape::for_rewrite(&g, table, &j_shape).nodes[1].clone();
+    star.optional = true;
+    star.iterative = true;
+    star.add_strrep(&g, table, b_id);
+    ms.nodes.insert(2, star);
+
+    let applied = ana_feature(
+        &g,
+        table,
+        rule,
+        sr,
+        &mut ms,
+        &target,
+        &names,
+        &left,
+        &right,
+        StarSets::OFF,
+    );
+    assert!(applied, "expected rule to un-apply onto the restored star");
+    assert!(ms.nodes[2].contains_strrep(k_id));
+}

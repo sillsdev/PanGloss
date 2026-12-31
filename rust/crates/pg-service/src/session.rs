@@ -25,6 +25,33 @@ pub use crate::session_slot::{
     check_grammar_loadable, compute_bound_languages, FailedGrammarEntry, GrammarEntry, GrammarInput,
 };
 
+fn spelling_source_clash(language: &str, holder: &str) -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::BadRequest,
+        format!(
+            "language {language:?} already has a spelling source ({holder}); a language has one source, a grammar or a dictionary, never both"
+        ),
+    )
+    .with_field("language", language)
+}
+
+/// Refuses when a dictionary pack claims a language already bound by the grammar (ASCII case-insensitive).
+pub fn check_dictionary_clash(
+    dictionaries: &[DictionaryPack],
+    bound_languages: &[String],
+) -> Result<(), ErrorBody> {
+    for pack in dictionaries {
+        let language = pack.identity().language.as_str();
+        if bound_languages
+            .iter()
+            .any(|bound| bound.eq_ignore_ascii_case(language))
+        {
+            return Err(spelling_source_clash(language, "the grammar"));
+        }
+    }
+    Ok(())
+}
+
 /// The engine that answers: its release and the build it came from.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -452,13 +479,7 @@ impl Session {
                 None
             };
             if let Some(holder) = clash {
-                return Err(ErrorBody::new(
-                    ErrorCode::BadRequest,
-                    format!(
-                        "language {language:?} already has a spelling source ({holder}); a language has one source, a grammar or a dictionary, never both"
-                    ),
-                )
-                .with_field("language", language));
+                return Err(spelling_source_clash(&language, holder));
             }
             self.dictionaries.push(pack);
         }

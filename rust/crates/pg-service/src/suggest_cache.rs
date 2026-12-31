@@ -34,6 +34,8 @@ pub struct SuggestKey {
     pub training: u64,
     /// The identity of the weights that ranked the answer (`suggest_weights::Weights::identity`).
     pub weights: String,
+    /// Hash of active slot `MLM1` model(s) and `lm_units_per_nat`; `0` when absent or inactive.
+    pub morphlm: u64,
     pub marks: Vec<String>,
     /// The `tr` or `az` casing the text policy chose, which a `textPolicy` edit can change.
     pub casing: Option<String>,
@@ -140,6 +142,7 @@ mod tests {
             max_candidates: None,
             training: 0,
             weights: String::new(),
+            morphlm: 0,
             marks: Vec::new(),
         }
     }

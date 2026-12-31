@@ -10,6 +10,7 @@ pub mod effects;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod export_fwmd;
 pub mod generate;
+pub mod intake;
 pub mod inventory;
 #[cfg(feature = "keyboard")]
 pub mod keyboard;
@@ -31,6 +32,8 @@ pub mod stems_detail;
 mod stems_display;
 pub mod stems_group;
 pub mod suggest;
+#[allow(dead_code)]
+pub(crate) mod suggest_budget;
 pub mod suggest_dictionary;
 mod suggest_screen;
 mod suggest_types;
