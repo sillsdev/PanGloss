@@ -230,6 +230,14 @@ fn catalog_entry(code: &ImportWarningCode) -> Option<ImportCodeEntry> {
             &[],
             Some(PARSER_HELP),
         ),
+        FwdataMissingWritingSystemLdml => entry(
+            DiagnosticLevel::Warning,
+            "Writing system LDML missing",
+            "No LDML file was found for the project's default vernacular writing system, so default word characters are used.",
+            "In Tools > Configure > Set up Vernacular Writing Systems..., ensure the project's WritingSystemStore contains an LDML file for the default vernacular writing system, or import a .fwbackup that includes it.",
+            &[],
+            Some(PARSER_HELP),
+        ),
         SnapshotDanglingReference => entry(
             DiagnosticLevel::Warning,
             "Missing snapshot reference",

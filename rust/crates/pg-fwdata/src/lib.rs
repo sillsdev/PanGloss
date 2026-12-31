@@ -1,7 +1,7 @@
 //! `pg-fwdata` imports FieldWorks `.fwdata` project files and `.fwbackup` archives into
 //! `pg_snapshot::Snapshot` values. Vernacular exemplar characters come from
 //! `WritingSystemStore/*.ldml`: a backup's own embedded copy, or -- for a plain `.fwdata` --
-//! a sibling `WritingSystemStore/` directory next to it on disk, if one exists.
+//! a sibling `WritingSystemStore/` directory next to it on disk; a missing default vernacular LDML warns.
 //!
 //! # Two layers, one crate
 //!
@@ -128,7 +128,7 @@ pub struct StoredAnalysisMorph {
 /// Import a `.fwdata` project file or `.fwbackup` archive into a `Snapshot` plus an `ImportReport`
 /// of anything tolerated along the way. Vernacular exemplar characters come from
 /// `WritingSystemStore/*.ldml` -- a backup's embedded copy, or a plain `.fwdata`'s sibling
-/// directory on disk, if either is present; absent either way, `exemplar_characters` stays empty.
+/// directory on disk; when the default vernacular LDML is absent, `exemplar_characters` stays empty and a warning is emitted.
 /// For a direct `.fwdata` import, the input file stem becomes `project.name`; for a `.fwbackup`
 /// import, the embedded top-level `.fwdata` entry stem becomes `project.name`.
 pub fn import_file(path: &Path) -> Result<(Snapshot, ImportReport), ImportError> {
@@ -178,11 +178,13 @@ fn import_file_with(
     );
     warnings.extend(spelling_warnings);
     let (ldml, ldml_warning) = read_sibling_writing_system_store(path);
+    let store_label = writing_system_store_label(path);
     fwbackup::apply_writing_system_store(
         &mut snapshot,
         &ldml,
         ldml_warning,
         &filename_stem,
+        &store_label,
         &mut warnings,
     );
     Ok((
@@ -224,11 +226,13 @@ pub fn import_file_measured(
     );
     warnings.extend(spelling_warnings);
     let (ldml, ldml_warning) = read_sibling_writing_system_store(path);
+    let store_label = writing_system_store_label(path);
     fwbackup::apply_writing_system_store(
         &mut snapshot,
         &ldml,
         ldml_warning,
         &filename_stem,
+        &store_label,
         &mut warnings,
     );
     if let Err(violation) = recorder.check_invariants() {
@@ -280,7 +284,7 @@ pub fn import_side_inputs(path: &Path) -> std::io::Result<Vec<(String, Vec<u8>)>
     Ok(files)
 }
 
-/// Reads every `WritingSystemStore/*.ldml` file next to `fwdata_path`; a missing directory is silent (matches `.fwbackup`'s tolerant absence of embedded LDML), but an existing, unreadable one -- a different fact from "never shipped" -- returns a warning rather than looking identical to it.
+/// Reads every `WritingSystemStore/*.ldml` file next to `fwdata_path`; an unreadable store returns an unreadable-store warning, while a missing default vernacular LDML is warned by `apply_writing_system_store`.
 fn read_sibling_writing_system_store(
     fwdata_path: &Path,
 ) -> (Vec<(String, String)>, Option<Warning>) {
@@ -330,10 +334,38 @@ fn read_sibling_writing_system_store(
     (pairs, warning)
 }
 
+fn writing_system_store_label(fwdata_path: &Path) -> String {
+    fwdata_path
+        .parent()
+        .map(|p| p.join("WritingSystemStore"))
+        .unwrap_or_else(|| std::path::PathBuf::from("WritingSystemStore"))
+        .display()
+        .to_string()
+}
+
 fn writing_system_store_warning(project_name: &str) -> Warning {
     Warning::new(
         extract::codes::WRITING_SYSTEM_STORE_UNREADABLE,
         format!("Writing-system data for FieldWorks project '{project_name}' could not be read."),
+    )
+    .with_subject(
+        FwObjectRef::new(FwClass::Project)
+            .name(project_name)
+            .project_settings()
+            .field("WritingSystemStore"),
+    )
+}
+
+fn missing_writing_system_ldml_warning(
+    project_name: &str,
+    tag: &str,
+    store_label: &str,
+) -> Warning {
+    Warning::new(
+        extract::codes::MISSING_WRITING_SYSTEM_LDML,
+        format!(
+            "No LDML file found for default vernacular writing system '{tag}' in '{store_label}'; using default word characters."
+        ),
     )
     .with_subject(
         FwObjectRef::new(FwClass::Project)

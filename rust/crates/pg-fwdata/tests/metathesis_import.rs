@@ -26,14 +26,14 @@ fn switches(rules: &[PhonologicalRule]) -> (i32, i32) {
 #[test]
 fn switches_come_from_fields_three_and_one() {
     let (rules, warnings) = import("0 2 -1 1 -1");
-    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(warnings, ["fwdata.missing-writing-system-ldml"]);
     assert_eq!(switches(&rules), (1, 2));
 }
 
 #[test]
 fn middle_side_suffix_is_stripped_like_liblcm() {
     let (rules, warnings) = import("-1 2 1:L 0 -1");
-    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(warnings, ["fwdata.missing-writing-system-ldml"]);
     assert_eq!(switches(&rules), (0, 2));
 }
 
@@ -47,7 +47,13 @@ fn an_unset_switch_is_kept_so_the_compiler_can_skip_it_as_hcloader_does() {
 fn a_malformed_struc_change_skips_the_rule_with_a_warning() {
     let (rules, warnings) = import("0 2 -1");
     assert!(rules.is_empty());
-    assert_eq!(warnings, ["fwdata.missing-required-field"]);
+    assert_eq!(
+        warnings,
+        [
+            "fwdata.missing-required-field",
+            "fwdata.missing-writing-system-ldml"
+        ]
+    );
 }
 
 #[test]

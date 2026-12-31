@@ -154,6 +154,7 @@ import_warning_codes! {
     InvalidSourceDuplicateGuid => "invalid-source.duplicate-guid",
     InvalidSourceMissingGuid => "invalid-source.missing-guid",
     FwdataWritingSystemStoreUnreadable => "fwdata.writing-system-store-unreadable",
+    FwdataMissingWritingSystemLdml => "fwdata.missing-writing-system-ldml",
     FwdataConflictingSpellingMarks => "fwdata.conflicting-spelling-marks",
     SnapshotDanglingReference => "snapshot.dangling-reference",
     SnapshotFeatureStructureUnresolved => "snapshot.feature-structure-unresolved",

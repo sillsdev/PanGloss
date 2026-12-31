@@ -61,6 +61,12 @@ fn injecting_every_pruned_field_changes_neither_snapshot_nor_report() {
     let injected = injected_dir.join("p.fwdata");
     std::fs::write(&plain, variant(false)).unwrap();
     std::fs::write(&injected, variant(true)).unwrap();
+    // Same sibling LDML in both directories so the missing-LDML path warning does not differ.
+    for d in [&plain_dir, &injected_dir] {
+        let store = d.join("WritingSystemStore");
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::write(store.join("fx.ldml"), "<ldml/>").unwrap();
+    }
     let text = variant(true);
     for (class, field) in PRUNED_FIELDS {
         assert!(

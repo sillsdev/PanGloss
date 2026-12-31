@@ -147,12 +147,13 @@ fn read_backup_with_limits_inner(
     Ok((graph, stem, ldml))
 }
 
-/// [`apply_ldml`], then records on the snapshot whether every writing system file it needed was read whole, adding the unreadable-store warning when one was not. `read_warning` is what reading the files already reported.
+/// Applies LDML settings, records readability provenance, and warns if unreadable or missing the default vernacular LDML.
 pub(crate) fn apply_writing_system_store(
     snapshot: &mut Snapshot,
     ldml: &[(String, String)],
     read_warning: Option<Warning>,
     project_name: &str,
+    store_label: &str,
     warnings: &mut Vec<Warning>,
 ) {
     apply_ldml(snapshot, ldml);
@@ -162,10 +163,21 @@ pub(crate) fn apply_writing_system_store(
             || project.analysis_writing_systems.contains(tag);
         listed && !crate::writing_system::is_whole(text)
     });
-    let warning = read_warning
+    let unreadable_warning = read_warning
         .or_else(|| truncated.then(|| crate::writing_system_store_warning(project_name)));
-    snapshot.conversion_provenance.writing_systems_read = Some(warning.is_none());
-    warnings.extend(warning);
+    // Keep writing_systems_read gated only on readability so missing LDML preserves completeness semantics.
+    snapshot.conversion_provenance.writing_systems_read = Some(unreadable_warning.is_none());
+    if let Some(warning) = unreadable_warning {
+        warnings.push(warning);
+    } else if let Some(tag) = snapshot.project.vernacular_writing_systems.first() {
+        if !ldml.iter().any(|(t, _)| t == tag) {
+            warnings.push(crate::missing_writing_system_ldml_warning(
+                project_name,
+                tag,
+                store_label,
+            ));
+        }
+    }
 }
 
 /// Applies the LDML display settings and the default vernacular writing system's exemplar characters onto `snapshot`; a plain `.fwdata` calls it with its sibling `WritingSystemStore/` too.
@@ -225,7 +237,15 @@ pub(crate) fn import_fwbackup_with_observer(
         &snapshot.project.analysis_writing_systems,
     );
     warnings.extend(spelling_warnings);
-    apply_writing_system_store(&mut snapshot, &ldml, None, &stem, &mut warnings);
+    let store_label = format!("{}:WritingSystemStore", path.display());
+    apply_writing_system_store(
+        &mut snapshot,
+        &ldml,
+        None,
+        &stem,
+        &store_label,
+        &mut warnings,
+    );
     Ok((
         snapshot,
         ImportReport {
@@ -259,7 +279,15 @@ pub(crate) fn import_fwbackup_measured(
         &snapshot.project.analysis_writing_systems,
     );
     warnings.extend(spelling_warnings);
-    apply_writing_system_store(&mut snapshot, &ldml, None, &stem, &mut warnings);
+    let store_label = format!("{}:WritingSystemStore", path.display());
+    apply_writing_system_store(
+        &mut snapshot,
+        &ldml,
+        None,
+        &stem,
+        &store_label,
+        &mut warnings,
+    );
     if let Err(violation) = recorder.check_invariants() {
         panic!("import_fwbackup_measured: selection recorder invariant violated: {violation}");
     }

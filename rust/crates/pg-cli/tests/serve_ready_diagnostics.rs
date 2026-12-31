@@ -124,8 +124,10 @@ fn ready_of(snapshot: &Snapshot) -> (Value, String) {
         .unwrap();
     drop(child.stdin.take());
     let output = child.wait_with_output().unwrap();
-    let ready = serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line:?}"));
-    (ready, String::from_utf8_lossy(&output.stderr).into_owned())
+    let ready: Value = serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line:?}"));
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(ready["type"], "ready", "{ready}; stderr={stderr}");
+    (ready, stderr)
 }
 
 #[test]
@@ -562,5 +564,164 @@ fn ready_lists_writing_system_tags_alone_when_the_project_has_no_ldml() {
             "analysis": [{"tag": "en", "default": true}, {"tag": "fr"}]
         }),
         "{ready}"
+    );
+}
+
+fn ready_for_path(path: &std::path::Path) -> (Value, String) {
+    let mut child = Command::new(BIN)
+        .args(["serve", "--project"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("pangloss serve must start");
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    drop(child.stdin.take());
+    let output = child.wait_with_output().unwrap();
+    let ready: Value = serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line:?}"));
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(ready["type"], "ready", "{ready}; stderr={stderr}");
+    (ready, stderr)
+}
+
+fn count_code(ready: &Value, code: &str) -> usize {
+    ready["diagnostics"]
+        .as_array()
+        .expect("diagnostics array")
+        .iter()
+        .filter(|d| d["code"] == code)
+        .count()
+}
+
+fn fwdata_fixture_bytes() -> Vec<u8> {
+    std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../pg-parse/tests/data/vernacular-default-ws-only/project.fwdata"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn serve_warns_when_fwdata_or_fwbackup_lacks_default_vernacular_ldml() {
+    use std::io::Write;
+
+    let fwdata = fwdata_fixture_bytes();
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("Proj.fwdata");
+    std::fs::write(&project, &fwdata).unwrap();
+    let expected_store = dir.path().join("WritingSystemStore").display().to_string();
+
+    // Bare .fwdata warns on ready.
+    let (bare_ready, _) = ready_for_path(&project);
+    let found: Vec<&Value> = bare_ready["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "fwdata.missing-writing-system-ldml")
+        .collect();
+    assert_eq!(found.len(), 1, "{bare_ready}");
+    let msg = found[0]["description"].as_str().unwrap();
+    assert!(msg.contains("fx"), "{msg}");
+    assert!(msg.contains(&expected_store), "{msg}");
+    assert!(msg.contains("default word characters"), "{msg}");
+
+    // Partial store (only en.ldml) still warns.
+    let store = dir.path().join("WritingSystemStore");
+    std::fs::create_dir(&store).unwrap();
+    std::fs::write(store.join("en.ldml"), "<ldml/>").unwrap();
+    let (partial_ready, _) = ready_for_path(&project);
+    assert_eq!(
+        count_code(&partial_ready, "fwdata.missing-writing-system-ldml"),
+        1,
+        "{partial_ready}"
+    );
+
+    // Present default vernacular LDML clears the warning.
+    std::fs::write(
+        store.join("fx.ldml"),
+        "<ldml><characters><exemplarCharacters>[a-c]</exemplarCharacters></characters></ldml>",
+    )
+    .unwrap();
+    let (present_ready, _) = ready_for_path(&project);
+    assert_eq!(
+        count_code(&present_ready, "fwdata.missing-writing-system-ldml"),
+        0,
+        "{present_ready}"
+    );
+
+    // Unreadable store warns only unreadable, no double-warn.
+    let unreadable_dir = tempfile::tempdir().unwrap();
+    let unreadable_project = unreadable_dir.path().join("Proj.fwdata");
+    std::fs::write(&unreadable_project, &fwdata).unwrap();
+    std::fs::write(unreadable_dir.path().join("WritingSystemStore"), b"file").unwrap();
+    let (unreadable_ready, _) = ready_for_path(&unreadable_project);
+    assert_eq!(
+        count_code(&unreadable_ready, "fwdata.writing-system-store-unreadable"),
+        1,
+        "{unreadable_ready}"
+    );
+    assert_eq!(
+        count_code(&unreadable_ready, "fwdata.missing-writing-system-ldml"),
+        0,
+        "{unreadable_ready}"
+    );
+
+    // .fwbackup missing default vernacular LDML warns.
+    let backup = dir.path().join("Proj.fwbackup");
+    {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&backup).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        z.start_file("Proj.fwdata", opts).unwrap();
+        z.write_all(&fwdata).unwrap();
+        z.finish().unwrap();
+    }
+    let (backup_ready, _) = ready_for_path(&backup);
+    assert_eq!(
+        count_code(&backup_ready, "fwdata.missing-writing-system-ldml"),
+        1,
+        "{backup_ready}"
+    );
+}
+
+#[test]
+fn serve_does_not_emit_missing_ldml_for_snapshot_json_hc_xml_or_pgpack() {
+    let grammar = snapshot(vec![marker("bd-plus")]);
+    let (json_ready, _) = ready_of(&grammar);
+    assert_eq!(
+        count_code(&json_ready, "fwdata.missing-writing-system-ldml"),
+        0,
+        "{json_ready}"
+    );
+
+    let hc_xml = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../pg-service/tests/data/screen-guess-roots-grammar.xml");
+    let (xml_ready, _) = ready_for_path(&hc_xml);
+    assert_eq!(
+        count_code(&xml_ready, "fwdata.missing-writing-system-ldml"),
+        0,
+        "{xml_ready}"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let json_path = dir.path().join("grammar.json");
+    let pgpack_path = dir.path().join("grammar.pgpack");
+    std::fs::write(&json_path, grammar.to_json()).unwrap();
+    let packed = Command::new(BIN)
+        .args(["pack"])
+        .arg(&json_path)
+        .arg("--out")
+        .arg(&pgpack_path)
+        .output()
+        .unwrap();
+    assert!(packed.status.success(), "{packed:?}");
+    let (pack_ready, _) = ready_for_path(&pgpack_path);
+    assert_eq!(
+        count_code(&pack_ready, "fwdata.missing-writing-system-ldml"),
+        0,
+        "{pack_ready}"
     );
 }
