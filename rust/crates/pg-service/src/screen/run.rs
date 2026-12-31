@@ -431,8 +431,8 @@ impl ScreenSession {
             return self.plain_over(words, supplied, threads, mem_bytes, interrupt, stop, emit);
         }
         let analyzer = match self.ensure_analyzer(interrupt) {
-            Ok(a) => a,
-            Err(_) => {
+            Ok(a) => Some(a),
+            Err(super::EnsureAnalyzerError::Interrupted) => {
                 return Ok(ScreenRun {
                     tally: Tally::default(),
                     distinct: 0,
@@ -443,10 +443,13 @@ impl ScreenSession {
                     stopped: true,
                 });
             }
+            Err(super::EnsureAnalyzerError::Refused(_)) if self.refusal.is_some() => None,
+            Err(super::EnsureAnalyzerError::Refused(detail)) => {
+                return Err(detail.unwrap_or_else(|| {
+                    "cascade layers could not be loaded for queries".to_string()
+                }));
+            }
         };
-        if self.refusal.is_none() && analyzer.is_none() {
-            return Err("cascade layers could not be loaded for queries".to_string());
-        }
         let phonology = analyzer.map_or(&[][..], |a| a.phonology.as_slice());
         let lock = || match &self.answerer {
             Answerer::Screen(screen) => Some(screen.lock().unwrap_or_else(PoisonError::into_inner)),

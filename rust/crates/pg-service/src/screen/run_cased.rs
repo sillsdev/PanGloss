@@ -88,6 +88,7 @@ impl ScreenSession {
         supplied: &SuppliedOverlay,
         supplied_entries: &[SuppliedQueryEntry],
         mem_bytes: Option<u64>,
+        interrupt: &Interrupt,
         mut stop: impl FnMut(u64) -> bool,
         mut emit: impl FnMut(ScreenRow) -> Result<(), String>,
     ) -> Result<ScreenRun, String> {
@@ -137,13 +138,26 @@ impl ScreenSession {
         let analyzer = if specs.is_empty() {
             None
         } else {
-            let loaded = self
-                .ensure_analyzer(&Interrupt::never())
-                .map_err(|r| format!("query layer load stopped: {r:?}"))?;
-            if self.refusal.is_none() && loaded.is_none() {
-                return Err("cascade layers could not be loaded for queries".to_string());
+            match self.ensure_analyzer(interrupt) {
+                Ok(a) => Some(a),
+                Err(super::EnsureAnalyzerError::Interrupted) => {
+                    return Ok(ScreenRun {
+                        tally: Tally::default(),
+                        distinct: 0,
+                        stats: None,
+                        queries: None,
+                        queries_refused: 0,
+                        whole_corpus: self.refusal.is_some(),
+                        stopped: true,
+                    });
+                }
+                Err(super::EnsureAnalyzerError::Refused(_)) if self.refusal.is_some() => None,
+                Err(super::EnsureAnalyzerError::Refused(detail)) => {
+                    return Err(detail.unwrap_or_else(|| {
+                        "cascade layers could not be loaded for queries".to_string()
+                    }));
+                }
             }
-            loaded
         };
         let phonology = analyzer.map_or(&[][..], |a| a.phonology.as_slice());
         let staged = *self.template_stage() == StageStatus::Built;

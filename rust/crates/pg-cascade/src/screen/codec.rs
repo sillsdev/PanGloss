@@ -11,8 +11,7 @@ use crate::codec::{CodecError, DecodeLimits};
 use crate::layer::reduce::SET;
 use crate::layer::{LabelTable, SetArc, SetOut};
 
-/// Binary format version written and accepted by `Screen::encode_tables` and `Screen::decode_tables`.
-/// v2: plain screens attempt co-reachability before encoding so tag 0 records a budget refusal rather than skipped work.
+/// Binary format version for `Screen::encode_tables` and `Screen::decode_tables` (v2: plain screens attempt co-reachability).
 pub const SCREEN_CODEC_VERSION: u32 = 2;
 
 const MAGIC: [u8; 4] = *b"PGSR";

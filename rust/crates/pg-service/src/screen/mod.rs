@@ -46,9 +46,9 @@ mod tests_mark_first;
 mod tests_resource_profile;
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::PoisonError;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{OnceLock, PoisonError};
 
 use pg_cascade::layer::{ReduceCaps, Token};
 use pg_cascade::screen::{Screen, ScreenCaps, ScreenReason};
@@ -194,6 +194,7 @@ enum Answerer {
 /// share: a run takes the screen for its whole word list, so two runs on one session take turns.
 pub struct ScreenSession {
     grammar: Arc<Grammar>,
+    #[cfg(not(target_arch = "wasm32"))]
     analyzer: OnceLock<Arc<CascadeLayers>>,
     char_ids: Option<Arc<BTreeMap<char, Token>>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -259,6 +260,12 @@ fn answerer_from_screen(screen: Result<Screen, ScreenReason>) -> (Answerer, Opti
             }),
         ),
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) enum EnsureAnalyzerError {
+    Interrupted,
+    Refused(Option<String>),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -351,6 +358,7 @@ impl ScreenSession {
             };
             return Ok(Self {
                 grammar,
+                #[cfg(not(target_arch = "wasm32"))]
                 analyzer: OnceLock::new(),
                 char_ids: None,
                 #[cfg(not(target_arch = "wasm32"))]
@@ -397,10 +405,15 @@ impl ScreenSession {
         };
         let (answerer, refusal) = answerer_from_screen(screen_result);
         let char_ids = refusal.is_none().then(|| Arc::new(layers.char_ids.clone()));
-        let analyzer = OnceLock::new();
-        let _ = analyzer.set(Arc::new(layers));
+        #[cfg(not(target_arch = "wasm32"))]
+        let analyzer = {
+            let cell = OnceLock::new();
+            let _ = cell.set(Arc::new(layers));
+            cell
+        };
         Ok(Self {
             grammar,
+            #[cfg(not(target_arch = "wasm32"))]
             analyzer,
             char_ids,
             #[cfg(not(target_arch = "wasm32"))]
@@ -526,22 +539,22 @@ impl ScreenSession {
     pub(super) fn ensure_analyzer(
         &self,
         interrupt: &Interrupt,
-    ) -> Result<Option<&Arc<CascadeLayers>>, InterruptReason> {
+    ) -> Result<&Arc<CascadeLayers>, EnsureAnalyzerError> {
         if let Some(analyzer) = self.analyzer.get() {
-            return Ok(Some(analyzer));
+            return Ok(analyzer);
         }
         if self.refusal.is_some() {
-            return Ok(None);
+            return Err(EnsureAnalyzerError::Refused(None));
         }
         let _guard = self
             .lazy_build
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if let Some(analyzer) = self.analyzer.get() {
-            return Ok(Some(analyzer));
+            return Ok(analyzer);
         }
-        if let Some(reason) = interrupt.why() {
-            return Err(reason);
+        if interrupt.why().is_some() {
+            return Err(EnsureAnalyzerError::Interrupted);
         }
         let mut meter = BuildMeter::new(self.build_limits.0, self.build_limits.1)
             .with_interrupt(interrupt.clone());
@@ -568,11 +581,11 @@ impl ScreenSession {
         match built {
             Ok(layers) => {
                 let _ = self.analyzer.set(Arc::new(layers));
-                Ok(self.analyzer.get())
+                Ok(self.analyzer.get().expect("analyzer cell just set"))
             }
             Err(error) => match error.interrupted() {
-                Some(reason) => Err(reason),
-                None => Ok(None),
+                Some(_) => Err(EnsureAnalyzerError::Interrupted),
+                None => Err(EnsureAnalyzerError::Refused(Some(error.text()))),
             },
         }
     }
@@ -621,7 +634,10 @@ impl ScreenSession {
                     ));
                 }
             } else {
-                let need = Self::stage_need(&grammar, &mut meter)?;
+                // Probe stage need on a fresh meter so a tight budget does not drain plain construction.
+                let mut need_meter = BuildMeter::new(build_limits.0, build_limits.1)
+                    .with_interrupt(interrupt.clone());
+                let need = Self::stage_need(&grammar, &mut need_meter)?;
                 if need == StageStatus::Built {
                     let (_, cached) = Self::load_cached_screen(
                         &limits,

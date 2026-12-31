@@ -1459,7 +1459,8 @@ fn plain_screen_upgrades_from_v1_pgsr_key_and_does_not_loop_on_budget_refused_v2
         pg_cascade::BuildMeter::default_limits().limits().1,
     )
     .limits();
-    let v1_key = super::cache::screen_cache_key_for_version(
+    let v1_key = super::cache::screen_cache_key_for_domain_and_version(
+        b"pangloss-screen-tables-cache/1\n",
         &cache.grammar_sha256,
         build_limits,
         None,
@@ -1892,6 +1893,7 @@ fn a_cased_run_with_tight_query_caps_answers_every_row() {
             &crate::screen::SuppliedOverlay::None,
             &[],
             None,
+            &pg_cascade::Interrupt::never(),
             |_| false,
             |row| {
                 rows.push(serde_json::to_value(row).unwrap());

@@ -142,8 +142,11 @@ pub(crate) fn screen_cache_key(
     ))
 }
 
+const SCREEN_CACHE_DOMAIN: &[u8] = b"pangloss-screen-tables-cache/2\n";
+
 #[cfg(test)]
-pub(super) fn screen_cache_key_for_version(
+pub(super) fn screen_cache_key_for_domain_and_version(
+    domain: &[u8],
     grammar_sha256: &str,
     build_limits: (u64, u64),
     template_stage: Option<TemplateStage>,
@@ -152,7 +155,8 @@ pub(super) fn screen_cache_key_for_version(
     screen_codec_version: u32,
 ) -> Option<String> {
     let engine = crate::engine_identity()?;
-    Some(screen_cache_key_with_parts(
+    Some(screen_cache_key_with_domain(
+        domain,
         engine,
         CASCADE_CODEC_VERSION,
         screen_codec_version,
@@ -181,8 +185,39 @@ fn screen_cache_key_with_parts(
     reduce_caps: ReduceCaps,
     screen_max_bytes: u64,
 ) -> String {
+    screen_cache_key_with_domain(
+        SCREEN_CACHE_DOMAIN,
+        engine_build,
+        cascade_codec_version,
+        screen_codec_version,
+        grammar_sha256,
+        build_limits,
+        supplied_roots,
+        foma_units,
+        op_caps,
+        template_stage,
+        reduce_caps,
+        screen_max_bytes,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn screen_cache_key_with_domain(
+    domain: &[u8],
+    engine_build: &str,
+    cascade_codec_version: u32,
+    screen_codec_version: u32,
+    grammar_sha256: &str,
+    build_limits: (u64, u64),
+    supplied_roots: bool,
+    foma_units: u64,
+    op_caps: OpCaps,
+    template_stage: Option<TemplateStage>,
+    reduce_caps: ReduceCaps,
+    screen_max_bytes: u64,
+) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(b"pangloss-screen-tables-cache/2\n");
+    hasher.update(domain);
     let update_str = |h: &mut Sha256, s: &str| {
         h.update((s.len() as u64).to_le_bytes());
         h.update(s.as_bytes());
