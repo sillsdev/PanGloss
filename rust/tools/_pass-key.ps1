@@ -64,8 +64,10 @@ function Get-PgFolderStamp {
     # Path, size and write time of every file under a data folder the tests read; 'absent' when there is none.
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return 'absent' }
-    $items = @(Get-Item -LiteralPath $Path -Force -ErrorAction Stop) + @(Get-ChildItem -LiteralPath $Path -Recurse -Force -ErrorAction Stop)
-    # A link's size and time are not its target's.
+    # A link's size and time are not its target's; a linked root is refused before anything walks through it.
+    $root = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if ($root.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "symbolic link in a keyed data folder: $($root.FullName)" }
+    $items = @($root) + @(Get-ChildItem -LiteralPath $Path -Recurse -Force -ErrorAction Stop)
     $link = $items | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | Select-Object -First 1
     if ($link) { throw "symbolic link in a keyed data folder: $($link.FullName)" }
     Get-PgTextHash (@($items | Where-Object { -not $_.PSIsContainer } | Sort-Object FullName |
@@ -315,8 +317,11 @@ function Get-PgMachineProblem {
         $pin = "$(Invoke-PgKeyGit $RepoRoot @('rev-parse', 'HEAD:machine'))"
         if (-not (Test-Path -LiteralPath (Join-Path $machine '.git'))) { return 'machine/ is not checked out' }
         if ("$(Invoke-PgKeyGit $machine @('rev-parse', 'HEAD'))" -ne $pin) { return "machine/ is not at its pinned commit $pin" }
-        $edits = @(Invoke-PgKeyGit $machine @('--no-optional-locks', 'status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none'))
+        # Ignored edits count too; only the C# build output (bin/, obj/) is let through.
+        $edits = @(Invoke-PgKeyGit $machine @('--no-optional-locks', 'status', '--porcelain', '--untracked-files=all', '--ignored', '--ignore-submodules=none') |
+                Where-Object { $_ -notmatch '^!! (.*/)?(bin|obj)/' })
         if ($edits.Count) { return "machine/ has local changes: $($edits[0])" }
+        Assert-PgBytesMatchIndex -Root $machine
         ''
     } catch { "machine/ cannot be read: $($_.Exception.Message)" }
 }
