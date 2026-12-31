@@ -398,7 +398,7 @@ mod tests {
 
         fs::write(
             &metrics_path,
-            r#"{"corpus_verses":600,"delta_nll":-0.35,"recovery_lift_pp":2.5,"far":0.03}"#,
+            r#"{"corpus_verses":2600,"delta_nll":-0.35,"recovery_lift_pp":2.5,"far":0.03}"#,
         )
         .unwrap();
         let gate_out = dispatch(&args(&[

@@ -41,7 +41,7 @@ pub use scorer::{
     CachedSuggestFeatures, CandidateOrigin, CandidateScorer, PredictFeatures, StemFeatures,
     StemScorer, SuggestFeatures, SuggestScore, SuggestSearchPolicy,
 };
-pub use signals::{ContextSignalSource, ContextSignals, SignalStore};
+pub use signals::{ContextSignalSource, ContextSignals, MorphLmToken, SignalStore};
 pub use surface_word_counts::SurfaceWordCounts;
 pub(crate) use surface_word_counts::{fold_nfc, is_turkish_locale};
 pub use weighted_linear::WeightedLinearScorer;

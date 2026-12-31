@@ -22,8 +22,9 @@ use crate::pack_payload::{
 };
 use crate::ranking::{
     morphlm_grammar_hash, morphlm_vocab_hash, CachedSuggestFeatures, CandidateOrigin,
-    CandidateScorer, MorphLmRuntime, MorphLmScorer, MorphLmStatus, PredictFeatures, SignalStore,
-    StemScorer, SuggestFeatures, SuggestScore, SuggestSearchPolicy, WeightedLinearScorer,
+    CandidateScorer, ContextSignals, MorphLmRuntime, MorphLmScorer, MorphLmStatus, MorphLmToken,
+    PredictFeatures, SignalStore, StemScorer, SuggestFeatures, SuggestScore, SuggestSearchPolicy,
+    WeightedLinearScorer,
 };
 use crate::session::{GrammarSource, LoadReport, Session};
 use crate::{CallCtx, CancelToken};
@@ -621,6 +622,76 @@ fn morphlm_loader_rejects_oversized_payload_and_suggest_key_tracks_model() {
 }
 
 #[test]
+fn derived_reading_is_scored_with_the_roots_lexical_pos() {
+    let (grammar, source, _) = load_fixture_session("tests/data/stems-guess.xml");
+    let pos_of = |xml_id: &str| {
+        let entry = grammar
+            .entries
+            .iter()
+            .find(|e| e.authored_id == xml_id)
+            .expect("fixture entry");
+        let pos = match grammar
+            .fs_interner
+            .get(entry.syn_fs)
+            .get(grammar.syn_features.pos)
+        {
+            Some(pg_featstruct::FeatureValue::Symbolic(bits)) => bits.first(),
+            _ => None,
+        };
+        (entry.morpheme.0, pos.expect("entry POS"))
+    };
+    let (noun_root, noun_pos) = pos_of("eGa");
+    let (_, verb_pos) = pos_of("eGv");
+    assert_ne!(noun_pos, verb_pos);
+
+    let bytes = synthetic_mlm_bytes(
+        morphlm_grammar_hash(&source.semantic_hash),
+        morphlm_vocab_hash(&grammar).expect("vocab hash"),
+    );
+    let (loaded, _) =
+        crate::ranking::load_verified_morphlm(&bytes, bytes.len(), &source.semantic_hash, &grammar);
+    let loaded = loaded.expect("runtime");
+    let root_id = noun_root as usize;
+    assert_eq!(
+        loaded.root_pos_id(root_id, verb_pos as usize),
+        noun_pos as usize
+    );
+
+    let without_lexicon = MorphLmRuntime::from_bytes_verified(
+        &bytes,
+        &morphlm_grammar_hash(&source.semantic_hash),
+        &morphlm_vocab_hash(&grammar).expect("vocab hash"),
+    )
+    .expect("runtime");
+    let reading = |pos_id| WordAnalysis {
+        morpheme_ids: vec![noun_root],
+        morph_occurrences: vec![],
+        root_morpheme_index: 0,
+        pos_id: Some(pos_id),
+        syn_fs: pg_featstruct::FeatureStruct::default(),
+        mpr: pg_grammar_model::model::MprSet::default(),
+        guessed: false,
+        guessed_string: None,
+        guessed_pattern: None,
+        provenance: pg_parse::AnalysisProvenance::Grammar,
+        supplied_root: None,
+        morpheme_roots: vec![None],
+        compound_plan: None,
+    };
+    let derived = [reading(verb_pos)];
+    assert_ne!(
+        loaded.score_readings_nll(&derived),
+        without_lexicon.score_readings_nll(&derived),
+        "the lexical root POS must reach the model"
+    );
+    let underived = [reading(noun_pos)];
+    assert_eq!(
+        loaded.score_readings_nll(&underived),
+        without_lexicon.score_readings_nll(&underived)
+    );
+}
+
+#[test]
 fn additive_stems_metadata_omits_none_and_roundtrips_some() {
     // SuggestedGloss & LikelyProperNoun omit None and round-trip Some cleanly.
     let gloss_plain = SuggestedGloss {
@@ -698,4 +769,137 @@ fn additive_stems_metadata_omits_none_and_roundtrips_some() {
         assert!(choice.get("suggestedGlosses").is_none());
         assert!(choice.get("likelyProperNoun").is_none());
     }
+}
+
+fn ctx_runtime(max_seq_len: usize) -> Arc<MorphLmRuntime> {
+    let config = ModelConfig {
+        max_seq_len,
+        n_morph: 8,
+        n_slot: 4,
+        n_ord: 17,
+        ..tiny_config()
+    };
+    let model = Arc::new(MorphLm::synthetic(config, 41, Precision::I8));
+    Arc::new(MorphLmRuntime::from_model(model).expect("runtime"))
+}
+
+fn analysis(morpheme_ids: &[u32], root_index: i32, pos_id: u32) -> WordAnalysis {
+    WordAnalysis {
+        morpheme_ids: morpheme_ids.to_vec(),
+        morph_occurrences: vec![],
+        root_morpheme_index: root_index,
+        pos_id: Some(pos_id),
+        syn_fs: pg_featstruct::FeatureStruct::default(),
+        mpr: pg_grammar_model::model::MprSet::default(),
+        guessed: false,
+        guessed_string: None,
+        guessed_pattern: None,
+        provenance: pg_parse::AnalysisProvenance::Grammar,
+        supplied_root: None,
+        morpheme_roots: vec![None; morpheme_ids.len()],
+        compound_plan: None,
+    }
+}
+
+fn word(readings: &[WordAnalysis]) -> MorphLmToken<'_> {
+    MorphLmToken {
+        readings,
+        is_punct: false,
+    }
+}
+
+#[test]
+fn affixes_are_numbered_outward_from_the_root() {
+    let runtime = ctx_runtime(16);
+    assert_eq!(
+        runtime.affixes_of(&analysis(&[2, 3, 5, 4, 6], 2, 1)),
+        vec![(3, 1, 1), (2, 1, 2), (4, 1, 9), (6, 1, 10)]
+    );
+    // Ids outside the model's tables and the padding id are dropped.
+    assert!(runtime.affixes_of(&analysis(&[0, 5, 99], 1, 1)).is_empty());
+}
+
+#[test]
+fn masked_cloze_reads_the_context_and_never_the_target_token() {
+    let runtime = ctx_runtime(16);
+    let candidates = [analysis(&[5], 0, 1), analysis(&[6], 0, 2)];
+    let before = [analysis(&[4], 0, 1)];
+    let affixed = [analysis(&[2, 4], 1, 1)];
+    let target_a = [analysis(&[5], 0, 1)];
+    let target_b = [analysis(&[2, 7], 1, 2)];
+    let score = |sentence: &[MorphLmToken<'_>], target| {
+        runtime
+            .score_readings_nll_ctx(sentence, target, &candidates)
+            .expect("contextual score")
+    };
+
+    let base = score(&[word(&before), word(&target_a)], 1);
+    assert_eq!(base, score(&[word(&before), word(&target_b)], 1));
+    assert_eq!(base, score(&[word(&before), word(&[])], 1));
+    assert_ne!(
+        base,
+        score(&[word(&affixed), word(&target_a)], 1),
+        "context affixes must reach the model"
+    );
+    assert_eq!(
+        runtime.score_readings_nll_ctx(&[word(&before)], 1, &candidates),
+        None
+    );
+}
+
+#[test]
+fn a_long_sentence_is_cropped_around_the_target() {
+    let runtime = ctx_runtime(4);
+    let candidates = [analysis(&[5], 0, 1)];
+    let near = [analysis(&[4], 0, 1)];
+    let far = [analysis(&[7], 0, 2)];
+    let score = |sentence: &[MorphLmToken<'_>], target| {
+        runtime
+            .score_readings_nll_ctx(sentence, target, &candidates)
+            .expect("contextual score")
+    };
+    let mut sentence = vec![word(&near); 10];
+    let whole = score(&sentence, 6);
+    assert_eq!(whole, score(&sentence[4..8], 2));
+    sentence[0] = word(&far);
+    assert_eq!(whole, score(&sentence, 6), "outside the window");
+    sentence[4] = word(&far);
+    assert_ne!(whole, score(&sentence, 6), "inside the window");
+    // At either end the window stays full.
+    assert_eq!(score(&sentence, 0), score(&sentence[..4], 0));
+    assert_eq!(score(&sentence, 9), score(&sentence[6..], 3));
+}
+
+#[test]
+fn scorer_uses_context_only_when_a_target_slot_is_named() {
+    let runtime = ctx_runtime(16);
+    let scorer = MorphLmScorer::new(WeightedLinearScorer::default_scorer(), Arc::clone(&runtime))
+        .with_lm_units_per_nat(1.0);
+    let readings = [analysis(&[5], 0, 1)];
+    let before = [analysis(&[2, 4], 1, 1)];
+    let sentence = [word(&before), word(&[])];
+    let cost = |target_idx| {
+        let signals = SignalStore::empty().with_context(ContextSignals {
+            sentence_tokens: &sentence,
+            target_idx,
+            ..ContextSignals::default()
+        });
+        let features = PredictFeatures {
+            word: "vem",
+            prefix: "v",
+            readings: &readings,
+            model_cost_units: 100,
+        };
+        scorer.score_predict(&features, &signals)
+    };
+    let features = PredictFeatures {
+        word: "vem",
+        prefix: "v",
+        readings: &readings,
+        model_cost_units: 100,
+    };
+    let without_context = scorer.score_predict(&features, &SignalStore::empty());
+    assert_eq!(cost(None), without_context);
+    assert_eq!(cost(Some(2)), without_context, "slot outside the sentence");
+    assert_ne!(cost(Some(1)), without_context);
 }
