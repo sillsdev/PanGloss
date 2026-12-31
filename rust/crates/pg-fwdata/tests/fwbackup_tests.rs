@@ -158,3 +158,158 @@ fn fwdata_reads_writing_system_display_settings_from_the_sibling_store() {
         "fr has no LDML: no entry, nothing guessed"
     );
 }
+
+#[test]
+fn missing_default_vernacular_ldml_warns_without_marking_store_unreadable() {
+    let fwdata = std::fs::read(fixture_fwdata()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Proj.fwdata");
+    std::fs::write(&path, &fwdata).unwrap();
+    let expected_store = dir.path().join("WritingSystemStore").display().to_string();
+
+    // Bare .fwdata: missing WritingSystemStore directory warns, preserves writing_systems_read = Some(true).
+    let (bare_snap, bare_report) = pg_fwdata::import_file(&path).unwrap();
+    assert_eq!(
+        bare_snap.conversion_provenance.writing_systems_read,
+        Some(true)
+    );
+    let bare_warns: Vec<_> = bare_report
+        .warnings
+        .iter()
+        .filter(|w| w.code == "fwdata.missing-writing-system-ldml")
+        .collect();
+    assert_eq!(bare_warns.len(), 1, "{:?}", bare_report.warnings);
+    assert!(
+        bare_warns[0].message.contains("fx"),
+        "{}",
+        bare_warns[0].message
+    );
+    assert!(
+        bare_warns[0].message.contains(&expected_store),
+        "{}",
+        bare_warns[0].message
+    );
+    assert!(
+        bare_warns[0].message.contains("default word characters"),
+        "{}",
+        bare_warns[0].message
+    );
+    let subject = &bare_warns[0].subjects[0];
+    assert_eq!(subject.class, pg_snapshot::FwClass::Project);
+    assert_eq!(
+        subject.status,
+        pg_snapshot::FwSubjectStatus::ProjectSettings
+    );
+    assert_eq!(subject.field.as_deref(), Some("WritingSystemStore"));
+
+    // Partial store (only analysis/case-different LDML present): still warns for exact tag `fx`.
+    let store = dir.path().join("WritingSystemStore");
+    std::fs::create_dir(&store).unwrap();
+    std::fs::write(store.join("en.ldml"), "<ldml/>").unwrap();
+    std::fs::write(store.join("FX.ldml"), "<ldml/>").unwrap();
+    let (partial_snap, partial_report) = pg_fwdata::import_file(&path).unwrap();
+    assert_eq!(
+        partial_snap.conversion_provenance.writing_systems_read,
+        Some(true)
+    );
+    assert_eq!(
+        partial_report
+            .warnings
+            .iter()
+            .filter(|w| w.code == "fwdata.missing-writing-system-ldml")
+            .count(),
+        1,
+        "{:?}",
+        partial_report.warnings
+    );
+
+    // Present exact `fx.ldml`: no missing-LDML warning.
+    std::fs::write(
+        store.join("fx.ldml"),
+        "<ldml><characters><exemplarCharacters>[a-c]</exemplarCharacters></characters></ldml>",
+    )
+    .unwrap();
+    let (present_snap, present_report) = pg_fwdata::import_file(&path).unwrap();
+    assert_eq!(
+        present_snap.conversion_provenance.writing_systems_read,
+        Some(true)
+    );
+    assert!(
+        !present_report
+            .warnings
+            .iter()
+            .any(|w| w.code == "fwdata.missing-writing-system-ldml"),
+        "{:?}",
+        present_report.warnings
+    );
+}
+
+#[test]
+fn unreadable_store_does_not_double_warn_for_missing_ldml() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Proj.fwdata");
+    std::fs::copy(fixture_fwdata(), &path).unwrap();
+    // Place a regular file at WritingSystemStore so read_dir fails as unreadable.
+    std::fs::write(dir.path().join("WritingSystemStore"), b"not a directory").unwrap();
+
+    let (snapshot, report) = pg_fwdata::import_file(&path).unwrap();
+    assert_eq!(
+        snapshot.conversion_provenance.writing_systems_read,
+        Some(false)
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.code == "fwdata.writing-system-store-unreadable"),
+        "{:?}",
+        report.warnings
+    );
+    assert!(
+        !report
+            .warnings
+            .iter()
+            .any(|w| w.code == "fwdata.missing-writing-system-ldml"),
+        "unreadable store must not also emit missing-LDML warning: {:?}",
+        report.warnings
+    );
+}
+
+#[test]
+fn fwbackup_without_default_vernacular_ldml_warns_naming_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("no-ldml.fwbackup");
+    let fwdata = std::fs::read(fixture_fwdata()).unwrap();
+    let mut z = zip::ZipWriter::new(std::fs::File::create(&out).unwrap());
+    let opts = zip::write::SimpleFileOptions::default();
+    z.start_file("Proj 1.fwdata", opts).unwrap();
+    z.write_all(&fwdata).unwrap();
+    z.start_file("WritingSystemStore/en.ldml", opts).unwrap();
+    z.write_all(b"<ldml/>").unwrap();
+    z.finish().unwrap();
+
+    let (snapshot, report) = pg_fwdata::import_file(&out).unwrap();
+    assert_eq!(
+        snapshot.conversion_provenance.writing_systems_read,
+        Some(true)
+    );
+    let warns: Vec<_> = report
+        .warnings
+        .iter()
+        .filter(|w| w.code == "fwdata.missing-writing-system-ldml")
+        .collect();
+    assert_eq!(warns.len(), 1, "{:?}", report.warnings);
+    assert!(warns[0].message.contains("fx"), "{}", warns[0].message);
+    assert!(
+        warns[0]
+            .message
+            .contains(&format!("{}:WritingSystemStore", out.display())),
+        "{}",
+        warns[0].message
+    );
+    assert!(
+        warns[0].message.contains("default word characters"),
+        "{}",
+        warns[0].message
+    );
+}
