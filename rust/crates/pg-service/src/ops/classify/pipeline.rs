@@ -144,6 +144,7 @@ fn unsegmentable_for(sent: &str, judged: &Judged) -> Option<UnsegmentableAt> {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn classify_one(
     session: &Session,
+    primary_slot: usize,
     request: &ClassifyRequest,
     raw_word: &str,
     verdicts: &mut Verdicts<'_>,
@@ -153,7 +154,7 @@ pub(super) fn classify_one(
     if let Some(reason) = check_batch_stop(verdicts.bounds, verdicts, deadline) {
         return Err(reason);
     }
-    let primary_lang = session.check_language_of(0);
+    let primary_lang = session.check_language_of(primary_slot);
     let policy_snap = verdicts.bounds.text_policy();
     let primary_case_eval =
         effective_case_eval_for_override(session, policy_snap, request.case_policy, primary_lang);
@@ -222,7 +223,7 @@ pub(super) fn classify_one(
     let call_bounds = call_bounds_for(verdicts.bounds, deadline)?;
     let judged = judge_with_marks_bounded(
         verdicts,
-        0,
+        primary_slot,
         primary_lang,
         None,
         word_nfd,
@@ -254,12 +255,13 @@ pub(super) fn classify_one(
         ));
     }
 
-    let has_inventory = !session.script_inventory_of(0).is_empty();
+    let has_inventory = !session.script_inventory_of(primary_slot).is_empty();
     let mut script_incomplete = false;
     let mut swapped_mapped: Option<String> = None;
     if has_inventory && judged_source == Source::Grammar {
-        let analysis = session.script_inventory_of(0).analyse(sent);
+        let analysis = session.script_inventory_of(primary_slot).analyse(sent);
         if let Some(res) = classify_script(
+            primary_slot,
             &analysis,
             sent,
             &judged,
@@ -305,6 +307,7 @@ pub(super) fn classify_one(
     };
     if let Some(other) = check_contact_languages(
         session,
+        primary_slot,
         contact_order,
         request.case_policy,
         policy_snap,
@@ -348,6 +351,7 @@ pub(super) fn classify_one(
         sim_budget.take();
         let near_misses = similarity::find_near_misses(
             session,
+            primary_slot,
             verdicts,
             primary_lang,
             word_nfd,
@@ -383,6 +387,7 @@ pub(super) fn classify_one(
 
 #[allow(clippy::too_many_arguments)]
 fn classify_script(
+    primary_slot: usize,
     analysis: &Analysis,
     sent: &str,
     judged: &Judged,
@@ -400,7 +405,7 @@ fn classify_script(
         let call_bounds = call_bounds_for(verdicts.bounds, deadline)?;
         let swap_judged = judge_with_marks_bounded(
             verdicts,
-            0,
+            primary_slot,
             primary_lang,
             None,
             &mapped_nfd,
@@ -489,6 +494,7 @@ fn classify_script(
 #[allow(clippy::too_many_arguments)]
 fn check_contact_languages(
     session: &Session,
+    primary_slot: usize,
     contact_order: &[String],
     request_case_policy: Option<super::CasePolicy>,
     policy_snap: &crate::text_policy::TextPolicySnapshot,
@@ -507,8 +513,8 @@ fn check_contact_languages(
         let case_eval =
             effective_case_eval_for_override(session, policy_snap, request_case_policy, Some(own));
         match spelling_source {
-            // Primary grammar (slot 0) was already checked in Step 5.
-            SpellingSource::Grammar(0) => continue,
+            // Primary grammar was already checked in Step 5.
+            SpellingSource::Grammar(slot_idx) if slot_idx == primary_slot => continue,
             SpellingSource::Grammar(slot_idx) => {
                 let call_bounds = call_bounds_for(verdicts.bounds, deadline)?;
                 let judged = judge_with_marks_bounded(

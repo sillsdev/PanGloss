@@ -26,6 +26,8 @@ impl ServiceOp for ClassifyRequest {
     const PANIC_MESSAGE: &'static str = "classifier panicked; see stderr";
     const REQUEST_FIELDS: &'static [&'static str] = &[
         "words",
+        "language",
+        "grammarId",
         "languages",
         "casePolicy",
         "includeSummary",
@@ -43,7 +45,8 @@ impl ServiceOp for ClassifyRequest {
         session: &Session,
         bounds: &Bounds,
     ) -> Result<(usize, AnswerBody), ErrorBody> {
-        run(session, &self, bounds).map(|body| (0, AnswerBody::Classify(body)))
+        let slot = session.resolve_grammar(self.language.as_deref(), self.grammar_id.as_deref())?;
+        run(session, slot, &self, bounds).map(|body| (slot, AnswerBody::Classify(body)))
     }
 }
 
@@ -90,6 +93,12 @@ pub struct ClassifySimilarityOptions {
 pub struct ClassifyRequest {
     /// Non-empty tokens to classify, in input order (1..=65536).
     pub words: Vec<String>,
+    /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub grammar_id: Option<String>,
     /// Optional per-request ordered contact languages overriding `[contact_languages].ordered`.
     #[serde(default)]
     pub languages: Option<Vec<String>>,
@@ -377,6 +386,7 @@ pub(crate) fn check_batch_stop(
 /// Answers one `classify` request.
 pub(crate) fn run(
     session: &Session,
+    primary_slot: usize,
     request: &ClassifyRequest,
     bounds: &Bounds,
 ) -> Result<ClassifyAnswer, ErrorBody> {
@@ -400,6 +410,7 @@ pub(crate) fn run(
         }
         match pipeline::classify_one(
             session,
+            primary_slot,
             request,
             raw_word,
             &mut verdicts,

@@ -9204,6 +9204,14 @@
               "default": null,
               "description": "Optional case policy override; defaults to the effective text policy / session default."
             },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
@@ -9212,6 +9220,14 @@
               "default": false,
               "description": "Emit `summary` totals and bucket counts when `true`.",
               "type": "boolean"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "languages": {
               "default": null,

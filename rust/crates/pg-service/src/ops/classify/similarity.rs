@@ -71,6 +71,7 @@ impl SimilarityBudget {
 
 struct SearchCtx<'a, 'v> {
     session: &'a Session,
+    primary_slot: usize,
     verdicts: &'a mut Verdicts<'v>,
     primary_lang: Option<&'a str>,
     screen_state: ScreenState,
@@ -120,7 +121,9 @@ impl<'a, 'v> SearchCtx<'a, 'v> {
             None => Cow::Borrowed(self.verdicts.bounds),
         };
         self.verified += 1;
-        let verdict = self.verdicts.of_bounded(0, &candidate.word, &call_bounds);
+        let verdict = self
+            .verdicts
+            .of_bounded(self.primary_slot, &candidate.word, &call_bounds);
         if verdict.cancelled || self.verdicts.bounds.is_cancelled() {
             return Err(ClassifyStopReason::Cancelled);
         }
@@ -173,7 +176,7 @@ impl<'a, 'v> SearchCtx<'a, 'v> {
         if let Some(filter) = ball {
             if let Some(rejected) = super::super::suggest_screen::ball_excludes_words(
                 self.session,
-                0,
+                self.primary_slot,
                 filter,
                 chunk.iter().map(|c| c.word.as_str()),
             ) {
@@ -182,7 +185,7 @@ impl<'a, 'v> SearchCtx<'a, 'v> {
         }
         screen_rejects_words(
             self.session,
-            0,
+            self.primary_slot,
             self.verdicts.bounds,
             chunk.iter().map(|c| c.word.as_str()),
             chunk.len(),
@@ -214,7 +217,7 @@ impl<'a, 'v> SearchCtx<'a, 'v> {
         };
         let Some(outcome) = super::super::suggest_screen::ball_filter_for_words(
             self.session,
-            0,
+            self.primary_slot,
             word,
             edits,
             alphabet,
@@ -237,6 +240,7 @@ impl<'a, 'v> SearchCtx<'a, 'v> {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn find_near_misses(
     session: &Session,
+    primary_slot: usize,
     verdicts: &mut Verdicts<'_>,
     primary_lang: Option<&str>,
     orig_nfd: &str,
@@ -245,7 +249,7 @@ pub(super) fn find_near_misses(
     max_results: usize,
     deadline: Option<Instant>,
 ) -> Result<Vec<ClassifyNearMiss>, ClassifyStopReason> {
-    let screen_state = screen_state_of(session, 0);
+    let screen_state = screen_state_of(session, primary_slot);
     // Without a ready screen, cap at edit-1 (skip edit-2).
     let max_edits: u64 = if screen_state == ScreenState::Used {
         2
@@ -255,6 +259,7 @@ pub(super) fn find_near_misses(
 
     let mut ctx = SearchCtx {
         session,
+        primary_slot,
         verdicts,
         primary_lang,
         screen_state,
@@ -268,7 +273,7 @@ pub(super) fn find_near_misses(
     ctx.check_stop()?;
 
     let alphabet = session
-        .alphabet_of(0)
+        .alphabet_of(primary_slot)
         .read_with(crate::verdict::casing_locale(
             ctx.verdicts.bounds.text_policy(),
             primary_lang,
@@ -449,6 +454,7 @@ mod tests {
         let mut tier2 = candidates::Tier2::new(&parents, &alphabet, seen);
         let mut ctx = SearchCtx {
             session: &session,
+            primary_slot: 0,
             verdicts: &mut verdicts,
             primary_lang: Some("qaa"),
             screen_state: ScreenState::Absent,
@@ -483,6 +489,7 @@ mod tests {
         let mut tier2 = candidates::Tier2::new(&parents, &alphabet, seen);
         let mut ctx = SearchCtx {
             session: &session,
+            primary_slot: 0,
             verdicts: &mut verdicts,
             primary_lang: Some("qaa"),
             screen_state: ScreenState::Absent,
