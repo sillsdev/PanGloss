@@ -442,7 +442,7 @@ fn affixed_non_head_variants(
         return None;
     };
     if !rule_takes_affixed_non_head(rule) {
-        return None;
+        return rule.require_affixed_non_head.then(Vec::new);
     }
     let Some(nh) = w.current_non_head() else {
         return rule.require_affixed_non_head.then(Vec::new);

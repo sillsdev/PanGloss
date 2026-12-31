@@ -38,7 +38,8 @@ impl EdgeRoots {
     /// Whether a root with these features may start the head shape.
     pub fn admits(&self, g: &Grammar, syn_fs: &FeatureStruct, mpr: &MprSet) -> bool {
         let head_ok = self.head.overlaps(mpr)
-            && pos_of_fs(g, syn_fs).unwrap_or(u64::MAX) & self.pos_reach != 0;
+            && (self.pos_reach == u64::MAX
+                || pos_of_fs(g, syn_fs).unwrap_or(u64::MAX) & self.pos_reach != 0);
         head_ok
             || self.left.iter().any(|(required, restrictions)| {
                 let asked = (g.fs_interner.get(*required), false);

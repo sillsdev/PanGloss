@@ -1258,4 +1258,92 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn runtime_payload_without_require_affixed_non_head_decodes_as_false() {
+        let grammar = pg_grammar::model::Grammar {
+            name: Some("LegacyCompound".to_string()),
+            phon_features: Default::default(),
+            char_tables: vec![],
+            syn_features: pg_grammar::model::SynFeatureSystem::new(
+                vec![],
+                pg_featstruct::FeatId(0),
+                None,
+                None,
+            ),
+            fs_interner: Default::default(),
+            mpr_names: vec![],
+            mpr_features: vec![],
+            mpr_groups: vec![],
+            stem_names: vec![],
+            families: vec![],
+            natural_classes: vec![],
+            morphemes: vec![],
+            allomorph_owners: vec![],
+            allomorph_sources: vec![],
+            prules: vec![],
+            skipped_prules: vec![],
+            skipped_class_members: vec![],
+            skipped_pattern_nodes: vec![],
+            skipped_allomorph_parts: vec![],
+            mrules: vec![pg_grammar::model::MorphRuleDef::Compounding(
+                pg_grammar::model::CompoundingRuleDef {
+                    xml_id: "cr1".into(),
+                    source_guid: None,
+                    name: None,
+                    blockable: true,
+                    max_apps: 1,
+                    inflect_before_compounding: true,
+                    derive_before_compounding: false,
+                    require_affixed_non_head: true,
+                    head_required_syn_fs: pg_featstruct::FsId(0),
+                    non_head_required_syn_fs: pg_featstruct::FsId(0),
+                    out_syn_fs: pg_featstruct::FsId(0),
+                    head_prod_restrictions_mpr: pg_grammar::model::MprSet::EMPTY,
+                    non_head_prod_restrictions_mpr: pg_grammar::model::MprSet::EMPTY,
+                    output_prod_restrictions_mpr: pg_grammar::model::MprSet::EMPTY,
+                    obligatory_features: Vec::new(),
+                    subrules: Vec::new(),
+                },
+            )],
+            templates: vec![],
+            entries: vec![],
+            strata: vec![],
+            deletion_reapplications: 0,
+            max_stem_count: 2,
+            always_enforce_final_templates: false,
+            merge_equivalent_analyses: true,
+            representative_msas: BTreeMap::new(),
+            sense_msas: BTreeMap::new(),
+            sense_glosses: BTreeMap::new(),
+            entry_citation_forms: BTreeMap::new(),
+            lexicon_catalog: None,
+            guess_roots: false,
+            rejected_kinds: BTreeSet::new(),
+            unplaced_environments: BTreeSet::new(),
+            class_names_collide: false,
+        };
+        let encoded = encode_runtime_payload(&grammar).unwrap();
+        let mut json: serde_json::Value = serde_json::from_slice(&encoded.bytes).unwrap();
+        assert_eq!(
+            json["grammar"]["mrules"][0]["Compounding"]["require_affixed_non_head"],
+            serde_json::json!(true)
+        );
+        json["grammar"]["mrules"][0]["Compounding"]
+            .as_object_mut()
+            .unwrap()
+            .remove("require_affixed_non_head");
+        let legacy_bytes = serde_json::to_vec(&json).unwrap();
+        let decoded: RuntimePayload = serde_json::from_slice(&legacy_bytes).unwrap();
+        let reencoded = encode_runtime_payload(&decoded.grammar).unwrap();
+        let rejson: serde_json::Value = serde_json::from_slice(&reencoded.bytes).unwrap();
+        assert!(rejson["grammar"]["mrules"][0]["Compounding"]
+            .get("require_affixed_non_head")
+            .is_none());
+        let pg_grammar::model::MorphRuleDef::Compounding(rule) = &decoded.grammar.mrules[0] else {
+            panic!("expected compounding rule");
+        };
+        assert!(!rule.require_affixed_non_head);
+        assert!(rule.inflect_before_compounding);
+    }
 }
