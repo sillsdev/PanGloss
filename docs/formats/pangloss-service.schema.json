@@ -1235,7 +1235,7 @@
           ]
         },
         "limits": {
-          "description": "For `incomplete`: why the search could not say (`capped`, `capture_capped`, `timed_out`, `invalid_shape`); absent when a cancel stopped it.",
+          "description": "For `incomplete`: why the search could not say (`capped`, `capture_capped`, `depth_capped`, `timed_out`, `invalid_shape`); absent when a cancel stopped it.",
           "items": {
             "type": "string"
           },
@@ -16332,6 +16332,9 @@
               "type": "boolean"
             },
             "captureCapped": {
+              "type": "boolean"
+            },
+            "depthCapped": {
               "type": "boolean"
             },
             "guessed": {

@@ -4075,6 +4075,7 @@ export interface VerdictAnswer {
     candidatesGenerated: number;
     capped: boolean;
     captureCapped: boolean;
+    depthCapped?: boolean;
     guessed: boolean;
     invalidShape: boolean;
     revision: string;
@@ -4644,7 +4645,7 @@ export interface CheckResult {
    */
   language?: string | null;
   /**
-   * For `incomplete`: why the search could not say (`capped`, `capture_capped`, `timed_out`, `invalid_shape`); absent when a cancel stopped it.
+   * For `incomplete`: why the search could not say (`capped`, `capture_capped`, `depth_capped`, `timed_out`, `invalid_shape`); absent when a cancel stopped it.
    */
   limits?: string[];
   /**

@@ -903,6 +903,7 @@ impl Morpher {
             capped: budget.capped() || budget.depth_capped(),
             capture_capped: budget.capture_capped(),
             word_mem_capped: budget.word_capped(),
+            depth_capped: budget.depth_capped(),
             memo_capped: budget.memo_capped(),
             memo_overflow: budget.memo_overflow(),
             invalid_shape: false,

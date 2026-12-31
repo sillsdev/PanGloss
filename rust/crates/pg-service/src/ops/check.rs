@@ -263,7 +263,7 @@ pub struct CheckResult {
     /// Which form of the word matched: for `accepted`, the form the source accepted; for a FieldWorks decision (`source` `fieldworks`), the form the person's mark was found on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub form: Option<CaseForm>,
-    /// For `incomplete`: why the search could not say (`capped`, `capture_capped`, `timed_out`, `invalid_shape`); absent when a cancel stopped it.
+    /// For `incomplete`: why the search could not say (`capped`, `capture_capped`, `depth_capped`, `timed_out`, `invalid_shape`); absent when a cancel stopped it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<String>,
     /// For `incomplete` with `invalid_shape`: where the word as sent stopped segmenting. Absent otherwise.

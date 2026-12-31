@@ -858,7 +858,7 @@ mod tests {
             "type": "word_end", "row": wide, "requestId": request_id,
             "search": {"status": "complete",
                 "stopReasons": ["work_limit", "time_limit", "search_capture_limit", "word_memory_limit",
-                    "seed_product_limit", "cancelled"],
+                    "depth_limit", "seed_product_limit", "cancelled"],
                 "workUnits": wide, "outputCount": wide, "outputCensus": "unavailable", "error": err},
             "target": {"status": "not_requested", "membership": "not_requested", "coverage": "not_assessed",
                 "limitations": ["search_stopped", "identity_unavailable", "lineage_lost", "owner_unobserved",

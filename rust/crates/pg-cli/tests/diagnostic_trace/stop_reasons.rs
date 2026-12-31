@@ -580,3 +580,23 @@ fn a_cap_inside_synthesis_cuts_words_with_a_parent() {
         "{cuts:?}"
     );
 }
+
+#[test]
+fn a_depth_capped_affixed_non_head_reports_depth_limit_without_a_budget_cut() {
+    let xml =
+        include_str!("../../../pg-parse/tests/data/compound-affixed-nonhead/grammar-derive.xml")
+            .replace(
+                r#"<CompoundingRule id="cr1""#,
+                r#"<CompoundingRule id="cr1" deriveBeforeCompounding="true""#,
+            );
+    let data = parse_with_search(&xml, "mkal-soptum", &[], FULL);
+    let end = &data[data.len() - 2];
+    assert_eq!(end["search"]["status"], "stopped");
+    assert_eq!(end["search"]["stopReasons"], json!(["depth_limit"]));
+    assert!(
+        !data
+            .iter()
+            .any(|record| record["type"] == "path" && record["outcome"] == "cut"),
+        "a depth-only stop must not emit an unattributed budget cut: {data:?}"
+    );
+}

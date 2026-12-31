@@ -152,6 +152,7 @@ impl<'a> Recorder<'a> {
             (outcome.timed_out, "time_limit"),
             (outcome.capture_capped, "search_capture_limit"),
             (outcome.word_mem_capped, "word_memory_limit"),
+            (outcome.depth_capped, "depth_limit"),
         ]
         .into_iter()
         .filter_map(|(hit, reason)| hit.then_some(reason))
@@ -167,14 +168,13 @@ impl<'a> Recorder<'a> {
         let capture = self.capture.get_mut();
         // A ceiling stopped the search; its cause is on record even when no owner saw the abandoned path.
         let stratum = StratumId(self.identity.grammar.strata.len().saturating_sub(1) as u8);
-        // `capped` is also set when a retention ceiling stopped the search, so the step budget counts only without one.
+        // `capped` is also set for retention ceilings and fixed depth bounds, so exclude them from budget cuts.
         let retention = outcome.capture_capped || outcome.word_mem_capped;
+        let budget_stop = !retention
+            && (work_limited || outcome.timed_out || (!outcome.depth_capped && outcome.capped));
         for (cause, stopped) in [
             (CutCause::PathCap, retention),
-            (
-                CutCause::Budget,
-                !retention && (work_limited || outcome.timed_out || outcome.capped),
-            ),
+            (CutCause::Budget, budget_stop),
         ] {
             if stopped && !capture.cuts[cause as usize] {
                 capture.retain(

@@ -72,6 +72,7 @@ pub(crate) enum FailureStatus {
     WorkCap,
     CaptureCap,
     MemoryCap,
+    DepthCap,
     Timeout,
     InvalidShape,
 }
@@ -85,6 +86,8 @@ pub(crate) fn status_of(outcome: &pg_parse::ParseOutcome) -> FailureStatus {
         FailureStatus::MemoryCap
     } else if outcome.capture_capped {
         FailureStatus::CaptureCap
+    } else if outcome.depth_capped {
+        FailureStatus::DepthCap
     } else if outcome.capped {
         FailureStatus::WorkCap
     } else {

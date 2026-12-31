@@ -393,6 +393,7 @@ fn verdict_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema
             "capped": flag,
             "captureCapped": flag,
             "wordMemCapped": flag,
+            "depthCapped": flag,
             "invalidShape": flag,
             "timedOut": flag,
             "cancelled": flag,
@@ -1136,6 +1137,7 @@ fn verdict_preserving_outcome(
         capped: outcome.capped,
         capture_capped: outcome.capture_capped,
         word_mem_capped: outcome.word_mem_capped,
+        depth_capped: outcome.depth_capped,
         memo_capped: outcome.memo_capped,
         memo_overflow: outcome.memo_overflow,
         invalid_shape: outcome.invalid_shape,
@@ -1217,6 +1219,7 @@ fn parse_parts_from_verdict(
         capped: verdict.capped,
         capture_capped: verdict.capture_capped,
         word_mem_capped: verdict.word_mem_capped,
+        depth_capped: verdict.depth_capped,
         invalid_shape: verdict.invalid_shape,
         timed_out: verdict.timed_out,
     };
