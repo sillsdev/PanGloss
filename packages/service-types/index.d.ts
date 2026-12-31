@@ -535,6 +535,46 @@ export type Request =
     }
   | {
       /**
+       * Optional case policy override; defaults to the effective text policy or session default.
+       */
+      casePolicy?: CasePolicy | null;
+      /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`.
+       */
+      grammarId?: string | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.
+       */
+      language?: string | null;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "intake";
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+      /**
+       * Non-empty tokens (bare strings or `{word, start?, end?}` objects), at most 65,536.
+       */
+      words: IntakeWord[];
+    }
+  | {
+      /**
        * A `pangloss.costTable/1` document (`docs/formats/cost-table.md`). With it, a grammar group's edit candidates are tried edit-1 first and then edit-2, cheapest first inside each; the default weights add 101 to an edit-2 score, so the table never lifts an edit-2 word above an edit-1 word. A dictionary group ignores it. Absent means every edit costs 1.0. Every suggestion carries `cost` either way.
        */
       costTable?: CostTableWire | null;
@@ -1684,6 +1724,10 @@ export type HyphenMode = "end" | "join";
  */
 export type SegmentMode = "isWordForming" | "joinsWords" | "words";
 /**
+ * One token sent to `intake`: a bare word string or a word carrying optional caller offsets.
+ */
+export type IntakeWord = string | IntakeTokenInput;
+/**
  * Traversal order for `morphemes` in a `constrain` request.
  */
 export type ConstrainOrder = "firing" | "surface";
@@ -1887,6 +1931,9 @@ export type Answer1 =
     })
   | (ClassifyDeltaAnswer & {
       op: "classifyDelta";
+    })
+  | (IntakeAnswer & {
+      op: "intake";
     })
   | (SuggestAnswer & {
       op: "suggest";
@@ -2627,6 +2674,10 @@ export type ClassifySource = "wordlist" | "fieldworks" | "policy" | "grammar" | 
  */
 export type ClassifyStopReason = "timed_out" | "cancelled";
 /**
+ * Case rule outcome describing how `foldedKey` relates to `written`.
+ */
+export type IntakeCaseVerdict = "written" | "lowercase" | "titleCase" | "exact";
+/**
  * Whether live document counts cover every word in the document.
  */
 export type CoverageState = "complete" | "partial";
@@ -3226,6 +3277,23 @@ export interface ClassifySimilarityOptions {
    * Cap on unique eligible rejected types evaluated via similarity (1..=2000; default 500).
    */
   maxSimilarityWords?: number | null;
+}
+/**
+ * One word with optional caller-supplied offsets preserved verbatim in the response.
+ */
+export interface IntakeTokenInput {
+  /**
+   * Optional caller-supplied end offset, echoed back verbatim.
+   */
+  end?: number | null;
+  /**
+   * Optional caller-supplied start offset, echoed back verbatim.
+   */
+  start?: number | null;
+  /**
+   * Raw token as sent by the caller; must not be empty.
+   */
+  word: string;
 }
 /**
  * A `pangloss.costTable/1` document, as it arrives in a request's `costTable`.
@@ -5026,6 +5094,76 @@ export interface ClassifyDeltaCell {
 export interface ClassifyDeltaCounts {
   tokens: number;
   types: number;
+}
+/**
+ * The answer to `intake`.
+ */
+export interface IntakeAnswer {
+  /**
+   * Effective case policy evaluated for this request.
+   */
+  casePolicy: CasePolicy;
+  /**
+   * Content stamp of every session input (`ready.inputsStamp`) used by this reply.
+   */
+  inputsStamp: string;
+  /**
+   * Effective casing locale tag when set; omitted when standard Unicode casing applies.
+   */
+  locale?: string | null;
+  /**
+   * One result per input word, in input order.
+   */
+  results: IntakeResult[];
+  /**
+   * Why the answer is partial when cancelled before finishing; omitted when complete.
+   */
+  stopReason?: StopReason | null;
+  /**
+   * True when the active text policy restricted lowercasing to title-cased tokens.
+   */
+  titleCaseOnly: boolean;
+}
+/**
+ * Per-token result of the ADR 0024 text intake pipeline.
+ */
+export interface IntakeResult {
+  /**
+   * Equivalence rule IDs applied while producing `written`; omitted when none applied.
+   */
+  appliedEquivalences?: string[];
+  /**
+   * Case rule verdict explaining how `foldedKey` relates to `written`.
+   */
+  caseVerdict: IntakeCaseVerdict;
+  /**
+   * Encoding defects found on the raw token before normalization; omitted when empty.
+   */
+  encodingDefects?: EncodingDefect[];
+  /**
+   * Caller's `end` offset preserved verbatim when supplied.
+   */
+  end?: number | null;
+  /**
+   * Folded lookup key under the effective `casePolicy` and locale.
+   */
+  foldedKey: string;
+  /**
+   * Case form tag matching `check` (`written` or `lowercase`) when lowercasing ran, else `written`.
+   */
+  form: CaseForm;
+  /**
+   * Non-word rule ID matched on the prepared token; omitted when none matched.
+   */
+  nonWordRuleId?: NonWordRuleId | null;
+  /**
+   * Caller's `start` offset preserved verbatim when supplied.
+   */
+  start?: number | null;
+  /**
+   * Written form after canonical normalization (NFC when enabled) and active equivalences.
+   */
+  written: string;
 }
 /**
  * The answer to `suggest`.
