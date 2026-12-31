@@ -1878,3 +1878,48 @@ fn costed_ball_normalizes_survivor_to_nfc_for_surface_prior_hint() {
     assert_eq!(verified, 1);
     assert_eq!(words, ["k\u{e9}m"]);
 }
+
+#[test]
+fn costed_ball_cheap_confusable_keeps_stage_floor_sound_under_prior_first() {
+    let session = edit2_roots_session();
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let wire: crate::cost_table::CostTableWire = serde_json::from_value(serde_json::json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "conf-floor", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0},
+        "confusables": [{"from": "x", "to": "b", "cost": 0.1}]
+    }))
+    .unwrap();
+    let costing = super::Costing {
+        table: wire.compiled().unwrap(),
+        max_cost: None,
+        pool_cap: crate::candidates::MAX_COSTED_CANDIDATES,
+    };
+    let scorer = crate::ranking::WeightedLinearScorer::new(weights_doc_only(0.25));
+    // `zzp` sorts ahead by prior hint, but `bbp` (confusable + edit) has a strictly lower final score.
+    let doc = crate::ranking::SurfaceWordCounts::from_entries([("zzp", 100u32), ("bbp", 10u32)]);
+    let req = super::SuggestRequest {
+        word: "xxp".to_string(),
+        max_suggestions: Some(1),
+        max_edits: Some(2),
+        ..request("xxp", 1)
+    };
+    let group = super::search_grammar_slot(
+        (&session, 0),
+        &req,
+        &bounds,
+        (ScreenState::Used, true, None),
+        (web_time::Instant::now(), web_time::Duration::from_secs(10)),
+        None,
+        (Some(&costing), crate::candidates::MAX_COSTED_CANDIDATES),
+        (None, None, Some(&doc)),
+        &scorer,
+    );
+    let words: Vec<&str> = group.suggestions.iter().map(|s| s.word.as_str()).collect();
+    assert_eq!(
+        words,
+        ["bbp"],
+        "cheap confusable edit-2 survivor bbp must win over zzp: {:?}",
+        group.suggestions
+    );
+}

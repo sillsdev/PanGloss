@@ -984,8 +984,16 @@ fn search_grammar_slot(
             pool_cap,
         });
     let effective_costing = costing.or(flat.as_ref());
-    let min_edit =
-        effective_costing.map_or_else(|| scorer.cheapest_flat_edit(), |c| c.table.cheapest_edit());
+    // Include confusable rules so stage floors stay sound when a confusable undercuts `cheapest_edit`.
+    let min_edit = effective_costing.map_or_else(
+        || scorer.cheapest_flat_edit(),
+        |c| {
+            let cheapest = c.table.cheapest_edit();
+            c.table
+                .min_confusable()
+                .map_or(cheapest, |m| cheapest.min(m))
+        },
+    );
     let max_cost_units = request.max_cost.map(CostTable::units_of);
     let counts_active = scorer.uses_word_shape_signals();
     let signals = ranking::suggest_signals(
