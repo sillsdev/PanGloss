@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use crate::bounds::Bounds;
 use crate::envelope::Request;
-use crate::ops::stems::{LikelyProperNoun, StemChoice, StemParse, StemsRequest, SuggestedGloss};
+use crate::ops::stems::{LikelyProperNoun, StemChoice, StemParse, SuggestedGloss};
 use crate::ops::suggest::{
     run_grammar_with_scorer, SuggestRequest, SuggestWeightsUsed, SuggestionKind,
 };
@@ -26,7 +26,7 @@ use crate::ranking::{
     StemScorer, SuggestFeatures, SuggestScore, SuggestSearchPolicy, WeightedLinearScorer,
 };
 use crate::session::{GrammarSource, LoadReport, Session};
-use crate::{CallCtx, CancelToken, OpRequest};
+use crate::{CallCtx, CancelToken};
 
 fn tiny_config() -> ModelConfig {
     ModelConfig {
@@ -496,6 +496,62 @@ fn morphlm_scorer_noop_at_zero_weight_and_scores_with_positive_weight() {
         &clamped_signals,
     );
     assert_eq!(rescored_clamped, scored_clamped);
+
+    // `SuggestionKind::Script` candidates skip LM scoring in both live and cached paths.
+    let script_features = SuggestFeatures {
+        kind: SuggestionKind::Script,
+        ..features
+    };
+    assert_eq!(
+        weighted.score_suggest(&script_features, &signals),
+        base.score_suggest(&script_features, &signals)
+    );
+    let script_cached = CachedSuggestFeatures {
+        kind: SuggestionKind::Script,
+        ..cached
+    };
+    assert_eq!(
+        weighted.rerank_cached_suggest(&script_cached, &signals),
+        base.rerank_cached_suggest(&script_cached, &signals)
+    );
+}
+
+#[test]
+fn morphlm_rejects_oversized_workspace_before_allocation() {
+    let (grammar, source, _) = load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+    let expected_grammar = morphlm_grammar_hash(&source.semantic_hash);
+    let expected_vocab = morphlm_vocab_hash(&grammar).expect("vocab hash");
+    let mut cfg = tiny_config();
+    cfg.d_model = 256;
+    cfg.n_heads = 8;
+    cfg.d_ff = 1024;
+    cfg.max_seq_len = 8192;
+    assert!(
+        cfg.try_workspace_bytes().expect("workspace bytes") > 16 * 1024 * 1024,
+        "test config must exceed MAX_POOLED_WORKSPACE_BYTES"
+    );
+    let mut model = MorphLm::synthetic(cfg, 23, Precision::I8);
+    model.grammar_hash = expected_grammar;
+    model.vocab_hash = expected_vocab;
+    let bytes = model.to_bytes(true).expect("serialize oversized-ws PGMLM1");
+    let err = MorphLmRuntime::from_bytes_verified(&bytes, &expected_grammar, &expected_vocab)
+        .expect_err("oversized workspace must be rejected before allocation");
+    assert!(
+        err.to_string().contains("workspace size"),
+        "unexpected error: {err}"
+    );
+    let (rt, report) =
+        crate::ranking::load_verified_morphlm(&bytes, bytes.len(), &source.semantic_hash, &grammar);
+    assert!(rt.is_none());
+    assert_eq!(report.status, MorphLmStatus::Ignored);
+    assert_eq!(report.reason.as_deref(), Some("format"));
+    assert!(
+        report
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("workspace size")),
+        "unexpected report: {report:?}"
+    );
 }
 
 #[test]
@@ -564,24 +620,6 @@ fn morphlm_loader_rejects_oversized_payload_and_suggest_key_tracks_model() {
 
 #[test]
 fn additive_stems_metadata_omits_none_and_roundtrips_some() {
-    // Request context: absent and present both deserialize; oversized context is rejected.
-    let req_plain: StemsRequest = serde_json::from_value(json!({"words": ["da"]})).unwrap();
-    assert!(req_plain.validate().is_ok());
-    assert!(req_plain.context.is_none());
-
-    let req_ctx: StemsRequest = serde_json::from_value(json!({
-        "words": ["da"],
-        "context": ["he", "saw", "da", "yesterday"]
-    }))
-    .unwrap();
-    assert!(req_ctx.validate().is_ok());
-    assert_eq!(req_ctx.context.as_deref().map(<[_]>::len), Some(4));
-
-    let too_many: Vec<String> = (0..257).map(|i| format!("w{i}")).collect();
-    let req_too_many: StemsRequest =
-        serde_json::from_value(json!({"words": ["da"], "context": too_many})).unwrap();
-    assert!(req_too_many.validate().is_err());
-
     // SuggestedGloss & LikelyProperNoun omit None and round-trip Some cleanly.
     let gloss_plain = SuggestedGloss {
         gloss: "house".to_string(),
@@ -649,8 +687,7 @@ fn additive_stems_metadata_omits_none_and_roundtrips_some() {
     let req = Request::from_value(json!({
         "id": "st-meta",
         "op": "stems",
-        "words": ["da"],
-        "context": ["ctx"]
+        "words": ["da"]
     }))
     .unwrap();
     let reply: Value = serde_json::to_value(crate::handle(&session, req, &ctx)).unwrap();

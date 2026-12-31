@@ -843,10 +843,6 @@ export type Request =
        */
       class?: string | null;
       /**
-       * Optional surrounding surface tokens for context-aware stem ranking, gloss suggestions, and proper-noun hints (ADR 0038).
-       */
-      context?: string[] | null;
-      /**
        * Proposals or preview: compute opt-in per-class distinguishing "looks like" derivations for targeted choices. Default false.
        */
       detail?: boolean;

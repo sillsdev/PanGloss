@@ -51,7 +51,6 @@ impl ServiceOp for StemsRequest {
         "detailLimit",
         "groupByStem",
         "wordCounts",
-        "context",
         "language",
         "grammarId",
     ];
@@ -76,10 +75,6 @@ impl ServiceOp for StemsRequest {
 pub const MAX_WORDS: usize = 500;
 /// Most (analysis word, class) syntheses one word's proposal tries; the rest are counted in `classesNotTried`.
 const MAX_WILDCARD_SYNTH: usize = 512;
-/// Most context tokens accepted by a `stems` request.
-const MAX_CONTEXT_TOKENS: usize = 256;
-/// Most characters accepted in one `stems` context token.
-const MAX_CONTEXT_TOKEN_CHARS: usize = 256;
 
 /// A `stems` request: `words` proposes choices for each word, `word` with `stem` and `class` previews one.
 #[derive(Debug, Clone, Deserialize)]
@@ -122,9 +117,6 @@ pub struct StemsRequest {
     /// Proposals with `groupByStem: true`: optional map of input word to non-negative corpus/workspace token count (default 1 for any word not listed).
     #[serde(default)]
     pub word_counts: Option<BTreeMap<String, u64>>,
-    /// Optional surrounding surface tokens for context-aware stem ranking, gloss suggestions, and proper-noun hints (ADR 0038).
-    #[serde(default)]
-    pub context: Option<Vec<String>>,
     /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
     #[serde(default)]
     pub language: Option<String>,
@@ -237,22 +229,6 @@ impl OpRequest for StemsRequest {
         }
         if !self.group_by_stem && self.word_counts.is_some() {
             return Err("\"wordCounts\" requires \"groupByStem\": true".to_string());
-        }
-        if let Some(tokens) = &self.context {
-            if tokens.len() > MAX_CONTEXT_TOKENS {
-                return Err(format!(
-                    "\"context\" must hold at most {MAX_CONTEXT_TOKENS} tokens; it has {}",
-                    tokens.len()
-                ));
-            }
-            for (at, tok) in tokens.iter().enumerate() {
-                let chars = tok.chars().count();
-                if chars > MAX_CONTEXT_TOKEN_CHARS {
-                    return Err(format!(
-                        "\"context[{at}]\" must be at most {MAX_CONTEXT_TOKEN_CHARS} characters; it has {chars}"
-                    ));
-                }
-            }
         }
         match self.timeout_ms {
             Some(n) if !(1..=MAX_TIMEOUT_MS).contains(&n) => Err(format!(

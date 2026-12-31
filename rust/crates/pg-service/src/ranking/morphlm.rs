@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use pg_grammar::model::Grammar;
-use pg_morphlm::{Backend, FormatError, MorphLm, ReadingInput, Workspace};
+use pg_morphlm::{Backend, FormatError, ModelConfig, MorphLm, ReadingInput, Workspace};
 use pg_parse::WordAnalysis;
 use sha2::{Digest, Sha256};
 
@@ -95,8 +95,19 @@ impl std::fmt::Debug for MorphLmRuntime {
     }
 }
 
+/// Allocates a `Workspace` only when `cfg.try_workspace_bytes()` fits in `MAX_POOLED_WORKSPACE_BYTES`.
+fn allocate_checked_workspace(cfg: &ModelConfig) -> Result<Workspace, FormatError> {
+    let ws_bytes = cfg.try_workspace_bytes()?;
+    if ws_bytes > MAX_POOLED_WORKSPACE_BYTES {
+        return Err(FormatError::InvalidConfig(format!(
+            "workspace size {ws_bytes} bytes exceeds limit of {MAX_POOLED_WORKSPACE_BYTES} byte(s)"
+        )));
+    }
+    Workspace::try_new(cfg)
+}
+
 impl MorphLmRuntime {
-    /// Parses and verifies `bytes` against expected hashes and validates `Workspace` allocation.
+    /// Parses and verifies `bytes` against expected hashes and validates bounded `Workspace` allocation.
     pub fn from_bytes_verified(
         bytes: &[u8],
         expected_grammar_hash: &[u8; 32],
@@ -104,16 +115,16 @@ impl MorphLmRuntime {
     ) -> Result<Self, FormatError> {
         let model =
             MorphLm::from_bytes_verified(bytes, expected_grammar_hash, expected_vocab_hash)?;
-        let ws = Workspace::try_new(&model.config)?;
+        let ws = allocate_checked_workspace(&model.config)?;
         Ok(Self {
             model: Arc::new(model),
             workspaces: Mutex::new(vec![ws]),
         })
     }
 
-    /// Wraps an already-verified `MorphLm` model.
+    /// Wraps an already-verified `MorphLm` model after checking bounded `Workspace` size.
     pub fn from_model(model: Arc<MorphLm>) -> Result<Self, FormatError> {
-        let ws = Workspace::try_new(&model.config)?;
+        let ws = allocate_checked_workspace(&model.config)?;
         Ok(Self {
             model,
             workspaces: Mutex::new(vec![ws]),
@@ -177,7 +188,7 @@ impl MorphLmRuntime {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             pool.pop()
         }
-        .or_else(|| Workspace::try_new(cfg).ok())?;
+        .or_else(|| allocate_checked_workspace(cfg).ok())?;
 
         // Single-token unmasked pass evaluates the candidate without surrounding sentence context.
         let slices: [&[ReadingInput<'_>]; 1] = [&inputs];
@@ -186,27 +197,31 @@ impl MorphLmRuntime {
             .forward_readings(&slices, &masked, &mut ws, Backend::Auto);
 
         let mut total_nll = 0.0f64;
-        // Condition `root_logits` on each reading's actual `pos_id` rather than `argmax(pos_logits)`.
-        let mut seen_pos: Vec<(usize, f64, Vec<f32>)> = Vec::new();
+        // Condition `root_logits` in-place once per distinct `pos_id` rather than `argmax(pos_logits)`.
         let mut failed = false;
-        for &(pos_id, root_id) in &valid {
-            let entry = if let Some(found) = seen_pos.iter().find(|e| e.0 == pos_id) {
-                found
-            } else {
-                self.model
-                    .forward_head(1, Some(&[pos_id]), None, &mut ws, Backend::Auto);
-                let Some(pos_nll) = logit_nll(&ws.pos_logits[..cfg.n_pos], pos_id) else {
-                    failed = true;
-                    break;
-                };
-                seen_pos.push((pos_id, pos_nll, ws.root_logits[..cfg.n_roots].to_vec()));
-                seen_pos.last().expect("just pushed")
-            };
-            let Some(root_nll) = logit_nll(&entry.2, root_id) else {
+        for (idx, &(pos_id, _)) in valid.iter().enumerate() {
+            if valid[..idx].iter().any(|&(prev_pos, _)| prev_pos == pos_id) {
+                continue;
+            }
+            self.model
+                .forward_head(1, Some(&[pos_id]), None, &mut ws, Backend::Auto);
+            let Some(pos_nll) = logit_nll(&ws.pos_logits[..cfg.n_pos], pos_id) else {
                 failed = true;
                 break;
             };
-            total_nll += entry.1 + root_nll;
+            let root_logits = &ws.root_logits[..cfg.n_roots];
+            let mut ok = true;
+            for &(_, root_id) in valid.iter().skip(idx).filter(|&&(p, _)| p == pos_id) {
+                let Some(root_nll) = logit_nll(root_logits, root_id) else {
+                    ok = false;
+                    break;
+                };
+                total_nll += pos_nll + root_nll;
+            }
+            if !ok {
+                failed = true;
+                break;
+            }
         }
 
         let ws_bytes = cfg.try_workspace_bytes().unwrap_or(usize::MAX);
@@ -464,7 +479,9 @@ impl CandidateScorer for MorphLmScorer {
         signals: &SignalStore<'_>,
     ) -> SuggestScore {
         let base_score = self.base.score_suggest(features, signals);
-        if matches!(features.origin, super::CandidateOrigin::Vouched(_)) {
+        if matches!(features.origin, super::CandidateOrigin::Vouched(_))
+            || features.kind == crate::ops::suggest::SuggestionKind::Script
+        {
             return base_score;
         }
         let lm_penalty = self.lm_penalty_units(features.readings);
