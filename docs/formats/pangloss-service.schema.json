@@ -3967,6 +3967,51 @@
     "ExportFwmdAnswer": {
       "description": "Response for `exportFwmd`.",
       "properties": {
+        "danglingLinks": {
+          "items": {
+            "$ref": "#/definitions/LinkEntryWire"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "findings": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "guide": {
+          "items": {
+            "$ref": "#/definitions/ExportedDocWire"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "issues": {
+          "items": {
+            "$ref": "#/definitions/ExportedDocWire"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "links": {
+          "items": {
+            "$ref": "#/definitions/LinkEntryWire"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "missingTargets": {
           "items": {
             "$ref": "#/definitions/StaleTargetWire"
@@ -3983,6 +4028,38 @@
       "required": [
         "texts",
         "missingTargets"
+      ],
+      "type": "object"
+    },
+    "ExportedDocWire": {
+      "description": "One deterministic exported Guide section or issue `.fw.md` document.",
+      "properties": {
+        "guid": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "markdown": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "guid",
+        "id",
+        "title",
+        "markdown",
+        "sha256"
       ],
       "type": "object"
     },
@@ -5564,6 +5641,66 @@
         }
       },
       "type": "object"
+    },
+    "LinkEntryWire": {
+      "description": "One entry in the exported bidirectional link list.",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/definitions/LinkOriginWire"
+        },
+        "rawUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resolved": {
+          "type": "boolean"
+        },
+        "targetClass": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "type": "string"
+        },
+        "tool": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "kind",
+        "origin",
+        "resolved"
+      ],
+      "type": "object"
+    },
+    "LinkOriginWire": {
+      "description": "Whether a link was authored in prose (`silfw://`) or derived from structure or shared morphemes.",
+      "enum": [
+        "authored",
+        "derived"
+      ],
+      "type": "string"
     },
     "LoadTiming": {
       "description": "Wall-clock milliseconds the loader spent, shown in `ready` and per answer only under `--timing`.",
@@ -11637,7 +11774,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "Request for `exportFwmd`: exports interlinear texts from the session's FieldWorks project path.",
+          "description": "Request for `exportFwmd`: exports interlinear texts, Guide sections, open issues, or links from the session's FieldWorks project path.",
           "properties": {
             "grammarId": {
               "default": null,
@@ -11653,7 +11790,7 @@
             },
             "kind": {
               "default": null,
-              "description": "Export kind; only `\"texts\"` is supported (default when omitted).",
+              "description": "Export kind: `\"texts\"` (default), `\"guide\"`, `\"issues\"`, `\"links\"`, or `\"project\"`.",
               "type": [
                 "string",
                 "null"
@@ -11691,7 +11828,7 @@
             },
             "parseMissing": {
               "default": null,
-              "description": "When true, parse unanalyzed words with the session's loaded parser and mark them `\\ap parser`.",
+              "description": "When true (`\"texts\"` kind only), parse unanalyzed words with the session's loaded parser and mark them `\\ap parser`.",
               "type": [
                 "boolean",
                 "null"
@@ -11708,7 +11845,7 @@
             },
             "textGuids": {
               "default": null,
-              "description": "Optional FieldWorks `Text` GUID filter; when absent or empty, every text is exported.",
+              "description": "Optional FieldWorks `Text` GUID filter (`\"texts\"` kind only); when absent or empty, every text is exported.",
               "items": {
                 "type": "string"
               },

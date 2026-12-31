@@ -61,7 +61,8 @@ windows-sys = { version = "0.61.2", features = ["Win32_System_Threading"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The `screen` op compiles its own cascade, so it needs `foma`, which the browser build must not carry.
 pg-foma.workspace = true
-# The `exportFwmd` op streams `.fwdata`/`.fwbackup` texts on demand on native hosts only.
+# The `exportFwmd` op reads `.fwdata`/`.fwbackup` texts, Guide sections, and issues on native hosts only.
+pg-fwdata.workspace = true
 pg-fwmd.workspace = true
 pg-pack = { workspace = true, features = ["foma-gzip-check"] }
 flate2.workspace = true
@@ -74,8 +75,7 @@ flate2 = { workspace = true, optional = true }
 pg-grammar = { workspace = true, features = ["test-support"] }
 # The stems tests count wildcard parser builds (#1256).
 pg-lexicon = { workspace = true, features = ["test-hooks"] }
-# The moved trace-details tests read FieldWorks fixtures and the conformance suite.
-pg-fwdata.workspace = true
+# The moved trace-details tests read the conformance suite.
 pg-grammar-model.workspace = true
 pg-load = { workspace = true, features = ["fieldworks"] }
 pg-conformance-fixtures.workspace = true
