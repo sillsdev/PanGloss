@@ -1050,9 +1050,7 @@ to = "t"
 [non_word_rules]
 digit_mixed = true
 "#;
-    // "t1", "t2", "t3" move unknown -> non-word (policy.digit-mixed).
-    // "•ay" moves unknown -> accepted (normalized to "tay").
-    // "tay" stays accepted.
+    // t1/t2/t3 move unknown->non-word; "•ay" normalizes to accepted; "tay" stays accepted.
     let reply = ask_full(
         &session,
         None,
