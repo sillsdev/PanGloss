@@ -64,7 +64,7 @@ impl StemWeights {
     };
 }
 
-/// Default versioned linear scorer driven by `default.toml` for `suggest`/`predict` and [`StemWeights`] for `stems`.
+/// Default versioned linear scorer driven by `default.toml` for `suggest`/`predict` and `StemWeights` for `stems`.
 #[derive(Debug, Clone)]
 pub struct WeightedLinearScorer {
     weights: Arc<SuggestWeights>,
