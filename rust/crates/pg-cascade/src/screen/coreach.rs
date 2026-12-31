@@ -1,8 +1,34 @@
 //! The pairs of the fused search that can reach two final states whatever the word, one bit each (#1170).
 
+use rustc_hash::FxHashMap;
+
 use super::table::{Table, EPS};
 use crate::budget::{BuildMeter, BuildRefused};
 use crate::layer::SetOut;
+
+/// A [`CoReach`] with equal rows, then equal columns, stored once.
+pub(super) struct DedupedCoReach {
+    pub(super) row_ids: Vec<u32>,
+    pub(super) col_ids: Vec<u32>,
+    pub(super) rows: usize,
+    pub(super) cols: usize,
+    /// `rows x cols` bits, row by row.
+    pub(super) bits: Vec<u64>,
+}
+
+fn bit(words: &[u64], i: usize) -> bool {
+    words[i >> 6] >> (i & 63) & 1 == 1
+}
+
+fn set_bit(words: &mut [u64], i: usize) {
+    words[i >> 6] |= 1 << (i & 63);
+}
+
+/// The id of `key` among the distinct keys, in order of first appearance.
+fn intern(seen: &mut FxHashMap<Vec<u64>, u32>, key: Vec<u64>) -> u32 {
+    let next = seen.len() as u32;
+    *seen.entry(key).or_insert(next)
+}
 
 /// A bitset over `top state x last state`: set when some word lets the pair reach a pair of two final states.
 pub(super) struct CoReach {
@@ -11,11 +37,96 @@ pub(super) struct CoReach {
 }
 
 impl CoReach {
-    pub(super) fn raw_parts(&self) -> (usize, &[u64]) {
-        (self.n1, &self.live)
+    #[cfg(test)]
+    pub(super) fn from_raw_parts(n1: usize, live: Vec<u64>) -> Self {
+        Self { n1, live }
     }
 
-    pub(super) fn from_raw_parts(n1: usize, live: Vec<u64>) -> Self {
+    fn row(&self, q0: usize) -> Vec<u64> {
+        let (off, n1) = (q0 * self.n1, self.n1);
+        let mut row = vec![0u64; n1.div_ceil(64)];
+        let shift = off & 63;
+        for (w, out) in row.iter_mut().enumerate() {
+            let at = (off >> 6) + w;
+            *out = self.live[at] >> shift;
+            if shift != 0 && at + 1 < self.live.len() {
+                *out |= self.live[at + 1] << (64 - shift);
+            }
+        }
+        if n1 & 63 != 0 {
+            if let Some(tail) = row.last_mut() {
+                *tail &= (1 << (n1 & 63)) - 1;
+            }
+        }
+        row
+    }
+
+    pub(super) fn dedup(&self, n0: usize) -> DedupedCoReach {
+        let mut seen_rows = FxHashMap::default();
+        let row_ids: Vec<u32> = (0..n0)
+            .map(|q0| intern(&mut seen_rows, self.row(q0)))
+            .collect();
+        let rows = seen_rows.len();
+        let mut unique = vec![Vec::new(); rows];
+        for (row, id) in seen_rows {
+            unique[id as usize] = row;
+        }
+        let mut seen_cols = FxHashMap::default();
+        let col_ids: Vec<u32> = (0..self.n1)
+            .map(|c| {
+                let mut col = vec![0u64; rows.div_ceil(64)];
+                for (r, row) in unique.iter().enumerate() {
+                    if bit(row, c) {
+                        set_bit(&mut col, r);
+                    }
+                }
+                intern(&mut seen_cols, col)
+            })
+            .collect();
+        let cols = seen_cols.len();
+        let mut bits = vec![0u64; (rows * cols).div_ceil(64)];
+        for (col, id) in seen_cols {
+            for r in 0..rows {
+                if bit(&col, r) {
+                    set_bit(&mut bits, r * cols + id as usize);
+                }
+            }
+        }
+        DedupedCoReach {
+            row_ids,
+            col_ids,
+            rows,
+            cols,
+            bits,
+        }
+    }
+
+    /// The full bitset of `d`, whose ids the caller has checked against `rows` and `cols`.
+    pub(super) fn expand(d: &DedupedCoReach) -> Self {
+        let n1 = d.col_ids.len();
+        let row_words = n1.div_ceil(64);
+        let mut unique = vec![0u64; d.rows * row_words];
+        for r in 0..d.rows {
+            let row = &mut unique[r * row_words..][..row_words];
+            for (c, &id) in d.col_ids.iter().enumerate() {
+                if bit(&d.bits, r * d.cols + id as usize) {
+                    set_bit(row, c);
+                }
+            }
+        }
+        let mut live = vec![0u64; (d.row_ids.len() * n1).div_ceil(64)];
+        for (q0, &id) in d.row_ids.iter().enumerate() {
+            let off = q0 * n1;
+            let shift = off & 63;
+            let row = &unique[id as usize * row_words..][..row_words];
+            for (w, &word) in row.iter().enumerate() {
+                let at = (off >> 6) + w;
+                live[at] |= word << shift;
+                if shift != 0 && at + 1 < live.len() {
+                    live[at + 1] |= word >> (64 - shift);
+                }
+            }
+        }
         Self { n1, live }
     }
 

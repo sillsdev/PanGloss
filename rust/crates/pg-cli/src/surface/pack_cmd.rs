@@ -392,7 +392,18 @@ fn build_screen_bytes(
     };
     match result {
         Ok(layers) => {
-            let encoded = layers.encode_bytes();
+            let screen = (!layers.supplied_roots).then(|| {
+                layers.reduced_screen(
+                    Default::default(),
+                    Default::default(),
+                    &mut pg_cascade::BuildMeter::default_limits(),
+                    &Default::default(),
+                )
+            });
+            let encoded = match screen {
+                Some(Ok(screen)) => layers.encode_with_screen(&screen),
+                _ => layers.encode_bytes(),
+            };
             let assessment = pg_pack::BackendAssessment {
                 backend: "cascade".to_string(),
                 decision: "admit".to_string(),
