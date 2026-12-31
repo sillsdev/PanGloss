@@ -485,6 +485,24 @@ Result:
 - **Reply & deduplication:** tokens whose `(bucket, ruleId)` stays identical increment `unchanged.{types, tokens}`; tokens whose `(bucket, ruleId)` changes aggregate into `cells[]` keyed by `(fromBucket, toBucket, ruleId?)` (where `ruleId` is the candidate-side `ruleId`, omitted when absent) with `{ fromBucket, toBucket, ruleId?, types, tokens, sampleTypes }`, sorted by `(fromBucket, toBucket, ruleId)`. Repeated surface forms increment only `tokens`, bounding per-request memory by unique types and cell samples rather than raw token count. Both sides pin the same per-slot lexicon snapshot; `inputsStamp` and optional `grammarInputsStamps` reflect the unmutated session.
 - **Cancel / deadline:** returns the processed prefix (`processedTokens < totalTokens`), `complete: false`, and `stopReason: "cancelled" | "timed_out"`.
 
+## Op `intake`: per-token written form, folded key, and case verdict
+
+`interfaces.serveOps.intake` in `pangloss --describe` declares the op; `ready.capabilities` lists `intake`. It is read-only, additive, serve-only (no CLI twin), and runs the shared ADR 0024 text-intake pipeline (`prepare_token_intake` and `CaseEval`) without invoking the grammar parser.
+
+```json
+{"id":"11","op":"intake","words":["\u0130stanbul",{"word":"I\u015f\u0131k","start":9,"end":13},"ev"]}
+{"id":"11","type":"result","op":"intake","inputsStamp":"...","casePolicy":"written-then-lower","titleCaseOnly":false,"locale":"tr","results":[{"written":"\u0130stanbul","foldedKey":"istanbul","caseVerdict":"lowercase","form":"lowercase"},{"start":9,"end":13,"written":"I\u015f\u0131k","foldedKey":"\u0131\u015f\u0131k","caseVerdict":"lowercase","form":"lowercase"},{"written":"ev","foldedKey":"ev","caseVerdict":"written","form":"written"}]}
+```
+
+- **Request:**
+  - `words` (required): 1 to 65,536 entries, each either a non-empty string or `{ word, start?, end? }`. When both `start` and `end` are sent, `end < start` is `bad_request`.
+  - `casePolicy` (optional): `"written-then-lower"` or `"exact"`, overriding the effective text policy's `normalization.case_policy` / session default.
+  - `language` / `grammarId` (optional, exclusive): target grammar slot; required when the session holds more than one grammar.
+- **Answer:**
+  - `inputsStamp`, `casePolicy`, `titleCaseOnly`, `locale?` (omitted when standard Unicode casing applies), `stopReason?` (`"cancelled"` when interrupted before finishing), and `results[]` in input order.
+  - Each `results[]` entry carries `start?`/`end?` (echoed verbatim when supplied), `written` (after canonical normalization and active `[normalization].equivalences`), `foldedKey` (folded under the effective `casePolicy` and locale, including Turkish/Azeri dotted and dotless `I` tailoring), `caseVerdict` (`"written"`, `"lowercase"`, `"titleCase"`, or `"exact"`), `form` (`"written"` or `"lowercase"`), and optional `appliedEquivalences`, `encodingDefects`, and `nonWordRuleId` (omitted when empty/`None`).
+- **Refusals:** empty `words`, more than 65,536 entries, empty `word`, `end < start`, unknown fields, conflicting/missing multi-grammar selectors; each is `bad_request`.
+
 ## Op `suggest`: spelling suggestions for one word, each one verified by the grammar
 
 `interfaces.serveOps.suggest` in `pangloss --describe` declares the op; a binary without that key lacks it, and `ready.capabilities` lists `suggest`. It is read-only, additive and runs in the service dispatcher, so `serve`, the C ABI and the browser binding answer it alike. It makes candidate spellings of the word, asks the session's word verdict (`Session::check_word_bounded`, the same one `check` uses, with its cache) about each, and returns the ones the grammar accepts. There is no n-gram ranking: a suggestion is a word the grammar parses. With training counts held (Op `morphemeStats`), `cost` also reflects how common the suggestion's morphemes are; with none, nothing about order or `cost` changes.

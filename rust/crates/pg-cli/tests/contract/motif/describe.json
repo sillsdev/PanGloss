@@ -2528,6 +2528,37 @@
                 ],
                 "version": 1
               },
+              "intake": {
+                "casePolicies": [
+                  "written-then-lower",
+                  "exact"
+                ],
+                "caseVerdicts": [
+                  "written",
+                  "lowercase",
+                  "titleCase",
+                  "exact"
+                ],
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "limits": {
+                  "words": 65536
+                },
+                "readOnly": true,
+                "request": [
+                  "words",
+                  "casePolicy",
+                  "language",
+                  "grammarId"
+                ],
+                "serveOnly": true,
+                "stopReasons": [
+                  "cancelled"
+                ],
+                "version": 1
+              },
               "inventory": {
                 "answer": [
                   "grammarName",
