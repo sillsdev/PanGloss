@@ -1266,6 +1266,49 @@ mod chain {
     }
 
     #[test]
+    fn the_fused_marked_last_with_coreach_answers_alike_in_no_more_steps() {
+        let mut rng = Rng(0x2112_c0ea_c400_0001);
+        let (mut maybe, mut no, mut saved) = (0, 0, 0);
+        let before = crate::screen::chain::FUSED_MARKED.with(std::cell::Cell::get);
+        for _ in 0..300 {
+            let (uni, ls) = instance(&mut rng);
+            let mut built: Vec<NfaLayer> = ls.iter().map(|l| l.build(uni)).collect();
+            while built.len() < 3 {
+                built.push(relabel_layer(&mut rng, uni));
+            }
+            let marked = relabel_layer(&mut rng, uni);
+            let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
+            let cl = [CarrierLayers {
+                layer: 2,
+                marked: &marked,
+                sites: None,
+            }];
+            let mut bare = Screen::with_carriers(&refs, &cl, ScreenCaps::default());
+            let mut pruned = bare.fork();
+            pruned
+                .add_coreach(&mut crate::BuildMeter::default_limits())
+                .unwrap();
+            assert!(pruned.has_coreach());
+            let mut plain = Screen::new(&refs, ScreenCaps::default());
+            let depth = bare.first_carrier().expect("a carrier");
+            for w in words(&mut rng, uni) {
+                let trace = plain.trace(&w, depth);
+                let (a, b) = (bare.stats().steps, pruned.stats().steps);
+                let want = bare.query(&w, &trace);
+                assert_eq!(pruned.query(&w, &trace), want, "{w:?}");
+                let (a, b) = (bare.stats().steps - a, pruned.stats().steps - b);
+                assert!(b <= a, "{w:?}: coreach took {b} steps, without {a}");
+                saved += a - b;
+                maybe += u64::from(want == Screened::Yes);
+                no += u64::from(want == Screened::No);
+            }
+        }
+        let after = crate::screen::chain::FUSED_MARKED.with(std::cell::Cell::get);
+        assert!(after[0] > before[0], "the fused marked search never ran");
+        assert!(maybe > 100 && no > 100 && saved > 0, "{maybe} {no} {saved}");
+    }
+
+    #[test]
     fn a_cap_inside_the_fused_search_is_undecided_never_no() {
         let (mut hits, mut bad_no) = (0, 0);
         for steps in [4, 8, 12, 20, 30, 50, 80, 150] {

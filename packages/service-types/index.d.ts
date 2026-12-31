@@ -5182,7 +5182,7 @@ export interface SuggestAnswer {
    */
   results: SuggestGroup[];
   /**
-   * Why the screen did or did not back the search: `used`, or `building` (the background build is not done; the answer did not wait), `absent` (a build without the screen), `refused` (the grammar's layers), `tooCostly` (screening a candidate would cost about as much as parsing it), `rootsSupplied` (the lexicon holds supplied roots) or `failed` (the build thread died); every state but `used` caps exhaustive edits at 1 (though when `maxEdits >= 2` and earlier tiers find nothing, the bounded root n-gram fallback may still return `edits: 2`). Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as "slow".
+   * Why the screen did or did not back the search: `used`, or `building` (the background build is not done; the answer did not wait), `absent` (a build without the screen), `refused` (the grammar's layers), `tooCostly` (screening a candidate would cost about as much as parsing it), `rootsSupplied` (the lexicon holds supplied roots that the screen's root-only overlay cannot hold) or `failed` (the build thread died); every state but `used` caps exhaustive edits at 1 (though when `maxEdits >= 2` and earlier tiers find nothing, the bounded root n-gram fallback may still return `edits: 2`). Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as "slow".
    */
   screen?: ScreenState | null;
   /**

@@ -2,8 +2,10 @@
 
 use super::set_arc_tests::shape_layer;
 use super::table::{Table, EPS};
+use super::tests::built_stack;
 use crate::layer::{
-    Arc, Input, LabelTable, Layer, LayerScratch, NfaBuilder, NfaLayer, Output, SetArc,
+    per_token_set_arcs, Arc, Input, LabelTable, Layer, LayerScratch, NfaBuilder, NfaLayer, Output,
+    ReduceCaps, ReducedLayer, SetArc,
 };
 use crate::tests::Rng;
 use crate::TokenSet;
@@ -304,4 +306,31 @@ fn each_target_indexes_small_set_on_wide_narrow_row() {
     assert_eq!(below_above_steps, 2);
 
     assert_eq!(empty_table.each_target(0, &word, hit_set, |_| {}), 0);
+}
+
+#[test]
+fn table_layer_set_arcs_match_the_per_token_read() {
+    let mut rng = Rng(0x7ab1_e5e7);
+    let (mut tables, mut arcs) = (0, 0);
+    for trial in 0..200 {
+        let (uni, built) = built_stack(&mut rng, trial);
+        for layer in &built {
+            let ReducedLayer::Minimal(t) = layer.reduced(ReduceCaps::default()) else {
+                continue;
+            };
+            tables += 1;
+            for s in 0..t.state_count() as u32 {
+                let (mut a, mut b) = (LabelTable::default(), LabelTable::default());
+                a.begin_word(uni, None);
+                b.begin_word(uni, None);
+                let (mut got, mut want) = (Vec::new(), Vec::new());
+                t.set_arcs(&mut LayerScratch::default(), s, &mut a, &mut got);
+                per_token_set_arcs(&t, &mut LayerScratch::default(), s, &mut b, &mut want);
+                assert_eq!(got, want, "trial {trial} state {s}");
+                assert!(a == b, "trial {trial} state {s}: labels differ");
+                arcs += got.len();
+            }
+        }
+    }
+    assert!(tables > 100 && arcs > 500, "{tables} {arcs}");
 }

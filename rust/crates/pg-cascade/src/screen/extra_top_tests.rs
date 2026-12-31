@@ -1,12 +1,13 @@
 //! Unit, differential, and planted-fault tests for [`ExtraTop`] and [`TopMode`].
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::ball_run::BallOutcome;
 use super::coreach::CoReach;
 use super::tests::{built_stack, nfa, random_word};
 use super::{ball_tests, ExtraTop, Mutation, Screen, ScreenCaps, ScreenReason, Screened};
-use crate::layer::{Input, NfaBuilder, NfaLayer, Output, ReduceCaps, ScreenLayers};
+use crate::layer::{Input, Layer, NfaBuilder, NfaLayer, Output, ReduceCaps, ScreenLayers};
 use crate::tests::Rng;
 use crate::BuildMeter;
 
@@ -248,17 +249,12 @@ fn extra_top_enforces_caps_guards_codec_and_ball_and_checks_alphabet() {
     let mut union_s = base.with_extra_top(extra.clone());
     assert!(union_s.encode_tables().is_none());
     let b = ball_tests::ball(&[0], 2, 1);
-    assert!(matches!(
-        union_s.screen_ball(&b, &mut |_| false),
-        BallOutcome::Undecided(ScreenReason::SuppliedRoots)
-    ));
-
+    // `[0]` is Lex's word and `[1]` is S's: the union ball keeps both, the replaced one only S's.
+    assert_ball_matches_candidates(&mut union_s, &b);
     let mut replace_s = base.with_replaced_top(extra.clone());
     assert!(replace_s.encode_tables().is_none());
-    assert!(matches!(
-        replace_s.screen_ball(&b, &mut |_| false),
-        BallOutcome::Undecided(ScreenReason::SuppliedRoots)
-    ));
+    assert_ball_matches_candidates(&mut replace_s, &b);
+
     let tr = base.trace(&[0], 0);
     assert_eq!(
         union_s.query(&[0], &tr),
@@ -566,4 +562,46 @@ fn query_base_with_extra_matches_lex_union_s_across_all_four_terms_and_magg() {
         Screened::No,
         "SkipExtraMark must turn M(S) o Z hit red"
     );
+}
+
+/// The survivors of `screen_ball` are exactly the ball's strings `screen` answers `yes` for, one at a time.
+fn assert_ball_matches_candidates(screen: &mut Screen, ball: &super::ball::Ball) -> usize {
+    let expect: BTreeSet<Vec<u32>> = ball_tests::strings_of(ball)
+        .into_iter()
+        .filter(|w| screen.screen(w) == Screened::Yes)
+        .collect();
+    let BallOutcome::Survivors(got) = screen.screen_ball(ball, &mut |_| false) else {
+        panic!("a small ball is decided");
+    };
+    assert_eq!(ball_tests::strings_of(&got), expect);
+    expect.len()
+}
+
+#[test]
+fn ball_under_union_and_replaced_tops_matches_candidate_screening_on_random_stacks() {
+    let mut rng = Rng(0x1849_ba11);
+    let (mut survived, mut only_extra, mut faulted) = (0, 0, 0);
+    for trial in 0..24 {
+        let (uni, layers) = built_stack(&mut rng, trial);
+        let extra_words: Vec<Vec<u32>> = (0..3).map(|_| random_word(&mut rng, uni)).collect();
+        let s_red = trie_layer(uni, &extra_words);
+        let extra = ExtraTop::read(&s_red, super::SUPPLIED_TOP_MAX_BYTES).unwrap();
+        let refs: Vec<&dyn Layer> = layers.iter().map(|l| l as &dyn Layer).collect();
+        let base = Screen::new(&refs, ScreenCaps::default());
+        let mut union_s = base.with_extra_top(extra.clone());
+        let mut replace_s = base.with_replaced_top(extra);
+        let mut plain = base.fork();
+        let mut skipped = union_s.fork().with_mutation(Mutation::SkipExtraTop);
+        for _ in 0..4 {
+            let b = ball_tests::ball(&random_word(&mut rng, uni), uni, 2);
+            let union_n = assert_ball_matches_candidates(&mut union_s, &b);
+            survived += union_n + assert_ball_matches_candidates(&mut replace_s, &b);
+            only_extra += union_n - assert_ball_matches_candidates(&mut plain, &b).min(union_n);
+            if let BallOutcome::Survivors(got) = skipped.screen_ball(&b, &mut |_| false) {
+                faulted += usize::from(ball_tests::strings_of(&got).len() < union_n);
+            }
+        }
+    }
+    assert!(survived > 100 && only_extra > 0, "{survived} {only_extra}");
+    assert!(faulted > 0, "skipping S in the ball never lost a word");
 }

@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 use super::ball::Ball;
 #[cfg(test)]
 use super::Mutation;
-use super::{ReduceStop, Scratch, Screen, ScreenCaps, ScreenReason, Table, EPS};
+use super::{ReduceStop, Scratch, Screen, ScreenCaps, ScreenReason, Table, TopMode, EPS};
 use crate::layer::{LabelTable, TokenNfa};
 
 /// Smallest automaton worth determinising; tests determinise every one.
@@ -72,10 +72,6 @@ impl Screen {
             self.stats.undecided += 1;
             return (BallOutcome::Undecided(r), None);
         }
-        if !self.top_mode.is_base() {
-            self.stats.undecided += 1;
-            return (BallOutcome::Undecided(ScreenReason::SuppliedRoots), None);
-        }
         if ball
             .max_token()
             .is_some_and(|t| t as usize >= self.universe)
@@ -128,7 +124,7 @@ impl Screen {
         // `kept[j]` is the language the layers below tape `j` may write and the ball still reaches.
         let mut kept: Vec<Option<Rc<TokenNfa>>> = vec![None; layers + 1];
         let top = Rc::new(ball);
-        let mut kept_bytes = top.bytes();
+        let mut kept_bytes = top.bytes() + self.top_mode.extra_bytes();
         kept[layers] = Some(Rc::clone(&top));
         let mut a = top;
         let mut k = layers - 1;
@@ -164,7 +160,25 @@ impl Screen {
             let above = kept[j + 1]
                 .as_ref()
                 .expect("every tape above layer 0 has a backward language");
-            f = self.image(self.ids[j], &f, above, kept_bytes, steps, stop)?;
+            let tables = Arc::clone(&self.tables);
+            let top_mode = self.top_mode.clone();
+            let base = tables[self.ids[j]].as_ref();
+            // Only the top layer `Lex` has an overlay: the backward pass never reads it.
+            let writers: Vec<&Table> = match &top_mode {
+                TopMode::Union(extra) if j == 0 => {
+                    #[cfg(test)]
+                    if self.mutation == Some(Mutation::SkipExtraTop) {
+                        vec![base]
+                    } else {
+                        vec![base, extra.table.as_ref()]
+                    }
+                    #[cfg(not(test))]
+                    vec![base, extra.table.as_ref()]
+                }
+                TopMode::Replace(extra) if j == 0 => vec![extra.table.as_ref()],
+                _ => vec![base],
+            };
+            f = self.image(&writers, &f, above, kept_bytes, steps, stop)?;
             if f.states() > DETERMINISE_MIN_STATES {
                 *phase = Some(BallPhase::ForwardDet);
                 f = self
@@ -346,17 +360,16 @@ impl Screen {
         )
     }
 
-    /// `image_t(f) ∩ b`: the strings of `b` that layer table `table` writes from some string of `f`.
+    /// `image_t(f) ∩ b`, unioned over `tables`: the strings of `b` that any of them writes from some string of `f`.
     fn image(
         &mut self,
-        table: usize,
+        tables: &[&Table],
         f: &TokenNfa,
         b: &TokenNfa,
         kept_bytes: u64,
         steps: &mut u64,
         stop: &mut dyn FnMut(u64) -> bool,
     ) -> Result<TokenNfa, Halt> {
-        let t: &Table = &self.tables[table];
         let caps = self.caps;
         let Scratch { reduce, labels, .. } = &mut self.scratch;
         let held = self.stats.table_bytes + kept_bytes + f.bytes();
@@ -371,9 +384,18 @@ impl Screen {
                 Err(r.into())
             }
         };
-        let mut ids: FxHashMap<(u32, u32, u32), u32> = FxHashMap::default();
-        let mut nodes: Vec<(u32, u32, u32)> = vec![(t.start, 0, 0)];
-        ids.insert((t.start, 0, 0), 0);
+        // A node is `(table, state, f state, b state)`; with two tables node 0 is a start that moves to each one's.
+        type Node = (u32, u32, u32, u32);
+        const FORK: u32 = u32::MAX;
+        let mut ids: FxHashMap<Node, u32> = FxHashMap::default();
+        let start = |i: usize| (i as u32, tables[i].start, 0, 0);
+        let first = if tables.len() == 1 {
+            start(0)
+        } else {
+            (FORK, 0, 0, 0)
+        };
+        let mut nodes: Vec<Node> = vec![first];
+        ids.insert(first, 0);
         reduce.begin();
         let mut entry_bytes = 0u64;
         let mut i = 0;
@@ -392,17 +414,28 @@ impl Screen {
             if i.is_multiple_of(POLL_NODES) && stop(*steps) {
                 return Err(Halt::Stopped);
             }
-            let (q, fs, bq) = nodes[i];
+            let (ti, q, fs, bq) = nodes[i];
             i += 1;
             ev.clear();
             av.clear();
-            let mut intern = |n: (u32, u32, u32), nodes: &mut Vec<(u32, u32, u32)>| -> u32 {
+            let mut intern = |n: Node, nodes: &mut Vec<Node>| -> u32 {
                 let len = nodes.len() as u32;
                 *ids.entry(n).or_insert_with(|| {
                     nodes.push(n);
                     len
                 })
             };
+            if ti == FORK {
+                for at in 0..tables.len() {
+                    ev.push(intern(start(at), &mut nodes));
+                }
+                *steps += ev.len() as u64 + 1;
+                let (eps_from, arcs_from) = (reduce.eps.len(), reduce.arcs.len());
+                reduce.eps.extend(ev.iter().copied());
+                entry_bytes += reduce.close_node(false, eps_from, arcs_from);
+                continue;
+            }
+            let t = tables[ti as usize];
             let frow = f.row(fs);
             let lab: &LabelTable = labels;
             let reads = |inp: u32| {
@@ -411,10 +444,10 @@ impl Screen {
             };
             t.each_quiet(q, |inp, to| {
                 if inp == EPS {
-                    ev.push(intern((to, fs, bq), &mut nodes));
+                    ev.push(intern((ti, to, fs, bq), &mut nodes));
                 } else {
                     for &(_, f2) in reads(inp) {
-                        ev.push(intern((to, f2, bq), &mut nodes));
+                        ev.push(intern((ti, to, f2, bq), &mut nodes));
                     }
                 }
             });
@@ -425,10 +458,10 @@ impl Screen {
                 for o in labels.members(blabel) {
                     t.each_writing(q, o, |inp, to| {
                         if inp == EPS {
-                            av.push((o, intern((to, fs, b2), &mut nodes)));
+                            av.push((o, intern((ti, to, fs, b2), &mut nodes)));
                         } else {
                             for &(_, f2) in reads(inp) {
-                                av.push((o, intern((to, f2, b2), &mut nodes)));
+                                av.push((o, intern((ti, to, f2, b2), &mut nodes)));
                             }
                         }
                     });

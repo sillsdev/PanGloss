@@ -374,8 +374,15 @@ fn ball_filter_with_detail_reports_phase_codes() {
     let capped = ScreenSession::build_capped(g, caps, QueryCaps::default());
     let cancel = CancelToken::new();
     let bounds = Bounds::unbounded(&cancel);
-    let (ball, detail) =
-        capped.ball_filter_with_detail("kat", 2, &alphabet, &bounds, Duration::from_secs(60));
+    let base = super::SuppliedOverlay::None;
+    let (ball, detail) = capped.ball_filter_with_detail(
+        "kat",
+        2,
+        &alphabet,
+        &bounds,
+        Duration::from_secs(60),
+        &base,
+    );
     assert!(matches!(ball, Ball::Undecided(Undecided::Capped)));
     let detail = detail.expect("capped ball must report detail");
     assert!(
@@ -384,7 +391,7 @@ fn ball_filter_with_detail_reports_phase_codes() {
     );
 
     let (off_ball, off_detail) =
-        capped.ball_filter_with_detail("q", 1, &alphabet, &bounds, Duration::from_secs(60));
+        capped.ball_filter_with_detail("q", 1, &alphabet, &bounds, Duration::from_secs(60), &base);
     assert!(matches!(off_ball, Ball::Undecided(Undecided::OffAlphabet)));
     assert_eq!(off_detail, None);
 }
