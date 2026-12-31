@@ -720,7 +720,7 @@ const IMPORT_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--no-provenance",
         takes_value: false,
-        summary: "omit conversionProvenance from the emitted snapshot JSON (smaller output); refuses --digest",
+        summary: "emit compact JSON with a minimal schemaVersion 1 conversionProvenance stub (compiles and keeps grammarDigest/complete, but cannot produce facts); refuses --digest",
     },
     crate::diagnostics_out::FLAG,
 ];

@@ -218,6 +218,11 @@ where
         .conversion_provenance
         .validate()
         .map_err(|error| FactsError::InvalidSnapshot(error.to_string()))?;
+    if snapshot.conversion_provenance.is_minimal_stub() {
+        return Err(FactsError::InvalidSnapshot(
+            "snapshot contains minimal conversion provenance (schemaVersion 1, such as from `import --no-provenance`); re-import without --no-provenance to produce facts".to_string(),
+        ));
+    }
     crate::morphology::validate_authored_guids(&snapshot)?;
     crate::phonology::guids::validate_authored_guids(&snapshot)?;
 
@@ -1040,5 +1045,37 @@ mod tests {
             Snapshot::from_value(missing_version),
             Err(pg_snapshot::SnapshotError::Json(_))
         ));
+    }
+
+    #[test]
+    fn minimal_provenance_stub_is_rejected_with_reimport_guidance() {
+        let mut snapshot =
+            Snapshot::from_json(std::str::from_utf8(&fixture_source()).unwrap()).unwrap();
+        snapshot.conversion_provenance.source_inventory_status =
+            pg_snapshot::SourceInventoryStatus::ImportedComplete;
+        snapshot.conversion_provenance.writing_systems_read = Some(true);
+        let minimal = snapshot.to_compact_json_minimal_provenance();
+        let temporary = tempdir().unwrap();
+        let output = temporary.path().join("minimal.sqlite");
+
+        let err = write_facts_inner(
+            minimal.as_bytes(),
+            CONTEXT,
+            &output,
+            PRODUCER,
+            FactsOptions::default(),
+            |_| {},
+        )
+        .unwrap_err();
+        match err {
+            FactsError::InvalidSnapshot(message) => {
+                assert!(
+                    message.contains("--no-provenance") && message.contains("re-import"),
+                    "unexpected error message: {message}"
+                );
+            }
+            other => panic!("expected InvalidSnapshot, got {other:?}"),
+        }
+        assert!(!output.exists());
     }
 }

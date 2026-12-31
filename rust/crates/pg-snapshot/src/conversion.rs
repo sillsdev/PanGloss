@@ -912,6 +912,39 @@ impl ConversionProvenance {
         }
     }
 
+    /// A minimal stub that keeps compile and digest metadata while emptying per-object provenance tables.
+    pub fn minimal_for_compile(&self) -> Self {
+        // Schema version 1 forbids `Unknown`, so keep version 0 honestly when status is unresolved.
+        let schema_version = if self.source_inventory_status == SourceInventoryStatus::Unknown {
+            0
+        } else {
+            1
+        };
+        ConversionProvenance {
+            schema_version,
+            source_inventory_status: self.source_inventory_status,
+            source_census: self.source_census.clone(),
+            source_objects: Vec::new(),
+            graph_to_snapshot: ConversionInventory::default(),
+            import_load_decisions: Vec::new(),
+            import_issues: self.import_issues.clone(),
+            writing_systems_read: self.writing_systems_read,
+        }
+    }
+
+    /// Whether this provenance is a minimal imported stub with its per-object tables stripped.
+    pub fn is_minimal_stub(&self) -> bool {
+        self.schema_version == 1
+            && matches!(
+                self.source_inventory_status,
+                SourceInventoryStatus::ImportedComplete
+                    | SourceInventoryStatus::ImportedWithFatalIssues
+            )
+            && self.source_objects.is_empty()
+            && self.graph_to_snapshot == ConversionInventory::default()
+            && self.import_load_decisions.is_empty()
+    }
+
     /// Checks the supported status/version pairs and the source-header census for this schema.
     pub fn validate(&self) -> Result<(), ProvenanceError> {
         match self.schema_version {

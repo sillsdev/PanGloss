@@ -225,6 +225,12 @@ impl Snapshot {
             .expect("Snapshot serialization is infallible")
     }
 
+    /// Serialize to compact JSON with a minimal `conversionProvenance` stub that compiles and preserves digest completeness.
+    pub fn to_compact_json_minimal_provenance(&self) -> String {
+        serde_json::to_string(&SnapshotWithMinimalProvenance::from(self))
+            .expect("Snapshot serialization is infallible")
+    }
+
     /// A stable hex digest (SHA-256) of this snapshot's semantic fields: the stats cache's
     /// grammar-change detector. Hashes every field except [`Snapshot::conversion_provenance`], so
     /// an import that changes only its diagnostics (a re-import with the same source graph, a
@@ -372,6 +378,56 @@ impl<'a> From<&'a Snapshot> for SnapshotWithoutProvenance<'a> {
             wfi_glosses,
             semantic_domains,
             sense_semantic_domains,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SnapshotWithMinimalProvenance<'a> {
+    schema: &'a str,
+    schema_version: u32,
+    project: &'a Project,
+    feature_systems: &'a FeatureSystems,
+    phonology: &'a Phonology,
+    morphology: &'a Morphology,
+    lexicon: &'a Lexicon,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    wfi_glosses: &'a BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    semantic_domains: &'a BTreeMap<Guid, SemanticDomain>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    sense_semantic_domains: &'a BTreeMap<Guid, Vec<Guid>>,
+    conversion_provenance: ConversionProvenance,
+}
+
+impl<'a> From<&'a Snapshot> for SnapshotWithMinimalProvenance<'a> {
+    fn from(snapshot: &'a Snapshot) -> Self {
+        let Snapshot {
+            schema,
+            schema_version,
+            project,
+            feature_systems,
+            phonology,
+            morphology,
+            lexicon,
+            wfi_glosses,
+            semantic_domains,
+            sense_semantic_domains,
+            conversion_provenance,
+        } = snapshot;
+        SnapshotWithMinimalProvenance {
+            schema: schema.as_str(),
+            schema_version: *schema_version,
+            project,
+            feature_systems,
+            phonology,
+            morphology,
+            lexicon,
+            wfi_glosses,
+            semantic_domains,
+            sense_semantic_domains,
+            conversion_provenance: conversion_provenance.minimal_for_compile(),
         }
     }
 }

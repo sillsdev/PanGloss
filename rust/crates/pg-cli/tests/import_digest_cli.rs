@@ -377,7 +377,7 @@ fn citation_form_edit_without_strata_keeps_digest_and_parse_results() {
 }
 
 #[test]
-fn import_carries_phonology_descriptions_and_no_provenance_omits_provenance() {
+fn import_carries_phonology_descriptions_and_no_provenance_emits_minimal_stub() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let baseline = project(dir, "base.fwdata");
@@ -397,16 +397,22 @@ fn import_carries_phonology_descriptions_and_no_provenance_omits_provenance() {
         );
     std::fs::write(dir.join("described.fwdata"), described_xml).unwrap();
 
-    assert_eq!(
-        digest_of(dir, "described.fwdata"),
-        digest_of(dir, &baseline)
-    );
+    let expected_digest = digest_of(dir, "described.fwdata");
+    assert_eq!(expected_digest, digest_of(dir, &baseline));
 
     let full_out = run(dir, &["import", "described.fwdata", "--out", "full.json"]);
     assert!(full_out.status.success(), "{}", stderr(&full_out));
     let full_raw = std::fs::read_to_string(dir.join("full.json")).unwrap();
+    assert!(
+        full_raw.contains("\n  "),
+        "default import stays pretty-printed"
+    );
     let full_json: Value = serde_json::from_str(&full_raw).unwrap();
-    assert!(full_json.get("conversionProvenance").is_some());
+    assert_eq!(full_json["conversionProvenance"]["schemaVersion"], 2);
+    assert!(!full_json["conversionProvenance"]["sourceObjects"]
+        .as_array()
+        .unwrap()
+        .is_empty());
     assert_eq!(
         full_json["phonology"]["descriptions"]["00000000-0000-0000-0000-000000000012"],
         "Voiceless alveolar stop"
@@ -432,18 +438,82 @@ fn import_carries_phonology_descriptions_and_no_provenance_omits_provenance() {
     );
     assert!(lean_out.status.success(), "{}", stderr(&lean_out));
     let lean_raw = std::fs::read_to_string(dir.join("lean.json")).unwrap();
+    assert!(
+        !lean_raw.contains('\n'),
+        "--no-provenance writes compact JSON"
+    );
     let lean_json: Value = serde_json::from_str(&lean_raw).unwrap();
-    assert!(lean_json.get("conversionProvenance").is_none());
+    let prov = &lean_json["conversionProvenance"];
+    assert_eq!(prov["schemaVersion"], 1);
+    assert_eq!(prov["sourceInventoryStatus"], "importedComplete");
+    assert_eq!(prov["writingSystemsRead"], true);
+    assert_eq!(
+        prov["sourceCensus"],
+        full_json["conversionProvenance"]["sourceCensus"]
+    );
+    assert_eq!(
+        prov["importIssues"],
+        full_json["conversionProvenance"]["importIssues"]
+    );
+    assert_eq!(prov["sourceObjects"], serde_json::json!([]));
+    assert_eq!(prov["importLoadDecisions"], serde_json::json!([]));
+    for stage in [
+        "authored",
+        "considered",
+        "selected",
+        "represented",
+        "rejected",
+        "synthesized",
+    ] {
+        assert_eq!(prov["graphToSnapshot"][stage], serde_json::json!([]));
+    }
     assert_eq!(
         lean_json["phonology"]["descriptions"],
         full_json["phonology"]["descriptions"]
     );
     assert!(lean_raw.len() < full_raw.len());
-    let reparsed = Snapshot::from_json(&lean_raw).expect("reduced snapshot parses");
-    assert_eq!(
-        reparsed.grammar_digest(),
-        Snapshot::from_json(&full_raw).unwrap().grammar_digest()
+
+    let full_snap = Snapshot::from_json(&full_raw).unwrap();
+    let lean_snap = Snapshot::from_json(&lean_raw).expect("minimal snapshot parses");
+    assert_eq!(lean_snap.grammar_hash(), full_snap.grammar_hash());
+    assert_eq!(lean_snap.grammar_digest(), full_snap.grammar_digest());
+
+    let lean_digest = digest_of(dir, "lean.json");
+    assert_eq!(lean_digest, expected_digest);
+    assert_eq!(lean_digest["complete"], true);
+
+    let full_parse = run(dir, &["parse", "full.json", "kat"]);
+    assert!(full_parse.status.success(), "{}", stderr(&full_parse));
+    let lean_parse = run(dir, &["parse", "lean.json", "kat"]);
+    assert!(lean_parse.status.success(), "{}", stderr(&lean_parse));
+    assert_eq!(lean_parse.stdout, full_parse.stdout);
+
+    std::fs::write(
+        dir.join("context.json"),
+        br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{"id":"no-prov"},"inputKind":"baseline","dryRunDigest":null}"#,
+    )
+    .unwrap();
+    let facts_out = run(
+        dir,
+        &[
+            "facts",
+            "lean.json",
+            "--out",
+            "lean.sqlite",
+            "--context",
+            "context.json",
+        ],
     );
+    assert!(
+        !facts_out.status.success(),
+        "facts must reject minimal stub"
+    );
+    assert!(
+        stderr(&facts_out).contains("--no-provenance") && stderr(&facts_out).contains("re-import"),
+        "{}",
+        stderr(&facts_out)
+    );
+    assert!(!dir.join("lean.sqlite").exists());
 
     let conflict = run(
         dir,
