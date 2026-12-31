@@ -421,7 +421,7 @@ where
                 params![section.section, section.status, section.source_scope, section.reason_code],
             )?;
         }
-        crate::stats::insert_catalog(
+        crate::stats::insert::insert_catalog(
             &transaction,
             stats
                 .as_ref()
@@ -484,7 +484,7 @@ where
             },
         )?;
         if let Some(stats) = &stats {
-            crate::stats::insert(&transaction, stats)?;
+            crate::stats::insert::insert(&transaction, stats)?;
         }
         crate::guid::canonicalize_stored_guids(&transaction)?;
         // complete=1 says the write finished and verified; a light file's omissions are in its sections and light_omissions.
