@@ -534,3 +534,142 @@ fn prefix_answer_covers_a_first_member_that_starts_after_an_optional_segment() {
     assert!(every_split > searches);
     assert_eq!(searches, 1, "only the split ending at length 3 is searched");
 }
+
+#[test]
+fn bare_prefix_batch_walks_once_across_multiple_bare_rules_and_keeps_parity() {
+    struct BatchCountingLookup {
+        ka: Vec<u32>,
+        entry: LexEntryId,
+        batch_calls: std::sync::atomic::AtomicUsize,
+        single_calls: std::sync::atomic::AtomicUsize,
+        searches: std::sync::atomic::AtomicUsize,
+    }
+    impl pg_rules::stratum::NonHeadLookup for BatchCountingLookup {
+        fn search(
+            &self,
+            _stratum: StratumId,
+            shape: &Shape,
+            _stats: Option<&pg_rules::stats::StatsCollector>,
+        ) -> Vec<pg_rules::word::ResolvedRoot> {
+            self.searches
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if char_defs(shape) == self.ka {
+                vec![pg_rules::word::ResolvedRoot::Grammar(
+                    AllomorphId(300),
+                    self.entry,
+                )]
+            } else {
+                Vec::new()
+            }
+        }
+        fn eligible_prefix_ends(
+            &self,
+            _stratum: StratumId,
+            _non_head_required: FsId,
+            _non_head_prod: &MprSet,
+            shape: &Shape,
+        ) -> Option<Vec<bool>> {
+            self.single_calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some(vec![false; shape.len().saturating_sub(1)])
+        }
+        fn eligible_prefix_ends_batch(
+            &self,
+            _stratum: StratumId,
+            specs: &[(FsId, &MprSet)],
+            shape: &Shape,
+        ) -> Option<Vec<u64>> {
+            self.batch_calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let mut out = vec![0u64; shape.len().saturating_sub(1)];
+            let ka_match = char_defs(shape).starts_with(&self.ka);
+            if ka_match && self.ka.len() < out.len() {
+                for (bit, &(_, prod)) in specs.iter().enumerate() {
+                    if prod.is_empty() {
+                        out[self.ka.len()] |= 1u64 << bit;
+                    }
+                }
+            }
+            Some(out)
+        }
+    }
+
+    let mut g = load_alpha_grammar();
+    let entry = push_entry(&mut g, FsId(0), &MprSet::EMPTY);
+    push_allomorph(&mut g, entry, "ka");
+    let rule1 = non_head_first_rule(&g);
+    let r1 = push_mrule(&mut g, rule1);
+    let mut restricted_rule = non_head_first_rule(&g);
+    if let MorphRuleDef::Compounding(def) = &mut restricted_rule {
+        def.non_head_prod_restrictions_mpr = MprSet::from_bits(1);
+    }
+    let r2 = push_mrule(&mut g, restricted_rule);
+    let s = push_stratum(&mut g, vec![r1, r2]);
+    let cache = pg_rules::cache::RuleCache::build(&g);
+
+    for word in ["aapa", "kaapa"] {
+        let batched = BatchCountingLookup {
+            ka: char_defs(&shape_with_lanes(&g, "ka")),
+            entry,
+            batch_calls: std::sync::atomic::AtomicUsize::new(0),
+            single_calls: std::sync::atomic::AtomicUsize::new(0),
+            searches: std::sync::atomic::AtomicUsize::new(0),
+        };
+        let got = analysis_with(
+            &g,
+            s,
+            Word::new(shape_with_lanes(&g, word), s),
+            &AnalyzerConfig::default(),
+            &WordBudget::new(usize::MAX),
+            AnalysisOpts {
+                non_head_root_filter: Some(&batched),
+                cache: Some(&cache),
+                ..Default::default()
+            },
+        );
+        let unskipped_lookup = CountingLookup {
+            ka: char_defs(&shape_with_lanes(&g, "ka")),
+            entry,
+            prefix: None,
+            searches: std::sync::atomic::AtomicUsize::new(0),
+        };
+        let want = analysis_with(
+            &g,
+            s,
+            Word::new(shape_with_lanes(&g, word), s),
+            &AnalyzerConfig::default(),
+            &WordBudget::new(usize::MAX),
+            AnalysisOpts {
+                non_head_root_filter: Some(&unskipped_lookup),
+                cache: Some(&cache),
+                ..Default::default()
+            },
+        );
+        let mut got_shapes: Vec<Vec<u32>> = got.words.iter().map(|w| char_defs(&w.shape)).collect();
+        let mut want_shapes: Vec<Vec<u32>> =
+            want.words.iter().map(|w| char_defs(&w.shape)).collect();
+        got_shapes.sort();
+        want_shapes.sort();
+        assert_eq!(got_shapes, want_shapes, "{word}");
+        assert_eq!(
+            batched
+                .batch_calls
+                .load(std::sync::atomic::Ordering::Relaxed),
+            1,
+            "{word}: expected one shared batch walk across both bare rules"
+        );
+        assert_eq!(
+            batched
+                .single_calls
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "{word}: expected no per-rule fallback walk"
+        );
+        if word == "aapa" {
+            assert_eq!(
+                batched.searches.load(std::sync::atomic::Ordering::Relaxed),
+                0
+            );
+        }
+    }
+}

@@ -46,7 +46,7 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
         if self.morpher.overlay.is_some() {
             return None;
         }
-        let eligible = self.morpher.root_annotations.non_head_eligible(
+        let (kinds, bit) = self.morpher.root_annotations.non_head_eligible(
             st,
             non_head_required,
             non_head_prod,
@@ -58,10 +58,42 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
                 pg_rules::branch_census::Timer::start(),
             )
         });
-        let ans =
-            self.morpher
-                .root_index
-                .eligible_prefix_ends(&self.morpher.g, st, shape, eligible);
+        let ans = self
+            .morpher
+            .root_index
+            .root_ends(&self.morpher.g, st, shape, 0, kinds, 1u64 << bit)
+            .map(|masks| masks.into_iter().map(|mask| mask != 0).collect());
+        if let Some((work0, t0)) = start {
+            pg_rules::branch_census::record_gate_eligible_prefix(
+                pg_rules::branch_census::active_work_steps().saturating_sub(work0),
+                t0.ns(),
+            );
+        }
+        ans
+    }
+
+    fn eligible_prefix_ends_batch(
+        &self,
+        st: StratumId,
+        specs: &[(FsId, &MprSet)],
+        shape: &pg_shape::Shape,
+    ) -> Option<Vec<u64>> {
+        // Roots the grammar does not own need the search itself.
+        if self.morpher.overlay.is_some() {
+            return None;
+        }
+        let lookup = self
+            .morpher
+            .root_annotations
+            .non_head_eligible_batch(st, specs)?;
+        let census = pg_rules::branch_census::enabled();
+        let start = census.then(|| {
+            (
+                pg_rules::branch_census::active_work_steps(),
+                pg_rules::branch_census::Timer::start(),
+            )
+        });
+        let ans = lookup.walk(&self.morpher.g, &self.morpher.root_index, st, shape);
         if let Some((work0, t0)) = start {
             pg_rules::branch_census::record_gate_eligible_prefix(
                 pg_rules::branch_census::active_work_steps().saturating_sub(work0),

@@ -1120,3 +1120,185 @@ fn head_gate_refusals_report_why_the_gate_stays_off() {
         &[(StratumId(1), _, HeadGateRefusal::NonPlainStratumBelow)]
     ));
 }
+
+#[derive(Default)]
+struct CompoundStopRecorder {
+    prod_decisions: std::sync::Mutex<usize>,
+    not_root_decisions: std::sync::Mutex<usize>,
+}
+
+impl Recorder for CompoundStopRecorder {
+    fn wants_compound_stops(&self) -> bool {
+        true
+    }
+
+    fn record(&self, decision: Decision<'_>) {
+        match decision {
+            Decision::CompoundNonHeadProductivity { .. } => {
+                *self.prod_decisions.lock().expect("lock") += 1;
+            }
+            Decision::CompoundNonHeadNotRoot { .. } => {
+                *self.not_root_decisions.lock().expect("lock") += 1;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn multi_rule_compound_grammar(max_stem_count: u32) -> Grammar {
+    let bare_right = |id: &str, nh_attrs: &str| {
+        compound(id, "", nh_attrs).replace(
+            &format!(r#"<CopyFromInput index="h{id}" /><CopyFromInput index="n{id}" />"#),
+            &format!(r#"<CopyFromInput index="n{id}" /><CopyFromInput index="h{id}" />"#),
+        )
+    };
+    let bare_left = |id: &str, nh_attrs: &str| compound(id, "", nh_attrs);
+    let affixed_right = |id: &str, nh_attrs: &str, flags: &str| {
+        compound(id, "", &format!("{nh_attrs} {flags}")).replace(
+            &format!(r#"<CopyFromInput index="h{id}" /><CopyFromInput index="n{id}" />"#),
+            &format!(r#"<CopyFromInput index="n{id}" /><CopyFromInput index="h{id}" />"#),
+        )
+    };
+    let rules = suffix("D", "s")
+        + &bare_right("C1", r#"nonHeadProdRestrictionsMprFeatures="mH""#)
+        + &bare_right("C2", r#"nonHeadProdRestrictionsMprFeatures="mL""#)
+        + &bare_right("C3", r#"nonHeadPartsOfSpeech="posQ""#)
+        + &bare_right("C4", "")
+        + &bare_left("C5", r#"nonHeadProdRestrictionsMprFeatures="mH""#)
+        + &affixed_right(
+            "A1",
+            r#"nonHeadProdRestrictionsMprFeatures="mH""#,
+            r#"deriveBeforeCompounding="true""#,
+        )
+        + &affixed_right(
+            "A2",
+            r#"nonHeadProdRestrictionsMprFeatures="mH""#,
+            r#"deriveBeforeCompounding="true""#,
+        );
+    let entries = entry_with("BA", "ba", r#"ruleFeatures="mH""#)
+        + &entry_with("KI", "ki", r#"ruleFeatures="mL""#)
+        + &entry_with("DU", "du", r#"ruleFeatures="mH""#)
+        + &entry("ZO", "zo").replace(r#"partOfSpeech="posN""#, r#"partOfSpeech="posQ""#)
+        + &entry("TA", "ta");
+    let mut g = load(&lang(
+        CHARS,
+        vec![Stratum::new("S")
+            .order("unordered")
+            .rules("mD mC1 mC2 mC3 mC4 mC5 mA1 mA2", &rules)
+            .entries(&entries)],
+    ));
+    g.max_stem_count = max_stem_count;
+    g
+}
+
+#[test]
+fn multi_rule_bare_and_affixed_compounds_keep_parity_and_reduce_work() {
+    let words = [
+        "zzzz", "zuzuzu", "baki", "kiba", "badu", "zodu", "bata", "bakidu", "baskidu", "baskiz",
+        "duzob",
+    ];
+    for max_roots in [2, 3] {
+        let g = Arc::new(multi_rule_compound_grammar(max_roots));
+        let fast = EngineConfig::cli().build(Arc::clone(&g));
+        // Disabling `compound_rows` isolates the prefix walk comparison while keeping `affixed_memo` active.
+        let fast_no_rows = EngineConfig::cli()
+            .with_switches(EngineSwitches {
+                compound_rows: false,
+                ..Default::default()
+            })
+            .build(Arc::clone(&g));
+        let no_affix_filter = EngineConfig::cli()
+            .with_switches(EngineSwitches {
+                affixed_non_head_filter: false,
+                compound_rows: false,
+                ..Default::default()
+            })
+            .build(Arc::clone(&g));
+        for word in words {
+            let _on = pg_rules::branch_census::scoped(true);
+            pg_rules::branch_census::reset();
+            let got = fast.parse_word(word);
+            let snap = pg_rules::branch_census::snapshot();
+            pg_rules::branch_census::reset();
+            let _off = pg_rules::branch_census::scoped(false);
+            let want = no_affix_filter.parse_word(word);
+            let got_no_rows = fast_no_rows.parse_word(word);
+            assert_eq!(
+                readings(&got),
+                readings(&want),
+                "max_roots={max_roots} word={word}"
+            );
+            assert_eq!(
+                readings(&got_no_rows),
+                readings(&want),
+                "max_roots={max_roots} no_rows word={word}"
+            );
+            assert_eq!(
+                snap.unassigned_work,
+                0,
+                "max_roots={max_roots} word={word}: {}",
+                snap.to_tsv()
+            );
+        }
+        // Unmatched word skips all four bare rules via one shared prefix walk.
+        let miss = fast_no_rows.parse_word("zzzzzz");
+        assert!(miss.analyses.is_empty());
+        assert!(
+            miss.work_steps < no_affix_filter.parse_word("zzzzzz").work_steps,
+            "max_roots={max_roots}: expected fewer work steps on shared bare prefix walk"
+        );
+    }
+}
+
+#[test]
+fn multi_rule_compounds_stay_sound_with_overlays_and_recorded_traces() {
+    for max_roots in [2, 3] {
+        let g = Arc::new(multi_rule_compound_grammar(max_roots));
+        let base = EngineConfig::cli().build(Arc::clone(&g));
+        let pos_n = g.entries[0].syn_fs;
+        let mpr_h = g.entries[0].mpr.clone();
+        let added = SuppliedRoot {
+            entry_id: "added-mi".into(),
+            realization_id: "added-mi:0".into(),
+            lexical_spelling: "mi".to_string(),
+            gloss: "added".to_string(),
+            syn_fs: g.fs_interner.get(pos_n).clone(),
+            mpr: mpr_h,
+            stratum: StratumId(0),
+            authority: RootAuthority::Supplied,
+        };
+        let overlay = Arc::new(SuppliedRootOverlay::build(&g, vec![added]).expect("overlay"));
+        let with_overlay = Morpher::new_with_overlay_sharing(&base, usize::MAX, overlay);
+        let parsed = with_overlay.parse_word("midu");
+        assert!(
+            !parsed.analyses.is_empty(),
+            "max_roots={max_roots}: added overlay root must not be masked by prefix walk"
+        );
+
+        let recorder = CompoundStopRecorder::default();
+        let unrec = base.parse_word("taba");
+        let rec = base
+            .parse_word_run(
+                "taba",
+                &ParseOptions::default(),
+                &ParseRun::default().observer(&recorder),
+            )
+            .0;
+        assert_eq!(readings(&rec), readings(&unrec), "max_roots={max_roots}");
+        assert!(
+            *recorder.not_root_decisions.lock().expect("lock") > 0
+                || *recorder.prod_decisions.lock().expect("lock") > 0,
+            "max_roots={max_roots}: recorder must still observe dropped splits"
+        );
+
+        let trace_sink = TreeTraceSink::new();
+        let traced = base
+            .parse_word_run(
+                "taba",
+                &ParseOptions::default(),
+                &ParseRun::default().trace(&trace_sink),
+            )
+            .0;
+        assert_eq!(readings(&traced), readings(&unrec), "max_roots={max_roots}");
+    }
+}

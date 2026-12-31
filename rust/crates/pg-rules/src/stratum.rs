@@ -74,6 +74,16 @@ pub trait NonHeadLookup {
         None
     }
 
+    /// Batched `eligible_prefix_ends` for up to 64 `(non_head_required, non_head_prod)` specs: bit `i` of element `k` matches `specs[i]` at prefix length `k`.
+    fn eligible_prefix_ends_batch(
+        &self,
+        _stratum: StratumId,
+        _specs: &[(pg_featstruct::FsId, &pg_grammar_model::model::MprSet)],
+        _shape: &Shape,
+    ) -> Option<Vec<u64>> {
+        None
+    }
+
     /// Where the roots of `stratum`'s own lexicon that start at segment `start` of `shape` can end, by the kinds of root (`RootKinds`) compounding rule `rule` asks about: bit `b` of element `k` says whether a root of kind `b` is among what `search` returns on a verbatim copy of segments `start..k`. Only the `wanted` kinds are answered for.
     /// Unlike `eligible_prefix_ends` it answers when roots the grammar does not own are in play, and says so.
     /// `None` means no answer, and the caller must search as it always did.
@@ -181,6 +191,15 @@ impl NonHeadLookup for SelectedLookup<'_> {
     ) -> Option<Vec<bool>> {
         self.inner
             .eligible_prefix_ends(stratum, non_head_required, non_head_prod, shape)
+    }
+
+    fn eligible_prefix_ends_batch(
+        &self,
+        stratum: StratumId,
+        specs: &[(pg_featstruct::FsId, &pg_grammar_model::model::MprSet)],
+        shape: &Shape,
+    ) -> Option<Vec<u64>> {
+        self.inner.eligible_prefix_ends_batch(stratum, specs, shape)
     }
 
     fn root_ends(

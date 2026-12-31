@@ -582,7 +582,9 @@ fn analyze_cached_mode(
         MorphRuleDef::Compounding(def) => {
             with_mrule_stats!(
                 mstats,
-                ana_compound_cached(g, word, def, mrid, cache, None, mstats, None, None)
+                ana_compound_cached(
+                    g, word, def, mrid, cache, None, mstats, None, None, None, None
+                )
             )
         }
         MorphRuleDef::Realizational(def) => {
@@ -651,7 +653,9 @@ pub(crate) fn analyze_cached_with_root_filter(
                     Some(root_filter),
                     mstats,
                     None,
-                    compound_memos
+                    compound_memos,
+                    None,
+                    None,
                 )
             )
         }
@@ -826,6 +830,8 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
     prune_disagreeing_copies: bool,
     graph: Option<&ShapeGraph>,
     compound_memos: Option<&CompoundMemos>,
+    dispatch: Option<&self::dispatch_shape::DispatchShape<'_>>,
+    admitted_mrules: Option<&[bool]>,
 ) -> Vec<Word> {
     if let (Some(recorder), MorphRuleDef::Compounding(def)) = (trace.mode().recorder(), rule) {
         return with_mrule_stats!(
@@ -839,11 +845,31 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
                 Some(root_filter),
                 mstats,
                 Some(recorder),
-                compound_memos
+                compound_memos,
+                dispatch,
+                admitted_mrules,
             )
         );
     }
     if !trace.is_tracing() {
+        if let MorphRuleDef::Compounding(def) = rule {
+            return with_mrule_stats!(
+                mstats,
+                ana_compound_cached(
+                    g,
+                    word,
+                    def,
+                    mrid,
+                    cache,
+                    Some(root_filter),
+                    mstats,
+                    None,
+                    compound_memos,
+                    dispatch,
+                    admitted_mrules,
+                )
+            );
+        }
         return analyze_cached_with_root_filter(
             g,
             mrid,

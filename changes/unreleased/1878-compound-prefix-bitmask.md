@@ -1,0 +1,1 @@
+- Combine bare non-head compound rules into one shared bitmask prefix walk per shape and key `AffixedMemo::ends` by non-head spec to reduce multi-rule `MaxRoots=3` compounding overhead (#1878).

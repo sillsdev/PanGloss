@@ -1,15 +1,21 @@
 //! What the rules of one dispatch set share about the shape they unapply: the edge index rows, the matcher segments and the one charged lookup step. Dropped with the set.
 
 use std::borrow::Cow;
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 
 use pg_fst::Segment;
-use pg_grammar_model::model::{AffixProcessRuleDef, Grammar, MRuleId, TableId};
+use pg_grammar_model::model::{
+    AffixProcessRuleDef, CompoundingRuleDef, Grammar, MRuleId, StratumId, TableId,
+};
 use pg_shape::Shape;
 
+use super::affixed_non_head::FirstMemberEnds;
+use super::analysis_non_head::{ActiveStrata, BarePrefixBatch, PrefixEnds};
 use super::edge_index::EdgeCandidates;
 use super::transfer::segs_of;
 use crate::cache::{owning_table_for_morpheme, RuleCache};
+use crate::stratum::NonHeadRootFilter;
+use crate::word::Word;
 
 /// A shape's analysis matcher segments and the shape node of each, as [`segs_of`] builds them.
 pub(crate) type ShapeSegments = (Vec<Segment>, Vec<usize>);
@@ -18,6 +24,15 @@ pub(crate) struct DispatchShape<'a> {
     rows: Option<EdgeCandidates<'a>>,
     charged: Cell<bool>,
     segments: OnceCell<(TableId, ShapeSegments)>,
+    bare_prefix: RefCell<Option<BarePrefixBatch>>,
+}
+
+/// One rule's prefix-walk answer taken from the shared per-shape batch.
+pub(super) struct BarePrefixAnswer {
+    pub(super) active_strata: ActiveStrata,
+    pub(super) probe: Option<Shape>,
+    pub(super) ends: PrefixEnds,
+    pub(super) report_ends: Option<Vec<bool>>,
 }
 
 impl<'a> DispatchShape<'a> {
@@ -26,7 +41,46 @@ impl<'a> DispatchShape<'a> {
             rows,
             charged: Cell::new(false),
             segments: OnceCell::new(),
+            bare_prefix: RefCell::new(None),
         }
+    }
+
+    /// Returns this rule's bare non-head prefix ends from the shared per-shape batch walk, building it once.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn bare_prefix_ends(
+        &self,
+        g: &Grammar,
+        stratum: StratumId,
+        table: TableId,
+        word: &Word,
+        node_of: &[usize],
+        filter: NonHeadRootFilter<'_>,
+        rule: &CompoundingRuleDef,
+        admitted_mrules: Option<&[bool]>,
+        compute_report: impl FnOnce(&[StratumId], &Shape, Option<&FirstMemberEnds>) -> Option<Vec<bool>>,
+    ) -> Option<BarePrefixAnswer> {
+        if pg_fst::work::suspended() {
+            return None;
+        }
+        let mut slot = self.bare_prefix.borrow_mut();
+        if slot.as_ref().is_none_or(|b| !b.matches(table, stratum)) {
+            let built =
+                BarePrefixBatch::build(g, stratum, table, word, node_of, filter, admitted_mrules)?;
+            *slot = Some(built);
+        }
+        let batch = slot.as_ref()?;
+        let ends = batch.ends_for(
+            rule.non_head_required_syn_fs,
+            &rule.non_head_prod_restrictions_mpr,
+        )?;
+        let report_ends = compute_report(batch.active_strata().as_slice(), batch.probe(), None);
+        let probe = (!ends.none_eligible() || report_ends.is_some()).then(|| batch.probe().clone());
+        Some(BarePrefixAnswer {
+            active_strata: batch.active_strata().clone(),
+            probe,
+            ends,
+            report_ends,
+        })
     }
 
     /// Whether the edge index alone says no allomorph of `rule` can match.

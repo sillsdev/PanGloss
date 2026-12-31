@@ -61,6 +61,7 @@ pub(super) fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
     };
     let walk = non_head_prefix_walk(
         g,
+        table,
         word,
         rule,
         &node_of,
@@ -68,6 +69,8 @@ pub(super) fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
         true,
         false,
         Some(affixed_ctx),
+        None,
+        None,
     );
     let cc = cache.compound(mrid);
     let mut output = Vec::new();
@@ -178,7 +181,19 @@ pub(super) fn ana_compound<const COLLECT_STATS: bool>(
     let table = crate::cache::owning_table_for_compounding_rule(g, rule).unwrap_or(TableId(0));
     let (segs, node_of) = segs_of(g, table, &word.shape, false);
     record_analysis_segs_of(mstats);
-    let walk = non_head_prefix_walk(g, word, rule, &node_of, root_filter, false, false, None);
+    let walk = non_head_prefix_walk(
+        g,
+        table,
+        word,
+        rule,
+        &node_of,
+        root_filter,
+        false,
+        false,
+        None,
+        None,
+        None,
+    );
     let mut output = Vec::new();
     let mut reached: u32 = 0;
     for (i, sr) in rule.subrules.iter().enumerate() {
@@ -226,6 +241,8 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
     mstats: Option<MRuleStatsCtx>,
     recorder: Option<&dyn Recorder>,
     compound_memos: Option<&CompoundMemos>,
+    dispatch: Option<&super::dispatch_shape::DispatchShape<'_>>,
+    admitted_mrules: Option<&[bool]>,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
     let saturated = recorder.is_some_and(Recorder::is_saturated);
@@ -274,8 +291,23 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
         memo = None;
     }
     let table = crate::cache::owning_table_for_mrule(g, mrid).unwrap_or(TableId(0));
-    let (segs, node_of) = segs_of(g, table, &word.shape, false);
-    record_analysis_segs_of(mstats);
+    let owned_segs;
+    let shared_segs;
+    let (segs, node_of) = match dispatch {
+        Some(d) => {
+            let (cow, built) = d.segments(g, table, &word.shape);
+            if built {
+                record_analysis_segs_of(mstats);
+            }
+            shared_segs = cow;
+            (shared_segs.0.as_slice(), shared_segs.1.as_slice())
+        }
+        None => {
+            owned_segs = segs_of(g, table, &word.shape, false);
+            record_analysis_segs_of(mstats);
+            (owned_segs.0.as_slice(), owned_segs.1.as_slice())
+        }
+    };
     let affixed_ctx = affixed_non_head::Ctx {
         cache,
         mrid,
@@ -289,13 +321,16 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
     }
     let walk = non_head_prefix_walk(
         g,
+        table,
         word,
         rule,
-        &node_of,
+        node_of,
         root_filter,
         wants_compound_stops,
         wants_compound_stops,
         Some(affixed_ctx),
+        dispatch,
+        admitted_mrules,
     );
     let cc = cache.compound(mrid);
     let mut output = Vec::new();
@@ -322,8 +357,8 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
             sr,
             lhs,
             fst,
-            &segs,
-            &node_of,
+            segs,
+            node_of,
             &new_syn,
             root_filter,
             walk.as_ref(),
@@ -532,11 +567,11 @@ fn ana_compound_subrule_pass(
 ) -> Vec<Word> {
     // The prefix answer applies only to a subrule whose non-head is a verbatim copy of a left-edge prefix of the input.
     let prefix = prefix.filter(|_| non_head_is_left_edge_copy(sr, lhs, g, table));
-    let prefix_ends = prefix.map(|p| p.ends.as_slice());
-    let whole_skippable = prefix_ends.is_some_and(|ends| !ends.iter().any(|&eligible| eligible));
+    let whole_skippable = prefix.is_some_and(|p| p.ends.none_eligible());
     if whole_skippable {
         // No prefix of the input can be a first member the rule would keep, so every split would come back empty from the root search.
-        if let (Some(observe), Some(ends)) = (observe, prefix_ends) {
+        if let (Some(observe), Some(prefix)) = (observe, prefix) {
+            let ends = prefix.ends.as_bools();
             let parts = ana_compound_parts(sr);
             let nh_parts: Vec<(String, &Pattern)> = parts
                 .iter()
@@ -544,11 +579,13 @@ fn ana_compound_subrule_pass(
                 .map(|(n, p)| (n.clone(), *p))
                 .collect();
             record_masked_splits(
-                g, table, word, lhs, fst, segs, node_of, &nh_parts, ends, observe,
+                g, table, word, lhs, fst, segs, node_of, &nh_parts, &ends, observe,
             );
         }
         return Vec::new();
     }
+    let prefix_bools = prefix.map(|p| p.ends.as_bools());
+    let prefix_ends = prefix_bools.as_deref();
     let mut prod_rejected: Option<&mut Vec<Word>> = prod_rejected_sink;
     let parts = ana_compound_parts(sr);
     let head_parts: Vec<(String, &Pattern)> = parts
