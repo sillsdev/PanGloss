@@ -1,0 +1,4 @@
+- Land the cold-start import/cache and cascade gate train (#1334, #1044, #1105):
+  - Cut cold-start import and rule-cache overhead by using 64 KiB `BufReader` buffers and reusing `Scratch::buf`, adding `pg_fwdata::ImportOptions` and `pg_load::LoadOptions::include_stored_analyses` to skip unneeded `WfiAnalysis`/`WfiMorphBundle`/`WfiGloss`/`CmAgent` records while keeping `WfiWordform` spellings and `lean` parity, precomputing `OwningTables` once in `RuleCache::build`, and interning `StratumReachability` constraints with `FxHashMap` (#1334).
+  - Add the W2 cascade class-membership and `Modify`-image gate (`cascade_class_membership_gate`) with synthetic fault checks covering dropped focus tokens and uncovered `Modify` images (#1044).
+  - Restore strict equality between the marked query screen and the independent two-track skip-track projection in `cascade_query_gate` and `iterative_pair` (#1105).
