@@ -1,0 +1,701 @@
+//! Tests for `MLM1` loading, hash checks, `MorphLmScorer`, and additive `stems` metadata (ADR 0038).
+
+use std::sync::Arc;
+
+use pg_morphlm::{ModelConfig, MorphLm, Precision};
+use pg_pack::{
+    fingerprint_v2_hex, replace_morphlm_section_v2, write_pack_v2, PackLimits, PackManifest,
+    PackV2Sections, RequiredRuntimeFeatures, MANIFEST_SCHEMA_VERSION,
+};
+use pg_parse::{EngineConfig, WordAnalysis};
+use serde_json::{json, Value};
+
+use crate::bounds::Bounds;
+use crate::envelope::Request;
+use crate::ops::stems::{LikelyProperNoun, StemChoice, StemParse, SuggestedGloss};
+use crate::ops::suggest::{
+    run_grammar_with_scorer, SuggestRequest, SuggestWeightsUsed, SuggestionKind,
+};
+use crate::pack_payload::{
+    build_pack_metadata, encode_pack_metadata, encode_runtime_payload, PACK_METADATA_VERSION,
+    RUNTIME_PAYLOAD_FORMAT_VERSION,
+};
+use crate::ranking::{
+    morphlm_grammar_hash, morphlm_vocab_hash, CachedSuggestFeatures, CandidateOrigin,
+    CandidateScorer, MorphLmRuntime, MorphLmScorer, MorphLmStatus, PredictFeatures, SignalStore,
+    StemScorer, SuggestFeatures, SuggestScore, SuggestSearchPolicy, WeightedLinearScorer,
+};
+use crate::session::{GrammarSource, LoadReport, Session};
+use crate::{CallCtx, CancelToken};
+
+fn tiny_config() -> ModelConfig {
+    ModelConfig {
+        d_model: 32,
+        n_layers: 1,
+        n_heads: 2,
+        d_ff: 64,
+        max_seq_len: 16,
+        n_roots: 8,
+        n_pos: 4,
+        n_root_pos: 4,
+        n_morph: 0,
+        n_slot: 0,
+        n_ord: 0,
+        n_excl_logits: 2,
+        n_rep: 2,
+        qk_norm: true,
+        attn_gate: false,
+        diff_attn: false,
+        tie_root_out: true,
+        rope_base: 10000.0,
+        norm_eps: 1e-6,
+    }
+}
+
+fn synthetic_mlm_bytes(grammar_hash: [u8; 32], vocab_hash: [u8; 32]) -> Vec<u8> {
+    let mut model = MorphLm::synthetic(tiny_config(), 7, Precision::I8);
+    model.grammar_hash = grammar_hash;
+    model.vocab_hash = vocab_hash;
+    model.to_bytes(true).expect("serialize PGMLM1")
+}
+
+fn load_fixture_session(
+    xml_path: &str,
+) -> (Arc<pg_grammar::model::Grammar>, GrammarSource, Session) {
+    let xml = std::fs::read_to_string(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(xml_path),
+    )
+    .expect("read fixture xml");
+    let grammar = Arc::new(pg_grammar::load(&xml).expect("load fixture grammar"));
+    let semantic_hash = "ab".repeat(32);
+    let source = GrammarSource {
+        semantic_hash,
+        writing_system_digest: None,
+    };
+    let session = Session::open(
+        Arc::clone(&grammar),
+        source.clone(),
+        EngineConfig::cli().with_work_cap(5_000_000),
+        LoadReport::default(),
+    );
+    (grammar, source, session)
+}
+
+fn build_pack_bytes(grammar: &pg_grammar::model::Grammar, source: &GrammarSource) -> Vec<u8> {
+    let engine_build = crate::ENGINE_BUILD;
+    let grammar_id_parts = crate::GrammarIdParts::new(
+        source,
+        &crate::Engine {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            build: engine_build.to_string(),
+        },
+    );
+    let grammar_id = grammar_id_parts.id();
+    let encoded_runtime = encode_runtime_payload(grammar).expect("encode runtime");
+    let trace_meta = crate::rich_trace::TraceMetadata {
+        source_kind: "hc-xml".to_string(),
+        grammar_hash_semantics: Some("hc-xml".to_string()),
+        ..Default::default()
+    };
+    let meta = build_pack_metadata(
+        grammar_id.clone(),
+        source,
+        &trace_meta,
+        encoded_runtime.catalog,
+    );
+    assert_eq!(meta.metadata_version, PACK_METADATA_VERSION);
+    let meta_bytes = encode_pack_metadata(&meta).expect("encode meta");
+    let manifest = PackManifest {
+        manifest_schema_version: MANIFEST_SCHEMA_VERSION,
+        grammar_id,
+        package_fingerprint: fingerprint_v2_hex(
+            &encoded_runtime.bytes,
+            b"",
+            Some(&meta_bytes),
+            None,
+            None,
+        ),
+        required_runtime_features: RequiredRuntimeFeatures {
+            payload_format_version: RUNTIME_PAYLOAD_FORMAT_VERSION,
+            runtime_operations: vec![],
+            foma_feature_level: 1,
+            hc_port_semver: (0, 47, 0),
+            extensions: vec![],
+        },
+        fst_health: pg_health::health::HealthReport::new(vec![]),
+        backend_assessments: vec![],
+        license: None,
+        created_by: "test".to_string(),
+        created_at: String::new(),
+        text_policy: None,
+        signature: None,
+    };
+    write_pack_v2(
+        &manifest,
+        &PackV2Sections {
+            runtime_payload: &encoded_runtime.bytes,
+            runtime_flags: 0,
+            foma_payload: b"",
+            meta_payload: Some(&meta_bytes),
+            meta_flags: 0,
+            screen_payload: None,
+            screen_flags: 0,
+            tier0_payload: None,
+            training_payload: None,
+            morphlm_payload: None,
+        },
+    )
+    .expect("write pack v2")
+}
+
+/// Deterministic mock scorer that reverses candidate ranking by word length / lexicographic order.
+struct ReverseWordScorer {
+    inner: WeightedLinearScorer,
+}
+
+impl CandidateScorer for ReverseWordScorer {
+    fn weights_used(&self) -> SuggestWeightsUsed {
+        SuggestWeightsUsed {
+            language: "mock-reverse".to_string(),
+            sha: "0".repeat(64),
+        }
+    }
+
+    fn uses_word_shape_signals(&self) -> bool {
+        false
+    }
+
+    fn suggest_policy(&self, _signals: &SignalStore<'_>) -> SuggestSearchPolicy {
+        SuggestSearchPolicy {
+            stages_strictly_ordered: false,
+            has_dynamic_signals: true,
+            stage_floors: [0, 0, 0],
+        }
+    }
+
+    fn score_suggest(
+        &self,
+        features: &SuggestFeatures<'_>,
+        signals: &SignalStore<'_>,
+    ) -> SuggestScore {
+        let base = self.inner.score_suggest(features, signals);
+        let penalty = features
+            .word
+            .bytes()
+            .last()
+            .map_or(0, |b| u64::from(u8::MAX - b) * 10_000);
+        SuggestScore {
+            cost_units: base.base_cost_units.saturating_add(penalty),
+            base_cost_units: base.base_cost_units,
+            penalty_units: penalty,
+        }
+    }
+
+    fn rescore_suggest_with_penalty(
+        &self,
+        features: &SuggestFeatures<'_>,
+        penalty_units: u64,
+        signals: &SignalStore<'_>,
+    ) -> SuggestScore {
+        self.inner
+            .rescore_suggest_with_penalty(features, penalty_units, signals)
+    }
+
+    fn rerank_cached_suggest(
+        &self,
+        cached: &CachedSuggestFeatures<'_>,
+        signals: &SignalStore<'_>,
+    ) -> SuggestScore {
+        let penalty = cached
+            .word
+            .bytes()
+            .last()
+            .map_or(0, |b| u64::from(u8::MAX - b) * 10_000);
+        SuggestScore {
+            cost_units: cached.base_cost_units.saturating_add(penalty),
+            base_cost_units: cached.base_cost_units,
+            penalty_units: penalty,
+        }
+        .tap_unused(signals)
+    }
+
+    fn prepare_stems<'a>(&'a self, signals: &'a SignalStore<'a>) -> Box<dyn StemScorer + 'a> {
+        self.inner.prepare_stems(signals)
+    }
+}
+
+trait TapUnused: Sized {
+    fn tap_unused(self, _signals: &SignalStore<'_>) -> Self {
+        self
+    }
+}
+impl TapUnused for SuggestScore {}
+
+#[test]
+fn pgpack_mlm1_loads_verifies_hashes_and_degrades_cleanly() {
+    let (grammar, source, _) = load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+    let base_pack = build_pack_bytes(&grammar, &source);
+    let limits = PackLimits::untrusted_native();
+    let expected_grammar = morphlm_grammar_hash(&source.semantic_hash);
+    let expected_vocab = morphlm_vocab_hash(&grammar).expect("vocab hash");
+
+    // Case A: absent MLM1 -> no-op, no report, no model.
+    let read_absent = pg_pack::read_pack_with_limits(&base_pack, limits).expect("read absent");
+    let session_absent =
+        Session::open_pack(&read_absent, &limits, EngineConfig::cli()).expect("open absent");
+    assert!(session_absent.morphlm_of(0).is_none());
+    assert!(session_absent.morphlm_report_of(0).is_none());
+
+    // Case B: valid matching MLM1 -> Loaded and runtime attached.
+    let good_mlm = synthetic_mlm_bytes(expected_grammar, expected_vocab);
+    let pack_good =
+        replace_morphlm_section_v2(&base_pack, Some(&good_mlm), limits).expect("attach good MLM1");
+    let read_good = pg_pack::read_pack_with_limits(&pack_good, limits).expect("read good");
+    assert_eq!(
+        read_good.manifest.package_fingerprint, read_absent.manifest.package_fingerprint,
+        "attaching unsigned MLM1 must not alter package_fingerprint"
+    );
+    let session_good =
+        Session::open_pack(&read_good, &limits, EngineConfig::cli()).expect("open good");
+    assert!(session_good.morphlm_of(0).is_some());
+    assert_eq!(
+        session_good.morphlm_report_of(0).map(|r| r.status),
+        Some(MorphLmStatus::Loaded)
+    );
+
+    // Baseline suggest & stems outputs must be identical with default lm_units_per_nat = 0.0.
+    let cancel = CancelToken::new();
+    let ctx = CallCtx {
+        cancel: &cancel,
+        marks: None,
+    };
+    let suggest_req = r#"{"id":"s1","op":"suggest","word":"vxm","maxEdits":1}"#;
+    let base_suggest =
+        serde_json::to_value(crate::handle_line(&session_absent, suggest_req, &ctx)).unwrap();
+    let good_suggest =
+        serde_json::to_value(crate::handle_line(&session_good, suggest_req, &ctx)).unwrap();
+    assert_eq!(base_suggest, good_suggest);
+
+    let stems_req = r#"{"id":"st1","op":"stems","words":["zaz"]}"#;
+    let base_stems =
+        serde_json::to_value(crate::handle_line(&session_absent, stems_req, &ctx)).unwrap();
+    let good_stems =
+        serde_json::to_value(crate::handle_line(&session_good, stems_req, &ctx)).unwrap();
+    assert_eq!(base_stems, good_stems);
+
+    // Case C: grammar_hash mismatch -> pack still opens, degrades cleanly to None.
+    let bad_grammar_mlm = synthetic_mlm_bytes([0xEE; 32], expected_vocab);
+    let pack_bad_g = replace_morphlm_section_v2(&base_pack, Some(&bad_grammar_mlm), limits)
+        .expect("attach bad grammar hash");
+    let read_bad_g = pg_pack::read_pack_with_limits(&pack_bad_g, limits).expect("read bad g");
+    let session_bad_g =
+        Session::open_pack(&read_bad_g, &limits, EngineConfig::cli()).expect("open bad g");
+    assert!(session_bad_g.morphlm_of(0).is_none());
+    let report_g = session_bad_g.morphlm_report_of(0).expect("report bad g");
+    assert_eq!(report_g.status, MorphLmStatus::Mismatch);
+    assert_eq!(report_g.reason.as_deref(), Some("grammar_hash"));
+
+    // Case D: vocab_hash mismatch -> pack still opens, degrades cleanly to None.
+    let bad_vocab_mlm = synthetic_mlm_bytes(expected_grammar, [0xDD; 32]);
+    let pack_bad_v = replace_morphlm_section_v2(&base_pack, Some(&bad_vocab_mlm), limits)
+        .expect("attach bad vocab hash");
+    let read_bad_v = pg_pack::read_pack_with_limits(&pack_bad_v, limits).expect("read bad v");
+    let session_bad_v =
+        Session::open_pack(&read_bad_v, &limits, EngineConfig::cli()).expect("open bad v");
+    assert!(session_bad_v.morphlm_of(0).is_none());
+    let report_v = session_bad_v.morphlm_report_of(0).expect("report bad v");
+    assert_eq!(report_v.status, MorphLmStatus::Mismatch);
+    assert_eq!(report_v.reason.as_deref(), Some("vocab_hash"));
+
+    // Case E: corrupt bytes -> pack still opens, degrades cleanly to Ignored.
+    let pack_corrupt =
+        replace_morphlm_section_v2(&base_pack, Some(b"not-a-pgmlm1-archive"), limits)
+            .expect("attach corrupt bytes");
+    let read_corrupt = pg_pack::read_pack_with_limits(&pack_corrupt, limits).expect("read corrupt");
+    let session_corrupt =
+        Session::open_pack(&read_corrupt, &limits, EngineConfig::cli()).expect("open corrupt");
+    assert!(session_corrupt.morphlm_of(0).is_none());
+    let report_c = session_corrupt
+        .morphlm_report_of(0)
+        .expect("report corrupt");
+    assert_eq!(report_c.status, MorphLmStatus::Ignored);
+    assert_eq!(report_c.reason.as_deref(), Some("format"));
+}
+
+#[test]
+fn custom_candidate_scorer_deterministically_reranks_suggest() {
+    let (_, _, session) = load_fixture_session("tests/data/stems-guess.xml");
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    let req: SuggestRequest = serde_json::from_value(json!({
+        "word": "zz",
+        "maxEdits": 2,
+        "maxSuggestions": 10,
+    }))
+    .unwrap();
+
+    let default_group = run_grammar_with_scorer(
+        &session,
+        0,
+        &req,
+        &bounds,
+        None,
+        None,
+        WeightedLinearScorer::default_static(),
+    )
+    .expect("default suggest");
+    let default_words: Vec<String> = default_group
+        .suggestions
+        .iter()
+        .map(|s| s.word.clone())
+        .collect();
+    assert!(
+        default_words.len() >= 2,
+        "need >= 2 suggestions to verify reranking, got {default_words:?}"
+    );
+
+    let mock_scorer = ReverseWordScorer {
+        inner: WeightedLinearScorer::default_scorer(),
+    };
+    let mock_group_1 =
+        run_grammar_with_scorer(&session, 0, &req, &bounds, None, None, &mock_scorer)
+            .expect("mock suggest 1");
+    let mock_group_2 =
+        run_grammar_with_scorer(&session, 0, &req, &bounds, None, None, &mock_scorer)
+            .expect("mock suggest 2");
+    assert_eq!(mock_group_1.weights.language, "mock-reverse");
+
+    let words_1: Vec<String> = mock_group_1
+        .suggestions
+        .iter()
+        .map(|s| s.word.clone())
+        .collect();
+    let words_2: Vec<String> = mock_group_2
+        .suggestions
+        .iter()
+        .map(|s| s.word.clone())
+        .collect();
+    assert_eq!(
+        words_1, words_2,
+        "custom scorer reranking must be deterministic"
+    );
+    assert_ne!(
+        words_1, default_words,
+        "custom scorer must change candidate order from baseline"
+    );
+    let mut expected_desc = words_1.clone();
+    expected_desc.sort_by_key(|a| std::cmp::Reverse(a.bytes().last()));
+    let got_last: Vec<Option<u8>> = words_1.iter().map(|w| w.bytes().last()).collect();
+    let expected_last: Vec<Option<u8>> = expected_desc.iter().map(|w| w.bytes().last()).collect();
+    assert_eq!(
+        got_last, expected_last,
+        "mock scorer must rank all candidates by descending last byte: {words_1:?}"
+    );
+}
+
+#[test]
+fn morphlm_scorer_noop_at_zero_weight_and_scores_with_positive_weight() {
+    let model = Arc::new(MorphLm::synthetic(tiny_config(), 19, Precision::I8));
+    let runtime = Arc::new(MorphLmRuntime::from_model(model).expect("runtime"));
+    let base = WeightedLinearScorer::default_scorer();
+    let noop = MorphLmScorer::new(base.clone(), Arc::clone(&runtime));
+    let weighted =
+        MorphLmScorer::new(base.clone(), Arc::clone(&runtime)).with_lm_units_per_nat(1.0);
+
+    let reading = WordAnalysis {
+        morpheme_ids: vec![1, 2],
+        morph_occurrences: vec![],
+        root_morpheme_index: 0,
+        pos_id: Some(1),
+        syn_fs: pg_featstruct::FeatureStruct::default(),
+        mpr: pg_grammar_model::model::MprSet::default(),
+        guessed: false,
+        guessed_string: None,
+        guessed_pattern: None,
+        provenance: pg_parse::AnalysisProvenance::Grammar,
+        supplied_root: None,
+        morpheme_roots: vec![None, None],
+        compound_plan: None,
+    };
+    let readings = [reading];
+    let signals = SignalStore::empty();
+    let features = SuggestFeatures {
+        word: "vem",
+        kind: SuggestionKind::Edit,
+        edits: 1,
+        raw_edit_cost_units: 1_000,
+        script_swapped: false,
+        origin: CandidateOrigin::Grammar,
+        readings: &readings,
+    };
+
+    let base_score = base.score_suggest(&features, &signals);
+    let noop_score = noop.score_suggest(&features, &signals);
+    let lm_score = weighted.score_suggest(&features, &signals);
+    assert_eq!(
+        noop_score, base_score,
+        "default weight 0.0 must be exact no-op"
+    );
+    assert!(
+        lm_score.penalty_units > base_score.penalty_units,
+        "positive LM weight must add positive NLL penalty: base={base_score:?} lm={lm_score:?}"
+    );
+    assert_eq!(
+        lm_score.cost_units - base_score.cost_units,
+        lm_score.penalty_units - base_score.penalty_units
+    );
+
+    let cached = CachedSuggestFeatures {
+        word: "vem",
+        kind: SuggestionKind::Edit,
+        edits: 1,
+        base_cost_units: base_score.base_cost_units,
+        script_swapped: false,
+        from_grammar: true,
+        readings: &readings,
+    };
+    assert_eq!(
+        noop.rerank_cached_suggest(&cached, &signals),
+        base.rerank_cached_suggest(&cached, &signals)
+    );
+    assert!(
+        weighted.rerank_cached_suggest(&cached, &signals).cost_units
+            > base.rerank_cached_suggest(&cached, &signals).cost_units
+    );
+
+    let pred = PredictFeatures {
+        word: "vem",
+        prefix: "v",
+        readings: &readings,
+        model_cost_units: 100,
+    };
+    assert_eq!(noop.score_predict(&pred, &signals), 100);
+    assert!(weighted.score_predict(&pred, &signals) > 100);
+
+    // Invalid weights sanitize to 0.0 (exact no-op).
+    for bad in [f64::NAN, -1.0, f64::INFINITY] {
+        let s = MorphLmScorer::new(base.clone(), Arc::clone(&runtime)).with_lm_units_per_nat(bad);
+        assert_eq!(s.score_suggest(&features, &signals), base_score);
+        assert!(!s.needs_readings());
+    }
+    assert!(weighted.needs_readings());
+
+    // Empty and out-of-range readings return None / zero LM penalty without modulo aliasing.
+    assert!(runtime.score_readings_nll(&[]).is_none());
+    let mut oob_reading = readings[0].clone();
+    oob_reading.morpheme_ids = vec![999, 2];
+    oob_reading.pos_id = Some(999);
+    assert!(runtime.score_readings_nll(&[oob_reading]).is_none());
+
+    // `rescore_suggest_with_penalty` matches `score_suggest` identically (including clamping).
+    let clamped_signals = SignalStore::empty().with_max_cost_units(Some(1_500));
+    let scored_clamped = weighted.score_suggest(&features, &clamped_signals);
+    let rescored_clamped = weighted.rescore_suggest_with_penalty(
+        &features,
+        scored_clamped.penalty_units,
+        &clamped_signals,
+    );
+    assert_eq!(rescored_clamped, scored_clamped);
+
+    // `SuggestionKind::Script` candidates skip LM scoring in both live and cached paths.
+    let script_features = SuggestFeatures {
+        kind: SuggestionKind::Script,
+        ..features
+    };
+    assert_eq!(
+        weighted.score_suggest(&script_features, &signals),
+        base.score_suggest(&script_features, &signals)
+    );
+    let script_cached = CachedSuggestFeatures {
+        kind: SuggestionKind::Script,
+        ..cached
+    };
+    assert_eq!(
+        weighted.rerank_cached_suggest(&script_cached, &signals),
+        base.rerank_cached_suggest(&script_cached, &signals)
+    );
+}
+
+#[test]
+fn morphlm_rejects_oversized_workspace_before_allocation() {
+    let (grammar, source, _) = load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+    let expected_grammar = morphlm_grammar_hash(&source.semantic_hash);
+    let expected_vocab = morphlm_vocab_hash(&grammar).expect("vocab hash");
+    let mut cfg = tiny_config();
+    cfg.d_model = 256;
+    cfg.n_heads = 8;
+    cfg.d_ff = 1024;
+    // Passes `ModelConfig::validate()` (<= 128 MiB) while exceeding `MAX_POOLED_WORKSPACE_BYTES` (16 MiB).
+    cfg.max_seq_len = 1024;
+    let ws_bytes = cfg.try_workspace_bytes().expect("workspace bytes");
+    assert!(
+        ws_bytes > 16 * 1024 * 1024 && ws_bytes < 128 * 1024 * 1024,
+        "test config must fall between 16 MiB and 128 MiB, got {ws_bytes}"
+    );
+    let mut model = MorphLm::synthetic(cfg, 23, Precision::I8);
+    model.grammar_hash = expected_grammar;
+    model.vocab_hash = expected_vocab;
+    let bytes = model.to_bytes(true).expect("serialize oversized-ws PGMLM1");
+    let err = MorphLmRuntime::from_bytes_verified(&bytes, &expected_grammar, &expected_vocab)
+        .expect_err("oversized workspace must be rejected before allocation");
+    assert!(
+        err.to_string().contains("16777216"),
+        "expected allocate_checked_workspace 16 MiB limit error, got: {err}"
+    );
+    let (rt, report) =
+        crate::ranking::load_verified_morphlm(&bytes, bytes.len(), &source.semantic_hash, &grammar);
+    assert!(rt.is_none());
+    assert_eq!(report.status, MorphLmStatus::Ignored);
+    assert_eq!(report.reason.as_deref(), Some("format"));
+    assert!(
+        report
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("16777216")),
+        "unexpected report: {report:?}"
+    );
+}
+
+#[test]
+fn morphlm_loader_rejects_oversized_payload_and_suggest_key_tracks_model() {
+    let (grammar, source, _) = load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+    let expected_grammar = morphlm_grammar_hash(&source.semantic_hash);
+    let expected_vocab = morphlm_vocab_hash(&grammar).expect("vocab hash");
+    let good_mlm = synthetic_mlm_bytes(expected_grammar, expected_vocab);
+    let (rt, report) =
+        crate::ranking::load_verified_morphlm(&good_mlm, 16, &source.semantic_hash, &grammar);
+    assert!(rt.is_none());
+    assert_eq!(report.status, MorphLmStatus::Ignored);
+    assert_eq!(report.reason.as_deref(), Some("too_large"));
+
+    let (_, _, session_a) = load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+    let (_, _, session_b) = load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+    assert_eq!(crate::ranking::morphlm_cache_key(&session_a), 0);
+    let (rt_ok, ok_report) = crate::ranking::load_verified_morphlm(
+        &good_mlm,
+        good_mlm.len(),
+        &source.semantic_hash,
+        &grammar,
+    );
+    assert_eq!(ok_report.status, MorphLmStatus::Loaded);
+    session_b.set_morphlm_of(0, rt_ok.expect("runtime"));
+    assert_ne!(
+        crate::ranking::morphlm_cache_key(&session_a),
+        crate::ranking::morphlm_cache_key(&session_b)
+    );
+
+    // Cached reranking must fetch readings when `needs_readings()` is true even without TRNG/doc counts.
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    let req: SuggestRequest =
+        serde_json::from_value(json!({"word": "vxm", "maxEdits": 1})).unwrap();
+    let mut group = run_grammar_with_scorer(
+        &session_a,
+        0,
+        &req,
+        &bounds,
+        None,
+        None,
+        WeightedLinearScorer::default_static(),
+    )
+    .expect("grammar group");
+    assert!(!group.suggestions.is_empty());
+    let before_costs: Vec<u64> = group.suggestions.iter().map(|s| s.cost_units).collect();
+    let model = Arc::new(MorphLm::synthetic(tiny_config(), 19, Precision::I8));
+    let rt = Arc::new(MorphLmRuntime::from_model(model).expect("runtime"));
+    let lm_scorer =
+        MorphLmScorer::new(WeightedLinearScorer::default_scorer(), rt).with_lm_units_per_nat(1.0);
+    crate::ranking::rerank_suggest_group(
+        &session_a,
+        0,
+        &mut group,
+        &bounds,
+        &lm_scorer,
+        &SignalStore::empty(),
+    );
+    let after_costs: Vec<u64> = group.suggestions.iter().map(|s| s.cost_units).collect();
+    assert_ne!(
+        after_costs, before_costs,
+        "cached rerank must score readings when needs_readings() is true without TRNG/doc counts"
+    );
+}
+
+#[test]
+fn additive_stems_metadata_omits_none_and_roundtrips_some() {
+    // SuggestedGloss & LikelyProperNoun omit None and round-trip Some cleanly.
+    let gloss_plain = SuggestedGloss {
+        gloss: "house".to_string(),
+        confidence: 0.91,
+        semantic_domain: None,
+    };
+    let gloss_plain_json: Value = serde_json::to_value(&gloss_plain).unwrap();
+    assert!(gloss_plain_json.get("semanticDomain").is_none());
+    let gloss_plain_rt: SuggestedGloss = serde_json::from_value(gloss_plain_json).unwrap();
+    assert_eq!(gloss_plain_rt, gloss_plain);
+
+    let gloss_dom = SuggestedGloss {
+        gloss: "city".to_string(),
+        confidence: 0.85,
+        semantic_domain: Some("6.5.2".to_string()),
+    };
+    let gloss_dom_json: Value = serde_json::to_value(&gloss_dom).unwrap();
+    assert_eq!(gloss_dom_json["semanticDomain"], "6.5.2");
+    let gloss_dom_rt: SuggestedGloss = serde_json::from_value(gloss_dom_json).unwrap();
+    assert_eq!(gloss_dom_rt, gloss_dom);
+
+    let prop = LikelyProperNoun {
+        entity_type: "place".to_string(),
+        confidence: 0.77,
+    };
+    let prop_json: Value = serde_json::to_value(&prop).unwrap();
+    assert_eq!(prop_json["entityType"], "place");
+    assert_eq!(prop_json["confidence"], 0.77);
+    let prop_rt: LikelyProperNoun = serde_json::from_value(prop_json).unwrap();
+    assert_eq!(prop_rt, prop);
+
+    // StemChoice omits None fields and emits camelCase keys when Some.
+    let choice_none = StemChoice {
+        stem: "da".to_string(),
+        classes: vec![],
+        parse: StemParse {
+            morphemes: vec!["da".to_string()],
+            root_index: Some(0),
+        },
+        detail: None,
+        suggested_glosses: None,
+        likely_proper_noun: None,
+    };
+    let none_json: Value = serde_json::to_value(&choice_none).unwrap();
+    assert!(none_json.get("suggestedGlosses").is_none());
+    assert!(none_json.get("likelyProperNoun").is_none());
+
+    let choice_some = StemChoice {
+        suggested_glosses: Some(vec![gloss_dom]),
+        likely_proper_noun: Some(prop),
+        ..choice_none
+    };
+    let some_json: Value = serde_json::to_value(&choice_some).unwrap();
+    assert_eq!(some_json["suggestedGlosses"][0]["gloss"], "city");
+    assert_eq!(some_json["suggestedGlosses"][0]["semanticDomain"], "6.5.2");
+    assert_eq!(some_json["likelyProperNoun"]["entityType"], "place");
+
+    // Live stems reply omits optional ADR 0038 fields when no model populates them.
+    let (_, _, session) = load_fixture_session("tests/data/stems-guess.xml");
+    let cancel = CancelToken::new();
+    let ctx = CallCtx {
+        cancel: &cancel,
+        marks: None,
+    };
+    let req = Request::from_value(json!({
+        "id": "st-meta",
+        "op": "stems",
+        "words": ["da"]
+    }))
+    .unwrap();
+    let reply: Value = serde_json::to_value(crate::handle(&session, req, &ctx)).unwrap();
+    assert_eq!(reply["type"], "result", "{reply}");
+    for choice in reply["results"][0]["choices"].as_array().unwrap() {
+        assert!(choice.get("suggestedGlosses").is_none());
+        assert!(choice.get("likelyProperNoun").is_none());
+    }
+}

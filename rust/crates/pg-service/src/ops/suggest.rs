@@ -1026,7 +1026,9 @@ fn rerank_cached_answer(
             max_cost,
             scorer.cheapest_flat_edit(),
         );
-        ranking::rerank_suggest_group(session, slot_idx, group, bounds, &scorer, &signals);
+        ranking::with_slot_scorer(session, slot_idx, scorer, |active| {
+            ranking::rerank_suggest_group(session, slot_idx, group, bounds, active, &signals);
+        });
     }
 }
 
@@ -1404,17 +1406,19 @@ fn run_pooled_with_doc(
                     .filter(|_| scorer.uses_word_shape_document() && doc_owner == Some(slot_idx));
                 let active_doc_wc = doc_word_counts
                     .filter(|_| scorer.uses_doc_word_counts() && doc_owner == Some(slot_idx));
-                search_grammar_slot(
-                    (session, slot_idx),
-                    request,
-                    bounds,
-                    (slot_screen, use_ball, stage.as_ref()),
-                    (started, timeout),
-                    language,
-                    (costing.as_ref(), pool_cap),
-                    (slot_training, active_doc, active_doc_wc),
-                    &scorer,
-                )
+                ranking::with_slot_scorer(session, slot_idx, scorer, |active| {
+                    search_grammar_slot(
+                        (session, slot_idx),
+                        request,
+                        bounds,
+                        (slot_screen, use_ball, stage.as_ref()),
+                        (started, timeout),
+                        language,
+                        (costing.as_ref(), pool_cap),
+                        (slot_training, active_doc, active_doc_wc),
+                        active,
+                    )
+                })
             }
             SpellingSource::Dictionary(pack) => suggest_dictionary::search_dictionary(
                 pack,

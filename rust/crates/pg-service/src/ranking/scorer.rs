@@ -203,6 +203,11 @@ pub trait CandidateScorer: Send + Sync {
         true
     }
 
+    /// Whether cached `suggest` reranking requires verified grammar readings even without word-shape counts.
+    fn needs_readings(&self) -> bool {
+        false
+    }
+
     /// Whether `stems` should compute live open-document class probabilities for this scorer.
     fn wants_document_class_probabilities(&self) -> bool {
         false

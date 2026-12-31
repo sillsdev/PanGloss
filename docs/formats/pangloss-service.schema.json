@@ -5753,6 +5753,25 @@
       ],
       "type": "object"
     },
+    "LikelyProperNoun": {
+      "description": "Proper-noun entity hint for a proposed stem (ADR 0038).",
+      "properties": {
+        "confidence": {
+          "description": "Confidence score in `[0.0, 1.0]`.",
+          "format": "double",
+          "type": "number"
+        },
+        "entityType": {
+          "description": "Predicted entity type (for example `\"person\"`, `\"place\"`, `\"organization\"`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "entityType",
+        "confidence"
+      ],
+      "type": "object"
+    },
     "Limits": {
       "additionalProperties": false,
       "description": "Per-word bounds. On a [`Session`](crate::Session) they are the ceilings the adapter's flags set; on a request they\nnarrow those ceilings for that request. Every field is optional; absent means that bound is off (a session) or\nunchanged (a request).",
@@ -14237,6 +14256,17 @@
           ],
           "description": "Opt-in per-class distinguishing \"looks like\" derivations, present only on targeted choices when `detail: true` was requested."
         },
+        "likelyProperNoun": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LikelyProperNoun"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional proper-noun entity hint (ADR 0038); omitted when absent so existing JSON stays identical."
+        },
         "parse": {
           "allOf": [
             {
@@ -14248,6 +14278,16 @@
         "stem": {
           "description": "The stem, in NFC.",
           "type": "string"
+        },
+        "suggestedGlosses": {
+          "description": "Optional model-suggested glosses (ADR 0038); omitted when absent so existing JSON stays identical.",
+          "items": {
+            "$ref": "#/definitions/SuggestedGloss"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -15132,6 +15172,32 @@
       "required": [
         "language",
         "sha"
+      ],
+      "type": "object"
+    },
+    "SuggestedGloss": {
+      "description": "A model-suggested gloss for a proposed stem (ADR 0038).",
+      "properties": {
+        "confidence": {
+          "description": "Confidence score in `[0.0, 1.0]`.",
+          "format": "double",
+          "type": "number"
+        },
+        "gloss": {
+          "description": "Proposed gloss text in the grammar's analysis language.",
+          "type": "string"
+        },
+        "semanticDomain": {
+          "description": "Optional FieldWorks semantic domain identifier (for example `\"6.5.2\"` or domain GUID).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "gloss",
+        "confidence"
       ],
       "type": "object"
     },

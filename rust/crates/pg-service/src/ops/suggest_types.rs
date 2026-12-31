@@ -346,6 +346,7 @@ pub fn describe() -> Value {
         "documentCoverage": ["complete", "partial"],
         "stopReasons": StopReason::codes(&[StopReason::Deadline, StopReason::Cancelled, StopReason::MaxSuggestions, StopReason::WorkLimit, StopReason::Stage]),
         "stages": true,
+        "morphlm": cfg!(feature = "morphlm"),
         "stageBound": if cfg!(target_arch = "wasm32") { "poll" } else { "timer" },
         "limits": {
             "maxSuggestions": MAX_SUGGESTIONS,
