@@ -69,6 +69,23 @@ impl Morpher {
         roots
     }
 
+    // Ordinary observers and partials keep merging so work steps match ordinary parses, mirroring `gate_heads`/`gate_roots`.
+    pub(super) fn equiv_root_merging_enabled(
+        &self,
+        tree_tracing: bool,
+        recorder: Option<&dyn pg_rules::observations::Recorder>,
+        lex_entry_filter: Option<&dyn Fn(LexEntryId) -> bool>,
+        stats: Option<&pg_rules::stats::StatsCollector>,
+    ) -> bool {
+        !tree_tracing
+            && !recorder
+                .is_some_and(|r| r.wants_every_split() || r.wants_required_mpr_observations())
+            && lex_entry_filter.is_none()
+            && stats.is_none()
+            && self.overlay.is_none()
+            && !alt_yield::enabled()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn lexical_lookup_filtered(
         &self,
@@ -102,6 +119,8 @@ impl Morpher {
                 pg_rules::partials::RejectingObject::Stratum(aw.stratum),
             );
         }
+        let collapse_equiv =
+            self.equiv_root_merging_enabled(lookup.is_some(), recorder, lex_entry_filter, stats);
         let mut out = Vec::new();
         // C# `SearchRootAllomorphs(..).Distinct()`: a matched allomorph is proposed once.
         let mut seen: Vec<(LexEntryId, pg_grammar_model::model::AllomorphId)> = Vec::new();
@@ -121,6 +140,15 @@ impl Morpher {
             let ResolvedRoot::Grammar(matched_allo, le) = root else {
                 continue;
             };
+            if collapse_equiv
+                && self
+                    .cache
+                    .facts()
+                    .equiv_root_canonical(*matched_allo)
+                    .is_some()
+            {
+                continue;
+            }
             let le = *le;
             if lex_entry_filter.is_some_and(|f| !f(le)) {
                 continue;

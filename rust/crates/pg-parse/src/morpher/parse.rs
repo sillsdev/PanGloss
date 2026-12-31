@@ -862,7 +862,11 @@ impl Morpher {
             };
             (guess_matches, guessed)
         } else {
-            (matches.into_vec(), false)
+            let mut out = matches.into_vec();
+            if self.equiv_root_merging_enabled(tree_tracing, recorder, lex_entry_filter, stats) {
+                self.expand_equiv_roots(&mut out);
+            }
+            (out, false)
         };
 
         // Both `analyses` and `structured` follow `ordered_matches`: deterministic first-seen order (C# `HashSet<Word>` semantics at MaxDegreeOfParallelism 1; its parallel path has no defined order), or descending morph count for guesses (#64).
@@ -917,6 +921,38 @@ impl Morpher {
             refused_listed_stem_guesses,
         };
         (outcome, reports)
+    }
+
+    // Replays each accepted canonical reading for its skipped functionally equivalent root allomorphs.
+    fn expand_equiv_roots(&self, words: &mut Vec<Word>) {
+        let facts = self.cache.facts();
+        let g = self.g.as_ref();
+        let mut extras = Vec::new();
+        for w in words.iter() {
+            let Some(canon) = w.root_allomorph else {
+                continue;
+            };
+            let members = facts.equiv_root_members(canon);
+            if members.is_empty() {
+                continue;
+            }
+            for &eq_allo in members {
+                let AllomorphOwner::Root(eq_le, _) = g.allomorph_owners[eq_allo.0 as usize] else {
+                    continue;
+                };
+                let eq_morpheme = g.entries[eq_le.0 as usize].morpheme;
+                let mut cloned = w.clone();
+                cloned.root_allomorph = Some(eq_allo);
+                for m in &mut cloned.morphs {
+                    if m.allomorph == canon && m.application == 0 && m.runtime_root.is_none() {
+                        m.allomorph = eq_allo;
+                        m.morpheme = eq_morpheme;
+                    }
+                }
+                extras.push(cloned);
+            }
+        }
+        words.extend(extras);
     }
 }
 
