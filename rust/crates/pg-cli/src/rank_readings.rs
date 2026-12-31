@@ -60,19 +60,8 @@ impl Request {
 
     /// Refuses a counts file that is one of the files the run writes.
     pub(crate) fn distinct_from(&self, outputs: &[Option<&str>]) -> Result<(), String> {
-        let Some(counts) = self.counts.as_deref() else {
-            return Ok(());
-        };
-        let same = |path: &str| {
-            std::fs::canonicalize(path)
-                .ok()
-                .zip(std::fs::canonicalize(counts).ok())
-                .map_or(path == counts, |(a, b)| a == b)
-        };
-        match outputs.iter().flatten().find(|path| same(path)) {
-            Some(path) => Err(cli_error::usage(format!(
-                "--training-counts {counts} is also an output ({path}); the run would overwrite its counts"
-            ))),
+        match self.counts.as_deref() {
+            Some(counts) => counts_distinct_from(counts, outputs),
             None => Ok(()),
         }
     }
@@ -248,5 +237,21 @@ pub(crate) fn print_reading_lines(
             .map_or_else(|| "-".to_string(), |number| number.to_string());
         let bundle = pg_realize::gloss_bundle(grammar, &analyses[index]);
         println!("reading:\t{score}\t{}", pg_realize::leipzig(&bundle, word));
+    }
+}
+
+/// A usage error when the counts file is, by name or by hard link, one of the files the run writes.
+pub(crate) fn counts_distinct_from(counts: &str, outputs: &[Option<&str>]) -> Result<(), String> {
+    let key = |path: &str| crate::path_key(std::path::Path::new(path));
+    let counts_key = key(counts);
+    match outputs
+        .iter()
+        .flatten()
+        .find(|path| crate::same_path(&counts_key, &key(path)))
+    {
+        Some(path) => Err(cli_error::usage(format!(
+            "--training-counts {counts} is also an output ({path}); the run would overwrite its counts"
+        ))),
+        None => Ok(()),
     }
 }

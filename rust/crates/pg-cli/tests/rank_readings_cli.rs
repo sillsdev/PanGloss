@@ -515,3 +515,34 @@ fn the_result_cache_never_mixes_ranked_and_unranked_rows() {
     assert_eq!(readings_of(&ranked_a), readings_of(&ranked_a_again));
     assert!(replay.contains("parsed_rows=0"), "{replay}");
 }
+
+#[test]
+fn the_result_cache_refuses_counts_that_a_run_would_overwrite() {
+    let s = scratch("rank-readings-cache-overwrite");
+    let counts = counts(&s, "counts.json", None);
+    let before = std::fs::read(&counts).unwrap();
+    let cache = format!("--result-cache={}", s.dir.join("cache").display());
+    let path = counts.to_str().unwrap();
+    let hard_link = s.dir.join("counts-link.json");
+    std::fs::hard_link(&counts, &hard_link).unwrap();
+    for (analyses, out) in [
+        (counts.clone(), None),
+        (hard_link.clone(), None),
+        (s.dir.join("a.jsonl"), Some(counts.clone())),
+        (s.dir.join("b.jsonl"), Some(hard_link.clone())),
+    ] {
+        let mut extra = vec![cache.as_str(), "--training-counts", path];
+        if let Some(out) = out.as_ref() {
+            extra.push("--out");
+            extra.push(out.to_str().unwrap());
+        }
+        let run = batch(&s, &analyses, &extra);
+        assert_eq!(run.status.code(), Some(2), "{}", stderr(&run));
+        assert!(
+            stderr(&run).contains("would overwrite its counts"),
+            "{}",
+            stderr(&run)
+        );
+        assert_eq!(std::fs::read(&counts).unwrap(), before, "counts untouched");
+    }
+}

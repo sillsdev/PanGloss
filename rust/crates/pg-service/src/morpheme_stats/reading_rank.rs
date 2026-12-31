@@ -30,9 +30,14 @@ pub fn shape_scores(training: &Training, analyses: &[WordAnalysis]) -> Vec<Optio
                 },
                 &[],
             );
-            score.is_finite().then_some(score)
+            kept_score(score)
         })
         .collect()
+}
+
+/// A probability worth listing: finite and not negative, so an underflowed `0.0` of a valid reading still counts as a score.
+fn kept_score(score: f64) -> Option<f64> {
+    (score.is_finite() && score >= 0.0).then_some(score)
 }
 
 /// The original indices of `scores` in the order readings are listed: highest score first, equal scores in their original order, unscored readings last in their original order.
@@ -50,6 +55,15 @@ pub fn rank_order(scores: &[Option<f64>]) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_underflowed_zero_is_a_score_and_a_non_finite_or_negative_one_is_not() {
+        assert_eq!(kept_score(0.0), Some(0.0));
+        assert_eq!(kept_score(0.5), Some(0.5));
+        assert_eq!(kept_score(f64::NAN), None);
+        assert_eq!(kept_score(f64::INFINITY), None);
+        assert_eq!(kept_score(-1.0), None);
+    }
 
     #[test]
     fn highest_score_first_and_ties_keep_the_original_order() {

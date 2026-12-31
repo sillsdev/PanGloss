@@ -86,6 +86,7 @@ fn plan(parsed: &crate::cli_args::Parsed) -> Result<Plan<'_>, String> {
     };
     let out = parsed.value("--out");
     let (mut root, mut max_mib, mut analyses) = (None, DEFAULT_MAX_MIB, None);
+    let mut counts = None;
     let mut dedicated_root = false;
     let mut inner = Vec::new();
     let mut key_tokens = Vec::new();
@@ -112,6 +113,7 @@ fn plan(parsed: &crate::cli_args::Parsed) -> Result<Plan<'_>, String> {
             "--threads" | "--no-flush" => inner.push(flag.token()),
             // A counts file is keyed by its bytes, not its path, so another file at that path is another key.
             "--training-counts" => {
+                counts = Some(flag.arg());
                 inner.push(flag.token());
                 key_tokens.push(crate::rank_readings::counts_key_token(flag.arg())?);
             }
@@ -129,6 +131,10 @@ fn plan(parsed: &crate::cli_args::Parsed) -> Result<Plan<'_>, String> {
     let analyses =
         analyses.ok_or_else(|| crate::cli_error::usage("--result-cache requires --analyses"))?;
     crate::reject_analysis_path_collisions(grammar, words, out, &analyses, None)?;
+    // The run writes temporary outputs and a hit writes none, so the counts file is checked against the named ones here.
+    if let Some(counts) = counts {
+        crate::rank_readings::counts_distinct_from(counts, &[out, Some(analyses.as_str())])?;
+    }
     if let Some(out) = out {
         crate::reject_tsv_path_collisions(grammar, words, out)?;
     }

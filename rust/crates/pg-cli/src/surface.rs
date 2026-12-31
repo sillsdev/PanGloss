@@ -319,7 +319,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--rank-readings",
         takes_value: false,
-        summary: "list each --analyses reading's words by word-shape probability, best first, and add shapeScore to each scored reading; reads the TRNG counts of a .pgpack grammar, or --training-counts; refused without either; requires --analyses (unreleased, #2139)",
+        summary: "list each word's --analyses readings by word-shape probability, best first, and add shapeScore to each scored reading; reads the TRNG counts of a .pgpack grammar, or --training-counts; refused without either; requires --analyses (unreleased, #2139)",
     },
     FlagSpec {
         name: "--training-counts",

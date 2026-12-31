@@ -97,7 +97,7 @@
           "shapeScore": {
             "description": "Present only with batch --rank-readings or --training-counts, on each reading the counts can score: its word-shape probability. Readings are then listed by it, highest first; see docs/parse-analysis-format.md.",
             "type": "number",
-            "exclusiveMinimum": 0,
+            "minimum": 0,
             "maximum": 1
           },
           "signature": {
