@@ -1287,7 +1287,8 @@ fn grammar_analyses(
         if let Some(occurrences) = occurrences {
             entry["morphOccurrences"] = Value::Array(occurrences);
         }
-        if let Some(listed) = splits.get_mut(index).and_then(Option::take) {
+        let listed = splits.get_mut(index).and_then(Option::take);
+        if let Some(listed) = listed.filter(|_| entry["projection"]["status"] == "available") {
             entry[pg_parse::COMPOUND_SPLIT_FIELD] = Value::String(listed);
         }
         entry

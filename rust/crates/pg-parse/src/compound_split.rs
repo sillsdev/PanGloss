@@ -70,14 +70,14 @@ fn cut<'a>(reading: &'a WordAnalysis, grammar: &Grammar) -> Option<Cut<'a>> {
         .filter(|&i| is_stem(&records[i], grammar))
         .collect();
     let (&first, &last) = (stem_at.first()?, stem_at.last()?);
-    // The pieces of one stem that an infix cuts apart share an application.
+    // The pieces of one stem that an infix cuts apart share an application, subsumed pieces included.
     let stems = stem_at
         .iter()
         .enumerate()
         .filter(|&(n, &i)| {
             !stem_at[..n]
                 .iter()
-                .any(|&earlier| records[earlier].shares_application(&records[i]))
+                .any(|&earlier| same_application(&records[earlier], &records[i]))
         })
         .count();
     Some(Cut {
@@ -87,6 +87,11 @@ fn cut<'a>(reading: &'a WordAnalysis, grammar: &Grammar) -> Option<Cut<'a>> {
         after: &records[last + 1..],
         interior: last - first + 1 != stem_at.len(),
     })
+}
+
+/// Unlike [`MorphOccurrence::shares_application`], which also asks whether the pieces share a span.
+fn same_application(a: &MorphOccurrence, b: &MorphOccurrence) -> bool {
+    a.allomorph_id == b.allomorph_id && a.application.is_some() && a.application == b.application
 }
 
 /// The lexical entry behind a grammar root record; `None` for a supplied or guessed root and for an affix.
@@ -121,13 +126,128 @@ fn listed_entry(
     if reading.guessed {
         return None;
     }
-    if stem.allomorph_id == u32::MAX {
-        return reading.supplied_root.as_ref().map(|r| r.entry_id.clone());
-    }
+    let id = if stem.allomorph_id == u32::MAX {
+        reading.supplied_root.as_ref()?.entry_id.clone()
+    } else {
+        grammar_entry_id(stem, grammar)?
+    };
+    (!id.is_empty()).then_some(id)
+}
+
+fn grammar_entry_id(stem: &MorphOccurrence, grammar: &Grammar) -> Option<String> {
     let entry = grammar.entries.get(root_entry(stem, grammar)?.0 as usize)?;
     let owner = grammar
         .morphemes
         .get(entry.morpheme.0 as usize)
         .and_then(|info| info.owner.as_ref());
     Some(owner.map_or_else(|| entry.authored_id.clone(), |o| o.entry_guid.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::AnalysisProvenance;
+    use pg_grammar_model::model::MprSet;
+
+    const XML: &str = r#"<HermitCrabInput><Language>
+      <Name>CompoundSplit</Name>
+      <PartsOfSpeech><PartOfSpeech id="pos"><Name>POS</Name></PartOfSpeech></PartsOfSpeech>
+      <CharacterDefinitionTable id="table"><Name>Main</Name>
+        <SegmentDefinitions><SegmentDefinition id="a"><Representations><Representation>a</Representation></Representations></SegmentDefinition></SegmentDefinitions>
+      </CharacterDefinitionTable>
+      <Strata><Stratum characterDefinitionTable="table"><Name>Main</Name>
+        <LexicalEntries>
+          <LexicalEntry id="one" partOfSpeech="pos"><Allomorphs><Allomorph id="a1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>
+          <LexicalEntry id="two" partOfSpeech="pos"><Allomorphs><Allomorph id="a2"><PhoneticShape>aa</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>
+        </LexicalEntries>
+      </Stratum></Strata>
+    </Language></HermitCrabInput>"#;
+
+    fn grammar(ids: [&str; 2]) -> Grammar {
+        let mut grammar = pg_grammar::load(XML).expect("grammar loads");
+        for (entry, id) in grammar.entries.iter_mut().zip(ids) {
+            entry.authored_id = id.to_string();
+        }
+        for info in &mut grammar.morphemes {
+            info.owner = None;
+        }
+        grammar
+    }
+
+    fn record(allomorph_id: u32, application: u8) -> MorphOccurrence {
+        MorphOccurrence {
+            allomorph_id,
+            morpheme_id: allomorph_id,
+            order: 0,
+            application: Some(application),
+            subsumed: None,
+        }
+    }
+
+    fn reading(morph_occurrences: Vec<MorphOccurrence>) -> WordAnalysis {
+        WordAnalysis {
+            morpheme_ids: morph_occurrences.iter().map(|m| m.morpheme_id).collect(),
+            morph_occurrences,
+            root_morpheme_index: 0,
+            pos_id: None,
+            syn_fs: pg_featstruct::FeatureStruct::EMPTY,
+            mpr: MprSet::EMPTY,
+            guessed: false,
+            guessed_string: None,
+            guessed_pattern: None,
+            provenance: AnalysisProvenance::Grammar,
+            supplied_root: None,
+            morpheme_roots: Vec::new(),
+            compound_plan: None,
+        }
+    }
+
+    #[test]
+    fn an_entry_with_an_empty_id_is_never_named() {
+        let grammar = grammar(["", "two"]);
+        let compound = reading(vec![record(0, 1), record(1, 2)]);
+        let empty = reading(vec![record(0, 1)]);
+        let named = reading(vec![record(1, 1)]);
+        assert_eq!(
+            listed_entry_splits(&[empty.clone(), compound.clone()], &grammar),
+            [None, None]
+        );
+        assert_eq!(
+            listed_entry_splits(&[empty, named, compound], &grammar),
+            [None, None, Some("two".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_subsumed_piece_counts_with_the_rest_of_its_stem() {
+        let grammar = grammar(["one", "two"]);
+        let mut piece = record(0, 1);
+        piece.subsumed = Some(true);
+        let whole = reading(vec![piece, record(0, 1)]);
+        let compound = reading(vec![record(1, 1), record(1, 2)]);
+        assert_eq!(
+            listed_entry_splits(&[whole, compound], &grammar),
+            [None, Some("one".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_different_allomorph_around_the_stems_is_not_marked() {
+        let grammar = grammar(["one", "two"]);
+        let around = |allomorph_id| MorphOccurrence {
+            allomorph_id,
+            morpheme_id: 9,
+            order: 0,
+            application: None,
+            subsumed: None,
+        };
+        // An allomorph id past the grammar's owners is no root, so these records are not stems.
+        let whole = reading(vec![record(0, 1), around(7)]);
+        let same = reading(vec![record(0, 1), record(1, 2), around(7)]);
+        let other = reading(vec![record(0, 1), record(1, 2), around(8)]);
+        assert_eq!(
+            listed_entry_splits(&[whole, same, other], &grammar),
+            [None, Some("one".to_string()), None]
+        );
+    }
 }

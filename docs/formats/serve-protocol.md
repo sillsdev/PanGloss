@@ -157,6 +157,8 @@ When the request has `analyses: true`, the `result` response also carries `analy
 
 A compound reading that only splits a listed entry into its parts carries `splitOfListedEntry`, a string: that entry's id. The id is the one `morphOccurrences` names as `entry` (the FieldWorks `LexEntry` GUID, or the `pgl_...` id of a supplied root). The member is absent from every other reading, never `null`. It adds nothing to and takes nothing from the set or order of readings.
 
+The mark means "splits a listed entry", not "harmless": a spurious split whose part of speech, features and surrounding morphs match the listed entry is marked too.
+
 A reading is marked when all of these hold, against another reading of the same parse of the same word:
 
 - it has two or more stems, and the other has one. A stem is a root that is not a clitic;

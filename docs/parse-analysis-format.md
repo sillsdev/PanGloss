@@ -47,7 +47,7 @@ A runtime root with no authored Form/MSA identity and no supplied entry (a guess
 
 ## Splits of a listed word
 
-A compound reading that only splits a listed entry into its parts also carries `splitOfListedEntry`, that entry's id; every other reading lacks the member. The rule is in [serve-protocol.md](formats/serve-protocol.md#compound-readings-that-split-a-listed-word). It does not change `schemaVersion`, and a reader that refuses unknown members must accept this one.
+A compound reading that only splits a listed entry into its parts also carries `splitOfListedEntry`, that entry's id; every other reading lacks the member. The mark means "splits a listed entry", not "harmless": a spurious split that meets the rule is marked too. The rule is in [serve-protocol.md](formats/serve-protocol.md#compound-readings-that-split-a-listed-word). It does not change `schemaVersion`, and a reader that refuses unknown members must accept this one.
 
 ## Supplied roots
 

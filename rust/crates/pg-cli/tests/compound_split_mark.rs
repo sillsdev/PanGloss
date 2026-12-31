@@ -11,7 +11,7 @@ use pg_snapshot::feature::{FeatureSystem, FeatureValueSymbol};
 use pg_snapshot::lexicon::{Allomorph, LexEntry, Lexicon, Msa, Sense};
 use pg_snapshot::morphology::{
     AffixSlot, AffixTemplate, CompoundConstituentRequirement, CompoundOutcome, CompoundRule,
-    MorphType, Morphology, PartOfSpeech,
+    ExceptionFeature, MorphType, Morphology, PartOfSpeech,
 };
 use pg_snapshot::phonology::{BoundaryMarker, Phoneme, Phonology};
 use pg_snapshot::project::Project;
@@ -73,6 +73,17 @@ fn entry(name: &str, form: &str, morph_type: MorphType, msa: Msa) -> LexEntry {
         }],
         entry_refs: Vec::new(),
     }
+}
+
+fn excepted(mut entry: LexEntry) -> LexEntry {
+    let Msa::Stem {
+        exception_features, ..
+    } = &mut entry.msas[0]
+    else {
+        panic!("not a stem");
+    };
+    exception_features.push(guid("exc"));
+    entry
 }
 
 fn stem(name: &str, form: &str, pos: &str, marked_feature: bool) -> LexEntry {
@@ -157,6 +168,11 @@ fn snapshot() -> Snapshot {
             part_of_speech("verb", Some("slot")),
             part_of_speech("noun", None),
         ],
+        exception_features: vec![ExceptionFeature {
+            guid: guid("exc"),
+            name: "exc".to_string(),
+            abbreviation: "exc".to_string(),
+        }],
         ..Morphology::default()
     };
     morphology.compound_rules.push(CompoundRule::Endocentric {
@@ -226,13 +242,18 @@ fn snapshot() -> Snapshot {
                 stem("mako", "mako", "verb", true),
                 stem("maka2", "maka", "verb", false),
                 stem("maka1", "maka", "verb", false),
+                excepted(stem("tako", "tako", "verb", false)),
+                stem("ta", "ta", "verb", false),
+                stem("komau", "komau", "verb", false),
                 suffix,
             ],
         },
     )
 }
 
-const WORDS: [&str; 7] = ["katma", "katmau", "koma", "mako", "katu", "kokat", "maka"];
+const WORDS: [&str; 9] = [
+    "katma", "katmau", "koma", "mako", "katu", "kokat", "maka", "tako", "komau",
+];
 
 fn run(args: &[&std::ffi::OsStr], stdin: &str) -> String {
     let mut child = Command::new(BIN)
@@ -354,19 +375,43 @@ fn a_compound_that_splits_a_listed_stem_is_marked_in_every_reply() {
     assert_eq!(marked(&of("kokat")), [], "nothing lists kokat");
     let smaller = std::cmp::min("maka1", "maka2");
     assert_eq!(marked(&of("maka")), [mark(&["ma", "ka"], smaller)]);
+    assert!(of("tako").iter().any(|(m, _)| *m == msas(&["ta", "ko"])));
+    assert_eq!(
+        marked(&of("tako")),
+        [],
+        "the listed stem has an exception feature"
+    );
+    assert!(of("komau")
+        .iter()
+        .any(|(m, _)| *m == msas(&["ko", "ma", "sfx"])));
+    assert_eq!(
+        marked(&of("komau")),
+        [mark(&["koma", "u"], "komau")],
+        "the listed whole has no suffix, so ko+ma+sfx does not split it"
+    );
+
+    let marks = |rows: &[Value]| {
+        rows.iter()
+            .map(|row| {
+                row["analyses"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|r| r.get(FIELD).cloned())
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let facts = batch(dir.path(), &grammar, &["--analysis-facts"]);
+    assert!(
+        facts[0]["analyses"][0]["facts"]["pos"].is_object(),
+        "{}",
+        facts[0]
+    );
+    assert_eq!(marks(&rows), marks(&facts));
 
     let query_fields = batch(dir.path(), &grammar, &["--query-fields"]);
-    for (plain, query) in rows.iter().zip(&query_fields) {
-        let marks = |row: &Value| {
-            row["analyses"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|r| r.get(FIELD).cloned())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(marks(plain), marks(query), "{}", plain["word"]);
-    }
+    assert_eq!(marks(&rows), marks(&query_fields));
 
     let mut requests = String::new();
     for word in WORDS {
