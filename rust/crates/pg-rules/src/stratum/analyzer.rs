@@ -323,31 +323,35 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         let census = crate::branch_census::enabled();
         let present = if gate_rule.check_trail_shape && self.has_opaque_rule_on_trail(w) {
             self.query_required_roots(&w.shape, gate_rule.wanted)
+        } else if let Some(&bits) = self.required_roots.get() {
+            bits
         } else {
             let (Some(lookup), Some(shape)) =
                 (self.non_head_root_filter, self.unapplied_phonology.get())
             else {
                 return false;
             };
-            *self.required_roots.get_or_init(|| {
-                let pre_wanted = self.required_root_rules.map_or(0, |rules| {
-                    rules
-                        .values()
-                        .filter(|r| {
-                            r.mode == crate::morph::required_root_gate::RequiredRootMode::PreUnapply
-                        })
-                        .fold(0u64, |acc, r| acc | r.wanted)
-                });
-                let start = census.then(|| (self.budget.work_steps(), web_time::Instant::now()));
-                let bits = lookup.required_roots_present_for(self.stratum_id, shape, pre_wanted);
-                if let Some((work0, t0)) = start {
-                    crate::branch_census::record_gate_required_root_work(
-                        (self.budget.work_steps() - work0) as u64,
-                        t0.elapsed().as_nanos() as u64,
-                    );
-                }
-                bits
-            })
+            let pre_wanted = self.required_root_rules.map_or(0, |rules| {
+                rules
+                    .values()
+                    .filter(|r| {
+                        r.mode == crate::morph::required_root_gate::RequiredRootMode::PreUnapply
+                    })
+                    .fold(0u64, |acc, r| acc | r.wanted)
+            });
+            let start = census.then(|| (self.budget.work_steps(), web_time::Instant::now()));
+            let bits = lookup.required_roots_present_for(self.stratum_id, shape, pre_wanted);
+            if let Some((work0, t0)) = start {
+                crate::branch_census::record_gate_required_root_work(
+                    (self.budget.work_steps() - work0) as u64,
+                    t0.elapsed().as_nanos() as u64,
+                );
+            }
+            // A scan run while work is suspended (e.g. dead-rule observer replay) must not cache a free answer for later live rules.
+            if !pg_fst::work::suspended() && !pg_fst::work::stopped() {
+                let _ = self.required_roots.set(bits);
+            }
+            bits
         };
         let refused = present & gate_rule.wanted == 0;
         if census && refused {
